@@ -44,7 +44,7 @@
     if (typeof ucmdList !== "undefined") {
       ucmdGen++;
       if (ucmdOpen) ucmdClosePopover(false);
-      ucmdList = []; ucmdRev = ""; ucmdExpanded = "";
+      ucmdList = []; ucmdRev = ""; ucmdDrawer = null; ucmdInst = null;
       ucmdDirty = ucmdDenied = ucmdFetching = ucmdAdding = ucmdAgentSending = false;
       ucmdBusy = Object.create(null); ucmdDrafts = Object.create(null);
       if (ucmdAgentSend) ucmdAgentSend.disabled = false;

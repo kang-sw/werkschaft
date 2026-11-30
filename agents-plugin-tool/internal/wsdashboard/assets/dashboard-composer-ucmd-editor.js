@@ -1,7 +1,8 @@
-// User command editor parts: SVG icons, a zero-dependency bash tokenizer, the
-// monospace overlay editor (transparent-text <textarea> over a highlighted
-// <pre><code> backdrop with identical metrics), and the one-line collapsed
-// preview. Tokens paint with the theme's shared --hl-* syntax colours.
+// User command editor parts: SVG icons, a zero-dependency bash tokenizer and
+// the monospace overlay editor (transparent-text <textarea> over a highlighted
+// <pre><code> backdrop with identical metrics) used by the instance and
+// permanent-edit drawers and the new-command form. Tokens paint with the
+// theme's shared --hl-* syntax colours.
   var UCMD_SVG_NS = "http://www.w3.org/2000/svg";
   var UCMD_CODE_LINE_PX = 16, UCMD_CODE_PAD_PX = 10, UCMD_CODE_MAX_PX = 140;
   var UCMD_BASH_KEYWORDS = Object.create(null);
@@ -29,34 +30,48 @@
   function ucmdStroke(d, w) {
     return { t: "path", a: { d: d, stroke: "currentColor", "stroke-width": w || "1.7", "stroke-linecap": "round", "stroke-linejoin": "round" } };
   }
+  // Row and drawer icons share the 24-unit viewBox and 2-unit stroke of the
+  // approved popover mockup, so they render at its 13-14px sizes.
+  function ucmdIcon(sz, parts, fill) {
+    var s = ucmdSvg(sz, sz, "0 0 24 24", parts.map(function (p) {
+      var attrs = Object.assign({}, p.a);
+      if (fill) attrs.fill = "currentColor";
+      else if (!attrs.fill) { attrs.stroke = "currentColor"; attrs["stroke-width"] = "2"; attrs["stroke-linecap"] = "round"; attrs["stroke-linejoin"] = "round"; }
+      return { t: p.t, a: attrs };
+    }));
+    return s;
+  }
+  function ucmdPath(d) { return { t: "path", a: { d: d } }; }
   function ucmdTermIcon(sz) {
-    return ucmdSvg(sz, sz, "0 0 16 16", [ucmdStroke("M3 5l3 3-3 3"), ucmdStroke("M8 11h5")]);
+    return ucmdIcon(sz, [ucmdPath("m7 11 2-2-2-2"), ucmdPath("M11 13h4"), { t: "rect", a: { width: "18", height: "18", x: "3", y: "3", rx: "2" } }]);
   }
   function ucmdPlayIcon() {
-    return ucmdSvg(11, 11, "0 0 16 16", [{ t: "path", a: { d: "M4.5 3.3l8.5 4.7-8.5 4.7V3.3z", fill: "currentColor" } }]);
+    return ucmdIcon(13, [ucmdPath("M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z")], true);
   }
   function ucmdAskIcon() {
-    return ucmdSvg(12, 12, "0 0 16 16", [ucmdStroke("M4 12L12 4M6 4h6v6")]);
+    return ucmdIcon(14, [ucmdPath("M7 17 17 7"), ucmdPath("M8 7h9v9")]);
+  }
+  function ucmdMoreIcon() {
+    return ucmdIcon(14, [
+      { t: "circle", a: { cx: "5", cy: "12", r: "1.6", fill: "currentColor", stroke: "currentColor", "stroke-width": "2" } },
+      { t: "circle", a: { cx: "12", cy: "12", r: "1.6", fill: "currentColor", stroke: "currentColor", "stroke-width": "2" } },
+      { t: "circle", a: { cx: "19", cy: "12", r: "1.6", fill: "currentColor", stroke: "currentColor", "stroke-width": "2" } }
+    ]);
   }
   function ucmdSaveIcon() {
-    return ucmdSvg(12, 12, "0 0 16 16", [
-      ucmdStroke("M3.2 2.5h7.8l2.5 2.5v8.5a.8.8 0 0 1-.8.8H3.2a.8.8 0 0 1-.8-.8V3.3a.8.8 0 0 1 .8-.8z", "1.4"),
-      ucmdStroke("M5 2.5v3.6h5V2.5M5 13.5V9.2h6v4.3", "1.4")
-    ]);
+    return ucmdIcon(13, [ucmdPath("M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"), ucmdPath("M17 21v-8H7v8"), ucmdPath("M7 3v5h8")]);
+  }
+  function ucmdUndoIcon() {
+    return ucmdIcon(13, [ucmdPath("M3 7v6h6"), ucmdPath("M21 17a9 9 0 0 0-15-6.7L3 13")]);
   }
   function ucmdDelIcon() {
-    return ucmdSvg(11, 11, "0 0 16 16", [ucmdStroke("M4 4l8 8M12 4l-8 8")]);
+    return ucmdIcon(14, [ucmdPath("M18 6 6 18"), ucmdPath("m6 6 12 12")]);
   }
-  function ucmdPromptIcon() {
-    return ucmdSvg(11, 11, "0 0 16 16", [
-      ucmdStroke("M2.5 3.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5l-3 2.5v-2.5h-1a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z", "1.4")
-    ]);
+  function ucmdChatIcon() {
+    return ucmdIcon(12, [ucmdPath("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")]);
   }
-  function ucmdRevertIcon() {
-    return ucmdSvg(11, 11, "0 0 16 16", [ucmdStroke("M4 6.5A4.8 4.8 0 1 1 4.2 10.5M4 3v3.8h3.8", "1.6")]);
-  }
-  function ucmdChevIcon(up) {
-    return ucmdSvg(10, 10, "0 0 16 16", [ucmdStroke(up ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4")]);
+  function ucmdChevIcon() {
+    return ucmdIcon(13, [ucmdPath("m9 6 6 6-6 6")]);
   }
 
   // ucmdBashTokens splits text into [class, text] segments whose texts join
@@ -246,17 +261,6 @@
     }
   }
 
-  // ucmdPreviewSegments renders the collapsed one-line summary: non-empty
-  // trimmed lines, each tokenized on its own and joined with a ↵ separator.
-  function ucmdPreviewSegments(text) {
-    var lines = String(text || "").split("\n").map(function (l) { return l.trim(); }).filter(Boolean);
-    var out = [];
-    lines.forEach(function (l, idx) {
-      if (idx) out.push(["sep", " ↵ "]);
-      out.push.apply(out, ucmdBashTokens(l));
-    });
-    return out;
-  }
   function ucmdLineCount(text) {
     return String(text || "").split("\n").length;
   }
@@ -279,6 +283,11 @@
     ta.autocomplete = "off";
     ta.setAttribute("wrap", "off");
     ta.setAttribute("autocapitalize", "off");
+    var gl = doc.createElement("span");
+    gl.className = "ucmd-code-gl";
+    gl.setAttribute("aria-hidden", "true");
+    gl.textContent = "$";
+    wrap.appendChild(gl);
     wrap.appendChild(pre);
     wrap.appendChild(ta);
     var ed = { wrap: wrap, ta: ta, pre: pre, code: code, painted: null, rows: 0 };

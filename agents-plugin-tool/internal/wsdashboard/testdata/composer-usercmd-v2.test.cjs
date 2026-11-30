@@ -35,7 +35,7 @@ test('trigger button mounts right after #sbadge, stays visible at 0 commands, hi
   assert.equal(pop.hidden, true);
 });
 
-test('dual-scope same-ID coexistence, inline editing with zero focus loss, Enter guard, revert, and save PUT', async () => {
+test('dual-scope same-ID coexistence: keyed rows, per-scope Permanent Edit draft with zero focus loss, and a save PUT carrying the scope', async () => {
   const reqs = [];
   const baseCommands = [
     { id: 'build', source: 'agent', label: 'Agent Build', line: 'go build ./...', prompt: 'Check build', cwd: 'backend', revision: 'r1' },
@@ -68,54 +68,48 @@ test('dual-scope same-ID coexistence, inline editing with zero focus loss, Enter
   assert.equal(cards[0].getAttribute('data-ucmd-key'), 'agent:build');
   assert.equal(cards[1].getAttribute('data-ucmd-key'), 'user:build');
 
-  // Multiline user command uses textarea and preserves newline.
-  const userCmdIn = cards[1].querySelector('.ucmd-inline-input.is-cmd');
-  assert.equal(userCmdIn.tagName, 'TEXTAREA');
-  assert.equal(userCmdIn.value, 'make all\nmake check');
+  // The multi-line user command opens whole in its Instance Mode editor.
+  h.fire(cards[1].querySelector('.uc-body'), 'click');
+  const userIn = cards[1].querySelector('.uc-drawer textarea[data-f="line"]');
+  assert.equal(userIn.tagName, 'TEXTAREA');
+  assert.equal(userIn.value, 'make all\nmake check');
 
-  // Inline edit on agent:build keeps focus and toggles dirty in place without DOM rebuild.
+  // Permanent Edit on agent:build keeps focus and toggles dirty in place without a DOM rebuild.
   const agentCard = cards[0];
-  const cmdIn = agentCard.querySelector('.ucmd-inline-input.is-cmd');
-  const prIn = agentCard.querySelector('.ucmd-inline-input.is-prompt');
+  h.fire(agentCard.querySelector('.ucmd-ibtn-more'), 'click');
+  assert.equal(h.composer.querySelectorAll('.uc-drawer').length, 1, 'opening a row folds the other row\'s drawer');
+  const cmdIn = agentCard.querySelector('textarea[data-f="line"]');
+  const prIn = agentCard.querySelector('textarea[data-f="prompt"]');
   cmdIn.focus();
   cmdIn.value = 'go build -race ./...';
   h.fire(cmdIn, 'input');
   assert.equal(h.document.activeElement, cmdIn, 'focus preserved on input');
   assert.equal(agentCard.classList.contains('is-dirty'), true);
-  assert.equal(agentCard.querySelector('.ucmd-cmd-box').classList.contains('is-dirty'), true);
-  assert.equal(agentCard.querySelector('.ucmd-rev-btn').disabled, false);
+  assert.equal(agentCard.querySelector('.ucmd-ibtn-more').classList.contains('has-dirty'), true);
+  assert.equal(agentCard.querySelector('[data-act="revert"]').disabled, false);
 
-  // Incoming SSE refresh preserves active input focus and unsaved draft!
+  // Incoming SSE refresh preserves the active input focus and the unsaved draft.
   h.ctx.ucmdApply({ rev: 'e1.1.r1', token: 'tok1', commands: baseCommands }, false);
   assert.equal(h.composer.querySelectorAll('.ucmd-card')[0], agentCard, 'same DOM card node reused');
   assert.equal(h.document.activeElement, cmdIn, 'focus preserved across SSE update');
   assert.equal(cmdIn.value, 'go build -race ./...', 'unsaved draft preserved across SSE update');
+  assert.equal(h.composer.querySelectorAll('.ucmd-card')[1].classList.contains('is-dirty'), false, 'the draft belongs to the agent scope only');
 
-  // Enter on Line 2 never runs; focuses ▶ button and shows reminder toast.
+  // Enter in the editor is a newline; it never runs or sends.
   const enterEv = h.fire(cmdIn, 'keydown', { key: 'Enter' });
-  assert.equal(enterEv.defaultPrevented, true);
-  assert.equal(h.document.activeElement, agentCard.querySelector('.ucmd-ibtn-run'));
-  assert.equal(h.warns.at(-1), EN['js.ucmd.enter.hint']);
+  assert.equal(enterEv.defaultPrevented, false);
   assert.equal(reqs.filter(r => r.url.endsWith('/run')).length, 0);
-
-  // Enter on Line 3 never asks; focuses ↗ button and shows reminder toast.
-  prIn.focus();
-  const enterPr = h.fire(prIn, 'keydown', { key: 'Enter' });
-  assert.equal(enterPr.defaultPrevented, true);
-  assert.equal(h.document.activeElement, agentCard.querySelector('.ucmd-ibtn-ask'));
   assert.equal(h.posts.length, 0);
 
-  // Single-click ↺ reverts command and clears dirty.
-  h.fire(agentCard.querySelector('.ucmd-rev-btn'), 'click');
+  // Revert clears the draft; edit again and Save -> PUT with source, revision, line, prompt.
+  h.fire(agentCard.querySelector('[data-act="revert"]'), 'click');
   assert.equal(cmdIn.value, 'go build ./...');
   assert.equal(agentCard.classList.contains('is-dirty'), false);
-
-  // Edit again and click 💾 -> PUT with source, revision, line, prompt.
   cmdIn.value = 'go build -v ./...';
   h.fire(cmdIn, 'input');
   prIn.value = 'Check verbose build';
   h.fire(prIn, 'input');
-  h.fire(agentCard.querySelector('.ucmd-ibtn-save'), 'click');
+  h.fire(agentCard.querySelector('[data-act="save"]'), 'click');
   await h.flushMicrotasks();
 
   const put = reqs.find(r => r.method === 'PUT');
@@ -152,38 +146,40 @@ test('1s hold confirmation on Run, Ask Agent (preserving #composer draft), Delet
   const card = h.composer.querySelector('.ucmd-card');
   const runBtn = card.querySelector('.ucmd-ibtn-run');
   const askBtn = card.querySelector('.ucmd-ibtn-ask');
-  const delBtn = card.querySelector('.ucmd-ibtn-del');
+  const runs = () => reqs.filter(r => r.url.endsWith('/run')).length;
 
-  // 1) Early release (<1000ms) on ▶ cancels and emits quick-click reminder toast; nothing runs.
+  // 1) Early release (<1000ms) on ▶ cancels and emits the hold reminder toast; nothing runs.
   h.holdConfirm(runBtn, 400);
-  assert.equal(reqs.filter(r => r.url.endsWith('/run')).length, 0);
+  assert.equal(runs(), 0);
   assert.equal(h.warns.at(-1), EN['js.ucmd.hold.early.run']);
 
-  // 2) Escape during active hold cancels ONLY the hold, keeping popover open!
+  // 2) Escape during an active hold cancels ONLY the hold, keeping the popover open.
   h.holdConfirm(runBtn, 600, { escape: true });
   assert.equal(pop.hidden, false, 'popover stays open when Escape cancels a hold');
-  assert.equal(reqs.filter(r => r.url.endsWith('/run')).length, 0);
+  assert.equal(runs(), 0);
 
-  // 3) Full 1000ms hold on ↗ sends immediate structured POST /message WITHOUT touching #composer draft.
-  const cmdIn = card.querySelector('.ucmd-inline-input.is-cmd');
-  cmdIn.value = 'go test -race ./...';
-  h.fire(cmdIn, 'input');
+  // 3) Full 1000ms hold on ↗ sends the saved template as an immediate structured POST /message WITHOUT touching the #composer draft.
   h.holdConfirm(askBtn, 1000);
   await h.flushMicrotasks();
   assert.equal(h.posts.length, 1);
   assert.equal(h.posts[0].route, 'message');
   assert.equal(h.posts[0].body.text, [
-    '<ws:ucmd label="Run Tests" edited="true">',
+    '<ws:ucmd label="Run Tests">',
     'User requested execution of the following command.',
-    '<cmd cwd="pkg">go test -race ./...</cmd>',
+    '<cmd cwd="pkg">go test ./...</cmd>',
     '<prompt>Check failures</prompt>',
     '</ws:ucmd>'
   ].join('\n'));
   assert.equal(h.ctext.value, 'unsent composer draft', '#composer draft untouched');
   assert.equal(pop.hidden, true, 'popover closes after ask send');
 
-  // 4) Reopen and full 1000ms hold on ▶ sends edited line override + source to /run and tracks ucmd origin.
+  // 4) Reopen, open Instance Mode, edit, and a 1000ms hold on ▶ sends the edited line override + source to /run and tracks the ucmd origin.
+  h.advance(700);
   h.fire(badge, 'click');
+  h.fire(card.querySelector('.uc-body'), 'click');
+  const ta = card.querySelector('.uc-drawer textarea[data-f="line"]');
+  ta.value = 'go test -race ./...';
+  h.fire(ta, 'input');
   h.holdConfirm(runBtn, 1000);
   await h.flushMicrotasks();
   const runReq = reqs.find(r => r.url.endsWith('/run'));
@@ -192,12 +188,12 @@ test('1s hold confirmation on Run, Ask Agent (preserving #composer draft), Delet
   assert.equal(runReq.body.line, 'go test -race ./...');
   assert.equal(h.tracked.length, 1);
   assert.equal(h.tracked[0].origin, 'ucmd');
-  assert.equal(pop.hidden, true, 'popover closes after run');
+  assert.equal(pop.hidden, false, 'an instance run keeps the popover (and drawer) open');
 
-  // 5) After guard expires, reopen and full 1000ms hold on × deletes command.
+  // 5) After the guard expires, open Permanent Edit and a full 1000ms hold on Delete removes the command.
   h.advance(700);
-  h.fire(badge, 'click');
-  h.holdConfirm(delBtn, 1000);
+  h.fire(card.querySelector('.ucmd-ibtn-more'), 'click');
+  h.holdConfirm(card.querySelector('[data-act="del"]'), 1000);
   await h.flushMicrotasks();
   const delReq = reqs.find(r => r.url.endsWith('/remove'));
   assert(delReq, 'remove POST sent');
@@ -262,7 +258,7 @@ test('inline + New command form validates required fields, shows 400 error inlin
   assert.equal(h.composer.querySelector('.ucmd-cwd').textContent, 'scripts');
 });
 
-test('keyboard Space/Enter hold-to-confirm, empty-line ask guard, and 409 stale/withdrawn on delete preserve drafts and warn', async () => {
+test('keyboard Space/Enter hold-to-confirm, empty-line guard, and 409 stale/withdrawn on delete preserve drafts and warn', async () => {
   const reqs = [];
   let delAttempt = 0;
   const cmds = [
@@ -293,48 +289,52 @@ test('keyboard Space/Enter hold-to-confirm, empty-line ask guard, and 409 stale/
   const badge = h.document.getElementById('ucmdbadge');
   h.fire(badge, 'click');
   const card = h.composer.querySelector('.ucmd-card');
-  const cmdIn = card.querySelector('.ucmd-inline-input.is-cmd');
   const runBtn = card.querySelector('.ucmd-ibtn-run');
   const askBtn = card.querySelector('.ucmd-ibtn-ask');
-  const delBtn = card.querySelector('.ucmd-ibtn-del');
+  const runs = () => reqs.filter(r => r.url.endsWith('/run')).length;
 
-  // 1) Keyboard Space early release (<1000ms) cancels and emits quick-click toast.
+  // 1) Keyboard Space early release (<1000ms) cancels and emits the hold reminder toast.
   runBtn.focus();
   h.fire(runBtn, 'keydown', { key: ' ', repeat: false });
   h.advance(300);
   h.fire(runBtn, 'keyup', { key: ' ' });
-  assert.equal(reqs.filter(r => r.url.endsWith('/run')).length, 0);
+  assert.equal(runs(), 0);
   assert.equal(h.warns.at(-1), EN['js.ucmd.hold.early.run']);
 
-  // 2) Keyboard Enter full 1000ms hold + release confirms run.
+  // 2) Keyboard Enter full 1000ms hold + release confirms the template run.
   h.fire(runBtn, 'keydown', { key: 'Enter', repeat: false });
   h.advance(1000);
   h.fire(runBtn, 'keyup', { key: 'Enter' });
   await h.flushMicrotasks();
-  assert.equal(reqs.filter(r => r.url.endsWith('/run')).length, 1);
+  assert.equal(runs(), 1);
 
-  // 3) Empty Line 2 prevents Ask Agent from dispatching POST /message.
+  // 3) An emptied Instance Mode command prevents ↗ from dispatching POST /message.
   h.advance(700);
   h.fire(badge, 'click');
-  cmdIn.value = '   ';
-  h.fire(cmdIn, 'input');
+  h.fire(card.querySelector('.uc-body'), 'click');
+  const ta = card.querySelector('.uc-drawer textarea[data-f="line"]');
+  ta.value = '   ';
+  h.fire(ta, 'input');
   h.holdConfirm(askBtn, 1000);
   assert.equal(h.posts.length, 0, 'empty command line does not send ask message');
   assert.equal(h.warns.at(-1), EN['js.ucmd.save.empty']);
 
-  // 4) 409 stale on delete keeps unsaved inline command draft and shows stale warning.
+  // 4) 409 stale on delete keeps the unsaved Permanent Edit draft and shows the stale warning.
+  h.fire(card.querySelector('.ucmd-ibtn-more'), 'click');
+  const cmdIn = card.querySelector('.uc-drawer[data-kind="edit"] textarea[data-f="line"]');
   cmdIn.value = 'go build -race ./...';
   h.fire(cmdIn, 'input');
-  h.holdConfirm(delBtn, 1000);
+  h.holdConfirm(card.querySelector('[data-act="del"]'), 1000);
   await h.flushMicrotasks();
   assert.equal(h.warns.at(-1), EN['js.ucmd.stale']);
   assert.equal(h.oks.length, 0);
   const refreshedCard = h.composer.querySelector('.ucmd-card');
-  assert.equal(refreshedCard.querySelector('.ucmd-inline-input.is-cmd').value, 'go build -race ./...', 'stale 409 preserves unsaved inline draft');
+  assert.equal(refreshedCard.querySelector('.uc-drawer[data-kind="edit"] textarea[data-f="line"]').value, 'go build -race ./...', 'stale 409 preserves the unsaved draft');
   assert.equal(refreshedCard.classList.contains('is-dirty'), true);
 
-  // 5) 409 withdrawn on delete warns withdrawn and clears card.
-  h.holdConfirm(refreshedCard.querySelector('.ucmd-ibtn-del'), 1000);
+  // 5) 409 withdrawn on delete warns withdrawn and clears the row.
+  h.advance(700);
+  h.holdConfirm(refreshedCard.querySelector('[data-act="del"]'), 1000);
   await h.flushMicrotasks();
   assert.equal(h.warns.at(-1), EN['js.ucmd.withdrawn']);
   assert.equal(h.composer.querySelectorAll('.ucmd-card').length, 0);
@@ -544,4 +544,50 @@ test('Shift+Enter keeps a newline in the agent request and does not send', async
   const ev = h.fire(ta, 'keydown', { key: 'Enter', shiftKey: true });
   assert.equal(ev.defaultPrevented, false);
   assert.equal(h.posts.length, 0);
+});
+
+test('Ask with persist: a session swap while the message post is in flight neither touches the next session nor sends the write-back to it', async () => {
+  const reqs = [];
+  const A = { id: 'build', source: 'user', label: 'Build', line: 'make all', prompt: '', cwd: '', revision: 4 };
+  const B = { id: 'other', source: 'user', label: 'Other', line: 'echo b', prompt: '', cwd: '', revision: 1 };
+  const h = makeUcmdHarness((url, opts) => {
+    const method = opts.method || 'GET';
+    reqs.push({ url, method, body: opts.body ? JSON.parse(opts.body) : null });
+    if (method === 'GET') return jsonRes({ rev: 'e1.1.r1', token: 'tok1', commands: url.includes('/s/sess2/') ? [B] : [A] });
+    if (method === 'PUT') return jsonRes({ rev: 'e1.2.r1', token: 'tok1', commands: [Object.assign({}, A, { line: 'make all -j8', revision: 5 })] });
+    return jsonRes({}, 404);
+  });
+  await h.flushMicrotasks();
+  h.fire(h.document.getElementById('ucmdbadge'), 'click');
+
+  // The message post stays open until the test settles it.
+  let settle = null;
+  h.ctx.post = (route, body, done) => { h.posts.push({ route, body }); settle = done; };
+  h.ctx.ucmdAsk(A, { act: 'ask', mode: 'inst', line: 'make all -j8', prompt: '', text: 'ask text', persist: { line: 'make all -j8' }, sig: 's' });
+  assert.equal(h.posts.length, 1, 'the ask went out in session A');
+
+  // The swap, as resetSessionCommands + bindSession leave the page: next session's
+  // generation and id, an open popover on its own list.
+  const warnsBefore = h.warns.length, oksBefore = h.oks.length;
+  vm.runInContext('ucmdGen++; ucmdClosePopover(false); ucmdBusy = Object.create(null); ucmdList = []; rid = "sess2";', h.ctx);
+  h.ctx.ucmdFetch();
+  await h.flushMicrotasks();
+  h.fire(h.document.getElementById('ucmdbadge'), 'click');
+  const pop = h.composer.querySelector('.ucmd-pop');
+  assert.equal(pop.hidden, false, "session B's popover is open");
+  assert.ok(h.composer.querySelector('.ucmd-card[data-ucmd-key="user:other"]'), "B's own list is shown");
+
+  settle(true, { ok: true });
+  await h.flushMicrotasks();
+  await h.flushMicrotasks();
+
+  const puts = reqs.filter(r => r.method === 'PUT');
+  assert.equal(puts.length, 1, 'the write-back still goes out once');
+  assert.ok(puts[0].url.startsWith('/s/sess1/'), 'the write-back targets session A: ' + puts[0].url);
+  assert.equal(reqs.some(r => r.method === 'PUT' && r.url.includes('/s/sess2/')), false, 'nothing is written to session B');
+  assert.equal(pop.hidden, false, "A's late answer does not close B's popover");
+  assert.equal(h.oks.length, oksBefore, "no 'sent' toast lands in session B");
+  assert.equal(h.warns.length, warnsBefore, 'no warning lands in session B');
+  assert.ok(h.composer.querySelector('.ucmd-card[data-ucmd-key="user:other"]'), "B's list is not replaced by A's PUT answer");
+  assert.equal(h.composer.querySelector('.ucmd-card[data-ucmd-key="user:build"]'), null, "A's command never appears in B's list");
 });

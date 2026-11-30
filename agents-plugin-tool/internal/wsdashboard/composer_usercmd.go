@@ -74,7 +74,11 @@ func (d *Daemon) userCommandRev(replyID string) string {
 
 // userCommandRequest is the request body of /run and /remove: the revision the
 // page displayed, optional scope (defaults to "agent"), optional one-off line
-// and cwd overrides for /run, plus /run's submission fields.
+// and cwd overrides for /run, plus /run's submission fields. Persist and
+// Prompt are /run's optional instance extras: an empty or {} body runs the
+// saved template unchanged, a line alone runs that instance once and leaves
+// the template untouched, and Persist also writes the instance line (and the
+// Prompt, when sent) back to the template once the run is admitted.
 type userCommandRequest struct {
 	SubmissionID string  `json:"submission_id"`
 	Revision     int64   `json:"revision"`
@@ -83,6 +87,8 @@ type userCommandRequest struct {
 	Source       string  `json:"source"`
 	Line         *string `json:"line"`
 	Cwd          *string `json:"cwd"`
+	Persist      bool    `json:"persist"`
+	Prompt       *string `json:"prompt"`
 }
 
 // userCommandCreateRequest is the request body of POST /user-commands.
@@ -299,6 +305,24 @@ func (d *Daemon) userCommandRun(w http.ResponseWriter, r *http.Request, users Us
 		slot.hasLine = true
 		slot.lineOverride = *req.Line
 	}
+	if req.Prompt != nil {
+		if err := wsusercmd.ValidatePrompt(*req.Prompt); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	// The template is written back only when the caller asked for it and sent
+	// something to write: a persisted prompt rides with the persist flag, and a
+	// prompt without it is ignored.
+	var persistPatch *wsusercmd.Patch
+	if req.Persist && (req.Line != nil || req.Prompt != nil) {
+		persistPatch = &wsusercmd.Patch{Line: req.Line, Prompt: req.Prompt}
+		slot.persist = true
+		if req.Prompt != nil {
+			slot.promptOverride = *req.Prompt
+			slot.hasPrompt = true
+		}
+	}
 	if req.Cwd != nil {
 		if err := wsusercmd.ValidateCwdSyntax(*req.Cwd); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -364,6 +388,17 @@ func (d *Daemon) userCommandRun(w http.ResponseWriter, r *http.Request, users Us
 		sub.mu.Lock()
 		line = sub.line
 		sub.mu.Unlock()
+	}
+	if admission == composerFresh && persistPatch != nil {
+		// The run is admitted and goes out regardless: writing the template back
+		// is best effort, still guarded by the displayed revision, and the card
+		// says whether it landed (set under the submission's lock, which a
+		// concurrent retry's card read also takes).
+		if _, err := users.PatchIf(replyID, source, id, req.Revision, *persistPatch); err == nil {
+			sub.mu.Lock()
+			slot.persisted = true
+			sub.mu.Unlock()
+		}
 	}
 	d.composerAnswer(w, svc, sub, admission, req.SubmissionID, line, slot)
 }
