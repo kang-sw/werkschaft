@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 유저 커맨드 팝오버 고밀도 UX 목업</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Mockup toolbar (not part of the product UI) -->
+    <header class="mk-bar">
+      <div class="mk-brand">
+        <span class="mk-ico" id="icoTerm" aria-hidden="true"></span>
+        <div>
+          <h1>유저 커맨드 팝오버 — 1행 컴팩트 + 2-스텝 드로어</h1>
+          <p>▶ 즉시 실행(1s hold) · ↗ 에이전트 요청(클릭 → 드로어 → <b>보내기</b> 1s hold) · ⋯ 편집/삭제(클릭 → 드로어)</p>
+        </div>
+      </div>
+      <div class="mk-actions">
+        <label class="mk-chk" title="모든 변경 API 호출이 503으로 실패합니다 — 에러 상태 확인용">
+          <input type="checkbox" id="failToggle"> API 실패 시뮬레이션
+        </label>
+        <button type="button" class="mk-btn" id="resetBtn" title="커맨드 목록과 이벤트 로그를 초기화">초기화</button>
+        <button type="button" class="mk-btn" id="themeBtn" aria-pressed="false" title="다크 / 라이트 전환">
+          <span id="themeIco" aria-hidden="true"></span><span id="themeLbl">라이트 모드</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Dashboard shell frame -->
+    <main class="stage">
+      <div class="frame">
+        <div class="f-top">
+          <span class="f-dot"></span><span class="f-dot"></span><span class="f-dot"></span>
+          <span class="f-tab is-on">대화</span><span class="f-tab">파일</span><span class="f-tab">Git</span>
+          <span class="f-sess">lead · <code>spiffy-yesterday-astrology</code></span>
+        </div>
+
+        <div class="f-convo" aria-hidden="true">
+          <div class="f-msg u"><span class="f-who">나</span>strata demo 빌드해서 돌려줘</div>
+          <div class="f-msg a"><span class="f-who">lead</span>Release 빌드 후 <code>strata_demo</code> 를 실행합니다. sys_lock 타깃은 먼저 확인할게요…</div>
+          <div class="f-msg a dim"><span class="f-who">lead</span>빌드 로그 214줄 · 경고 3건 · 오류 0건</div>
+        </div>
+
+        <div class="composer" id="composer">
+          <!-- ===== User Commands popover ===== -->
+          <section class="ucmd-pop" id="pop" role="dialog" aria-label="유저 커맨드" hidden>
+            <header class="ucmd-pop-hd">
+              <span class="ucmd-pop-title"><span class="ucmd-pop-ico" id="icoTermPop"></span>유저 커맨드 <span class="ucmd-count" id="cnt">0개</span></span>
+              <span class="ucmd-pop-sub" id="sub" role="status" aria-live="polite"></span>
+              <button type="button" class="ucmd-add-btn" id="addBtn" aria-expanded="false" aria-controls="addPanel"><span id="icoPlus"></span>새 커맨드</button>
+              <button type="button" class="ucmd-close-btn" id="closeBtn" title="닫기 (Esc)" aria-label="닫기"><span id="icoClose"></span></button>
+            </header>
+
+            <div class="ucmd-pop-body" id="body">
+              <!-- + 새 커맨드 -->
+              <section class="uc-add" id="addPanel" hidden>
+                <div class="uc-seg" role="tablist" aria-label="추가 방식">
+                  <button type="button" role="tab" class="is-on" data-mode="agent" aria-selected="true">에이전트에게 요청</button>
+                  <button type="button" role="tab" data-mode="manual" aria-selected="false">직접 입력</button>
+                </div>
+
+                <div id="addAgent" class="uc-add-pane">
+                  <p class="uc-add-sub">만들고 싶은 커맨드를 자연어로 적으면 에이전트가 <code>session.register_user_command</code> 로 등록합니다.</p>
+                  <textarea class="ucmd-ta" id="agentTa" rows="3" placeholder="예) sys_lock 타깃만 Release로 빌드하고 결과 로그 마지막 30줄을 보여주는 커맨드"></textarea>
+                  <div class="uc-chips" id="chips">
+                    <span class="uc-chips-lbl">빠른 입력</span>
+                    <button type="button" class="uc-chip" data-fill="현재 브랜치 빌드 후 테스트까지 돌리는 커맨드">빌드 + 테스트</button>
+                    <button type="button" class="uc-chip" data-fill="git status와 최근 커밋 10개를 요약하는 커맨드">git 요약</button>
+                    <button type="button" class="uc-chip" data-fill="포트 7788을 쓰는 프로세스를 찾아 종료하는 커맨드">포트 정리</button>
+                  </div>
+                  <div class="uc-foot">
+                    <button type="button" class="uc-link" id="toManual">직접 입력으로 전환</button>
+                    <span class="uc-grow"></span>
+                    <button type="button" class="uc-btn ghost" data-act="add-cancel">취소</button>
+                    <button type="button" class="uc-btn violet" id="agentSend"><span id="icoSend1"></span>에이전트에게 요청</button>
+                  </div>
+                </div>
+
+                <form id="addManual" class="uc-add-pane" hidden autocomplete="off">
+                  <div class="uc-grid2">
+                    <label class="uc-field"><span class="uc-lbl">제목</span><input class="ucmd-input" name="label" placeholder="예) Release 빌드 + 실행"></label>
+                    <label class="uc-field"><span class="uc-lbl">cwd <i>선택</i></span><input class="ucmd-input mono" name="cwd" placeholder="워크트리 상대 경로"></label>
+                  </div>
+                  <div class="uc-field"><span class="uc-lbl">셸 커맨드</span><div id="addLineMount"></div></div>
+                  <label class="uc-field"><span class="uc-lbl">기본 지시문 <i>선택</i></span><textarea class="ucmd-ta" name="prompt" rows="2" placeholder="↗ 로 에이전트에게 요청할 때 함께 보낼 지시문"></textarea></label>
+                  <div class="uc-err" id="addErr" hidden></div>
+                  <div class="uc-foot">
+                    <button type="button" class="uc-link" id="toAgent">에이전트에게 요청으로 전환</button>
+                    <span class="uc-grow"></span>
+                    <button type="button" class="uc-btn ghost" data-act="add-cancel">취소</button>
+                    <button type="submit" class="uc-btn green">저장</button>
+                  </div>
+                </form>
+              </section>
+
+              <div class="uc-list" id="list"></div>
+              <div class="uc-empty" id="empty" hidden>
+                <div>저장된 유저 커맨드가 없습니다<span class="uc-empty-sub">“+ 새 커맨드”로 직접 만들거나 에이전트에게 요청해 보세요.</span></div>
+              </div>
+            </div>
+          </section>
+
+          <div class="c-field" aria-hidden="true">에이전트에게 메시지 보내기…</div>
+          <div class="c-row">
+            <span class="c-hint">Enter 전송 · Shift+Enter 줄바꿈</span>
+            <span class="c-grow"></span>
+            <button type="button" class="ucmd-trigger" id="trigger" aria-expanded="false" aria-haspopup="dialog" title="유저 커맨드 (>_)">
+              <span id="icoTermTrig" aria-hidden="true"></span><span class="ucmd-trigger-cnt" id="trigCnt"></span>
+            </button>
+            <span class="c-send" aria-hidden="true">전송</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live event strip: exactly what would fire on each confirmed action -->
+      <section class="evlog" aria-label="API / 채팅 이벤트 로그">
+        <div class="ev-hd">
+          <span class="ev-title"><span class="ev-live"></span>이벤트 스트립</span>
+          <span class="ev-sub">확정된 액션이 보낼 요청 · 클릭하면 본문 전체 보기</span>
+          <button type="button" class="mk-btn sm" id="evClear">지우기</button>
+        </div>
+        <div class="ev-list" id="evList"><div class="ev-empty">아직 이벤트가 없습니다. ▶ 를 1초간 길게 눌러 보세요.</div></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./hold-confirm.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
