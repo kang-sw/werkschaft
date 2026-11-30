@@ -331,13 +331,14 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   const delivery = source('dashboard-composer-delivery');
   h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
-  h.reset(); h.boot('s2');
-  c.imgs = [{ ref: 'b.png', n: 1 }]; c.chips = { b: { id: 'b' } };
-  c.bmentions = [{ topic: 'B', text: 'B mention' }];
-  const before = JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]);
+  h.reset();
   h.requests[0].resolve(response({ text: 'A cancelled', images: ['a.png'],
     chips: [{ id: 'a' }], mentions: [{ topic: 'A', text: 'A mention' }] }));
   await tick();
+  h.boot('s2');
+  c.imgs = [{ ref: 'b.png', n: 1 }]; c.chips = { b: { id: 'b' } };
+  c.bmentions = [{ topic: 'B', text: 'B mention' }];
+  const before = JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]);
   assert.equal(JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]), before);
   assert.equal(focuses, 0); assert.equal(c.warnings + c.notices, 0);
   h.reset();
@@ -357,6 +358,53 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   h.reset(); h.boot('s2'); h.reset(); h.boot('s1'); await tick();
   assert.equal(JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]), restored);
   assert.equal(focuses, 0);
+});
+
+test('pre-boot cancel while re-booting the same session waits for its draft and merges once', async () => {
+  const h = harness(), c = h.ctx;
+  c.ctext = { value: 'old draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {};
+  c.imgs = []; c.imgSeq = 0; c.chips = {}; c.chipOrder = [];
+  c.bmentions = []; c.bselections = []; c.closeRequests = []; c.wpicks = []; c.wconsoles = [];
+  c.cmdSel = null; c.MARKER = '\\[image:(\\d+)\\]';
+  c.marker = n => '[image:' + n + ']'; c.markerNums = () => ({});
+  c.allNums = () => ({}); c.attachSrc = name => name;
+  c.inlineEditor = () => null; c.splitSelectionText = text => ({ text, groups: [] });
+  c.putChip = chip => { c.chips[chip.id] = chip; c.chipOrder.push(chip.id); };
+  c.setItem = c.grow = c.shiftMentions = c.renderChips = c.syncMarkers = c.renderImgs = () => {};
+  c.validCloseRequests = c.validPicks = c.validConsoles = list => list || [];
+  h.run(source('dashboard-composer-input'));
+  h.run(source('dashboard-composer-restore'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.boot('s1');
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.reset(); c.ctext.value = ''; c.draftReady = null;
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  assert.equal(c.ctext.value, '', 'pre-boot success does not write into the cleared composer');
+  const loaded = deferred(); c.draftReady = loaded.promise;
+  h.boot('s1');
+  c.ctext.value = 'loaded A';
+  loaded.resolve(); await tick();
+  assert.equal(c.ctext.value, 'cancelled A\n\nloaded A');
+});
+
+test('cancel restore runs when draft readiness rejects without an unhandled rejection', async () => {
+  const h = harness(), c = h.ctx, restored = [];
+  c.ctext = { focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.boot('s1');
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.reset();
+  h.requests[0].resolve(response({ text: 'recover after rejection' })); await tick();
+  const rejected = deferred(); c.draftReady = rejected.promise;
+  h.boot('s1');
+  rejected.reject(new Error('draft load failed')); await tick();
+  assert.equal(restored[0][0].text, 'recover after rejection');
+  assert.equal(restored.length, 1);
 });
 
 test('current-session cancel still restores held content and focuses the composer', async () => {
