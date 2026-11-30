@@ -273,6 +273,9 @@
     var level = levelOf(ctx);
     var entry = ctx.byKey.get(LEVEL_KEY);
     var spec = ctx.specFor(LEVEL_KEY);
+    // Like every other settings card, the level card follows the panel's
+    // search term and filter chip (a non-matching search hides it).
+    if (!entry || !spec || !ctx.matches(entry, spec)) return null;
     var statusPill = ctx.el("span", "cs-pill" + (level === "off" ? "" : " ok"), levelText(ctx, level));
     statusPill.dataset.companionStatusPill = level;
     var group = makeGroup(ctx, "core", "i-power",
@@ -339,6 +342,14 @@
     return dim(group, level === "off");
   }
 
+  // stageResetVisible keeps the pre-level gating: the reset row is not a
+  // config key, so it shows only under the "all" filter and a matching search.
+  function stageResetVisible(ctx) {
+    return ctx.filter === "all" && (!ctx.searchTerm ||
+      [ctx.tr("js.settings.companion.stage_reset.label"), ctx.tr("js.settings.companion.stage_reset.description"), "reset", "size", "home"]
+        .join(" ").toLocaleLowerCase().includes(ctx.searchTerm));
+  }
+
   function renderStageReset(ctx) {
     var resetRow = ctx.el("article", "srow krow");
     resetRow.dataset.companionStageReset = "1";
@@ -375,6 +386,18 @@
   // and hourly cap still follow the director (enabled_when).
   function renderBodyGroup(ctx, level) {
     var avatar = level === "avatar";
+    var block = roleBlock(ctx, "body");
+    var bodyRows = [];
+    for (var key of BODY_KEYS) {
+      var entry = ctx.byKey.get(key);
+      var spec = ctx.specFor(key);
+      if (!entry || !spec || !ctx.matches(entry, spec)) continue;
+      var row = ctx.renderRow(entry, spec);
+      if (COUPLED_KEYS.has(key)) row.classList.add("cs-coupled");
+      bodyRows.push(row);
+    }
+    var showReset = stageResetVisible(ctx);
+    if (!block && !bodyRows.length && !showReset) return null;
     var right = ctx.el("div", "cs-group-head-right");
     var pill = ctx.el("span", "cs-pill " + (avatar ? "ok" : "official"),
       ctx.tr(avatar ? "js.settings.companion.body.active" : "js.settings.companion.body.avatar_only"));
@@ -388,18 +411,10 @@
 
     var inner = ctx.el("div", "cs-dim-block cs-body-rows");
     inner.dataset.companionBodyControls = "1";
-    var block = roleBlock(ctx, "body");
     if (block) inner.append(ctx.append(ctx.el("div", "cs-group-body cs-body-tier"), ...block));
     var rowsWrap = ctx.el("div", "cs-core-rows");
-    for (var key of BODY_KEYS) {
-      var entry = ctx.byKey.get(key);
-      var spec = ctx.specFor(key);
-      if (!entry || !spec || !ctx.matches(entry, spec)) continue;
-      var row = ctx.renderRow(entry, spec);
-      if (COUPLED_KEYS.has(key)) row.classList.add("cs-coupled");
-      rowsWrap.append(row);
-    }
-    rowsWrap.append(renderStageReset(ctx));
+    rowsWrap.append(...bodyRows);
+    if (showReset) rowsWrap.append(renderStageReset(ctx));
     inner.append(rowsWrap);
     group.append(dim(inner, !avatar));
     return group;

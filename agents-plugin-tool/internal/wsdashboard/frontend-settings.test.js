@@ -2505,10 +2505,34 @@ async function mountCompanionLevel(level, section = "companion") {
   }
   for (let i = 0; i < 4; i++) await flush();
   const group = id => content.querySelector(`[data-companion-group="${id}"]`);
-  return { content, sectionsNav, values, fetches, configWrites, group, flush };
+  return { content, sectionsNav, values, fetches, configWrites, group, flush, win, doc };
 }
 
 const settle = async h => { for (let i = 0; i < 4; i++) await h.flush(); };
+
+test("companion panel cards follow the ctx search term and filter like other settings cards", async () => {
+  const h = await mountCompanionLevel("messenger");
+  const entries = Object.entries(h.values).map(([key, value]) => ({ key, value, default: "", layers: [] }));
+  const el = (tag, cls, text) => { const n = h.doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== "") n.textContent = String(text); return n; };
+  const ctxFor = over => Object.assign({
+    section: "companion", el, append: (p, ...kids) => { p.append(...kids.filter(Boolean)); return p; },
+    button: (cls, text, fn) => { const b = el("button", cls, text); b.addEventListener("click", fn); return b; },
+    svgIcon: () => el("span", "icon"), tr: k => k, scope: "global", entries,
+    specFor: k => JSON.parse(read("dashboard-settings-catalog.json")).find(s => s.key === k),
+    editable: () => true, selected: e => e.value, renderRow: e => el("article", "srow", e.key),
+    renderKeyProvenance: () => ({ node: el("span", "prov"), drawer: null }), submitConfig: async () => {}, rerender() {},
+    notifyStageAction() {}
+  }, over);
+  const panel = over => h.win.WsSettingsCompanion.render(ctxFor(over));
+  assert.equal(panel({ matches: () => false, filter: "all", searchTerm: "zzz-no-match" }), null, "a search that matches nothing hides every companion card");
+  assert.equal(panel({ matches: () => false, filter: "overridden", searchTerm: "" }), null, "a non-all filter with no matching key hides every card, stage reset included");
+  const resetOnly = panel({ matches: () => false, filter: "all", searchTerm: "reset" });
+  assert.ok(resetOnly, "the stage reset row still answers its own search terms");
+  assert.equal(resetOnly.querySelector('[data-companion-group="core"]'), null, "the level card hides when its key does not match");
+  assert.ok(resetOnly.querySelector("[data-companion-stage-reset]"), "the Body card carries only the reset row");
+  const full = panel({ matches: () => true, filter: "all", searchTerm: "" });
+  assert.ok(full.querySelector('[data-companion-group="core"]') && full.querySelector("[data-companion-stage-reset]"), "unfiltered shows the level card and reset row");
+});
 
 test("companion level radio writes dashboard.companion_level and re-renders the tier cards", async () => {
   const h = await mountCompanionLevel("off");
