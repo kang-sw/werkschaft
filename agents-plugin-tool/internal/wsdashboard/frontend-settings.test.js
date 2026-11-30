@@ -172,8 +172,8 @@ test("companion labels are present in every supported locale", () => {
       assert.notEqual(table[key].trim(), "", `${locale} has an empty ${key}`);
     }
   }
-  assert.equal(readLocale("ko")[modeKeys[0]], "규칙");
-  assert.equal(readLocale("ko")[modeKeys[1]], "에이전트");
+  assert.match(readLocale("ko")[modeKeys[0]], /기본값/);
+  assert.match(readLocale("ko")[modeKeys[1]], /퍼페티어/);
 });
 
 test("settings panel includes all active companion keys and skips deprecated rows", () => {
@@ -498,7 +498,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   assert.equal(content.querySelector('[data-companion-level-choice="avatar"]').getAttribute("aria-checked"), "false");
   assert.equal(content.querySelector("[data-companion-body-controls]").dataset.dim, "1", "off dims the Body controls");
 
-  // 2. requires_companion_agent_director disables agent cooldown/hourly cap in rules mode and enables them in agent mode.
+  assert.ok(content.querySelector('[data-settings-option="agent"]'));
   const cooldownRow = content.querySelector('.krow[data-config-key="dashboard.companion_agent_cooldown_seconds"]');
   const capRow = content.querySelector('.krow[data-config-key="dashboard.companion_agent_hourly_cap"]');
   assert.equal(cooldownRow.querySelector("input").disabled, true, "cooldown disabled in rules mode");

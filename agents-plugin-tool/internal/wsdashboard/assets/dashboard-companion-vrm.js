@@ -113,6 +113,7 @@
     let ridObserver = null;
     let speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
     let lastSpeechSample = silentSample;
+    let speechMouthOnly = false;
     let listenersCancel = null;
 
     function safeIsSpeaking() {
@@ -127,7 +128,7 @@
     function sampleSpeechDriver(dt) {
       if (!speechDriver || typeof speechDriver.sample !== "function") {
         lastSpeechSample = silentSample;
-        exprCtrl.setSpeechSample(lastSpeechSample);
+        exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
         return;
       }
       try {
@@ -136,7 +137,7 @@
       } catch (_) {
         lastSpeechSample = silentSample;
       }
-      exprCtrl.setSpeechSample(lastSpeechSample);
+      exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
     }
 
     function bufferGesture(name) {
@@ -601,6 +602,7 @@
       isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive()); },
       setSpeechMouthDriver(driver) {
         try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
+        speechMouthOnly = false;
         lastSpeechSample = silentSample;
         exprCtrl.setSpeechSample(lastSpeechSample);
         if (driver == null) {
@@ -620,12 +622,14 @@
         if (!speechDriver) speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
         if (!speechDriver) return false;
         try { speechDriver.start?.(text, speechOpts); } catch (_) { return false; }
+        speechMouthOnly = speechOpts?.mouthOnly === true;
         const active = safeIsSpeaking();
         if (active) options.onSpeechStart?.();
         return active;
       },
       stopSpeech() {
         try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
+        speechMouthOnly = false;
         lastSpeechSample = silentSample;
         exprCtrl.setSpeechSample(lastSpeechSample);
         options.onSpeechStop?.();

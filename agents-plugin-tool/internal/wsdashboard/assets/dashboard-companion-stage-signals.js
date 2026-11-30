@@ -289,50 +289,56 @@
       }
     }
 
-    // command plays an agent-director command for the shown session over the
-    // rules engine until its TTL ends. Wildcard "*" targets the active shell
-    // companion regardless of focused session tab (used by phone/MCP tools).
+    function clearDialogue() {
+      if (!S.quipUntil) return;
+      S.quipUntil = 0;
+      S.quipCtrl?.hide?.();
+      S.rig?.stopSpeech?.();
+    }
+
+    function speak(text, ttl) {
+      if (!text || !S.rig || !S.vrmRailVisible || S.doc.hidden || S.rig.isContextLost?.()) return false;
+      const durationMs = Math.min(ttl, C.vrmSpeech?.estimateDurationMs?.(text) || ttl);
+      S.quipUntil = performance.now() + durationMs;
+      S.quipCtrl?.set(text);
+      S.rig.startSpeech?.(text, { durationMs, mouthOnly: true });
+      return true;
+    }
+
+    // Wildcard commands target the active shell companion.
     function command(payload) {
       if (!C.record(payload)) return false;
       if (payload.sessionId !== "*" && (!S.activeRid || payload.sessionId !== S.activeRid)) return false;
-      if (C.reflex && C.reflex.onCommand(payload) === false) return false;
-      const gesture = String(payload.gesture || "").trim().toLowerCase();
-      if (gesture === "phone_pickup" || gesture === "phone_typing") phoneWake();
+      if (C.reflex?.admitCommand(payload) === false) return false;
       const hasMood = C.record(payload.mood);
       if (hasMood) setMood(payload.mood);
-      if (!S.rig) {
-        // Buffer phone choreography until a rig mounts so pickup/putdown are
-        // never dropped while the pack loads.
-        if (typeof payload.gesture === "string" && payload.gesture.startsWith("phone_")) {
-          S.pendingPhoneGesture = payload.gesture;
-          return true;
-        }
-        return hasMood;
-      }
       const directed = C.directedCommand(payload, S.model, S.runner);
-      if (typeof payload.gesture === "string" && payload.gesture) {
-        S.rig.triggerGesture?.(payload.gesture);
-      }
-      const breakoutMode = payload.breakout === "bleed" || payload.breakout === "roam" ? payload.breakout : "";
-      let breakoutStarted = false;
-      if (breakoutMode && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
-        S.rig.triggerBreakout?.(breakoutMode, {
-          target: payload.breakout_target || payload.breakoutTarget || "",
-          reason: "directed-" + breakoutMode,
-          duration: Number.isFinite(payload.ttl_ms) && payload.ttl_ms > 0 ? payload.ttl_ms / 1000 : undefined
-        });
-        breakoutStarted = true;
-      }
-      if (!directed) {
-        if ((typeof payload.gesture === "string" && payload.gesture) || breakoutStarted || hasMood) {
-          deps.markVrmActivity();
-          deps.schedule();
-          return true;
+      const spoken = speak(directed?.quip, directed?.ttl);
+      const gesture = typeof payload.gesture === "string" ? payload.gesture.trim().toLowerCase() : "";
+      const visual = (directed?.beats.length || gesture) && S.runner.acceptsDirect();
+      if (visual) {
+        C.reflex?.applyCommand(payload);
+        if (gesture === "phone_pickup" || gesture === "phone_typing") phoneWake();
+        if (!S.rig) {
+          if (gesture.startsWith("phone_")) {
+            S.pendingPhoneGesture = gesture;
+            return true;
+          }
+          return hasMood;
         }
-        return false;
+        if (directed?.beats.length) {
+          S.runner.direct(directed.beats, S.now, directed.ttl, directed.id, directed.partial);
+        }
+        if (gesture) S.rig.triggerGesture?.(gesture);
+        if (directed?.breakout && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
+          S.rig.triggerBreakout?.(directed.breakout, {
+            target: directed.breakoutTarget,
+            reason: "directed-" + directed.breakout,
+            duration: Number.isFinite(payload.ttl_ms) && payload.ttl_ms > 0 ? directed.ttl / 1000 : undefined
+          });
+        }
       }
-      S.runner.direct(directed.beats, S.now, directed.ttl, directed.id);
-      S.viewBeat = null;
+      if (!visual && !spoken && !hasMood) return false;
       deps.markVrmActivity();
       deps.schedule();
       return true;
@@ -427,12 +433,7 @@
       S.marks = Object.create(null);
       S.runner.reset();
       S.pairs.clear();
-      if (S.lastQuipText) {
-        S.lastQuipPlaying = null;
-        S.lastQuipText = "";
-        S.quipCtrl?.hide?.();
-        S.rig?.stopSpeech?.();
-      }
+      clearDialogue();
       // Arriving at the alert's session answers the pill.
       if (S.alertCtrl?.current()?.rid === S.activeRid) S.alertCtrl.hide();
       S.viewBeat = null;
@@ -528,23 +529,6 @@
       const rawFx = S.rig.prop?.(propAction(next.fx), "fx");
       S.fx = rawFx?.data ? rawFx : { ...(rawFx || { drawable: false, draw() {} }), data: C.own(C.fxDefaults, propAction(next.fx)) };
       S.lastCount = null;
-      const nextQuip = typeof next.quip === "string" ? next.quip.trim() : "";
-      if (S.quipCtrl) { if (nextQuip) S.quipCtrl.set(nextQuip); else S.quipCtrl.hide(); }
-      if (nextQuip) {
-        const sameUtterance = !!(playing && playing === S.lastQuipPlaying && nextQuip === S.lastQuipText);
-        if (!sameUtterance) {
-          S.lastQuipPlaying = playing || null;
-          S.lastQuipText = nextQuip;
-          const beatMs = playing?.until !== undefined ? Math.max(0, playing.until - S.now) : (Number.isFinite(next.ms) ? next.ms : 0);
-          const estMs = C.vrmSpeech?.estimateDurationMs?.(nextQuip) || 0;
-          const durationMs = beatMs > 0 && estMs > 0 ? Math.min(estMs, beatMs) : (beatMs > 0 ? beatMs : undefined);
-          S.rig?.startSpeech?.(nextQuip, durationMs ? { durationMs } : undefined);
-        }
-      } else if (S.lastQuipText) {
-        S.lastQuipPlaying = null;
-        S.lastQuipText = "";
-        S.rig?.stopSpeech?.();
-      }
     }
 
     function effects(playing, progress, age) {
@@ -648,6 +632,7 @@
       observeRail,
       fire,
       setBeat,
+      clearDialogue,
       effects,
       look
     };

@@ -175,3 +175,16 @@ func TestCompanionBrainPromptHeadSurvivesEmbeddedMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestCompanionBrainHeadDescribesOptionalPuppeteer(t *testing.T) {
+	d := authFixture(t)
+	setCompanionConfig(d, CompanionConfig{Level: CompanionLevelAvatar, Director: "rules"})
+	head := d.CompanionBrainPromptHead("en")
+	if !strings.Contains(head, "built-in rules drive") || !strings.Contains(head, "When enabled, a separate lightweight Puppeteer") {
+		t.Fatal("Brain head must describe the rules and optional Puppeteer")
+	}
+	setCompanionConfig(d, CompanionConfig{Level: CompanionLevelAvatar, Director: "agent"})
+	if CompanionBrainPromptDrifted(head, d.CompanionBrainPromptHead("en")) {
+		t.Fatal("changing the Puppeteer setting changed the Brain head")
+	}
+}
