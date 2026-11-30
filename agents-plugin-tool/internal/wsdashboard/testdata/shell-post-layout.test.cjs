@@ -129,6 +129,13 @@ for (const mode of ['absent', false, true]) {
       winListeners.message.forEach(function (fn) { fn({ source: window.parent, origin: location.origin, data: { wsShell: "companion-gate", active: true } }); });
     `, ctx);
     assert.equal(ctx.relayStarts, 1, `compact=${String(mode)} honors companion-gate`);
+    const entry = float => vm.runInContext(`
+      winListeners.message.forEach(function (fn) { fn({ source: window.parent, origin: location.origin, data: { wsShell: "companion-entry", float: ${float} } }); });
+      root.hasAttribute("data-companion-entry-float");
+    `, ctx);
+    assert.equal(entry(true), true, `compact=${String(mode)}: companion-entry float sets the composer inset attribute`);
+    assert.equal(entry(true), true, 'a repeated float keeps it');
+    assert.equal(entry(false), false, 'float false clears it');
   }
 }
 

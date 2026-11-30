@@ -118,7 +118,7 @@
     return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadBadge, laptopHit, knockFxLayer, menu };
   }
 
-  function mount(config, mute, openSettings) {
+  function mount(config, mute, openSettings, onEntryPlace) {
     const doc = document, root = doc.documentElement, rail = doc.getElementById("rail");
     const cancel = new AbortController(), options = { signal: cancel.signal };
     let controls = null;
@@ -152,7 +152,8 @@
         window.WsCompanionMessenger?.toggle?.(button);
       },
       allowDock: () => !isVrm(),
-      vrmDocked: () => S.node.dataset.dock === "rail-slot"
+      vrmDocked: () => S.node.dataset.dock === "rail-slot",
+      onPlace: typeof onEntryPlace === "function" ? onEntryPlace : null
     }) || null;
 
     const S = {

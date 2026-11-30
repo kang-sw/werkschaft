@@ -18,6 +18,18 @@
   // frame: relay, focus, reflex); shCompanionHost is the messenger level's
   // Messenger-only host, which never sends companion-gate active.
   var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = "off";
+  // shCompanionFloat: the companion entry floats bottom-left (Mid, or a
+  // collapsed rail from 1100px), over where a session frame's composer
+  // starts; every frame hears it (companion-entry) and insets its composer.
+  // Any other place, level off, and teardown clear it.
+  var shCompanionFloat = false;
+  function shCompanionEntrySend(ent) { shSend(ent, "companion-entry", { float: shCompanionFloat }); }
+  function shCompanionEntryPlace(place) {
+    var float = place === "float";
+    if (float === shCompanionFloat) return;
+    shCompanionFloat = float;
+    shFrames.forEach(shCompanionEntrySend);
+  }
   function shCompanionTarget(ent, refreshed, switched) {
     if (!shCompanion || shCompanionFrame === ent && !refreshed) return;
     if (shCompanionFrame && shCompanionFrame !== ent) shSend(shCompanionFrame, "companion-gate", { active: false });
@@ -32,11 +44,13 @@
     shCompanionFrame = null;
     shCompanion.dispose();
     shCompanion = null;
+    shCompanionEntryPlace("hidden");
   }
   function shCompanionHostStop() {
     if (!shCompanionHost) return;
     shCompanionHost.dispose();
     shCompanionHost = null;
+    shCompanionEntryPlace("hidden");
   }
   function shCompanionSettings(opener) {
     shOpenSettings(new URL("/settings?section=companion", location.origin), opener);
@@ -53,7 +67,7 @@
     if (level !== "messenger") shCompanionHostStop();
     if (level === "messenger") {
       if (shCompanionHost) shCompanionHost.apply(config);
-      else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings);
+      else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings, shCompanionEntryPlace);
       return;
     }
     if (level !== "avatar" || shCompanionMuted) return;
@@ -62,7 +76,7 @@
       shCompanion = window.WsCompanion.mount(config, function () {
         shCompanionMuted = true;
         shCompanionStop();
-      }, shCompanionSettings);
+      }, shCompanionSettings, shCompanionEntryPlace);
       if (!shWant && shOn?.loaded) shCompanionTarget(shOn);
     }
   }
@@ -655,7 +669,9 @@
     }
   }
   // Private UI state only: no daemon protocol or persistence contract changes.
-  function shSettings(ent) { shSend(ent, "settings", { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion }); }
+  // shSettings also hands a frame the companion entry's float state, so a
+  // frame that (re)loads or comes back from the cache insets its composer.
+  function shSettings(ent) { shCompanionEntrySend(ent); shSend(ent, "settings", { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion }); }
   function shReload() {
     if (!shOn) return;
     shOn.loaded = false;

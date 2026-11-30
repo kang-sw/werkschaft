@@ -465,6 +465,11 @@
         if (typeof compact !== "undefined" && compact) return;
         if (m.active && !companionRelay) companionRelay = startCompanionRelay();
         else if (!m.active && companionRelay) { companionRelay.dispose(); companionRelay = null; }
+      } else if (m.wsShell === "companion-entry") {
+        // The shell's companion entry floats over the composer's lower-left
+        // corner: the composer insets its left edge clear of it (CSS).
+        if (m.float) root.setAttribute("data-companion-entry-float", "");
+        else root.removeAttribute("data-companion-entry-float");
       } else if (m.wsShell === "search") {
         // Open, do not toggle a hidden header button via a synthetic click.
         tkSearch();

@@ -108,6 +108,10 @@
 .dgrid.live > .tabbar { grid-area: tabbar; margin-bottom: 10px; }
 .dgrid.live > .convo { grid-area: convo; overflow: auto; contain: layout style; overflow-anchor: none; }
 .dgrid.live > .composer { grid-area: composer; margin-top: 10px; z-index: 6; }
+/* The shell's companion entry floats bottom-left (44px icon, 12px in) over the
+   composer's lower-left corner (companion-entry message): the composer's left
+   edge clears it by 44 + 8px, as the mockup's mid composer slot does. */
+:root[data-companion-entry-float]:not([data-compact="1"]) .dgrid.live > .composer { margin-left: 52px; }
 /* One shared release control for staged rendering, placement and heights.
    Fixed outside the board flow so the badge itself changes no reading geometry. */
 /* The board column anchors natively, scoped to the current card (dashboard-board.css); inner owned scrollers use manual anchoring (wbHistory.keep). */

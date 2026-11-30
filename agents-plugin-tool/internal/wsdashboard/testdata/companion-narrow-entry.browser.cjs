@@ -77,6 +77,10 @@ const [base, shots] = process.argv.slice(2);
         popupOpen: !!pop && !pop.classList.contains('is-closed') && pop.getAttribute('aria-hidden') !== 'true',
         brainSrc: pop?.querySelector('iframe.ws-cm-frame')?.getAttribute('src') || '',
         popupBox: pbox,
+        place: entry.closest('.ws-companion-entry')?.dataset.place || '',
+        // The companion-entry message: the frame insets its composer while the entry floats.
+        insetAttr: inner.documentElement.hasAttribute('data-companion-entry-float'),
+        composerMargin: (() => { const c = inner.querySelector('.composer'); return c ? getComputedStyle(c).marginLeft : ''; })(),
         guarded
       };
     });
@@ -87,6 +91,11 @@ const [base, shots] = process.argv.slice(2);
       assert.deepEqual(hit, [], label + ': the entry covers ' + hit.join(', '));
       assert.ok(p.guarded.some(g => g.name === 'composer') && p.guarded.some(g => g.name === 'send'),
         label + ': the composer and its send button were measured');
+    };
+    const assertInset = (p, label) => {
+      const float = p.place === 'float';
+      assert.equal(p.insetAttr, float, label + ': the frame composer inset follows the float place (' + p.place + ')');
+      assert.equal(p.composerMargin, float ? '52px' : '0px', label + ': composer margin-left');
     };
     const assertInside = (p, label) => {
       const b = p.entryBox;
@@ -133,6 +142,8 @@ const [base, shots] = process.argv.slice(2);
     assert.ok(narrow.entryBox.width >= 32 && narrow.entryBox.height >= 32, 'entry is a usable tap target');
     assertInside(narrow, '1280x800');
     assertClear(narrow, '1280x800');
+    assert.equal(narrow.place, 'float', '1280x800: the entry floats');
+    assertInset(narrow, '1280x800');
     assert.ok(narrow.label, 'entry has a localized label');
     assert.equal(narrow.popupOpen, false);
     await shot('narrow-entry-closed');
@@ -153,6 +164,8 @@ const [base, shots] = process.argv.slice(2);
       assert.ok(p.entryBox.width >= 32 && p.entryBox.height >= 32, label + ': entry is a usable tap target');
       assertInside(p, label);
       assertClear(p, label);
+      assert.equal(p.place, 'top', label + ': the entry sits top-right');
+      assertInset(p, label);
       await assertReachable(label);
       await shot('narrow-entry-' + label + '-closed');
       small[label] = { entryBox: p.entryBox, popupBox: (await openAndClose(label, p)).popupBox };
@@ -168,6 +181,8 @@ const [base, shots] = process.argv.slice(2);
     assert.equal(wide.entryDisplay, 'grid', 'narrow entry stays on a wide viewport with no VRM docked');
     assertInside(wide, '1680x900 no VRM');
     assertClear(wide, '1680x900 no VRM');
+    assert.equal(wide.place, 'rail', '1680x900 no VRM: the entry rides the rail footer');
+    assertInset(wide, '1680x900 no VRM');
     await assertReachable('1680x900 no VRM');
     await page.evaluate(() => document.documentElement.setAttribute('data-rail-collapsed', 'true'));
     await page.waitForTimeout(300);
@@ -175,6 +190,8 @@ const [base, shots] = process.argv.slice(2);
     assert.equal(collapsed.entryDisplay, 'grid', '1680x900 collapsed rail: entry is visible');
     assertInside(collapsed, '1680x900 collapsed');
     assertClear(collapsed, '1680x900 collapsed');
+    assert.equal(collapsed.place, 'float', '1680x900 collapsed: the entry floats');
+    assertInset(collapsed, '1680x900 collapsed');
     await assertReachable('1680x900 collapsed');
     await shot('narrow-entry-1680-collapsed');
     await openAndClose('1680x900 collapsed', collapsed);

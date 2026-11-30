@@ -75,7 +75,8 @@
 
   // messengerEntry(o) -> entry. o: { doc, signal, onToggle(button),
   // openSettings(opener) | null, allowDock() (may claim the rail slot),
-  // vrmDocked() (a docked VRM body is the trigger: stand down) }.
+  // vrmDocked() (a docked VRM body is the trigger: stand down),
+  // onPlace(place) (each place change, and "hidden" once on dispose) }.
   function messengerEntry(o) {
     const doc = o.doc || document, win = window, root = doc.documentElement;
     const allowDock = o.allowDock || (() => true);
@@ -265,18 +266,26 @@
         release();
         disposed = true;
         box.remove();
+        if (place !== "hidden") {
+          place = "hidden";
+          o.onPlace?.("hidden");
+        }
       }
     };
   }
 
-  function mountMessengerHost(config, openSettings) {
+  // mountMessengerHost(config, openSettings, onEntryPlace): onEntryPlace
+  // hears the entry's place (the shell insets the session composer while it
+  // floats).
+  function mountMessengerHost(config, openSettings, onEntryPlace) {
     const M = window.WsCompanionMessenger;
     const cancel = new AbortController();
     const entry = messengerEntry({
       doc: document,
       signal: cancel.signal,
       openSettings: typeof openSettings === "function" ? openSettings : null,
-      onToggle(button) { M?.toggle?.(button); }
+      onToggle(button) { M?.toggle?.(button); },
+      onPlace: typeof onEntryPlace === "function" ? onEntryPlace : null
     });
     entry.refresh();
     if (M && typeof M.mount === "function") {

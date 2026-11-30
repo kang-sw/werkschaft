@@ -255,13 +255,14 @@ function shellGate(C) {
   assert.ok(start > 0 && end > start, "dashboard-shell-host.js companion gate block found");
   const log = [];
   const sends = [];
+  const entrySends = [];
   const live = { stage: null, host: null };
   const win = {
     WsCompanion: {
       levelOf: C.levelOf,
-      mount(config, mute, openSettings) {
+      mount(config, mute, openSettings, onEntryPlace) {
         const handle = {
-          kind: "stage", config, disposed: false, mute, openSettings,
+          kind: "stage", config, disposed: false, mute, openSettings, onEntryPlace,
           apply(next) { log.push("stage.apply"); handle.config = next; },
           reset() {}, trackFrame() {},
           dispose() { handle.disposed = true; log.push("stage.dispose"); if (live.stage === handle) live.stage = null; }
@@ -270,9 +271,9 @@ function shellGate(C) {
         live.stage = handle;
         return handle;
       },
-      mountMessengerHost(config, openSettings) {
+      mountMessengerHost(config, openSettings, onEntryPlace) {
         const handle = {
-          kind: "host", config, disposed: false, openSettings,
+          kind: "host", config, disposed: false, openSettings, onEntryPlace,
           apply(next) { log.push("host.apply"); handle.config = next; },
           dispose() { handle.disposed = true; log.push("host.dispose"); if (live.host === handle) live.host = null; }
         };
@@ -287,14 +288,23 @@ function shellGate(C) {
     window: win, URL, location: { origin: "http://127.0.0.1:41234" },
     shOpenSettings(url, opener) { settingsOpened.push([String(url), opener]); }
   });
-  const frame = { loaded: true, f: { rid: "r1" }, el: {} };
-  vm.runInContext(`var shWant = null, shOn = null;
-function shSend(ent, kind, m) { __send(kind, m && m.active); }
+  const frame = { loaded: true, f: { rid: "r1" }, el: {}, name: "shown" };
+  const cached = { loaded: true, f: { rid: "r2" }, el: {}, name: "cached" };
+  vm.runInContext(`var shWant = null, shOn = null, shFrames = [__frame, __cached];
+function shSend(ent, kind, m) {
+  if (kind === "companion-entry") __entry(ent.name, m.float);
+  else __send(kind, m && m.active);
+}
 ${src.slice(start, end)}
 window.__configure = shCompanionConfigure;
 window.__target = shCompanionTarget;
-window.__show = function (ent) { shOn = ent; };`, Object.assign(context, { __send: (kind, active) => sends.push([kind, active]) }));
-  return { configure: win.__configure, target: win.__target, show: win.__show, log, sends, live, frame, settingsOpened };
+window.__show = function (ent) { shOn = ent; };
+window.__entrySend = shCompanionEntrySend;`, Object.assign(context, {
+    __send: (kind, active) => sends.push([kind, active]),
+    __entry: (name, float) => entrySends.push([name, float]),
+    __frame: frame, __cached: cached
+  }));
+  return { configure: win.__configure, target: win.__target, show: win.__show, entrySend: win.__entrySend, log, sends, entrySends, live, frame, cached, settingsOpened };
 }
 
 test("shCompanionConfigure: off mounts nothing, messenger mounts the host only, avatar the stage; frames stay gated off below avatar", () => {
@@ -338,6 +348,38 @@ test("shCompanionConfigure: off mounts nothing, messenger mounts the host only, 
   g.configure({ level: "off", enabled: false });
   assert.deepEqual(g.log.slice(8), ["stage.dispose"]);
   assert.deepEqual(g.sends.at(-1), ["companion-gate", false]);
+});
+
+test("companion-entry: every frame hears float while the entry floats, and the flag clears on any other place, level off and teardown", () => {
+  const { C } = loadHost();
+  const g = shellGate(C);
+  g.configure({ level: "messenger", enabled: true });
+  const report = g.live.host.onEntryPlace;
+  assert.equal(typeof report, "function", "the messenger host hears the entry's place");
+  report("rail");
+  assert.deepEqual(g.entrySends, [], "the docked rail place never insets the composer");
+  report("float");
+  assert.deepEqual(g.entrySends, [["shown", true], ["cached", true]], "float tells every frame, shown and cached");
+  report("float");
+  assert.equal(g.entrySends.length, 2, "an unchanged place sends nothing");
+  report("top");
+  assert.deepEqual(g.entrySends.slice(2), [["shown", false], ["cached", false]], "the <1100px top-right place clears it");
+  report("float");
+  g.entrySend(g.frame);
+  assert.deepEqual(g.entrySends.at(-1), ["shown", true], "a frame's settings handshake carries the current state");
+  g.configure({ level: "off", enabled: false });
+  assert.deepEqual(g.entrySends.slice(-2), [["shown", false], ["cached", false]], "level off clears it");
+
+  g.configure({ level: "avatar", enabled: true, pack: "fox" });
+  const stageReport = g.live.stage.onEntryPlace;
+  assert.equal(typeof stageReport, "function", "the avatar stage's entry reports too");
+  stageReport("float");
+  assert.deepEqual(g.entrySends.slice(-2), [["shown", true], ["cached", true]]);
+  stageReport("hidden");
+  assert.deepEqual(g.entrySends.slice(-2), [["shown", false], ["cached", false]], "a docked VRM body hides the entry and clears it");
+  stageReport("float");
+  g.configure({ level: "messenger", enabled: true });
+  assert.deepEqual(g.entrySends.slice(-2), [["shown", false], ["cached", false]], "the stage's teardown clears it");
 });
 
 test("shCompanionConfigure: a muted avatar stage stays down until the level changes", () => {
@@ -442,7 +484,8 @@ test("messenger host entry places: rail footer when the rail is docked, float wh
   const media = mediaFixture({ wide: true });
   const h = loadHost({ width: 1680, height: 960, media });
   const { rail, slot } = railFixture(h.doc);
-  const host = h.C.mountMessengerHost({ level: "messenger", enabled: true }, () => {});
+  const places = [];
+  const host = h.C.mountMessengerHost({ level: "messenger", enabled: true }, () => {}, place => places.push(place));
   const box = h.doc.body.all().concat(rail.all()).find(el => el.className === "ws-companion-entry");
   assert.equal(box.dataset.place, "rail", ">=1600px with an expanded rail: the rail footer");
   assert.equal(box.parentNode, slot, "the entry rides #rail-companion-slot");
@@ -489,7 +532,12 @@ test("messenger host entry places: rail footer when the rail is docked, float wh
 
   media.set({ wide: true, narrow: false });
   assert.equal(box.dataset.place, "rail");
+  assert.deepEqual(places, ["rail", "float", "rail", "top", "rail"], "the shell hears each place change once");
+  h.doc.documentElement.setAttribute("data-rail-collapsed", "true");
+  h.mutate();
   host.dispose();
+  assert.deepEqual(places.slice(5), ["float", "hidden"], "dispose reports hidden once, clearing the shell's float flag");
+  h.doc.documentElement.removeAttribute("data-rail-collapsed");
   assert.equal(slot.hidden, true, "dispose releases the slot");
   assert.equal(rail.dataset.companionDock, undefined);
   assert.equal(slot.children.length, 0, "and leaves no entry DOM behind");
