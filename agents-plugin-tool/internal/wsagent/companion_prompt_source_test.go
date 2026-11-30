@@ -10,6 +10,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
+func withLeadSplit(base string) string {
+	const split = "Place <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
+	return strings.TrimRight(base, "\n") + "\n\n" + split + "\n"
+}
+
 type fakePromptSource struct {
 	mu         sync.Mutex
 	head       string
@@ -76,7 +81,7 @@ func TestComposeLeadInstructionsPutsBrainPersonaBeforeManual(t *testing.T) {
 	if strings.Contains(string(raw), "## Companion Brain Role") {
 		t.Fatalf("a non-companion-work lead must not carry the Brain persona:\n%s", raw)
 	}
-	if !strings.Contains(string(raw), "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks.\n") {
+	if !strings.HasSuffix(string(raw), withLeadSplit("# Manual")) {
 		t.Fatal("hosted Lead instructions lack the reply split guidance")
 	}
 	if got := combineLeadManualAndAddendum("# Manual", "## Persona"); got != "## Persona\n\n# Manual" {

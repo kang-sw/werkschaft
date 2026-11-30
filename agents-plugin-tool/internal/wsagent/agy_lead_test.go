@@ -509,9 +509,9 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 					t.Fatalf("cutover %v, unexpected polling guidance %q: %q", tc.cutover, gone, text)
 				}
 			}
-			got, want := strings.TrimRight(text, "\n"), strings.TrimRight(base, "\n")
+			got, want := strings.TrimRight(text, "\n"), strings.TrimSuffix(withLeadSplit(base), "\n")
 			if tc.cutover {
-				want = strings.TrimRight(base, "\n") + "\n\n" + agyExecCutoverInstruction
+				want += "\n\n" + agyExecCutoverInstruction
 			}
 			if tc.cutover && !strings.HasSuffix(text, "\n") {
 				t.Fatalf("the appended rule ends the prompt with a newline: %q", text)

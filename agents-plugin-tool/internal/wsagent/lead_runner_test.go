@@ -243,7 +243,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 		text := appendedPrompt(t, argv)
 		if !strings.HasPrefix(text, leadKeySentence(key)+"The workflow manual below is binding") ||
 			!strings.Contains(text, "Use the session state delivered with your first turn or in a `## Hosted Session Restore` bundle: it already carries fresh `## Session State` after compaction or daemon restart") ||
-			!strings.HasSuffix(text, ".\n\n# Workflow Manual\n\n## Session Key\nrendered\n") || strings.Contains(text, "\n## Session State") {
+			!strings.HasSuffix(text, withLeadSplit(".\n\n# Workflow Manual\n\n## Session Key\nrendered")) || strings.Contains(text, "\n## Session State") {
 			t.Fatalf("the appended prompt is not the key sentence and the manual:\n%s", text)
 		}
 	}
@@ -289,10 +289,8 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	}
 }
 
-// TestLeadPromptWithoutAManualKeepsTheKeySentence: a lead whose manual
-// does not render (the render fails, or renders nothing) starts with its
-// key sentence and the call to fetch the manual, and the failure is
-// logged, not a launch error.
+// A failed or blank manual render keeps the key, fetch fallback and split
+// guidance. A render error is logged while launch proceeds.
 func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
 	for name, manual := range map[string]*leadManualRender{
 		"error": {text: "partial", err: errors.New("manual render broke")},
@@ -303,8 +301,8 @@ func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
 			h.opts.LeadManual = manual.render
 			h.start()
 			id, holder := h.runLead("one")
-			if text := appendedPrompt(t, h.holders.spawned(holder).Argv); text != leadKeySentence(h.record(id).WSKey)+leadManualOnly {
-				t.Fatalf("the appended prompt is not the key sentence alone:\n%s", text)
+			if text := appendedPrompt(t, h.holders.spawned(holder).Argv); text != withLeadSplit(leadKeySentence(h.record(id).WSKey)+leadManualOnly) {
+				t.Fatalf("expected key, manual fallback and split guidance:\n%s", text)
 			}
 			if st := h.state(id); !st.Process || st.Error != "" {
 				t.Fatalf("a manual that did not render is no launch error: %+v", st)
