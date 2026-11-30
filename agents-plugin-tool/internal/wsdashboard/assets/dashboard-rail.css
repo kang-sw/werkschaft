@@ -111,6 +111,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wthd .br { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .wthd .gs { margin-left: auto; font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rail .wthd .rpwt { order: 1; margin-left: auto; }
 .rail .wsbody > .rsessions { margin-top: 4px; }
 /* the hierarchy reads in three columns: the workspace icon at 12px, the
    branch icon at 28px with the worktree's guide line under it, and the
