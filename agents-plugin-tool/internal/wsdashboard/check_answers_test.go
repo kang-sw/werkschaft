@@ -11,6 +11,10 @@ import (
 // board's row, pressing its x. The cases execute under node when it is
 // installed.
 func TestBoardSwapCarriesACheckRowsAnswer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

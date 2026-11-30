@@ -373,6 +373,10 @@ func permissionLegacyWriterPackage(t *testing.T, source string) string {
 }
 
 func TestPermissionSidecarOldWriteNewReopen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	source := `package permissionlegacy
 import (
  "bytes"

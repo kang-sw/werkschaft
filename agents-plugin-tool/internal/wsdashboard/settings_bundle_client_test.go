@@ -3,18 +3,34 @@ package wsdashboard
 import "testing"
 
 func TestFrontendSettingsBundle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "frontend-settings-bundle.test.js")
 }
 
 func TestTierRoutingModel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/tier-routing-model.test.cjs")
 }
 
 func TestTierRoutingUI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/tier-routing-ui.test.cjs")
 }
 
 func TestFrontendSettingsNav(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "frontend-settings-nav.test.js")
 }
 

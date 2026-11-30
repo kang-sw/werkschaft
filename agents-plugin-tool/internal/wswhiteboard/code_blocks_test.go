@@ -51,6 +51,10 @@ func TestCodeBlocksScriptReachesEveryPageAndFrame(t *testing.T) {
 // page's language, and a board bound later (wbBindBoard) is wired too, with
 // the English fallback where the page has no wsT.
 func TestCodeBlocksGetNumbersAndCopyUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; code block cases not executed")

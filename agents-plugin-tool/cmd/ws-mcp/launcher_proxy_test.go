@@ -122,6 +122,10 @@ func launcherTestPlugin(t *testing.T, bin string) (launcher string, env []string
 // commands connect to an existing daemon and do not bootstrap one themselves.
 func startLauncherTestDaemon(t *testing.T, bin string, env []string, cache, cwd string) wsdashboard.Endpoint {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command(bin, "daemon-start")
 	cmd.Env, cmd.Dir = env, cwd
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -185,6 +189,10 @@ func (l *lockedBuffer) String() string {
 
 func startLauncher(t *testing.T, launcher, dir string, env []string, args ...string) *launcherClient {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command("python3", append([]string{launcher}, args...)...)
 	cmd.Env = env
 	cmd.Dir = dir
@@ -261,6 +269,10 @@ func (c *launcherClient) notify(method string) {
 }
 
 func TestLauncherServesThroughTheDaemonItStartsFromTheStagedCopy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	launcher, env, cache, cwd := launcherTestPlugin(t, bin)
 	client := startLauncher(t, launcher, cwd, env, "serve", "--stdio")
@@ -394,6 +406,10 @@ func toolText(t *testing.T, resp map[string]any) string {
 }
 
 func TestLauncherRunsMailboxWaitThroughTheDaemonLikeTheDirectCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	launcher, env, cache, cwd := launcherTestPlugin(t, bin)
 
@@ -456,6 +472,10 @@ func TestLauncherRunsMailboxWaitThroughTheDaemonLikeTheDirectCLI(t *testing.T) {
 }
 
 func TestLauncherDaemonStartMinorFloorRefusalAndBelowFloorRollback(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	launcher, env, cache, cwd := launcherTestPlugin(t, bin)
 	dir, err := wsdashboard.Dir(cache)

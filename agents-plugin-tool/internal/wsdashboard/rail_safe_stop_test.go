@@ -134,6 +134,10 @@ func TestRailSafeStopRowAndMarkup(t *testing.T) {
 }
 
 func TestHoldConfirmClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run node --test testdata/hold-confirm.test.cjs locally")

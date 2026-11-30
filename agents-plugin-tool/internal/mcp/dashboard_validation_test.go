@@ -14,6 +14,10 @@ import (
 // time, not these cache clocks.
 func waitForDashboardValidation(t *testing.T) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	time.Sleep(time.Second + 100*time.Millisecond)
 }
 
@@ -22,5 +26,9 @@ func waitForDashboardValidation(t *testing.T) {
 // presentation files (record parts, snapshots) that receive no daemon signal.
 func waitForFileCacheValidation(t *testing.T) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	time.Sleep(5*time.Second + 100*time.Millisecond)
 }

@@ -9,6 +9,10 @@ import (
 )
 
 func TestFreshSessionLoadClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run node --test testdata/session-load.test.cjs locally")
@@ -23,6 +27,10 @@ func TestFreshSessionLoadClient(t *testing.T) {
 // TestSessionViewBoardAnchorClient pins the session-switch save of the board
 // anchor: one forced layout, no read inside a content-visibility-skipped part.
 func TestSessionViewBoardAnchorClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run node --test testdata/session-view-anchors.test.cjs locally")

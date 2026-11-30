@@ -17,6 +17,10 @@ import (
 // every path becomes one pasteboard item holding a public.file-url, spaces
 // and non-ASCII percent-encoded, in order.
 func TestDarwinClipboardWritesFileURLs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if _, err := exec.LookPath("osascript"); err != nil {
 		t.Skip("osascript is not installed")
 	}

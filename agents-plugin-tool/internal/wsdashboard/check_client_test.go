@@ -74,6 +74,10 @@ function q(sel, el) { return (el || PAGE).querySelectorAll(sel); }
 // and marks it sent or held. The cases execute under node when it is
 // installed.
 func TestCheckRowClientPaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

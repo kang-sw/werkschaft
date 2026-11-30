@@ -24,6 +24,10 @@ func whiteboardBridgeFunctions(t *testing.T, js string, names ...string) string 
 }
 
 func TestBoardEntryFrameBridgeStaysNarrow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +137,10 @@ process.stdout.write(bad.join("\n"));`)
 }
 
 func TestBoardEntryDocFrameKeyEnvelope(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := os.ReadFile("../wswhiteboard/assets/doc-frame.js")
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +173,10 @@ process.stdout.write(bad.join("\n"));`)
 }
 
 func TestBoardEntryFrameHeightsAreIndependent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +196,10 @@ process.stdout.write(bad.join("\n"));`)
 }
 
 func TestBoardHistorySnapshotIncludesPinnedTopics(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +216,10 @@ process.stdout.write(bad.join("\n"));`)
 }
 
 func TestBoardHistoryClosedPagingSkipsMaterializedTopics(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +242,10 @@ process.stdout.write(bad.join("\n"));`)
 }
 
 func TestBoardHistoryHooksSurroundSSESwap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

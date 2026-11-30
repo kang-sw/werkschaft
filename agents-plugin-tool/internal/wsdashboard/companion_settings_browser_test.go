@@ -20,6 +20,10 @@ import (
 // and a directed command with its quip, on the real shell page in Chromium.
 // WS_COMPANION_SHOTS (absolute) keeps the captures.
 func TestCompanionSettingsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runCompanionBrowser(t, "testdata/companion-settings.browser.cjs", "")
 }
 
@@ -28,6 +32,10 @@ func TestCompanionSettingsBrowser(t *testing.T) {
 // inline 2-step pack delete, and authoring links. The configured user source
 // is never fetched.
 func TestCompanionSourcesBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runCompanionBrowser(t, "testdata/companion-sources.browser.cjs", companionBrowserSource)
 }
 
@@ -37,6 +45,10 @@ func TestCompanionSourcesBrowser(t *testing.T) {
 // settings handoff. When WS_COMPANION_QA_SHOTS (absolute) is set, captures the
 // high-DPI QA screenshots, Dark and Light for each level state.
 func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -92,6 +104,10 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 // legacy 2D controls, and the legacy 2D files on disk are never deleted.
 // When WS_COMPANION_EMPTY_QA_SHOTS (absolute) is set, captures 2x QA shots.
 func TestCompanionEmptyStateBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -346,6 +362,10 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 }
 
 func runCompanionBrowser(t *testing.T, script, sources string) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

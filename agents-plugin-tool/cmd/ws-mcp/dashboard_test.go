@@ -99,6 +99,10 @@ func TestStartDashboardPassesTheBuildTimeAsTheDaemonFlag(t *testing.T) {
 // buildDashboardTestBin builds ws-mcp, optionally stamping another version.
 func buildDashboardTestBin(t *testing.T, stampVersion string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if stampVersion == "" {
 		return buildDashboardTestBinLD(t, "")
 	}
@@ -108,6 +112,10 @@ func buildDashboardTestBin(t *testing.T, stampVersion string) string {
 // buildDashboardTestBinLD builds the binary with ldflags (empty for none).
 func buildDashboardTestBinLD(t *testing.T, ldflags string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	args := []string{"build", "-o", bin}
 	if ldflags != "" {
@@ -219,6 +227,10 @@ func waitExit(t *testing.T, cmd *exec.Cmd, deadline time.Duration) error {
 }
 
 func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	env, dir := dashboardTestEnv(t)
 
@@ -259,6 +271,10 @@ func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.
 // tracker root yet (a first run), so a ws-mcp's pre-read check leaves the
 // network to it; shutdown releases it.
 func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	env, dir := dashboardTestEnv(t)
 	var configHome string
@@ -356,6 +372,10 @@ func writeDashboardTestManifest(t *testing.T, enabled bool) string {
 // the serve.
 func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec.Cmd, io.WriteCloser) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	serve := exec.Command(bin, "serve", "--stdio", "--root", t.TempDir())
 	serve.Env = env
 	serve.Stderr = stderr
@@ -400,6 +420,10 @@ func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec
 // tools at once, asks the older daemon to stop, and starts a detached daemon
 // that writes its endpoint file and keeps serving after the serve exits.
 func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	oldBin := buildDashboardTestBin(t, "0.0.1")
 	newBin := buildDashboardTestBin(t, "")
 	env, dir := dashboardTestEnv(t)
@@ -439,6 +463,10 @@ func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
 // and an older or equal-mtime binary with a different hash keeps the newer
 // build running without ping-pong.
 func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	oldBin := buildDashboardTestBinLD(t, "-X main.sourceCommit=older-build")
 	newBin := buildDashboardTestBin(t, "")
 	hourAgo := time.Now().Add(-time.Hour)
@@ -506,6 +534,10 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 // TestServeAnswersToolsWithoutADaemon: serve's MCP tools answer normally when
 // the dashboard is off, its manifest is missing, or the daemon cannot start.
 func TestServeAnswersToolsWithoutADaemon(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	claudeManifest, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin", "config-manifest.json"))
 	if err != nil {
@@ -550,6 +582,10 @@ func TestServeAnswersToolsWithoutADaemon(t *testing.T) {
 // mtimes differ; replacing on mtime alone drained every session each time
 // another harness started.
 func TestServeKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	newBin := buildDashboardTestBin(t, "")
 	oldBin := filepath.Join(t.TempDir(), filepath.Base(newBin))
 	data, err := os.ReadFile(newBin)

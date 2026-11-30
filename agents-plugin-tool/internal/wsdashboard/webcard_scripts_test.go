@@ -14,6 +14,10 @@ import (
 // (webcard.js: the host's message filter, picks and console blocks, the
 // re-registration, the localhost link predicate) against a fake DOM.
 func TestWebCardScripts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/webinject.test.cjs, testdata/webframe.test.cjs, and testdata/webcard.test.cjs locally")
@@ -27,6 +31,10 @@ func TestWebCardScripts(t *testing.T) {
 }
 
 func TestWebCardPopoverFitsPositionedSlot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "webcard.js")
 	place := regexp.MustCompile(`(?s)\n  function placePop\(\) \{.*?\n  \}\n`).FindString(js)
 	if place == "" {

@@ -19,6 +19,10 @@ import (
 // confirmation while a copy confirms. WS_CHAT_ACTIONS_SHOTS, when set to a
 // directory, also receives the design mockup's states as dark screenshots.
 func TestChatBlockActionsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
 	}

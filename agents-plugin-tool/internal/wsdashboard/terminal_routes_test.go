@@ -379,6 +379,10 @@ func termTestShell() terminalShell {
 
 func termHoldersDir(t *testing.T) (dir, python string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("the test shell is /bin/sh")
 	}
@@ -595,6 +599,10 @@ func head(seqs []uint64, n int) []uint64 {
 // reaches the PTY, the shell's exit arrives with its status, the list
 // reports all of it, and close ends the holder and tells the viewer.
 func TestTerminalRoundTripsInputOutputResizeAndExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 	f := startTermFixture(t, holdersDir, python, 0)
 	work := wstestutil.CanonicalTempDir(t)
@@ -685,6 +693,10 @@ func TestTerminalRoundTripsInputOutputResizeAndExit(t *testing.T) {
 // asked for (everything, or the one after its last), and a viewer already
 // there takes no record twice while the stream replays for the other.
 func TestTerminalLateJoinerReplaysFromItsOwnSequence(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 	f := startTermFixture(t, holdersDir, python, 0)
 	info := f.create(t, `{}`)
@@ -744,6 +756,10 @@ func TestTerminalLateJoinerReplaysFromItsOwnSequence(t *testing.T) {
 // ring meanwhile and then takes the rest in order, and a page that asks for
 // everything starts at the ring's first record without being told of a gap.
 func TestTerminalSurvivesADaemonRestartAndReportsAGap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 	f1 := startTermFixture(t, holdersDir, python, 2048)
 	info := f1.create(t, `{}`)
@@ -812,6 +828,10 @@ func TestTerminalSurvivesADaemonRestartAndReportsAGap(t *testing.T) {
 // sent is the PTY's; after that only the active viewer's size counts, and
 // typing or focusing makes a viewer active and applies the size it sent.
 func TestTerminalTakesTheSizeOfTheViewerThatLastTypedOrFocused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 	f := startTermFixture(t, holdersDir, python, 0)
 	info := f.create(t, `{}`)
@@ -918,6 +938,10 @@ func TestTerminalRoutesWaitForTheFirstScan(t *testing.T) {
 // longer upgrades (503 while the manager still lists the holder, 404 once
 // it has forgotten it).
 func TestTerminalViewerLearnsOfALostHolder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 	f := startTermFixture(t, holdersDir, python, 0)
 	info := f.create(t, `{}`)

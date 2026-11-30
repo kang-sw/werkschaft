@@ -242,6 +242,10 @@ func TestLegacyContentClearAndEmptyEdit(t *testing.T) {
 // A new alias's own trailing Content event is not evidence of a distinct
 // old Body mutation. An old id-only repost needs no extra import in these cases.
 func TestLegacyContentOldIDAfterNewAlias(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	binary := buildPanelV050Writer(t)
 	for _, tc := range []struct{ name, command string }{
 		{"edit", `<wb:edit><wb:old>new</wb:old><wb:new>edited</wb:new></wb:edit>`},
@@ -276,6 +280,10 @@ func TestLegacyContentOldIDAfterNewAlias(t *testing.T) {
 }
 
 func TestLegacyContentThroughV050Writer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	binary := buildPanelV050Writer(t)
 	t.Run("existing-schema2-migration-and-recovery", func(t *testing.T) {
 		for _, stage := range []string{"committed", "intent", "log-partial"} {

@@ -43,6 +43,10 @@ func hostedTestProcessEnded(pid int) bool {
 // shell and the children it started in the background, not only the
 // direct child.
 func TestHostedExecStopEndsTheJobsProcessGroup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	text, isErr := fx.call("exec.shell", map[string]any{"cmd": "sleep 30 & sleep 30 & wait", "async": true})
 	if isErr {
@@ -78,6 +82,10 @@ func TestHostedExecStopEndsTheJobsProcessGroup(t *testing.T) {
 // the job's process group (setsid) is not ended by exec.stop; the test ends
 // it itself.
 func TestHostedExecDetachedProcessIsOutsideTheGuarantee(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Fatalf("python3: %v", err)
 	}

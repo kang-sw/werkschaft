@@ -22,6 +22,10 @@ import (
 // Optional WS_RIG_STUDIO_QA_SHOTS (absolute dir) saves real-VRM visual QA PNGs
 // and requires WS_VRM0_SAMPLE and WS_VRM1_SAMPLE to point to real VRM files.
 func TestCompanionRigStudioBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

@@ -145,6 +145,10 @@ func TestIdeShellPhase2AssetsAndUnframedFallback(t *testing.T) {
 // TestIdeShellPhase2BottomBarJS verifies WsRail.botFit compact step-down and
 // upward viewport-clamped popover placement for #shell-bottom anchors.
 func TestIdeShellPhase2BottomBarJS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	railJS, _ := json.Marshal(mustAsset(t, "rail.js"))
 	popJS, _ := json.Marshal(mustAsset(t, "dashboard-rail-popovers.js"))
 	runNode(t, "phase 2 bottom bar fit and upward popover placement", "var RAIL_JS = "+string(railJS)+", POP_JS = "+string(popJS)+";\n"+`
@@ -245,6 +249,10 @@ process.stdout.write(bad.join("\n"));
 // keyboard resize, double-click reset, collapse/expand, and shell-to-frame
 // rail-layout message validation and application.
 func TestIdeShellRailSplitterAndSync(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	ideJS, _ := json.Marshal(mustAsset(t, "dashboard-ide-shell.js"))
 	shellJS, _ := json.Marshal(mustAsset(t, "shell.js"))
 	runNode(t, "ide shell splitter and rail-layout sync", "var IDE_JS = "+string(ideJS)+", SHELL_JS = "+string(shellJS)+";\n"+`
@@ -382,6 +390,10 @@ process.stdout.write(bad.join("\n"));
 // conditional telemetry, Phase 2 minor polishes (#memo-pad clearance and #talert
 // narrow cap), and WsRail.topOver support for .top-left.
 func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	css := mustAsset(t, "dashboard-ide-shell.css")
 	for _, want := range []string{
 		"grid-template-columns: minmax(0, 1fr) auto minmax(var(--sh-right-w, 0px), 1fr);",

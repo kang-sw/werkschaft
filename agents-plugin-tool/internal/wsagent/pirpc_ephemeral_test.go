@@ -75,6 +75,10 @@ func pirpcLogCount(recs []pirpcLogRecord, kind, reqType string) int {
 // pool's scratch root.
 func newPiRPCEphemeralPool(t *testing.T, newSession string) (pool *EphemeralPool, logPath, scratch string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +120,10 @@ func TestEphemeralPiRPCLifecycleDeclaration(t *testing.T) {
 }
 
 func TestPiRPCEphemeralResetKeepsOneProcessAndNoScratch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	pool, logPath, scratch := newPiRPCEphemeralPool(t, "")
 	for i, prompt := range []string{"one", "two", "three"} {
 		reply, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt))
@@ -176,6 +184,10 @@ func TestPiRPCEphemeralResetKeepsOneProcessAndNoScratch(t *testing.T) {
 // The pool's pi-rpc process binds the active account slot's home, not the
 // host's, and InvalidatePiRPCEphemeral makes the next call bind the new slot.
 func TestPiRPCEphemeralBindsActiveSlotHomeAndInvalidateRebinds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +268,10 @@ func TestPiRPCEphemeralBindsActiveSlotHomeAndInvalidateRebinds(t *testing.T) {
 }
 
 func TestPiRPCEphemeralResetFailureFallsBackToColdRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, mode := range []string{"fail", "cancel", "exit"} {
 		t.Run(mode, func(t *testing.T) {
 			pool, logPath, _ := newPiRPCEphemeralPool(t, mode)
@@ -281,6 +297,10 @@ func TestPiRPCEphemeralResetFailureFallsBackToColdRestart(t *testing.T) {
 
 func startPiRPCEphemeralProcess(t *testing.T, newSession string) *pirpcProcess {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -302,6 +322,10 @@ func startPiRPCEphemeralProcess(t *testing.T, newSession string) *pirpcProcess {
 }
 
 func TestPiRPCProcessResetOutcomes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	ctx := context.Background()
 	t.Run("success", func(t *testing.T) {
 		p := startPiRPCEphemeralProcess(t, "")

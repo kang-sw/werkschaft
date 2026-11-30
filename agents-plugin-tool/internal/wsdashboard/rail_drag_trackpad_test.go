@@ -3,6 +3,10 @@ package wsdashboard
 import "testing"
 
 func TestRailDragTrackpadRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard-rail.js")
 	if err != nil {
 		t.Fatal(err)

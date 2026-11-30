@@ -27,6 +27,10 @@ import (
 // (absolute dir) saves the visual QA PNGs. WS_VRM0_SAMPLE / WS_VRM1_SAMPLE pick
 // real models; otherwise synthetic ones stand in.
 func TestCompanionBodyClickMessengerKnockBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

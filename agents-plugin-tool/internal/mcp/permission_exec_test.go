@@ -39,6 +39,10 @@ func (w *workerFixture) call(name string, args map[string]any) (string, bool) {
 // worker harness's own environment on top of the test process's.
 func newWorkerFixture(t *testing.T, harness string, level wsagent.PermissionLevel, extraEnv ...string) *workerFixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	// The worker's level is its own, whatever level the test process runs at.
 	var env []string
@@ -66,6 +70,10 @@ func gitIn(t *testing.T, dir string, args ...string) {
 }
 
 func TestReadOnlyWorkerExecAllowlist(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, harness := range []string{"codex", "claude"} {
 		t.Run(harness, func(t *testing.T) {
 			w := newWorkerFixture(t, harness, wsagent.PermissionReadOnly)
@@ -150,6 +158,10 @@ const probeScript = "#!/bin/sh\nprintf 'ARG:%s\\n' \"$@\"\n/usr/bin/env | sed 's
 // the read-only settings, none of the worker harness's startup or helper
 // variables, for both launch forms.
 func TestReadOnlyWorkerChildArgvAndEnvironment(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if goruntime.GOOS == "windows" {
 		t.Skip("the probe is a POSIX script; the Windows argv assertion is not covered here")
 	}
@@ -198,6 +210,10 @@ func TestReadOnlyWorkerChildArgvAndEnvironment(t *testing.T) {
 // A read-only git diff and git status leave a stat-stale index byte for
 // byte as it was (diff refreshes it by default).
 func TestReadOnlyWorkerGitReadsDoNotRewriteTheIndex(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	w := newWorkerFixture(t, "claude", wsagent.PermissionReadOnly)
 	gitIn(t, w.root, "add", ".")
 	gitIn(t, w.root, "commit", "-q", "-m", "c")
@@ -232,6 +248,10 @@ func TestReadOnlyWorkerGitReadsDoNotRewriteTheIndex(t *testing.T) {
 
 // workdir-write and full workers, and a lead, keep unrestricted launches.
 func TestNonReadOnlyExecLaunchesAreUnrestricted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, level := range []wsagent.PermissionLevel{wsagent.PermissionWorkdirWrite, wsagent.PermissionFull} {
 		t.Run("worker/"+string(level), func(t *testing.T) {
 			w := newWorkerFixture(t, "codex", level)
@@ -267,6 +287,10 @@ func assertUnrestricted(t *testing.T, root string, call func(string, map[string]
 // A repository that configures log.diffMerges=remerge cannot make -m or
 // --diff-merges=on write the reconstructed merge into .git/objects.
 func TestReadOnlyWorkerMergeDiffWritesNoObjects(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	w := newWorkerFixture(t, "codex", wsagent.PermissionReadOnly)
 	gitIn(t, w.root, "checkout", "-q", "-b", "main")
 	gitIn(t, w.root, "add", ".")
@@ -344,6 +368,10 @@ func werkTestEnv(t *testing.T, withPATH bool) []string {
 // gave the hello none of them).
 func werkHelloEnvWorker(t *testing.T) *workerFixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	env := werkTestEnv(t, true)
 	worker := NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", Env: env, Harness: wsagent.BackendWerk, Conversation: "worker", ExecCutover: wsagent.BackendWerk, Exec: func() *execjob.Hosted { return fx.hosted }})
@@ -363,6 +391,10 @@ func werkHelloEnvWorker(t *testing.T) *workerFixture {
 // and one without PATH fails with a message naming the unset PATH rather than
 // borrowing the test (daemon) process's own.
 func TestWerkReadOnlyWorkerResolvesGitFromHelloEnv(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Run("hello env with PATH", func(t *testing.T) {
 		w := werkHelloEnvWorker(t)
 		gitIn(t, w.root, "add", ".")
@@ -393,6 +425,10 @@ func TestWerkReadOnlyWorkerResolvesGitFromHelloEnv(t *testing.T) {
 }
 
 func TestWerkReadOnlyLeadFailClosedAndWorkerAllowlistParity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Run("read-only werk lead cannot launch or write exec", func(t *testing.T) {
 		w := newWorkerFixture(t, wsagent.BackendWerk, wsagent.PermissionReadOnly)
 		w.worker.callerBinding = boundCallers{backends: map[string]string{"worker": wsagent.BackendWerk}}

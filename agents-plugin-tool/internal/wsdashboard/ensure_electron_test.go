@@ -16,6 +16,10 @@ import (
 )
 
 func TestEnsureDesktopStartGuardsTheObservedPredecessor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	// The gate is identical in either Windows process creation mode; this

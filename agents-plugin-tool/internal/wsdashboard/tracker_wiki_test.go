@@ -15,6 +15,10 @@ import (
 // more when it lands instead of being dropped, without the reads re-running
 // each other forever. The cases execute under node when it is installed.
 func TestTrackerWikiReadsFollowStoreAndChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +138,10 @@ process.stdout.write(bad.join("\n"));
 // editor, a pick of the shown wiki, and the reopen after a save do not ask.
 // The cases execute under node when it is installed.
 func TestTrackerWikiNavigationAsksBeforeDroppingAnEdit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)
@@ -310,6 +318,10 @@ function state(over) {
 // the four replaces it, and one while the layer is hidden empties it. It
 // also pins the page read's kind and the canonical .md page path.
 func TestTrackerWikiHTMLPageFrame(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	loaders := trackerJSBlock(t, "\n  function wkHas(st, path) {", "\n  function wkPicker() {")
 	read := trackerJSBlock(t, "\n  function wkPageRead() {", "\n  function wkPageEdit() {")
 	frame := trackerJSBlock(t, "\n  var WKF = ", "\n  // The panel shows the wiki:")
@@ -412,6 +424,10 @@ process.stdout.write(bad.join("\n"));
 // keeps its preview and uploads. A wiki: link to x.html opens that page and
 // one to x.md opens page x.
 func TestTrackerWikiHTMLPageEditor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	helpers := trackerJSBlock(t, "\n  // A page path as the daemon answers it", "\n  // Reads land on the state object")
 	edit := trackerJSBlock(t, "\n  function wkPageEdit() {", "\n  // Line regions of side")
 	nav := trackerJSBlock(t, "\n  function wkShow() {", "\n  function wkCancel() {")

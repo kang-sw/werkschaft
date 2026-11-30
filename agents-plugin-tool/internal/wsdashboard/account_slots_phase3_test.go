@@ -82,6 +82,10 @@ func TestPhase3HarnessAuthRoutesAccessControlAndNoStore(t *testing.T) {
 }
 
 func TestPhase3ClaudeSlotDualSignInPasteCodeAndDeniedBasePaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake claude login runs on unix")
 	}
@@ -216,6 +220,10 @@ exit 1
 }
 
 func TestPhase3AgyAuthFlowClearsHoldWithoutDaemonRestartAndPreservesBilledLatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake agy helper runs on unix")
 	}

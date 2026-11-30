@@ -83,6 +83,10 @@ function btn() { return { disabled: false, getAttribute: function () { return "h
 // successful send shows none. The cases execute under node when it is
 // installed.
 func TestComposerOutcomesToast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

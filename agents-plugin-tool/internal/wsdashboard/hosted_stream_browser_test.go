@@ -18,6 +18,10 @@ import (
 // leaving one bubble. WS_STREAM_SHOT_DIR, when set, receives dark 1440 shots
 // mid-stream (stream-mid.png) and after the final reply (stream-final.png).
 func TestHostedReplyStreamsThenFinishesAsOneBubbleBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

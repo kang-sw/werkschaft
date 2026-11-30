@@ -306,6 +306,10 @@ func eventNames(evs []nativeSSEEvent) []string {
 
 func (f *nativeFixture) start(t *testing.T, body map[string]any) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: native login subprocess")
+	}
+
 	code, out := f.do(t, http.MethodPost, "pi/native-login/start", body)
 	if code != http.StatusOK {
 		t.Fatalf("start = %d %v", code, out)
@@ -447,6 +451,10 @@ func TestPiNativeProvidersRouteAndGuards(t *testing.T) {
 }
 
 func TestPiNativeStartValidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	cases := []struct {
 		name string
@@ -489,6 +497,10 @@ func TestPiNativeStartValidation(t *testing.T) {
 // ---- flows ----
 
 func TestPiNativeAPIKeyFlowSecretNonLogging(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	const secret = "sk-test-SECRET-12345"
 	f := newNativeFixture(t, "apikey", true)
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Work Pi"})
@@ -570,6 +582,10 @@ func mustSlotDir(t *testing.T, f *nativeFixture, slotID string) string {
 }
 
 func TestPiNativeOAuthManualCodeAutoDismiss(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "oauth", true)
 	attempt := f.start(t, map[string]any{"provider": "anthropic", "method": "oauth"})
 	ch := f.events(t, attempt, "")
@@ -589,6 +605,10 @@ func TestPiNativeOAuthManualCodeAutoDismiss(t *testing.T) {
 }
 
 func TestPiNativeRespondValidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "multi", true)
 	attempt := f.start(t, map[string]any{"provider": "github-copilot", "method": "oauth"})
 	ch := f.events(t, attempt, "")
@@ -647,6 +667,10 @@ func TestPiNativeRespondValidation(t *testing.T) {
 }
 
 func TestPiNativeSecretRejectsEmpty(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key"})
 	until(t, f.events(t, attempt, ""), "prompt")
@@ -657,6 +681,10 @@ func TestPiNativeSecretRejectsEmpty(t *testing.T) {
 }
 
 func TestPiNativeURLSanitization(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "links", true)
 	attempt := f.start(t, map[string]any{"provider": "github-copilot", "method": "oauth"})
 	evs := until(t, f.events(t, attempt, ""), "done")
@@ -709,6 +737,10 @@ func TestPiNativeSanitizeHelpers(t *testing.T) {
 }
 
 func TestPiNativeUnsafeAuthURLFailsAndCleansUp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "unsafe", true)
 	attempt := f.start(t, map[string]any{"provider": "anthropic", "method": "oauth"})
 	evs := until(t, f.events(t, attempt, ""), "error")
@@ -724,6 +756,10 @@ func TestPiNativeUnsafeAuthURLFailsAndCleansUp(t *testing.T) {
 }
 
 func TestPiNativeExitWithoutDoneIsFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "silent", true)
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key"})
 	evs := until(t, f.events(t, attempt, ""), "error")
@@ -736,6 +772,10 @@ func TestPiNativeExitWithoutDoneIsFailure(t *testing.T) {
 }
 
 func TestPiNativeCancelKillsChildAndCleans(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Cancelme"})
 	ch := f.events(t, attempt, "")
@@ -775,6 +815,10 @@ func TestPiNativeCancelKillsChildAndCleans(t *testing.T) {
 }
 
 func TestPiNativeDaemonStopTerminatesChild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key"})
 	ch := f.events(t, attempt, "")
@@ -796,6 +840,10 @@ func TestPiNativeDaemonStopTerminatesChild(t *testing.T) {
 }
 
 func TestPiNativeIdleTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.piNative.idleTimeout = 300 * time.Millisecond
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key"})
@@ -806,6 +854,10 @@ func TestPiNativeIdleTimeout(t *testing.T) {
 }
 
 func TestPiNativeMaxTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.piNative.maxTimeout = 300 * time.Millisecond
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key"})
@@ -816,6 +868,10 @@ func TestPiNativeMaxTimeout(t *testing.T) {
 }
 
 func TestPiNativeEnvironmentScrubbed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Setenv("ANTHROPIC_API_KEY", "ambient-secret")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "ambient-secret")
 	t.Setenv("DEEPSEEK_API_KEY", "ambient-secret")
@@ -860,6 +916,10 @@ func TestPiNativeEnvironmentScrubbed(t *testing.T) {
 }
 
 func TestPiNativeExistingSlotLoginKeepsSlot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "slot_id": "default"})
 	ch := f.events(t, attempt, "")
@@ -882,6 +942,10 @@ func TestPiNativeExistingSlotLoginKeepsSlot(t *testing.T) {
 }
 
 func TestPiNativeLogout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	dir := mustSlotDir(t, f, "default")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -914,6 +978,10 @@ func TestPiNativeLogout(t *testing.T) {
 }
 
 func TestPiNativeLogoutTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "logout-hang", true)
 	dir := mustSlotDir(t, f, "default")
 	_ = os.MkdirAll(dir, 0o700)
@@ -942,6 +1010,10 @@ func TestPiNativeLogoutTimeout(t *testing.T) {
 }
 
 func TestPiNativeNativeAndPTYMutualExclusion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.piLogin.mu.Lock()
 	f.d.piLogin.starting = true
@@ -964,6 +1036,10 @@ func TestPiNativeNativeAndPTYMutualExclusion(t *testing.T) {
 var piLiveSmokeKey = regexp.MustCompile(`^sk-ws-smoke-[a-z0-9]+$`)
 
 func TestPiNativeLiveStandalonePiAPIKeyLoginAndLogout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	real := wspiruntime.NewManager(wspiruntime.Options{})
 	st := real.Status()
 	if !st.Installed || st.Version != "1.5.2" || st.BinaryPath == "" {

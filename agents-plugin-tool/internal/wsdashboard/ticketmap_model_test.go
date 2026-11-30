@@ -13,6 +13,10 @@ import (
 // the handle geometry, and View C's layout, camera, hull, soup, label,
 // tooltip and Ego Ring geometry, each loaded from its asset through vm.
 func TestTicketMapModel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run node --test testdata/ticketmap-*.test.cjs locally")

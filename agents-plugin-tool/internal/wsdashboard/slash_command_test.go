@@ -128,6 +128,10 @@ func pageScripts(t *testing.T) (mention, dashboard string) {
 // {command, args}; Backspace in an empty box removes the selection; a send
 // with images attached is refused; the @ file mention still inserts paths.
 func TestSlashPickerListsAndPicks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	mention, dash := pageScripts(t)
 	if !strings.Contains(dash, "(mention && mention.key(e)) || (slash && slash.key(e))") {
 		t.Error("the composer's keydown does not hand keys to the slash picker")
@@ -210,6 +214,10 @@ process.stdout.write(bad.join("\n"));
 // posts them and keeps the text; a second command comes back as its typed
 // line with a warning.
 func TestSlashCommandRestoresAsSelection(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	mention, dash := pageScripts(t)
 	restore := composerFunc(t, dash, "restoreHeld") + composerFunc(t, dash, "restoreHeldNow") + composerFunc(t, dash, "validCloseRequests") + composerFunc(t, dash, "validPicks") + composerFunc(t, dash, "validConsoles")
 	send := composerSendSource(t, dash)

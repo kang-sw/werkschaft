@@ -3,6 +3,10 @@ package wsdashboard
 import "testing"
 
 func TestBoardTimelineAnswerJumpUsesHistoryOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNode(t, "timeline answer navigation", dashboardFuncs(t, "boardJump")+`
 var bad=[],calls=[],fallback=0,board={},target={id:'e17',parentNode:null,closest:function(){return board;}};
 var doc={body:{classList:{contains:function(){return false;}}}},grid=null,tkApi=null;

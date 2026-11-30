@@ -95,6 +95,10 @@ func run() error {
 // internal/wswhiteboard/testdata, build it there, and set WS_COMPAT_OLD_8CD
 // to that binary and WS_COMPAT_ZIP_SOURCE to the root of the 2d archive.
 func TestBoardDBHistoricalCompatibility(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	old, zipSource := os.Getenv("WS_COMPAT_OLD_8CD"), os.Getenv("WS_COMPAT_ZIP_SOURCE")
 	if old == "" && zipSource == "" {
 		t.Skip("set WS_COMPAT_OLD_8CD and WS_COMPAT_ZIP_SOURCE to the old binary and historical archive source")

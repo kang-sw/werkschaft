@@ -15,6 +15,10 @@ import (
 // hold opens nothing, and an unknown store is the store route's toast. The
 // cases execute under node when it is installed.
 func TestTrackerItemLinkOpensTheItemOnItsStorePage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)

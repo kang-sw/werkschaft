@@ -21,6 +21,10 @@ import (
 // and report cache snapshot requests (hits + misses), not disk opens.
 // Opt in with WS_SEND_LATENCY_EVIDENCE=<output directory>.
 func TestSendLatencyEvidenceFixture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	out := os.Getenv("WS_SEND_LATENCY_EVIDENCE")
 	if out == "" {
 		t.Skip("set WS_SEND_LATENCY_EVIDENCE to an output directory for send-latency measurements")

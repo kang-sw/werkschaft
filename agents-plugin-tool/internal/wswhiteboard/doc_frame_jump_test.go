@@ -12,6 +12,10 @@ import (
 // and pN do; the host's router (wsdashboard boardJump) takes the same ids.
 // Anchors the frame does not name stay inert.
 func TestDocFrameJumpsToInPageAnchor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw, err := assetFS.ReadFile("assets/doc-frame.js")
 	if err != nil {
 		t.Fatal(err)

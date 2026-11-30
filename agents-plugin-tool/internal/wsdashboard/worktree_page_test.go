@@ -159,6 +159,10 @@ func TestWorktreePageGuardsAndTemplate(t *testing.T) {
 
 // Compare the shared header and explorer-only frame using real page consumers.
 func TestWorktreePageFileCardStyleBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
@@ -186,6 +190,10 @@ func TestWorktreePageFileCardStyleBrowser(t *testing.T) {
 }
 
 func TestExplorerCardFramelessTabWrapBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
@@ -205,6 +213,10 @@ func TestExplorerCardFramelessTabWrapBrowser(t *testing.T) {
 }
 
 func TestExplorerNarrowTreeHomeAndPanelWidthBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
@@ -227,6 +239,10 @@ func TestExplorerNarrowTreeHomeAndPanelWidthBrowser(t *testing.T) {
 }
 
 func TestExplorerTabRowAndFloatWidthBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
@@ -244,6 +260,10 @@ func TestExplorerTabRowAndFloatWidthBrowser(t *testing.T) {
 // This is also the visual acceptance fixture: only disposable directories,
 // holder processes and ports are used. Screenshots stay outside the repository.
 func TestWorktreePageBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

@@ -18,6 +18,10 @@ import (
 // test binary as the hook command (portable where no POSIX shell exists).
 // It acts only when WS_TEST_HOOK_HELPER=1.
 func TestWorktreeHookHelperProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_TEST_HOOK_HELPER") != "1" {
 		return
 	}
@@ -70,6 +74,10 @@ func TestWorktreeHookHelperProcess(t *testing.T) {
 // hookArgv is a hook argv running the helper process in mode.
 func hookArgv(t *testing.T, mode string, args ...string) []string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Setenv("WS_TEST_HOOK_HELPER", "1")
 	return append([]string{os.Args[0], "-test.run=^TestWorktreeHookHelperProcess$", "--", mode}, args...)
 }
@@ -120,6 +128,10 @@ func sameDir(t *testing.T, a, b string) bool {
 // acquire and release results report each executed hook's argv, scope, and
 // exit code.
 func TestWorktreeHooksEnvCwdAndProvenance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -185,6 +197,10 @@ func TestWorktreeHooksEnvCwdAndProvenance(t *testing.T) {
 // widens the declared sparse keeps that widening on plain reuse, because
 // declared sparse is re-applied only when the worktree (re-)enters the profile.
 func TestWorktreeHookSparseWideningSurvivesReuse(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -211,6 +227,10 @@ func TestWorktreeHookSparseWideningSurvivesReuse(t *testing.T) {
 // post_provision hook created and preserve does not cover is warned about;
 // a preserved one is not.
 func TestWorktreeHookPostProvisionPreserveWarning(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	profile := hookProfile(t, "build", map[string]any{"preserve": []string{"out/"}}, map[string][]map[string]any{
 		worktreeHookPostProvision: {hook(hookArgv(t, "write", "cache/gen.txt")), hook(hookArgv(t, "write", "out/keep.txt"))},
@@ -229,6 +249,10 @@ func TestWorktreeHookPostProvisionPreserveWarning(t *testing.T) {
 // quarantines the worktree, frees the target branch, is never reused, and the
 // error counts the profile's quarantined worktrees.
 func TestWorktreeHookPostAcquireFailureQuarantines(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -271,6 +295,10 @@ func TestWorktreeHookPostAcquireFailureQuarantines(t *testing.T) {
 // failure on a fresh create (through the dispatcher, which must write no lease)
 // and on a re-adoption after a definition change.
 func TestWorktreeHookPostProvisionFailureQuarantines(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -333,6 +361,10 @@ func TestWorktreeHookPostProvisionFailureQuarantines(t *testing.T) {
 // TestWorktreeHookPreReleaseFailureLeavesWorktree: a failing pre_release fails
 // release and leaves the worktree leased, on its branch, with its changes.
 func TestWorktreeHookPreReleaseFailureLeavesWorktree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -363,6 +395,10 @@ func TestWorktreeHookPreReleaseFailureLeavesWorktree(t *testing.T) {
 // TestWorktreeHookTimeoutFails: a hook still running at the timeout is killed
 // and fails its operation with exit code -1.
 func TestWorktreeHookTimeoutFails(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	old := worktreeHookTimeout
 	worktreeHookTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { worktreeHookTimeout = old })

@@ -172,6 +172,10 @@ func TestLandingGuideAssetsAreComplete(t *testing.T) {
 // With WS_LANDING_SHOTS set (an absolute directory) it also saves full-page
 // screenshots and the add-workspace step close up.
 func TestLandingGuideBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

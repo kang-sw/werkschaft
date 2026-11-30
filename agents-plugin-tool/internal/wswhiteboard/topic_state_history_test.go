@@ -59,6 +59,10 @@ func main() {
 
 func buildHistoricalWriter(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fixture := filepath.Join("testdata", "historical-schema2")
 	var manifest struct {
 		Commit     string `json:"commit"`
@@ -153,6 +157,10 @@ func strconvQuote(value string) string { data, _ := json.Marshal(value); return 
 
 func historicalCall(t *testing.T, binary, dir, action, commands string, refused bool) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, dir, action, commands)
@@ -239,6 +247,10 @@ func TestTopicStateResearchingReplayAndMalformedMetadata(t *testing.T) {
 }
 
 func TestTopicStateHistoricalSchema2Writer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	binary := buildHistoricalWriter(t)
 	t.Run("researching-opaque-prefix", func(t *testing.T) {
 		dir := t.TempDir()

@@ -2632,8 +2632,12 @@ runs only that Windows leg for manual debugging without desktop or full-matrix
 jobs (and therefore does not satisfy the release gate). `scripts/ci-test-shard.sh` owns group
 membership: `all` excludes long tests, `rest` also excludes `internal/mcp`, and
 `rest` + every MCP shard + `long` covers the full suite. Locally, run the script
-from `agents-plugin-tool` with `bash scripts/ci-test-shard.sh all`, adding a
-separate `long` invocation when explicitly requested.
+from `agents-plugin-tool` with `bash scripts/ci-test-shard.sh lite all` for routine
+worker/PR feedback, plus targeted `-race` checks on touched packages or tests.
+Bare selectors remain full CI/release runs; add a separate `long` invocation
+when explicitly requested. The `lite` prefix composes with `all`, `rest I N`,
+`mcp I N`, `wsdashboard I N`, and `long`. `verify` checks the unchanged test
+inventory and takes no `lite` prefix.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a successful CI run
 on the tagged commit, allowing only the two named long jobs to be skipped.
@@ -2785,11 +2789,15 @@ across local rebuilds:
 Use three verification levels while developing `ws-mcp` and plugin-managed
 runtime behavior.
 
-Level 1 validates the Go runtime and host-independent MCP server:
+Level 1 gives routine worker/PR feedback through lite coverage and targeted
+race checks on the changed behavior:
 
 ```bash
 cd agents-plugin-tool
-bash scripts/ci-test-shard.sh all
+bash scripts/ci-test-shard.sh lite all
+# Narrow the package and test expression to the changed behavior:
+go test -short -race -count=1 -timeout 30m ./internal/mcp -run TestDashboardGitInitUnbornRailAndSpawnEligibility
+# Full CI/release coverage remains: bash scripts/ci-test-shard.sh all
 # Only when explicitly requested:
 # bash scripts/ci-test-shard.sh long
 scripts/smoke-ws-mcp.sh ..
@@ -2819,6 +2827,11 @@ codex exec --dangerously-bypass-approvals-and-sandbox --json \
 
 Success means the JSONL output contains an MCP tool call with server `ws`, tool
 `project_tree`, and a result whose first non-empty line is `ai-docs/`.
+
+Lite skips binary builds, subprocess/browser harnesses, and long coordination
+fixtures before setup. Keep full selectors for integration verification and
+CI/release gates; lite does not replace their coverage. Run these commands on
+the test host required by the project's environment guidance.
 
 Use Level 1 for ordinary Go/MCP changes, Level 2 for release/build changes, and
 Level 3 whenever `.codex-plugin/plugin.json`, `.mcp.json`, launcher behavior, or

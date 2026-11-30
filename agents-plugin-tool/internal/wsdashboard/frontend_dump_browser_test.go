@@ -17,6 +17,10 @@ import (
 // remote viewer) covers the plain-tab blob download and the desktop webview
 // stand-in (daemon echo, no blob: URL). SHOTS names a screenshot dir.
 func TestFrontendDumpBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

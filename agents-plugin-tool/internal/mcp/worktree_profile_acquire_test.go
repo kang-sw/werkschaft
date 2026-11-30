@@ -257,6 +257,10 @@ func TestProvisionWorktreeHiddenTicketBoardFails(t *testing.T) {
 // runs after post_acquire, so a hook that narrows sparse away from the board
 // fails acquire the same way a declared sparse does.
 func TestProvisionWorktreeHookNarrowedTicketBoardFails(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	narrowing := hookProfile(t, "narrowing", nil, map[string][]map[string]any{
 		"post_acquire": {hook(hookArgv(t, "sparse-set", "src"))},

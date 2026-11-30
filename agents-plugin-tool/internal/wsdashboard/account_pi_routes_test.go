@@ -357,6 +357,10 @@ func piLoginHTTPDo(t *testing.T, f *pageFixture, method, path, body string) (int
 }
 
 func TestPiLoginPTYEndToEndCancelErrorsExistingAndClose(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 
 	// Interactive fake Pi login script over PTY:
@@ -605,6 +609,10 @@ for line in sys.stdin:
 }
 
 func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 
 	// Simulate a crash-orphaned pi-login holder left behind by a prior daemon.
@@ -697,6 +705,10 @@ func TestPiRuntimeInstallErrorRecordedAndClearedOnUninstall(t *testing.T) {
 }
 
 func TestSettingsPageEmitsXtermAssetAndAccountFlagForPiRuntime(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	// 1. piRuntime alone enables data-settings-account; without holders, data-term is omitted.
 	d := authFixture(t)
 	d.config = settingsTestBackend(t)
@@ -761,6 +773,10 @@ func (b *blockingPiLoginHost) Launch(session json.RawMessage) (string, error) {
 }
 
 func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 
 	cacheRoot := t.TempDir()

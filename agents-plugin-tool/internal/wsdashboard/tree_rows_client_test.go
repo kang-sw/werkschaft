@@ -5,6 +5,10 @@ import "testing"
 // Dispatch uses the real WebSocket and hidden-region code. The real DOM input
 // validator and merger run in TestTreeRowsBrowser, including malformed events.
 func TestTreeRowsClientRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := streamClientFuncs(t, "openStream", "connected", "connect", "showRegions")
 	runNode(t, "tree delta dispatch and hidden recovery", streamPageHarness(t)+`
 var mode="session",rid="rid1",worktree="",hiddenRegions={},modeHash="m1",liveMode=false,sseOn=true;

@@ -13,6 +13,10 @@ import (
 // link report only under user activation, and the preview card's action
 // on an HTML file.
 func TestWebCardEntryPoints(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

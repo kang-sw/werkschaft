@@ -54,6 +54,10 @@ func TestDaemonStartReplaceFlagWiring(t *testing.T) {
 }
 
 func TestDaemonStartStartsUnderLegacyLauncherLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	env, dir := dashboardTestEnv(t)
 	env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true))
@@ -184,6 +188,10 @@ func TestDaemonStartBelowFloorFlagWiring(t *testing.T) {
 }
 
 func TestDaemonStartBinaryMinorFloorRefusalAndRollback(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	env, dir := dashboardTestEnv(t)
 	env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true))

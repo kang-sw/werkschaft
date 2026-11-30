@@ -56,6 +56,10 @@ func launchLegacyForTest(t *testing.T, root string) func() {
 // in a released pooled checkout keeps acquisition from reusing it; once the
 // job ends, the checkout is reused.
 func TestWorktreeAcquireSkipsCheckoutWithLegacyExecJob(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	fx := newHostedExecFixture(t, 5*time.Second)
 	s.exec, s.conversation = func() *execjob.Hosted { return fx.hosted }, "lead"
@@ -75,6 +79,10 @@ func TestWorktreeAcquireSkipsCheckoutWithLegacyExecJob(t *testing.T) {
 // whose root is the candidate but whose working directory lies outside it
 // (reached through a symlink) keeps acquisition from reusing the candidate.
 func TestWorktreeAcquireSkipsCheckoutWithHostedJobRootedThere(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	fx := newHostedExecFixture(t, 5*time.Second)
 	s.exec, s.conversation = func() *execjob.Hosted { return fx.hosted }, "lead"
@@ -114,6 +122,10 @@ func TestWorktreeAcquireSkipsCheckoutWithHostedJobRootedThere(t *testing.T) {
 // mint, just before the lease is written); after the acquire returns, with
 // the lease published and the fence lifted, both launch.
 func TestWorktreeAcquireFencesExecLaunchesUntilLeasePublished(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, root, base, leadA := worktreeListServer(t)
 	fx := newHostedExecFixture(t, 5*time.Second)
 	s.exec, s.conversation = func() *execjob.Hosted { return fx.hosted }, "lead"
@@ -180,6 +192,10 @@ func TestWorktreeAcquireFencesExecLaunchesUntilLeasePublished(t *testing.T) {
 // marker stamped with the provision hash. The skipped candidate's marker
 // must not stand in for the fresh checkout's.
 func TestWorktreeAcquireFallbackAfterFencedCandidateIsProvisioned(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
@@ -234,6 +250,10 @@ func TestWorktreeAcquireFallbackAfterFencedCandidateIsProvisioned(t *testing.T) 
 // runs, and while acquisition holds the candidate, a launch through the same
 // alias is refused.
 func TestWorktreeAcquireFenceMatchesJobsThroughSymlinkAlias(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, root, base, leadA := worktreeListServer(t)
 	fx := newHostedExecFixture(t, 5*time.Second)
 	s.exec, s.conversation = func() *execjob.Hosted { return fx.hosted }, "lead"

@@ -6,6 +6,10 @@ import (
 )
 
 func TestWaitingOnTopicFilterReveal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "waiting-on topic filter reveal", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var A,B,deferred,landed=0;
@@ -32,6 +36,10 @@ process.stdout.write(bad.join('\n'));
 }
 
 func TestWaitingOnTopicFragmentBridge(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "boardJump")
 	runNode(t, "waiting-on fragment bridge", `
 var bad=[],loaded=[],scrolled=[],revealed=[],after;

@@ -11,6 +11,10 @@ import (
 // printed; it skips when node is not installed.
 func runTrackerNode(t *testing.T, what, script string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; " + what + " cases not executed")
@@ -46,6 +50,10 @@ func trackerJSBlock(t *testing.T, start, end string) string {
 // during the wait is not read; the retries stop after WK_RETRIES in a row
 // and the error shows.
 func TestTrackerWikiBusyReadsRetry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	loaders := trackerJSBlock(t, "\n  function wkHas(st, path) {", "\n  function wkPicker() {")
 	runTrackerNode(t, "wiki busy retry", `
 var ui = { store: 'A', wiki: {}, layout: 'wide' }, pending = [], timers = [], bad = [];
@@ -140,6 +148,10 @@ process.stdout.write(bad.join("\n"));
 // times per element; other images, and an element a redraw removed, are
 // left alone. listen() wires it as a capture-phase error listener.
 func TestTrackerStoreImagesReload(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	retry := trackerJSBlock(t, "\n  var IMG_RETRY_MS", "\n  function listen() {")
 	listen := trackerJSBlock(t, "\n  function listen() {", "\n  function mount(")
 	if !strings.Contains(listen, "document.addEventListener('error', imgRetry, true)") {

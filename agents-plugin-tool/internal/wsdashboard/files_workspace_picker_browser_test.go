@@ -12,6 +12,10 @@ import (
 // Run the real shell's workspace picker against stubbed host filesystems.
 // No host directories, workspace mutations or shared daemon are involved.
 func TestFilesWorkspacePickerBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for cached Chromium acceptance")
 	}

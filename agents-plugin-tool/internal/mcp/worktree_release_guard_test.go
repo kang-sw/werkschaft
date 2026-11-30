@@ -263,6 +263,10 @@ func TestWorktreeReleaseWaitsOutAnAcquire(t *testing.T) {
 }
 
 func TestWorktreeReleaseSlowHookAllowsOtherWorktrees(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	// Include a detached, unleased target: branch/lease checks alone cannot
 	// reserve it against reuse while its release hook is still running.
 	for _, detached := range []bool{false, true} {
@@ -527,6 +531,10 @@ func TestWorktreeReleaseFromTokenBearingWorkerReachesDaemonGuard(t *testing.T) {
 //     waits for the spawn to publish the child, sees it under the lock, and
 //     refuses without modifying the worktree.
 func TestWorktreeReleaseRacesAgentSpawnOnSameWorktree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Run("spawn blocked while release holds reservation", func(t *testing.T) {
 		s, root, base, parent := worktreeListServer(t)
 		pool := acquireTempDir(t)
@@ -602,6 +610,10 @@ func TestWorktreeReleaseRacesAgentSpawnOnSameWorktree(t *testing.T) {
 // block it, that a finished job does not either, and that force: true does
 // not override a running job (the exec fence, worktreeExecFence).
 func TestWorktreeReleaseRefusesRunningHostedExecJobInTree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	fx := newHostedExecFixture(t, 5*time.Second)
 	s.exec, s.conversation = func() *execjob.Hosted { return fx.hosted }, "lead"
@@ -704,6 +716,10 @@ func TestWorktreeReleaseRefusesRunningHostedExecJobInTree(t *testing.T) {
 // acquisition does not reuse a released pooled checkout while a running
 // hosted exec job has its cwd in it, and reuses it once the job has ended.
 func TestWorktreeAcquireSkipsCheckoutWithRunningHostedExecJob(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	fx := newHostedExecFixture(t, 5*time.Second)
 	s.exec, s.conversation = func() *execjob.Hosted { return fx.hosted }, "lead"

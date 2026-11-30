@@ -25,6 +25,10 @@ func oneLineDashboardFunc(t *testing.T, src, name string) string {
 // (sendMessage -> followConvo -> ConvoScroll.follow); the controller's own
 // states are covered by testdata/convo-scroll-lock.test.cjs.
 func TestConversationSendRearmsBottomFollow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	if !strings.Contains(src, `if (csend) csend.addEventListener("click", function () { sendMessage(); ctext.focus(); });`) {
 		t.Fatal("the send button no longer routes through sendMessage")
@@ -88,6 +92,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestConversationScrollLockClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/convo-scroll-lock.test.cjs locally")

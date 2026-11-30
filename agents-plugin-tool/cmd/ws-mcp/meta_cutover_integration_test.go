@@ -53,6 +53,10 @@ var (
 // runTestMain removes them on exit.
 func cutoverTestBins(t *testing.T) (oldBin, newBin string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cutoverBinsOnce.Do(func() {
 		repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 		if err != nil {
@@ -183,6 +187,10 @@ type cutoverDaemon struct {
 
 func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion string, extraArgs ...string) *cutoverDaemon {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	hasPort := false
 	for _, a := range extraArgs {
 		if a == "--port" || strings.HasPrefix(a, "--port=") {
@@ -350,6 +358,10 @@ func daemonJSON(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, meth
 
 func runWSMCP(t *testing.T, bin string, env []string, cwd string, args ...string) (string, string, error) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -511,6 +523,10 @@ func mintKeyWithEnv(t *testing.T, env []string, root string, lead bool) string {
 
 func triggerOldPrune(t *testing.T, oldBin string, env []string, repo string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	// Mint a fresh top-level lead key and invoke todo.list through the pinned
 	// b118102ab binary. On first dashboard registration, b118102ab's dashboardTouch
 	// invokes wsdashboard.PruneRegistrations(dir, now, RegistryRetention).
@@ -619,6 +635,10 @@ func writeLegacyFile(t *testing.T, path string, data []byte) {
 // after a fence replacement before its journal mark, and interrupting on both
 // sides of the import commit while keeping protected adjacent files intact.
 func TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	oldBin, newBin := cutoverTestBins(t)
 
 	t.Run("interrupted-before-fence-with-real-old-daemon-and-prune", func(t *testing.T) {
@@ -918,6 +938,10 @@ func TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening(t *testing.T) {
 // b118102ab binary (both daemon and ws-mcp call) against cutover-fenced state
 // and re-upgrade back to the new daemon (2125, 2136).
 func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	oldBin, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
 	env = writeFakeClaudeOnPath(t, env)
@@ -1600,6 +1624,10 @@ func waitForFileContains(t *testing.T, path, substr string, deadline time.Durati
 // of legacy bundled files are completely ignored on re-upgrade while shared
 // contracts remain preserved.
 func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
 	env = writeFakeClaudeOnPath(t, env)
@@ -1773,6 +1801,10 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 //   - (1985) schema/error protection (newer schema_version refused) and the
 //     documented offline SQLite recovery path (stop -> inspect/repair -> restart).
 func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
@@ -1950,6 +1982,10 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 // binary's PruneRegistrations still reads the stale expired agent.json on disk
 // and deletes the session directory.
 func TestMetaCutoverMixedVersionPruneReproduction(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	oldBin, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
@@ -2011,6 +2047,10 @@ func TestMetaCutoverMixedVersionPruneReproduction(t *testing.T) {
 // a successor daemon after SIGKILL cleanly rejoins both live holders and finishes
 // an in-flight turn plus queued follow-up input.
 func TestMetaCutoverHardKillRejoinHeldLeadAndWorker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
 	env = writeFakeClaudeOnPath(t, env)

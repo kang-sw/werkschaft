@@ -45,6 +45,10 @@ func (b *syncLogBuf) String() string {
 // reads one stdin line (recording it in capture), then writes the token file.
 func agyLoginScript(t *testing.T, capture string, finish string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	return writeFakeSlotLoginScript(t, fmt.Sprintf(`
 if [ "$1" != "acp" ] || [ "$2" != "--gemini-dir" ] || [ "$4" != "--login" ]; then echo "bad args: $*" >&2; exit 2; fi
 GD="$3"
@@ -165,6 +169,10 @@ func (e *agySignInEnv) assertNoSecrets(t *testing.T, secrets ...string) {
 }
 
 func TestAgySlotSignInDeliversCodeOrCallbackURLToStdin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	cases := []struct {
 		name  string
 		input string
@@ -241,6 +249,10 @@ func TestAgySlotSignInDeliversCodeOrCallbackURLToStdin(t *testing.T) {
 }
 
 func TestAgySlotSignInExplicitLabelAndStatusListsAgy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	capture := filepath.Join(t.TempDir(), "stdin.txt")
 	env := newAgySignInEnv(t, agyLoginScript(t, capture, agyFinishOK))
 	started := env.start(t, `{"harness":"agy","slot_id":"pro","label":"Work Pro","mode":"browser","copy_only":true}`)
@@ -276,6 +288,10 @@ func TestAgySlotSignInExplicitLabelAndStatusListsAgy(t *testing.T) {
 }
 
 func TestAgySlotSignInFailureCleansSlotDir(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	cases := []struct {
 		name   string
 		finish string
@@ -403,6 +419,10 @@ func containsEntry(env []string, want string) bool {
 }
 
 func TestAgySlotSignInAuditLogAndOptInActivate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	capture := filepath.Join(t.TempDir(), "stdin.txt")
 	env := newAgySignInEnv(t, agyLoginScript(t, capture, agyFinishOK))
 	started := env.start(t, `{"harness":"agy","slot_id":"active-work","label":"Active Work","mode":"browser","copy_only":true,"activate":true}`)

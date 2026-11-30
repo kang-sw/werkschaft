@@ -17,6 +17,10 @@ import (
 // Opt-in, single-attempt new-headless Chromium check. Headless shell has no
 // PDF viewer and must never be used as evidence that a PDF rendered.
 func TestFSPDFBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for full-Chromium PDF verification")
 	}

@@ -75,6 +75,10 @@ func hostedServerEnv(t *testing.T, name string, set map[string]string) []string 
 // Alternating and concurrent hosted connections must never reuse another
 // caller's Git, even though the daemon has one shared resolver cache.
 func TestHostedGitLookupKeepsCallerExecutables(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	processEnvFixture(t)
 	root := t.TempDir()
 	initGit(t, root)

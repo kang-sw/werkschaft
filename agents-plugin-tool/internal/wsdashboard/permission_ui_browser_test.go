@@ -30,6 +30,10 @@ func (permUIWorktrees) ReadRepoWorktrees(repo string, _ []Registration) (RepoWor
 // WS_PERMISSION_UI_REFS=<abs dir> (the approved mockup PNGs) side-by-side
 // comparisons. Needs WS_PLAYWRIGHT_MODULE.
 func TestPermissionUIBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

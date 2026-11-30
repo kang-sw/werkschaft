@@ -17,6 +17,10 @@ import (
 // close-up comparison screenshots under /tmp/companion-lipsync-qa/ (or
 // WS_COMPANION_SPEECH_QA_SHOTS when set).
 func TestCompanionVrmSpeechBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	vrm0Sample := os.Getenv("WS_VRM0_SAMPLE")
 	vrm1Sample := os.Getenv("WS_VRM1_SAMPLE")
 	shots := os.Getenv("WS_COMPANION_SPEECH_QA_SHOTS")

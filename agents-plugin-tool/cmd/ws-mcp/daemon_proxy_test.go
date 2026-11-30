@@ -49,6 +49,10 @@ type hostedDaemon struct {
 // cache root, with a port-0 dashboard manifest declared in the environment.
 func startHostedDaemon(t *testing.T) *hostedDaemon {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildDashboardTestBin(t, "")
 	env, dir := dashboardTestEnv(t)
 	versionCmd := exec.Command(bin, "version")
@@ -232,6 +236,10 @@ func (c *hostedConn) tool(name string, args map[string]any) map[string]any {
 // names as owner, and which the test ends when that launcher would exit.
 func ownerProcess(t *testing.T) *exec.Cmd {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if goruntime.GOOS == "windows" {
 		t.Skip("the stand-in owner process is sleep(1)")
 	}
@@ -256,6 +264,10 @@ func waitUntil(t *testing.T, deadline time.Duration, what string, cond func() bo
 }
 
 func TestHostedSessionReleasesItsDashboardSessionAndPresenceWhenItCloses(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	owner := ownerProcess(t)
 
@@ -323,6 +335,10 @@ func TestHostedSessionReleasesItsDashboardSessionAndPresenceWhenItCloses(t *test
 }
 
 func TestHostedMailboxWaitEndsWithItsConnection(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	// The daemon holds the mailbox ring; this process reads it lock-free.
 	daemonMail := wsmailbox.Paths{State: wsstate.Options{CacheHome: h.cache}}
@@ -377,6 +393,10 @@ func TestHostedMailboxWaitEndsWithItsConnection(t *testing.T) {
 }
 
 func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	t.Cleanup(func() {
 		if !t.Failed() {
@@ -641,6 +661,10 @@ func slowGitDir(t *testing.T, subcommand string, delay time.Duration) string {
 // worktree-scope slug makes the root matter: the wait resolves that store
 // under the root, which exists only under the project.
 func TestHostedMailboxWaitResolvesARelativeRootAgainstTheHelloCwd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	if err := os.MkdirAll(filepath.Join(h.project, "sub"), 0o755); err != nil {
 		t.Fatal(err)
@@ -674,6 +698,10 @@ func TestHostedMailboxWaitResolvesARelativeRootAgainstTheHelloCwd(t *testing.T) 
 // delivered mail looked like a failed wait to the mod and the Pi waiter and
 // the mail push never fired.
 func TestHostedMailboxWaitWokenByMailExitsZeroOnTheStream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	const waitKey = "amber-tide-fox"
 	daemonMail := wsmailbox.Paths{State: wsstate.Options{CacheHome: h.cache}}
@@ -714,6 +742,10 @@ func TestHostedMailboxWaitWokenByMailExitsZeroOnTheStream(t *testing.T) {
 // mailbox ring, so an outside write is refused, and an unregistered nudge
 // is still answered 404.
 func TestHostedMailboxWaitWakesOnNamedMail(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	owner := connectHosted(t, h.ep, h.hello(wsdashboard.ProxyModeMCP, []string{"serve", "--stdio"}, os.Getpid(), map[string]string{"WS_MAILBOX": "alice@machine"}))
 	waitKey := owner.login(h.project)

@@ -22,6 +22,10 @@ import (
 // via WS_VRM0_SAMPLE / WS_VRM1_SAMPLE) into a temporary config home.
 // Optional WS_COMPANION_SHOTS (absolute dir) saves screenshots for inspection.
 func TestCompanionVrmBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -133,6 +137,10 @@ func TestCompanionVrmBrowser(t *testing.T) {
 // FX badges, hover gear control, and quick menu in document.body. Optional
 // WS_COMPANION_RAIL_QA_SHOTS (absolute dir) writes the 4 visual QA PNGs.
 func TestCompanionVrmRailDockBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -296,6 +304,10 @@ func TestCompanionVrmRailDockBrowser(t *testing.T) {
 // choreography on both VRM 1.0 and VRM 0.x inside the 1680x960 left-rail dock.
 // Optional WS_COMPANION_COLEAD_QA_SHOTS (absolute dir) writes the 4 QA sheets.
 func TestCompanionVrmCoLeadBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -438,6 +450,10 @@ func TestCompanionVrmCoLeadBrowser(t *testing.T) {
 // recovery) on both VRM 1.0 and VRM 0.x inside the 1680x960 left-rail dock.
 // Optional WS_COMPANION_STEP3_QA_SHOTS (absolute dir) writes the 4 QA sheets.
 func TestCompanionVrmSwapDizzyBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -584,6 +600,10 @@ func TestCompanionVrmSwapDizzyBrowser(t *testing.T) {
 // document.body in Dark & Light themes. Optional WS_COMPANION_QA_SHOTS
 // (absolute dir) writes the 4 high-DPI visual QA contact sheets.
 func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

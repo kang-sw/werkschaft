@@ -829,6 +829,10 @@ func TestUserCommandRootScopedSSEFanOut(t *testing.T) {
 // the v2 popover contracts and the compact two-zone tiles (one-line $ collapse,
 // the bash-highlighted overlay editor, inline rename, and its CSS contract).
 func TestUserCommandClientSuites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/composer-usercmd-v2.test.cjs")
 	runNodeTestSuite(t, "testdata/composer-usercmd-compact.test.cjs")
 }

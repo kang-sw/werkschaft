@@ -10,6 +10,10 @@ import (
 // This fixture does not share the eager-history mock.
 func runLazyHistoryScript(t *testing.T, cases string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -66,6 +70,10 @@ process.on('beforeExit',function(){if(!scriptDone){console.error('async history 
 }
 
 func TestHistoryImageRefreshInsideRetainedTemplatesUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	for _, mode := range []string{"gap", "deferred", "deferred-gap"} {
 		t.Run(mode, func(t *testing.T) {
 			runLazyHistoryScript(t, `var mode='`+mode+`';(async function(){
@@ -118,6 +126,10 @@ func TestHistoryImageRefreshInsideRetainedTemplatesUnderNode(t *testing.T) {
 
 // Drive real hydration/navigation with independently controlled name/target responses.
 func TestHistoryLazyTargetAfterConcurrentPrefetchUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runLazyHistoryScript(t, `(async function(){
   for(var claimed of [false,true]){
     root=templates(parse(topic(true,'')));watches=[];requests=[];jumps=[];

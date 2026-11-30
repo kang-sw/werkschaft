@@ -375,6 +375,10 @@ func TestDashboardServedFileText(t *testing.T) {
 // and the cwd is the reply entry's (id:) or presence record's (named), else
 // the contact record's.
 func TestDashboardReadPageContacts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	t0 := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
 	hf := newHistoryFixture(t, t0)
 	replyA := wsmailbox.ReplyID(hf.keyA)
@@ -842,6 +846,10 @@ func boardRenders(src *DashboardSessionSource) int {
 // file, and the listening marker's presence and its process's liveness. A
 // memo hit still returns the render's watched files and processes.
 func TestDashboardBoardMemoKeysEveryBoardInput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}

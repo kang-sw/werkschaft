@@ -17,6 +17,10 @@ import (
 // still-running job right away, so a daemon drain never waits out the
 // call's timeout.
 func TestDrainEndsAnExecResultWaitAtOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("the long job is sleep(1)")
 	}

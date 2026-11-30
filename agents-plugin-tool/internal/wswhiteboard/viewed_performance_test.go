@@ -12,6 +12,10 @@ import (
 // Opt in with cached, explicit paths: this test never installs a browser or
 // contacts a server. Geometry and observer delivery come from real Chromium.
 func TestViewedPerformanceBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	playwright, chromium := os.Getenv("WS_VIEWED_PERF_PLAYWRIGHT"), os.Getenv("WS_VIEWED_PERF_CHROMIUM")
 	if playwright == "" || chromium == "" {
 		t.Skip("set WS_VIEWED_PERF_PLAYWRIGHT and WS_VIEWED_PERF_CHROMIUM to cached local paths")

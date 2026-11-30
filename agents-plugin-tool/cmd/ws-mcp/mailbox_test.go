@@ -20,6 +20,10 @@ import (
 // already uses for every other subcommand.
 func buildWsMCPMailboxTestBin(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -72,6 +76,10 @@ func envValue(t *testing.T, env []string, key string) string {
 }
 
 func TestMailboxWaitRequiresSessionKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	cmd := exec.Command(bin, "mailbox", "wait", "--timeout", "1s")
 	cmd.Env = mailboxTestEnv(t)
@@ -85,6 +93,10 @@ func TestMailboxWaitRequiresSessionKey(t *testing.T) {
 }
 
 func TestMailboxWaitReturnsImmediatelyOnUnreadReplyMail(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -109,6 +121,10 @@ func TestMailboxWaitReturnsImmediatelyOnUnreadReplyMail(t *testing.T) {
 }
 
 func TestMailboxWaitTimesOutCleanlyWithDistinguishableExitCode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -128,6 +144,10 @@ func TestMailboxWaitTimesOutCleanlyWithDistinguishableExitCode(t *testing.T) {
 }
 
 func TestMailboxWaitJSONFormat(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -159,6 +179,10 @@ func TestMailboxWaitJSONFormat(t *testing.T) {
 // then cleared once it exits at the timeout deadline (Phase 1's own
 // verification bullet: "written while armed and cleared on exit").
 func TestMailboxWaitListeningMarkerLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	t.Setenv("WS_CACHE_HOME", cacheHomeFromEnv(t, env))
@@ -207,6 +231,10 @@ func TestMailboxWaitListeningMarkerLifecycle(t *testing.T) {
 // typo or field-mapping bug in mailbox.go's CLI layer would otherwise go
 // undetected (round-1 test review finding).
 func TestMailboxWaitSlugEndToEndThroughCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -230,6 +258,10 @@ func TestMailboxWaitSlugEndToEndThroughCLI(t *testing.T) {
 // different session_key) must not degrade to a silent reply-id-only wait:
 // the CLI emits a one-time stderr diagnostic before it ever blocks.
 func TestMailboxWaitWarnsWhenSlugIsNotOwned(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -256,6 +288,10 @@ func TestMailboxWaitWarnsWhenSlugIsNotOwned(t *testing.T) {
 // (round-1 test review finding: the "arrival mid-block" case had no
 // subprocess coverage).
 func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -294,6 +330,10 @@ func TestMailboxWaitRealSubprocessBlocksThenReturnsOnArrival(t *testing.T) {
 // finding that a negative --timeout was silently accepted as "block
 // forever" instead of being rejected.
 func TestMailboxWaitRejectsNegativeTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", "amber-tide-fox", "--timeout", "-5s")
 	cmd.Env = mailboxTestEnv(t)
@@ -311,6 +351,10 @@ func TestMailboxWaitRejectsNegativeTimeout(t *testing.T) {
 // had no coverage anywhere in the diff), using the same invalid session_key
 // input the round-1 correctness fix now rejects at the marker-write step.
 func TestMailboxWaitFailsWithGenericErrorExitCodeOnInvalidSessionKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	cmd := exec.Command(bin, "mailbox", "wait", "--session-key", "../../escaped/pwned", "--timeout", "1s")
 	cmd.Env = mailboxTestEnv(t)
@@ -333,6 +377,10 @@ func TestMailboxWaitFailsWithGenericErrorExitCodeOnInvalidSessionKey(t *testing.
 // plain-language nudge, so the "one wait covers one wake" reminder is delivered
 // at fire time rather than only when the arming guidance was first read.
 func TestMailboxWaitRearmReminderOnMailExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -370,6 +418,10 @@ func TestMailboxWaitRearmReminderOnMailExit(t *testing.T) {
 // TestMailboxWaitRearmReminderOnTimeoutExit asserts the same re-arm reminder is
 // delivered on the timeout exit path, not only the mail-found path.
 func TestMailboxWaitRearmReminderOnTimeoutExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -394,6 +446,10 @@ func TestMailboxWaitRearmReminderOnTimeoutExit(t *testing.T) {
 // TestMailboxWaitRearmCommandName checks that re-arm guidance uses a safe
 // Python launcher or declared shim, never the runtime executable or an unsafe override.
 func TestMailboxWaitRearmCommandName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	for _, tc := range []struct {
 		cliName string
@@ -422,6 +478,10 @@ func TestMailboxWaitRearmCommandName(t *testing.T) {
 // additive `rearm` object (command + nudge) without disturbing the existing
 // fields, so machine callers see one new field rather than a changed shape.
 func TestMailboxWaitJSONCarriesRearmField(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -461,6 +521,10 @@ func TestMailboxWaitJSONCarriesRearmField(t *testing.T) {
 // TestMailboxWaitJSONTimeoutCarriesRearmField asserts the timeout JSON exit
 // also carries the additive `rearm` field.
 func TestMailboxWaitJSONTimeoutCarriesRearmField(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -543,6 +607,10 @@ func seedBoardMessage(t *testing.T, env []string, sessionKey, text string) {
 }
 
 func TestMailboxWaitBoardInboxFlagWakesOnAnInboxEntry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	const sessionKey = "amber-tide-fox"
@@ -585,6 +653,10 @@ func TestMailboxWaitBoardInboxFlagWakesOnAnInboxEntry(t *testing.T) {
 }
 
 func TestMailboxWaitBoardSteerFlagWakesOnlyOnASteeredEntry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	const sessionKey = "amber-tide-fox"
@@ -638,6 +710,10 @@ func TestMailboxWaitBoardSteerFlagWakesOnlyOnASteeredEntry(t *testing.T) {
 }
 
 func TestMailboxWaitBoardInboxFlagReportsBothKinds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	const sessionKey = "amber-tide-fox"
@@ -664,6 +740,10 @@ func TestMailboxWaitBoardInboxFlagReportsBothKinds(t *testing.T) {
 }
 
 func TestMailboxWaitWithoutBoardInboxFlagIgnoresAnInboxEntry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	const sessionKey = "amber-tide-fox"
@@ -716,6 +796,10 @@ type mailboxWaitInterruptJSON struct {
 }
 
 func TestMailboxWaitBoardInterruptFlagWakesOnAnInterruptEntry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	const sessionKey = "amber-tide-fox"
@@ -778,6 +862,10 @@ func TestMailboxWaitBoardInterruptFlagWakesOnAnInterruptEntry(t *testing.T) {
 }
 
 func TestMailboxWaitBoardInboxFlagIgnoresAnInterruptEntry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	const sessionKey = "amber-tide-fox"

@@ -9,6 +9,10 @@ import (
 // selection (finishes at full idle, new questions) and the shell page's
 // delivery (Werkschaft native first, then the browser's or a toast) in node.
 func TestNotificationSelectionAndDelivery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

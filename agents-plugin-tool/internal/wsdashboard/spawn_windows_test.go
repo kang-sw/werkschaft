@@ -45,6 +45,10 @@ func consoleState() (hwnd uintptr, pids []uint32) {
 // process is not attached to it. The test binary plays both: the "daemon"
 // mode starts the "child" mode, which records its console state.
 func TestDaemonChildrenShareItsHiddenConsole(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)

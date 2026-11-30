@@ -110,6 +110,10 @@ func TestTrackerLabelsInTheDashboard(t *testing.T) {
 // the levels plus two blank rows, up to 9; typing into the last row appends
 // the next blank row, and the rows stop at 9.
 func TestTrackerPriorityDialogRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	row := trackerBlock(t, `\n  var PRIO_MAX = 9;`, `\n  var DIALOGS = `)
 	rows := trackerBlock(t, `\n        var pn = VS.priority.names, rows = '';`, `\n        T = \[wsT\("js.tk.dlg.prio.title"\)`)
 	grow := trackerBlock(t, `\n    // typing into the last priority row`, `\n    document.addEventListener\('input', function \(e\) \{\n      var f = `)

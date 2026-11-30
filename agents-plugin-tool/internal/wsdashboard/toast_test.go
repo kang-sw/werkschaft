@@ -21,6 +21,10 @@ func nodeScript(node, script string) *exec.Cmd {
 // prints its failed checks); it skips when node is not installed.
 func runNode(t *testing.T, what, script string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skipf("node not installed; %s cases not executed", what)
@@ -88,6 +92,10 @@ function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(wan
 // timer, its action buttons close it and then run, and a dismiss button only
 // closes it. The cases execute under node when it is installed.
 func TestToastStack(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardFS.ReadFile("assets/toast.js")
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +207,10 @@ function sent(id) { return new N({ attrs: { "data-id": id } }); }
 // unread. The index page sums its sessions' policy chips and approvals. The
 // cases execute under node when it is installed.
 func TestTabLabelCount(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

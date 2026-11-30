@@ -150,6 +150,10 @@ func TestTrackerPageReadsAnswerFromMemory(t *testing.T) {
 // but takes the list's revision; a changed view redraws; and a frame with
 // nothing held revalidates a sibling frame's answer and takes it on a 304.
 func TestTrackerAdapterRevalidates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	block := dashboardJSBlock(t, "\n  function tkErrText(status, v) {", "\n  // tkRegistryWrite posts")
 	runTrackerNode(t, "adapter revalidation", `
 var tkApi = {}, tkOrder = [], tkHidden = [], tkInfo = {}, tkViews = {}, tkErrs = {}, tkSeen = {}, tkHostErr = null, tkSupport = false, tkLastRev = null;

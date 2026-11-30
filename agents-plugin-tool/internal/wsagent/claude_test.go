@@ -430,6 +430,10 @@ func TestClaudeMapperTurnError(t *testing.T) {
 // its command line (NUL-separated: the setting-sources value is empty),
 // working directory, and environment.
 func TestClaudeBackendStart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fake, out, outEnv := standin(t)
 	root := t.TempDir()
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read","Bash(git status)"],"ws_tools":["tickets.query"]}`)
@@ -529,6 +533,10 @@ for line in sys.stdin:
 // error answer maps (an unsupported one to ErrUnsupported, which makes the
 // runner restart).
 func TestClaudeProcessControls(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	python := lookPython(t)
 	logPath := filepath.Join(t.TempDir(), "input.jsonl")
 	sp, err := startStreamProcess(exec.Command(python, "-I", "-c", claudeResponder, logPath),

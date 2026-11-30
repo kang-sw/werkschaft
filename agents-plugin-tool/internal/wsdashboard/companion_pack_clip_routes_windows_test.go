@@ -14,6 +14,10 @@ import (
 // clips/ or in place of the pack directory is a reparse point the pinned
 // write path refuses, and nothing is written through it.
 func TestCompanionClipJunctionRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	junction := func(link, target string) {
 		t.Helper()
 		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {

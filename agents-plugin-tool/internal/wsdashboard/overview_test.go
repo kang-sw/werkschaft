@@ -8,6 +8,10 @@ import (
 )
 
 func TestOverviewPureContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "overview.js")
 	var src strings.Builder
 	for _, name := range []string{"anchor", "classify", "layer", "readState", "ease"} {
@@ -51,6 +55,10 @@ process.stdout.write(bad.join('\n'));
 }
 
 func TestOverviewFilterContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "overview.js")
 	var src strings.Builder
 	for _, name := range []string{"all", "items", "rove", "snapshot", "key"} {
@@ -92,6 +100,10 @@ process.stdout.write(bad.join("\n"));
 // Execute the complete module: motion completion is the filter barrier, not
 // after()'s exit path. The shared DOM keeps this independent of a browser.
 func TestOverviewStateFilterLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js, _ := json.Marshal(mustAsset(t, "overview.js"))
 	runNode(t, "overview state filter lifecycle", "var OVERVIEW = "+string(js)+";\n"+cardsDOM+`
 var clock=0, frames=[], reduced=true, kept=[], storage={};

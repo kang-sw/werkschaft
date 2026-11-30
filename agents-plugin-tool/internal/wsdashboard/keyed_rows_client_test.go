@@ -6,6 +6,10 @@ import (
 )
 
 func TestKeyedRowsClientHelpers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "keyedSame", "keyedInputPatch", "keyedInputHTML", "entryFloor", "mergeEntriesRegion")
 	runNode(t, "keyed row helpers", streamPageHarness(t)+`
 var box = {rows:{a:"old A",b:"old B"}}, incoming = {rows:{a:"new A",b:"new B"}};

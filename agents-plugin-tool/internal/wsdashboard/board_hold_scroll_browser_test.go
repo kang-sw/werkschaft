@@ -19,6 +19,10 @@ import (
 // scrollTop and the clicked toggle's viewport Y stay put across the click
 // and the board SSE echo, for hold on and hold off.
 func TestBoardHoldScrollBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

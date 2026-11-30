@@ -8,6 +8,10 @@ import "testing"
 // data-th replaces it; a section without data-th compares its HTML as
 // before. The record is the incoming hash, never the live DOM.
 func TestBoardKeepsATopicByItsHash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft")
 	runNode(t, "board topic hash", `
 var bad = [];

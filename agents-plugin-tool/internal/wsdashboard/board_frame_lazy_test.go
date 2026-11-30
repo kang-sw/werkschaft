@@ -154,6 +154,10 @@ function requestAnimationFrame() {}
 // Under the viewport bands a jump keeps its target in place (wbHistory.keep).
 // The cases execute under node when it is installed.
 func TestBoardFramesMountLazily(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
 var openState = {}, PEER_KEY = "p.";
@@ -300,6 +304,10 @@ func TestBoardFramesMountAtEveryInsert(t *testing.T) {
 // topicResized) only when that height changes it. The cases execute under
 // node when it is installed.
 func TestBoardFrameHeightsBatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "indexFrames", "docFrame", "queueFrameHeight", "applyFrameHeights", "boardKeep")
 	raw, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
@@ -414,6 +422,10 @@ if (bad.length) console.log(bad.join("\n"));
 // time or a pace do not. The observer watches the whole document. The cases
 // execute under node when it is installed.
 func TestTickTimesKeepsItsSetsUntilThePageChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "tickDirty", "tickTimes")
 	raw, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
@@ -477,6 +489,10 @@ func TestBoardAnswersFlushTheTypedReply(t *testing.T) {
 // and one a swap removed between slices is skipped. The cases execute under
 // node when it is installed.
 func TestBoardFramesMountPaced(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice")
 	runNode(t, "paced frame mount", frameDOM+src+`
 var mountList = [], mountTask = false;

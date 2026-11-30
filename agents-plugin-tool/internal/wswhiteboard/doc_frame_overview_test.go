@@ -7,6 +7,10 @@ import (
 )
 
 func TestDocFrameHandsOverviewKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw, err := assetFS.ReadFile("assets/doc-frame.js")
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +54,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestDocFrameHandsGlobalShortcutKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw, err := assetFS.ReadFile("assets/doc-frame.js")
 	if err != nil {
 		t.Fatal(err)

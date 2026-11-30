@@ -23,6 +23,10 @@ import (
 // mounts at once, and without scroll margins everything mounts as before.
 // The cases execute under node when it is installed.
 func TestBoardFrameBands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "boardBands", "frameInOverviewPreview", "frameNear", "bandBoard", "bandTopic", "topicBand", "unmountFrames", "unmountFrame",
 		"frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice", "frameToggle", "cvWatch", "wakeFrames")
 	runNode(t, "viewport bands", frameDOM+src+`
@@ -160,6 +164,10 @@ if (bad.length) console.log(bad.join("\n"));
 // a board-only page compensates the document scroller. The cases execute under node when
 // it is installed.
 func TestBoardTopicResizeKeepsTheView(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "topicResized", "topicSettling", "topicScroller")
 	runNode(t, "topic resize", `
 var bad = [];

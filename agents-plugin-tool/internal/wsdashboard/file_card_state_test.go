@@ -11,6 +11,10 @@ import (
 )
 
 func TestFileCardThreeState(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src, _ := json.Marshal(mustAsset(t, "preview.js"))
 	fixture, err := os.ReadFile("testdata/file-card-state.fixture.cjs")
 	if err != nil {
@@ -22,6 +26,10 @@ func TestFileCardThreeState(t *testing.T) {
 // Only the test-owned HTTP fixture serves these assets; no installed daemon
 // or plugin binary is started, rebuilt, or replaced.
 func TestFileCardThreeStateBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

@@ -16,6 +16,10 @@ import (
 // back into the bridge. Uses a disposable fixture daemon, never the shared
 // one; SHOTS, when set, names a directory for review screenshots.
 func TestDesktopUpdateBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

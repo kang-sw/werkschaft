@@ -10,6 +10,10 @@ import (
 
 // This layout regression uses an installed Chromium, without a server or daemon.
 func TestInlineCapsulesBrowserWrapping(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium layout regression")
 	}
@@ -27,6 +31,10 @@ func TestInlineCapsulesBrowserWrapping(t *testing.T) {
 }
 
 func TestComposerInlineBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium composer regression")
 	}

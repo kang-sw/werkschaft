@@ -373,6 +373,10 @@ func TestAccountOpenAISwitchAndSlotsCRUDAndFanOut(t *testing.T) {
 // without ever launching a real CLI or OS browser.
 func writeFakeSlotLoginScript(t *testing.T, body string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake login shim test")
 	}
@@ -384,6 +388,10 @@ func writeFakeSlotLoginScript(t *testing.T, body string) string {
 }
 
 func TestAccountSlotSignInBrowserSSRFReplayAndDeviceAuthAndCancel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake login shim test")
 	}

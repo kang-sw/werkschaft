@@ -11,6 +11,10 @@ import (
 // layout mode mapping, and the bounce-snap and hover timing, each scripted
 // under node's test runner.
 func TestGalleryModel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run node --test testdata/gallery-*.test.cjs locally")

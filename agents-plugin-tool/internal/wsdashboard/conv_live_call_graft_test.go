@@ -12,6 +12,10 @@ import (
 // A running turn's summary is replaced on nearly every event; the open
 // tool-call details inside it must be carried over, not rebuilt.
 func TestConversationLiveCallGraft(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/conv-live-call-graft.test.cjs locally")
@@ -28,6 +32,10 @@ func TestConversationLiveCallGraft(t *testing.T) {
 // TestConversationLiveCallGraftBrowser holds the reader's scroll geometry
 // constant across turn-rev updates in real Chromium layout.
 func TestConversationLiveCallGraftBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the live call graft check in cached Chromium")
 	}

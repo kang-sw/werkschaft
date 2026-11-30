@@ -45,6 +45,10 @@ func (tierUIWorktrees) ReadRepoWorktrees(repo string, _ []wsdashboard.Registrati
 // WS_TIER_ROUTING_SHOTS=<abs dir> saves the captures. Needs
 // WS_PLAYWRIGHT_MODULE.
 func TestTierRoutingUIBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing Chromium acceptance")
 	}
