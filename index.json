@@ -520,17 +520,7 @@
       "registered_at": "2026-11-30T15:28:49Z"
     },
     "261201-feat-ws-companion-clip-v2-schema-evaluator-porting": {
-      "registered_at": "2026-11-30T15:28:57Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-30T15:49:19Z",
-        "impl": {
-          "branch": "impl/develop/tacky-zone-anime"
-        }
-      }
+      "registered_at": "2026-11-30T15:28:57Z"
     }
   }
 }
