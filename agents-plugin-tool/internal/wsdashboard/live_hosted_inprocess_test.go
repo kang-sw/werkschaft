@@ -145,6 +145,10 @@ func TestExternalAndNonKeepAliveSnapshotsStillExpireAfterStaleWindow(t *testing.
 }
 
 func TestHostedModeRecoveryHistoryToLiveEmitsModeRegion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	staleAt := time.Now().Add(-5 * time.Minute).Truncate(time.Millisecond)
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{

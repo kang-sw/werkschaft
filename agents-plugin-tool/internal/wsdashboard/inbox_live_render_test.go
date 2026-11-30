@@ -11,6 +11,10 @@ import (
 )
 
 func TestHostedInboxDrainWakesLiveRender(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	live := openStream(t, f.base+"/s/livesession/events")
 	quiet(t, live)

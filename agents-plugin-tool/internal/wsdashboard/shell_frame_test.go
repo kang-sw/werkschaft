@@ -204,6 +204,10 @@ process.stdout.write(bad.join("\n"));
 // standing alone) take one session render per change, and two shells' rail
 // streams share one rail render when its visible content changes.
 func TestFramesOfOneSessionShareOneRender(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startStoredRailFixture(t)
 	a := openStream(t, f.base+"/s/livesession/events?frame=1")
 	b := openStream(t, f.base+"/s/livesession/events?frame=1")
@@ -363,6 +367,10 @@ process.stdout.write(bad.join("\n"));
 // stream the frame opens next sends its first frame from that read instead
 // of reading the session again; a change after the page still re-renders.
 func TestFramePageAndItsStreamShareOneRead(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	reads, renders := f.src.readCount("livesession"), f.d.stats.SessionRenders.Load()
 	if code, body := get(t, f.base+"/s/livesession?frame=1"); code != http.StatusOK || !strings.Contains(body, "live board text") {

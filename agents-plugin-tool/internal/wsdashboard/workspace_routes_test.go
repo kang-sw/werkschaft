@@ -471,6 +471,10 @@ func TestSessionPageOffersTheRailAddButtons(t *testing.T) {
 }
 
 func TestWorkspaceAdmissionRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t, withWorkspaces(t))
 	pendA := t.TempDir()
 	pendB := t.TempDir()

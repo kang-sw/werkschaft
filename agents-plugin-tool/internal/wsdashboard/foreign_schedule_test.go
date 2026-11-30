@@ -296,6 +296,10 @@ func TestRailLayoutGenerationSinceStatsOncePerLook(t *testing.T) {
 // queue hint renews the contacts at the next tick; and a liveness change
 // that follows the clock still shows on a tick with no renewed look.
 func TestRefreshTickDefersForeignInputsToTheSafetyLook(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	hub := &wswake.Hub{}
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.refreshInterval = 300 * time.Millisecond

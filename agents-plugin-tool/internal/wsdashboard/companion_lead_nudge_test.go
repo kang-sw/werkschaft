@@ -298,6 +298,10 @@ func TestCompanionLeadNudgeRealWindow(t *testing.T) {
 // resets the activity and backoff without a nudge or a wake; the same click
 // with typed words fires.
 func TestCompanionLeadNudgeAnswersOnlyStampsActivityOnly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	l := newLeadNudgeFixture(t)
 	c := &l.d.director
 	yes := true
@@ -332,6 +336,10 @@ func TestCompanionLeadNudgeAnswersOnlyStampsActivityOnly(t *testing.T) {
 // self-record, an unfocused session's message, and Brain's own chat make no
 // lead_user_message.
 func TestCompanionLeadNudgeSkips(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	l := newLeadNudgeFixture(t)
 	before := l.advance(0)
 	l.add(t, "sessionone", wslive.RingEntry{Kind: wslive.RingWake, Cause: "background_exit", Source: "job1", Text: "exited 0"})
@@ -371,6 +379,10 @@ func TestCompanionLeadNudgeSkips(t *testing.T) {
 // nudge with the newest text; a second nudge inside 10s drops to the burst
 // guard, one at 10s passes the 30s cooldown, and busy and the cap still hold.
 func TestCompanionLeadNudgeCoalesceBurstGuardCapBusy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	l := newLeadNudgeFixture(t)
 	c := &l.d.director
 	l.add(t, "sessionone", leadTerminal("one"))
@@ -459,6 +471,10 @@ func TestCompanionLeadNudgeReplacedByOtherSessionRecordsDrop(t *testing.T) {
 // flush drops the waiting nudge; a snapshot turn that only rolled over to a
 // new running turn keeps it.
 func TestCompanionLeadNudgeDropsWhenStale(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	l := newLeadNudgeFixture(t)
 	c := &l.d.director
 	turn := wslive.RingEntry{Kind: wslive.RingTurn, Done: 2}
@@ -597,6 +613,10 @@ func TestCompanionLeadNudgeThenTurnEndInsideCooldown(t *testing.T) {
 // waiting nudge at its flush without calling the body-tier callback (it reads
 // config); a failing callback drops as tier-error after one call.
 func TestCompanionLeadNudgeMemoryGatesSkipTier(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	l := newLeadNudgeFixture(t)
 	c := &l.d.director
 	var tierCalls atomic.Int32
@@ -697,6 +717,10 @@ func TestCompanionLeadNudgeUnspawnedChargesNoBurstGuard(t *testing.T) {
 // a late flush finds nothing, and a later message opens no window and re-arms
 // no idle timer.
 func TestCompanionLeadNudgeStopCancelsWindow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	l := newLeadNudgeFixture(t)
 	c := &l.d.director
 	const window = 50 * time.Millisecond

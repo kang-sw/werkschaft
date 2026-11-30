@@ -24,6 +24,10 @@ import (
 const summaryHistoricalRevision = "9854ff350fa1b0eccfb5c71649c5190c405925b9"
 
 func TestSummaryHistoricalReaderWriterPreservesOriginalBytes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: historical source builds and subprocess tests")
+	}
+
 	dir := t.TempDir()
 	unpin := PinRing(RingDir(dir))
 	store := &SummaryCommits{closed: map[string]bool{}, write: writeFrozenRing}
@@ -127,6 +131,10 @@ func TestSummaryOldDaemonNewBundleWidget(t *testing.T) {
 // before adding the test driver; no historical source is rewritten.
 func summaryHistoricalModule(t *testing.T, name, revision string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: historical source archive")
+	}
+
 	base := filepath.Join("testdata", "historical-summary")
 	var manifest struct {
 		Revision      string

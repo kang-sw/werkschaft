@@ -201,6 +201,121 @@ in the representative packages as guarded or as justified fast, and list any
 residual short-mode entry that still takes more than a few seconds (non-blocking
 input to Phase 2's candidate list).
 
+#### Checkpoint - 2026-11-30 (release hold, owner `(1865)=a`)
+
+Phase 1 is **incomplete**. The owner froze develop for v0.54.1 and then
+requested immediate release-priority slot yield. Work stays on
+`impl/develop/pluck-defog-catty`; resume only after the lead wakes this worker
+following that release. Phase 2 remains untouched. There is no Phase 1 Result
+until the acceptance checks below finish.
+
+Landed checkpoints:
+
+- `58c52eb5d`: composable lite selectors, invalid-selector handling, direct and
+  compiled-batch flag contracts; bare full selectors and the 30m timeout stay
+  intact. No heavy tags or CI changes.
+- `b21797e78`: pre-setup heavy fixture/entry guards, the representative fixture
+  classification in `ai-docs/ref/261130-lite-fixture-inventory.md`, and ws-mcp
+  routine worker/PR guidance. Native provider/status httptest cases remain
+  active: their configure-only fixture is retained and actual login start is
+  guarded. Runtime/wire/store behavior remains T0 with no production edits.
+- Independent lite review found three Important families: hosted exec,
+  worktree hook argv, and one-shot/PiRPC fixtures launched through production
+  helpers. Their shared fixtures and transitive callers were guarded in
+  `b21797e78`; no Critical finding was reported. The allocated review was one
+  pass. Documentation was included in that review, as approved by the lead.
+- At this hold checkpoint, 28 additional repeated stream-settling guards and
+  two wslive historical archive/nested-Go guards are recorded as **unverified**.
+  The former target repeated 700ms settle windows; the latter came from the
+  module-wide Go-process scan. Their inventory entries are updated. A broad
+  full-daemon-fixture skip was considered and discarded to retain fast HTTP
+  coverage; it is absent from the checkpoint.
+
+Verification performed entirely on w5090 (no local Go build/test):
+
+- Module-wide Go source search before editing found **zero** existing
+  `testing.Short()` calls, satisfying the design reviewer's inspection note.
+- Compile-only checks passed for cmd/ws-mcp, wsdashboard, wswhiteboard,
+  wsagent, mcp, and wsrsrc after package-asset generation.
+- `go test -count=1 ./internal/wsrsrc -run TestCITestShardSelection -v`
+  passed: test execution 0.802s, command wall 1.034s. This includes lite/full
+  direct flag forwarding, invalid lite selectors, and forced 20-byte batch
+  contracts with race/parallel/short forwarding. Local `bash -n` and
+  `git diff --check` also passed.
+- `bash scripts/ci-test-shard.sh verify` passed in 14.861s: 57 module
+  packages, 55 default, two separate long packages; mcp/4 and wsdashboard/2
+  partitions have zero gaps or duplicates.
+- On the updated fixture snapshot, after a successful compile-only warm-up,
+  `go test -short -count=1 -timeout 5m -json ./cmd/ws-mcp` passed in
+  **17.140s wall**, 164 active/93 skipped top-level tests. The cmd/ws-mcp
+  absolute 60s bar is met on this snapshot. An earlier pre-fix snapshot
+  passed in 25.223s, 171 active/86 skipped, including an indirect composer
+  process case since guarded.
+- The earlier wswhiteboard lite run passed in **115.364s wall**, 621
+  active/78 skipped top-level tests. It has no absolute Phase 1 bar.
+- The updated wsdashboard direct lite profile exited 1 at **301.604s wall**
+  with the 5m test limit, after 856 active/243 skipped top-level completions
+  (1,100 started). The dashboard absolute 60s bar is **not met**. This run
+  predates the additional stream-settling guards. Another worker occupied the
+  second remote slot during part of the profile; final acceptance needs a new
+  warm-cache measurement after the release hold.
+- An initial wsagent broad lite diagnostic failed after 206.084s test time
+  on the pre-indirect-fixture-fix snapshot. Its earlier failure details fell
+  outside exec.tail's 4KiB tail; a fresh captured run is required after resume.
+  This is not a passing verification claim.
+
+Measured dashboard profile residuals above three seconds (wall time per
+completed top-level test, in seconds):
+
+| Entry | Seconds |
+|---|---:|
+| TestAssetIDFollowsAssetContent | 49.16 |
+| TestDevAssetsIDFollowsEverySourceFragment | 52.24 |
+| TestWhiteboardFragmentChangesFrameAsset | 11.03 |
+| TestDevAssetsIDFollowsTheServedFiles | 3.81 |
+| TestAuditLiveRingCutAndStaleCursors | 3.84 |
+| TestAuditCaptureKeepsUpDuringALongSearch | 6.57 |
+| TestAuditSpanScanWork | 3.43 |
+| TestBoardTopicsStreams | 12.76 |
+| TestBootstrapPromptVisibilityGate | 6.12 |
+| TestBootstrapPromptShowsInPlainFolder | 4.13 |
+| TestUserCommandRootScopedSSEFanOut | 4.42 |
+| TestDaemonShutdownFencesTheCredentialWriter | 3.07 |
+| TestDevAssetsShowEditsWithoutARestart | 3.46 |
+| TestEntryRowsStreams | 17.69 |
+| TestExecJobsEventBurstWakeCost | 8.79 |
+| TestRefreshTickDefersForeignInputsToTheSafetyLook | 13.60 |
+
+Earlier wswhiteboard top-level residuals above three seconds:
+
+| Entry | Seconds |
+|---|---:|
+| TestFolderCacheHitStatsIndependentOfBoardSize | 3.67 |
+| TestFolderCacheIdleOpenAndOtherWriter | 3.36 |
+| TestFolderCacheSharedReadersAndMutators | 4.70 |
+| TestFolderCacheRevisionIdentity | 14.36 |
+| TestFolderRecoveryEveryBoundary | 3.92 |
+| TestFolderChangedTopicMetaRecovery | 17.16 |
+| TestFolderChangedTopicMetaExactDiskBytes | 3.37 |
+
+Resume work: inspect the asset-content/source-fragment scans and remaining
+costly stream/daemon coordination, verify the unverified guards, and establish
+the dashboard 60s bar while retaining fast unit/httptest/serialization cases.
+Record module-wide `lite all` elapsed time and all above-few-second residuals;
+that measurement has **not run**. Complete representative mcp/wsagent active
+and skipped evidence, targeted race and full-heavy samples, and real forced
+small-regex batching checks. Preserve full selectors and separate long policy.
+
+Operational evidence: the first remote warm-up failed during sync with a
+SHA256 mismatch before Go ran; a stable sync recovered and passed compilation.
+The existing batched path rejects `-json`, so use direct Go JSON profiling and
+`-v` for actual batched script execution. The final focused job
+`exec_sequence-equal-boggle` was explicitly stopped via `ws/exec.stop` on the
+lead's release-priority instruction before dashboard-script/full/race stages
+completed. Its fetch did not run; no local fetch temp directory remained.
+The timings above were preserved from its emitted output. No further remote
+job, merge, or push is authorized during the hold.
+
 ### Phase 2: Isolate selected heavy suites and enforce CI coverage
 
 Depends on Phase 1's landed Result and established lite/full behavior. Move

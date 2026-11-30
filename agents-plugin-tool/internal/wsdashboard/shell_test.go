@@ -189,6 +189,10 @@ func TestSessionPageFramesOnlyItsOwnOrigin(t *testing.T) {
 // streams its own regions without the rail, which the session page standing
 // alone carries over its own stream.
 func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startStoredRailFixture(t)
 	rail := openStream(t, f.base+railEventsRoute)
 	framed := openStream(t, f.base+"/s/livesession/events?frame=1")

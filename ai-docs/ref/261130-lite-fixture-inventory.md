@@ -1,6 +1,6 @@
 # Phase 1 lite fixture inventory
 
-Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan covers binary builds/archives, subprocess calls, Node/Playwright, executable-backed fixtures, and sleep coordination in the five representative packages. Guards sit at heavy shared fixtures and their test entries before setup. Full mode retains the original coverage. Retained entries below use local Git, test environment setup, in-memory fakes, or bounded file-store polling; measured residuals are recorded separately in the phase Result.
+Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan covers binary builds/archives, subprocess calls, Node/Playwright, executable-backed fixtures, and sleep coordination in the five representative packages. A module-wide Go-process scan also found the historical wslive fixture listed below. Guards sit at heavy shared fixtures and their test entries before setup. Full mode retains the original coverage. Retained entries below use local Git, test environment setup, in-memory fakes, or bounded file-store polling; timings and residuals are recorded separately in the phase checkpoint/evidence.
 
 ## cmd/ws-mcp
 
@@ -306,7 +306,7 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | companion_director_test.go | TestCompanionFocusFollowsRailStream | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | companion_director_test.go | TestCompanionDirectorPublishes | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | companion_head_anchor_test.go | TestCompanionHeadAnchorContracts | Guarded at entry |
-| companion_lead_nudge_test.go | TestCompanionLeadNudgeStopCancelsWindow | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| companion_lead_nudge_test.go | TestCompanionLeadNudgeStopCancelsWindow | Guarded at entry: repeated real-time stream settling |
 | companion_live_context_test.go | startLiveDaemon | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | companion_live_context_test.go | TestCompanionLiveHookFiresOnIndexChange | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | companion_messenger_level_browser_test.go | TestCompanionMessengerLevelBrowser | Guarded at entry |
@@ -440,7 +440,7 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | files_test.go | TestFilesExplorerRows | Guarded at entry |
 | files_workspace_picker_browser_test.go | TestFilesWorkspacePickerBrowser | Guarded at entry |
 | first_paint_browser_test.go | TestFirstPaintShellFrameBrowser | Guarded at entry |
-| foreign_schedule_test.go | TestRefreshTickDefersForeignInputsToTheSafetyLook | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| foreign_schedule_test.go | TestRefreshTickDefersForeignInputsToTheSafetyLook | Guarded at entry: repeated real-time stream settling |
 | frame_inline_client_test.go | TestFrameInlineClient | Guarded at entry |
 | frame_search_key_test.go | TestSearchKeyFromDocFrame | Guarded at entry |
 | frame_window_test.go | TestBoardStubContracts | Guarded at entry |
@@ -592,7 +592,7 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | rail_session_row_browser_test.go | TestRailSessionRowBrowser | Guarded at entry |
 | rail_test.go | TestRailListerReadsOnlyWhilePagesShowTheRail | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | rail_test.go | TestRailListerSweepsOnFullReadsAndRereadsOneRepository | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| rail_test.go | TestSessionPagesShareOneRailRender | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| rail_test.go | TestSessionPagesShareOneRailRender | Guarded at entry: repeated real-time stream settling |
 | rail_workspace_admission_browser_test.go | TestRailWorkspaceAdmissionBrowser | Guarded at entry |
 | rail_worktree_admission_browser_test.go | TestRailWorktreeAdmissionBrowser | Guarded at entry |
 | rail_worktree_admission_test.go | blockAdmissionWrites | Guarded at entry |
@@ -640,7 +640,7 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | settings_gear_scope_browser_test.go | runSettingsBrowserScript | Guarded at entry |
 | settings_test.go | TestSettingsAndEmptyRootBrowser | Guarded at entry |
 | shell_frame_test.go | TestHiddenFrameHoldsItsUpdatesUntilShown | Guarded at entry |
-| shell_frame_test.go | TestFramesOfOneSessionShareOneRender | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| shell_frame_test.go | TestFramesOfOneSessionShareOneRender | Guarded at entry: repeated real-time stream settling |
 | shell_frame_test.go | TestShellSwitchesFramesThroughItsGlue | Guarded at entry |
 | shell_frame_test.go | TestShellHotkeyForwarderLeavesSearchKeysToTerminals | Guarded at entry |
 | shell_post_layout_test.go | TestShellPostLayout | Guarded at entry |
@@ -657,17 +657,17 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | spawn_launchd_darwin_test.go | TestLaunchdSpawnRunsAndCleansUp | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | spawn_windows_test.go | TestDaemonChildrenShareItsHiddenConsole | Guarded at entry |
 | steer_boardless_test.go | TestComposerBoardlessSteerOmitsIncarnation | Guarded at entry |
-| stream_cache_test.go | TestWakeRendersOnlyThePagesThatShowTheSession | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestUntargetedWakesReachEveryPage | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestGitWakeReachesThePagesUnderItsRoot | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestStreamsOfOnePageShareOneRender | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestRefreshTickSkipsUntilAKeyPartChanges | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestRefreshTickRereadsContactLiveness | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestIndexReadsNoSessionPage | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| stream_cache_test.go | TestRefreshTickFollowsAWatchedProcess | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| stream_cache_test.go | TestWakeRendersOnlyThePagesThatShowTheSession | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestUntargetedWakesReachEveryPage | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestGitWakeReachesThePagesUnderItsRoot | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestStreamsOfOnePageShareOneRender | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestRefreshTickSkipsUntilAKeyPartChanges | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestRefreshTickRereadsContactLiveness | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestIndexReadsNoSessionPage | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestRefreshTickFollowsAWatchedProcess | Guarded at entry: repeated real-time stream settling |
 | stream_page_test.go | TestPageStreamsRideWebSocket | Guarded at entry |
 | stream_page_test.go | TestPageReloadsOnOtherAssets | Guarded at entry |
-| stream_ws_test.go | TestWebSocketStreamDropsASilentPeer | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| stream_ws_test.go | TestWebSocketStreamDropsASilentPeer | Guarded at entry: repeated real-time stream settling |
 | subagent_close_browser_test.go | TestSubagentChildCloseBrowser | Guarded at entry |
 | subagent_close_client_test.go | TestSubagentCloseClient | Guarded at entry |
 | swap_layout_phase_test.go | TestSwapLayoutPhaseContracts | Guarded at entry |
@@ -782,6 +782,22 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | worktree_page_test.go | TestWorktreePageBrowser | Guarded at entry |
 | worktrees_test.go | settleWalks | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | ws_input_test.go | TestWsInputComponent | Guarded at entry |
+
+| companion_lead_nudge_test.go | TestCompanionLeadNudgeAnswersOnlyStampsActivityOnly | Guarded at entry: repeated real-time stream settling |
+| companion_lead_nudge_test.go | TestCompanionLeadNudgeSkips | Guarded at entry: repeated real-time stream settling |
+| companion_lead_nudge_test.go | TestCompanionLeadNudgeCoalesceBurstGuardCapBusy | Guarded at entry: repeated real-time stream settling |
+| companion_lead_nudge_test.go | TestCompanionLeadNudgeDropsWhenStale | Guarded at entry: repeated real-time stream settling |
+| companion_lead_nudge_test.go | TestCompanionLeadNudgeMemoryGatesSkipTier | Guarded at entry: repeated real-time stream settling |
+| inbox_live_render_test.go | TestHostedInboxDrainWakesLiveRender | Guarded at entry: repeated real-time stream settling |
+| live_hosted_inprocess_test.go | TestHostedModeRecoveryHistoryToLiveEmitsModeRegion | Guarded at entry: repeated real-time stream settling |
+| live_hosted_test.go | TestHostedSlotRendersLiveOnly | Guarded at entry: repeated real-time stream settling |
+| rail_layout_test.go | TestRailLayoutRoute | Guarded at entry: repeated real-time stream settling |
+| shell_frame_test.go | TestFramePageAndItsStreamShareOneRead | Guarded at entry: repeated real-time stream settling |
+| shell_test.go | TestShellStreamsTheRailAndItsFramesTheirRegions | Guarded at entry: repeated real-time stream settling |
+| snapshot_signal_invalidation_test.go | TestSignalInvalidatesSnapshotWithinValidationWindow | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | quiet | Guarded at entry: repeated real-time stream settling |
+| stream_cache_test.go | TestWokenPageSkipsTheNextTick | Guarded at entry: repeated real-time stream settling |
+| workspace_routes_test.go | TestWorkspaceAdmissionRoute | Guarded at entry: repeated real-time stream settling |
 
 ## internal/wswhiteboard
 
@@ -1175,3 +1191,10 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | worktree_reuse_guard_test.go | TestWorktreeAcquireClaimExcludesSpawnAndRelease | Guarded at entry |
 | worktree_trash_test.go | TestRemoveWorktreeRefusesLockedWorktree | Guarded at entry |
 
+
+## internal/wslive (module-wide Go-process scan)
+
+| File | Fixture or entry | Short classification |
+|---|---|---|
+| summary_compat_test.go | TestSummaryHistoricalReaderWriterPreservesOriginalBytes | Guarded before archive or nested Go tests |
+| summary_compat_test.go | summaryHistoricalModule | Guarded before historical source archive |
