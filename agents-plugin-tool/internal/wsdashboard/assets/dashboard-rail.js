@@ -109,24 +109,24 @@
     l.addEventListener("pointerdown", cancelRailScroll, { passive: true });
   }
   function railScrollTop() { var l = $("rlist"); return l ? l.scrollTop : null; }
+  function restoreRailTop(l, top) {
+    if (!l || top == null || l.scrollTop === top) return;
+    l.scrollTop = top;
+    globalThis.WsCompanion?.railScrollRestored?.(l);
+  }
   function railScrollTo(top) {
     var l = $("rlist");
-    if (!l || top === null || top === undefined) return;
+    if (!l || top == null) return;
     bindRailScrollCancel(l);
-    if (typeof requestAnimationFrame !== "function") {
-      if (l.scrollTop !== top) l.scrollTop = top;
-      return;
-    }
-    // Defer scroll restoration into the next animation frame so callers right
-    // after DOM writes (swap("rail", ...)) never force a synchronous reflow.
+    if (typeof requestAnimationFrame !== "function") return restoreRailTop(l, top);
+    // Defer layout until the next frame after rail DOM writes.
     railScrollTarget = top;
     if (railScrollRaf) return;
     railScrollRaf = requestAnimationFrame(function () {
       railScrollRaf = 0;
       var target = railScrollTarget;
       railScrollTarget = null;
-      var cur = $("rlist");
-      if (cur && target !== null && target !== undefined && cur.scrollTop !== target) cur.scrollTop = target;
+      restoreRailTop($("rlist"), target);
     });
   }
   // railMarks applies the page's marks to the rail as rendered: after

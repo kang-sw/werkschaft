@@ -664,6 +664,7 @@
         stageWindow?.sync();
       },
       railRowsChanged() { stageWindow?.refresh(); },
+      railScrollRestored(list) { if (scrollList === list) scrollTop = list.scrollTop; },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,
@@ -786,6 +787,7 @@
     wakeStage() { mountedStage?.wake?.(); },
     railSwapped() { mountedStage?.railSwapped(); },
     railRowsChanged() { mountedStage?.railRowsChanged(); },
+    railScrollRestored(list) { mountedStage?.railScrollRestored(list); },
     phoneWake() { mountedStage?.phoneWake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },

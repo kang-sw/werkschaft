@@ -11,6 +11,16 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
     const p = window.stageProbe = { contexts: 0, draws: 0, instances: 0, raf: new Set(), timers: new Set(), win: null, timerDelay: 0 };
+    p.inertiaLists = new WeakSet();
+    const { addEventListener, removeEventListener } = EventTarget.prototype;
+    EventTarget.prototype.addEventListener = function (type, handler, options) {
+      if (type === 'scroll' && this.id === 'rlist' && handler?.name === 'onRailScroll') p.inertiaLists.add(this);
+      return addEventListener.call(this, type, handler, options);
+    };
+    EventTarget.prototype.removeEventListener = function (type, handler, options) {
+      if (type === 'scroll' && this.id === 'rlist' && handler?.name === 'onRailScroll') p.inertiaLists.delete(this);
+      return removeEventListener.call(this, type, handler, options);
+    };
     const belongs = canvas => canvas.closest('.rail-companion-window') && !canvas.classList.contains('rail-window-fallback');
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, ...args) {
@@ -100,6 +110,11 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     const adapter = 'function setScrollBounce(next) {';
     assert.ok(html.includes(adapter), 'shell is missing the VRM scroll adapter');
     html = html.replace(adapter, adapter + ' stageProbe.rig ??= () => [S.vrm, S.scrollBounceY];');
+    html = html.replace('function hitTestVrmPoint(clientX, clientY) {',
+      'stageProbe.hitTest = hitTestVrmPoint; function hitTestVrmPoint(clientX, clientY) {')
+      .replace('setScrollBounce(bounce);', 'const phoneY = stageProbe.readPhone?.(S); setScrollBounce(bounce);')
+      .replace('vp.syncCharBoundsAfterRender(primaryBounds);',
+        'vp.syncCharBoundsAfterRender(primaryBounds); stageProbe.checkPulse?.(S, vp, phoneY);');
     await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
   });
 }
@@ -173,29 +188,63 @@ async function verifyInertia(page, list) {
   await settled();
   await idle();
 
+  const savedTop = await list.evaluate(el => el.scrollTop);
+  assert.ok(savedTop > 0);
   await page.evaluate(() => {
     const previous = document.getElementById('rlist');
+    stageProbe.kick = 0;
     const rail = previous.closest('[data-region="rail"]');
     window.stageTestSwap('rail', 'stage-inertia-swap', rail.innerHTML + '<span hidden data-inertia-swap></span>', true);
     if (previous === document.getElementById('rlist')) throw new Error('inertia fixture did not replace #rlist');
     stageProbe.oldList = previous;
   });
-  await list.evaluate(async el => {
-    await new Promise(requestAnimationFrame); // let the restored scroll offset land
-    el.dispatchEvent(new Event('scroll'));
-  });
-  await settled();
-  await page.evaluate(() => {
-    stageProbe.kick = 0;
-    stageProbe.oldList.dispatchEvent(new Event('scroll'));
-  });
+  await page.waitForFunction(top => document.getElementById('rlist').scrollTop === top, savedTop);
   await page.waitForTimeout(180);
-  assert.equal((await readPulse()).kick, 0, 'the retired #rlist listener is gone');
+  assert.deepEqual(await list.evaluate(el => [stageProbe.inertiaLists.has(el), stageProbe.inertiaLists.has(stageProbe.oldList)]),
+    [true, false], 'inertia listener moves to the replacement #rlist');
+  const restored = await readPulse();
+  assert.equal(restored.bounce, 0, 'restoring scroll does not move the avatar');
+  assert.equal(restored.kick, 0, 'restoring scroll does not perturb spring gravity');
+  assert.equal(restored.fps, 6, 'restoring scroll does not wake the avatar');
+
+  await page.evaluate(() => {
+    WsCompanion.setCoLeadBeat('phone-browse');
+    stageProbe.readPhone = S => S.coLead.getPropAnchorWorld(null, 'smartphone', 'screen')?.y;
+    stageProbe.checkPulse = (S, vp, phoneY) => {
+      if (S.scrollBounceY <= 0.001 || stageProbe.heldPulse) return;
+      const cached = vp.getCharacterBounds();
+      if (!cached) return;
+      const hit = stageProbe.hitTest(cached.viewportX + cached.width / 2, cached.viewportY + 0.25);
+      const miss = stageProbe.hitTest(cached.viewportX + cached.width / 2, cached.viewportY - 0.25);
+      vp.invalidateBounds();
+      const fresh = vp.getCharacterBounds();
+      if (!fresh) return;
+      stageProbe.heldPulse = {
+        bounce: S.scrollBounceY,
+        phoneShift: stageProbe.readPhone(S) - phoneY,
+        cached,
+        fresh,
+        hit,
+        miss,
+        lookAuto: S.vrm.lookAt?.autoUpdate,
+      };
+    };
+  });
+  await page.waitForFunction(() => WsCompanion.debugStage()?.vrm?.coLead?.phonePose === 'held');
   await move(-120);
   await page.waitForFunction(() => stageProbe.rig()[1] > 0.001 && stageProbe.kick > 0.01);
   const up = await readPulse();
   assert.ok(up.bounce > 0 && up.bounce <= 0.012 && up.kick <= 0.234);
   assert.deepEqual(up.authored, down.authored);
+  const held = await page.evaluate(() => stageProbe.heldPulse);
+  assert.ok(held && Math.abs(held.phoneShift - held.bounce) < 0.00001, JSON.stringify(held));
+  assert.deepEqual(held.cached, held.fresh, 'edge hit bounds reflect the bounced model immediately');
+  assert.deepEqual([held.hit, held.miss], ['character', 'messenger'], 'pointer routing follows the moved edge');
+  assert.equal(held.lookAuto, true, 'phone gaze leaves VRM LookAt enabled');
+  await page.evaluate(() => {
+    stageProbe.checkPulse = stageProbe.readPhone = null;
+    WsCompanion.setCoLeadBeat('auto');
+  });
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await settled();

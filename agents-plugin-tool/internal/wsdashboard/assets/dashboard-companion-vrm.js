@@ -260,6 +260,7 @@
       const acceleration = extra?.railAcceleration || 0;
       const kick = C.clamp(velocity * 0.12 + acceleration * 0.16, -0.22, 0.22);
       // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
+      const previousBounce = S.scrollBounceY;
       setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
       const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
@@ -286,10 +287,16 @@
       if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       const bounce = C.clamp(-velocity * 0.008 - acceleration * 0.010, -0.012, 0.012);
       setScrollBounce(bounce);
-      const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
-      vp.renderFrame(R, bounds);
-      if (!bounce) avatar.maybeCalibrateHeadroom(R, bounds);
-      vp.syncCharBoundsAfterRender(primaryBounds);
+      if (bounce !== previousBounce) vp.invalidateBounds();
+      if (bounce) S.coLead?.offsetHeldPhone?.(bounce);
+      try {
+        const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
+        vp.renderFrame(R, bounds);
+        if (!bounce) avatar.maybeCalibrateHeadroom(R, bounds);
+        vp.syncCharBoundsAfterRender(primaryBounds);
+      } finally {
+        if (bounce) S.coLead?.offsetHeldPhone?.(-bounce);
+      }
       vp.syncLaptopBoundsIfDirty();
       vp.renderDizzyFxOverlay(coState);
       framesRendered++;
