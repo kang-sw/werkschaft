@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bytes"
 	"fmt"
+	"html/template"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestConversationRowsShareNativeFrame(t *testing.T) {
 		{RingEntry: wslive.RingEntry{Kind: "wake", Cause: "mail", Text: boardNudgeEnvelope + "Whiteboard lead nudge (unblocked).\n- One: ready to proceed; resolved targets: plan"}, Key: "nudge"},
 		{RingEntry: wslive.RingEntry{Kind: "mail", Direction: "recv", Peer: "peer", Title: "preview"}, Key: "peer", HasBody: true, Body: "[ws note: from a peer lead session (pi, not a worker), with the same authority as yours]\nbody <mail>", PeerLinked: true, PeerReplyID: "other"},
 		{RingEntry: wslive.RingEntry{Kind: "tools", Tools: toolsSummary()}, Key: "tools"},
-		{RingEntry: wslive.RingEntry{Kind: "reply", Text: "reply"}, Key: "reply", HTML: "reply"},
+		{RingEntry: wslive.RingEntry{Kind: "reply", Text: "reply"}, Key: "reply", ReplySegments: []template.HTML{"reply"}},
 	} {
 		t.Run(e.Key, func(t *testing.T) {
 			var buf bytes.Buffer

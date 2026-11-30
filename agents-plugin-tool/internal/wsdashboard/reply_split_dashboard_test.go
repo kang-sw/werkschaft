@@ -47,7 +47,7 @@ func TestSplitReplyLiveReplayAndCopy(t *testing.T) {
 		t.Fatalf("Copy = %+v", ans)
 	}
 	batch := `<div class="reply-batch" data-entry="` + key + `"`
-	for _, query := range []string{"", "?frame=1&compact=1"} {
+	for _, query := range []string{"?frame=1", "?frame=1&compact=1"} {
 		code, page := get(t, base+query)
 		if code != http.StatusOK {
 			t.Fatalf("session%s status = %d", query, code)
