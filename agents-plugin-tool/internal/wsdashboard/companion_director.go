@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // The companion agent director: a daemon-side sidecar that, on a few
@@ -895,8 +896,10 @@ func companionDigestLine(rec wslive.RingRecord) string {
 	var text string
 	failed := false
 	switch rec.Kind {
-	case wslive.RingUser, wslive.RingReply:
+	case wslive.RingUser:
 		text = companionFirstLine(rec.Text)
+	case wslive.RingReply:
+		text = companionFirstLine(wswhiteboard.StripReplySplitTags(rec.Text))
 	case wslive.RingTurn:
 		text = fmt.Sprintf("turn ended: %d tool calls, %d failed", rec.Done, rec.Failed)
 		if rec.Reason != "" {

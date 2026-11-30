@@ -22,6 +22,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wssqlite"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -733,8 +734,10 @@ func upsertEntryLocked(ctx context.Context, tx *sql.Tx, sessionID, workspace str
 // entry as the ring holds it.
 func DisplayText(e wslive.RingEntry) string {
 	switch e.Kind {
-	case wslive.RingUser, wslive.RingReply, wslive.RingWhiteboardEffects:
+	case wslive.RingUser, wslive.RingWhiteboardEffects:
 		return e.Text
+	case wslive.RingReply:
+		return wswhiteboard.StripReplySplitTags(e.Text)
 	case wslive.RingMail:
 		if e.Text != "" {
 			return e.Text
