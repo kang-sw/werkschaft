@@ -310,6 +310,22 @@ test('cancelEntry pins old rid and refuses draft restoration, focus, and error U
   }
 });
 
+test('cancel started after reset and resolved before destination boot restores on origin return', async () => {
+  const h = harness(), c = h.ctx, restored = [];
+  c.ctext = { value: '', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.boot('s1'); h.reset();
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  const counts = [restored.length];
+  h.boot('s2'); await tick(); counts.push(restored.length);
+  h.reset(); h.boot('s1'); await tick(); counts.push(restored.length);
+  assert.deepEqual(counts, [0, 0, 1]);
+});
+
 test('successful cancel survives a warm swap and merges once after the origin draft loads', async () => {
   const h = harness(), c = h.ctx;
   let focuses = 0;
@@ -335,11 +351,14 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   h.requests[0].resolve(response({ text: 'A cancelled', images: ['a.png'],
     chips: [{ id: 'a' }], mentions: [{ topic: 'A', text: 'A mention' }] }));
   await tick();
-  h.boot('s2');
+  c.ctext.value = 'B draft';
   c.imgs = [{ ref: 'b.png', n: 1 }]; c.chips = { b: { id: 'b' } };
   c.bmentions = [{ topic: 'B', text: 'B mention' }];
-  const before = JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]);
-  assert.equal(JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]), before);
+  h.boot('s2'); await tick();
+  assert.equal(c.ctext.value, 'B draft');
+  assert.deepEqual(c.imgs, [{ ref: 'b.png', n: 1 }]);
+  assert.deepEqual(c.chips, { b: { id: 'b' } });
+  assert.deepEqual(c.bmentions, [{ topic: 'B', text: 'B mention' }]);
   assert.equal(focuses, 0); assert.equal(c.warnings + c.notices, 0);
   h.reset();
   const loaded = deferred(); c.draftReady = loaded.promise;
@@ -358,6 +377,23 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   h.reset(); h.boot('s2'); h.reset(); h.boot('s1'); await tick();
   assert.equal(JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]), restored);
   assert.equal(focuses, 0);
+});
+
+test('successful cancel after destination boot waits for the origin boot', async () => {
+  const h = harness(), c = h.ctx, restored = [];
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.boot('s1'); c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.reset(); c.ctext.value = 'B draft'; c.imgs = [{ ref: 'b.png', n: 1 }];
+  h.boot('s2'); await tick();
+  assert.equal(c.ctext.value, 'B draft'); assert.deepEqual(c.imgs, [{ ref: 'b.png', n: 1 }]);
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  assert.equal(restored.length, 0);
+  h.reset(); h.boot('s1'); await tick();
+  assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
 });
 
 test('pre-boot cancel while re-booting the same session waits for its draft and merges once', async () => {
