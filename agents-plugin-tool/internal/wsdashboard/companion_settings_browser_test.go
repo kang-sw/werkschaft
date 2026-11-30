@@ -217,6 +217,7 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		{Key: "workflow.lang", Type: "string", Default: "English"},
 		{Key: "dashboard.companion_level", Type: "enum", Enum: []string{"off", "messenger", "avatar"}, Default: "off", GlobalOnly: true},
 		{Key: "dashboard.companion_enabled", Type: "boolean", Default: "false", GlobalOnly: true, Decode: parseBool, Normalize: normBool},
+		{Key: CompanionStageSceneKey, Type: "enum", Enum: []string{"off", "ocean", "midwater", "meadow", "city", "cloud", "forest", "earth"}, Default: "ocean", GlobalOnly: true},
 		{Key: "dashboard.companion_director", Type: "enum", Enum: []string{"rules", "agent"}, Default: "rules", GlobalOnly: true},
 		{Key: "dashboard.companion_work_tier", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_body_tier", Type: "string", Default: "", GlobalOnly: true},

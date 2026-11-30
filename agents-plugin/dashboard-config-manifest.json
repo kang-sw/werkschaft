@@ -90,6 +90,23 @@
       "description": "Companion activation level: off (no companion), messenger (the AI Messenger and its Brain session without the 3D avatar or the agent that animates it), or avatar (the Messenger plus the 3D avatar stage once a VRM pack is selected). Only the global value applies."
     },
     {
+      "key": "dashboard.companion_stage_scene",
+      "type": "enum",
+      "enum": [
+        "off",
+        "ocean",
+        "midwater",
+        "meadow",
+        "city",
+        "cloud",
+        "forest",
+        "earth"
+      ],
+      "default": "ocean",
+      "default_scope": "global",
+      "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_mode",
       "type": "enum",
       "enum": [

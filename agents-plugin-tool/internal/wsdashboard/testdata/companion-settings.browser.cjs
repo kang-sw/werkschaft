@@ -160,6 +160,18 @@ async function shot(page, name) {
     assert.equal(generalState.capDisabled, true, 'hourly cap gated when director=rules');
     assert.equal(generalState.overflow, false, 'zero horizontal overflow on Companion General');
     await shot(page, 'companion-settings-dashboard');
+    const sceneRow = panel.locator('[data-config-key="dashboard.companion_stage_scene"]');
+    const scene = sceneRow.locator('select');
+    assert.equal(await scene.inputValue(), 'ocean');
+    assert.deepEqual(await scene.locator('option').allTextContents(),
+      ['Off', 'Ocean', 'Waterline', 'Meadow', 'City', 'Clouds', 'Forest', 'Earth']);
+    await scene.selectOption('midwater');
+    const [sceneSave] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/config/set'),
+      sceneRow.locator('button[type="submit"]').click()
+    ]);
+    assert.equal(sceneSave.ok(), true);
+    assert.ok(writes.some(w => w.key === 'dashboard.companion_stage_scene' && w.scope === 'global' && w.value === 'midwater'));
 
     // Switch director to "agent" -> cooldown & hourly cap unlock -> write integer 45.
     const directorRow = panel.locator('[data-config-key="dashboard.companion_director"]');
@@ -194,6 +206,7 @@ async function shot(page, name) {
     assert.equal(await panel.locator('[data-companion-avatar-only="1"]').count(), 1, 'the avatar-only badge shows');
     assert.equal(await panel.locator('[data-companion-body-controls]').getAttribute('data-dim'), '1', 'messenger dims the Body controls');
     assert.equal(await panel.locator('[data-companion-group="body"] [data-companion-switch-level="avatar"]').count(), 1, 'the Body card offers the 1-click switch');
+    assert.equal(await scene.evaluate(node => !!node.closest('[inert]')), true);
     await shot(page, 'companion-settings-messenger');
     assert.deepEqual(levelWrites(), ['global:off', 'global:messenger']);
 
