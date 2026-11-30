@@ -7,11 +7,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
-// compactDraftTTL is how long a rejected compact call's valid lead_summary
+// compactDraftTTL is how long a rejected compact call's valid summary
 // fields stay available for a partial retry.
 const compactDraftTTL = 15 * time.Minute
 
-// compactDraftCache keeps, in server memory only, the valid lead_summary fields
+// compactDraftCache keeps, in server memory only, the valid summary fields
 // of a compact call that failed handler-side validation, keyed by the caller's
 // session key. A retry may then resend only what changed. It is never written
 // to disk, expires after compactDraftTTL, and is dropped once compact queues.

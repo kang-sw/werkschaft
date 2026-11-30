@@ -54,7 +54,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 	}{
 		{backend: BackendClaude, terminal: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, LeadStdioFallback: true, RestoreUsage: true,
-				NoWorkerCompactionSteer: true, WorkerSessionState: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
+				WorkerSessionState: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
 			modes: map[PermissionLevel]string{PermissionReadOnly: "plan", PermissionWorkdirWrite: "acceptEdits", PermissionFull: "bypassPermissions"},
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
 				"auto": PermissionWorkdirWrite, "default": PermissionWorkdirWrite, "acceptEdits": PermissionWorkdirWrite, "dontAsk": PermissionWorkdirWrite}},

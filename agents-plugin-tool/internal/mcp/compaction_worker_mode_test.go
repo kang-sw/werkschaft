@@ -98,7 +98,7 @@ func TestCompactToolSchemaStaysUnderAgyLimit(t *testing.T) {
 	if len(raw)+39 > 1500 || len(raw) > toolSchemaByteCap {
 		t.Fatalf("compact tool is %d B (cap %d, agy 1500 incl. 39 B prefix)", len(raw), toolSchemaByteCap)
 	}
-	stripped, _ := json.Marshal(compactToolWithoutLeadSummary(compactTool()))
+	stripped, _ := json.Marshal(compactToolWithoutSummary(compactTool()))
 	if len(stripped) >= len(raw) {
 		t.Fatalf("stripped compact schema (%d B) must be smaller than full (%d B)", len(stripped), len(raw))
 	}
@@ -117,9 +117,9 @@ func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {
 	}
 
 	// Plain string agenda_updates value fails with clear wrap-in-{value} hint
-	// and caches valid worker lead_summary fields for retry.
+	// and caches valid worker summary fields for retry.
 	badResp := keyedCall(t, s, 1, key, "compact", map[string]any{
-		"lead_summary": map[string]any{
+		"summary": map[string]any{
 			"current_work": "editing compaction.go",
 			"next_step":    "run tests",
 			"reread":       []any{"internal/wsagent/compaction.go"},

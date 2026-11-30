@@ -123,7 +123,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 					}
 					switch call := calls.Add(1); call {
 					case 1:
-						if !bytes.Contains(wire["tools"], []byte(`"name":"exec_shell"`)) || !bytes.Contains(wire["tools"], []byte(`"lead_summary"`)) {
+						if !bytes.Contains(wire["tools"], []byte(`"name":"exec_shell"`)) || !bytes.Contains(wire["tools"], []byte(`"summary"`)) || bytes.Contains(wire["tools"], []byte(`"lead_summary"`)) {
 							return nil, fmt.Errorf("lead did not discover tool and compaction controls")
 						}
 						return werkLeadFixtureCall("exec_shell", "exec-fixture", map[string]any{"session_key": key, "cmd": "printf fixture"})
@@ -141,7 +141,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 							return nil, fmt.Errorf("model did not receive the exec result for %s", tc.id)
 						}
 						return werkLeadFixtureCall("compact", "compact-fixture", map[string]any{
-							"session_key": key, "resume": false, "lead_summary": map[string]string{
+							"session_key": key, "resume": false, "summary": map[string]string{
 								"user_preferences": "Fixture preference", "working_practices": "", "unrecorded_decisions": "",
 								"current_work": "Fixture compaction", "next_step": "", "mood_rapport": "", "residual_details": "",
 							},

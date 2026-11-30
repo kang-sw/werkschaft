@@ -90,6 +90,24 @@ func (p claudeProcess) Interrupt() error {
 // one result follows for both messages (seen on 2.1.322).
 func (p claudeProcess) Steer(text string) error { return p.Send(text) }
 
+// steerCompaction writes a fire-and-forget mid-turn compaction nudge as a
+// stream-json user message line without waiting for UserTaken or touching
+// user/mail steer queues. Safe under concurrent stdin writes (serialized by
+// streamProcess.writeMu) and on closing/exited pipes.
+func (p claudeProcess) steerCompaction(text string) (string, error) {
+	if p.streamProcess == nil || p.child == nil {
+		return "", io.ErrClosedPipe
+	}
+	select {
+	case <-p.closing:
+		return "", io.ErrClosedPipe
+	case <-p.exited:
+		return "", io.ErrClosedPipe
+	default:
+	}
+	return "", p.writeLine(p.proto.userLine(text))
+}
+
 // SetModel uses Claude Code's set_model control, which applies from the
 // next turn. A set_model that names no model returns to the default one:
 // the model a launch with no --model runs, whatever this launch named

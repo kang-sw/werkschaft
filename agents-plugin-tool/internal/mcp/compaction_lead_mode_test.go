@@ -143,7 +143,7 @@ func (r *compactSchemaRunner) CompactWithSummary(_ string, _ string, _ *bool, le
 	return wsagent.CompactResult{Status: "queued", Reason: "ws"}
 }
 
-func compactToolHasLeadSummary(t *testing.T, s *Server) (bool, int) {
+func compactToolHasSummary(t *testing.T, s *Server) (bool, int) {
 	t.Helper()
 	for _, tool := range s.filteredTools() {
 		if tool["name"] == "compact" {
@@ -153,7 +153,10 @@ func compactToolHasLeadSummary(t *testing.T, s *Server) (bool, int) {
 			}
 			schema, _ := tool["inputSchema"].(map[string]any)
 			props, _ := schema["properties"].(map[string]any)
-			_, has := props["lead_summary"]
+			if _, hasLegacy := props["lead_summary"]; hasLegacy {
+				t.Fatal("compact tools/list must never advertise legacy lead_summary")
+			}
+			_, has := props["summary"]
 			return has, len(raw)
 		}
 	}
@@ -168,26 +171,26 @@ func TestCompactToolListConditionalLeadSummaryAndAgyWSCall(t *testing.T) {
 	// 1. Non-hosted CLI session: stripped.
 	cli := NewServerWithOptions(ServerOptions{Root: root, Version: "test"})
 	t.Cleanup(cli.Close)
-	if has, size := compactToolHasLeadSummary(t, cli); has || size > toolSchemaByteCap {
-		t.Fatalf("CLI compact: hasLeadSummary=%v size=%d", has, size)
+	if has, size := compactToolHasSummary(t, cli); has || size > toolSchemaByteCap {
+		t.Fatalf("CLI compact: hasSummary=%v size=%d", has, size)
 	}
 
-	// 2a. Hosted worker with default ws mode: exposes lead_summary and stays under cap.
+	// 2a. Hosted worker with default ws mode: exposes summary and stays under cap.
 	workerRunner := &compactSchemaRunner{state: wsagent.State{ID: "w1", Lead: false, Backend: wsagent.BackendClaude}}
 	ws := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: workerRunner})
 	t.Cleanup(ws.Close)
 	ws.conversation = "w1"
-	if has, size := compactToolHasLeadSummary(t, ws); !has || size > toolSchemaByteCap {
-		t.Fatalf("default ws-mode hosted worker compact: hasLeadSummary=%v size=%d (cap %d)", has, size, toolSchemaByteCap)
+	if has, size := compactToolHasSummary(t, ws); !has || size > toolSchemaByteCap {
+		t.Fatalf("default ws-mode hosted worker compact: hasSummary=%v size=%d (cap %d)", has, size, toolSchemaByteCap)
 	}
 
 	// 2b. Hosted worker with native mode: stripped.
 	workerRunner.mode = wsconfig.CompactionModeNative
-	if has, _ := compactToolHasLeadSummary(t, ws); has {
-		t.Fatal("native-mode hosted worker should not see lead_summary in tools/list")
+	if has, _ := compactToolHasSummary(t, ws); has {
+		t.Fatal("native-mode hosted worker should not see summary in tools/list")
 	}
 
-	// 3. Hosted external lead with default ws mode: tools/list and ws_call schema discovery expose lead_summary.
+	// 3. Hosted external lead with default ws mode: tools/list and ws_call schema discovery expose summary (not lead_summary).
 	leadRunner := &compactSchemaRunner{state: wsagent.State{ID: "lead1", Lead: true, Backend: wsagent.BackendAgy}}
 	ls := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: leadRunner})
 	t.Cleanup(ls.Close)
@@ -199,23 +202,24 @@ func TestCompactToolListConditionalLeadSummaryAndAgyWSCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	has, size := compactToolHasLeadSummary(t, ls)
+	has, size := compactToolHasSummary(t, ls)
 	if !has {
-		t.Fatal("default ws-mode hosted lead should see lead_summary in tools/list")
+		t.Fatal("default ws-mode hosted lead should see summary in tools/list")
 	}
 	if size > toolSchemaByteCap {
-		t.Fatalf("compact schema with lead_summary = %d bytes, exceeds cap %d", size, toolSchemaByteCap)
+		t.Fatalf("compact schema with summary = %d bytes, exceeds cap %d", size, toolSchemaByteCap)
 	}
 
-	// agy ws_call schema discovery reflects lead_summary under default ws mode.
+	// agy ws_call schema discovery reflects summary and hides lead_summary under default ws mode.
 	schemaResp := callToolOnce(t, ls, 1, "call", map[string]any{
 		"tool": "compact",
 	})
-	if toolIsError(t, schemaResp) || !strings.Contains(toolText(t, schemaResp), `"lead_summary"`) {
-		t.Fatalf("agy ws_call schema discovery missing lead_summary: %s", toolText(t, schemaResp))
+	schemaText := toolText(t, schemaResp)
+	if toolIsError(t, schemaResp) || !strings.Contains(schemaText, `"summary"`) || strings.Contains(schemaText, `"lead_summary"`) {
+		t.Fatalf("agy ws_call schema discovery unexpected: %s", schemaText)
 	}
 
-	// 4. Opt-out compaction.lead_mode=native for agy -> lead_summary stripped from tools/list.
+	// 4. Opt-out compaction.lead_mode=native for agy -> summary stripped from tools/list.
 	tuneResp := keyedCall(t, ls, 2, leadKey, "config.tune", map[string]any{
 		"key": wsconfig.ItemCompactionLeadMode, "value": wsconfig.CompactionModeNative, "harness": wsagent.BackendAgy, "scope": "project",
 	})
@@ -223,30 +227,105 @@ func TestCompactToolListConditionalLeadSummaryAndAgyWSCall(t *testing.T) {
 		t.Fatalf("config.tune agy=native failed: %s", tuneResp)
 	}
 	leadRunner.mode = wsconfig.CompactionModeNative
-	if has, _ := compactToolHasLeadSummary(t, ls); has {
-		t.Fatal("native-mode hosted lead should not see lead_summary in tools/list")
+	if has, _ := compactToolHasSummary(t, ls); has {
+		t.Fatal("native-mode hosted lead should not see summary in tools/list")
 	}
 
-	// Single server acceptance contract: even while native-mode (lead_summary stripped
-	// from tools/list), calling compact with lead_summary via call succeeds!
+	// Single server acceptance contract: even while native-mode (summary stripped
+	// from tools/list), calling compact with summary OR legacy lead_summary via call succeeds.
 	summaryArg := map[string]any{
 		"user_preferences": "concise", "working_practices": "", "unrecorded_decisions": "",
 		"current_work": "phase 1", "next_step": "test", "mood_rapport": "", "residual_details": "",
 	}
 	callResp := callToolOnce(t, ls, 3, "call", map[string]any{
 		"tool":      "compact",
-		"arguments": map[string]any{"session_key": leadKey, "lead_summary": summaryArg},
+		"arguments": map[string]any{"session_key": leadKey, "summary": summaryArg},
 	})
 	if toolIsError(t, callResp) || leadRunner.calledWith == nil {
-		t.Fatalf("ws_call compact(lead_summary) should succeed under single acceptance contract: %+v", callResp)
+		t.Fatalf("ws_call compact(summary) should succeed under single acceptance contract: %+v", callResp)
+	}
+	leadRunner.calledWith = nil
+	legacyResp := callToolOnce(t, ls, 4, "call", map[string]any{
+		"tool":      "compact",
+		"arguments": map[string]any{"session_key": leadKey, "lead_summary": summaryArg},
+	})
+	if toolIsError(t, legacyResp) || leadRunner.calledWith == nil {
+		t.Fatalf("ws_call compact(lead_summary) T0 alias should succeed: %+v", legacyResp)
 	}
 
-	// 5. Hosted werk lead always sees lead_summary even when native mode is requested.
+	// 5. Hosted werk lead always sees summary even when native mode is requested.
 	werkRunner := &compactSchemaRunner{state: wsagent.State{ID: "werk1", Lead: true, Backend: wsagent.BackendWerk}, mode: wsconfig.CompactionModeNative}
 	werks := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: werkRunner})
 	t.Cleanup(werks.Close)
 	werks.conversation = "werk1"
-	if has, _ := compactToolHasLeadSummary(t, werks); !has {
-		t.Fatal("werk hosted lead should always see lead_summary in tools/list")
+	if has, _ := compactToolHasSummary(t, werks); !has {
+		t.Fatal("werk hosted lead should always see summary in tools/list")
+	}
+}
+
+func TestCompactSummaryPrecedenceAndLegacyLeadSummaryT0Alias(t *testing.T) {
+	s, runner, key := newCompactDraftFixture(t)
+
+	// 1. Canonical summary accepted directly.
+	resp := keyedCall(t, s, 1, key, "compact", map[string]any{
+		"summary": map[string]any{"current_work": "canonical", "next_step": "verify", "reread": []any{"a.go"}},
+	})
+	if toolIsError(t, resp) || runner.calledWith == nil || runner.calledWith.Prose[3] != "canonical" || len(runner.calledWith.Paths) != 1 {
+		t.Fatalf("canonical summary failed: %s calledWith=%+v", resp, runner.calledWith)
+	}
+
+	// 2. Legacy lead_summary accepted silently through precheck + handler.
+	runner.calledWith = nil
+	resp = keyedCall(t, s, 2, key, "compact", map[string]any{
+		"lead_summary": map[string]any{"current_work": "legacy", "next_step": "compat"},
+	})
+	if toolIsError(t, resp) || runner.calledWith == nil || runner.calledWith.Prose[3] != "legacy" || runner.calledWith.Prose[4] != "compat" {
+		t.Fatalf("legacy lead_summary alias failed: %s calledWith=%+v", resp, runner.calledWith)
+	}
+
+	// 3. When both summary and lead_summary are supplied, non-empty summary wins.
+	runner.calledWith = nil
+	resp = keyedCall(t, s, 3, key, "compact", map[string]any{
+		"summary":      map[string]any{"current_work": "from-summary"},
+		"lead_summary": map[string]any{"current_work": "from-legacy"},
+	})
+	if toolIsError(t, resp) || runner.calledWith == nil || runner.calledWith.Prose[3] != "from-summary" {
+		t.Fatalf("summary must win over lead_summary: %s calledWith=%+v", resp, runner.calledWith)
+	}
+
+	// 4. Empty summary object falls back to legacy lead_summary when supplied.
+	runner.calledWith = nil
+	resp = keyedCall(t, s, 4, key, "compact", map[string]any{
+		"summary":      map[string]any{},
+		"lead_summary": map[string]any{"current_work": "fallback-legacy"},
+	})
+	if toolIsError(t, resp) || runner.calledWith == nil || runner.calledWith.Prose[3] != "fallback-legacy" {
+		t.Fatalf("empty summary should fall back to lead_summary: %s calledWith=%+v", resp, runner.calledWith)
+	}
+
+	// 5. Unknown top-level arguments on compact are still refused by precheck even with lead_summary.
+	resp = keyedCall(t, s, 5, key, "compact", map[string]any{
+		"lead_summary": map[string]any{"current_work": "legacy"},
+		"bogus_arg":    true,
+	})
+	if !toolIsError(t, resp) || !strings.Contains(toolText(t, resp), "unknown arguments: bogus_arg") {
+		t.Fatalf("expected precheck refusal for unknown arg alongside lead_summary: %s", resp)
+	}
+
+	// 6. compactDrafts caches and overlays identically across summary and lead_summary retries.
+	runner.calledWith = nil
+	bad := keyedCall(t, s, 6, key, "compact", map[string]any{
+		"summary":        map[string]any{"user_preferences": "kept-pref", "current_work": "draft-work"},
+		"agenda_updates": "not-an-object",
+	})
+	if !toolIsError(t, bad) || !strings.Contains(toolText(t, bad), "Valid summary fields were cached") {
+		t.Fatalf("expected draft cache hint naming summary: %s", bad)
+	}
+	retry := keyedCall(t, s, 7, key, "compact", map[string]any{
+		"lead_summary": map[string]any{"next_step": "retry-via-legacy"},
+	})
+	if toolIsError(t, retry) || runner.calledWith == nil ||
+		runner.calledWith.Prose[0] != "kept-pref" || runner.calledWith.Prose[3] != "draft-work" || runner.calledWith.Prose[4] != "retry-via-legacy" {
+		t.Fatalf("draft overlay across summary -> lead_summary failed: %s calledWith=%+v", retry, runner.calledWith)
 	}
 }

@@ -100,9 +100,10 @@ type LifecyclePolicy struct {
 	// TurnActivity marks a backend whose settled hosted turn signals
 	// Options.AgyActivity (a usage refresh), outside replay and compaction.
 	TurnActivity bool
-	// NoWorkerCompactionSteer marks a backend whose workers get no daemon
-	// compaction guidance: it has no recoverable worker steer path, so only its
-	// lead is steered.
+	// NoWorkerCompactionSteer marks an external backend whose workers cannot
+	// accept mid-turn daemon compaction guidance, so only its lead is steered
+	// and worker Stage 2 escalates on the 120% ceiling alone. All built-in
+	// backends support worker compaction steers and leave this false.
 	NoWorkerCompactionSteer bool
 	// WorkerSessionState marks a backend whose agent worker reports its session
 	// state and background tasks (StartSpec.SessionState), so a task it still

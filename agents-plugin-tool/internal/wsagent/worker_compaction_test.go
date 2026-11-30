@@ -101,8 +101,12 @@ func wsWorkerHarnessWith(t *testing.T, tweak func(*BackendRegistration)) (*leadH
 	return h, worker.ID, holder
 }
 
+func noNativeWorkerCompaction(reg *BackendRegistration) {
+	reg.NativeCompaction = &CompactionProtocol{LeadCommand: true, WorkerCommand: false, Lifecycle: true, PromptPersists: true}
+}
+
 func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
-	h, id, holder := wsWorkerHarness(t)
+	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	key := h.record(id).WSKey
 	// Queued mid-turn like the native worker path: it runs at the idle boundary.
 	if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
@@ -114,7 +118,7 @@ func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
 		return err == nil && rec.HolderID != "" && rec.HolderID != holder
 	})
 	if slices.Contains(h.userInputs(holder), "/compact") {
-		t.Fatal("ws-mode worker must not send native /compact")
+		t.Fatal("worker without native compaction support must bypass /compact")
 	}
 	next := h.holder(id)
 	eventually(t, "continuation with checkpoint", func() bool {
@@ -127,7 +131,7 @@ func TestWSModeWorkerDirectCompactRotatesWithoutSummary(t *testing.T) {
 }
 
 func TestWSModeWorkerHardCompactionRotates(t *testing.T) {
-	h, id, holder := wsWorkerHarness(t)
+	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	h.holders.out(holder, `{"type":"system","subtype":"init","session_id":"worker","model":"claude-opus-5-5","permissionMode":"dontAsk","claude_code_version":"2.1.332","slash_commands":["clear","compact","context"]}`)
 	h.holders.out(holder, string(usageLine(342_724, "")))
 	h.holders.out(holder, resultLine())
@@ -136,10 +140,10 @@ func TestWSModeWorkerHardCompactionRotates(t *testing.T) {
 		return err == nil && rec.HolderID != "" && rec.HolderID != holder
 	})
 	if slices.Contains(h.userInputs(holder), "/compact") {
-		t.Fatal("ws-mode worker must not send native /compact")
+		t.Fatal("worker without native compaction support must bypass /compact")
 	}
 	for _, in := range h.userInputs(holder) {
-		if strings.Contains(in, "lead_summary") {
+		if strings.Contains(in, "summary containing all seven string fields") {
 			t.Fatalf("worker got a Stage 1 prose prompt: %q", in)
 		}
 	}
@@ -149,6 +153,7 @@ func TestWSModeWorkerCheckpointPreservesTaskAcrossMultipleRotations(t *testing.T
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
+	noNativeWorkerCompaction(&reg)
 	h.opts.Backends[BackendClaude] = reg
 	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
 	for _, kv := range [][2]string{{wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeWS}, {"compaction.worker_advisory", "50%|160k"}, {"compaction.worker_hard", "80%|200k"}} {
@@ -270,7 +275,7 @@ func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
 }
 
 func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T) {
-	h, id, holder := wsWorkerHarness(t)
+	h, id, holder := wsWorkerHarnessWith(t, noNativeWorkerCompaction)
 	editedPath := filepath.Join(h.root, "edited.go")
 	readPath := filepath.Join(h.root, "inspected.go")
 	if err := os.WriteFile(editedPath, []byte("package demo\n// edited by worker\n"), 0o644); err != nil {

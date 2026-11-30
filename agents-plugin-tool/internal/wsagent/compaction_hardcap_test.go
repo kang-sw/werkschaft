@@ -59,6 +59,9 @@ func TestHardCapStage1LeavesTurnRunningStage2OnlyAtBoundary(t *testing.T) {
 
 func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 	h := compactionHarness(t)
+	reg := h.opts.Backends[BackendClaude]
+	reg.NativeCompaction = &CompactionProtocol{LeadCommand: false, WorkerCommand: true, Lifecycle: true, PromptPersists: true}
+	h.opts.Backends[BackendClaude] = reg
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -84,7 +87,7 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 		return err == nil && rec.HolderID != "" && rec.HolderID != holder
 	})
 	for _, in := range h.userInputs(holder) {
-		if strings.Contains(in, "lead_summary") || in == "/compact" {
+		if strings.Contains(in, "summary containing all seven string fields") || in == "/compact" {
 			t.Fatalf("overflowed lead got %q instead of direct rotation", in)
 		}
 	}
@@ -101,7 +104,10 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 }
 
 func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T) {
-	h, id, holder := wsWorkerHarness(t)
+	h, id, holder := wsWorkerHarnessWith(t, func(reg *BackendRegistration) {
+		reg.Lifecycle.NoWorkerCompactionSteer = true
+		noNativeWorkerCompaction(reg)
+	})
 	c := h.runner.conv(id)
 	bt := newBatchTracker("t")
 	c.do(func() {
@@ -111,7 +117,7 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 	toolBoundary(c, &bt, "a", 1)
 	c.do(func() {
 		if c.compactHardInterrupt || c.compactHardSteered {
-			t.Error("claude worker escalated below the 120% headroom")
+			t.Error("no-steer worker escalated below the 120% headroom")
 		}
 		c.handle(hardUsage(250_000, 320_000))
 		c.compacting = true
@@ -126,7 +132,7 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 	toolBoundary(c, &bt, "c", 20)
 	c.do(func() {
 		if !c.compactHardInterrupt {
-			t.Error("claude worker at >=120% did not escalate")
+			t.Error("no-steer worker at >=120% did not escalate")
 			return
 		}
 		settledBefore := c.settled.n
@@ -147,7 +153,7 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 		return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
 	})
 	if slices.Contains(h.userInputs(holder), "/compact") {
-		t.Fatal("ws-mode worker must not send native /compact")
+		t.Fatal("worker without native compaction support must not send native /compact")
 	}
 }
 
@@ -285,6 +291,9 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 
 func TestHardCapNoShrinkSurvivesExternalRotation(t *testing.T) {
 	h := compactionHarness(t)
+	reg := h.opts.Backends[BackendClaude]
+	reg.NativeCompaction = &CompactionProtocol{LeadCommand: false, WorkerCommand: true, Lifecycle: true, PromptPersists: true}
+	h.opts.Backends[BackendClaude] = reg
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
 	c.do(func() {

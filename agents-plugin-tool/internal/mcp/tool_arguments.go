@@ -136,6 +136,12 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			if argument == "session_key" {
 				continue
 			}
+			// lead_summary is a silent T0 backward-compatibility alias for
+			// compact's advertised `summary` argument; other unknown arguments
+			// on compact are still refused here.
+			if name == "compact" && argument == "lead_summary" {
+				continue
+			}
 			unknown = append(unknown, argument)
 		}
 		sort.Strings(unknown)

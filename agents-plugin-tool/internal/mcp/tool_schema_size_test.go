@@ -21,8 +21,8 @@ import (
 const toolSchemaByteCap = 1450
 
 type listedToolSize struct {
-	name          string
-	size          int
+	name           string
+	size           int
 	hasLeadSummary bool
 }
 
@@ -64,8 +64,13 @@ func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 			t.Fatalf("%s: %v", tool.Name, err)
 		}
 		props, _ := tool.InputSchema["properties"].(map[string]any)
-		_, hasLeadSummary := props["lead_summary"]
-		sizes = append(sizes, listedToolSize{tool.Name, len(encoded), hasLeadSummary})
+		if tool.Name == "compact" {
+			if _, hasLegacy := props["lead_summary"]; hasLegacy {
+				t.Fatalf("compact schema must not advertise legacy lead_summary")
+			}
+		}
+		_, hasSummary := props["summary"]
+		sizes = append(sizes, listedToolSize{tool.Name, len(encoded), hasSummary})
 	}
 	sort.Slice(sizes, func(i, j int) bool {
 		if sizes[i].size != sizes[j].size {

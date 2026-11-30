@@ -629,9 +629,12 @@ func TestHostedAgyRealDirectToolsListCompact(t *testing.T) {
 					t.Errorf("compact missing alwaysLoad metadata: %v", tool.Meta)
 				}
 				props, _ := tool.InputSchema["properties"].(map[string]any)
-				_, hasLeadSummary := props["lead_summary"]
-				if hasLeadSummary != tc.wantLeadSchema {
-					t.Fatalf("compact hasLeadSummary=%v, want %v", hasLeadSummary, tc.wantLeadSchema)
+				if _, hasLegacy := props["lead_summary"]; hasLegacy {
+					t.Fatalf("compact tools/list unexpectedly advertised lead_summary")
+				}
+				_, hasSummary := props["summary"]
+				if hasSummary != tc.wantLeadSchema {
+					t.Fatalf("compact hasSummary=%v, want %v", hasSummary, tc.wantLeadSchema)
 				}
 				encoded, err := json.Marshal(struct {
 					Name        string `json:"name"`
