@@ -280,7 +280,14 @@
       "registered_at": "2026-11-16T13:07:35Z"
     },
     "261116-feat-ws-subagent-worktree-lease": {
-      "registered_at": "2026-11-19T07:51:11Z"
+      "registered_at": "2026-11-19T07:51:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T05:41:36Z"
+      }
     },
     "261116-research-ws-polling-minimization-event-ledger": {
       "registered_at": "2026-11-16T04:15:13Z"
