@@ -166,7 +166,7 @@ function createHarness(opts) {
   const settleAll = () => frames(40);
 
   return {
-    L, cs, convo, entries, live, rows, btn, frame, frames, settleAll,
+    L, cs, convo, entries, live, rows, btn, frame, frames, settleAll, context: sandbox,
     get mode() { return cs.mode(); },
     get attr() { return convo.attrs["data-scroll"]; },
     get top() { return L.st; },

@@ -100,7 +100,8 @@
     var box = entriesBox(), n = saved && !saved.bottom && box && Array.from(box.children).find(function (entry) { return entry.getAttribute("data-entry") === saved.entry; });
     if (n && Number.isFinite(saved.offset)) {
       ConvoScroll.place(n, saved.offset);
-      paneScroll.convo = convo.scrollTop;
+      if (typeof swapBoot !== "undefined" && swapBoot) wsReadPhase(function () { paneScroll.convo = ConvoScroll.plannedTop(); });
+      else paneScroll.convo = convo.scrollTop;
     } else {
       // Missing/older window or bottom on leave: retain Phase 1's bottom follow.
       ConvoScroll.follow();
@@ -111,13 +112,44 @@
     var saved = sessionViews().find(function (r) { return r.page === location.pathname; });
     // Explicit hash navigation outranks an old reading position.
     if (!saved || location.hash) { sessionViewReady = true; return; }
+    if (typeof swapBoot !== "undefined" && swapBoot) {
+      // Establish the scroll owner's mode during boot writes. Its actual
+      // geometry and placement join the shared read/apply phases.
+      Object.keys(saved.panes).forEach(function (id) { if (id !== "convo" && PANES.indexOf(id) >= 0 && Number.isFinite(saved.panes[id])) paneScroll[id] = saved.panes[id]; });
+      restoreSessionConversation(saved.conversation);
+      wsReadPhase(function () {
+        var targets = [];
+        PANES.forEach(function (id) {
+          if (id === "convo" || id === "bcol") return;
+          var el = $(id);
+          if (visible(el)) targets.push({ el: el, top: saved.panes[id] });
+        });
+        wsWritePhase(function () {
+          function place(el, top) {
+            var w = window.wbHistory;
+            if (el && (el.wbScrollOwner || w && w.keeping && w.keeping(el))) {
+              // The owner's explicit jump measures and maintains its own
+              // anchor. Let it run after this boot's final writes render.
+              sessionRaf(function () { placeSessionScroll(el, top); });
+            } else placeSessionScroll(el, top);
+          }
+          targets.forEach(function (t) { place(t.el, t.top); });
+          if (!sessionBoardReloadPending()) {
+            // New views save card keys rather than board geometry. Honor a
+            // legacy record through its owner's jump on a later frame.
+            if (Array.isArray(saved.board) && saved.board.length) sessionRaf(function () { restoreSessionBoard(saved.board); });
+            if (!Array.isArray(saved.board) || !saved.board.some(function (r) { return r && r.scroller === "document"; })) place(doc.scrollingElement, saved.top);
+          }
+          sessionViewReady = true;
+        });
+      });
+      return;
+    }
     // Snapshot this before boardRestoreReload's earlier rAF consumes its record.
     var reload = sessionBoardReloadPending(), cancelled = false;
     function cancel() { cancelled = true; }
     ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) { doc.addEventListener(type, cancel, { capture: true, passive: true }); });
-    // A swap's boot restores in the read phase (dashboard-layout-phase.js):
-    // what it writes is scroll offsets, which leave the layout as it is.
-    (typeof swapBoot !== "undefined" && swapBoot ? wsReadPhase : requestAnimationFrame)(function () {
+    requestAnimationFrame(function () {
       ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) { doc.removeEventListener(type, cancel, true); });
       if (!cancelled) {
         Object.keys(saved.panes).forEach(function (id) { if (id !== "convo" && PANES.indexOf(id) >= 0 && Number.isFinite(saved.panes[id])) paneScroll[id] = saved.panes[id]; });

@@ -246,7 +246,7 @@
     pop.addEventListener("keydown", function (e) {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
     });
-    root.addEventListener("focusout", function (e) { if (!toolbarFit.probing && e.relatedTarget && !root.contains(e.relatedTarget)) close(false); });
+    root.addEventListener("focusout", function (e) { if (e.relatedTarget && !root.contains(e.relatedTarget)) close(false); });
     doc.addEventListener("click", function (e) { if (!root.contains(e.target)) close(false); });
     doc.addEventListener("scroll", placeStatePop, { capture: true, passive: true });
     return root;
@@ -265,13 +265,19 @@
     if (opt.toolbar && opt.toolbar.filter) opt.toolbar.filter(run); else run();
   }
   function placeStatePop() {
-    if (!stateUI || stateUI.pop.hidden) return;
+    var apply = readStatePop();
+    if (apply) apply();
+  }
+  function readStatePop() {
+    if (!stateUI || stateUI.pop.hidden) return null;
     var r = stateUI.trigger.getBoundingClientRect(), pop = stateUI.pop;
     var width = Math.min(232, window.innerWidth - 16), top = Math.min(r.bottom + 8, Math.max(8, window.innerHeight - 80));
-    pop.style.width = width + "px";
-    pop.style.left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)) + "px";
-    pop.style.top = top + "px";
-    pop.style.maxHeight = Math.max(0, window.innerHeight - top - 8) + "px";
+    return function () {
+      pop.style.width = width + "px";
+      pop.style.left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)) + "px";
+      pop.style.top = top + "px";
+      pop.style.maxHeight = Math.max(0, window.innerHeight - top - 8) + "px";
+    };
   }
   function toolbarContentSig() {
     if (!stateUI || !stateUI.totals) return "";
@@ -318,7 +324,9 @@
     return true;
   }
   function fitToolbar(force) {
-    if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild || toolbarFit.probing) return;
+    if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) return;
+    if (toolbarFit.probing) { toolbarFit.pending = true; toolbarFit.pendingForce = toolbarFit.pendingForce || !!force; return; }
+    if (window.wsDashboardBooting && window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(function () {}); return; }
     var face = toolbar.firstChild, row = face.firstChild;
     var width = toolbar.getBoundingClientRect().width;
     if (!width) return;
@@ -360,6 +368,58 @@
       }
       placeStatePop();
     }
+  }
+  // A swap prepares the widest mode with its initial DOM writes. Failed
+  // probes advance one mode per rendering frame; each frame reads once,
+  // then applies, preserving the synchronous fitter's exact mode order.
+  var toolbarFitSeq = 0;
+  function fitToolbarPhased(prepare) {
+    var seq = ++toolbarFitSeq;
+    toolbarFit.probing = true;
+    cardsPhasedLayout = true;
+    try { prepare(); } catch (e) { toolbarFit.probing = false; throw e; }
+    finally { cardsPhasedLayout = false; }
+    if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) { toolbarFit.probing = false; return; }
+    var current = toolbar, face = toolbar.firstChild, row = face.firstChild;
+    var ui = stateUI && stateUI.root.isConnected ? stateUI : null, active = doc.activeElement;
+    var wasNarrow = !!(ui && ui.inline.hidden);
+    var inFilter = !!(ui && active && (ui.inline.contains(active) || active === ui.trigger || ui.pop.contains(active)));
+    var modes = ui ? toolbarFit.modes : ["", "compact", "tight"], index = 0;
+    applyToolbarFit(modes[0]);
+    function measure() {
+      if (seq !== toolbarFitSeq || toolbar !== current) return;
+      var width = toolbar.getBoundingClientRect().width;
+      var acts = row.querySelector(".board-acts"), actsWidth = acts ? acts.getBoundingClientRect().width : 0;
+      var fits = !width || index === modes.length - 1 || toolbarRowFits(face, row);
+      var sig = toolbarContentSig(), popApply = fits ? readStatePop() : null;
+      window.wsWritePhase(function () {
+        if (seq !== toolbarFitSeq || toolbar !== current) return;
+        if (!fits) {
+          applyToolbarFit(modes[++index]);
+          window.wsReadPhase(measure);
+          return;
+        }
+        toolbarFit.probing = false;
+        toolbarFit.width = width;
+        toolbarFit.actsWidth = actsWidth;
+        toolbarFit.contentSig = sig;
+        if (ui) {
+          var narrow = modes[index] === "dropdown" || modes[index] === "tight";
+          if (narrow !== wasNarrow) {
+            ui.close(false);
+            if (inFilter) (narrow ? ui.trigger : ui.inline.querySelector('[data-filter="' + stateFilter + '"]')).focus({ preventScroll: true });
+          } else if (inFilter && active && active.isConnected && doc.activeElement !== active) active.focus({ preventScroll: true });
+          if (popApply && !ui.pop.hidden) popApply();
+        }
+        if (toolbarFit.pending) {
+          var force = toolbarFit.pendingForce;
+          toolbarFit.pending = toolbarFit.pendingForce = false;
+          // Resume after the current probe's final writes have rendered.
+          requestAnimationFrame(function () { fitToolbar(force); });
+        }
+      });
+    }
+    window.wsReadPhase(measure);
   }
   function filtered(n, hide) {
     var has = n.hasAttribute("data-state-filtered");

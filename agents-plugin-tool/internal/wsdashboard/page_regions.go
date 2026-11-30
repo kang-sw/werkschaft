@@ -240,12 +240,12 @@ func renderSessionPage(view SessionView, regions regionSet, sysOpen bool, termin
 
 // renderSessionPageData renders the session template from p, filling in the
 // assets.
-func renderSessionPageData(p sessionPageData) (string, error) {
+func renderSessionPageData(p sessionPageData, origin ...string) (string, error) {
 	a, err := loadDashboardAssets()
 	if err != nil {
 		return "", err
 	}
-	p.Assets = a.data
+	p.Assets = a.data.withInlineOrigin(origin...)
 	var buf bytes.Buffer
 	err = a.templateFor(p.Lang).ExecuteTemplate(&buf, "session", p)
 	return buf.String(), err
@@ -254,12 +254,12 @@ func renderSessionPageData(p sessionPageData) (string, error) {
 // renderShellPage renders the shell page p, filling in the assets. view,
 // when not nil, is the session the shell opens on, whose head the shell
 // shows until its frame hands over its own.
-func renderShellPage(p shellPageData, view *SessionView) (string, error) {
+func renderShellPage(p shellPageData, view *SessionView, origin ...string) (string, error) {
 	a, err := loadDashboardAssets()
 	if err != nil {
 		return "", err
 	}
-	p.Assets = a.data
+	p.Assets = a.data.withInlineOrigin(origin...)
 	t := a.templateFor(p.Lang)
 	var buf bytes.Buffer
 	head := renderedRegion{}
@@ -293,12 +293,12 @@ func renderIndexRegions(view IndexView) (regionSet, error) {
 
 // renderIndexPage renders the index; frame renders it as the iframe shell
 // frames it.
-func renderIndexPage(view IndexView, regions regionSet, lan *LANAccess, local, frame bool) (string, error) {
+func renderIndexPage(view IndexView, regions regionSet, lan *LANAccess, local, frame bool, origin ...string) (string, error) {
 	a, err := loadDashboardAssets()
 	if err != nil {
 		return "", err
 	}
 	var buf bytes.Buffer
-	err = a.templateFor(view.Lang).ExecuteTemplate(&buf, "index", indexPageData{IndexView: view, Assets: a.data, LAN: lan, Local: local, Frame: frame, regions: regions})
+	err = a.templateFor(view.Lang).ExecuteTemplate(&buf, "index", indexPageData{IndexView: view, Assets: a.data.withInlineOrigin(origin...), LAN: lan, Local: local, Frame: frame, regions: regions})
 	return buf.String(), err
 }

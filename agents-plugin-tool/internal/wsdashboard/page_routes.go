@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -28,7 +29,7 @@ func (d *Daemon) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	lang, pref := requestLang(r)
 	view := IndexView{Version: d.endpoint.Version, Lang: lang, LangPref: pref, Theme: requestTheme(r)}
-	html, err := renderIndexPage(view, nil, nil, localViewer(r), true)
+	html, err := renderIndexPage(view, nil, nil, localViewer(r), true, requestScriptOrigin(r))
 	if err == nil {
 		admitShellFrame(w, frameAncestorsSelf)
 		writeHTML(w, html)
@@ -340,7 +341,7 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 	if err == nil {
 		page.regions = regionSet{regionRail: rail}
 		var html string
-		if html, err = renderShellPage(page, view); err == nil {
+		if html, err = renderShellPage(page, view, requestScriptOrigin(r)); err == nil {
 			w.Header().Set("Content-Security-Policy", sessionPageCSP(false))
 			writeHTMLStatus(w, status, html)
 			return
@@ -352,3 +353,12 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 
 // framedRequest reports a request for the page a shell frames (?frame=1).
 func framedRequest(r *http.Request) bool { return r.URL.Query().Get("frame") == "1" }
+
+// requestScriptOrigin uses the actual served origin, not forwarded headers.
+func requestScriptOrigin(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return (&url.URL{Scheme: scheme, Host: r.Host}).String()
+}

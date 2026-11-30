@@ -160,7 +160,7 @@ function landed(count, i) {
 }
 
 test('A: revealPanes restores the board only on a hidden->shown transition, never on a plain resize', () => {
-  assert.match(dashboardSrc, /if \(el && el\.wbScrollOwner && window\.WsBoardAnchor\) \{ if \(shown && !was\) window\.WsBoardAnchor\.restore\(\); \}/);
+  assert.match(dashboardSrc, /if \(el && el\.wbScrollOwner && window\.WsBoardAnchor\) \{ if \(shown && !was && !phased\) window\.WsBoardAnchor\.restore\(\); \}/);
   assert.doesNotMatch(dashboardSrc, /if \(shown && el\.wbScrollOwner && window\.WsBoardAnchor\)/);
 });
 
@@ -316,7 +316,7 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   const els = { bcol, 'r-tree': { id: 'r-tree' }, convo: { id: 'convo' } };
   const run = new Function('$', 'visible', 'PANES', 'paneVisible', 'paneScroll', 'convo', 'ConvoScroll', 'window', 'syncFilePreview',
     'pinConvo', 'nearTop', 'tabDot', 'tabShown', 'PANE', 'ctabDot', 'fpane', 'filesSeen', 'filesTab', 'grid', 'doc',
-    m[0].replace(/\n  function setLayout$/, '') + '\nreturn revealPanes;');
+    'var swapBoot = false, bootingPanes = false;\n' + m[0].replace(/\n  function setLayout$/, '') + '\nreturn revealPanes;');
   const visible = el => el === bcol ? shown : false;
   const revealPanes = run(id => els[id], visible, ['bcol', 'r-tree', 'convo'], {}, {}, els.convo, { revealed() {} }, { WsBoardAnchor: anchor, WsTerm: null },
     () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} });

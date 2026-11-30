@@ -37,7 +37,7 @@ function vars(source, names) {
     return found[0];
   }).join('');
 }
-const shipped = vars(anchorSrc, ['ANCHOR_STORE', 'ANCHOR_BOT', 'anchorKey', 'anchorLast', 'anchorCap0', 'anchorProg',
+const shipped = vars(anchorSrc, ['ANCHOR_STORE', 'ANCHOR_BOT', 'anchorKey', 'anchorLast', 'anchorCap0', 'anchorProg', 'anchorPhaseQueued',
     'FREE_RUNWAY_MID', 'FREE_RUNWAY_HEIGHT', 'FREE_RUNWAY_MARGIN', 'FREE_IDLE_RECENTER_MS', 'FREE_BASE_WINDOW', 'FREE_MAX_WINDOW', 'FREE_VIEWPORT_COVERAGE', 'FREE_CARD_GAP', 'FREE_RESIZE_EPS', 'FREE_FALLBACK_H', 'FREE_BOT_PAD',
     'freeActive', 'freeWinStart', 'freePos', 'freeCardRO', 'freeScrollRaf', 'FREE_PIN_MS', 'freePin']) +
   funcs(anchorSrc, ['anchorIsBounded', 'anchorScroller', 'anchorToolbarFace', 'anchorRailInset', 'anchorBotReserve', 'anchorLandingTop',

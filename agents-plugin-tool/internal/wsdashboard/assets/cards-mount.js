@@ -331,7 +331,11 @@
     isFourCol: isFourCol,
     // relayout places everything again after the page's layout changed
     // (a width crossing, the layout menu).
-    relayout: function () { if (board) { arrange(null); if (toolbar) fitToolbar(false); } },
+    relayout: function (options) {
+      if (!board) return;
+      if (options && options.phased && window.wsReadPhase && window.wsWritePhase) fitToolbarPhased(function () { arrange(null); });
+      else { arrange(null); if (toolbar) fitToolbar(false); }
+    },
     dragging: function () { return !!(dg && dg.on); },
     // move places a topic's or card's node as a drop does (to: pin, docked
     // on a new page; or after and before in the open flow).

@@ -112,30 +112,46 @@
   }
   // applySwap writes fragment a over the page and boots it.
   function applySwap(a) {
+    var jTok = swapStepBegin("applySwap");
+    try { applySwapContent(a); } finally { if (jTok) WsJank.end(jTok); }
+  }
+  // WsJank spans use performance.now() differences and write only to its
+  // in-memory breadcrumb ring: measuring a step never probes the DOM.
+  function swapStepBegin(op) {
+    return typeof WsJank !== "undefined" && WsJank ? WsJank.begin("swap", op, true) : null;
+  }
+  function swapStep(op, fn) {
+    var tok = swapStepBegin(op);
+    try { return fn(); } finally { if (tok) WsJank.end(tok); }
+  }
+  function applySwapContent(a) {
     var boot = a.boot, attrs = boot.root || {};
-    SWAP_ROOT.forEach(function (k) {
-      if (Object.prototype.hasOwnProperty.call(attrs, k)) root.setAttribute(k, attrs[k]);
-      else root.removeAttribute(k);
+    swapStep("fragmentWrites", function () {
+      SWAP_ROOT.forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) root.setAttribute(k, attrs[k]);
+        else root.removeAttribute(k);
+      });
+      if (typeof boot.title === "string") doc.title = boot.title;
+      Object.keys(a.regions || {}).forEach(function (name) {
+        var el = region(name), r = a.regions[name];
+        if (!el || !r || typeof r.html !== "string") return;
+        el.innerHTML = r.html;
+        el.setAttribute("data-h", r.h);
+      });
+      Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
+      // The counts a page load moves out of the entries region (syncChead).
+      if (typeof syncChead === "function") syncChead();
+      bindSession(boot);
     });
-    if (typeof boot.title === "string") doc.title = boot.title;
-    Object.keys(a.regions || {}).forEach(function (name) {
-      var el = region(name), r = a.regions[name];
-      if (!el || !r || typeof r.html !== "string") return;
-      el.innerHTML = r.html;
-      el.setAttribute("data-h", r.h);
-    });
-    Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
-    // The counts a page load moves out of the entries region (syncChead).
-    if (typeof syncChead === "function") syncChead();
-    bindSession(boot);
     swapBoot = true;
     try {
-      bootSession();
-      sessionRun(sessionBootHooks);
+      swapStep("bootSession", bootSession);
+      swapStep("bootHooks", function () { sessionRun(sessionBootHooks); });
+      if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
     } finally {
       swapBoot = false;
     }
-    if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+    swapStep("layoutFlush", function () { wsLayoutFlush(true); });
     connect();
   }
   // swapSlot syncs a slot element in place to html, its markup as served:

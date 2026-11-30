@@ -228,7 +228,7 @@ test('framed main script uses one shared content-addressed static request', () =
   const root = path.join(__dirname, '..');
   const pageRoutes = fs.readFileSync(path.join(root, 'page_routes.go'), 'utf8');
   const template = read('wsdashboard', 'dashboard.tmpl');
-  assert.match(template, /\{\{if \.Frame\}\}<script src="\/s\/\{\{\.Assets.ScriptFile\}\}"><\/script>\{\{else\}\}<script>\{\{\.Assets.Script\}\}/);
+  assert.match(template, /\{\{if \.Frame\}\}<script src="\/s\/\{\{\.Assets.ScriptFile\}\}"><\/script>\{\{else\}\}<script>\{\{\.Assets.InlineScript\}\}\{\{\.Assets.InlineSourceURL\}\}/);
   const assets = fs.readFileSync(path.join(root, 'frame_assets.go'), 'utf8');
   assert(assets.includes('d.ScriptFile = add(string(d.Script), "js")'));
   assert(pageRoutes.includes('file, ok := a.files[rest]'));
@@ -237,5 +237,9 @@ test('framed main script uses one shared content-addressed static request', () =
   const drop = lifecycle.match(/function shDrop\(ent, leaving\) \{[^]*?ent\.el\.remove\(\);/)[0];
   assert(drop.indexOf('wsSaveSessionView();') < drop.indexOf('ent.el.remove();'));
   assert(!lifecycle.includes('location.replace("about:blank")'));
-  assert(lifecycle.includes('    restoreSessionView();\n    if (typeof entryJumpFromHash === "function") entryJumpFromHash();\n    nearTop();'));
+  const boot = fn(lifecycle, 'bootSession');
+  const restoreAt = boot.indexOf('restoreSessionView();');
+  const jumpAt = boot.indexOf('entryJumpFromHash();', restoreAt);
+  const nearTopAt = boot.indexOf('nearTop();', jumpAt);
+  assert(restoreAt >= 0 && jumpAt > restoreAt && nearTopAt > jumpAt, 'saved placement precedes hash navigation and history prefetch');
 });

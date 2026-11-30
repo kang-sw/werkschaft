@@ -9,7 +9,9 @@ import (
 	"errors"
 	"html/template"
 	"io/fs"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -339,23 +341,31 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 }
 
 type scriptFileRange struct {
-	File      string `json:"file"`
-	StartChar int    `json:"startChar"`
-	EndChar   int    `json:"endChar"`
-	StartLine int    `json:"startLine"`
-	EndLine   int    `json:"endLine"`
+	File       string `json:"file"`
+	StartChar  int    `json:"startChar"`
+	EndChar    int    `json:"endChar"`
+	StartLine  int    `json:"startLine"`
+	EndLine    int    `json:"endLine"`
+	LineStarts []int  `json:"-"`
+	LineDeltas string `json:"lineDeltas"`
 }
 
 type scriptSourceMapData struct {
-	ScriptFile      string            `json:"scriptFile,omitempty"`
-	FrameScriptFile string            `json:"frameScriptFile,omitempty"`
-	TermFile        string            `json:"termFile,omitempty"`
-	WebFile         string            `json:"webFile,omitempty"`
-	SelectFile      string            `json:"selectFile,omitempty"`
-	TotalChars      int               `json:"totalChars"`
-	TotalLines      int               `json:"totalLines"`
-	Files           []scriptFileRange `json:"files"`
-	FrameFiles      []scriptFileRange `json:"frameFiles,omitempty"`
+	MapID            string                       `json:"mapId,omitempty"`
+	BundleHash       string                       `json:"bundleHash"`
+	InlineHash       string                       `json:"inlineHash"`
+	InlineScriptFile string                       `json:"inlineScriptFile"`
+	InlineFiles      []scriptFileRange            `json:"inlineFiles,omitempty"`
+	ScriptFile       string                       `json:"scriptFile,omitempty"`
+	FrameScriptFile  string                       `json:"frameScriptFile,omitempty"`
+	TermFile         string                       `json:"termFile,omitempty"`
+	WebFile          string                       `json:"webFile,omitempty"`
+	SelectFile       string                       `json:"selectFile,omitempty"`
+	TotalChars       int                          `json:"totalChars"`
+	TotalLines       int                          `json:"totalLines"`
+	Files            []scriptFileRange            `json:"files"`
+	FrameFiles       []scriptFileRange            `json:"frameFiles,omitempty"`
+	ResourceFiles    map[string][]scriptFileRange `json:"resourceFiles,omitempty"`
 }
 
 type scriptPart struct {
@@ -371,6 +381,7 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 	for _, part := range parts {
 		startChar := charPos
 		startLine := lineNum
+		lineStarts := []int{0}
 		for _, r := range part.content {
 			n := utf16.RuneLen(r)
 			if n < 0 {
@@ -378,6 +389,7 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 			}
 			charPos += n
 			if r == '\n' {
+				lineStarts = append(lineStarts, charPos-startChar)
 				lineNum++
 			}
 		}
@@ -387,11 +399,13 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 				endLine--
 			}
 			ranges = append(ranges, scriptFileRange{
-				File:      part.file,
-				StartChar: startChar,
-				EndChar:   charPos,
-				StartLine: startLine,
-				EndLine:   endLine,
+				File:       part.file,
+				StartChar:  startChar,
+				EndChar:    charPos,
+				StartLine:  startLine,
+				EndLine:    endLine,
+				LineStarts: lineStarts,
+				LineDeltas: lineStartDeltas(lineStarts),
 			})
 		}
 		source.WriteString(part.content)
@@ -433,11 +447,93 @@ func assembleDashboardScripts(read func(string) ([]byte, error)) ([]byte, script
 		return nil, scriptSourceMapData{}, err
 	}
 	b, ranges, totalChars, totalLines := assembleScriptParts(parts)
+	// HTML parsing normalizes CRLF/CR in inline script text. Index the actual
+	// inline source separately and give it a unique sourceURL (never the page URL).
+	bundleHash := scriptHash(b)
+	inlineHash := bundleHash
+	var inlineRanges []scriptFileRange
+	// LF-only bundles use the external index and identity as-is. Rebuilding
+	// every line table for identical inline bytes doubles dev rebuild work.
+	if bytes.IndexByte(b, '\r') >= 0 {
+		inline, ranges, _, _ := assembleScriptParts(normalizeInlineParts(parts))
+		inlineHash = scriptHash(inline)
+		inlineRanges = ranges
+	}
 	return b, scriptSourceMapData{
-		TotalChars: totalChars,
-		TotalLines: totalLines,
-		Files:      ranges,
+		BundleHash:       bundleHash,
+		InlineHash:       inlineHash,
+		InlineScriptFile: "dashboard-inline-" + inlineHash[:24] + ".js",
+		InlineFiles:      inlineRanges,
+		TotalChars:       totalChars,
+		TotalLines:       totalLines,
+		Files:            ranges,
 	}, nil
+}
+
+// Source line lengths are small; base36 deltas keep the served metadata
+// compact. The browser decodes once, lazily, only when exporting a location.
+func lineStartDeltas(starts []int) string {
+	var out strings.Builder
+	for i := 1; i < len(starts); i++ {
+		if i > 1 {
+			out.WriteByte(',')
+		}
+		out.WriteString(strconv.FormatInt(int64(starts[i]-starts[i-1]), 36))
+	}
+	return out.String()
+}
+
+func scriptHash(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+var inlineOriginHost = regexp.MustCompile(`^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?$`)
+
+// withInlineOrigin keeps the cached bytes host-neutral. Chromium suppresses
+// LoAF script attribution for a relative sourceURL; only a validated absolute
+// origin can identify this inline bundle. Callers without a request origin
+// retain ordinary inline execution and are honestly reported as unmapped.
+func (d pageAssetsData) withInlineOrigin(origins ...string) pageAssetsData {
+	if len(origins) == 0 {
+		return d
+	}
+	u, err := url.Parse(origins[0])
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return d
+	}
+	if !inlineOriginHost.MatchString(u.Host) {
+		return d
+	}
+	host := strings.ToLower(u.Host)
+	if u.Scheme == "http" {
+		host = strings.TrimSuffix(host, ":80")
+	} else {
+		host = strings.TrimSuffix(host, ":443")
+	}
+	d.InlineSourceURL = template.JS("\n//# sourceURL=" + u.Scheme + "://" + host + "/s/" + d.InlineScriptFile + "\n")
+	return d
+}
+
+// Preserve HTML's CRLF folding even when the pair spans source fragments.
+func normalizeInlineParts(parts []scriptPart) []scriptPart {
+	out := make([]scriptPart, len(parts))
+	previousCR := false
+	for i, part := range parts {
+		body := normalizeInlineScript(part.content)
+		if previousCR && strings.HasPrefix(part.content, "\n") {
+			body = strings.TrimPrefix(body, "\n")
+		}
+		out[i] = scriptPart{file: part.file, content: body}
+		if len(part.content) > 0 {
+			previousCR = strings.HasSuffix(part.content, "\r")
+		}
+	}
+	return out
+}
+
+func normalizeInlineScript(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
 // Region names. The session page's regions in order; the index page has one.
@@ -493,6 +589,7 @@ type dashboardAssets struct {
 	usageParts    []scriptPart
 	cardsParts    []scriptPart
 	filesParts    []scriptPart
+	webParts      []scriptPart
 }
 
 type dashboardFile struct {
@@ -513,6 +610,9 @@ func (a *dashboardAssets) templateFor(lang string) *template.Template {
 type pageAssetsData struct {
 	CSS                 template.CSS
 	Script              template.JS
+	InlineScript        template.JS
+	InlineSourceURL     template.JS
+	InlineScriptFile    string
 	ScriptSourceMap     template.JS
 	ScriptFile          string // Content-addressed page script for fresh session frames.
 	FrameSourceMapFile  string
@@ -724,6 +824,10 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if fErr != nil {
 		return nil, fErr
 	}
+	webParts, webJoined, webErr := readNamedScriptParts(read, []string{"webcard-native.js", "webcard.js"}, "\n;\n")
+	if webErr != nil {
+		return nil, webErr
+	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
 		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body}
@@ -732,6 +836,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	for i, frag := range wbViewerFrags {
 		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body}
 	}
+	script := string(scriptBytes)
 	a := &dashboardAssets{
 		wbFormParts:   wbFormParts,
 		wbViewerParts: wbViewerParts,
@@ -740,9 +845,12 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		usageParts:    usageParts,
 		cardsParts:    cardsParts,
 		filesParts:    filesParts,
+		webParts:      webParts,
 		data: pageAssetsData{
 			CSS:               template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
-			Script:            template.JS(scriptBytes),
+			Script:            template.JS(script),
+			InlineScript:      template.JS(normalizeInlineScript(script)),
+			InlineScriptFile:  sourceMap.InlineScriptFile,
 			ScriptSourceMap:   template.JS(sourceMapJSON),
 			Sprite:            template.HTML(strings.TrimSpace(get("sprite.svg"))),
 			TrackerCSS:        template.CSS(get("tracker.css")),
@@ -768,7 +876,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			PanelScript:       template.JS(get("panelcard.js")),
 			FilesScript:       template.JS(filesJoined),
 			TerminalScript:    template.JS(get("terminal.js")),
-			WebScript:         template.JS(get("webcard-native.js") + "\n;\n" + get("webcard.js")),
+			WebScript:         template.JS(webJoined),
 			XtermCSS:          xtermStyle(),
 			LucideSprite:      lucide,
 			Logo:              template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
@@ -817,6 +925,9 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 // only while a file changed in between, and the reload converges.
 func assetID(data pageAssetsData, source string) string {
 	h := sha256.New()
+	// InlineScript is derived from Script, and ScriptSourceMap carries the
+	// hash of its exact normalized bytes. Avoid encoding that large copy twice.
+	data.InlineScript = ""
 	raw, _ := json.Marshal(data)
 	h.Write(raw)
 	h.Write([]byte(source))

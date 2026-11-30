@@ -551,6 +551,51 @@ assert.deepEqual(JSON.parse(JSON.stringify(ownMeta(stub))), { n1: { task: 'build
 ownData.textContent = '{';
 assert.deepEqual(JSON.parse(JSON.stringify(ownMeta(stub))), {}, 'malformed own data falls back to the rows');
 assert.deepEqual(JSON.parse(JSON.stringify(ownMeta({ querySelector: () => null }))), {}, 'a canonical tree reads its rows');
+
+// A boot keeps the immediate reset spinner, then measures the replacement
+// island with the page's other geometry and applies without any more reads.
+ctx.swapBoot = true;
+Object.defineProperty(island, 'offsetWidth', { configurable: true, get() {
+  reads.n++;
+  return island.style.transition === 'none' ? 500 : 48;
+} });
+for (const mode of ['idle', 'compact', 'full']) {
+  const pendingReads = [], pendingWrites = [], pendingFrames = [];
+  ctx.sessionRaf = f => pendingFrames.push(f);
+  ctx.wsReadPhase = f => pendingReads.push(f);
+  ctx.wsWritePhase = f => pendingWrites.push(f);
+  ctx.agReset();
+  assert.equal(island.attrs['data-mode'], 'loading');
+  assert.equal(badge.disabled, true);
+  island.attrs['data-mode'] = mode;
+  pop.hidden = mode !== 'full';
+  reads.n = 0;
+  island.style.transition = 'width .2s, height .2s';
+  ctx.agSize(); ctx.agSize();
+  assert.equal(reads.n, 0, mode + ': preparation has no geometry');
+  assert.equal(pendingReads.length, 1, mode + ': duplicate sizing coalesces');
+  pendingReads.forEach(f => f());
+  const measured = reads.n;
+  assert.ok(measured > 0, mode + ': shared read pass measured the island');
+  pendingWrites.forEach(f => f());
+  assert.equal(reads.n, measured, mode + ': final writes do not remeasure');
+  if (mode !== 'compact') assert.equal(island.style.transition, 'none', 'destination applies without animation');
+  pendingFrames.splice(0).forEach(f => f());
+  if (mode !== 'compact') assert.equal(island.style.transition, 'none', 'first paint retains disabled transitions');
+  pendingFrames.splice(0).forEach(f => f());
+  assert.equal(island.style.transition, 'width .2s, height .2s');
+  if (mode === 'full') {
+    assert.equal(island.style.width, '500px', 'full boot measures its destination, not the loading transition');
+    assert.equal(island.style['--ag-fw'], '500px');
+  }
+  if (mode === 'idle') assert.equal(island.style.width, '140px', 'idle label keeps its intrinsic width');
+}
+island.attrs['data-mode'] = 'full';
+ctx.agSize();
+assert.equal(island.style.transition, 'none');
+ctx.agReset();
+assert.equal(island.style.transition, 'width .2s, height .2s', 'cancelled boot restores transitions');
+ctx.swapBoot = false;
 }
 suite(false);
 suite(true);
