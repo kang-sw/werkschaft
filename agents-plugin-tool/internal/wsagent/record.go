@@ -111,6 +111,18 @@ type Record struct {
 	// Additive top-level member on Record; preserved as unknown by older
 	// daemons (T0).
 	PendingAccountSlotID string `json:"pending_account_slot,omitempty"`
+	// AccountSlotRev is the durable per-harness AccountSlotRegistry active
+	// revision this conversation's slot binding has observed or was explicitly
+	// chosen at, ordering cold wakes against global harness switches across
+	// daemon restarts. Additive top-level member on Record; preserved as
+	// unknown by older daemons (T0).
+	AccountSlotRev uint64 `json:"account_slot_rev,omitempty"`
+	// AccountSlotStamp records the authoritative harness and slot binding at
+	// the time AccountSlotRev was stamped so a re-upgraded daemon can detect
+	// when an older daemon (which preserves unknown JSON members verbatim)
+	// mutated Backend, AccountSlotID, or PendingAccountSlotID without updating
+	// AccountSlotRev. Additive top-level member on Record (T0).
+	AccountSlotStamp *AccountSlotStamp `json:"account_slot_stamp,omitempty"`
 	// PermissionMode is the permission mode the next process launches in.
 	PermissionMode string `json:"permission_mode,omitempty"`
 	// AgyBypass is ws-side approval intent; PermissionMode stays native.
@@ -339,6 +351,14 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(members)
+}
+
+// AccountSlotStamp records the harness and slot binding captured when
+// Record.AccountSlotRev was written. It is immutable once created.
+type AccountSlotStamp struct {
+	Harness string `json:"harness,omitempty"`
+	SlotID  string `json:"slot_id,omitempty"`
+	Pending string `json:"pending,omitempty"`
 }
 
 // PendingReport is a settled turn's report waiting for its conversation

@@ -348,12 +348,16 @@ type Options struct {
 	// accountSlotContinuity implementation.
 	SlotAuthPreflight func(backend, configDir string) error
 	// beforeDurableWrite injects a failed private record write in tests.
-	beforeDurableWrite     func(Record) error
+	beforeDurableWrite func(Record) error
+	// beforeUnparkPublish pauses startConvWithCursor right before inserting an
+	// unparking child into r.convs (tests).
+	beforeUnparkPublish func(id string)
+	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
+	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
+	afterUnparkStartupReconcile func(id string)
 	removeRetiredPiArchive func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
-	// beforeParkedAccountSlotWrite pauses parked account-slot persistence in tests.
-	beforeParkedAccountSlotWrite func(id string)
 }
 
 // Runner hosts the agent conversations of one dashboard daemon.
@@ -436,11 +440,20 @@ type Runner struct {
 	// channel per node while an expiry cascade is closing its tree, fencing
 	// concurrent spawns against publishing live children under an expiring
 	// ancestor. All under mu.
-	parked      map[string]bool
-	parkStop    map[string]func()
-	unparking   map[string]chan struct{}
-	parkedWrite map[string]chan struct{}
-	expiring    map[string]chan struct{}
+	parked    map[string]bool
+	parkStop  map[string]func()
+	unparking map[string]chan struct{}
+	expiring  map[string]chan struct{}
+	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
+	// QueueHarnessAccountSlot broadcast per harness combining durable registry
+	// revisions with a runner-wide monotonic in-memory epoch so parked children
+	// and archived leads adopt newer switches lazily with zero bulk disk
+	// fan-out. parkedSlotCursor records the cursor a parked child had already
+	// observed when parked or cold-loaded at startup. All under mu.
+	slotEpoch         uint64
+	harnessSlotCursor map[string]slotCursor
+	harnessSlotTarget map[string]string
+	parkedSlotCursor  map[string]slotCursor
 	// convGen counts resident/parked incarnation transitions per reply-id under
 	// mu so expiry fences detect any unpark, re-park, or reopen since snapshot.
 	convGen map[string]uint64

@@ -481,6 +481,9 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	// A live holder can consume a pending slot on /clear or /compact while
+	// the newer registry generation's fan-out is still blocked elsewhere.
+	c.reconcileAdoptedAccountSlot()
 	if c.proc == nil && !(!durable && c.hasPendingAccountSlot() && c.frontBoundaryCommandPending(held)) {
 		if c.rec.Lead && c.rec.HolderID != "" && !c.r.scanDone() {
 			// The holder the record names may still run unseen: the start

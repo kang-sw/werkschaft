@@ -714,3 +714,135 @@ func TestAccountSlotsRenameAndSignInLabelRuneBound(t *testing.T) {
 		t.Fatalf("sign-in start 80 runes = %d %s (cmdCalled=%v)", w80.Code, w80.Body.String(), cmdCalled)
 	}
 }
+
+func TestAccountSlotConversationAdditiveT0JSONFields(t *testing.T) {
+	// Zero-value Hidden and Lifecycle omit from JSON for T0 backward compatibility.
+	minimal, err := json.Marshal(AccountSlotConversation{
+		ID:            "c-min",
+		Backend:       "codex",
+		AccountSlotID: "default",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(minimal), `"hidden"`) || strings.Contains(string(minimal), `"lifecycle"`) {
+		t.Fatalf("zero-value Hidden/Lifecycle must be omitted: %s", minimal)
+	}
+
+	full, err := json.Marshal(AccountSlotConversation{
+		ID:            "c-live",
+		Backend:       "claude",
+		Process:       true,
+		Hidden:        true,
+		Lifecycle:     SessionActiveOn,
+		AccountSlotID: "default",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded AccountSlotConversation
+	if err := json.Unmarshal(full, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Hidden || decoded.Lifecycle != SessionActiveOn {
+		t.Fatalf("round-trip decoded = %+v, want Hidden=true Lifecycle=%q", decoded, SessionActiveOn)
+	}
+}
+
+type stubRevAccountSlotHost struct {
+	stubAccountSlotHost
+	revs []uint64
+}
+
+func (h *stubRevAccountSlotHost) QueueHarnessAccountSlotAt(harness, slotID string, rev uint64) (int, int, error) {
+	h.mu.Lock()
+	h.revs = append(h.revs, rev)
+	h.mu.Unlock()
+	return h.QueueHarnessAccountSlot(harness, slotID)
+}
+
+func TestHandleAccountSlotsSwitchPassesCommittedRevision(t *testing.T) {
+	d := authFixture(t)
+	d.dir = t.TempDir()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	slotA := filepath.Join(t.TempDir(), "codex-a")
+	slotB := filepath.Join(t.TempDir(), "codex-b")
+	if err := os.MkdirAll(slotA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(slotB, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: "codex", Label: "A", ConfigDir: slotA}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: "codex", Label: "B", ConfigDir: slotB}); err != nil {
+		t.Fatal(err)
+	}
+	host := &stubRevAccountSlotHost{}
+	d.accountSlots = reg
+	d.agents = host
+
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusOK {
+		t.Fatalf("switch slot-a = %d %s", w.Code, w.Body.String())
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-b"}`); w.Code != http.StatusOK {
+		t.Fatalf("switch slot-b = %d %s", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 2 || host.revs[0] != 1 || host.revs[1] != 2 {
+		t.Fatalf("QueueHarnessAccountSlotAt revs = %v, want [1 2]", host.revs)
+	}
+}
+
+func TestHandleAccountSlotsPublishedScrubErrorStillForwardsRevision(t *testing.T) {
+	d := authFixture(t)
+	d.dir = t.TempDir()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	slotA := filepath.Join(t.TempDir(), "codex-a")
+	if err := os.MkdirAll(slotA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: "codex", Label: "A", ConfigDir: slotA}); err != nil {
+		t.Fatal(err)
+	}
+	host := &stubRevAccountSlotHost{}
+	d.accountSlots = reg
+	d.agents = host
+
+	// 1. Unpublished error (published=false) must NOT forward to the runner.
+	d.setActiveSlotWithRevision = func(string, string) (uint64, bool, error) {
+		return 0, false, errors.New("pre-publish disk failure")
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unpublished switch = %d %s, want 503", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 0 {
+		t.Fatalf("unpublished switch forwarded revs = %v, want none", host.revs)
+	}
+
+	// 2. Post-publish scrub error (published=true, err!=nil) MUST forward the
+	// committed revision to the runner before returning 503.
+	d.setActiveSlotWithRevision = func(string, string) (uint64, bool, error) {
+		return 4, true, errors.New("retiring file scrub failed")
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("published scrub-error switch = %d %s, want 503", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 1 || host.revs[0] != 4 {
+		t.Fatalf("published scrub-error switch forwarded revs = %v, want [4]", host.revs)
+	}
+
+	// 3. RemoveSlot active fallback with published=true and scrub error MUST
+	// also forward the committed fallback revision to the runner.
+	d.removeSlotWithRevision = func(string, string) (uint64, bool, error) {
+		return 5, true, errors.New("retiring file scrub failed")
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/remove", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("published scrub-error remove = %d %s, want 503", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 2 || host.revs[1] != 5 {
+		t.Fatalf("published scrub-error remove forwarded revs = %v, want [4 5]", host.revs)
+	}
+}
