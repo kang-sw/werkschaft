@@ -1,7 +1,7 @@
 (function (C) {
   "use strict";
 
-  function createWorldSolvers(THREE, vrm) {
+  function createWorldSolvers(THREE, vrm, boneBasis) {
     const { Vector3, Quaternion } = THREE;
     const v = () => new Vector3();
     const q = () => new Quaternion();
@@ -81,7 +81,7 @@
       const armLength = l1 + l2;
       hand.getWorldQuaternion(qHand);
       const index = target.tip === "index" && orientIndex(bound, point, target.solver === "phone_tap" ? phoneFrame : undefined);
-      if (target.rotation) qHand.fromArray(target.rotation);
+      if (target.rotation) qHand.fromArray(target.rotation).multiply(boneBasis);
       if (index) point.sub(tipLocal.applyQuaternion(qHand));
 
       const distance = dir.subVectors(point, shoulder).length();
@@ -91,7 +91,7 @@
       const d = Math.max(Math.abs(l1 - l2) + 1e-5,
         distance <= soft ? distance : soft + span * -Math.expm1(-(distance - soft) / span));
 
-      chest.getWorldQuaternion(qChest);
+      chest.getWorldQuaternion(qChest).multiply(boneBasis);
       chest.getWorldPosition(center);
       if (target.pole) pole.fromArray(target.pole).sub(shoulder);
       else {
@@ -141,13 +141,14 @@
       headBone.getWorldPosition(center);
       point.fromArray(target.point).sub(center);
       if (point.lengthSq() < 1e-8) return;
-      chest.getWorldQuaternion(qChest);
+      chest.getWorldQuaternion(qChest).multiply(boneBasis);
       a.copy(point).applyQuaternion(local.copy(qChest).invert());
       const yaw = clamp(Math.atan2(a.x, a.z), -0.8, 0.8);
       const pitch = clamp(-Math.atan2(a.y, Math.hypot(a.x, a.z)), -0.75, 0.7);
       qHand.copy(qChest).multiply(twist.setFromAxisAngle(b.set(0, 1, 0), yaw))
         .multiply(twist.setFromAxisAngle(b.set(1, 0, 0), pitch));
       if (target.rotation) qHand.fromArray(target.rotation);
+      qHand.multiply(boneBasis);
       if (neck?.parent) setWorld(neck, qHand, weight * target.split);
       setWorld(headBone, qHand, weight * (neck ? 1 - target.split : 1));
     }

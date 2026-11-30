@@ -347,6 +347,12 @@
     }
   }
 
+  function clipRailMeta(item) {
+    if (item.kind === "vrma") return ".vrma";
+    if (isReadOnlyClip(item) && !item.v2Asset && !item.duration_s) return "Clip v2";
+    return clipDuration(item) + "s";
+  }
+
   function renderRail() {
     const frag = document.createDocumentFragment();
     const sentOverrides = SENTINEL_KEYS.filter(k => {
@@ -368,7 +374,7 @@
       const main = el("span", "rs-cr-main");
       main.append(
         el("span", "rs-cr-key", key),
-        el("span", "rs-cr-meta", isOver ? (it.kind === "vrma" ? ".vrma" : (it.duration_s || it.clip?.duration_s || 1.4) + "s") : SENTINEL_DEFAULTS[key].beat)
+        el("span", "rs-cr-meta", isOver ? clipRailMeta(it) : SENTINEL_DEFAULTS[key].beat)
       );
       const end = el("span", "rs-cr-end");
       if (it?.dirty) end.appendChild(el("span", "rs-cr-dirty"));
@@ -391,7 +397,7 @@
       const main = el("span", "rs-cr-main");
       main.append(
         el("span", "rs-cr-key", it.key),
-        el("span", "rs-cr-meta", it.description || (it.kind === "vrma" ? ".vrma" : (it.clip?.duration_s || it.duration_s || 1.4) + "s"))
+        el("span", "rs-cr-meta", it.description || clipRailMeta(it))
       );
       const end = el("span", "rs-cr-end");
       if (it.dirty) end.appendChild(el("span", "rs-cr-dirty"));

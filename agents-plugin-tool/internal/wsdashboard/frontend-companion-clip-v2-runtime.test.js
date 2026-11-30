@@ -82,10 +82,13 @@ test("world rig evaluates a published IK target and follows a moving chest on bo
   for (const metaVersion of ["0", "1"]) {
     const scene = new THREE.Scene(), root = new THREE.Group();
     scene.add(root);
+    if (metaVersion === "0") root.rotation.y = Math.PI;
     const nodes = {};
     function bone(name, parent, position) {
       const node = new THREE.Bone();
-      node.position.set(...position);
+      const [x, y, z] = position;
+      const flip = metaVersion === "0" ? -1 : 1;
+      node.position.set(x * flip, y, z * flip);
       parent.add(node);
       nodes[name] = node;
       return node;

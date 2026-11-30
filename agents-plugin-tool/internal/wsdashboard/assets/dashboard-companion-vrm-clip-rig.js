@@ -23,7 +23,10 @@
     const hips = bones.get("hips");
     const hipsRest = hips?.position.clone();
     const hipsRatio = Math.abs(hipsRest?.y || 1);
-    const solvers = C.createClipWorldSolvers(THREE, vrm);
+    // rotateVRM0 turns the normalized skeleton by pi. Bone anchors in authored
+    // clips use the same forward and lateral directions on both rig versions.
+    const boneBasis = isVrm0 ? new Quaternion(0, 1, 0, 0) : new Quaternion();
+    const solvers = C.createClipWorldSolvers(THREE, vrm, boneBasis);
     const chains = {
       left: C.vrmIk?.measureArmChain(vrm, "left", THREE),
       right: C.vrmIk?.measureArmChain(vrm, "right", THREE)
@@ -34,9 +37,11 @@
     function toVrm1(quaternion) {
       return isVrm0 ? [-quaternion[0], quaternion[1], -quaternion[2], quaternion[3]] : quaternion;
     }
-    function transform(node) {
+    function transform(node, basis) {
       if (!node) return undefined;
-      return { position: node.getWorldPosition(v).toArray(), rotation: node.getWorldQuaternion(q).toArray() };
+      node.getWorldQuaternion(q);
+      if (basis) q.multiply(basis);
+      return { position: node.getWorldPosition(v).toArray(), rotation: q.toArray() };
     }
     function cupModel() {
       if (cup) return cup;
@@ -101,13 +106,13 @@
         const lower = bones.get(side + "LowerArm");
         const wrist = bones.get(side + "Hand");
         if (match[1] === "shoulder") {
-          const result = transform(upper), chest = bones.get("chest") || bones.get("spine");
+          const result = transform(upper, boneBasis), chest = bones.get("chest") || bones.get("spine");
           if (!result || !lower || !wrist || !chest) return result;
           lower.getWorldPosition(v);
           const length = v.distanceTo(tmp.fromArray(result.position)) + v.distanceTo(wrist.getWorldPosition(tmp));
-          return { ...result, relativeScale: length, relativeRotation: chest.getWorldQuaternion(q).toArray() };
+          return { ...result, relativeScale: length, relativeRotation: chest.getWorldQuaternion(q).multiply(boneBasis).toArray() };
         }
-        const result = transform(wrist);
+        const result = transform(wrist, boneBasis);
         if (match[1] !== "palm" || !result) return result;
         const i = bones.get(side + "IndexProximal"), m = bones.get(side + "MiddleProximal"), l = bones.get(side + "LittleProximal");
         if (i && m && l && C.vrmCoLeadPose?.computePalmFrame(
@@ -121,7 +126,7 @@
 
       const bone = bones.get(part);
       if (bone) {
-        const result = transform(bone);
+        const result = transform(bone, boneBasis);
         if (part !== "head" || !sub) return result;
         const span = options.framing?.().bustSpan || 0.3;
         tmp.set(sub === "cheek" ? -span * 0.23 : 0, -span * (sub === "chin" ? 0.12 : 0.01), span * 0.17)
@@ -225,7 +230,7 @@
 
     const host = {
       vrm0: isVrm0, anchor, base, pose, legacy, prop, propAnchor,
-      captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand")),
+      captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand"), boneBasis),
       captureProp: name => transform(propObject(name)),
       camera: () => transform(camera)?.position,
       signal: name => signalValues?.[name],

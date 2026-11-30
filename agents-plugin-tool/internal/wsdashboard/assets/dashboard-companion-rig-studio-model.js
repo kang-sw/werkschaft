@@ -322,7 +322,7 @@
         description: typeof raw.description === "string" ? raw.description : "",
         expression: typeof raw.expression === "string" ? raw.expression : "",
         prop: typeof raw.prop === "string" ? raw.prop : "",
-        expose_to_agent: raw.expose_to_agent === true,
+        expose_to_agent: raw.expose === true,
         duration_s: Number.isFinite(raw.duration_s) ? raw.duration_s : undefined,
         clip: null,
         v2Asset: null,

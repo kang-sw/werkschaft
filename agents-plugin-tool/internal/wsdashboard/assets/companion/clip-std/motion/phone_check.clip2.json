@@ -21,7 +21,7 @@
     ["at", 0.42],
     ["mark", "grab"],
     ["prop", "phone", ["attach", "palm_l"], {"dur": 0.1}],
-    ["ik", "hand_l", ["rel", "chest", 0.18, -0.14, 0.34], {"dur": 0.35, "ease": "spring"}],
+    ["ik", "hand_l", ["rel", "chest", 0.16, 0.2, 0.29], {"dur": 0.35, "ease": "spring"}],
     ["ik", "head", ["pos_of", "phone#screen"], {"split": 0.48, "dur": 0.3}],
     ["look", ["pos_of", "phone#screen"], {"dur": 0.25}],
     ["expr", "curious", 0.5, {"dur": 0.25}],

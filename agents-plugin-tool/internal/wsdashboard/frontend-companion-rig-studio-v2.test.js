@@ -48,7 +48,7 @@ test("Studio opens pinned v2 rows read-only and saves only the separate dirty v1
     ],
     sentinels: { idle: { kind: "vrma", file: "clips/idle.vrma" } },
     clips_v2: {
-      actions: [{ key: "motion", description: "Version two" }, { key: "other" }],
+      actions: [{ key: "motion", description: "Version two", expose: true }, { key: "other" }],
       sentinels: { idle: {} }
     }
   };
@@ -119,6 +119,7 @@ test("Studio opens pinned v2 rows read-only and saves only the separate dirty v1
   assert.equal(item.kind, "clip-v2");
   assert.equal(item.clip, null);
   assert.equal(item.description, "Version two");
+  assert.equal(item.expose_to_agent, true);
   assert.equal(item.v2Asset.raw, raw);
   assert.equal(studio.state.items.get("idle").kind, "clip-v2");
   assert.equal(studio.state.items.get("other").kind, "clip-v2");
