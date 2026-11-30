@@ -408,11 +408,12 @@ type conv struct {
 	// (its CompactStart), leverHoldCap passes, the next turn ends, or the
 	// process exits. interruptAsked is set when the runner interrupted the
 	// running turn, until its end: an interrupted lever turn does not arm.
-	leverC           <-chan time.Time
-	leverStop        func()
-	interruptAsked   bool
-	compactCut       compactTurnCut
-	compactCutResume bool
+	leverC            <-chan time.Time
+	leverStop         func()
+	interruptAsked    bool
+	compactCut        compactTurnCut
+	compactCutResume  bool
+	compactCutRetried bool
 	// The process's MCP recovery (runner_recovery.go). mcpSeen are the
 	// servers it reported connected; mcpBroken (above) are those that broke
 	// and did not come back in-stream, and a restart is due at the next

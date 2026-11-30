@@ -3,6 +3,8 @@ package wsagent
 import (
 	"slices"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func (c *conv) holdDurable(res TurnResult) error {
@@ -10,6 +12,9 @@ func (c *conv) holdDurable(res TurnResult) error {
 	return c.commitDurableRecord(func(rec *Record) {
 		finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
 		rec.HeldTurn, rec.TurnOpen, rec.LastTurn = &res, false, nil
+		if c.compactCutResume {
+			rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: wslive.TriggerManual}
+		}
 		if rec.DurableTurn != nil {
 			hadSteers = len(rec.DurableSteers) > 0
 			requeueDurableSteers(rec)

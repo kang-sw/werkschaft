@@ -15,6 +15,9 @@ import (
 )
 
 func (c *conv) handle(ev Event) {
+	if ev.boundaryGate != nil {
+		defer close(ev.boundaryGate.done)
+	}
 	if c.r.durableProcess(c.rec.Backend) && (ev.TurnID != "" || ev.TurnStart || ev.TurnEnd) {
 		if c.rec.DurableTurn == nil || c.rec.DurableTurn.ID != ev.TurnID {
 			return
@@ -103,7 +106,7 @@ func (c *conv) handle(ev Event) {
 				c.kickInput()
 			}
 		}
-		if !quiet && ev.ToolBoundary && !ev.boundary.stale() && !c.cutAtToolBoundary(ev) {
+		if !quiet && ev.ToolBoundary && !c.cutAtToolBoundary(ev) {
 			c.escalateHardOverflow()
 			c.steerCompaction(true)
 		}

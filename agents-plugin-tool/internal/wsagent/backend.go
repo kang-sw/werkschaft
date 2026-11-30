@@ -413,6 +413,7 @@ type Event struct {
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool
 	boundary     compactBoundaryStamp
+	boundaryGate *compactBoundaryGate
 	toolStarted  bool
 	turnEnding   bool
 	// Seq is the holder record sequence of the line the event came from;

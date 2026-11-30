@@ -98,7 +98,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	if pc == nil {
 		return
 	}
-	if !c.rec.Lead && pc.Stage == compactStageQueued {
+	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume) {
 		triggerPath := "manual"
 		if pc.Origin == wslive.TriggerAuto {
 			triggerPath = "auto_hard_cap"
@@ -374,6 +374,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			lead:        lead,
 		}
 		dest.compactPending, dest.compactCutResume = req, false
+		dest.armCompactBoundary(req.selfQueued)
 		dest.publishCompaction(false)
 		usesRotation := (lead != nil && !lead.Empty()) || (wsWorker && !dest.canNativeCompact())
 		if usesRotation {
@@ -996,6 +997,12 @@ func (c *conv) compactIdle() bool {
 		}
 	}
 	if req := c.compactPending; req != nil {
+		if c.proc == nil && c.compactCutResume && c.r.durableProcess(c.rec.Backend) {
+			if err := c.startProcess(); err != nil {
+				c.durableTurnError("start for compaction", err)
+				return true
+			}
+		}
 		if req.promptRefresh && c.proc == nil {
 			// The process already stopped before the queued persona refresh ran;
 			// Record.CompanionSystemPrompt is already updated for the next start.
@@ -2134,11 +2141,6 @@ func (c *conv) sendCompactionNudge() bool {
 	return true
 }
 
-func (c *conv) compactHoldsReport() bool {
-	return c.compactRecoveryHold || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
-		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
-}
-
 func (c *conv) armCompactWatchdog() {
 	c.stopCompactWatchdog()
 	if c.r != nil && c.r.opts.Timer != nil {
@@ -2200,7 +2202,8 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactResumeInternal = false
 		c.compactHardAtStart = false
 		c.compactOrigin = ""
-		if !c.rec.Lead && !c.replaying && c.rec.PendingCompaction != nil {
+		if c.rec.PendingCompaction != nil && (c.compactCutResume || !c.rec.Lead && !c.replaying) {
+			c.compactCutResume = false
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
 		if fb != nil && !c.replaying && !c.quitting && !c.closed {
@@ -2262,6 +2265,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
 		}
+		c.recordDurableCutCheckpoint()
 		if !c.compactRotated && !c.replaying && !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_end") != "" {
 			// Never tear down mid-turn during native auto-compaction; defer the
 			// cold-restart commit until endTurn -> compactIdle() (D6).

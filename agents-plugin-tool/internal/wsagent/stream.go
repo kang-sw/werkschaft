@@ -559,9 +559,10 @@ func (t *tailBuffer) String() string {
 // current batch under a per-process epoch, so a re-sent batch replaces its
 // earlier state and a finished one is counted once.
 type batchTracker struct {
-	epoch string
-	seq   int64
-	batch *toolBatch
+	epoch           string
+	seq             int64
+	batch           *toolBatch
+	waitForBatchEnd bool
 	// callIDs makes each finished call carry its normalized harness call ID
 	// (wireCall.ID), for the adapters whose audit capture records the same
 	// key as call_id.
@@ -657,6 +658,9 @@ func (t *batchTracker) endCall(id string, failed bool, outBytes int, now int64) 
 		if c.endedAt == 0 {
 			return []Event{t.event()}
 		}
+	}
+	if t.waitForBatchEnd {
+		return nil
 	}
 	if ev := t.finish(now, false); ev != nil {
 		ev.ToolBoundary = true

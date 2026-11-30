@@ -137,7 +137,15 @@ func TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts(t *testing.T) 
 		}
 		c.handle(hardUsage(250_000, 320_000))
 	})
-	toolBoundary(c, &bt, "b", 10)
+	c.do(func() {
+		for _, ev := range bt.addCall("b", "b", "tool", "", 0, 10) {
+			c.handle(ev)
+		}
+		var clock compactBoundaryClock
+		boundary := cutMappedBoundary(t, &clock, bt.endCall("b", false, 0, 11))
+		clock.observe([]Event{{ModelContent: true}}, false)
+		c.handle(boundary)
+	})
 	c.do(func() {
 		if !c.compactHardInterrupt {
 			t.Error("claude worker at >=120% with a queued request did not escalate")

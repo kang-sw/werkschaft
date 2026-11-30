@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -31,12 +32,45 @@ func (clock *compactBoundaryClock) observe(events []Event, replay bool) {
 	}
 }
 
-func (b compactBoundaryStamp) stale() bool {
-	return b.clock != nil && b.clock.Load() != b.step
-}
-
 func (b compactBoundaryStamp) claim() bool {
 	return b.clock != nil && b.clock.CompareAndSwap(b.step, b.step+1)
+}
+
+// A process that owns its model loop can make the decision at application
+// time. The producer waits only for batches with a pending self request.
+type compactBoundaryGate struct {
+	done chan struct{}
+	cut  bool
+}
+
+func (c *conv) armCompactBoundary(armed bool) {
+	if proc, ok := c.proc.(interface{ armCompactBoundary(bool) }); ok {
+		proc.armCompactBoundary(armed)
+	}
+}
+
+func (p *werkLoop) armCompactBoundary(armed bool) { p.cutRequested.Store(armed) }
+
+func (p *werkLoop) afterToolBatch(ctx context.Context) bool {
+	ev := p.mapper.batches.finish(time.Now().UnixMilli(), false)
+	if ev == nil {
+		return false
+	}
+	ev.ToolBoundary = true
+	if !p.cutRequested.Load() {
+		p.deliver(*ev)
+		return false
+	}
+	ev.boundary = compactBoundaryStamp{&p.boundaries, p.boundaries.Add(1)}
+	gate := &compactBoundaryGate{done: make(chan struct{})}
+	ev.boundaryGate = gate
+	p.deliver(*ev)
+	select {
+	case <-gate.done:
+		return gate.cut
+	case <-ctx.Done():
+		return false
+	}
 }
 
 type compactTurnCut struct {
@@ -81,7 +115,9 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 	}
 	c.compactCut.attempted = true
 	c.disarmModelWait()
-	if err := c.proc.Interrupt(); err != nil {
+	if ev.boundaryGate != nil {
+		ev.boundaryGate.cut = true
+	} else if err := c.proc.Interrupt(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: compaction turn cut failed: %v\n", c.rec.ReplyID, err)
 		return true
 	}
@@ -92,12 +128,41 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 
 func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 	req := c.compactCut.issued
+	if c.compactCut.attempted || c.compactPending != nil && c.compactPending.selfQueued {
+		c.armCompactBoundary(false)
+	}
 	c.compactCut = compactTurnCut{}
 	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && turnErr == ""
 	if cut {
-		c.compactCutResume = req.resume
+		c.compactCutResume, c.compactCutRetried = req.resume, false
 	}
 	return cut
+}
+
+// The durable record carries an existing queued/completed handoff from the
+// held cut result until the successor prompt commits. A reopened handoff can
+// resume work without reacquiring the original turn's interrupt authority.
+func (c *conv) recordDurableCutCheckpoint() {
+	if !c.compactCutResume || !c.compactResume || !c.r.durableProcess(c.rec.Backend) {
+		return
+	}
+	pc := pendingCompactionFromState(c.compactNote, true, false, c.compactOrigin)
+	pc.Stage = compactStageCompleted
+	if err := c.update(func(rec *Record) { rec.PendingCompaction = pc }); err != nil {
+		c.durableTurnError("save compacted context handoff", err)
+	}
+}
+
+func (c *conv) retryDurableCutContinuation() bool {
+	if !c.compactCutResume {
+		return false
+	}
+	c.compactResume = true
+	if !c.compactCutRetried && !c.closed && !c.quitting {
+		c.compactCutRetried = true
+		c.signalInbox()
+	}
+	return true
 }
 
 // leverHoldCap bounds how long queued input waits, after a turn that
@@ -115,4 +180,9 @@ func (c *conv) holdForLever(arm bool) {
 	if arm {
 		c.leverC, c.leverStop = c.r.opts.Timer(leverHoldCap)
 	}
+}
+
+func (c *conv) compactHoldsReport() bool {
+	return c.compactRecoveryHold || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
+		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
 }

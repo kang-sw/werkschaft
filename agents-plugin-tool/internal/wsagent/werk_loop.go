@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
@@ -33,6 +34,7 @@ type werkLoop struct {
 	events          chan Event
 	mapper          *werkMapper
 	boundaries      compactBoundaryClock
+	cutRequested    atomic.Bool
 	lead            bool
 	ephemeral       bool
 	approvalMu      sync.Mutex
@@ -229,6 +231,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 			return withOpenAIAccountPin(tctx, id)
 		}
 	}
+	p.mapper.batches.waitForBatchEnd = true
 	p.mapper.restoreUsage(spec.restoredUsage)
 	if !spec.Ephemeral && spec.Lead != nil {
 		p.mapper.provider = spec.Provider
@@ -248,6 +251,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		Endpoint:        endpoint,
 		SummarySecrets:  p.secrets,
 		Emit:            p.emit,
+		AfterToolBatch:  p.afterToolBatch,
 		WrapTurnContext: wrapTurn,
 	}
 	if !spec.Ephemeral {

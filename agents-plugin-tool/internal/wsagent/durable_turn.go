@@ -107,7 +107,7 @@ func (c *conv) compactDurableContinue() bool {
 	}
 	if err := c.ackInboxClaims(); err != nil {
 		c.durableTurnError("acknowledge queued input", err)
-		return false
+		return c.retryDurableCutContinuation()
 	}
 	text := strings.TrimSpace(c.renderPendingNote(c.compactNote)) + "\n\nContinue the work that was pending."
 	if c.rec.Lead {
@@ -138,7 +138,7 @@ func (c *conv) compactDurableContinue() bool {
 		if committed {
 			c.retryDurableTurn()
 		}
-		return committed
+		return committed || c.retryDurableCutContinuation()
 	}
 	c.beginTurn(false)
 	return true

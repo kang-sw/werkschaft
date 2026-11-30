@@ -3,15 +3,18 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -157,6 +160,28 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 			if res := h.runner.Compact(key, target, tc.resume); res.Status != "queued" {
 				t.Fatal(res)
 			}
+			holdsInput := tc.descendant && tc.resume != nil && *tc.resume
+			c := h.runner.conv(child.ID)
+			if holdsInput {
+				workerKey := h.record(child.ID).WSKey
+				h.mail.deliver(workerKey, "first worker mail", "second worker mail")
+				h.mailSettled(child.ID)
+				c.do(func() {
+					c.takeReport("first worker report")
+					c.takeReport("second worker report")
+					if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
+						Parts: []string{"worker steer"}, Steer: true, User: true,
+					}, h.opts.Now()); err != nil {
+						t.Error(err)
+					}
+					c.steer()
+					held, err := wsinbox.Held(c.inbox)
+					if err != nil || len(held) != 1 || !slices.Equal(c.rec.Mail, []string{"first worker mail", "second worker mail"}) ||
+						!slices.Equal(c.rec.Reports, []string{"first worker report", "second worker report"}) {
+						t.Errorf("worker barrier lost delivery: inbox=%v mail=%q reports=%q err=%v", held, c.rec.Mail, c.rec.Reports, err)
+					}
+				})
+			}
 			h.holders.out(holder, cutToolResult("a"), cutToolResult("b"))
 			h.sync(child.ID, holder)
 			wantCuts := 1
@@ -175,7 +200,6 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 				end = resultLine()
 			}
 			h.holders.out(holder, end, stateLine(HarnessIdle))
-			c := h.runner.conv(child.ID)
 			if tc.native {
 				eventually(t, "native compaction", func() bool {
 					return slices.Contains(h.userInputs(holder), "/compact")
@@ -207,6 +231,13 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 				}
 				want = "continued reply"
 				h.holders.out(holder, recoveryWorkerReply(want)...)
+				if holdsInput {
+					eventually(t, "worker held reports and inbox reach the next turn", func() bool {
+						input := strings.Join(h.userInputs(holder), "\n")
+						first, second := strings.Index(input, "first worker report"), strings.Index(input, "second worker report")
+						return first >= 0 && second > first && strings.Contains(input, "worker steer")
+					})
+				}
 			}
 			res, err := h.runner.Wait(context.Background(), child.ID, 3*time.Second)
 			if err != nil || res.Status != TurnDone || res.Message != want {
@@ -387,6 +418,8 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	started := make(chan struct{})
 	toolsReady := make(chan struct{})
+	queued := make(chan CompactResult, 1)
+	finishCompactTool := make(chan struct{})
 	continuing := make(chan struct{})
 	finish := make(chan struct{})
 	next := func(ctx context.Context, req werk.Request) (*werk.Response, error) {
@@ -404,10 +437,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 				return werkMessage("continued durable work")(ctx, req)
 			}
 		}
-		// The cut can arrive while the producer is asking for its next step.
-		// At this point it has received the tools and has emitted no model output.
-		<-ctx.Done()
-		return nil, ctx.Err()
+		return nil, errors.New("unexpected model work past the tool boundary")
 	}
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
@@ -417,16 +447,37 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 				return nil, ctx.Err()
 			case <-toolsReady:
 				return &werk.Response{Output: []json.RawMessage{
-					json.RawMessage(werkCall("a", "git_status", "{}")),
+					json.RawMessage(werkCall("a", "compact", "{}")),
 					json.RawMessage(werkCall("b", "fs_list", "{}")),
 				}}, nil
 			}
 		},
-		next, next, next,
+		next, next, werkMessage("processed held input"),
 	}}
 	h, fleet, reports := werkHarness(t, model)
 	h.runner.Close()
 	h.opts.AuditSink = openStoreSink(t, t.TempDir())
+	fleet.tools = append(fleet.tools, werk.MCPTool{Name: "compact"})
+	fleet.onCall = func(hello wsdashboard.ProxyHello, name string) string {
+		if name != "compact" {
+			return "ran " + name
+		}
+		r := fleet.runner.Load()
+		c := r.conv(hello.Conversation)
+		result := r.Compact(c.record().WSKey, "", nil)
+		queued <- result
+		<-finishCompactTool
+		return result.Reason
+	}
+	failedAdmission := make(chan struct{}, 2)
+	var allowAdmission atomic.Bool
+	h.opts.beforeDurableWrite = func(rec Record) error {
+		if rec.DurableTurn != nil && strings.Contains(rec.DurableTurn.Text, "Continue the work that was pending.") && !allowAdmission.Load() {
+			failedAdmission <- struct{}{}
+			return errors.New("fixture continuation admission failed")
+		}
+		return nil
+	}
 	fleet.start(h)
 	id := spawnWerk(t, h, "read-only")
 	select {
@@ -438,11 +489,42 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	if first.DurableTurn == nil {
 		t.Fatal("durable turn was never admitted")
 	}
-	if res := h.runner.Compact(first.WSKey, "", nil); res.Status != "queued" {
-		t.Fatal(res)
+	close(toolsReady)
+	select {
+	case res := <-queued:
+		if res.Status != "queued" {
+			close(finishCompactTool)
+			t.Fatal(res)
+		}
+	case <-time.After(5 * time.Second):
+		close(finishCompactTool)
+		t.Fatal("compact tool did not reach the hosted runner")
 	}
 	assertCutWaitRunning(t, h.runner, id)
-	close(toolsReady)
+	c := h.runner.conv(id)
+	h.mail.deliver(first.WSKey, "first durable mail", "second durable mail")
+	h.mailSettled(id)
+	c.do(func() {
+		if !slices.Equal(c.rec.Mail, []string{"first durable mail", "second durable mail"}) {
+			t.Errorf("durable barrier mail = %q", c.rec.Mail)
+		}
+	})
+	close(finishCompactTool)
+	for range 2 {
+		select {
+		case <-failedAdmission:
+		case <-time.After(werkCompactionWait):
+			t.Fatalf("continuation retry was not attempted: %s", h.log.String())
+		}
+	}
+	assertCutWaitRunning(t, h.runner, id)
+	held := werkRecord(t, h, id)
+	if held.DurableTurn != nil || held.PendingCompaction == nil || held.PendingCompaction.Stage != compactStageCompleted || len(reports.list()) != 0 {
+		t.Fatal("failed continuation did not preserve the cut handoff")
+	}
+	h.runner.Close()
+	allowAdmission.Store(true)
+	fleet.start(h)
 	select {
 	case <-continuing:
 	case <-time.After(werkCompactionWait):
@@ -458,11 +540,12 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 		}
 	}
 	slices.Sort(tools)
-	if !slices.Equal(tools, []string{"fs.list", "git.status"}) {
+	if !slices.Equal(tools, []string{"compact", "fs.list"}) {
 		t.Errorf("tool calls = %q", tools)
 	}
 	second := werkRecord(t, h, id)
-	if second.DurableTurn == nil || second.DurableTurn.ID == first.DurableTurn.ID || len(reports.list()) != 0 {
+	if second.DurableTurn == nil || second.DurableTurn.ID == first.DurableTurn.ID || len(reports.list()) != 0 ||
+		!slices.Equal(second.Mail, []string{"first durable mail", "second durable mail"}) {
 		t.Fatal("expected a distinct durable continuation without an intermediate parent report")
 	}
 	assertCutWaitRunning(t, h.runner, id)
@@ -475,4 +558,14 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	if got := reports.list()[0].Result; got.Status != res.Status || got.Message != res.Message {
 		t.Fatalf("durable parent report=%+v", got)
 	}
+	eventually(t, "durable held mail sent on its own next turn", func() bool {
+		model.mu.Lock()
+		defer model.mu.Unlock()
+		if len(model.reqs) < 4 {
+			return false
+		}
+		text := string(model.reqs[3].Input[len(model.reqs[3].Input)-1])
+		first, second := strings.Index(text, "first durable mail"), strings.Index(text, "second durable mail")
+		return first >= 0 && second > first
+	})
 }
