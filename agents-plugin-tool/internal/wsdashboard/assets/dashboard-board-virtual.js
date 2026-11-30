@@ -548,7 +548,17 @@
     return pruned;
   }
 
+  var virtualPhaseQueued = false;
   function virtualReconcile(opts) {
+    // Topic collapse captures scroll owners and frame sizes after rendering.
+    if ((typeof swapBoot !== "undefined" && swapBoot && !anchorBootReady) ||
+        (((typeof anchorPhased !== "undefined" && anchorPhased) || (typeof swapBoot !== "undefined" && swapBoot)) && !freeActive)) {
+      if (!virtualPhaseQueued) {
+        virtualPhaseQueued = true;
+        sessionRaf(function () { virtualPhaseQueued = false; virtualReconcile({ full: true }); });
+      }
+      return false;
+    }
     var scrubbing = typeof dialScrubbing !== "undefined" && !!dialScrubbing && !(opts && opts.force);
     if (scrubbing) return false;
     var bounded = !!anchorSized.bounded;

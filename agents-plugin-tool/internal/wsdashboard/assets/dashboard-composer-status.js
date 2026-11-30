@@ -198,6 +198,30 @@
     if (!agisland || agisland.hidden) return;
     var mode = agisland.getAttribute("data-mode");
     if (mode === "loading") return;
+    if (typeof swapBoot !== "undefined" && swapBoot) {
+      agWatch();
+      // The new session replaces the loading island: measure at its final
+      // width, without animating through an old session's dimensions.
+      if (mode !== "compact") {
+        if (agBootTransition === null) agBootTransition = agisland.style.transition || "";
+        agisland.style.transition = "none";
+        agisland.style.width = mode === "full" ? "500px" : "100%";
+        agisland.style.height = "auto";
+      }
+      if (!agBootQueued) {
+        agBootQueued = true;
+        wsReadPhase(function () {
+          agBootQueued = false;
+          agMeasure(true);
+          wsWritePhase(function () {
+            // Let the destination box render with transitions disabled. The
+            // first rAF may still run before initial boot's first paint.
+            sessionRaf(function () { sessionRaf(agRestoreTransition); });
+          });
+        });
+      }
+      return;
+    }
     if (!agRO) { agMeasure(); return; }
     agWatch();
     if (mode === "compact") {
@@ -216,7 +240,13 @@
   // agMeasure reads the island's sizes in one pass, before any write, and
   // applies them. It forces layout, so it runs from the observer callback
   // (clean layout) or, without a ResizeObserver, from every update.
-  function agMeasure() {
+  var agBootQueued = false, agBootTransition = null;
+  function agRestoreTransition() {
+    if (agBootTransition === null) return;
+    if (agisland) agisland.style.transition = agBootTransition;
+    agBootTransition = null;
+  }
+  function agMeasure(phased) {
     if (!agisland || agisland.hidden) return;
     var mode = agisland.getAttribute("data-mode");
     if (mode === "loading") return;
@@ -241,13 +271,25 @@
         availW: convo && convo.getBoundingClientRect ? Math.floor(convo.getBoundingClientRect().width) - 16 : 0,
         sbH: scroll ? Math.max(0, (scroll.offsetHeight || 0) - (scroll.clientHeight || 0)) : 0
       };
-      agApplyCompact(agBox);
+      if (phased) { var measured = agBox; wsWritePhase(function () { agApplyCompact(measured); }); }
+      else agApplyCompact(agBox);
       return;
     }
     // Measure at the destination width without painting the temporary auto
     // height. Restore the current interpolated box before setting pixel targets,
     // so both dimensions can transition even during a streaming update.
     agDone = agSig(mode);
+    if (phased) {
+      var finalWidth = agisland.offsetWidth;
+      if (mode === "idle") finalWidth = Math.min(finalWidth, view.offsetWidth);
+      var finalHeight = view.offsetHeight;
+      wsWritePhase(function () {
+        if (mode === "full") agisland.style.setProperty("--ag-fw", finalWidth + "px");
+        agisland.style.width = finalWidth + "px";
+        agisland.style.height = finalHeight + "px";
+      });
+      return;
+    }
     var box = agisland.getBoundingClientRect(), transition = agisland.style.transition;
     agisland.style.transition = "none";
     agisland.style.width = mode === "full" ? "500px" : "100%";
@@ -323,6 +365,8 @@
     syncBadge();
   }
   function agReset() {
+    agRestoreTransition();
+    agBootQueued = false;
     agAwaitingBoot = true;
     if (sbadge) sbadge.disabled = true;
     if (agpop && !agpop.hidden) agpop.hidden = true;

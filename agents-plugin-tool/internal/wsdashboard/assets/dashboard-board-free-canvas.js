@@ -6,6 +6,7 @@
   }
   function freeTopPad(board) {
     if (!board) return 0;
+    if (typeof anchorPhased !== "undefined" && anchorPhased) return anchorBootTopPad;
     var tb = window.WsCards && window.WsCards.toolbar && window.WsCards.toolbar();
     if (!tb || !board.contains || !board.contains(tb)) {
       tb = board.querySelector ? board.querySelector(".board-toolbar") : null;
@@ -290,7 +291,7 @@
         if (moreBtn.hasAttribute && moreBtn.hasAttribute("data-wb-offwindow")) moreBtn.removeAttribute("data-wb-offwindow");
         var moreTop = Math.round(lastBottom + FREE_CARD_GAP);
         if (moreBtn.style.top !== moreTop + "px") moreBtn.style.top = moreTop + "px";
-        var moreH = moreBtn.offsetHeight || (moreBtn.getBoundingClientRect ? moreBtn.getBoundingClientRect().height : 0) || 36;
+        var moreH = typeof anchorPhased !== "undefined" && anchorPhased ? anchorBootMoreHeight : moreBtn.offsetHeight || (moreBtn.getBoundingClientRect ? moreBtn.getBoundingClientRect().height : 0) || 36;
         lastBottom = moreTop + moreH;
       }
       stageH = Math.ceil(lastBottom + FREE_BOT_PAD);
@@ -312,7 +313,7 @@
     return stageH;
   }
   function freeShiftScroll(col, delta, knownTop) {
-    var top = typeof knownTop === "number" ? knownTop : col.scrollTop;
+    var top = typeof knownTop === "number" ? knownTop : typeof anchorPhased !== "undefined" && anchorPhased ? anchorBootScrollTop : col.scrollTop;
     var atJump = freeJump && !freeJump.moving && Math.abs(top - freeJump.top) <= 1;
     var next = Math.max(0, top + delta);
     col.scrollTop = next;
@@ -368,14 +369,16 @@
   }
   function freeLand(col, top, smooth, pin) {
     freeReleasePin();
-    var from = col.scrollTop;
+    var phased = typeof anchorPhased !== "undefined" && anchorPhased;
+    var from = phased ? anchorBootScrollTop : col.scrollTop;
     var moving = !!(smooth && col.scrollTo && Math.abs(from - top) > 1);
-    if (pin && pin.offset === undefined) pin.offset = freeOffset(pin.node, col);
+    if (pin && pin.offset === undefined) pin.offset = typeof anchorPhased !== "undefined" && anchorPhased && pin.node === pin.card && freePos.has(pin.card)
+      ? freePos.get(pin.card) + anchorBootBoardOffset - from : freeOffset(pin.node, col);
     if (moving) col.scrollTo({ top: top, behavior: "smooth" });
     else {
       if (freeJump && freeJump.moving && col.scrollTo) col.scrollTo({ top: top, behavior: "instant" });
       else if (top !== from) col.scrollTop = top;
-      top = col.scrollTop;
+      if (!phased) top = col.scrollTop;
     }
     freeJump = { top: top, moving: moving };
     if (pin) {

@@ -1,0 +1,423 @@
+// Offline swap/initial-boot layout contracts. Geometry getters model a dirty
+// browser layout; each read after a mutation counts a synchronous flush.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const { createHarness } = require('./convo-scroll-harness.cjs');
+const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
+function fn(file, name) {
+  const match = asset(file).match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
+  assert.ok(match, name);
+  return match[0];
+}
+function phases(ctx) {
+  const frames = new Map(); let next = 0;
+  ctx.window ||= ctx;
+  ctx.requestAnimationFrame = ctx.window.requestAnimationFrame = f => { frames.set(++next, f); return next; };
+  ctx.cancelAnimationFrame = ctx.window.cancelAnimationFrame = id => frames.delete(id);
+  ctx.setTimeout ||= () => 0;
+  ctx.clearTimeout ||= () => {};
+  vm.createContext(ctx);
+  vm.runInContext(asset('dashboard-layout-phase.js'), ctx);
+  return { tick() { const due = [...frames.values()]; frames.clear(); due.forEach(f => f()); }, frames };
+}
+function world(extra = {}) {
+  const log = [], nodes = {}, crumbs = [];
+  let dirty = true, flushes = 0;
+  function write(name) { dirty = true; log.push('w:' + name); }
+  function read(name) { if (dirty) { flushes++; dirty = false; } log.push('r:' + name); }
+  function node(id, shown = true) {
+    const attrs = new Map(), props = new Map(); let top = 0;
+    const el = { id, shown, hidden: !shown, isConnected: true, children: [],
+      getAttribute: k => attrs.get(k) ?? null, hasAttribute: k => attrs.has(k),
+      setAttribute(k, v) { attrs.set(k, String(v)); write(id + ':' + k); },
+      removeAttribute(k) { attrs.delete(k); write(id + ':' + k); },
+      toggleAttribute(k, on) { if (on) this.setAttribute(k, ''); else this.removeAttribute(k); },
+      classList: { remove: k => write(id + ':class:' + k) },
+      style: new Proxy({ getPropertyValue: k => props.get(k) || '', setProperty(k, v) { props.set(k, v); write(id + ':style:' + k); } }, { set(o, k, v) { o[k] = v; write(id + ':style:' + k); return true; } }),
+      getBoundingClientRect() { read(id + ':rect'); return { left: 100, top: 40, bottom: 540, width: 500, height: 500 }; },
+      getClientRects() { read(id + ':visible'); return shown ? [1] : []; },
+      querySelector: () => null, closest: () => nodes.wrap,
+    };
+    Object.defineProperties(el, {
+      scrollTop: { get() { read(id + ':scrollTop'); return top; }, set(v) { top = v; write(id + ':scrollTop'); } },
+      clientWidth: { get() { read(id + ':clientWidth'); return 1600; } },
+      clientHeight: { get() { read(id + ':clientHeight'); return 300; } },
+      scrollHeight: { get() { read(id + ':scrollHeight'); return 1000; } },
+      innerHTML: { set(v) { write(id + ':html'); } },
+    });
+    nodes[id] = el; return el;
+  }
+  ['root', 'body', 'wrap', 'grid', 'convo', 'bcol', 'r-tree', 'r-board', 'files', 'cterm-panes', 'chead'].forEach(id => node(id));
+  const ctx = { window: null, root: nodes.root, grid: nodes.grid, convo: nodes.convo, fpane: nodes.files, chead: nodes.chead,
+    doc: { title: '', body: nodes.body, documentElement: nodes.root, scrollingElement: null },
+    $: id => nodes[id] || null, q: () => [], region: name => nodes['r-' + name], visible: el => !!el && el.getClientRects().length > 0,
+    bootingPanes: false, swapBoot: true, paneRevealQueued: false, PANES: ['bcol', 'r-tree', 'convo'], PANE: { convo: 'convo', board: 'bcol' },
+    paneVisible: {}, paneScroll: {}, filesSeen: false, filesTab: null, filesSheet: null, filePreview: null,
+    tabDot: () => null, ctabDot: () => null, queueSyncConvoBottom() {}, boardRevealSchedule() {}, convMotionRelayout() {},
+    nearTop() {}, splitFiles: () => true, parseFloat, Math, Object, Array, Number,
+    getComputedStyle(el) { read(el.id + ':computedStyle'); return { paddingRight: '16px' }; },
+    WsJank: { begin(kind, op, only) { assert.equal(only, true); return { kind, op, start: performance.now() }; }, end(t) { crumbs.push({ op: t.op, duration: performance.now() - t.start }); } },
+    ConvoScroll: { pinPhased() { ctx.wsReadPhase(() => { read('pin'); ctx.wsWritePhase(() => write('pin')); }); } },
+    ...extra,
+  };
+  ctx.window = ctx;
+  const scheduler = phases(ctx);
+  ctx.sessionRaf = ctx.requestAnimationFrame;
+  for (const name of ['revealPanes', 'readPanes', 'applyPanes']) vm.runInContext(fn('dashboard.js', name), ctx);
+  vm.runInContext(fn('dashboard-board-mount.js', 'syncFilePreviewPhased'), ctx);
+  ctx.syncFilePreview = ctx.syncFilePreviewPhased;
+  return { ctx, nodes, node, log, write, read, crumbs, scheduler, get flushes() { return flushes; } };
+}
+
+test('initial boot and swap complete all real pane/preview preparation before one measurement batch', () => {
+  for (const initial of [true, false]) {
+    const w = world(), { ctx: c, nodes: n, write } = w;
+    n.files.shown = false;
+    c.filesSheet = { el: w.node('sheet') };
+    c.filesSheet.el.setAttribute('data-max', '');
+    c.filePreview = { el: w.node('preview'), current: () => true };
+    Object.assign(c, {
+      live: true, worktree: '', gmenu: {}, INPUT_KEY: 'input', EXTRA_MOTION_KEY: 'motion', hostedPage: false, handedPage: false, mode: 'live', cardBoard: null,
+      location: { hash: '' }, load: () => null,
+      setLayout() { write('layout'); c.revealPanes(); }, setInput() { write('input'); }, setExtraMotion() { write('motion'); },
+      setTab() { write('tab'); c.revealPanes(); }, setCtab() { write('ctab'); c.revealPanes(); },
+      restoreOpen() { write('details'); }, postDoc() {}, bindCapsuleNotes() { write('notes'); }, boardBoxes: () => [], mountFramesPaced() {},
+      bandBoard() {}, boardRestoreReload() { c.wsReadPhase(() => { w.read('board-size'); c.wsWritePhase(() => write('board-apply')); }); },
+      applySent() { write('sent'); }, startDraftRecovery() {}, tlCount() { write('timeline'); }, apScan() {}, syncBadge() { write('badge'); },
+      fmtTimes() { write('times'); }, mermaid() {}, restoreSessionView() {}, entryJumpFromHash() {},
+      bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
+      connect() { assert.equal(w.flushes, 1); assert.ok(w.log.includes('w:board-apply')); },
+    });
+    c.wbForm = () => write('wbForm'); c.wbHistory = { sweep: () => write('history-sweep') };
+    for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
+    vm.runInContext(fn('dashboard-lifecycle.js', 'bootSession'), c);
+    if (initial) { c.bootSession(); write('remaining-initial-writes'); c.swapBoot = false; c.wsLayoutFlush(true); }
+    else c.applySwap({ boot: { root: {} }, regions: { board: { html: '<p>new</p>', h: 'h' } } });
+    assert.equal(w.flushes, 1, initial ? 'initial boot' : 'swap');
+    const firstRead = w.log.findIndex(x => x.startsWith('r:'));
+    const lastRead = w.log.findLastIndex(x => x.startsWith('r:'));
+    assert.ok(firstRead > w.log.indexOf('w:times'));
+    assert.ok(w.log.slice(firstRead, lastRead + 1).every(x => x.startsWith('r:')), w.log.join('\n'));
+    assert.ok(w.log.includes('w:preview:style:width'));
+    assert.ok(w.log.includes('w:sheet:style:--files-dock-height'));
+    assert.equal(c.paneVisible.convo, true);
+    assert.equal(c.swapBoot, false);
+    for (const op of ['bootPanes', 'bootBoard', 'bootComposer', 'bootFormat', 'bootScroll']) assert.ok(w.crumbs.some(x => x.op === op && x.duration >= 0), op);
+  }
+});
+
+test('pane application uses cached visibility without geometry and preserves file/terminal notifications', () => {
+  const w = world(), { ctx: c } = w, notifications = [];
+  c.filesTab = { shown: () => notifications.push('files-shown'), hidden: () => notifications.push('files-hidden') };
+  c.WsTerm = { syncCtab: (on, shown) => notifications.push(['term', on, shown]) };
+  c.grid.setAttribute('data-ctab', 'term');
+  c.revealPanes(); c.swapBoot = false; c.wsLayoutFlush();
+  assert.deepEqual(notifications, [], 'callbacks with their own geometry wait for rendering');
+  w.scheduler.tick();
+  assert.deepEqual(notifications, ['files-shown', ['term', true, true]]);
+  const after = w.log.findIndex(x => x === 'w:pin');
+  assert.ok(after >= 0);
+  assert.ok(w.log.slice(after).every(x => !x.startsWith('r:')));
+});
+
+test('a narrow file preview migrates before geometry reads, retaining options', () => {
+  const w = world(), { ctx: c } = w, opened = [];
+  c.splitFiles = () => false;
+  c.filePreview = { current: () => true, close() { w.write('preview-close'); return { path: 'a.txt', options: { line: 5, keep: true } }; } };
+  c.WsPreview = { open: (p, o) => opened.push([p, o]) };
+  c.revealPanes();
+  c.swapBoot = false; c.wsLayoutFlush();
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [['a.txt', { line: 5, keep: false }]]);
+  assert.ok(w.log.indexOf('w:preview-close') < w.log.findIndex(x => x.startsWith('r:')));
+});
+
+function scrollWorld() {
+  const h = createHarness({ atBottom: false });
+  phases(h.context);
+  h.context.swapBoot = true;
+  const log = [];
+  for (const key of ['layoutReads', 'controllerWrites']) {
+    let value = h.L[key];
+    Object.defineProperty(h.L, key, { get: () => value, set(v) { if (v > value) log.push(key === 'layoutReads' ? 'read' : 'write'); value = v; } });
+  }
+  return { h, log };
+}
+
+test('a boot pin measures before writing once, dedupes queuePin, and leaves FOLLOW intact', () => {
+  const { h, log } = scrollWorld();
+  h.cs.pinPhased(); h.cs.queuePin(); h.cs.pinPhased();
+  assert.deepEqual(log, []);
+  h.context.swapBoot = false; h.context.wsLayoutFlush();
+  assert.equal(h.top, h.max);
+  assert.equal(h.mode, 'follow');
+  assert.equal(log.filter(x => x === 'write').length, 1);
+  assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
+});
+
+test('saved reading overrides a queued pin and places from a geometry snapshot without post-write reads', () => {
+  const { h, log } = scrollWorld();
+  h.cs.pinPhased();
+  h.cs.place(h.rows.e8, 24);
+  assert.deepEqual(log, [], 'reading mode changes during preparation; no geometry until flush');
+  h.context.swapBoot = false; h.context.wsLayoutFlush();
+  assert.equal(h.mode, 'reading');
+  assert.equal(h.top, 8 * 60 - 24);
+  assert.equal(log.filter(x => x === 'write').length, 1);
+  assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
+  h.setH('e0', 120); h.frame();
+  assert.equal(h.top, 8 * 60 - 24 + 60, 'later growth compensates once from the restored anchor');
+});
+
+test('nearTop uses planned pin/restore, starts at most one request, and never recursively queues itself', () => {
+  const w = world(), { ctx: c } = w;
+  vm.runInContext(fn('dashboard-conv-navigation.js', 'nearTop'), c);
+  let top = 700, history = 0;
+  c.ConvoScroll.plannedTop = () => top;
+  c.loadHistory = () => history++;
+  c.nearTop(); c.swapBoot = false; c.wsLayoutFlush();
+  assert.equal(history, 0, 'a planned bottom pin does not fetch from the old scrollTop');
+  c.swapBoot = true; top = 40; c.nearTop(); c.swapBoot = false; c.wsLayoutFlush();
+  assert.equal(history, 1);
+  assert.equal(w.scheduler.frames.size, 0);
+});
+
+test('saved session restoration keeps its row/offset, root scroll and readiness; a hash keeps navigation precedence', () => {
+  for (const hash of ['', '#entry=e4']) {
+    const { h } = scrollWorld(), c = h.context;
+    const placements = [];
+    Object.assign(c, { shell: false, convo: h.convo, paneScroll: {}, PANES: ['convo', 'bcol'], sessionViewReady: false,
+      location: { pathname: '/s/new', hash }, doc: { scrollingElement: { id: 'document' } },
+      sessionViews: () => [{ page: '/s/new', panes: {}, top: 81, board: [], conversation: { entry: 'e8', offset: 24 } }],
+      sessionBoardReloadPending: () => false, placeSessionScroll: (el, top) => placements.push([el.id, top]),
+      restoreSessionBoard: () => assert.fail('empty current board records need no legacy restore'),
+    });
+    for (const name of ['restoreSessionConversation', 'restoreSessionView']) vm.runInContext(fn('dashboard-session-view.js', name), c);
+    h.cs.pinPhased(); c.restoreSessionView(); c.swapBoot = false; c.wsLayoutFlush();
+    assert.equal(c.sessionViewReady, true);
+    if (hash) { assert.equal(h.mode, 'follow'); assert.deepEqual(placements, []); }
+    else {
+      assert.equal(h.mode, 'reading'); assert.equal(h.top, 456);
+      assert.equal(c.paneScroll.convo, 456);
+      assert.deepEqual(placements, [['document', 81]]);
+    }
+  }
+});
+
+test('phased toolbar fitting prepares widest mode and advances failed probes only on future frames', () => {
+  const w = world(), { ctx: c } = w, toolbar = w.node('toolbar'), face = w.node('face'), row = w.node('row');
+  toolbar.firstChild = face; face.firstChild = row;
+  Object.assign(c, { toolbar, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
+    toolbarContentSig: () => 'counts', readStatePop: () => null,
+    applyToolbarFit: mode => toolbar.setAttribute('data-toolbar-fit', mode),
+    toolbarRowFits() { w.read('fit'); return toolbar.getAttribute('data-toolbar-fit') === 'compact'; },
+  });
+  vm.runInContext(fn('cards-toolbar.js', 'fitToolbarPhased'), c);
+  c.fitToolbarPhased(() => w.write('arrange-four-cols'));
+  assert.equal(toolbar.getAttribute('data-toolbar-fit'), '');
+  assert.equal(w.flushes, 0);
+  c.wsLayoutFlush();
+  assert.equal(toolbar.getAttribute('data-toolbar-fit'), 'compact');
+  assert.equal(c.toolbarFit.probing, true);
+  assert.equal(w.flushes, 1);
+  w.scheduler.tick();
+  assert.equal(c.toolbarFit.probing, false);
+  assert.equal(toolbar.getAttribute('data-toolbar-fit'), 'compact');
+  assert.equal(w.flushes, 2, 'one new pass in the next rendering frame');
+});
+
+test('four-column fit keeps the cached/inline rail reservation without a computed-style read during boot', () => {
+  const w = world(), c = w.ctx;
+  Object.assign(c, { cardsPhasedLayout: true, railReserveLast: 328, opt: { split: true }, board: null, convow: 0, G: { C: { WIDE: 1600 } },
+    getComputedStyle: () => assert.fail('boot must reuse the rail width'),
+  });
+  for (const [file, name] of [['cards-drag.js', 'readRailReserve'], ['cards-gallery-nav.js', 'canFitFourCol']]) vm.runInContext(fn(file, name), c);
+  assert.equal(c.readRailReserve(), 328);
+  assert.equal(c.canFitFourCol(2600, false), true);
+  assert.equal(c.canFitFourCol(2200, false), false);
+  c.root.setAttribute('data-rail-collapsed', 'true');
+  assert.equal(c.canFitFourCol(2200, false), true);
+  assert.equal(c.canFitFourCol(3000, true), false);
+  c.root.removeAttribute('data-rail-collapsed');
+  c.root.style.setProperty('--rail-w', '450px');
+  assert.equal(c.readRailReserve(), 458);
+});
+
+test('textarea fallback prepares text once and coalesces boot measurements before applying height', () => {
+  const w = world(), c = w.ctx;
+  c.ctext = w.node('ctext'); c.ctext.parentNode = {}; c.ctext.value = 'first';
+  c.cmeasure = w.node('measure');
+  Object.defineProperty(c.cmeasure, 'offsetHeight', { get() { w.read('composer-height'); return 70; } });
+  Object.assign(c, { chl: null, ctextFieldSizing: false, ctextFrame: 0, ctextPhaseQueued: false });
+  for (const name of ['prepareCtextMeasure', 'ctextHeight', 'grow']) vm.runInContext(fn('dashboard-composer-input.js', name), c);
+  c.grow(); c.ctext.value = 'latest\n'; c.grow();
+  assert.equal(w.flushes, 0);
+  assert.equal(c.cmeasure.textContent, 'latest\n\u200b');
+  c.swapBoot = false; c.wsLayoutFlush();
+  assert.equal(c.ctext.style.height, '70px');
+  assert.equal(w.log.filter(x => x === 'r:composer-height').length, 1);
+  const applied = w.log.indexOf('w:ctext:style:height');
+  assert.ok(applied > w.log.indexOf('r:composer-height'));
+});
+
+function swapWorld() {
+  const w = world(), c = w.ctx, requests = [], messages = [], fallbacks = [], events = [];
+  let epoch = 0;
+  c.root.setAttribute('data-kind', 'live');
+  Object.assign(c, { framed: true, compact: false, worktree: '', mode: 'live', rid: 'old', swapGen: 0, swapping: false, shStaged: false,
+    WsShell: { src: m => m.path }, history: { state: {}, replaceState() {} },
+    location: { replace: src => fallbacks.push(src), reload: () => fallbacks.push('reload') },
+    fetch(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
+    saveDraft: () => null, resetSession() { epoch++; events.push('spinner', 'companion-reset'); },
+    sessionCurrent() { const current = epoch; return () => current === epoch; }, sessionAbort: () => null,
+    agClearLoading() { events.push('unlock'); }, shPost: (type, msg) => messages.push({ type, ...msg }),
+    applySwap(a) { events.push('apply:' + a.boot.rid); }, swapShown() { events.push('shown'); },
+  });
+  for (const name of ['swapCapable', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const reply = (i, rid) => requests[i].resolve({ ok: true, json: async () => ({ v: 1, kind: 'live', boot: { rid } }) });
+  const swap = rid => c.swapSession({ rid, path: '/s/' + rid, hash: '' });
+  return { c, requests, messages, fallbacks, events, settle, reply, swap };
+}
+
+test('superseded responses never apply or unlock the current swap; loading and companion reset precede fetch', async () => {
+  const w = swapWorld();
+  w.swap('first'); await w.settle();
+  assert.deepEqual(w.events, ['spinner', 'companion-reset']);
+  w.swap('second'); await w.settle();
+  w.reply(0, 'first'); await w.settle();
+  assert.deepEqual(w.messages, []);
+  assert.equal(w.c.swapping, true);
+  assert.ok(!w.events.includes('unlock'));
+  w.reply(1, 'second'); await w.settle();
+  assert.deepEqual(w.messages.map(m => [m.ok, m.rid]), [[true, 'second']]);
+  assert.ok(w.events.includes('apply:second'));
+  assert.ok(!w.events.includes('apply:first'));
+  assert.equal(w.c.swapping, false);
+});
+
+test('HTTP/invalid-fragment/apply errors unlock and fall back; cancellation reloads and ignores a late response', async () => {
+  for (const failure of ['HTTP', 'fragment', 'apply']) {
+    const w = swapWorld();
+    if (failure === 'apply') w.c.applySwap = () => { throw new Error('boot'); };
+    w.swap('next'); await w.settle();
+    if (failure === 'HTTP') w.requests[0].resolve({ ok: false, status: 500 });
+    else w.reply(0, failure === 'fragment' ? 'wrong' : 'next');
+    await w.settle();
+    assert.equal(w.c.swapping, false, failure);
+    assert.ok(w.events.includes('unlock'), failure);
+    assert.deepEqual(w.fallbacks, ['/s/next']);
+    assert.deepEqual(w.messages.map(m => m.ok), [false]);
+  }
+  const w = swapWorld(); w.swap('next'); await w.settle();
+  w.c.swapSession({ rid: '' });
+  w.reply(0, 'next'); await w.settle();
+  assert.deepEqual(w.fallbacks, ['reload']);
+  assert.deepEqual(w.messages, []);
+  assert.ok(w.events.includes('unlock'));
+});
+
+test('boot exceptions release both the pane write guard and swap mode', () => {
+  const w = world(), c = w.ctx;
+  Object.assign(c, { live: true, gmenu: null, worktree: '', INPUT_KEY: '', load: () => null,
+    setLayout() {}, setInput() { throw new Error('input'); }, SWAP_ROOT: [], bindSession() {},
+  });
+  for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
+  vm.runInContext(fn('dashboard-lifecycle.js', 'bootSession'), c);
+  assert.throws(() => c.applySwap({ boot: {} }), /input/);
+  assert.equal(c.swapBoot, false);
+  assert.equal(c.bootingPanes, false);
+});
+
+
+test('hidden or empty saved conversation returns to FOLLOW and pins when shown', () => {
+  for (const hidden of [true, false]) {
+    const { h } = scrollWorld(), c = h.context;
+    if (hidden) h.hide();
+    h.cs.pinPhased();
+    h.cs.place(hidden ? h.rows.e8 : h.convo, 24);
+    c.swapBoot = false; c.wsLayoutFlush();
+    assert.equal(h.mode, 'follow');
+    assert.equal(h.attr, 'follow');
+    if (hidden) h.show();
+    assert.equal(h.top, h.max);
+  }
+});
+
+test('saved folded or absorbed entry matches synchronous placement and keeps its fallback anchor', () => {
+  for (const attr of ['hidden', 'data-turn-absorbed', 'data-wb-folded', 'data-wb-clustered']) {
+    const { h } = scrollWorld(), c = h.context;
+    h.drag(360); h.hideRow('e8', attr);
+    h.cs.place(h.rows.e8, 24);
+    c.swapBoot = false; c.wsLayoutFlush();
+    assert.equal(h.mode, 'reading');
+    assert.equal(h.top, 360, attr + ': unsized target leaves the current view alone');
+    h.setH('e0', 120); h.frame();
+    assert.equal(h.top, 420, attr + ': later growth compensates from the sized fallback');
+    h.replaceRow('e8', 60); h.frame();
+    assert.equal(h.top, 480, attr + ': an unhidden reference keeps the sized fallback, not a bogus zero-box offset');
+  }
+});
+
+test('toolbar refits requested during a multi-frame probe run after commit with the newest width', () => {
+  const w = world(), c = w.ctx, toolbar = w.node('toolbar'), face = w.node('face'), row = w.node('row');
+  toolbar.firstChild = face; face.firstChild = row;
+  let width = 120, commits = 0;
+  toolbar.getBoundingClientRect = () => ({ width });
+  Object.assign(c, { toolbar, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
+    wsDashboardBooting: true, toolbarContentSig: () => 'counts', readStatePop: () => { commits++; return null; },
+    placeStatePop() {}, applyToolbarFit: mode => toolbar.setAttribute('data-toolbar-fit', mode),
+    toolbarRowFits() { return width >= 500 || toolbar.getAttribute('data-toolbar-fit') === 'tight'; },
+  });
+  for (const name of ['fitToolbar', 'fitToolbarPhased']) vm.runInContext(fn('cards-toolbar.js', name), c);
+  c.fitToolbarPhased(() => {});
+  c.wsLayoutFlush(); // widest failed; compact is prepared for the next frame
+  c.fitToolbar(true); // fonts changed during the probe
+  width = 600;
+  c.fitToolbar(false); // resize must retain the pending force from font load
+  assert.equal(c.toolbarFit.pendingForce, true);
+  for (let i = 0; i < 5; i++) w.scheduler.tick();
+  assert.equal(commits, 2, 'pending calls coalesce into one fresh probe');
+  assert.equal(toolbar.getAttribute('data-toolbar-fit'), '', 'new wide viewport returns to the widest mode');
+  assert.equal(c.toolbarFit.probing, false);
+  assert.equal(c.toolbarFit.pending, false);
+  assert.equal(c.toolbarFit.width, 600);
+});
+
+test('reset drops a queued board settle and clears its dedupe and measurement guards', () => {
+  const w = world(), c = w.ctx;
+  c.anchorPhaseQueued = true; c.anchorBootReady = true; c.virtualPhaseQueued = true;
+  c.wsReadPhase(() => assert.fail('old read'));
+  c.wsWritePhase(() => assert.fail('old settle'));
+  c.lpReset(); c.wsLayoutFlush();
+  assert.equal(c.anchorPhaseQueued, false);
+  assert.equal(c.anchorBootReady, false);
+  assert.equal(c.virtualPhaseQueued, false);
+  let settled = false;
+  c.wsWritePhase(() => { settled = true; }); c.wsLayoutFlush();
+  assert.equal(settled, true, 'the next board can schedule a settle');
+});
+
+test('phased free-canvas rebasing uses the measured scroll offset after writes', () => {
+  const c = { anchorPhased: true, anchorBootScrollTop: 210, freeJump: { moving: false, top: 210 }, freeLastShift: 0, Math };
+  vm.createContext(c); vm.runInContext(fn('dashboard-board-free-canvas.js', 'freeShiftScroll'), c);
+  let result;
+  const col = { get scrollTop() { assert.fail('apply must reuse the scroll snapshot'); }, set scrollTop(v) { result = v; } };
+  c.freeShiftScroll(col, 75);
+  assert.equal(result, 285); assert.equal(c.freeLastShift, 75); assert.equal(c.freeJump.top, 285);
+});
+
+test('initial module failure releases boot flags and flushes pending work on its first frame', () => {
+  const c = { document: { documentElement: {} } }, frames = [];
+  c.window = c; c.requestAnimationFrame = f => frames.push(f);
+  vm.createContext(c);
+  const source = asset('dashboard.js');
+  const setup = source.slice(source.indexOf('  var doc ='), source.indexOf('  // HTTP and stream failures'));
+  assert.throws(() => vm.runInContext(setup + '; throw new Error("later module");', c), /later module/);
+  assert.equal(c.swapBoot, true);
+  let flushed = 0; c.lpReads = []; c.wsLayoutFlush = () => flushed++;
+  frames.shift()();
+  assert.equal(c.swapBoot, false); assert.equal(c.wsDashboardBooting, false); assert.equal(flushed, 1);
+});

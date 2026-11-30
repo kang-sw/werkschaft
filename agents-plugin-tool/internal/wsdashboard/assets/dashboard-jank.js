@@ -12,10 +12,12 @@ var WsJank = (function () {
   var RE_BEARER = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
   var RE_WIN_HOME = /(?:[A-Za-z]:)?[\\/](?:Users|users)[\\/][^\\/\s"'`?#]+/g;
   var RE_NIX_HOME = /\/(?:home|Users)\/[^/\s"'`?#]+/g;
-  var RE_BUNDLE_ASSET = /^dashboard-[0-9a-f]{8,28}\.(?:js|css)$/;
+  var RE_BUNDLE_ASSET = /^dashboard-(?:inline-)?[0-9a-f]{8,28}\.(?:js|css)$/;
 
   var frameInstanceId = Math.random().toString(36).slice(2, 8);
   var stallSeq = 0;
+  // Page kind is stable across same-kind session swaps; timing adds no DOM probes.
+  var capturedFrameKind = frameKind();
 
   // Fixed-size circular buffer for breadcrumbs (zero shifting or DOM reads on hot paths).
   var crumbRing = new Array(CRUMB_CAP);
@@ -26,11 +28,15 @@ var WsJank = (function () {
   var stalls = [];
   var localWindowRefs = []; // Parallel local monotonic windows { id, startPerf, endPerf } on active page.
 
-  // Zero-allocation running summary counters for 100-399ms LoAFs (never evicts stalls[]).
+  // Bounded in-memory running summary counters for 100-399ms LoAFs (never evicts stalls[]).
   var minorCount = 0;
   var minorMaxMs = 0;
   var minorTopInvoker = "";
-  var minorTopInvokerLoafMs = 0;
+  var MINOR_INVOKER_CAP = 16;
+  var MINOR_SAMPLE_CAP = 1024;
+  var minorSamples = new Array(MINOR_SAMPLE_CAP);
+  var minorSampleHead = 0;
+  var minorSampleCount = 0;
 
   var started = false;
   var observerMode = "none"; // "loaf" | "longtask" | "none"
@@ -125,25 +131,53 @@ var WsJank = (function () {
     return i >= 0 ? path.slice(i + 1) : path;
   }
 
-  function getSourceMap() {
-    if (typeof window !== "undefined" && window.wsSourceMap && typeof window.wsSourceMap === "object") {
-      return window.wsSourceMap;
-    }
-    if (typeof globalThis !== "undefined" && globalThis.wsSourceMap && typeof globalThis.wsSourceMap === "object") {
-      return globalThis.wsSourceMap;
-    }
-    return null;
+  function getSourceMap(win) {
+    win = win || (typeof window !== "undefined" ? window : null);
+    try { return win && (win.__wsJankMap || win.wsSourceMap) || null; } catch (x) { return null; }
   }
 
-  function isBundlePageUrl(url, map) {
-    if (!url) return true;
-    var clean = url.replace(/[?#].*$/, "");
-    var base = basename(clean);
-    if (map && map.scriptFile && base === map.scriptFile) return true;
-    if (/\.js$/i.test(base)) return false;
-    // Inline script on shell / session / worktree / index / settings document URL.
-    return /^https?:\/\/[^/]+\/(?:$|shell(?:\/|$)|s\/[^/]+$|w\/[^/]+(?:\/.*)?$|settings(?:\/|$))/i.test(clean) ||
-      clean === "/" || clean === "/shell" || /^\/[sw]\//.test(clean);
+  function localResource(rawUrl) {
+    if (typeof rawUrl !== "string") return false;
+    var clean = rawUrl.replace(/[?#].*$/, "");
+    var origin = typeof location !== "undefined" ? location.origin : "";
+    if (origin && clean.indexOf(origin + "/") === 0) clean = clean.slice(origin.length);
+    return /^\/s\/dashboard-(?:inline-)?[0-9a-f]{8,28}\.js$/.test(clean);
+  }
+
+  function identityHash(v) {
+    return typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "";
+  }
+
+  // Constant-time capture only. Retain the script's own map, never infer its
+  // realm from a page URL. No DOM probes, source scans or line lookup here.
+  function scriptContext(script) {
+    var win = null;
+    try { win = script.window; } catch (x) {}
+    var role = typeof script.windowAttribution === "string" ? script.windowAttribution : "unknown";
+    var same = win ? win === window : role === "self";
+    var map = win ? getSourceMap(win) : same ? getSourceMap() : null;
+    return { sameWindow: same, windowRole: same ? "self" : role,
+      map: map, bundleHash: map ? identityHash(map.bundleHash) : "" };
+  }
+
+  function retainMap(item, map) {
+    if (!map) return item;
+    var local = getSourceMap();
+    if (map === local || (local && (map.mapId && local.mapId ? map.mapId === local.mapId : map.bundleHash === local.bundleHash && map.frameScriptFile === local.frameScriptFile && map.inlineScriptFile === local.inlineScriptFile && map.termFile === local.termFile && map.webFile === local.webFile && map.selectFile === local.selectFile))) return item;
+    // Never retain a foreign realm: a stalled iframe may be evicted next.
+    var ref = typeof map.deref === "function" ? map : typeof WeakRef === "function" ? new WeakRef(map) : null;
+    if (ref) Object.defineProperty(item, "_sourceMap", { value: ref });
+    return item;
+  }
+
+  function lineIndex(entry) {
+    if (entry._lineStarts) return entry._lineStarts;
+    if (Array.isArray(entry.lineStarts)) return entry.lineStarts; // older metadata
+    if (typeof entry.lineDeltas !== "string") return null;
+    var index = [0], pos = 0;
+    if (entry.lineDeltas) entry.lineDeltas.split(",").forEach(function (delta) { pos += parseInt(delta, 36); index.push(pos); });
+    Object.defineProperty(entry, "_lineStarts", { value: index });
+    return index;
   }
 
   function binarySearchChar(files, charPos) {
@@ -200,14 +234,27 @@ var WsJank = (function () {
     if (charPos >= 0) {
       entry = binarySearchChar(ranges, charPos);
       if (entry) {
-        var spanChars = Math.max(1, entry.endChar - entry.startChar);
-        var spanLines = Math.max(1, entry.endLine - entry.startLine + 1);
         var charOffset = charPos - entry.startChar;
-        var approxLine = Math.min(spanLines, Math.max(1, Math.floor((charOffset / spanChars) * spanLines) + 1));
         out.mappedFile = entry.file;
         out.charOffset = charOffset;
-        out.approxLine = approxLine;
-        out.loc = entry.file + ":~" + approxLine + "+" + charOffset;
+        var starts = lineIndex(entry);
+        if (starts && starts.length) {
+          var lo = 0, hi = starts.length;
+          while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (starts[mid] <= charOffset) lo = mid + 1;
+            else hi = mid;
+          }
+          out.localLine = lo;
+          out.loc = entry.file + ":" + lo + (col ? ":" + col : "");
+        } else {
+          // Explicit compatibility fallback for maps emitted before lineStarts.
+          var spanChars = Math.max(1, entry.endChar - entry.startChar);
+          var spanLines = Math.max(1, entry.endLine - entry.startLine + 1);
+          out.approxLine = Math.min(spanLines, Math.max(1, Math.floor((charOffset / spanChars) * spanLines) + 1));
+          out.attribution = "approx-fallback";
+          out.loc = entry.file + ":~" + out.approxLine + "+" + charOffset;
+        }
         return true;
       }
     }
@@ -215,62 +262,56 @@ var WsJank = (function () {
   }
 
   function mapLocation(info, overrideMap) {
+    info = info || {};
     var map = overrideMap || getSourceMap();
-    var rawUrl = info && typeof info.url === "string" ? info.url : "";
+    var rawUrl = typeof info.url === "string" ? info.url : "";
     var cleanPath = scrubUrlPath(rawUrl);
     var base = basename(cleanPath);
-    var charPos = info && typeof info.charPos === "number" && isFinite(info.charPos) && info.charPos >= 0 ? Math.floor(info.charPos) : -1;
-    var line = info && typeof info.line === "number" && isFinite(info.line) && info.line >= 1 ? Math.floor(info.line) : 0;
-    var col = info && typeof info.col === "number" && isFinite(info.col) && info.col >= 0 ? Math.floor(info.col) : 0;
-
-    var out = {
-      sourceURL: cleanPath,
-      mappedFile: "",
-      charOffset: null,
-      approxLine: null,
-      localLine: null,
-      col: col > 0 ? col : null,
-      loc: cleanPath
-    };
-
-    if (map) {
-      if (base && map.termFile && base === map.termFile) {
-        out.mappedFile = "terminal.js";
-        out.localLine = line || null;
-        out.loc = line ? ("terminal.js:" + line + (col ? ":" + col : "")) : "terminal.js";
-        return out;
-      }
-      if (base && map.webFile && base === map.webFile) {
-        out.mappedFile = "webview.js";
-        out.localLine = line || null;
-        out.loc = line ? ("webview.js:" + line + (col ? ":" + col : "")) : "webview.js";
-        return out;
-      }
-      if (base && map.selectFile && base === map.selectFile) {
-        out.mappedFile = "select-all.js";
-        out.localLine = line || null;
-        out.loc = line ? ("select-all.js:" + line + (col ? ":" + col : "")) : "select-all.js";
-        return out;
-      }
-      if (base && map.frameScriptFile && base === map.frameScriptFile) {
-        if (resolveRangeList(map.frameFiles, line, charPos, col, out)) return out;
-        out.mappedFile = "frame-core.js";
-        out.localLine = line || null;
-        out.loc = line ? ("frame-core.js:" + line + (col ? ":" + col : "")) : "frame-core.js";
-        return out;
-      }
-
-      if (isBundlePageUrl(rawUrl, map) && resolveRangeList(map.files, line, charPos, col, out)) {
-        return out;
-      }
+    var charPos = typeof info.charPos === "number" && isFinite(info.charPos) && info.charPos >= 0 ? Math.floor(info.charPos) : -1;
+    var line = typeof info.line === "number" && isFinite(info.line) && info.line >= 1 ? Math.floor(info.line) : 0;
+    var col = typeof info.col === "number" && isFinite(info.col) && info.col >= 0 ? Math.floor(info.col) : 0;
+    var out = { sourceURL: cleanPath, rawCharOffset: charPos, mappedFile: "", charOffset: null,
+      approxLine: null, localLine: null, col: col > 0 ? col : null,
+      sameWindow: info.sameWindow !== false, windowRole: info.windowRole || "self",
+      attribution: info.sameWindow === false ? "unmapped-descendant" : "unmapped-inline",
+      loc: line ? base + ":" + line + (col ? ":" + col : "") : (base || (charPos >= 0 ? "char+" + charPos : "")) };
+    if (info.mapVerified === false || (info.sameWindow === false && !info.mapVerified)) return out;
+    if (info.bundleHash && (!map || info.bundleHash !== map.bundleHash)) return out;
+    // Require an exact resource path on this origin. A matching basename on
+    // another host/path or an arbitrary document URL proves no bundle identity.
+    var resource = rawUrl.replace(/[?#].*$/, "");
+    if (/^https?:\/\//.test(resource)) {
+      var origin = typeof location !== "undefined" ? location.origin : "";
+      if (!origin || resource.indexOf(origin + "/") !== 0) return out;
+      resource = resource.slice(origin.length);
     }
-
-    if (base) {
-      out.loc = line ? (base + ":" + line + (col ? ":" + col : "")) : base;
-    } else if (charPos >= 0) {
-      out.loc = "char+" + charPos;
+    if (!map || resource !== "/s/" + base) return out;
+    var ranges = null;
+    var exact = "exact-bundle";
+    if (base === map.scriptFile) ranges = map.files;
+    else if (base === map.inlineScriptFile) { ranges = map.inlineFiles || map.files; exact = "exact-inline-bundle"; }
+    else if (base === map.frameScriptFile) ranges = map.frameFiles;
+    else if (map.resourceFiles && Object.prototype.hasOwnProperty.call(map.resourceFiles, base)) ranges = map.resourceFiles[base];
+    else {
+      var file = base === map.termFile ? "terminal.js" : base === map.webFile ? "webview.js" : base === map.selectFile ? "select-all.js" : "";
+      if (file && line > 0) { out.mappedFile = file; out.localLine = line; out.loc = file + ":" + line + (col ? ":" + col : ""); out.attribution = "approx-fallback"; }
+      return out;
     }
+    // Character offsets disambiguate fragments sharing a physical line.
+    if (resolveRangeList(ranges, charPos >= 0 ? 0 : line, charPos, col, out) && out.attribution !== "approx-fallback") out.attribution = exact;
     return out;
+  }
+
+  function resolveScript(sc) {
+    if (typeof sc.rawCharOffset !== "number") return sc; // pre-precision relay
+    var retained = sc._sourceMap && sc._sourceMap.deref();
+    var map = retained || getSourceMap();
+    var loc = mapLocation({ url: sc.sourceURL, charPos: sc.rawCharOffset, line: sc.rawLine,
+      col: sc.col, sameWindow: sc.sameWindow, windowRole: sc.windowRole,
+      mapVerified: sc._sourceMap && !retained ? false : sc.mapVerified, bundleHash: sc.bundleHash }, map);
+    if (sc._sourceMap && !retained) { loc.attribution = "unmapped-descendant"; loc.unmappedReason = "map-collected"; }
+    Object.keys(loc).forEach(function (key) { sc[key] = loc[key]; });
+    return sc;
   }
 
   function pushCrumb(rec) {
@@ -286,7 +327,7 @@ var WsJank = (function () {
       endTs: round1(endPerf),
       wallTs: typeof startWall === "number" ? startWall : Date.now(),
       durMs: round1(Math.max(0, endPerf - startPerf)),
-      frameKind: frameKind(),
+      frameKind: capturedFrameKind,
       kind: scrubString(String(kind || "span")),
       op: ""
     };
@@ -322,9 +363,10 @@ var WsJank = (function () {
     return out;
   }
 
-  function begin(kind, meta) {
+  function begin(kind, meta, breadcrumbOnly) {
     return {
       kind: kind || "span",
+      breadcrumbOnly: breadcrumbOnly === true,
       meta: meta || null,
       startPerf: nowPerf(),
       startWall: Date.now()
@@ -337,7 +379,7 @@ var WsJank = (function () {
     var merged = extra ? mergeMeta(tok.meta, extra) : tok.meta;
     var rec = sanitizeCrumb(tok.kind, merged, tok.startPerf, endPerf, tok.startWall);
     pushCrumb(rec);
-    if (rec.durMs >= STALL_THRESHOLD_MS) {
+    if (!tok.breadcrumbOnly && rec.durMs >= STALL_THRESHOLD_MS) {
       recordSpanStall(rec, tok.startPerf, endPerf);
     }
   }
@@ -451,7 +493,7 @@ var WsJank = (function () {
 
     for (var i = stalls.length - 1; i >= 0; i--) {
       if (stalls[i].id === clean.id) {
-        stalls[i] = mergeStalls(stalls[i], clean);
+        stalls[i] = mergeStalls(stalls[i], clean, true);
         notify(stalls[i]);
         return stalls[i];
       }
@@ -464,18 +506,28 @@ var WsJank = (function () {
     return clean;
   }
 
-  function mergeStalls(prev, next) {
+  function mergeStalls(prev, next, sameIdUpdate) {
     var out = cloneStall(prev);
+    var replaceLoaf = next.source === "loaf" && (out.source !== "loaf" || sameIdUpdate || (next.loafDurationMs || next.durMs) >= (out.loafDurationMs || prev.durMs));
     if (next.durMs > out.durMs) out.durMs = next.durMs;
     if (next.wallTs && (!out.wallTs || next.wallTs < out.wallTs)) out.wallTs = next.wallTs;
-    if (typeof next.blockingMs === "number" && (out.blockingMs === null || next.blockingMs > out.blockingMs)) {
+    if (next.source !== "loaf" && typeof next.blockingMs === "number" && (out.blockingMs === null || next.blockingMs > out.blockingMs)) {
       out.blockingMs = next.blockingMs;
     }
-    if (typeof next.renderMs === "number" && (out.renderMs === null || next.renderMs > out.renderMs)) {
+    if (next.source !== "loaf" && typeof next.renderMs === "number" && (out.renderMs === null || next.renderMs > out.renderMs)) {
       out.renderMs = next.renderMs;
     }
-    if (typeof next.forcedStyleMs === "number" && (out.forcedStyleMs === null || next.forcedStyleMs > out.forcedStyleMs)) {
+    if (replaceLoaf) {
+      out.loafDurationMs = next.loafDurationMs || next.durMs;
+      out.renderMs = next.renderMs;
+      out.blockingMs = next.blockingMs;
+      out.renderTailMs = next.renderTailMs;
+      out.scriptForcedStyleSumMs = next.scriptForcedStyleSumMs;
+      out.allScriptForcedStyleSumMs = next.allScriptForcedStyleSumMs;
+      out.capturedScriptCount = next.capturedScriptCount;
+      out.totalScriptCount = next.totalScriptCount;
       out.forcedStyleMs = next.forcedStyleMs;
+      out.scripts = (next.scripts || []).slice(0, TOP_SCRIPTS_CAP);
     }
     if (typeof next.firstUIEventDeltaMs === "number" && out.firstUIEventDeltaMs === null) {
       out.firstUIEventDeltaMs = next.firstUIEventDeltaMs;
@@ -492,7 +544,7 @@ var WsJank = (function () {
     if (next.trigger && (!out.trigger || next.trigger.durMs >= out.trigger.durMs)) {
       out.trigger = next.trigger;
     }
-    if (Array.isArray(next.scripts) && next.scripts.length > 0 && (!Array.isArray(out.scripts) || out.scripts.length === 0 || next.source === "loaf")) {
+    if (next.source !== "loaf" && Array.isArray(next.scripts) && next.scripts.length > 0 && (!Array.isArray(out.scripts) || out.scripts.length === 0)) {
       out.scripts = next.scripts.slice(0, TOP_SCRIPTS_CAP);
     }
     if (Array.isArray(next.crumbs) && next.crumbs.length >= (out.crumbs ? out.crumbs.length : 0)) {
@@ -510,29 +562,25 @@ var WsJank = (function () {
     for (var i = 0; i < sorted.length && list.length < TOP_SCRIPTS_CAP; i++) {
       var s = sorted[i];
       if (!s) continue;
-      var loc = mapLocation({
-        url: typeof s.sourceURL === "string" ? s.sourceURL : "",
-        charPos: typeof s.sourceCharPosition === "number" ? s.sourceCharPosition : -1,
-        line: typeof s.sourceLine === "number" ? s.sourceLine : 0,
-        col: typeof s.sourceColumn === "number" ? s.sourceColumn : 0
-      });
+      var context = scriptContext(s);
       var item = {
         invoker: scrubString(typeof s.invoker === "string" ? s.invoker : ""),
         invokerType: scrubString(typeof s.invokerType === "string" ? s.invokerType : ""),
-        sourceURL: loc.sourceURL,
-        mappedFile: loc.mappedFile,
-        charOffset: loc.charOffset,
-        approxLine: loc.approxLine,
-        localLine: loc.localLine,
-        col: loc.col,
-        loc: loc.loc,
+        sourceURL: scrubUrlPath(typeof s.sourceURL === "string" ? s.sourceURL : ""),
+        rawCharOffset: typeof s.sourceCharPosition === "number" ? s.sourceCharPosition : -1,
+        rawLine: typeof s.sourceLine === "number" ? s.sourceLine : 0,
+        mappedFile: "", charOffset: null, approxLine: null, localLine: null,
+        col: typeof s.sourceColumn === "number" ? s.sourceColumn : null, loc: "",
+        sameWindow: context.sameWindow, windowRole: context.windowRole,
+        mapVerified: !!context.map && localResource(s.sourceURL), bundleHash: context.bundleHash,
+        attribution: context.sameWindow ? "unmapped-inline" : "unmapped-descendant",
         fn: scrubString(typeof s.sourceFunctionName === "string" ? s.sourceFunctionName : ""),
         durMs: round1(typeof s.duration === "number" ? s.duration : 0),
         forcedStyleMs: round1(typeof s.forcedStyleAndLayoutDuration === "number" ? s.forcedStyleAndLayoutDuration : 0),
         pauseMs: round1(typeof s.pauseDuration === "number" ? s.pauseDuration : 0),
         windowAttribution: scrubString(typeof s.windowAttribution === "string" ? s.windowAttribution : "")
       };
-      list.push(item);
+      list.push(retainMap(item, context.map));
     }
     return list;
   }
@@ -550,18 +598,14 @@ var WsJank = (function () {
     if (typeof entry.renderStart === "number" && entry.renderStart > 0 && endPerf >= entry.renderStart) {
       renderMs = round1(endPerf - entry.renderStart);
     }
-    var forcedStyleMs = null;
+    var renderTailMs = null;
     if (typeof entry.styleAndLayoutStart === "number" && entry.styleAndLayoutStart > 0 && endPerf >= entry.styleAndLayoutStart) {
-      forcedStyleMs = round1(endPerf - entry.styleAndLayoutStart);
-    } else if (Array.isArray(entry.scripts)) {
-      var styleSum = 0;
-      for (var i = 0; i < entry.scripts.length; i++) {
-        if (entry.scripts[i] && typeof entry.scripts[i].forcedStyleAndLayoutDuration === "number") {
-          styleSum += entry.scripts[i].forcedStyleAndLayoutDuration;
-        }
-      }
-      if (styleSum > 0) forcedStyleMs = round1(styleSum);
+      renderTailMs = round1(endPerf - entry.styleAndLayoutStart);
     }
+    var allForced = 0;
+    if (Array.isArray(entry.scripts)) for (var i = 0; i < entry.scripts.length; i++) allForced += Number(entry.scripts[i] && entry.scripts[i].forcedStyleAndLayoutDuration) || 0;
+    var scripts = extractScripts(entry);
+    var scriptForcedStyleSumMs = round1(scripts.reduce(function (sum, sc) { return sum + sc.forcedStyleMs; }, 0));
 
     var firstUIEventDeltaMs = null;
     if (typeof entry.firstUIEventTimestamp === "number" && entry.firstUIEventTimestamp > 0 && startPerf >= entry.firstUIEventTimestamp) {
@@ -571,16 +615,21 @@ var WsJank = (function () {
     var stall = {
       id: "",
       wallTs: wallTs,
-      frameKind: frameKind(),
+      frameKind: capturedFrameKind,
       source: "loaf",
       sources: ["loaf"],
       durMs: round1(dur),
       blockingMs: typeof entry.blockingDuration === "number" ? round1(entry.blockingDuration) : null,
       renderMs: renderMs,
-      forcedStyleMs: forcedStyleMs,
+      forcedStyleMs: renderTailMs !== null ? renderTailMs : allForced > 0 ? round1(allForced) : null, // deprecated v1 metric, preserved for older readers
+      loafDurationMs: round1(dur),
+      allScriptForcedStyleSumMs: round1(allForced),
+      capturedScriptCount: scripts.length, totalScriptCount: Array.isArray(entry.scripts) ? entry.scripts.length : 0,
+      renderTailMs: renderTailMs,
+      scriptForcedStyleSumMs: scriptForcedStyleSumMs,
       firstUIEventDeltaMs: firstUIEventDeltaMs,
       trigger: null,
-      scripts: extractScripts(entry),
+      scripts: scripts,
       crumbs: collectTailCrumbs(startPerf, endPerf)
     };
     pushOrUpsertLocal(stall, startPerf, endPerf);
@@ -602,7 +651,7 @@ var WsJank = (function () {
     var stall = {
       id: "",
       wallTs: wallTs,
-      frameKind: frameKind(),
+      frameKind: capturedFrameKind,
       source: "longtask",
       sources: ["longtask"],
       durMs: round1(dur),
@@ -640,8 +689,8 @@ var WsJank = (function () {
     pushOrUpsertLocal(stall, startPerf, endPerf);
   }
 
-  function extractMinorTopLabel(entry) {
-    if (!entry || !Array.isArray(entry.scripts) || entry.scripts.length === 0) return "";
+  function extractMinorTop(entry) {
+    if (!entry || !Array.isArray(entry.scripts) || entry.scripts.length === 0) return { label: "", forcedMs: 0 };
     var best = null;
     var bestDur = -1;
     for (var i = 0; i < entry.scripts.length; i++) {
@@ -653,39 +702,37 @@ var WsJank = (function () {
         bestDur = d;
       }
     }
-    if (!best) return "";
+    if (!best) return { label: "", forcedMs: 0 };
     var inv = scrubString(typeof best.invoker === "string" ? best.invoker : "");
     var fn = scrubString(typeof best.sourceFunctionName === "string" ? best.sourceFunctionName : "");
     var label = "";
     if (inv && fn && inv.indexOf(fn) === -1) label = inv + " (" + fn + ")";
     else label = inv || fn;
     if (!label && typeof best.sourceURL === "string" && best.sourceURL) {
-      var loc = mapLocation({
-        url: best.sourceURL,
-        charPos: typeof best.sourceCharPosition === "number" ? best.sourceCharPosition : -1,
-        line: typeof best.sourceLine === "number" ? best.sourceLine : 0,
-        col: typeof best.sourceColumn === "number" ? best.sourceColumn : 0
-      });
-      label = loc.mappedFile || loc.loc || basename(loc.sourceURL);
+      label = basename(scrubUrlPath(best.sourceURL));
     }
-    return label ? clampStr(label, 96) : "";
+    return { label: label ? clampStr(label, 96) : "", forcedMs: Number(best.forcedStyleAndLayoutDuration) || 0 };
   }
 
-  function applyMinorLoaf(durMs, topInvoker) {
+  function applyMinorLoaf(durMs, topInvoker, forcedMs) {
     var dur = round1(Number(durMs));
     if (!isFinite(dur) || dur < MINOR_LOAF_MIN_MS || dur >= STALL_THRESHOLD_MS) return null;
     var label = typeof topInvoker === "string" ? clampStr(scrubString(topInvoker), 96) : "";
+    label = label || "<unknown>";
     minorCount += 1;
-    if (dur > minorMaxMs) minorMaxMs = dur;
-    if (label && dur >= minorTopInvokerLoafMs) {
-      minorTopInvokerLoafMs = dur;
+    if (dur >= minorMaxMs) {
+      minorMaxMs = dur;
       minorTopInvoker = label;
     }
-    return { durMs: dur, topInvoker: label };
+    minorSamples[minorSampleHead] = { invoker: label, durMs: dur, forcedStyleMs: round1(Number(forcedMs)) };
+    minorSampleHead = (minorSampleHead + 1) % MINOR_SAMPLE_CAP;
+    if (minorSampleCount < MINOR_SAMPLE_CAP) minorSampleCount++;
+    return { durMs: dur, topInvoker: label, forcedStyleMs: round1(Number(forcedMs)) };
   }
 
   function recordMinorLoaf(entry) {
-    var rec = applyMinorLoaf(entry.duration, extractMinorTopLabel(entry));
+    var top = extractMinorTop(entry);
+    var rec = applyMinorLoaf(entry.duration, top.label, top.forcedMs);
     if (!rec) return;
     if (minorRelayFn) {
       try { minorRelayFn(rec); } catch (x) {}
@@ -695,7 +742,7 @@ var WsJank = (function () {
 
   function ingestMinor(raw) {
     if (!raw || typeof raw !== "object") return false;
-    var rec = applyMinorLoaf(raw.durMs, raw.topInvoker);
+    var rec = applyMinorLoaf(raw.durMs, raw.topInvoker, raw.forcedStyleMs);
     if (!rec) return false;
     if (modalOpen && modalEls) syncModalSubtitle(modalEls, stalls.length);
     return true;
@@ -715,7 +762,7 @@ var WsJank = (function () {
     }
   }
 
-  function sanitizeStall(s) {
+  function sanitizeStall(s, resolve) {
     if (!s || typeof s !== "object") return null;
     var durMs = round1(Number(s.durMs));
     if (!isFinite(durMs) || durMs < STALL_THRESHOLD_MS) return null;
@@ -730,6 +777,12 @@ var WsJank = (function () {
       blockingMs: typeof s.blockingMs === "number" && isFinite(s.blockingMs) ? round1(s.blockingMs) : null,
       renderMs: typeof s.renderMs === "number" && isFinite(s.renderMs) ? round1(s.renderMs) : null,
       forcedStyleMs: typeof s.forcedStyleMs === "number" && isFinite(s.forcedStyleMs) ? round1(s.forcedStyleMs) : null,
+      loafDurationMs: s.source === "loaf" ? round1(Number(s.loafDurationMs) || durMs) : null,
+      allScriptForcedStyleSumMs: typeof s.allScriptForcedStyleSumMs === "number" && isFinite(s.allScriptForcedStyleSumMs) ? round1(s.allScriptForcedStyleSumMs) : null,
+      capturedScriptCount: typeof s.capturedScriptCount === "number" ? Math.max(0, Math.floor(s.capturedScriptCount)) : null,
+      totalScriptCount: typeof s.totalScriptCount === "number" ? Math.max(0, Math.floor(s.totalScriptCount)) : null,
+      renderTailMs: typeof s.renderTailMs === "number" && isFinite(s.renderTailMs) ? round1(s.renderTailMs) : null,
+      scriptForcedStyleSumMs: typeof s.scriptForcedStyleSumMs === "number" && isFinite(s.scriptForcedStyleSumMs) ? round1(s.scriptForcedStyleSumMs) : null,
       firstUIEventDeltaMs: typeof s.firstUIEventDeltaMs === "number" && isFinite(s.firstUIEventDeltaMs) ? round1(s.firstUIEventDeltaMs) : null,
       trigger: null,
       scripts: [],
@@ -757,10 +810,16 @@ var WsJank = (function () {
       for (var i = 0; i < s.scripts.length && out.scripts.length < TOP_SCRIPTS_CAP; i++) {
         var sc = s.scripts[i];
         if (!sc || typeof sc !== "object") continue;
-        out.scripts.push({
+        var copy = {
           invoker: scrubString(String(sc.invoker || "")),
           invokerType: scrubString(String(sc.invokerType || "")),
           sourceURL: scrubUrlPath(String(sc.sourceURL || "")),
+          rawCharOffset: typeof sc.rawCharOffset === "number" ? sc.rawCharOffset : undefined,
+          rawLine: typeof sc.rawLine === "number" ? sc.rawLine : 0,
+          sameWindow: sc.sameWindow === true, windowRole: scrubString(sc.windowRole || "unknown"),
+          mapVerified: sc.mapVerified === true, bundleHash: identityHash(sc.bundleHash),
+          attribution: typeof sc.rawCharOffset === "number" ? scrubString(sc.attribution || "unmapped-inline") : "approx-fallback",
+          unmappedReason: scrubString(sc.unmappedReason || (typeof sc.rawCharOffset !== "number" ? "legacy-premapped" : "")),
           mappedFile: scrubString(String(sc.mappedFile || "")),
           charOffset: typeof sc.charOffset === "number" && isFinite(sc.charOffset) ? Math.floor(sc.charOffset) : null,
           approxLine: typeof sc.approxLine === "number" && isFinite(sc.approxLine) ? Math.floor(sc.approxLine) : null,
@@ -772,7 +831,9 @@ var WsJank = (function () {
           forcedStyleMs: round1(Number(sc.forcedStyleMs) || 0),
           pauseMs: round1(Number(sc.pauseMs) || 0),
           windowAttribution: scrubString(String(sc.windowAttribution || ""))
-        });
+        };
+        retainMap(copy, sc._sourceMap);
+        out.scripts.push(resolve ? resolveScript(copy) : copy);
       }
     }
 
@@ -787,13 +848,13 @@ var WsJank = (function () {
     return out;
   }
 
-  function cloneStall(s) {
-    return sanitizeStall(s);
+  function cloneStall(s, resolve) {
+    return sanitizeStall(s, resolve === true);
   }
 
   function getStalls() {
     var out = [];
-    for (var i = 0; i < stalls.length; i++) out.push(cloneStall(stalls[i]));
+    for (var i = 0; i < stalls.length; i++) out.push(cloneStall(stalls[i], true));
     return out;
   }
 
@@ -808,11 +869,34 @@ var WsJank = (function () {
   }
 
   function getMinorStats() {
-    return {
-      count100to399: minorCount,
-      maxMs100to399: minorMaxMs,
-      topInvoker: minorTopInvoker
-    };
+    // Exact counts over a bounded recent window; aggregate/sort only on export.
+    var byInvoker = Object.create(null);
+    for (var i = 0; i < minorSampleCount; i++) {
+      var sample = minorSamples[i];
+      var bucket = byInvoker[sample.invoker];
+      if (!bucket) bucket = byInvoker[sample.invoker] = { invoker: sample.invoker, count: 0, totalMs: 0, maxMs: 0, maxForcedStyleMs: 0 };
+      bucket.count++;
+      bucket.totalMs += sample.durMs;
+      bucket.maxMs = Math.max(bucket.maxMs, sample.durMs);
+      bucket.maxForcedStyleMs = Math.max(bucket.maxForcedStyleMs, sample.forcedStyleMs);
+    }
+    var invokers = Object.keys(byInvoker).map(function (key) { return byInvoker[key]; })
+      .sort(function (a, b) { return b.count - a.count || b.totalMs - a.totalMs; });
+    var other = { invoker: "<other>", count: 0, totalMs: 0, maxMs: 0, maxForcedStyleMs: 0 };
+    for (var j = MINOR_INVOKER_CAP; j < invokers.length; j++) {
+      var v = invokers[j]; other.count += v.count; other.totalMs += v.totalMs;
+      other.maxMs = Math.max(other.maxMs, v.maxMs); other.maxForcedStyleMs = Math.max(other.maxForcedStyleMs, v.maxForcedStyleMs);
+    }
+    invokers = invokers.slice(0, MINOR_INVOKER_CAP);
+    if (other.count) invokers.push(other);
+    invokers.forEach(function (v) { v.totalMs = round1(v.totalMs); });
+    return { count100to399: minorCount, maxMs100to399: minorMaxMs,
+      topInvoker: minorTopInvoker, // compatibility alias for maxInvoker
+      count: minorCount, maxMs: minorMaxMs, maxInvoker: minorTopInvoker,
+      invokerWindowCount: minorSampleCount, invokerWindowCapacity: MINOR_SAMPLE_CAP,
+      invokerSamplesDropped: minorCount - minorSampleCount,
+      invokerPolicy: "top-16-plus-other; recent window; one dominant invoker per frame; durations are frame durations; maxForcedStyleMs is dominant-script forced layout",
+      invokers: invokers };
   }
 
   function clear() {
@@ -821,7 +905,9 @@ var WsJank = (function () {
     minorCount = 0;
     minorMaxMs = 0;
     minorTopInvoker = "";
-    minorTopInvokerLoafMs = 0;
+    minorSamples = new Array(MINOR_SAMPLE_CAP);
+    minorSampleHead = 0;
+    minorSampleCount = 0;
     crumbRing = new Array(CRUMB_CAP);
     crumbHead = 0;
     crumbCount = 0;
@@ -920,21 +1006,30 @@ var WsJank = (function () {
     return "[" + c.frameKind + "] " + parts.join(" ");
   }
 
+  function bundleIdentity() {
+    var map = getSourceMap();
+    return map ? { id: identityHash(map.bundleHash).slice(0,24), inlineId: identityHash(map.inlineHash).slice(0,24), mapId: scrubString(map.mapId || ""),
+      hash: identityHash(map.bundleHash), inlineHash: identityHash(map.inlineHash),
+      scriptFile: scrubString(map.scriptFile || ""), frameScriptFile: scrubString(map.frameScriptFile || "") } : null;
+  }
+
   function formatJSON() {
     return JSON.stringify({
       schema: "wsdashboard.jank.v1",
+      bundle: bundleIdentity(),
+      metrics: { forcedStyleMs: "deprecated v1 frame style/layout metric; render tail when styleAndLayoutStart exists", scriptForcedStyleSumMs: "real forced layout across captured top-5 scripts", allScriptForcedStyleSumMs: "real forced layout across all frame scripts" },
       thresholdMs: STALL_THRESHOLD_MS,
       mode: observerMode,
       minorLoaf: getMinorStats(),
-      stalls: stalls.slice().reverse().map(cloneStall)
+      stalls: getStalls().reverse()
     }, null, 2);
   }
 
   function formatMarkdown() {
-    var rev = stalls.slice().reverse();
+    var rev = getStalls().reverse();
     var minor = getMinorStats();
     var minorLine = minor.count100to399 > 0
-      ? (minor.count100to399 + " (max " + minor.maxMs100to399 + "ms" + (minor.topInvoker ? (", top: `" + minor.topInvoker + "`") : "") + ")")
+      ? (minor.count100to399 + " (max " + minor.maxMs100to399 + "ms" + (minor.topInvoker ? (", max invoker: `" + minor.topInvoker + "`") : "") + ")")
       : "0";
     var lines = [
       "## Dashboard UI Stall Report",
@@ -943,6 +1038,7 @@ var WsJank = (function () {
       "- **Threshold**: >=" + STALL_THRESHOLD_MS + "ms",
       "- **100-399ms LoAFs**: " + minorLine,
       "- **Observer mode**: `" + observerMode + "`",
+      "- **Bundle / inline / map IDs**: `" + ((bundleIdentity() || {}).id || "unknown") + "` / `" + ((bundleIdentity() || {}).inlineId || "unknown") + "` / `" + ((bundleIdentity() || {}).mapId || "unknown") + "`",
       ""
     ];
     if (rev.length === 0) {
@@ -956,7 +1052,10 @@ var WsJank = (function () {
       var metrics = [];
       if (s.blockingMs !== null) metrics.push("blocking=" + s.blockingMs + "ms");
       if (s.renderMs !== null) metrics.push("render=" + s.renderMs + "ms");
-      if (s.forcedStyleMs !== null) metrics.push("styleLayout=" + s.forcedStyleMs + "ms");
+      if (s.renderTailMs !== null) metrics.push("renderTail=" + s.renderTailMs + "ms");
+      if (s.scriptForcedStyleSumMs !== null) metrics.push("capturedTop5ForcedStyleSum=" + s.scriptForcedStyleSumMs + "ms");
+      if (s.allScriptForcedStyleSumMs !== null) metrics.push("allScriptsForcedStyleSum=" + s.allScriptForcedStyleSumMs + "ms");
+      if (s.renderTailMs === null && s.forcedStyleMs !== null) metrics.push("legacyV1StyleLayout=" + s.forcedStyleMs + "ms");
       if (s.trigger && s.trigger.op) metrics.push("span=`" + s.trigger.op + "` (" + s.trigger.durMs + "ms)");
       if (metrics.length) lines.push("- **Metrics**: " + metrics.join(" · "));
       if (s.scripts && s.scripts.length) {
@@ -964,9 +1063,10 @@ var WsJank = (function () {
         for (var j = 0; j < s.scripts.length; j++) {
           var sc = s.scripts[j];
           var where = sc.loc || sc.mappedFile || sc.sourceURL || "<unknown>";
+          var identity = " [" + (sc.attribution || "legacy-premapped") + ", raw@" + (typeof sc.rawCharOffset === "number" ? sc.rawCharOffset : "?") + ", window=" + sc.windowRole + "]";
           var fn = sc.fn ? (" `" + sc.fn + "`") : "";
           var inv = sc.invoker ? (" [" + sc.invoker + "]") : "";
-          lines.push("  - `" + where + "`" + fn + inv + " — **" + sc.durMs + "ms**" +
+          lines.push("  - `" + where + "`" + fn + inv + identity + " — **" + sc.durMs + "ms**" +
             (sc.forcedStyleMs > 0 ? (" (style " + sc.forcedStyleMs + "ms)") : "") +
             (sc.pauseMs > 0 ? (" (pause " + sc.pauseMs + "ms)") : ""));
         }
@@ -1069,7 +1169,7 @@ var WsJank = (function () {
       }
       if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && stalls.length > 0) {
         ev.preventDefault();
-        var rev = stalls.slice().reverse();
+        var rev = getStalls().reverse();
         var cur = 0;
         for (var i = 0; i < rev.length; i++) {
           if (rev[i].id === selectedId) { cur = i; break; }
@@ -1112,7 +1212,7 @@ var WsJank = (function () {
     if (minorCount <= 0) {
       return t("js.jank.minor.zero", "100–399ms LoAFs: 0");
     }
-    var topPart = minorTopInvoker ? (" · " + minorTopInvoker) : "";
+    var topPart = minorTopInvoker ? (" · " + "max invoker: " + minorTopInvoker) : "";
     return t("js.jank.minor.summary", "100–399ms LoAFs: {0} (max {1}ms{2})", minorCount, minorMaxMs, topPart);
   }
 
@@ -1138,7 +1238,7 @@ var WsJank = (function () {
       : t("js.jank.mode.fallback", "Longtask + spans");
     m.footNote.textContent = t("js.jank.note", "In-memory only · metadata scrubbed · {0}", modeLabel);
 
-    var rev = stalls.slice().reverse();
+    var rev = getStalls().reverse();
     syncModalSubtitle(m, rev.length);
 
     var hasData = rev.length > 0;
@@ -1195,7 +1295,7 @@ var WsJank = (function () {
     renderKV(doc, summary, t("js.jank.col.duration", "Duration"), selected.durMs + "ms");
     renderKV(doc, summary, t("js.jank.col.blocking", "Blocking"), selected.blockingMs !== null ? (selected.blockingMs + "ms") : "—");
     var rsText = (selected.renderMs !== null ? (selected.renderMs + "ms") : "—") + " / " +
-      (selected.forcedStyleMs !== null ? (selected.forcedStyleMs + "ms") : "—");
+      (selected.renderTailMs !== null ? (selected.renderTailMs + "ms") : "—");
     renderKV(doc, summary, t("js.jank.col.render", "Render / Style"), rsText);
     var srcListText = (Array.isArray(selected.sources) ? selected.sources.join("+") : selected.source) + " · " + selected.frameKind;
     renderKV(doc, summary, t("js.jank.col.source", "Capture / Frame"), srcListText);

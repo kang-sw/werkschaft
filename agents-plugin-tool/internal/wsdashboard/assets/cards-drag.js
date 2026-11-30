@@ -248,16 +248,21 @@
   function saveBgalWidth() {
     if (opt && opt.save) opt.save(BGAL_W_KEY, String(bgalW));
   }
+  var railReserveLast = 288, cardsPhasedLayout = false;
   function readRailReserve() {
     var r = doc.documentElement;
     if (!r) return 288;
     if (r.getAttribute && r.getAttribute("data-rail-collapsed") === "true") return 0;
     var rawW = r.style && r.style.getPropertyValue ? r.style.getPropertyValue("--rail-w") : "";
+    // A persistent frame's rail belongs to the shell and survives a swap.
+    // Reuse its last computed width unless its inline width changed.
+    if (!rawW && (cardsPhasedLayout || window.wsDashboardBooting)) return railReserveLast;
     if (!rawW && typeof getComputedStyle === "function") {
       try { rawW = getComputedStyle(r).getPropertyValue("--rail-w"); } catch (e) { rawW = ""; }
     }
     var w = parseFloat(rawW);
-    return (isFinite(w) && w > 0 ? w : 280) + 8;
+    railReserveLast = (isFinite(w) && w > 0 ? w : 280) + 8;
+    return railReserveLast;
   }
   function availBgalWidth(vw) {
     var width = vw || (opt && opt.mode ? (+opt.mode().width || 0) : 0) || (typeof window !== "undefined" ? (+window.innerWidth || 0) : 0);

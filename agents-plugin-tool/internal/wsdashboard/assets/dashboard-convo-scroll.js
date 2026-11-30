@@ -14,8 +14,8 @@
     var convo = $("convo"), btn = $("convo-bottom-btn"), hasOwn = Object.prototype.hasOwnProperty;
     var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
     var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700, REST_MS = 280, intentAt = 0, restTimer = 0;
-    var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo ? convo.scrollTop : 0, canScroll = true;
-    var pendingReadTop = null;
+    var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo && !(typeof swapBoot !== "undefined" && swapBoot) ? convo.scrollTop : 0, canScroll = true;
+    var pendingReadTop = null, phasedTop = null, phasedPin = false;
     var pinFrame = 0, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
     var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
     var api = {};
@@ -71,6 +71,7 @@
       set(convo.scrollHeight, "pin");
     }
     function queuePin() {
+      if (typeof swapBoot !== "undefined" && swapBoot) { pinPhased(); return; }
       if (mode !== FOLLOW || !convo || pinFrame) return;
       // In the read phase where there is one (its write is a scroll offset).
       if (typeof wsReadPhase === "function") { pinFrame = -1; wsReadPhase(function () { if (pinFrame === -1) { pinFrame = 0; pin(); } }); }
@@ -270,6 +271,7 @@
     }
     // Put el at offset off from the viewport top, as a reading position.
     function place(el, off) {
+      if (typeof swapBoot !== "undefined" && swapBoot) return placePhased(el, off);
       if (!convo || !el || !shown()) return false;
       if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
       setMode(READING);
@@ -321,7 +323,8 @@
     function follow() {
       if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
       setMode(FOLLOW); anchor = null; anchorUntil = 0;
-      pin(); syncBtn();
+      if (typeof swapBoot !== "undefined" && swapBoot) { pinPhased(); queueBtn(); }
+      else { pin(); syncBtn(); }
     }
     // --- jump-to-bottom capsule ----------------------------------------------
     function setBtn(show) {
@@ -431,6 +434,7 @@
       pinFrame = compFrame = capFrame = btnFrame = 0;
       clearTimeout(restTimer); clearTimeout(jumpTimer);
       restTimer = jumpTimer = 0;
+      phasedTop = null; phasedPin = false;
       anchor = null; anchorUntil = 0; expect = []; pendingReadTop = null;
       pressed = onBar = false; touchY = null;
       if (!convo) return;
@@ -444,11 +448,16 @@
     // in the write phase: a swap's boot pins the new conversation without
     // a layout of its own.
     function pinPhased() {
+      if (phasedPin) return;
+      phasedPin = true;
       readPhase(function () {
+        phasedPin = false;
         if (mode !== FOLLOW || !shown() || onBar) return;
         mark();
         var before = convo.scrollTop, top = lastMax;
+        phasedTop = top;
         writePhase(function () {
+          phasedTop = null;
           if (mode !== FOLLOW || Math.abs(top - before) < 1) return;
           convo.scrollTop = top;
           expect.push({ top: top, at: now() });
@@ -458,14 +467,60 @@
         });
       });
     }
+    function placePhased(el, off) {
+      if (!convo || !el) return false;
+      if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
+      // Mode and its attribute belong to the boot's initial writes, before
+      // anyone measures; a queued follow pin then sees READING and yields.
+      setMode(READING);
+      pendingReadTop = null;
+      function fallback() {
+        mode = FOLLOW; pendingReadTop = null; anchor = null;
+        writePhase(function () { if (mode === FOLLOW && convo.setAttribute) convo.setAttribute("data-scroll", FOLLOW); });
+        pinPhased();
+      }
+      readPhase(function () {
+        if (!shown()) { fallback(); return; }
+        var y = edge(), before = convo.scrollTop;
+        anchor = { top: before, refs: refs(el, y) };
+        if (!anchor.refs.length) { fallback(); return; }
+        anchor.refs[0].off = off;
+        var ref = find(anchor);
+        if (!ref) { anchor = null; queueCapture(); return; }
+        var delta = ref.el.getBoundingClientRect().top - y - ref.off;
+        var top = Math.max(0, Math.min(maxTop(), before + delta));
+        // Rebase every fallback reference by the known movement, as place()
+        // does after its synchronous write, without measuring again.
+        anchor.top = top;
+        anchor.refs.forEach(function (r) {
+          var rc = live(r.el) && sized(r.el);
+          r.off = rc ? rc.top - y - (top - before) : NaN;
+        });
+        phasedTop = top;
+        writePhase(function () {
+          phasedTop = null;
+          if (mode !== READING) return;
+          if (Math.abs(top - before) >= 1) {
+            convo.scrollTop = top;
+            expect.push({ top: top, at: now() });
+            if (expect.length > 8) expect.shift();
+            lastTop = top;
+            api.last = "anchor";
+          }
+          queueBtn();
+        });
+      });
+      return true;
+    }
     Object.assign(api, {
       watch: watch, mode: function () { return mode; }, following: function () { return mode === FOLLOW; }, shown: shown,
       atBottom: function () { return gap() <= REARM; }, set: set, pin: pin, queuePin: queuePin, follow: follow, jump: jump,
       captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn,
-      reset: reset, pinPhased: pinPhased
+      reset: reset, pinPhased: pinPhased, placePhased: placePhased,
+      plannedTop: function () { return phasedTop !== null ? phasedTop : convo ? convo.scrollTop : 0; }
     });
     if (!convo) return api;
-    mark();
+    if (!(typeof swapBoot !== "undefined" && swapBoot)) mark();
     var P = { passive: true };
     convo.addEventListener("wheel", function (e) {
       if (mode === JUMPING) endJump();

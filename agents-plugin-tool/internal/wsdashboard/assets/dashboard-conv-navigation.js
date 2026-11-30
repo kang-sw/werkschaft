@@ -277,7 +277,13 @@
   // too short to scroll away from) its top.
   function nearTop() {
     // A swap's boot reads in the read phase (dashboard-layout-phase.js).
-    if (typeof swapBoot !== "undefined" && swapBoot) { wsReadPhase(nearTop); return; }
+    if (typeof swapBoot !== "undefined" && swapBoot) {
+      wsReadPhase(function () {
+        var needs = convo && visible(convo) && ConvoScroll.plannedTop() < 160;
+        wsWritePhase(function () { if (needs) loadHistory(); });
+      });
+      return;
+    }
     if (convo && visible(convo) && convo.scrollTop < 160) loadHistory();
   }
   if (convo) convo.addEventListener("scroll", nearTop);

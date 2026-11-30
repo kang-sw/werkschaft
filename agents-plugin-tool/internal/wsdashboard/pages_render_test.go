@@ -3,6 +3,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -223,12 +224,26 @@ func dashboardPageScript(t *testing.T, base, page string, external bool) (int, s
 		t.Fatal(err)
 	}
 	matches := regexp.MustCompile(`<script src="(/s/`+regexp.QuoteMeta(a.data.ScriptFile)+`)"></script>`).FindAllStringSubmatchIndex(page, -1)
-	inline := "<script>" + string(want) + "</script>"
 	if !external {
+		sourceURL := string(a.data.withInlineOrigin(base).InlineSourceURL)
+		inline := "<script>" + string(a.data.InlineScript) + sourceURL + "</script>"
 		if len(matches) != 0 || strings.Count(page, inline) != 1 {
 			t.Fatal("index must inline the assembled dashboard script exactly once, without an external reference")
 		}
-		return strings.Index(page, inline), string(want)
+		at := strings.Index(page, inline)
+		body := page[at+len("<script>") : at+len(inline)-len("</script>")]
+		if sourceURL == "" || !strings.HasSuffix(body, sourceURL) {
+			t.Fatal("index inline script must end with its absolute content-addressed sourceURL")
+		}
+		script := strings.TrimSuffix(body, sourceURL)
+		var sm scriptSourceMapData
+		if err := json.Unmarshal([]byte(a.data.ScriptSourceMap), &sm); err != nil {
+			t.Fatal(err)
+		}
+		if script != normalizeInlineScript(string(want)) || scriptHash([]byte(script)) != sm.InlineHash {
+			t.Fatal("index inline bytes must match the normalized assembled script and indexed identity")
+		}
+		return at, script
 	}
 	if len(matches) != 1 {
 		t.Fatalf("session frame has %d content-addressed dashboard scripts, want one", len(matches))

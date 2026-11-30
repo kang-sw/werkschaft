@@ -51,6 +51,7 @@
   }
   function sizeFileSurfaces() { sizeFilesSheet(); sizeFilePreview(); }
   function syncFilePreview() {
+    if (typeof swapBoot !== "undefined" && swapBoot) { syncFilePreviewPhased(); return; }
     sizeFilesSheet();
     if (splitFiles()) {
       sizeFilePreview();
@@ -58,6 +59,39 @@
       var previous = filePreview.close();
       window.WsPreview.open(previous.path, Object.assign({}, previous.options, { keep: false }));
     }
+  }
+  function syncFilePreviewPhased() {
+    var split = splitFiles(), sheet = filesSheet && filesSheet.el;
+    // Dock state changes layout, so set it before any boot measurement.
+    if (sheet && !sheet.hidden && split) {
+      sheet.setAttribute("data-docked", "");
+      doc.body.toggleAttribute("data-files-docked", sheet.hasAttribute("data-max"));
+    } else {
+      if (sheet) sheet.removeAttribute("data-docked");
+      doc.body.removeAttribute("data-files-docked");
+    }
+    if (!split && filePreview && filePreview.current()) {
+      var previous = filePreview.close();
+      window.WsPreview.open(previous.path, Object.assign({}, previous.options, { keep: false }));
+    }
+    wsReadPhase(function () {
+      var column = sheet && !sheet.hidden && split ? chead.getBoundingClientRect() : null;
+      var bounds = column ? grid.getBoundingClientRect() : null;
+      var width = null;
+      if (split && filePreview && filePreview.current()) {
+        var board = $("bcol").getBoundingClientRect();
+        width = Math.max(0, doc.documentElement.clientWidth - parseFloat(window.getComputedStyle(grid.closest(".dwrap")).paddingRight) - board.left) + "px";
+      }
+      wsWritePhase(function () {
+        if (column) {
+          sheet.style.setProperty("--files-dock-left", column.left + "px");
+          sheet.style.setProperty("--files-dock-top", bounds.top + "px");
+          sheet.style.setProperty("--files-dock-width", column.width + "px");
+          sheet.style.setProperty("--files-dock-height", bounds.height + "px");
+        }
+        if (width !== null) filePreview.el.style.width = width;
+      });
+    });
   }
   function previewLeftFile(path, options) {
     if (splitFiles() && filePreview && !options.keep) {

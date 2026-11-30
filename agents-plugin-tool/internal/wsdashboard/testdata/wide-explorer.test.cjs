@@ -250,9 +250,9 @@ test('closed or absent preview does not read geometry or write sizing styles', (
 });
 test('revealPanes applies layout fallback before lifecycle callbacks and retains shown/hidden semantics', () => {
   const { context: c, pane, events } = fixture();
-  Object.assign(c, { PANES: [], PANE: {}, paneVisible: {}, paneScroll: {}, filesSeen: false,
+  Object.assign(c, { swapBoot: false, PANES: [], PANE: {}, paneVisible: {}, paneScroll: {}, filesSeen: false,
     convo: {}, pinConvo() {}, nearTop() {}, visible: n => n === c.fpane && c.layoutMode !== 'tabs', ctabDot: () => null });
-  vm.runInContext(func('revealPanes'), c);
+  for (const name of ['revealPanes', 'readPanes', 'applyPanes']) vm.runInContext(func(name), c);
   c.revealPanes(); assert.deepEqual(events, ['shown']);
   events.length = 0; pane.open('a.txt', {}); events.length = 0; c.layoutMode = 'tabs';
   c.revealPanes();

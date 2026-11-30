@@ -3,6 +3,9 @@ package wsdashboard
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -65,8 +68,8 @@ func TestAssembleDashboardScriptsNonASCIIBoundary(t *testing.T) {
 	dashboardScriptFiles = []string{"a.js", "b.js", "c.js"}
 	files := map[string]string{
 		"a.js": "var x='…😀';\n", // 11 UTF-16 units: 7 ascii + 1 ('…') + 2 ('😀') + 2 ("';") + 1 ('\n') = 13? Verify below via utf16.Encode!
-		"b.js": "var y=1;",       // No trailing newline
-		"c.js": "var z=2;\n",     // Shares line 2 with b.js
+		"b.js": "var y=1;",      // No trailing newline
+		"c.js": "var z=2;\n",    // Shares line 2 with b.js
 	}
 	raw, sm, err := assembleDashboardScripts(func(name string) ([]byte, error) {
 		return []byte(files[name]), nil
@@ -83,13 +86,13 @@ func TestAssembleDashboardScriptsNonASCIIBoundary(t *testing.T) {
 	if sm.TotalChars != uA+uB+uC || sm.TotalLines != 2 {
 		t.Fatalf("totals = (%d chars, %d lines), want (%d, 2)", sm.TotalChars, sm.TotalLines, uA+uB+uC)
 	}
-	if sm.Files[0] != (scriptFileRange{File: "a.js", StartChar: 0, EndChar: uA, StartLine: 1, EndLine: 1}) {
+	if !reflect.DeepEqual(sm.Files[0], scriptFileRange{File: "a.js", StartChar: 0, EndChar: uA, StartLine: 1, EndLine: 1, LineStarts: []int{0, uA}, LineDeltas: strconv.FormatInt(int64(uA), 36)}) {
 		t.Fatalf("file 0 = %+v", sm.Files[0])
 	}
-	if sm.Files[1] != (scriptFileRange{File: "b.js", StartChar: uA, EndChar: uA + uB, StartLine: 2, EndLine: 2}) {
+	if !reflect.DeepEqual(sm.Files[1], scriptFileRange{File: "b.js", StartChar: uA, EndChar: uA + uB, StartLine: 2, EndLine: 2, LineStarts: []int{0}}) {
 		t.Fatalf("file 1 = %+v", sm.Files[1])
 	}
-	if sm.Files[2] != (scriptFileRange{File: "c.js", StartChar: uA + uB, EndChar: uA + uB + uC, StartLine: 2, EndLine: 2}) {
+	if !reflect.DeepEqual(sm.Files[2], scriptFileRange{File: "c.js", StartChar: uA + uB, EndChar: uA + uB + uC, StartLine: 2, EndLine: 2, LineStarts: []int{0, uC}, LineDeltas: strconv.FormatInt(int64(uC), 36)}) {
 		t.Fatalf("file 2 = %+v", sm.Files[2])
 	}
 }
@@ -129,6 +132,9 @@ func TestSourceMapAndSysOpenPageDelivery(t *testing.T) {
 		}
 		idxMap := strings.Index(page, "window.wsSourceMap =")
 		idxScript := strings.Index(page, "var WsJank")
+		if !strings.Contains(page, "//# sourceURL="+f.base+"/s/") {
+			t.Fatal("inline bundle needs absolute same-origin identity")
+		}
 		if idxMap < 0 || idxScript <= idxMap {
 			t.Fatalf("GET %s missing or out-of-order inline wsSourceMap (map=%d script=%d)", path, idxMap, idxScript)
 		}
@@ -219,5 +225,163 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 	}
 	if strings.Count(frameBody, svSlice) != 1 {
 		t.Fatalf("stream-view.js slice appeared %d times in FrameScriptFile, want 1", strings.Count(frameBody, svSlice))
+	}
+}
+
+// Check every emitted offset against the actual embedded fragments, not a
+// proportional estimate: long lines, astral runes and shared-line joins matter.
+func TestScriptLineStartMetadata(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sm scriptSourceMapData
+	if err := json.Unmarshal([]byte(a.data.ScriptSourceMap), &sm); err != nil {
+		t.Fatal(err)
+	}
+	inlineRanges := sm.InlineFiles
+	if len(inlineRanges) == 0 {
+		inlineRanges = sm.Files
+	}
+	for _, group := range []struct {
+		source string
+		ranges []scriptFileRange
+	}{
+		{string(a.data.Script), sm.Files},
+		{a.files[a.data.FrameScriptFile].body, sm.FrameFiles},
+		{normalizeInlineScript(string(a.data.Script)), inlineRanges},
+	} {
+		units := utf16.Encode([]rune(group.source))
+		for _, f := range group.ranges {
+			fragment := units[f.StartChar:f.EndChar]
+			want := []int{0}
+			for i, unit := range fragment {
+				if unit == '\n' {
+					want = append(want, i+1)
+				}
+			}
+			starts := testLineStarts(f)
+			if !reflect.DeepEqual(starts, want) {
+				t.Fatalf("%s line index differs", f.File)
+			}
+			wantLine := 1
+			for pos := range fragment {
+				if pos > 0 && fragment[pos-1] == '\n' {
+					wantLine++
+				}
+				line := sort.Search(len(starts), func(i int) bool { return starts[i] > pos })
+				if line != wantLine {
+					t.Fatalf("%s char %d: line=%d want=%d", f.File, pos, line, wantLine)
+				}
+			}
+		}
+	}
+	if scriptHash([]byte(a.data.InlineScript)) != sm.InlineHash {
+		t.Fatal("served inline bytes do not match their identity")
+	}
+	if len(a.data.ScriptSourceMap) > 450000 {
+		t.Fatalf("compact source map grew to %d bytes", len(a.data.ScriptSourceMap))
+	}
+	if sm.InlineHash == sm.BundleHash && len(sm.InlineFiles) != 0 {
+		t.Fatal("duplicate inline line metadata")
+	}
+	if sm.BundleHash != scriptHash([]byte(a.data.Script)) || len(sm.BundleHash) != 64 {
+		t.Fatal("bundle identity differs")
+	}
+	inline := normalizeInlineScript(string(a.data.Script))
+	if sm.InlineHash != scriptHash([]byte(inline)) {
+		t.Fatal("inline identity differs")
+	}
+	if string(a.data.withInlineOrigin("http://localhost:1234").InlineSourceURL) != "\n//# sourceURL=http://localhost:1234/s/"+sm.InlineScriptFile+"\n" {
+		t.Fatal("inline sourceURL must name the indexed bytes")
+	}
+}
+
+func TestInlineScriptHTMLNormalization(t *testing.T) {
+	parts := []scriptPart{{file: "a.js", content: "a\r\nb\rc\r"}, {file: "b.js", content: "\nx"}}
+	normalized := normalizeInlineParts(parts)
+	raw, ranges, _, _ := assembleScriptParts(normalized)
+	if string(raw) != "a\nb\nc\nx" || !reflect.DeepEqual(ranges[0].LineStarts, []int{0, 2, 4, 6}) {
+		t.Fatalf("normalized inline offsets: %q %+v", raw, ranges)
+	}
+}
+
+func TestJankRecorderContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/jank-recorder.test.cjs")
+}
+
+func TestInlineIdentityOriginValidation(t *testing.T) {
+	d := pageAssetsData{InlineScript: "body", InlineScriptFile: "dashboard-inline-abc.js"}
+	for _, origin := range []string{"", "//host", "javascript:host", "http://host/x", "http://host?x", "http://user@host", "http://host\n//#oops", "http://<host>", "http://host\""} {
+		if got := d.withInlineOrigin(origin); got.InlineSourceURL != "" {
+			t.Fatalf("unsafe origin accepted: %q", origin)
+		}
+	}
+	if d.withInlineOrigin("https://[::1]:8080").InlineSourceURL == "" {
+		t.Fatal("IPv6 origin rejected")
+	}
+}
+
+func TestScriptResourceLineMetadata(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sm scriptSourceMapData
+	if err := json.Unmarshal([]byte(a.data.ScriptSourceMap), &sm); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{sm.TermFile, sm.WebFile, sm.SelectFile} {
+		ranges := sm.ResourceFiles[name]
+		if len(ranges) == 0 {
+			t.Fatalf("resource %s has no source ranges", name)
+		}
+		raw := utf16.Encode([]rune(a.files[name].body))
+		for _, r := range ranges {
+			starts := []int{0}
+			for i, unit := range raw[r.StartChar:r.EndChar] {
+				if unit == '\n' {
+					starts = append(starts, i+1)
+				}
+			}
+			if !reflect.DeepEqual(testLineStarts(r), starts) {
+				t.Fatalf("%s offsets differ", r.File)
+			}
+		}
+	}
+	web := sm.ResourceFiles[sm.WebFile]
+	if len(web) != 2 || web[0].File != "webcard-native.js" || web[1].File != "webcard.js" {
+		t.Fatalf("web source parts differ: %+v", web)
+	}
+}
+
+func testLineStarts(f scriptFileRange) []int {
+	if f.LineStarts != nil {
+		return f.LineStarts
+	}
+	out := []int{0}
+	if f.LineDeltas != "" {
+		for _, delta := range strings.Split(f.LineDeltas, ",") {
+			n, _ := strconv.ParseInt(delta, 36, 32)
+			out = append(out, out[len(out)-1]+int(n))
+		}
+	}
+	return out
+}
+
+func TestAssembleInlineCRLFMetadata(t *testing.T) {
+	orig := dashboardScriptFiles
+	defer func() { dashboardScriptFiles = orig }()
+	dashboardScriptFiles = []string{"a.js", "b.js"}
+	parts := map[string]string{"a.js": "a\r", "b.js": "\nb"}
+	raw, sm, err := assembleDashboardScripts(func(name string) ([]byte, error) { return []byte(parts[name]), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "a\r\nb" || sm.BundleHash != scriptHash(raw) || sm.InlineHash != scriptHash([]byte("a\nb")) {
+		t.Fatal("inline identity must cover the browser-normalized bytes")
+	}
+	if len(sm.InlineFiles) != 2 || sm.InlineFiles[0].EndChar != 2 || sm.InlineFiles[1].StartChar != 2 {
+		t.Fatalf("CRLF pair split between source fragments: %+v", sm.InlineFiles)
 	}
 }

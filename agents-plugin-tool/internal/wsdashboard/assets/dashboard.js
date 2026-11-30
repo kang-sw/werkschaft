@@ -7,6 +7,14 @@
   // board answers, layout and tab), and formats times. It never builds
   // region HTML itself.
   var doc = document, root = doc.documentElement;
+  var bootingPanes = false, swapBoot = true, paneRevealQueued = false;
+  window.wsDashboardBooting = true;
+  // A module evaluation error can prevent lifecycle's normal boot cleanup.
+  requestAnimationFrame(function () {
+    if (!swapBoot) return;
+    swapBoot = false; window.wsDashboardBooting = false;
+    if (typeof lpReads !== "undefined" && lpReads && typeof wsLayoutFlush === "function") wsLayoutFlush(true);
+  });
   // HTTP and stream failures must bring a stale local tab back to the gate.
   // Read only the auth error, on a clone: callers retain their response body.
   var loginReloading = false, loginProbing = false;
@@ -536,37 +544,60 @@
   function ctabDot() { return doc.querySelector('#ctabs [data-ctab="convo"] .tdot'); }
   // swapBoot: a swap boots the page (dashboard-session-swap.js); its geometry
   // reads wait for the read phase (dashboard-layout-phase.js).
-  var bootingPanes = false, swapBoot = false;
   function revealPanes() {
     if (typeof bootingPanes !== "undefined" && bootingPanes) return;
     syncFilePreview();
+    if (swapBoot) {
+      if (paneRevealQueued) return;
+      paneRevealQueued = true;
+      wsReadPhase(function () {
+        paneRevealQueued = false;
+        var snapshot = readPanes();
+        ConvoScroll.pinPhased();
+        wsWritePhase(function () { applyPanes(snapshot, true); });
+      });
+      return;
+    }
+    applyPanes(readPanes(), false);
+  }
+  function readPanes() {
     // Every pane's visibility is read (into paneVisible) before any write
     // acts on it: one layout, not one per pane a write before it dirtied.
     var prev = {}, fs = visible(fpane), ts = visible($("cterm-panes"));
     PANES.forEach(function (id) { prev[id] = paneVisible[id]; paneVisible[id] = visible($(id)); });
     paneVisible.files = fs;
     paneVisible["cterm-panes"] = ts;
+    return { prev: prev, files: fs, term: ts };
+  }
+  function applyPanes(snapshot, phased) {
+    var prev = snapshot.prev, fs = snapshot.files, ts = snapshot.term;
     PANES.forEach(function (id) {
       var el = $(id), was = prev[id], shown = paneVisible[id];
-      if (el && el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was) window.WsBoardAnchor.restore(); } // resize: no snap
-      else if (el === convo) { if (shown && !was) ConvoScroll.revealed(); }
+      if (el && el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was && !phased) window.WsBoardAnchor.restore(); } // boot restores the board once
+      else if (el === convo) { if (shown && !was && !phased) ConvoScroll.revealed(); }
       else if (shown && Object.prototype.hasOwnProperty.call(paneScroll, id)) el.scrollTop = paneScroll[id];
     });
     if (typeof boardRevealSchedule === "function") boardRevealSchedule(true); // a tab/view switch re-lays out #bcol
-    if (typeof swapBoot !== "undefined" && swapBoot) ConvoScroll.pinPhased(); else pinConvo();
+    if (!phased) pinConvo();
     if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
-    nearTop(); // a conversation shown too short to scroll still loads older entries
-    Object.keys(PANE).forEach(function (t) { var d = tabDot(t); if (d && tabShown(t)) d.classList.remove("on"); });
-    var cv = typeof convoVisible === "function" ? convoVisible() : (typeof paneVisible.convo === "boolean" ? paneVisible.convo : visible(convo));
+    if (!phased) nearTop(); // boot checks after its saved reading position
+    Object.keys(PANE).forEach(function (t) { var d = tabDot(t), shown = phased ? paneVisible[PANE[t]] || (t === "convo" && (fs || ts)) : tabShown(t); if (d && shown) d.classList.remove("on"); });
+    var cv = phased ? paneVisible.convo : typeof convoVisible === "function" ? convoVisible() : (typeof paneVisible.convo === "boolean" ? paneVisible.convo : visible(convo));
     if (cv && ctabDot()) ctabDot().classList.remove("on");
     // The Files pane hears each time it comes into view (a tab, a layout,
     // or a resize showed it) and each time it leaves.
     if (fs !== filesSeen && filesTab) {
-      if (fs) filesTab.shown();
-      else filesTab.hidden();
+      var notifyFiles = filesTab;
+      if (phased) sessionRaf(function () { if (fs) notifyFiles.shown(); else notifyFiles.hidden(); });
+      else if (fs) notifyFiles.shown();
+      else notifyFiles.hidden();
     }
     filesSeen = fs;
-    if (window.WsTerm && window.WsTerm.syncCtab) window.WsTerm.syncCtab(!!(grid && grid.getAttribute("data-ctab") === "term"), ts);
+    if (window.WsTerm && window.WsTerm.syncCtab) {
+      var termOn = !!(grid && grid.getAttribute("data-ctab") === "term");
+      if (phased) sessionRaf(function () { window.WsTerm.syncCtab(termOn, ts); });
+      else window.WsTerm.syncCtab(termOn, ts);
+    }
     if (typeof convMotionRelayout === "function") convMotionRelayout();
   }
   function setLayout() {
@@ -578,7 +609,7 @@
       doc.body.setAttribute("data-dashboard-layout", "auto");
     }
     if (live || worktree) revealPanes();
-    if (cardBoard) window.WsCards.relayout();
+    if (cardBoard) window.WsCards.relayout({ phased: swapBoot });
   }
   // Input mode: which key sends. "enter" (the default) sends on Enter and
   // adds a line on Shift+Enter; "mod" sends on Ctrl/Cmd+Enter and Enter adds

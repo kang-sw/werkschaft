@@ -114,9 +114,20 @@ func (a *dashboardAssets) buildFrameFiles() {
 	sm.WebFile = d.FrameWebFile
 	sm.SelectFile = d.FrameSelectFile
 	sm.FrameFiles = frameRanges
+	sm.ResourceFiles = map[string][]scriptFileRange{}
+	for name, parts := range map[string][]scriptPart{
+		d.FrameTermFile:   {{file: "terminal.js", content: string(d.TerminalScript)}},
+		d.FrameWebFile:    a.webParts,
+		d.FrameSelectFile: {{file: "select-all.js", content: string(d.SelectAllScript)}},
+	} {
+		_, ranges, _, _ := assembleScriptParts(parts)
+		sm.ResourceFiles[name] = ranges
+	}
+	identityJSON, _ := json.Marshal(sm)
+	sm.MapID = scriptHash(identityJSON)[:24]
 	if smJSON, err := json.Marshal(sm); err == nil {
 		d.ScriptSourceMap = template.JS(smJSON)
-		d.FrameSourceMapFile = add("window.wsSourceMap="+string(smJSON)+";", "js")
+		d.FrameSourceMapFile = add("window.wsSourceMap="+string(smJSON)+";window.__wsJankMap=window.wsSourceMap;", "js")
 	}
 	d.SettingsCSSFile = add(string(d.SettingsCSS), "css")
 	d.SettingsScriptFile = add(string(d.ShellScript)+"\n;\nwindow.WsSettingsCatalog = "+string(d.SettingsCatalog)+";\n"+string(d.SettingsScript), "js")

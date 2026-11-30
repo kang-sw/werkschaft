@@ -17,6 +17,7 @@ const selectionsSrc = readAssetSource('wsdashboard', 'dashboard-composer-selecti
 const overviewSrc = readAssetSource('wsdashboard', 'overview.js');
 const convSrc = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
+const layoutPhaseSrc = readAssetSource('wsdashboard', 'dashboard-layout-phase.js');
 const streamViewSrc = readAssetSource('wswhiteboard', 'stream-view.js');
 const railSrc = readAssetSource('wswhiteboard', 'rail.js');
 const pillSrc = readAssetSource('wswhiteboard', 'pill.js');
@@ -386,6 +387,7 @@ function makeFreeCanvasWorld(spec, opts = {}) {
   ctx.innerHeight = opts.viewH || 800;
   vm.createContext(ctx);
   vm.runInContext(anchorSrc, ctx);
+  if (opts.beforeInit) opts.beforeInit(ctx);
   ctx.anchorInit();
 
   const cardRO = () => ros.find(r => r !== ctx.anchorRO);
@@ -1364,4 +1366,62 @@ test('11. releaseNode({ keepCoords: true }) and freeMeasureHeight([data-max]) pr
   assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), driftedY, 'restore keeps drifted Y (never falls back to 50000)');
   assert.equal(nodes[10].style.top, Math.round(driftedY) + 'px', 'inline style.top restored');
   assert.equal(w.cardRO().observed.has(nodes[10]), true, 'ResizeObserver re-observed after restore');
+});
+
+test('boot board geometry stays in one read batch, including a saved landing and closed-more sizing', () => {
+  for (const [saved, bounded, overview] of [[false, true, false], [true, true, false], [false, false, false], [true, false, false], [false, true, true], [true, true, true]]) {
+    let phase = 'prepare', reads = 0;
+    const errors = [];
+    const w = makeFreeCanvasWorld(Array.from({ length: 20 }, (_, i) => ({ topic: 'p' + i, height: 400 })), {
+      toolbarH: 50, closedMore: true,
+      store: saved ? { 'ws.dashboard.board-card./s/free/': 't:p18' } : {},
+      extra: { swapBoot: true },
+      beforeInit(ctx) {
+        ctx.sessionRaf = ctx.requestAnimationFrame;
+        vm.runInContext(layoutPhaseSrc, ctx);
+        ctx.$('bcol').overflowY = bounded ? 'auto' : 'visible';
+        ctx.$('bcol').scrollTop = 210;
+        // A swap may retain the old session's sizing while an old toolbar
+        // asks to settle before the new anchorInit has established its reads.
+        ctx.anchorSized.bounded = !bounded;
+        ctx.anchorSized.padTop = 37;
+        if (overview) { ctx.doc.documentElement.setAttribute('data-overview', ''); ctx.freeSuspended = true; }
+        ctx.anchorSettle(null);
+        assert.equal(ctx.anchorPhaseQueued, false, 'old settle waits for the new anchorInit');
+        const guard = () => { reads++; assert.equal(phase, 'read', 'geometry during ' + phase); };
+        const computed = ctx.getComputedStyle;
+        ctx.getComputedStyle = n => { guard(); return computed(n); };
+        function instrument(n) {
+          const rect = n.getBoundingClientRect;
+          n.getBoundingClientRect = function () { guard(); return rect.call(this); };
+          for (const key of ['scrollTop', 'clientHeight', 'clientTop', 'scrollHeight', 'offsetHeight']) {
+            let value = n[key];
+            Object.defineProperty(n, key, { get() { guard(); return value; }, set(v) { value = v; }, configurable: true });
+          }
+          n.children.forEach(instrument);
+        }
+        instrument(ctx.doc.documentElement);
+        ctx.setTimeout = fn => { try { fn(); } catch (e) { errors.push(e); } return 1; };
+        ctx.WsJank = { begin(kind, op) { phase = op === 'geometryReads' ? 'read' : 'apply'; return {}; }, end() {} };
+      },
+    });
+    assert.equal(reads, 0, 'initial preparation never measures');
+    w.ctx.swapBoot = false;
+    w.ctx.wsLayoutFlush(true);
+    assert.deepEqual(errors.map(e => e.stack), [], JSON.stringify({ saved, bounded, overview }));
+    assert.ok(reads > 0);
+    assert.equal(w.ctx.WsBoardAnchor.key(), saved ? 't:p18' : 't:p0');
+    assert.equal(w.ctx.WsBoardAnchor.free(), bounded && !overview);
+  }
+});
+
+
+test('the previous session toolbar cannot settle or reconcile before the new board initializes', () => {
+  const w = makeFreeCanvasWorld(Array.from({ length: 20 }, (_, i) => ({ topic: 'p' + i, height: 400 })));
+  const c = w.ctx;
+  c.freeActive = false; c.anchorBootReady = false; c.swapBoot = true;
+  c.virtualReconcile = () => assert.fail('old public settle must not reconcile the new board');
+  c.boardDialSync = () => assert.fail('old public settle must not measure the new dial');
+  c.WsBoardAnchor.settle();
+  assert.equal(c.anchorPhaseQueued, false, 'anchorInit will schedule the new settle');
 });

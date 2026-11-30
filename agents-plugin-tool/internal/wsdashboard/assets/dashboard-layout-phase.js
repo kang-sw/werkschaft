@@ -2,30 +2,38 @@
   // Geometry reads and the writes that act on them, batched per frame: every
   // read queued (wsReadPhase) runs before any write queued (wsWritePhase),
   // in one animation frame, so a batch costs at most the one layout its
-  // first read needs, not one per read a write dirtied. A read queued by a
-  // write runs in the next round of the same flush, after that round's
-  // writes. wsLayoutFlush runs the queues now (a swap's boot, which wants
-  // them settled before it answers). A failing step is reported and never
-  // stops the rest.
+  // first read needs. Read-generated reads drain before the final writes;
+  // writes computed by those reads join that same apply pass. Work queued
+  // by the final writes waits for a future frame, including an explicit
+  // wsLayoutFlush: a flush never repeats a write -> geometry read cycle.
+  // A failing step is reported and never stops the rest.
   var lpReads = [], lpWrites = [], lpFrame = 0, lpFlushing = false;
-  function lpRun(list) {
-    for (var i = 0; i < list.length; i++) {
-      try { list[i](); } catch (e) { setTimeout(function () { throw e; }, 0); }
-    }
+  function lpRun(list, op, timed) {
+    var tok = timed === true && typeof WsJank !== "undefined" && WsJank ? WsJank.begin("swap", op, true) : null;
+    try {
+      for (var i = 0; i < list.length; i++) {
+        try { list[i](); } catch (e) { setTimeout(function () { throw e; }, 0); }
+      }
+    } finally { if (tok) WsJank.end(tok); }
   }
-  function wsLayoutFlush() {
+  function wsLayoutFlush(timed) {
     if (lpFrame) { if (window.requestAnimationFrame) cancelAnimationFrame(lpFrame); else clearTimeout(lpFrame); }
     lpFrame = 0;
     if (lpFlushing) return;
     lpFlushing = true;
     try {
       // Bounded: a step that queues itself forever yields after 8 rounds.
-      for (var round = 0; round < 8 && (lpReads.length || lpWrites.length); round++) {
-        var reads = lpReads, writes = lpWrites;
+      for (var round = 0; round < 8 && lpReads.length; round++) {
+        var reads = lpReads;
         lpReads = [];
+        lpRun(reads, "geometryReads", timed);
+        // Reads queued by another read belong to the same measurement pass.
+        // Keep all writes, including those just computed, behind that pass.
+      }
+      if (!lpReads.length) {
+        var writes = lpWrites;
         lpWrites = [];
-        lpRun(reads);
-        lpRun(writes);
+        lpRun(writes, "applyWrites", timed);
       }
     } finally {
       lpFlushing = false;
@@ -50,6 +58,10 @@
   // lpReset drops what the ended session queued at a swap (resetSession):
   // its steps would act on the next session's nodes.
   function lpReset() {
+    if (typeof paneRevealQueued !== "undefined") paneRevealQueued = false;
+    if (typeof anchorPhaseQueued !== "undefined") anchorPhaseQueued = false;
+    if (typeof anchorBootReady !== "undefined") anchorBootReady = false;
+    if (typeof virtualPhaseQueued !== "undefined") virtualPhaseQueued = false;
     var keep = function (fn) { return fn.lpKeep === 1; };
     lpReads = lpReads.filter(keep);
     lpWrites = lpWrites.filter(keep);

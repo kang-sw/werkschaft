@@ -217,7 +217,10 @@ func fdumpPostRaw(t *testing.T, url, contentType string, body io.Reader) (*http.
 	}
 	req.Header.Set("Origin", strings.TrimSuffix(strings.TrimSuffix(url, frontendDumpRoute), "?"))
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	resp, err := testClient().Do(req)
+	// Limit checks transfer up to 48 MiB, including a chunked upload under -race.
+	client := testClient()
+	client.Timeout = 10 * time.Second
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

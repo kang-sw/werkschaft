@@ -1,7 +1,7 @@
 // dashboard-layout-phase.js: reads queued for a frame all run before any
 // write queued for it, in one frame; a write that queues a read gets it in
-// the next round of the same flush; a failing step never stops the rest;
-// wsLayoutFlush settles the queues at once.
+// a future frame; a failing step never stops the rest; an explicit flush
+// applies one read/write batch without forcing a second layout.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,10 +54,12 @@ test('reads run before writes, in one frame', () => {
   assert.equal(tick(), 0, 'no frame left over');
 });
 
-test('a write that queues a read gets it in the same flush, after the round', () => {
+test('a write that queues a read defers it to the next frame', () => {
   const { api, tick } = load(), log = [];
   api.wsReadPhase(() => { log.push('r1'); api.wsWritePhase(() => { log.push('w1'); api.wsReadPhase(() => log.push('r2')); }); });
   api.wsWritePhase(() => log.push('w0'));
+  tick();
+  assert.deepEqual(log, ['r1', 'w0', 'w1']);
   tick();
   assert.deepEqual(log, ['r1', 'w0', 'w1', 'r2']);
   assert.equal(tick(), 0);
@@ -102,4 +104,39 @@ test('non-functions are ignored', () => {
   api.wsReadPhase(null);
   api.wsWritePhase('x');
   assert.equal(frames.length, 0);
+});
+
+test('nested reads and their writes share one flush with no read after a write', () => {
+  const { api, tick } = load(), log = [];
+  let dirty = true, flushes = 0;
+  const read = name => { if (dirty) { flushes++; dirty = false; } log.push(name); };
+  const write = name => { dirty = true; log.push(name); };
+  api.wsWritePhase(() => write('apply-existing'));
+  api.wsReadPhase(() => {
+    read('read-parent');
+    api.wsWritePhase(() => {
+      write('apply-computed');
+      api.wsReadPhase(() => read('read-next-frame'));
+    });
+    api.wsReadPhase(() => read('read-nested'));
+  });
+  api.wsLayoutFlush();
+  assert.deepEqual(log, ['read-parent', 'read-nested', 'apply-existing', 'apply-computed']);
+  assert.equal(flushes, 1);
+  tick();
+  assert.equal(log.at(-1), 'read-next-frame');
+  assert.equal(flushes, 2, 'only the future frame can measure the writes');
+});
+
+test('a reentrant flush cannot read through a final write', () => {
+  const { api, tick } = load(), log = [];
+  api.wsWritePhase(() => {
+    log.push('write');
+    api.wsReadPhase(() => log.push('read-later'));
+    api.wsLayoutFlush();
+  });
+  api.wsLayoutFlush();
+  assert.deepEqual(log, ['write']);
+  tick();
+  assert.deepEqual(log, ['write', 'read-later']);
 });

@@ -66,7 +66,7 @@ window.wbMermaidFile = {{.Assets.MermaidFile}};</script>
 <script>{{.Assets.WebScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
-{{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.Script}}</script>{{end}}
+{{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 </body></html>
 {{end}}
 
@@ -132,7 +132,7 @@ window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";</script>
 <script>{{.Assets.FilesScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
-<script>{{.Assets.Script}}</script>
+<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 </body></html>
 {{end}}
 
@@ -484,7 +484,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
-<script>{{.Assets.Script}}</script>
+<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 </body></html>
 {{end}}
 

@@ -140,6 +140,7 @@ function loadJankEnv(opts = {}) {
     Error,
     isFinite,
     performance: { now: () => perfClock },
+    WeakRef: opts.WeakRef || WeakRef,
     PerformanceObserver: opts.noObserver ? undefined : FakePerformanceObserver,
     document: doc,
     location: { pathname: opts.pathname || '/shell', origin: 'http://127.0.0.1:8080' },
@@ -265,6 +266,8 @@ test('captures >= 400ms LoAF details, top 5 scripts sorted, and mapped source lo
   assert.equal(st.blockingMs, 462.4);
   assert.equal(st.renderMs, 62.4);
   assert.equal(st.forcedStyleMs, 32.4);
+  assert.equal(st.renderTailMs, 32.4);
+  assert.equal(st.scriptForcedStyleSumMs, 53);
   assert.equal(st.firstUIEventDeltaMs, 20);
   assert.equal(st.scripts.length, 5);
   assert.equal(st.scripts[0].fn, 'fn6');
@@ -497,8 +500,8 @@ test('mapLocation resolves FrameScriptFile sub-files from frameFiles before fram
     url: '/s/dashboard-fedcba9876543210fedcba98.js',
     line: 15
   }, { frameScriptFile: 'dashboard-fedcba9876543210fedcba98.js', files: [] });
-  assert.equal(fallback.mappedFile, 'frame-core.js');
-  assert.equal(fallback.loc, 'frame-core.js:15');
+  assert.equal(fallback.mappedFile, '');
+  assert.equal(fallback.attribution, 'unmapped-inline');
 });
 
 test('100-399ms LoAF running counters do not evict >=400ms ring and surface in modal, exports, and shell relay', () => {
@@ -529,7 +532,7 @@ test('100-399ms LoAF running counters do not evict >=400ms ring and surface in m
   assert.equal(env.WsJank.getStalls()[0].id, firstIdBefore);
 
   const stats = JSON.parse(JSON.stringify(env.WsJank.getMinorStats()));
-  assert.deepEqual(stats, {
+  assert.deepEqual({ count100to399: stats.count100to399, maxMs100to399: stats.maxMs100to399, topInvoker: stats.topInvoker }, {
     count100to399: 2,
     maxMs100to399: 248.6,
     topInvoker: 'ResizeObserver.callback'
@@ -541,14 +544,14 @@ test('100-399ms LoAF running counters do not evict >=400ms ring and surface in m
   assert.equal(env.WsJank.ingestMinor(minorMsg), true);
 
   const parsedJson = JSON.parse(env.WsJank.formatJSON());
-  assert.deepEqual(parsedJson.minorLoaf, {
+  assert.deepEqual({ count100to399: parsedJson.minorLoaf.count100to399, maxMs100to399: parsedJson.minorLoaf.maxMs100to399, topInvoker: parsedJson.minorLoaf.topInvoker }, {
     count100to399: 3,
     maxMs100to399: 310,
     topInvoker: 'writeAnswers'
   });
 
   const md = env.WsJank.formatMarkdown();
-  assert.match(md, /\*\*100-399ms LoAFs\*\*: 3 \(max 310ms, top: `writeAnswers`\)/);
+  assert.match(md, /\*\*100-399ms LoAFs\*\*: 3 \(max 310ms, max invoker: `writeAnswers`\)/);
 
   // Open modal even with 0 >=400ms stalls: minor LoAF appears in subtitle and exports stay enabled.
   env.WsJank.clear();
@@ -560,9 +563,249 @@ test('100-399ms LoAF running counters do not evict >=400ms ring and surface in m
   assert.equal(scrim.querySelectorAll('.d-jank-btn')[0].disabled, false);
 
   scrim.querySelectorAll('.d-jank-btn')[2].dispatch('click'); // Clear
-  assert.deepEqual(JSON.parse(JSON.stringify(env.WsJank.getMinorStats())), {
+  assert.deepEqual(((v) => ({ count100to399: v.count100to399, maxMs100to399: v.maxMs100to399, topInvoker: v.topInvoker }))(env.WsJank.getMinorStats()), {
     count100to399: 0,
     maxMs100to399: 0,
     topInvoker: ''
   });
+});
+
+
+function exactMap(source = 'x'.repeat(90) + '\nshort\nlast') {
+  const body = source.replace(/\\n/g, '\n');
+  const starts = [0];
+  for (let i = 0; i < body.length; i++) if (body[i] === '\n') starts.push(i + 1);
+  return { bundleHash: 'a'.repeat(64), inlineHash: 'b'.repeat(64),
+    scriptFile: 'dashboard-' + 'a'.repeat(24) + '.js',
+    inlineScriptFile: 'dashboard-inline-' + 'b'.repeat(24) + '.js',
+    files: [{ file: 'precise.js', startChar: 0, endChar: body.length, startLine: 1, endLine: starts.length, lineStarts: starts }],
+    inlineFiles: [{ file: 'inline.js', startChar: 0, endChar: body.length, startLine: 1, endLine: starts.length, lineStarts: starts }] };
+}
+
+function loaf(scripts, startTime = 2000, duration = 500) {
+  return { entryType: 'long-animation-frame', startTime, duration, scripts };
+}
+
+test('exact UTF-16 line lookup happens on snapshot/export only, retains raw offsets and bundle identity', () => {
+  const map = exactMap('a'.repeat(90) + '\n\u{1f600}\nlast');
+  const lines = map.files[0].lineStarts;
+  let reads = 0;
+  Object.defineProperty(map.files[0], 'lineStarts', { get() { reads++; return lines; } });
+  const env = loadJankEnv({ sourceMap: map });
+  const relays = [];
+  env.WsJank.setRelay((v) => relays.push(v));
+  env.emitObserver([loaf([{ windowAttribution: 'self', sourceURL: '/s/' + map.scriptFile,
+    sourceCharPosition: 94, duration: 450 }])]);
+  assert.equal(reads, 0, 'observer and relay perform no line lookup');
+  assert.equal(relays[0].scripts[0].rawCharOffset, 94);
+  const script = env.WsJank.getStalls()[0].scripts[0];
+  assert.ok(reads > 0);
+  assert.equal(script.localLine, 3);
+  assert.equal(script.loc, 'precise.js:3');
+  assert.equal(script.approxLine, null);
+  assert.equal(script.attribution, 'exact-bundle');
+  assert.equal(script.sameWindow, true);
+  assert.equal(script.rawCharOffset, 94);
+  assert.equal(JSON.parse(env.WsJank.formatJSON()).bundle.hash, 'a'.repeat(64));
+  assert.match(env.WsJank.formatMarkdown(), /precise\.js:3/);
+});
+
+test('inline source identity maps only the actual bundle, rejects page URLs, out of range and foreign resources', () => {
+  const map = exactMap();
+  const env = loadJankEnv({ sourceMap: map });
+  const resolve = (url, charPos) => env.WsJank.mapLocation({ url, charPos });
+  assert.equal(resolve('/s/' + map.inlineScriptFile, 91).attribution, 'exact-inline-bundle');
+  assert.equal(resolve('/s/' + map.inlineScriptFile, 91).localLine, 2);
+  for (const url of ['/s/arbitrary', '/shell', '', 'http://other.test/s/' + map.scriptFile,
+    '/other/' + map.scriptFile]) {
+    assert.equal(resolve(url, 91).mappedFile, '', url);
+  }
+  assert.equal(resolve('/s/' + map.inlineScriptFile, 100000).mappedFile, '');
+  env.emitObserver([loaf([{ windowAttribution: 'self', sourceURL: 'http://other.test/s/' + map.scriptFile,
+    sourceCharPosition: 91, duration: 450 }])]);
+  assert.equal(env.WsJank.getStalls()[0].scripts[0].mappedFile, '', 'origin survives privacy scrubbing as a verification decision');
+});
+
+test('descendants never borrow observer map, same-origin descendants may use their own verified map', () => {
+  const map = exactMap();
+  const childMap = exactMap();
+  childMap.bundleHash = 'c'.repeat(64);
+  childMap.files[0].file = 'child.js';
+  const env = loadJankEnv({ sourceMap: map });
+  const scripts = [
+    { windowAttribution: 'descendant', sourceURL: '/s/' + map.scriptFile, sourceCharPosition: 91, duration: 200 },
+    { window: { __wsJankMap: childMap }, windowAttribution: 'descendant', sourceURL: '/s/' + childMap.scriptFile, sourceCharPosition: 91, duration: 220 },
+    { windowAttribution: 'unknown', sourceURL: '/s/' + map.scriptFile, sourceCharPosition: 91, duration: 250 }
+  ];
+  env.emitObserver([loaf(scripts)]);
+  const captured = env.WsJank.getStalls()[0].scripts;
+  assert.equal(captured[0].attribution, 'unmapped-descendant');
+  assert.equal(captured[1].mappedFile, 'child.js');
+  assert.equal(captured[1].sameWindow, false);
+  assert.equal(captured[2].attribution, 'unmapped-descendant');
+  assert.equal(captured[2].mappedFile, '');
+  assert.equal(captured[2].rawCharOffset, 91);
+  const shell = loadJankEnv({ sourceMap: map });
+  shell.WsJank.ingest(JSON.parse(JSON.stringify(env.WsJank.getStalls()[0])));
+  assert.equal(shell.WsJank.getStalls()[0].scripts[1].mappedFile, '', 'different build on relay must not be reinterpreted');
+});
+
+test('minor histogram distinguishes frequency from longest frame and remains bounded with accurate overflow', () => {
+  const env = loadJankEnv();
+  for (let i = 0; i < 7; i++) env.emitObserver([loaf([{ invoker: 'frequent', duration: 100, forcedStyleAndLayoutDuration: i }], 2000 + i * 1000, 120)]);
+  env.emitObserver([loaf([{ invoker: 'worst', duration: 300, forcedStyleAndLayoutDuration: 25 }], 20000, 390)]);
+  let stats = env.WsJank.getMinorStats();
+  assert.equal(stats.count, 8);
+  assert.equal(stats.maxInvoker, 'worst');
+  assert.equal(stats.maxMs, 390);
+  assert.equal(stats.invokers[0].invoker, 'frequent');
+  assert.equal(stats.invokers[0].count, 7);
+  assert.equal(stats.invokers[0].totalMs, 840);
+  assert.equal(stats.invokers[0].maxForcedStyleMs, 6);
+  for (let i = 0; i < 1100; i++) env.emitObserver([loaf([{ invoker: 'new-' + i, duration: 110 }], 30000 + i * 1000, 120)]);
+  stats = env.WsJank.getMinorStats();
+  assert.equal(stats.count, 1108);
+  assert.equal(stats.invokerWindowCount, 1024);
+  assert.equal(stats.invokerSamplesDropped, 84);
+  assert.equal(stats.invokers.length, 17);
+  assert.equal(stats.invokers.reduce((sum, v) => sum + v.count, 0), 1024);
+  assert.equal(stats.maxInvoker, 'worst');
+  env.WsJank.clear();
+  assert.equal(env.WsJank.getMinorStats().invokers.length, 0);
+});
+
+test('render tail is separate from real forced layout summed across captured scripts, including relays and merges', () => {
+  const env = loadJankEnv();
+  env.emitObserver([{ ...loaf(Array.from({ length: 8 }, (_, i) => ({ duration: 100 - i, forcedStyleAndLayoutDuration: 1 + i }))),
+    renderStart: 2400, styleAndLayoutStart: 2450 }]);
+  const s = env.WsJank.getStalls()[0];
+  assert.equal(s.renderTailMs, 50);
+  assert.equal(s.scriptForcedStyleSumMs, 15);
+  assert.equal(s.forcedStyleMs, 50);
+  assert.equal(s.allScriptForcedStyleSumMs, 36);
+  assert.equal(s.capturedScriptCount, 5);
+  assert.equal(s.totalScriptCount, 8);
+  const shell = loadJankEnv();
+  shell.WsJank.ingest(JSON.parse(JSON.stringify(s)));
+  assert.equal(shell.WsJank.getStalls()[0].renderTailMs, 50);
+  assert.equal(shell.WsJank.getStalls()[0].scriptForcedStyleSumMs, 15);
+  env.emitObserver([loaf([], 4000)]);
+  assert.equal(env.WsJank.getStalls()[1].scriptForcedStyleSumMs, 0);
+  assert.equal(env.WsJank.getStalls()[1].renderTailMs, null);
+});
+
+
+test('phase timing and observer capture never probe DOM after recorder initialization', () => {
+ const env = loadJankEnv();
+ env.doc.documentElement.getAttribute = () => { throw new Error('timing touched DOM'); };
+ const tok = env.WsJank.begin('swap', 'bootWrites');
+ env.advance(7);
+ env.WsJank.end(tok);
+ env.emitObserver([loaf([], 4000)]);
+ assert.equal(env.WsJank.getCrumbs()[0].durMs, 7);
+ assert.equal(env.WsJank.count(), 1);
+});
+
+
+test('breadcrumb-only phase timing never notifies or renders even above the stall threshold', () => {
+ const env = loadJankEnv();
+ let notifications = 0;
+ env.WsJank.onChange(() => { notifications++; });
+ const tok = env.WsJank.begin('swap', 'bootBoard', true);
+ env.advance(600);
+ env.WsJank.end(tok);
+ assert.equal(env.WsJank.count(), 0);
+ assert.equal(env.WsJank.getCrumbs()[0].durMs, 600);
+ assert.equal(notifications, 0);
+});
+
+
+test('an overlapping empty LoAF replaces captured scripts together with their forced-layout sum', () => {
+ const env = loadJankEnv();
+ env.emitObserver([loaf([{ duration: 450, forcedStyleAndLayoutDuration: 30 }])]);
+ env.emitObserver([loaf([], 2050)]);
+ const s = env.WsJank.getStalls()[0];
+ assert.equal(s.scripts.length, 0);
+ assert.equal(s.scriptForcedStyleSumMs, 0);
+});
+
+
+test('compact line deltas decode only on snapshot and reuse the cached index', () => {
+ const map = exactMap();
+ delete map.files[0].lineStarts;
+ delete map.inlineFiles;
+ let reads = 0;
+ Object.defineProperty(map.files[0], 'lineDeltas', { get() { reads++; return '2j,6'; } });
+ const env = loadJankEnv({ sourceMap: map });
+ env.WsJank.setRelay(() => {});
+ env.emitObserver([loaf([{ windowAttribution: 'self', sourceURL: '/s/' + map.inlineScriptFile, sourceCharPosition: 91, duration: 450 }])]);
+ assert.equal(reads, 0);
+ assert.equal(env.WsJank.getStalls()[0].scripts[0].localLine, 2);
+ const after = reads;
+ assert.ok(after > 0);
+ assert.equal(env.WsJank.getStalls()[0].scripts[0].localLine, 2);
+ assert.equal(reads, after);
+});
+
+test('foreign maps are weak and collection becomes an explicit unmapped descendant', () => {
+ let alive = true;
+ class FakeWeakRef { constructor(value) { this.value = value; } deref() { return alive ? this.value : undefined; } }
+ const map = exactMap(), child = exactMap();
+ child.bundleHash = 'c'.repeat(64);
+ const env = loadJankEnv({ sourceMap: map, WeakRef: FakeWeakRef });
+ const relays = [];
+ env.WsJank.setRelay(s => relays.push(s));
+ env.emitObserver([loaf([{ window: { __wsJankMap: child }, windowAttribution: 'descendant', sourceURL: '/s/' + child.scriptFile, sourceCharPosition: 91, duration: 450 }])]);
+ assert.equal(typeof relays[0].scripts[0]._sourceMap.deref, 'function');
+ assert.notEqual(relays[0].scripts[0]._sourceMap, child);
+ assert.equal(env.WsJank.getStalls()[0].scripts[0].localLine, 2);
+ alive = false;
+ const sc = env.WsJank.getStalls()[0].scripts[0];
+ assert.equal(sc.attribution, 'unmapped-descendant');
+ assert.equal(sc.unmappedReason, 'map-collected');
+ assert.equal(sc.mappedFile, '');
+ assert.equal(sc.localLine, null);
+});
+
+test('dominant LoAF retains one consistent script and render metric group across overlapping lighter frames', () => {
+ const env = loadJankEnv();
+ env.emitObserver([{ ...loaf([{ invoker: 'heavy', duration: 500, forcedStyleAndLayoutDuration: 30 }], 2000, 600), styleAndLayoutStart: 2500, renderStart: 2400, blockingDuration: 20 }]);
+ env.emitObserver([{ ...loaf([], 2050, 410), styleAndLayoutStart: 2450, renderStart: 2000, blockingDuration: 200 }]);
+ const s = env.WsJank.getStalls()[0];
+ assert.equal(s.durMs, 600);
+ assert.equal(s.blockingMs, 20);
+ assert.equal(s.renderMs, 200);
+ assert.equal(s.scripts[0].invoker, 'heavy');
+ assert.equal(s.renderTailMs, 100);
+ assert.equal(s.scriptForcedStyleSumMs, 30);
+ assert.equal(s.forcedStyleMs, 100, 'deprecated v1 metric keeps its old meaning');
+});
+
+test('content IDs survive the real Frontend dump privacy scrub and legacy v1 metrics stay visible', () => {
+ const map = exactMap(); map.mapId = 'c'.repeat(24);
+ const env = loadJankEnv({ sourceMap: map });
+ vm.runInNewContext(fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-frontend-dump-collect.js'), 'utf8'), env.ctx);
+ const dump = JSON.parse(env.ctx.WsDumpCollect.toJson(JSON.parse(env.WsJank.formatJSON())));
+ assert.equal(dump.bundle.id, 'a'.repeat(24));
+ assert.equal(dump.bundle.inlineId, 'b'.repeat(24));
+ assert.equal(dump.bundle.mapId, 'c'.repeat(24));
+ env.WsJank.ingest({ id: 'old', source: 'loaf', durMs: 500, forcedStyleMs: 90, scripts: [] });
+ assert.equal(env.WsJank.getStalls()[0].scriptForcedStyleSumMs, null);
+ assert.match(env.WsJank.formatMarkdown(), /legacyV1StyleLayout=90ms/);
+});
+
+
+test('descendant resource-only changes use their own full map identity', () => {
+ const local = exactMap(), child = exactMap();
+ local.mapId = 'c'.repeat(24);
+ child.mapId = 'd'.repeat(24);
+ child.termFile = 'dashboard-' + 'e'.repeat(24) + '.js';
+ child.resourceFiles = { [child.termFile]: [{ file: 'terminal.js', startChar: 0, endChar: 100, startLine: 1, endLine: 2, lineDeltas: '2j' }] };
+ const env = loadJankEnv({ sourceMap: local });
+ env.emitObserver([loaf([{ window: { __wsJankMap: child }, windowAttribution: 'descendant', sourceURL: '/s/' + child.termFile, sourceCharPosition: 91, duration: 450 }])]);
+ const script = env.WsJank.getStalls()[0].scripts[0];
+ assert.equal(script.attribution, 'exact-bundle');
+ assert.equal(script.mappedFile, 'terminal.js');
+ assert.equal(script.localLine, 2);
+ assert.equal(script.sameWindow, false);
 });

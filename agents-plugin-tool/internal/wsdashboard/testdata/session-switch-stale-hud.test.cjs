@@ -15,6 +15,7 @@ const tmplSrc = fs.readFileSync(path.join(assetsDir, 'dashboard.tmpl'), 'utf8');
 const composerCssSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-composer.css'), 'utf8');
 
 const scopeSrc = readAssetSource('wsdashboard', 'dashboard-session-scope.js');
+const layoutSrc = readAssetSource('wsdashboard', 'dashboard-layout-phase.js');
 const animSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
 const statusSrc = readAssetSource('wsdashboard', 'dashboard-composer-status.js');
@@ -450,23 +451,19 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   ctx.window.history = ctx.history;
   vm.createContext(ctx);
   vm.runInContext(
-    scopeSrc + '\n' + animSrc + '\n' + hudSrc + '\n' + statusSrc + '\n' + resetSrc + '\n' +
+    scopeSrc + '\n' + layoutSrc + '\n' + animSrc + '\n' + hudSrc + '\n' + statusSrc + '\n' + resetSrc + '\n' +
     extractFn(swapSrc, 'swapCapable') + '\n' +
     extractFn(swapSrc, 'swapSession') + '\n' +
     extractFn(swapSrc, 'swapShown') + '\n' +
-    'function applySwap(a) {\n' +
-    '  root.setAttribute("data-rid", a.boot.rid);\n' +
-    '  bindSession(a.boot);\n' +
-    '  if (a._roots !== undefined) _setLazy(a._roots);\n' +
-    '  swapBoot = true;\n' +
-    '  try { bootSession(); sessionRun(sessionBootHooks); } finally { swapBoot = false; }\n' +
-    '}\n' +
+    ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap'].map(name => extractFn(swapSrc, name)).join('\n') + '\n' +
     extractFn(lifeSrc, 'bootSession') + '\n' +
     extractFn(swapSrc, 'treeLazy') + '\n' +
     'onSessionBoot(onTreeIdle);\n',
     ctx
   );
-  ctx._setLazy = rootsList => setLazyTree(ctx.rid, rootsList);
+  const bind = ctx.bindSession;
+  ctx.bindSession = boot => { bind(boot); if (boot._roots !== undefined) setLazyTree(ctx.rid, boot._roots); };
+  ctx.window.requestAnimationFrame = ctx.requestAnimationFrame;
 
   // Prime session A HUD + state (plus stale lines, inline sizes, & visible tooltip)
   ctx.agSwapped();
@@ -516,7 +513,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   let projections = 0;
   const project = ctx.hudProject;
   ctx.hudProject = (...args) => { projections++; return project(...args); };
-  ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'B', title: 'B' }, _roots: [{ id: 'b1', label: 'beta', harness: 'claude', state: 'tool' }] });
+  ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'B', title: 'B', _roots: [{ id: 'b1', label: 'beta', harness: 'claude', state: 'tool' }] } });
   assert.equal(island.hidden, false);
   assert.equal(island.getAttribute('data-mode'), 'compact', 'B with subagents immediately switches from loading to compact');
   assert.equal(roots.querySelectorAll('.hud-node').length, 1);
@@ -538,7 +535,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   ctx.resetSession();
   assert.equal(island.getAttribute('data-mode'), 'loading');
   assert.equal(island.hidden, false);
-  ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'C', title: 'C' }, _roots: [] });
+  ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'C', title: 'C', _roots: [] } });
   assert.equal(island.hidden, true, 'session with zero subagents hides #agisland cleanly instead of stuck in idle or loading');
   assert.equal(island.getAttribute('data-mode'), 'idle');
   assert.equal(sbadge.querySelector('.slabel').textContent, '0');
@@ -597,7 +594,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.equal(materializations, beforeOpen);
   assert.equal(pop.hidden, true);
   assert.equal(island.getAttribute('data-mode'), 'loading');
-  f2.resolve({ ok: true, status: 200, json: async () => ({ v: 1, kind: 'live-full', boot: { rid: 'F2', title: 'F2' }, _roots: [{ id: 'f2', label: 'zeta', harness: 'agy', state: 'thinking' }] }) });
+  f2.resolve({ ok: true, status: 200, json: async () => ({ v: 1, kind: 'live-full', boot: { rid: 'F2', title: 'F2', _roots: [{ id: 'f2', label: 'zeta', harness: 'agy', state: 'thinking' }] } }) });
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
   assert.equal(island.getAttribute('data-mode'), 'compact');
   assert.equal(roots.querySelector('.hud-node').getAttribute('data-id'), 'f2');

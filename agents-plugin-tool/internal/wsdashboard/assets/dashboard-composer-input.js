@@ -5,10 +5,11 @@
   // Plain textareas use field-sizing where supported. Only older browsers
   // need a hidden .chl copy, measured once per frame without resetting the
   // visible field's height. Width/font/placeholder changes take the same path.
-  var cmeasure = null, ctextFrame = 0;
+  var cmeasure = null, ctextFrame = 0, ctextPhaseQueued = false;
+  if (typeof onSessionReset === "function") onSessionReset(function () { ctextPhaseQueued = false; });
   var ctextFieldSizing = !!(window.CSS && window.CSS.supports("field-sizing", "content"));
-  function ctextHeight() {
-    if (!ctext.parentNode) return 0;
+  function prepareCtextMeasure() {
+    if (!ctext.parentNode) return false;
     if (!cmeasure) {
       cmeasure = doc.createElement("div");
       cmeasure.className = "chl chm";
@@ -21,10 +22,27 @@
     var text = ctext.value || ctext.getAttribute("placeholder") || "";
     if (text.slice(-1) === "\n" || !text) text += "\u200b";
     if (cmeasure.textContent !== text) cmeasure.textContent = text;
-    return cmeasure.offsetHeight;
+    return true;
+  }
+  function ctextHeight() {
+    return prepareCtextMeasure() ? cmeasure.offsetHeight : 0;
   }
   function grow() {
-    if (ctext.wsc || ctextFieldSizing || ctextFrame) return;
+    if (ctext.wsc || ctextFieldSizing) return;
+    if (typeof swapBoot !== "undefined" && swapBoot) {
+      if (ctextFrame) cancelAnimationFrame(ctextFrame);
+      ctextFrame = 0;
+      var ready = prepareCtextMeasure();
+      if (ctextPhaseQueued) return;
+      ctextPhaseQueued = true;
+      wsReadPhase(function () {
+        ctextPhaseQueued = false;
+        var height = Math.min(160, Math.max(38, ready ? cmeasure.offsetHeight : 0)) + "px";
+        wsWritePhase(function () { if (ctext.style.height !== height) ctext.style.height = height; });
+      });
+      return;
+    }
+    if (ctextFrame) return;
     ctextFrame = requestAnimationFrame(function () {
       ctextFrame = 0;
       var height = Math.min(160, Math.max(38, ctextHeight())) + "px";

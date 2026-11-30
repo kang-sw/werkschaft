@@ -2,47 +2,62 @@
   // again in place for each session a swap brings in (dashboard-session-swap.js),
   // after resetSession has ended the one before.
   function bootSession() {
-    bootingPanes = true;
-    if (live || gmenu) {
-      setLayout();
-      setInput(load(INPUT_KEY));
-      setExtraMotion(load(EXTRA_MOTION_KEY));
-    }
-    if (live) {
-      setTab("convo");
-      setCtab("convo");
-    }
-    bootingPanes = false;
-    if (live || worktree) revealPanes();
-    restoreOpen(doc);
-    // A body frame that posted its height before the listener above existed
-    // posts it again.
-    q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
-    if (window.wbForm) window.wbForm();
-    bindCapsuleNotes();
-    // The served board's frames mount once the cards have moved the pinned
-    // topics into the pin list, so no frame loads and then moves, paced so the
-    // whole board's mounting never lengthens one long task, and once the
-    // board's script (wbForm) has set up wbHistory, whose visibility source
-    // the viewport bands watch through.
-    boardBoxes().forEach(bandBoard);
-    mountFramesPaced(doc);
-    if (cardBoard) mountBoardOverview();
-    boardRestoreReload();
-    applySent();
-    if (typeof initWbUpdateCards === "function") initWbUpdateCards();
-    startDraftRecovery();
-    tlCount();
-    apScan(region(mode === "index" ? "sessions" : "rail"), mode === "index" ? "sessions" : "rail");
-    if (hostedPage) { lead.key = leadKey(); leadFetch(); }
-    else if (handedPage) leadFetch();
-    syncBadge();
-    fmtTimes(doc);
-    mermaid();
-    if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();
-    restoreSessionView();
-    if (typeof entryJumpFromHash === "function") entryJumpFromHash();
-    nearTop();
+    function step(op, fn) { return swapStep(op, fn); }
+    step("bootPanes", function () {
+      bootingPanes = true;
+      try {
+        if (live || gmenu) {
+          setLayout();
+          setInput(load(INPUT_KEY));
+          setExtraMotion(load(EXTRA_MOTION_KEY));
+        }
+        if (live) {
+          setTab("convo");
+          setCtab("convo");
+        }
+      } finally { bootingPanes = false; }
+      if (live || worktree) revealPanes();
+    });
+    step("bootBoard", function () {
+      restoreOpen(doc);
+      // A body frame that posted its height before the listener above existed
+      // posts it again.
+      q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
+      if (window.wbForm) window.wbForm();
+      bindCapsuleNotes();
+      // The served board's frames mount once the cards have moved the pinned
+      // topics into the pin list, so no frame loads and then moves, paced so the
+      // whole board's mounting never lengthens one long task, and once the
+      // board's script (wbForm) has set up wbHistory, whose visibility source
+      // the viewport bands watch through.
+      boardBoxes().forEach(bandBoard);
+      mountFramesPaced(doc);
+      if (cardBoard) mountBoardOverview();
+      boardRestoreReload();
+    });
+    step("bootComposer", function () {
+      applySent();
+      if (typeof initWbUpdateCards === "function") initWbUpdateCards();
+      startDraftRecovery();
+      tlCount();
+      apScan(region(mode === "index" ? "sessions" : "rail"), mode === "index" ? "sessions" : "rail");
+      if (hostedPage) { lead.key = leadKey(); leadFetch(); }
+      else if (handedPage) leadFetch();
+      syncBadge();
+    });
+    step("bootFormat", function () {
+      fmtTimes(doc);
+      mermaid();
+    });
+    step("bootScroll", function () {
+      if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();
+      restoreSessionView();
+      if (typeof entryJumpFromHash === "function") {
+        if (swapBoot && location.hash) sessionRaf(function () { entryJumpFromHash(); });
+        else entryJumpFromHash();
+      }
+      nearTop();
+    });
   }
   bootSession();
   if (framed) shFrameInit();
@@ -272,5 +287,8 @@
     ccAdoptReal();
     window.addEventListener("pagehide", function (event) { if (!event.persisted && ccAdopt) { ccAdopt.destroy(); ccAdopt = null; } });
   }
+  swapBoot = false;
+  window.wsDashboardBooting = false;
+  swapStep("initialLayoutFlush", function () { wsLayoutFlush(true); });
   connect();
 })();
