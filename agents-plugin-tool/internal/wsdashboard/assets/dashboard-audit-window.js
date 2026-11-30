@@ -243,7 +243,7 @@
     return { head: head, tail: tail, omitted: omitted };
   }
 
-  function auRenderLinesBlock(lines, startLineNo, redactionsList, seenLocalByte, wholeUnseen, spansByLine, matchState, gap) {
+  function auRenderLinesBlock(lines, startLineNo, redactionsList, seenLocalByte, wholeUnseen, spansByLine, matchState, gap, jsonLines) {
     var html = gap && gap.line === 0 ? gap.html : "", seenDrawn = false;
     for (var i = 0; i < lines.length; i++) {
       var ln = lines[i], no = startLineNo + i;
@@ -260,7 +260,7 @@
         }
       }
       var unseen = wholeUnseen || (seenLocalByte != null && seenLocalByte >= 0 && ln.startByte >= seenLocalByte);
-      var lineHtml = auRenderLineText(ln.text, ln.startByte, lineReds, spansByLine && spansByLine[no], matchState);
+      var lineHtml = jsonLines ? jsonLines[i] : auRenderLineText(ln.text, ln.startByte, lineReds, spansByLine && spansByLine[no], matchState);
       html += '<div class="au-line' + (unseen ? " au-unseen" : "") + '" data-line="' + no + '"><span class="au-lnum">' + no + '</span><span class="au-ltxt">' + (lineHtml || " ") + "</span></div>";
       if (gap && gap.line === no) html += gap.html;
       if (!seenDrawn && seenLocalByte != null && seenLocalByte > ln.startByte && seenLocalByte <= ln.endByte) {
@@ -273,7 +273,7 @@
 
   // JSON.parse validates grammar only: emit original tokens so audit numbers,
   // duplicate keys and string escapes survive both display and Copy unchanged.
-  function auPrettyJSON(source) {
+  function auPrettyJSON(source, highlight) {
     if (source.length > 262144) return source;
     try {
       var text = source.trim();
@@ -281,11 +281,12 @@
       if (typeof text !== "string" || !/^[\[{]/.test(text.trim())) return source;
       text = text.trim();
       var tokens = /\s+|"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}\[\],:]/y;
-      var parts = [], length = 0, depth = 0, previous = "", pos = 0;
-      function emit(value) {
+      var parts = [], html = [], length = 0, depth = 0, previous = "", pos = 0;
+      function emit(value, kind) {
         if (length + value.length > 524288) throw new Error("JSON output budget");
         length += value.length;
         parts.push(value);
+        if (highlight) html.push(kind ? '<span class="au-json-' + kind + '">' + auEsc(value) + "</span>" : auEsc(value));
       }
       function newline() { emit("\n" + "  ".repeat(depth)); }
       while (pos < text.length) {
@@ -301,13 +302,17 @@
         } else if (previous === "{" || previous === "[" || previous === ",") {
           newline();
         }
-        emit(token);
+        var kind = /^[{}\[\],:]$/.test(token) ? "punct" :
+          token.charAt(0) === '"' ? (/^\s*:/.test(text.slice(pos)) ? "key" : "string") :
+          /^(true|false|null)$/.test(token) ? "literal" : "number";
+        emit(token, kind);
         if (token === "{" || token === "[") {
           if (++depth > 64) return source;
         } else if (token === ":") emit(" ");
         previous = token;
       }
       JSON.parse(text);
+      if (highlight) highlight.lines = html.join("").split("\n");
       return parts.join("");
     } catch (_) { return source; }
   }
@@ -353,12 +358,13 @@
       outHtml += "</div>";
     }
 
+    var jsonHighlight = {};
     // Formatting changes coordinates. Keep source lines whenever server byte
     // offsets or search spans are in use, and always keep the Raw tab verbatim.
     if (field !== "raw" && !storedTrunc && !rangeInfo && seenBound == null &&
         !reds.head.length && !reds.omitted.length && !opts.search && !bodyMatches &&
         body.length <= 262144) {
-      body = auPrettyJSON(body);
+      body = auPrettyJSON(body, jsonHighlight);
     }
 
     outHtml += '<div class="au-code' + (opts.wrap !== false ? " au-wrap" : "") + '">';
@@ -379,7 +385,7 @@
       if (!lines.length && hb !== 0) outHtml += gap;
     } else {
       var lines = auSplitLinesWithBytes(body, 0);
-      outHtml += auRenderLinesBlock(lines, 1, reds.head, modelSeen ? seenBound : null, !modelSeen, spansByLine, matchState);
+      outHtml += auRenderLinesBlock(lines, 1, reds.head, modelSeen ? seenBound : null, !modelSeen, spansByLine, matchState, null, jsonHighlight.lines);
     }
     outHtml += "</div>";
 

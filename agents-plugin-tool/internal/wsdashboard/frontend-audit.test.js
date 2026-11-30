@@ -736,3 +736,47 @@ test('activity row polish CSS contracts: duration clipping, empty tok hiding, an
     assert.equal(count, 3, tok + ' must be defined in light :root, @media dark, and [data-theme="dark"]');
   }
 });
+
+test('tool summaries and token badges open the window and cancel native disclosure', () => {
+  const start = ctrlSrc.indexOf('  doc.addEventListener("click", function (e)', ctrlSrc.indexOf('// --- Event delegation'));
+  const end = ctrlSrc.indexOf('  doc.addEventListener("keydown"', start);
+  let handler, calls = [];
+  const row = { tagName: 'SUMMARY', getAttribute: () => 'call-1' };
+  const ctx = { doc: { addEventListener: (_, fn) => { handler = fn; } },
+    window: { getSelection: () => ({ isCollapsed: true }) },
+    $: () => ({ contains: () => true }), auOpenCall: (...args) => calls.push(args) };
+  vm.runInNewContext(ctrlSrc.slice(start, end), ctx);
+  for (const child of ['summary', 'au-tok']) {
+    let prevented = false;
+    handler({ target: { closest: selector => selector === '.au-row[data-call]' ? row : null }, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true, child);
+    assert.equal(calls.at(-1)[0], 'call-1');
+  }
+  for (const kind of ['mail', 'turn']) {
+    handler({ target: { closest: () => null }, preventDefault() { assert.fail(kind); } });
+  }
+  assert.equal(calls.length, 2);
+  const rows = fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.js', 'utf8');
+  assert.match(rows, /function auApplyPreview\(/);
+  assert.match(rows, /function auLoadPreview\(/);
+  assert.match(rows, /addEventListener\("toggle"/);
+  const tmpl = fs.readFileSync(__dirname + '/assets/dashboard.tmpl', 'utf8');
+  assert.match(tmpl, /<pre class="au-call-input">/);
+  assert.match(tmpl, /class="au-open-call"/);
+});
+
+test('JSON syntax is escaped, typed and absent from raw, search and bounded fallbacks', () => {
+  const h = loadAuditWindowHelpers();
+  const source = '{"<key>":"<img src=x onerror=alert(1)>&", "n":-1.25,"yes":true,"nil":null}';
+  const result = h.auRenderBodyContent({ in: source }, 'in', {});
+  for (const kind of ['key', 'string', 'number', 'literal', 'punct']) assert.match(result.html, new RegExp('au-json-' + kind));
+  assert.doesNotMatch(result.html, /<img|<key>/);
+  assert.match(result.html, /&lt;img/);
+  assert.match(result.html, /&amp;/);
+  assert.equal(result.plainText, JSON.stringify(JSON.parse(source), null, 2));
+  for (const [body, field, opts] of [[source, 'raw', {}], [source, 'in', { search: 'key' }], ['[1,]', 'in', {}], ['<script>', 'in', {}], ['["' + 'x'.repeat(262144) + '"]', 'in', {}]]) {
+    const fallback = h.auRenderBodyContent({ [field]: body }, field, opts);
+    assert.doesNotMatch(fallback.html, /au-json-|<script>/);
+    assert.equal(fallback.plainText, body);
+  }
+});
