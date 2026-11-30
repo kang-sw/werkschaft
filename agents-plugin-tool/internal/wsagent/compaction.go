@@ -1316,33 +1316,9 @@ postCompact:
 		c.beginTurn(false)
 		return true
 	}
-	if strings.HasPrefix(c.compactNote, restartRestoreMarker) && c.proc != nil {
-		if c.restartRestoreHasInput() {
-			// Let the ordinary turn path prepend the bundle instead of opening
-			// a standalone restore turn ahead of input that already waits.
-			return false
-		}
-		text := c.renderPendingNote(c.compactNote)
-		if c.rec.Lead {
-			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
-		}
-		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
-			if checkout, ok := releasedInput(err); ok {
-				c.dropReleasedInput("restore turn", checkout)
-				c.releaseHeld()
-				return false
-			}
-			c.setStatus(func() { c.lastErr = err.Error() })
-			c.releaseHeld()
-			return false
-		}
-		c.compactNote = ""
-		if c.rec.PendingCompaction != nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-		c.beginTurn(false)
-		return true
-	}
+	// A restart marker restores context on the next real input (compactInput).
+	// It alone is no work to resume, even when mailbox mail has not yet
+	// been claimed. Explicit compaction continuations run above.
 	return false
 }
 
@@ -2165,14 +2141,6 @@ func (c *conv) sendCompactionNudge() bool {
 	c.compactInternalTurn = true
 	c.beginTurn(false)
 	return true
-}
-
-func (c *conv) restartRestoreHasInput() bool {
-	if len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {
-		return true
-	}
-	held, err := wsinbox.Held(c.inbox)
-	return err != nil || len(held) > 0
 }
 
 func (c *conv) compactHoldsReport() bool {

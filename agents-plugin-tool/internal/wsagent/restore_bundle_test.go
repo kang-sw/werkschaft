@@ -55,10 +55,8 @@ func (p *restoreProbe) snapshot() []restoreProbeCall {
 	return append([]restoreProbeCall(nil), p.calls...)
 }
 
-// An idle lead keeps its holder across a restart and takes one standalone
-// restore turn after the replay. An idle finished worker is put to sleep at
-// shutdown instead (holder and child ended), takes no standalone restore
-// turn, and gets the restart restore prepended to the input of its next wake.
+// Idle leads and finished workers keep restart restore lazy until real
+// input arrives. The lead keeps its holder; the worker sleeps at shutdown.
 func TestRestartRestoreIdleLeadAndChildAfterReplay(t *testing.T) {
 	probe := &restoreProbe{state: "stale"}
 	h := newLeadHarness(t)
@@ -122,31 +120,40 @@ func TestRestartRestoreIdleLeadAndChildAfterReplay(t *testing.T) {
 	}
 
 	release()
-	eventually(t, "one restart restore for the lead", func() bool {
-		return len(probe.snapshot()) == 1 && len(h.userInputs(leadHolder)) == 2
+	wait(t, "restart reconciliation", h.runner.rejoined)
+	c := h.runner.conv(leadID)
+	eventually(t, "idle lead replay complete", func() bool {
+		ready := false
+		c.do(func() { ready = !c.replaying })
+		return ready
 	})
-	if text := h.userInputs(leadHolder)[1]; !strings.Contains(text, "restore[fresh-after-launch]") || !strings.Contains(text, "cause=restart") {
-		t.Fatalf("lead restart restore = %q", text)
+	h.idle(leadID)
+	if calls := probe.snapshot(); len(calls) != 0 {
+		t.Fatalf("idle restart rendered restore without input: %+v", calls)
 	}
-	leadKey, workerKey := h.record(leadID).WSKey, h.record(worker.ID).WSKey
-	calls := probe.snapshot()
-	if calls[0].key != leadKey || calls[0].cause != RestoreRestart {
-		t.Fatalf("restart calls = %+v", calls)
-	}
-	if children := calls[0].children; len(children) != 1 || children[0].Address != AgentAddress(worker.ID) {
-		t.Fatalf("lead direct children = %+v", children)
-	}
-	// The sleeping worker takes no standalone restore turn: no process
-	// starts for it and nothing renders its bundle until a wake.
-	time.Sleep(30 * time.Millisecond)
-	if calls := probe.snapshot(); len(calls) != 1 {
-		t.Fatalf("restart restore beyond the lead's: %+v", calls)
+	if n := len(h.userInputs(leadHolder)); n != 1 {
+		t.Fatalf("idle lead received a standalone restore: %d inputs", n)
 	}
 	if n := h.holders.opCount("launch"); n != 2 {
 		t.Fatalf("restart launched a holder for the sleeping worker: %v", h.holders.opList())
 	}
 	if st := h.state(worker.ID); st.Process || st.Status == StatusClosed {
 		t.Fatalf("worker after restart = %+v, want asleep", st)
+	}
+
+	leadKey, workerKey := h.record(leadID).WSKey, h.record(worker.ID).WSKey
+	h.send(leadID, "lead follow-up")
+	eventually(t, "restart restore on the lead's next input", func() bool { return len(h.userInputs(leadHolder)) == 2 })
+	text := h.userInputs(leadHolder)[1]
+	if restoreAt, workAt := strings.Index(text, "restore[fresh-after-launch]"), strings.Index(text, "lead follow-up"); restoreAt < 0 || workAt < restoreAt || !strings.Contains(text, "cause=restart") {
+		t.Fatalf("lead follow-up restore = %q", text)
+	}
+	calls := probe.snapshot()
+	if len(calls) != 1 || calls[0].key != leadKey || calls[0].cause != RestoreRestart {
+		t.Fatalf("restart calls = %+v", calls)
+	}
+	if children := calls[0].children; len(children) != 1 || children[0].Address != AgentAddress(worker.ID) {
+		t.Fatalf("lead direct children = %+v", children)
 	}
 
 	probe.setState("fresh-at-wake")
@@ -159,7 +166,7 @@ func TestRestartRestoreIdleLeadAndChildAfterReplay(t *testing.T) {
 	})
 	wokenHolder := h.holder(worker.ID)
 	eventually(t, "the woken worker's input", func() bool { return len(h.userInputs(wokenHolder)) == 1 })
-	text := h.userInputs(wokenHolder)[0]
+	text = h.userInputs(wokenHolder)[0]
 	restoreAt, workAt := strings.Index(text, "restore[fresh-at-wake]"), strings.Index(text, "follow-up work")
 	if restoreAt < 0 || workAt < 0 || restoreAt > workAt || !strings.Contains(text, "cause=restart") {
 		t.Fatalf("woken worker input = %q, want the restart restore before the work", text)
@@ -170,7 +177,7 @@ func TestRestartRestoreIdleLeadAndChildAfterReplay(t *testing.T) {
 	}
 }
 
-func TestRestartRestoreActiveRejoinWaitsForIdle(t *testing.T) {
+func TestRestartRestoreActiveRejoinWaitsForNextInput(t *testing.T) {
 	probe := &restoreProbe{state: "active"}
 	h := newLeadHarness(t)
 	h.opts.RestoreBundle = probe.render
@@ -199,11 +206,87 @@ func TestRestartRestoreActiveRejoinWaitsForIdle(t *testing.T) {
 	}
 
 	h.holders.out(holder, resultLine(), stateLine(HarnessIdle))
-	eventually(t, "restore after active turn settles", func() bool {
+	h.idle(id)
+	if calls := probe.snapshot(); len(calls) != 0 || len(h.userInputs(holder)) != 1 {
+		t.Fatalf("settled active turn opened an unsolicited restore: %+v", calls)
+	}
+	h.send(id, "next task")
+	eventually(t, "restore on the next real input", func() bool {
 		return len(probe.snapshot()) == 1 && len(h.userInputs(holder)) == 2
 	})
-	if got := h.userInputs(holder)[1]; !strings.Contains(got, "restore[active]") || !strings.Contains(got, "cause=restart") {
+	if got := h.userInputs(holder)[1]; !strings.Contains(got, "restore[active]") || !strings.Contains(got, "cause=restart") || !strings.Contains(got, "next task") {
 		t.Fatalf("active restart restore = %q", got)
+	}
+}
+
+// A worker still running at rejoin keeps its holder when it later settles.
+// Its idle kick must keep restore pending until the next actual mail.
+func TestRestartRestoreReattachedWorkerWaitsForMail(t *testing.T) {
+	h, got := workerRecoveryHarness(t, BackendAgy)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	h.runner.Close()
+	h.holders.restart()
+	probe := &restoreProbe{state: "worker-next-mail"}
+	h.opts.RestoreBundle = probe.render
+	h.startAt("http://127.0.0.1:1")
+	c := h.runner.conv(id)
+	eventually(t, "active worker rejoined", func() bool {
+		ready := false
+		c.do(func() { ready = !c.replaying && c.turn })
+		return ready
+	})
+	completeRecoveryWorker(t, h, BackendAgy, holder)
+	eventually(t, "worker's original task reported", func() bool { return len(got.list()) == 1 })
+	h.idle(id)
+	if calls := probe.snapshot(); len(calls) != 0 || len(agyPromptIDs(h, holder)) != 1 {
+		t.Fatalf("idle reattached worker opened a restore turn: %+v", calls)
+	}
+	if rec := h.record(id); rec.HolderID != holder || rec.TurnOpen || rec.HeldTurn != nil {
+		t.Fatalf("idle reattached worker = %+v", rec)
+	}
+
+	h.mail.deliver(h.record(id).WSKey, "follow-up task")
+	eventually(t, "worker mail prompt", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+	text := agyCutoverPrompts(t, h, holder)[1]
+	if restoreAt, workAt := strings.Index(text, "restore[worker-next-mail]"), strings.Index(text, "follow-up task"); restoreAt < 0 || workAt < restoreAt || !strings.Contains(text, "cause=restart") {
+		t.Fatalf("worker mail restore ordering = %q", text)
+	}
+	if calls := probe.snapshot(); len(calls) != 1 || calls[0].cause != RestoreRestart {
+		t.Fatalf("worker restore calls = %+v", calls)
+	}
+}
+
+// Reproduce replayDone winning the race with signalMail: mail still lives
+// solely in LeadMail, absent from the record and inbox when kick runs.
+func TestRestartRestoreWaitsForUnclaimedMail(t *testing.T) {
+	probe := &restoreProbe{state: "unclaimed-mail"}
+	h := newLeadHarness(t)
+	h.opts.RestoreBundle = probe.render
+	h.start()
+	id, holder := h.runLead("one")
+	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
+	h.idle(id)
+	c := h.runner.conv(id)
+	c.doT(t, func(failf func(string, ...any)) {
+		c.compactNote = restartRestoreMarker
+		key := c.rec.WSKey
+		h.mail.mu.Lock()
+		h.mail.queued[key] = []ClaimedMail{{Text: "unclaimed task"}}
+		h.mail.mu.Unlock()
+		c.kick()
+		if calls := probe.snapshot(); len(calls) != 0 || len(h.userInputs(holder)) != 1 || c.compactNote != restartRestoreMarker {
+			failf("kick ahead of mail drain opened a restore turn: calls=%+v", calls)
+			return
+		}
+		c.mailChanged()
+	})
+	eventually(t, "unclaimed mail delivered with restore", func() bool { return len(h.userInputs(holder)) == 2 })
+	text := h.userInputs(holder)[1]
+	if restoreAt, workAt := strings.Index(text, "restore[unclaimed-mail]"), strings.Index(text, "unclaimed task"); restoreAt < 0 || workAt < restoreAt {
+		t.Fatalf("unclaimed mail restore ordering = %q", text)
+	}
+	if calls := probe.snapshot(); len(calls) != 1 || calls[0].cause != RestoreRestart {
+		t.Fatalf("unclaimed mail restore calls = %+v", calls)
 	}
 }
 
