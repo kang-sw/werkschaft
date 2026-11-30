@@ -259,6 +259,79 @@ func TestAccountSlotLabelRuneBounds(t *testing.T) {
 	}
 }
 
+func TestStripWindowsExtendedPrefixAndAgyPaths(t *testing.T) {
+	// Exact 247 vs 248 character boundary for drive paths (rest len 247 strips, 248 keeps).
+	drive247 := `C:\` + strings.Repeat("a", 244)
+	drive248 := `C:\` + strings.Repeat("a", 245)
+	if len(drive247) != 247 || len(drive248) != 248 {
+		t.Fatalf("unexpected drive boundary lengths: %d, %d", len(drive247), len(drive248))
+	}
+	// Exact 247 vs 248 character boundary for UNC paths (stripped len 247 strips, 248 keeps).
+	uncTail247 := `s\h\` + strings.Repeat("b", 241) // `\\` + tail => 247
+	uncTail248 := `s\h\` + strings.Repeat("b", 242) // `\\` + tail => 248
+	if len(`\\`+uncTail247) != 247 || len(`\\`+uncTail248) != 248 {
+		t.Fatalf("unexpected UNC boundary lengths: %d, %d", len(`\\`+uncTail247), len(`\\`+uncTail248))
+	}
+	longPath := `\\?\C:\` + strings.Repeat("a", 250)
+	longUNC := `\\?\UNC\server\share\` + strings.Repeat("b", 240)
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"   ", ""},
+		{`slots/agy/work`, `slots/agy/work`},
+		{`.\slots\agy\work`, `.\slots\agy\work`},
+		{`..\slots\agy\work`, `..\slots\agy\work`},
+		{`\\?\UNC\`, `\\?\UNC\`},
+		{`\\?\` + drive247, drive247},
+		{`\\?\` + drive248, `\\?\` + drive248},
+		{`\\?\UNC\` + uncTail247, `\\` + uncTail247},
+		{`\\?\UNC\` + uncTail248, `\\?\UNC\` + uncTail248},
+		{`\\?\C:\Users\me\.cache\ws\slots\agy\work`, `C:\Users\me\.cache\ws\slots\agy\work`},
+		{`\\?\d:\Workspace\slot`, `d:\Workspace\slot`},
+		{`\\?\UNC\fileserver\share\slots\agy\work`, `\\fileserver\share\slots\agy\work`},
+		{`\\?\unc\fileserver\share\dir`, `\\fileserver\share\dir`},
+		{longPath, longPath},
+		{longUNC, longUNC},
+		{`/home/user/.cache/ws/slots/agy/work`, `/home/user/.cache/ws/slots/agy/work`},
+		{`C:\Users\me\slots\agy\work`, `C:\Users\me\slots\agy\work`},
+		{`\\?\Volume{1234}\foo`, `\\?\Volume{1234}\foo`},
+		{`  \\?\C:\Users\me\slot  `, `C:\Users\me\slot`},
+	}
+	for _, tc := range cases {
+		if got := StripWindowsExtendedPrefix(tc.in); got != tc.want {
+			t.Errorf("StripWindowsExtendedPrefix(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// AgyGeminiDir and AgySlotLoginSpec strip the Windows extended-length prefix.
+	geminiDir := AgyGeminiDir(`\\?\C:\Users\me\slots\agy\work`)
+	if strings.HasPrefix(geminiDir, `\\?\`) || !strings.HasSuffix(geminiDir, ".gemini") {
+		t.Fatalf("AgyGeminiDir did not strip prefix cleanly: %q", geminiDir)
+	}
+	args, _ := AgySlotLoginSpec(`\\?\C:\Users\me\slots\agy\work`)
+	if len(args) < 3 || args[1] != "--gemini-dir" || strings.HasPrefix(args[2], `\\?\`) {
+		t.Fatalf("AgySlotLoginSpec args = %v", args)
+	}
+
+	// Existing account-slots.json entries carrying \\?\ are normalized on load.
+	p := filepath.Join(t.TempDir(), AccountSlotsFileName)
+	raw := `{"schema_version":1,"slots":[{"id":"legacy","harness":"agy","label":"Legacy","config_dir":"\\\\?\\C:\\Users\\me\\slots\\agy\\legacy"}]}`
+	if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := NewAccountSlotRegistry(p)
+	defer reg.Close()
+	slot, ok := reg.ResolveSlot("agy", "legacy")
+	if !ok {
+		t.Fatal("expected legacy slot to resolve")
+	}
+	if slot.ConfigDir != `C:\Users\me\slots\agy\legacy` {
+		t.Fatalf("loaded legacy ConfigDir = %q, want %q", slot.ConfigDir, `C:\Users\me\slots\agy\legacy`)
+	}
+}
+
 func TestAccountSlotRegistryActiveRevisionsT0(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, AccountSlotsFileName)

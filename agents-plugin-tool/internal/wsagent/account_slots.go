@@ -24,6 +24,27 @@ func storedAccountSlotID(slotID string) string {
 	return id
 }
 
+// clearPendingAccountSlotIfApplied clears rec.PendingAccountSlotID only when
+// it is non-empty and matches appliedSlotID, so an unrelated newer user-queued
+// slot choice is never silently discarded by an automatic failover or start.
+func clearPendingAccountSlotIfApplied(rec *Record, appliedSlotID string) {
+	if rec == nil || strings.TrimSpace(rec.PendingAccountSlotID) == "" {
+		return
+	}
+	if wscred.NormalizeAccountSlotID(rec.PendingAccountSlotID) == wscred.NormalizeAccountSlotID(appliedSlotID) {
+		rec.PendingAccountSlotID = ""
+	}
+}
+
+// resolveAccountSlotID returns the normalized slot ID ("default" or named slot)
+// for a slot-capable harness launch, or "" for unsupported harnesses.
+func (r *Runner) resolveAccountSlotID(backend, slotID string) string {
+	if r == nil || !wscred.SupportedSlotHarness(backend) {
+		return ""
+	}
+	return wscred.NormalizeAccountSlotID(slotID)
+}
+
 func normalizedPendingSlotID(pending string) string {
 	p := strings.TrimSpace(pending)
 	if p == "" {
@@ -164,6 +185,143 @@ func (r *Runner) slotAuthPreflight(backend, configDir string, sc accountSlotCont
 	return sc.slotAuthPreflight(configDir)
 }
 
+// slotTargetAuthPreflight verifies that targetSlotID exists and holds valid
+// credentials for rec's harness (and Pi RPC provider when set) before any
+// automatic slot switch, compaction commit, or failover. Never acquires r.mu
+// or c.mu.
+func (r *Runner) slotTargetAuthPreflight(rec Record, targetSlotID string) error {
+	backend := rec.Backend
+	target := wscred.NormalizeAccountSlotID(targetSlotID)
+	if !wscred.SupportedSlotHarness(backend) {
+		return errors.New("account_slot_unsupported")
+	}
+	var configDir string
+	if target != wscred.DefaultAccountSlotID {
+		if r != nil && r.opts.AccountSlots != nil {
+			slot, ok := r.opts.AccountSlots.ResolveSlot(backend, target)
+			if !ok {
+				return errors.New("account_slot_not_found")
+			}
+			configDir = strings.TrimSpace(slot.ConfigDir)
+		}
+		if configDir == "" {
+			return errors.New("slot_unauthenticated")
+		}
+	} else {
+		configDir = r.resolveAccountSlotHome(backend, target)
+	}
+	if r != nil && r.opts.SlotAuthPreflight != nil {
+		return r.opts.SlotAuthPreflight(backend, configDir)
+	}
+	if target == wscred.DefaultAccountSlotID && r != nil && r.lifecycle(backend).DefaultSlotUsesKeychain {
+		return nil
+	}
+	if ac := r.slotAuthChecker(backend); ac != nil {
+		return ac.slotTargetAuthPreflight(rec, target, configDir)
+	}
+	if sc := r.slotContinuity(backend); sc != nil {
+		return sc.slotAuthPreflight(configDir)
+	}
+	if !wscred.SlotAuthReady(backend, configDir) {
+		return errors.New("slot_unauthenticated")
+	}
+	return nil
+}
+
+func isNonFallbackStartError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var refused *admissionRefusal
+	return errors.As(err, &refused) || errors.Is(err, errExecNotBound) || errors.Is(err, errHandedOff) || errors.Is(err, errDurableStopping)
+}
+
+// authenticatedPendingAccountSlot returns PendingAccountSlotID when it targets
+// a different slot AND passes slotTargetAuthPreflight; otherwise logs once and
+// returns "" so callers never switch into an unauthenticated slot.
+func (c *conv) authenticatedPendingAccountSlot(reason string) string {
+	pending := c.pendingAccountSlot()
+	if pending == "" {
+		return ""
+	}
+	if err := c.r.slotTargetAuthPreflight(c.record(), pending); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: refusing pending account slot %s (%s): %v\n", c.rec.ReplyID, pending, reason, err)
+		return ""
+	}
+	return pending
+}
+
+// applyPendingAccountSlotOnStart automatically applies a queued, authenticated
+// PendingAccountSlotID whenever a processless conversation starts/wakes:
+//   - SessionID == "": commits directly and starts on the target slot.
+//   - accountSlotContinuity backend (claude, codex, pi-rpc): runs Path 2a
+//     native resume (falling back to Path 2b rotateExternalSession on migration
+//     or resume failure).
+//   - Other slot harnesses (agy): runs Path 2b rotateExternalSession
+//     (<ws-restore>) to start fresh on the target slot with ws state intact.
+//
+// When target auth preflight fails, it refuses the switch and returns
+// (false, nil) so the caller starts on the current slot safely.
+func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (bool, error) {
+	admitCur := c.r.currentHarnessSlotCursor(rec.Backend)
+	pending := c.authenticatedPendingAccountSlot("start")
+	if pending == "" {
+		return false, nil
+	}
+	if rec.SessionID == "" {
+		fresh := rec
+		fresh.AccountSlotID = storedAccountSlotID(pending)
+		fresh.PendingAccountSlotID = ""
+		start := c.startLead
+		if !fresh.Lead {
+			start = c.startWorker
+		}
+		if err := start(fresh, rp.Definition, false); err != nil {
+			return true, err
+		}
+		c.accountSlotBoundaryPending = false
+		c.slot2aVerifyPending = false
+		c.slot2aFallbackRetried = false
+		c.update(func(r *Record) {
+			r.AccountSlotID = storedAccountSlotID(pending)
+			clearPendingAccountSlotIfApplied(r, pending)
+			r.advanceAccountSlotStamp(admitCur.rev)
+		})
+		c.commitHarnessSlotCursor(admitCur)
+		c.changed(false)
+		c.watched()
+		return true, nil
+	}
+	if c.r.slotContinuity(rec.Backend) != nil {
+		ok, err := c.trySlot2aSwitch(rec, pending, admitCur)
+		if ok && err == nil {
+			return true, nil
+		}
+		if isNonFallbackStartError(err) {
+			return true, err
+		}
+	}
+	req := &compactRequest{
+		resume:          false,
+		triggerPath:     "account_slot_restart_2b",
+		lead:            emptyWorkerSummary(),
+		targetSlotID:    pending,
+		slotOverrideRev: admitCur.rev,
+	}
+	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
+	if err != nil {
+		if checkout, ok := releasedInput(err); ok {
+			return true, deadCheckoutRefusal(checkout)
+		}
+		return true, err
+	}
+	if !rotated {
+		return true, errors.New("account slot restart rotation did not complete")
+	}
+	c.commitHarnessSlotCursor(admitCur)
+	return true, nil
+}
+
 func (c *conv) isSlot2aTurnRejection(err error) bool {
 	if err == nil {
 		return false
@@ -221,7 +379,7 @@ func (c *conv) retireAndCommitPendingSlot() error {
 		return fmt.Errorf("retire process: %w", err)
 	}
 	c.reconcileAdoptedAccountSlot()
-	pending := c.pendingAccountSlot()
+	pending := c.authenticatedPendingAccountSlot("retire")
 	if pending == "" {
 		pending = wscred.NormalizeAccountSlotID(c.record().AccountSlotID)
 	}
@@ -231,7 +389,7 @@ func (c *conv) retireAndCommitPendingSlot() error {
 	c.passive.clearAdvisory()
 	c.update(func(rec *Record) {
 		rec.AccountSlotID = storedAccountSlotID(pending)
-		rec.PendingAccountSlotID = ""
+		clearPendingAccountSlotIfApplied(rec, pending)
 		rec.SessionID, rec.SessionFile = "", ""
 		rec.advanceAccountSlotStamp(0)
 	})
@@ -255,13 +413,13 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 		return fmt.Errorf("retire process: %w", err)
 	}
 	c.reconcileAdoptedAccountSlot()
-	pending := c.pendingAccountSlot()
+	pending := c.authenticatedPendingAccountSlot("cold_restart")
 	if pending == "" {
 		pending = wscred.NormalizeAccountSlotID(c.record().AccountSlotID)
 	}
 	fresh := c.record()
 	fresh.AccountSlotID = storedAccountSlotID(pending)
-	fresh.PendingAccountSlotID = ""
+	clearPendingAccountSlotIfApplied(&fresh, pending)
 	fresh.SessionID, fresh.SessionFile = "", ""
 	start := c.startLead
 	if !fresh.Lead {
@@ -278,7 +436,7 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 	c.appendRestoreInstructions()
 	c.update(func(rec *Record) {
 		rec.AccountSlotID = storedAccountSlotID(pending)
-		rec.PendingAccountSlotID = ""
+		clearPendingAccountSlotIfApplied(rec, pending)
 		rec.SessionID, rec.SessionFile = "", ""
 		rec.advanceAccountSlotStamp(0)
 	})
@@ -296,10 +454,13 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 // session).
 func (c *conv) fallbackSlot2aTo2b(cause error) error {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2a post-resume turn rejected (%v); falling back to 2b session rotation\n", c.rec.ReplyID, cause)
+	rec := c.record()
 	req := &compactRequest{
-		resume:      false,
-		triggerPath: "account_slot_2b_fallback",
-		lead:        emptyWorkerSummary(),
+		resume:          false,
+		triggerPath:     "account_slot_2b_fallback",
+		lead:            emptyWorkerSummary(),
+		targetSlotID:    wscred.NormalizeAccountSlotID(rec.AccountSlotID),
+		slotOverrideRev: rec.validAccountSlotRev(),
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	if err != nil {
@@ -308,6 +469,31 @@ func (c *conv) fallbackSlot2aTo2b(cause error) error {
 	if !rotated {
 		return errors.New("slot 2b fallback rotation did not complete")
 	}
+	return nil
+}
+
+// recoverSlot2aTurn keeps the interrupted logical turn open through rotation
+// and one restored continuation. Queued input remains held until that turn ends.
+func (c *conv) recoverSlot2aTurn(cause error) error {
+	boundary := c.record()
+	defer func() {
+		// Rotation's internal prompt can replace a held worker's boundary.
+		// Retain the original reportable turn even when rotation/send fails.
+		if rec := c.record(); rec.TurnOpen != boundary.TurnOpen || rec.TurnStartedAt != boundary.TurnStartedAt || rec.TurnStartSeq != boundary.TurnStartSeq {
+			c.update(func(rec *Record) {
+				rec.TurnOpen = boundary.TurnOpen
+				rec.TurnStartedAt = boundary.TurnStartedAt
+				rec.TurnStartSeq = boundary.TurnStartSeq
+			})
+		}
+	}()
+	if err := c.fallbackSlot2aTo2b(cause); err != nil {
+		return err
+	}
+	if err := c.sendRestoredSlotContinuation("[system] The resumed session rejected your previous turn. Continue the interrupted task from the restored state without repeating completed actions."); err != nil {
+		return fmt.Errorf("slot 2b fallback continuation: %w", err)
+	}
+	c.reply = ""
 	return nil
 }
 
@@ -374,6 +560,15 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	// Attempt Path 2a when the backend implements accountSlotContinuity.
 	if rec.SessionID != "" {
 		if ok, err := c.trySlot2aSwitch(rec, target, admitCur); ok && err == nil {
+			// An explicit user "Switch Now" supersedes any unrelated queued slot.
+			if c.record().PendingAccountSlotID != "" {
+				c.update(func(r *Record) {
+					r.PendingAccountSlotID = ""
+					r.advanceAccountSlotStamp(admitCur.rev)
+				})
+				c.changed(false)
+				c.watched()
+			}
 			return wsdashboard.AccountSlotSwitchResult{
 				ConversationID: rec.ReplyID,
 				AccountSlotID:  target,
@@ -386,12 +581,16 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	// retireCompactionProcess and startLead/startWorker.
 	prevPending := rec.PendingAccountSlotID
 	prevStamp := cloneAccountSlotStamp(rec.AccountSlotStamp)
-	c.update(func(r *Record) { r.PendingAccountSlotID = target })
+	c.update(func(r *Record) {
+		r.PendingAccountSlotID = target
+		r.advanceAccountSlotStamp(0)
+	})
 	req := &compactRequest{
 		resume:          false,
 		triggerPath:     "account_slot_2b",
 		lead:            emptyWorkerSummary(),
 		slotOverrideRev: admitCur.rev,
+		targetSlotID:    target,
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	if err != nil || !rotated {
@@ -425,7 +624,7 @@ func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (
 	}
 	srcHome := c.r.resolveAccountSlotHome(rec.Backend, rec.AccountSlotID)
 	dstHome := c.r.resolveAccountSlotHome(rec.Backend, target)
-	if err := c.r.slotAuthPreflight(rec.Backend, dstHome, sc); err != nil {
+	if err := c.r.slotTargetAuthPreflight(rec, target); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2a preflight failed (%v); falling back to 2b\n", rec.ReplyID, err)
 		return false, err
 	}
@@ -438,7 +637,7 @@ func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (
 	}
 	fresh := c.record()
 	fresh.AccountSlotID = storedAccountSlotID(target)
-	fresh.PendingAccountSlotID = ""
+	clearPendingAccountSlotIfApplied(&fresh, target)
 	start := c.startLead
 	if !fresh.Lead {
 		start = c.startWorker
@@ -449,11 +648,12 @@ func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (
 	}
 	c.accountSlotBoundaryPending = false
 	c.slot2aVerifyPending = true
+	c.slot2aVerifyGen++
 	c.slot2aFallbackRetried = false
 	c.commitHarnessSlotCursor(admitCur)
 	c.update(func(r *Record) {
 		r.AccountSlotID = storedAccountSlotID(target)
-		r.PendingAccountSlotID = ""
+		clearPendingAccountSlotIfApplied(r, target)
 		r.advanceAccountSlotStamp(admitCur.rev)
 	})
 	c.changed(false)
@@ -670,9 +870,17 @@ func (c *conv) reconcileAdoptedAccountSlot() {
 	hasProc := c.proc != nil
 	c.mu.Unlock()
 
-	if !applyAdoptedAccountSlotToRecord(&rec, target, true, !hasProc, harnessCur.rev) {
+	// Queue unauthenticated global targets for a later authenticated boundary;
+	// never bind them directly into a processless session's first launch.
+	allowDirect := !hasProc && rec.SessionID == ""
+	if allowDirect && wscred.NormalizeAccountSlotID(rec.AccountSlotID) != target {
+		allowDirect = c.r.slotTargetAuthPreflight(rec, target) == nil
+	}
+	changed := applyAdoptedAccountSlotToRecord(&rec, target, true, allowDirect, harnessCur.rev)
+	if !changed && harnessCur.rev <= rec.validAccountSlotRev() {
 		return
 	}
+	rec.advanceAccountSlotStamp(harnessCur.rev)
 	newSlot, newPending, newRev, newStamp := rec.AccountSlotID, rec.PendingAccountSlotID, rec.AccountSlotRev, cloneAccountSlotStamp(rec.AccountSlotStamp)
 	c.update(func(r *Record) {
 		r.AccountSlotID = newSlot
@@ -727,7 +935,11 @@ func (c *conv) applyQueuedAccountSlot(harness, target string, cur slotCursor) (q
 	// is running, direct-bind AccountSlotID instead of queueing a pending slot
 	// so the first ordinary turn launches directly on target (including across
 	// the post-publication unpark window).
-	changed := applyAdoptedAccountSlotToRecord(&rec, target, true, !hasProc, cur.rev)
+	allowDirect := !hasProc && rec.SessionID == ""
+	if allowDirect && curSlot != target {
+		allowDirect = c.r.slotTargetAuthPreflight(rec, target) == nil
+	}
+	changed := applyAdoptedAccountSlotToRecord(&rec, target, true, allowDirect, cur.rev)
 	if changed || cur.rev > curRev {
 		if !changed {
 			rec.advanceAccountSlotStamp(cur.rev)

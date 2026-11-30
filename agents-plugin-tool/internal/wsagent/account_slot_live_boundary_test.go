@@ -23,6 +23,7 @@ func TestQueueHarnessAccountSlotMidFanoutLiveBoundary(t *testing.T) {
 			dirs := map[string]string{}
 			for _, id := range []string{"slot-a", "slot-b"} {
 				dirs[id] = t.TempDir()
+				writeTestCodexAuth(t, dirs[id], "tok-"+id)
 				if _, err := reg.AddSlot(wscred.AccountSlot{ID: id, Harness: BackendCodex, ConfigDir: dirs[id]}); err != nil {
 					t.Fatal(err)
 				}
@@ -170,6 +171,7 @@ func TestAccountSlotCancelledSwitchPreservesConsumedBoundary(t *testing.T) {
 	for _, boundary := range []string{"clear", "compact", "cold_restart", "retire"} {
 		t.Run(boundary, func(t *testing.T) {
 			runner, backend, id, _, _ := setupSlotRegressionLead(t)
+			writeTestCodexAuth(t, runner.resolveAccountSlotHome(BackendCodex, "slot-b"), "tok-b")
 			// Use the implicit default as A, with a real native thread already
 			// alive there; B is the isolated slot supplied by the fixture.
 			reg := runner.opts.AccountSlots

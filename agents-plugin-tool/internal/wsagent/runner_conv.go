@@ -238,6 +238,7 @@ type conv struct {
 	// Account-slot boundary state (loop-owned, in-memory only).
 	accountSlotBoundaryPending bool
 	slot2aVerifyPending        bool
+	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
 	// deferRecordPersist suppresses disk record writes under wmu while an
 	// in-place harness switch launches the target process before atomic commit.
@@ -283,16 +284,21 @@ type conv struct {
 	// returns; pending -> firing commits the automatic continue instead.
 	modelWaitBackoffFence atomic.Uint32
 
-	// Hosted-lead quota continuation scheduler state (quota_continuation.go).
-	quotaC                 <-chan time.Time
-	quotaStop              func()
-	quotaUsageLimitAlerted bool
-	quotaUsageLimitHandled bool
-	quotaInjecting         bool
-	quotaPendingFire       bool
-	quotaCancelFence       atomic.Uint32
-	quotaInputGen          atomic.Uint64
-	quotaArmedInputGen     uint64
+	// Hosted-lead quota continuation scheduler state (quota_continuation.go)
+	// and automatic 429 slot failover state (account_slot_failover.go).
+	quotaC                  <-chan time.Time
+	quotaStop               func()
+	quotaUsageLimitAlerted  bool
+	quotaUsageLimitHandled  bool
+	quotaInjecting          bool
+	quotaPendingFire        bool
+	quotaCancelFence        atomic.Uint32
+	quotaInputGen           atomic.Uint64
+	quotaArmedInputGen      uint64
+	slotExhaustedUntil      map[string]int64
+	quotaFailoverSlot       string
+	quotaFailoverNotice     *wslive.Notice
+	quotaFailoverManualOnly bool
 	// Test-only hooks for quotaContinuationTimedOut race windows (nil in production).
 	onQuotaAfterFence func()
 	onQuotaBeforeSend func()

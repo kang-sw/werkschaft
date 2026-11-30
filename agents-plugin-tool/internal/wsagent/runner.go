@@ -248,6 +248,11 @@ type Options struct {
 	// (epoch ms) from daemon memory for (backend, model) when a usage-limit
 	// alert arrives with ResetsAt == 0. Must not perform disk or network I/O.
 	QuotaResetAt func(backend, model string) int64
+	// QuotaResetAtForSlot, when not nil, looks up a cached future quota reset
+	// time (epoch ms) from daemon memory scoped to a specific account slot
+	// (backend, slotID, model). Falls back to QuotaResetAt when nil. Must not
+	// perform disk or network I/O.
+	QuotaResetAtForSlot func(backend, slotID, model string) int64
 	// WhiteboardRevision, when not nil, reads the in-memory revision of the
 	// whiteboard a lead (working root, ws session key) already holds, 0 when
 	// none is held. A whiteboard-only lead's turn that leaves it unchanged yet

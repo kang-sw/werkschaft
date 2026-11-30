@@ -254,7 +254,8 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		harnessTarget, harnessCur := r.effectiveHarnessSlotTarget(rec.Backend)
 		initCur := maxSlotCursor(parkedCur, harnessCur)
 		if harnessTarget != "" && harnessCur.after(parkedCur) {
-			if applyAdoptedAccountSlotToRecord(&rec, harnessTarget, true, true, harnessCur.rev) {
+			allowDirect := rec.SessionID == "" && r.slotTargetAuthPreflight(rec, harnessTarget) == nil
+			if applyAdoptedAccountSlotToRecord(&rec, harnessTarget, true, allowDirect, harnessCur.rev) {
 				_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
 			}
 		}

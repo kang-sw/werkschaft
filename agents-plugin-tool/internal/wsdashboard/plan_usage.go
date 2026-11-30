@@ -112,7 +112,7 @@ type planUsageStore struct {
 	agySlotInit    bool
 	agyGen         uint64
 	agyProbeCancel context.CancelFunc
-	agyDefGroups   []planUsageEntry // default account's groups, parked while a named slot is active
+	agySlotGroups  map[string][]planUsageEntry // per-slot in-memory cached AgY groups (key: normalized slot id)
 	agyHist        planUsageHistoryMemo
 	agyDebounce    time.Duration
 	agyTimeout     time.Duration
@@ -171,6 +171,17 @@ func clonePlanUsageEntry(e planUsageEntry) planUsageEntry {
 		e.Windows = append([]planUsageWindow(nil), e.Windows...)
 	}
 	return e
+}
+
+func clonePlanUsageEntries(src []planUsageEntry) []planUsageEntry {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]planUsageEntry, len(src))
+	for i, e := range src {
+		out[i] = clonePlanUsageEntry(e)
+	}
+	return out
 }
 
 func slotStorageKey(k slotKey) string {
@@ -377,6 +388,7 @@ func (s *planUsageStore) invalidateSlots() {
 			}
 		}
 	}
+	s.pruneAgySlotsLocked(validSlots)
 	if switched {
 		s.saveLocked()
 	}
@@ -490,6 +502,7 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 			}
 			if groups := sanitizeAgyGroups(rawGroups); len(groups) > 0 {
 				s.agyGroups = groups
+				s.setAgySlotGroupsLocked(wscred.DefaultAccountSlotID, groups)
 				if canonical, err := json.Marshal(planUsageAgyFile{SchemaVersion: 1, Groups: groups}); err == nil {
 					s.agyLastSaved = canonical
 				}
@@ -874,14 +887,37 @@ func maxPlanReset(windows []planUsageWindow, now int64, minPercent float64) int6
 // quotaResetAt returns a cached future quota reset timestamp (epoch ms) from
 // daemon memory for (backend, model), or 0 when unavailable. Zero disk/network I/O.
 func (s *planUsageStore) quotaResetAt(backend, model string) int64 {
+	return s.quotaResetAtForSlot(backend, "", model)
+}
+
+// quotaResetAtForSlot returns a cached future quota reset timestamp (epoch ms)
+// from daemon memory scoped to (backend, slotID, model), or 0 when unavailable
+// or healthy. An empty slotID queries the active slot. Zero disk/network I/O.
+func (s *planUsageStore) quotaResetAtForSlot(backend, slotID, model string) int64 {
 	if s == nil || backend == "" {
 		return 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.nowTime().UnixMilli()
-	if at, ok := s.agyQuotaResetAtLocked(backend, model, now); ok {
+	slot := strings.TrimSpace(slotID)
+	if slot != "" {
+		slot = wscred.NormalizeAccountSlotID(slot)
+	}
+	if at, ok := s.agyQuotaResetAtForSlotLocked(backend, slot, model, now); ok {
 		return at
+	}
+	if slot != "" {
+		active := s.activeSlotForHarnessLocked(backend)
+		if active == "" {
+			active = wscred.DefaultAccountSlotID
+		}
+		if slot != active {
+			if snap, ok := s.slotSnapshots[slotKey{harness: backend, slotID: slot}]; ok {
+				return maxPlanReset(snap.Windows, now, 100)
+			}
+			return 0
+		}
 	}
 	for _, entry := range []planUsageEntry{s.claude, s.gpt} {
 		if entry.Harness == backend {

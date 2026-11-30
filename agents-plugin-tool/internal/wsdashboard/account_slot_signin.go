@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -136,6 +137,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		Label    string `json:"label"`
 		Mode     string `json:"mode"`
 		CopyOnly bool   `json:"copy_only"`
+		Activate bool   `json:"activate"`
 	}
 	if !accountBody(w, r, &body) {
 		return
@@ -271,14 +273,14 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	if body.CopyOnly {
 		openFn = nil
 	}
-	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, mode, env, slotDir, exe, args, openFn, releaseTempDeny)
+	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, body.Activate, mode, env, slotDir, exe, args, openFn, releaseTempDeny)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
 func (d *Daemon) runSlotSignIn(
 	ctx context.Context,
 	attempt, harness, slotID, label string,
-	labelFromEmail bool,
+	labelFromEmail, activate bool,
 	mode wscred.SlotLoginMode,
 	env []string,
 	slotDir, exe string,
@@ -450,6 +452,19 @@ func (d *Daemon) runSlotSignIn(
 		return
 	}
 	registered = true
+	activated := false
+	if activate {
+		if err := d.accountSlots.SetActive(harness, slotID); err == nil {
+			activated = true
+			if host, ok := d.agents.(AgentAccountSlotHost); ok {
+				_, _, _ = host.QueueHarnessAccountSlot(harness, slotID)
+			}
+			d.notifyPiRuntimeChanged()
+		}
+	}
+	if d.log != nil {
+		fmt.Fprintf(d.log, "dashboard: account slot sign-in completed harness=%s slot_id=%s label=%q activated=%v\n", harness, slotID, label, activated)
+	}
 	d.finishSlotSignIn(attempt, "succeeded", "")
 	d.accountChanged()
 }

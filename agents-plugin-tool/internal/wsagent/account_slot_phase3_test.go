@@ -290,6 +290,9 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 		if err := os.WriteFile(srcTranscript, []byte("{\"type\":\"user\",\"text\":\"from-slot-a\"}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(defaultClaude, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-default"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if slotBValidCreds {
 			if err := os.WriteFile(filepath.Join(slotBDir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-b"}}`), 0o600); err != nil {
 				t.Fatal(err)

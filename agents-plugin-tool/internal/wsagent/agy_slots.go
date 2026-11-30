@@ -20,7 +20,7 @@ func agySlotHome(spec StartSpec) string {
 	if spec.Ephemeral {
 		return ""
 	}
-	return strings.TrimSpace(spec.AccountConfigDir)
+	return wscred.StripWindowsExtendedPrefix(strings.TrimSpace(spec.AccountConfigDir))
 }
 
 // agyLaunchArgs is the full `agy acp` argv for spec after the resolver's
@@ -31,8 +31,8 @@ func agySlotHome(spec StartSpec) string {
 func agyLaunchArgs(pre []string, spec StartSpec) []string {
 	args := append(slices.Clone(pre), "acp")
 	if spec.Ephemeral {
-		if spec.ephemeralStateDir != "" {
-			args = append(args, "--gemini-dir", spec.ephemeralStateDir)
+		if dir := wscred.StripWindowsExtendedPrefix(strings.TrimSpace(spec.ephemeralStateDir)); dir != "" {
+			args = append(args, "--gemini-dir", dir)
 		}
 		return args
 	}
@@ -43,6 +43,7 @@ func agyLaunchArgs(pre []string, spec StartSpec) []string {
 // agySlotArgs returns the extra `agy acp` arguments binding a named account
 // slot: the slot's gemini dir. Empty slotHome adds nothing.
 func agySlotArgs(slotHome string) []string {
+	slotHome = wscred.StripWindowsExtendedPrefix(strings.TrimSpace(slotHome))
 	if slotHome == "" {
 		return nil
 	}

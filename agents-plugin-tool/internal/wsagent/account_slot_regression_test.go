@@ -687,6 +687,7 @@ func TestArchivedLeadSkippedByFanoutAndSyncsOnUnarchive(t *testing.T) {
 	slotBDir := filepath.Join(t.TempDir(), "claude-b")
 	_ = os.MkdirAll(slotADir, 0o700)
 	_ = os.MkdirAll(slotBDir, 0o700)
+	writeTestClaudeAuth(t, slotBDir, "tok-test")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(reg.Close)
 	_, _ = reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: BackendClaude, Label: "A", ConfigDir: slotADir})
@@ -826,7 +827,9 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotCDir := filepath.Join(t.TempDir(), "slot-c")
 		_ = os.MkdirAll(slotADir, 0o700)
+		writeTestClaudeAuth(t, slotADir, "tok-test")
 		_ = os.MkdirAll(slotCDir, 0o700)
+		writeTestClaudeAuth(t, slotCDir, "tok-test")
 		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 		t.Cleanup(reg.Close)
 
@@ -923,7 +926,9 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotCDir := filepath.Join(t.TempDir(), "slot-c")
 		_ = os.MkdirAll(slotADir, 0o700)
+		writeTestClaudeAuth(t, slotADir, "tok-test")
 		_ = os.MkdirAll(slotCDir, 0o700)
+		writeTestClaudeAuth(t, slotCDir, "tok-test")
 		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 		t.Cleanup(reg.Close)
 
@@ -1155,6 +1160,7 @@ func TestColdRestartDurableSlotOrdering(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotBDir := filepath.Join(t.TempDir(), "slot-b")
 		_ = os.MkdirAll(slotADir, 0o700)
+		writeTestClaudeAuth(t, slotADir, "tok-a")
 		_ = os.MkdirAll(slotBDir, 0o700)
 		regPath := filepath.Join(t.TempDir(), wscred.AccountSlotsFileName)
 		reg := wscred.NewAccountSlotRegistry(regPath)
@@ -1616,7 +1622,9 @@ func TestUnparkPostPublicationFanOutDirectBindsSessionlessChild(t *testing.T) {
 	slotADir := filepath.Join(t.TempDir(), "slot-a")
 	slotBDir := filepath.Join(t.TempDir(), "slot-b")
 	_ = os.MkdirAll(slotADir, 0o700)
+	writeTestClaudeAuth(t, slotADir, "tok-test")
 	_ = os.MkdirAll(slotBDir, 0o700)
+	writeTestClaudeAuth(t, slotBDir, "tok-test")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(reg.Close)
 
@@ -1967,6 +1975,10 @@ func TestDowngradeLegacyWriterSlotProvenance(t *testing.T) {
 				slotBDir := filepath.Join(t.TempDir(), "slot-b")
 				_ = os.MkdirAll(slotADir, 0o700)
 				_ = os.MkdirAll(slotBDir, 0o700)
+				writeTestClaudeAuth(t, slotADir, "tok-a")
+				writeTestClaudeAuth(t, slotBDir, "tok-b")
+				fixtureHome := t.TempDir()
+				writeTestClaudeAuth(t, filepath.Join(fixtureHome, ".claude"), "tok-default")
 				regPath := filepath.Join(t.TempDir(), wscred.AccountSlotsFileName)
 				reg := wscred.NewAccountSlotRegistry(regPath)
 				t.Cleanup(reg.Close)
@@ -1974,6 +1986,7 @@ func TestDowngradeLegacyWriterSlotProvenance(t *testing.T) {
 				h, _ := agentHarness(t, func(o *Options) {
 					o.ParkIdleChildren = true
 					o.AccountSlots = reg
+					o.ExplicitHome = fixtureHome
 				})
 				// Spawn a child after slot-a is active at rev=1 so child starts on slot-a (rev=1).
 				backend := BackendClaude

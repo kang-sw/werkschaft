@@ -96,6 +96,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			WorkerLog:                 true,
 			SingleHardCompactionSteer: true,
 			EphemeralIsolatedStateDir: true,
+			DefaultSlotUsesKeychain:   true,
 		},
 		// Native default mode asks before each run_command, and the daemon
 		// refuses it (agy 1.5.14 live probe: native auto and

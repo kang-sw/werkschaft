@@ -317,6 +317,9 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 		if err := os.MkdirAll(slotBDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(slotBDir, "auth.json"), []byte(`{"auth_mode":"chatgpt","tokens":{"access_token":"tok-slot-b","refresh_token":"ref"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 		t.Cleanup(reg.Close)
 		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendCodex, Label: "Slot B", ConfigDir: slotBDir}); err != nil {
@@ -489,6 +492,9 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 		home := t.TempDir()
 		slotBDir := filepath.Join(t.TempDir(), "codex-slot-b")
 		if err := os.MkdirAll(slotBDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(slotBDir, "auth.json"), []byte(`{"auth_mode":"chatgpt","tokens":{"access_token":"tok-slot-b","refresh_token":"ref"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
@@ -720,6 +726,7 @@ func TestQueueHarnessAccountSlotFanOut(t *testing.T) {
 	slotBDir := filepath.Join(t.TempDir(), "codex-b")
 	_ = os.MkdirAll(slotADir, 0o700)
 	_ = os.MkdirAll(slotBDir, 0o700)
+	writeTestCodexAuth(t, slotBDir, "tok-b")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(reg.Close)
 	_, _ = reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: BackendCodex, Label: "A", ConfigDir: slotADir})

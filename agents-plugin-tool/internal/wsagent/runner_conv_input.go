@@ -484,7 +484,7 @@ func (c *conv) kickInput() {
 	// A live holder can consume a pending slot on /clear or /compact while
 	// the newer registry generation's fan-out is still blocked elsewhere.
 	c.reconcileAdoptedAccountSlot()
-	if c.proc == nil && !(!durable && c.hasPendingAccountSlot() && c.frontBoundaryCommandPending(held)) {
+	if c.proc == nil && !(!durable && c.frontBoundaryCommandPending(held) && c.authenticatedPendingAccountSlot("boundary") != "") {
 		if c.rec.Lead && c.rec.HolderID != "" && !c.r.scanDone() {
 			// The holder the record names may still run unseen: the start
 			// waits for the first scan (holdersScanned kicks again), since
@@ -612,7 +612,7 @@ func (c *conv) kickInput() {
 	// The sticky whiteboard-only state this turn's user input leaves; a turn
 	// woken by mail, reports or a notice keeps it as it was.
 	whiteboard := c.setWhiteboardOnly(whiteboardOnlyAfter(c.rec.WhiteboardOnly, inputs))
-	if !durable && cmd != nil && cmd.Name == "clear" && c.hasPendingAccountSlot() {
+	if !durable && cmd != nil && cmd.Name == "clear" && c.authenticatedPendingAccountSlot("clear") != "" {
 		// Intercept /clear before it reaches RunCommand (which codex does not
 		// support and claude would execute on the existing process), forcing a
 		// cold teardown + pending account slot commit + fresh respawn (D6).
@@ -648,7 +648,7 @@ func (c *conv) kickInput() {
 			}
 			return
 		}
-		if c.hasPendingAccountSlot() {
+		if c.authenticatedPendingAccountSlot("compact") != "" {
 			// Native compaction mode with a queued account slot switch: route
 			// through compactIdle so c.proc reuse is blocked and a cold restart
 			// commits the pending slot (D6).

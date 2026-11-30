@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -214,9 +215,37 @@ func (c *conv) cancelQuotaContinuation(quiet bool) {
 	c.changed(quiet)
 }
 
-// handleUsageLimitAlert updates QuotaContinuation state on a live hosted-lead
-// NoticeUsageLimit alert. Runs in the loop before syncHost.
+// quotaResetAt returns a cached future quota reset timestamp (epoch ms) from
+// daemon memory scoped to (backend, slotID, model), falling back to
+// Options.QuotaResetAt when QuotaResetAtForSlot is nil. Zero disk/network I/O.
+func (r *Runner) quotaResetAt(backend, slotID, model string) int64 {
+	if r == nil || backend == "" {
+		return 0
+	}
+	if r.opts.QuotaResetAtForSlot != nil {
+		return r.opts.QuotaResetAtForSlot(backend, wscred.NormalizeAccountSlotID(slotID), model)
+	}
+	if r.opts.QuotaResetAt != nil {
+		return r.opts.QuotaResetAt(backend, model)
+	}
+	return 0
+}
+
+// handleUsageLimitAlert first checks for a healthy authenticated alternate
+// account slot on the same harness to fail over automatically (429 failover).
+// When none is available, it falls back to updating hosted-lead
+// QuotaContinuation state. Runs in the loop before syncHost.
 func (c *conv) handleUsageLimitAlert(n wslive.Notice, manualOnly bool) {
+	if c.closed || c.hidden || c.isForeign() {
+		return
+	}
+	if c.tryStageQuotaSlotFailover(n, manualOnly) {
+		return
+	}
+	c.scheduleQuotaContinuationAfterAlert(n, manualOnly)
+}
+
+func (c *conv) scheduleQuotaContinuationAfterAlert(n wslive.Notice, manualOnly bool) {
 	if !c.rec.Lead || c.closed || c.hidden || c.isForeign() {
 		return
 	}
@@ -318,8 +347,8 @@ func (c *conv) scheduleQuotaContinuationManual() error {
 	}
 	now := c.r.opts.Now()
 	resetsAt := c.failure.ResetsAt
-	if resetsAt <= 0 && c.r.opts.QuotaResetAt != nil {
-		if at := c.r.opts.QuotaResetAt(c.rec.Backend, c.rec.Model); at > now.UnixMilli() {
+	if resetsAt <= 0 {
+		if at := c.r.quotaResetAt(c.rec.Backend, c.rec.AccountSlotID, c.rec.Model); at > now.UnixMilli() {
 			resetsAt = at
 		}
 	}

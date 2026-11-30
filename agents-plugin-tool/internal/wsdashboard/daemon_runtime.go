@@ -145,6 +145,16 @@ func (d *Daemon) QuotaResetAt(backend, model string) int64 {
 	return d.planUsage.quotaResetAt(backend, model)
 }
 
+// QuotaResetAtForSlot returns a cached future quota reset timestamp (epoch ms)
+// scoped to (backend, slotID, model) from the daemon's in-memory plan usage
+// store, or 0 when unavailable or healthy. Zero disk/network I/O.
+func (d *Daemon) QuotaResetAtForSlot(backend, slotID, model string) int64 {
+	if d == nil || d.planUsage == nil {
+		return 0
+	}
+	return d.planUsage.quotaResetAtForSlot(backend, slotID, model)
+}
+
 // agyActivity exposes completion of the lock-taking handoff to package tests.
 func (d *Daemon) agyActivity(done chan<- struct{}) {
 	if d.planUsage == nil {

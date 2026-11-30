@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -193,6 +194,7 @@ type compactRequest struct {
 	lead            *wscompact.LeadSummary
 	target          *harnessTarget
 	slotOverrideRev uint64
+	targetSlotID    string
 }
 
 // recordWorkerInstruction persists a worker's bounded original prompt and
@@ -862,7 +864,7 @@ func (c *conv) compactIdle() bool {
 	}
 	if c.accountSlotBoundaryPending {
 		c.accountSlotBoundaryPending = false
-		if c.hasPendingAccountSlot() && !c.r.durableProcess(c.rec.Backend) {
+		if !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_boundary") != "" {
 			if !c.rec.Lead && !c.compactResume {
 				if err := c.retireAndCommitPendingSlot(); err != nil {
 					c.setStatus(func() { c.lastErr = "account slot switch: " + err.Error() })
@@ -893,7 +895,7 @@ func (c *conv) compactIdle() bool {
 			}
 			defer release()
 		}
-		pendingAccountSwitch := !c.r.durableProcess(c.rec.Backend) && c.hasPendingAccountSlot()
+		pendingAccountSwitch := !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact") != ""
 		if c.proc == nil && !pendingAccountSwitch {
 			c.compactPending = nil
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
@@ -951,7 +953,7 @@ func (c *conv) compactIdle() bool {
 		}
 		c.compactOrigin = trigger
 		_, acceptsSummary := c.proc.(leadSummaryCompactor)
-		if req.lead != nil && !acceptsSummary {
+		if req.lead != nil && (!acceptsSummary || pendingAccountSwitch) {
 			rotated, err := c.rotateExternalSession(req, trigger)
 			if checkout, ok := releasedInput(err); ok {
 				req.err = err
@@ -1405,17 +1407,28 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		// Rotation may spend time retiring the holder. Refresh a global
 		// pending choice immediately before consuming it; explicit SwitchNow
 		// keeps its admission cursor and commits that choice only on success.
-		if req.target == nil && req.triggerPath != "account_slot_2b" {
+		if req.target == nil && req.targetSlotID == "" && req.triggerPath != "account_slot_2b" {
 			c.reconcileAdoptedAccountSlot()
 		}
 		fresh := c.record()
 		fresh.SessionID, fresh.SessionFile = "", ""
 		pendingSlot := ""
 		if req.target == nil {
-			pendingSlot = c.pendingAccountSlot()
+			if req.targetSlotID != "" {
+				pendingSlot = wscred.NormalizeAccountSlotID(req.targetSlotID)
+			} else if req.triggerPath == "account_slot_2b" {
+				pendingSlot = c.pendingAccountSlot()
+			} else {
+				pendingSlot = c.authenticatedPendingAccountSlot("rotate")
+			}
 			if pendingSlot != "" {
+				if req.triggerPath != "account_slot_2b" {
+					if err := c.r.slotTargetAuthPreflight(fresh, pendingSlot); err != nil {
+						return fmt.Errorf("account slot rotation target: %w", err)
+					}
+				}
 				fresh.AccountSlotID = storedAccountSlotID(pendingSlot)
-				fresh.PendingAccountSlotID = ""
+				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
 			}
 		}
 		start := c.startLead
@@ -1492,7 +1505,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 				rec.SessionID, rec.SessionFile = "", ""
 				if pendingSlot != "" {
 					rec.AccountSlotID = storedAccountSlotID(pendingSlot)
-					rec.PendingAccountSlotID = ""
+					clearPendingAccountSlotIfApplied(rec, pendingSlot)
 					rec.advanceAccountSlotStamp(req.slotOverrideRev)
 				} else if req.slotOverrideRev > rec.validAccountSlotRev() {
 					rec.advanceAccountSlotStamp(req.slotOverrideRev)
@@ -1991,7 +2004,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
 		}
-		if !c.compactRotated && !c.replaying && !c.r.durableProcess(c.rec.Backend) && c.hasPendingAccountSlot() {
+		if !c.compactRotated && !c.replaying && !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_end") != "" {
 			// Never tear down mid-turn during native auto-compaction; defer the
 			// cold-restart commit until endTurn -> compactIdle() (D6).
 			c.accountSlotBoundaryPending = true

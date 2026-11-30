@@ -26,6 +26,7 @@ func downgradeRecoveryAddSlot(t *testing.T, reg *wscred.AccountSlotRegistry, id 
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	writeTestClaudeAuth(t, dir, "tok-"+id)
 	if _, err := reg.AddSlot(wscred.AccountSlot{ID: id, Harness: BackendClaude, ConfigDir: dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +64,8 @@ func TestAccountSlotTwoDowngradeRecoveryRoundTrips(t *testing.T) {
 		t.Fatalf("first upgrade = %s@%d", id, rev)
 	}
 	h := newLeadHarness(t)
+	h.opts.ExplicitHome = t.TempDir()
+	writeTestClaudeAuth(t, filepath.Join(h.opts.ExplicitHome, ".claude"), "tok-default")
 	h.opts.AccountSlots = reg2
 	h.start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
