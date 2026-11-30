@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 725548bf51f1a7f4
 sage-review-completeness-reviewed: 725548bf51f1a7f4
+completed: 2026-12-01
 ---
 # Batch child spawning and a consumption-filtered collection barrier
 
@@ -103,8 +104,76 @@ Implement RAM collection ownership, launch-time enrollment/sealing, terminal gen
 
 Verification: remotely on w5090 run focused go test -race for Runner, mailbox, and collection delivery. Exercise fast completion during enrollment; multiple intermediate mails then terminal notices; unrelated inputs while collecting; any_mail per-member satisfaction (first mail, completion notice, or terminal without mail) and normal delivery of post-release member mail; failed/interrupted/closed members; successful quota continuation; later follow-up generations; simultaneous timeout/release/completion; duplicate report callbacks and startup PendingReports retries; a terminal member whose report is still held by its own children (1933); explicit `mailbox.recv` and conversation-parent wait during an active collection (1934); member mail and completion correlation through the side index, with no label parsing, plus the documented second-key limitation (1932); a member report handed off past the parent by exhaustion routing (1933). With a timeout shorter than a deliberately slow enrollment, assert no release before the seal and that expiry fires no earlier than the full `timeout_sec` after the seal (1938). An admission-start timer would fail this check. Assert at most one release wakeup, and zero when nothing is held (1939), no premature delivery via shared wakes/polling or either report path, no losses/duplicate collection release, and fail-open restart with unchanged durable envelopes. Confirm compaction summaries carry the fields listed in Decisions with accurate pending state, and count zero additional file operations. Public MCP exposure waits for Phase 2.
 
+### Result (a1be0c3d3) - 2026-12-01
+
+- The Runner enrolls successful launches before sealing. It tracks terminal
+  generations and published output separately from upward report holds. Queue
+  slots and ReportIDs correlate output through authenticated sender identity.
+  Automatic consumption filters held entries in place. Explicit pulls still
+  consume their entries, and a daemon restart makes existing entries eligible
+  for ordinary delivery. Compaction shows the active collection, deadline,
+  member state, and held count.
+- Independent lite review found four Critical and four Important findings.
+  `5bd870554` preserves held mail under queue pressure and queued completion
+  reports through child close, filters the named-inbox hook, and limits the
+  quota routing exception to active collections. It also strengthens the
+  wake-count, live enrollment, deferred report, quota, compaction, and
+  compatibility fixtures. `2fab65371` exercises manual release before a
+  collected exhaustion report routes to a hosted lead and verifies legacy
+  parking without an immediate turn or lead report.
+- Local Darwin arm64 `-race` coverage passed for the collection and mailbox
+  tests. It covers seal-start timeout and early publication, concurrent
+  manual release, expiry and completion, any-mail satisfaction and the
+  render-key bypass, explicit pulls, deferred reports, quota retry and
+  handoff, compaction summaries, and restart. The release test counts wake
+  requests before hub coalescing. A populated release requests one parent
+  wakeup, and a release with no held entries requests zero.
+- File-operation accounting by code path shows zero additional file touches
+  for registration, filtering, timers, release, and summary reads. The
+  enqueue, claim, and pending-report writes use their existing durable
+  paths. Collection state and correlation stay in RAM under T0. No
+  system-wide tracing was used.
+
 ### Phase 2: Batch/release MCP surfaces and workflow guidance
 
 Depends on Phase 1. At public landing, use the merged `agent.spawn_playbook` validator/parser and the existing `agent.spawn` validator/parser with the key-presence dispatch above. Expose both batch tools through local and worker-forwarded paths with parent authorization. Return ordered per-item results. Enroll successful children, preserve live siblings on errors, and close an empty collection when all launches fail.
 
 Verify on w5090 with focused MCP integration tests under `go test -race`. Exercise local and forwarded mixed batches with plain spawn, default/elevated playbook sizes, invalid playbook values and incompatible fields, item-level `session_key`/`format` refused on both branches, successful and denied siblings, width saturation, invalid worktrees/authority, all failures, empty `agents`, omitted `collect`, fast children, and manual release. Verify legacy single spawns, equal not-found errors for unknown/foreign/released IDs, and both new schemas on ws-lead, wsflow-lead and forwarding-worker under `TestListedToolSchemasFitByteCap`. Exercise pre-feature fallback for both item types and stale forwarding-target refusal. Assert that only the typed capability miss (1931) triggers fallback, and that other refusals and transport failures do not. Update applicable workflow guidance and wsflow mirrors, including the `any_mail`/timeout steer for interactive children, and run mirror and contract tests. Record lead-call and wakeup counts and file operations. An N-child collection takes one spawn call and, when its release has held entries, one parent wakeup (zero when nothing is held, per (1939)), with zero additional file operations.
+
+### Result (a1be0c3d3) - 2026-12-01
+
+- `agent.spawn_batch` dispatches by playbook key presence into the merged
+  standalone validators and admission paths. It returns ordered per-item
+  results and an optional collection owned by the caller. An N-child batch
+  uses one lead spawn call. Local and forwarded `agent.collection_release`
+  enforce parent ownership and use the Runner's delivery path.
+- Local Darwin arm64 `-race` coverage passed for mixed local and
+  worker-forwarded batches, per-item validation and admission, width and
+  failure cases, legacy standalone calls, and release. The fallback tests
+  exercised standalone playbook spawn and explicit render followed by plain
+  spawn on older targets. Only a definitive capability miss permits
+  fallback. Tests preserve other refusals and transport errors without a
+  replay.
+- The listed batch and release definitions are 915 and 350 bytes for ws and
+  wsflow leads and 943 and 378 bytes for forwarding workers. All fit the
+  1,450-byte cap. Updated hosted guidance steers interactive children to
+  any-mail or an explicit timeout. The wsflow package tests passed with
+  two skips. Resource mirrors, package contract checks, wording goldens,
+  native `go vet ./...`, and `GOOS=windows go vet ./...` passed.
+- The execution instruction moved Go verification to local Darwin arm64.
+  A focused `-race` comparison with an untouched `48c250291d` archive
+  reproduced all six `TestCommonCodeHasNoHarnessNameBranch` diagnostics
+  in the usage token matrix and all 24
+  `TestTicketDesignReviewExplorationBindings` subtest failures. The same
+  three expected phrases were missing eight times each on both trees.
+  The broader local Go run also reported CLI inventory and dashboard
+  failures. Focused tests on both trees reproduced the four extra
+  `memo.*` tools and the two missing `sessionActive` fixture references.
+- The full `go test -race -count=1 -timeout 30m ./internal/wsagent/...
+  ./internal/wsmailbox/... ./internal/mcp/...` comparison found zero
+  branch-only failures and no race reports on either tree. Mailbox
+  passed on both. Runner and MCP reproduced the 30 matching baseline
+  diagnostics above. The base also failed
+  `TestPiRPCProtocolRoundTripAndControls` with `dialogCancel=false`.
+  The branch passed that case. Closure proceeds under the lead's
+  authorization for verified baseline failures.
