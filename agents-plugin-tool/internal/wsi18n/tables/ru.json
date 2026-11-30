@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "Предпочитать диаграммы",
+  "js.settings.key.workflow.prefer_diagram.description": "Предпочитать краткие диаграммы и компактные сравнительные таблицы для объяснений на доске. По умолчанию выключено.",
   "agent.background": "фон",
   "agent.context": "контекст: {0} токенов",
   "agent.deleted": "удалён",

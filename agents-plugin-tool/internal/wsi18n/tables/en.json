@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "Prefer diagrams",
+  "js.settings.key.workflow.prefer_diagram.description": "Prefer concise diagrams and compact comparison tables for whiteboard explanations. Off by default.",
   "agent.background": "background",
   "agent.context": "context: {0} tokens",
   "agent.deleted": "deleted",

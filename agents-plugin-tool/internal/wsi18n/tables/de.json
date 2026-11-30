@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "Diagramme bevorzugen",
+  "js.settings.key.workflow.prefer_diagram.description": "Für Erklärungen auf dem Whiteboard kurze Diagramme und kompakte Vergleichstabellen bevorzugen. Standardmäßig ausgeschaltet.",
   "agent.background": "Hintergrund",
   "agent.context": "Kontext: {0} Tokens",
   "agent.deleted": "gelöscht",

@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "Preferir diagramas",
+  "js.settings.key.workflow.prefer_diagram.description": "Priorizar diagramas concisos y tablas comparativas compactas en las explicaciones de la pizarra. Desactivado por defecto.",
   "agent.background": "segundo plano",
   "agent.context": "contexto: {0} tokens",
   "agent.deleted": "eliminado",
