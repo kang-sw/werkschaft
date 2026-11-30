@@ -152,6 +152,8 @@
     }
   }
   function agClearLoading() {
+    agAwaitingBoot = false;
+    if (sbadge) sbadge.disabled = false;
     if (!agisland || agisland.getAttribute("data-mode") !== "loading") return;
     if (agpop && !agpop.hidden) { agOpen(true); return; }
     var nextHidden = !agSeen;

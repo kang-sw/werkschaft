@@ -543,6 +543,17 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.equal(island.getAttribute('data-mode'), 'idle');
   assert.equal(sbadge.querySelector('.slabel').textContent, '0');
 
+  function assertTerminalUnlocked() {
+    assert.equal(sbadge.disabled, false);
+    assert.equal(ctx.agAwaitingBoot, false);
+    assert.equal(pop.hidden, true, 'terminal cleanup does not open retained tree');
+    const before = materializations;
+    ctx.agOpen(true);
+    assert.equal(pop.hidden, false, 'direct opens are unlocked');
+    assert.equal(materializations, before + 1);
+    ctx.agOpen(false);
+  }
+
   // 3a. swapSession failed /fragment fetch exits loading cleanly before location.replace
   ctx.agSwapped();
   ctx.swapSession({ rid: 'D', path: '/s/D' });
@@ -554,6 +565,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.notEqual(island.getAttribute('data-mode'), 'loading', 'failed /fragment fetch clears loading mode');
   assert.equal(island.hidden, true);
   assert.equal(replaced.at(-1), 'replace:/s/D');
+  assertTerminalUnlocked();
 
   // 3b. swapSession cancel (!m.rid) exits loading cleanly
   ctx.swapSession({ rid: 'E', path: '/s/E' });
@@ -563,6 +575,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   ctx.swapSession({ rid: '' });
   assert.notEqual(island.getAttribute('data-mode'), 'loading', 'cancelled swap exits loading mode');
   assert.equal(reloaded, 1);
+  assertTerminalUnlocked();
   canceledFetch.reject(new Error('aborted'));
   await new Promise(r => setImmediate(r));
 
@@ -577,6 +590,13 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   f1.reject(new Error('AbortError'));
   await new Promise(r => setImmediate(r));
   assert.equal(island.getAttribute('data-mode'), 'loading', 'aborted old swap does not clobber newer loading state');
+  assert.equal(sbadge.disabled, true);
+  assert.equal(ctx.agAwaitingBoot, true);
+  const beforeOpen = materializations;
+  ctx.agOpen(true);
+  assert.equal(materializations, beforeOpen);
+  assert.equal(pop.hidden, true);
+  assert.equal(island.getAttribute('data-mode'), 'loading');
   f2.resolve({ ok: true, status: 200, json: async () => ({ v: 1, kind: 'live-full', boot: { rid: 'F2', title: 'F2' }, _roots: [{ id: 'f2', label: 'zeta', harness: 'agy', state: 'thinking' }] }) });
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
   assert.equal(island.getAttribute('data-mode'), 'compact');
