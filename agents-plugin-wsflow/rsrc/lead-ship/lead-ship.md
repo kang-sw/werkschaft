@@ -28,7 +28,8 @@ you and the user; a `ship-handler` worker runs the mechanical steps.
 ## Release gate
 
 Runs when the project's `AGENTS.md` `### Review Policy` declares
-`release-boundary: present`; otherwise go to **Execute**.
+`release-boundary: present`; otherwise go to **Execute**. Resolve the
+review-track tip to the candidate SHA before starting a review.
 
 1. Follow-ups, before any review:
    `{{.McpNamespace}}/git.followups(category: "review", min_level: "minor",
@@ -50,25 +51,26 @@ Runs when the project's `AGENTS.md` `### Review Policy` declares
    - bootstrap → `review.marker(bootstrap: true)` accepts it as unreviewed;
      proceed.
    - review → ask for an explicit base, then
-     `{{.SkillNamespace}}:lead-review` over `range: <base>..HEAD`; its
-     outcome proceeds or stops as in step 4.
+     `{{.SkillNamespace}}:lead-review` in release-gate mode over
+     `<base>..<candidate SHA>`.
    - neither → stop.
-4. `found: true` → `git rev-list --count <frontier-head>..HEAD`:
-   - `0` → proceed.
-   - otherwise → `{{.SkillNamespace}}:lead-review` over `range:
-     <frontier-head>..HEAD`. Outcome `clear` → proceed; anything else → stop
-     for the user's explicit override, recommending against it.
-5. Cut-point release → this step replaces the outcome of steps 3 and 4:
-   - The gate ran a review → only a `pass` or `concern` stamp that review
-     wrote clears a cut point (its empty-ledger `bootstrap` seed does not).
-     The cut point is that stamp's head, or the cleared-prefix stamp's head
-     when the review wrote one. No such stamp → stop for the user's override
-     as in step 4.
-   - Step-4 count `0` → no review; the cut point is the frontier head.
-   - Cut point not an ancestor of the release target → proceed, even with a
-     blocked remainder above it. Otherwise → stop; nothing is newly cleared.
-   - A user override → the cut point is the review-track tip at override
-     time; the step-3 bootstrap counts as an override.
+4. Before relying on an existing `concern` within the proposed release,
+   check its recorded dispositions and known findings, including concerns
+   preceding a later clearing stamp. Ask once about any unclear release
+   disposition. Keep affected commits ineligible while findings remain
+   unresolved, even if the ledger frontier has advanced past them.
+   With a usable frontier, review any remaining range from the frontier head
+   to the candidate SHA in release-gate mode. An empty range uses the frontier
+   as the eligible cut. If review finds no later cut, retain the usable frontier
+   as an earlier option.
+5. Consume the terminal review result: reviewed SHA, eligible cut SHA, and
+   open finding IDs. Pin the eligible SHA. A full cut clears the candidate.
+   For a cut-point release, the cut must advance the release target. An
+   earlier eligible cut requires the configured cut-point flow. At a blocked stop,
+   present the eligible earlier cut, if any, a revised repair scope for
+   explicit approval, or a hold. Keep any explicit gate override separate
+   from the verdict and pin the review-track tip at override time. An
+   explicit step-3 bootstrap uses that same override path.
 6. The gate calls no `review.stamp`. The marker moves only through the step-3
    bootstrap and lead-review; any other override leaves it where it was.
 
@@ -79,24 +81,23 @@ Runs when the project's `AGENTS.md` `### Review Policy` declares
 
    ```text
    Read <rendered-path> as your system prompt.
-   Config: <path>. Cut point: <sha> | none. Resolves: <follow-up ids> | none.
+   Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.
+   Resolves: <follow-up ids> | none.
    ```
 
    It runs the config's steps in the config's order and returns version,
    tag, and each command's full output. `blocked` on a step that needs a
    capability only you hold, such as a lead-only tool → run that step, send
    its output to the same agent, and it continues from there.
-2. Confirm with the user: version, tag, publish targets; for a cut-point
-   release, the cut point and the release branch. Wait for explicit
-   approval.
-3. Publish per the config:
-   - A step that promotes one branch into another → pin the head the gate
-     cleared and re-check the source branch tip right before the merge;
-     moved → abort and re-run the gate over the delta.
-   - The cleared head is the tip after the gate's own lead-review returns,
-     its ledger commit included.
-   - Gate not applied → nothing to re-check.
-   - Cut-point release → no re-check; run the config's Promote step.
+2. For a gated release, compare the prepared head with the pinned SHA. Review
+   any post-cut source or behavior delta, including integration conflict
+   resolutions, before declaring the publish SHA. Confirm the version, tag,
+   publish targets and SHA with the user, plus the cut and release branch
+   for a cut-point release. Wait for explicit approval.
+3. Publish per the config. Re-check the prepared source branch tip right
+   before promotion. If it moved, stop and review the delta and obtain
+   approval for the new publish SHA. For a cut-point release use the
+   config's Promote step at the confirmed SHA.
 4. Push the tag when the config's `Tag` section asks; the step-2
    confirmation covers that push. Run the post-ship steps; a cut-point
    release runs the config's Merge back.

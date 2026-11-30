@@ -19,6 +19,15 @@ The supervisor complements `261130-feat-test-suite-lite-heavy-split`
 provides a runtime safety net and a preventive vaccine feedback loop. Capture
 is research only, for post-v0.54.1 exploration.
 
+### Layer 2: Lead / Topic-Cycle Supervisor
+
+Layer 1, the existing ticket scope, watches verification within one worker's
+turn. The v0.54.1 release gate spun through 20 repair rounds across worker
+turns and commits. Explore a Layer 2 supervisor that tracks repeated repair
+rounds on one topic, consecutive ETA extensions, and cumulative diff and
+scope growth across commits. Escalate to the owner early enough to revise
+the scope or hold before the cycle consumes hours.
+
 ## Confirmed Design Decisions (Owner, 2026-11-30)
 
 - `(1848)=b` — Lead-routed alert only. The lightweight lookout agent never
