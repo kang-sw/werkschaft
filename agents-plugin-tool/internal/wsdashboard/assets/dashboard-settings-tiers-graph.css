@@ -117,3 +117,8 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 
 .tr-card .tr-group-controls { margin-top: 10px; }
 .tr-card .tr-group-controls .tr-add-group { width: 100%; text-align: left; }
+
+.tr-card .term.harness .th { min-height: 20px; }
+.tr-card .term .tchips { margin-left: auto; flex-shrink: 0; }
+.tr-card .term .tchip { min-width: 16px; padding-inline: 2px; }
+.tr-card .term.harness .tn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

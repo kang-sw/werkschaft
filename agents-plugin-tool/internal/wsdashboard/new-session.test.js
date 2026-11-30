@@ -414,6 +414,30 @@ test('a named tier fills harness, model and effort; a hand edit returns to manua
   assert.equal('tier' in body, false, 'the launch carries no tier name');
 });
 
+test('the tier picker offers only the defined slots of a multi-tier bundle', () => {
+  const harnesses = [
+    { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }], efforts: ['low', 'medium', 'high'], permission_modes: ['read-only'] }
+  ];
+  // /support/choices expands defined slots into named tiers. Route's large slot is unset.
+  const tiers = [
+    { name: 'legacy', harness: 'codex', model: 'gpt-5' },
+    { name: 'route:small', harness: 'codex', model: 'gpt-5', effort: 'low' },
+    { name: 'route:medium', harness: 'codex', model: 'gpt-5', effort: 'medium' },
+    { name: 'route:xlarge', harness: 'codex', model: 'gpt-5', effort: 'high' }
+  ];
+  const { p, btn, tierList } = makeEnv({
+    tkFetch(path, opt, cb) {
+      assert.equal(path, '/support/choices');
+      cb(200, { harnesses, tiers });
+    }
+  });
+  p.open('root', 'name', btn);
+  assert.deepEqual(
+    tierList.children.map(option => [option.attrs['data-val'], option.attrs['aria-disabled'] === 'true']),
+    [['', false], ['legacy', false], ['route:small', false], ['route:medium', false], ['route:xlarge', false]]
+  );
+});
+
 test('a picked named tier keeps its off-catalog model and effort across a choices refresh, and goes manual when it vanishes', () => {
   const pending = [], posts = [];
   const hs = [
