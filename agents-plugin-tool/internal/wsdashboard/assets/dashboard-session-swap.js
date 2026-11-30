@@ -69,7 +69,10 @@
         }
         swapping = false;
         if (typeof agClearLoading === "function") agClearLoading();
-        Promise.resolve(restore).then(function () { location.reload(); }, function () { location.reload(); });
+        if (!restore) { location.reload(); return; }
+        var abortGen = gen;
+        var reload = function () { if (abortGen === swapGen) location.reload(); };
+        Promise.race([Promise.resolve(restore), new Promise(function (r) { setTimeout(r, 1500); })]).then(reload, reload);
       }
       return;
     }
