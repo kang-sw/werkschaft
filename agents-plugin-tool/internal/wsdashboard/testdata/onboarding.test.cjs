@@ -496,7 +496,7 @@ test("Companion explains itself and offers off/messenger/avatar; below avatar th
   assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "avatar");
   assert.equal(!!q(p, ".wob-tier[data-tier=avatar]"), false);
   assert.equal(q(p, ".wob-tier[data-tier=official]").hasAttribute("inert"), false, "avatar expands the official cast");
-  assert.equal(q(p, ".wob-tier[data-tier=byo]").hasAttribute("data-dim"), false, "and the upload");
+  assert.ok(q(p, ".wob-tier[data-tier=official]").querySelector(".wob-castcard[data-cast=byo]"), "and the upload beside it");
   assert.match(q(p, ".wob-tier[data-tier=enable]").text(), /vrm\.avatar_note/);
   assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "avatar without a pack is not done yet");
 
@@ -534,7 +534,7 @@ test("a framed Home's messenger confirmation asks the shell to open the Messenge
 const ON = { "GET /api/config/snapshot": snap([{ key: LEVEL, value: "avatar" }]) };
 const fetches = (p, url) => p.log.filter((c) => c.method === "POST" && c.url === url).map((c) => c.body);
 
-test("Official cast: an empty catalog gets an honest note and the male character is a placeholder", async () => {
+test("Official cast: an empty catalog gets an honest note beside the bring-your-own card", async () => {
   const p = open({ routes: Object.assign({ "POST /api/companion/sources/fetch": { listing: { source: "official", kind: "remote", official: true, packs: [], errors: [] } } }, ON) });
   await flush();
   const get = q(p, "[data-onboarding-official]");
@@ -550,11 +550,8 @@ test("Official cast: an empty catalog gets an honest note and the male character
   assert.equal(note.className, "wob-note", "not an error");
   assert.equal(note.textContent, "js.onboarding.vrm.official_empty");
   assert.equal(q(p, "[data-onboarding-official]").disabled, true);
-  const male = q(p, ".wob-castcard[data-cast=male]");
-  assert.equal(male.getAttribute("aria-disabled"), "true");
-  assert.equal(male.querySelector(".wob-pill").textContent, "js.onboarding.vrm.soon");
-  assert.equal(male.querySelector("button"), null, "nothing to press yet");
-  assert.ok(male.querySelector(".wob-sil[data-sil=male]"));
+  assert.deepEqual(qa(p, ".wob-castcard").map((c) => c.getAttribute("data-cast")), ["official", "byo"], "two cards, no placeholder");
+  assert.equal(q(p, "[data-onboarding-byo]").disabled, false, "your own .vrm still works");
 });
 
 test("Official cast installs the first official pack and turns the companion on with it", async () => {
@@ -570,6 +567,9 @@ test("Official cast installs the first official pack and turns the companion on 
   assert.deepEqual(fetches(p, "/api/companion/sources/install"), [{ source: "official", ids: ["wren"] }], "a hand-made directory is passed over");
   assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "wren" }, { scope: "global", key: LEVEL, value: "avatar" }]);
   assert.equal(q(p, ".wob-castcard[data-cast=official]").getAttribute("data-state"), "done");
+  assert.equal(q(p, "[data-onboarding-official]").textContent, "js.onboarding.vrm.in_use");
+  assert.equal(q(p, "[data-onboarding-official]").disabled, true);
+  assert.equal(q(p, "[data-onboarding-byo]").textContent, "js.onboarding.vrm.byo_apply");
   assert.match(q(p, "[data-onboarding-ready=avatar]").text(), /ready\|Wren/);
   assert.equal(q(p, ".wob-pack[data-pack=wren]").getAttribute("data-active"), "1");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
@@ -600,7 +600,7 @@ test("an official source failure shows its reason and leaves the button usable",
   assert.equal(NSv.installedPack({ listing: { packs: [{ id: "a", installed: true, error: "disk" }] } }, "a"), false);
 });
 
-test("Bring your own .vrm validates, imports a dropped file, keeps the highlight over children, and links Settings", async () => {
+test("Bring your own .vrm validates, imports a file dropped on its card, keeps the highlight over children, and links Settings", async () => {
   let packs = [], opened = "";
   const p = open({
     routes: Object.assign({
@@ -618,10 +618,10 @@ test("Bring your own .vrm validates, imports a dropped file, keeps the highlight
   api.handleFile({ name: "big.vrm", size: (32 << 20) + 1 });
   assert.match(q(p, ".wob-feedback").text(), /too_large/);
   const zone = q(p, "[data-onboarding-drop]");
-  assert.equal(zone.getAttribute("data-onboarding-drop"), "empty");
+  assert.equal(zone.getAttribute("data-cast"), "byo", "the bring-your-own card takes the drop");
   zone.dispatchEvent({ type: "dragover", dataTransfer: {} });
   assert.equal(zone.getAttribute("data-over"), "1");
-  zone.dispatchEvent({ type: "dragleave", relatedTarget: zone.querySelector(".wob-drop-text strong") });
+  zone.dispatchEvent({ type: "dragleave", relatedTarget: zone.querySelector(".wob-cast-title") });
   assert.equal(zone.getAttribute("data-over"), "1", "moving onto a child keeps the highlight");
   zone.dispatchEvent({ type: "dragleave", relatedTarget: null });
   assert.equal(zone.getAttribute("data-over"), null, "leaving the zone clears it");
@@ -637,9 +637,48 @@ test("Bring your own .vrm validates, imports a dropped file, keeps the highlight
   assert.match(q(p, "[data-onboarding-ready]").text(), /ready\|Alice/);
   assert.equal(q(p, ".wob-vrm").getAttribute("data-state"), "populated");
   assert.equal(qa(p, ".wob-pack").length, 1, "only VRM packs are listed");
-  assert.equal(q(p, "[data-onboarding-drop]").getAttribute("data-onboarding-drop"), "compact");
+  assert.equal(q(p, "[data-onboarding-byo]").textContent, "js.onboarding.vrm.in_use", "the card that put the pack in place says so");
   q(p, "[data-onboarding-settings=companion]").click();
   assert.equal(opened, "/settings?section=companion_avatars");
+});
+
+test("the bring-your-own card shows only at the avatar level and its picker finishes Companion", async () => {
+  let packs = [];
+  const p = open({ routes: {
+    "/api/companion/packs": () => ({ packs }),
+    "POST /api/companion/packs/import-vrm": () => { packs = [{ id: "mine", name: "Mine", renderer: "vrm" }]; return { id: "mine", name: "Mine" }; }
+  } });
+  await flush();
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "off");
+  assert.equal(!!q(p, "[data-onboarding-byo]"), false, "off: no upload card");
+  assert.equal(q(p, ".wob-tier[data-tier=avatar]").getAttribute("data-dim"), "1", "off: the avatar tier is one muted note");
+  q(p, "[data-onboarding-level=messenger]").click();
+  await flush();
+  assert.equal(!!q(p, "[data-onboarding-byo]"), false, "messenger: no upload card");
+  assert.equal(q(p, ".wob-tier[data-tier=avatar]").getAttribute("inert"), "");
+  q(p, "[data-onboarding-level=avatar]").click();
+  await flush();
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "the avatar level waits for a pack");
+  assert.equal(!!q(p, ".wob-installed"), false, "no installed packs, no quick-pick list");
+  const input = q(p, "[data-onboarding-file]");
+  assert.equal(input.accept, ".vrm");
+  let picks = 0;
+  input.addEventListener("click", () => { picks++; });
+  const apply = q(p, "[data-onboarding-byo]");
+  assert.equal(apply.textContent, "js.onboarding.vrm.byo_apply");
+  apply.click();
+  assert.equal(picks, 1, "the pill opens the file picker");
+  const file = { name: "Mine.vrm", size: 4096 };
+  input.files = [file];
+  input.dispatchEvent({ type: "change", target: input });
+  await flush();
+  const imp = p.log.find((c) => c.method === "POST" && c.url.startsWith("/api/companion/packs/import-vrm"));
+  assert.equal(imp.url, "/api/companion/packs/import-vrm?name=Mine&filename=Mine.vrm");
+  assert.equal(imp.opts.body, file);
+  assert.deepEqual(sets(p).slice(-2), [{ scope: "global", key: PACK, value: "mine" }, { scope: "global", key: LEVEL, value: "avatar" }], "the imported pack is activated");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  assert.equal(q(p, "[data-onboarding-byo]").textContent, "js.onboarding.vrm.in_use");
+  assert.equal(q(p, "[data-onboarding-official]").textContent, "js.onboarding.vrm.official_get", "the official card is not the one in use");
 });
 
 test("installed packs offer a quick pick", async () => {

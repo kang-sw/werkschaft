@@ -5,7 +5,7 @@
 // docked open on Home at 1440, 1024, and 1700 with a collapsed preference,
 // which stays stored, Ctrl+` included; Harnesses readiness; the Companion levels (off,
 // messenger finishing at once with its open-Messenger link, avatar with the
-// stubbed-empty official catalog, the coming-soon placeholder, bring your own); the
+// stubbed-empty official catalog, a real .vrm upload through the bring-your-own card); the
 // live tour over the real rail (title card, HUD Previous/Next, finish);
 // persisted completion; the viewport-fitted card with an internally scrolling
 // chapter body; a reload opening on the first step; and zero console errors. Waits are
@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { vrm1 } = require('./companion-zip-fixture.cjs');
 
 const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
@@ -220,12 +221,24 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await note.waitFor();
     assert.match(await note.textContent(), /publishing soon/i, 'an empty catalog gets the honest note');
     assert.equal(await home.locator('[data-onboarding-official]').isDisabled(), true);
-    assert.equal((await home.locator('.wob-castcard[data-cast="male"] .wob-pill').textContent()).trim(), 'Coming soon');
-    assert.equal(await home.locator('.wob-castcard[data-cast="male"] button').count(), 0);
-    assert.equal(await home.locator('[data-onboarding-drop="empty"]').isVisible(), true);
+    assert.deepEqual(await home.locator('.wob-castcard').evaluateAll(n => n.map(c => c.dataset.cast)), ['official', 'byo'], 'the official cast and your own .vrm, no placeholder');
     assert.equal(await home.locator('[data-onboarding-file]').getAttribute('accept'), '.vrm');
-    assert.equal(await home.locator('[data-onboarding-settings="companion"]').isVisible(), true);
+    assert.equal(await home.locator('[data-onboarding-settings="companion"]').count(), 0, 'no installed packs yet, no quick-pick list');
     assert.equal(await toc(home, 'vrm').getAttribute('data-status'), 'todo', 'avatar without a pack is not done');
+    // Bring your own: the pill opens the picker; the import activates the new pack.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), home.locator('[data-onboarding-byo]').click()]);
+    assert.equal(chooser.isMultiple(), false);
+    await chooser.setFiles({ name: 'Onboarding Mine.vrm', mimeType: 'model/gltf-binary', buffer: vrm1(5) });
+    await home.locator('[data-onboarding-byo]', { hasText: 'In use' }).waitFor();
+    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
+    assert.match(await home.locator('[data-onboarding-ready="avatar"]').textContent(), /Onboarding Mine/, 'the imported pack answers');
+    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '2 of 3 done');
+    assert.equal(await home.locator('.wob-pack[data-active]').count(), 1, 'the quick picks list the import as active');
+    assert.equal(await home.locator('[data-onboarding-settings="companion"]').isVisible(), true);
+    const cfg = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    const value = (k) => { const e = (cfg.entries || []).find(x => x.key === k); return e ? e.value : undefined; };
+    assert.equal(value('dashboard.companion_level'), 'avatar');
+    assert.ok(value('dashboard.companion_pack'), 'the uploaded pack is the active one');
     await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
     await shot(page, 'v2-step2-companion-dark.png', home);
 

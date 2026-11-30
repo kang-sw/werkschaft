@@ -5,16 +5,18 @@
 // leaves the step unfinished; messenger finishes it at once (no avatar needed)
 // with quick links to open the Messenger and pick a persona; avatar finishes
 // it once a VRM pack is picked. Below the avatar level the avatar tiers stay
-// one collapsed, dimmed, inert opt-in note. At the avatar level: (3) the
-// official cast: the official pack source (POST /api/companion/sources/fetch,
-// then /install with the picked ID, both {source: "official"}) checked only on
-// a click, with an honest note while the catalog is empty, and a male
-// character placeholder that is not out yet; (4) bring your own .vrm: the
-// installed VRM packs with a quick pick, a dropzone and file picker importing
-// the same way Settings does (POST /api/companion/packs/import-vrm, raw
-// model/gltf-binary body, 32 MB), and a link to the avatar settings. Picking
-// an avatar sets the avatar level with it and tells open pages through the
-// "ws-companion-packs" channel. The step never loads the companion brain.
+// one collapsed, dimmed, inert opt-in note. At the avatar level two cards
+// side by side: (3) the official cast, the official pack source (POST
+// /api/companion/sources/fetch, then /install with the picked ID, both
+// {source: "official"}) checked only on a click, with an honest note while the
+// catalog is empty; (4) bring your own .vrm, a file picker (the card also
+// takes a drop) importing the same way Settings does (POST
+// /api/companion/packs/import-vrm, raw model/gltf-binary body, 32 MB) and
+// activating the new pack. Each card reads "In use" once its pack is the
+// active one. Installed VRM packs follow as quick picks, with a link to the
+// avatar settings. Picking an avatar sets the avatar level with it and tells
+// open pages through the "ws-companion-packs" channel. The step never loads
+// the companion brain.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -95,7 +97,7 @@
 
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
-    var st = { disposed: false, loading: true, packs: [], active: "", level: "off", busy: false, feedback: null, ready: "", official: { state: "idle", text: "" } };
+    var st = { disposed: false, loading: true, packs: [], active: "", level: "off", busy: false, feedback: null, ready: "", official: { state: "idle", text: "" }, officialId: "", byoId: "" };
     var root = el("div", "wob-step wob-vrm");
     root.setAttribute("data-onboarding-step", "vrm");
     host.appendChild(root);
@@ -180,6 +182,7 @@
           if (st.disposed) return null;
           if (!w.ok) { st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") }; return null; }
           picked(pack.name || pack.id);
+          st.byoId = pack.id;
           return reloadPacks(pack);
         });
       }).then(function () {
@@ -223,6 +226,7 @@
             if (st.disposed) return null;
             if (!w.ok) { st.official = { state: "error", text: t("js.onboarding.vrm.save_failed") }; return null; }
             st.official = { state: "done", text: "" };
+            st.officialId = pick.id;
             picked(name);
             return reloadPacks({ id: pick.id, name: name });
           });
@@ -327,63 +331,55 @@
       s.appendChild(el("p", "wob-tier-note", t(st.level === "messenger" ? "js.onboarding.vrm.messenger_cast_note" : "js.onboarding.vrm.off_cast_note")));
       return s;
     }
-    function silhouette(kind) {
+    function tile(kind) {
       var sil = el("span", "wob-sil");
       sil.setAttribute("data-sil", kind);
       sil.setAttribute("aria-hidden", "true");
       return sil;
     }
-    function cast() {
-      var s = tier("official", "js.onboarding.vrm.tier_avatar", false);
-      tierPill(s, t("js.onboarding.vrm.avatar_active"));
-      var grid = el("div", "wob-cast");
-      var o = st.official;
-      var a = el("article", "wob-castcard");
-      a.setAttribute("data-cast", "official");
-      a.setAttribute("data-state", o.state);
-      a.appendChild(silhouette("official"));
-      var ab = el("div", "wob-cast-body");
-      ab.appendChild(el("strong", "wob-cast-title", t("js.onboarding.vrm.official_title")));
-      ab.appendChild(el("span", "wob-cast-text", t("js.onboarding.vrm.official_text")));
-      var get = button("wob-btn wob-primary wob-cast-btn", t("js.onboarding.vrm.official_get"), official);
-      get.setAttribute("data-onboarding-official", "1");
-      get.disabled = st.busy || o.state === "empty" || o.state === "done";
-      ab.appendChild(get);
-      a.appendChild(ab);
-      grid.appendChild(a);
-      var m = el("article", "wob-castcard");
-      m.setAttribute("data-cast", "male");
-      m.setAttribute("aria-disabled", "true");
-      m.appendChild(silhouette("male"));
-      var mb = el("div", "wob-cast-body");
-      var head = el("span", "wob-cast-head");
-      head.appendChild(el("strong", "wob-cast-title", t("js.onboarding.vrm.male_title")));
-      head.appendChild(el("span", "wob-pill", t("js.onboarding.vrm.soon")));
-      mb.appendChild(head);
-      mb.appendChild(el("span", "wob-cast-text", t("js.onboarding.vrm.male_text")));
-      m.appendChild(mb);
-      grid.appendChild(m);
-      s.appendChild(grid);
-      if (o.text) {
-        var n = el("p", o.state === "error" ? "wob-feedback" : "wob-note", o.text);
-        n.setAttribute("data-onboarding-official-note", o.state);
-        n.setAttribute("role", o.state === "error" ? "alert" : "status");
-        if (o.state === "error") n.setAttribute("data-kind", "err");
-        s.appendChild(n);
-      }
-      return s;
+    // inUse answers whether the pack a card put in place is still the active
+    // one at the avatar level.
+    function inUse(id) {
+      return st.level === "avatar" && !!id && st.active === id;
     }
-    function dropzone(compact) {
-      var z = el("div", "wob-drop" + (compact ? " wob-drop-compact" : ""));
-      z.setAttribute("data-onboarding-drop", compact ? "compact" : "empty");
-      z.setAttribute("role", "button");
-      z.tabIndex = 0;
-      z.setAttribute("aria-label", t("js.onboarding.vrm.choose"));
+    function castCard(kind, title, text) {
+      var a = el("article", "wob-castcard");
+      a.setAttribute("data-cast", kind);
+      a.appendChild(tile(kind));
+      var body = el("div", "wob-cast-body");
+      body.appendChild(el("strong", "wob-cast-title", title));
+      body.appendChild(el("span", "wob-cast-text", text));
+      a.appendChild(body);
+      return { card: a, body: body };
+    }
+    function castButton(on, label, run) {
+      var b = button("wob-btn " + (on ? "wob-ghost" : "wob-primary") + " wob-cast-btn", on ? t("js.onboarding.vrm.in_use") : label, run);
+      if (on) b.setAttribute("data-in-use", "1");
+      return b;
+    }
+    function officialCard() {
+      var o = st.official, on = inUse(st.officialId);
+      var c = castCard("official", t("js.onboarding.vrm.official_title"), t("js.onboarding.vrm.official_text"));
+      c.card.setAttribute("data-state", o.state);
+      var get = castButton(on, t("js.onboarding.vrm.official_get"), official);
+      get.setAttribute("data-onboarding-official", "1");
+      get.disabled = on || st.busy || o.state === "empty";
+      c.body.appendChild(get);
+      return c.card;
+    }
+    // byoCard picks a .vrm through a file input; a file dropped on the card
+    // imports the same way.
+    function byoCard() {
+      var on = inUse(st.byoId);
+      var c = castCard("byo", t("js.onboarding.vrm.tier_byo"), t("js.onboarding.vrm.byo_text"));
+      var z = c.card;
+      z.setAttribute("data-onboarding-drop", "card");
       if (st.busy) z.setAttribute("aria-busy", "true");
       var input = el("input", "wob-sr");
       input.type = "file";
       input.accept = ".vrm";
       input.tabIndex = -1;
+      input.setAttribute("aria-label", t("js.onboarding.vrm.choose"));
       input.setAttribute("data-onboarding-file", "1");
       input.addEventListener("change", function () {
         var f = input.files && input.files[0];
@@ -391,25 +387,17 @@
         if (f) handleFile(f);
       });
       z.appendChild(input);
-      var g = el("span", "wob-drop-glyph", "+");
-      g.setAttribute("aria-hidden", "true");
-      z.appendChild(g);
-      var txt = el("span", "wob-drop-text");
-      txt.appendChild(el("strong", "", t(compact ? "js.onboarding.vrm.add_another" : "js.onboarding.vrm.drop")));
-      txt.appendChild(el("span", "wob-drop-sub", t("js.onboarding.vrm.drop_sub")));
-      z.appendChild(txt);
-      var pick = function () { if (!st.busy) input.click(); };
-      z.addEventListener("click", function (e) { if (e.target !== input) pick(); });
-      z.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); }
-      });
+      var apply = castButton(on, t("js.onboarding.vrm.byo_apply"), function () { if (!st.busy) input.click(); });
+      apply.setAttribute("data-onboarding-byo", "1");
+      apply.disabled = st.busy;
+      c.body.appendChild(apply);
       z.addEventListener("dragover", function (e) {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
         z.setAttribute("data-over", "1");
       });
-      // Moving over the zone's own children fires dragleave on the zone; only
-      // leaving the zone itself clears the highlight.
+      // Moving over the card's own children fires dragleave on the card; only
+      // leaving the card itself clears the highlight.
       z.addEventListener("dragleave", function (e) {
         if (e && e.relatedTarget && z.contains(e.relatedTarget)) return;
         z.removeAttribute("data-over");
@@ -421,6 +409,23 @@
         if (f) handleFile(f);
       });
       return z;
+    }
+    function cast() {
+      var s = tier("official", "js.onboarding.vrm.tier_avatar", false);
+      tierPill(s, t("js.onboarding.vrm.avatar_active"));
+      var grid = el("div", "wob-cast");
+      grid.appendChild(officialCard());
+      grid.appendChild(byoCard());
+      s.appendChild(grid);
+      var o = st.official;
+      if (o.text) {
+        var n = el("p", o.state === "error" ? "wob-feedback" : "wob-note", o.text);
+        n.setAttribute("data-onboarding-official-note", o.state);
+        n.setAttribute("role", o.state === "error" ? "alert" : "status");
+        if (o.state === "error") n.setAttribute("data-kind", "err");
+        s.appendChild(n);
+      }
+      return s;
     }
     function packCard(p) {
       var on = st.level === "avatar" && st.active === p.id;
@@ -448,16 +453,15 @@
       c.appendChild(b);
       return c;
     }
-    function byo() {
-      var s = tier("byo", "js.onboarding.vrm.tier_byo", false);
-      s.appendChild(el("p", "wob-tier-text", t("js.onboarding.vrm.byo_text")));
-      if (st.packs.length) {
-        s.appendChild(el("p", "wob-sub", t("js.onboarding.vrm.packs")));
-        var list = el("div", "wob-packs");
-        st.packs.forEach(function (p) { list.appendChild(packCard(p)); });
-        s.appendChild(list);
-      }
-      s.appendChild(dropzone(st.packs.length > 0));
+    // installed lists the VRM packs already on disk as quick picks; with none
+    // the two cards above are the whole avatar tier.
+    function installed() {
+      var s = el("section", "wob-tier wob-installed");
+      s.setAttribute("data-tier", "installed");
+      s.appendChild(el("p", "wob-sub", t("js.onboarding.vrm.packs")));
+      var list = el("div", "wob-packs");
+      st.packs.forEach(function (p) { list.appendChild(packCard(p)); });
+      s.appendChild(list);
       var link = button("wob-link", t("js.onboarding.vrm.settings_link"), function () { ctx.openSettings("/settings?section=companion_avatars"); });
       link.setAttribute("data-onboarding-settings", "companion");
       var acts = el("div", "wob-step-acts");
@@ -482,7 +486,7 @@
       root.appendChild(choice());
       if (st.level === "avatar") {
         root.appendChild(cast());
-        root.appendChild(byo());
+        if (st.packs.length) root.appendChild(installed());
       } else {
         root.appendChild(optIn());
       }
