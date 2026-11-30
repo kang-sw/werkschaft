@@ -8,6 +8,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 const (
@@ -177,12 +180,19 @@ func (s *Store) runSearchQuery(ctx context.Context, ftsExpr, rawQuery string, p 
 				return err
 			}
 			h.Truncated = truncInt != 0
-			h.Snippet = makeSnippet(text, terms, snippetChars)
+			h.Snippet = makeSnippet(displayIndexedText(h.Kind, text), terms, snippetChars)
 			hits = append(hits, h)
 		}
 		return rows.Err()
 	})
 	return hits, err
+}
+
+func displayIndexedText(kind, text string) string {
+	if kind == wslive.RingReply {
+		return wswhiteboard.StripReplySplitTags(text)
+	}
+	return text
 }
 
 // HistoryParams configures Store.History.
@@ -297,7 +307,7 @@ func (s *Store) History(ctx context.Context, p HistoryParams) (HistoryResult, er
 				return err
 			}
 			it.Truncated = truncInt != 0
-			it.Preview = makePreview(text, snippetChars)
+			it.Preview = makePreview(displayIndexedText(it.Kind, text), snippetChars)
 			items = append(items, it)
 		}
 		return rows.Err()

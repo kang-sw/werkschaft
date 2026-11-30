@@ -1,6 +1,10 @@
 package wswhiteboard
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/yuin/goldmark/util"
+)
 
 const replySplitTag = "<ws:split/>"
 
@@ -32,25 +36,35 @@ func splitReplySegments(text string, streaming bool) []string {
 
 	var segments []string
 	var fenceChar byte
-	var fenceLen, from, codeEnd int
+	var fenceLen, fenceIndent, from, codeEnd int
+	var listIndents []int
 	var backticks BacktickClosers
 	split := false
 	for pos := 0; pos < len(text); {
 		line, _, more := strings.Cut(text[pos:], "\n")
 		end := pos + len(line)
-		switch {
-		case fenceLen > 0:
-			if IsFenceClose(line, fenceChar, fenceLen) {
-				fenceLen = 0
+		if fenceLen > 0 {
+			body, inside := removeMarkdownIndent(line, 0, fenceIndent)
+			if inside || strings.Trim(line, " \t\r") == "" {
+				if IsFenceClose(body, fenceChar, fenceLen) {
+					fenceLen = 0
+				}
+				pos = end + 1
+				continue
 			}
-			pos = end + 1
-			continue
-		case pos >= codeEnd:
-			if ch, n, _, ok := ParseFenceOpen(line); ok {
-				fenceChar, fenceLen = ch, n
+			// A fenced block closes when its enclosing list item ends.
+			fenceLen = 0
+		}
+		if pos >= codeEnd {
+			var body string
+			var indent int
+			body, indent, listIndents = replyListLine(line, listIndents)
+			if ch, n, _, ok := ParseFenceOpen(body); ok {
+				fenceChar, fenceLen, fenceIndent = ch, n, indent
 			} else if replySplitLine(line, streaming && !more) {
 				segments = appendReplySegment(segments, text[from:pos])
 				from = end + 1
+				listIndents = listIndents[:0]
 				split = true
 			}
 		}
@@ -84,6 +98,32 @@ func splitReplySegments(text string, streaming bool) []string {
 		segments = appendReplySegment(segments, text[from:])
 	}
 	return segments
+}
+
+// replyListLine tracks the content indent of each open list item so fences
+// follow their container. The separator itself is still checked on the raw line.
+func replyListLine(line string, indents []int) (string, int, []int) {
+	if strings.Trim(line, " \t\r") == "" {
+		return line, 0, indents
+	}
+	width, _ := util.IndentWidth([]byte(line), 0)
+	for len(indents) > 0 && width < indents[len(indents)-1] {
+		indents = indents[:len(indents)-1]
+	}
+	column := 0
+	if len(indents) > 0 {
+		column = indents[len(indents)-1]
+		line, _ = removeMarkdownIndent(line, 0, column)
+	}
+	for {
+		body, indent := listItemContent(line, column)
+		if indent == 0 {
+			return line, column, indents
+		}
+		column += indent
+		indents = append(indents, column)
+		line = body
+	}
 }
 
 func replySplitLine(line string, holdPrefix bool) bool {

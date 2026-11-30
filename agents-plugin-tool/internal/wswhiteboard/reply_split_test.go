@@ -26,6 +26,12 @@ func TestSplitReplySegments(t *testing.T) {
 		{"ticks across blank", "one `\r\n \t\r\n<ws:split/>\r\nend `", []string{"one `", "end `"}},
 		{"heading interrupts ticks", "one `\n<ws:split/>\n## heading `", []string{"one `", "## heading `"}},
 		{"heading ticks stay on their line", "## heading `\n<ws:split/>\nend `", []string{"## heading `", "end `"}},
+		{"list item fence", "- ```text\n  <ws:split/>\n  ```\n\nAfter", []string{"- ```text\n  <ws:split/>\n  ```\n\nAfter"}},
+		{"numbered list fence", "1) ~~~\n   <ws:split/>\n   ~~~\n<ws:split/>\nAfter", []string{"1) ~~~\n   <ws:split/>\n   ~~~", "After"}},
+		{"list fence ends with item", "- item\n  ```\n  <ws:split/>\n<ws:split/>\nAfter", []string{"- item\n  ```\n  <ws:split/>", "After"}},
+		{"nested item fence", "- - ```\n    inside\n    ```\n<ws:split/>\nAfter", []string{"- - ```\n    inside\n    ```", "After"}},
+		{"setext heading ends ticks", "Title `\n<ws:split/>\n---\nTail `", []string{"Title `", "---\nTail `"}},
+		{"setext heading with matching ticks", "Title `\n<ws:split/>\nTail `\n===\n<ws:split/>\nAfter", []string{"Title `\n<ws:split/>\nTail `\n===", "After"}},
 		{"fence interrupts ticks", "one `\n~~~\nclosing `\n~~~\n<ws:split/>\nend", []string{"one `\n~~~\nclosing `\n~~~", "end"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

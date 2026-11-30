@@ -1,6 +1,10 @@
 package wswhiteboard
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/yuin/goldmark/util"
+)
 
 // ParseFenceOpen recognizes an opening Markdown code fence.
 func ParseFenceOpen(line string) (ch byte, n int, info string, ok bool) {
@@ -48,6 +52,80 @@ func IsASCIIPunct(b byte) bool {
 	return strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", b) >= 0
 }
 
+// listItemContent recognizes the prefix of a CommonMark list item and
+// returns its body and indentation relative to the current container.
+func listItemContent(line string, column int) (string, int) {
+	width, leading := util.IndentWidth([]byte(line), column)
+	if width > 3 || leading == len(line) {
+		return line, 0
+	}
+	end := leading
+	if strings.ContainsRune("-+*", rune(line[end])) {
+		end++
+	} else {
+		for end < len(line) && line[end] >= '0' && line[end] <= '9' {
+			end++
+		}
+		if end == leading || end-leading > 9 || end == len(line) ||
+			(line[end] != '.' && line[end] != ')') {
+			return line, 0
+		}
+		end++
+	}
+	rest := line[end:]
+	markerColumn := width + end - leading
+	padding, _ := util.IndentWidth([]byte(rest), column+markerColumn)
+	if strings.Trim(rest, " \t\r") == "" {
+		return "", markerColumn + 1
+	}
+	if padding == 0 {
+		return line, 0
+	}
+	if padding > 4 {
+		padding = 1
+	}
+	body, _ := removeMarkdownIndent(rest, column+markerColumn, padding)
+	return body, markerColumn + padding
+}
+
+func removeMarkdownIndent(line string, column, width int) (string, bool) {
+	pos, padding := util.IndentPosition([]byte(line), column, width)
+	if pos < 0 {
+		return line, false
+	}
+	return strings.Repeat(" ", padding) + line[pos:], true
+}
+
+func isSetextUnderline(line string) bool {
+	for i := 0; i < 3 && strings.HasPrefix(line, " "); i++ {
+		line = line[1:]
+	}
+	line = strings.TrimRight(line, " \t\r")
+	if line == "" || (line[0] != '-' && line[0] != '=') {
+		return false
+	}
+	for i := 1; i < len(line); i++ {
+		if line[i] != line[0] {
+			return false
+		}
+	}
+	return true
+}
+
+func startsCodeFence(line string) bool {
+	column := 0
+	for {
+		if _, _, _, ok := ParseFenceOpen(line); ok {
+			return true
+		}
+		body, indent := listItemContent(line, column)
+		if indent == 0 {
+			return false
+		}
+		line, column = body, column+indent
+	}
+}
+
 // isATXHeading reports whether a line starts a one-line Markdown heading.
 func isATXHeading(line string) bool {
 	for i := 0; i < 3 && strings.HasPrefix(line, " "); i++ {
@@ -80,9 +158,8 @@ func (b *BacktickClosers) Find(s string, start, count int) (int, bool) {
 			switch s[i] {
 			case '\n':
 				line, _, _ := strings.Cut(s[i+1:], "\n")
-				if heading || isATXHeading(line) || strings.Trim(line, " \t\r") == "" {
-					b.end = i + 1
-				} else if _, _, _, ok := ParseFenceOpen(line); ok {
+				if heading || isATXHeading(line) || isSetextUnderline(line) ||
+					strings.Trim(line, " \t\r") == "" || startsCodeFence(line) {
 					b.end = i + 1
 				}
 				if b.end == i+1 {
