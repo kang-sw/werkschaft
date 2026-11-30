@@ -15,6 +15,7 @@
   // The harness cards always offered as pointer targets. Any other harness
   // (a retired pi, caller-only pi-rpc) shows only while a stored route uses it.
   const PALETTE = ["claude", "codex", "agy", "werk"];
+  const RESERVED_TIERS = ["small", "light", "haiku", "medium", "core", "sonnet", "large", "deep", "opus", "xlarge"];
   const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
   function clone(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
@@ -172,7 +173,11 @@
     else if (kind === "bundle") pointer = p[1];
     if (kind === "caller") text = tr("js.settings.tier_routing.drop.caller", callerHarness + ".*");
     else if (kind === "harness") text = tr(p[2] === "*" ? "js.settings.tier_routing.drop.keep_size" : "js.settings.tier_routing.drop.pin_size", pointer);
-    else text = pointer;
+    else if (kind === "node") {
+      const to = findNode(view, p[1]);
+      const toCaller = to && (to.edges || []).some(function (e) { return e.selector === "*" && e.kind === "caller"; });
+      text = toCaller ? tr("js.settings.tier_routing.drop.node_caller", pointer, callerHarness + ".*") : pointer;
+    } else text = pointer;
     if (src.type === "bare") {
       if (kind === "node") return { ok: false, reason: tr("js.settings.tier_routing.drop.bare_node"), ptr: pointer, text: text };
       return { ok: true, ptr: pointer, text: text };
@@ -289,7 +294,7 @@
   }
 
   window.WsTierModel = {
-    SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, SLUG: SLUG,
+    SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
     clone: clone, same: same, sh: sh, decode: decode, encode: encode,
     emptyRouting: emptyRouting, norm: norm, diffCount: diffCount, setPtr: setPtr, clearSel: clearSel, normalize: normalize,
     findNode: findNode, findBundle: findBundle, refFrom: refFrom, refSel: refSel, refsText: refsText,

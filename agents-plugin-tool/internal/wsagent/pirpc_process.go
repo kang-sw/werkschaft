@@ -100,6 +100,21 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 	return args
 }
 
+// resolvedAccountConfigDir returns the PI_CODING_AGENT_DIR to pass to a Pi RPC
+// process. Only launches without an explicit conversation slot (e.g., ephemeral
+// one-shot runs) fall back to the harness's active-slot home resolver; a
+// conversation bound to "default" must keep the default Pi home rather than
+// re-entering an active named slot.
+func (b PiRPCBackend) resolvedAccountConfigDir(spec StartSpec) string {
+	if dir := strings.TrimSpace(spec.AccountConfigDir); dir != "" {
+		return dir
+	}
+	if strings.TrimSpace(spec.AccountSlotID) == "" && b.ResolveHome != nil {
+		return strings.TrimSpace(b.ResolveHome())
+	}
+	return ""
+}
+
 // Start launches a managed Pi RPC process or reattaches to an existing holder.
 // When b.Command is unset and the managed runtime is missing, Start fails
 // closed without triggering any automatic download.
@@ -155,11 +170,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		}
 	}
 
-	if spec.AccountConfigDir == "" && b.ResolveHome != nil {
-		if home := strings.TrimSpace(b.ResolveHome()); home != "" {
-			spec.AccountConfigDir = home
-		}
-	}
+	spec.AccountConfigDir = b.resolvedAccountConfigDir(spec)
 	env := pirpcEnv(spec)
 	piHome := pirpcHomeFromEnv(env)
 	args := append(pre, pirpcArgs(spec, bridgePath)...)

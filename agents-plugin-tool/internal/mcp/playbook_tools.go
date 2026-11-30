@@ -243,10 +243,11 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			trackerOn = false
 		}
 	}
-	body, err = applyKnobVariants(s, rsrcRoot, name, body, whiteboardOn, trackerOn)
+	body, err = applyKnobVariants(s, rsrcRoot, name, body, whiteboardOn, trackerOn, keyStr)
 	if err != nil {
 		return "", err
 	}
+
 	if name == whiteboardPlaybookName || name == trackerPlaybookName {
 		if body, err = appendCommandSyntax(rsrcRoot, body); err != nil {
 			return "", err

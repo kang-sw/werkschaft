@@ -76,10 +76,10 @@ type Server struct {
 	// companion-body the guide subset of ws/daemon.* only.
 	dashboardGuideEffective bool
 	conv                    ConvHost
-	convHistoryListed         bool
-	ephemeralPool             *wsagent.EphemeralPool
-	stopWorkerWatch func()
-	workerRowKeys   struct {
+	convHistoryListed       bool
+	ephemeralPool           *wsagent.EphemeralPool
+	stopWorkerWatch         func()
+	workerRowKeys           struct {
 		mu   sync.Mutex
 		keys map[string]string
 	}

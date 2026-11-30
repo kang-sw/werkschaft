@@ -1,0 +1,325 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+func compactionSlotRegistry(t *testing.T, harness string) (*wscred.AccountSlotRegistry, string) {
+	t.Helper()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	dir := t.TempDir()
+	if harness == BackendClaude {
+		writeTestClaudeAuth(t, dir, "target-slot-token")
+	} else {
+		writeTestCodexAuth(t, dir, "target-slot-token")
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-next", Harness: harness, ConfigDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	return reg, dir
+}
+
+// Install the registry before starting the runner, so its first process and
+// every later boundary share the real slot-resolution and authentication path.
+func compactionSlotWorker(t *testing.T, reg *wscred.AccountSlotRegistry) (*leadHarness, string, string) {
+	t.Helper()
+	h := newLeadHarness(t)
+	h.opts.AccountSlots = reg
+	registration := h.opts.Backends[BackendClaude]
+	registration.Catalog = ClaudeCatalog()
+	h.opts.Backends[BackendClaude] = registration
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
+	h.start()
+	h.globalProfile("compact-slot-worker", `{"backend":"claude"}`)
+	h.holders.setControl("get_context_usage", "", `{"totalTokens":4193,"maxTokens":320000,"rawMaxTokens":320000,"autocompactSource":"env"}`)
+	worker, err := h.runner.Spawn(SpawnSpec{Profile: "compact-slot-worker", Root: h.root, Prompt: "initial slot work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := h.holder(worker.ID)
+	eventually(t, "initial slot worker turn", func() bool { return len(h.userInputs(holder)) == 1 })
+	return h, worker.ID, holder
+}
+
+func queueCompactionSlot(t *testing.T, runner *Runner, reg *wscred.AccountSlotRegistry, harness string) uint64 {
+	t.Helper()
+	rev, _, err := reg.SetActiveWithRevision(harness, "slot-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, _, err := runner.QueueHarnessAccountSlotAt(harness, "slot-next", rev)
+	if err != nil || queued != 1 {
+		t.Fatalf("QueueHarnessAccountSlotAt = (%d, %v), want one queued conversation", queued, err)
+	}
+	return rev
+}
+
+func TestCompactionSlotWSWorkerNativeFirstBoundary(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		name := "ordinary_native_first"
+		if pending {
+			name = "authenticated_pending_forces_rotation"
+		}
+		t.Run(name, func(t *testing.T) {
+			reg, slotDir := compactionSlotRegistry(t, BackendClaude)
+			h, id, holder := compactionSlotWorker(t, reg)
+			key := h.record(id).WSKey
+			var rev uint64
+			if pending {
+				rev = queueCompactionSlot(t, h.runner, reg, BackendClaude)
+				assertRevisionFailoverSlot(t, h.runner.conv(id), wscred.DefaultAccountSlotID, "slot-next", rev)
+			}
+			if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
+				t.Fatalf("Compact = %+v", res)
+			}
+			h.holders.out(holder, resultLine())
+			if !pending {
+				eventually(t, "ordinary native command", func() bool { return slices.Contains(h.userInputs(holder), "/compact") })
+				h.holders.out(holder, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":4193}}`, resultLine())
+				eventually(t, "ordinary continuation on original process", func() bool {
+					return strings.Contains(strings.Join(h.userInputs(holder), "\n"), "Continue the work that was pending.")
+				})
+				if h.holder(id) != holder || h.record(id).AccountSlotID != "" {
+					t.Fatal("ordinary native-first compaction replaced the process or changed the slot")
+				}
+				return
+			}
+			eventually(t, "pending slot rotation and continuation", func() bool {
+				rec := h.record(id)
+				return rec.HolderID != "" && rec.HolderID != holder && rec.AccountSlotID == "slot-next" &&
+					strings.Contains(strings.Join(h.userInputs(rec.HolderID), "\n"), "Continue the work that was pending.")
+			})
+			assertRevisionFailoverSlot(t, h.runner.conv(id), "slot-next", "", rev)
+			if slices.Contains(h.userInputs(holder), "/compact") {
+				t.Fatal("authenticated pending switch was reduced to native compaction")
+			}
+			if got := h.holders.spawned(h.holder(id)).Env["CLAUDE_CONFIG_DIR"]; got != filepath.Clean(slotDir) {
+				t.Fatalf("replacement auth home = %q, want %q", got, slotDir)
+			}
+			if h.record(id).WSKey != key {
+				t.Fatal("slot rotation changed hosted authority")
+			}
+		})
+	}
+}
+
+func TestCompactionSlotNativeFailureConsumesLatePending(t *testing.T) {
+	for _, authenticated := range []bool{true, false} {
+		name := "authenticated"
+		if !authenticated {
+			name = "credentials_revoked_before_fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			reg, slotDir := compactionSlotRegistry(t, BackendClaude)
+			authPath := filepath.Join(slotDir, ".credentials.json")
+			authBefore, err := os.ReadFile(authPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, id, holder := compactionSlotWorker(t, reg)
+			key := h.record(id).WSKey
+			if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
+				t.Fatalf("Compact = %+v", res)
+			}
+			h.holders.out(holder, resultLine())
+			eventually(t, "native command before any pending slot", func() bool { return slices.Contains(h.userInputs(holder), "/compact") })
+			c := h.runner.conv(id)
+			c.do(func() {
+				if c.compactNativeFallback == nil || !c.compactCommand || c.rec.PendingAccountSlotID != "" {
+					t.Errorf("expected active native-first command without a pending slot")
+				}
+			})
+			rev := queueCompactionSlot(t, h.runner, reg, BackendClaude)
+			assertRevisionFailoverSlot(t, c, wscred.DefaultAccountSlotID, "slot-next", rev)
+			if !authenticated {
+				if err := os.Remove(authPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.do(func() {
+				c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "native compact failed"}})
+			})
+			eventually(t, "fallback replacement and continuation", func() bool {
+				rec := h.record(id)
+				return rec.HolderID != "" && rec.HolderID != holder &&
+					strings.Contains(strings.Join(h.userInputs(rec.HolderID), "\n"), "Continue the work that was pending.")
+			})
+			next := h.holder(id)
+			continuation := strings.Join(h.userInputs(next), "\n")
+			if !strings.Contains(continuation, `<compaction-checkpoint role="worker">`) || !strings.Contains(continuation, "initial slot work") {
+				t.Fatalf("fallback lost the worker checkpoint: %s", continuation)
+			}
+			if authenticated {
+				assertRevisionFailoverSlot(t, c, "slot-next", "", rev)
+				if got := h.holders.spawned(next).Env["CLAUDE_CONFIG_DIR"]; got != filepath.Clean(slotDir) {
+					t.Fatalf("fallback auth home = %q, want %q", got, slotDir)
+				}
+				authAfter, err := os.ReadFile(authPath)
+				if err != nil || string(authAfter) != string(authBefore) {
+					t.Fatalf("target credentials changed during fallback: %v", err)
+				}
+			} else {
+				assertRevisionFailoverSlot(t, c, wscred.DefaultAccountSlotID, "slot-next", rev)
+				if h.holders.spawned(next).Env["CLAUDE_CONFIG_DIR"] == filepath.Clean(slotDir) {
+					t.Fatal("fallback launched with revoked credentials")
+				}
+			}
+			c.do(func() {
+				if c.compactNativeFallback != nil || c.compactPending != nil || c.compactCommand || c.rec.WSKey != key {
+					t.Errorf("fallback did not settle with original authority")
+				}
+			})
+		})
+	}
+}
+
+type compactionSlotSummaryProc struct {
+	*wsCompactProc
+	summaryCalls int // guarded by wsCompactProc.mu
+}
+
+func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
+	reg, slotDir := compactionSlotRegistry(t, BackendClaude)
+	h, id, holder := compactionSlotWorker(t, reg)
+	var original *fakeHolder
+	h.holders.set(func() { original = h.holders.holders[holder] })
+	c := h.runner.conv(id)
+	const rev = uint64(7)
+	req := &compactRequest{stage1: true, targetSlotID: "slot-next", slotOverrideRev: rev}
+	c.do(func() {
+		c.commitHarnessSlotCursor(slotCursor{rev: rev})
+		c.compactPending = req
+	})
+	h.holders.out(holder, resultLine())
+	eventually(t, "pinned worker replacement without continuation", func() bool {
+		rec := h.record(id)
+		return rec.HolderID != "" && rec.HolderID != holder && rec.AccountSlotID == "slot-next"
+	})
+	assertRevisionFailoverSlot(t, c, "slot-next", "", rev)
+	c.do(func() {
+		if req.err != nil || c.proc == nil || c.compactStage1Active || c.rec.PendingCompaction == nil ||
+			!strings.Contains(c.rec.PendingCompaction.Note, `<compaction-checkpoint role="worker">`) {
+			t.Errorf("pinned worker was retired without a replacement checkpoint: err=%v pending=%+v", req.err, c.rec.PendingCompaction)
+		}
+	})
+	if got := h.holders.spawned(h.holder(id)).Env["CLAUDE_CONFIG_DIR"]; got != filepath.Clean(slotDir) {
+		t.Fatalf("pinned worker auth home = %q, want %q", got, slotDir)
+	}
+	// Retirement removes the holder from the fake host's map. Inspect the
+	// retained holder under its mutex to prove no extra prompt was sent.
+	h.holders.set(func() {
+		userInputs := 0
+		for _, input := range original.inputs {
+			var line struct{ Type string }
+			if json.Unmarshal([]byte(input), &line) == nil && line.Type == "user" {
+				userInputs++
+			}
+		}
+		if userInputs != 1 {
+			t.Errorf("pinned worker dispatched stage 1 or native compaction: user inputs=%d", userInputs)
+		}
+	})
+	if inputs := h.userInputs(h.holder(id)); len(inputs) != 0 {
+		t.Fatalf("resume=false worker reopened its turn: %q", inputs)
+	}
+}
+
+func (p *compactionSlotSummaryProc) compactWithSummary(*wscompact.LeadSummary) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.summaryCalls++
+	return nil
+}
+
+func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target string
+		rev    uint64
+		stage1 bool
+	}{
+		{name: "target_only", target: "slot-next"},
+		{name: "revision_only", rev: 7},
+		{name: "target_and_revision_skip_stage1", target: "slot-next", rev: 7, stage1: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, slotDir := compactionSlotRegistry(t, BackendCodex)
+			backend := &slotTestBackend{}
+			var original *compactionSlotSummaryProc
+			backend.onStart = func(spec StartSpec) (Process, error) {
+				p, err := backend.wsCompactBackend.Start(context.Background(), spec)
+				if err != nil {
+					return nil, err
+				}
+				wrapped := &compactionSlotSummaryProc{wsCompactProc: p.(*wsCompactProc)}
+				if original == nil {
+					original = wrapped
+				}
+				return wrapped, nil
+			}
+			runner, id := newSlotTestRunner(t, t.TempDir(), wsconfig.CompactionModeWS, reg, t.TempDir(), backend)
+			settleWarmTurn(t, runner, &backend.wsCompactBackend, id, "native-before-pin")
+			c := runner.conv(id)
+			key := c.record().WSKey
+			const previousRev = uint64(3)
+			wantRev := max(previousRev, tc.rev)
+			req := &compactRequest{resume: true, stage1: tc.stage1, lead: testLeadSummary(), targetSlotID: tc.target, slotOverrideRev: tc.rev}
+			c.do(func() {
+				c.update(func(rec *Record) { rec.stampAccountSlot(previousRev) })
+				c.commitHarnessSlotCursor(slotCursor{rev: wantRev})
+				if c.rec.PendingAccountSlotID != "" {
+					t.Error("pin test requires an empty pending record")
+				}
+				c.compactPending = req
+				c.kick()
+			})
+			waitWSCompact(t, "pinned request replaces summary-capable process", func() bool {
+				starts, _, _ := backend.snapshot()
+				sends, _ := backend.latest().sent()
+				return len(starts) == 2 && len(sends) == 1 && strings.Contains(sends[0], "Continue the work that was pending.")
+			})
+			if req.err != nil {
+				t.Fatalf("pinned compaction: %v", req.err)
+			}
+			original.mu.Lock()
+			calls, closed := original.summaryCalls, original.closed
+			original.mu.Unlock()
+			oldSends, commands := original.sent()
+			if calls != 0 || !closed || len(commands) != 0 || len(oldSends) != 1 {
+				t.Fatalf("old process reused: summaries=%d closed=%v commands=%v sends=%q", calls, closed, commands, oldSends)
+			}
+			starts, _, _ := backend.snapshot()
+			wantSlot, wantDir := wscred.DefaultAccountSlotID, ""
+			if tc.target != "" {
+				wantSlot, wantDir = tc.target, slotDir
+			}
+			if starts[1].AccountSlotID != wantSlot || starts[1].AccountConfigDir != wantDir || starts[1].SessionID != "" {
+				t.Fatalf("pinned replacement = %+v", starts[1])
+			}
+			assertRevisionFailoverSlot(t, c, wantSlot, "", wantRev)
+			_, audits := backend.latest().audits()
+			if len(audits) != 1 || !strings.Contains(audits[0].Out, "implementing phase 1") {
+				t.Fatalf("replacement did not commit supplied checkpoint: %+v", audits)
+			}
+			if c.record().WSKey != key {
+				t.Fatal("pinned rotation changed hosted authority")
+			}
+		})
+	}
+}

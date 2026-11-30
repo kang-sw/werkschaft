@@ -40,11 +40,13 @@
 .tr-card .node .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--wb-muted-fg) 50%, transparent); }
 .tr-card .node.over .dot { background: var(--wb-primary); }
 .tr-card .node .nm { font: 600 12px var(--wb-sans); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tr-card .node.kind-group { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-card)); }
+.tr-card .node.kind-group { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-card)); box-shadow: var(--wb-shadow), inset 2.5px 0 0 color-mix(in srgb, var(--wb-primary) 65%, transparent); }
 .tr-card .node.kind-group .nm { font-weight: 800; }
-.tr-card .node.kind-user { background: color-mix(in srgb, var(--wb-warn) 6%, var(--wb-card)); }
+.tr-card .node.kind-user { background: color-mix(in srgb, var(--wb-primary) 5%, color-mix(in srgb, var(--wb-warn) 7%, var(--wb-card))); box-shadow: var(--wb-shadow), inset 2.5px 0 0 var(--wb-warn-ink); }
 .tr-card .node.kind-user .nm { font-weight: 800; }
 .tr-card .node.sel { box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent); }
+.tr-card .node.kind-group.sel { box-shadow: var(--wb-shadow), inset 2.5px 0 0 color-mix(in srgb, var(--wb-primary) 65%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent); }
+.tr-card .node.kind-user.sel { box-shadow: var(--wb-shadow), inset 2.5px 0 0 var(--wb-warn-ink), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent); }
 .tr-card .node .cnt { flex: none; font: 700 9.5px var(--wb-mono); color: var(--wb-muted-fg); }
 .tr-card .ovs { display: inline-flex; gap: 3px; flex: none; max-width: 100%; }
 .tr-card .ovs.multi { order: 9; flex-basis: 100%; padding-left: 12px; flex-wrap: wrap; }

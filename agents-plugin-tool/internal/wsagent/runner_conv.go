@@ -50,6 +50,15 @@ type conv struct {
 	closed    bool
 	held      int // inbox messages, maintained at inbox changes/drains under mu
 	hidden    bool
+	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
+	// entering its select loop (before any kick, inbox, or mail is admitted),
+	// closing the unpark pre-publication broadcast window. Loop-owned after
+	// startConvWithCursor.
+	syncSlotOnStart bool
+	// harnessSlotCursor is the highest per-harness (durable rev, memory epoch)
+	// cursor this conversation has observed or been explicitly pinned at.
+	// Guarded by mu.
+	harnessSlotCursor slotCursor
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
@@ -231,6 +240,7 @@ type conv struct {
 	// Account-slot boundary state (loop-owned, in-memory only).
 	accountSlotBoundaryPending bool
 	slot2aVerifyPending        bool
+	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
 	// deferRecordPersist suppresses disk record writes under wmu while an
 	// in-place harness switch launches the target process before atomic commit.
@@ -276,16 +286,21 @@ type conv struct {
 	// returns; pending -> firing commits the automatic continue instead.
 	modelWaitBackoffFence atomic.Uint32
 
-	// Hosted-lead quota continuation scheduler state (quota_continuation.go).
-	quotaC                 <-chan time.Time
-	quotaStop              func()
-	quotaUsageLimitAlerted bool
-	quotaUsageLimitHandled bool
-	quotaInjecting         bool
-	quotaPendingFire       bool
-	quotaCancelFence       atomic.Uint32
-	quotaInputGen          atomic.Uint64
-	quotaArmedInputGen     uint64
+	// Hosted-lead quota continuation scheduler state (quota_continuation.go)
+	// and automatic 429 slot failover state (account_slot_failover.go).
+	quotaC                  <-chan time.Time
+	quotaStop               func()
+	quotaUsageLimitAlerted  bool
+	quotaUsageLimitHandled  bool
+	quotaInjecting          bool
+	quotaPendingFire        bool
+	quotaCancelFence        atomic.Uint32
+	quotaInputGen           atomic.Uint64
+	quotaArmedInputGen      uint64
+	slotExhaustedUntil      map[string]int64
+	quotaFailoverSlot       string
+	quotaFailoverNotice     *wslive.Notice
+	quotaFailoverManualOnly bool
 	// Test-only hooks for quotaContinuationTimedOut race windows (nil in production).
 	onQuotaAfterFence func()
 	onQuotaBeforeSend func()
@@ -645,6 +660,10 @@ func (c *conv) loop() {
 	c.reportLast()
 	if c.settle() {
 		return
+	}
+	if c.syncSlotOnStart {
+		c.syncSlotOnStart = false
+		c.reconcileAdoptedAccountSlot()
 	}
 	// A rejoined child whose record shows its turn open runs it under a
 	// trusted holder: publish that before the replay settles it.

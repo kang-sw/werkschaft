@@ -116,3 +116,20 @@ test('edge classes tell caller, exception, bundle, user, and default apart', () 
   assert.equal(M.edgeClass(n, edge('claude', 'harness')), 'user');
   assert.equal(M.edgeClass(node('y', []), edge('claude', 'harness')), 'default');
 });
+
+test('RESERVED_TIERS covers legacy tier spellings and evalDrop onto an empty caller group annotates caller passthrough', () => {
+  for (const s of ['small', 'light', 'haiku', 'medium', 'core', 'sonnet', 'large', 'deep', 'opus', 'xlarge']) {
+    assert.ok(M.RESERVED_TIERS.includes(s), `missing reserved tier ${s}`);
+  }
+  const v = {
+    max_hops: 8,
+    nodes: [
+      node('my-caller', [edge('claude', 'caller')], { kind: 'user' }),
+      node('ticket-impl', [edge('my-caller', 'node')], { kind: 'role', defaults: { '*': 'implement:*' } })
+    ]
+  };
+  const drop = M.evalDrop(v, { type: 'node', name: 'ticket-impl' }, 'node:my-caller', 'claude');
+  assert.equal(drop.ok, true);
+  assert.equal(drop.ptr, 'my-caller:*');
+  assert.match(drop.text, /drop\.node_caller:my-caller:\*\|claude\.\*/);
+});

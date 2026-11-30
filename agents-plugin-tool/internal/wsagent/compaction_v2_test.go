@@ -277,7 +277,8 @@ func TestNativeFirstFallbackEscalatesOnNoShrinkToWorkerFallbackRotation(t *testi
 }
 
 func TestNativeFirstFallbackPendingAccountSlotBypassesNativeCompact(t *testing.T) {
-	h, id, holder := wsWorkerHarness(t)
+	reg, _ := compactionSlotRegistry(t, BackendClaude)
+	h, id, holder := compactionSlotWorker(t, reg)
 	c := h.runner.conv(id)
 	c.do(func() {
 		c.update(func(rec *Record) { rec.PendingAccountSlotID = "slot-next" })

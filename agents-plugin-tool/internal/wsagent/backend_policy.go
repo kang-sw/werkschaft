@@ -155,6 +155,10 @@ type LifecyclePolicy struct {
 	// on every lead launch, and live lead permission changes restart the
 	// process at the turn boundary.
 	RestartLeadOnPermissionChange bool
+	// DefaultSlotUsesKeychain marks a backend whose implicit default account
+	// slot authenticates via the OS keychain rather than a credential file
+	// inside an isolated slot directory.
+	DefaultSlotUsesKeychain bool
 }
 
 // ExecOptIn names an exec-cutover opt-in: the config Key that must say on and
@@ -256,6 +260,12 @@ type accountSlotContinuity interface {
 	isSlot2aTurnRejection(err error) bool
 }
 
+// accountSlotAuthChecker is implemented by a backend whose target account slot
+// auth preflight depends on session metadata (such as a provider/model prefix).
+type accountSlotAuthChecker interface {
+	slotTargetAuthPreflight(rec Record, targetSlotID, configDir string) error
+}
+
 // slotHomeBinder is implemented by a backend whose Choices/cache lookup reads
 // the active account slot's config directory from the runner's registry.
 type slotHomeBinder interface {
@@ -275,6 +285,15 @@ func (r *Runner) slotContinuity(backend string) accountSlotContinuity {
 	}
 	sc, _ := reg.Backend.(accountSlotContinuity)
 	return sc
+}
+
+func (r *Runner) slotAuthChecker(backend string) accountSlotAuthChecker {
+	reg, ok := r.opts.Backends[backend]
+	if !ok || reg.Backend == nil {
+		return nil
+	}
+	ac, _ := reg.Backend.(accountSlotAuthChecker)
+	return ac
 }
 
 func (r *Runner) permissionPolicy(backend string) PermissionPolicy {

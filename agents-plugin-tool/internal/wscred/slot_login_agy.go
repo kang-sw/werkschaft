@@ -12,11 +12,11 @@ import (
 // cache, logs) under <gemini dir>/antigravity-cli, so the slot home doubles as
 // a fake HOME for the usage probe (<slotHome>/.gemini).
 func AgyGeminiDir(slotHome string) string {
-	slotHome = strings.TrimSpace(slotHome)
+	slotHome = StripWindowsExtendedPrefix(strings.TrimSpace(slotHome))
 	if slotHome == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Clean(slotHome), ".gemini")
+	return StripWindowsExtendedPrefix(filepath.Join(filepath.Clean(slotHome), ".gemini"))
 }
 
 // AgyCLIDir returns <gemini dir>/antigravity-cli for slotHome.

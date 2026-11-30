@@ -148,6 +148,7 @@
   }
   function gpScan() {
     if (gpScanning || !gpE.scan) return;
+    var current = sessionCurrent();
     gpScanning = true;
     gpE.scan.disabled = true;
     gpE.scan.setAttribute("data-scan", "busy");
@@ -161,6 +162,7 @@
     // The rows not yet measured show the scan at once, not after its first answer.
     if (wtLast) wtDraw(wtLast, true);
     wtLoad(true, function (pool) {
+      if (!current()) return;
       gpScanning = false;
       gpE.scan.disabled = false;
       gpE.scan.removeAttribute("aria-busy");
@@ -304,6 +306,33 @@
       return true;
     }
   };
+  function gpReset() {
+    gpToastHide();
+    clearTimeout(gpStatusTimer);
+    gpStatusTimer = 0;
+    gpVis = false;
+    if (typeof gpWtShow === "function") gpWtShow(false);
+    if (typeof glWtKey !== "undefined") glWtKey = "";
+    if (typeof gitReset === "function") gitReset();
+    gpRefData = {};
+    gpLedger = null;
+    gpLedgerSeq++;
+    gpScanning = false;
+    gpCarrierKey = "";
+    if (gpE.strip) gpE.strip.textContent = "";
+    if (gpE.pill) { gpE.pill.hidden = true; gpE.pill.disabled = false; gpE.pill.title = ""; }
+    if (gpE.pilltx) gpE.pilltx.textContent = "";
+    if (gpE.fmini) { gpE.fmini.hidden = true; if (gpE.fminitx) gpE.fminitx.textContent = ""; }
+    if (gpE.mode) { gpE.mode.setAttribute("data-mode", "light"); if (gpE.modetx) gpE.modetx.textContent = wsT("js.gp.wt.mode.light"); }
+    if (gpE.scan) { gpE.scan.disabled = false; gpE.scan.removeAttribute("data-scan"); gpE.scan.removeAttribute("aria-busy"); }
+    if (gpE.scansub) gpE.scansub.textContent = gpScanSub;
+    if (gpE.scantag) gpE.scantag.textContent = "WalkDir";
+  }
+  function gpBoot() {
+    gpMount();
+    gpSwapped();
+    gpSync();
+  }
   function gpInit() {
     var C = window.WsCards;
     gpRefDraw();
@@ -313,4 +342,6 @@
     gpSwapped();
     gpSync();
   }
+  if (typeof onSessionReset === "function") onSessionReset(gpReset);
+  if (typeof onSessionBoot === "function") onSessionBoot(gpBoot);
   if (typeof Promise === "function") Promise.resolve().then(gpInit);

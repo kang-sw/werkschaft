@@ -166,6 +166,35 @@ func sanitizeAgyGroups(saved []planUsageEntry) []planUsageEntry {
 	return groups
 }
 
+func (s *planUsageStore) setAgySlotGroupsLocked(slotID string, groups []planUsageEntry) {
+	id := wscred.NormalizeAccountSlotID(slotID)
+	if len(groups) == 0 {
+		delete(s.agySlotGroups, id)
+		return
+	}
+	if s.agySlotGroups == nil {
+		s.agySlotGroups = map[string][]planUsageEntry{}
+	}
+	s.agySlotGroups[id] = clonePlanUsageEntries(groups)
+}
+
+func (s *planUsageStore) pruneAgySlotsLocked(validSlots map[string]map[string]bool) {
+	known, managed := validSlots[slotHarnessAgy]
+	if !managed {
+		return
+	}
+	for id := range s.agySlotGroups {
+		if id != wscred.DefaultAccountSlotID && !known[id] {
+			delete(s.agySlotGroups, id)
+		}
+	}
+	for id := range s.agyBilledLatch {
+		if id != wscred.DefaultAccountSlotID && !known[id] {
+			delete(s.agyBilledLatch, id)
+		}
+	}
+}
+
 func (s *planUsageStore) loadAgyLocked() {
 	raw, err := os.ReadFile(filepath.Join(s.dir, planUsageAgyCache))
 	if err != nil {
@@ -180,6 +209,7 @@ func (s *planUsageStore) loadAgyLocked() {
 		return
 	}
 	s.agyGroups = groups
+	s.setAgySlotGroupsLocked(wscred.DefaultAccountSlotID, groups)
 	if canonical, err := json.Marshal(planUsageAgyFile{SchemaVersion: 1, Groups: groups}); err == nil && bytes.Equal(canonical, raw) {
 		s.agyLastSaved = canonical
 	}
@@ -205,8 +235,11 @@ func (s *planUsageStore) agyActiveSlot() (id, dir string) {
 }
 
 // syncAgySlotLocked records the active agy slot and, when it differs from the
-// previous one (id or home), discards every slot-scoped probe result and
-// cancels the in-flight probe so a stale result never lands on the new slot.
+// previous one (id or home), stashes the outgoing slot's cached groups into
+// agySlotGroups, cancels any in-flight probe, restores any cached groups for
+// the incoming slot, and resets transient probe state so a stale probe never
+// lands on the new slot. When the same slot ID moves to a different directory,
+// its cached groups are invalidated instead of carried over.
 // The very first sync only adopts a default slot, keeping the cache loaded at
 // startup. Reports whether state was reset.
 func (s *planUsageStore) syncAgySlotLocked(id, dir string) bool {
@@ -214,25 +247,33 @@ func (s *planUsageStore) syncAgySlotLocked(id, dir string) bool {
 		return false
 	}
 	first := !s.agySlotInit
-	wasDefault := first || s.agySlotID == wscred.DefaultAccountSlotID
+	prevID := s.agySlotID
+	if first || prevID == "" {
+		prevID = wscred.DefaultAccountSlotID
+	}
+	prevDir := s.agySlotDir
 	s.agySlotInit = true
 	s.agySlotID, s.agySlotDir = id, dir
 	if first && id == wscred.DefaultAccountSlotID {
+		if len(s.agyGroups) > 0 {
+			s.setAgySlotGroupsLocked(wscred.DefaultAccountSlotID, s.agyGroups)
+		}
 		return false
 	}
-	if wasDefault {
-		// Park the default account's rows so switching back shows them at once.
-		s.agyDefGroups = s.agyGroups
+	if !first && prevID == id && prevDir != dir {
+		// Same slot ID relocated to a new config dir: drop stale cached groups.
+		delete(s.agySlotGroups, id)
+	} else if len(s.agyGroups) > 0 {
+		// Stash outgoing slot's groups so switching back restores them at once
+		// and slot-scoped quota lookups still see them in memory.
+		s.setAgySlotGroupsLocked(prevID, s.agyGroups)
 	}
 	s.agyGen++
 	if cancel := s.agyProbeCancel; cancel != nil {
 		cancel()
 		s.agyProbeCancel = nil
 	}
-	s.agyGroups = nil
-	if id == wscred.DefaultAccountSlotID {
-		s.agyGroups = s.agyDefGroups
-	}
+	s.agyGroups = clonePlanUsageEntries(s.agySlotGroups[id])
 	s.agyStatus = ""
 	s.agyAuthHold = false
 	s.agyLastProbe = time.Time{}
@@ -434,6 +475,7 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 	switch outcome {
 	case agyOutcomeOK:
 		s.agyGroups = groups
+		s.setAgySlotGroupsLocked(s.agySlotKeyLocked(), groups)
 		s.agyStatus = ""
 		s.agyAuthHold = false
 		s.saveAgyLocked()
@@ -896,12 +938,19 @@ func (s *planUsageStore) agyHistoryView(entries []planUsageEntry, now int64) jso
 	return s.historyFileView(&s.agyHist, agyHistorySpec, filtered, now)
 }
 
-func (s *planUsageStore) agyQuotaResetAtLocked(backend, model string, now int64) (int64, bool) {
+func (s *planUsageStore) agyQuotaResetAtForSlotLocked(backend, slotID, model string, now int64) (int64, bool) {
 	if backend != "agy" {
 		return 0, false
 	}
+	active := s.agySlotKeyLocked()
+	var groups []planUsageEntry
+	if slotID == "" || slotID == active {
+		groups = s.agyGroups
+	} else {
+		groups = s.agySlotGroups[slotID]
+	}
 	group := agyModelGroupKey(model)
-	for _, g := range s.agyGroups {
+	for _, g := range groups {
 		if g.Group != group {
 			continue
 		}

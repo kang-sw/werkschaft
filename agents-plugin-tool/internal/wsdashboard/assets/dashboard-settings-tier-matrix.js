@@ -493,6 +493,16 @@
       return window.WsSettingsTierRouting.render({
         entry: entry, editable: open, scope: pageScope, label: tr(spec.label), description: tr(spec.description),
         lockText: rows.reasonLabel(entry, spec),
+        canOpenScope: function (targetScope) {
+          return Boolean(ctx.scopeHref && ctx.scopeHref(targetScope));
+        },
+        openScope: function (targetScope) {
+          if (!ctx.scopeHref || !ctx.navigate) return false;
+          var href = ctx.scopeHref(targetScope);
+          if (!href) return false;
+          ctx.navigate(href);
+          return true;
+        },
         onSaved: function (result, written) {
           if (!result || !result.entry || (written && written !== pageScope)) return;
           var snapshot = getSnapshot();

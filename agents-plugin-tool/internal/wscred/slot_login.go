@@ -55,7 +55,8 @@ func SlotLoginModes(harness string) []SlotLoginMode {
 // CreateManagedSlotDirUnder allocates <baseDir>/slots/<harness>/<slotID> with
 // owner-only permissions (0700 on POSIX, protected User-SID DACL on Windows).
 func CreateManagedSlotDirUnder(baseDir, harness, slotID string) (string, error) {
-	if strings.TrimSpace(baseDir) == "" {
+	baseDir = StripWindowsExtendedPrefix(strings.TrimSpace(baseDir))
+	if baseDir == "" {
 		return CreateManagedSlotDir("", harness, slotID)
 	}
 	if !SupportedSlotHarness(harness) {
@@ -64,7 +65,7 @@ func CreateManagedSlotDirUnder(baseDir, harness, slotID string) (string, error) 
 	if !ValidAccountSlotID(slotID) || slotID == DefaultAccountSlotID {
 		return "", fmt.Errorf("%w: invalid slot id %q", ErrInvalidAccountSlot, slotID)
 	}
-	dir := filepath.Join(filepath.Clean(baseDir), slotsDirName, harness, slotID)
+	dir := StripWindowsExtendedPrefix(filepath.Join(filepath.Clean(baseDir), slotsDirName, harness, slotID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -86,7 +87,7 @@ var tempSlotDirs = struct {
 // RegisterTempSlotDir adds dir to the in-memory deny set until the returned
 // release function is called.
 func RegisterTempSlotDir(dir string) func() {
-	clean := filepath.Clean(strings.TrimSpace(dir))
+	clean := StripWindowsExtendedPrefix(filepath.Clean(StripWindowsExtendedPrefix(strings.TrimSpace(dir))))
 	if clean == "" || clean == "." {
 		return func() {}
 	}
@@ -132,6 +133,37 @@ func SlotLoginCommandSpec(harness string, mode SlotLoginMode) (defaultCmd string
 		}
 	default:
 		return "", nil, "", ErrSlotLoginUnsupported
+	}
+}
+
+// PiAuthEntryHasCredential reports whether one provider entry from Pi's
+// auth.json holds a non-empty secret credential field (rejecting metadata-only
+// entries such as email or projectId). Never returns or logs raw token values.
+func PiAuthEntryHasCredential(entry map[string]any) bool {
+	if len(entry) == 0 {
+		return false
+	}
+	nonEmpty := func(keys ...string) bool {
+		for _, k := range keys {
+			if s, ok := entry[k].(string); ok && strings.TrimSpace(s) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	typ := ""
+	if raw, ok := entry["type"].(string); ok {
+		typ = strings.TrimSpace(raw)
+	}
+	switch typ {
+	case "api_key":
+		return nonEmpty("key", "apiKey", "api_key")
+	case "oauth":
+		return nonEmpty("access", "refresh", "access_token", "refresh_token", "accessToken", "refreshToken")
+	case "":
+		return nonEmpty("key", "apiKey", "api_key", "access", "refresh", "access_token", "refresh_token", "accessToken", "refreshToken", "token")
+	default:
+		return false
 	}
 }
 
@@ -190,13 +222,11 @@ func SlotAuthReady(harness, configDir string) bool {
 			return false
 		}
 		for provider, entry := range doc {
-			if strings.TrimSpace(provider) == "" || len(entry) == 0 {
+			if strings.TrimSpace(provider) == "" {
 				continue
 			}
-			for _, val := range entry {
-				if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
-					return true
-				}
+			if PiAuthEntryHasCredential(entry) {
+				return true
 			}
 		}
 		return false

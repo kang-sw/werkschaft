@@ -89,9 +89,17 @@ func (r *Runner) coldParkable(open []Record, dead map[string]*admissionRefusal, 
 // loadParked lists open, quiet record rec at Start with no loop: its mail is
 // watched by the runner's one parked watch and nothing else of it runs.
 func (r *Runner) loadParked(rec Record) {
+	loadedCur, repaired := r.reconcileLoadedSlotProvenance(&rec)
+	if repaired {
+		_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
+	}
 	st := r.parkedState(rec)
 	r.mu.Lock()
 	gen := r.registerParkedLocked(rec)
+	if r.parkedSlotCursor == nil {
+		r.parkedSlotCursor = map[string]slotCursor{}
+	}
+	r.parkedSlotCursor[rec.ReplyID] = loadedCur
 	if r.closedRows == nil {
 		r.closedRows = map[string]State{}
 	}
@@ -169,6 +177,7 @@ func (r *Runner) watchParked(rec Record, gen uint64) {
 // dropParkedLocked forgets id's parked state and stops its mail watch.
 func (r *Runner) dropParkedLocked(id string) {
 	delete(r.parked, id)
+	delete(r.parkedSlotCursor, id)
 	r.liveOwners.CompareAndDelete(id, parkedOwnerSentinel)
 	if stop := r.parkStop[id]; stop != nil {
 		delete(r.parkStop, id)
@@ -219,11 +228,6 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 			<-ch
 			continue
 		}
-		if ch := r.parkedWrite[id]; ch != nil {
-			r.mu.Unlock()
-			<-ch
-			continue
-		}
 		if r.closing {
 			r.mu.Unlock()
 			return nil
@@ -240,16 +244,29 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		}
 		r.unparking[id] = ch
 		rec := r.closed[id]
+		parkedCur := r.parkedSlotCursor[id]
 		stop := r.parkStop[id]
 		delete(r.parkStop, id)
 		r.mu.Unlock()
 		if stop != nil {
 			stop()
 		}
-		c := r.startConvWith(rec, nil, false, nil, nil)
+		harnessTarget, harnessCur := r.effectiveHarnessSlotTarget(rec.Backend)
+		initCur := maxSlotCursor(parkedCur, harnessCur)
+		if harnessTarget != "" && harnessCur.after(parkedCur) {
+			allowDirect := rec.SessionID == "" && r.slotTargetAuthPreflight(rec, harnessTarget) == nil
+			if applyAdoptedAccountSlotToRecord(&rec, harnessTarget, true, allowDirect, harnessCur.rev) {
+				_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
+			}
+		}
+		// startConvWithCursor enables syncSlotOnStart so c.loop() reconciles
+		// any broadcast that landed between snapshotting harnessCur above and
+		// inserting c into r.convs BEFORE entering select (before c.do returns
+		// and before any inbox/mail/first-turn kick can execute).
+		c := r.startConvWithCursor(rec, nil, false, nil, nil, initCur, true, true)
 		r.mu.Lock()
-		delete(r.unparking, id)
 		closed := r.closing
+		delete(r.unparking, id)
 		r.mu.Unlock()
 		close(ch)
 		if closed {
@@ -403,6 +420,10 @@ func (c *conv) maybePark() bool {
 	// BEFORE marking c.closedOrParked=true so a concurrent lock-free OwnsLive
 	// never observes a false negative across the live -> parked handoff.
 	gen := r.registerParkedLocked(rec)
+	if r.parkedSlotCursor == nil {
+		r.parkedSlotCursor = map[string]slotCursor{}
+	}
+	r.parkedSlotCursor[rec.ReplyID] = c.harnessSlotCursor
 	c.parkedOut = true
 	c.syncStateLocked()
 	delete(r.convs, rec.ReplyID)

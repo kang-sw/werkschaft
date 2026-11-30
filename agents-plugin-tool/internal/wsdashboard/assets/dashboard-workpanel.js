@@ -396,3 +396,61 @@
       wpGallery();
     });
   }
+  function wpReset() {
+    wpNotesSeq++;
+    wpManualsSeq++;
+    wpManualsBusy = false;
+    wpNotes = null;
+    wpNotesAt = 0;
+    wpManuals = null;
+    wpOpenNotes = {};
+    wpLayer = "all";
+    wpMuted = true;
+    wpVis = false;
+    var list = $("wpnoteslist");
+    if (list) list.textContent = "";
+    var mlist = $("wpmanualslist");
+    if (mlist) mlist.textContent = "";
+    var nq = $("wpnotesq");
+    if (nq) nq.value = "";
+    var mq = $("wpmanualsq");
+    if (mq) mq.value = "";
+    var ts = $("wpnotests");
+    if (ts) { ts.textContent = ""; ts.title = ""; }
+    var btn = $("wpnotesrefresh");
+    if (btn) btn.disabled = false;
+    var mb = $("wpnotesmuted");
+    if (mb) mb.setAttribute("aria-pressed", "true");
+    if (wproot) {
+      q("[data-wp-count], [data-wp-badge]", wproot).forEach(function (el) { el.textContent = ""; });
+      q(".wp-lchip", wproot).forEach(function (b) {
+        var ly = b.getAttribute("data-layer"), em = b.querySelector("em"), on = ly === "all";
+        if (ly !== "all") b.hidden = true;
+        if (em) em.textContent = "0";
+        b.classList.toggle("is-on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      q(".wp-search-clr", wproot).forEach(function (el) { el.hidden = true; });
+      var fill = $("wpprog"), bar = fill && fill.closest && fill.closest("[role=progressbar]");
+      if (fill) fill.style.transform = "scaleX(0)";
+      if (bar) bar.setAttribute("aria-valuenow", "0");
+    }
+    var slot = doc.querySelector && doc.querySelector('#bgal .gal-dot.sys[data-sys="workpanel"]');
+    if (slot && slot.classList && slot.classList.contains("wait")) {
+      slot.classList.remove("wait");
+      var sfx = "; " + wsT("js.drawer.waiting"), label = slot.getAttribute("aria-label") || "";
+      if (label.slice(-sfx.length) === sfx) label = label.slice(0, -sfx.length);
+      slot.setAttribute("aria-label", label);
+      if (slot.hasAttribute("title")) slot.title = label;
+    }
+  }
+  function wpBoot() {
+    wpMount();
+    wpSync();
+    if (typeof sseOn !== "undefined") wpStreamSync(sseOn);
+    drawerWait();
+    wpVis = wpShown();
+    if (wpVis) wpRefLoad();
+  }
+  if (typeof onSessionReset === "function") onSessionReset(wpReset);
+  if (typeof onSessionBoot === "function") onSessionBoot(wpBoot);

@@ -18,6 +18,8 @@ function environment(now = Date.UTC(2026, 10, 15, 12, 0), locale = 'en') {
       this._text = '';
       this.className = '';
       this.hidden = false;
+      this.scrollTop = 0;
+      this.scrolledIntoView = null;
     }
     set textContent(value) { this._text = value; this.children = []; }
     get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
@@ -32,6 +34,7 @@ function environment(now = Date.UTC(2026, 10, 15, 12, 0), locale = 'en') {
       (this.events[key] || []).forEach(fn => fn(ev));
     }
     focus() { this.focused = true; }
+    scrollIntoView(opts) { this.scrolledIntoView = opts || true; }
     querySelector(selector) {
       const cls = selector.startsWith('.') ? selector.slice(1) : null;
       for (const child of this.children) {
@@ -465,7 +468,7 @@ test('inline slot pills, collapsible sessions drawer, Group 2 Werk view + CLI-on
       { harness: 'agy', label: 'Antigravity', single_slot: true, available: true, probed: true, auth_required: false }
     ],
     conversations: [
-      { id: 'conv-1', backend: 'codex', label: 'Main Lead', account_slot_id: 'default' }
+      { id: 'conv-1', backend: 'codex', label: 'Main Lead', process: true, status: 'idle', lifecycle: 'active_on', account_slot_id: 'default' }
     ]
   };
   const posts = [];
@@ -486,14 +489,14 @@ test('inline slot pills, collapsible sessions drawer, Group 2 Werk view + CLI-on
       if (body.conversation_id && body.mode === 'queue') {
         accountStatus = {
           ...accountStatus,
-          conversations: [{ id: 'conv-1', backend: 'codex', label: 'Main Lead', account_slot_id: 'default', pending_account_slot: body.slot_id }]
+          conversations: [{ id: 'conv-1', backend: 'codex', label: 'Main Lead', process: true, status: 'idle', lifecycle: 'active_on', account_slot_id: 'default', pending_account_slot: body.slot_id }]
         };
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ conversation_id: body.conversation_id, mode: 'queued' }) });
       }
       if (body.conversation_id && body.mode === 'now') {
         accountStatus = {
           ...accountStatus,
-          conversations: [{ id: 'conv-1', backend: 'codex', label: 'Main Lead', account_slot_id: body.slot_id }]
+          conversations: [{ id: 'conv-1', backend: 'codex', label: 'Main Lead', process: true, status: 'idle', lifecycle: 'active_on', account_slot_id: body.slot_id }]
         };
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ conversation_id: body.conversation_id, mode: 'restarted_2a' }) });
       }
@@ -729,7 +732,7 @@ test('pi-rpc renders compact multi-slot switcher and session rows without No cur
       ]
     },
     conversations: [
-      { id: 'conv-pi-1', label: 'Pi Feature', backend: 'pi-rpc', account_slot_id: 'default' }
+      { id: 'conv-pi-1', label: 'Pi Feature', backend: 'pi-rpc', process: true, status: 'idle', lifecycle: 'active_on', account_slot_id: 'default' }
     ]
   };
   env.set({
@@ -839,7 +842,7 @@ test('agy multi-slot popover renders clickable slot pills, switches via the API,
       ]
     },
     harness_auth: [{ harness: 'agy', label: 'Antigravity', single_slot: true, available: true, probed: true, auth_required: false }],
-    conversations: [{ id: 'conv-agy', backend: 'agy', label: 'Agy Lead', account_slot_id: 'default' }]
+    conversations: [{ id: 'conv-agy', backend: 'agy', label: 'Agy Lead', process: true, status: 'idle', lifecycle: 'active_on', account_slot_id: 'default' }]
   };
   const switchCalls = [];
   const baseFetch = env.window.fetch;
@@ -900,4 +903,84 @@ test('agy multi-slot popover renders clickable slot pills, switches via the API,
   assert.notEqual(p2.el.attributes['data-layout'], 'empty');
   assert.equal(nodes(p2.el.querySelector('.up-hg'), '.up-sp').length, 2);
   p2.close();
+});
+
+test('sessions drawer requires positive liveness (excluding legacy parked rows), preserves scrollTop on redraws, reveals confirmation row, and caps height without :has()', async () => {
+  const at = Date.UTC(2026, 10, 30, 9, 0), reset5h = at + 3 * 3600000;
+  const env = environment(at, 'en');
+  env.set({
+    entries: [
+      { harness: 'codex', asOf: at, windows: [{ kind: 'five_hour', percent: 25, asOf: at, resetsAt: reset5h }] }
+    ]
+  });
+  const accountStatus = {
+    loopback_peer: true,
+    slots: {
+      codex: [
+        { id: 'default', harness: 'codex', label: 'Default', implicit: true, active: true },
+        { id: 'team-a', harness: 'codex', label: 'Team-A', config_dir: '/tmp/codex-team', active: false }
+      ],
+      claude: [
+        { id: 'default', harness: 'claude', label: 'Default', implicit: true, active: true }
+      ]
+    },
+    conversations: [
+      { id: 'live-running', backend: 'codex', label: 'Live Running', process: true, lifecycle: 'active_on', status: 'running', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'live-idle-lead', backend: 'codex', label: 'Live Idle Lead', lead: true, process: true, lifecycle: 'active_on', status: 'idle', account_slot_id: 'default' },
+      { id: 'live-single-slot-pending', backend: 'claude', label: 'Single-slot Live Pending', lead: true, process: true, lifecycle: 'active_on', status: 'idle', account_slot_id: 'default', pending_account_slot: 'work' },
+      { id: 'live-legacy-lead', backend: 'codex', label: 'Legacy Live Lead', lead: true, process: true, status: 'idle', account_slot_id: 'default' },
+      // Legacy Go responses omitted `process` when false (`process,omitempty`) and had no `lifecycle`.
+      { id: 'dead-legacy-parked', backend: 'codex', label: 'Legacy Parked Child', status: 'idle', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-legacy-bare', backend: 'codex', label: 'Legacy Bare', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-hidden', backend: 'codex', label: 'Archived Lead', hidden: true, process: true, lifecycle: 'active_on', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-archived', backend: 'codex', label: 'Archived Lifecycle', lifecycle: 'archived', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-waiting', backend: 'codex', label: 'Parked Child', lifecycle: 'child_waiting', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-asleep', backend: 'codex', label: 'Asleep Lead', lifecycle: 'asleep', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-stopped', backend: 'codex', label: 'Stopped Lead', lifecycle: 'stopped', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-noproc', backend: 'codex', label: 'No Process', process: false, status: 'idle', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-closed', backend: 'codex', label: 'Closed', process: true, status: 'closed', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-handed', backend: 'codex', label: 'Handed Off', process: true, status: 'handed_off', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-single-slot-pending', backend: 'claude', label: 'Single-slot Dead', process: false, lifecycle: 'child_waiting', account_slot_id: 'default', pending_account_slot: 'work' }
+    ]
+  };
+  const baseFetch = env.window.fetch;
+  env.window.fetch = (url, options = {}) => url === '/api/account/status'
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(accountStatus) })
+    : baseFetch(url, options);
+
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true }); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+
+  const hd = pop.el.querySelector('.up-sess-hd');
+  assert.ok(hd, 'expected sessions drawer toggle');
+  assert.ok(hd.textContent.includes('(4)'), 'only 4 eligible live sessions expected, got: ' + hd.textContent);
+  hd.emit('click');
+  const rowIds = nodes(pop.el, '.up-srow').map(r => r.attributes['data-conv-id']);
+  assert.deepEqual(rowIds, ['live-running', 'live-idle-lead', 'live-single-slot-pending', 'live-legacy-lead']);
+
+  // Clicking a below-fold row preserves .up-sess-body scrollTop and scrolls confirmation row into view.
+  const bodyBefore = pop.el.querySelector('.up-sess-body');
+  assert.ok(bodyBefore);
+  bodyBefore.scrollTop = 180;
+  const bottomRow = nodes(pop.el, '.up-srow').find(r => r.attributes['data-conv-id'] === 'live-legacy-lead');
+  const teamAPill = nodes(bottomRow, '.up-sp').find(b => b.attributes['data-slot-id'] === 'team-a');
+  assert.ok(teamAPill);
+  teamAPill.emit('click', { stopPropagation() {} });
+
+  const bodyAfterClick = pop.el.querySelector('.up-sess-body');
+  assert.equal(bodyAfterClick.scrollTop, 180, 'scrollTop must be preserved across drawSessions rebuild');
+  const confirmedRow = nodes(pop.el, '.up-srow').find(r => r.attributes['data-conv-id'] === 'live-legacy-lead');
+  assert.ok(confirmedRow.querySelector('.up-confirm'), 'expected confirmation controls on clicked row');
+  assert.equal(confirmedRow.scrolledIntoView && confirmedRow.scrolledIntoView.block, 'nearest', 'confirmed row must scrollIntoView({ block: nearest })');
+
+  // Background SSE redraw (drawGroup1) also preserves .up-sess-body scrollTop without jumping.
+  bodyAfterClick.scrollTop = 144;
+  env.doc.events['ws-account-changed'](); await flush();
+  const bodyAfterSSE = pop.el.querySelector('.up-sess-body');
+  assert.equal(bodyAfterSSE.scrollTop, 144, 'scrollTop must survive SSE drawGroup1 redraw');
+  pop.close();
+
+  const css = fs.readFileSync(__dirname + '/assets/usage.css', 'utf8');
+  assert.match(css, /\.up-sess-body\s*\{[^}]*max-height:\s*240px;[^}]*overflow-y:\s*auto;/);
+  assert.ok(!css.includes(':has('), 'usage.css must never use :has()');
 });
