@@ -469,7 +469,14 @@
       "registered_at": "2026-11-29T22:56:29Z"
     },
     "261130-feat-test-suite-lite-heavy-split": {
-      "registered_at": "2026-11-30T06:57:01Z"
+      "registered_at": "2026-11-30T06:57:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T07:33:07Z"
+      }
     },
     "261130-feat-ws-agent-spawn-batch-collect": {
       "registered_at": "2026-11-30T06:37:10Z",
