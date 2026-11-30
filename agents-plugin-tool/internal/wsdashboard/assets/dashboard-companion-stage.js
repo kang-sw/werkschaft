@@ -334,6 +334,9 @@
       S.last = 0;
       S.lastVrmRenderAt = -Infinity;
       S.home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
+      // clearRailDock's refresh ran while the dock still read rail-slot; with
+      // the body gone the entry takes the slot (or floats) now.
+      S.entry?.refresh?.();
       reportFocus();
     }
 

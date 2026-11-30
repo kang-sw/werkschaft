@@ -419,18 +419,18 @@
   --ws-cm-grip-ink: var(--wb-primary);
 }
 
-/* Phone-width viewports (<= 640px): the popup is a full-width bottom sheet.
-   !important beats the inline geometry reposition() writes; the sheet stops
-   below the top-right launcher chip; the caret and grips have no meaning. */
+/* Phone-width viewports (<= 640px): the popup is a full-width sheet.
+   !important beats the inline geometry reposition() writes; the sheet runs
+   from 8px under the top-right launcher chip (topbar + 8px + 44px) down to
+   12px above the 26px #shell-bottom; the caret and grips have no meaning. */
 @media (max-width: 640px) {
   .ws-cm-popup {
-    left: 8px !important;
-    right: 8px !important;
-    top: auto !important;
-    bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+    left: 12px !important;
+    right: 12px !important;
+    top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 60px + env(safe-area-inset-top)) !important;
+    bottom: calc(38px + env(safe-area-inset-bottom)) !important;
     width: auto !important;
-    height: min(720px, calc(100vh - 112px)) !important;
-    height: min(720px, calc(100dvh - 112px)) !important;
+    height: auto !important;
     max-width: none;
     max-height: none;
     transform-origin: center bottom;

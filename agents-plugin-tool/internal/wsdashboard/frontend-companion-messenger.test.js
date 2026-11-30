@@ -492,6 +492,18 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   assert.equal(narrowBadge.hidden, true);
   assert.equal(characterBtn.dataset.unread, "0");
 
+  // Clearing the pack at runtime drops the docked body; the entry then takes
+  // the rail slot it stood down from (clearRailDock refreshed it while the
+  // dock still read rail-slot).
+  const entryBox = doc.body.all().find(el => el.className === "ws-companion-entry");
+  assert.equal(entryBox.dataset.place, "hidden", "a docked VRM body is the trigger, so the entry stands down");
+  stage.apply({ pack: "", preset: "" });
+  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+  assert.equal(companionRoot.dataset.dock, "hidden", "the empty pack docks no body");
+  assert.equal(entryBox.dataset.place, "rail", "the entry rides the rail slot once the body is gone");
+  assert.ok(slotEl.children.includes(entryBox), "the entry moved into #rail-companion-slot");
+  assert.equal(slotEl.hidden, false);
+
   stage.dispose();
 });
 

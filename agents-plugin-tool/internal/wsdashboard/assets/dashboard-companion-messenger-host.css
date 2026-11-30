@@ -17,7 +17,8 @@
   gap: 10px;
   pointer-events: none;
 }
-.ws-companion-entry[data-place="hidden"] { display: none; }
+.ws-companion-entry[data-place="hidden"],
+.ws-companion-entry[data-place="hidden"] .ws-companion-narrow-entry { display: none; }
 .ws-companion-entry[data-place="float"] {
   left: max(12px, env(safe-area-inset-left));
   bottom: calc(40px + env(safe-area-inset-bottom));

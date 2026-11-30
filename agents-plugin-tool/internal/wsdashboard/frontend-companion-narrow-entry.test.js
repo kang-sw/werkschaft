@@ -232,7 +232,7 @@ test("entry CSS: Variant A places (rail footer, bottom-left float, top-right bel
   assert.ok(top, "top-right place rule");
   assert.match(top[1], /top:\s*calc\(var\(--toph, 36px\)/);
   assert.match(top[1], /right:\s*max\(12px, env\(safe-area-inset-right\)\)/);
-  assert.match(css, /\.ws-companion-entry\[data-place="hidden"\] \{ display: none; \}/);
+  assert.match(css, /\.ws-companion-entry\[data-place="hidden"\],\s*\.ws-companion-entry\[data-place="hidden"\] \.ws-companion-narrow-entry \{ display: none; \}/, "hidden (a docked VRM body is the trigger): the icon itself reports display none");
   assert.match(css, /\.ws-companion-entry\[data-place="float"\] \.ws-companion-entry-gear,\s*\.ws-companion-entry\[data-place="top"\] \.ws-companion-entry-gear \{ display: none; \}/,
     "the gear rides only the rail footer");
   const gear = css.match(/\n\.ws-companion-entry-gear \{([^}]*)\}/);

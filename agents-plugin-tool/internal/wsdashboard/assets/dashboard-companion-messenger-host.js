@@ -29,6 +29,9 @@
   const MARGIN = 12;
   // The 26px #shell-bottom bar plus the 12px margin the popup keeps above it.
   const BOTTOM_CLEAR = 38;
+  // In the rail footer the popup opens beside the slot with its foot 10px
+  // above the slot's (36px over the viewport foot, as in the mockup).
+  const RAIL_POPUP_LIFT = 10;
 
   function tOr(key, fallback) {
     if (typeof window.wsT === "function") {
@@ -232,12 +235,16 @@
       placePopup,
       place() { return place; },
       contains(target) { return !!target && (target === box || !!box.contains?.(target)); },
-      // anchorRect is the slot while the entry rides it, else the icon.
+      // anchorRect is the slot while the entry rides it (its foot lifted so
+      // the popup clears #shell-bottom), else the icon.
       anchorRect() {
         const host = place === "rail" ? claimed?.slot : (place === "hidden" ? null : button);
         if (!host || typeof host.getBoundingClientRect !== "function") return null;
         const r = host.getBoundingClientRect();
-        return r && r.width > 0 && r.height > 0 ? r : null;
+        if (!r || !(r.width > 0) || !(r.height > 0)) return null;
+        if (place !== "rail") return r;
+        const height = Math.max(1, r.height - RAIL_POPUP_LIFT);
+        return { left: r.left, top: r.top, right: r.right, bottom: r.top + height, width: r.width, height };
       },
       setOpen(isOpen) {
         open = !!isOpen;

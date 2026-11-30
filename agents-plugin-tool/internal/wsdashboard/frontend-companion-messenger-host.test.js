@@ -455,7 +455,7 @@ test("messenger host entry places: rail footer when the rail is docked, float wh
   await tick();
   const popup = h.doc.body.children.find(el => el.id === "companion-messenger");
   assert.equal(popup.style.left, "292px", "the popup opens beside the rail (slot right + 12px)");
-  assert.equal(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10), 934, "bottom-aligned with the footer");
+  assert.equal(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10), 934 - 10, "its foot 10px above the footer's, clear of #shell-bottom (mockup bottom: 36px)");
   h.M.close();
 
   h.doc.documentElement.setAttribute("data-rail-collapsed", "true");

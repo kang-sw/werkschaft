@@ -2,7 +2,8 @@
 // Verifies the VRM-only empty-state & T1 legacy-2D degradation contract in real
 // Chromium: when companion_enabled=true and no VRM pack is installed (including
 // when companion_pack points at a legacy ws-companion/v1 folder left on disk),
-// the rail stays cleanly empty with zero console/page/HTTP errors, Settings ->
+// the rail slot holds only the Variant A messenger entry (no canvas, no 2D
+// image) with zero console/page/HTTP errors, Settings ->
 // Companion presents VRM upload & Pack Sources without any 2D wardrobe UI, and
 // legacy 2D files on disk are never deleted.
 const assert = require('node:assert/strict');
@@ -76,6 +77,8 @@ async function captureSettingsFull(page, frame, outPath) {
       return {
         hasSlot: !!slot,
         slotHidden: slot ? slot.hidden : true,
+        slotEntry: slot ? (slot.querySelector('.ws-companion-entry')?.dataset.place || '') : '',
+        slotMedia: slot ? slot.querySelectorAll('canvas, img').length : 0,
         hitHidden: hit ? hit.hidden : true,
         canvases: stage ? stage.querySelectorAll('canvas').length : 0,
         imgs: stage ? stage.querySelectorAll('img').length : 0,
@@ -83,7 +86,10 @@ async function captureSettingsFull(page, frame, outPath) {
       };
     });
     assert.equal(stageState.hasSlot, true, 'empty-state page mounts #rail-companion-slot');
-    assert.equal(stageState.slotHidden, true, 'empty-state rail companion slot stays hidden');
+    // With no VRM to dock, the wide rail slot holds only the Variant A messenger entry.
+    assert.equal(stageState.slotHidden, false, 'empty-state rail slot shows the messenger entry');
+    assert.equal(stageState.slotEntry, 'rail', 'the Variant A entry rides the empty-state rail slot');
+    assert.equal(stageState.slotMedia, 0, 'the empty-state rail slot holds no canvas or image');
     assert.equal(stageState.hitHidden, true, 'empty-state companion hit area stays hidden');
     assert.equal(stageState.canvases, 0, 'empty-state mounts no VRM canvas');
     assert.equal(stageState.imgs, 0, 'empty-state mounts no legacy 2D img');

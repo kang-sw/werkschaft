@@ -1,6 +1,6 @@
 // Run by TestCompanionNarrowEntryBrowser.
-// Below 1600px the rail companion slot is hidden, so a compact tonal trigger
-// stands in: it must be visible there, never cover the topbar, the composer or
+// Below 1600px the rail companion slot is hidden, so the Variant A entry
+// floats bottom-left (top-right below 1100px): it must be visible there, never cover the topbar, the composer or
 // its send button (desktop 1280x800, tablet 768x1024 and mobile 390x844), open
 // the Companion Messenger inside the viewport with zero console/page errors,
 // and stay available on a wide viewport whenever no VRM is docked, with the
@@ -137,8 +137,9 @@ const [base, shots] = process.argv.slice(2);
     assert.equal(narrow.popupOpen, false);
     await shot('narrow-entry-closed');
     const open = await openAndClose('1280x800', narrow);
-    assert.equal(open.covered, false, '1280x800: popup anchors beside the entry without covering it');
-    assert.ok(open.popupBox.right <= open.entryBox.left, 'popup anchors beside the entry without covering it');
+    assert.equal(open.covered, false, '1280x800: popup anchors above the entry without covering it');
+    assert.ok(open.popupBox.bottom <= open.entryBox.top, '1280x800: the popup opens above the bottom-left entry');
+    assert.ok(narrow.entryBox.left <= 13 && narrow.height - narrow.entryBox.bottom >= 39, '1280x800: the entry floats bottom-left above #shell-bottom ' + JSON.stringify(narrow.entryBox));
 
     // 768x1024 and 390x844: the one-column layout puts the full-width composer
     // above the bottom bar; the entry must clear it, the topbar and the drawer handles.
