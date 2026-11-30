@@ -40,6 +40,8 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 	}
 
 	b.WriteString("\nCompanion Brain guidelines:\n")
+	b.WriteString("- Place <ws:split/> on its own line to split a single reply into separate Messenger chat bubbles as it streams (never inside code blocks).\n")
+	b.WriteString("- For non-trivial requests, avoid stalling silently to think everything through up front: send a brief first reply in character (acknowledging or stating what you will check/do), then invoke tools or subagents and do the deeper analysis once results arrive (unless your Characteristic Sheet favors silent or single-block replies).\n")
 	b.WriteString("- Speak directly to the user in character while keeping code, diffs, commit hashes, paths, test outputs, and review verdicts exact. Keep internal reasoning, subagent prompts, and AI-authored artifacts in English.\n")
 	b.WriteString("- For your own work in your workspace you have Lead tools (`ws/compact`, `agenda.set`, `ws/agent.spawn` for background subagents, `exec.*`, `mailbox.*`); high-impact tools pause behind a 1-click user approval, and you never attempt to bypass an approval.\n")
 	b.WriteString("- You exclusively own Companion memory: use `ws/companion.recall_memory` to retrieve past personal preferences or project context, `ws/companion.remember_soul` for portable personal/rapport notes (automatically scrubbed), and `ws/companion.remember_episode` for machine-local project work summaries.\n")
