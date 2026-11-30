@@ -230,7 +230,9 @@
       const dizzyOverride = overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake" || overlay?.mode === "dizzy-recover";
       const actionOverride = overlay?.mode === "knock-startle" || overlay?.mode === "wakeup-jolt" ||
         overlay?.mode === "annoyed-tap" || overlay?.mode === "phone-buzz" || overlay?.mode === "phone-facedown-merong";
-      const explicitBlink = sleepyOverride || actionOverride || overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake";
+      // A yawn drives its own eye close, so auto-blink stays out of it.
+      const yawnOverride = overlay?.mode === "yawn";
+      const explicitBlink = sleepyOverride || actionOverride || yawnOverride || overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake";
       const allowBlink = !explicitBlink && (!BLINK_SUPPRESSED.has(this.currentState) || !!overlay?.allowBlink);
       let blinkPulse = 0;
       let autoBlink = 0;
@@ -376,6 +378,17 @@
           if (r > 0.005) setTarget(kRelaxed, r);
           setTarget(kBlink, autoBlink);
         }
+      } else if (yawnOverride) {
+        // Yawn: relaxed eyes easing shut over a wide aa/oh mouth; the overlay
+        // carries the eased envelope, so every target scales with it.
+        const w = Math.max(0, Math.min(1, overlay.yawn ?? 1));
+        setTarget(kBlink, overlay.blink ?? 0.80 * w);
+        setTarget(kRelaxed, overlay.relaxed ?? 0.25 * w);
+        if ((overlay.happy ?? 0) > 0.005) setTarget(kHappy, overlay.happy);
+        if (kAa) setTarget(kAa, overlay.aa ?? 0.65 * w);
+        if (kOh) setTarget(kOh, overlay.oh ?? 0.35 * w);
+        else if (!kAa && kSurprised) setTarget(kSurprised, 0.4 * w);
+        setTarget(kNeutral, Math.max(0.2, 1 - w * 0.6));
       } else if (overrideTarget) {
         setTarget(overrideTarget, overrideWeight);
         if (allowBlink) setTarget(kBlink, autoBlink);

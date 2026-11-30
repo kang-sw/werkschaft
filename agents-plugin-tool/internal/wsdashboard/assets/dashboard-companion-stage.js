@@ -174,6 +174,7 @@
       state: window.WsShell.companionContext(),
       activeRid: root.dataset.rid || "",
       posture: { activity: "idle", rid: "" },
+      sessionInactive: false,
       switchedAt: -Infinity,
       markedRid: undefined,
       railMark: undefined,
@@ -483,13 +484,18 @@
       const co = S.rig?.getCoLeadState?.();
       const mode = layoutCtrl.activeVrmRenderMode();
       const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
-      const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive || (co.phoneMode && co.phoneMode !== "desk"))));
+      // Browsing the phone on an inactive session is a calm idle loop: only
+      // its scroll flicks and yawns need the full frame rate.
+      const browsing = co?.phoneMode === "browse";
+      const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive ||
+        (co.phoneMode && co.phoneMode !== "desk" && !browsing) || co.browseMotionActive)));
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
       // The user away dozes the companion (rule-based, no call) unless an
       // alert posture waits for them; a dozing busy posture is not activity.
-      const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk");
+      const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk" && co.phoneMode !== "browse");
       const awayDoze = !phoneBusy && S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil;
+      const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
       const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking ||
         Math.abs(S.position.x - S.home.x) > 0.5 || Math.abs(S.position.y - S.home.y) > 0.5;
       if (activeNow) markVrmActivity();
@@ -515,7 +521,9 @@
       const playing = S.runner.tick(S.now, false);
       const beats = S.timing.passive;
       const idleMs = S.now - S.lastBusy;
-      S.dozing = !phoneBusy && (awayDoze || S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
+      // While she browses an inactive session's phone, the 45s idle doze
+      // waits (the browse loop has its own yawns); an away user still dozes her.
+      S.dozing = !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive && S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
       const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
       const next = playing?.beat || passive;
       if (S.viewBeat !== next || S.viewPlaying !== playing) signals.setBeat(next, playing);
@@ -538,7 +546,10 @@
         position: { x: S.position.x, y: S.position.y },
         marks: S.marks,
         viewport: { width: S.vw, height: S.vh },
-        modalDim: isModalDimActive()
+        modalDim: isModalDimActive(),
+        sessionInactive: !!S.sessionInactive && !S.dozing,
+        urgent,
+        speaking
       };
       layoutCtrl.placeCharacter(age, vrmExtra);
       signals.effects(playing, progress, age);

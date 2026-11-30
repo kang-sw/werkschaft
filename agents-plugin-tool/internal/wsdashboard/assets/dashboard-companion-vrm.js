@@ -667,6 +667,7 @@
           laptopBounds: vp.getLaptopBounds(),
           renderMetrics: rigApi.getRenderMetrics(),
           coLead: S.coLead ? S.coLead.debugState() : null,
+          deskArmLock: av.deskArmLock,
           studio: S.studio ? S.studio.getState() : null,
           badge: S.badge ? S.badge.getDiagnostics() : null,
           fingerBoneCount: av.fingerBoneCount,

@@ -345,6 +345,8 @@
     const poseDelta = {
       spine: [0, 0, 0],
       chest: [0, 0, 0],
+      upperChest: [0, 0, 0],
+      neck: [0, 0, 0],
       head: [0, 0, 0],
       leftUpperArm: [0, 0, 0],
       rightUpperArm: [0, 0, 0]
@@ -459,6 +461,8 @@
       goalOffset.yaw = 0;
       goalOffset.pitch = 0;
       goalOffset.roll = 0;
+      // Live expand/hold/return envelope (0..1) of an automatic breakout.
+      let liveEnv = 0;
 
       if (mode === "bleed") {
         if (!manualOverride) {
@@ -478,6 +482,7 @@
             phase = "return";
             env = smoothstep((totalDur - elapsed) / Math.max(0.05, returnT));
           }
+          liveEnv = env;
           const dir = targetSpec.dirX >= 0 ? 1 : -1;
           if (reason === "knock-recoil") {
             pad.top = Math.round(44 * env);
@@ -498,8 +503,27 @@
             goalOffset.roll = -6.5 * DEG * env;
             poseDelta.chest[2] = -0.055 * env;
             poseDelta.head[1] = 0.08 * env;
+          } else if (reason === "rail-alert") {
+            // Seated peek: hips stay behind the laptop (no root move), the
+            // spine chain bends and turns toward the rail, and the hands stay
+            // on the keys (avatar.js desk arm lock absorbs the shoulder shift).
+            pad.top = Math.round(40 * env);
+            pad.right = Math.round(BLEED_MAX_PX * env);
+            pad.bottom = 0;
+            pad.left = 0;
+            poseDelta.spine[1] = 0.07 * dir * env;
+            poseDelta.spine[2] = -0.03 * dir * env;
+            poseDelta.chest[1] = 0.06 * dir * env;
+            poseDelta.chest[2] = -0.035 * dir * env;
+            poseDelta.upperChest[1] = 0.04 * dir * env;
+            poseDelta.upperChest[2] = -0.025 * dir * env;
+            poseDelta.neck[1] = 0.07 * dir * env;
+            poseDelta.neck[2] = -0.02 * dir * env;
+            poseDelta.head[0] = -0.04 * env;
+            poseDelta.head[1] = 0.14 * dir * env;
+            poseDelta.head[2] = -0.03 * dir * env;
           } else {
-            // rail-alert peek or directed-bleed: lean smoothly past top/right slot rim
+            // directed-bleed: lean smoothly past top/right slot rim
             pad.top = Math.round(40 * env);
             pad.right = Math.round(BLEED_MAX_PX * env);
             pad.bottom = 0;
@@ -539,6 +563,7 @@
             phase = "return";
             env = smoothstep((totalDur - elapsed) / Math.max(0.05, returnT));
           }
+          liveEnv = env;
           const dir = targetSpec.dirX >= 0 ? 1 : -1;
           const moveEnv = phase === "hold" ? 0.15 : 1.0;
           stridePhase += safeDt * 7.2 * (0.4 + 0.6 * moveEnv);
@@ -588,6 +613,7 @@
         phase,
         manualOverride,
         progress: duration > 0 ? clamp(elapsed / duration, 0, 1) : 0,
+        env: mode !== "docked" && !manualOverride ? clamp(liveEnv, 0, 1) : 0,
         pad: { top: pad.top, right: pad.right, bottom: pad.bottom, left: pad.left },
         worldOffset: outOffset,
         poseDelta: mode !== "docked" && !manualOverride ? poseDelta : null,

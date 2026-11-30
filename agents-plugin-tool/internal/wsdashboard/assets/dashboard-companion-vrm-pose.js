@@ -427,6 +427,13 @@
       lerp(lHandBase[2], lHandPhone[2], phoneHoldW)
     ];
     const rHand = [0.08 + wristR * 0.055, -(0.05 + tapR * 0.035), -(0.10 + wristR * 0.04)];
+    // Browse scroll flick: the holding wrist rocks and the forearm lifts a
+    // touch, so the phone reads as thumb-scrolled rather than typed on.
+    const phoneScroll = clamp(Number.isFinite(params.phoneScroll) ? params.phoneScroll : 0, 0, 1.4) * phoneHoldW;
+    if (phoneScroll > 0) {
+      lHand[0] += phoneScroll * 0.10;
+      lLower[1] -= phoneScroll * 0.04;
+    }
 
     // Under-desk duck: deep forward pitch spread down the spine chain (pure X,
     // so VRM 0.x conjugation stays flip-free); both arms reach down/forward
@@ -668,6 +675,15 @@
         wantHeadYaw: 10.5 * DEG, wantHeadPitch: 6.2 * DEG, extraHeadRoll: 5.4 * DEG,
         eyeYaw: 14.5 * DEG, eyePitch: -8.5 * DEG,
         exprOverlay: { mode: activePhoneStage === "typing" ? "phone-typing" : "phone-pickup", happy: 0.28, relaxed: 0.16, allowBlink: true }
+      };
+    }
+    if (activePhoneStage === "browse") {
+      // Idle phone browse on an inactive session: same hold, calmer face, no typing.
+      return {
+        targetOffset: { dx: -baseScale * 0.03, dy: -baseVisH * 0.032, dz: 0, rx: 1.8 * DEG, ry: 0, rz: 0 },
+        wantHeadYaw: 9.0 * DEG, wantHeadPitch: 8.0 * DEG, extraHeadRoll: 4.0 * DEG,
+        eyeYaw: 12.0 * DEG, eyePitch: -10.0 * DEG,
+        exprOverlay: { mode: "phone-browse", happy: 0.10, relaxed: 0.22, allowBlink: true }
       };
     }
     if (activePhoneStage === "facedown-merong") {
