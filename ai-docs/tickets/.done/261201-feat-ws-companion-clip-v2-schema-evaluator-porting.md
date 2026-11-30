@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 39f8b4308cd5a749
 sage-review-completeness-reviewed: 39f8b4308cd5a749
+completed: 2026-12-01
 ---
 
 # Companion VRM clip/v2.1 Schema, Go T0 Storage/Loader, Unified Evaluator & Built-in Motion Porting
@@ -298,3 +299,14 @@ Lite review fixes landed in `39191a1d8`. The mixer preflights stage dependencies
   - Full Node suite (`env -u WS_PLAYWRIGHT_MODULE`) passes with zero regressions; vendor bundle gzip stays `<= 300 KiB` (dashboard) / `<= 360 KiB` (Rig Studio) and each surface's clip/v2 engine payload stays `<= 64 KiB` gzip (`(1867)`).
   - A Studio test opens a v2 clip, asserts the read-only notice, asserts no PUT/DELETE is issued for it, and asserts a v1 save leaves `clips-v2/` bytes and the `clips_v2` key unchanged (`(1861)`).
   - Real-VRM Playwright visual QA on VRM 1.0 (`AvatarSample_M2.vrm`, `ws-vrm-boy.vrm`) and VRM 0.x (`6493143135142452442.vrm`) verifies idle, `wave`, `phone_check`, `coffee`, `headrub`, legacy v1 clip playback, and Rig Studio v2 preview with zero console/page errors and visually verified screenshots.
+
+### Result (2526f19c1) - 2026-12-01
+
+Dashboard and Rig Studio use the shared evaluator for v2 and adapted v1 clips. The bundled library adds 19 validated assets, including 10 built-in motions. Rig Studio previews v2 read-only and keeps v2 clip bytes and catalog entries intact when saving v1. The rigging manual documents the T0 namespace and revision-pinned routes.
+
+Live playback uses the current chest transform and the authored anchor basis on both VRM versions. The Phase 3 lite review fixes in `8c1ac5433` preserve exclusive VRMA playback, reuse the native desk solvers, keep Studio gaze deterministic when scrubbing, arbitrate live saccades, and supply named clocks to both surfaces. The head-anchor VM fixture loads the shared solver in `2526f19c1`.
+
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test ./internal/wsdashboard -run 'Test(Companion|GeneratedAssetEmbedSmoke|DashboardAssetSource)' -count=1` and `GOOS=windows go vet ./...` passed. Bundled asset coverage validates every clip and resolves its dependency closure. The full `go test ./internal/wsdashboard/... -count=1` run (`exec_glance-veal-colonial`) reproduced the 12 untouched-base failures listed in the Phase 1 result.
+- `npm run verify` passed 145 tests and `npm run build` built three entries. The full dashboard Node suite with `env -u WS_PLAYWRIGHT_MODULE` passed 655 of 659 tests and reproduced the four untouched-base failures listed in the Phase 2 result. The engine measured 22,617 B gzip on each surface. Dashboard and Studio vendors measured 248,108 B and 257,443 B gzip.
+- Two `TestCompanionClipV2Browser` runs covered VRM 0.x `6493143135142452442.vrm` and VRM 1.0 `AvatarSample_M2.vrm` and `ws-vrm-boy.vrm` with zero console or page errors. Playwright verified idle, wave, phone check and release, coffee, head rub, legacy v1 playback, and a scrubbed Studio v2 preview. The test observed no v2 writes from Studio and compared v2 bytes and `clips_v2` after an actual v1 save. Inspected 28 screenshots in `/private/tmp/ws-clip-v2-qa-m2-reviewed/` and `/private/tmp/ws-clip-v2-qa-boy-reviewed/`. The laptop and sleeves partly obscure the handheld props at docked scale.
+- `TestCompanionPuppeteerCompactMessengerBrowser` passed with real VRM 0.x and 1.0 samples. The largest changed source is 40,732 B and the largest changed test is 1,237 lines.
