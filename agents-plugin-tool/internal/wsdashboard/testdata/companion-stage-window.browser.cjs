@@ -5,7 +5,7 @@ const base = process.argv[2];
 const visualDir = process.env.WS_STAGE_VISUAL_DIR;
 const stageSource = /companion-stage-window-[0-9a-f]+\.mjs/;
 
-async function instrument(page, webgl = true) {
+async function instrument(page, webgl = true, moduleAvailable = true) {
   await page.addInitScript(({ webgl, capture }) => {
     if (self !== top) return;
     const workers = navigator.serviceWorker;
@@ -92,7 +92,8 @@ async function instrument(page, webgl = true) {
   // precisely one row update and one full replacement.
   await page.route(base + '/s/alpha01', async route => {
     const response = await route.fetch();
-    const html = await response.text();
+    let html = await response.text();
+    if (!moduleAvailable) html = html.replace(/window\.wsCompanionStageWindow = "[^"]+";/, '');
     const needle = 'function swap(name, hash, html, still) {';
     assert.ok(html.includes(needle), 'shell is missing the rail swap entry point');
     await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
@@ -267,6 +268,18 @@ async function paused(page, reason) {
     await floor(page);
     await page.waitForFunction(() => stageProbe.raf.size + stageProbe.timers.size > 0);
 
+    const loss = await page.evaluate(() => {
+      window.stageLoss = stageProbe.gl.getExtension('WEBGL_lose_context');
+      stageLoss.loseContext();
+      return stageProbe.gl.canvas === document.querySelector('.rail-companion-window canvas');
+    });
+    assert.ok(loss);
+    await page.locator('.rail-window-fallback').waitFor();
+    await paused(page, 'lost WebGL context');
+    await page.evaluate(() => stageLoss.restoreContext());
+    await page.locator('.rail-window-fallback').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !stageProbe.gl.isContextLost() && stageProbe.raf.size + stageProbe.timers.size > 0);
+
     if (visualDir) {
       await require('./companion-stage-window-visual.cjs')({ page, browser, dir: visualDir, select, floor });
     }
@@ -279,19 +292,23 @@ async function paused(page, reason) {
     assert.deepEqual(errors, []);
     await page.close();
 
-    const fallback = await browser.newPage({ viewport: { width: 1680, height: 960 } });
-    await instrument(fallback, false);
-    await fallback.goto(base + '/s/alpha01');
-    await select(fallback, 'midwater');
-    await fallback.locator('.rail-companion-window').waitFor();
-    await floor(fallback);
-    const fallbackCanvas = fallback.locator('.rail-window-fallback');
-    await fallbackCanvas.waitFor();
-    const first = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
-    await select(fallback, 'earth');
-    const second = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
-    assert.notEqual(first, second);
-    await paused(fallback, 'Canvas2D fallback');
+    for (const moduleAvailable of [true, false]) {
+      const fallback = await browser.newPage({ viewport: { width: 1680, height: 960 } });
+      await instrument(fallback, false, moduleAvailable);
+      await fallback.goto(base + '/s/alpha01');
+      await select(fallback, 'midwater');
+      await fallback.locator('.rail-companion-window').waitFor();
+      await floor(fallback);
+      const fallbackCanvas = fallback.locator('.rail-window-fallback');
+      await fallbackCanvas.waitFor();
+      const first = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
+      await select(fallback, 'earth');
+      const second = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
+      assert.notEqual(first, second);
+      assert.equal(await fallback.evaluate(() => stageProbe.contexts), Number(moduleAvailable));
+      await paused(fallback, 'Canvas2D fallback');
+      await fallback.close();
+    }
     console.log('Companion stage window: 7 presets, scroll lock, clipped viewport, persistent canvas, paused callbacks and Canvas2D fallback verified');
   } finally {
     await browser.close();

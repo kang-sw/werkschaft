@@ -154,9 +154,14 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
   assert.notEqual(await page.evaluate(() => stageProbe.gl.canvas.toDataURL()), moving, 'live water and fish animate');
 
   const measurements = [];
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--rail-w', '335px');
+  });
   for (const preset of [...presets, 'midwater']) {
     await select(page, preset);
+    await page.locator('.rail-companion-window').evaluate(bay => { bay.style.height = '335px'; });
     await floor(page);
+    await page.waitForFunction(() => Math.abs(stageProbe.win[0] - 335) <= 2 && stageProbe.win[1] === 335);
     await page.evaluate(() => {
       stageProbe.timing.gpu.length = stageProbe.timing.js.length = 0;
       stageProbe.timing.enabled = true;

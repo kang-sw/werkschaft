@@ -29,6 +29,7 @@ void main(){
     vec3 reflected = skyCol(normalize(vec3(ray.x, abs(ray.y) + 0.02, ray.z)));
     color = mix(vec3(0.012, 0.15, 0.22), vec3(0.002, 0.022, 0.065), smoothstep(0.0, 1.35, depth));
     color *= mix(0.34, 1.0, day);
+    color += (1.0 - day) * vec3(0.002, 0.020, 0.008) * exp(-depth * 0.7);
     color += reflected * snell * 0.38;
     vec2 p = vec2(q.x + depth * 0.34, depth);
     float caustic = pow(0.5 + 0.5 * sin(p.x * 44.0 + sin(p.y * 29.0 - uTime * 1.2)) *
