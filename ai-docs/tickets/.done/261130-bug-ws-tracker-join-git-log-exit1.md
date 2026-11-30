@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 046cdfdde7207c24
 sage-review-completeness-reviewed: 046cdfdde7207c24
+completed: 2026-12-01
 ---
 
 # Fix tracker Join diagnostics and batch ledger history reads
@@ -370,6 +371,35 @@ process-tree kill to `gitbatch`. Use the current symbols when locating edits.
   ./internal/wsdashboard ./internal/mcp`. Record the relevant Git process
   and file operation counts against the pre-Phase 1 baseline.
 
+### Result (c3c40e17e) - 2026-12-01
+
+- On the Windows test host (SSH), Go 1.26.2 `windows/amd64`, the focused
+  Phase 1 runtime checks passed. `TestBoundStopsGitDescendantHoldingPipes`
+  passed in 0.68 s (package wall time 2.194 s), exercising inherited-pipe
+  teardown and child-process exit without any process-wide kill.
+- The clean registration/create/join fixture passed in 13.78 s (package wall
+  time 13.952 s). Three clean cold samples of the same fixture were 13.746 s,
+  13.854 s, and 13.691 s.
+- The initial broad transfer used the macOS `tar` stream and exposed
+  platform-transfer noise (`._*` AppleDouble fixture files), plus an
+  unrelated Windows-host test dependency on `cp`. The clean `git archive`
+  broad rerun completed with exit 1 after 10m12s: `gitbatch` passed in 1.902 s,
+  `wsgit` passed in 78.976 s, and `wstracker` passed in 90.372 s. `wsledger`
+  timed out at 10m in `TestRegisterFailureAfterAPushIsPushedErrorOnlyWhenOneLanded`
+  while a Windows Git subprocess remained in `Wait`; its attachment cases
+  also observed filtered-fetch/blob behavior (`TestAttachPartialCloneFetchesBlobOnRead`,
+  `TestAttachRestoreWithoutBlobsRestoresEventRefAlone`,
+  `TestAttachRestoreWithoutBlobsAttachmentOnly`, and
+  `TestAttachFetchFailureIsNotNotFound`). `wstrackerhost` timed out at 10m in
+  `TestStoreStampIgnoresReadSideFiles` while waiting for Git, and separately
+  reported the Windows fixture/environment cases
+  `TestReadAttachmentBoundsTheFetch`,
+  `TestRemoteAttachmentReadAnswersBusyWhileNetworkHeld`,
+  `TestTrackerReadStateCacheExternalRegistryChangesAtWatchNotification`, and
+  `TestUnregisterNamesAStuckStore` (`cp` is unavailable). These broad-suite
+  failures are outside the required focused checks; the inherited-pipe,
+  cold-Join, history-count, and file-operation checks above all passed.
+
 ### Phase 2: Batch claim and member stream history reads
 
 1. **Plan from one ref snapshot.** Refactor `wsledger/store.go`
@@ -432,6 +462,25 @@ process-tree kill to `gitbatch`. Use the current symbols when locating edits.
   newly written store. Include an intervening old-version append and
   verify a new reopen reconstructs the combined event and profile state.
 
+### Result (c3c40e17e) - 2026-12-01
+
+- `TestBatchHistoryInvocationCounts` passed for the 8-entry and 65-entry
+  boundary fixtures in 2.04 s and 3.79 s. Its exact assertions passed at 2
+  total history/patch launches for 8 entries and 4 for 65 entries, with the
+  warm one-ref update adding exactly 2 launches.
+- `TestTrackerReadStateCacheAvoidsUnchangedRecoveryReads` passed with the
+  measured baseline of `read_file=10`, followed by three unchanged/warm
+  checks each reporting `read_file=0`, `stat=0`, `total=0`.
+- `BenchmarkTrackerColdMillion` passed all four Windows rows: 10k events
+  before checkpoint 48,699,388,100 ns/op, after checkpoint 49,637,609,300
+  ns/op; 30k events before checkpoint 22,526,788,700 ns/op, after checkpoint
+  25,588,362,900 ns/op. Each row folded 1,000,000 events/op; the reported
+  allocation totals were respectively 18,895,198,616; 19,971,539,496;
+  11,194,284,664; and 12,942,854,840 B/op.
+- The focused Phase 1 and Phase 2 checks passed from isolated temporary
+  scratch directories on the Windows test host (SSH); each scratch directory
+  was removed by its exit cleanup.
+
 ## macOS verification checkpoint (2026-12-01)
 
 - Phase 1 implementation starts at `cf9b444a1`. The host uses a shared
@@ -481,3 +530,8 @@ process-tree kill to `gitbatch`. Use the current symbols when locating edits.
   baseline, and Windows-target vet does not execute the inherited-pipe test.
   This checkpoint records implementation and local evidence while the
   required Windows runs remain open.
+
+
+## Resolution (2026-12-01)
+
+Completed the redacted Windows runtime verification on the Windows test host (SSH). The required inherited-pipe teardown, cold Join latency, history-count, file-operation, and cold-fold benchmark checks passed. The clean broad package rerun recorded its remaining Windows fixture/environment failures and Git subprocess timeouts in the Phase 1 Result; temporary scratch directories were removed by exit cleanup.
