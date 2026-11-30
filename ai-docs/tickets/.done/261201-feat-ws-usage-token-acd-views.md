@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 162cd1c3fb9f901c
 sage-review-design-reviewed: 162cd1c3fb9f901c
+completed: 2026-12-01
 ---
 
 # Add three token cumulative usage views to the Usage popover
@@ -330,6 +331,18 @@ omission, the 841st retained bucket excluded from `hourly` and `rolling.35d`
 while still counted in `totals35d`, canonical harnesses present with empty
 arrays, and the JSON field names. Run the wsdashboard and wsmeta Go suites.
 
+### Result (208ae3578) - 2026-12-01
+
+- Added the T0 RAM projection for rolling 3H, 24H, 7D and 35D totals and models,
+  plus sparse hourly offsets over 840 UTC buckets. The existing locked scan
+  supplies the projection and keeps the extra retained bucket in legacy totals.
+- The Go boundary test covers window membership, model order, sparse and zero
+  offsets, omitted empty payloads, canonical empty arrays and JSON field names.
+  The targeted dashboard suite and full `wsmeta` suite passed with `-race`
+  on macOS ARM64. The full dashboard run failed `TestBoardExportHandoffContracts`
+  and reached its 10-minute timeout during tracker daemon setup. The board-export
+  assertion also failed in Node on the starting commit.
+
 ### Phase 2: Header view selector, token view shell and variant A
 
 Depends on Phase 1. In `usage-popover.js`, add the second header group per
@@ -375,6 +388,28 @@ JS/CSS/Go file, `usage.css` included, and no `:has(` in the new CSS/JS. Run the
 `TestUsageTokenMatrixBrowser`, `Test.*Usage`, `TestJank` and Node usage
 suites.
 
+### Result (44557d329) - 2026-12-01
+
+- Added the second header selector and lazy token view shell, registered Matrix
+  and removed the stacked `.up-tm` renderer. The stylesheet bundle loads the
+  moved Werk v3 styles from `usage-werk.css`.
+- Independent review follow-up `14b3669a3` clears quota focus on token selection
+  and restricts quota focus handlers to the visible quota column. Tests count
+  quota draws before selecting Matrix and check that selection, refresh and
+  resize leave those counts unchanged. The quota slot cases and Werk fixtures
+  moved to smaller files while retaining their coverage.
+- All 57 usage Node cases passed with `WS_PLAYWRIGHT_MODULE` unset. Chromium
+  verified exclusive selection, matrix expansion, first-Escape dismissal after
+  quota lock, and layout at 1080, 720 and 420 px. The dashboard usage and jank
+  tests passed with `-race`.
+- The visual comparison uses the live 2+3 selector, rolling 7D label and live
+  fixture values. Matrix starts collapsed. The captures expand Claude to
+  compare the details and show calendar dates on the weekly bars.
+  - Compared `/tmp/ws-261201-usage-captures/actual-matrix-1080.png` vs
+    `/tmp/ws-261201-usage-captures/mockup-matrix-1080.png`: match with the differences recorded here.
+  - Compared `/tmp/ws-261201-usage-captures/actual-matrix-720.png` vs
+    `/tmp/ws-261201-usage-captures/mockup-matrix-720.png`: match with the differences recorded here.
+
 ### Phase 3: Variants C and D
 
 Depends on Phase 2. Add `usage-token-view-c.js` (against the mockup's
@@ -397,3 +432,34 @@ cell shows the tooltip, no overflow at 1080, 720 and 420. Capture variants C
 and D at 1080 and 720 and compare each side by side with mockup variants C and
 D, recording deliberate deviations. Repeat the size, `:has(` and suite checks
 from Phase 2.
+
+### Result (aded69b4d) - 2026-12-01
+
+- Registered the 35-day heatmap and compact telemetry table after Matrix to
+  complete the five exclusive header modes. Heatmap cells use local calendar
+  days and distinguish uncovered hours from covered zeroes. Telemetry model
+  rows start expanded as in the mockup and can collapse individually or together.
+- Follow-up `14b3669a3` repositions the popover after height-changing interactions.
+  Chromium verified full viewport bounds at 1080, 720 and 420 px, including
+  after expanding Matrix, and exercised heatmap pinning and telemetry controls. Node passed in UTC, Asia/Kolkata and
+  America/New_York, with both DST transitions covered.
+- Heatmap captures show live local dates and striped uncovered cells. Telemetry
+  keeps share and cache hit visible at 720 px and scrolls the table internally
+  at 420 px. Both use the real header selector and live fixture values.
+  - Compared `/tmp/ws-261201-usage-captures/actual-heatmap-1080.png` vs
+    `/tmp/ws-261201-usage-captures/mockup-heatmap-1080.png`: match with the differences recorded here.
+  - Compared `/tmp/ws-261201-usage-captures/actual-heatmap-720.png` vs
+    `/tmp/ws-261201-usage-captures/mockup-heatmap-720.png`: match with the differences recorded here.
+  - Compared `/tmp/ws-261201-usage-captures/actual-telemetry-1080.png` vs
+    `/tmp/ws-261201-usage-captures/mockup-telemetry-1080.png`: match with the differences recorded here.
+  - Compared `/tmp/ws-261201-usage-captures/actual-telemetry-720.png` vs
+    `/tmp/ws-261201-usage-captures/mockup-telemetry-720.png`: match with the differences recorded here.
+- On macOS ARM64, `go build ./...`, native and Windows-targeted `go vet ./...`,
+  targeted dashboard tests with `-race`, and full `wsmeta` and `wsi18n` with
+  `-race` passed. The full dashboard Node command
+  `env -u WS_PLAYWRIGHT_MODULE node --test *.test.js testdata/*.test.cjs`
+  reported 21 failures that all reproduced on `d08c58a653`.
+- The independent review covered P1–P3. The follow-up and these results address
+  all four findings. All modified JS, CJS, CSS and Go files are below 40,960
+  bytes, with zero CR bytes, zero added CSS `:has(` selectors and a clean
+  `git diff --check`. All 11 locale tables match on 39 added keys and placeholders.
