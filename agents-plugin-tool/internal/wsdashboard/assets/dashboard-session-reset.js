@@ -24,7 +24,9 @@
     }
     sessionDispose();
     sessionRun(sessionResetHooks);
+    if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
     resetSessionDoc();
+    if (typeof resetBoardCards === "function") resetBoardCards();
     resetSessionComposer();
     resetSessionCommands();
     resetSessionState();

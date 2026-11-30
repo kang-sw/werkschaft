@@ -157,6 +157,18 @@ test('a boot pin measures before writing once, dedupes queuePin, and leaves FOLL
   assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
 });
 
+test('session reset queues no old conversation measurement; the new boot owns its snapshot', () => {
+  const { h, log } = scrollWorld(), c = h.context;
+  h.cs.reset();
+  assert.equal(c.lpReads.length, 0, 'reset must not measure discarded session DOM');
+  assert.deepEqual(log, []);
+  h.stream(120);
+  h.cs.pinPhased();
+  c.swapBoot = false; c.wsLayoutFlush();
+  assert.equal(h.top, h.max, 'the next session pins from its own geometry');
+  assert.equal(h.mode, 'follow');
+});
+
 test('saved reading overrides a queued pin and places from a geometry snapshot without post-write reads', () => {
   const { h, log } = scrollWorld();
   h.cs.pinPhased();
@@ -226,7 +238,7 @@ test('saved session restoration keeps its row/offset, root scroll and readiness;
 test('phased toolbar fitting prepares widest mode and advances failed probes only on future frames', () => {
   const w = world(), { ctx: c } = w, toolbar = w.node('toolbar'), face = w.node('face'), row = w.node('row');
   toolbar.firstChild = face; face.firstChild = row;
-  Object.assign(c, { toolbar, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
+  Object.assign(c, { toolbar, opt: {}, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
     toolbarContentSig: () => 'counts', readStatePop: () => null,
     applyToolbarFit: mode => toolbar.setAttribute('data-toolbar-fit', mode),
     toolbarRowFits() { w.read('fit'); return toolbar.getAttribute('data-toolbar-fit') === 'compact'; },
@@ -243,6 +255,34 @@ test('phased toolbar fitting prepares widest mode and advances failed probes onl
   assert.equal(c.toolbarFit.probing, false);
   assert.equal(toolbar.getAttribute('data-toolbar-fit'), 'compact');
   assert.equal(w.flushes, 2, 'one new pass in the next rendering frame');
+});
+
+test('toolbar height changes do not rearm fitting, while new widths and content still do', () => {
+  const c = { opt: { toolbar: {} }, toolbarFit: {}, stateUI: null, fits: [] };
+  c.window = c;
+  let resized, mutated;
+  const frames = [];
+  c.requestAnimationFrame = f => { frames.push(f); return frames.length; };
+  c.addEventListener = () => {};
+  c.ResizeObserver = function (f) { resized = f; this.observe = () => {}; };
+  c.MutationObserver = function (f) { mutated = f; this.observe = () => {}; };
+  c.doc = {};
+  c.mk = () => ({ setAttribute() {}, appendChild() {}, addEventListener() {} });
+  c.wsT = key => key; c.licon = () => '';
+  c.buildStateFilter = c.mk;
+  c.fitToolbar = force => c.fits.push(force);
+  vm.createContext(c);
+  vm.runInContext(fn('cards-toolbar.js', 'buildToolbar'), c);
+  c.buildToolbar();
+  const resize = (width, height) => resized([{ contentRect: { width, height } }]);
+  resize(600, 50); frames.shift()();
+  resize(600, 34); resize(600, 50);
+  assert.equal(frames.length, 0, 'our fitting mode height changes do not request another fit');
+  resize(400, 34); frames.shift()();
+  mutated([{ target: {} }]);
+  resize(0, 0); frames.shift()();
+  resize(400, 34); frames.shift()();
+  assert.deepEqual(c.fits, [false, false, true, false, false], 'width, content and hidden-to-shown transitions still invalidate');
 });
 
 test('four-column fit keeps the cached/inline rail reservation without a computed-style read during boot', () => {
@@ -338,7 +378,7 @@ test('HTTP/invalid-fragment/apply errors unlock and fall back; cancellation relo
 
 test('boot exceptions release both the pane write guard and swap mode', () => {
   const w = world(), c = w.ctx;
-  Object.assign(c, { live: true, gmenu: null, worktree: '', INPUT_KEY: '', load: () => null,
+  Object.assign(c, { live: true, gmenu: null, worktree: '', cardBoard: null, INPUT_KEY: '', load: () => null,
     setLayout() {}, setInput() { throw new Error('input'); }, SWAP_ROOT: [], bindSession() {},
   });
   for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
@@ -383,24 +423,49 @@ test('toolbar refits requested during a multi-frame probe run after commit with 
   toolbar.firstChild = face; face.firstChild = row;
   let width = 120, commits = 0;
   toolbar.getBoundingClientRect = () => ({ width });
-  Object.assign(c, { toolbar, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
+  Object.assign(c, { toolbar, opt: {}, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
     wsDashboardBooting: true, toolbarContentSig: () => 'counts', readStatePop: () => { commits++; return null; },
     placeStatePop() {}, applyToolbarFit: mode => toolbar.setAttribute('data-toolbar-fit', mode),
     toolbarRowFits() { return width >= 500 || toolbar.getAttribute('data-toolbar-fit') === 'tight'; },
   });
   for (const name of ['fitToolbar', 'fitToolbarPhased']) vm.runInContext(fn('cards-toolbar.js', name), c);
+  c.fitToolbarPhased(() => { c.fitToolbar(false); c.fitToolbar(true); });
+  c.wsLayoutFlush();
+  for (let i = 0; i < 5; i++) w.scheduler.tick();
+  assert.equal(commits, 1, 'the full probe consumes invalidations from preparation');
+  assert.equal(c.toolbarFit.pending, false);
+  commits = 0;
   c.fitToolbarPhased(() => {});
   c.wsLayoutFlush(); // widest failed; compact is prepared for the next frame
   c.fitToolbar(true); // fonts changed during the probe
   width = 600;
   c.fitToolbar(false); // resize must retain the pending force from font load
   assert.equal(c.toolbarFit.pendingForce, true);
-  for (let i = 0; i < 5; i++) w.scheduler.tick();
+  c.wsDashboardBooting = false; // The retained toolbar's pending probe outlives boot.
+  for (let i = 0; i < 8; i++) w.scheduler.tick();
   assert.equal(commits, 2, 'pending calls coalesce into one fresh probe');
   assert.equal(toolbar.getAttribute('data-toolbar-fit'), '', 'new wide viewport returns to the widest mode');
   assert.equal(c.toolbarFit.probing, false);
   assert.equal(c.toolbarFit.pending, false);
   assert.equal(c.toolbarFit.width, 600);
+  const probes = commits;
+  c.wsDashboardBooting = true;
+  c.fitToolbarPhased(() => {});
+  c.fitToolbar(false); // The toolbar's own ResizeObserver fires during fitting.
+  c.wsDashboardBooting = false;
+  for (let i = 0; i < 8; i++) w.scheduler.tick();
+  assert.equal(commits, probes + 2, 'one fit plus one cache read, with no repeated widest-mode probe');
+  assert.equal(c.toolbarFit.probing, false);
+  assert.equal(c.toolbarFit.pending, false);
+  c.fitToolbarPhased(() => {});
+  c.fitToolbar(false);
+  c.wsLayoutFlush(); // Commit the probe; its pending cache read is next.
+  c.wsWritePhase(() => { width = 700; c.fitToolbar(true); });
+  c.wsLayoutFlush(); // This write runs after the cache read and before its commit.
+  for (let i = 0; i < 8; i++) w.scheduler.tick();
+  assert.equal(c.toolbarFit.width, 700, 'a forced request between cache read and commit is consumed');
+  assert.equal(c.toolbarFit.probing, false);
+  assert.equal(c.toolbarFit.pending, false);
 });
 
 test('reset drops a queued board settle and clears its dedupe and measurement guards', () => {

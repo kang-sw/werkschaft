@@ -31,7 +31,7 @@
   // cannot put elements into the message on its own.
   var doc = document, root = doc.documentElement, cards = window.WsCards, WN = window.WsWebNative;
   if (!cards || !root.hasAttribute("data-sysopen")) return;
-  var KIND = "web", hooks = {}, ui = {};
+  var KIND = "web", hooks = {}, ui = {}, sessionActive = true;
   // BASE is the body's base height in px. The byte limits are the inbox's
   // (wsinbox): a message over one is refused whole, so every value the
   // card hands the composer stays within them.
@@ -188,7 +188,9 @@
   // shows while the registration is the same. A refusal shows in the card
   // instead of the page.
   function register(card, t, again) {
-    var w = card.w, turn = ++w.turn, want = t || card.data;
+    var w = card.w;
+    if (!sessionActive || w.dead) return;
+    var turn = ++w.turn, want = t || card.data;
     if (want.url && WN && w.ext && WN.external(want.url)) {
       w.want = w.ready = w.picking = w.armed = w.asked = false;
       w.reg = null;
@@ -259,7 +261,7 @@
   // again and reloads the page.
   function loaded(card) {
     var w = card.w, n = w.loads;
-    if (!w.want) return;
+    if (w.dead || !w.want) return;
     setTimeout(function () {
       if (w.dead || w.loads !== n) return;
       var framed = w.framed;
@@ -296,7 +298,9 @@
   // go opens what the address bar holds: a page on the dev server the card
   // shows only moves the wrapper; anything else registers again.
   function go(card) {
-    var w = card.w, t = target(w.bar.value);
+    var w = card.w;
+    if (!sessionActive || w.dead) return;
+    var t = target(w.bar.value);
     if (!t) { paint(card); return; }
     if (t.url && w.reg && w.reg.kind === "dev") {
       var u = parse(t.url), b = parse(w.reg.base);
@@ -439,15 +443,19 @@
     register(card);
   }
 
+  function stop(card) {
+    var w = card.w;
+    if (!w || w.dead) return;
+    w.dead = true;
+    w.turn++;
+    w.want = w.ready = w.picking = w.armed = w.asked = false;
+    if (w.ext) w.ext.stop();
+    w.frame.src = "about:blank";
+  }
   cards.register(KIND, {
     base: BASE,
     open: build,
-    close: function (card) {
-      if (!card.w) return;
-      card.w.dead = true;
-      card.w.turn++;
-      if (card.w.ext) card.w.ext.stop();
-    }
+    close: stop
   });
 
   // --- the toolbar's web button and URL/path popover --------------------------------
@@ -540,7 +548,7 @@
   // open shows t ({url} or {path}) in a web card: the card already on that
   // target registers and loads again, else a new card opens.
   function open(t) {
-    if (!t || !t.url === !t.path) return null;
+    if (!sessionActive || !t || !t.url === !t.path) return null;
     var data = t.url ? { url: String(t.url) } : { path: String(t.path) };
     var card = cards.list(KIND).filter(function (c) { return sameTarget(data, c.data); })[0];
     if (card) reload(card);
@@ -558,7 +566,14 @@
     // lines}); a page without a composer hands neither, and its cards
     // offer no pick or attach. The page calls it before it mounts the
     // card framework, which restores the stored cards.
-    setup: function (h) { hooks = h || {}; },
+    setup: function (h) { hooks = h || {}; sessionActive = true; },
+    unmount: function () {
+      sessionActive = false;
+      closePop(false);
+      if (ui.in) ui.in.value = "";
+      cards.list(KIND).forEach(stop);
+      hooks = {};
+    },
     // mount adds the toolbar's web button. The page mounts the card
     // framework (and the terminal kind, whose button stands first) before it.
     mount: function (col) {
@@ -568,7 +583,7 @@
     },
     open: open,
     // ready tells whether the page mounted the kind (quick-launch gating).
-    ready: function () { return !!ui.btn; },
+    ready: function () { return sessionActive && !!ui.btn; },
     localLink: localLink,
     target: target
   };

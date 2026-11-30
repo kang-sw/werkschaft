@@ -96,6 +96,9 @@
         observers[m].subs.forEach(function (list, node) { if (!node.isConnected) gone = gone.concat(list); });
         gone.forEach(drop);
       });
+      owners.forEach(function (o, scroller) {
+        if (!scroller.isConnected) o.off();
+      });
     }
     function seen(node, margin) {
       var s = reports.get(node);
@@ -297,7 +300,8 @@
       o = { state: 'idle', until: 0, wrote: scroller.scrollTop, transaction: null };
       owners.set(scroller, o);
       scroller.wbScrollOwner = true;
-      (main ? doc.documentElement : scroller).style.overflowAnchor = 'none';
+      var anchorStyle = (main ? doc.documentElement : scroller).style, oldAnchor = anchorStyle.overflowAnchor;
+      anchorStyle.overflowAnchor = 'none';
       function clock() { return win.performance ? win.performance.now() : Date.now(); }
       function intent() {
         o.state = 'user-scrolling'; o.until = clock() + 200;
@@ -307,11 +311,12 @@
         if (s && s.follow) { scroller.scrollTo({ top: scroller.scrollTop, left: scroller.scrollLeft, behavior: 'instant' }); s.cancel(); }
       }
       ['wheel', 'touchstart', 'touchmove', 'pointerdown'].forEach(function (type) { target.addEventListener(type, intent, { passive: true, capture: true }); });
-      win.addEventListener('keydown', function (e) {
+      function keyIntent(e) {
         if (!main && e.target && !scroller.contains(e.target) && doc.activeElement && !scroller.contains(doc.activeElement)) return;
         if (/^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key)) intent();
-      }, true);
-      target.addEventListener('scroll', function () {
+      }
+      win.addEventListener('keydown', keyIntent, true);
+      function scrolled() {
         var s = sessions.get(scroller);
         if (s && s.follow) return; // Native initial smooth navigation is not input.
         var now = clock();
@@ -320,7 +325,22 @@
         if (Math.abs(top - o.wrote) <= 1) return;
         intent();
         o.wrote = top;
-      }, { passive: true });
+      }
+      target.addEventListener('scroll', scrolled, { passive: true });
+      // Card/topic bodies are transient scrollers. Retiring their viewport
+      // subscriptions must also release the window handler that retains them.
+      o.off = function () {
+        owners.delete(scroller);
+        var s = sessions.get(scroller);
+        if (s && s.cancel) s.cancel();
+        if (o.transaction) o.transaction.cancel();
+        if (o.pin) o.pin.end();
+        ['wheel', 'touchstart', 'touchmove', 'pointerdown'].forEach(function (type) { target.removeEventListener(type, intent, true); });
+        target.removeEventListener('scroll', scrolled);
+        win.removeEventListener('keydown', keyIntent, true);
+        delete scroller.wbScrollOwner;
+        anchorStyle.overflowAnchor = oldAnchor;
+      };
       o.ready = function () {
         if (o.state === 'user-scrolling' && clock() >= o.until) o.state = 'idle';
         return o.state === 'idle';

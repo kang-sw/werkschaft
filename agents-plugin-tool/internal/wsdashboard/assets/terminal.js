@@ -48,7 +48,7 @@
   var TAB_KEY = "ws.dashboard.cterm." + tabIdentity;
   var tabList = [], activeTabId = null, tabCreating = 0, tabUI = {};
   // Only an explicit tab activation moves focus into xterm, not a layout pass.
-  var tabFocusPending = false;
+  var tabFocusPending = false, sessionEpoch = 0, sessionActive = true, visibilityBound = false;
 
   function mk(tag, cls, text) {
     var e = doc.createElement(tag);
@@ -198,6 +198,7 @@
     if (send(c, { t: "size", rows: r, cols: k })) s.sent = { rows: r, cols: k };
   }
   function later(c) {
+    if (c.t.gone) return;
     clearTimeout(c.t.fitTimer);
     c.t.fitTimer = setTimeout(function () { fit(c); }, FIT_WAIT);
   }
@@ -205,7 +206,7 @@
   // --- the socket ------------------------------------------------------------
   function send(c, frame) {
     var ws = c.t.ws;
-    if (!ws || ws.readyState !== 1) return false;
+    if (c.t.gone || !ws || ws.readyState !== 1) return false;
     ws.send(JSON.stringify(frame));
     return true;
   }
@@ -368,7 +369,11 @@
   // --- the card ----------------------------------------------------------------
   function open(c) {
     var d = c.data || {};
-    if (!d.tid) { setTimeout(function () { c.close(); }, 0); c.t = { gone: true }; return; }
+    if (!d.tid) {
+      var invalid = c.t = { gone: true };
+      setTimeout(function () { if (!invalid.disposed) c.close(); }, 0);
+      return;
+    }
     var s = c.t = { last: 0, fails: 0, gaps: 0, live: false, exited: null, gone: false, ws: null, term: null, born: Date.now() };
     c.body.textContent = "";
     s.gap = mk("div", "tm-gap");
@@ -490,13 +495,13 @@
     s.host.addEventListener("mousedown", function () { if (term.textarea && doc.activeElement === term.textarea) focused(); });
     s.onWinFocus = function () { if (term.textarea && doc.activeElement === term.textarea) focused(); };
     window.addEventListener("focus", s.onWinFocus);
-    var foldTimer = 0;
     term.onWriteParsed(function () {
-      if (c.isTab || !c.folded || foldTimer) return;
-      foldTimer = setTimeout(function () { foldTimer = 0; foldLine(c); }, 100);
+      if (s.gone || c.isTab || !c.folded || s.foldTimer) return;
+      s.foldTimer = setTimeout(function () { s.foldTimer = 0; if (!s.gone) foldLine(c); }, 100);
     });
     if (window.ResizeObserver) {
       s.ro = new ResizeObserver(function () {
+        if (s.gone) return;
         if (s.release) s.release();
         later(c);
       });
@@ -508,15 +513,17 @@
   }
   function stop(c) {
     var s = c.t;
-    if (!s) return;
-    s.gone = true;
+    if (!s || s.disposed) return;
+    s.disposed = s.gone = true;
+    clearTimeout(s.foldTimer);
     clearTimeout(s.retryTimer);
     clearTimeout(s.fitTimer);
     if (s.ro) s.ro.disconnect();
     if (s.io) s.io.disconnect();
     if (s.onWinFocus) window.removeEventListener("focus", s.onWinFocus);
     if (s.ws) { var ws = s.ws; s.ws = null; try { ws.close(); } catch (e) { /* closing */ } }
-    if (s.term) { try { s.term.dispose(); } catch (e) { /* gone */ } }
+    if (s.term) { try { s.term.dispose(); } catch (e) { /* gone */ } s.term = null; }
+    s.release = s.held = null;
   }
   // closing asks before a running shell ends, then closes the terminal
   // through the daemon; the card goes when the daemon has. An exited
@@ -565,17 +572,21 @@
   function list(done) {
     // Mount, visibility and a drawer/popover can ask concurrently. Share
     // only an in-flight read; a later explicit refresh still reaches the daemon.
+    if (!sessionActive) return;
     if (listWait) { listWait.push(done); return; }
-    listWait = [done];
-    listWait.asked = Date.now();
+    var epoch = sessionEpoch, wait = listWait = [done];
+    wait.asked = Date.now();
+    function current() { return sessionActive && epoch === sessionEpoch && listWait === wait; }
     function finish(err, value) {
-      var wait = listWait; listWait = null;
-      wait.forEach(function (fn) { fn(err, value, wait.asked); });
+      if (!current()) return;
+      listWait = null;
+      wait.forEach(function (fn) { if (epoch === sessionEpoch) fn(err, value, wait.asked); });
     }
     fetch(route(worktree ? "?folder=" + encodeURIComponent(worktree) : ""), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (!r.ok) return r.text().then(function (t) { throw (t || "").trim() || "HTTP " + r.status; });
       return r.json();
     }).then(function (v) {
+      if (!current()) return;
       folders = v.folders || null;
       finish(null, v);
     }, function (e) { finish(typeof e === "string" ? e : wsT("js.post.unreachable"), null); });
@@ -597,6 +608,7 @@
   function record(t) { return { tid: t.id, cwd: t.cwd || "" }; }
   // show opens a card for the terminal t, unless it has one, and shows it.
   function show(t) {
+    if (!sessionActive) return null;
     var c = cardFor(t.id) || cards.open(KIND, record(t));
     if (!c) return null;
     c.fold(false);
@@ -609,10 +621,13 @@
   // shows its card; done(err) gets the refusal's text, or null.
   var creating = 0;
   function create(body, done) {
+    if (!sessionActive) return;
+    var epoch = sessionEpoch;
     if (!hooks.post) { done(wsT("js.post.nobrowser")); return; }
     creating++;
     var req = { folder: worktree ? "path" : body.folder || "worktree", path: worktree || body.path || "", rows: ROWS, cols: guessCols() };
     hooks.post("terminals", req, function (ok, v) {
+      if (!sessionActive || epoch !== sessionEpoch) return;
       creating--;
       if (!ok) { done(REFUSAL[v] ? wsT(REFUSAL[v]) : wsT("js.term.err.failed", v)); return; }
       show(v);
@@ -677,9 +692,11 @@
     Array.prototype.forEach.call(ui.pop.querySelectorAll("button, input"), function (b) { b.disabled = on; });
   }
   function pick(body) {
+    var epoch = sessionEpoch;
     ui.err.textContent = "";
     busy(true);
     var run = function () {
+      if (!sessionActive || epoch !== sessionEpoch) return;
       create(body, function (err) {
         busy(false);
         if (err) { ui.err.textContent = err; if (body.folder === "path") ui.in.focus(); return; }
@@ -971,10 +988,13 @@
   function addTabFromButton() {
     if (!tabUI.addBtn || tabUI.addBtn.disabled) return;
     if (!hooks.post) { toast(wsT("js.post.nobrowser")); return; }
+    var epoch = sessionEpoch;
+    if (!sessionActive) return;
     tabCreating++;
     tabUI.addBtn.disabled = true;
     var req = { folder: worktree ? "path" : "worktree", path: worktree || "", rows: ROWS, cols: guessTabCols() };
     hooks.post("terminals", req, function (ok, v) {
+      if (!sessionActive || epoch !== sessionEpoch) return;
       tabCreating--;
       tabUI.addBtn.disabled = false;
       if (!ok) { toast(REFUSAL[v] ? wsT(REFUSAL[v]) : wsT("js.term.err.failed", v)); return; }
@@ -1008,19 +1028,53 @@
     syncCtab: syncCtab,
     // setup hands the kind the page's own pieces: post (a session write
     // route, which passes a refusal's text through) and toast.
-    setup: function (h) { hooks = h || {}; },
+    setup: function (h) {
+      hooks = h || {};
+      worktree = root.getAttribute("data-worktree") || "";
+      rid = worktree ? "host0" : hooks.rid || root.getAttribute("data-rid");
+      tabIdentity = worktree ? "wt:" + worktree : rid;
+      TAB_KEY = "ws.dashboard.cterm." + tabIdentity;
+      sessionActive = true;
+    },
+    // Release local viewers without closing PTYs or changing saved tab placement.
+    unmount: function () {
+      sessionActive = false;
+      sessionEpoch++;
+      listSeq++;
+      listWait = null;
+      creating = tabCreating = 0;
+      folders = null;
+      closePop(false);
+      if (ui.in) ui.in.value = "";
+      if (ui.err) ui.err.textContent = "";
+      if (ui.pop) busy(false);
+      if (ui.btn) ui.btn.disabled = false;
+      if (tabUI.addBtn) tabUI.addBtn.disabled = false;
+      cards.list(KIND).forEach(stop);
+      tabList.forEach(function (tab) {
+        stop(tab);
+        if (tab.tabEl.parentNode) tab.tabEl.parentNode.removeChild(tab.tabEl);
+        if (tab.paneEl.parentNode) tab.paneEl.parentNode.removeChild(tab.paneEl);
+      });
+      tabList = [];
+      activeTabId = null;
+      tabFocusPending = false;
+      hooks = {};
+    },
     // mount adds the toolbar's new-terminal button for cards in the board column
     // col and reads the daemon's list, again each time the page becomes
     // visible. The page mounts the card framework first.
     mount: function (col) {
-      if (ui.btn || !col) return;
+      if (!col || !sessionActive) return;
       ui.col = col;
-      button();
+      if (!ui.btn) button();
       if (!ui.btn) return;
       mountTabs();
       reconcile();
+      if (visibilityBound) return;
+      visibilityBound = true;
       doc.addEventListener("visibilitychange", function () {
-        if (doc.hidden) return;
+        if (doc.hidden || !sessionActive) return;
         reconcile();
         cards.list(KIND).forEach(function (c) { if (c.t && c.t.term && !c.t.ws && !c.t.gone) connect(c); });
         tabList.forEach(function (tab) { if (tab.t && tab.t.term && !tab.t.ws && !tab.t.gone) connect(tab); });

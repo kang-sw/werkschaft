@@ -1,5 +1,5 @@
   // --- board cards (cards.js): the page's own cards among the topics --------
-  // The framework mounts on the board region once, before any board swap,
+  // The framework keeps its chrome once and rebinds session content on boot,
   // and restores the cards and the pinned or hand-moved topics this browser
   // kept for the session. Showing a card switches to the board tab where
   // the view shows one column at a time.
@@ -107,22 +107,26 @@
   // Two owners, not two views onto one explorer. Keep the tab's existing
   // storage keys; the toolbar uses the same records in its own namespace.
   if ((live || worktree) && fpane && window.WsFiles) {
-    var fileHooks = {
-      rid: cardIdentity, post: worktree ? browsePost : post, toast: toast, copy: copyText,
-      routeBase: worktree ? "/s/host0/" : undefined,
-      location: worktree ? { root: worktree, dir: "" } : undefined,
-      load: function (k) { return load(worktree && k === "ws.dashboard.files.view" ? k + "." + cardIdentity : k); },
-      save: function (k, v) { save(worktree && k === "ws.dashboard.files.view" ? k + "." + cardIdentity : k, v); },
-      local: function () { return root.hasAttribute("data-sysopen"); },
-      send: worktree ? null : attachExplorerPath,
-      openCard: function (location) {
-        // Dismiss before constructing/revealing the new card, not afterward.
-        window.WsCards.dismissFiles();
-        window.WsFiles.open(location);
-      }
-    };
-    // Register adapters before board mount restores explorer card IDs.
-    window.WsFiles.setup(fileHooks);
+    var fileHooks;
+    function mountBoardFiles() {
+      fileHooks = {
+        rid: cardIdentity, post: worktree ? browsePost : post, toast: toast, copy: copyText,
+        routeBase: worktree ? "/s/host0/" : undefined,
+        location: worktree ? { root: worktree, dir: "" } : undefined,
+        load: function (k) { return load(worktree && k === "ws.dashboard.files.view" ? k + "." + cardIdentity : k); },
+        save: function (k, v) { save(worktree && k === "ws.dashboard.files.view" ? k + "." + cardIdentity : k, v); },
+        local: function () { return root.hasAttribute("data-sysopen"); },
+        send: worktree ? null : attachExplorerPath,
+        openCard: function (location) {
+          // Dismiss before constructing/revealing the new card, not afterward.
+          window.WsCards.dismissFiles();
+          window.WsFiles.open(location);
+        }
+      };
+      // Register adapters before board mount restores explorer card IDs.
+      window.WsFiles.setup(fileHooks);
+      filesTab = createFiles(fpane, chead && chead.querySelector(".fsum"), false);
+    }
     function createFiles(node, rootSlot, toolbar) {
       return window.WsFiles.create(node, Object.assign({}, fileHooks, {
         rootSlot: rootSlot,
@@ -131,7 +135,7 @@
         save: toolbar ? function (k, v) { save("ws.dashboard.toolbar." + k, v); } : fileHooks.save
       }));
     }
-    filesTab = createFiles(fpane, chead && chead.querySelector(".fsum"), false);
+    mountBoardFiles();
     var sheet = doc.createElement("section");
     sheet.id = "toolbar-files";
     sheet.className = "fpane";
@@ -194,12 +198,6 @@
   function queueGallery() { if (galNarrow && !galFrame) galFrame = requestAnimationFrame(placeGallery); }
 
   if (cardBoard) {
-    if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast });
-    if (window.WsPanelCard) window.WsPanelCard.setup({ mountFrames: mountFrames, boardBoxes: boardBoxes });
-    if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast, setCtab: live ? setCtab : null, stage: shStage });
-    // The composer's chips come later in this script: the hooks are hoisted
-    // functions, and cchips is not yet assigned here.
-    if (window.WsWeb) window.WsWeb.setup($("cchips") ? { post: post, toast: toast, rid: rid, addPick: addWebPick, addConsole: addWebConsole } : { post: post, toast: toast, rid: rid });
     var dbody = cardBoard.closest(".dbody");
     if (live && !worktree && fpane && window.WsPreview) {
       var previewPane = doc.createElement("section");
@@ -228,79 +226,91 @@
         if (dbody) previewResize.observe(dbody);
       }
     }
-    window.WsCards.mount(cardBoard, {
-      key: "ws.dashboard.cards." + cardIdentity, load: load, save: save,
-      toolbar: {
-        overview: function () { if (window.WsOverview) window.WsOverview.toggle(); },
-        filter: function (run) { if (window.WsOverview) window.WsOverview.filter(run); else run(); },
-        download: worktree ? null : function () {
-          toggleBoardExportMenu(arguments[0], arguments[1], function () {
-            var a = doc.createElement("a");
-            a.href = "/s/" + rid + "/board.zip"; a.download = "";
-            doc.body.appendChild(a); a.click(); a.remove();
-          });
+    function mountBoardCards() {
+      if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast });
+      if (window.WsPanelCard) window.WsPanelCard.setup({ mountFrames: mountFrames, boardBoxes: boardBoxes });
+      if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast, setCtab: live ? setCtab : null, stage: shStage });
+      // The composer's chips come later in this script: the hooks are hoisted
+      // functions, and cchips is not yet assigned here.
+      if (window.WsWeb) window.WsWeb.setup($("cchips") ? { post: post, toast: toast, rid: rid, addPick: addWebPick, addConsole: addWebConsole } : { post: post, toast: toast, rid: rid });
+      window.WsCards.mount(cardBoard, {
+        key: "ws.dashboard.cards." + cardIdentity, load: load, save: save,
+        toolbar: {
+          overview: function () { if (window.WsOverview) window.WsOverview.toggle(); },
+          filter: function (run) { if (window.WsOverview) window.WsOverview.filter(run); else run(); },
+          download: worktree ? null : function () {
+            toggleBoardExportMenu(arguments[0], arguments[1], function () {
+              var a = doc.createElement("a");
+              a.href = "/s/" + rid + "/board.zip"; a.download = "";
+              doc.body.appendChild(a); a.click(); a.remove();
+            });
+          },
+          files: worktree ? null : filesSheet,
+          stageFill: toggleStageFill
         },
-        files: worktree ? null : filesSheet,
-        stageFill: toggleStageFill
-      },
-      reveal: function () {
-        // Linked/durable cards must not remain behind either explorer surface.
-        if (filesSheet && filesSheet.el.hasAttribute("data-docked")) window.WsCards.dismissFiles();
-        if (filePreview) filePreview.close();
-        if (live && !tabShown("board")) setTab("board");
-      },
-      host: dbody || doc.body, mode: galMode, split: grid && grid.classList.contains("live") ? grid : null,
-      leading: function (c) { return worktree && c.preview && !(PIN_WIDE && PIN_WIDE.matches); },
-      layout: function (s) {
-        var col = !!s.column, mode = s.narrow ? "narrow" : (col ? "col" : null);
-        if (col !== root.hasAttribute("data-pincol")) {
-          if (col) root.setAttribute("data-pincol", ""); else root.removeAttribute("data-pincol");
-          railOpen(false);
+        reveal: function () {
+          // Linked/durable cards must not remain behind either explorer surface.
+          if (filesSheet && filesSheet.el.hasAttribute("data-docked")) window.WsCards.dismissFiles();
+          if (filePreview) filePreview.close();
+          if (live && !tabShown("board")) setTab("board");
+        },
+        host: dbody || doc.body, mode: galMode, split: grid && grid.classList.contains("live") ? grid : null,
+        leading: function (c) { return worktree && c.preview && !(PIN_WIDE && PIN_WIDE.matches); },
+        layout: function (s) {
+          var col = !!s.column, mode = s.narrow ? "narrow" : (col ? "col" : null);
+          if (col !== root.hasAttribute("data-pincol")) {
+            if (col) root.setAttribute("data-pincol", ""); else root.removeAttribute("data-pincol");
+            railOpen(false);
+          }
+          if (mode) root.setAttribute("data-gal", mode); else root.removeAttribute("data-gal");
+          galNarrow = mode === "narrow";
+          if (galNarrow) queueGallery();
+          if (window.WsOverview && window.WsOverview.syncPreview) window.WsOverview.syncPreview();
+        },
+        closed: function (from, done) {
+          if (!window.fetch) { done(null); return; }
+          fetch("/s/" + rid + "/closed?from=" + from, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          }).then(function (res) { done(frag(res.html || "").firstElementChild); }, function () { done(null); });
+        },
+        adopted: function (n) {
+          if (window.wbHistory) window.wbHistory.init(n);
+          watchBoard(n);
+          bandBoard(n);
+          restoreOpen(n);
+          mountFrames(n);
+          if (window.wbBindBoard) window.wbBindBoard(n);
+          if (window.wbAgo) window.wbAgo(n);
+          if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
+          if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
+          mermaid([n]);
+        },
+        drag: function (on) {
+          if (on) return;
+          var h = boardDragHeld;
+          boardDragHeld = null;
+          if (h) swap("board", h.hash, h.html, true);
         }
-        if (mode) root.setAttribute("data-gal", mode); else root.removeAttribute("data-gal");
-        galNarrow = mode === "narrow";
-        if (galNarrow) queueGallery();
-        if (window.WsOverview && window.WsOverview.syncPreview) window.WsOverview.syncPreview();
-      },
-      closed: function (from, done) {
-        if (!window.fetch) { done(null); return; }
-        fetch("/s/" + rid + "/closed?from=" + from, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-          if (!r.ok) throw new Error("HTTP " + r.status);
-          return r.json();
-        }).then(function (res) { done(frag(res.html || "").firstElementChild); }, function () { done(null); });
-      },
-      adopted: function (n) {
-        if (window.wbHistory) window.wbHistory.init(n);
-        watchBoard(n);
-        bandBoard(n);
-        restoreOpen(n);
-        mountFrames(n);
-        if (window.wbBindBoard) window.wbBindBoard(n);
-        if (window.wbAgo) window.wbAgo(n);
-        if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
-        if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
-        mermaid([n]);
-      },
-      drag: function (on) {
-        if (on) return;
-        var h = boardDragHeld;
-        boardDragHeld = null;
-        if (h) swap("board", h.hash, h.html, true);
+      });
+      if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
+      if (worktree) {
+        var tools = window.WsCards.toolbar().querySelector(".board-tools"), explorer = doc.createElement("button");
+        q(".board-overview, .board-state-filter", tools).forEach(function (n) { n.remove(); });
+        explorer.type = "button"; explorer.className = "board-action board-explorer";
+        explorer.setAttribute("aria-label", wsT("js.worktree.explorer"));
+        explorer.title = wsT("js.worktree.explorer");
+        explorer.innerHTML = window.WsCards.icon("folder-open");
+        var label = doc.createElement("span"); label.className = "board-label";
+        label.textContent = wsT("js.worktree.explorer"); explorer.appendChild(label);
+        explorer.addEventListener("click", function () { window.WsFiles.open({ root: worktree, dir: "" }); });
+        (tools.querySelector(".board-acts") || tools).appendChild(explorer);
       }
-    });
-    if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
-    if (worktree) {
-      var tools = window.WsCards.toolbar().querySelector(".board-tools"), explorer = doc.createElement("button");
-      q(".board-overview, .board-state-filter", tools).forEach(function (n) { n.remove(); });
-      explorer.type = "button"; explorer.className = "board-action board-explorer";
-      explorer.setAttribute("aria-label", wsT("js.worktree.explorer"));
-      explorer.title = wsT("js.worktree.explorer");
-      explorer.innerHTML = window.WsCards.icon("folder-open");
-      var label = doc.createElement("span"); label.className = "board-label";
-      label.textContent = wsT("js.worktree.explorer"); explorer.appendChild(label);
-      explorer.addEventListener("click", function () { window.WsFiles.open({ root: worktree, dir: "" }); });
-      (tools.querySelector(".board-acts") || tools).appendChild(explorer);
+      if (window.WsTerm) window.WsTerm.mount($("bcol"));
+      if (window.WsWeb) window.WsWeb.mount($("bcol"));
+      window.WsCards.refreshLaunch();
     }
+    mountBoardCards();
     // wbForm creates wbHistory near the end of page startup. Mount overview
     // after that, not here while only the card framework exists.
     function mountBoardOverview() {
@@ -335,13 +345,27 @@
       }
       });
     }
-    if (window.WsTerm) window.WsTerm.mount($("bcol"));
-    if (window.WsWeb) window.WsWeb.mount($("bcol"));
-    window.WsCards.refreshLaunch();
     if (PIN_WIDE && PIN_WIDE.addEventListener) PIN_WIDE.addEventListener("change", function () { window.WsCards.relayout(); });
     doc.addEventListener("scroll", queueGallery, { capture: true, passive: true });
     window.addEventListener("resize", queueGallery);
     if (window.ResizeObserver) new ResizeObserver(queueGallery).observe($("bcol") || cardBoard);
+  }
+  function resetBoardCards() {
+    if (!cardBoard) return;
+    ["WsTerm", "WsWeb", "WsPreview"].forEach(function (name) {
+      var api = window[name]; if (api && api.unmount) api.unmount();
+    });
+    window.WsCards.unmount();
+    if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+    if (filesTab) filesTab.destroy();
+    if (sheetInstance) sheetInstance.destroy();
+    filesTab = sheetInstance = null;
+    if (window.WsFiles) window.WsFiles.setup(null);
+    if (window.WsFilesDnd && window.WsFilesDnd.nativeConsume) window.WsFilesDnd.nativeConsume();
+    if (filesSheet) { filesSheet.el.hidden = true; filesSheet.el.removeAttribute("data-docked"); }
+    root.removeAttribute("data-file-preview"); filePreviewBack = null;
+    if (galFrame) cancelAnimationFrame(galFrame);
+    galFrame = 0; galNarrow = false;
   }
   boardBoxes().forEach(watchBoard);
   function capturePreviewFocus(root) {
