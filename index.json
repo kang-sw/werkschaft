@@ -469,7 +469,17 @@
       "registered_at": "2026-11-29T22:56:29Z"
     },
     "261130-bug-ws-tracker-join-git-log-exit1": {
-      "registered_at": "2026-11-30T13:23:36Z"
+      "registered_at": "2026-11-30T13:23:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T15:03:29Z",
+        "impl": {
+          "branch": "impl/develop/ebook-agile-july"
+        }
+      }
     },
     "261130-feat-ws-agent-spawn-batch-collect": {
       "registered_at": "2026-11-30T06:37:10Z",
