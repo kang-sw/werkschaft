@@ -431,3 +431,43 @@ process-tree kill to `gitbatch`. Use the current symbols when locating edits.
   Validate both compatibility directions with a pre-change store and a
   newly written store. Include an intervening old-version append and
   verify a new reopen reconstructs the combined event and profile state.
+
+## macOS verification checkpoint (2026-12-01)
+
+- Phase 1 implementation starts at `cf9b444a1`. The host uses a shared
+  three-minute registration budget through Git and registry finalization.
+  Tracker replay binds the veto to verified genesis on the same handle.
+  Claim publication is atomic with the member stream. The registration
+  returns the local profile and the idle timer publishes the journaled delta,
+  including after reopening the store.
+- Phase 2 implementation starts at `722e4ea5e`. The fixture compares
+  independent first-parent ranges with the original Git walk and exercises
+  failure of a later patch batch. Reopening the signed test store agrees with
+  retry on the same handle for events, warnings, signatures, pending and
+  identity. Review fixes through `b9fb122a3` cover pruned cached tips, registry
+  lock contention and lost push acknowledgements with a live caller context.
+- Cold history selections on the eight-pair and 65-pair fixtures used 2 and 4
+  Git commands, versus 16 and 130 individual reads in the original
+  implementation. An unchanged history ran zero commands and a one-stream
+  fast-forward ran two, matching the original log plus ancestry call.
+- In one populated local-remote Join fixture on Darwin ARM64 with Apple Git
+  2.50.1, Git Trace2 counted 164 direct and 196 total Git process starts at
+  `aaf717f78`, 86 direct and 102 total at the Phase 1 checkpoint `99198c533`,
+  and 86 direct and 102 total after batching at `c7e72d302`. Direct push
+  invocations fell from three to one and Git version checks from two to one.
+  Direct log invocations fell from 15 to 7 to 5. The three single-run
+  registration latencies were 4.44 s, 3.07 s and 2.93 s.
+- In a cross-version fixture, the new build joined the store created and
+  published by `aaf717f78`. The old build read the new profile, appended its
+  own profile change, and published it. Reopening with the new build recovered
+  both profiles.
+- Focused macOS race tests passed for the registration paths, subprocess
+  teardown, atomic outcomes, history batching, later-batch retry, and the
+  MCP registration path. A separate real dashboard HTTP fixture created and
+  joined a bare remote under the race detector. Native vet, Windows-target
+  vet, and the focused dashboard adapter race tests passed.
+- Required Windows runtime evidence is pending. The macOS Git Trace2
+  measurements do not measure file operations or the Windows antivirus
+  baseline, and Windows-target vet does not execute the inherited-pipe test.
+  This checkpoint records implementation and local evidence while the
+  required Windows runs remain open.
