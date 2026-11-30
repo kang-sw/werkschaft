@@ -17,7 +17,9 @@
     user_typing: { pose: "perched", expression: "idle", gaze: "caret" },
     replying: { pose: "typing", expression: "focused", gaze: "scan" },
     tool: { pose: "stand", expression: "focused", gaze: "scan" },
-    thinking: { pose: "stand", gesture: "coffee", expression: "half_lid", gaze: "up", fx: "ponder" },
+    // Thinking keeps the eyes open and blinking; the VRM co-lead rolls them up
+    // and side to side (gaze "up" + fx "ponder"), so no half-lidded face.
+    thinking: { pose: "stand", gesture: "coffee", expression: "idle", gaze: "up", fx: "ponder" },
     // A sustained wait is calm and attentive; the `oo` startle and `!` belong
     // to the ask.open beat (attention_point), and the source pill persists.
     permission: { pose: "stand", expression: "focused", gaze: "whiteboard-ask" },

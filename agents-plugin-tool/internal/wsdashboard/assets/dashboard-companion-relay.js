@@ -280,6 +280,14 @@
       return "idle";
     }
 
+    // sessionInactive reads whether the viewed session is no longer live: a
+    // history page, or a head chip marking it ended, stopped or store-only.
+    // The companion then browses her phone instead of typing on the laptop.
+    function sessionInactive() {
+      return doc.documentElement?.dataset?.mode === "history" ||
+        !!doc.querySelector("#r-head .ended-chip, #r-head .nolive, #r-head .host.stopped");
+    }
+
     function rect(el) {
       var r = el?.getBoundingClientRect();
       if (!r?.width || !r.height || el.closest("[hidden], [inert]") ||
@@ -321,6 +329,7 @@
         payload.activity = act;
         payload.openAskCount = open.ids.size + permissions.size;
         payload.runningSubagents = children.running;
+        payload.sessionInactive = sessionInactive();
         if (!baselineOnly) {
           var composer = rect($("composer"));
           var ask = open.mounted.map(rect).find(Boolean);

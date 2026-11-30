@@ -16,7 +16,7 @@
     "auto", "typing", "glance-up", "working", "sleepy", "reading-left", "reading-right",
     "swap-out", "swap-in", "dizzy", "dizzy-shake", "dizzy-recover",
     "knock-startle", "annoyed-tap", "wakeup-jolt",
-    "phone-buzz", "phone-pickup", "phone-typing", "phone-putdown", "phone-facedown-merong",
+    "phone-buzz", "phone-pickup", "phone-typing", "phone-putdown", "phone-facedown-merong", "phone-browse",
     "bleed", "roam"
   ]);
 
@@ -26,7 +26,12 @@
   const DIZZY_TOTAL_DURATION = DIZZY_SWAY_DURATION + DIZZY_RECOVER_DURATION, DIZZY_COOLDOWN_SEC = 1.2;
   const KNOCK_WINDOW_SEC = 4.0, KNOCK_ANNOYED_COUNT = 3, KNOCK_STARTLE_DURATION = 1.75, KNOCK_WAKEUP_DURATION = 1.35, KNOCK_ANNOYED_DURATION = 1.85;
   const PHONE_PUTDOWN_DURATION = 0.72, PHONE_MERONG_DURATION = 1.75;
+  // Inactive-session browse: 1-2 thumb-scroll flicks every 2.5-5s, a yawn every
+  // 18-30s; motion is pre-armed so the stage leaves 6fps idle before it starts.
+  const BROWSE_FLICK_DURATION = 0.38, BROWSE_FLICK_GAP = 0.12, BROWSE_MOTION_PREARM = 0.4;
+  const YAWN_INTERVAL_MIN = 18, YAWN_INTERVAL_SPAN = 12, YAWN_DURATION_MIN = 2.6, YAWN_DURATION_SPAN = 0.4;
   const workingWOffset = w => w * 1.1;
+  const smooth01 = x => x * x * (3 - 2 * x);
 
   function createVrmCoLead(opts = {}) {
     const props = createCoLeadProps(opts);
@@ -63,6 +68,12 @@
     const sentinelDurations = Object.create(null);
     let typingWeight = 1.0, glanceWeight = 0.0, sleepyWeight = 0.0, reactionWeight = 0.0, workingWeight = 0.0, swapWeight = 0.0, dizzyWeight = 0.0;
     let keyboardW = 1;
+    // Browse loop: scroll burst (-1 = idle) and yawn (-1 = idle) timelines.
+    let browseCycle = 0, scrollTimer = 0, scrollBurstElapsed = -1, scrollBurstFlicks = 0, scrollAmp = 1, scrollFlick = 0;
+    let yawnCycle = 0, yawnTimer = 0, yawnElapsed = -1, yawnDuration = YAWN_DURATION_MIN, yawnEnv = 0;
+    // Thinking: eyes roll up and dart side to side with short holds.
+    let thinkWeight = 0, thinkCycle = 0, thinkSide = 1, thinkHold = 0, thinkYawGoal = 0, thinkYaw = 0;
+    let thinkPitch = 15 * DEG, thinkPitchGoal = 15 * DEG;
 
     function readWallMs() {
       if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -199,6 +210,70 @@
       }
     }
 
+    function enterBrowse() {
+      phoneFaceDown = false;
+      phoneMode = "browse";
+      phoneAnimElapsed = 0;
+      browseCycle++;
+      scrollBurstElapsed = -1;
+      scrollTimer = 1.2 + hashPhase(browseCycle * 3 + 11) * 1.0;
+      yawnElapsed = -1;
+      yawnCycle++;
+      yawnTimer = YAWN_INTERVAL_MIN + hashPhase(yawnCycle * 5 + 2) * YAWN_INTERVAL_SPAN;
+    }
+
+    // Browse timelines: scroll flick bursts and the yawn schedule. A yawn waits
+    // out speech and urgent alerts, and one already playing fades out early.
+    function stepBrowse(dt, ctx) {
+      const quiet = !ctx.speaking && !ctx.urgent;
+      if (scrollBurstElapsed < 0) {
+        scrollTimer -= dt;
+        if (scrollTimer <= 0) {
+          browseCycle++;
+          scrollBurstFlicks = hashPhase(browseCycle * 3 + 1) < 0.55 ? 1 : 2;
+          scrollAmp = 0.8 + hashPhase(browseCycle * 3 + 2) * 0.4;
+          scrollBurstElapsed = 0;
+        }
+      } else {
+        scrollBurstElapsed += dt;
+        if (scrollBurstElapsed >= scrollBurstFlicks * (BROWSE_FLICK_DURATION + BROWSE_FLICK_GAP) - BROWSE_FLICK_GAP) {
+          scrollBurstElapsed = -1;
+          scrollTimer = 2.5 + hashPhase(browseCycle * 3 + 3) * 2.5;
+        }
+      }
+      if (yawnElapsed < 0) {
+        yawnTimer -= dt;
+        if (yawnTimer <= 0) {
+          if (quiet) {
+            yawnElapsed = 0;
+            yawnDuration = YAWN_DURATION_MIN + hashPhase(yawnCycle * 5 + 4) * YAWN_DURATION_SPAN;
+          } else {
+            yawnTimer = 3;
+          }
+        }
+      } else {
+        yawnElapsed += dt;
+        if (!quiet || yawnElapsed >= yawnDuration) {
+          yawnElapsed = -1;
+          yawnCycle++;
+          yawnTimer = YAWN_INTERVAL_MIN + hashPhase(yawnCycle * 5 + 2) * YAWN_INTERVAL_SPAN;
+        }
+      }
+    }
+
+    function resetBrowseTimelines() {
+      scrollBurstElapsed = -1;
+      yawnElapsed = -1;
+    }
+
+    // Yawn envelope: ease in over the first 35%, hold to 70%, ease out.
+    function yawnShape(u) {
+      if (!(u >= 0) || u >= 1) return 0;
+      if (u < 0.35) return smooth01(u / 0.35);
+      if (u < 0.70) return 1;
+      return smooth01((1 - u) / 0.30);
+    }
+
     function step(ctx) {
       const dt = Number.isFinite(ctx.dt) && ctx.dt > 0 ? Math.min(ctx.dt, 0.2) : 0.016;
       const elapsed = Number.isFinite(ctx.elapsed) ? ctx.elapsed : 0;
@@ -251,6 +326,23 @@
           }
         } else {
           phoneUnconfirmedElapsed = 0;
+        }
+        // An inactive session idles on the phone. Messenger, buzz, urgent
+        // alerts, knocks, dizzy, swaps and breakouts all outrank it; when it
+        // loses, the phone goes back down and the higher beat takes over.
+        const browseOk = ctx.sessionInactive === true && !ctx.urgent && !knockKind && dizzyPhase === "none" &&
+          !swapActive && !swapDeferred && !breakoutActive && activity !== "sleepy" && activity !== "reaction";
+        if (phoneMode === "desk" && browseOk && phoneUnreadAgent === 0 && phoneSnapHeld !== true) {
+          enterBrowse();
+        } else if (phoneMode === "browse" && !browseOk) {
+          phoneMode = "putdown";
+          phoneAnimElapsed = 0;
+        }
+        if (phoneMode === "browse") {
+          phoneAnimElapsed += dt;
+          stepBrowse(dt, ctx);
+        } else {
+          resetBrowseTimelines();
         }
         if (dizzyPhase !== "none") {
           dizzyElapsed += dt;
@@ -318,6 +410,7 @@
       const forcedPhoneTyping = overrideBeat === "phone-typing";
       const forcedPhonePutdown = overrideBeat === "phone-putdown";
       const forcedPhoneMerong = overrideBeat === "phone-facedown-merong";
+      const forcedPhoneBrowse = overrideBeat === "phone-browse";
 
       const inDizzySway = forcedDizzy || (overrideBeat === "auto" && dizzyPhase === "sway");
       const inDizzyShake = forcedDizzyShake || (overrideBeat === "auto" && dizzyPhase === "recover" && dizzyElapsed < DIZZY_RECOVER_DURATION * 0.48);
@@ -337,7 +430,8 @@
           : forcedPhoneTyping ? "typing"
             : forcedPhonePutdown ? "putdown"
               : forcedPhoneMerong ? "facedown-merong"
-                : (overrideBeat === "auto" ? phoneMode : "desk");
+                : forcedPhoneBrowse ? "browse"
+                  : (overrideBeat === "auto" ? phoneMode : "desk");
       const inPhoneAction = !inAnyDizzy && !bodyKnock && activePhoneStage !== "desk";
       const inSwap = !inAnyDizzy && !bodyKnock && !inPhoneAction && (forcedSwapOut || forcedSwapIn || (overrideBeat === "auto" && swapActive));
 
@@ -346,7 +440,7 @@
       }
 
       const wantPhoneHold = !inAnyDizzy && !bodyKnock && (
-        activePhoneStage === "pickup" || activePhoneStage === "typing" ||
+        activePhoneStage === "pickup" || activePhoneStage === "typing" || activePhoneStage === "browse" ||
         (activePhoneStage === "facedown-merong" && !forcedPhoneMerong && phoneAnimElapsed < PHONE_MERONG_DURATION * 0.48)
       );
       const wantPhoneTyping = !inAnyDizzy && !bodyKnock && activePhoneStage === "typing";
@@ -454,6 +548,33 @@
         eyePitch = eyePitch * (1 - sleepyWeight) + (-12 * DEG) * sleepyWeight;
       }
 
+      // Thinking (fx "ponder" / gaze "up"): open eyes roll up and dart side to
+      // side with short holds instead of reading the screen; the head lifts
+      // and follows a little so the look still reads at rail size.
+      const thinkingCue = overrideBeat === "auto" && (ctx.beat?.fx === "ponder" || ctx.beat?.gaze === "up" || activity === "thinking");
+      const wantThink = thinkingCue && !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !wantSleepy && !wantReaction;
+      thinkWeight = damp(thinkWeight, wantThink ? 1 : 0, 4.0, dt);
+      if (thinkWeight < 1e-3 && !wantThink) thinkWeight = 0;
+      if (thinkWeight > 0) {
+        thinkHold -= dt;
+        if (thinkHold <= 0) {
+          thinkCycle++;
+          thinkSide = -thinkSide;
+          thinkYawGoal = thinkSide * (6 + hashPhase(thinkCycle * 7 + 3) * 6) * DEG;
+          thinkPitchGoal = (13 + hashPhase(thinkCycle * 7 + 1) * 5) * DEG;
+          thinkHold = 0.6 + hashPhase(thinkCycle * 7 + 5) * 0.8 + 0.3;
+        }
+        thinkYaw = damp(thinkYaw, thinkYawGoal, 5.5, dt);
+        thinkPitch = damp(thinkPitch, thinkPitchGoal, 3.0, dt);
+        eyeYaw += (thinkYaw - eyeYaw) * thinkWeight;
+        eyePitch += (thinkPitch - eyePitch) * thinkWeight;
+        wantHeadPitch += (-6 * DEG - wantHeadPitch) * thinkWeight;
+        wantHeadYaw += thinkYaw * 0.35 * thinkWeight;
+        extraHeadRoll += thinkYaw * 0.18 * thinkWeight;
+      } else {
+        thinkHold = 0;
+      }
+
       const pm = props.getMetrics();
       const { basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY } = pm;
 
@@ -548,6 +669,31 @@
         targetActionFxAlpha = res.targetActionFxAlpha || 0;
       }
 
+      // Browse scroll flick: a smooth thumb-push bump per flick in the burst.
+      scrollFlick = 0;
+      if (activePhoneStage === "browse" && scrollBurstElapsed >= 0) {
+        const u = (scrollBurstElapsed % (BROWSE_FLICK_DURATION + BROWSE_FLICK_GAP)) / BROWSE_FLICK_DURATION;
+        if (u < 1) scrollFlick = Math.sin(Math.PI * u) ** 2 * scrollAmp;
+      }
+      // Yawn: head tips back, eyes ease shut, mouth opens; the damped envelope
+      // also fades an interrupted yawn out instead of snapping it.
+      const yawnGoal = activePhoneStage === "browse" && yawnElapsed >= 0 ? yawnShape(yawnElapsed / yawnDuration) : 0;
+      yawnEnv = damp(yawnEnv, yawnGoal, 10.0, dt);
+      if (yawnEnv < 1e-3 && yawnGoal === 0) yawnEnv = 0;
+      const yawnW = !inAnyDizzy && !inAnyKnock ? yawnEnv : 0;
+      if (yawnW > 0) {
+        wantHeadPitch -= yawnW * 14 * DEG;
+        extraHeadRoll += yawnW * 4 * DEG;
+        const base = exprOverlay || {};
+        exprOverlay = {
+          mode: "yawn",
+          happy: (base.happy || 0) * (1 - yawnW),
+          relaxed: Math.max(base.relaxed || 0, 0.25 * yawnW),
+          blink: 0.80 * yawnW, aa: 0.65 * yawnW, oh: 0.35 * yawnW,
+          yawn: yawnW
+        };
+      }
+
       const phoneIsFacedownNow = forcedPhoneMerong
         ? true
         : (activePhoneStage === "facedown-merong" && phoneAnimElapsed >= PHONE_MERONG_DURATION * 0.48) ||
@@ -594,8 +740,11 @@
       const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, duckWeight) * baseVisH * DUCK_DROP, duckDz: -duckWeight * baseScale * 0.15 });
       breakoutMode = br.mode;
       breakoutActive = br.active;
-      // Seated hands stay on the desk through pauses between keystrokes.
-      const awayFromDesk = Math.max(phoneHoldWeight, annoyedTapWeight, sleepyWeight, dizzyWeight, knockJoltWeight, swapWeight, br.active ? 1 : 0);
+      // Seated hands stay on the desk through pauses between keystrokes. The
+      // rail-alert peek is a seated torso lean, so its hands stay on the keys
+      // (avatar.js pins them there with the desk arm lock).
+      const awayFromDesk = Math.max(phoneHoldWeight, annoyedTapWeight, sleepyWeight, dizzyWeight, knockJoltWeight, swapWeight,
+        br.active && br.reason !== "rail-alert" ? 1 : 0);
       keyboardW = damp(keyboardW, 1 - awayFromDesk, 12, dt);
 
       // Critically damped spring follower for head yaw/pitch/roll (snapped on forced beats).
@@ -638,7 +787,7 @@
         elapsed, phases, moodProfile, breakoutPose: br.poseDelta,
         typingWeight, glanceWeight, sleepyWeight, reactionWeight, workingWeight,
         swapSweep, swapWeight, dizzyWeight, dizzyTime, duckWeight, reachWeight, dirWeight: 0,
-        phoneHoldWeight, phoneTypingWeight, phoneMerongWeight,
+        phoneHoldWeight, phoneTypingWeight, phoneMerongWeight, phoneScroll: scrollFlick,
         knockJoltWeight, annoyedTapWeight,
         extraHeadRoll: headLive.roll,
         tiltDir: glanceTiltDir,
@@ -679,8 +828,17 @@
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
-        phoneHoldW, phoneGazeW: phoneHoldW * (1 - knockMix), phoneFaceDown: phoneIsFacedownNow, hover: hovered
+        phoneHoldW, phoneGazeW: phoneHoldW * (1 - knockMix) * (1 - yawnW * 0.7), phoneFaceDown: phoneIsFacedownNow, hover: hovered,
+        sessionInactive: ctx.sessionInactive === true, phoneScroll: scrollFlick,
+        yawnActive: yawnW > 0.02, yawnWeight: yawnW, browseMotionActive: browseMotionActive(), thinkingWeight: thinkWeight
       };
+    }
+
+    // Scroll flicks and yawns need full frame rate; arm it shortly before each.
+    function browseMotionActive() {
+      if (phoneMode !== "browse" || overrideBeat !== "auto") return false;
+      return scrollBurstElapsed >= 0 || yawnElapsed >= 0 || yawnEnv > 0.005 ||
+        scrollTimer <= BROWSE_MOTION_PREARM || yawnTimer <= BROWSE_MOTION_PREARM;
     }
 
     function setLaptopAccent(hex) {
@@ -767,8 +925,9 @@
     }
 
     // Knock and phone beats (like the dizzy spell) own the body, so the laptop
-    // fetch waits: no on-desk look pop and no mid-flight swap-in snap.
-    function swapBlocked() { return !!knockKind || phoneMode !== "desk"; }
+    // fetch waits: no on-desk look pop and no mid-flight swap-in snap. Idle
+    // browsing is not such a beat: the swap ends it (putdown, then fetch).
+    function swapBlocked() { return !!knockKind || (phoneMode !== "desk" && phoneMode !== "browse"); }
 
     function parkSwap() {
       swapActive = false;
@@ -840,7 +999,7 @@
         actionFxKind = key === "knock-startle" ? "" : key;
         actionFxAlpha = actionFxKind ? 1 : 0;
       } else if (key.startsWith("phone-")) {
-        phoneHoldWeight = (key === "phone-pickup" || key === "phone-typing") ? 1 : 0;
+        phoneHoldWeight = (key === "phone-pickup" || key === "phone-typing" || key === "phone-browse") ? 1 : 0;
         phoneTypingWeight = key === "phone-typing" ? 1 : 0;
         phoneMerongWeight = key === "phone-facedown-merong" ? 1 : 0;
         phoneFaceDown = key === "phone-facedown-merong";
@@ -894,7 +1053,7 @@
       if (g === "phone_pickup") { phoneFaceDown = false; phoneMode = "pickup"; phoneAnimElapsed = 0; return true; }
       if (g === "phone_typing") { phoneFaceDown = false; phoneMode = "typing"; phoneAnimElapsed = 0; return true; }
       if (g === "phone_putdown") {
-        if (phoneMode === "desk" || phoneMode === "buzz" || phoneMode === "putdown") return true;
+        if (phoneMode === "desk" || phoneMode === "buzz" || phoneMode === "putdown" || phoneMode === "browse") return true;
         phoneFaceDown = false; phoneMode = "putdown"; phoneAnimElapsed = 0; return true;
       }
       if (g === "phone_merong_facedown") {
@@ -1029,7 +1188,9 @@
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
         palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },
-        phoneTap: tapArm ? { ...tapArm.stats } : null
+        phoneTap: tapArm ? { ...tapArm.stats } : null,
+        browseMotionActive: browseMotionActive(), yawnActive: yawnEnv > 0.02, yawnWeight: Number(yawnEnv.toFixed(3)),
+        thinkingWeight: Number(thinkWeight.toFixed(3))
       };
     }
 

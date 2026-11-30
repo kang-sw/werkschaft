@@ -38,11 +38,15 @@
 
   function railSignals() {
     let rows = new Map();
+    // Rail rows (by reply-id) whose session is no longer live.
+    let inactiveRids = new Set();
 
     function read(fragment, activeRid, baseline) {
       const nodes = fragment.querySelectorAll(railRowSelector), next = new Map();
       const childApprovals = new Set();
+      inactiveRids = new Set();
       for (const row of nodes) {
+        if (row.dataset.rid && row.matches(".ended, .stopped, .archived")) inactiveRids.add(row.dataset.rid);
         if (!row.matches(".ended, .stopped") && row.hasAttribute("data-ap")) {
           const parent = row.closest(".rkids")?.dataset.parent;
           if (parent) childApprovals.add(parent);
@@ -85,7 +89,10 @@
       return winner;
     }
 
-    function posture(activeRid, activity) {
+    // posture: an inactive viewed session (sessionInactive) keeps its own calm
+    // posture; background working rows no longer pull her onto the laptop,
+    // while approvals and failures still take over.
+    function posture(activeRid, activity, sessionInactive) {
       let permission = "", failure = "", working = 0;
       for (const [id, row] of rows) {
         if (row.approval && (!permission || id === activeRid)) permission = id;
@@ -96,12 +103,15 @@
       if (permission) return { activity: "permission", rid: permission };
       if (activity === "error") return { activity, rid: activeRid };
       if (failure) return { activity: "error", rid: failure };
-      if (activity === "idle" && working) return { activity: "tool", rid: "" };
+      if (activity === "idle" && working && !sessionInactive) return { activity: "tool", rid: "" };
       return { activity, rid: "" };
     }
     // pending reports whether the row still waits on an approval.
     function pending(id) { return !!rows.get(id)?.approval; }
-    return { read, posture, pending };
+    // inactive reports whether the rail marks session id ended, stopped or
+    // archived.
+    function inactive(id) { return !!id && inactiveRids.has(id); }
+    return { read, posture, pending, inactive };
   }
 
   function signalPairs() {
@@ -328,8 +338,19 @@
       return true;
     }
 
+    // sessionInactive: the viewed session is no longer live, by its frame's
+    // own report or by its rail row. Home, tracker and settings views never
+    // are (the stage's initial "home" context only stands in until the
+    // viewed session's frame reports).
+    function sessionInactive() {
+      const rk = S.state?.routeKind;
+      if (!S.activeRid || rk === "settings" || rk === "tracker") return false;
+      return S.state.sessionInactive === true || !!S.railEvents.inactive?.(S.activeRid);
+    }
+
     function updatePosture() {
-      const next = S.railEvents.posture(S.activeRid, S.state.activity);
+      S.sessionInactive = sessionInactive();
+      const next = S.railEvents.posture(S.activeRid, S.state.activity, S.sessionInactive);
       if (next.activity !== S.posture.activity) { S.lastBusy = S.now; S.nextIdle = S.now + 45000; }
       S.posture = next;
     }

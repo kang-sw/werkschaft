@@ -167,11 +167,14 @@
     return m;
   }
 
+  // sessionInactive is true only on a session page whose session is no longer
+  // live (history mode, ended, stopped, archived); it rides companion-context as
+  // an optional field, so an older frame that omits it still validates.
   function companionContext(routeKind) {
     return {
       sessionId: "", routeKind: routeKind || "home", harness: "", model: "",
       activity: "idle", openAskCount: 0, runningSubagents: 0, events: [], landmarks: {},
-      rightColActive: false, drawerOpen: false
+      rightColActive: false, drawerOpen: false, sessionInactive: false
     };
   }
 
