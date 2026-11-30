@@ -357,7 +357,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
   };
 }
 
-async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, canOpenScope, openScope } = {}) {
+async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, canOpenScope, openScope, failScope } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage();
@@ -386,6 +386,10 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
       if (url.startsWith('/api/config/tier-routing?')) {
         const u = new URL('http://localhost' + url);
         const sc = u.searchParams.get('scope') || 'global';
+        if (sc === failScope) {
+          assert.equal(sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'intent cleared before fetch');
+          throw new Error('injected load failure');
+        }
         const h = u.searchParams.get('harness') || 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
         return { ok: true, status: 200, json: async () => buildView(stored, sc, h) };
@@ -516,6 +520,45 @@ test('Builtin read-only view exposes + Group and Global/Project switches and ope
   assert.ok(dest.card.querySelector('.grp-form input'), '+ Group form opens automatically after jumping from Builtin');
   assert.equal(dest.sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'pending flag is consumed once');
 });
+
+for (const scope of ['global', 'project']) {
+  const key = 'ws.settings.tierNewGroup';
+  test(`${scope} matching handoff opens once after Builtin navigation`, async () => {
+    const source = await mountEditor({ scope: 'builtin', editable: false,
+      canOpenScope: s => s === scope, openScope: () => true });
+    source.card.querySelector('.tr-add-group-ro').click();
+    assert.equal(source.sessionStorage.getItem(key), scope);
+    const dest = await mountEditor({ scope, sessionStorageSeed: source.sessionStorage.dump() });
+    assert.ok(dest.card.querySelector('.grp-form'));
+    assert.equal(dest.sessionStorage.getItem(key), null);
+    const revisit = await mountEditor({ scope, sessionStorageSeed: dest.sessionStorage.dump() });
+    assert.equal(revisit.card.querySelector('.grp-form'), null);
+  });
+  for (const failScope of ['global', 'project']) {
+    test(`${scope} handoff expires when ${failScope} API fetch rejects`, async () => {
+      const dest = await mountEditor({ scope, failScope, sessionStorageSeed: { [key]: scope } });
+      assert.equal(dest.sessionStorage.getItem(key), null);
+      assert.equal(dest.card.querySelector('.grp-form'), null);
+      const revisit = await mountEditor({ scope, sessionStorageSeed: dest.sessionStorage.dump() });
+      assert.equal(revisit.card.querySelector('.grp-form'), null);
+    });
+  }
+  test(`${scope} mount expires another scope's handoff without opening creation`, async () => {
+    const dest = await mountEditor({ scope, sessionStorageSeed: { [key]: scope === 'global' ? 'project' : 'global' } });
+    assert.equal(dest.sessionStorage.getItem(key), null);
+    assert.equal(dest.card.querySelector('.grp-form'), null);
+  });
+}
+
+for (const throws of [false, true]) {
+  test(`Builtin handoff expires when navigation ${throws ? 'throws' : 'returns false'}`, async () => {
+    const source = await mountEditor({ scope: 'builtin', editable: false,
+      canOpenScope: () => true,
+      openScope: () => { if (throws) throw new Error('navigation failed'); return false; } });
+    source.card.querySelector('.tr-add-group-ro').click();
+    assert.equal(source.sessionStorage.getItem('ws.settings.tierNewGroup'), null);
+  });
+}
 
 test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.navigate', () => {
   const calls = [];

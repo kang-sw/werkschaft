@@ -157,12 +157,14 @@
         const pending = sessionStorage.getItem(NEW_GROUP_KEY);
         if (!pending) return false;
         sessionStorage.removeItem(NEW_GROUP_KEY);
-        return pending === S.scope || pending === "global" || pending === "project";
+        return pending === S.scope;
       } catch (error) {
         return false;
       }
     }
     async function init() {
+      // Claim once before I/O; a failed load or another writable scope expires it.
+      const pendingNewGroup = consumePendingNewGroup();
       S.loading = true;
       S.loadError = "";
       renderAll();
@@ -171,7 +173,7 @@
         await loadScope("project", true);
         if (!S.selected) S.selected = null;
         await refresh();
-        if (consumePendingNewGroup()) {
+        if (pendingNewGroup) {
           S.groupInput = true;
           renderToolBar();
         }
@@ -363,9 +365,10 @@
         const jumpScope = S.scope === "project" && canProject ? "project" : (canGlobal ? "global" : "project");
         const add = btn("btn ghost tr-add-group" + (canSwitch ? " tr-add-group-ro" : ""), tr("js.settings.tier_routing.group.new"), canSwitch ? function () {
           try { sessionStorage.setItem(NEW_GROUP_KEY, jumpScope); } catch (error) { /* storage may be unavailable */ }
-          if (ctx.openScope(jumpScope, { openGroup: true }) === false) {
-            try { sessionStorage.removeItem(NEW_GROUP_KEY); } catch (error) { /* storage may be unavailable */ }
-          }
+          try {
+            if (ctx.openScope(jumpScope, { openGroup: true }) !== false) return;
+          } catch (error) { /* failed navigation expires the handoff */ }
+          try { sessionStorage.removeItem(NEW_GROUP_KEY); } catch (error) { /* storage may be unavailable */ }
         } : null);
         if (canSwitch) {
           add.title = tr("js.settings.tier_routing.group.new_hint", jumpScope === "project" ? projectLabel() : tr("js.settings.tier_routing.scope.global"));
