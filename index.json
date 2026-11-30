@@ -508,7 +508,14 @@
       }
     },
     "261130-feat-ws-agy-worker-silence-watchdog": {
-      "registered_at": "2026-11-30T10:22:48Z"
+      "registered_at": "2026-11-30T10:22:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T12:44:05Z"
+      }
     },
     "261130-feat-ws-companion-puppeteer-opt-in-override-layers": {
       "registered_at": "2026-11-30T07:12:06Z"
