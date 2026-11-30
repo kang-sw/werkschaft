@@ -11,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/mcpframe"
+	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
@@ -76,7 +77,22 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
 	case "exec.tail":
 		execID, _ := args["exec_id"].(string)
-		v, tail, err := jobs.Tail(owner, execID, intFromArgument(args["bytes"], 0))
+		var v execjob.HostedView
+		var tail execjob.Slice
+		var err error
+		bytes := intFromArgument(args["bytes"], 0)
+		if _, present := args["from_byte"]; present {
+			from, parseErr := exactIntegerArgument(args, "from_byte", 0)
+			if parseErr != nil {
+				return toolTextResponse(id, "", parseErr)
+			}
+			if from < 0 {
+				return toolTextResponse(id, "", errors.New("from_byte must be >= 0"))
+			}
+			v, tail, err = jobs.ReadSlice(owner, execID, int64(from), bytes)
+		} else {
+			v, tail, err = jobs.Tail(owner, execID, bytes)
+		}
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -426,6 +442,16 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 	fmt.Fprintf(&b, "output_bytes: %d (stdout %d, stderr %d)\n", written, v.Written[execjob.StreamStdout], v.Written[execjob.StreamStderr])
 	if tail.Evicted > 0 {
 		fmt.Fprintf(&b, "evicted_before: %d\n", tail.Evicted)
+	}
+	var hints []string
+	if tail.Start > tail.Evicted {
+		hints = append(hints, fmt.Sprintf("earlier: exec.tail {exec_id: %q, from_byte: %d, bytes: %d}", v.ID, tail.Evicted, textreader.MaxReadLimit))
+	}
+	if tail.End < tail.Written {
+		hints = append(hints, fmt.Sprintf("continue: exec.tail {exec_id: %q, from_byte: %d, bytes: %d}", v.ID, tail.End, textreader.MaxReadLimit))
+	}
+	if len(hints) > 0 {
+		b.WriteString("Read retained output (" + strings.Join(hints, "; ") + ").\n")
 	}
 	if len(tail.Data) == 0 {
 		if written == 0 {
