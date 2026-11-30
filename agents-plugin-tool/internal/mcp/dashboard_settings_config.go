@@ -275,10 +275,16 @@ func dashboardCompanionConfig(catalog *wsconfigservice.Catalog, opts wsconfig.Op
 		return entry.Default
 	}
 	text := func(key string) string { s, _ := resolved(key).(string); return s }
-	flag := func(key string) bool { b, _ := resolved(key).(bool); return b }
 	number := func(key string) int { n, _ := resolved(key).(int64); return int(n) }
+	// The global reconcile has already folded a legacy companion_enabled or
+	// companion_mode an older binary stored into companion_level, so the level
+	// alone decides; enabled is its wire alias for older pages.
+	level, valid := wsdashboard.CompanionLevelValid(text(wsdashboard.CompanionLevelKey))
+	if !valid {
+		level = wsdashboard.CompanionLevelOff
+	}
 	return wsdashboard.CompanionConfig{
-		Enabled: flag(wsdashboard.CompanionEnabledKey), Director: text(wsdashboard.CompanionDirectorKey),
+		Level: level, Enabled: level != wsdashboard.CompanionLevelOff, Director: text(wsdashboard.CompanionDirectorKey),
 		Pack: text(wsdashboard.CompanionPackKey), Preset: text(wsdashboard.CompanionPresetKey),
 		Outfit: text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),
 		Attachments: text(wsdashboard.CompanionAttachmentsKey), Palette: text(wsdashboard.CompanionPaletteKey),

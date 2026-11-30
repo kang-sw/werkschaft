@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -15,6 +16,10 @@ import (
 )
 
 const (
+	// CompanionLevelKey is the three-state companion activation (off |
+	// messenger | avatar); CompanionEnabledKey and CompanionModeKey are its
+	// deprecated aliases (companion_legacy.go).
+	CompanionLevelKey          = "dashboard.companion_level"
 	CompanionEnabledKey        = "dashboard.companion_enabled"
 	CompanionDirectorKey       = "dashboard.companion_director"
 	CompanionPackKey           = "dashboard.companion_pack"
@@ -40,9 +45,31 @@ const (
 	companionConfigHeader = "X-WS-Global-Config"
 )
 
+// The dashboard.companion_level values.
+const (
+	// CompanionLevelOff runs no companion subsystem at all.
+	CompanionLevelOff = "off"
+	// CompanionLevelMessenger runs the Brain session and its Messenger without
+	// the 3D avatar stage or the Puppeteer that animates it.
+	CompanionLevelMessenger = "messenger"
+	// CompanionLevelAvatar adds the VRM avatar stage and, once a pack is
+	// selected, the Puppeteer.
+	CompanionLevelAvatar = "avatar"
+)
+
+// CompanionLevelValid trims a stored level and reports whether it is one of
+// the three values.
+func CompanionLevelValid(raw string) (string, bool) {
+	switch level := strings.TrimSpace(raw); level {
+	case CompanionLevelOff, CompanionLevelMessenger, CompanionLevelAvatar:
+		return level, true
+	}
+	return "", false
+}
+
 func IsCompanionConfigKey(key string) bool {
 	switch key {
-	case CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey,
+	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey,
 		CompanionOutfitKey, CompanionHairKey, CompanionEyesKey, CompanionAttachmentsKey, CompanionPaletteKey,
 		CompanionAgentCooldownKey, CompanionAgentHourlyCapKey, CompanionSourcesKey,
 		CompanionSoulKey, CompanionSoulDirKey:
@@ -83,6 +110,10 @@ func (d *Daemon) reloadAgentGlobalConfig() {
 // CompanionConfig is the global configuration shared by every dashboard shell.
 // The pack field carries the selector so each shell can resolve auto itself.
 type CompanionConfig struct {
+	// Level is the dashboard.companion_level value (off | messenger | avatar).
+	// Enabled stays on the wire for older pages and always equals
+	// Level != "off".
+	Level                string `json:"level"`
 	Enabled              bool   `json:"enabled"`
 	Director             string `json:"director"`
 	Pack                 string `json:"pack"`
@@ -105,6 +136,33 @@ type CompanionConfig struct {
 	// Lang is the global workflow.lang value, held here so persona
 	// resolution reads memory instead of the config file on every wake.
 	Lang string `json:"lang,omitempty"`
+}
+
+// EffectiveLevel is Level, or for a config that carries no valid level (one
+// built before the level existed) the binary Enabled read as before: on is the
+// full companion (avatar), off is off. The pages fall back the same way.
+func (c CompanionConfig) EffectiveLevel() string {
+	if level, valid := CompanionLevelValid(c.Level); valid {
+		return level
+	}
+	if c.Enabled {
+		return CompanionLevelAvatar
+	}
+	return CompanionLevelOff
+}
+
+// MessengerActive reports whether the Brain session and its Messenger run:
+// the messenger and avatar levels.
+func (c CompanionConfig) MessengerActive() bool {
+	return c.EffectiveLevel() != CompanionLevelOff
+}
+
+// AvatarActive reports whether the 3D avatar stage runs: the avatar level with
+// a VRM pack selected. Every Puppeteer path (the director, the Brain
+// observers, lead nudges) gates on it, so the messenger level and an avatar
+// level without a pack spend no Puppeteer tokens.
+func (c CompanionConfig) AvatarActive() bool {
+	return c.EffectiveLevel() == CompanionLevelAvatar && strings.TrimSpace(c.Pack) != ""
 }
 
 // MarshalJSON adds sourceEntries: each entry of Sources as the source routes
@@ -133,7 +191,7 @@ func (s *companionState) current() companionConfigSnapshot {
 	if snapshot := s.snapshot.Load(); snapshot != nil {
 		return *snapshot
 	}
-	return companionConfigSnapshot{config: CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
+	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
 }
 
 // refreshCompanion reads the persisted global layer after a write or at daemon

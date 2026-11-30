@@ -277,8 +277,10 @@ func (w *companionWatch) observeBrain(snap *wslive.Snapshot) []string {
 // directorObserveBrainSnapshot observes Brain's snapshots directly regardless
 // of tab focus and Embodiment Lease, emitting "companion-brain-state" SSE on
 // every transition and enqueueing Puppeteer reactions when agent mode is active.
+// It runs only while the avatar stage is active (AvatarActive): the messenger
+// level keeps no Brain watch, so no Puppeteer trigger or mood event fires.
 func (d *Daemon) directorObserveBrainSnapshot(replyID string, snap *wslive.Snapshot, changed bool) {
-	if !d.companion.current().config.Enabled {
+	if !d.companion.current().config.AvatarActive() {
 		return
 	}
 	c := &d.director
@@ -337,7 +339,7 @@ func (d *Daemon) directorNotifyBrainRing(replyID string) {
 }
 
 func (d *Daemon) observeBrainRing(replyID string, quiet bool) {
-	if !d.companion.current().config.Enabled {
+	if !d.companion.current().config.AvatarActive() {
 		return
 	}
 	ring := d.companionRing(replyID)
@@ -439,7 +441,7 @@ func (d *Daemon) directorBrainActivityLocked(now time.Time) {
 }
 
 func (d *Daemon) directorBrainIdle(sessionID string) {
-	if !d.companion.current().config.Enabled {
+	if !d.companion.current().config.AvatarActive() {
 		return
 	}
 	c := &d.director

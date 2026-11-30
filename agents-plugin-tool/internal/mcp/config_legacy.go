@@ -14,7 +14,8 @@ import (
 
 // deprecatedTuneValue maps a removed released value of a declared key to the
 // value that replaced it. Only the director's 0.51.0 values were removed from
-// a declared enum; the deprecated companion_mode key is still declared whole.
+// a declared enum; the deprecated companion_mode and companion_enabled keys are
+// still declared whole.
 func deprecatedTuneValue(key, value string) (string, bool) {
 	if key == wsdashboard.CompanionDirectorKey {
 		return wsdashboard.CompanionLegacyDirector(value)
@@ -27,9 +28,9 @@ func deprecatedTuneValue(key, value string) (string, bool) {
 // input is the value as sent, stored the value written.
 func deprecatedTuneNote(key, input, stored string) string {
 	switch {
-	case key == wsdashboard.CompanionModeKey:
+	case key == wsdashboard.CompanionModeKey || key == wsdashboard.CompanionEnabledKey:
 		return fmt.Sprintf("deprecated: %s is an alias of %s (stored together); use %s\n",
-			key, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionEnabledKey)
+			key, wsdashboard.CompanionLevelKey, wsdashboard.CompanionLevelKey)
 	case key == wsdashboard.CompanionDirectorKey && strings.TrimSpace(input) != stored:
 		if _, legacy := wsdashboard.CompanionLegacyDirector(input); legacy {
 			return fmt.Sprintf("deprecated: %s value %q is stored as %q\n", key, strings.TrimSpace(input), stored)

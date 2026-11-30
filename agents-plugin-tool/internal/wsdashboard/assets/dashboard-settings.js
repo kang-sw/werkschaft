@@ -1,4 +1,9 @@
 var wsSettingsChoiceLabels = {
+  "dashboard.companion_level": {
+    off: "js.settings.key.dashboard.companion_level.off",
+    messenger: "js.settings.key.dashboard.companion_level.messenger",
+    avatar: "js.settings.key.dashboard.companion_level.avatar"
+  },
   "dashboard.companion_director": {
     rules: "js.settings.key.dashboard.companion_director.rules",
     agent: "js.settings.key.dashboard.companion_director.agent"
