@@ -504,6 +504,30 @@ func (d *Daemon) CompanionGlobalWorkflowLang() string {
 	return d.companionWorkflowLang()
 }
 
+// SetCompanionPersonaChanged installs the hook called, without blocking and
+// with no lock held, after a Soul persona/preset/import write, persona pending
+// approval, or companion config change that may alter the Brain's resolved
+// persona head. Nil removes it.
+func (d *Daemon) SetCompanionPersonaChanged(fn func()) {
+	if d == nil {
+		return
+	}
+	if fn == nil {
+		d.companionPersonaHook.Store(nil)
+		return
+	}
+	d.companionPersonaHook.Store(&fn)
+}
+
+func (d *Daemon) notifyCompanionPersonaChanged() {
+	if d == nil {
+		return
+	}
+	if fn := d.companionPersonaHook.Load(); fn != nil && *fn != nil {
+		(*fn)()
+	}
+}
+
 // markCompanionBodyPersonaLaunched records the persona a new companion-body
 // launch prompt carries, so later wakes can tell when it changed.
 func (d *Daemon) markCompanionBodyPersonaLaunched(fp string) {

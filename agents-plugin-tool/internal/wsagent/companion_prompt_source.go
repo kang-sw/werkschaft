@@ -19,9 +19,6 @@ type CompanionPromptSource interface {
 	// workflow.lang lang. It reads memory only, so an interactive Brain
 	// handshake never touches the disk. "" leaves the prompt as is.
 	BrainPromptHeadForLang(lang string) string
-	// BrainToneReminder returns the concise per-turn persona and tone
-	// reminder for the already scoped workflow.lang lang; "" for none.
-	BrainToneReminder(lang string) string
 }
 
 type companionPromptHolder struct{ src CompanionPromptSource }
@@ -92,32 +89,12 @@ func (c *conv) applyCompanionPromptRefresh(rec Record, cachedLang *string) Recor
 	return rec
 }
 
-// companionToneReminder is the per-turn persona/tone reminder a companion-work
-// turn carries in its ambient block ("" for any other conversation). It uses
-// the workflow.lang the ambient block was resolved with, so no config file is
-// read per turn.
-func (c *conv) companionToneReminder() string {
-	if !c.rec.Lead || c.rec.CompanionRole != companionRoleWork || c.r == nil {
-		return ""
-	}
-	src := c.r.companionPromptSource()
-	if src == nil {
-		return ""
-	}
-	lang := ""
-	if p := c.ambientLang.Load(); p != nil {
-		lang = *p
-	}
-	return src.BrainToneReminder(lang)
-}
-
 // RefreshCompanionPrompt brings the persisted prompt of the open companion-work
 // session replyID up to the source's current persona head, reporting whether
-// it changed. The live process keeps its launch prompt; the per-turn tone
-// reminder carries the change until the next launch writes it. It resolves the
-// head for the conversation's cached workflow.lang (kept current by
-// refreshAmbient), so it reads no config file; before that cache exists it
-// leaves the prompt to the next launch, which refreshes it itself.
+// it changed. It resolves the head for the conversation's cached workflow.lang
+// (kept current by refreshAmbient), so it reads no config file; before that
+// cache exists it leaves the prompt to the next launch, which refreshes it
+// itself.
 func (r *Runner) RefreshCompanionPrompt(replyID string) bool {
 	r.mu.Lock()
 	c, ok := r.convs[replyID]
@@ -135,4 +112,79 @@ func (r *Runner) RefreshCompanionPrompt(replyID string) bool {
 		changed = c.applyCompanionPromptRefresh(c.record(), lang).CompanionSystemPrompt != before
 	})
 	return changed
+}
+
+// RefreshAndRotateCompanionPrompt refreshes the persisted persona head of the
+// open companion-work Brain session identified by target (ReplyID or WSKey)
+// and, when the head actually changed and a live process is running, triggers
+// a zero-LLM mechanical rotation (forceRotate: true, stage1: false, resume:
+// false) so startLead() rewrites instructions.md with the new full
+// <<<CHARACTERISTIC_SHEET>>> while preserving the recent conversation ring and
+// session state.
+//
+// When the rendered prompt head did not change, it is a no-op (false, nil).
+// When the Brain has no live process (c.proc == nil), Record.CompanionSystemPrompt
+// is updated for the next launch and it returns (false, nil) without error.
+// When a turn is active, the mechanical rotation queues for the turn's idle
+// boundary without interrupting the running turn; rapid repeated switches
+// coalesce cleanly.
+func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, err error) {
+	if r == nil || target == "" {
+		return false, nil
+	}
+	r.mu.Lock()
+	c := r.convs[target]
+	if c == nil {
+		for _, cand := range r.convs {
+			if cand.record().WSKey == target {
+				c = cand
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	if c == nil {
+		return false, nil
+	}
+	c.do(func() {
+		if c.closed || c.quitting || !c.rec.Lead || c.rec.CompanionRole != companionRoleWork {
+			return
+		}
+		before := c.record().CompanionSystemPrompt
+		after := c.refreshCompanionPrompt(c.record()).CompanionSystemPrompt
+		if after == before {
+			return
+		}
+		if c.proc == nil {
+			return
+		}
+		rotated = true
+		if c.compactPending != nil {
+			// Coalesce rapid persona switches or an already-queued compaction
+			// without clobbering a pending compaction's resume flag or summary.
+			req := c.compactPending
+			req.promptRefresh = true
+			req.forceRotate = true
+			if req.lead == nil && !req.stage1 {
+				req.lead = emptyWorkerSummary()
+			}
+			c.publishCompaction(false)
+			c.kick()
+			err = req.err
+			return
+		}
+		req := &compactRequest{
+			resume:        false,
+			stage1:        false,
+			forceRotate:   true,
+			promptRefresh: true,
+			triggerPath:   "companion_persona_refresh",
+			lead:          emptyWorkerSummary(),
+		}
+		c.compactPending = req
+		c.publishCompaction(false)
+		c.kick()
+		err = req.err
+	})
+	return rotated, err
 }

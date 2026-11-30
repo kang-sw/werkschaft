@@ -3,6 +3,7 @@ package wsagent
 import (
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -10,24 +11,29 @@ import (
 )
 
 type fakePromptSource struct {
+	mu         sync.Mutex
 	head       string
-	tone       string
-	langs      atomic.Pointer[string]
 	launchHead atomic.Int32 // BrainPromptHead calls (may read config)
 	langHead   atomic.Int32 // BrainPromptHeadForLang calls (memory only)
 }
 
+func (s *fakePromptSource) setHead(head string) {
+	s.mu.Lock()
+	s.head = head
+	s.mu.Unlock()
+}
+
 func (s *fakePromptSource) BrainPromptHead(string) string {
 	s.launchHead.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.head
 }
 func (s *fakePromptSource) BrainPromptHeadForLang(string) string {
 	s.langHead.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.head
-}
-func (s *fakePromptSource) BrainToneReminder(lang string) string {
-	s.langs.Store(&lang)
-	return s.tone
 }
 
 func brainHead(name string) string {
@@ -126,9 +132,9 @@ func TestCompanionBrainHandshakeRefreshUsesCachedLangOnly(t *testing.T) {
 	}
 }
 
-func TestCompanionBrainTurnCarriesToneReminderInAmbient(t *testing.T) {
+func TestCompanionBrainTurnOmitsToneReminderFromAmbient(t *testing.T) {
 	r := NewRunner(Options{})
-	src := &fakePromptSource{tone: "Companion voice: stay as Aria."}
+	src := &fakePromptSource{head: brainHead("Aria")}
 	r.SetCompanionPromptSource(src)
 	block := ambientBlock(WorkflowLanguageInstruction("Korean"))
 	lang := "Korean"
@@ -136,23 +142,18 @@ func TestCompanionBrainTurnCarriesToneReminderInAmbient(t *testing.T) {
 	brain := &conv{r: r, rec: Record{Lead: true, Backend: BackendClaude, CompanionRole: companionRoleWork}, ambient: block}
 	brain.ambientLang.Store(&lang)
 	got := brain.turnInput("hello", false)
-	if strings.Count(got, "<ws-ambient>") != 1 || !strings.Contains(got, "Companion voice: stay as Aria.") || !strings.Contains(got, "Respond to the user in Korean") {
-		t.Fatalf("Brain turn lacks the tone reminder in one ambient block: %q", got)
+	if strings.Contains(got, "Companion voice") {
+		t.Fatalf("Brain per-turn <ws-ambient> must not inject Companion voice reminder: %q", got)
+	}
+	if strings.Count(got, "<ws-ambient>") != 1 || !strings.Contains(got, "Respond to the user in Korean") {
+		t.Fatalf("Brain turn must keep workflow.lang ambient intact: %q", got)
 	}
 	if !strings.HasSuffix(got, "</ws-ambient>") || !strings.HasPrefix(got, "hello\n\n<ws-ambient>") {
 		t.Fatalf("ambient must stay last: %q", got)
 	}
-	if l := src.langs.Load(); l == nil || *l != "Korean" {
-		t.Fatalf("tone reminder resolved with lang %v, want the session's scoped Korean", l)
-	}
-	// With no workflow.lang block, the reminder still stands alone.
+	// With no workflow.lang block and no live source, no <ws-ambient> is added.
 	bare := &conv{r: r, rec: Record{Lead: true, Backend: BackendClaude, CompanionRole: companionRoleWork}}
-	if got := bare.turnInput("hi", false); !strings.Contains(got, "<ws-ambient>\nCompanion voice: stay as Aria.\n</ws-ambient>") {
-		t.Fatalf("bare Brain turn = %q", got)
-	}
-	// Other leads and workers never receive it.
-	other := &conv{r: r, rec: Record{Lead: true, Backend: BackendClaude}, ambient: block}
-	if got := other.turnInput("hello", false); strings.Contains(got, "Companion voice") {
-		t.Fatalf("a regular lead received the Brain tone reminder: %q", got)
+	if got := bare.turnInput("hi", false); got != "hi" {
+		t.Fatalf("bare Brain turn = %q, want %q", got, "hi")
 	}
 }

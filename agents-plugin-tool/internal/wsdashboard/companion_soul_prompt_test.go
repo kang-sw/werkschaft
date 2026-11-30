@@ -348,3 +348,41 @@ func TestBuildCompanionWakeEnvelopeNonASCIITimestampUTF8Safe(t *testing.T) {
 		t.Fatalf("expected 10-rune timestamp prefix in envelope:\n%s", env)
 	}
 }
+
+func TestBuildCompanionWakeEnvelopeNeverTruncatesPersonaByDefault(t *testing.T) {
+	sheetTail := "WAKE_SOUL_SHEET_TAIL_INTACT"
+	profileTail := "WAKE_SOUL_PROFILE_TAIL_INTACT"
+	bigSheet := CharacteristicSheet{
+		Name:         "Luna",
+		Archetype:    "Deep-space telemetry co-lead",
+		Voice:        strings.Repeat("차분하고 또렷한 한국어 말투 <<<x>>> ", 400) + "VOICE_TAIL",
+		SpeechQuirks: []string{strings.Repeat("quirk-끝맺음-", 150) + "QUIRK_TAIL"},
+		ExtraNotes:   strings.Repeat("Boundaries: 세부 규칙 유지. ", 250) + sheetTail,
+	}
+	bigProfile := strings.Repeat("사용자 프로필 메모 <!-- note --> ", 400) + profileTail
+
+	env := BuildCompanionWakeEnvelopeText(CompanionWakeEnvelopeData{
+		SoulID:  "luna",
+		Sheet:   bigSheet,
+		Profile: bigProfile,
+		Mood:    CompanionMoodBaseline(),
+	})
+	if !utf8.ValidString(env) {
+		t.Fatal("envelope produced invalid UTF-8")
+	}
+	if strings.Count(env, "<<<") != 6 || strings.Count(env, ">>>") != 6 {
+		t.Fatalf("delimiter breakout detected (<<<=%d, >>>=%d)", strings.Count(env, "<<<"), strings.Count(env, ">>>"))
+	}
+	soulBlock := between(t, env, "<<<SOUL>>>\n", "\n<<</SOUL>>>")
+	if utf8.RuneCountInString(soulBlock) <= CompanionSoulBudgetRunes {
+		t.Fatalf("test premise: soul block should exceed legacy %d-rune cap, got %d", CompanionSoulBudgetRunes, utf8.RuneCountInString(soulBlock))
+	}
+	for _, want := range []string{"VOICE_TAIL", "QUIRK_TAIL", sheetTail, profileTail} {
+		if !strings.Contains(soulBlock, want) {
+			t.Fatalf("default wake envelope truncated persona/soul content, missing %q", want)
+		}
+	}
+	if strings.HasSuffix(soulBlock, "…") {
+		t.Fatalf("default wake envelope soul block ended with truncation ellipsis")
+	}
+}

@@ -12,12 +12,10 @@ const (
 	CompanionMoodBudgetRunes        = 320
 	CompanionRecallBudgetRunes      = 1200
 	CompanionAmbientPersonaMaxRunes = 1200
-	// CompanionLaunchSheetBudgetBytes caps, in UTF-8 bytes, the Characteristic
-	// Sheet a one-shot launch prompt (Brain head, Body launch) embeds, and the
-	// persona_updated SOUL that replaces it after a mid-session switch (whose
-	// profile.md gets the same cap). It is the quoted sheet's size, so the
-	// injected block never exceeds it; routine wakes and the tone reminder
-	// keep their compact rune budgets.
+	// CompanionLaunchSheetBudgetBytes is the target compactness guideline (in
+	// UTF-8 bytes) for built-in persona presets and the Soul editor UI hint.
+	// Runtime persona/soul prompt delivery never truncates custom or preset
+	// sheets to this size.
 	CompanionLaunchSheetBudgetBytes = 8 << 10
 	companionDefaultWakeRecallSnips = 5
 	// companionCoreEnvelopeMaxRunes is the default TotalRunes, which caps the
@@ -432,14 +430,14 @@ func FormatCharacteristicSheet(sheet CharacteristicSheet, maxRunes int) string {
 const companionLaunchSheetFallback = "name: Companion\nvoice: friendly, attentive, concise co-lead companion"
 
 // formatCompanionLaunchSheet renders sheet for a launch prompt's
-// <<<CHARACTERISTIC_SHEET>>> block: quoted and comment-neutralized first (both
-// can grow the text), then trimmed to CompanionLaunchSheetBudgetBytes.
+// <<<CHARACTERISTIC_SHEET>>> block: quoted and comment-neutralized without
+// truncating persona text.
 func formatCompanionLaunchSheet(sheet CharacteristicSheet) string {
 	formatted := FormatCharacteristicSheet(sheet, 0)
 	if formatted == "" {
 		formatted = companionLaunchSheetFallback
 	}
-	return companionTrimUTF8Bytes(companionNeutralizeComments(companionQuote(formatted)), CompanionLaunchSheetBudgetBytes)
+	return companionNeutralizeComments(companionQuote(formatted))
 }
 
 // companionTrimUTF8Bytes returns s unchanged when it fits maxBytes, else cuts
@@ -462,14 +460,13 @@ func companionTrimUTF8Bytes(s string, maxBytes int) string {
 
 // FormatAmbientPersonaFromSheet builds a *CompanionPersona from a Soul's
 // persona.md Characteristic Sheet for the ambient director (D9: persona.md
-// only, never profile.md or memory shards).
+// only, never profile.md or memory shards). Persona text is delivered whole
+// without truncation; maxRunes is retained for signature compatibility.
 func FormatAmbientPersonaFromSheet(sheet CharacteristicSheet, maxRunes int) *CompanionPersona {
 	if sheet.IsEmpty() {
 		return nil
 	}
-	if maxRunes <= 0 {
-		maxRunes = CompanionAmbientPersonaMaxRunes
-	}
+	_ = maxRunes
 	var parts []string
 	if arch := strings.TrimSpace(sheet.Archetype); arch != "" {
 		parts = append(parts, "archetype: "+arch)
@@ -492,7 +489,7 @@ func FormatAmbientPersonaFromSheet(sheet CharacteristicSheet, maxRunes int) *Com
 	if extra := strings.TrimSpace(sheet.ExtraNotes); extra != "" {
 		parts = append(parts, extra)
 	}
-	voiceSummary := companionTrimRunes(strings.Join(parts, "\n"), maxRunes)
+	voiceSummary := strings.Join(parts, "\n")
 	return &CompanionPersona{
 		Name:         strings.TrimSpace(sheet.Name),
 		Voice:        voiceSummary,

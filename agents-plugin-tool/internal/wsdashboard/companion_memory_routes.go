@@ -236,6 +236,7 @@ func (d *Daemon) handleCompanionSoulPost(w http.ResponseWriter, r *http.Request)
 			companionWriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		d.notifyCompanionPersonaChanged()
 		writeJSON(w, http.StatusOK, map[string]any{"status": "reset", "removed": removed})
 		return
 	}
@@ -257,6 +258,7 @@ func (d *Daemon) handleCompanionSoulPost(w http.ResponseWriter, r *http.Request)
 			companionWriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		d.notifyCompanionPersonaChanged()
 		writeJSON(w, http.StatusOK, map[string]any{"status": "preset", "presetId": presetID, "removed": removed})
 		return
 	}
@@ -274,6 +276,8 @@ func (d *Daemon) handleCompanionSoulPost(w http.ResponseWriter, r *http.Request)
 	status := http.StatusOK
 	if res.Status == "held_pending" {
 		status = http.StatusAccepted
+	} else if target == SoulPendingTargetPersona {
+		d.notifyCompanionPersonaChanged()
 	}
 	writeJSON(w, status, res)
 }
@@ -325,6 +329,7 @@ func (d *Daemon) handleCompanionSoulImport(w http.ResponseWriter, r *http.Reques
 		companionWriteError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	d.notifyCompanionPersonaChanged()
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -375,6 +380,9 @@ func (d *Daemon) handleCompanionMemoryPendingApprove(w http.ResponseWriter, r *h
 		}
 		companionWriteError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if approved.Target == SoulPendingTargetPersona {
+		d.notifyCompanionPersonaChanged()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approved": approved})
 }
