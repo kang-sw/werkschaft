@@ -301,3 +301,9 @@ func TestTrackerStopsAtItsWidestLayout(t *testing.T) {
 		t.Errorf("tracker.js lacks %q: the cap's 1600px threshold follows layout D's", want)
 	}
 }
+
+// TestBgalWidthContracts runs the Band 4 #bgal width expansion and dynamic
+// viewport-clamp unit suite without a browser.
+func TestBgalWidthContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/bgal-width.test.cjs")
+}

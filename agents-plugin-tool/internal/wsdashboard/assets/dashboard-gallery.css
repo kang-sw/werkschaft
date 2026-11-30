@@ -20,7 +20,7 @@
    data-away moves it off the window while that column is hidden). The store
    page (.tk-spage) takes the grid's cell in every one of these grids. In Band
    4, the gallery column width is --bgal-eff-w / --bgal-w (default 540px,
-   350-720px, persisted globally in ws.dashboard.bgal.w via RAF-throttled
+   >= 350px up to available stage-floor clearance, persisted globally in ws.dashboard.bgal.w via RAF-throttled
    .bp-edge drags) while the stage column (conversation + board) takes the
    flexible remainder minmax(0, 1fr). The conversation column's width
    (--convow with data-convow) is dragged independently by .dcv-edge.

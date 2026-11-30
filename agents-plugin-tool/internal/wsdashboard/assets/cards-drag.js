@@ -227,15 +227,17 @@
 
   // --- the gallery column's width -------------------------------------------------
   // The gallery column's stored width (--bgal-w, global ws.dashboard.bgal.w,
-  // 350-720px, default 540px) is dragged by .bp-edge on its left edge using
-  // RAF-throttled custom property writes. The applied width yields below 350px
-  // only when the remaining viewport past rail, conversation floor, board floor
-  // and gaps is smaller than 350px; the board column takes the flexible
-  // remainder.
+  // >= 350px, default 540px) is dragged by .bp-edge on its left edge using
+  // RAF-throttled custom property writes up to availBgalWidth() (which keeps
+  // rail, conversation 320px, and board 360px/400px floors). The applied width
+  // (--bgal-eff-w) clamps to avail when the viewport narrows while preserving
+  // --bgal-w, and yields below 350px only when the remaining viewport past rail,
+  // conversation floor, board floor and gaps is smaller than 350px; the board
+  // column takes the flexible remainder.
   function clampBgalWidth(w) {
     var n = Math.round(+w);
     if (!isFinite(n)) return BGAL_W_DEF;
-    return Math.max(BGAL_W_MIN, Math.min(BGAL_W_MAX, n));
+    return Math.max(BGAL_W_MIN, n);
   }
   function loadBgalWidth() {
     var rawW = opt && opt.load ? opt.load(BGAL_W_KEY) : null;
@@ -257,14 +259,18 @@
     var w = parseFloat(rawW);
     return (isFinite(w) && w > 0 ? w : 280) + 8;
   }
-  function effectiveBgalWidth(vw) {
-    var w = bgalW;
+  function availBgalWidth(vw) {
     var width = vw || (opt && opt.mode ? (+opt.mode().width || 0) : 0) || (typeof window !== "undefined" ? (+window.innerWidth || 0) : 0);
-    if (!(width >= G.C.WIDE)) return w;
+    if (!(width >= G.C.WIDE)) return Infinity;
     var split = !!(opt && (opt.split || (board && board.closest && board.closest(".dgrid.live, .dgrid.history"))));
     var worktree = !!(board && board.closest && board.closest(".dgrid.worktree"));
     var stageFloor = (split || worktree) ? (CONVW_MIN + 8 + SPLITB_MIN) : BOARDW_MIN;
-    var avail = Math.round(width - readRailReserve() - 32 - 8 - stageFloor);
+    return Math.round(width - readRailReserve() - 32 - 8 - stageFloor);
+  }
+  function effectiveBgalWidth(vw) {
+    var w = bgalW;
+    var avail = availBgalWidth(vw);
+    if (!isFinite(avail)) return w;
     if (avail >= BGAL_W_MIN) return Math.min(w, avail);
     return Math.max(PINW_MIN, Math.min(w, Math.max(0, avail)));
   }
@@ -310,9 +316,10 @@
     grab("bp-edge", galEl, function () {
       freezeConvo();
       var w = galEl.getBoundingClientRect().width || bgalW;
-      return w ? { w: w } : null;
+      var avail = availBgalWidth();
+      return w ? { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity } : null;
     }, function (from, dx) {
-      setBgalWidth(from.w - dx, false);
+      setBgalWidth(Math.min(from.w - dx, from.max), false);
     }, function () {
       setBgalWidth(BGAL_W_DEF, true);
     }, function () {
