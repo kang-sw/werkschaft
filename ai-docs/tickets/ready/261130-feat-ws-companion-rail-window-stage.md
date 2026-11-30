@@ -120,6 +120,14 @@ Wire `dashboard.companion_stage_scene` end-to-end across manifests, daemon memor
 - Add label, description, and all 8 enum option translations (`off`, `ocean`, `midwater`, `meadow`, `city`, `cloud`, `forest`, `earth`) to all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/`.
 - **Verification boundary (Phase 1):** On `w5090`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `go -C agents-plugin-tool test ./internal/mcp ./internal/wsi18n ./internal/wspackage ./internal/wsdashboard -run 'Settings|Manifest|Companion|Catalog'` pass, including a T0 compatibility unit test verifying older-config default resolution (`"ocean"` for `ws`, `"off"` for `wsflow`) and unknown-key preservation across `setOverrideInFileRMW`.
 
+### Result (7ccccb7c7) - 2026-11-30
+
+- Wired the global `dashboard.companion_stage_scene` enum into both embedded manifests, the daemon's companion snapshot and live update path, and the avatar-only Body Settings card. Localized the selector and all eight choices in all 11 locale tables.
+- Preserved T0 compatibility. Older config resolves to `ocean` in ws and `off` in wsflow, and an unrelated config rewrite preserves the scene override. The daemon uses `off` before the first snapshot.
+- Verified on macOS with the lead-approved substitution for w5090. Package asset parity, the `Settings|Manifest|Companion|Catalog` Go tests and their race run across MCP, i18n, package, and dashboard, Windows-targeted `go vet` for those packages, and Chromium `TestCompanionSettingsBrowser` all passed.
+- Both dashboard Node test globs ran with `WS_PLAYWRIGHT_MODULE` unset. The 41 focused Settings tests passed. The full run reproduced the same 19 failures on clean base `8f7cc4f3b` with zero new failures.
+- Independent lite review found no Critical or Important findings. Commit `c2dadada` added the requested pre-snapshot regression test.
+
 ### Phase 2: Floor-Attached Rail Window Bay & 7-Preset TypeScript WebGL2 3D Renderer
 
 Build the `#rlist` floor-attached aperture and the lazy-loaded TypeScript WebGL2 7-preset renderer:
