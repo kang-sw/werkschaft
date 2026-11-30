@@ -142,7 +142,7 @@ var parallelMCP = map[string]bool{
 	"tickets_query": true, "tickets_template": true, "tickets_checklist": true, "tickets_verify": true,
 	"config_resolve_agent": true, "infra_read": true, "convention_read": true, "playbook_read": true,
 	"note_query": true, "rationale_query": true, "git_status": true, "git_diff": true, "git_log": true,
-	"git_merge_base": true, "api_list": true, "project_tree": true, "runtime_read": true,
+	"git_merge_base": true, "git_merge_plan": true, "api_list": true, "project_tree": true, "runtime_read": true,
 	"todo_list": true, "todo_read": true, "mailbox_recipients": true,
 	"fs_read": true, "fs_grep": true, "fs_list": true, "web_fetch": true,
 	"exec_list": true, "exec_tail": true, "exec_status": true, "exec_result": true,

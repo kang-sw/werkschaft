@@ -369,6 +369,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
 		return s.handleRationaleQuery(req.ID, params.Arguments, params.Meta)
+	case "git.merge_plan":
+		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_base":
 		return s.handleGitMergeBase(req.ID, params.Arguments, params.Meta)
 	case "git.merge":

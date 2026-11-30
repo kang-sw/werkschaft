@@ -66,7 +66,7 @@ func LeadProfileFor(backend string, registries ...map[string]BackendRegistration
 
 // workerWorkflowTools are shared by hosted workers with workflow access.
 var workerWorkflowTools = append(append([]string{
-	"git.status", "git.diff", "git.log", "git.merge_base", "git.commit",
+	"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.commit",
 	"git.resolve_impl_branch", "tickets.create_empty", "tickets.verify", "compact", "agenda.set",
 }, ExecWSTools...),
 	"tickets.query", "tickets.acquire", "tickets.release", "tickets.close",
@@ -97,6 +97,7 @@ var ChildSafeWSTools = []string{
 	"git.diff",
 	"git.log",
 	"git.merge_base",
+	"git.merge_plan",
 	"git.resolve_impl_branch",
 	"api.list",
 	"project_tree",
