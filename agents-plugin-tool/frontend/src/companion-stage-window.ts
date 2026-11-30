@@ -147,7 +147,11 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
   function onScroll() {
     if (list && list.scrollTop !== lastScrollTop) {
       lastScrollTop = list.scrollTop;
+      const idle = isIdle();
       activity();
+      if (idle) stop();
+      refresh(idle);
+      return;
     }
     refresh();
   }
@@ -201,6 +205,12 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
 
   return {
     bind,
+    refresh,
+    wake() {
+      if (!visible || motion.matches || lost || unavailable) return;
+      stop();
+      refresh(true);
+    },
     setPreset(next: Preset) {
       if (next === preset) return;
       preset = next;
@@ -214,6 +224,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
       size.disconnect();
       railClass.disconnect();
       renderer?.dispose();
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
     },
   };
 }

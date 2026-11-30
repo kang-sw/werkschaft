@@ -82,7 +82,7 @@
       if (railMerged !== null) {
         railHoverUpdates = null;
         el.setAttribute("data-h", hash);
-        if (railMerged) { syncSpinnerPhases(el); fmtTimes(el); railMarks(); railScrollTo(rowTop); railRefocus(rowFocus); apScan(el, "rail"); }
+        if (railMerged) { syncSpinnerPhases(el); fmtTimes(el); railMarks(); railScrollTo(rowTop); railRefocus(rowFocus); apScan(el, "rail"); window.WsCompanion?.railRowsChanged?.(); }
         return;
       }
       html = WsRail.rowInputHTML(html);

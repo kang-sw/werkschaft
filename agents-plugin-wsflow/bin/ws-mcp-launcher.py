@@ -572,7 +572,7 @@ def generate_package_assets(tool_dir: Path) -> None:
 
 
 def local_devenv_source_fingerprint(plugin_dir: Path, os_name: str) -> str | None:
-    # Stamp build-input metadata for the drift advisory.
+    # Stamp source metadata for the advisory.
     contract = read_local_devenv_contract(plugin_dir, os_name)
     if contract is None:
         return None
@@ -702,14 +702,14 @@ def build_local_devenv_runtime(runtime_dir: Path, binary: Path, contract: dict, 
         generate_package_assets(tool_dir)
         identity = source_runtime_metadata(tool_dir)
         build_env = local_devenv_build_env(os_name)
-        frontend = tool_dir / "frontend" / "build.mjs"
-        if frontend.is_file():
-            node = shutil.which("node", path=build_env.get("PATH"))
-            if node:
+        frontend = tool_dir / "frontend/build.mjs"
+        node = shutil.which("node", path=build_env.get("PATH")) if frontend.is_file() else None
+        if node:
+            try:
                 subprocess.run([node, str(frontend), "--install"], cwd=tool_dir,
                                env=build_env, timeout=RUNTIME_BUILD_TIMEOUT, check=True)
-            else:
-                note("Node unavailable; the stage uses fallback graphics")
+            except (OSError, subprocess.SubprocessError) as exc:
+                note(f"Stage fallback: {exc}")
         proc = subprocess.run(
             [str(go_binary), "build", "-o", str(tmp), "./cmd/ws-mcp"],
             cwd=str(tool_dir),

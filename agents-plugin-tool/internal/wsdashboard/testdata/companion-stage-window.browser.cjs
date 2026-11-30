@@ -10,7 +10,7 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     if (self !== top) return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
-    const p = window.stageProbe = { contexts: 0, draws: 0, instances: 0, raf: new Set(), timers: new Set(), win: null };
+    const p = window.stageProbe = { contexts: 0, draws: 0, instances: 0, raf: new Set(), timers: new Set(), win: null, timerDelay: 0 };
     const belongs = canvas => canvas.closest('.rail-companion-window') && !canvas.classList.contains('rail-window-fallback');
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, ...args) {
@@ -82,6 +82,7 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
         if (!/companion-stage-window-[0-9a-f]+\.mjs/.test(new Error().stack)) return schedule(fn, ...args);
         const id = schedule((...values) => { ids.delete(id); return fn(...values); }, ...args);
         ids.add(id);
+        if (request === "setTimeout") p.timerDelay = args[0];
         return id;
       };
       window[cancel] = id => { ids.delete(id); stop(id); };
@@ -96,6 +97,10 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     if (!moduleAvailable) html = html.replace(/window\.wsCompanionStageWindow = "[^"]+";/, '');
     const needle = 'function swap(name, hash, html, still) {';
     assert.ok(html.includes(needle), 'shell is missing the rail swap entry point');
+    const debug = 'const activeNow = !!S.viewPlaying';
+    assert.ok(html.includes(debug), 'shell is missing the companion cadence calculation');
+    html = html.replace(debug, 'const activeNow = !window.stageTestSilent && (!!S.viewPlaying')
+      .replace('Math.abs(S.position.y - S.home.y) > 0.5;', 'Math.abs(S.position.y - S.home.y) > 0.5);');
     await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
   });
 }
@@ -217,6 +222,38 @@ async function paused(page, reason) {
     }
     assert.equal(await page.evaluate(() => stageProbe.contexts), 1);
 
+    // Quiesce the fixture's directed companion activity while retaining the
+    // real five-second idle transition and both production wake paths.
+    await page.evaluate(() => { window.stageTestSilent = true; });
+    const waitForIdleTimer = () => page.waitForFunction(() => WsCompanion.debugStage()?.vrmIdleMode &&
+      stageProbe.timers.size === 1 && stageProbe.timerDelay > 70, null, { timeout: 10000 })
+      .catch(async cause => {
+        const state = await page.evaluate(() => {
+          const { vrmIdleMode, vrmRailVisible, vrmTargetFps } = WsCompanion.debugStage();
+          return { vrmIdleMode, vrmRailVisible, vrmTargetFps, delay: stageProbe.timerDelay, draws: stageProbe.draws };
+        });
+        throw new Error('Idle cadence fixture: ' + JSON.stringify(state), { cause });
+      });
+    await waitForIdleTimer();
+    const scrollWake = await list.evaluate(el => {
+      const draws = stageProbe.draws;
+      const timer = [...stageProbe.timers][0];
+      el.scrollTop -= 20;
+      el.dispatchEvent(new Event('scroll'));
+      return [!WsCompanion.debugStage().vrmIdleMode, stageProbe.draws - draws, !stageProbe.timers.has(timer)];
+    });
+    assert.deepEqual(scrollWake, [true, 1, true], 'scroll cancels the armed idle deadline and draws immediately');
+    await waitForIdleTimer();
+    const companionWake = await page.evaluate(() => {
+      const draws = stageProbe.draws;
+      const timer = [...stageProbe.timers][0];
+      WsCompanion.wakeStage();
+      return [!WsCompanion.debugStage().vrmIdleMode, stageProbe.draws - draws, !stageProbe.timers.has(timer)];
+    });
+    assert.deepEqual(companionWake, [true, 1, true], 'companion activity cancels the armed idle deadline and draws immediately');
+    await page.evaluate(() => { delete window.stageTestSilent; });
+    await floor(page);
+
     const swaps = await page.evaluate(() => {
       const oldList = document.getElementById('rlist'), node = oldList.lastElementChild, canvas = node.firstElementChild;
       const rail = oldList.closest('[data-region="rail"]');
@@ -227,17 +264,23 @@ async function paused(page, reason) {
       window.stageTestSwap('rail', rail.dataset.h, before, true);
       const row = server.querySelector('.rs[data-rid]');
       row.setAttribute('data-stage-test-row', 'changed');
+      row.style.minHeight = (row.getBoundingClientRect().height +
+        rail.querySelector('.rs[data-rid]').getBoundingClientRect().height + 120) + 'px';
+      const clip = stageProbe.gl.getParameter(stageProbe.gl.SCISSOR_BOX)[1];
+      const distance = stageProbe.win[2];
       const after = WsRail.rowInputFull(server.innerHTML, document);
       window.stageTestSwap('rail', 'stage-row-test', after, true);
       const merged = document.getElementById('rlist') === oldList && oldList.lastElementChild === node &&
         rail.querySelector('[data-stage-test-row="changed"]') !== null;
+      const resized = stageProbe.win[2] > distance + 80 &&
+        stageProbe.gl.getParameter(stageProbe.gl.SCISSOR_BOX)[1] > clip;
       window.stageTestSwap('rail', 'stage-full-test', server.innerHTML + '<span hidden data-stage-test-swap></span>', true);
       const newList = document.getElementById('rlist');
-      return { merged, full: oldList !== newList && newList.lastElementChild === node &&
+      return { merged, resized, full: oldList !== newList && newList.lastElementChild === node &&
         node.firstElementChild === canvas && !!rail.querySelector('[data-stage-test-swap]') &&
         stageProbe.gl.canvas === canvas && !stageProbe.gl.isContextLost() };
     });
-    assert.deepEqual(swaps, { merged: true, full: true });
+    assert.deepEqual(swaps, { merged: true, resized: true, full: true });
     await floor(page);
 
     await list.evaluate(async el => {
@@ -288,6 +331,7 @@ async function paused(page, reason) {
     await select(page, 'off');
     await bay.waitFor({ state: 'detached' });
     await paused(page, 'scene turned off');
+    await page.waitForFunction(() => stageProbe.gl.isContextLost());
     assert.ok(parseFloat(await list.evaluate(el => getComputedStyle(el).paddingBottom)) > 28);
     assert.deepEqual(errors, []);
     await page.close();

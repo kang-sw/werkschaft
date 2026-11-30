@@ -37,7 +37,7 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
       // unchanged scroll position. Capture inside the same browser task.
       document.dispatchEvent(new Event('visibilitychange'));
       const { gl, win } = stageProbe;
-      return { win, dpr: Math.min(devicePixelRatio, 1.25), clip: Array.from(gl.getParameter(gl.SCISSOR_BOX)), png: gl.canvas.toDataURL() };
+      return { win, height: gl.canvas.height, dpr: Math.min(devicePixelRatio, 1.25), clip: Array.from(gl.getParameter(gl.SCISSOR_BOX)), png: gl.canvas.toDataURL() };
     });
   }
 
@@ -130,7 +130,8 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
         return values.reduce((acc, row) => acc + row[channel], 0) / values.length;
       };
       const separation = Math.hypot(band(0, 0, 0.12) - band(0, 0.88, 1), band(1, 0, 0.12) - band(1, 0.88, 1));
-      const expectedLine = 1 - (0.46 + elev * 0.31);
+      const lineInPane = (0.46 + 0.525 * elev + 0.04 * elev * (1 - elev)) * live.height;
+      const expectedLine = 1 - (lineInPane - live.clip[1]) / live.clip[3];
       let line = 0, edge = -1;
       for (let i = 2; i < rows.length - 2; i++) {
         if (Math.abs(coverage[i] - expectedLine) > 0.10) continue;
@@ -144,6 +145,18 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
     }
   }
   console.log('Stage midwater separation and underwater fraction', JSON.stringify(water));
+
+  const fullWater = await capture('midwater', 0, 12);
+  await page.locator('#rlist').evaluate((list, height) => {
+    list.style.maxHeight = height * 0.78 + 'px';
+  }, fullWater.win[1]);
+  const clippedWater = await capture('midwater', 0, 12);
+  await page.locator('#rlist').evaluate(list => list.style.removeProperty('max-height'));
+  assert.deepEqual(clippedWater.win, fullWater.win);
+  assert.equal(clippedWater.clip[1], fullWater.clip[1]);
+  assert.ok(clippedWater.clip[3] < fullWater.clip[3] - 40);
+  const overlap = await inspect(clippedWater.png, fullWater.png, clippedWater.clip);
+  assert.ok(overlap.rgbDifference < 0.01, 'midwater and fish stay fixed when the clip changes');
 
   const still = await capture('midwater', 0.3, 12);
   await page.waitForTimeout(1100);

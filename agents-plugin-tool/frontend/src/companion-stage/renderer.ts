@@ -121,7 +121,7 @@ export function createRenderer(gl: WebGL2RenderingContext) {
 
     const uniform = (name: string) => gl.getUniformLocation(p, name);
     const res = uniform("uRes"), dpr = uniform("uDpr"), time = uniform("uTime"), win = uniform("uWin");
-    const proj = uniform("uProjection"), visibleRows = uniform("uVisibleRows");
+    const proj = uniform("uProjection");
     const sunDir = uniform("uSunDir"), sunCol = uniform("uSunCol"), moonDir = uniform("uMoonDir"), moonCol = uniform("uMoonCol");
     const keyDir = uniform("uKeyDir"), keyCol = uniform("uKeyCol"), zen = uniform("uZen"), hor = uniform("uHor");
     const glow = uniform("uGlow"), amb = uniform("uAmb"), misc = uniform("uMisc");
@@ -135,7 +135,6 @@ export function createRenderer(gl: WebGL2RenderingContext) {
       gl.uniform1f(time, frame.time);
       gl.uniform4f(win, ...frame.win);
       gl.uniform4f(proj, ...frame.projection);
-      if (visibleRows) gl.uniform2f(visibleRows, frame.y, frame.rows);
       gl.uniform3f(sunDir, tp.sunDir[0]!, tp.sunDir[1]!, tp.sunDir[2]!);
       gl.uniform3f(sunCol, tp.sunCol[0]!, tp.sunCol[1]!, tp.sunCol[2]!);
       gl.uniform3f(moonDir, tp.moonDir[0]!, tp.moonDir[1]!, tp.moonDir[2]!);

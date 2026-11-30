@@ -111,6 +111,8 @@
     observer.observe(rail, { attributes: true, attributeFilter: ["data-companion-dock", "style"] });
     return {
       sync,
+      refresh() { stage?.refresh(); },
+      wake() { stage?.wake(); },
       dispose() { observer.disconnect(); clear(); }
     };
   };

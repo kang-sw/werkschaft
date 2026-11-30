@@ -256,12 +256,13 @@
     const stageWindow = rail && C.stageWindow?.(rail,
       () => isVrm() && S.model ? S.currentConfig.stageScene : "off",
       () => S.vrmIdleMode,
-      () => { markVrmActivity(); schedule(); });
-    function markVrmActivity() {
+      () => { markVrmActivity(true); schedule(); });
+    function markVrmActivity(fromWindowScroll = false) {
       S.lastVrmActivityAt = performance.now();
       if (S.vrmIdleMode) {
         S.vrmIdleMode = false;
         if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
+        if (!fromWindowScroll) stageWindow?.wake();
       }
     }
 
@@ -604,6 +605,7 @@
     const api = {
       apply,
       railSwapped() { stageWindow?.sync(); },
+      railRowsChanged() { stageWindow?.refresh(); },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,
@@ -724,6 +726,7 @@
     abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
     wakeStage() { mountedStage?.wake?.(); },
     railSwapped() { mountedStage?.railSwapped(); },
+    railRowsChanged() { mountedStage?.railRowsChanged(); },
     phoneWake() { mountedStage?.phoneWake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },

@@ -224,6 +224,19 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue(events[0][1].endswith('generate-package-assets.py'))
         self.assertEqual(events[1], ['node', str(frontend), '--install'])
         self.assertEqual(events[2][1], 'build')
+
+        def frontend_unavailable(argv, **kwargs):
+            if argv[0] == 'node':
+                raise subprocess.CalledProcessError(1, argv)
+            return run(argv, **kwargs)
+
+        events.clear()
+        with mock.patch.object(launcher, 'source_runtime_metadata', return_value={}), \
+             mock.patch.object(launcher.shutil, 'which', return_value='node'), \
+             mock.patch.object(launcher.subprocess, 'run', side_effect=frontend_unavailable):
+            self.assertFalse(launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},
+                {'tool_dir': self.repo / 'agents-plugin-tool', 'go': self.repo / 'go'}, 'linux'))
+        self.assertEqual([item[1] for item in events[1:]], ['build'])
         with mock.patch.object(launcher.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'generator')) as run:
             with self.assertRaises(subprocess.CalledProcessError):
                 launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},

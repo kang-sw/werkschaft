@@ -1,11 +1,12 @@
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
 
 const WATER = `
-uniform vec2 uVisibleRows; // offset and height within the scissored pane
 float waterline(vec2 q){
-  float y = gl_FragCoord.y - uVisibleRows.x;
+  float elev = uWin.w;
+  float center = mix(0.46, 0.985, elev) + 0.04 * elev * (1.0 - elev);
   float wave = 0.020 * sin(q.x * 13.0 + uTime * 1.6) + 0.008 * sin(q.x * 31.0 - uTime * 2.1);
-  return (y - uVisibleRows.y * (mix(0.46, 0.77, uWin.w) + wave)) / (uWin.y * uDpr);
+  // The water and fish share aperture coordinates. Scissor only clips the result.
+  return gl_FragCoord.y / uRes.y - center - wave * mix(1.0, 0.12, elev * elev);
 }
 `;
 
