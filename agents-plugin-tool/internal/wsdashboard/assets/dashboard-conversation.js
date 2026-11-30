@@ -473,4 +473,8 @@
   }, true);
   window.addEventListener("resize", modelHistoryPlace);
   doc.addEventListener("scroll", modelHistoryPlace, true);
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    modelHistoryClose(false);
+    if (modelHistoryPop) modelHistoryPop.textContent = "";
+  });
 

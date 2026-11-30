@@ -82,6 +82,11 @@
     }
     var banner = $("dash-banner");
     if (banner) { banner.hidden = true; banner.textContent = ""; }
+    var apbox = $("apbox");
+    if (apbox) { apbox.hidden = true; apbox.textContent = ""; }
+    var qcbox = $("qcbox");
+    if (qcbox) { qcbox.hidden = true; qcbox.textContent = ""; }
+    if (typeof convo !== "undefined" && convo) convo.classList.remove("ap-on");
   }
   // resetSessionComposer empties the composer of the old session's draft
   // (saved under it already): its text, command, images and their object
@@ -121,7 +126,7 @@
     tlHeld = {}; tlPill = 0; tlAsks = -1; tlPerm = 0; tlN = -1; tlBase = null;
     if (typeof lead !== "undefined") {
       lead.st = lead.need = null; lead.busy = lead.again = lead.gone = false;
-      lead.key = ""; lead.cards = {}; lead.answered = {};
+      lead.key = ""; lead.cards = {}; lead.answered = {}; lead.approvalChanged = false;
     }
     if (typeof sessionViewReady !== "undefined") sessionViewReady = false;
   }
