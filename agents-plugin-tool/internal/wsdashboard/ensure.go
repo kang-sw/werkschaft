@@ -49,12 +49,13 @@ type EnsureOptions struct {
 	// Version is this ws-mcp's version; a running daemon older than it is
 	// replaced.
 	Version string
-	// BuildTime and ContentHash describe this candidate; neither authorizes
-	// replacing a healthy equal-numeric-core daemon on ordinary connection.
+	// BuildTime and ContentHash describe this candidate. At an equal SemVer
+	// version, a strictly newer positive BuildTime replaces an older positive
+	// BuildTime; ContentHash mismatch alone never triggers a swap.
 	BuildTime   int64
 	ContentHash string
-	// Replace requests one explicit equal-core replacement, even for the
-	// same content. It never permits downgrading a newer numeric core.
+	// Replace requests one explicit equal-version replacement, even for the
+	// same build time or content. It never permits downgrading a newer version.
 	Replace bool
 	// BelowFloor explicitly admits starting a candidate whose minor is lower
 	// than dir's daemon-minor-floor and lowers the floor to that candidate's
@@ -140,11 +141,6 @@ func ensureDaemonArgs(port int, lan bool, buildTime int64, intent StartIntent, b
 }
 
 func replaceIntent(info HealthInfo, opts EnsureOptions) StartIntent {
-	running, _, runningOK := parseVersion(info.Version)
-	candidate, _, candidateOK := parseVersion(opts.Version)
-	if runningOK && candidateOK && running == candidate {
-		return StartIntentReplace
-	}
 	if CompareVersions(info.Version, opts.Version) < 0 {
 		return StartIntentUpgrade
 	}
@@ -153,14 +149,17 @@ func replaceIntent(info HealthInfo, opts EnsureOptions) StartIntent {
 
 // Ensure makes sure a daemon at least as new as opts.Version runs:
 //
-//   - A healthy newer daemon is left alone whatever its LAN mode, so an older
-//     ws-mcp never replaces a newer daemon; one as new is left alone when its
-//     LAN mode is opts.LAN, unless opts.Replace explicitly requests a swap.
-//     Equal numeric cores ignore suffix, build time and content hash.
-//   - A healthy older daemon, an explicitly selected equal-core daemon,
-//     or one as new in the other LAN mode, gets a prepared successor before
-//     the token-authenticated shutdown request when SpawnBeforeShutdown is
-//     enabled. Admission then lets the successor wait for the singleton lock.
+//   - A healthy newer daemon (by full SemVer 2.0 precedence) is left alone
+//     whatever its LAN mode or build time, so an older ws-mcp never replaces a
+//     newer daemon; an equal-version daemon is left alone when its LAN mode
+//     matches opts.LAN, opts.Replace is unset, and candidate BuildTime is not
+//     strictly newer than the running daemon's positive BuildTime. Content
+//     hash mismatch alone never authorizes a swap.
+//   - A healthy older daemon, an equal-version daemon with a strictly older
+//     positive BuildTime, an explicitly selected equal-version daemon, or one
+//     as new in the other LAN mode, gets a prepared successor before the
+//     token-authenticated shutdown request when SpawnBeforeShutdown is enabled.
+//     Admission then lets the successor wait for the singleton lock.
 //   - An unreachable daemon (no endpoint file, a refused or unanswered
 //     /health, an answer from another process) is never treated as dead:
 //     a new daemon is started and the lock decides. When the recorded daemon
@@ -318,16 +317,33 @@ func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts
 }
 
 // keepRunning reports whether the healthy daemon info describes may stay:
-// it is newer than this ws-mcp, or as new and in the LAN mode opts asks for.
-// Equal numeric cores stay regardless of suffix, build time or hash, unless
-// an explicit replacement or the existing LAN-mode change requests a drain.
+// it is strictly newer than opts.Version by full SemVer 2.0 precedence, or
+// equal in version, matching in LAN mode, without opts.Replace, and either
+// running identical binary bytes (same non-empty ContentHash, regardless of
+// per-harness copy mtime) or not strictly older in positive BuildTime. Hash
+// mismatch alone never triggers a replacement, so equal-version binaries
+// cannot ping-pong.
 func keepRunning(info HealthInfo, opts EnsureOptions) bool {
-	running, _, runningOK := parseVersion(info.Version)
-	candidate, _, candidateOK := parseVersion(opts.Version)
-	if runningOK && candidateOK && running == candidate {
-		return info.LAN == opts.LAN && !opts.Replace
+	cmp := CompareVersions(info.Version, opts.Version)
+	if cmp > 0 {
+		return true
 	}
-	return CompareVersions(info.Version, opts.Version) >= 0
+	if cmp < 0 {
+		return false
+	}
+	if _, _, ok := parseVersion(opts.Version); !ok {
+		return true
+	}
+	if opts.Replace || info.LAN != opts.LAN {
+		return false
+	}
+	if info.ContentHash != "" && opts.ContentHash != "" && info.ContentHash == opts.ContentHash {
+		return true
+	}
+	if info.BuildTime > 0 && opts.BuildTime > 0 && opts.BuildTime > info.BuildTime {
+		return false
+	}
+	return true
 }
 
 // waitForSuccessor polls the endpoint file until it names a healthy daemon

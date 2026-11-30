@@ -120,6 +120,8 @@ pub struct Candidate {
     pub root: PathBuf,
     pub binary: PathBuf,
     pub version: [u64; 3],
+    pub version_text: String,
+    pub build_time: i64,
     pub config_manifests: Vec<PathBuf>,
     fingerprints: BTreeMap<PathBuf, [u8; 32]>,
 }
@@ -342,6 +344,15 @@ fn tree(root: &Path, name: &str, all: &BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+fn file_build_time(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(0)
+}
+
 fn metadata_name() -> &'static str {
     if cfg!(windows) {
         "ws-mcp.exe.metadata.json"
@@ -415,9 +426,10 @@ fn validate(root: &Path, development: bool) -> Result<Candidate> {
     });
     let meta_name = metadata_name();
     let metadata = json(root, meta_name)?;
-    let version = metadata["version"]
+    let raw_version = metadata["version"]
         .as_str()
-        .and_then(crate::daemon::version_core)
+        .ok_or(invalid(meta_name, "has no valid version"))?;
+    let version = crate::daemon::version_core(raw_version)
         .ok_or(invalid(meta_name, "has no valid version"))?;
     let expected = contract["plugin_version"]
         .as_str()
@@ -436,11 +448,17 @@ fn validate(root: &Path, development: bool) -> Result<Candidate> {
         .as_str()
         .filter(|s| valid_hash(s))
         .ok_or(invalid(meta_name, "has no valid binary_sha256"))?;
-    if !plain_metadata(root, &binary)?.is_file() {
+    let binary_meta = plain_metadata(root, &binary)?;
+    if !binary_meta.is_file() {
         return Err(UnsafePath {
             path: shown(root, &binary),
         });
     }
+    let build_time = metadata
+        .get("build_time")
+        .and_then(Value::as_i64)
+        .filter(|&ms| ms > 0)
+        .unwrap_or_else(|| file_build_time(&binary_meta));
     if hex(&hash_file(root, &binary)?) != digest {
         return Err(HashMismatch {
             path: shown(root, &binary),
@@ -485,6 +503,8 @@ fn validate(root: &Path, development: bool) -> Result<Candidate> {
         root: root.to_path_buf(),
         binary,
         version,
+        version_text: raw_version.to_owned(),
+        build_time,
         config_manifests,
         fingerprints: fingerprints(root, &all)?,
     })
@@ -567,6 +587,7 @@ impl Candidate {
             }
             let staged = validate(partial.path(), true).map_err(|_| STAGE)?;
             if staged.version != self.version
+                || staged.version_text != self.version_text
                 || staged.fingerprints != self.fingerprints
                 || self.binary.strip_prefix(&self.root).ok()
                     != staged.binary.strip_prefix(&staged.root).ok()
@@ -606,6 +627,9 @@ impl Candidate {
                     .collect::<std::result::Result<_, _>>()?,
                 root,
                 version: staged.version,
+                version_text: staged.version_text,
+                // Preserve the original candidate's build time rather than the staged copy's mtime.
+                build_time: self.build_time,
                 fingerprints: staged.fingerprints,
             };
             Ok(Staged {
@@ -967,5 +991,23 @@ mod tests {
                 path: "extra-link".into()
             }
         );
+    }
+
+    #[test]
+    fn preserves_full_version_text_and_build_time_across_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("app/daemon");
+        fixture(&root, "1.2.3-canary.1");
+        let mut meta = json(&root, metadata_name()).unwrap();
+        meta["build_time"] = json!(1700000000555i64);
+        save(&root, metadata_name(), meta);
+        let candidate = Candidate::select(&root, None).unwrap();
+        assert_eq!(candidate.version_text, "1.2.3-canary.1");
+        assert_eq!(candidate.build_time, 1700000000555);
+        let staged = candidate
+            .stage(&temp.path().join("user"), &temp.path().join("app"))
+            .unwrap();
+        assert_eq!(staged.candidate().version_text, "1.2.3-canary.1");
+        assert_eq!(staged.candidate().build_time, 1700000000555);
     }
 }

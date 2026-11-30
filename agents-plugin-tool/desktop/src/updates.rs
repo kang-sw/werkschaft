@@ -14,6 +14,7 @@ use url::Url;
 
 use crate::{
     close::{self, MAIN_WINDOW},
+    endpoint,
     navigation::{destination, local_view, Destination, CONNECT_VIEW, LOCAL_ORIGIN},
     shell::Connection,
 };
@@ -503,13 +504,12 @@ impl Controller<tauri::Wry> {
             "The window is closing or has changed. Try again."
         } else if !self.drafts_ready(from) {
             "Could not save the dashboard draft. Send or discard it, then try again."
-        } else if offer.update.install(bytes).is_err() {
-            "Could not install the shell update. Retry or reinstall Werkschaft."
         } else {
-            // On Windows the updater exits after starting the installer,
-            // which relaunches the installed app. macOS has swapped the bundle.
-            self.app.request_restart();
-            return None;
+            apply_update_with(
+                || pre_drain_daemon(connection),
+                || offer.update.install(bytes).map_err(|_| ()),
+                || self.app.request_restart(),
+            )?
         };
         crate::shell_log!("Shell update not applied: {message}");
         if owns_close {
@@ -664,6 +664,37 @@ impl Controller<tauri::Wry> {
             .await;
         }
     }
+}
+
+/// Best-effort graceful daemon-only shutdown (`POST /shutdown`) before an
+/// update installs and restarts. Never calls `/shutdown/all` (session holders
+/// stay alive) and never blocks or aborts the update on failure.
+fn pre_drain_daemon(connection: &Connection) {
+    let daemon = connection.pinned_daemon().or_else(|| {
+        endpoint::active_cache_root()
+            .ok()
+            .and_then(|root| endpoint::discover_at(&root).ok())
+    });
+    if let Some(daemon) = daemon {
+        if let Err(reason) = daemon.request_shutdown() {
+            crate::shell_log!("Pre-update daemon shutdown skipped: {reason}");
+        }
+    }
+}
+
+fn apply_update_with(
+    pre_drain: impl FnOnce(),
+    install: impl FnOnce() -> Result<(), ()>,
+    restart: impl FnOnce(),
+) -> Option<&'static str> {
+    pre_drain();
+    if install().is_err() {
+        return Some("Could not install the shell update. Retry or reinstall Werkschaft.");
+    }
+    // On Windows the updater exits after starting the installer,
+    // which relaunches the installed app. macOS has swapped the bundle.
+    restart();
+    None
 }
 
 /// The update item in the Connection menu or the tray was chosen.
@@ -859,182 +890,4 @@ pub fn receive(window: WebviewWindow, epoch: usize, main_frame: bool, source: Ur
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    #[test]
-    fn fixed_commands_and_verified_top_level_origin() {
-        let pinned = Url::parse("http://127.0.0.1:52315/").unwrap();
-        assert_eq!(
-            authorized(true, &pinned.join("/sessions").unwrap(), Some(&pinned)),
-            Some(Origin::Dashboard)
-        );
-        assert_eq!(authorized(false, &pinned, Some(&pinned)), None);
-        assert_eq!(authorized(true, &pinned, None), None);
-        for source in [
-            "http://127.0.0.1:52316/",
-            "http://localhost:52315/",
-            "tauri://localhost/index.html",
-            "http://tauri.localhost/index.html",
-            "https://example.com/",
-            "blob:http://127.0.0.1:52315/object",
-        ] {
-            assert_eq!(
-                authorized(true, &Url::parse(source).unwrap(), Some(&pinned)),
-                None,
-                "{source}"
-            );
-        }
-        assert_eq!(
-            Command::parse("werkschaft:update:download"),
-            Some(Command::Download)
-        );
-        assert_eq!(
-            Command::parse("werkschaft:update:download:https://example.com"),
-            None
-        );
-        assert_eq!(Command::parse("werkschaft:update:skip:1.2.3"), None);
-    }
-
-    // Connected, only the dashboard; disconnected, only the exact recovery
-    // page. Never both at once.
-    #[test]
-    fn the_dashboard_and_recovery_page_gates_are_mutually_exclusive() {
-        let pin = Url::parse("http://127.0.0.1:52315/").unwrap();
-        let local = local_view(CONNECT_VIEW);
-        assert_eq!(authorized(true, &local, None), Some(Origin::Local));
-        assert_eq!(authorized(true, &local, Some(&pin)), None);
-        assert_eq!(authorized(true, &pin, None), None);
-        assert_eq!(authorized(false, &local, None), None);
-        for suffix in ["?retry=1", "#retry", "/../python-missing.html"] {
-            let source = Url::parse(&format!("{LOCAL_ORIGIN}{CONNECT_VIEW}{suffix}")).unwrap();
-            assert_eq!(authorized(true, &source, None), None, "{suffix}");
-        }
-        for path in ["/python-missing.html", "/strip.html", "/", "/index.htm"] {
-            let source = Url::parse(&format!("{LOCAL_ORIGIN}{path}")).unwrap();
-            assert_eq!(authorized(true, &source, None), None, "{path}");
-        }
-        let other = if LOCAL_ORIGIN.starts_with("tauri") {
-            "http://tauri.localhost/index.html"
-        } else {
-            "tauri://localhost/index.html"
-        };
-        assert_eq!(authorized(true, &Url::parse(other).unwrap(), None), None);
-        assert_eq!(page_origin(&local, None).as_deref(), Some(LOCAL_ORIGIN));
-        assert_eq!(
-            page_origin(&pin, Some(&pin)).as_deref(),
-            Some("http://127.0.0.1:52315")
-        );
-    }
-
-    #[test]
-    fn a_recovery_message_needs_the_current_window_and_no_close() {
-        let connection = Connection::default();
-        let local = local_view(CONNECT_VIEW);
-        let epoch = connection.window_epoch();
-        assert_eq!(
-            admit(&connection, epoch, true, &local, Some(&local)),
-            Some(Origin::Local)
-        );
-        // A subframe, a stale window, and a window that left the page.
-        assert_eq!(admit(&connection, epoch, false, &local, Some(&local)), None);
-        assert_eq!(admit(&connection, epoch + 1, true, &local, Some(&local)), None);
-        let python = local_view(crate::navigation::PYTHON_VIEW);
-        assert_eq!(admit(&connection, epoch, true, &local, Some(&python)), None);
-        assert_eq!(admit(&connection, epoch, true, &local, None), None);
-        connection.closing.store(true, Ordering::Release);
-        assert_eq!(admit(&connection, epoch, true, &local, Some(&local)), None);
-    }
-
-    #[test]
-    fn while_connected_only_the_dashboard_is_admitted_and_never_for_recovery() {
-        let connection = Connection::default();
-        let daemon = crate::endpoint::Daemon::fixture(7, "0.52.1");
-        let pin = daemon.url.clone();
-        connection.pin_for_test(daemon);
-        let epoch = connection.window_epoch();
-        let page = pin.join("/settings").unwrap();
-        let local = local_view(CONNECT_VIEW);
-        assert_eq!(
-            admit(&connection, epoch, true, &page, Some(&page)),
-            Some(Origin::Dashboard)
-        );
-        // The recovery page is not admitted while connected, even as current.
-        assert_eq!(admit(&connection, epoch, true, &local, Some(&local)), None);
-        // The window left the dashboard after the message was sent.
-        assert_eq!(admit(&connection, epoch, true, &page, Some(&local)), None);
-        assert_eq!(admit(&connection, epoch, false, &page, Some(&page)), None);
-        assert_eq!(
-            route(Command::Recovery(Recovery::Retry), Origin::Dashboard),
-            Route::Drop
-        );
-        assert_eq!(
-            route(Command::Recovery(Recovery::OpenLogs), Origin::Local),
-            Route::Recovery(Recovery::OpenLogs)
-        );
-        assert_eq!(
-            route(Command::Download, Origin::Local),
-            Route::Update(Command::Download)
-        );
-        assert_eq!(
-            route(Command::Restart, Origin::Dashboard),
-            Route::Update(Command::Restart)
-        );
-    }
-
-    #[test]
-    fn recovery_actions_are_a_fixed_set_the_transports_pass_on() {
-        for (message, action) in [
-            ("werkschaft:recovery:retry", Recovery::Retry),
-            ("werkschaft:recovery:open-logs", Recovery::OpenLogs),
-            (
-                "werkschaft:recovery:copy-diagnostics",
-                Recovery::CopyDiagnostics,
-            ),
-        ] {
-            assert_eq!(Command::parse(message), Some(Command::Recovery(action)));
-            assert!(bridged(message), "{message}");
-        }
-        for message in [
-            "werkschaft:recovery:open-logs:/etc",
-            "werkschaft:recovery:open",
-            "werkschaft:recovery:run:cmd.exe",
-            "werkschaft:recovery:",
-        ] {
-            assert_eq!(Command::parse(message), None, "{message}");
-        }
-        assert!(bridged("werkschaft:update:stable-return"));
-        assert!(!bridged("werkschaft:recovery:copy-diagnostics-and-more-text"));
-        assert!(!bridged("werkschaft:notify:x"));
-    }
-
-    struct Item(RefCell<String>);
-
-    impl Label for Item {
-        fn set_label(&self, text: &str) {
-            *self.0.borrow_mut() = text.to_owned();
-        }
-    }
-
-    #[test]
-    fn the_menu_and_tray_items_follow_the_update_state() {
-        let items = [
-            Item(RefCell::new(CHECK_LABEL.into())),
-            Item(RefCell::new(CHECK_LABEL.into())),
-        ];
-        relabel(&items[..], Some("0.52.1"));
-        for item in &items {
-            assert_eq!(*item.0.borrow(), "Restart to Update (v0.52.1)");
-        }
-        relabel(&items[..], None);
-        for item in &items {
-            assert_eq!(*item.0.borrow(), "Check for Updates…");
-        }
-        // The tray shows these labels: they name no holder and no daemon.
-        for label in [CHECK_LABEL.to_owned(), menu_label(Some("1.2.3"))] {
-            assert!(!label.to_lowercase().contains("holder"));
-            assert!(!label.to_lowercase().contains("daemon"));
-        }
-    }
-}
+mod tests;
