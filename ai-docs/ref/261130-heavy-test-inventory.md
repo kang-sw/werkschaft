@@ -111,18 +111,19 @@ run finished in 1,196.04 seconds with exit 1 and three failing packages.
 Caffeinate subprocess tests failed in `internal/wsawake`, bare command
 resolution failed in `internal/execjob`, and `internal/wsagent` reported
 failures in child compaction restore ordering, same-second expiry, and
-dashboard publication after worker rejoin. The full run reported those
-same subprocess and compaction failures, dashboard failures, and the
-historical fixture's missing packaged assets before the fix. Its final
-elapsed time was pending when this checkpoint was updated.
+dashboard publication after worker rejoin. The full run took 1,350.45 seconds and exited 1 with five failing packages.
+It reproduced the caffeinate, bare command, and compaction failures.
+`internal/wsdashboard` failed native Pi response validation and the
+parallel teardown timing assertion. `cmd/ws-mcp` failed because the pinned
+daemon lacked embedded packages before the fix described above.
 
-| Package | Lite package seconds | Pass | Skip | Fail |
+| Package | Lite seconds | Pass / Skip / Fail | Full seconds | Pass / Skip / Fail |
 |---|---:|---:|---:|---:|
-| `cmd/ws-mcp` | 8.181 | 131 | 85 | 0 |
-| `internal/wsdashboard` | 179.449 | 1177 | 1144 | 0 |
-| `internal/wswhiteboard` | 570 | 621 | 78 | 0 |
-| `internal/wsagent` | 674.682 | 1459 | 51 | 3 |
-| `internal/mcp` | 1192.037 | 1662 | 78 | 0 |
+| `cmd/ws-mcp` | 8.181 | 131 / 85 / 0 | 612.290 | 251 / 5 / 1 |
+| `internal/wsdashboard` | 179.449 | 1177 / 1144 / 0 | 947.698 | 2156 / 172 / 2 |
+| `internal/wswhiteboard` | 570 | 621 / 78 / 0 | 603.315 | 676 / 23 / 0 |
+| `internal/wsagent` | 674.682 | 1459 / 51 / 3 | 722.192 | 1508 / 4 / 1 |
+| `internal/mcp` | 1192.037 | 1662 / 78 / 0 | 1346.232 | 1731 / 9 / 0 |
 
 Package times reflect concurrent execution. The Phase 1 profile records
 the warm-cache baseline and expensive lite cases.
