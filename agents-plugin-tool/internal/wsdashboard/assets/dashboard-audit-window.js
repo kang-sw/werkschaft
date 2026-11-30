@@ -312,7 +312,19 @@
       outHtml += "</div>";
     }
 
-    outHtml += '<div class="au-code' + (opts.wrap ? " au-wrap" : "") + '">';
+    // Formatting changes coordinates. Keep source lines whenever server byte
+    // offsets or search spans are in use, and always keep the Raw tab verbatim.
+    if (field !== "raw" && !storedTrunc && !rangeInfo && seenBound == null &&
+        !reds.head.length && !reds.omitted.length && !opts.search && !bodyMatches &&
+        body.length <= 262144) {
+      try {
+        var json = JSON.parse(body);
+        if (typeof json === "string" && /^[\s]*[\[{]/.test(json)) json = JSON.parse(json);
+        if (json && typeof json === "object") body = JSON.stringify(json, null, 2);
+      } catch (_) { /* Prose, JSONL and partial JSON retain their source text. */ }
+    }
+
+    outHtml += '<div class="au-code' + (opts.wrap !== false ? " au-wrap" : "") + '">';
     if (storedTrunc && typeof storedTrunc.head_bytes === "number") {
       // Number the concatenation exactly as the server does, including a line
       // spanning the stored head/tail seam (the server's spans never cross
@@ -482,7 +494,7 @@
           '<button type="button" class="au-wbtn au-sprev" title="' + auEsc(wsT("js.audit.search.prev")) + '">\u2191</button>' +
           '<button type="button" class="au-wbtn au-snext" title="' + auEsc(wsT("js.audit.search.next")) + '">\u2193</button>' +
           '<span class="au-tbar-sp"></span>' +
-          '<button type="button" class="au-wbtn au-wrap-btn" aria-pressed="false">' + auEsc(wsT("js.audit.wrap")) + "</button>" +
+          '<button type="button" class="au-wbtn au-wrap-btn" aria-pressed="true">' + auEsc(wsT("js.audit.wrap")) + "</button>" +
           '<button type="button" class="au-wbtn au-copy-btn">' + auEsc(wsT("js.audit.copy")) + "</button>" +
         "</div>" +
         '<div class="au-panel" role="tabpanel"></div>' +

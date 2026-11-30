@@ -883,7 +883,7 @@
       if (!auWindows[i].pinned) { win = auWindows[i]; break; }
     }
     if (!win) {
-      win = { id: ++auWinSeq, callId: "", eventId: "", pinned: false, tab: initialTab || "in", wrap: false, search: "", regex: false, caseSensitive: false, activeMatch: 0, matchCount: 0, reqToken: 0, spansToken: 0, spansDebounce: false, spans: null, spansPending: null, spansTimer: 0, cache: Object.create(null), linkedEvents: [] };
+      win = { id: ++auWinSeq, callId: "", eventId: "", pinned: false, tab: initialTab || "in", wrap: true, search: "", regex: false, caseSensitive: false, activeMatch: 0, matchCount: 0, reqToken: 0, spansToken: 0, spansDebounce: false, spans: null, spansPending: null, spansTimer: 0, cache: Object.create(null), linkedEvents: [] };
       auBuildWindowDOM(win);
       var box = auComputeWidePlacement(auWindows.filter(function (w) { return w.pinned; }).length);
       win.el.style.left = box.left + "px"; win.el.style.top = box.top + "px";
