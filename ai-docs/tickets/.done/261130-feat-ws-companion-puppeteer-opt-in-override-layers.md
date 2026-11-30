@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ee23a51a7c939f8b
 sage-review-completeness-reviewed: ee23a51a7c939f8b
+completed: 2026-11-30
 ---
 
 # Companion Puppeteer Opt-In UI, Partial Rule-Based Override Layers & Mouth-Only Dialogue Channel
@@ -367,3 +368,42 @@ everything strictly `T0 transparent`.
     once in publication order with epoch/sequence/source intact. Check two
     streams with independent cursors, no pre-connect replay, and mixed commands
     without duplicate-sequence splitting; internal retention remains memory-only.
+
+### Result (d42754562) - 2026-11-30
+
+- Speech has its own lifetime and renders mouth visemes and an anchored bubble.
+  Dismissal, reset, visibility loss, and disposal clear it through the same
+  cleanup path. Each accepted quip starts a fresh utterance.
+- Sparse visual commands preserve the live rule beat and its timeline. Priority
+  62 lets urgent rules and dragging preempt routine direction. Rejected visuals
+  retain sequence admission, dialogue, and additive mood. Explicit FX uses the
+  directed clock while inherited FX uses the rule clock.
+- The rail hub retains 64 original payloads in memory and assigns automatic
+  sequence numbers in publication order. Streams drain from independent
+  connect-time cursors. Existing command fields and settings values retain T0
+  compatibility.
+- The existing Settings choice and conditional controls use Puppeteer opt-in
+  copy in all 11 locales. Both package manifests and the description digest
+  match. The Brain head describes Puppeteer conditionally and retains the same
+  fingerprint across level and director settings for a fixed persona and
+  language.
+- Lite review found immediate dismissal, explicit FX timing, and rejected
+  sequence coverage gaps. Fixed all three in `47a64fa8f`. Chromium then found
+  that the bubble showed before its anchor was ready. Fixed first paint in
+  `d42754562`.
+
+Verification on the authorized local macOS host:
+
+- Focused Companion and Settings Node suites, all Companion Go tests, the
+  command and Brain race checks, Windows-targeted vet, the daemon build, and
+  the Chromium compact Messenger and VRM speech tests passed.
+- Package-assets generation and `--check`, locale keyset parity, Settings
+  description digest, source size limits, and the CSS constraint passed.
+- Both required Node globs ran with `WS_PLAYWRIGHT_MODULE` unset. The branch
+  reproduced the starting commit's four JS and fifteen CJS fixture failures.
+- The full Go package command passed `wsi18n` and `wspackage`. The six
+  `wsdashboard` fixture failures reproduced on the starting commit.
+  `wsdashboard` and `mcp` exhausted the ten-minute package timeout.
+  `TestBandRegionsSitAroundTheMessageBox` and
+  `TestMetaClientDirectStdioEnsuresOnceThenRecoversOrFailsRecoverably` each
+  passed in isolation after being active when their package timed out.
