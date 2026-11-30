@@ -159,7 +159,7 @@
     if (d.scr.scrollTop !== was) over(d.x, d.y);
   }
   function dragStart(e) {
-    if (overviewOn || dg || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
+    if (!opt || overviewOn || dg || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
     var t = e.target;
     if (!t.closest || t.closest("button, a, input, textarea, select, summary, label")) return;
     var head = t.closest(".tbar, .bc-hd");
@@ -365,8 +365,17 @@
   // button starts a drag where start() gives its state (null: nothing to
   // drag), each move hands move() that state and the distance from the
   // press, and the release saves; a double click resets and saves.
+  var resizeResets = [];
   function grab(cls, host, start, move, reset, done) {
-    var edge = mk("div", cls), from = null, x0 = 0;
+    var edge = mk("div", cls), from = null, x0 = 0, pointer = null;
+    resizeResets.push(function () {
+      from = null;
+      edge.classList.remove("drag");
+      if (pointer !== null && edge.releasePointerCapture) {
+        try { edge.releasePointerCapture(pointer); } catch (e) { /* already released */ }
+      }
+      pointer = null;
+    });
     edge.setAttribute("role", "separator");
     edge.setAttribute("aria-orientation", "vertical");
     edge.title = wsT("js.pins.width");
@@ -374,9 +383,10 @@
     host.appendChild(edge);
     edge.addEventListener("pointerdown", function (e) {
       if (e.button !== undefined && e.button !== 0) return;
+      if (!opt) return;
       from = start();
       if (!from) return;
-      x0 = e.clientX;
+      x0 = e.clientX; pointer = e.pointerId;
       edge.classList.add("drag");
       try { edge.setPointerCapture(e.pointerId); } catch (x) { /* no capture: the move still lands */ }
       e.preventDefault();

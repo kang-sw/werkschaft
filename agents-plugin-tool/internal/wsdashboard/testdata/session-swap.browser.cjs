@@ -4,8 +4,11 @@
 // targets, the observed live nodes, the intervals, the element count and the
 // body frames as they were; the per-session state (WsSessionState) starts
 // over; a draft typed in B is saved on the way out and restored on the way
-// back. The real shell then switches sessions in its one frame: never a
-// second iframe.sframe, and the frame's document survives the switch.
+// back. Pinned panel cards restore per session, and pinning or resizing B
+// never rewrites A's exact stored record. Ctrl+E uses the current session's
+// filesystem routes and clears the previous directory cache. The shell switches
+// sessions in its one frame: never a second iframe.sframe, and the frame's
+// document survives the switch.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
@@ -56,6 +59,23 @@ const probe = () => {
     const tab = await context.newPage();
     const errors = [];
     tab.on('pageerror', e => errors.push(e.message));
+    const fileRequests = [], heldListings = [];
+    let holdListings = false;
+    tab.on('request', request => {
+      const u = new URL(request.url());
+      if (/^\/s\/(livesession|livepeer)\/fs\//.test(u.pathname)) fileRequests.push(u.pathname + u.search);
+    });
+    const answerListing = route => {
+      const u = new URL(route.request().url()), id = u.pathname.split('/')[2];
+      return route.fulfill({ json: { root: '/fixture/' + id, name: id, abs: '/fixture/' + id, sep: '/',
+        dir: u.searchParams.get('dir') || '', session: true,
+        entries: [{ name: id + '-only.txt', dir: false, size: 1 }] } });
+    };
+    // Distinct listings expose the explorer's captured route and directory cache.
+    await tab.route(/\/s\/(livesession|livepeer)\/fs\/list(?:\?|$)/, route => {
+      if (holdListings) heldListings.push(route);
+      else return answerListing(route);
+    });
     await tab.route('**/__host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>host</title><body></body>' }));
     await tab.goto(base + '/__host');
     await tab.evaluate(() => {
@@ -76,8 +96,76 @@ const probe = () => {
     assert.equal(await f.evaluate(() => typeof window.wsCanSwapSession === 'function' && window.wsCanSwapSession()), true);
     await wait(2000);
     const snap = () => f.evaluate(() => Object.assign(window.__leak(), { state: window.WsSessionState(), path: location.pathname, title: document.title }));
+    await f.evaluate(() => {
+      window.__cardInfrastructure = [window.WsCards.toolbar(), window.WsCards.gallery(),
+        document.querySelector('.dcv-edge'), ...document.querySelectorAll('#bgal .gal-page[data-page-panel]')].filter(Boolean);
+    });
+    const cardKey = id => 'ws.dashboard.cards.' + id;
+    const cardStore = id => f.evaluate(key => localStorage.getItem(key), cardKey(id));
+    const panelCards = () => f.evaluate(() => window.WsCards.list('panel').map(c => ({
+      id: c.id, kind: c.kind, data: c.data, pinned: c.pinned, h: c.h,
+      docked: window.WsCards.isDocked(c.el),
+      source: c.body.querySelector('iframe.doc-frame')?.getAttribute('data-srcdoc') || ''
+    })));
+    async function pinPanel(text) {
+      const button = f.locator('#r-board .wb-entry.panel:not(.historical) details.entry-panel > summary > .ppin').first();
+      await button.click();
+      await f.waitForFunction(text => {
+        const cards = window.WsCards.list('panel'), c = cards[0];
+        return cards.length === 1 && c.pinned && window.WsCards.isDocked(c.el) &&
+          c.body.querySelector('iframe.doc-frame')?.getAttribute('data-srcdoc')?.includes(text);
+      }, text);
+      assert.equal(await button.getAttribute('aria-pressed'), 'true', 'the served panel pin is active');
+      const cards = await panelCards();
+      const raw = await cardStore(await f.evaluate(() => document.documentElement.getAttribute('data-rid')));
+      assert.ok(raw, 'pinning writes the current session card key');
+      const stored = JSON.parse(raw).cards;
+      assert.equal(stored.length, 1, 'only one panel card is persisted');
+      assert.deepEqual(stored.map(c => ({ id: c.id, kind: c.kind, data: c.data, pinned: c.pinned, h: c.h })),
+        cards.map(({ id, kind, data, pinned, h }) => ({ id, kind, data, pinned, h })));
+      await wait(1000);
+      return cards;
+    }
+    async function checkExplorer(id) {
+      const before = fileRequests.length, other = id === 'livesession' ? 'livepeer' : 'livesession';
+      const sheet = f.locator('#toolbar-files'), button = f.locator('.board-files');
+      holdListings = true;
+      await button.focus(); // Ctrl+E deliberately ignores editable targets.
+      await tab.keyboard.press('Control+e');
+      await sheet.waitFor({ state: 'visible' });
+      for (let i = 0; i < 200 && !heldListings.length; i++) await wait(25);
+      assert.ok(heldListings.length, 'Ctrl+E loads the current explorer for ' + id);
+      assert.equal(await sheet.locator('.fentry[data-entry="' + other + '-only.txt"]').count(), 0,
+        'the previous session directory cache is absent while ' + id + ' is loading');
+      holdListings = false;
+      for (const route of heldListings.splice(0)) {
+        assert.equal(new URL(route.request().url()).pathname, '/s/' + id + '/fs/list', 'the explorer loads the current session route');
+        await answerListing(route);
+      }
+      await sheet.locator('.fentry[data-entry="' + id + '-only.txt"]').waitFor({ state: 'visible' });
+      const refreshed = tab.waitForResponse(response => new URL(response.url()).pathname === '/s/' + id + '/fs/list');
+      await sheet.locator('.fhd > button').nth(1).click(); // Refresh the active directory.
+      assert.equal((await refreshed).status(), 200, 'the explorer refresh loads the current filesystem route');
+      await sheet.locator('.fentry[data-entry="' + id + '-only.txt"]').waitFor({ state: 'visible' });
+      assert.ok(fileRequests.slice(before).every(path => path.startsWith('/s/' + id + '/fs/')),
+        'Ctrl+E and refresh use only ' + id + ': ' + JSON.stringify(fileRequests.slice(before)));
+      assert.equal(await sheet.locator('.fentry[data-entry="' + other + '-only.txt"]').count(), 0,
+        'the explorer never shows the previous session listing');
+      await button.focus();
+      await tab.keyboard.press('Control+e');
+      await sheet.waitFor({ state: 'hidden' });
+      await wait(100);
+    }
     // swap posts the shell's swap message and waits for the frame's swapped.
     async function swap(id, ok = true) {
+      if (ok) {
+        await f.evaluate(() => {
+          window.__oldCardChrome = [...window.WsCards.list().map(c => c.el),
+            ...document.querySelectorAll('#bgal .gal-page:not(.gal-plus):not([data-page-panel]), #bgal .gal-pane, #bgal .gal-dot.page')];
+          window.wbPill.pending = 3; window.wbPill.update();
+        });
+        await f.waitForFunction(() => !!document.querySelector('.oq-updates:not([hidden])'));
+      }
       const n = await tab.evaluate(() => window.msgs.length);
       await tab.evaluate(id => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, hash: '', anchor: '' }, location.origin), id);
       let m = null;
@@ -85,9 +173,39 @@ const probe = () => {
       assert.ok(m, 'swapped arrives for ' + id);
       assert.deepEqual({ ok: m.ok, rid: m.rid }, { ok, rid: id }, 'the swap to ' + id + (ok ? ' lands in place' : ' falls back to a load'));
       await wait(2000);
+      if (ok) {
+        assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session cards, user pages, panes and dots are detached');
+        assert.equal(await f.evaluate(() => window.__cardInfrastructure.every(n => n.isConnected) &&
+          window.WsCards.toolbar() === window.__cardInfrastructure[0] &&
+          window.WsCards.gallery() === window.__cardInfrastructure[1]), true, 'the original toolbar, gallery, split and system pages stay mounted');
+        assert.equal(await f.locator('#bgal').count(), 1, 'one gallery after every swap');
+        assert.equal(await f.locator('.board-toolbar').count(), 1, 'one board toolbar after every swap');
+        assert.equal(await f.locator('.dcv-edge').count(), 1, 'one conversation split handle after every swap');
+        assert.equal(await f.evaluate(() => window.wbPill.pending), 0, 'session reset clears pending updates');
+        assert.equal(await f.locator('#bcol > .oq-wrap').count(), 2, 'one wrapper per edge after every swap');
+        assert.equal(await f.locator('.oq-updates:not([hidden])').count(), 0, 'old pending pill is gone');
+        await f.evaluate(() => {
+          document.getElementById('bcol').dispatchEvent(new Event('scroll'));
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.wbPill.update();
+        });
+      }
+      if (ok) await checkExplorer(id);
       return ok ? snap() : null;
     }
     const identity = await f.evaluate(() => (window.__identity = 'original'));
+    assert.equal(await cardStore('livesession'), null, 'A starts without stored cards');
+    assert.equal(await cardStore('livepeer'), null, 'B starts without stored cards');
+    const aCards = await pinPanel('live board text');
+    const aStored = await cardStore('livesession');
+    assert.equal(await cardStore('livepeer'), null, 'pinning A never writes B');
+    await checkExplorer('livesession');
+    // Prime the same persistent resize infrastructure that B exercises below.
+    for (const width of [1500, 1600]) {
+      await tab.setViewportSize({ width, height: 1000 });
+      await f.waitForFunction(width => innerWidth === width, width);
+      await wait(500);
+    }
     const a1 = await snap();
     await f.evaluate(() => {
       // A's per-session state a swap must not carry: a held region, an open key.
@@ -95,7 +213,23 @@ const probe = () => {
       if (d) { d.open = !d.open; d.dispatchEvent(new Event('toggle')); }
     });
     const aOpen = (await snap()).state.open;
-    const b1 = await swap('livepeer');
+    let b1 = await swap('livepeer');
+    assert.deepEqual(await panelCards(), [], 'A panel cards do not follow the swap to B');
+    assert.equal(await f.locator('.bcard[data-kind="panel"]').count(), 0, 'A panel chrome is absent in B');
+    assert.equal(await cardStore('livesession'), aStored, 'leaving A preserves its exact stored record');
+    const bCards = await pinPanel('peer board text');
+    assert.notEqual(bCards[0].id, aCards[0].id, 'B owns its own panel card');
+    assert.equal(await cardStore('livesession'), aStored, 'pinning B preserves A byte for byte');
+    for (const width of [1500, 1600]) {
+      await tab.setViewportSize({ width, height: 1000 });
+      await f.waitForFunction(width => innerWidth === width, width);
+      await wait(500);
+      assert.equal(await cardStore('livesession'), aStored, 'resizing B preserves A byte for byte at width ' + width);
+      assert.deepEqual(JSON.parse(await cardStore('livepeer')).cards.map(c => c.id), [bCards[0].id], 'resizing B persists only B cards');
+    }
+    const bStored = await cardStore('livepeer');
+    assert.deepEqual(await panelCards(), bCards, 'resizing keeps B panel content and pin');
+    b1 = await snap();
     assert.equal(b1.path, '/s/livepeer');
     assert.equal(b1.state.rid, 'livepeer');
     assert.equal(b1.state.epoch, 1);
@@ -107,19 +241,30 @@ const probe = () => {
     await wait(400);
     assert.equal(await f.evaluate(() => window.wsCanSwapSession()), false, 'a page holding a draft is not offered a swap');
     const a2 = await swap('livesession');
+    assert.deepEqual(await panelCards(), aCards, 'returning to A restores its panel card, content and pin');
+    assert.equal(await cardStore('livesession'), aStored, 'restoring A preserves its exact record');
+    assert.equal(await cardStore('livepeer'), bStored, 'leaving B preserves its exact record');
     assert.equal(await f.evaluate(() => document.getElementById('ctext').value), '', 'B\'s draft never shows in A');
     assert.equal(a2.state.rid, 'livesession');
-    const b2 = await swap('livepeer');
+    let b2 = await swap('livepeer');
+    assert.deepEqual(await panelCards(), bCards, 'returning to B restores its own panel card, content and pin');
+    assert.equal(await cardStore('livesession'), aStored, 'revisiting B leaves A untouched');
+    assert.equal(await cardStore('livepeer'), bStored, 'restoring B preserves its exact record');
     let restored = '';
     for (let i = 0; i < 80 && restored !== 'draft for B'; i++) { restored = await f.evaluate(() => document.getElementById('ctext').value); if (restored !== 'draft for B') await wait(25); }
     assert.equal(restored, 'draft for B', 'B\'s draft comes back with B');
     await f.evaluate(() => { const t = document.getElementById('ctext'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); });
     await wait(400);
+    b2 = await snap(); // Compare B visits with the same empty composer.
     const a3 = await swap('livesession');
+    assert.deepEqual(await panelCards(), aCards, 'a second return to A restores only A cards');
+    assert.equal(await cardStore('livesession'), aStored, 'A stays byte for byte intact across A B A B A');
+    assert.equal(await cardStore('livepeer'), bStored, 'B stays byte for byte intact across A B A B A');
     assert.equal(await f.evaluate(() => window.__identity), identity, 'every swap kept the frame\'s document');
     const keys = ['listeners', 'observed', 'intervals', 'elements', 'docFrames'];
     const pick = s => Object.fromEntries(keys.map(k => [k, s[k]]));
     console.log('A1 ' + JSON.stringify(pick(a1)) + '\nB1 ' + JSON.stringify(pick(b1)) + '\nA2 ' + JSON.stringify(pick(a2)) + '\nB2 ' + JSON.stringify(pick(b2)) + '\nA3 ' + JSON.stringify(pick(a3)));
+    assert.deepEqual(pick(b2), pick(b1), 'a second visit to B grows no listeners, observers, intervals, elements or frames');
     assert.deepEqual(pick(a3), pick(a2), 'a second A -> B -> A cycle leaks nothing');
     for (const k of ['listeners', 'observed', 'intervals', 'docFrames']) assert.ok(a2[k] <= a1[k], 'A -> B -> A leaks no ' + k + ' (' + a1[k] + ' -> ' + a2[k] + ')');
     assert.equal(a2.elements, a1.elements, 'A -> B -> A leaves the element count as it was');

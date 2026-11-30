@@ -425,6 +425,8 @@
       gen++;
       rootAttempt++;
       clearTimeout(timer);
+      clearTimeout(pasteWait); clearTimeout(pasteLate);
+      pasteWait = pasteLate = null; lightDrop(null);
       abort();
       closeMenu(false);
       closePop(false);
@@ -461,6 +463,7 @@
       c.actions([{ icon: "external-link", cls: "bc-float", title: wsT("js.files.float"), run: function () { cards.float(c); } }]);
       c.explorer.shown();
     },
+    dispose: function (c) { c.explorer.destroy(); },
     close: function (c) { c.explorer.destroy(); c.clearExplorerState(); }
   });
 

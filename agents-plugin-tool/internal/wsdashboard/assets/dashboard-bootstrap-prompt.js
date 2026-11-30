@@ -12,24 +12,31 @@
   // was dropped. "Later" and a sent start mute the
   // card for this tab only (sessionStorage, keyed by the session); "Don't ask
   // for this project" is the daemon's persisted dismissal.
-  var bpState = { card: null, busy: false, again: false, againFresh: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 };
-  function bpStoreKey() { return "wsBootstrapPrompt:" + rid; }
+  function bpNewState() { return { card: null, busy: false, again: false, againFresh: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 }; }
+  var bpState = bpNewState(), bpEpoch = 0, bpObservers = [];
+  function bpCurrent() {
+    var originRid = rid, epoch = bpEpoch;
+    return function () { return originRid === rid && epoch === bpEpoch; };
+  }
+  function bpStoreKey(originRid) { return "wsBootstrapPrompt:" + originRid; }
   function bpMuted() {
     if (bpState.muted) return true;
-    try { return window.sessionStorage.getItem(bpStoreKey()) === "1"; } catch (e) { return false; }
+    try { return window.sessionStorage.getItem(bpStoreKey(rid)) === "1"; } catch (e) { return false; }
   }
-  function bpMute() {
+  function bpMute(originRid) {
+    if (originRid !== rid) return;
     bpState.muted = true;
-    try { window.sessionStorage.setItem(bpStoreKey(), "1"); } catch (e) { /* in-memory mute still holds */ }
+    try { window.sessionStorage.setItem(bpStoreKey(originRid), "1"); } catch (e) { /* in-memory mute still holds */ }
   }
   function bpRemove() {
     if (bpState.card && bpState.card.parentNode) bpState.card.remove();
     bpState.card = null;
   }
   function bpFetch(fresh, done) {
-    fetch("/s/" + rid + "/bootstrap-prompt" + (fresh ? "?fresh=1" : ""), { credentials: "same-origin", cache: "no-store" })
+    var originRid = rid, current = bpCurrent();
+    fetch("/s/" + originRid + "/bootstrap-prompt" + (fresh ? "?fresh=1" : ""), { credentials: "same-origin", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (v) { done(v); }, function () { done(null); });
+      .then(function (v) { if (current()) done(v); }, function () { if (current()) done(null); });
   }
   // bpCheck asks the daemon and draws or removes the card; a failed read
   // changes nothing, and a check asked for during one runs once after it.
@@ -59,7 +66,10 @@
     clearTimeout(bpState.timer);
     var wait = 400;
     if (bpState.wantFresh) wait = Math.max(wait, bpState.lastFresh + bpFreshGap - Date.now());
+    var current = bpCurrent();
     bpState.timer = setTimeout(function () {
+      if (!current()) return;
+      bpState.timer = 0;
       var f = bpState.wantFresh;
       bpState.wantFresh = false;
       if (f) bpState.lastFresh = Date.now();
@@ -77,7 +87,8 @@
     b.type = "button";
     b.className = cls;
     b.textContent = wsT(key);
-    b.addEventListener("click", onClick);
+    var current = bpCurrent();
+    b.addEventListener("click", function () { if (current()) onClick(); });
     return b;
   }
   function bpShow() {
@@ -101,7 +112,7 @@
     bpState.card = card;
     convo.insertBefore(card, $("qcbox") || null);
   }
-  function bpLater() { bpMute(); bpRemove(); }
+  function bpLater() { bpMute(rid); bpRemove(); }
   // bpStart disables the buttons at once so a second click cannot send twice,
   // asks the daemon afresh (the repo may have been bootstrapped, or the
   // command list changed, since the card drew), and sends by the way it names.
@@ -109,6 +120,7 @@
   // could run, the buttons come back, the user is told, and the card stays.
   function bpStart() {
     if (bpState.sending) return;
+    var originRid = rid;
     bpState.sending = true;
     if (bpState.card) bpBusy(bpState.card, true);
     bpFetch(true, function (v) {
@@ -120,33 +132,54 @@
         if (v && v.mode === "command" && v.command && window.wsComposerRunCommand) { window.wsComposerRunCommand(v.command); sent = true; }
         else if (v && v.mode !== "command" && v.message && window.wsComposerSendPlain) { window.wsComposerSendPlain(v.message); sent = true; }
       } catch (e) { sent = false; }
-      if (sent) { bpMute(); bpRemove(); return; }
+      if (sent) { bpMute(originRid); bpRemove(); return; }
       if (bpState.card) bpBusy(bpState.card, false);
       noteWarn(wsT("js.send.fail", wsT("js.post.unreachable")));
     });
   }
   function bpDismiss() {
     if (bpState.sending) return;
-    var card = bpState.card;
+    var card = bpState.card, originRid = rid, current = bpCurrent();
+    bpState.sending = true;
     if (card) bpBusy(card, true);
-    fetch("/s/" + rid + "/bootstrap-prompt/dismiss", {
+    fetch("/s/" + originRid + "/bootstrap-prompt/dismiss", {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: "{}"
     }).then(function (r) {
-      if (r.ok) { bpMute(); bpRemove(); return; }
+      if (!current()) return;
+      bpState.sending = false;
+      if (r.ok) { bpMute(originRid); bpRemove(); return; }
       return r.text().then(function (s) { throw new Error(s.trim() || "HTTP " + r.status); });
     }).catch(function (e) {
+      if (!current()) return;
+      bpState.sending = false;
       if (card) bpBusy(card, false);
       noteWarn(wsT("js.send.fail", e && e.message ? e.message : wsT("js.post.unreachable")));
     });
   }
-  if (hostedPage && window.fetch) {
+  function bpObserve(el, fn) {
+    if (!el || !window.MutationObserver) return;
+    var current = bpCurrent(), observer = new window.MutationObserver(function () { if (current()) fn(); });
+    observer.observe(el, { childList: true });
+    bpObservers.push(observer);
+  }
+  function bpBoot() {
+    if (!hostedPage || !window.fetch) return;
     var bpGit = region("git");
-    if (bpGit && window.MutationObserver) new window.MutationObserver(function () { bpSchedule(); }).observe(bpGit, { childList: true });
+    bpObserve(bpGit, bpSchedule);
     ["r-entries", "r-convlive"].forEach(function (id) {
       var el = $(id);
-      if (el && window.MutationObserver) new window.MutationObserver(bpWatch).observe(el, { childList: true });
+      bpObserve(el, bpWatch);
     });
-    doc.addEventListener("visibilitychange", function () { if (!doc.hidden) bpSchedule(); });
     bpSchedule();
   }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    bpEpoch++;
+    clearTimeout(bpState.timer);
+    bpObservers.forEach(function (observer) { observer.disconnect(); }); bpObservers = [];
+    bpRemove();
+    bpState = bpNewState();
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(bpBoot);
+  doc.addEventListener("visibilitychange", function () { if (!doc.hidden) bpSchedule(); });
+  bpBoot();

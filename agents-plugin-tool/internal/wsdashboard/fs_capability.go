@@ -2,7 +2,6 @@ package wsdashboard
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -45,17 +44,9 @@ import (
 //   - it is minted only for the session's own root, never for a root the
 //     explorer's "change root" picked (the preview route shows such a
 //     file's source instead);
-//   - it never reads a file whose path from the root has a dot-named
-//     segment (.env, .git/, .ssh/), where secrets usually live, and, for a
-//     viewer other than a browser on this machine (localViewer), a file
-//     git reports ignored either (framedDenied); the preview route mints
-//     none for such a file and shows its source instead. A browser on this machine
-//     already reads every file of the root through the explorer, and a
-//     paged document or a build output usually sits in an ignored folder,
-//     so the ignore rule guards only a LAN viewer. The sandboxed frame's
-//     own requests come from the same browser to the same Host (the
-//     capability URL is a path, resolved against the session page's
-//     origin), so they keep the local answer the page got.
+//   - it never reads a file whose written or resolved path from the root has
+//     a dot-named segment (.env, .git/, .ssh/). The preview route shows
+//     such a file's source instead of minting a capability.
 //
 // Every response carries a Content-Security-Policy that:
 //
@@ -103,18 +94,13 @@ import (
 // is the same route for an HTML file the file view opens as a page in a tab
 // of its own (handleFile redirects to it), with the same containment,
 // policy, and checks and a capability of the same shape, which verifies on
-// its own route only (the MAC covers the route), and four differences:
+// its own route only (the MAC covers the route), and three differences:
 //
 //   - an image is served under the image route's policy, so an SVG runs no
 //     script even opened on its own;
 //   - an HTML file must be UTF-8 text without NUL bytes and at most
 //     fileViewMax, as the file view requires, and any other file at most
 //     fsViewAssetMax;
-//   - it refuses a dot-named path but serves a file git ignores
-//     (dotDenied): with no fetch, nosniff, and the route's own types, a
-//     page reads a file's bytes only as a script, a style sheet, or media
-//     (an image, a font, audio, video), and a paged document's folder is
-//     often ignored whole;
 //   - a document navigation (Sec-Fetch-Dest: document) with a capability
 //     that no longer verifies, a reload after the expiry or a daemon
 //     restart, is redirected to the file view of the same path, which mints
@@ -209,10 +195,8 @@ func (d *Daemon) mintFSCapability(replyID, root string) string {
 }
 
 // mintCapability mints a capability for the route part, the session
-// replyID, and its project root root; empty when the daemon has no key. A
-// capability verifies on its own route only, so a preview's capability
-// cannot read, for a LAN viewer, a file git ignores, which the page route
-// serves.
+// replyID, and its project root root; empty when the daemon has no key.
+// A capability verifies on its own route only.
 func (d *Daemon) mintCapability(part, replyID, root string) string {
 	key := d.fsCapKey()
 	if key == nil {
@@ -497,44 +481,18 @@ func (d *Daemon) serveCapabilityFile(w http.ResponseWriter, r *http.Request, f i
 	http.ServeContent(w, r, "", info.ModTime(), content)
 }
 
-// framedDenied reports a file inside root, at rel, that the capability
-// route refuses for r: one dotDenied refuses for a browser on this machine
-// (localViewer), and one capDenied refuses for any other viewer (see the
-// file comment).
-func framedDenied(r *http.Request, root, rel string) bool {
-	if localViewer(r) {
-		return dotDenied(root, rel)
-	}
+// framedDenied applies the same dot-path policy to local and LAN previews.
+func framedDenied(_ *http.Request, root, rel string) bool {
 	return capDenied(root, rel)
 }
 
-// capDenied reports a file inside root, at rel, that the capability route
-// refuses for a LAN viewer: one dotDenied refuses, or one git reports ignored. The
-// whole root stays the read scope, so a document's assets in a parent
-// folder load, but a framed document cannot load a secret from where
-// secrets usually live, even as a script or a style sheet. It fails closed: when the ignore check fails
-// inside a repository the file is refused; only a root in no repository
-// has no ignored set.
+// capDenied refuses dot-named paths, including symlink-resolved names.
 func capDenied(root, rel string) bool {
-	if dotDenied(root, rel) {
-		return true
-	}
-	full := filepath.Join(filepath.Clean(root), rel)
-	dir, name := filepath.Dir(full), filepath.Base(full)
-	if ignored, repo := gitIgnored(dir, []string{name}); repo {
-		return ignored[name]
-	}
-	return !outsideRepo(dir)
+	return dotDenied(root, rel)
 }
 
-// dotDenied reports a file inside root, at rel, with a dot-named segment
-// in its path from the root, as written or once resolved through its
-// symlinks (.env, .git/, .ssh/), or one it cannot resolve: the page
-// route's refusal (see the file comment). It does not refuse a file git
-// ignores, as capDenied does: a page cannot fetch, and with nosniff and
-// the route's own types it can read a file's bytes only as a script, a
-// style sheet, or media, while a paged document's folder is often ignored
-// as a whole.
+// dotDenied reports a dot-named segment in the written or symlink-resolved
+// path (.env, .git/, .ssh/), or a path it cannot resolve.
 func dotDenied(root, rel string) bool {
 	full := filepath.Join(filepath.Clean(root), rel)
 	realRoot, err := filepath.EvalSymlinks(root)
@@ -557,14 +515,4 @@ func dotDenied(root, rel string) bool {
 		}
 	}
 	return false
-}
-
-// outsideRepo reports that git places dir in no repository. gitIgnored
-// answers no repository for a failure too; this tells the two apart, so a
-// failed ignore check inside a repository refuses the read.
-func outsideRepo(dir string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), fsIgnoreTimeout)
-	defer cancel()
-	_, err := (&gitBadgeRunner{timeout: fsIgnoreTimeout}).RunGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
-	return err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "not a git repository")
 }

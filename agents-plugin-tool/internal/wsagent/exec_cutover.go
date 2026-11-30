@@ -514,6 +514,10 @@ const cutoverInstructionCap = 3
 // instruction prompt.
 const cutoverEventPrefix = "exec-cutover:"
 
+// The turn-end redirect must carry the interrupted task forward: agy can
+// end a refused run_command turn with no reply or model-visible reason.
+const execCutoverContinuation = "Continue and complete the previous turn's task immediately, using `exec_shell` or `exec_run` for commands. If `run_command` was refused, that refusal interrupted your previous turn; it did not cancel the task. Do not merely acknowledge these rules or wait for new instructions."
+
 // sendCutoverInstruction delivers the turn's owed instruction once it has
 // ended, through once-only completion admission: its event id names the
 // process holder and the trigger, so a replay of the turn, or a daemon
@@ -538,11 +542,12 @@ func (c *conv) sendCutoverInstruction() {
 	c.cutoverInstructed++
 	rec := c.record()
 	event := cutoverEventPrefix + rec.HolderID + ":" + trigger
+	instruction := s.Instruction + "\n\n" + execCutoverContinuation
 	c.cutoverInstructing, c.cutoverQueued = true, false
 	c.r.wg.Add(1)
 	go func() {
 		defer c.r.wg.Done()
-		outcome, err := c.r.AdmitCompletion(rec.ReplyID, rec.OpenGen, event, s.Instruction)
+		outcome, err := c.r.AdmitCompletion(rec.ReplyID, rec.OpenGen, event, instruction)
 		if err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: exec cutover instruction: %v\n", rec.ReplyID, err)
 		}

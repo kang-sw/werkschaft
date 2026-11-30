@@ -284,6 +284,7 @@ jobs:
           node frontend/build.mjs --install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path internal/wsdashboard/assets/generated/format-bytes.mjs) -or (Get-Item internal/wsdashboard/assets/generated/format-bytes.mjs).Length -eq 0) { throw "frontend build produced no format-bytes.mjs" }
+          if (-not (Test-Path internal/wsdashboard/assets/generated/companion-stage-window.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-stage-window.mjs).Length -eq 0) { throw "frontend build produced no companion-stage-window.mjs" }
           python scripts/generate-package-assets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -trimpath -ldflags "-s -w -X main.version=$($env:BUILD_VERSION) -X main.sourceCommit=$sourceCommit" -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp

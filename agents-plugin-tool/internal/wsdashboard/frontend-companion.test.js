@@ -832,7 +832,15 @@ test("companion stage renders FX spans and directed command quip safely with TTL
     }
   });
   C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
-  C.makeVrmRig = (_pack, opts) => makeFakeVrmAdapter(opts);
+  C.focus.away = () => false;
+  const spoken = [];
+  let views = 0, stopped = 0;
+  C.makeVrmRig = (_, opts) => ({
+    ...makeFakeVrmAdapter(opts),
+    view(pose, gesture, expression) { views++; return { pose, gesture, expression, render() {} }; },
+    startSpeech: text => spoken.push(text),
+    stopSpeech: () => stopped++
+  });
 
   const stage = C.mount({ pack: "studio-vrm", preset: "" }, () => {});
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
@@ -847,23 +855,47 @@ test("companion stage renders FX spans and directed command quip safely with TTL
   const fxNode = () => root.all().find(child => child.className === "ws-companion-fx");
   const quipNode = () => root.all().find(child => child.className === "ws-companion-quip");
 
-  // Directed commands: only the shown session's, quips as literal text, TTL expiry.
-  assert.equal(stage.command({ sessionId: "s1", quip: "too early", ttl_ms: 1000 }), false, "no shown session yet");
+  const send = payload => stage.command({ sessionId: "s1", ...payload });
+  assert.equal(send({ quip: "too early" }), false);
   stage.reset("s1");
   step();
-  assert.equal(stage.command({ sessionId: "other", quip: "not mine", ttl_ms: 1000 }), false);
-  assert.equal(stage.command({ sessionId: "s1", fx: "unknown", quip: "   " }), false, "nothing valid to show");
-  assert.equal(stage.command({ sessionId: "s1", fx: "alert", gesture: "unknown", quip: "<img src=x onerror=alert(1)>", ttl_ms: 1000 }), true);
+  stage.context({ routeKind: "session", activity: "replying", landmarks: {}, events: [{ kind: "session.replying" }] });
+  for (let i = 0; i < 33; i++) step(50);
+  const before = views;
+  const quip = "<img src=x onerror=alert(1)>";
+  assert.equal(send({ quip, ttl_ms: 15000 }), true);
+  assert.equal(quipNode(), undefined);
   step();
+  assert.equal(root.dataset.pose, "typing");
+  assert.equal(views, before);
+  assert.equal(quipNode().textContent, quip);
+  assert.equal(quipNode().innerHTML, undefined);
+  send({ quip, ttl_ms: 15000 });
+  assert.deepEqual(spoken, [quip, quip]);
+  send({ fx: "alert", ttl_ms: 1000 });
+  step();
+  assert.equal(fxNode().children[0].textContent, "!");
+  assert.equal(fxNode().style.opacity, "1");
   assert.equal(root.dataset.scenario, "directed");
-  assert.equal(quipNode().textContent, "<img src=x onerror=alert(1)>", "the quip is set as text");
-  assert.equal(quipNode().innerHTML, undefined, "the quip never goes through innerHTML");
+  assert.equal(root.dataset.pose, "typing");
+  const composite = views;
+  step();
+  assert.equal(views, composite);
+  for (let i = 0; i < 5; i++) step(50);
+  assert.equal(fxNode().style.opacity, "1");
+  for (let i = 0; i < 17; i++) step(50);
+  assert.notEqual(root.dataset.scenario, "directed");
   assert.equal(quipNode().hidden, false);
-  assert.equal(fxNode().children.map(el => el.tagName + ":" + el.textContent).join(","), "SPAN:!");
+  stage.returnHome();
+  assert.equal(quipNode().hidden, true);
+  send({ quip, ttl_ms: 15000 });
+  stage.reset("s2");
+  assert.equal(quipNode().hidden, true);
+  assert.equal(stopped, 2);
+  assert.equal(stage.command({ sessionId: "s2", quip, ttl_ms: 1000 }), true);
   for (let i = 0; i < 22; i++) step(50);
-  assert.equal(quipNode().hidden, true, "the quip dismisses when the TTL ends");
-  assert.equal(root.dataset.scenario, "", "the rules engine resumes");
-
+  assert.equal(quipNode().hidden, true);
+  assert.equal(stopped, 3);
   stage.dispose();
 });
 
@@ -882,14 +914,14 @@ test("companion commands validate IDs against the VRM vocabulary and built-in fx
   assert.equal(beat.gesture, "wave", "an unknown gesture drops; the scenario's own stays");
   assert.equal(beat.prop, "smartphone", "known VRM prop is kept");
   assert.equal(beat.fx, "sparkle", "built-in fx badges are known");
-  assert.equal(Array.from(beat.quip).length, 140, "quips cut to 140 code points");
-  assert.ok(beat.quip.startsWith("<b>hi</b> there"), "control characters fold to spaces; markup stays literal text");
+  assert.equal(Array.from(full.quip).length, 140, "quips cut to 140 code points");
+  assert.ok(full.quip.startsWith("<b>hi</b> there"), "control characters fold to spaces; markup stays literal text");
 
   const plain = directedCommand({ sessionId: "s1", expression: "ghost", gesture: "phone_buzz", ttl_ms: 10 }, pack, runner);
   assert.equal(plain.id, "directed");
   assert.equal(plain.ttl, 1000, "TTL clamps to 1 s");
   assert.deepEqual(JSON.parse(JSON.stringify(plain.beats)),
-    [{ pose: "stand", expression: "idle", gaze: "cursor", ms: 1000, gesture: "phone_buzz" }],
+    [{ gesture: "phone_buzz" }],
     "unknown expression drops while valid VRM gesture stays");
   assert.equal(directedCommand({ sessionId: "s1", scenario: "no_such", expression: "Bad ID!", fx: "nope", quip: " \n " },
     pack, runner), null, "a command with nothing valid is dropped");
@@ -897,32 +929,23 @@ test("companion commands validate IDs against the VRM vocabulary and built-in fx
   assert.equal(directedCommand("not a command", pack, runner), null);
 });
 
-test("companion directed beats override the rules engine until the TTL, then the rules resume", () => {
-  const { scenarioRunner } = companion();
-  const runner = scenarioRunner(), guards = { routeKind: "session", pose: "stand", idleMs: 0 };
-  runner.direct([{ pose: "stand", expression: "happy", ms: 400 }, { pose: "stand", expression: "oo", ms: 300 }], 0, 2000);
-  assert.equal(runner.tick(100).entry.id, "directed");
+test("directed scenarios step, hold, and yield to urgent rules and drag", () => {
+  const runner = companion().scenarioRunner(), guards = { pose: "stand" };
+  runner.direct([{ expression: "happy", ms: 400 }, { expression: "oo", ms: 300 }], 0, 2000);
   runner.fire("user.poke", 150, guards);
-  runner.fire("ask.open", 160, guards);
-  assert.equal(runner.tick(200).beat.expression, "happy", "rules scenarios do not replace a directed beat");
-  assert.equal(runner.tick(500).beat.expression, "oo", "directed steps advance");
-  assert.equal(runner.tick(1900).beat.expression, "oo", "the last step holds until the TTL");
+  assert.equal(runner.tick(200).beat.expression, "happy");
+  assert.equal(runner.tick(500).beat.expression, "oo");
+  assert.equal(runner.tick(1900).beat.expression, "oo");
   runner.endReply();
-  assert.ok(runner.tick(1950), "a reply ending leaves a directed beat alone");
-  assert.equal(runner.tick(2000), null, "the TTL ends the directed beat");
-  runner.fire("user.poke", 2100, guards);
-  assert.equal(runner.tick(2150).entry.id, "startled_poke", "the rules engine resumes");
-
-  runner.direct({ expression: "happy", ms: 5000 }, 3000, 10000);
-  runner.direct({ expression: "cry", ms: 5000 }, 3500, 1000);
-  assert.equal(runner.tick(3600).beat.expression, "cry", "a newer command replaces an older one");
-  assert.equal(runner.tick(4500), null, "with its own TTL");
-  runner.direct({ expression: "happy", ms: 5000 }, 5000, 5000);
-  runner.fire("user.drag", 5100, guards);
-  assert.equal(runner.tick(5200, true).entry.id, "drag_dangle", "dragging still dangles the character");
-  runner.direct({ expression: "happy" }, 6000, Number.NaN);
-  assert.equal(runner.tick(6999).entry.id, "directed");
-  assert.equal(runner.tick(7000), null, "a missing TTL clamps to 1 s");
+  assert.ok(runner.tick(1950));
+  assert.equal(runner.tick(2000), null);
+  for (const [event, id] of [["ask.open", "attention_point"], ["session.error", "gloom_fail"], ["user.drag", "drag_dangle"]]) {
+    runner.reset();
+    runner.direct({ expression: "happy" }, 0, 2000);
+    runner.fire(event, 100, guards);
+    assert.equal(runner.tick(200, true).entry.id, id);
+    assert.equal(runner.direct({ expression: "cry" }, 200, 1000), false);
+  }
 });
 
 test("companion gear and quick menu delegate to openSettings without creating a floating modal", async () => {

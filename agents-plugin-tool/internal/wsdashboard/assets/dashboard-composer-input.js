@@ -6,6 +6,8 @@
   // need a hidden .chl copy, measured once per frame without resetting the
   // visible field's height. Width/font/placeholder changes take the same path.
   var cmeasure = null, ctextFrame = 0, ctextPhaseQueued = false;
+  var composerInputEpoch = 0;
+  if (typeof onSessionReset === "function") onSessionReset(function () { composerInputEpoch++; });
   if (typeof onSessionReset === "function") onSessionReset(function () { ctextPhaseQueued = false; });
   var ctextFieldSizing = !!(window.CSS && window.CSS.supports("field-sizing", "content"));
   function prepareCtextMeasure() {

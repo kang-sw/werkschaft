@@ -5,6 +5,7 @@
   var draftTimer = null, restoring = false, draftUnsaved = false, draftDetached = false;
   var draftDB = null, draftReady = null, draftLoaded = false;
   var draftLegacy = null, draftCommitted = null, draftWrite = null, draftWriteKey = "";
+  var draftCancelReceipts = [];
   var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [];
   // Image IDs this renderer has loaded or written, each with its content
   // key ("" until its bytes are read). Another window's image in the shared
@@ -55,11 +56,12 @@
   // row is the session the caller read when it started (rid then): a page
   // that swapped sessions (dashboard-session-swap.js) since never reads or
   // writes the next session's row with it.
-  function draftTransaction(write, update, row) {
+  function draftTransaction(write, update, row, db, withCancels) {
     var key = row || rid;
     return new Promise(function (resolve, reject) {
-      var tx = draftDB.transaction("drafts", write ? "readwrite" : "readonly");
+      var tx = (db || draftDB).transaction("drafts", write ? "readwrite" : "readonly");
       var store = tx.objectStore("drafts"), request = store.get(key), result;
+      var cancels = withCancels ? store.get(["cancel", key]) : null;
       request.onsuccess = function () {
         result = request.result || null;
         if (!write) return;
@@ -72,7 +74,7 @@
           else store.delete(key);
         } catch (e) { tx.abort(); }
       };
-      tx.oncomplete = function () { resolve(result); };
+      tx.oncomplete = function () { resolve(cancels ? [result, cancels.result] : result); };
       tx.onabort = function () { reject(tx.error || new Error("Draft transaction aborted")); };
     });
   }
@@ -158,6 +160,7 @@
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var d = readDraft(), previous = draftLegacy;
     delete d.stamp;
+    if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
     var projection = draftProjection(d);
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
@@ -369,15 +372,21 @@
     // the old session's, and the next session's boot runs its own.
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var legacy = draftStore.load(row);
+    draftCancelReceipts = [];
     draftLegacy = draftProjection(legacy);
     if (grid) grid.inert = true;
     draftReady = draftDatabase().then(function (db) {
       if (!live()) return null;
       draftDB = db;
-      return db ? draftTransaction(false, null, row).catch(function () { if (live()) draftDB = null; return null; }) : null;
-    }).then(function (record) {
+      return db ? draftTransaction(false, null, row, db, true).catch(function () {
+        if (live()) draftDB = null;
+        return null;
+      }) : null;
+    }).then(function (records) {
+      if (!records) return { record: null, keys: [] };
+      var record = records[0];
       var stored = live() && record && record.active && Array.isArray(record.active.images) ? record.active.images : [];
-      return Promise.all(stored.map(draftContentKey)).then(function (keys) { return { record: record, keys: keys }; });
+      return Promise.all(stored.map(draftContentKey)).then(function (keys) { return { record: record, keys: keys, cancels: records[1] }; });
     }).then(function (loaded) {
       if (!live()) return;
       var record = loaded.record, active = record && record.active, removed = new Set(record && Array.isArray(record.removed) ? record.removed : []);
@@ -427,11 +436,29 @@
       deliveries.forEach(function (m) { draftDeliveryState.set(m.id, m.state); });
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
+      if (ctext) {
+        var storedCancels = loaded.cancels && loaded.cancels.entries;
+        var cancels = Object.assign({}, storedCancels, readCancelJournal(row));
+        var ids = Object.keys(cancels);
+        var applied = prepared && Array.isArray(prepared.cancelReceipts) ? prepared.cancelReceipts : [];
+        var replay = ids.filter(function (id) { return !applied.includes(id); });
+        if (replay.length) restoreHeld(replay.map(function (id) { return cancels[id]; }));
+        draftCancelReceipts = ids;
+      }
     }).finally(function () {
       if (!live()) return;
       draftLoaded = true;
       if (grid) grid.inert = false;
-      if (!draftDetached && ctext) saveDraft();
+      if (!draftDetached && ctext) {
+        var receipts = draftCancelReceipts, db = draftDB;
+        var saved = saveDraft();
+        if (receipts.length) saved.then(function (ok) {
+          if (!ok) return;
+          return clearCancelJournal(row, receipts, db).then(function (cleared) {
+            if (cleared && live() && draftCancelReceipts === receipts) draftCancelReceipts = [];
+          });
+        }).catch(function () {});
+      }
     });
   }
   function boardDraft(d) {
@@ -575,12 +602,81 @@
       restoring = false;
     }
   }
+  // Cancels are recovery deltas, separate from the stamped draft mirror.
+  // Replay against the authoritative draft, which can still hold IDB blobs.
+  // Keep a receipt in that draft until the journal entries can be removed.
+  var cancelJournalIDs = new WeakMap();
+  function cancelJournalKey(row) { return "ws.dashboard.draft-cancel." + row; }
+  function readCancelJournal(row) {
+    try { return JSON.parse(railStore.load(cancelJournalKey(row))) || {}; }
+    catch (e) { return {}; }
+  }
+  function writeCancelJournal(row, entries) {
+    try { return railStore.save(cancelJournalKey(row), Object.keys(entries).length ? JSON.stringify(entries) : null) !== false; }
+    catch (e) { return false; }
+  }
+  function clearCancelJournal(row, ids, db) {
+    function rest(entries) {
+      var next = Object.assign({}, entries);
+      ids.forEach(function (id) { delete next[id]; });
+      return next;
+    }
+    var entries = readCancelJournal(row);
+    var local = !ids.some(function (id) { return Object.hasOwn(entries, id); }) || writeCancelJournal(row, rest(entries));
+    if (!db) return Promise.resolve(local);
+    return draftTransaction(true, function (stored) {
+      if (!stored) return undefined;
+      var next = rest(stored.entries);
+      return Object.keys(next).length ? { entries: next } : null;
+    }, ["cancel", row], db).then(function () { return local; }, function () { return false; });
+  }
+  function persistCancelRestores(syncOnly, attempted) {
+    var pending = window.wsPendingCancelRestores;
+    if (!draftStore || !pending || !pending.size) return Promise.resolve();
+    attempted = attempted || new Set();
+    var writes = [], database;
+    pending.forEach(function (list, row) {
+      var batch = list.filter(function (res) { return !attempted.has(res); }), entries = {};
+      if (!batch.length) return;
+      batch.forEach(function (res) {
+        attempted.add(res);
+        var id = cancelJournalIDs.get(res);
+        if (!id) {
+          id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+          cancelJournalIDs.set(res, id);
+        }
+        entries[id] = res;
+      });
+      function committed() {
+        if (pending.get(row) !== list) return;
+        batch.forEach(function (res) {
+          var i = list.indexOf(res);
+          if (i >= 0) list.splice(i, 1);
+        });
+        if (!list.length) pending.delete(row);
+      }
+      if (writeCancelJournal(row, Object.assign(readCancelJournal(row), entries))) { committed(); return; }
+      if (syncOnly) return;
+      database = database || (draftDB ? Promise.resolve(draftDB) : draftDatabase());
+      writes.push(database.then(function (db) {
+        if (!db) return;
+        return draftTransaction(true, function (stored) {
+          return { entries: Object.assign({}, stored && stored.entries, entries) };
+        }, ["cancel", row], db).then(committed);
+      }).catch(function () {}));
+    });
+    // A cancel can complete while another RID's transaction is in flight.
+    return writes.length ? Promise.all(writes).then(function () {
+      return persistCancelRestores(syncOnly, attempted);
+    }) : Promise.resolve();
+  }
+  window.wsPersistCancelRestores = persistCancelRestores;
   if (draftStore) {
     ["input", "change", "click", "toggle"].forEach(function (t) { doc.addEventListener(t, queueDraft, true); });
-    window.addEventListener("pagehide", saveDraft);
+    window.addEventListener("pagehide", function () { persistCancelRestores(true); saveDraft(); });
     doc.addEventListener("visibilitychange", function () { if (doc.hidden) saveDraft(); });
     window.addEventListener("beforeunload", WsRail.leaveGuard(function () {
-      saveDraft();
+      persistCancelRestores(true); saveDraft();
       return draftUnsaved;
     }));
   }

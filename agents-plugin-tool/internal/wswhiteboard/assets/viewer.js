@@ -209,21 +209,32 @@
   }
   function dropUrls() { token++; urls.forEach(function (u) { URL.revokeObjectURL(u); }); urls = []; }
 
-  function close() {
-    if (!ov || ov.hidden) return;
+  function close(refocus) {
+    var wasOpen = ov && !ov.hidden;
+    dropUrls();
+    var o = opener, p = prevFocus;
+    opener = prevFocus = null;
+    if (!ov) return;
     ov.hidden = true;
     d.documentElement.classList.remove("wbv-open");
     content.onload = null;
     content.removeAttribute("src");
-    dropUrls();
+    content.alt = "";
+    content.removeAttribute("style");
+    orig.removeAttribute("href"); orig.hidden = true;
+    pct.textContent = "";
+    Object.keys(ptrs).forEach(function (id) { try { stage.releasePointerCapture(+id); } catch (e) {} });
     ptrs = {}; drag = pinch = null; stage.classList.remove("drag");
-    var o = opener, p = prevFocus;
-    opener = prevFocus = null;
-    if (o && o.isConnected && typeof o.focus === "function") o.focus({ preventScroll: true });
-    if (p && p.isConnected && d.activeElement !== o && typeof p.focus === "function") p.focus({ preventScroll: true });
+    lastMoved = false;
+    if (refocus !== false && wasOpen) {
+      if (o && o.isConnected && typeof o.focus === "function") o.focus({ preventScroll: true });
+      if (p && p.isConnected && d.activeElement !== o && typeof p.focus === "function") p.focus({ preventScroll: true });
+    }
     // The live page holds a board change that arrived meanwhile until now.
-    d.dispatchEvent(new Event("wbviewerclose"));
+    if (wasOpen) d.dispatchEvent(new Event("wbviewerclose"));
   }
+  window.WsWhiteboardViewer = { reset: function () { close(false); }, close: close };
+  if (typeof onSessionReset === "function") onSessionReset(window.WsWhiteboardViewer.reset);
 
   var IMG = ".md img, .doc-body img, .thumbs img, .bub img";
   // viewable reads a click: an image or diagram of the page's content, never one

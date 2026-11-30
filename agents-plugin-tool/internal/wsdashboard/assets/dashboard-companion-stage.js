@@ -174,6 +174,7 @@
       state: window.WsShell.companionContext(),
       activeRid: root.dataset.rid || "",
       posture: { activity: "idle", rid: "" },
+      sessionInactive: false,
       switchedAt: -Infinity,
       markedRid: undefined,
       railMark: undefined,
@@ -214,11 +215,11 @@
       fxWidth: 36,
       fxHeight: 24,
       lastCount: null,
-      quipCtrl: C.quip?.create?.(dom.node, doc) || null,
+      quipCtrl: null,
       alertCtrl: C.alertSource?.create?.(dom.node, doc) || null,
       alertUntil: -Infinity,
-      lastQuipPlaying: null,
-      lastQuipText: "",
+      quipUntil: 0,
+      pendingQuip: "",
       wasVrmSpeaking: false,
       size: 96,
       vrmHeight: 240,
@@ -252,13 +253,66 @@
     };
 
     function isVrm() { return S.rig?.renderer === "vrm"; }
-    function markVrmActivity() {
+    const stageWindow = rail && C.stageWindow?.(rail,
+      () => isVrm() && S.model ? S.currentConfig.stageScene : "off",
+      () => S.vrmIdleMode,
+      () => { markVrmActivity(true); schedule(); });
+    function markVrmActivity(fromWindowScroll = false) {
       S.lastVrmActivityAt = performance.now();
       if (S.vrmIdleMode) {
         S.vrmIdleMode = false;
         if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
+        if (!fromWindowScroll) stageWindow?.wake();
       }
     }
+
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let scrollList = null, scrollTop = 0, scrollAt = 0, motionAt = 0;
+    let railVelocity = 0, railAcceleration = 0;
+
+    function resetScrollMotion() {
+      scrollAt = motionAt = railVelocity = railAcceleration = 0;
+    }
+
+    function settleScrollMotion(now) {
+      if (!scrollAt) return;
+      const elapsed = Math.max(0, now - Math.max(motionAt, scrollAt + 48));
+      if (!elapsed) return;
+      railVelocity *= Math.exp(-elapsed / 95);
+      railAcceleration *= Math.exp(-elapsed / 130);
+      motionAt = now;
+      if (Math.abs(railVelocity) < 0.002 && Math.abs(railAcceleration) < 0.002) resetScrollMotion();
+    }
+
+    function onRailScroll() {
+      const top = scrollList.scrollTop;
+      const delta = top - scrollTop;
+      scrollTop = top;
+      if (!delta || !S.vrmRailVisible || doc.hidden || reducedMotion?.matches) return;
+      const now = performance.now();
+      settleScrollMotion(now);
+      const elapsed = scrollAt ? clamp(now - scrollAt, 8, 70) : 16;
+      // Normalize against 2,000 px/s and 12,000 px/s² before smoothing.
+      const sample = clamp(delta / elapsed / 2, -1, 1);
+      const accel = clamp((sample - railVelocity) / (0.006 * elapsed), -1, 1);
+      railVelocity += (sample - railVelocity) * (1 - Math.exp(-elapsed / 45));
+      railAcceleration += (accel - railAcceleration) * (1 - Math.exp(-elapsed / 60));
+      scrollAt = motionAt = now;
+      markVrmActivity();
+      schedule();
+    }
+
+    function bindScrollMotion(next) {
+      if (scrollList === next) return;
+      scrollList?.removeEventListener("scroll", onRailScroll);
+      scrollList = next;
+      scrollTop = next?.scrollTop ?? 0;
+      resetScrollMotion();
+      next?.addEventListener("scroll", onRailScroll, { passive: true });
+    }
+
+    reducedMotion?.addEventListener?.("change", resetScrollMotion, options);
+    doc.addEventListener("visibilitychange", resetScrollMotion, options);
 
     // The focus report carries the session this stage shows and the pack it
     // renders; when no VRM pack is active, empty pack is reported.
@@ -277,6 +331,7 @@
       abortVrmBreakout(reason) { return layoutCtrl.abortVrmBreakout(reason); },
       invalidated() { layoutCtrl.invalidated(); }
     });
+    S.quipCtrl = C.quip?.create?.(dom.node, doc, signals.clearDialogue) || null;
     layoutCtrl = C.stageLayout.create(S, {
       isVrm,
       isModalDimActive,
@@ -287,10 +342,13 @@
     });
 
     function clearStage() {
+      signals.clearDialogue();
       layoutCtrl.abortVrmBreakout("pack-cleared");
       if (S.rig && typeof S.rig.dispose === "function") S.rig.dispose();
       S.rig = null;
       S.model = null;
+      bindScrollMotion(null);
+      stageWindow?.sync();
       S.view = null;
       S.beat = null;
       S.viewBeat = null;
@@ -326,10 +384,7 @@
       layoutCtrl.syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
-      S.quipCtrl?.hide?.();
       S.alertCtrl?.hide?.();
-      S.lastQuipPlaying = null;
-      S.lastQuipText = "";
       if (S.frame) { cancelAnimationFrame(S.frame); S.frame = 0; }
       if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       S.last = 0;
@@ -397,6 +452,8 @@
       if (prevRig && prevRig !== next && typeof prevRig.dispose === "function") prevRig.dispose();
       S.model = pack;
       S.rig = next;
+      resetScrollMotion();
+      bindScrollMotion(rail?.querySelector("#rlist") || null);
       signals.replayPhoneToRig();
       S.runner = C.scenarioRunner(pack.manifest.scenarios);
       S.timing = C.timing(pack.manifest);
@@ -465,6 +522,7 @@
 
     function apply(next) {
       S.currentConfig = next;
+      stageWindow?.sync();
       requestPack();
     }
 
@@ -474,23 +532,36 @@
 
     function packsChanged() { requestPack(true); }
 
+    let compositeBase, compositePatch, compositeBeat;
     function animate(stamp) {
       S.frame = 0;
-      if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) return;
+      if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) {
+        signals.clearDialogue();
+        return;
+      }
       if (!isVrm()) return;
       if (S.dirty) layoutCtrl.layout();
-      if (!S.vrmRailVisible) return;
+      if (!S.vrmRailVisible) {
+        signals.clearDialogue();
+        return;
+      }
+      if (S.quipUntil && stamp >= S.quipUntil) signals.clearDialogue();
       const co = S.rig?.getCoLeadState?.();
       const mode = layoutCtrl.activeVrmRenderMode();
       const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
-      const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive || (co.phoneMode && co.phoneMode !== "desk"))));
+      // Browsing the phone on an inactive session is a calm idle loop: only
+      // its scroll flicks and yawns need the full frame rate.
+      const browsing = co?.phoneMode === "browse";
+      const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive ||
+        (co.phoneMode && co.phoneMode !== "desk" && !browsing) || co.browseMotionActive)));
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
       // The user away dozes the companion (rule-based, no call) unless an
       // alert posture waits for them; a dozing busy posture is not activity.
-      const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk");
+      const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk" && co.phoneMode !== "browse");
       const awayDoze = !phoneBusy && S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil;
-      const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking ||
+      const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
+      const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking || S.quipUntil > 0 ||
         Math.abs(S.position.x - S.home.x) > 0.5 || Math.abs(S.position.y - S.home.y) > 0.5;
       if (activeNow) markVrmActivity();
       else if (S.wasVrmSpeaking && !speaking) S.lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
@@ -515,33 +586,53 @@
       const playing = S.runner.tick(S.now, false);
       const beats = S.timing.passive;
       const idleMs = S.now - S.lastBusy;
-      S.dozing = !phoneBusy && (awayDoze || S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
+      // While she browses an inactive session's phone, the 45s idle doze
+      // waits (the browse loop has its own yawns); an away user still dozes her.
+      S.dozing = !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive && S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
       const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
-      const next = playing?.beat || passive;
+      const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
+      let next = basePlaying?.beat || passive;
+      if (playing?.partial) {
+        if (compositeBase !== next || compositePatch !== playing.beat) {
+          compositeBase = next;
+          compositePatch = playing.beat;
+          compositeBeat = { ...next, ...playing.beat };
+        }
+        next = compositeBeat;
+      }
       if (S.viewBeat !== next || S.viewPlaying !== playing) signals.setBeat(next, playing);
       S.position.x = S.home.x;
       S.position.y = S.home.y;
       const age = (S.now - S.viewStart) / 1000;
-      const progress = playing?.beat.ms ? clamp((S.now - playing.start) / playing.beat.ms, 0, 1) : playing ? 0 : age % 2.3 / 2.3;
+      const progress = basePlaying?.beat.ms ? clamp((S.now - basePlaying.start) / basePlaying.beat.ms, 0, 1) : basePlaying ? 0 : age % 2.3 / 2.3;
       layoutCtrl.measureCharacter();
-      signals.look(age, dt, playing);
+      signals.look(age, dt, basePlaying);
       if (Math.abs(S.gaze.x - S.lastVrmGazeX) > 0.015 || Math.abs(S.gaze.y - S.lastVrmGazeY) > 0.015) {
         S.lastVrmGazeX = S.gaze.x;
         S.lastVrmGazeY = S.gaze.y;
         markVrmActivity();
       }
+      if (S.vrmIdleMode || reducedMotion?.matches) resetScrollMotion();
+      else settleScrollMotion(performance.now());
       const vrmExtra = {
+        railVelocity,
+        railAcceleration,
         progress,
         age,
         beat: next,
-        playing,
+        playing: basePlaying,
         position: { x: S.position.x, y: S.position.y },
         marks: S.marks,
         viewport: { width: S.vw, height: S.vh },
-        modalDim: isModalDimActive()
+        modalDim: isModalDimActive(),
+        sessionInactive: !!S.sessionInactive && !S.dozing,
+        urgent,
+        speaking: speaking && !S.quipUntil
       };
       layoutCtrl.placeCharacter(age, vrmExtra);
-      signals.effects(playing, progress, age);
+      const fxOverride = playing?.partial && playing.beat.fx !== undefined;
+      const fxProgress = fxOverride ? clamp((S.now - playing.start) / (playing.until - playing.start), 0, 1) : progress;
+      signals.effects(fxOverride ? playing : basePlaying, fxProgress, age);
       schedule(stamp);
     }
 
@@ -586,6 +677,12 @@
     requestPack();
     const api = {
       apply,
+      railSwapped() {
+        if (isVrm()) bindScrollMotion(rail?.querySelector("#rlist") || null);
+        stageWindow?.sync();
+      },
+      railRowsChanged() { stageWindow?.refresh(); },
+      railScrollRestored(list) { if (scrollList === list) scrollTop = list.scrollTop; },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,
@@ -660,6 +757,8 @@
         if (mountedRailObserver === signals.observeRail) mountedRailObserver = null;
         if (mountedStage === api) mountedStage = null;
         stopAway?.();
+        bindScrollMotion(null);
+        stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
         S.knockTimers.clear();
         window.WsCompanionMessenger?.dispose?.();
@@ -670,9 +769,7 @@
         S.frameInput?.abort();
         cancelAnimationFrame(S.frame);
         if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
-        S.lastQuipPlaying = null;
-        S.lastQuipText = "";
-        S.rig?.stopSpeech?.();
+        signals.clearDialogue();
         if (typeof S.rig?.dispose === "function") S.rig.dispose();
         S.rig = null;
         S.entry?.dispose();
@@ -704,6 +801,9 @@
     triggerVrmBreakout(mode, spec) { return mountedStage ? mountedStage.triggerBreakout(mode, spec) : (vrmTriggerBreakout?.(mode, spec) ?? "docked"); },
     abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
     wakeStage() { mountedStage?.wake?.(); },
+    railSwapped() { mountedStage?.railSwapped(); },
+    railRowsChanged() { mountedStage?.railRowsChanged(); },
+    railScrollRestored(list) { mountedStage?.railScrollRestored(list); },
     phoneWake() { mountedStage?.phoneWake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },

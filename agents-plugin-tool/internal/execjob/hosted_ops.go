@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -242,10 +243,28 @@ func (h *Hosted) Tail(owner, id string, max int) (HostedView, Slice, error) {
 	if err != nil {
 		return HostedView{}, Slice{}, err
 	}
-	if max <= 0 || max > HostedPreviewBytes {
+	if max <= 0 {
 		max = HostedPreviewBytes
+	} else if max > textreader.MaxReadLimit {
+		max = textreader.MaxReadLimit
 	}
 	return h.view(j, 0), j.out.Tail(StreamCombined, max), nil
+}
+
+// ReadSlice reads forward from an absolute byte offset in owner's job id's
+// combined output. Evicted bytes clamp the start to the retained window,
+// including when only a terminal preview was restored after a restart.
+func (h *Hosted) ReadSlice(owner, id string, offset int64, max int) (HostedView, Slice, error) {
+	j, err := h.owned(owner, id)
+	if err != nil {
+		return HostedView{}, Slice{}, err
+	}
+	if max <= 0 {
+		max = HostedPreviewBytes
+	} else if max > textreader.MaxReadLimit {
+		max = textreader.MaxReadLimit
+	}
+	return h.view(j, 0), j.out.Read(StreamCombined, offset, int64(max)), nil
 }
 
 // RecoverModelJob reads an associated job from the same owner generation.

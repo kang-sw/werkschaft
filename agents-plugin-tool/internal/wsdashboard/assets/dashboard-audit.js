@@ -10,6 +10,37 @@
   var auSheetBackEl = null;
   var auHydrateTimer = null;
   var auHydratedSessions = Object.create(null);
+  var auControllerEpoch = 0, auRequests = new Set();
+
+  function auFetchSession(url, options, win) {
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    if (ctl) {
+      auRequests.add(ctl);
+      if (win) (win.requests || (win.requests = new Set())).add(ctl);
+      options.signal = ctl.signal;
+    }
+    return fetch(url, options).then(function (r) {
+      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
+      return r.json();
+    }).finally(function () {
+      if (ctl) { auRequests.delete(ctl); if (win) win.requests.delete(ctl); }
+    });
+  }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    auControllerEpoch++;
+    clearTimeout(auHydrateTimer); auHydrateTimer = null;
+    if (auMutRaf) cancelAnimationFrame(auMutRaf);
+    clearTimeout(auMutTimer);
+    auMutRaf = auMutTimer = 0; auMutDirty = false;
+    auWindows.slice().forEach(auCloseWindow);
+    auRequests.forEach(function (ctl) { ctl.abort(); }); auRequests.clear();
+    if (auScrimEl) auScrimEl.remove();
+    if (auSheetBackEl) auSheetBackEl.remove();
+    auScrimEl = auSheetBackEl = auFocusedWin = null;
+    auHydratedSessions = Object.create(null);
+    root.removeAttribute("data-au-darkroom");
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(auScheduleHydration);
 
   function auIsWide() {
     if (window.innerWidth < AU_WIDE_MIN) return false;
@@ -213,6 +244,11 @@
 
   var AU_SPANS_DEBOUNCE_MS = 200;
 
+  function auWindowCurrent(win) {
+    return !win.closed && (!win.rid || win.rid === auSessionRid()) &&
+      (win.epoch == null || win.epoch === auControllerEpoch) && win.el.isConnected;
+  }
+
   // The bytes of each stored body this viewer holds, for the spans request:
   // a body paged in by range follow-ups is matched only as far as it is
   // loaded; one loaded whole is matched whole (undefined: the server's
@@ -233,7 +269,7 @@
   }
 
   function auSpansUrl(win, ev) {
-    var url = "/s/" + encodeURIComponent(auSessionRid()) + "/audit/event/" + encodeURIComponent(ev.id) +
+    var url = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/event/" + encodeURIComponent(ev.id) +
       "?only=matches&q=" + encodeURIComponent(win.search) + (win.regex ? "&regex=1" : "") + (win.caseSensitive ? "&case=1" : "");
     ["in", "out", "raw"].forEach(function (part) {
       var n = auLoadedBytes(ev, part);
@@ -246,6 +282,7 @@
     win.spansToken = (win.spansToken || 0) + 1;
     if (win.spansTimer) { clearTimeout(win.spansTimer); win.spansTimer = 0; }
     win.spansPending = null;
+    if (win.spansController) { win.spansController.abort(); win.spansController = null; }
   }
 
   // The server's match spans for the displayed envelope under the window's
@@ -270,7 +307,10 @@
       win.spansPending = { key: key };
       var run = function () {
         win.spansTimer = 0;
-        fetch(auSpansUrl(win, ev), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        if (!auWindowCurrent(win)) return;
+        var ctl = typeof AbortController === "function" ? new AbortController() : null;
+        win.spansController = ctl;
+        fetch(auSpansUrl(win, ev), { credentials: "same-origin", cache: "no-store", signal: ctl ? ctl.signal : undefined }).then(function (r) {
           return r.text().then(function (txt) {
             var body = null;
             try { body = JSON.parse(txt); } catch (e) {}
@@ -278,12 +318,12 @@
             return body || {};
           });
         }).then(function (ans) {
-          if (token !== win.spansToken || !win.el.isConnected) return;
+          if (token !== win.spansToken || !auWindowCurrent(win)) return;
           win.spansPending = null;
           win.spans = { key: key, parts: ans.matches || {} };
           auRenderWindowBody(win);
         }).catch(function (err) {
-          if (token !== win.spansToken || !win.el.isConnected) return;
+          if (token !== win.spansToken || !auWindowCurrent(win)) return;
           win.spansPending = null;
           win.spans = { key: key, error: String(err && err.message || err) };
           auRenderWindowBody(win);
@@ -297,6 +337,7 @@
   }
 
   function auRenderWindowBody(win) {
+    if (!auWindowCurrent(win)) return;
     auSyncWindowHeader(win);
     var tbar = win.el.querySelector(".au-tbar");
     var panel = win.el.querySelector(".au-panel");
@@ -404,6 +445,7 @@
   }
 
   function auFetchEnvelope(win, eventId) {
+    if (!auWindowCurrent(win)) return;
     var reqToken = ++win.reqToken;
     if (!eventId) {
       win.loading = false;
@@ -425,12 +467,9 @@
     win.loading = true;
     win.errorState = null;
     auRenderWindowBody(win);
-    var url = "/s/" + encodeURIComponent(auSessionRid()) + "/audit/event/" + encodeURIComponent(eventId);
-    fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
-      return r.json();
-    }).then(function (ev) {
-      if (reqToken !== win.reqToken || !win.el.isConnected) return;
+    var url = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/event/" + encodeURIComponent(eventId);
+    auFetchSession(url, { credentials: "same-origin", cache: "no-store" }, win).then(function (ev) {
+      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.loading = false;
       win.cache[eventId] = ev;
       win.activeEnvelope = ev;
@@ -438,7 +477,7 @@
       win.autoTab = false;
       auRenderWindowBody(win);
     }).catch(function (err) {
-      if (reqToken !== win.reqToken || !win.el.isConnected) return;
+      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.loading = false;
       win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
       auRenderWindowBody(win);
@@ -446,6 +485,7 @@
   }
 
   function auFetchResultEnvelope(win, resultId, reqToken) {
+    if (!auWindowCurrent(win)) return;
     if (!resultId) {
       win.resultLoading = false;
       win.resultError = null;
@@ -461,19 +501,16 @@
     win.resultLoading = true;
     win.resultError = null;
     win.resultEnvelope = null;
-    var url = "/s/" + encodeURIComponent(auSessionRid()) + "/audit/event/" + encodeURIComponent(resultId);
-    fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
-      return r.json();
-    }).then(function (ev) {
-      if (reqToken !== win.reqToken || !win.el.isConnected) return;
+    var url = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/event/" + encodeURIComponent(resultId);
+    auFetchSession(url, { credentials: "same-origin", cache: "no-store" }, win).then(function (ev) {
+      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.resultLoading = false;
       win.resultError = null;
       win.cache[resultId] = ev;
       win.resultEnvelope = ev;
       auRenderWindowBody(win);
     }).catch(function (err) {
-      if (reqToken !== win.reqToken || !win.el.isConnected) return;
+      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.resultLoading = false;
       win.resultEnvelope = null;
       win.resultError = { status: err && err.status || 0, message: err && err.message || String(err) };
@@ -482,6 +519,7 @@
   }
 
   function auFetchCallEnvelopes(win, primaryId, resultId) {
+    if (!auWindowCurrent(win)) return;
     if (!primaryId) {
       win.loading = false;
       win.activeEnvelope = null;
@@ -499,18 +537,15 @@
     } else {
       win.loading = true;
       win.activeEnvelope = null;
-      var pUrl = "/s/" + encodeURIComponent(auSessionRid()) + "/audit/event/" + encodeURIComponent(primaryId);
-      fetch(pUrl, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-        if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
-        return r.json();
-      }).then(function (ev) {
-        if (reqToken !== win.reqToken || !win.el.isConnected) return;
+      var pUrl = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/event/" + encodeURIComponent(primaryId);
+      auFetchSession(pUrl, { credentials: "same-origin", cache: "no-store" }, win).then(function (ev) {
+        if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
         win.loading = false;
         win.cache[primaryId] = ev;
         win.activeEnvelope = ev;
         auRenderWindowBody(win);
       }).catch(function (err) {
-        if (reqToken !== win.reqToken || !win.el.isConnected) return;
+        if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
         win.loading = false;
         win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
         auRenderWindowBody(win);
@@ -521,6 +556,7 @@
   }
 
   function auLoadCallIntoWindow(win, callId, rowEl) {
+    if (!auWindowCurrent(win)) return;
     var reqToken = ++win.reqToken;
     win.callId = callId;
     win.eventId = "";
@@ -551,12 +587,9 @@
     auSyncSelectedMarks();
     auRenderWindowBody(win);
 
-    var url = "/s/" + encodeURIComponent(auSessionRid()) + "/audit/events?call=" + encodeURIComponent(callId);
-    fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
-      return r.json();
-    }).then(function (ans) {
-      if (reqToken !== win.reqToken || !win.el.isConnected) return;
+    var url = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/events?call=" + encodeURIComponent(callId);
+    auFetchSession(url, { credentials: "same-origin", cache: "no-store" }, win).then(function (ans) {
+      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.callSummary = ans && ans.call ? ans.call : null;
       win.linkedEvents = Array.isArray(ans && ans.events) ? ans.events : [];
       var targetId = win.callSummary ? win.callSummary.id : (win.linkedEvents[0] ? win.linkedEvents[0].id : "");
@@ -573,7 +606,7 @@
       win.resultEventId = resEv ? resEv.id : "";
       auFetchCallEnvelopes(win, win.primaryEventId, win.resultEventId);
     }).catch(function (err) {
-      if (reqToken !== win.reqToken || !win.el.isConnected) return;
+      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.loading = false;
       win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
       auRenderWindowBody(win);
@@ -585,6 +618,7 @@
   }
 
   function auLoadMorePart(win, part, offset, owner) {
+    if (!auWindowCurrent(win)) return Promise.resolve(false);
     var ev = (part === "out" && !win.inspectEventId && win.resultEnvelope) ? win.resultEnvelope : win.activeEnvelope;
     if (!ev || !ev.id) return Promise.resolve(false);
     win._morePending = win._morePending || new WeakMap();
@@ -603,19 +637,21 @@
     if (!ev.range || !ev.range[part] || ev.range[part].offset !== offset) return Promise.resolve(false);
     var token = win.reqToken;
     var controller = new AbortController();
+    auRequests.add(controller);
+    (win.requests || (win.requests = new Set())).add(controller);
     var entry = { reqToken: token, controller: controller, aborted: false, manual: !owner };
     var btn = win.el.querySelector('[data-au-more="' + part + '"]');
     if (btn) btn.disabled = true;
     var panel = win.el.querySelector(".au-panel");
     var scrollTop = panel ? panel.scrollTop : 0;
-    var url = "/s/" + encodeURIComponent(auSessionRid()) + "/audit/event/" + encodeURIComponent(ev.id) +
+    var url = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/event/" + encodeURIComponent(ev.id) +
       "?part=" + encodeURIComponent(part) + "&offset=" + encodeURIComponent(String(offset)) + "&len=" + AU_RANGE_CHUNK;
     var pending = fetch(url, { credentials: "same-origin", cache: "no-store", signal: controller.signal }).then(function (r) {
       if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
       return r.json();
     }).then(function (chunk) {
       var stillActive = (ev === win.activeEnvelope) || (!win.inspectEventId && ev === win.resultEnvelope);
-      if (entry.aborted || win.reqToken !== token || (owner && (owner.cancelled || auDisplayedEnvelope(win) !== ev) && !entry.manual) || !win.el.isConnected || !stillActive || !ev.range || !ev.range[part] || ev.range[part].offset !== offset) return false;
+      if (entry.aborted || win.reqToken !== token || (owner && (owner.cancelled || auDisplayedEnvelope(win) !== ev) && !entry.manual) || !auWindowCurrent(win) || !stillActive || !ev.range || !ev.range[part] || ev.range[part].offset !== offset) return false;
       if (!chunk || typeof chunk.data !== "string") return false;
       ev[part] = (ev[part] || "") + chunk.data;
       if (typeof chunk.next === "number") (ev.loadedBytes = ev.loadedBytes || {})[part] = chunk.next;
@@ -630,10 +666,14 @@
       if (newPanel) newPanel.scrollTop = scrollTop;
       return true;
     }).catch(function () {
+      if (!auWindowCurrent(win)) return false;
       if (btn) btn.disabled = false;
       if (!entry.aborted && !(owner && owner.cancelled)) toast(wsT("js.audit.loadmore.failed"));
       return false;
-    }).finally(function () { if (paging[part] === entry) delete paging[part]; });
+    }).finally(function () {
+      auRequests.delete(controller); win.requests.delete(controller);
+      if (paging[part] === entry) delete paging[part];
+    });
     entry.promise = pending;
     if (owner) owner.cancel = function () {
       owner.cancelled = true;
@@ -650,10 +690,12 @@
     var text = win.currentPlain || "";
     var btn = win.el.querySelector(".au-copy-btn");
     var done = function (ok) {
+      if (!auWindowCurrent(win)) return;
       if (!ok) { toast(wsT("js.entry.copyfail")); return; }
       if (btn) {
         btn.textContent = wsT("js.audit.copied");
-        setTimeout(function () { if (btn.isConnected) btn.textContent = wsT("js.audit.copy"); }, 1400);
+        clearTimeout(win.copyTimer);
+        win.copyTimer = setTimeout(function () { if (auWindowCurrent(win)) btn.textContent = wsT("js.audit.copy"); }, 1400);
       }
     };
     if (navigator.clipboard && window.isSecureContext) {
@@ -668,6 +710,15 @@
 
   function auCloseWindow(win) {
     if (!win) return;
+    win.closed = true;
+    win.reqToken++;
+    clearTimeout(win.copyTimer);
+    if (win.endPointer) win.endPointer();
+    if (win.requests) { win.requests.forEach(function (ctl) { ctl.abort(); }); win.requests.clear(); }
+    win.cache = Object.create(null);
+    win.activeEnvelope = win.resultEnvelope = win.spans = null;
+    win.linkedEvents = [];
+    win._morePending = null;
     var active = doc.activeElement;
     var hadFocus = !!(win.el && active && (active === win.el || (win.el.contains && win.el.contains(active))));
     var idx = auWindows.indexOf(win);
@@ -686,22 +737,7 @@
   }
 
   function auCloseUnpinned() {
-    var removed = false;
-    for (var i = auWindows.length - 1; i >= 0; i--) {
-      if (!auWindows[i].pinned) {
-        var w = auWindows[i];
-        auWindows.splice(i, 1);
-        if (w.el && w.el.parentNode) w.el.parentNode.removeChild(w.el);
-        removed = true;
-      }
-    }
-    if (auFocusedWin && auWindows.indexOf(auFocusedWin) < 0) {
-      auFocusedWin = auWindows.length ? auWindows[auWindows.length - 1] : null;
-    }
-    if (removed) {
-      auSyncSelectedMarks();
-      auSyncDarkroom();
-    }
+    auWindows.slice().forEach(function (win) { if (!win.pinned) auCloseWindow(win); });
   }
 
   function auTogglePin(win) {
@@ -741,6 +777,7 @@
       hd.addEventListener("pointerdown", function (e) {
         if (!auIsWide() || e.button !== 0 || (e.target && e.target.closest("button"))) return;
         e.preventDefault();
+        if (win.endPointer) win.endPointer();
         auFocusWindow(win);
         var rect = win.el.getBoundingClientRect();
         var sx = e.clientX, sy = e.clientY, sl = rect.left, st = rect.top;
@@ -752,7 +789,9 @@
         var up = function () {
           doc.removeEventListener("pointermove", move);
           doc.removeEventListener("pointerup", up);
+          if (win.endPointer === up) win.endPointer = null;
         };
+        win.endPointer = up;
         doc.addEventListener("pointermove", move);
         doc.addEventListener("pointerup", up);
       });
@@ -761,6 +800,7 @@
       rz.addEventListener("pointerdown", function (e) {
         if (!auIsWide() || e.button !== 0) return;
         e.preventDefault();
+        if (win.endPointer) win.endPointer();
         auFocusWindow(win);
         var rect = win.el.getBoundingClientRect();
         var sx = e.clientX, sy = e.clientY, sl = rect.left, st = rect.top, sw = rect.width, sh = rect.height;
@@ -778,7 +818,9 @@
         var up = function () {
           doc.removeEventListener("pointermove", move);
           doc.removeEventListener("pointerup", up);
+          if (win.endPointer === up) win.endPointer = null;
         };
+        win.endPointer = up;
         doc.addEventListener("pointermove", move);
         doc.addEventListener("pointerup", up);
       });
@@ -883,7 +925,7 @@
       if (!auWindows[i].pinned) { win = auWindows[i]; break; }
     }
     if (!win) {
-      win = { id: ++auWinSeq, callId: "", eventId: "", pinned: false, tab: initialTab || "in", wrap: true, search: "", regex: false, caseSensitive: false, activeMatch: 0, matchCount: 0, reqToken: 0, spansToken: 0, spansDebounce: false, spans: null, spansPending: null, spansTimer: 0, cache: Object.create(null), linkedEvents: [] };
+      win = { rid: auSessionRid(), epoch: auControllerEpoch, id: ++auWinSeq, callId: "", eventId: "", pinned: false, tab: initialTab || "in", wrap: true, search: "", regex: false, caseSensitive: false, activeMatch: 0, matchCount: 0, reqToken: 0, spansToken: 0, spansDebounce: false, spans: null, spansPending: null, spansTimer: 0, cache: Object.create(null), linkedEvents: [] };
       auBuildWindowDOM(win);
       var box = auComputeWidePlacement(auWindows.filter(function (w) { return w.pinned; }).length);
       win.el.style.left = box.left + "px"; win.el.style.top = box.top + "px";
@@ -1051,15 +1093,13 @@
   function auFetchEventsPage(sessionId, params) {
     var qs = "kinds=tool_call,tool_result&n=500" + (params || "");
     var url = "/s/" + encodeURIComponent(sessionId) + "/audit/events?" + qs;
-    return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
-      return r.json();
-    });
+    return auFetchSession(url, { credentials: "same-origin", cache: "no-store" });
   }
 
   function auHydrateCalls() {
     auHydrateTimer = null;
-    var sessionId = auSessionRid();
+    var sessionId = auSessionRid(), epoch = auControllerEpoch;
+    function current() { return epoch === auControllerEpoch && sessionId === auSessionRid(); }
     if (!sessionId || typeof fetch !== "function") return Promise.resolve();
     if (!auHasUnhydratedRows()) return Promise.resolve();
     var st = auGetHydrationState(sessionId);
@@ -1067,9 +1107,10 @@
     st.pending = true;
 
     function walkForward() {
-      if (!st.after || !auHasUnhydratedRows()) return Promise.resolve();
+      if (!current() || !st.after || !auHasUnhydratedRows()) return Promise.resolve();
       var prevAfter = st.after;
       return auFetchEventsPage(sessionId, "&after=" + encodeURIComponent(st.after)).then(function (page) {
+        if (!current()) return;
         var evs = page && Array.isArray(page.events) ? page.events : [];
         auMergeHydrationEvents(st, evs);
         if (page && page.after) st.after = page.after;
@@ -1081,8 +1122,9 @@
     }
 
     function walkBackward() {
-      if (st.end || !st.before || !auHasUnhydratedRows()) return Promise.resolve();
+      if (!current() || st.end || !st.before || !auHasUnhydratedRows()) return Promise.resolve();
       return auFetchEventsPage(sessionId, "&before=" + encodeURIComponent(st.before)).then(function (page) {
+        if (!current()) return;
         var evs = page && Array.isArray(page.events) ? page.events : [];
         auMergeHydrationEvents(st, evs);
         st.before = page && page.before ? page.before : "";
@@ -1097,6 +1139,7 @@
     var startStep;
     if (!st.initialized || !st.after) {
       startStep = auFetchEventsPage(sessionId, "").then(function (page) {
+        if (!current()) return;
         var evs = page && Array.isArray(page.events) ? page.events : [];
         st.initialized = true;
         st.before = page && page.before ? page.before : "";
@@ -1110,10 +1153,12 @@
     }
 
     return startStep.then(walkBackward).then(function () {
+      if (!current()) return;
       st.pending = false;
       st.staleRetried = false;
       if (st.end) auApplyHydration(st.events, true);
     }).catch(function (err) {
+      if (!current()) return;
       if (err && err.status === 410 && !st.staleRetried) {
         st.staleRetried = true;
         st.initialized = false;
@@ -1145,10 +1190,11 @@
     var button = t && t.closest ? t.closest(".au-open-call[data-call]") : null;
     var row = button ? button.closest(".au-call-details").querySelector("summary.au-row") :
       (t && t.closest ? t.closest(".au-row[data-call]") : null);
-    if (!button && row && row.classList.contains("conv-row") && row.tagName === "SUMMARY") return;
     if (row && $("convo") && $("convo").contains(row)) {
       var sel = window.getSelection && window.getSelection();
       if (sel && !sel.isCollapsed) return;
+      // Keep the inline preview available, but suppress native disclosure.
+      e.preventDefault();
       auOpenCall(row.getAttribute("data-call"), row);
     }
   });

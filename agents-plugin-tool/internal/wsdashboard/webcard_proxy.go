@@ -94,7 +94,7 @@ const (
 	webSweepEvery = time.Minute
 	// webInjectPath is the injected script's reserved path on every proxy
 	// origin. Its dot-named segment can never name a served static file
-	// (capDenied).
+	// (webCardDenied).
 	webInjectPath = "/.ws-web/inject.js"
 	// webInjectPort is the placeholder webinject.js carries for the
 	// daemon's port, which the listener bakes in.
@@ -357,7 +357,7 @@ func (g *webRegistry) registerURL(raw string) (*webEntry, string, error) {
 // root, or absolute inside it) and makes sure its listener runs: the file's
 // directory subtree, or the file alone when it sits at the root's top (see
 // the file comment). A directory below the root registers as is; the root
-// itself is refused, as is a dot-named or git-ignored path (capDenied). The
+// itself is refused, as is a dot-named or git-ignored path (webCardDenied). The
 // directory is resolved through its symlinks and must lie in root resolved
 // the same way. It returns the entry and the path to open on the proxy
 // origin.
@@ -372,7 +372,7 @@ func (g *webRegistry) registerDir(root, p string) (*webEntry, string, error) {
 	if err != nil {
 		return nil, "", refuse
 	}
-	if capDenied(root, rel) {
+	if webCardDenied(root, rel) {
 		return nil, "", &webRefusal{"a web card does not open a dot-named or git-ignored path"}
 	}
 	dir, inner := full, "/"
@@ -881,7 +881,7 @@ func (l *webListener) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	if capDenied(dir, rel) {
+	if webCardDenied(dir, rel) {
 		fsNotFound(w)
 		return
 	}
@@ -962,4 +962,27 @@ func webAsset(name string) ([]byte, error) {
 		return root.ReadFile(devAssetDir + "/" + name)
 	}
 	return dashboardFS.ReadFile("assets/" + name)
+}
+
+// webCardDenied retains the static web-card dot and gitignore policy.
+func webCardDenied(root, rel string) bool {
+	if dotDenied(root, rel) {
+		return true
+	}
+	full := filepath.Join(filepath.Clean(root), rel)
+	dir, name := filepath.Dir(full), filepath.Base(full)
+	if ignored, repo := gitIgnored(dir, []string{name}); repo {
+		return ignored[name]
+	}
+	return !outsideRepo(dir)
+}
+
+// outsideRepo reports that git places dir in no repository. gitIgnored
+// answers no repository for a failure too; this tells the two apart, so a
+// failed ignore check inside a repository refuses the read.
+func outsideRepo(dir string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), fsIgnoreTimeout)
+	defer cancel()
+	_, err := (&gitBadgeRunner{timeout: fsIgnoreTimeout}).RunGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	return err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "not a git repository")
 }

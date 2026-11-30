@@ -180,13 +180,13 @@ func TestConversationPresentationPeerNoteIsDisplayOnly(t *testing.T) {
 	}
 	ring := []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: "mail", Direction: "recv", Peer: "peer@machine", HistoryKey: "h", Title: "preview"})}
 	html := presentationHTML(t, ring, PageContent{MailBodies: map[string]string{"h": note + "\npreview <b>not HTML</b>"}}, nil)
-	for _, want := range []string{`class="src peer-lead"`, "Peer lead", note, "preview &lt;b&gt;not HTML&lt;/b&gt;", `data-key="mail-` + ring[0].Name, `class="row-details"`} {
+	for _, want := range []string{`class="src peer-lead"`, "Peer lead", `<div class="row-details"><div class="mbody">preview &lt;b&gt;not HTML&lt;/b&gt;</div></div>`, `data-key="mail-` + ring[0].Name, `class="row-details"`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q: %s", want, html)
 		}
 	}
-	if strings.Count(html, note) != 1 || strings.Count(html, "<details") != 1 || strings.Contains(html, "Delivery details") {
-		t.Fatal("raw note lost/duplicated or diagnostics expanded by default")
+	if strings.Contains(html, note) || strings.Contains(html, "mail-delivery") || strings.Count(html, "<details") != 1 || strings.Contains(html, "Delivery details") {
+		t.Fatal("note leaked/duplicated or diagnostics expanded by default")
 	}
 	if strings.Contains(html, "<b>not HTML") {
 		t.Fatal("mail interpreted as HTML")
@@ -217,8 +217,8 @@ func TestConversationPeerLeadBadgeUsesRecipientRole(t *testing.T) {
 		if got := strings.Contains(html, `class="src peer-lead"`); got != wantBadge {
 			t.Fatalf("peer-lead badge present = %t, want %t: %s", got, wantBadge, html)
 		}
-		if !strings.Contains(html, note) || !strings.Contains(html, `class="mfirst">The preview and body remain readable.</span>`) {
-			t.Fatalf("missing mail note or preview: %s", html)
+		if strings.Contains(html, note) || strings.Contains(html, "mail-delivery") || !strings.Contains(html, `class="mfirst">The preview and body remain readable.</span>`) || !strings.Contains(html, `<div class="row-details"><div class="mbody">The preview and body remain readable.</div></div>`) {
+			t.Fatalf("unexpected mail note/duplication or missing preview/body: %s", html)
 		}
 	}
 	check(true)

@@ -802,3 +802,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Blend semantic accents into theme ink for quiet JSON syntax. */
+.au-json-key { color: color-mix(in srgb, var(--wb-primary) 40%, var(--wb-fg)); }
+.au-json-string { color: color-mix(in srgb, var(--wb-ok) 40%, var(--wb-fg)); }
+.au-json-number { color: color-mix(in srgb, var(--wb-warn-ink) 45%, var(--wb-fg)); }
+.au-json-literal { color: color-mix(in srgb, var(--wb-accent-assumed) 35%, var(--wb-fg)); }
+.au-json-punct { color: var(--wb-muted-fg); }

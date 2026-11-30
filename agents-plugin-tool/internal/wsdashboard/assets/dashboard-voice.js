@@ -239,6 +239,7 @@
     var chosenCodec = null;
     var startPromise = null;
     var cancelled = false;
+    var captureGeneration = 0;
     var lastAudio = null; // Memory-only; never written to storage or disk.
     var activeCtx = null;
 
@@ -262,7 +263,7 @@
       }
     }
 
-    function uploadBlob(entry) {
+    function uploadBlob(entry, gen) {
       var fetchFn = getFetch();
       if (typeof fetchFn !== "function") return Promise.reject(voiceError("no_fetch"));
       var form = new FormData();
@@ -285,6 +286,7 @@
       if (controller) init.signal = controller.signal;
       return fetchFn("/api/voice/transcribe", init).then(function (res) {
         return readTranscribeResponse(res, function (partial) {
+          if (gen !== captureGeneration) return;
           if (typeof partialCb === "function") partialCb(partial);
         });
       }).finally(function () {
@@ -302,6 +304,7 @@
       hasLastAudio: function () { return !!lastAudio; },
       discardLast: function () { lastAudio = null; },
       start: function (ctx) {
+        var gen = ++captureGeneration;
         lastAudio = null;
         cancelled = false;
         recordedChunks = [];
@@ -319,7 +322,7 @@
           return Promise.reject(voiceError("mic_denied", err && err.message));
         }
         startPromise = Promise.resolve(gumPromise).then(function (stream) {
-          if (cancelled) {
+          if (cancelled || gen !== captureGeneration) {
             stopStreamTracks(stream);
             throw voiceError("cancelled");
           }
@@ -330,6 +333,7 @@
             var opts = chosenCodec.mime ? { mimeType: chosenCodec.mime } : undefined;
             var rec = opts ? new MRCtor(stream, opts) : new MRCtor(stream);
             rec.ondataavailable = function (ev) {
+              if (gen !== captureGeneration) return;
               if (ev && ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
             };
             activeRecorder = rec;
@@ -354,28 +358,30 @@
           processor.connect(audioCtx.destination);
           activePCM = { ctx: audioCtx, source: source, processor: processor, chunks: pcmChunks, sampleRate: audioCtx.sampleRate || 16000 };
         }, function (err) {
-          cleanupCapture();
+          if (gen === captureGeneration) cleanupCapture();
           throw voiceError("mic_denied", err && err.message);
         });
         return startPromise;
       },
       stop: function () {
+        var gen = captureGeneration;
         var ready = startPromise || Promise.resolve();
         startPromise = null;
         return ready.then(function () {
-          if (cancelled) throw voiceError("cancelled");
+          if (cancelled || gen !== captureGeneration) throw voiceError("cancelled");
           return new Promise(function (resolve, reject) {
             if (activeRecorder) {
               var rec = activeRecorder;
               var mime = rec.mimeType || (chosenCodec && chosenCodec.mime) || "audio/webm";
               var done = function () {
+                if (gen !== captureGeneration) { reject(voiceError("cancelled")); return; }
                 var blob = new Blob(recordedChunks, { type: mime });
                 cleanupCapture();
                 resolve({ blob: blob, contentType: mime, ext: extensionForMime(mime) });
               };
               rec.onstop = done;
               rec.onerror = function (ev) {
-                cleanupCapture();
+                if (gen === captureGeneration) cleanupCapture();
                 reject(voiceError("recorder_error", ev && ev.error && ev.error.message));
               };
               if (rec.state === "inactive") done();
@@ -395,7 +401,7 @@
             reject(voiceError("not_recording"));
           });
         }).then(function (captured) {
-          if (cancelled) throw voiceError("cancelled");
+          if (cancelled || gen !== captureGeneration) throw voiceError("cancelled");
           var entry = {
             blob: captured.blob,
             contentType: captured.contentType,
@@ -404,15 +410,16 @@
             language: (activeCtx && activeCtx.language) || ""
           };
           lastAudio = entry;
-          return uploadBlob(entry);
+          return uploadBlob(entry, gen);
         });
       },
       retry: function () {
         if (!lastAudio) return Promise.reject(voiceError("no_recording"));
         cancelled = false;
-        return uploadBlob(lastAudio);
+        return uploadBlob(lastAudio, ++captureGeneration);
       },
       cancel: function () {
+        captureGeneration++;
         cancelled = true;
         startPromise = null;
         if (activeAbort) {
@@ -643,6 +650,7 @@
       if (pp && rawText) {
         setState("refining", { backend: backend.id });
         return Promise.resolve().then(function () {
+          if (gen !== generation) return;
           return pp(rawText, { backend: backend.id });
         }).then(function (refined) {
           return commit(typeof refined === "string" ? refined : rawText);
@@ -898,8 +906,10 @@
       controller.start().catch(function () {});
     }
 
-    var micPTT = null;
+    var micPTT = null, staleMicClick = false;
+    function onMicPointerDown() { staleMicClick = false; }
     function onMicClick(e) {
+      if (staleMicClick && e && e.detail !== 0) { staleMicClick = false; return; }
       if (micPTT && micPTT.consumeClick(e)) return;
       var st = controller.getState();
       if (st === "recording") {
@@ -935,6 +945,12 @@
     function teardownActive() {
       if (pttHandle) pttHandle.disarm();
       controller.cancel({ discardLast: true });
+      // Pointer PTT has no disarm API. Rewire only that gesture, after
+      // cancellation so its release cannot start transcription.
+      if (micPTT) {
+        staleMicClick = staleMicClick || micPTT.isHeld();
+        micPTT.destroy(); micPTT = null; bindMicPTT();
+      }
       setComposerLock(false);
       if (spanCtrl) spanCtrl.reset();
     }
@@ -963,17 +979,19 @@
     }
 
     // Pointer press-and-hold on the mic button; click stays for keyboard and the non-idle states.
-    if (pttMod && typeof pttMod.attachMicPointerPTT === "function" && win.addEventListener) {
+    function bindMicPTT() {
+      if (!pttMod || typeof pttMod.attachMicPointerPTT !== "function" || !win.addEventListener) return;
       micPTT = pttMod.attachMicPointerPTT({
         button: btn, window: win, setTimeout: opts.setTimeout, clearTimeout: opts.clearTimeout,
         canStart: function () { var st = controller.getState(); return (st === "idle" || st === "error") && !!controller.getResolvedBackend(); },
         onStart: startDictation, onStop: function () { controller.stop(); }
       });
     }
+    bindMicPTT();
 
     function onCapabilitiesRefresh() { controller.refreshCapabilities(); }
 
-    var wired = [[btn, "click", onMicClick], [doc, "keydown", onKeyDown], [doc, "ws-page-visibility", onPageVisibility],
+    var wired = [[btn, "click", onMicClick], [btn, "pointerdown", onMicPointerDown], [doc, "keydown", onKeyDown], [doc, "ws-page-visibility", onPageVisibility],
       [doc, "visibilitychange", onPageVisibility], [doc, "ws-native-speech-hidden", teardownActive], [doc, "ws-account-changed", onCapabilitiesRefresh]];
     if (win.addEventListener) wired.push([win, "ws-native-speech-status", onNativeStatusChange], [win, "ws-voice-capabilities-refresh", onCapabilitiesRefresh],
       [win, "pagehide", teardownActive], [win, "beforeunload", teardownActive]);
@@ -983,6 +1001,7 @@
 
     return {
       controller: controller, span: spanCtrl, ptt: pttHandle,
+      reset: teardownActive,
       destroy: function () {
         if (pttHandle) pttHandle.destroy();
         if (micPTT) micPTT.destroy();
@@ -1010,7 +1029,14 @@
     getPostProcess: getPostProcess
   };
 
+  var composerAttachment = null;
+  window.WsVoiceInput.resetSession = function () {
+    if (composerAttachment) composerAttachment.reset();
+    var hub = typeof document !== "undefined" && document.__wsVoiceFieldHub;
+    if (hub && hub.reset) hub.reset();
+  };
+  if (typeof onSessionReset === "function") onSessionReset(window.WsVoiceInput.resetSession);
   if (typeof document !== "undefined" && document.getElementById && document.getElementById("cvox")) {
-    attachComposer();
+    composerAttachment = attachComposer();
   }
 })();

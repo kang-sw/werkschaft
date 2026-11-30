@@ -19,6 +19,10 @@ type intakeOrder struct {
 	revoked bool
 }
 
+func (s *Server) intakeOrder() *intakeOrder { return s.intake.Load() }
+
+func (s *Server) setIntakeOrder(o *intakeOrder) { s.intake.Store(o) }
+
 const summaryAdmissionBudget = 750 * time.Millisecond
 
 var errSummaryAdmission = errors.New("reasoning summary admission unavailable: earlier intake effects have not quiesced")

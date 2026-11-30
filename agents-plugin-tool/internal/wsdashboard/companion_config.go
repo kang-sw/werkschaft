@@ -23,6 +23,7 @@ const (
 	CompanionEnabledKey        = "dashboard.companion_enabled"
 	CompanionDirectorKey       = "dashboard.companion_director"
 	CompanionPackKey           = "dashboard.companion_pack"
+	CompanionStageSceneKey     = "dashboard.companion_stage_scene"
 	CompanionPresetKey         = "dashboard.companion_preset"
 	CompanionOutfitKey         = "dashboard.companion_outfit"
 	CompanionHairKey           = "dashboard.companion_hair"
@@ -69,7 +70,7 @@ func CompanionLevelValid(raw string) (string, bool) {
 
 func IsCompanionConfigKey(key string) bool {
 	switch key {
-	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey,
+	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey,
 		CompanionOutfitKey, CompanionHairKey, CompanionEyesKey, CompanionAttachmentsKey, CompanionPaletteKey,
 		CompanionAgentCooldownKey, CompanionAgentHourlyCapKey, CompanionSourcesKey,
 		CompanionSoulKey, CompanionSoulDirKey:
@@ -118,6 +119,7 @@ type CompanionConfig struct {
 	Director             string `json:"director"`
 	Pack                 string `json:"pack"`
 	Preset               string `json:"preset"`
+	StageScene           string `json:"stageScene"`
 	Outfit               string `json:"outfit"`
 	Hair                 string `json:"hair"`
 	Eyes                 string `json:"eyes"`
@@ -191,7 +193,7 @@ func (s *companionState) current() companionConfigSnapshot {
 	if snapshot := s.snapshot.Load(); snapshot != nil {
 		return *snapshot
 	}
-	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
+	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
 }
 
 // refreshCompanion reads the persisted global layer after a write or at daemon

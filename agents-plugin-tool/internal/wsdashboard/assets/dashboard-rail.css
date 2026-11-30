@@ -63,6 +63,9 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail[data-companion-dock="rail-slot"] .rlist,
 .rail[data-companion-dock="unregistered"] .rlist,
 .rail[data-companion-dock="footer"] .rlist { padding-bottom: calc(var(--companion-slot, 0px) + 28px); scroll-padding-bottom: calc(var(--companion-slot, 0px) + 28px); }
+.rail[data-companion-dock="rail-slot"] .rlist[data-companion-window] { padding-bottom: 28px; }
+.rail-companion-window { position: relative; flex: none; height: var(--companion-slot, 0px); overflow: hidden; pointer-events: none; }
+.rail-companion-window > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .rail .rlist > .empty { padding: 10px 12px; font-size: 12.5px; color: var(--wb-muted-fg); }
 .rail .rws + .rws { margin-top: 8px; }
 .rail .wsbar { display: flex; align-items: center; gap: 8px; padding: 3px 12px; min-height: 28px; background: var(--wb-topic); color: var(--wb-on-topic); cursor: pointer; user-select: none; }

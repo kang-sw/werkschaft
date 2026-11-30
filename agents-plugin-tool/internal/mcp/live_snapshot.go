@@ -520,7 +520,8 @@ func (s *Server) handleDashboardIntake(id json.RawMessage, args map[string]any) 
 	if optional && len(rawEvents) != 1 {
 		return toolTextResponse(id, "", fmt.Errorf("reasoning summary requires one bounded event per intake record"))
 	}
-	ordered := s.intake != nil && s.intake.enabled()
+	o := s.intakeOrder()
+	ordered := o != nil && o.enabled()
 	var release func()
 	if optional && (!capable || adapter != s.currentHarness()) {
 		return toolTextResponse(id, "", fmt.Errorf("reasoning summary not negotiated by this receiver"))
@@ -912,7 +913,8 @@ func (s *Server) appendLiveRing(sessionKey, dir string, slot wsdashboard.HostedS
 	write := func() error { return currentLiveSeams().appendRing(wslive.RingDir(dir), entries) }
 	var err error
 	if owner, ok := slot.(wsdashboard.LiveSlotOwner); ok {
-		if s.ownerPID > 0 && s.intake != nil {
+		o := s.intakeOrder()
+		if s.ownerPID > 0 && o != nil {
 			release, ownedErr := s.lockSummaryOwner(&liveSession{dir: dir, replyID: wsmailbox.ReplyID(sessionKey), slot: slot})
 			if ownedErr != nil {
 				return false

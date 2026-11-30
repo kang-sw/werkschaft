@@ -8,6 +8,7 @@
   // topic past its cap from one that is gone, so only the route's answer
   // undocks a topic.
   function fetchMissing() {
+    var epoch = mountEpoch, owner = opt;
     function missing() { return Object.keys(topics).filter(function (k) { return topics[k].pinned && !topics[k].el; }); }
     function gone(list) {
       list.forEach(function (k) { gal = G.undock(gal, "t:" + k); delete topics[k]; });
@@ -20,8 +21,8 @@
       return b ? +b.getAttribute("data-closed-next") : 0;
     }
     function page(from) {
-      opt.closed(from, function (box) {
-        if (!box) return;
+      owner.closed(from, function (box) {
+        if (epoch !== mountEpoch || opt !== owner || !box) return;
         var got = [];
         Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (t) {
           var r = topics[t.getAttribute("data-topic")];
@@ -170,6 +171,72 @@
     return true;
   }
 
+  // Session content has a shorter lifetime than the page infrastructure.
+  // Keep the toolbar, delegated handlers, observers and system-page hosts once:
+  // the fragment writer and their controllers hold those exact nodes.
+  var mountEpoch = 0;
+  function unmount() {
+    if (!opt) return;
+    mountEpoch++;
+    // Disposal is not a user close: never persist a progressively emptied
+    // gallery, nor let a kind's late save write through the next session.
+    opt = null;
+    if (dg) { clearTimeout(dg.timer); dg.el.classList.remove("bdrag"); }
+    dg = rg = null; dragged = railMoved = false; titlePress = null;
+    [raf, bgalRaf].forEach(function (id) { if (id) cancelAnimationFrame(id); });
+    raf = bgalRaf = 0;
+    resizeResets.forEach(function (reset) { reset(); });
+    unspring(); clearTimeout(gateT); gateT = 0; pullOff(); homeWheel(false);
+    gate = new G.Gate(); railWheel = new G.RailWheel();
+    nb = nbOf = nbNarrow = homeScr = null;
+    markDrop(null); drawZone(null);
+    if (window.WsGalPreview) { window.WsGalPreview.dragEnd(); window.WsGalPreview.springStop(); window.WsGalPreview.hide(); }
+    if (launchUI && launchUI.reset) launchUI.reset();
+    if (maxed) {
+      clearSheetWidth(maxed);
+      if (maxed.files) {
+        maxed.el.hidden = true; maxed.el.removeAttribute("data-max");
+        maxed.el.style.removeProperty("--files-top");
+        maxed.back.setAttribute("aria-expanded", "false");
+        maxed.owner.hidden(); toolbar.removeAttribute("data-files");
+      } else if (maxed instanceof Card) maxed.el.removeAttribute("data-max");
+      else if (maxed.el) shrinkNode(maxed);
+    }
+    maxed = null;
+    if (scrim) scrim.hidden = true;
+    ["data-board-max", "data-bdrag", "data-gal-away", "data-pincol", "data-gal"].forEach(function (k) { doc.documentElement.removeAttribute(k); });
+    ["data-fpane-max", "data-files-docked", "data-explorer-max"].forEach(function (k) { doc.body.removeAttribute(k); });
+    var old = cards; cards = [];
+    old.forEach(function (c) {
+      c.disposed = true;
+      try { if (c.k.dispose || c.k.close) (c.k.dispose || c.k.close)(c); }
+      catch (e) { /* one failed kind must not retain the other session cards */ }
+      finally { if (c.el.parentNode) c.el.parentNode.removeChild(c.el); }
+    });
+    Object.keys(topics).forEach(function (k) {
+      var n = topics[k].el;
+      if (n && galEl.contains(n) && n.parentNode) n.parentNode.removeChild(n);
+    });
+    topics = {};
+    [pageEls, paneEls, splitEls, divEls].forEach(function (map) {
+      Object.keys(map).forEach(function (k) { var n = map[k]; if (n.parentNode) n.parentNode.removeChild(n); });
+    });
+    pageEls = {}; paneEls = {}; splitEls = {}; divEls = {};
+    Object.keys(dotEls).forEach(function (k) {
+      if (k === "main" || k === G.PLUS || k.indexOf("sys:") === 0) return;
+      var n = dotEls[k]; if (n.parentNode) n.parentNode.removeChild(n); delete dotEls[k];
+    });
+    zoomByKey.clear(); openN = 0; openTick = null;
+    gal = lay = null; sysActive = storedSys = null; overviewOn = false;
+    if (stateUI) { stateUI.close(false); stateUI.totals = {}; }
+    stateFilter = "all"; toolbarFitSeq++;
+    toolbarFit.probing = toolbarFit.pending = toolbarFit.pendingForce = false;
+    toolbarFit.width = 0; toolbarFit.actsWidth = 0; toolbarFit.contentSig = "";
+    board.inert = true; galEl.inert = true; galEl.hidden = true;
+    // The next mount applies its saved width before measuring. Keep the old
+    // layout during the fragment read rather than resizing it twice.
+  }
+
   window.WsCards = {
     icon: licon,
     register: function (name, kind) { kinds[name] = kind; },
@@ -191,17 +258,27 @@
     // optional files: {el, shown(), hidden()} for the page-owned,
     // independent toolbar explorer sheet.
     mount: function (el, o) {
+      var first = !toolbar;
       board = el;
       opt = o;
       overviewOn = false;
-      buildToolbar();
-      buildGalleryEl(o.host || doc.body);
-      if (o.split) splitHandle(o.split);
+      board.inert = false;
+      if (first) {
+        buildToolbar();
+        buildGalleryEl(o.host || doc.body);
+        if (o.split) splitHandle(o.split);
+      } else {
+        galEl.inert = false;
+        stateFilter = o.load(o.key + ".state-filter");
+        if (filterValues.indexOf(stateFilter) < 0) stateFilter = "all";
+      }
       var s = stored();
       bgalW = loadBgalWidth();
       storedSys = loadSysActive();
       sysActive = null;
+      cardsPhasedLayout = !first || !!window.wsDashboardBooting;
       applyBgalWidth();
+      cardsPhasedLayout = false;
       setConvo(s.cw);
       gal = G.load(raw(), function (c) { return typeof c.kind === "string" && !!kinds[c.kind]; });
       s.topics.forEach(function (r) { topics[r.n] = { name: r.n, pinned: +r.p || 0, at: +r.a || 0, bar: r.b === null ? null : +r.b || 0, folded: !!r.f, rank: r.rank, el: null }; });
@@ -212,6 +289,7 @@
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
       persist();
+      if (!first) { fetchMissing(); return; }
       [board, galEl].forEach(function (box) {
         box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
         box.addEventListener("click", function (e) {
@@ -260,12 +338,14 @@
       floatToolbar();
       fetchMissing();
     },
+    unmount: unmount,
+    bound: function () { return !!opt; },
     // open adds a card of a registered kind at the head of the unpinned
     // flow; data is the kind's record. at, when given, is the card's open
     // time (epoch ms) instead: a card for something that began earlier
     // stands where a card opened then would.
     open: function (kind, data, at, origin) {
-      if (!board || !kinds[kind]) return null;
+      if (!board || !opt || !kinds[kind]) return null;
       var c = add(kind, { data: data, at: at });
       if (origin) openBefore(c, origin);
       arrange(null);
@@ -332,7 +412,7 @@
     // relayout places everything again after the page's layout changed
     // (a width crossing, the layout menu).
     relayout: function (options) {
-      if (!board) return;
+      if (!board || !opt) return;
       if (options && options.phased && window.wsReadPhase && window.wsWritePhase) fitToolbarPhased(function () { arrange(null); });
       else { arrange(null); if (toolbar) fitToolbar(false); }
     },

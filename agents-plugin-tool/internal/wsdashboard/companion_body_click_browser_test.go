@@ -65,7 +65,7 @@ func TestCompanionBodyClickMessengerKnockBrowser(t *testing.T) {
 	}
 	vrm0ID := stageCompanionVrmPack(t, paths.packs, "vrm0-body-click-qa", "VRM 0 Fixture", os.Getenv("WS_VRM0_SAMPLE"), "0.x", buildRenderableSyntheticVRM(false))
 	vrm1ID := stageCompanionVrmPack(t, paths.packs, "vrm1-body-click-qa", "VRM 1 Fixture", os.Getenv("WS_VRM1_SAMPLE"), "1.0", buildRenderableSyntheticVRM(true))
-	rich := startCompanionRailFixture(t, backend, false)
+	rich := startCompanionRailFixture(t, backend, false, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()

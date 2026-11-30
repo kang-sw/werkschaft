@@ -93,9 +93,12 @@
     }
     function teardownActive() {
       disarmAll();
-      cancelActive();
-      var span = activeSpan();
-      if (span) span.reset();
+      hub.controller.cancel({ discardLast: true });
+      hub.fields.forEach(function (field) {
+        setLock(field, false);
+        if (field.span) field.span.reset();
+      });
+      hub.active = null;
     }
     function onPageVisibility() { if (isPageHidden()) teardownActive(); }
     function onCapabilitiesRefresh() { hub.controller.refreshCapabilities(); }
@@ -119,6 +122,7 @@
       delete doc.__wsVoiceFieldHub;
     };
     hub.cancelActive = cancelActive;
+    hub.reset = teardownActive;
     hub.setLock = setLock;
     doc.__wsVoiceFieldHub = hub;
     hub.controller.refreshCapabilities();

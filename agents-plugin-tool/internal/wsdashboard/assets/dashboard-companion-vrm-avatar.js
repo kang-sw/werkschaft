@@ -243,6 +243,142 @@
     };
   }
 
+  // Rail-alert desk arm lock: the peek turns and bends the spine chain toward
+  // the rail while both hands stay where they rested on the keys. Each wrist
+  // is pinned to a hips-relative anchor captured on the first locked frame
+  // (so the lock starts with zero jump), the elbow is re-solved by the law of
+  // cosines with an outward/down pole, and the hand keeps its anchored world
+  // orientation with half of the residual twist moved into the forearm.
+  // Swing rotations (setFromUnitVectors) replace a hinge axis so the left and
+  // right arms need no per-side sign convention. Scratch is preallocated: the
+  // per-frame solve allocates nothing.
+  function createDeskArmLock(THREE, humanoid) {
+    const hips = humanoid?.getNormalizedBoneNode("hips") || null;
+    const arms = [];
+    for (const side of ["left", "right"]) {
+      const upper = humanoid?.getNormalizedBoneNode(side + "UpperArm");
+      const lower = humanoid?.getNormalizedBoneNode(side + "LowerArm");
+      const hand = humanoid?.getNormalizedBoneNode(side + "Hand");
+      if (!upper?.parent || !lower || !hand) continue;
+      const twistAxis = new THREE.Vector3().copy(hand.position);
+      if (twistAxis.lengthSq() > 1e-12) twistAxis.normalize(); else twistAxis.set(0, 0, 0);
+      arms.push({ upper, lower, hand, twistAxis, anchorPos: new THREE.Vector3(), anchorQ: new THREE.Quaternion() });
+    }
+    const S = new THREE.Vector3(), E = new THREE.Vector3(), W = new THREE.Vector3();
+    const Et = new THREE.Vector3(), Wt = new THREE.Vector3(), n = new THREE.Vector3(), pole = new THREE.Vector3();
+    const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), mid = new THREE.Vector3(), sc = new THREE.Vector3();
+    const qP = new THREE.Quaternion(), qU = new THREE.Quaternion(), qL = new THREE.Quaternion(), qH = new THREE.Quaternion();
+    const qHips = new THREE.Quaternion(), sw1 = new THREE.Quaternion(), sw2 = new THREE.Quaternion();
+    const qTmp = new THREE.Quaternion(), qTw = new THREE.Quaternion();
+    const hipsInv = new THREE.Matrix4();
+    let armed = false;
+    const stats = { active: false, armed: false, weight: 0, frames: 0, residual: 0, maxResidual: 0, clamped: false };
+
+    function reset() {
+      armed = false;
+      stats.active = false;
+      stats.armed = false;
+      stats.weight = 0;
+    }
+
+    function solveArm(arm, w) {
+      const { upper, lower, hand } = arm;
+      upper.parent.matrixWorld.decompose(v1, qP, sc);
+      upper.matrixWorld.decompose(S, qU, sc);
+      lower.matrixWorld.decompose(E, qL, sc);
+      hand.matrixWorld.decompose(W, qH, sc);
+      const a = E.distanceTo(S), b = W.distanceTo(E);
+      if (!(a > 1e-4 && b > 1e-4)) return false;
+      Wt.copy(arm.anchorPos).applyMatrix4(hips.matrixWorld);
+      n.subVectors(Wt, S);
+      const reach = n.length();
+      if (!(reach > 1e-5)) return false;
+      n.multiplyScalar(1 / reach);
+      const d = C.clamp(reach, Math.abs(a - b) + 1e-4, (a + b) * 0.999);
+      if (d !== reach) stats.clamped = true;
+      // Elbow pole: keep the FK elbow side, biased outward from the chest
+      // and down so the forearm clears both the torso and the laptop lid.
+      pole.subVectors(E, S).addScaledVector(n, -v1.subVectors(E, S).dot(n));
+      if (pole.lengthSq() > 1e-12) pole.normalize().multiplyScalar(0.6);
+      v2.subVectors(S, mid);
+      if (v2.lengthSq() > 1e-12) pole.addScaledVector(v2.normalize(), 0.5);
+      pole.addScaledVector(v2.set(0, -1, 0).applyQuaternion(qHips), 0.5);
+      pole.addScaledVector(n, -pole.dot(n));
+      if (pole.lengthSq() < 1e-12) {
+        pole.set(0, -1, 0).addScaledVector(n, n.y);
+        if (pole.lengthSq() < 1e-12) pole.set(1, 0, 0).addScaledVector(n, -n.x);
+      }
+      pole.normalize();
+      const cosA = C.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+      const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+      Et.copy(S).addScaledVector(n, a * cosA).addScaledVector(pole, a * sinA);
+      Wt.copy(S).addScaledVector(n, d);
+      // Upper arm swings its FK elbow onto the solved elbow; the forearm then
+      // swings its (already carried) FK wrist onto the anchor.
+      v1.subVectors(E, S).normalize();
+      v2.subVectors(Et, S).normalize();
+      sw1.setFromUnitVectors(v1, v2);
+      qU.premultiply(sw1);
+      v1.subVectors(W, E).applyQuaternion(sw1).normalize();
+      v2.subVectors(Wt, Et).normalize();
+      sw2.setFromUnitVectors(v1, v2);
+      qL.premultiply(sw1).premultiply(sw2);
+      qH.copy(qHips).multiply(arm.anchorQ);
+      // Move half of the wrist's twist about the forearm axis into the forearm.
+      if (arm.twistAxis.lengthSq() > 0) {
+        qTmp.copy(qL).invert().multiply(qH);
+        if (qTmp.w < 0) qTmp.set(-qTmp.x, -qTmp.y, -qTmp.z, -qTmp.w);
+        const ax = arm.twistAxis;
+        const tw = 2 * Math.atan2(qTmp.x * ax.x + qTmp.y * ax.y + qTmp.z * ax.z, qTmp.w);
+        if (Number.isFinite(tw)) qL.multiply(qTw.setFromAxisAngle(ax, tw * 0.5));
+      }
+      upper.quaternion.slerp(qTmp.copy(qP).invert().multiply(qU), w);
+      lower.quaternion.slerp(qTmp.copy(qU).invert().multiply(qL), w);
+      hand.quaternion.slerp(qTmp.copy(qL).invert().multiply(qH), w);
+      return true;
+    }
+
+    function apply(weight) {
+      const w = C.clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
+      if (!hips || !arms.length || !(w > 0.002)) { reset(); return false; }
+      // One refresh per arm: shoulders now carry this frame's FK spine lean.
+      for (let i = 0; i < arms.length; i++) arms[i].hand.updateWorldMatrix(true, false);
+      hips.matrixWorld.decompose(v1, qHips, sc);
+      if (!armed) {
+        hipsInv.copy(hips.matrixWorld).invert();
+        for (let i = 0; i < arms.length; i++) {
+          const arm = arms[i];
+          arm.hand.matrixWorld.decompose(arm.anchorPos, qTmp, sc);
+          arm.anchorPos.applyMatrix4(hipsInv);
+          arm.anchorQ.copy(qHips).invert().multiply(qTmp);
+        }
+        armed = true;
+        stats.maxResidual = 0;
+      }
+      mid.set(0, 0, 0);
+      for (let i = 0; i < arms.length; i++) mid.add(v1.setFromMatrixPosition(arms[i].upper.matrixWorld));
+      mid.multiplyScalar(1 / arms.length);
+      stats.clamped = false;
+      let residual = 0;
+      for (let i = 0; i < arms.length; i++) {
+        const arm = arms[i];
+        if (!solveArm(arm, w)) continue;
+        arm.hand.updateWorldMatrix(true, false);
+        v1.setFromMatrixPosition(arm.hand.matrixWorld);
+        residual = Math.max(residual, v1.distanceTo(v2.copy(arm.anchorPos).applyMatrix4(hips.matrixWorld)));
+      }
+      stats.active = true;
+      stats.armed = armed;
+      stats.weight = w;
+      stats.frames++;
+      stats.residual = residual;
+      if (w > 0.98) stats.maxResidual = Math.max(stats.maxResidual, residual);
+      return true;
+    }
+
+    return { apply, reset, stats, arms };
+  }
+
   function create(deps) {
     const S = deps.state;
     let isVrm0 = false, fingerBoneCount = 0, calibFrames = 0, calibPasses = 0;
@@ -254,7 +390,7 @@
     const smoothedLook = { yaw: 0, pitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
     const boneRotations = new Map();
     let phoneGaze = null;
-    let keyboardReach = null, avatarSinkY = 0;
+    let keyboardReach = null, avatarSinkY = 0, deskArmLock = null;
     let bustAnchors = null;
     let materialStats = null;
     let cameraFraming = {
@@ -268,6 +404,7 @@
       bustAnchors = null;
       materialStats = null;
       keyboardReach = null;
+      deskArmLock = null;
       setBustSink(0);
       phoneGaze = null;
       vrmaSyncGen++;
@@ -617,7 +754,8 @@
         coState = S.coLead.step({
           dt, elapsed: S.elapsed, expression: S.activeExpression, rawPose: S.rawPose, rawGesture: S.rawGesture,
           scenarioId: extra?.playing?.entry?.id || "", beat: extra?.beat || null,
-          gazeX: gx, gazeY: gy, headPitchCue, hover: domHover, modalDim: !!extra?.modalDim
+          gazeX: gx, gazeY: gy, headPitchCue, hover: domHover, modalDim: !!extra?.modalDim,
+          sessionInactive: extra?.sessionInactive === true, urgent: !!extra?.urgent, speaking: !!extra?.speaking
         });
         const br = coState?.breakout;
         if (br) S.vp.applyBreakoutTransition(br);
@@ -688,6 +826,16 @@
         }
         if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && !steppedClip) {
           keyboardReach?.(S.coLead, avatarSinkY, coState.keyboardW);
+        }
+        // Rail-alert peek: pin both hands on the keys while the spine leans.
+        const br = coState?.breakout;
+        const deskLockW = br?.reason === "rail-alert" && !steppedClip && !coState.swapActive && !coState.dizzyActive &&
+          coState.phoneHoldW < 0.01 ? (br.env || 0) * C.clamp(coState.keyboardW, 0, 1) : 0;
+        if (deskLockW > 0.002) {
+          deskArmLock ||= createDeskArmLock(THREE, S.vrm.humanoid);
+          deskArmLock.apply(deskLockW);
+        } else {
+          deskArmLock?.reset();
         }
         // Phone-typing right arm: world-space quaternion IK over the FK pose.
         S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
@@ -762,6 +910,7 @@
         activeSentinel: activeSentinelKey,
         framing: { ...cameraFraming },
         fingerBoneCount,
+        deskArmLock: deskArmLock ? { ...deskArmLock.stats } : null,
         headroomCalibPending: calibFrames > 0,
         materialStats: materialStats ? { ...materialStats } : null,
         headCrown: S.headCrown ? { local: S.headCrown.local.toArray(), source: S.headCrown.source, samples: S.headCrown.samples } : null
@@ -771,6 +920,7 @@
 
   C.vrmAvatar = {
     create,
+    createDeskArmLock,
     BASE_BONES,
     POSE_BONES,
     EXTRA_VRMA_BONES,

@@ -527,9 +527,11 @@
       applyAccentVisuals(accentHex);
     }
 
-    // The post-update world-space frame works across VRM versions. The diagonal
-    // mount sets the outer rail across the curled digits and the near rail at the
-    // thumb. A bare wrist or an incomplete finger rig uses the knuckle anchor.
+    function offsetHeldPhone(y) {
+      if (phoneGroup && palmGrip.mode !== "none") phoneGroup.position.y += y * easeInOutCubic(palmGrip.weight);
+    }
+
+    // Incomplete rigs use the knuckle anchor.
     function syncPhoneToHand(input, phoneHoldWeight) {
       const w = clamp(Number.isFinite(phoneHoldWeight) ? phoneHoldWeight : 0, 0, 1);
       palmGrip.weight = w;
@@ -949,7 +951,7 @@
       applyLaptopTransform,
       applyPhoneTransform,
       layoutProp,
-      syncPhoneToHand, getPhoneScreenWorld,
+      syncPhoneToHand, offsetHeldPhone, getPhoneScreenWorld,
       updateVisuals,
       getLaptopObject, readKeyboardWorld,
       projectLaptopBounds,

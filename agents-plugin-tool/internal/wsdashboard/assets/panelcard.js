@@ -254,6 +254,7 @@
     }
     card._panelFetching = true;
     Promise.resolve().then(function () {
+      if (card._panelClosed) return null;
       return window.wbHistoryFetch("target=" + encodeURIComponent(panelId));
     }).then(function (topics) {
       card._panelFetching = false;

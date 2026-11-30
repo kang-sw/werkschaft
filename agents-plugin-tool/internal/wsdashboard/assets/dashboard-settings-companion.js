@@ -6,6 +6,7 @@
   // The Puppeteer (Body) card's rows below its tier selector; they act only
   // at the avatar level.
   var BODY_KEYS = [
+    "dashboard.companion_stage_scene",
     "dashboard.companion_director",
     "dashboard.companion_agent_cooldown_seconds",
     "dashboard.companion_agent_hourly_cap"
@@ -383,7 +384,7 @@
   // renderBodyGroup is the Puppeteer (Body) and 3D stage card. Below the
   // avatar level its header stays crisp with the avatar-only badge and the
   // 1-click switch while its controls dim; at the avatar level the cooldown
-  // and hourly cap still follow the director (enabled_when).
+  // and hourly cap follow the Puppeteer opt-in.
   function renderBodyGroup(ctx, level) {
     var avatar = level === "avatar";
     var block = roleBlock(ctx, "body");
@@ -519,6 +520,16 @@
   }
 
   window.WsSettingsCompanion = {
+    stageSceneLabels: {
+      off: "js.settings.key.dashboard.companion_stage_scene.off",
+      ocean: "js.settings.key.dashboard.companion_stage_scene.ocean",
+      midwater: "js.settings.key.dashboard.companion_stage_scene.midwater",
+      meadow: "js.settings.key.dashboard.companion_stage_scene.meadow",
+      city: "js.settings.key.dashboard.companion_stage_scene.city",
+      cloud: "js.settings.key.dashboard.companion_stage_scene.cloud",
+      forest: "js.settings.key.dashboard.companion_stage_scene.forest",
+      earth: "js.settings.key.dashboard.companion_stage_scene.earth"
+    },
     render: render,
     attention: attention,
     refreshAttention: refreshAttention,

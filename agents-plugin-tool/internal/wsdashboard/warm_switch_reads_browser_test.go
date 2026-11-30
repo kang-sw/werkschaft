@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // TestWarmSwitchReadsBrowser checks in Chromium that the region updates a
@@ -31,7 +32,28 @@ func TestSessionSwapBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	runPageBrowser(t, "testdata/session-swap.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
+	runPageBrowser(t, "testdata/session-swap.browser.cjs", func(f *pageFixture) {
+		addLivePeer(t, f)
+		// Each session has a real panel so the browser pins the served article.
+		for _, row := range []struct{ id, text string }{
+			{"livesession", "live board text"}, {"livepeer", "peer board text"},
+		} {
+			state := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{
+				Name: "Plan", Entries: []wswhiteboard.Entry{{
+					ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p1",
+					Recap: row.text, Text: row.text,
+				}},
+			}}}
+			board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := f.src.page(row.id)
+			page.Board = board
+			f.src.setPage(row.id, page)
+		}
+		f.d.Index().Refresh()
+	})
 }
 
 // TestSwapForcedLayoutsBrowser checks in Chromium, from a trace, how many

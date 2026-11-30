@@ -6,7 +6,7 @@
   // inspector; expanded (⤢), the same root moves into #tmback, which covers
   // the page at --z-modal, and moves back on close, so every state is
   // shared. The map reads GET /s/<rid>/tickets/graph when first shown and on
-  // Refresh only, and keeps the graph and its state in memory.
+  // Refresh only, and keeps the graph and its state in memory per session.
   //
   // View host contract. A view is an object registered on ticketMap before
   // the first open: ticketMap.viewB (dashboard-ticketmap-viewb.js, right
@@ -266,6 +266,56 @@
     // side inspector).
     var mode = "", host = null, opener = null, dockVis = false, sheetOn = false, sheetMin = false, inspWant = false, hooked = false;
     var api = {};
+    var dockWired = [], galleryWired = false;
+    function dockUnbind() {
+      dockWired.forEach(function (w) { w[0].removeEventListener(w[1], w[2], w[3]); });
+      dockWired = [];
+    }
+    function dockOn(target, type, fn, capture) {
+      target.addEventListener(type, fn, capture);
+      dockWired.push([target, type, fn, capture]);
+    }
+    function reset() {
+      seq++;
+      clearTimeout(noteTimer); noteTimer = 0;
+      window.removeEventListener("keydown", onKey, true);
+      doc.removeEventListener("focusin", onFocusIn, true);
+      keysOn = false;
+      dockUnbind();
+      G = null; fetched = busy = false; rendered = {};
+      S.sel = S.kw = S.hits = S.ego = null;
+      S.hist = []; S.hp = -1; S.q = "";
+      S.cl.clear(); S.collapsed.clear(); S.inspB = false;
+      S.cam.x = S.cam.y = 0; S.cam.k = 1;
+      sheetOn = sheetMin = inspWant = dockVis = false;
+      fullNode = fullFrom = lastFocus = opener = host = null;
+      mode = "";
+      if (!built) return;
+      back.hidden = true;
+      E.full.hidden = E.pop.hidden = true;
+      E.fullb.textContent = E.fullt.textContent = E.inspb.textContent = E.note.textContent = "";
+      E.note.hidden = true;
+      E.pop.textContent = "";
+      E.insp.classList.remove("d-tm-sheet-min");
+      E.insp.classList.remove("d-tm-insp-min");
+      E.q.value = ""; E.refresh.disabled = false;
+      E.expand.setAttribute("aria-expanded", "false");
+      // Mount owns view observers for the page lifetime. Reuse their shells;
+      // render with no graph clears their caches and cancels graph animation.
+      // View B keeps its matrix detached while focused, and retains that
+      // shell even on an empty render. Restore it first and drop its old
+      // ticket nodes, including their action closures.
+      if (api.viewB && api.viewB.unfocus) api.viewB.unfocus();
+      var matrix = E.vbox.B && E.vbox.B.querySelector(".d-tm-mx");
+      if (matrix) matrix.replaceChildren();
+      [api.viewB, api.graph].forEach(function (v) { if (v) { if (v.hide) v.hide(); v.render(); } });
+      setState("");
+      barSync();
+      back.appendChild(E.root);
+      back.remove();
+    }
+    if (typeof onSessionReset === "function") onSessionReset(reset);
+    if (typeof onSessionBoot === "function") onSessionBoot(dockInit);
 
     function el(tag, cls, text) {
       var e = doc.createElement(tag);
@@ -308,7 +358,7 @@
     function chip(term, code) { return el("span", "d-tm-chip" + (code ? " d-tm-chip-code" : ""), term); }
     function mentionAvailable() { return !!(doc.getElementById("ctext") && window.WsComposer && typeof window.WsComposer.addTicketMention === "function"); }
     function mention(n) {
-      if (!n || !mentionAvailable()) return false;
+      if (!n || !G || G.nodes.indexOf(n) < 0 || !mentionAvailable()) return false;
       close(true);
       return !!window.WsComposer.addTicketMention({ stem: n.stem, title: n.title, status: n.status, path: n.path });
     }
@@ -890,13 +940,14 @@
     // every state kept, then open or promote the ticket's durable card.
     function handOff() {
       var n = fullNode;
+      if (!G || G.nodes.indexOf(n) < 0) return;
       closeFull(false);
       openFile(n);
     }
     // openFile is the inspector's Open File: the ticket's file card.
     function fileTakes(n) { return !!(n && n.path && window.WsPreview && cardBoard && window.WsPreview.takes(n.path)); }
     function openFile(n) {
-      if (!fileTakes(n)) return;
+      if (!G || G.nodes.indexOf(n) < 0 || !fileTakes(n)) return;
       close(true);
       window.WsPreview.open(n.path, { keep: true });
     }
@@ -953,19 +1004,20 @@
     function dockInit() {
       var C = window.WsCards;
       if (!C || !C.onGalleryChange) return;
-      C.onGalleryChange(dockSync);
+      if (!galleryWired) { C.onGalleryChange(dockSync); galleryWired = true; }
+      dockUnbind();
       var h = dockHost();
       if (h) {
         // Only keys from inside the pane reach onDockKey (window capture, so
         // the bare / beats the search palette's document-capture shortcut);
         // a press on a part that takes no focus (the canvas) gives the pane
         // the focus.
-        window.addEventListener("keydown", function (e) { if (e.target && h.contains(e.target)) onDockKey(e); }, true);
-        h.addEventListener("pointerdown", function () { if (!h.contains(doc.activeElement)) h.focus({ preventScroll: true }); });
+        dockOn(window, "keydown", function (e) { if (e.target && h.contains(e.target)) onDockKey(e); }, true);
+        dockOn(h, "pointerdown", function () { if (!h.contains(doc.activeElement)) h.focus({ preventScroll: true }); });
         // data-focus marks the pane while it holds the focus: the scope
         // badge and the ring show the bare keys act.
-        h.addEventListener("focusin", function () { h.setAttribute("data-focus", ""); });
-        h.addEventListener("focusout", function (e) {
+        dockOn(h, "focusin", function () { h.setAttribute("data-focus", ""); });
+        dockOn(h, "focusout", function (e) {
           if (!e.relatedTarget || !h.contains(e.relatedTarget)) h.removeAttribute("data-focus");
         });
       }

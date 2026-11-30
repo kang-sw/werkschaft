@@ -25,7 +25,7 @@
   //     one Ctrl/Cmd+V never pastes twice.
   var PASTE_WAIT_MS = 60, PASTE_LATE_MS = 1000, pasteWait = null, pasteLate = null, dropEl = null;
 
-  function writable() { return local() && !directoriesOnly && !!h.post && !!info; }
+  function writable() { return !destroyed && local() && !directoriesOnly && !!h.post && !!info; }
   function writeKey() { return rid + "\n" + rootAbs; }
   function isCut(p) {
     var D = window.WsFilesDnd, c = D && D.getClip ? D.getClip() : null;
@@ -46,6 +46,7 @@
   // done(ok, v), when given, hears the answer.
   function osClip(paths, done) {
     h.post("fs/clipboard-copy", { paths: paths, root: rootAbs }, function (ok, v) {
+      if (destroyed) return;
       var D = window.WsFilesDnd;
       if (ok && D && D.noteOsClip) D.noteOsClip(paths);
       if (done) done(ok, v);
@@ -72,6 +73,7 @@
   function writeEntries(op, paths, dest, done) {
     if (!writable() || !paths.length) return;
     h.post("fs/" + op, { paths: paths, dest: dest, root: rootAbs }, function (ok, v) {
+      if (destroyed) return;
       if (ok) writeToast(op === "move" ? function (n) { return wsTn("js.files.write.moved", n); } : function (n) { return wsTn("js.files.write.copied", n); }, v);
       else toast(wsT("js.files.write.failed", v));
       if (ok && op === "move") clearSelection();

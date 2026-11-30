@@ -11,6 +11,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
+func TestCompanionStageSceneBeforeSnapshot(t *testing.T) {
+	var state companionState
+	if got := state.current().config.StageScene; got != "off" {
+		t.Fatalf("stage scene before the first snapshot = %q; want off", got)
+	}
+}
+
 func TestCompanionConfigNotificationRequiresMachineCredential(t *testing.T) {
 	d := authFixture(t)
 	opts := wsconfig.Options{ConfigHome: t.TempDir()}

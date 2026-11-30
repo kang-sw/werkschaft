@@ -90,6 +90,23 @@
       "description": "Companion activation level: off (no companion), messenger (the AI Messenger and its Brain session without the 3D avatar or the agent that animates it), or avatar (the Messenger plus the 3D avatar stage once a VRM pack is selected). Only the global value applies."
     },
     {
+      "key": "dashboard.companion_stage_scene",
+      "type": "enum",
+      "enum": [
+        "off",
+        "ocean",
+        "midwater",
+        "meadow",
+        "city",
+        "cloud",
+        "forest",
+        "earth"
+      ],
+      "default": "ocean",
+      "default_scope": "global",
+      "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_mode",
       "type": "enum",
       "enum": [
@@ -110,7 +127,7 @@
       ],
       "default": "rules",
       "default_scope": "global",
-      "description": "Selects what drives the companion: rules (built-in reactions to session events) or agent (a separate lightweight agent writes the reactions). The 0.51.0 values sidecar and lead-tool are deprecated; config.tune still accepts them and stores rules. Only the global value applies."
+      "description": "Built-in rules drive the avatar by default. Choose agent to enable Puppeteer visual overrides and dialogue alongside the rules. The legacy 0.51.0 values sidecar and lead-tool are stored as rules by config.tune. Only the global value applies."
     },
     {
       "key": "dashboard.companion_pack",

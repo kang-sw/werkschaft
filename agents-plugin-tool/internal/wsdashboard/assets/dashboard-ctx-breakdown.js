@@ -11,6 +11,16 @@
   // and a second click close it; while open, #r-ctx.cbd-open hides the hover
   // tip so the two never overlap. No file or network access happens here.
   var cbd = { el: null, open: false, sig: "", focus: false, mo: null, watched: null, raf: 0 };
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    cbdClose(false);
+    if (cbd.raf) cancelAnimationFrame(cbd.raf);
+    cbd.raf = 0;
+    if (cbd.mo) cbd.mo.disconnect();
+    cbd.mo = cbd.watched = null;
+    cbd.sig = ""; cbd.focus = false;
+    if (cbd.el) cbd.el.replaceChildren();
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(cbdWatch);
   function cbdRegion() { return doc.getElementById("r-ctx"); }
   function cbdSource() { var r = cbdRegion(); return r ? r.querySelector("template.ctx-bd-src") : null; }
   function cbdMeter() { var r = cbdRegion(); return r ? r.querySelector(".sb-ctx") : null; }

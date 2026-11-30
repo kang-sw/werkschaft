@@ -370,3 +370,38 @@ k.place(a, { offset: 0 }); var held = bcol.scrollTop; bcol.fire('wheel'); a.y +=
 check('the user scroll ends the hold', [bcol.scrollTop, k.keeping(bcol)], [held, null]);
 `)
 }
+
+// Gallery cards own transient inner scrollers even when the dashboard stays mounted.
+func TestViewKitSweepsDetachedScrollOwners(t *testing.T) {
+	runViewKit(t, `
+El.prototype.scrollTo = function (opt) { this.scrollTop = opt.top; };
+var k=viewKit(win);
+k.own([bcol]);
+var baseline=(winOn.keydown || []).length;
+for (var i=0;i<4;i++) {
+  var sc=body.add(new El('card'+i)); sc.oy='auto'; sc.clientHeight=400; sc.scrollHeight=1200;
+  var row=topic(sc,'row'+i,sc,100);
+  k.own([sc]);
+  var pin=k.pin(row);
+  var keep=k.keep(row,{offset:100});
+  check('transient owner adds one window handler',winOn.keydown.length,baseline+1);
+  sc.connected=false; row.connected=false;
+  k.sweep(); k.sweep();
+  check('sweep releases window handler',winOn.keydown.length,baseline);
+  check('sweep releases owner input and scroll handlers',Object.keys(sc.on).reduce(function(n,t){return n+sc.on[t].length;},0),0);
+  check('sweep clears owner marker and pin', [!!sc.wbScrollOwner,k.pinning()],[false,0]);
+  var before=writes; keep.apply(); advance(1600);
+  check('retired owner performs no late scroll writes',writes,before);
+  sc.connected=row.connected=true;
+  k.place(row,{offset:0});
+  var ro=ros[ros.length-1];
+  check('live jump schedules follow and cap',!!k.keeping(sc) && timers.length > 0,true);
+  sc.connected=row.connected=false;
+  k.sweep();
+  check('sweep cancels jump, observer and timers',[k.keeping(sc),ro.off,timers.length,winOn.keydown.length],[null,true,0,baseline]);
+  before=writes; row.y+=100; ro.fire(); advance(2100);
+  check('retired jump cannot write later',writes,before);
+}
+check('connected owner stays installed',bcol.wbScrollOwner,true);
+`)
+}

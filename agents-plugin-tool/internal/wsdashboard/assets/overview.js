@@ -9,7 +9,7 @@
   var preview = null, previewTimer = 0, previewHoverTarget = null, previewLocked = false;
   var previewLeaveCleanup = null, previewSyncPending = false, previewSyncing = false;
   var pendingLandKey = null, pendingLandNode = null;
-  var midHandled = false, midTimer = 0;
+  var midHandled = false, midTimer = 0, motionFrame = 0, restoreFrame = 0, motionCleanup = null;
   var PREVIEW_DELAY = 120;
   var ITEM = "section.topic[data-topic], .bcard[data-card]";
   var SLOT = ITEM + ", .overview-placeholder";
@@ -208,7 +208,7 @@
     var node = preview.node, ph = preview.placeholder;
     // Capture scrollTop BEFORE any DOM mutation so virtualCollapse never
     // triggers a post-mutation forced layout reflow during reconcile.
-    var preScrollTop = node.scrollTop || 0;
+    var preScrollTop = opts && opts.discard ? 0 : node.scrollTop || 0;
     if (!(opts && opts.keepLiveAttr)) node.removeAttribute("data-overview-live");
     if (ph && ph.parentNode) {
       var wasFocused = doc.activeElement === ph;
@@ -436,6 +436,14 @@
       n.style.marginBottom = a.margin + "px";
       if (a.text) a.text.style.maxHeight = a.recap + "px";
     });
+    function cleanup() {
+      rows.forEach(function (r) {
+        r.a.n.removeAttribute("data-overview-motion");
+        Object.keys(r.old).forEach(function (k) { r.a.n.style[k] = r.old[k]; });
+        if (r.a.text) r.a.text.style.maxHeight = r.textHeight;
+      });
+    }
+    motionCleanup = cleanup;
     var started = performance.now();
     function frame(now) {
       var p = Math.min(1, Math.max(0, (now - started) / 240)), e = entering ? ease(p) : 1 - ease(1 - p);
@@ -445,12 +453,8 @@
         if (r.a.text) r.a.text.style.maxHeight = (r.a.recap + (r.b.recap - r.a.recap) * e) + "px";
       });
       keep(node, from + (to - from) * e);
-      if (p < 1) { requestAnimationFrame(frame); return; }
-      rows.forEach(function (r) {
-        r.a.n.removeAttribute("data-overview-motion");
-        Object.keys(r.old).forEach(function (k) { r.a.n.style[k] = r.old[k]; });
-        if (r.a.text) r.a.text.style.maxHeight = r.textHeight;
-      });
+      if (p < 1) { motionFrame = requestAnimationFrame(frame); return; }
+      motionFrame = 0; motionCleanup = null; cleanup();
       keep(node, to);
       done();
     }
@@ -712,9 +716,30 @@
   function mountState() {
     if (o.board && o.board.addEventListener) o.board.addEventListener("pointermove", boardPointerMove, { passive: true });
     var state = stored();
-    if (state) requestAnimationFrame(function () { if (o.reveal) o.reveal(); enter(state); });
+    if (state) restoreFrame = requestAnimationFrame(function () { restoreFrame = 0; if (o.reveal) o.reveal(); enter(state); });
+  }
+  function reset() {
+    clearTimeout(midTimer); midTimer = 0; midHandled = false;
+    if (motionFrame) cancelAnimationFrame(motionFrame);
+    if (restoreFrame) cancelAnimationFrame(restoreFrame);
+    motionFrame = restoreFrame = 0;
+    if (motionCleanup) motionCleanup(); motionCleanup = null;
+    unbindPreviewCancel();
+    teardownPreview({ skipReconcile: true, skipRelayout: true, discard: true });
+    unrove();
+    if (spacer) { spacer.remove(); spacer = null; }
+    if (pendingLandNode) pendingLandNode.removeAttribute("data-overview-live");
+    if (o && o.board) all(".overview-here", o.board).forEach(function (n) { n.classList.remove("overview-here"); });
+    if (o && o.toolbar) o.toolbar.querySelector(".board-overview").setAttribute("aria-pressed", "false");
+    on = busy = previewSyncPending = previewSyncing = false;
+    entry = pendingLandKey = pendingLandNode = previewHoverTarget = null;
+    callbacks = []; releaseCallbacks = [];
+    root.removeAttribute("data-overview");
+    if (o) o.place(false);
+    o = null;
   }
   window.WsOverview = {
+    reset: reset,
     mount: function (options) {
       o = options;
       doc.addEventListener("click", click, true);

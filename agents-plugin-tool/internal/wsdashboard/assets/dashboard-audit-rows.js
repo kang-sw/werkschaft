@@ -580,6 +580,13 @@
     doc.addEventListener("ws-history-reset", function () {
       var box = auEntriesContainer();
       var oldest = auFirstDataEntryAt(box);
+      auResetRows();
+      auRowsRid = root.getAttribute("data-rid") || rid || "";
+      auScheduleReconcile();
+      if (oldest) auInitialSync();
+    });
+
+    function auResetRows() {
       auEpoch++;
       auLatestAfter = "";
       auCoveredSince = "";
@@ -590,9 +597,22 @@
       auFetchQueue = Promise.resolve();
       auEventsById = Object.create(null);
       auPreviewCache.clear();
+      auRowsRid = "";
+      auCancelScheduledReconcile();
+      auSetCurrentRow(null);
+      auInlinePending = new WeakSet();
+      Array.from(auConvo().querySelectorAll(".au-call-details")).forEach(function (detail) {
+        ["data-au-out-inflight", "data-au-refresh-queued", "data-au-out-pending", "data-au-tok-snap", "data-au-preview"].forEach(function (attr) { detail.removeAttribute(attr); });
+      });
+      hadOwners = false; lastAttempt = null;
+    }
+    function auBootRows() {
+      auRowsRid = root.getAttribute("data-rid") || rid || "";
       auScheduleReconcile();
-      if (oldest) auInitialSync();
-    });
+      return auInitialSync();
+    }
+    if (typeof onSessionReset === "function") onSessionReset(auResetRows);
+    if (typeof onSessionBoot === "function") onSessionBoot(auBootRows);
 
     function auInlineJSON(url) {
       return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (response) {
@@ -700,6 +720,7 @@
         // A later open or update retries a failed bundle or body. Keep
         // data-au-out-pending intact so transient errors are retried.
       }).finally(function () {
+        if (epoch !== auEpoch) return;
         auInlinePending.delete(detail);
         detail.removeAttribute("data-au-out-inflight");
         var curEpoch = typeof auEpoch === "number" ? auEpoch : 0;

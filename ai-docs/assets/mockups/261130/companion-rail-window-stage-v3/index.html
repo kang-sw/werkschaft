@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>컴패니언 레일 창 v3 · 3D 셰이더 갤러리</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="ic-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="ic-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11.5 7"/></symbol>
+  <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+  <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+  <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="ic-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="ic-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="ic-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1.3-1-1.6-1-2.6 0-.9.7-1.5 1.6-1.5H16a5 5 0 0 0 5-5c0-4-4-7.3-9-7.3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+  <symbol id="ic-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+  <symbol id="ic-star" viewBox="0 0 24 24"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z"/></symbol>
+</svg>
+
+<div class="crs-shell">
+  <!-- Left session rail (rail-slot dock), Korean UI -->
+  <aside class="rail" id="rail" data-companion-dock="rail-slot" aria-label="세션 레일">
+    <div class="rhd">
+      <span>세션</span>
+      <span class="chip" title="실행 중인 세션">실행 7</span>
+      <span class="rsp"></span>
+      <button class="rref" type="button" title="새로 고침"><svg class="i"><use href="#ic-refresh"/></svg></button>
+      <button class="rref" type="button" title="유휴 세션 재우기"><svg class="i"><use href="#ic-moon"/></svg></button>
+      <button class="rref" type="button" title="워크스페이스 추가"><svg class="i"><use href="#ic-plus"/></svg></button>
+    </div>
+    <div class="rail-session-panel" id="rail-session-panel">
+      <!-- rows, then the floor-attached window bay (appended by app.js after "미등록 워크스페이스 (0)") -->
+      <div class="rlist" id="rlist"></div>
+      <div class="rail-companion-slot" id="rail-companion-slot">
+        <canvas class="crs-bust" id="crs-bust" aria-label="컴패니언 흉상 (스프링본 관성 시뮬레이션)"></canvas>
+      </div>
+    </div>
+    <div class="rfoot">
+      <button class="btn" type="button"><svg class="i"><use href="#ic-home"/></svg><span>홈</span></button>
+      <button class="btn" type="button"><svg class="i"><use href="#ic-gear"/></svg><span>Werkschaft 설정</span></button>
+      <button class="btn" type="button"><svg class="i"><use href="#ic-palette"/></svg><span>UI 설정</span></button>
+    </div>
+  </aside>
+
+  <!-- Stage well: gallery controls + live perf HUD -->
+  <main class="crs-stage">
+    <section class="crs-panel" aria-label="갤러리 패널">
+      <div class="crs-card">
+        <h1 class="crs-title">컴패니언 레일 창 v3 · 3D WebGL2 갤러리</h1>
+        <p class="crs-sub">테두리 없는 바닥 창 안에 진짜 3D 카메라·인스턴싱 폴리곤·셰이더로 그린 풍경 6종입니다. <b>미등록 워크스페이스 (0)</b> 아래로 스크롤하면 창이 1:1로 열리고, 위로 스크롤해 창문이 내려갈수록 카메라가 함께 올라가며 아래 수면·초원·도시·숲·지구가 넓게 펼쳐집니다.</p>
+      </div>
+
+      <div class="crs-card">
+        <div class="crs-lbl-row"><p class="crs-lbl" style="margin:0">3D 프리셋 (6종)</p><span class="crs-kbd-hint">키 1–6</span></div>
+        <div class="crs-presets" id="crs-presets">
+          <button class="crs-preset" type="button" data-preset="0" aria-pressed="true"><span class="k sw-ocean">1</span><span class="n">바다</span><span class="d">6옥타브 수면 · 프레넬</span></button>
+          <button class="crs-preset" type="button" data-preset="1" aria-pressed="false"><span class="k sw-meadow">2</span><span class="n">초원</span><span class="d">3D 풀잎 7.6k · 들꽃</span></button>
+          <button class="crs-preset" type="button" data-preset="2" aria-pressed="false"><span class="k sw-city">3</span><span class="n">도시 야경</span><span class="d">3D 빌딩숲 · 교통 불빛</span></button>
+          <button class="crs-preset" type="button" data-preset="3" aria-pressed="false"><span class="k sw-cloud">4</span><span class="n">운해</span><span class="d">7겹 운해 · 산맥 · 오로라</span></button>
+          <button class="crs-preset" type="button" data-preset="4" aria-pressed="false"><span class="k sw-forest">5</span><span class="n">숲속</span><span class="d">3D 침엽수 · 양치 · 빛내림</span></button>
+          <button class="crs-preset" type="button" data-preset="5" aria-pressed="false"><span class="k sw-earth">6</span><span class="n">우주 지구</span><span class="d">저궤도 지구 · 대기 · 야경</span></button>
+        </div>
+      </div>
+
+      <div class="crs-card">
+        <div class="crs-row" style="padding-top:0"><span class="crs-lbl" style="margin:0">시각 반영</span>
+          <span class="crs-tod"><b id="tod-clock">--:--</b><span id="tod-phase" class="crs-phase">—</span></span></div>
+        <div class="crs-range" style="margin:6px 0 8px"><input id="rg-tod" type="range" min="0" max="24" step="0.05" value="12" aria-label="시각 (00:00–24:00)"></div>
+        <div class="crs-btns crs-tod-btns" id="tod-quick">
+          <button class="crs-btn" type="button" data-tod="now" aria-pressed="true">현재 시각</button>
+          <button class="crs-btn" type="button" data-tod="6.6">새벽</button>
+          <button class="crs-btn" type="button" data-tod="12.5">낮</button>
+          <button class="crs-btn" type="button" data-tod="18.4">노을</button>
+          <button class="crs-btn" type="button" data-tod="23">밤</button>
+        </div>
+      </div>
+
+      <div class="crs-card">
+        <p class="crs-lbl">스크롤</p>
+        <div class="crs-btns">
+          <button class="crs-btn" type="button" data-jump="top" title="세션 목록 맨 위 (창 숨김)">상단</button>
+          <button class="crs-btn" type="button" data-jump="mid" title="창이 절반 내려온 위치">중간</button>
+          <button class="crs-btn" type="button" data-jump="bottom" title="맨 아래 (창 전부 열림)">하단</button>
+          <button class="crs-btn wide" id="btn-auto" type="button" aria-pressed="false"><svg class="i" style="width:12px;height:12px"><use href="#ic-play"/></svg><span>자동 스크롤 데모 (위↔아래 왕복)</span></button>
+        </div>
+      </div>
+
+      <div class="crs-card">
+        <div class="crs-row" style="padding-top:0"><span>컴패니언 흉상 표시<span class="h">끄면 셰이더만 온전히 볼 수 있습니다</span></span><button class="crs-switch" id="sw-bust" type="button" role="switch" aria-checked="true" aria-label="컴패니언 흉상 표시"></button></div>
+        <div class="crs-row"><span>헤어라인 테두리<span class="h">창 가장자리 1px 선 + 옅은 안쪽 그림자</span></span><button class="crs-switch" id="sw-hair" type="button" role="switch" aria-checked="true" aria-label="헤어라인 테두리"></button></div>
+        <div class="crs-row"><span>의자 미세 바운스<span class="h">스크롤 가속에 1–2px 스프링</span></span><button class="crs-switch" id="sw-bounce" type="button" role="switch" aria-checked="true" aria-label="의자 바운스"></button></div>
+        <div class="crs-row" style="flex-wrap:wrap"><span>관성 강도<span class="h">머리카락·끈 SpringBone 반응</span></span>
+          <span class="crs-range"><input id="rg-inertia" type="range" min="0" max="150" step="5" value="100" aria-label="관성 강도"><output id="out-inertia">100%</output></span></div>
+      </div>
+    </section>
+
+    <section class="crs-explain" aria-label="성능 및 기법">
+      <div class="crs-card">
+        <div class="crs-hud-top"><span class="crs-lbl" style="margin:0">GPU · 성능 HUD</span><span class="crs-pill" id="hud-state" data-state="pause">일시정지 · 0fps (화면 밖)</span></div>
+        <div class="crs-hud-big">
+          <div class="crs-stat"><div class="v" id="hud-fps">0<small>fps</small></div><div class="l">측정 FPS (셰이더 렌더)</div></div>
+          <div class="crs-stat"><div class="v" id="hud-ms">—<small>ms</small></div><div class="l">프레임 시간 EMA (JS+드로우 제출)</div></div>
+        </div>
+        <canvas class="crs-spark" id="hud-spark" aria-label="프레임 시간 기록"></canvas>
+        <div class="crs-row" style="padding-top:0"><span>FPS 상한<span class="h">스크롤 중에는 창 고정을 위해 매 프레임 렌더</span></span>
+          <span class="crs-seg" id="seg-cap"><button type="button" data-cap="30" aria-pressed="true">30fps</button><button type="button" data-cap="60" aria-pressed="false">60fps</button></span></div>
+        <dl class="crs-read" style="margin-top:6px">
+          <dt>GPU 시간 (timer query)</dt><dd id="hud-gpu">—</dd>
+          <dt>DPR 상한</dt><dd id="hud-dpr">1.25x</dd>
+          <dt>렌더 해상도 (그린 줄)</dt><dd id="hud-res">—</dd>
+          <dt>API · 드로우 콜</dt><dd id="hud-api">—</dd>
+          <dt>화면 밖 일시정지</dt><dd id="hud-io">IntersectionObserver(root: rlist)</dd>
+          <dt>창 노출 (보이는 높이)</dt><dd id="rd-rev">0 px</dd>
+          <dd class="crs-bar"><i id="bar-rev"></i></dd>
+          <dt>시선 고도 · 내려보기</dt><dd id="rd-alt">—</dd>
+          <dt>scrollVy</dt><dd id="rd-vy">0 px/s</dd>
+          <dd class="crs-bar vy"><i id="bar-vy"></i></dd>
+        </dl>
+      </div>
+      <div class="crs-card">
+        <p class="crs-lbl" id="tech-title">기법</p>
+        <p class="crs-note" id="tech-body"></p>
+      </div>
+      <div class="crs-card">
+        <p class="crs-lbl">3D 카메라 · 스크롤 연동</p>
+        <p class="crs-note">화면 평면은 창이 아니라 레일에 고정됩니다: <code>q = ((x − W/2)/H, (y − D)/H − HOR)</code>, <code>rd = normalize(q.x, q.y − tilt, F)</code>. <code>D</code>는 창이 제자리보다 아래 있는 픽셀 수로 scrollTop과 <b>1:1</b>입니다. 그래서 창이 열릴 때는 벽 뒤에 있던 풍경이 드러나고, 위로 스크롤해 창문이 내려갈수록(<code>elev = D/H</code>) 창문·3D 카메라는 스크롤에 1:1로 즉시 추종하며(캐릭터 물리 피드백만 감쇠 적용) 아래로 기울어져 바닥이 넓게 펼쳐지는 진짜 원근 시차가 생깁니다.</p>
+        <p class="crs-note" style="margin-top:6px">렌더 예산: 바다·운해는 풀스크린 삼각형 1개(<b>+1 draw</b>), 초원·도시·숲·우주 지구는 동일한 비대칭 창 투영 행렬과 <code>gl_FragDepth</code>를 공유하는 WebGL2 3D 인스턴싱 메시(<b>+2~5 draws</b>, 정적 GPU 버퍼)로 그립니다. DPR은 1.25x 상한, 보이는 줄만 <code>gl.scissor</code>, 화면 밖·숨김 탭은 0fps. 마지막에 공통 ACES 톤매핑으로 어두운 UI와 자연스럽게 맞춥니다.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="./rail.js"></script>
+<script src="./scenes-3d.js"></script>
+<script src="./scenes-gl.js"></script>
+<script src="./companion.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

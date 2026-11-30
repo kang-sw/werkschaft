@@ -29,8 +29,25 @@ func TestCITestShardSelection(t *testing.T) {
 	if err := os.WriteFile(path, script, 0644); err != nil {
 		t.Fatal(err)
 	}
+	// Use Bash as the explicit interpreter for a controlled generator fixture.
+	// Keep its trace separate from stdout, which carries shard-selection results.
+	t.Setenv("PYTHON_BIN", bash)
+	logPath := filepath.Join(root, "calls")
+	t.Setenv("CALL_LOG", logPath)
+	generator := `printf 'generate' >> "$CALL_LOG"
+printf ' <%s>' "$0" "$@" >> "$CALL_LOG"
+printf '\n' >> "$CALL_LOG"
+if [[ "${FAIL_GENERATOR:-}" == generate && $# == 0 ]] ||
+   [[ "${FAIL_GENERATOR:-}" == check && "${1:-}" == --check ]]; then
+  exit 43
+fi
+`
+	if err := os.WriteFile(filepath.Join(root, "scripts", "generate-package-assets.py"), []byte(generator), 0644); err != nil {
+		t.Fatal(err)
+	}
 	fakeGo := `#!/usr/bin/env bash
 set -eu
+printf 'go <%s>\n' "$*" >> "$CALL_LOG"
 if [[ "$1" == list ]]; then
   if [[ "${FAIL_LIST:-}" == 1 ]]; then exit 42; fi
   printf '%s\n' \
@@ -66,9 +83,22 @@ fi
 		t.Helper()
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
 		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if err := os.WriteFile(logPath, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		calls, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+		if len(lines) < 3 || lines[0] != "generate <scripts/generate-package-assets.py>" ||
+			lines[1] != "generate <scripts/generate-package-assets.py> <--check>" ||
+			!strings.HasPrefix(lines[2], "go <") || !strings.Contains(string(calls), "go <test ") {
+			t.Fatalf("generation must finish before Go: %s", calls)
 		}
 		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
@@ -314,6 +344,32 @@ fi
 	}
 	if strings.Count(string(workflow), "inputs.windows_shard") != 1 {
 		t.Error("windows_shard must only filter the heavy matrix")
+	}
+
+	for _, stage := range []string{"generate", "check"} {
+		t.Run("failed_"+stage, func(t *testing.T) {
+			t.Setenv("FAIL_GENERATOR", stage)
+			if err := os.WriteFile(logPath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(bash, path, "mcp")
+			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 43 {
+				t.Fatalf("generator failure = %v, want exit 43: %s", err, out)
+			}
+			calls, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "generate <scripts/generate-package-assets.py>\n"
+			if stage == "check" {
+				want += "generate <scripts/generate-package-assets.py> <--check>\n"
+			}
+			if string(calls) != want {
+				t.Fatalf("failed generator calls = %q, want %q (no Go calls)", calls, want)
+			}
+		})
 	}
 
 	t.Setenv("FAIL_LIST", "1")

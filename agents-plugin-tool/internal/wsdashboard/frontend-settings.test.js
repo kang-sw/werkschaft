@@ -172,8 +172,8 @@ test("companion labels are present in every supported locale", () => {
       assert.notEqual(table[key].trim(), "", `${locale} has an empty ${key}`);
     }
   }
-  assert.equal(readLocale("ko")[modeKeys[0]], "규칙");
-  assert.equal(readLocale("ko")[modeKeys[1]], "에이전트");
+  assert.match(readLocale("ko")[modeKeys[0]], /기본값/);
+  assert.match(readLocale("ko")[modeKeys[1]], /퍼페티어/);
 });
 
 test("settings panel includes all active companion keys and skips deprecated rows", () => {
@@ -192,14 +192,11 @@ test("settings panel includes all active companion keys and skips deprecated row
     "dashboard.companion_body_tier", "dashboard.companion_director",
     "dashboard.companion_level", "dashboard.companion_pack",
     "dashboard.companion_soul", "dashboard.companion_soul_dir",
-    "dashboard.companion_sources", "dashboard.companion_work_tier"
+    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_work_tier"
   ]);
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
-  // Retired keys (0.51.0 companion_mode alias, agent.tier_aliases, and the six
-  // retired 2D wardrobe keys, and git.merge's line-count size limits replaced by
-  // the byte keys) stay declared for backward compatibility, but no
-  // panel row renders them and their legacy overrides do not increment tab counts.
+  // Legacy keys stay declared for compatibility and count toward no Settings tab.
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
   assert.deepEqual(deprecated, [
     "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines",
@@ -498,7 +495,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   assert.equal(content.querySelector('[data-companion-level-choice="avatar"]').getAttribute("aria-checked"), "false");
   assert.equal(content.querySelector("[data-companion-body-controls]").dataset.dim, "1", "off dims the Body controls");
 
-  // 2. requires_companion_agent_director disables agent cooldown/hourly cap in rules mode and enables them in agent mode.
+  assert.ok(content.querySelector('[data-settings-option="agent"]'));
   const cooldownRow = content.querySelector('.krow[data-config-key="dashboard.companion_agent_cooldown_seconds"]');
   const capRow = content.querySelector('.krow[data-config-key="dashboard.companion_agent_hourly_cap"]');
   assert.equal(cooldownRow.querySelector("input").disabled, true, "cooldown disabled in rules mode");
