@@ -152,9 +152,9 @@
 | compact_thinking_spinner_browser_test.go | TestCompactThinkingSpinnerBrowser | Guarded at entry |
 | companion_away_test.go | TestCompanionAlertAwayNodeSuite | Guarded at entry |
 | companion_body_click_browser_test.go | TestCompanionBodyClickMessengerKnockBrowser | Guarded at entry |
-| companion_brain_mail_test.go | TestCompanionBrainMailAndSubagentSSEWithoutLLM | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| companion_director_test.go | TestCompanionFocusFollowsRailStream | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| companion_director_test.go | TestCompanionDirectorPublishes | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| companion_brain_mail_test.go | TestCompanionBrainMailAndSubagentSSEWithoutLLM | Guarded at entry before repeated SSE settling windows |
+| companion_director_test.go | TestCompanionFocusFollowsRailStream | Guarded by a disk-backed dashboard daemon fixture with a real listener |
+| companion_director_test.go | TestCompanionDirectorPublishes | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | companion_head_anchor_test.go | TestCompanionHeadAnchorContracts | Guarded at entry |
 | companion_lead_nudge_test.go | TestCompanionLeadNudgeStopCancelsWindow | Guarded at entry: repeated real-time stream settling |
 | companion_live_context_test.go | startLiveDaemon | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
@@ -195,8 +195,8 @@
 | composer_controls_browser_test.go | TestComposerControlsAndMeterBrowser | Guarded at entry |
 | composer_exec_browser_test.go | TestComposerExecJobsRetryBrowser | Guarded at entry |
 | composer_exec_browser_test.go | TestComposerExecBrowser | Guarded at entry |
-| composer_exec_perf_test.go | TestComposerInteractivePathsTouchNoFiles | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| composer_exec_test.go | TestComposerConvertedRunHandsNothingFromTheDashboard | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| composer_exec_perf_test.go | TestComposerInteractivePathsTouchNoFiles | Guarded by a disk-backed dashboard daemon fixture with a real listener |
+| composer_exec_test.go | TestComposerConvertedRunHandsNothingFromTheDashboard | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | composer_outbox_test.go | TestComposerOutboxLeavesOnDelivery | Guarded at entry |
 | composer_outbox_test.go | TestComposerOutboxStructuredContent | Guarded at entry |
 | composer_outbox_test.go | TestComposerOutboxPersistsImmediateSend | Guarded at entry |
@@ -206,9 +206,9 @@
 | composer_toast_test.go | TestComposerOutcomesToast | Guarded at entry |
 | composer_usercmd_browser_test.go | TestUserCommandBrowser | Guarded at entry |
 | composer_usercmd_perf_test.go | TestUserCommandPerfProbe | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| composer_usercmd_test.go | TestUserCommandRevisionEventOnTheStream | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| composer_usercmd_test.go | TestUserCommandWithdrawalRacesTheClaim | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| composer_usercmd_test.go | TestUserCommandRootScopedSSEFanOut | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| composer_usercmd_test.go | TestUserCommandRevisionEventOnTheStream | Guarded at entry before repeated SSE settling windows |
+| composer_usercmd_test.go | TestUserCommandWithdrawalRacesTheClaim | Guarded by a disk-backed dashboard daemon fixture with a real listener |
+| composer_usercmd_test.go | TestUserCommandRootScopedSSEFanOut | Guarded at entry before repeated SSE settling windows |
 | composer_usercmd_test.go | TestUserCommandClientSuites | Guarded at entry |
 | config_settings_browser_test.go | RunSettingsVisualBrowser | Guarded at entry |
 | config_settings_production_browser_test.go | TestSettingsInteractionBrowser | Guarded at entry |
@@ -239,7 +239,7 @@
 | conversation_scroll_browser_test.go | TestConversationScrollBrowser | Guarded at entry |
 | ctx_breakdown_browser_test.go | TestCtxBreakdownBrowser | Guarded at entry |
 | daemon_bridge_test.go | waitForDaemonTabs | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| daemon_bridge_test.go | TestDaemonBridgeExcludesLANStreamsAndEnforcesWSFrameCap | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| daemon_bridge_test.go | TestDaemonBridgeExcludesLANStreamsAndEnforcesWSFrameCap | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | daemon_confirm_inline_browser_test.go | TestDaemonConfirmInlineBrowser | Guarded at entry |
 | daemon_control_browser_test.go | TestDaemonControlBrowser | Guarded at entry |
 | daemon_guide_browser_test.go | TestDaemonGuideBrowser | Guarded at entry |
@@ -253,9 +253,9 @@
 | daemon_replace_startup_test.go | Close | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | daemon_replace_startup_test.go | TestDaemonCloseRunsIndependentTeardownInParallelBeforeUnlock | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | daemon_replace_startup_test.go | TestWaitForSuccessorHonorsExplicitShortTimeout | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| daemon_screenshot_test.go | TestDaemonScreenshotTierANativeCaptureAndPayloadCap | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| daemon_screenshot_test.go | TestDaemonScreenshotTierBCredentialScopingIsolationAndRevocation | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| daemon_screenshot_test.go | TestDaemonScreenshotTierCFallbackAndDegradationAndErrors | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| daemon_screenshot_test.go | TestDaemonScreenshotTierANativeCaptureAndPayloadCap | Guarded by a disk-backed dashboard daemon fixture with a real listener |
+| daemon_screenshot_test.go | TestDaemonScreenshotTierBCredentialScopingIsolationAndRevocation | Guarded by a disk-backed dashboard daemon fixture with a real listener |
+| daemon_screenshot_test.go | TestDaemonScreenshotTierCFallbackAndDegradationAndErrors | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | daemon_test.go | TestDaemonStartupRereadsAgentGlobalConfig | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | dashboard_answer_revision_test.go | TestAnswerReplayDropsPermanentIdentityError | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | desktop_link_test.go | TestDesktopPathClickOpensMenuAndModifiedClickPreviews | Guarded at entry |
@@ -303,7 +303,7 @@
 | frontend_node_suites_test.go | TestFrontendBootstrapPromptContracts | Guarded at entry |
 | frontend_node_suites_test.go | TestFrontendViewportFirstSwitchContracts | Guarded at entry |
 | fs_clipboard_darwin_test.go | TestDarwinClipboardWritesFileURLs | Guarded at entry |
-| fs_minor_test.go | TestOutsideListingDoesNotExecuteFSMonitor | Retained: local Git fixture/inspection; no binary build or browser |
+| fs_minor_test.go | TestOutsideListingDoesNotExecuteFSMonitor | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | fs_pdf_browser_test.go | TestFSPDFBrowser | Guarded at entry |
 | gallery_browser_test.go | TestGalleryBrowser | Guarded at entry |
 | gallery_browser_test.go | TestGalleryLaunchBrowser | Guarded at entry |

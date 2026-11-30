@@ -64,22 +64,24 @@ func TestSecondDaemonIsRefusedByTheLock(t *testing.T) {
 }
 
 func TestEndpointFileRoundTripIgnoresUnknownFields(t *testing.T) {
-	dir := t.TempDir()
-	d := startTestDaemon(t, dir, "1.2.3")
-	got, err := ReadEndpoint(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != d.Endpoint() || got.Port == 0 || got.PID != os.Getpid() || got.Version != "1.2.3" || len(got.Token) != 64 {
-		t.Fatalf("endpoint = %+v, daemon wrote %+v", got, d.Endpoint())
-	}
+	t.Run("daemon round trip", func(t *testing.T) {
+		dir := t.TempDir()
+		d := startTestDaemon(t, dir, "1.2.3")
+		got, err := ReadEndpoint(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != d.Endpoint() || got.Port == 0 || got.PID != os.Getpid() || got.Version != "1.2.3" || len(got.Token) != 64 {
+			t.Fatalf("endpoint = %+v, daemon wrote %+v", got, d.Endpoint())
+		}
+	})
 
 	other := t.TempDir()
 	body := `{"schema_version": 9, "port": 4242, "future_field": {"nested": true}, "token": "abc"}`
 	if err := os.WriteFile(filepath.Join(other, endpointFileName), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err = ReadEndpoint(other)
+	got, err := ReadEndpoint(other)
 	if err != nil {
 		t.Fatalf("ReadEndpoint with unknown fields: %v", err)
 	}

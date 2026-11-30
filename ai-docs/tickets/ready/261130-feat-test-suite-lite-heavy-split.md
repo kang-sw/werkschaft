@@ -402,6 +402,66 @@ below in bytes. No resumed edit increased any of these files.
 | `internal/wsdashboard/tracker_range_test.go` | +918 |
 | `ai-docs/manuals/ws-mcp.md` | +898 |
 
+#### Checkpoint - 2026-11-30 (macOS retry handoff)
+
+Phase 1 remains open. On macOS, a warm-cache cmd/ws-mcp lite run passed in
+**39.06s wall** with 131 active and 126 skipped top-level tests. At
+`53fae2765`, warm-cache `ci-test-shard.sh lite wsdashboard -json` passed in
+**53.94s wall** with 1,176 active and 1,154 skipped. The run overlapped the
+earlier module diagnostic. A second run, with two module processes active
+and the endpoint assertion split described below, passed in **69.67s
+wall** with 1,177 active and 1,153 skipped. The final snapshot needs an
+uncontended dashboard timing and w5090 still needs its hardware timing.
+The last dashboard profile had three top-level entries at or above 3s.
+
+| Entry | Seconds |
+|---|---:|
+| TestProxyDrainReleasesTheLockBeforeACallThatOutlivesTheBudgetEnds | 4.74 |
+| TestEntryAndPanelStreamWaitsPastQuietWindow | 4.20 |
+| TestSessionLifecycleIndexSidecarAndClockContract | 3.01 |
+
+- The final four-batch exercise used
+  `CI_TEST_SHARD_MAX_RUN_BYTES=20 bash scripts/ci-test-shard.sh lite
+  wsdashboard 73 637 -v`. Asset rebuild and disk-backed support handler
+  cases skipped. The in-memory companion persona handler and model file
+  protection cases passed. The dashboard in-memory handler and whiteboard
+  topic-ticket round trip also passed under targeted lite race checks.
+- Bare full `wsdashboard` ran the disk-backed page, lock, version-policy,
+  polling, and relocated terminal first-scan samples. The endpoint round
+  trip passed in full and lite. The real daemon round trip runs as a
+  subtest and only it skips in lite, preserving unknown-field decoding.
+  The fixture inventory now reflects the observed transitive skips.
+- The `53fae2765` module run,
+  `env -u WS_PLAYWRIGHT_MODULE WS_TEST_EMBEDDED_PACKAGES=1 bash
+  scripts/ci-test-shard.sh lite all -json`, passed dashboard and cmd/ws-mcp
+  (75.057s and 6.096s package elapsed respectively) and passed the previously
+  failing compaction restore case. It failed
+  `TestExpiryAbortsOnSameSecondCompletedTurn` at
+  `internal/wsagent/park_race_regression_test.go:480`. The isolated
+  `go test -short -count=1 -timeout 90s -v ./internal/wsagent
+  -run '^TestExpiryAbortsOnSameSecondCompletedTurn$'` reproduced the same
+  descendant-closed assertion. The assertion and wsagent runtime sources
+  are unchanged from the branch base. The case remains active.
+- Module verification cannot pass with this repeated failure. The
+  already-started processes retain their raw results under
+  `/private/tmp/ws-lite-66d3c860/`. The latest module run is
+  `exec_stew-ageless-eldest` (`all-final.json` and `all-final.time`).
+  The earlier diagnostic is `exec_crumb-shut-jargon` (`all-first.json`
+  and `all-first.time`). The log summarizer `profile.py` there emits
+  package totals, active/skipped counts, and every top-level entry at or
+  above 3s. In the latest module run, wswhiteboard passed with 621 active
+  and 78 skipped in 334.318s package elapsed. Wsagent finished in 378.638s
+  package elapsed with 1,461 passing, 51 skipped, and one failure. MCP
+  was still running at handoff, with 706 passing and 19 skipped so far.
+  The largest observed residuals were whiteboard folder recovery at 55.89s,
+  whiteboard folder revision identity at 44.99s, and the XML command growth
+  benchmark at 27.12s. Complete module wall time, MCP totals, and the
+  residual list remain to be collected from the finished logs.
+
+The 15 inherited size deltas are listed in the preceding checkpoint.
+Resumed paths meet the size limits or shrank from their previous sizes.
+The branch adds zero CSS `:has(` lines.
+
 ### Phase 2: Isolate selected heavy suites and enforce CI coverage
 
 Depends on Phase 1's landed Result and established lite/full behavior. Move

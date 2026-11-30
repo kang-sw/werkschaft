@@ -78,7 +78,7 @@
 | plan_usage_compat_test.go | TestPlanUsageAgyT0CompatibilityLeavesExistingFilesUnchanged | Guarded at entry |
 | plan_usage_probe_test.go | TestPlanUsageNoValueBlocksOnProbe | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | plan_usage_werk_test.go | TestPlanUsageWerkDebounceTimerFlushesAutomatically | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| pprof_route_test.go | TestPprofOptInRecordsContention | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| pprof_route_test.go | TestPprofOptInRecordsContention | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | preview_content_test.go | TestFilesPreviewPane | Guarded at entry |
 | preview_content_test.go | TestFilesPreviewContentRenderer | Guarded at entry |
 | preview_outside_test.go | TestOutsidePreviewCardRemintsOnEveryLoad | Guarded at entry |
@@ -126,7 +126,7 @@
 | rail_worktree_admission_test.go | TestRailAdmissionRetriesInvalidationAfterWriteFailure | Guarded at entry |
 | rail_wsbar_browser_test.go | TestRailWsbarGearLayoutBrowser | Guarded at entry |
 | railgitinit_browser_test.go | TestGitInitBrowser | Guarded at entry |
-| railgitinit_test.go | TestGitInitListedFolderAndUnbornRail | Retained: local Git fixture/inspection; no binary build or browser |
+| railgitinit_test.go | TestGitInitListedFolderAndUnbornRail | Guarded by a disk-backed dashboard daemon fixture with a real listener |
 | railscript_test.go | TestRailScript | Guarded at entry |
 | railscript_test.go | TestRailDraftRestore | Guarded at entry |
 | railworktreedelete_test.go | deleted | Retained: local Git fixture/inspection; no binary build or browser |
@@ -300,8 +300,8 @@
 | workpanel_browser_test.go | TestWorkpanelBrowser | Guarded at entry |
 | workspace_routes_test.go | ReadRepoWorktrees | Retained: local Git fixture/inspection; no binary build or browser |
 | workspace_routes_test.go | headBranch | Retained: local Git fixture/inspection; no binary build or browser |
-| workspace_routes_test.go | TestWorktreeAddRoute | Retained: local Git fixture/inspection; no binary build or browser |
-| workspace_routes_test.go | TestWorktreeAddDetachedRoute | Retained: local Git fixture/inspection; no binary build or browser |
+| workspace_routes_test.go | TestWorktreeAddRoute | Guarded by the real Git subprocess fixture |
+| workspace_routes_test.go | TestWorktreeAddDetachedRoute | Guarded by the real Git subprocess fixture |
 | worktree_page_test.go | TestWorktreePageFileCardStyleBrowser | Guarded at entry |
 | worktree_page_test.go | TestExplorerCardFramelessTabWrapBrowser | Guarded at entry |
 | worktree_page_test.go | TestExplorerNarrowTreeHomeAndPanelWidthBrowser | Guarded at entry |

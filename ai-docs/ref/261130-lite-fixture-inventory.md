@@ -6,9 +6,9 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 
 | File | Fixture or entry | Short classification |
 |---|---|---|
-| companion_brain_persona_test.go | TestCompanionBrainRepoScopedKoreanActivatesVoiceOverlay | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| companion_brain_persona_test.go | TestCompanionBrainRepoScopedKoreanActivatesVoiceOverlay | Guarded by the disk-backed companion and hosted daemon fixture |
 | companion_runtime_test.go | waitCompanionUntil | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| companion_runtime_test.go | TestCompanionRuntimeIdlePerformsZeroHostedTurns | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| companion_runtime_test.go | TestCompanionRuntimeIdlePerformsZeroHostedTurns | Guarded by the disk-backed companion and hosted daemon fixture |
 | composer_exec_test.go | openComposerFixture | Guarded at entry |
 | composer_exec_test.go | openComposerFixtureAnyShell | Guarded at entry |
 | composer_exec_test.go | TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell | Guarded at entry |
@@ -141,10 +141,10 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | parent_watch_windows_test.go | TestWatchProcessExit_FiresOnRealExit | Guarded at entry |
 | parent_watch_windows_test.go | TestWatchProcessExit_DeadPIDNeverFires | Guarded at entry |
 | proxy_login_test.go | TestProxyWhiteboardLinkHasNoLoginCode | Retained: local Git fixture/inspection; no binary build or browser |
-| tracker_host_test.go | TestDashboardTrackerRedactsAndReportsOffline | Retained: local Git fixture/inspection; no binary build or browser |
-| tracker_watch_test.go | TestTrackerWatchBumpsTheDaemonRevision | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| tracker_host_test.go | TestDashboardTrackerRedactsAndReportsOffline | Guarded by the real Git-backed tracker fixture |
+| tracker_watch_test.go | TestTrackerWatchBumpsTheDaemonRevision | Guarded by the real Git-backed tracker fixture |
 | usercmd_prod_test.go | TestUserCommandsLookupReportsACommandsBoundWhileTheBudgetExpires | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| werk_exec_replacement_test.go | TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
+| werk_exec_replacement_test.go | TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement | Guarded by the real Git and hosted daemon replacement fixture |
 | werk_exec_replacement_test.go | run0511 | Retained: local Git fixture/inspection; no binary build or browser |
 | werk_lead_test.go | waitWerkLead | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 
@@ -168,6 +168,7 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | wsagent `deadACPFixture` | Guards fake ACP holder restart, recovery, and delivery coordination. The RPC classification unit test stays active |
 | wsdashboard `startPageFixture` | Guards the disk-backed daemon, real listener, two registrations, live ring, and refresh wait. Direct HTTP recorder fixtures stay active |
 | wsdashboard `startIndexedDaemon`, `startTestDaemon`, `startBuiltDaemon` | Guards real listener, disk-backed dashboard store, and shutdown lifecycle fixtures |
+| wsdashboard `TestEndpointFileRoundTripIgnoresUnknownFields` | The real daemon round trip skips in its subtest. Unknown-field decoding stays active |
 | wsdashboard `gitRun` and callers | Guards real Git subprocess fixtures, including graph and push repositories. Pure Git parsing and policy tests stay active |
 | `TestAuditSpanScanWork`, `TestAuditCaptureKeepsUpDuringALongSearch`, `TestAuditLiveRingCutAndStaleCursors` | Guards timing loops or multi-megabyte audit ring I/O |
 | `TestBoardTopicsStreams`, `TestBoardTopicUnitsStreams`, `TestEntryRowsStreams`, `TestExecJobsEventBurstWakeCost` | Guards repeated real stream settling and performance measurements |
