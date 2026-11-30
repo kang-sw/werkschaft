@@ -70,5 +70,9 @@ func HostedPluginEnvironment(name, root string) (map[string]string, error) {
 		}
 		env[key] = value
 	}
+	// Hosted sessions use the daemon's agent and exec services even when the
+	// package's standalone launcher is agentless. Explicit zero also overrides
+	// an inherited daemon switch; a blank value falls back to process policy.
+	env[envNoAgent] = "0"
 	return env, nil
 }

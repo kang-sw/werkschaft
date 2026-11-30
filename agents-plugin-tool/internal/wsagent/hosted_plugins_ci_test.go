@@ -6,6 +6,7 @@ import (
 )
 
 func TestHostedPluginEnvironmentUsesNativeTemplatePaths(t *testing.T) {
+	t.Setenv("WS_MCP_NO_AGENT", "1")
 	root := t.TempDir()
 	checkout := t.TempDir()
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", checkout)
@@ -23,6 +24,7 @@ func TestHostedPluginEnvironmentUsesNativeTemplatePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]string{
+		"WS_MCP_NO_AGENT":         "0",
 		"WS_MCP_CONFIG_MANIFESTS": filepath.Join(root, "config-manifest.json") + ";" + filepath.Join(root, "nested", "dashboard-config-manifest.json"),
 		"WS_MCP_CUSTOM":           filepath.Join(root, "nested", "custom"),
 		"WS_RSRC_ROOT":            filepath.Join(root, "rsrc"),

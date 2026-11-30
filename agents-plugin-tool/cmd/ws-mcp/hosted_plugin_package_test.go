@@ -44,6 +44,7 @@ func hostedPackageFixture(t *testing.T, name string) string {
 }
 
 func TestHostedPackageHellosDoNotSelectHostedInputs(t *testing.T) {
+	t.Setenv("WS_MCP_NO_AGENT", "1")
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	dir, err := wsdashboard.Dir("")
@@ -115,10 +116,21 @@ func TestHostedPackageHellosDoNotSelectHostedInputs(t *testing.T) {
 					t.Fatalf("hosted manifest %s: %v", path, err)
 				}
 			}
-			if want == "wsflow" && (cmd.Env["WS_MCP_NAMESPACE"] != want || cmd.Env["WS_MCP_NO_AGENT"] != "1") {
+			if cmd.Env["WS_MCP_NO_AGENT"] != "0" {
+				t.Fatalf("hosted exec disabled: %v", cmd.Env)
+			}
+			daemon, err := agentDaemonMCP(workerRoot)
+			if err != nil || daemon.Env["WS_MCP_NO_AGENT"] != "0" {
+				t.Fatalf("HTTP MCP policy: %v %v", daemon.Env, err)
+			}
+			render, err := hostedRenderEnv(workerRoot)
+			if err != nil || !strings.Contains(strings.Join(render, "\n"), "WS_MCP_NO_AGENT=0") {
+				t.Fatalf("render policy: %v %v", render, err)
+			}
+			if want == "wsflow" && cmd.Env["WS_MCP_NAMESPACE"] != want {
 				t.Fatalf("missing wsflow policy: %v", cmd.Env)
 			}
-			if want == "ws" && (cmd.Env["WS_MCP_NAMESPACE"] != "" || cmd.Env["WS_MCP_NO_AGENT"] != "") {
+			if want == "ws" && cmd.Env["WS_MCP_NAMESPACE"] != "" {
 				t.Fatalf("starter policy leaked into ws: %v", cmd.Env)
 			}
 		}

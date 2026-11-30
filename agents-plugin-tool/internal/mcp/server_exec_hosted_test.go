@@ -186,6 +186,36 @@ func waitExec(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+func TestExecHostedAgentlessOverride(t *testing.T) {
+	fx := newHostedExecFixture(t, 5*time.Second)
+	t.Setenv(envNoAgent, "1")
+	fx.s.execCutover = wsagent.BackendAgy
+	for _, value := range []string{"0", "1"} {
+		fx.s.env = newProcEnv(append(fx.s.environ(), envNoAgent+"="+value))
+		for _, name := range wsagent.ExecWSTools {
+			listed := false
+			for _, tool := range fx.s.filteredTools() {
+				if tool["name"] == name {
+					listed = true
+				}
+			}
+			if listed != (value == "0") {
+				t.Fatalf("env=%s %s listed=%v", value, name, listed)
+			}
+			if got := fx.s.toolAllowed(name); got != (value == "0") {
+				t.Fatalf("env=%s %s allowed=%v", value, name, got)
+			}
+		}
+		text, isErr := fx.call("exec.list", nil)
+		if value == "0" && isErr {
+			t.Fatalf("hosted exec.list refused: %s", text)
+		}
+		if value == "1" && (!isErr || !strings.Contains(text, "agentless mode disables")) {
+			t.Fatalf("standalone exec.list not refused: %s", text)
+		}
+	}
+}
+
 // TestHostedExecNeedsTheTrustedBinding: without the connection's binding
 // the new tools and the new exec.shell form refuse, whatever session_key the
 // call carries, and a legacy launch keeps the file-backed path and key.

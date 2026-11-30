@@ -528,6 +528,37 @@ func TestExecCutoverExclusions(t *testing.T) {
 	}
 }
 
+func TestExecCutoverHostedOverridesAgentlessDaemon(t *testing.T) {
+	h := newLeadHarness(t)
+	t.Setenv(envNoAgent, "1")
+	// The lead harness substitutes environ; include the process switch in
+	// that daemon snapshot as well as the real environment.
+	environ = func() []string { return append(slices.Clone(leadDaemonEnv), envNoAgent+"=1") }
+	for _, backend := range []string{BackendAgy, BackendCodex, BackendClaude} {
+		reg := h.opts.Backends[backend]
+		reg.ExecCutover = &ExecCutoverSupport{}
+		h.opts.Backends[backend] = reg
+	}
+	h.execJobs = newFakeExecJobs()
+	h.start()
+	h.runner.SetEndpoint("http://127.0.0.1:1")
+	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
+	leadLaunch(t, h, st.ID)
+	c := h.runner.conv(st.ID)
+	for _, backend := range []string{BackendAgy, BackendCodex, BackendClaude} {
+		for _, lead := range []bool{true, false} {
+			rec := c.record()
+			rec.Backend, rec.Lead = backend, lead
+			for _, value := range []string{"0", "1", ""} {
+				on, why := c.execCutoverFor(rec, Profile{WSTools: append([]string{"exec.shell"}, CodexReadWSTools...)}, execCutoverInputs{binding: true, mcpEnv: map[string]string{envNoAgent: value}})
+				if on != (value == "0") {
+					t.Fatalf("%s lead=%v env=%q: on=%v reason=%s", backend, lead, value, on, why)
+				}
+			}
+		}
+	}
+}
+
 // A harness whose version no process has reported, to this daemon or a
 // predecessor, keeps its native tools until one does.
 func TestExecCutoverUnknownHarnessVersionKeepsNativeTools(t *testing.T) {
