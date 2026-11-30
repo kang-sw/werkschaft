@@ -11,6 +11,7 @@
     EASING_OPTIONS,
     MAX_DESC_RUNES,
     validateActionKey,
+    isReadOnlyClip,
     validateDescription,
     formatActionsPreview,
     makeDefaultClip,
@@ -97,7 +98,7 @@
     const item = getSelectedItem();
     renderInspectorHeader(item);
     ui.inspBody.replaceChildren();
-    if (!item) return;
+    if (!item || isReadOnlyClip(item)) return;
 
     if (state.inspectorTab === "agent") {
       renderAgentTab(item);
