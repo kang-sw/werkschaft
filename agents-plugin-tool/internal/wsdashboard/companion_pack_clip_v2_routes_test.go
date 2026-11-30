@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
@@ -298,5 +299,114 @@ func TestCompanionClipV2InstallRefusesClipOnlyPack(t *testing.T) {
 				t.Fatalf("install changed clip: %q %v", stored, err)
 			}
 		})
+	}
+}
+
+func TestCompanionClipV2RefusesDependencyOutsideRevision(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "v2"}[v2], func(t *testing.T) {
+			f := newCompanionClipFixture(t, "")
+			rev := f.rev(t)
+			path := companionClipFile("dep", companionClipKindClip)
+			dep := companionTestClipJSON("dep", false, "")
+			if v2 {
+				path = companionClipV2File("dep")
+				dep = companionTestClipV2("dep", `["bone","head",0,0,0]`)
+			}
+			companionTestWriteFile(t, f.dir, path, []byte(dep))
+			clip := companionTestClipV2("root", `["blend","dep"]`)
+			body := companionTestPutBody(clip, companionTestClipV2Entry("root"))
+			if w := f.author("PUT", companionTestClipV2Path("root"), rev, body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not covered by the pack revision") {
+				t.Fatalf("dependency outside revision: %d %s", w.Code, w.Body)
+			}
+			if f.rev(t) != rev {
+				t.Fatal("unrevisioned dependency changed the pack revision")
+			}
+			f.absent(t, companionClipV2File("root"))
+		})
+	}
+}
+
+func TestCompanionClipV2Rollback(t *testing.T) {
+	existing := companionTestClipV2("head", `["bone","head",0,0,0]`)
+	changed := companionTestClipV2("head", `["bone","head",0,10,0]`)
+	changedEntry := `{"key":"head","description":"Changed"}`
+	for _, request := range []struct {
+		name, method, clip string
+	}{
+		{"metadata only", http.MethodPut, ""},
+		{"clip and metadata", http.MethodPut, changed},
+		{"delete", http.MethodDelete, ""},
+	} {
+		t.Run(request.name, func(t *testing.T) {
+			f := newCompanionClipFixture(t, "")
+			companionTestClipV2Put(t, f, "head", existing)
+			path := companionClipV2File("head")
+			abs := filepath.Join(f.dir, filepath.FromSlash(path))
+			if err := os.Chmod(abs, 0o664); err != nil {
+				t.Fatal(err)
+			}
+			beforeFile, err := os.Stat(abs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeManifest, beforePack := f.file(t, companionManifestName), f.pack(t, companionClipTestPack)
+			clipRenames := 0
+			f.d.companionPacks.fault = func(op, name string) error {
+				if op == "rename" {
+					if name == companionManifestName {
+						return errors.New("injected pack.json publication failure")
+					}
+					if name == "head.clip2.json" {
+						clipRenames++
+					}
+				}
+				return nil
+			}
+			w := f.author(request.method, companionTestClipV2Path("head"), beforePack.info.Rev, companionTestPutBody(request.clip, changedEntry))
+			f.d.companionPacks.fault = nil
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("fault was not reported: %d %s", w.Code, w.Body)
+			}
+			if request.name == "metadata only" && clipRenames != 0 {
+				t.Fatalf("metadata failure renamed the clip %d times", clipRenames)
+			}
+			afterFile, err := os.Stat(abs)
+			if err != nil || afterFile.Mode().Perm() != beforeFile.Mode().Perm() {
+				t.Fatalf("clip mode after rollback: %v, want %v (err %v)", afterFile, beforeFile.Mode().Perm(), err)
+			}
+			if !bytes.Equal(f.file(t, path), []byte(existing)) || !bytes.Equal(f.file(t, companionManifestName), beforeManifest) || f.pack(t, companionClipTestPack) != beforePack {
+				t.Fatal("failed publication changed the clip, manifest, or snapshot")
+			}
+		})
+	}
+}
+
+func TestCompanionClipV2ConcurrentWriterRevision(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	rev := f.rev(t)
+	goSignal := make(chan struct{})
+	codes := make(chan int, 2)
+	for _, key := range []string{"first", "second"} {
+		go func() {
+			<-goSignal
+			clip := companionTestClipV2(key, `["bone","head",0,10,0]`)
+			body := companionTestPutBody(clip, companionTestClipV2Entry(key))
+			codes <- f.author("PUT", companionTestClipV2Path(key), rev, body).Code
+		}()
+	}
+	close(goSignal)
+	got := map[int]int{}
+	got[<-codes]++
+	got[<-codes]++
+	if got[http.StatusOK] != 1 || got[http.StatusPreconditionFailed] != 1 {
+		t.Fatalf("same-revision concurrent writes: %v", got)
+	}
+	pack := f.pack(t, companionClipTestPack)
+	if len(pack.catalog.v2.actions) != 1 || len(pack.clips) != 1 || pack.info.Rev == rev {
+		t.Fatalf("published pack: %v", pack.info)
+	}
+	if reloaded := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]; reloaded.info.Rev != pack.info.Rev {
+		t.Fatalf("revision diverged after reload: %s vs %s", reloaded.info.Rev, pack.info.Rev)
 	}
 }

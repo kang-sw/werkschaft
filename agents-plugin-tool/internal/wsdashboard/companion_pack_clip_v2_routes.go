@@ -185,7 +185,12 @@ type companionClipV2Disk struct {
 	v2Dir    *os.File
 	v1Dir    *os.File
 	v1Opened bool
-	current  map[string][]byte
+	current  map[string]companionClipV2DiskFile
+}
+
+type companionClipV2DiskFile struct {
+	data []byte
+	mode fs.FileMode
 }
 
 func (disk *companionClipV2Disk) openV1() error {
@@ -198,12 +203,9 @@ func (disk *companionClipV2Disk) openV1() error {
 	return err
 }
 
-func (disk *companionClipV2Disk) read(name string, limit int) ([]byte, error) {
-	if data, ok := disk.current[name]; ok {
-		if len(data) > limit {
-			return nil, errCompanionFileLimit
-		}
-		return data, nil
+func (disk *companionClipV2Disk) read(name string) ([]byte, error) {
+	if file, ok := disk.current[name]; ok {
+		return file.data, nil
 	}
 	dir := disk.v2Dir
 	space, base, _ := strings.Cut(name, "/")
@@ -217,9 +219,9 @@ func (disk *companionClipV2Disk) read(name string, limit int) ([]byte, error) {
 		return nil, fs.ErrNotExist
 	}
 	disk.store.fsop("read")
-	data, err := readCompanionLocalFile(openCompanionPackEntry, dir, base, limit)
+	data, mode, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, base, companionClipFileCap)
 	if err == nil {
-		disk.current[name] = data
+		disk.current[name] = companionClipV2DiskFile{data, mode}
 	}
 	return data, err
 }
@@ -257,7 +259,7 @@ func (disk *companionClipV2Disk) checkTarget(pack *companionPack, edit companion
 func (disk *companionClipV2Disk) checkRevisionFile(pack *companionPack, name string) error {
 	want, old := pack.clips[name]
 	digest, hashed := pack.catalog.v2.digests[name]
-	have, err := disk.read(name, companionClipFileCap)
+	have, err := disk.read(name)
 	switch {
 	case old && err == nil && bytes.Equal(want, have):
 		return nil
@@ -285,10 +287,8 @@ func (disk *companionClipV2Disk) checkDependencies(old, next *companionPack, tar
 	collect(next.catalog.v2.deps)
 	delete(deps, target)
 	for _, file := range sortedCompanionKeys(deps) {
-		if old.clips[file] != nil {
-			if err := disk.checkRevisionFile(old, file); err != nil {
-				return err
-			}
+		if err := disk.checkRevisionFile(old, file); err != nil {
+			return err
 		}
 		if base, ok := strings.CutPrefix(file, companionClipsDirName+"/"); ok {
 			key := strings.TrimSuffix(base, companionClipExt)
@@ -307,16 +307,6 @@ func checkCompanionClipV2Rebuild(old, next *companionPack, edit *companionClipV2
 	var target string
 	if edit != nil {
 		target = companionClipV2File(edit.key)
-		if !edit.delete && next.catalog.v2.deps[target] == nil {
-			reasons := []string{}
-			for _, warning := range next.info.ClipWarnings {
-				if strings.HasPrefix(warning, target+": ") {
-					reasons = append(reasons, warning)
-				}
-			}
-			return companionClipRefuse(http.StatusBadRequest, "invalid clip or blend closure for %s%s", edit.key,
-				formatCompanionClipV2Reason(reasons))
-		}
 	}
 	for _, name := range sortedCompanionKeys(old.catalog.v2.deps) {
 		if name != target && next.catalog.v2.deps[name] == nil {
@@ -324,11 +314,4 @@ func checkCompanionClipV2Rebuild(old, next *companionPack, edit *companionClipV2
 		}
 	}
 	return nil
-}
-
-func formatCompanionClipV2Reason(reasons []string) string {
-	if len(reasons) == 0 {
-		return ""
-	}
-	return " (" + strings.Join(reasons, ", ") + ")"
 }

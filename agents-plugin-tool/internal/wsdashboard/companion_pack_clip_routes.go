@@ -692,16 +692,20 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	// The next pack is built from memory before any file is touched, so a
 	// rebuild failure leaves both the disk and the snapshot unchanged.
 	var next *companionPack
-	build := func(readMissing func(string, int) ([]byte, error)) error {
+	build := func() error {
 		var err error
-		next, err = rebuildCompanionPack(pack, manifest, clips, companionCacheCap-others, change.v2, readMissing)
+		next, err = rebuildCompanionPack(pack, manifest, clips, companionCacheCap-others, change.v2)
 		if err != nil {
+			var refused *companionClipError
+			if errors.As(err, &refused) {
+				return refused
+			}
 			return companionClipRefuse(http.StatusConflict, "the change would not validate: %s", err)
 		}
 		return checkCompanionClipV2Rebuild(pack, next, change.v2)
 	}
 	if change.v2 == nil {
-		if err := build(nil); err != nil {
+		if err := build(); err != nil {
 			return result, err
 		}
 	}
@@ -741,7 +745,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	}
 
 	var clipsDir *os.File
-	var previousV2 []byte
+	var previousV2 companionClipV2DiskFile
 	var hadV2 bool
 	dirName := companionClipsDirName
 	if change.v2 != nil {
@@ -753,7 +757,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 		if clipsDir != nil {
 			defer clipsDir.Close()
 		}
-		disk := companionClipV2Disk{store: s, packDir: dir, v2Dir: clipsDir, current: map[string][]byte{}}
+		disk := companionClipV2Disk{store: s, packDir: dir, v2Dir: clipsDir, current: map[string]companionClipV2DiskFile{}}
 		defer func() {
 			if disk.v1Dir != nil {
 				_ = disk.v1Dir.Close()
@@ -762,7 +766,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 		if err := disk.checkTarget(pack, *change.v2); err != nil {
 			return result, err
 		}
-		if err := build(disk.read); err != nil {
+		if err := build(); err != nil {
 			return result, err
 		}
 		if err := disk.checkDependencies(pack, next, companionClipV2File(change.v2.key)); err != nil {
@@ -799,18 +803,22 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 		}
 	}
 	if change.write != "" {
-		if err := s.writeFileAt(clipsDir, base(change.write), change.data, perm); err != nil {
+		clipMode := perm
+		if hadV2 {
+			clipMode = previousV2.mode
+		}
+		if err := s.writeFileAt(clipsDir, base(change.write), change.data, clipMode, hadV2); err != nil {
 			return result, companionClipRefuse(http.StatusInternalServerError, "cannot write the clip file")
 		}
 	}
 	if change.manifest != nil {
-		if err := s.writeFileAt(dir, companionManifestName, change.manifest, perm); err != nil {
+		if err := s.writeFileAt(dir, companionManifestName, change.manifest, perm, false); err != nil {
 			msg := "cannot write pack.json; the change was rolled back"
 			if change.v2 != nil {
 				var restoreErr error
 				switch {
-				case hadV2:
-					restoreErr = s.writeFileAt(clipsDir, change.v2.key+companionClipV2Ext, previousV2, perm)
+				case hadV2 && (change.write != "" || change.v2.delete):
+					restoreErr = s.writeFileAt(clipsDir, change.v2.key+companionClipV2Ext, previousV2.data, previousV2.mode, true)
 				case change.write != "":
 					restoreErr = s.removeAt(clipsDir, base(change.write))
 				}
@@ -823,7 +831,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 				// snapshot. A previous copy that never loaded (invalid or
 				// over budget) was already replaced and cannot be restored.
 				if prev, ok := pack.clips[change.write]; ok {
-					_ = s.writeFileAt(clipsDir, base(change.write), prev, perm)
+					_ = s.writeFileAt(clipsDir, base(change.write), prev, perm, false)
 				} else {
 					_ = s.removeAt(clipsDir, base(change.write))
 					msg += "; any previous unloaded " + change.write + " on disk was replaced and is gone"
@@ -870,7 +878,7 @@ func (s *CompanionPackStore) openNamedClipsDir(dir *os.File, name string, create
 
 // writeFileAt replaces name in dir with data: exclusive temp create, write,
 // fsync, rename relative to the pinned directory, close.
-func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte, perm os.FileMode) error {
+func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte, perm os.FileMode, exactMode bool) error {
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
@@ -888,6 +896,12 @@ func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte,
 			_ = removeCompanionAt(dir, tmpName)
 		}
 	}()
+	if exactMode {
+		s.fsop("chmod")
+		if err := tmp.Chmod(perm); err != nil {
+			return err
+		}
+	}
 	s.fsop("write")
 	if _, err := tmp.Write(data); err != nil {
 		return err
@@ -922,7 +936,7 @@ func (s *CompanionPackStore) removeAt(dir *os.File, name string) error {
 
 // rebuildCompanionPack builds the updated pack from bytes already in memory:
 // the shared flat assets, the new manifest and the new clip set.
-func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string][]byte, budget int, v2 *companionClipV2Mutation, readMissing func(string, int) ([]byte, error)) (*companionPack, error) {
+func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string][]byte, budget int, v2 *companionClipV2Mutation) (*companionPack, error) {
 	obj, err := parseCompanionObject(manifest)
 	if err != nil {
 		return nil, err
@@ -976,21 +990,29 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 		}
 	}
 	if len(next.catalog.v2.declared) > 0 || len(next.catalog.v2.files) > 0 {
-		attachCompanionV2Clips(next, budget, companionClipV2Std(), func(file string, limit int) ([]byte, error) {
+		untracked := errors.New("clip is not covered by the pack revision")
+		failed := attachCompanionV2Clips(next, budget, companionClipV2Std(), func(file string, limit int) ([]byte, error) {
 			if data, ok := clips[file]; ok {
 				if len(data) > limit {
 					return nil, errCompanionFileLimit
 				}
 				return data, nil
 			}
-			if readMissing != nil {
-				if v2.delete && companionClipV2File(v2.key) == file {
-					return nil, fs.ErrNotExist
-				}
-				return readMissing(file, limit)
-			}
-			return nil, fs.ErrNotExist
+			return nil, untracked
 		})
+		if v2 != nil && !v2.delete {
+			target := companionClipV2File(v2.key)
+			if next.catalog.v2.deps[target] == nil && failed[target] == nil {
+				return nil, companionClipRefuse(http.StatusBadRequest, "clip entry %s could not be loaded", v2.key)
+			}
+			if err := failed[target]; err != nil {
+				status := http.StatusBadRequest
+				if errors.Is(err, untracked) {
+					status = http.StatusConflict
+				}
+				return nil, companionClipRefuse(status, "invalid clip or blend closure for %s: %s", v2.key, err)
+			}
+		}
 	}
 	return next, nil
 }

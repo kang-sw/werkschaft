@@ -149,7 +149,7 @@ func resolveCompanionClipV2(ref string, v2 func(string) bool, std map[string][]b
 	return source, err
 }
 
-func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]byte, read func(string, int) ([]byte, error)) {
+func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]byte, read func(string, int) ([]byte, error)) map[string]error {
 	cat := &pack.catalog.v2
 	warn := companionClipWarnings{list: pack.info.ClipWarnings}
 	cat.deps = map[string][]string{}
@@ -157,6 +157,7 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 		cat.digests = map[string][sha256.Size]byte{}
 	}
 	budget = min(budget, companionVrmPackCap)
+	failed := map[string]error{}
 
 	load := func(entry *companionClipEntry) {
 		pending := 0
@@ -180,6 +181,7 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 			})
 		})
 		if err != nil {
+			failed[entry.File] = err
 			warn.add("%s: %s; clip disabled", entry.File, err)
 			return
 		}
@@ -213,9 +215,25 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 		}
 	}
 	pack.info.ClipWarnings = warn.list
-	if len(cat.deps) > 0 {
-		pack.info.Rev = companionPackRevision(pack.manifest, pack.files, pack.assets, pack.clips)
+	// Include the digests of rejected catalog files so repairing one also
+	// requires a revision that covered the exact rejected bytes.
+	revisionFiles := pack.clips
+	rejected := map[string][]byte{}
+	for file, digest := range cat.digests {
+		base := strings.TrimPrefix(file, companionClipsV2DirName+"/")
+		key := strings.TrimSuffix(base, companionClipV2Ext)
+		if pack.clips[file] == nil && cat.declared[key] {
+			rejected[file+".rejected-sha256"] = digest[:]
+		}
 	}
+	if len(rejected) > 0 {
+		for name, data := range pack.clips {
+			rejected[name] = data
+		}
+		revisionFiles = rejected
+	}
+	pack.info.Rev = companionPackRevision(pack.manifest, pack.files, pack.assets, revisionFiles)
+	return failed
 }
 
 // Scan the v2 directory once per load. Only catalog roots and their reachable
