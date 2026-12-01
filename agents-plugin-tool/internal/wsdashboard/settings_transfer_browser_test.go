@@ -121,10 +121,13 @@ func TestSettingsTransferUIBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for !d.Index().Loaded() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	wstestutil.Wait(t, "isolated dashboard index to load", func() (bool, string) {
+		loaded := d.Index().Loaded()
+		if loaded {
+			return true, "loaded"
+		}
+		return false, "still loading"
+	})
 	if !d.Index().Loaded() {
 		t.Fatal("isolated dashboard index did not load")
 	}
