@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ce18389127422cdd
 sage-review-completeness-reviewed: ce18389127422cdd
+completed: 2026-12-01
 ---
 
 # Two-Stage Worker Supervisor (Small Triage to Medium Alert)
@@ -443,7 +444,7 @@ escalation pipeline inside `internal/wsagent`:
    satisfying or releasing the collection. Stage targets resolve through the
    packaged roles to `claude.small` / `claude.medium`.
 
-#### Result (2026-12-01) - Phase 1
+### Result (c7eb13289) - 2026-12-01
 
 - **Core:** `internal/wsagent/supervisor.go` holds the loop and the pipeline.
   - The loop is a 5-minute ticker. It does a pure RAM clock check per
@@ -538,7 +539,7 @@ Depends on Phase 1 (the setter, predicate, role resources, and guard).
    Verification `-run` filters select it. Verify `GOOS=windows go vet` across
    `agents-plugin-tool`.
 
-#### Result (2026-12-01) - Phase 2
+### Result (a50f946fe) - 2026-12-01
 
 - **Toggle key shape (deviation recorded):** the toggle is the
   harness-bucketed key `agent.worker_supervisor`.
