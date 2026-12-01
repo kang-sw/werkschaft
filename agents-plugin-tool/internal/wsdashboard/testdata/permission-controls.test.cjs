@@ -617,7 +617,8 @@ console.log('permission control cases passed');
     for (const outcome of ['cancel', 'stale', 'accept', 'no-background']) {
       const w = world(), prompts = [];
       const m = menu(w, { ...state, background_tasks: outcome === 'no-background' ? 0 : 2 });
-      const button = m.p.el.find(n => n.tag === 'button' && n.textContent.startsWith('js.lead.' + action));
+      // A row menu places the session controls (p.life) in its own column.
+      const button = m.p.life.find(n => n.tag === 'button' && n.textContent.startsWith('js.lead.' + action));
       w.ctx.railPopBtn = () => opener;
       w.ctx.railPopClose = () => {
         if (!w.ctx.rp.P) return;

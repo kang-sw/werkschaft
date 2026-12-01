@@ -129,7 +129,7 @@ async function settleNoAutoRename(page, id) {
           status: 200, json: { id: 'plainrow', can_control: true, process: true, safe_stop: true }
         }));
         await openMenu(page, 'plainrow');
-        await checkStaleSafeStop(page, page.locator(menu + ' .rmsess .spact[data-safe]'));
+        await checkStaleSafeStop(page, page.locator(menu + ' .lmenu-life .spact[data-safe]'));
         await page.unroute('**/agents/plainrow');
       }
       assert.equal(await page.locator('#r-rail button.star').count(), 0, 'no inline favorite button');
