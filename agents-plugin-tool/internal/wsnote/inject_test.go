@@ -443,3 +443,41 @@ func TestComputeDegradesToMachineOnlyWithEmptyRoot(t *testing.T) {
 		t.Fatalf("Compute with empty root = %q, want machine note still rendered", got)
 	}
 }
+
+func TestComputeMarksExposedNotesWithWorkersTag(t *testing.T) {
+	opts := isolatedNoteEnv(t)
+	machinePath, err := MachinePath(opts)
+	if err != nil {
+		t.Fatalf("MachinePath: %v", err)
+	}
+	if err := Write(machinePath, []Record{
+		{Key: "m.exposed", Value: "rule", Priority: 1, WrittenAt: "t", ExposeToWorkers: true},
+		{Key: "m.lead", Value: "private", Priority: 0, WrittenAt: "t"},
+	}); err != nil {
+		t.Fatalf("Write machine: %v", err)
+	}
+	root := initGitFixture(t)
+	clonePath, err := ClonePath(root)
+	if err != nil {
+		t.Fatalf("ClonePath: %v", err)
+	}
+	if err := Write(clonePath, []Record{
+		{Key: "c.body", Value: "clone-body", Priority: 3, WrittenAt: "t", ExposeToWorkers: true},
+		{Key: "c.keyonly.exposed", Value: "clone-ko", Priority: 2, WrittenAt: "t", ExposeToWorkers: true},
+		{Key: "c.keyonly.lead", Value: "clone-ko-lead", Priority: 1, WrittenAt: "t"},
+	}); err != nil {
+		t.Fatalf("Write clone: %v", err)
+	}
+
+	got := Compute(root, opts, 1, 2).Text
+	for _, want := range []string{
+		"- [machine] [workers] m.exposed (priority 1, t): rule\n",
+		"- [machine] m.lead (priority 0, t): private\n",
+		"- [clone] [workers] c.body (priority 3, t): clone-body\n",
+		"Key only (note.query for the body): [clone] [workers] c.keyonly.exposed, [clone] c.keyonly.lead\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Compute missing %q in:\n%s", want, got)
+		}
+	}
+}

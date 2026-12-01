@@ -136,12 +136,12 @@ func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLi
 	var sb strings.Builder
 	sb.WriteString("# Notes\n")
 	for _, note := range append(append([]layeredRecord{}, machine...), withBody...) {
-		fmt.Fprintf(&sb, "- [%s] %s (priority %d, %s): %s\n", note.Layer, note.Key, note.Priority, note.WrittenAt, note.Value)
+		fmt.Fprintf(&sb, "- %s %s (priority %d, %s): %s\n", noteLayerTag(note.Layer, note.ExposeToWorkers), note.Key, note.Priority, note.WrittenAt, note.Value)
 	}
 	if len(keyOnly) > 0 {
 		keys := make([]string, 0, len(keyOnly))
 		for _, note := range keyOnly {
-			keys = append(keys, fmt.Sprintf("[%s] %s", note.Layer, note.Key))
+			keys = append(keys, fmt.Sprintf("%s %s", noteLayerTag(note.Layer, note.ExposeToWorkers), note.Key))
 		}
 		fmt.Fprintf(&sb, "Key only (note.query for the body): %s\n", strings.Join(keys, ", "))
 	}
@@ -159,4 +159,11 @@ func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLi
 	sb.WriteString("_Post-it reminders, higher priority number first: erase stale ones immediately with `note.erase`._\n")
 	block.Text = strings.TrimRight(sb.String(), "\n")
 	return block
+}
+
+func noteLayerTag(layer Layer, exposeToWorkers bool) string {
+	if exposeToWorkers {
+		return fmt.Sprintf("[%s] [workers]", layer)
+	}
+	return fmt.Sprintf("[%s]", layer)
 }
