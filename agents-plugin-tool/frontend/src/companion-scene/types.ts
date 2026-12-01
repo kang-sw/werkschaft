@@ -56,6 +56,7 @@ export interface EngineApi {
   releaseRenderTarget(target: RenderTarget): void;
   renderTo(target: RenderTarget | null, scene: Scene, camera: PerspectiveCamera, clear?: boolean): void;
   createResources: typeof import("./resources.ts").createResources;
+  sceneResources: typeof import("./resources.ts").sceneResources;
   disposeObject: typeof import("./resources.ts").disposeObject;
   yieldBuild: typeof import("./resources.ts").yieldBuild;
 }

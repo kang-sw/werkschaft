@@ -24,7 +24,7 @@ function fixture(t: test.TestContext) {
     getBoundingClientRect() { return {width:240,height:280,top:0,bottom:280,left:0}; }
   }
   const doc=new Doc(), bay=new Element(), canvas=new Element(), list=new Element();
-  let open=true, idle=false, sceneDisposals=0;
+  let open=true, idle=false, sceneDisposals=0, importError: Error | null=null;
   const lighting: (SceneLightingSnapshot | null)[]=[], fallbacks: boolean[]=[], signals: AbortSignal[]=[];
   const imports: string[]=[], updates: number[]=[];
   let intersection: ((entries: {target: Element; isIntersecting: boolean}[]) => void) | undefined;
@@ -56,7 +56,7 @@ function fixture(t: test.TestContext) {
     bay:bay as unknown as HTMLElement, canvas:canvas as unknown as HTMLCanvasElement,
     THREE:gl.THREE,isIdle:() => idle,activity:() => { idle=false; },
     fallback:v => fallbacks.push(v),onLighting:s => lighting.push(s),
-    loadScene:async id => { imports.push(id); return {createScene:ctx => { signals.push(ctx.signal); return create(ctx,id); }}; },
+    loadScene:async id => { imports.push(id); if (importError) throw importError; return {createScene:ctx => { signals.push(ctx.signal); return create(ctx,id); }}; },
   };
   const handle=mount(opts,{scene:"colosseum",tod:"day",quality:"balanced"});
   handle.bind(list as unknown as HTMLElement);
@@ -65,6 +65,7 @@ function fixture(t: test.TestContext) {
     handle,clock,gl,doc,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
     get sceneDisposals() { return sceneDisposals; },
     setCreate(f: typeof create) { create=f; },
+    failImport(error: Error | null) { importError=error; },
     hide(v: boolean) { doc.hidden=v; doc.dispatchEvent(new Event("visibilitychange")); },
     idle(v: boolean) { idle=v; handle.wake(); },
     intersect(v: boolean) { intersection?.([{target:bay,isIntersecting:v}]); },
@@ -122,5 +123,60 @@ test("rapid scene switches abort stale async builds and dispose results that fin
   assert.equal(f.handle.debugState().scene,"colosseum");
   f.handle.dispose();
   assert.equal(f.sceneDisposals,3);
+  for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
+});
+test("a quality change during a pending build aborts it and restarts at the new quality", async t => {
+  const f=fixture(t); await flush();
+  const qualities: string[]=[]; let resolve!: (v: SceneInstance) => void, stale: SceneInstance | undefined;
+  f.setCreate((ctx,id) => {
+    qualities.push(ctx.quality);
+    if (qualities.length===1) { stale=f.makeScene(ctx,id); return new Promise(r => { resolve=r; }); }
+    return Promise.resolve(f.makeScene(ctx,id));
+  });
+  f.handle.setPreset("moraine"); await flush();
+  const superseded=f.signals.at(-1)!; assert.equal(f.handle.debugState().ready,false);
+  f.handle.setOptions({quality:"high"}); await flush();
+  assert.equal(superseded.aborted,true); assert.deepEqual(qualities,["balanced","high"]);
+  assert.equal(f.handle.debugState().ready,true); assert.equal(f.handle.debugState().quality,"high");
+  const live=f.sceneDisposals;
+  resolve(stale!); await flush();
+  assert.equal(f.sceneDisposals,live+1,"the superseded build is disposed, not adopted");
+  assert.equal(f.handle.debugState().ready,true);
+  f.handle.dispose();
+  for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
+});
+test("a render failure falls back, stops scheduling, and a later preset recovers", async t => {
+  const warn=t.mock.method(console,"warn",() => {});
+  const f=fixture(t); await flush();
+  f.setCreate((ctx,id) => {
+    const s=f.makeScene(ctx,id); s.update=() => { throw new Error("boom"); }; return Promise.resolve(s);
+  });
+  f.handle.setPreset("moraine"); await flush();
+  assert.equal(f.fallbacks.at(-1),true); assert.equal(f.lighting.at(-1),null);
+  assert.equal(f.clock.pending,0); assert.equal(warn.mock.callCount(),1);
+  const frames=f.handle.debugState().frames; f.clock.advance(5000);
+  assert.equal(f.handle.debugState().frames,frames);
+  f.setCreate((ctx,id) => Promise.resolve(f.makeScene(ctx,id)));
+  f.handle.setPreset("colosseum"); await flush(); f.clock.advance(1000);
+  assert.equal(f.fallbacks.at(-1),false); assert.ok(f.handle.debugState().frames>frames);
+  f.handle.dispose();
+  for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
+});
+test("module import and scene factory failures fall back without wedging the controller", async t => {
+  const warn=t.mock.method(console,"warn",() => {});
+  const f=fixture(t); await flush();
+  const before=f.sceneDisposals;
+  f.failImport(new Error("chunk 404"));
+  f.handle.setPreset("moraine"); await flush();
+  assert.equal(f.sceneDisposals,before+1,"the outgoing scene is released"); assert.equal(f.handle.debugState().ready,false);
+  assert.equal(f.fallbacks.at(-1),true); assert.equal(f.lighting.at(-1),null); assert.equal(f.clock.pending,0);
+  f.failImport(null); f.setCreate(() => Promise.reject(new Error("factory")));
+  f.handle.setPreset("colosseum"); await flush();
+  assert.equal(f.handle.debugState().ready,false); assert.equal(f.fallbacks.at(-1),true);
+  assert.equal(warn.mock.callCount(),2);
+  f.setCreate((ctx,id) => Promise.resolve(f.makeScene(ctx,id)));
+  f.handle.setPreset("moraine"); await flush(); f.clock.advance(1000);
+  assert.equal(f.handle.debugState().ready,true); assert.equal(f.fallbacks.at(-1),false);
+  f.handle.dispose();
   for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
 });

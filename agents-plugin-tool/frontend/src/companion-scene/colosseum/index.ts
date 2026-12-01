@@ -3,11 +3,10 @@ import type { TodPresets } from "../tod.ts";
 import { createAmphitheatre } from "./amphitheatre.ts";
 import { createCityscape } from "./cityscape.ts";
 import { createElevator } from "./elevator.ts";
-import { sceneResources } from "./allocations.ts";
 
 export async function createScene({ THREE: runtime, engineApi, signal }: SceneContext): Promise<SceneInstance> {
   signal.throwIfAborted();
-  const resources = sceneResources(runtime, engineApi);
+  const resources = engineApi.sceneResources(runtime);
   const { THREE } = resources;
   const scene = new THREE.Scene();
   scene.name = "colosseum";

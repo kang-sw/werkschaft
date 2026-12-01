@@ -3,7 +3,6 @@ import test from "node:test";
 import { createScene } from "../../companion-scene-moraine.ts";
 import { createShaders } from "./shaders.ts";
 import { createWater } from "./water.ts";
-import { sceneResources } from "./allocations.ts";
 import { fakeThree } from "../test-support.ts";
 import { createEngine } from "../engine.ts";
 import * as glsl from "../glsl.ts";
@@ -11,7 +10,7 @@ import * as geom from "../geom.ts";
 import * as sky from "../sky.ts";
 import * as particles from "../particles.ts";
 import * as tod from "../tod.ts";
-import { createResources, disposeObject } from "../resources.ts";
+import { createResources, sceneResources, disposeObject } from "../resources.ts";
 import { reflectionSize } from "../quality.ts";
 import type { BeforeRender, EngineApi, Quality } from "../types.ts";
 import type { ShaderMaterial } from "../three-types.ts";
@@ -32,7 +31,7 @@ function fixture(t: test.TestContext, quality: Quality = "balanced", float = tru
     else Reflect.deleteProperty(globalThis, "document");
   });
   const api: EngineApi = {
-    ...engine, glsl, geom, sky, particles, tod, reflectionSize, createResources, disposeObject,
+    ...engine, glsl, geom, sky, particles, tod, reflectionSize, createResources, sceneResources, disposeObject,
     get hdr() { return engine.hdr; },
     async yieldBuild(s) { yields++; s.throwIfAborted(); await onYield(); s.throwIfAborted(); },
   };
@@ -102,7 +101,7 @@ test("Moraine retains dock framing, terrain sun occlusion and lantern; disposal 
 });
 
 for (const quality of ["low", "balanced", "high"] as const) test(quality + " reflection obeys half-resolution caps, resizes only on demand and frees its target", t => {
-  const f = fixture(t, quality), resources = sceneResources(f.THREE, f.api), T = resources.THREE;
+  const f = fixture(t, quality), resources = sceneResources(f.THREE), T = resources.THREE;
   const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), quality);
   const material = scene.children[0]!.material as ShaderMaterial;
   const camera = new T.PerspectiveCamera(); camera.position.y = 20;
@@ -149,7 +148,7 @@ for (const quality of ["low", "balanced", "high"] as const) test(quality + " ref
 });
 
 test("reflection restores water, clip uniform and renderer state even if the reflection draw throws", t => {
-  const f = fixture(t), resources = sceneResources(f.THREE, f.api), T = resources.THREE;
+  const f = fixture(t), resources = sceneResources(f.THREE), T = resources.THREE;
   const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), "balanced");
   t.after(() => { water.dispose(); resources.dispose(); });
   const renderer = f.api.renderer, previous = f.engine.createRenderTarget(4, 4);
@@ -174,7 +173,7 @@ test("reflection restores water, clip uniform and renderer state even if the ref
 });
 
 test("missing float color buffers keep glacial water without allocating a reflection", t => {
-  const f = fixture(t, "high", false), resources = sceneResources(f.THREE, f.api);
+  const f = fixture(t, "high", false), resources = sceneResources(f.THREE);
   const water = createWater(resources.THREE, f.api, new f.THREE.Scene(), createShaders(f.api), "high");
   water.dispose(); resources.dispose();
   assert.equal(f.allocations().filter(r => r.kind === "target").length, 0);

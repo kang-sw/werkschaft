@@ -195,6 +195,32 @@ func TestCompanionStudioUnpackConcurrentUninstall(t *testing.T) {
 	}
 }
 
+func TestCompanionStudioUnpackUninstallAfterObservedOverwrite(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	companionStudioWriteClip(t, f, "nod", "invalid")
+	_ = f.rev(t)
+	var published, renames int
+	f.d.companionPacks.trace = func(op string) {
+		if op != "publish" {
+			return
+		}
+		published++
+		// The uninstall lands after the observation published its snapshot and
+		// before the handler reloads the pack; no other lock holder can race it.
+		f.d.companionPacks.active.Store(&companionSnapshot{byID: map[string]*companionPack{}})
+	}
+	f.d.companionPacks.fault = func(op, name string) error { renames++; return nil }
+	t.Cleanup(func() { f.d.companionPacks.trace, f.d.companionPacks.fault = nil, nil })
+	// Without the guard the nil pack is dereferenced for its revision and panics.
+	w := f.author("POST", companionPacksRoute+"/studio/clips-v2/unpack", "", []byte(`{"refs":["std:motion/nod"],"overwrite":true}`))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "disappeared") {
+		t.Fatalf("uninstall after observation: %d %s", w.Code, w.Body)
+	}
+	if published != 1 || renames != 0 {
+		t.Fatalf("observation published %d times, transaction file operations %d", published, renames)
+	}
+}
+
 func TestCompanionStudioUnpackRequestAndDerivedMetadata(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	for _, body := range []string{`{}`, `{"refs":["std:motion/nope"]}`, `{"refs":["../x"]}`, `{"all":true,"refs":["std:motion/nod"]}`} {
