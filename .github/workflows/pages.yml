@@ -12,7 +12,7 @@ name: Werkschaft site (GitHub Pages)
 #
 # - push to main (site paths): redeploy the site.
 # - push of a stable tag: refresh the changelog right away; release-data.js
-#   keeps the previous release until the new one has all its assets.
+#   uses GitHub Latest, with unavailable formats disabled until uploaded.
 # - workflow_run / release: refresh release-data.js once assets exist.
 # Canary/prerelease tags (vX.Y.Z-canary.N) never deploy.
 on:
@@ -23,6 +23,7 @@ on:
       - "site/**"
       - "scripts/build-werkschaft-changelog.mjs"
       - "scripts/build-werkschaft-release-data.mjs"
+      - "scripts/test-werkschaft-release-data.mjs"
       - ".github/workflows/pages.yml"
     tags:
       - "v*"
@@ -46,8 +47,8 @@ jobs:
   build:
     name: Build site
     # Skip prereleases/drafts, canary or non-v tags, and failed or non-tag
-    # release-workflow runs. The release-data generator separately refuses
-    # incomplete releases.
+    # release-workflow runs. The generator uses one published Latest snapshot
+    # and records partial availability without retaining an obsolete version.
     if: >-
       (github.event_name != 'release'
         || (!github.event.release.prerelease
@@ -91,6 +92,9 @@ jobs:
             args+=(--tag "$RELEASE_TAG")
           fi
           node scripts/build-werkschaft-release-data.mjs "${args[@]}"
+
+      - name: Test the release data and download contracts
+        run: node --test scripts/test-werkschaft-release-data.mjs
 
       - name: Syntax-check the site scripts
         run: |

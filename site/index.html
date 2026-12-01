@@ -104,8 +104,8 @@
           <div class="cta">
             <a class="btn btn-primary btn-lg" id="hero-cta" href="#download">
               <svg class="ic" aria-hidden="true"><use href="#i-dl"/></svg>
-              <span id="hero-cta-t">Download for macOS</span>
-              <span class="cta-ver" id="hero-ver">v0.53.2</span>
+              <span id="hero-cta-t">Choose a desktop download</span>
+              <span class="cta-ver" id="hero-ver">Latest release</span>
             </a>
             <a class="btn btn-soft btn-lg" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
               <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg>
@@ -350,7 +350,7 @@
     <div class="dl-head">
       <div class="dl-head-l">
         <h2 class="sec-h" id="dl-h" data-i18n="dl.title">Download</h2>
-        <span class="dl-meta-line"><span class="dl-meta-ver">v0.53.2</span><span class="dl-meta-sep" aria-hidden="true">·</span><span data-i18n="dl.badge">Apache-2.0 · Local-only</span></span>
+        <span class="dl-meta-line"><span class="dl-meta-ver">Latest release</span><span class="dl-meta-sep" aria-hidden="true">·</span><span data-i18n="dl.badge">Apache-2.0 · Local-only</span></span>
       </div>
       <div class="dl-os-tabs" role="tablist" data-i18n-aria="dl.os.aria" aria-label="Operating system">
         <button type="button" class="dl-os-tab" id="dl-tab-mac" role="tab" data-os="mac" aria-selected="true" aria-controls="dl-panel-mac">
@@ -371,7 +371,16 @@
       </div>
     </div>
 
-    <div class="dl-stage" id="dl-stage"></div>
+    <div class="dl-stage" id="dl-stage">
+      <div class="dl-card">
+        <h3>Desktop downloads</h3>
+        <p class="dl-trust-p">Choose Windows x64 setup (recommended), or MSI and portable ZIP alternatives. macOS Apple Silicon uses DMG; Linux x64 uses AppImage. Check GitHub Latest for the formats published in that release.</p>
+        <div class="dl-actions">
+          <a class="btn btn-primary" href="https://github.com/kang-sw/werkschaft/releases/latest">View available desktop downloads</a>
+        </div>
+        <p class="dl-trust-p">Windows builds are unsigned and macOS builds are unsigned and not notarized. SmartScreen or Gatekeeper may warn. Compare the SHA-256 digest on the release page before opening a download.</p>
+      </div>
+    </div>
 
     <div class="dl-prereq" role="region" data-i18n-aria="dl.pre.aria" aria-label="Prerequisites and included components">
       <div class="dl-pre-col">
@@ -404,9 +413,9 @@
       <button type="button" class="dl-pol-btn" id="dl-pol-btn" aria-expanded="false" aria-controls="dl-pol-body">
         <span class="dl-pol-left">
           <svg class="dl-pol-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></svg>
-          <span class="dl-pol-title" data-i18n="dl.pol.t">Signing &amp; Security Policy</span>
+          <span class="dl-pol-title" data-i18n="dl.pol.t">Code Signing Policy</span>
           <span class="dl-pol-summary">
-            <span data-i18n="dl.pol.s1">SignPath.io (Windows)</span>
+            <span data-i18n="dl.pol.s1">Unsigned (Windows)</span>
             <span data-i18n="dl.pol.s2">Unsigned + SHA-256 (macOS)</span>
             <span data-i18n="dl.pol.s3">Local-only runtime</span>
           </span>
@@ -421,9 +430,9 @@
           <div class="dl-pol-col">
             <h4 data-i18n="dl.pol.c1.t">Code Signing Policy</h4>
             <ul class="dl-pol-list">
-              <li data-i18n="dl.pol.c1.b1">Windows: Installers are currently published unsigned while SignPath Foundation OSS enrollment (free code signing via SignPath.io) is in progress; releases are built in GitHub Actions from tagged commits and approved by @kang-sw.</li>
-              <li data-i18n="dl.pol.c1.b2">macOS: Unsigned until Apple Developer ID notarization; verify SHA-256 and clear quarantine via xattr or System Settings.</li>
-              <li data-i18n="dl.pol.c1.b3">Linux: Native ws-mcp binaries built from release tags in GitHub Actions, published with SHA256SUMS.</li>
+              <li data-i18n="dl.pol.c1.b1">Windows builds are unsigned while SignPath Foundation enrollment is pending. SmartScreen may warn; verify SHA-256 before running.</li>
+              <li data-i18n="dl.pol.c1.b2">macOS builds are unsigned and not notarized. After verifying the digest, use Privacy &amp; Security → Open Anyway if Gatekeeper blocks the app.</li>
+              <li data-i18n="dl.pol.c1.b3">Linux uses AppImage. SHA-256 digests and updater Minisign signatures verify integrity; they are distinct from platform code signing.</li>
             </ul>
           </div>
           <div class="dl-pol-col">
@@ -473,7 +482,7 @@
       <h3 class="ft-h" data-i18n="ft.c3">Trust &amp; Architecture</h3>
       <ul class="ft-list ft-trust">
         <li data-i18n="ft.c3.t1">Local-first (zero telemetry)</li>
-        <li><a href="#security" data-i18n="ft.c3.t2">SignPath OSS (Windows)</a></li>
+        <li><a href="#security" data-i18n="ft.c3.t2">Code Signing Policy</a></li>
         <li><a href="#security" data-i18n="ft.c3.t3">Open-source transparency</a></li>
       </ul>
     </div>

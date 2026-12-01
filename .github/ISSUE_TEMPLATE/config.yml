@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/kang-sw/werkschaft/security/advisories/new
+    about: Follow SECURITY.md for private vulnerability reporting.

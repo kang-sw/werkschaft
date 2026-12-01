@@ -303,3 +303,10 @@
   .dl-pol-btn { padding:12px 14px; }
   .dl-pol-body { padding:0 14px 16px; }
 }
+
+/* Published formats without an asset remain visible and inert. */
+.dl-actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:center; }
+.dl-actions .btn[disabled] { opacity:.55; cursor:not-allowed; }
+.dl-sha-box summary { cursor:pointer; overflow-wrap:anywhere; }
+.dl-sha-box[open] > :not(summary) { margin-top:10px; }
+.dl-digest-v { white-space:normal; overflow-wrap:anywhere; }
