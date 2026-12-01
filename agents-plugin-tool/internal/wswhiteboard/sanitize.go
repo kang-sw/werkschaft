@@ -235,6 +235,20 @@ func (p *pageData) sanitizeElement(n *xhtml.Node) {
 // keepHTMLAttrs keeps n's global and allowed attributes, filters its style,
 // and hands the URL attributes of a link or an image to their resolvers.
 func (p *pageData) keepHTMLAttrs(n *xhtml.Node, name string, allowed map[string]bool) {
+	// Only the capture renderer can issue a marker with this render's nonce.
+	if name == "div" {
+		for _, a := range n.Attr {
+			if a.Namespace == "" && a.Key == trustAttr {
+				if _, ok := p.replyViewIndex(a.Val); ok {
+					n.Attr = []xhtml.Attribute{{Key: trustAttr, Val: a.Val}}
+					for n.FirstChild != nil {
+						n.RemoveChild(n.FirstChild)
+					}
+					return
+				}
+			}
+		}
+	}
 	var kept []xhtml.Attribute
 	urls := map[string]string{}
 	ref := -1

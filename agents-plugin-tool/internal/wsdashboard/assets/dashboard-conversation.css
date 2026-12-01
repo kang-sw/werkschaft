@@ -322,3 +322,8 @@ summary.conv-row:focus-visible, .conv-row a:focus-visible, .wbupdate :is(a, summ
 .wbupdate-row[data-wb-element]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 6px; }
 .wbupdate-log[data-wb-element]:focus-visible { outline-offset: -2px; }
 
+
+/* Sandboxed views occupy the reply's content width, including compact frames. */
+.msg.fromlead .doc-frame, .reply-batch .doc-frame {
+  display: block; width: 100%; max-width: 100%; min-width: 0; border: 0;
+}

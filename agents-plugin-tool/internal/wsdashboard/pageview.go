@@ -498,7 +498,7 @@ type ConversationView struct {
 	Sent []SentMark
 	// markdown renders a finished lead reply (replyRender.finished); an
 	// entry runs it only when the entry cache misses (renderEntries).
-	markdown func(string, string) template.HTML
+	markdown func(string, string, string, string) template.HTML
 }
 
 // SubagentCount is the running subagents of a session: Direct are its own

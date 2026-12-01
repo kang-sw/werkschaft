@@ -360,12 +360,7 @@
     if (m.row.parentNode) m.row.parentNode.removeChild(m.row);
     if (outboxRows) outboxRows.hidden = !outboxRows.firstChild;
   }
-  // outboxBubble is the held bubble the server will render, built from what
-  // was sent: the page's own origin and held labels (the first rendered
-  // ones), the text as typed, the image thumbnails, and the held bubble's
-  // steer and cancel buttons for the id its post returned (a send is never
-  // steered yet), which the conversation's click wiring handles as the
-  // server's.
+  // Build the held bubble from the accepted send.
   function outboxBubble(m) {
     var el = doc.createElement("div"), mh = doc.createElement("div"), bub = doc.createElement("div");
     var src = doc.querySelector("#convo .msg .src.wb"), tag = doc.querySelector("#r-convlive .heldtag:not(.steertag)");
@@ -880,13 +875,13 @@
       m.pics.forEach(function (p) { imgSeq = Math.max(imgSeq, p.n); });
       m.tfiles = (m.tfiles || []).map(loadDraftTextFile);
       if (typeof txtSeq === "number") m.tfiles.forEach(function (f) { txtSeq = Math.max(txtSeq, f.n); });
-      outbox.push({ recoveryID: m.id, recoveryState: m.state, body: m.body,
+      outbox.push({ id: m.entryID, recoveryID: m.id, recoveryState: m.state, body: m.body,
         pics: m.pics, tfiles: m.tfiles, back: m.back, own: [], user: lastUserEntry(), paused: true, row: outboxRow(m) });
     });
     showRecoveredDeliveries();
   }
   function showRecoveredDeliveries() {
-    var paused = outbox.filter(function (m) { return m.paused; });
+    var paused = outbox.filter(function (m) { return m.paused && !m.skewCancelling; });
     if (!recoveredRows && !paused.length) return;
     if (!recoveredRows) {
       var row = ctext.closest(".crow");
@@ -1096,15 +1091,27 @@
       saved.then(function (ok) { if (ok && !draftDetached) window.location.reload(); });
     }
   }
-  // outboxReturn takes unanswered sends out of the outbox and back into the
-  // composer, in order, ahead of what was typed since.
   function releaseTopics(m) {
     m.own.forEach(function (k) { if (!outbox.some(function (o) { return o.own.indexOf(k) >= 0; })) delete boardOwn[k]; });
   }
   function cancelSkewedTextFileEntry(m, id) {
     var originRid = typeof rid === "undefined" ? null : rid;
     var url = originRid === null ? "cancel" : "/s/" + originRid + "/cancel";
-    post(url, { id: id }, function () {
+    m.id = id;
+    m.skewCancelling = true;
+    m.paused = true;
+    m.recoveryState = "unknown";
+    saveDraft();
+    post(url, { id: id }, function (ok, res) {
+      m.skewCancelling = false;
+      if (!ok) {
+        outboxUnrow(m);
+        showRecoveredDeliveries();
+        saveDraft();
+        noteWarn(wsT("js.cancel.fail", res));
+        outboxPump();
+        return;
+      }
       if (outbox.indexOf(m) >= 0) outboxReturn([m]);
       noteWarn(wsT("js.textfile.skew.missing"));
       outboxPump();
@@ -1126,10 +1133,6 @@
     }));
     return Promise.resolve(saveDraft());
   }
-  // outboxCancel is an unanswered send's cancel: one not posted yet comes
-  // straight back into the composer; one whose post is out leaves its row
-  // and cancels on the daemon once the OK names its id (outboxAcked), or
-  // comes back with the failure if the post fails.
   function outboxCancel(m) {
     if (m.acked || m.cancel || outbox.indexOf(m) < 0) return;
     if (m.sent) { m.cancel = true; outboxUnrow(m); return; }

@@ -17,7 +17,8 @@ import (
 // replyRender renders lead replies as markdown: finished a reply entry,
 // streaming the reply still streaming.
 type replyRender struct {
-	finished, streaming func(string, string) template.HTML
+	finished  func(string, string, string, string) template.HTML
+	streaming func(string, string) template.HTML
 }
 
 // replyMarkdown renders lead replies under the served page's link rule
@@ -42,9 +43,9 @@ func replyRenderUnder(targets wswhiteboard.TextTargets) replyRender {
 	finished.Mermaid = true
 	finished.HTML = true
 	return replyRender{
-		finished: func(s, salt string) template.HTML {
+		finished: func(s, salt, viewKey, lang string) template.HTML {
 			t := finished
-			t.Salt = salt
+			t.Salt, t.ViewKey, t.Lang = salt, viewKey, lang
 			return wswhiteboard.RenderText(s, t)
 		},
 		streaming: func(s, salt string) template.HTML {

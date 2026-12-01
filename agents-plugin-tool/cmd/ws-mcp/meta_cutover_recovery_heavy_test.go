@@ -176,12 +176,28 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	childHeldID := childHeldSt.ID
+	oldPre.stop(t)
+
+	// Attach the parent before sending: only a parented worker persists an
+	// open child turn. Adding Parent after shutdown would leave TurnOpen
+	// false, so rejoin could mistake the gated process for a finished child.
+	childHeldRec, err := wsagent.ReadRecord(dir, childHeldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childHeldRec.Parent = &wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: heldLeadID}
+	writeLegacyAgentRecord(t, dir, childHeldRec)
+	writeLegacyFile(t, filepath.Join(wsdashboard.SessionDir(dir, childHeldID), "permission.json"), []byte(`{"permission_level":"workdir-write"}`+"\n"))
+	childHeldKey := childHeldRec.WSKey
+	oldPre = startCutoverDaemon(t, oldBin, env, dir, pinnedPreCutoverVersion, "--port", daemonPort)
+	preCookie = daemonCookie(t, oldPre.ep)
 	stCode, body = daemonJSON(t, oldPre.ep, preCookie, http.MethodPost, "/agents/"+childHeldID+"/send", map[string]any{"text": "WAIT_UNTIL_FILE:" + childGate})
 	if stCode != http.StatusOK {
 		t.Fatalf("send childHeld on oldPre: status=%d body=%s", stCode, body)
 	}
 	waitAgentState(t, oldPre.ep, preCookie, childHeldID, 15*time.Second, func(s wsagent.State) bool {
-		return s.Process && s.Status == wsagent.StatusRunning
+		rec, err := wsagent.ReadRecord(dir, childHeldID)
+		return s.Process && s.Status == wsagent.StatusRunning && err == nil && rec.TurnOpen
 	})
 	// The cutover must import a cursor created by the historical daemon.
 	// Without it the re-upgraded daemon's first scan can absorb the comment
@@ -191,16 +207,6 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		return err == nil
 	})
 	oldPre.stop(t)
-
-	// Mark childHeld as a parented child in its legacy agent.json (parent != nil)
-	// so cutover applies the child profile fence rather than the support closed_at fence.
-	childHeldRec, err := wsagent.ReadRecord(dir, childHeldID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	childHeldRec.Parent = &wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: heldLeadID}
-	writeLegacyAgentRecord(t, dir, childHeldRec)
-	childHeldKey := childHeldRec.WSKey
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	oldStamp := time.Now().Add(-wsdashboard.RegistryRetention - 48*time.Hour).UTC().Format(time.RFC3339)
@@ -317,7 +323,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		return s.Process
 	})
 	waitAgentState(t, newD1.ep, newCookie1, childHeldID, 10*time.Second, func(s wsagent.State) bool {
-		return s.Process
+		return s.Process && s.Status == wsagent.StatusRunning
 	})
 
 	// Confirm new daemon imported values cleanly.
@@ -427,7 +433,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		return s.Process
 	})
 	waitAgentState(t, oldPost.ep, oldCookie, childHeldID, 15*time.Second, func(s wsagent.State) bool {
-		return s.Process
+		return s.Process && s.Status == wsagent.StatusRunning
 	})
 	// Sending a turn to the ALREADY-HELD lead still works despite fenced permission.json!
 	if code, resp := daemonJSON(t, oldPost.ep, oldCookie, http.MethodPost, "/agents/"+heldLeadID+"/send", map[string]any{"text": "turn on held lead"}); code != http.StatusOK {

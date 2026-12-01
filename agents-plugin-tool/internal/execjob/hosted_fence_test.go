@@ -731,7 +731,7 @@ func TestHostedStartReservesTheIDsOfHoldersItStops(t *testing.T) {
 	prevKey := newExecKey
 	t.Cleanup(func() { newExecKey = prevKey })
 
-	fx := newFastRetireFixture(t, 10*time.Millisecond)
+	fx := newFastRetireFixture(t, 5*time.Second)
 	ended, _ := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
 	_ = fx.h.Close()
 	code := 0
@@ -743,7 +743,7 @@ func TestHostedStartReservesTheIDsOfHoldersItStops(t *testing.T) {
 	fx.holders.stopErr = errors.New("holder busy")
 	fx.holders.mu.Unlock()
 
-	fx.open(10 * time.Millisecond)
+	fx.open(5 * time.Second)
 	t.Cleanup(func() { fx.h.Close() })
 	draws := []string{"orphan-id", "fresh-id"}
 	newExecKey = func() (string, error) {

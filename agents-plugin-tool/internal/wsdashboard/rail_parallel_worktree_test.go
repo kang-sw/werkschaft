@@ -15,11 +15,11 @@ type ambientProbeAgentHost struct {
 	calls atomic.Int32
 }
 
-func (a *ambientProbeAgentHost) Handler() http.Handler              { return http.NotFoundHandler() }
+func (a *ambientProbeAgentHost) Handler() http.Handler               { return http.NotFoundHandler() }
 func (a *ambientProbeAgentHost) Start(func(replyID, project string)) {}
-func (a *ambientProbeAgentHost) InboxChanged(string)                {}
-func (a *ambientProbeAgentHost) Close()                             {}
-func (a *ambientProbeAgentHost) RefreshAmbient()                    { a.calls.Add(1) }
+func (a *ambientProbeAgentHost) InboxChanged(string)                 {}
+func (a *ambientProbeAgentHost) Close()                              {}
+func (a *ambientProbeAgentHost) RefreshAmbient()                     { a.calls.Add(1) }
 
 func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 	wsstate.ClearParallelWorktreeModeCache()
@@ -41,17 +41,25 @@ func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 	if code, _ := get(t, f.base+worktreeParallelModeRoute); code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET %s = %d, want 405", worktreeParallelModeRoute, code)
 	}
+	toggleBody := func(path string, enabled bool) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"path": path, "enabled": enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
 	for _, origin := range []string{"", "null", "http://evil.example"} {
-		if code, hdr, _ := postJSON(t, f.base+worktreeParallelModeRoute, origin, `{"path":"`+root+`","enabled":true}`); code != http.StatusForbidden {
+		if code, hdr, _ := postJSON(t, f.base+worktreeParallelModeRoute, origin, toggleBody(root, true)); code != http.StatusForbidden {
 			t.Fatalf("Origin %q = %d, want 403", origin, code)
 		} else {
 			assertNoCORS(t, hdr)
 		}
 	}
-	if code, _, _ := postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"relative","enabled":true}`); code != http.StatusBadRequest {
+	if code, _, _ := postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody("relative", true)); code != http.StatusBadRequest {
 		t.Fatalf("relative path = %d, want 400", code)
 	}
-	if code, _, _ := postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"`+filepath.Join(base, "unlisted")+`","enabled":true}`); code != http.StatusNotFound {
+	if code, _, _ := postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody(filepath.Join(base, "unlisted"), true)); code != http.StatusNotFound {
 		t.Fatalf("unknown worktree = %d, want 404", code)
 	}
 
@@ -67,7 +75,7 @@ func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 	if code, _, body := postJSON(t, f.base+workspaceAddRoute, f.base, pathBody(t, "path", plain)); code != http.StatusOK {
 		t.Fatalf("add plain = %d %s", code, body)
 	}
-	if code, _, body := postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"`+plain+`","enabled":true}`); code != http.StatusBadRequest {
+	if code, _, body := postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody(plain, true)); code != http.StatusBadRequest {
 		t.Fatalf("plain folder toggle = %d %s, want 400", code, body)
 	}
 
@@ -100,7 +108,7 @@ func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 
 	// Toggle root ON.
 	wakeBefore := brokerWakeCount(f.d)
-	code, _, raw := postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"`+root+`","enabled":true}`)
+	code, _, raw := postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody(root, true))
 	if code != http.StatusOK {
 		t.Fatalf("toggle ON = %d %s", code, raw)
 	}
@@ -151,7 +159,7 @@ func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 	}
 
 	// Toggle root OFF and confirm RefreshAmbient & SSE update.
-	code, _, raw = postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"`+root+`","enabled":false}`)
+	code, _, raw = postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody(root, false))
 	if code != http.StatusOK {
 		t.Fatalf("toggle OFF = %d %s", code, raw)
 	}

@@ -420,6 +420,7 @@ test('doc-frame posts wbDoc for Ctrl+Q/G/B/E and dashboard-frames routes them to
   const frameEl = { getAttribute: () => 'topic:body' };
   const hostCtx = vm.createContext({
     window: { addEventListener(kind, fn) { if (kind === 'message') msgHandler = fn; } },
+    convoFrame: () => false,
     docFrame: (src) => (src === frameWin ? frameEl : null),
     navigator: { userActivation: { isActive: true } },
     shHidden: false,

@@ -196,6 +196,7 @@
           var copy = oldIndex >= 0 ? prev.clones[oldIndex] : null;
           if (!copy) {
             copy = reply.cloneNode(true);
+            if (typeof convoFrameClone === "function") convoFrameClone(copy);
             copy.removeAttribute("data-entry");
             copy.removeAttribute("data-wb-folded");
             copy.setAttribute("data-wb-clone", "1");
