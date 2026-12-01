@@ -1,5 +1,7 @@
 ---
 title: "메인 화이트보드 단일 스크롤 컨트롤러(BoardScroll) 통합 및 업데이트 경계 안정화"
+sage-review-design: required
+sage-review-completeness: required
 ---
 
 # Main board single scroll controller and update-boundary stability
@@ -46,23 +48,20 @@ Confirmed causes:
 
 ### 1. Retain layout; evolve the existing owner
 
-Extend the existing classic-script `D/dashboard-board-gesture.js` into
-`createBoardScroll()` / one session-bound `BoardScroll` instance, exposed
-as `window.WsBoardScroll` for whiteboard integration. Keep its filename and
-ordered bundle slot; keep old gesture helpers as thin delegating adapters
-while callers are converted. No parallel gesture state, expected-write state,
-pin owner, or compensation timer may remain in those adapters.
+Extend classic-script `D/dashboard-board-gesture.js` into
+`createBoardScroll()` / one session-bound `BoardScroll`, exposed as
+`window.WsBoardScroll`. Keep its filename/bundle slot. Old gesture helpers
+delegate without separate gesture/expected-write state, pins or timers.
 
 The existing-fragment exception in `ai-docs/manuals/frontend-typescript.md`
 applies; independent new modules must use its TypeScript pipeline.
-Keep the classic load order (`P/pages.go:39-61`); the factory must be
-available before boot. Bind geometry-neutrally to the live `#bcol` **before
-the first `wbForm()`** on cold boot and warm session swap:
+Preserve classic load order (`P/pages.go:39-61`). Bind geometry-neutrally to
+`#bcol` **before the first `wbForm()`** on cold boot and warm swap:
 `D/dashboard-lifecycle.js:29-45` calls it at 34, before
-`boardRestoreReload()` at 44 reaches `anchorInit()`. History synchronously
-calls `kit.keep()` in `W/stream-navigation.js:281-294`; binding only in
-`D/dashboard-board-anchor.js:448-524` is too late. Anchor init subsequently
-measures/settles the already-bound owner; reset rebinds before history init.
+`boardRestoreReload()` at 44 reaches `anchorInit()`. Synchronous history
+`kit.keep()` (`W/stream-navigation.js:281-294`) precedes the old binding
+point (`D/dashboard-board-anchor.js:448-524`). Anchor init measures/settles
+the bound owner; reset rebinds before history init.
 
 Adoption is idempotent for an already-existing viewKit outer owner
 (`W/stream-view.js:296-348`): atomically install the controller facade,
@@ -83,12 +82,10 @@ board writers.
 
 ### 2. One outer write funnel, including aliases
 
-`BoardScroll.set(top, why, options?)` is the sole low-level owner of
-`#bcol.scrollTop`, `scrollTo`, smooth-scroll cancellation, and any
-navigation that would otherwise move `#bcol` through `scrollIntoView`.
-`why` identifies runway-shift, jump, landing-recheck, geometry, history,
-reveal, or cancel. `options.behavior` selects instant/smooth navigation;
-automatic compensation is instant.
+`BoardScroll.set(top, why, options?)` solely owns outer scrollTop/scrollTo,
+smooth cancellation and ancestor-moving scrollIntoView navigation.
+`why`: runway-shift, jump, landing-recheck, geometry, history, reveal or
+cancel. `options.behavior`: instant/smooth; compensation is instant.
 
 The seven required logical paths are:
 
@@ -151,9 +148,8 @@ native scroll listeners add no synchronous geometry reads.
 
 ### 3. Explicit state machine and one gesture guard
 
-Store state, intent epoch, held input, latest sampled top, anchor references,
-pending geometry and expected writes in the controller. Geometry transaction
-depth is orthogonal to navigation state; use these states:
+The controller holds state, intent epoch, held input, sampled top, anchors,
+dirty geometry and expected writes. Transaction depth is orthogonal:
 
 | State | Enter / exit | Permitted automatic action |
 | --- | --- | --- |
@@ -169,9 +165,8 @@ authorized only by the current held pointer/drag epoch and live edge intent
 displacement baseline, and cancel on drag end/lost capture. This exception
 does not authorize automatic geometry compensation during a drag.
 
-No FOLLOW-to-bottom behavior is added to the board. `WsBoardAnchor.restore()`
-remains non-pinning. The 1.5s limit bounds explicit landing assistance, not
-the lifetime of reading stability.
+No FOLLOW-to-bottom. `WsBoardAnchor.restore()` remains non-pinning.
+Only landing assistance expires at 1.5s; reading stability persists.
 
 Track wheel/touch momentum, pointer-held scrollbar drag, pointerup/cancel,
 touchend/cancel, key repeat/release, and blur/recovery. Scroll keys cover
@@ -190,34 +185,30 @@ is held; it cannot flush during a held drag or finish a newer jump. Quiet
 recovery covers missing scrollend, edge gestures with no offset change, lost
 pointer release, and blur. Stop all scheduling once clean.
 
-The guard applies at the controller's final write/geometry boundary,
-regardless of `scrollTick`, `forceFull`, mutation, RO, inset change or
-history source. Defer both signs of top rebase, recenter, runway shrink and
-automatic pin/history correction during GESTURING. Continue admitting keyed
-content and window slides with the current coordinate origin and cached
-heights; never drop a board update or leave a visible card unpositioned.
-Pending work stores dirty source/card keys and latest absolute height by
-node/revision, not stale closure deltas. On scrollend/quiet settle, preserve
-the reader's accumulated user displacement, resolve the latest live order
-and anchor, perform one correction, then shrink the runway and evict
-hysteresis bodies. This replaces the split queues at
-`D/dashboard-board-scroll.js:155-247` and
-`D/dashboard-board-free-canvas.js:566-594`. An explicit newer jump supersedes
-old navigation intent; all admitted content geometry still participates.
+Guard the final write/geometry boundary for every `scrollTick`, `forceFull`,
+mutation, RO, inset and history source. GESTURING defers both rebase signs,
+recenter, shrink and automatic pin/history correction. Admit keyed content
+and window slides using the current origin/cached heights; retain every
+update and position every visible card. Queue dirty source/card keys and
+latest absolute node/revision heights, never stale closure deltas.
+Scrollend/quiet settle preserves user displacement, resolves live order/
+anchor, corrects once, then shrinks/evicts hysteresis bodies. Replace queues
+at `D/dashboard-board-scroll.js:155-247` and
+`D/dashboard-board-free-canvas.js:566-594`. A newer jump supersedes navigation
+intent while retaining all admitted geometry.
 
 ### 4. One update transaction and one anchor-preserving settle
 
 Expose `beginUpdate(reason)`, `applyGeometryDelta(source, deltaOrAnchor)`
-and `commitUpdate(token)`. Tokens carry session/intent epoch and nesting;
-begin captures before the first DOM mutation; nested begins reuse that
-capture. Boot uses retained pre-mutation geometry without another forced layout. `commitUpdate(token)` closes that handle/depth synchronously, but
-depth zero only makes the batch eligible: it does not immediately measure or
-settle each call. Sequential non-nested updates before the scheduled frame
-join the same dirty batch and first pre-mutation anchor. One scheduled read/
-write pair settles that batch once after all balanced handles close.
-Handles apply/end at most once; use try/finally for errors/early returns.
-Reset/disposal invalidates tokens and callbacks; an intent change rebases
-against actual user displacement rather than applying stale destinations.
+and `commitUpdate(token)`. Tokens carry session/intent epochs and nesting.
+Begin captures before mutation; nested begins share that capture. Boot uses
+retained pre-mutation geometry without another forced layout. Commit closes
+handle/depth synchronously; depth zero only makes the batch eligible.
+Sequential non-nested updates before the frame share its dirty batch and
+first anchor. One scheduled read/write pair settles after all handles close.
+Handles apply/end once; use try/finally for errors/early returns.
+Reset/disposal invalidates tokens/callbacks; intent changes rebase against
+user displacement, never stale destinations.
 
 `applyGeometryDelta` marks affected cards or supplies an absolute measured
 height/anchor candidate with node/revision identity. Raw deltas require a
@@ -250,17 +241,14 @@ dock/undock, maximize/filter and reveal settlement, order is:
    notification for identical geometry is a no-op. GESTURING and JUMPING
    defer the corrective part with dirty work retained for their settle.
 
-Boot uses the real `D/dashboard-layout-phase.js:1-8,19-48` scheduler:
-it drains reads before final writes; work queued by a write waits another
-frame even under explicit flush. Therefore after synchronous DOM mutation,
-all boot probes run in its read phase, and final writes use measured drift
-plus projected controller geometry. No geometry read/readback, reentrant
-flush or second mandatory read/settle may occur inside that write callback.
-A later actual native/RO delivery may reconcile residual/clamping against
-the retained baseline, rather than scheduling a second boot layout.
-Preserve the single forced-layout flush and contiguous-read contract in
-`T/session-swap-layout.test.cjs:75-109` (assertion at 99).
-One batch means one resolved plan/correction, with no per-region layout,
+Boot follows `D/dashboard-layout-phase.js:1-8,19-48`: reads precede final
+writes; write-generated work waits another frame even under explicit flush.
+After synchronous mutation, probe in its read phase; final writes use measured
+drift plus projected geometry, with no geometry read/readback, reentrant flush
+or mandatory second settle. Later actual native/RO delivery may reconcile
+residual/clamping against the retained baseline. Preserve one forced-layout
+flush and contiguous reads (`T/session-swap-layout.test.cjs:75-109`,
+assertion at 99). One batch resolves/corrects once: no per-region layout,
 mandatory extra frame or idle rAF loop.
 
 For late work, `applyFrameHeights()` begins a controller transaction before
@@ -278,17 +266,14 @@ a new finite batch against the retained baseline.
 
 ### 5. History bridge, resilient anchors and late growth
 
-When `scrollerOf(node)` or `opt.scroller` resolves to the controller's
-`#bcol`, `viewKit` delegates keep/pin/place/jump to `BoardScroll`.
-`keep(capture:false)` stays read-only and returns exposure/scroller
-information. Its capture/commit handles join an existing outer transaction;
-they never apply an outer delta before layout. `owner()`, `own()`,
-`idle()` and `keeping()` reflect the controller rather than attaching a
-second `#bcol` input ledger. Sweeping transient history owners must never
-delete `bcol.wbScrollOwner` or restore its native anchoring. Ordinary inner
-topic/card bodies, gallery panes and standalone whiteboard/document pages
-keep the existing viewKit ownership when no matching BoardScroll exists.
-This choice preserves shared whiteboard use without a dashboard dependency
+When `scrollerOf(node)` or `opt.scroller` resolves to controlled `#bcol`,
+viewKit delegates keep/pin/place/jump to BoardScroll. Read-only
+`keep(capture:false)` returns exposure/scroller information; capture/commit
+handles join the outer transaction, never restoring before layout.
+`owner()`, `own()`, `idle()`, `keeping()` reflect that owner without another
+input ledger. Sweeps preserve `bcol.wbScrollOwner` and native-anchor exclusion.
+Inner topic/card bodies, gallery and standalone whiteboard/document pages
+retain viewKit ownership without a matching BoardScroll/dashboard dependency
 (`W/stream-view.js:107-186,296-348,607-651`).
 
 Capture fallback references and each one's own pre-mutation viewport offset:
@@ -301,7 +286,8 @@ Capture fallback references and each one's own pre-mutation viewport offset:
 4. Next surviving card in pre-update order, else previous; retain that
    neighbor's captured offset. Resolve neighbors by key, not node identity.
    If no captured eligible reference survives, release the stale pin and
-   deterministically land once on the first eligible post-update topic at
+   deterministically land once on the first eligible post-update board card
+   (topic or `.bcard[data-card]`, `D/dashboard-board-anchor.js:31-34`) at
    the normal top/rail inset. This also applies when distant, uncaptured
    **old evicted cards survive**: their freePos/freeLaidH were deleted
    (`D/dashboard-board-free-canvas.js:263-264`), so do not invent offsets
@@ -473,23 +459,17 @@ and read-only references are listed; only this ticket changes now.
 
 ### Phase 1: Single controller, write funnel and gesture safety
 
-Implement Decisions 1-3 and the ownership bridge portion of Decision 5.
-Evolve `dashboard-board-gesture.js`, bind through lifecycle **before wbForm**,
-and adopt/rebind idempotently on reset as Decision 1 specifies. Route both
-writer tables plus navigation, cancellation and history aliases through
-`BoardScroll`. Retain `WsBoardAnchor` and gesture helper callers as adapters; replace their
-duplicate ownership state. Give history handles a balanced basic controller
-begin/commit contract now, so there is no second outer writer while Phase 2
-expands transaction orchestration.
+Implement Decisions 1-3 and Decision 5's ownership bridge: early lifecycle
+binding/adoption/reset, both writer inventories, attribution/states and the
+common `forceFull` gesture guard. Retain `WsBoardAnchor`/gesture adapters.
+Provide balanced history begin/commit now; Phase 2 expands orchestration.
 
-Unify own-write attribution and explicit states. Fix the mutation-driven
-`forceFull` gesture bypass at the common geometry/write guard. Keep window
-hydration/coordinates current while corrections and shrink wait. Flush once
-on scrollend/280ms quiet, including zero-motion gestures and held-pointer
-recovery. Preserve immediate synchronous pin compensation outside gestures.
-Scope: gesture/virtual/free-canvas/scroll/anchor, lifecycle, whiteboard
-bridge, cards-toolbar/sheet/drag/mount, card-find and frames navigation.
-Extract toolbar ownership work into the controller to keep it <=41,298 B.
+Keep hydration/coordinates current while correction/shrink waits; flush once
+on scrollend/280ms quiet, including zero-motion/held-pointer recovery.
+Preserve synchronous pin compensation outside gestures.
+Scope: gesture/virtual/free-canvas/scroll/anchor, lifecycle, whiteboard bridge,
+cards-toolbar/sheet/drag/mount, card-find and frames navigation. Extract
+toolbar ownership into the controller to keep it <=41,298 B.
 
 Verification and exit criteria:
 
@@ -551,30 +531,24 @@ Depends on Phase 1. Implement Decisions 4-5 in board/staging/scroll/anchor/
 free-canvas/virtual/frames and W/stream-view, plus required mount/reveal
 callbacks. Preserve dashboard-stream receive/hold behavior and its size cap.
 
-Bracket DOM mutation before anchor capture is lost, bring nested history,
-hydration and frame replacement into the shared update, and remove
-pre-layout outer `kept.h.apply()`. Restore inner scrollers independently,
-then compose the projected canvas/anchor correction once. Coalesce frame
-reports and card RO by absolute measured state, keeping synchronous pre-paint
-compensation for actual RO drift and skipping duplicate follow-up rAF work.
-Use keyed replacement/neighbor fallback, retain a normal reading anchor
-beyond the old pin TTL, and cancel/rebase correctly on user takeover.
-Suspend/reset/dispose must leave no stale epoch work or observer retention.
+Capture before mutation; join nested history/hydration/frame replacement,
+remove pre-layout outer `kept.h.apply()`, restore inner scrollers separately,
+and compose one projected correction. Coalesce frame/RO absolute geometry;
+RO corrects before paint and its duplicate rAF is a no-op. Implement resilient
+fallback/post-TTL anchors and user takeover. Suspend/reset/dispose clears
+stale epoch work and observers.
 
 Verification and exit criteria:
 
-- Add bounded integration tests that execute real `swap("board")`,
-  `morphBoard`, `anchorSettle`, viewKit/history and frame/RO code together,
-  rather than stubbing away the ordering. Instrument capture, DOM writes,
-  layout/measure and actual outer writes. Verify capture-before-morph,
-  layout-before-outer-restore, independent inner restoration and <=1 outer
-  corrective write per batch, including nested history, sequential non-nested
-  commits in one frame and multiple region messages. Test real
-  `dashboard-layout-phase.js` with boot/warm lifecycle, preserving
-  `session-swap-layout.test.cjs`'s one-flush/contiguous-read layout count;
-  assert no final-write geometry reads or extra boot flush. Distinguish
-  depth-close from batch-settle and RO synchronous completion.
-  Duplicate notifications have zero additional correction.
+- Integrate real `swap("board")`, `morphBoard`, `anchorSettle`, viewKit/history
+  and frame/RO sources. Instrument capture, DOM/layout reads/writes and outer
+  writes: capture precedes morph, layout precedes outer restore, inner restore
+  stays independent, and nested history/sequential commits/multiple regions
+  yield <=1 correction per frame batch; duplicates yield zero. Use real
+  `dashboard-layout-phase.js` and boot/warm lifecycle to preserve
+  `session-swap-layout.test.cjs`'s one-flush/contiguous-read count, with no
+  final-write geometry reads/extra flush. Distinguish depth-close, batch-settle
+  and synchronous RO completion.
 - Exercise full and keyed board updates during wheel momentum at the first
   card boundary; accepted content/hashes and visible cards must survive
   deferral. Repeat with user movement between begin and commit, resize during
@@ -596,8 +570,9 @@ Verification and exit criteria:
   compensation. Remove the entire captured eligible neighborhood while only
   distant uncaptured evicted old cards survive; assert deterministic first
   eligible fresh landing, bounded hydration, no undefined/stale geometry or
-  repeated correction, and gesture-safe deferral. Also cover all-old-cards-
-  removed and empty-board behavior, plus docked/inner scroll restoration.
+  repeated correction, and gesture-safe deferral. Repeat on a widget-only
+  board: the first eligible `.bcard[data-card]` must become the fresh anchor.
+  Cover all-old-cards-removed, empty board and docked/inner scroll restoration.
 - Re-run BOTH complete Node globs with `env -u WS_PLAYWRIGHT_MODULE` using
   Phase 1's exact commands; all existing stability/perf contracts remain.
   Run
