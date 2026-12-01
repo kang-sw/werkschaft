@@ -166,9 +166,10 @@ func (ts *terminals) HolderEvent(id string, ev wsholder.Event) {
 // terminal holder gains its entry, and an entry whose holder is gone ends,
 // which closes its viewers.
 func (ts *terminals) sync() {
-	listing := ts.host.List()
 	var ended []*terminal
+	var exited []*terminal
 	ts.mu.Lock()
+	listing := ts.host.List()
 	seen := map[string]bool{}
 	for _, h := range listing.Holders {
 		seen[h.ID] = true
@@ -179,13 +180,16 @@ func (ts *terminals) sync() {
 				ts.plain[h.ID] = true
 				continue
 			}
-			t = &terminal{id: h.ID, meta: meta, started: h.StartedAt, host: ts.host, viewers: map[*termViewer]struct{}{}}
+			t = &terminal{id: h.ID, meta: meta, started: h.StartedAt, host: ts.host, viewers: map[*termViewer]struct{}{}, reapWake: make(chan struct{}, 1), registry: ts}
 			ts.byID[h.ID] = t
 		}
 		t.mu.Lock()
 		t.attached, t.safe = h.Attached, h.RestartSafe
 		if h.Child != nil && h.Child.State == "exited" && !t.exited {
 			t.exited, t.exitCode, t.signal = true, h.Child.ExitCode, h.Child.Signal
+		}
+		if t.exited {
+			exited = append(exited, t)
 		}
 		t.mu.Unlock()
 	}
@@ -203,6 +207,9 @@ func (ts *terminals) sync() {
 	ts.mu.Unlock()
 	for _, t := range ended {
 		t.end()
+	}
+	for _, t := range exited {
+		t.scheduleReap()
 	}
 }
 
@@ -273,12 +280,21 @@ func (ts *terminals) create(replyID, cwd string, shell terminalShell, rows, cols
 // close ends the terminal id and its shell through the holder manager. It
 // reports false for an id that names no terminal.
 func (ts *terminals) close(id string) (bool, error) {
-	if ts.get(id) == nil {
+	t := ts.get(id)
+	if t == nil {
 		return false, nil
 	}
-	err := ts.host.Stop(id)
-	if errors.Is(err, wsholder.ErrUnknownHolder) {
-		err = nil
+	t.mu.Lock()
+	t.closing = true
+	t.mu.Unlock()
+	t.wakeReap()
+	err := t.stop()
+	if err == nil {
+		t.end()
+	} else {
+		t.mu.Lock()
+		t.closing = false
+		t.mu.Unlock()
 	}
 	ts.sync()
 	if err == nil {
@@ -329,6 +345,12 @@ type terminal struct {
 	rows, cols int
 	active     *termViewer
 	ended      bool
+
+	registry                 *terminals
+	reapWake                 chan struct{}
+	reaping, reaped, closing bool
+	stopMu                   sync.Mutex
+	stopped                  bool // guarded by stopMu
 }
 
 func (t *terminal) info() TerminalInfo {
@@ -358,6 +380,7 @@ type termFrame struct {
 	Next     uint64 `json:"next,omitempty"`
 	Rows     int    `json:"rows,omitempty"`
 	Cols     int    `json:"cols,omitempty"`
+	Reaped   bool   `json:"reaped,omitempty"`
 }
 
 func (f termFrame) encode() []byte {
@@ -370,7 +393,15 @@ func (f termFrame) encode() []byte {
 // over.
 func (t *terminal) event(ev wsholder.Event) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	defer func() {
+		t.mu.Unlock()
+		if ev.Event == "exit" {
+			t.scheduleReap()
+		}
+	}()
+	if t.ended {
+		return
+	}
 	switch ev.Event {
 	case "output", "exit":
 		frame := termFrame{T: "out", Seq: ev.Seq, Data: ev.Data}
@@ -503,7 +534,7 @@ func (t *terminal) join(from uint64) *termViewer {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.ended {
+	if t.ended || t.reaped || t.closing {
 		return nil
 	}
 	hello := termFrame{T: "hello", State: "running", Next: t.head, Rows: t.rows, Cols: t.cols}
@@ -526,18 +557,24 @@ func (t *terminal) leave(v *termViewer) {
 	}
 	t.mu.Unlock()
 	v.drop()
+	t.wakeReap()
 }
 
 // end closes every viewer of a terminal whose holder is gone.
 func (t *terminal) end() {
 	t.mu.Lock()
+	if t.ended {
+		t.mu.Unlock()
+		return
+	}
 	t.ended = true
-	closed := termFrame{T: "closed"}.encode()
+	closed := termFrame{T: "closed", Reaped: t.reaped && !t.closing}.encode()
 	for v := range t.viewers {
 		v.push(closed)
 		v.finish()
 	}
 	t.mu.Unlock()
+	t.wakeReap()
 }
 
 // input writes a viewer's keystrokes to the shell and makes it the viewer
@@ -632,9 +669,10 @@ type termViewer struct {
 	// asked for the whole ring and has taken nothing yet. rows and cols are
 	// the size its card last fitted. All four are guarded by the terminal's
 	// lock.
-	next       uint64
-	fresh      bool
-	rows, cols int
+	exitWritten bool // guarded by the terminal lock
+	next        uint64
+	fresh       bool
+	rows, cols  int
 
 	mu    sync.Mutex
 	queue [][]byte
