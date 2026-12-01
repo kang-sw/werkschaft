@@ -55,18 +55,16 @@ func TestSessionPageRendersLiveRegions(t *testing.T) {
 	}
 }
 
-// TestSessionHeadLeadsWithTheProjectAndLightsTheHarnessBadge pins the top
-// bar's head: the project's folder name first, then the reply-id, then the
-// harness badge, which carries the process indicator; a page without a
-// harness keeps the bare stream dot alone.
-func TestSessionHeadLeadsWithTheProjectAndLightsTheHarnessBadge(t *testing.T) {
+// TestSessionHeadKeepsIdentityWithoutHarnessControls pins the project and
+// reply-id, harness metadata for consumers, and the independent stream dot.
+func TestSessionHeadKeepsIdentityWithoutHarnessControls(t *testing.T) {
 	f := startPageFixture(t)
 	_, page := get(t, f.base+"/s/livesession")
 	name := filepath.Base(f.project)
 	for _, head := range []string{
-		`<span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">` + name + `</span><span class="meta sname"`,
+		`<span class="tph tph-id" data-h="claude" data-process-running="1"><span class="tph-c"><span class="meta tph-r1">` + name + `</span><span class="meta sname"`,
 		`>livesession</button>`,
-		`<span class="sseq"> · #3</span></span></span></span><span class="tph tph-hs"><span class="hb" data-h="claude" aria-hidden="true"></span><span class="host sse" title="harness process running"><span class="dot"></span>claude</span></span><span class="tph tph-chips">`,
+		`<span class="sseq"> · #3</span></span></span></span><span class="tph tph-chips">`,
 	} {
 		if !strings.Contains(page, head) {
 			t.Errorf("session head lacks %q", head)
@@ -74,6 +72,12 @@ func TestSessionHeadLeadsWithTheProjectAndLightsTheHarnessBadge(t *testing.T) {
 	}
 	if !strings.Contains(page, `<span class="sse" id="sse" title="live updates"><span class="dot"></span></span>`) {
 		t.Errorf("session page lacks the bare stream dot")
+	}
+	head, _, _ := strings.Cut(page, `id="rail"`)
+	for _, removed := range []string{`class="tph tph-hs"`, `class="host sse`, `class="hosted"`, `class="chip pmhead`} {
+		if strings.Contains(head, removed) {
+			t.Errorf("session header retains %q", removed)
+		}
 	}
 	if strings.Contains(page, "sse-label") {
 		t.Errorf("session page still carries the stream indicator's text label")

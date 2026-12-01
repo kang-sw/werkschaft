@@ -6,6 +6,10 @@ import (
 )
 
 func TestBoardOverviewShortcutTargets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	_, js, found := strings.Cut(js, "  function overviewButton(d) {")
 	if !found {
@@ -60,5 +64,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestDashboardGlobalShortcuts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/global-shortcuts.test.cjs")
+	runNodeTestSuite(t, "testdata/companion-shortcut.test.cjs")
 }

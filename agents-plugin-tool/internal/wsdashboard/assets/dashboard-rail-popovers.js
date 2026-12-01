@@ -386,11 +386,10 @@
   function railPopBtn() {
     if (!rp.P) return null;
     if (rp.btn && rp.btn.isConnected) return rp.btn;
-    var r = region("rail"), h = region("head"), found = null;
+    var r = region("rail"), found = null;
     if (rp.kind === "settings") found = (botBarEl && botBarEl.querySelector(".settings-toggle")) || (railEl && railEl.querySelector(".settings-toggle"));
     else if (rp.kind === "usage") found = (botBarEl && botBarEl.querySelector(".usage-toggle")) || (topEl && topEl.querySelector(".usage-toggle"));
     else if (rp.kind === "holders") found = botBarEl && botBarEl.querySelector(".hd-trigger");
-    else if (rp.kind === "sess") found = h && h.querySelector(".host.hbtn");
     else if (rp.kind === "row" || rp.kind === "confirm") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
       found = row && row.querySelector(".rl");
@@ -1504,7 +1503,7 @@
       var t = e.target;
       if (rdrag || rdragged || !rp.P || !t || !t.closest) return;
       if (window.WsHoldConfirm && (window.WsHoldConfirm.isHolding() || window.WsHoldConfirm.wasJustCancelled())) return;
-      if (rp.P.el.contains(t) || t.closest(".radd, .rnew, .rfh, .hbtn, .usage-toggle, .settings-toggle, .hd-trigger, .pmdlg, .pmhead")) return;
+      if (rp.P.el.contains(t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .hd-trigger, .pmdlg")) return;
       railPopClose(false);
     }, true);
     // A press inside an iframe never reaches the listener above (the shell's

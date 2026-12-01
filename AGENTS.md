@@ -120,7 +120,8 @@ before release, not discovered there.
   with the new version restores it from retained raw or append-only data.
 - T3 old-version boundary: the old binary is blocked from running, connecting,
   reading, or writing the affected surface. Requires a minor bump and the
-  owner's explicit approval before the ticket settles it.
+  owner's explicit approval before the ticket settles it. Isolate T3 /
+  minor-bump work on `track/<minor>` (see `### Branch Policy`).
 - T4 unreadable history: the new binary cannot read old data. Never ship it;
   migration must lower the change to T3 or below.
 
@@ -146,6 +147,14 @@ release branch are costly. Land day-to-day work on `develop` or a feature/topic
 branch and push there, reserving `main` for release-worthy merges. Local commits
 on `main` are fine when a flow calls for them, but only push `main` when the
 merge is a release (or the user explicitly asks).
+
+Isolate work requiring a minor bump, such as a T3 compatibility boundary, on a
+dedicated `track/<minor>` branch (for example, `track/0.55`) so `develop` stays
+free for ongoing patch releases such as `0.54.x`; merge `track/<minor>` into
+`develop` only when advancing to that minor line, with owner approval. Keep
+`track/<minor>` distinct from the frozen `release/<version>` shipping branch.
+Push `develop` and `track/*` to `origin` immediately after landing commits or
+merges there; reserve `main` pushes for releases or explicit user request.
 
 ### Review Policy
 

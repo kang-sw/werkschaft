@@ -255,6 +255,20 @@ func gitWorktreeTools() []map[string]any {
 			},
 		},
 		{
+			"name":        "git.merge_plan",
+			"description": "Plan serial Git integration and independent conflict repairs from local branch snapshots. Read-only. Defaults to text; use format=json for full paths and snapshot OIDs.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"branches":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 32, "uniqueItems": true, "description": "Local source branch names."},
+					"target":         stringProperty("Local target branch. Defaults to the current branch."),
+					"check_overlaps": map[string]any{"type": "boolean", "default": true, "description": "Include automatically merged shared paths."},
+					"format":         map[string]any{"type": "string", "enum": []string{"text", "json"}, "default": "text"},
+				},
+				"required": []string{"branches"},
+			},
+		},
+		{
 			"name":        "git.merge",
 			"description": "Lead-only. Merge a local branch with --no-ff; needs a clean index, leaves target checked out. Deletes merged impl/* and goal/* sources. Main/master needs release_target_override and refusal OIDs. Conflicts stay on target for lead-delegate. Relay size advisories to the user; do not split files yourself.",
 			"inputSchema": map[string]any{

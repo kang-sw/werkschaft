@@ -51,6 +51,10 @@ func CompanionRigStudioAsset() (name string, data []byte) { return companionRigS
 // behind accessGuard (not publicAsset), matching the framed dashboard scripts.
 func serveCompanionVrm(w http.ResponseWriter) {
 	_, data := CompanionVrmAsset()
+	serveCompanionModule(w, data)
+}
+
+func serveCompanionModule(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -61,8 +65,60 @@ func serveCompanionVrm(w http.ResponseWriter) {
 // ES module behind accessGuard.
 func serveCompanionRigStudioRuntime(w http.ResponseWriter) {
 	_, data := CompanionRigStudioAsset()
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(data)
+	serveCompanionModule(w, data)
+}
+
+const companionStageModule = "companion-stage-window.mjs"
+
+func hashCompanionStageWindow(data []byte, err error) (string, []byte) {
+	return hashFrontendModule("companion-stage-window", data, err)
+}
+
+func hashFrontendModule(stem string, data []byte, err error) (string, []byte) {
+	if err != nil || len(data) == 0 {
+		return "", nil
+	}
+	sum := sha256.Sum256(data)
+	return stem + "-" + hex.EncodeToString(sum[:12]) + ".mjs", data
+}
+
+var companionStageWindowOnce = sync.OnceValues(func() (string, []byte) {
+	return hashCompanionStageWindow(generatedAssetFrom(nil, companionStageModule))
+})
+
+func companionStageWindowAsset() (string, []byte) {
+	if devAssets.Load() != nil {
+		return hashCompanionStageWindow(generatedAsset(companionStageModule))
+	}
+	return companionStageWindowOnce()
+}
+
+const companionClipV2Module = "companion-clip-v2.mjs"
+
+func hashCompanionClipV2(data []byte, err error) (string, []byte) {
+	return hashFrontendModule("companion-clip-v2", data, err)
+}
+
+var companionClipV2Once = sync.OnceValues(func() (string, []byte) {
+	return hashCompanionClipV2(generatedAssetFrom(nil, companionClipV2Module))
+})
+
+func companionClipV2Asset() (string, []byte) {
+	if devAssets.Load() != nil {
+		return hashCompanionClipV2(generatedAsset(companionClipV2Module))
+	}
+	return companionClipV2Once()
+}
+
+func serveCompanionClipV2Module(w http.ResponseWriter, r *http.Request, rest string) {
+	name, data := companionClipV2Asset()
+	switch {
+	case rest == name && name != "":
+		serveCompanionModule(w, data)
+	case rest == companionClipV2Module && name != "":
+		w.Header().Set("Cache-Control", "private, no-cache")
+		http.Redirect(w, r, "/s/"+name, http.StatusTemporaryRedirect)
+	default:
+		http.NotFound(w, r)
+	}
 }

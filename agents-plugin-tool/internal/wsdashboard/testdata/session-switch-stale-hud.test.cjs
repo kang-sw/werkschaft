@@ -433,7 +433,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
     ConvoScroll: { pinPhased: () => {}, reset: () => {} },
     setLayout: () => {}, setInput: () => {}, setExtraMotion: () => {}, setTab: () => {}, setCtab: () => {},
     gmenu: null, live: true, cardBoard: false, INPUT_KEY: 'in', EXTRA_MOTION_KEY: 'em',
-    syncChead: () => {}, shStaged: false, swapBoot: false, swapGen: 0, swapping: false, modeHash: '', hiddenRegions: {},
+    syncChead: () => {}, shStaged: false, swapBoot: false, swapGen: 0, swapping: false, swapReset: false, modeHash: '', hiddenRegions: {},
     SWAP_ROOT: ['data-rid', 'data-board-incarnation', 'data-can-edit-settings', 'data-handed'], compact: false,
     boardReleaseFrame: 0, swapDotFrame: 0, boardReleaseTimer: 0, swapDotTimer: 0, boardReturnTimer: 0,
     tlHeld: {}, tlPill: 0, tlAsks: -1, tlPerm: 0, tlN: -1, tlBase: null, openState: {}, lead: { cards: {}, answered: {} },
@@ -452,6 +452,8 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   vm.createContext(ctx);
   vm.runInContext(
     scopeSrc + '\n' + layoutSrc + '\n' + animSrc + '\n' + hudSrc + '\n' + statusSrc + '\n' + resetSrc + '\n' +
+    fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8') + '\n' +
+    extractFn(swapSrc, 'prepareCancelLeave') + '\n' +
     extractFn(swapSrc, 'swapCapable') + '\n' +
     extractFn(swapSrc, 'swapSession') + '\n' +
     extractFn(swapSrc, 'swapShown') + '\n' +
@@ -571,6 +573,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   const canceledFetch = fetches.shift();
   ctx.swapSession({ rid: '' });
   assert.notEqual(island.getAttribute('data-mode'), 'loading', 'cancelled swap exits loading mode');
+  await new Promise(r => setImmediate(r));
   assert.equal(reloaded, 1);
   assertTerminalUnlocked();
   canceledFetch.reject(new Error('aborted'));

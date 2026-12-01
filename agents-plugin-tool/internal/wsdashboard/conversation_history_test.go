@@ -92,7 +92,7 @@ func TestEntryRendersOnceThroughTheCache(t *testing.T) {
 		t.Helper()
 		v := historyView(ring, "streaming", page, lookupOf(served, nil))
 		inner := v.Conversation.markdown
-		v.Conversation.markdown = func(s string) template.HTML { markdowns++; return inner(s) }
+		v.Conversation.markdown = func(s, salt string) template.HTML { markdowns++; return inner(s, salt) }
 		set, err := renderSessionRegions(v, cache)
 		if err != nil {
 			t.Fatal(err)

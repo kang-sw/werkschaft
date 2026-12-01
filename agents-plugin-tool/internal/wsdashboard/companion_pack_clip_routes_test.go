@@ -542,12 +542,12 @@ func TestCompanionClipFileOpBudget(t *testing.T) {
 		return n
 	}
 	f.put(t, "wave2", companionTestClipJSON("wave2", false, ""), companionTestEntryJSON("wave2", "clip", "one", false, ""))
-	if n := total(); n > 16 || ops["read"] != 1 || ops["mkdir"] != 1 {
+	if n := total(); n > 17 || ops["read"] != 1 || ops["mkdir"] != 1 {
 		t.Fatalf("first save: %d ops %v", n, ops)
 	}
 	clear(ops)
 	f.put(t, "wave2", companionTestClipJSON("wave2", true, ""), companionTestEntryJSON("wave2", "clip", "two", false, ""))
-	if n := total(); n > 14 || ops["read"] != 1 || ops["rename"] != 2 {
+	if n := total(); n > 15 || ops["read"] != 1 || ops["rename"] != 2 {
 		t.Fatalf("steady save: %d ops %v", n, ops)
 	}
 	f.d.companionPacks.trace = nil

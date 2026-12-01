@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // Building the rail view: buildRailView groups listed sessions by workspace and
@@ -78,6 +79,10 @@ type railMessage struct {
 // never takes a repository's sessions; without one its root is a workspace
 // of its own. A stored workspace shows without sessions too.
 func buildRailView(sessions []railInput, repos map[string]railRepo, stored []storedWorkspace, now time.Time) RailView {
+	return buildRailViewWith(sessions, repos, stored, now, wsstate.Options{})
+}
+
+func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored []storedWorkspace, now time.Time, stateOpts wsstate.Options) RailView {
 	var view RailView
 	storedAt := map[string]bool{}
 	var folders []string
@@ -306,9 +311,11 @@ func buildRailView(sessions []railInput, repos map[string]railRepo, stored []sto
 				}
 			}
 		}
+		wtMgr := wsstate.NewManager(stateOpts)
 		for _, k := range order {
 			a := accs[k]
 			a.wt.Deletable = linked[k] && !a.wt.Root && !worktreePooled(pools, a.wt.Path)
+			a.wt.ParallelWorktreeMode = wtMgr.ParallelWorktreeMode(a.wt.Path)
 			if a.snap != nil {
 				r := a.snap.Repo
 				a.wt.Changes, a.wt.HasChanges = r.Modified+r.Staged+r.Untracked, true

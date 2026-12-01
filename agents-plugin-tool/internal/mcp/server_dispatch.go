@@ -369,6 +369,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
 		return s.handleRationaleQuery(req.ID, params.Arguments, params.Meta)
+	case "git.merge_plan":
+		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_base":
 		return s.handleGitMergeBase(req.ID, params.Arguments, params.Meta)
 	case "git.merge":
@@ -478,6 +480,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		companionDelegateWorkTool,
 		companionActTool, companionRememberSoulTool, companionRememberEpisodeTool, companionRecallMemoryTool:
 		return s.handleCompanionTool(ctx, req.ID, params.Name, params.Arguments, callerKey, caller, callerFound)
+	case memoListTool, memoAddTool, memoEditTool, memoDeleteTool:
+		return s.handleMemoTool(ctx, req.ID, params.Name, params.Arguments, caller, callerFound)
 	case delegationReportTool:
 		return s.handleDelegationReport(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case daemonCurlTool, daemonTabsTool, daemonDOMTool, daemonUITool, daemonScreenshotTool, daemonHighlightTool, daemonMonitorTool:

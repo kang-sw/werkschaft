@@ -374,6 +374,10 @@ process.stdout.write(bad.join("\n"));
 // while it was open lands when it closes. The cases execute under node when
 // it is installed.
 func TestHeadRenameScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	var src string
 	for _, name := range []string{"labelEditing", "labelClean", "labelClick", "labelHead", "labelShow", "labelCopy", "labelStart", "labelKey", "labelSave", "labelEnd", "labelSwapped"} {

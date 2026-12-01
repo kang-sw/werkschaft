@@ -522,6 +522,36 @@ var schema = []string{
 		repo_key TEXT NOT NULL PRIMARY KEY,
 		dismissed_at INTEGER NOT NULL DEFAULT 0
 	)`,
+	// 1-hour UTC token usage buckets per harness, account, and model across all
+	// harnesses (35-day retention). T0 additive table: SchemaVersion stays 1 so
+	// older binaries ignore it cleanly.
+	`CREATE TABLE IF NOT EXISTS harness_token_usage_buckets (
+		bucket_start INTEGER NOT NULL,
+		harness TEXT NOT NULL,
+		account_key TEXT NOT NULL,
+		model TEXT NOT NULL,
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		turns INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (bucket_start, harness, account_key, model)
+	)`,
+
+	// Machine-global dashboard memos and their 1-time idempotent migration
+	// marker from legacy per-workspace memos. T0 additive tables: SchemaVersion
+	// stays 1 and memo_docs/memos remain untouched for v0.54.x downgrades.
+	`CREATE TABLE IF NOT EXISTS global_memos (
+		position INTEGER PRIMARY KEY,
+		memo_id TEXT NOT NULL DEFAULT '',
+		source_workspace TEXT NOT NULL DEFAULT '',
+		body_json BLOB NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS global_memo_migration (
+		id INTEGER PRIMARY KEY CHECK(id = 1),
+		migrated_at INTEGER NOT NULL DEFAULT 0
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

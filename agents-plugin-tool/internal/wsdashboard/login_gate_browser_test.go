@@ -32,6 +32,10 @@ func (w loginGateBrowserClipboard) WriteText(_ context.Context, text string) err
 }
 
 func TestLoginGateBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	// Resolve the module and browser cache before HOME becomes disposable.
 	module := os.Getenv("WS_PLAYWRIGHT_MODULE")
 	if module == "" {
@@ -121,6 +125,10 @@ func TestLoginGateBrowser(t *testing.T) {
 // success reads the clipboard once and exchanges a login link, while a refused,
 // throwing, missing, or non-link read falls back quietly to the paste hint.
 func TestLoginGateCopyAutoPaste(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/login-gate.test.cjs locally")

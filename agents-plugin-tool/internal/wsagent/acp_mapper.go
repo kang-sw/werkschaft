@@ -577,6 +577,17 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 			}}
 		}
 		if len(m.outstanding) > 0 || (reattached && recoveredSteer) || (!ours && !reattached && !m.inTurn) {
+			if td, ok := acpPromptTokenUsage(msg.Result, m.model, time.UnixMilli(now)); ok {
+				if rateEv != nil {
+					rateEv.TokenUsages = []TokenUsageDelta{td}
+					return append(steerEvents, *rateEv)
+				}
+				if len(steerEvents) > 0 {
+					steerEvents[0].TokenUsages = append(steerEvents[0].TokenUsages, td)
+					return steerEvents
+				}
+				return []Event{{TokenUsages: []TokenUsageDelta{td}}}
+			}
 			if rateEv != nil {
 				return append(steerEvents, *rateEv)
 			}
@@ -598,6 +609,22 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 				out = append(out, *rateEv)
 			}
 		}
+		if td, ok := acpPromptTokenUsage(msg.Result, m.model, time.UnixMilli(now)); ok {
+			if rateEv != nil {
+				for i := len(out) - 1; i >= 0; i-- {
+					if out[i].Live != nil && out[i].Live.Kind == wslive.KindStatus {
+						out[i].TokenUsages = append(out[i].TokenUsages, td)
+						break
+					}
+				}
+			} else if len(out) > 0 {
+				out[len(out)-1].TokenUsages = append(out[len(out)-1].TokenUsages, td)
+			} else if len(steerEvents) > 0 {
+				steerEvents[0].TokenUsages = append(steerEvents[0].TokenUsages, td)
+			} else {
+				out = append(out, Event{TokenUsages: []TokenUsageDelta{td}})
+			}
+		}
 		return append(steerEvents, out...)
 	}
 	a := controlAnswer{ok: msg.Error == nil, body: msg.Result}
@@ -617,4 +644,29 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 		m.configOptions(msg.Result)
 	}
 	return nil
+}
+
+func acpPromptTokenUsage(result json.RawMessage, model string, at time.Time) (TokenUsageDelta, bool) {
+	if len(result) == 0 {
+		return TokenUsageDelta{}, false
+	}
+	var r struct {
+		Usage *struct {
+			InputTokens       int64 `json:"inputTokens"`
+			OutputTokens      int64 `json:"outputTokens"`
+			CachedReadTokens  int64 `json:"cachedReadTokens"`
+			CachedWriteTokens int64 `json:"cachedWriteTokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(result, &r) != nil || r.Usage == nil {
+		return TokenUsageDelta{}, false
+	}
+	return normalizeTokenUsageDelta(TokenUsageDelta{
+		At:         at,
+		Model:      model,
+		Input:      r.Usage.InputTokens,
+		Output:     r.Usage.OutputTokens,
+		CacheRead:  r.Usage.CachedReadTokens,
+		CacheWrite: r.Usage.CachedWriteTokens,
+	})
 }

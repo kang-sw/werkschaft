@@ -5,7 +5,9 @@ package wsagent
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -59,6 +61,8 @@ func (m *claudeMapper) assistant(raw json.RawMessage, now int64, alerted bool) [
 	}
 	for _, b := range blocks {
 		switch b.Type {
+		case "thinking":
+			out = append(out, Event{ModelContent: true})
 		case "text":
 			if strings.TrimSpace(b.Text) != "" && !alerted {
 				out = append(out, Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: b.Text, Final: true}})
@@ -153,4 +157,148 @@ func (m *claudeMapper) status() Event {
 		ev.Context = &c
 	}
 	return Event{Live: &ev}
+}
+
+func (m *claudeMapper) recordTurnAssistantUsage(raw json.RawMessage) {
+	var msg claudeMessage
+	if json.Unmarshal(raw, &msg) != nil || msg.Usage == nil {
+		return
+	}
+	model := strings.TrimSpace(msg.Model)
+	if model == "" {
+		model = strings.TrimSpace(m.model)
+	} else if m.model == "" {
+		m.model = model
+	}
+	td, ok := normalizeTokenUsageDelta(TokenUsageDelta{
+		Model:      model,
+		Input:      msg.Usage.InputTokens,
+		Output:     msg.Usage.OutputTokens,
+		CacheRead:  msg.Usage.CacheReadInputTokens,
+		CacheWrite: msg.Usage.CacheCreationInputTokens,
+	})
+	if !ok {
+		return
+	}
+	key := strings.TrimSpace(msg.ID)
+	if key == "" {
+		m.anonUsageSeq++
+		key = "_anon_" + strconv.Itoa(m.anonUsageSeq)
+	}
+	if m.turnMsgUsage == nil {
+		m.turnMsgUsage = map[string]TokenUsageDelta{}
+	}
+	if _, seen := m.turnMsgUsage[key]; !seen {
+		m.turnMsgOrder = append(m.turnMsgOrder, key)
+	}
+	m.turnMsgUsage[key] = td
+}
+
+func (m *claudeMapper) resultTokenUsages(l claudeLine, at time.Time) []TokenUsageDelta {
+	defer func() {
+		clear(m.turnMsgUsage)
+		m.turnMsgOrder = nil
+	}()
+	if len(l.ModelUsageSinceLastResult) > 0 {
+		if len(l.ModelUsage) > 0 {
+			if m.lastModelUsage == nil {
+				m.lastModelUsage = map[string]claudeModelUsageEntry{}
+			}
+			for k, v := range l.ModelUsage {
+				m.lastModelUsage[k] = v
+			}
+		}
+		models := make([]string, 0, len(l.ModelUsageSinceLastResult))
+		for k := range l.ModelUsageSinceLastResult {
+			models = append(models, k)
+		}
+		slices.Sort(models)
+		var out []TokenUsageDelta
+		for _, k := range models {
+			mu := l.ModelUsageSinceLastResult[k]
+			model := strings.TrimSpace(mu.CanonicalModel)
+			if model == "" {
+				model = strings.TrimSpace(k)
+			}
+			if td, ok := normalizeTokenUsageDelta(TokenUsageDelta{
+				At:         at,
+				Model:      model,
+				Input:      mu.InputTokens,
+				Output:     mu.OutputTokens,
+				CacheRead:  mu.CacheReadInputTokens,
+				CacheWrite: mu.CacheCreationInputTokens,
+			}); ok {
+				out = append(out, td)
+			}
+		}
+		return out
+	}
+	if len(l.ModelUsage) > 0 {
+		if m.lastModelUsage == nil {
+			m.lastModelUsage = map[string]claudeModelUsageEntry{}
+		}
+		models := make([]string, 0, len(l.ModelUsage))
+		for k := range l.ModelUsage {
+			models = append(models, k)
+		}
+		slices.Sort(models)
+		var out []TokenUsageDelta
+		hasTokenCounters := false
+		for _, k := range models {
+			cur := l.ModelUsage[k]
+			if cur.InputTokens > 0 || cur.OutputTokens > 0 || cur.CacheReadInputTokens > 0 || cur.CacheCreationInputTokens > 0 {
+				hasTokenCounters = true
+			}
+			prev := m.lastModelUsage[k]
+			if cur.InputTokens < prev.InputTokens || cur.OutputTokens < prev.OutputTokens || cur.CacheReadInputTokens < prev.CacheReadInputTokens || cur.CacheCreationInputTokens < prev.CacheCreationInputTokens {
+				prev = claudeModelUsageEntry{}
+			}
+			m.lastModelUsage[k] = cur
+			model := strings.TrimSpace(cur.CanonicalModel)
+			if model == "" {
+				model = strings.TrimSpace(k)
+			}
+			if td, ok := normalizeTokenUsageDelta(TokenUsageDelta{
+				At:         at,
+				Model:      model,
+				Input:      cur.InputTokens - prev.InputTokens,
+				Output:     cur.OutputTokens - prev.OutputTokens,
+				CacheRead:  cur.CacheReadInputTokens - prev.CacheReadInputTokens,
+				CacheWrite: cur.CacheCreationInputTokens - prev.CacheCreationInputTokens,
+			}); ok {
+				out = append(out, td)
+			}
+		}
+		if hasTokenCounters {
+			return out
+		}
+	}
+	if len(m.turnMsgOrder) == 0 {
+		return nil
+	}
+	byModel := map[string]TokenUsageDelta{}
+	var modelOrder []string
+	for _, id := range m.turnMsgOrder {
+		d, ok := m.turnMsgUsage[id]
+		if !ok {
+			continue
+		}
+		agg, seen := byModel[d.Model]
+		if !seen {
+			modelOrder = append(modelOrder, d.Model)
+			agg = TokenUsageDelta{At: at, Model: d.Model}
+		}
+		agg.Input += d.Input
+		agg.Output += d.Output
+		agg.CacheRead += d.CacheRead
+		agg.CacheWrite += d.CacheWrite
+		byModel[d.Model] = agg
+	}
+	var out []TokenUsageDelta
+	for _, model := range modelOrder {
+		if td, ok := normalizeTokenUsageDelta(byModel[model]); ok {
+			out = append(out, td)
+		}
+	}
+	return out
 }

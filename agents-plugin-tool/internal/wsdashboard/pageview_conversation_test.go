@@ -103,8 +103,8 @@ func TestIndexViewListsLiveAndRecentlyInactiveSessions(t *testing.T) {
 }
 
 // TestHostedRecoveryAndFailures pins what a hosted session's page shows of
-// its runner's host state and typed failures. The head: an error ring on
-// the harness chip and a chip naming the failure's kind (the harness text
+// its runner's host state and typed failures. The head: a chip naming
+// the failure's kind (the harness text
 // on hover) while a failure is set, and an MCP-broken chip naming the
 // servers on hover. The agents panel head: the background task count. The
 // live region: the count for the composer's badge (data-bg) and a retry
@@ -143,7 +143,6 @@ func TestHostedRecoveryAndFailures(t *testing.T) {
 	regions := render(host)
 	head, tree, live, entries := string(regions[regionHead].HTML), string(regions[regionTree].HTML), string(regions[regionConvLive].HTML), string(regions[regionEntries].HTML)
 	for _, want := range []string{
-		`<span class="host sse stopped err" title=`,
 		`<span class="chip fail" title="Limit reached">usage limit reached</span>`,
 		`<span class="chip mcpbad" title="MCP servers that did not reconnect: github, plugin:ws:ws">MCP broken</span>`,
 	} {
@@ -194,7 +193,7 @@ func TestHostedRecoveryAndFailures(t *testing.T) {
 }
 
 // TestHostedSessionMarks pins what a hosted session's page and index row
-// carry. The page: the hosted mark in the head and on <html> (which the
+// carry. The page: the hosted mark on <html> (which the
 // page script reads), the box its approval cards go in, and a permission
 // line that does not send the user to a terminal. The index row: the
 // hosted mark, and while the lead waits on an approval the attributes the
@@ -223,8 +222,8 @@ func TestHostedSessionMarks(t *testing.T) {
 		return string(regions[regionHead].HTML), string(regions[regionConvLive].HTML), html
 	}
 	head, live, html := page(hosted)
-	if !strings.Contains(head, `<span class="hosted" title="session the dashboard runs">`) {
-		t.Errorf("hosted head lacks the hosted mark: %s", head)
+	if strings.Contains(head, `class="hosted"`) {
+		t.Errorf("hosted head retains the removed server icon: %s", head)
 	}
 	if !strings.Contains(live, `<div class="permwait apslot">`) || !strings.Contains(live, `<b>waiting for approval</b>`) || strings.Contains(live, "terminal") {
 		t.Errorf("hosted permission line: %s", live)

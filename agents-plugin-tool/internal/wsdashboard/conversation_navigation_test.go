@@ -3,6 +3,10 @@ package wsdashboard
 import "testing"
 
 func TestConversationPresentationValidatedBoardNavigation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "effectTopic", "effectJump", "effectJumpTo", "effectJumpClick", "effectJumpKey")
 	runNode(t, "conversation effect navigation", `
 var bad=[],effectJumpEpoch=0,topics=[],more=null,loads=[],scrolls=[],focused=[],reveals=[],results=[],tabs=[],pendingReveal=null,closedLoads=0,flashes=[],timers=[];
@@ -105,6 +109,10 @@ function keydown(k){return {target:target(),key:k,preventDefault:function(){this
 }
 
 func TestConversationPresentationMergePreservesIdentityAndDisclosures(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "entryKeys", "emitAuditEvent", "turnSummaryEl", "absorbedMarker", "dedupTurn", "callSummary", "childByClass", "liveCallStore", "liveCallStashPut", "liveCallStashTake", "preserveTurnOpen", "flushCallDetailsUpdated", "collectCallDetails", "applyHandoffOpen", "syncCallSummary", "syncCallDetails", "graftLiveCalls", "mergeEntries", "gapped", "evictEntries")
 	runNode(t, "conversation keyed insertion", `
 var bad=[],ENTRY_CAP=150,restored=[];

@@ -30,6 +30,10 @@ func TestBoardToolbarBackdrop(t *testing.T) {
 }
 
 func TestBoardToolbarPlacementAndCounts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "board toolbar", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var A, B, X, moreBtn, calls = [], options = { toolbar: {
@@ -122,6 +126,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestToolbarTerminalAvailability(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	term, _ := json.Marshal(mustAsset(t, "terminal.js"))
 	runNode(t, "toolbar terminal availability", "var CARDS = "+string(cards)+", TERM = "+string(term)+";\n"+cardsDOM+`
@@ -168,6 +176,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestToolbarPopoverFitsViewport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "terminal.js")
 	place := regexp.MustCompile(`(?s)\n  function placePop\(\) \{.*?\n  \}\n`).FindString(js)
 	if place == "" {
@@ -226,6 +238,10 @@ func TestToolbarPageActionHooks(t *testing.T) {
 // Exercise the production observer with controlled rectangles, independent of
 // Chromium's font metrics. Browser acceptance covers the actual CSS geometry.
 func TestToolbarFloatingGeometry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "cards.js")
 	floating := regexp.MustCompile(`(?s)\n  function floatToolbar\(\) \{.*?\n  \}\n`).FindString(js)
 	if floating == "" {

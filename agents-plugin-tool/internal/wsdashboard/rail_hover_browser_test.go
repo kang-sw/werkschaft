@@ -17,6 +17,10 @@ import (
 // Uses disposable fixture sessions, never an installed/shared daemon.
 // With the isolated HOME, PLAYWRIGHT_BROWSERS_PATH must name cached browsers.
 func TestRailHoverUpdatesBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
@@ -60,6 +64,10 @@ func TestRailHoverUpdatesBrowser(t *testing.T) {
 }
 
 func TestAgyOutputRateHoverAndRowBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

@@ -164,7 +164,7 @@ func TestWorkflowManualTierRoutingExposesOnlyUserNodesAndBundles(t *testing.T) {
 				t.Errorf("%s tier section missing %q:\n%s", name, line, section)
 			}
 		}
-		for _, builtin := range []string{"`review:", "`explore:", "`implement:", "`" + role + ":"} {
+		for _, builtin := range []string{"- `review:", "- `explore:", "- `implement:", "- `" + role + ":"} {
 			if strings.Contains(section, builtin) {
 				t.Errorf("%s lists built-in node %s:\n%s", name, builtin, section)
 			}

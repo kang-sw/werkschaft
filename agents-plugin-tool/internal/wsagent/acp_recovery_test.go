@@ -51,6 +51,10 @@ func acpFailureLine(id string, code int, message string) string {
 // can terminate it; there is no fixture exit after a session dies.
 func deadACPFixture(t *testing.T) (*leadHarness, *agyFake) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts and waits for ACP holder recovery")
+	}
+
 	h, f := newAgyLeadHarness(t)
 	h.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
 		body, err, ok := f.answer(holder, method, params)

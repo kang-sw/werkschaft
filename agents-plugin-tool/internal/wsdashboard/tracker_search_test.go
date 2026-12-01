@@ -14,6 +14,10 @@ import (
 // its message with no ids, and an empty box forgets the state. The cases
 // execute under node when it is installed.
 func TestTrackerSearchRequests(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)

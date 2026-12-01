@@ -69,6 +69,10 @@ func sessionCwd(t *testing.T, root string) string {
 // omitted (its address is re-minted on restart) while a live one is listed;
 // and a non-live record never carries the CONFLICT marker.
 func TestMailboxLookupPeersRecencyOrderCapAndAutoExclusion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	setupMailboxTestEnv(t)
 	t.Setenv(envMailboxAuto, "")
 	root := t.TempDir()

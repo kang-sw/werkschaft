@@ -450,7 +450,7 @@
     composer.dataset.ccAdopted = "1";
     composer.classList.add("ccomp-real");
     var win = doc.defaultView || global, foot = composer.querySelector(".cfoot");
-    var hb = doc.querySelector("#r-head .hb[data-h], .top .hb[data-h]") || doc.querySelector(".hb[data-h]");
+    var hb = doc.querySelector("#r-head .tph-id[data-h]");
     var emb = null;
     if (foot && hb && hb.dataset.h) {
       emb = mk(doc, "span", "hud-emblem cc-emblem cc-real-emblem", harnessCode(hb.dataset.h));

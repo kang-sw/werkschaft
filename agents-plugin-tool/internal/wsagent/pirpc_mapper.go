@@ -93,6 +93,8 @@ type pirpcSessionStatsData struct {
 
 type pirpcMessage struct {
 	Role         string          `json:"role"`
+	Provider     string          `json:"provider"`
+	Model        string          `json:"model"`
 	Content      json.RawMessage `json:"content"`
 	Timestamp    int64           `json:"timestamp"`
 	StopReason   string          `json:"stopReason"`
@@ -132,6 +134,7 @@ type pirpcMapper struct {
 	seededMsgSeq  int
 	statsSeq      int
 	contextWindow int64
+	model         string
 	replyBuf      strings.Builder
 	turnErr       string
 	batches       batchTracker
@@ -351,8 +354,13 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 			var st pirpcStateData
 			if json.Unmarshal(ev.Data, &st) == nil {
 				m.inTurn = st.IsStreaming
-				if st.Model != nil && st.Model.ContextWindow > 0 {
-					m.contextWindow = st.Model.ContextWindow
+				if st.Model != nil {
+					if st.Model.ContextWindow > 0 {
+						m.contextWindow = st.Model.ContextWindow
+					}
+					if id := strings.TrimSpace(st.Model.ID); id != "" {
+						m.model = id
+					}
 				}
 				sid := strings.TrimSpace(st.SessionID)
 				if sid == "" {
@@ -375,6 +383,19 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		case "get_available_thinking_levels":
 			if levels := parsePiRPCThinkingLevels(ev.Data); len(levels) > 0 {
 				recordPiRPCChoices(m.piHome, nil, levels)
+			}
+		case "set_model":
+			var selected struct {
+				ID            string `json:"id"`
+				ContextWindow int64  `json:"contextWindow"`
+			}
+			if json.Unmarshal(ev.Data, &selected) == nil {
+				if id := strings.TrimSpace(selected.ID); id != "" {
+					m.model = id
+				}
+				if selected.ContextWindow > 0 {
+					m.contextWindow = selected.ContextWindow
+				}
 			}
 		case "compact":
 			out = append(out, Event{compactCommandDone: true})
@@ -499,6 +520,24 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Ev
 	}
 	if msg.Usage != nil {
 		u := msg.Usage
+		model := strings.TrimSpace(msg.Model)
+		if model != "" {
+			m.model = model
+		} else {
+			model = m.model
+		}
+		var at time.Time
+		if m.now != nil {
+			at = time.UnixMilli(m.now())
+		}
+		td, hasTD := normalizeTokenUsageDelta(TokenUsageDelta{
+			At:         at,
+			Model:      model,
+			Input:      u.Input,
+			Output:     u.Output,
+			CacheRead:  u.CacheRead,
+			CacheWrite: u.CacheWrite,
+		})
 		total := u.TotalTokens
 		if total == 0 {
 			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
@@ -528,11 +567,17 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Ev
 			if u.Cost != nil && u.Cost.Total > 0 {
 				cost = &wslive.UsageCost{USD: u.Cost.Total}
 			}
-			out = append(out, Event{Live: &wslive.Event{
+			ev := Event{Live: &wslive.Event{
 				Kind:    wslive.KindStatus,
 				Context: ctxUsage,
 				Cost:    cost,
-			}})
+			}}
+			if hasTD {
+				ev.TokenUsages = []TokenUsageDelta{td}
+			}
+			out = append(out, ev)
+		} else if hasTD {
+			out = append(out, Event{TokenUsages: []TokenUsageDelta{td}})
 		}
 	}
 	return out

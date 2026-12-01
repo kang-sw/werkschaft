@@ -44,6 +44,10 @@ func TestExplorerCompactLayout(t *testing.T) {
 // Exercise the production registration, page adapters, composer edits, and
 // shared sheet together; no daemon/browser process is needed for this contract.
 func TestFilesExplorerCards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	var src strings.Builder
 	for _, pair := range [][2]string{{"CARDS", "cards.js"}, {"FILES", "files.js"}, {"MENTION", "mention.js"}} {
 		value, _ := json.Marshal(mustAsset(t, pair[1]))

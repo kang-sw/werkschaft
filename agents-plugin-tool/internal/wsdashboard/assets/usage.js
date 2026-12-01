@@ -293,6 +293,7 @@
       colCost: "js.usage.col_cost", colTokens: "js.usage.col_tokens",
       localUsage: "js.usage.local_usage", planPaused: "js.usage.plan_paused", keyRejected: "js.usage.key_rejected",
       modeProgress: "js.usage.mode_progress", modeTimeline: "js.usage.mode_timeline",
+      modeMatrix: "js.usage.mode_matrix", modeHeatmap: "js.usage.mode_heatmap", modeTelemetry: "js.usage.mode_telemetry",
       subProgress: "js.usage.sub_progress", subTimeline: "js.usage.sub_timeline",
       syncOk: "js.usage.sync_ok", syncBusy: "js.usage.sync_busy", syncErr: "js.usage.sync_err", syncStale: "js.usage.sync_stale",
       group1Title: "js.usage.group1_title", group1Hint: "js.usage.group1_hint",
@@ -334,7 +335,19 @@
       legendClock: "js.usage.legend_clock", legendFocus: "js.usage.legend_focus",
       legendGantt: "js.usage.legend_gantt", legendGanttOver: "js.usage.legend_gantt_over",
       legendReset: "js.usage.legend_reset", legendPreview: "js.usage.legend_preview",
-      piNoQuotaNote: "js.usage.pi_no_quota_note"
+      piNoQuotaNote: "js.usage.pi_no_quota_note",
+      tmTitle: "js.usage.tm_title", tmSub: "js.usage.tm_sub",
+      tmHarnessAll: "js.usage.tm_harness_all",
+      tmMode7d: "js.usage.tm_mode_7d", tmMode3h: "js.usage.tm_mode_3h",
+      tmWeek35d: "js.usage.tm_week_35d", tmWeekCurrent: "js.usage.tm_week_current",
+      tmAnchorSevenDay: "js.usage.tm_anchor_seven_day", tmAnchorUtcWeek: "js.usage.tm_anchor_utc_week",
+      tmAnchorMixed: "js.usage.tm_anchor_mixed", tmResetsAt: "js.usage.tm_resets_at",
+      tm3hSub: "js.usage.tm_3h_sub",
+      tmColModel: "js.usage.tm_col_model", tmColCacheRead: "js.usage.tm_col_cache_read",
+      tmColCacheWrite: "js.usage.tm_col_cache_write", tmColInput: "js.usage.tm_col_input",
+      tmColOutput: "js.usage.tm_col_output", tmColTotal: "js.usage.tm_col_total",
+      tmTotalRow: "js.usage.tm_total_row", tmCacheHit: "js.usage.tm_cache_hit",
+      tmTurns: "js.usage.tm_turns", tmEmpty: "js.usage.tm_empty", tmEmptyFilter: "js.usage.tm_empty_filter"
     };
     function t(key) { return window.wsT.apply(null, [keys[key]].concat(Array.prototype.slice.call(arguments, 1))); }
     function locale() { return (window.wsI18n && window.wsI18n.lang) || "en"; }

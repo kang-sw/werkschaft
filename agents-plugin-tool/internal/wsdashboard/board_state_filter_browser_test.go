@@ -39,6 +39,10 @@ func (*stateFilterTerminalHost) Launch(json.RawMessage) (string, error) {
 // Explicitly opt in with cached Playwright/Chromium. The only synthetic
 // boundary is owned store content; rendering, streams and closed paging are real.
 func TestBoardStateFilterBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for isolated Chromium acceptance")
 	}

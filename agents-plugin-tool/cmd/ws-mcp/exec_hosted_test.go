@@ -366,6 +366,10 @@ func TestHostedExecChildEndsUnderAnOldDaemon(t *testing.T) {
 // job's end still produces its owner's completion notice for the next
 // harness process to take.
 func TestHarnessKillSurvivalFixture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	skipWithoutPOSIXShell(t)
 	state := t.TempDir()
 	d := openHostedExecDaemon(t, state, 100*time.Millisecond)

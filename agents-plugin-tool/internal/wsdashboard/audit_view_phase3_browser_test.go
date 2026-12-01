@@ -20,6 +20,10 @@ import (
 // (Unicode, rune width, scoped flags, stored-truncation seams), with optional
 // screenshots.
 func TestAuditViewPhase3Browser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

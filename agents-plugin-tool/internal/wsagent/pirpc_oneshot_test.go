@@ -54,6 +54,10 @@ func pirpcOneShotStandin(out string) {
 // as the Pi executable and the stand-in's record directory and mode set.
 func pirpcOneShotRegistration(t *testing.T, mode string) (BackendRegistration, string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	out := t.TempDir()
 	t.Setenv(pirpcOneShotStandinEnv, out)
 	t.Setenv(pirpcOneShotModeEnv, mode)
@@ -132,6 +136,10 @@ func TestOneShotPiRPCArgsModelAndEffort(t *testing.T) {
 }
 
 func TestOneShotPiRPCRoundTripThroughMockExecutable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg, out := pirpcOneShotRegistration(t, "")
 	home := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", home)
@@ -176,6 +184,10 @@ func TestOneShotPiRPCRoundTripThroughMockExecutable(t *testing.T) {
 
 // With no host PI_CODING_AGENT_DIR the default home is bound explicitly.
 func TestOneShotPiRPCBindsDefaultHomeWhenUnset(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg, out := pirpcOneShotRegistration(t, "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	if err := os.Unsetenv("PI_CODING_AGENT_DIR"); err != nil {
@@ -228,6 +240,10 @@ func oneShotChildHome(t *testing.T, out string) string {
 // A backend bound to an account slot points the one-shot child at the slot's
 // home, over the host's.
 func TestOneShotPiRPCBoundBackendUsesActiveSlotHome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg, out := pirpcOneShotRegistration(t, "")
 	hostHome, slotHome := t.TempDir(), t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", hostHome)
@@ -254,6 +270,10 @@ func TestOneShotPiRPCBoundBackendUsesActiveSlotHome(t *testing.T) {
 // Without a slot resolver, or with a slot that resolves to no home, the host's
 // home stays.
 func TestOneShotPiRPCUnboundBackendKeepsHostHome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for name, resolve := range map[string]func() string{
 		"nil resolver":   nil,
 		"empty resolver": func() string { return "  " },
@@ -285,6 +305,10 @@ func TestPiRPCBindOneShotEnvReplacesOnlyTheHomeEntry(t *testing.T) {
 // Runner.RunOneShot dispatches through the runner's slot-bound backend, which
 // the package-level RunOneShot (the unbound builtin) never sees.
 func TestRunnerRunOneShotBindsTheSlotsHome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg, out := pirpcOneShotRegistration(t, "")
 	hostHome, slotHome := t.TempDir(), t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", hostHome)
@@ -335,6 +359,10 @@ func TestOneShotErrorDetailScrubsAndTruncatesOnARuneBoundary(t *testing.T) {
 }
 
 func TestOneShotPiRPCFailureCarriesTheCLIsMessage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg, _ := pirpcOneShotRegistration(t, "fail")
 	_, err := runOneShot(context.Background(), reg, BackendPiRPC, "", "", "hi")
 	if err == nil {
@@ -346,6 +374,10 @@ func TestOneShotPiRPCFailureCarriesTheCLIsMessage(t *testing.T) {
 }
 
 func TestOneShotPiRPCContextEndKillsTheProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg, _ := pirpcOneShotRegistration(t, "hang")
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()

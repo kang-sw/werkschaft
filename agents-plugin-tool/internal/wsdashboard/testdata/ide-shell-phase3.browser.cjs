@@ -164,7 +164,7 @@ function makeUsagePayload() {
             branchText: branch ? branch.textContent.trim() : '',
             branchBox: box(branch),
             harnessBox: box(topLeft.querySelector('.tph-hs')),
-            sseBox: box(topLeft.querySelector('.host.sse')),
+            sseBox: box(topLeft.querySelector('#sse')),
             searchBox: box(searchBtn),
             searchKbdText: searchKbd ? searchKbd.textContent.trim() : '',
             shandleBox,
@@ -199,7 +199,7 @@ function makeUsagePayload() {
         // Top-Left per-session telemetry.
         assert.ok(m.railbtn && m.railbtn.w === 26 && m.railbtn.h === 26, `${theme}/${vp.width}: #railbtn visible`);
         assert.ok(m.branchText.length > 0 && m.branchBox, `${theme}/${vp.width}: .worktree-branch visible on git-backed session (${m.branchText})`);
-        assert.ok(m.harnessBox, `${theme}/${vp.width}: .tph-hs harness badge visible`);
+        assert.equal(m.harnessBox, null, `${theme}/${vp.width}: harness pill removed`);
         assert.ok(m.sseBox, `${theme}/${vp.width}: live stream indicator visible`);
 
         // Top-Center centered search pill + hidden framed #shandle.
@@ -353,7 +353,7 @@ function makeUsagePayload() {
         hasSearch: !!document.querySelector('#qsslot #tkqs'),
         overflow: document.documentElement.scrollWidth - window.innerWidth
       }));
-      assert.deepEqual(nonGit, { branchCount: 0, hasId: true, hasHarness: true, hasSearch: true, overflow: 0 },
+      assert.deepEqual(nonGit, { branchCount: 0, hasId: true, hasHarness: false, hasSearch: true, overflow: 0 },
         `${theme}: non-git session omits .worktree-branch cleanly`);
       if (theme === 'dark') await shot(page, 'phase3-dark-1440-nongit');
 

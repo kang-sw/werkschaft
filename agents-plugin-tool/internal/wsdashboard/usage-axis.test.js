@@ -1,6 +1,5 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
@@ -63,6 +62,6 @@ test('day centers stay natural while clipped and colliding labels are omitted', 
     if (width === 18) assert.equal(result.labels.length, 6);
     if (width === 300) assert.equal(result.labels.length, 0);
   }
-  const css = fs.readFileSync(__dirname + '/assets/usage.css', 'utf8');
+  const css = readAssetSource('wsdashboard', 'usage.css');
   assert.match(css, /\.usage-day-grid \{ stroke: var\(--wb-line\); stroke-width: \.5; opacity: \.35; \}/);
 });

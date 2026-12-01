@@ -197,6 +197,9 @@ func newCompanionFixture(t *testing.T, directorMode string) *companionFixture {
 
 func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig) *companionFixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts disk-backed companion and hosted daemon fixtures")
+	}
 	if cfg.Pack == "" {
 		cfg.Pack = "default"
 	}

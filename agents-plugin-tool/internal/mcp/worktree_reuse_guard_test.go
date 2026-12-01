@@ -160,6 +160,10 @@ func TestWorktreeAcquireSkipsOccupiedCheckouts(t *testing.T) {
 // its reservation makes the candidate busy, and while acquisition holds its
 // claim (paused in a post_acquire hook) a spawn into that checkout is refused.
 func TestWorktreeAcquireClaimExcludesSpawnAndRelease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Run("in-flight spawn makes the candidate busy", func(t *testing.T) {
 		s, base, leadA, leadB := releaseGuardServer(t)
 		candidate := releasedCandidate(t, s, leadA, base)

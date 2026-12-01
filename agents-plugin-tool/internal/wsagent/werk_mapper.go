@@ -243,5 +243,32 @@ func (m *werkMapper) usage(l werk.Line) []Event {
 	if m.hasCost {
 		ev.Cost = &wslive.UsageCost{USD: m.cost}
 	}
-	return []Event{{Live: &ev}}
+	outEv := Event{Live: &ev}
+	if td, ok := werkLineTokenDelta(l); ok {
+		outEv.TokenUsages = []TokenUsageDelta{td}
+	}
+	return []Event{outEv}
+}
+
+func werkLineTokenDelta(l werk.Line) (TokenUsageDelta, bool) {
+	var cacheWrite int64
+	if l.CacheWriteTokens != nil {
+		cacheWrite = *l.CacheWriteTokens
+	}
+	rawInput := l.InputTokens - l.CachedTokens
+	if rawInput < 0 {
+		rawInput = 0
+	}
+	var at time.Time
+	if ms := lineTime(l); ms > 0 {
+		at = time.UnixMilli(ms)
+	}
+	return normalizeTokenUsageDelta(TokenUsageDelta{
+		At:         at,
+		Model:      l.Model,
+		Input:      rawInput,
+		Output:     l.OutputTokens,
+		CacheRead:  l.CachedTokens,
+		CacheWrite: cacheWrite,
+	})
 }

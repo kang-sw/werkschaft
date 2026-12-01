@@ -1,0 +1,257 @@
+import type { palette } from "./palette.ts";
+import * as geometry from "./geometry.ts";
+import { FS_QUAD_VERT } from "./shader-common.ts";
+import { FRAG_CLOUD, FRAG_OCEAN } from "./shader-sky.ts";
+import * as meadow from "./shader-meadow.ts";
+import * as city from "./shader-city.ts";
+import * as forest from "./shader-forest.ts";
+import * as earth from "./shader-earth.ts";
+import { MIDWATER_FRAG, FISH_VERT, FISH_FRAG, fishGeometry } from "./shader-midwater.ts";
+
+export type Preset = "ocean" | "midwater" | "meadow" | "city" | "cloud" | "forest" | "earth";
+export interface Frame {
+  w: number;
+  h: number;
+  dpr: number;
+  y: number;
+  rows: number;
+  win: [number, number, number, number];
+  projection: [number, number, number, number];
+  time: number;
+  timeOfDay: number;
+  tp: ReturnType<typeof palette>;
+}
+
+type Draw = (frame: Frame) => void;
+type Attribute = [Float32Array, number[], number?];
+
+function compile(gl: WebGL2RenderingContext, type: number, source: string) {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error("Stage shader allocation failed");
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw new Error(log ?? "Stage shader compilation failed");
+  }
+  return shader;
+}
+
+function noise(x: number, y: number) {
+  const fract = (n: number) => n - Math.floor(n);
+  const smooth = (n: number) => n * n * (3 - 2 * n);
+  const hash = (x: number, y: number) => {
+    const px = fract(x * 234.34), py = fract(y * 435.345);
+    const d = px * (px + 34.23) + py * (py + 34.23);
+    return fract((px + d) * (py + d));
+  };
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = smooth(fract(x)), fy = smooth(fract(y));
+  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+
+const meadowHeight = 1.28 * noise(14 * 0.085, 0) + 0.52 * noise(14 * 0.21 + 3, 3) + 0.14 * noise(14 * 0.52 + 7, 7) - 0.98;
+const forestHeight = 1.45 * noise(2.3, 2.3) + 0.55 * noise(5.1, 5.1) + 0.15 * noise(1.2, 1.2) - 1.05;
+const triangle = new Float32Array([-1, -1, 3, -1, -1, 3]);
+const quad = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
+
+export function createRenderer(gl: WebGL2RenderingContext) {
+  const buffers = new Map<Float32Array | Uint16Array, WebGLBuffer>();
+  const arrays: WebGLVertexArrayObject[] = [];
+  const programs: WebGLProgram[] = [];
+  const scenes = new Map<Preset, Draw>();
+
+  function bind(target: number, data: Float32Array | Uint16Array) {
+    const existing = buffers.get(data);
+    if (existing) {
+      gl.bindBuffer(target, existing);
+      return;
+    }
+    const buffer = gl.createBuffer();
+    if (!buffer) throw new Error("Stage buffer allocation failed");
+    buffers.set(data, buffer);
+    gl.bindBuffer(target, buffer);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+  }
+
+  function program(vertex: string, fragment: string) {
+    const p = gl.createProgram();
+    if (!p) throw new Error("Stage program allocation failed");
+    programs.push(p);
+    const vs = compile(gl, gl.VERTEX_SHADER, vertex);
+    try {
+      const fs = compile(gl, gl.FRAGMENT_SHADER, fragment);
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.deleteShader(fs);
+      gl.linkProgram(p);
+    } finally {
+      gl.deleteShader(vs);
+    }
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(p) ?? "Stage program link failed");
+    }
+    return p;
+  }
+
+  function pass(vertex: string, fragment: string, attributes: Attribute[], count: number,
+    instances = 0, indices?: Uint16Array, moteCamera?: [number, number, number, number, number]) {
+    const p = program(vertex, fragment);
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error("Stage vertex array allocation failed");
+    arrays.push(vao);
+    gl.bindVertexArray(vao);
+    let index = 0;
+    for (const [data, widths, divisor = 0] of attributes) {
+      bind(gl.ARRAY_BUFFER, data);
+      const stride = widths.reduce((sum, width) => sum + width, 0) * 4;
+      let offset = 0;
+      for (const width of widths) {
+        gl.enableVertexAttribArray(index);
+        gl.vertexAttribPointer(index, width, gl.FLOAT, false, stride, offset);
+        gl.vertexAttribDivisor(index, divisor);
+        index++;
+        offset += width * 4;
+      }
+    }
+    if (indices) bind(gl.ELEMENT_ARRAY_BUFFER, indices);
+    gl.bindVertexArray(null);
+
+    const uniform = (name: string) => gl.getUniformLocation(p, name);
+    const res = uniform("uRes"), dpr = uniform("uDpr"), time = uniform("uTime"), win = uniform("uWin");
+    const proj = uniform("uProjection");
+    const sunDir = uniform("uSunDir"), sunCol = uniform("uSunCol"), moonDir = uniform("uMoonDir"), moonCol = uniform("uMoonCol");
+    const keyDir = uniform("uKeyDir"), keyCol = uniform("uKeyCol"), zen = uniform("uZen"), hor = uniform("uHor");
+    const glow = uniform("uGlow"), amb = uniform("uAmb"), misc = uniform("uMisc");
+    const camera = uniform("uCamPos"), tilt = uniform("uTilt"), far = uniform("uZFar");
+
+    return (frame: Frame) => {
+      const { tp } = frame;
+      gl.useProgram(p);
+      gl.uniform2f(res, frame.w, frame.h);
+      gl.uniform1f(dpr, frame.dpr);
+      gl.uniform1f(time, frame.time);
+      gl.uniform4f(win, ...frame.win);
+      gl.uniform4f(proj, ...frame.projection);
+      gl.uniform3f(sunDir, tp.sunDir[0]!, tp.sunDir[1]!, tp.sunDir[2]!);
+      gl.uniform3f(sunCol, tp.sunCol[0]!, tp.sunCol[1]!, tp.sunCol[2]!);
+      gl.uniform3f(moonDir, tp.moonDir[0]!, tp.moonDir[1]!, tp.moonDir[2]!);
+      gl.uniform3f(moonCol, tp.moonCol[0]!, tp.moonCol[1]!, tp.moonCol[2]!);
+      gl.uniform3f(keyDir, tp.keyDir[0]!, tp.keyDir[1]!, tp.keyDir[2]!);
+      gl.uniform3f(keyCol, tp.keyCol[0]!, tp.keyCol[1]!, tp.keyCol[2]!);
+      gl.uniform3f(zen, tp.zen[0]!, tp.zen[1]!, tp.zen[2]!);
+      gl.uniform3f(hor, tp.hor[0]!, tp.hor[1]!, tp.hor[2]!);
+      gl.uniform3f(glow, tp.glow[0]!, tp.glow[1]!, tp.glow[2]!);
+      gl.uniform3f(amb, tp.amb[0]!, tp.amb[1]!, tp.amb[2]!);
+      gl.uniform4f(misc, tp.stars, tp.night, frame.timeOfDay, tp.mist);
+      if (moteCamera) {
+        const [x, y, rise, pitch, zFar] = moteCamera;
+        gl.uniform3f(camera, x, y + rise * frame.win[3], 0);
+        gl.uniform1f(tilt, 0.02 + pitch * frame.win[3]);
+        gl.uniform1f(far, zFar);
+      }
+      gl.bindVertexArray(vao);
+      if (indices) gl.drawElementsInstanced(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0, instances);
+      else if (instances) gl.drawArraysInstanced(gl.TRIANGLES, 0, count, instances);
+      else gl.drawArrays(gl.TRIANGLES, 0, count);
+    };
+  }
+
+  const base = (fragment: string) => pass(FS_QUAD_VERT, fragment, [[triangle, [2]]], 3);
+  const billboard = (vs: string, fs: string, pos: Float32Array, vars: Float32Array, count: number,
+    camera?: [number, number, number, number, number]) =>
+    pass(vs, fs, [[quad, [2]], [pos, [4], 1], [vars, [4], 1]], 6, count, undefined, camera);
+  const mesh = (vs: string, fs: string, data: Float32Array, widths: number[], idx: Uint16Array,
+    count: number, ...instanceData: Float32Array[]) =>
+    pass(vs, fs, [[data, widths], ...instanceData.map((a): Attribute => [a, [4], 1])], 0, count, idx);
+
+  function layered(background: Draw, solids: Draw[], particles?: Draw, cull = false): Draw {
+    return (frame) => {
+      background(frame);
+      gl.depthFunc(gl.LEQUAL);
+      if (cull) gl.enable(gl.CULL_FACE);
+      for (const draw of solids) draw(frame);
+      gl.disable(gl.CULL_FACE);
+      if (particles) {
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        particles(frame);
+        gl.disable(gl.BLEND);
+      }
+    };
+  }
+
+  function build(preset: Preset): Draw {
+    switch (preset) {
+      case "ocean": return base(FRAG_OCEAN);
+      case "cloud": return base(FRAG_CLOUD);
+      case "midwater": {
+        const fish = fishGeometry();
+        return layered(base(MIDWATER_FRAG), [
+          mesh(FISH_VERT, FISH_FRAG, fish.vertices, [3], fish.indices, fish.instances.length / 4, fish.instances),
+        ]);
+      }
+      case "meadow": {
+        const d = geometry.generateMeadowInstances();
+        const grass = geometry.buildGrassBladeMesh(), flower = geometry.buildFlowerMesh();
+        return layered(base(meadow.MEADOW_BASE_FRAG), [
+          mesh(meadow.MEADOW_GRASS_VERT, meadow.MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
+          mesh(meadow.MEADOW_FLOWER_VERT, meadow.MEADOW_FLOWER_FRAG, flower.verts, [3], flower.idx, d.flowerN, d.fPos, d.fVar),
+        ], billboard(meadow.MOTE_VERT, meadow.MOTE_FRAG, d.mPos, d.mVar, d.moteN, [14, meadowHeight + 0.82, 2.53, 0.14, 90]));
+      }
+      case "city": {
+        const d = geometry.generateCityInstances(), box = geometry.buildBoxMesh();
+        return layered(base(city.CITY_BASE_FRAG), [
+          mesh(city.CITY_BLDG_VERT, city.CITY_BLDG_FRAG, box.data, [3, 3], box.idx, d.bldgN, d.bPos, d.bDims),
+        ], billboard(city.CITY_LIGHT_VERT, city.CITY_LIGHT_FRAG, d.lPos, d.lVar, d.lightN), true);
+      }
+      case "forest": {
+        const d = geometry.generateForestInstances();
+        const trunk = geometry.buildTrunkMesh(), bough = geometry.buildPineBoughMesh(), fern = geometry.buildGrassBladeMesh();
+        return layered(base(forest.FOREST_BASE_FRAG), [
+          mesh(forest.FOREST_TRUNK_VERT, forest.FOREST_TRUNK_FRAG, trunk.data, [3, 3], trunk.idx, d.trunkN, d.tPos, d.tVar),
+          mesh(forest.FOREST_BOUGH_VERT, forest.FOREST_BOUGH_FRAG, bough.data, [3, 3, 1], bough.idx, d.boughN, d.bPos, d.bVar),
+          mesh(forest.FOREST_FERN_VERT, forest.FOREST_FERN_FRAG, fern.verts, [3], fern.idx, d.fernN, d.fPos, d.fVar),
+        ], billboard(meadow.MOTE_VERT, meadow.MOTE_FRAG, d.mPos, d.mVar, d.moteN, [0, forestHeight + 1.2, 4.6, 0.20, 95]));
+      }
+      case "earth": {
+        const d = geometry.generateEarthOrbitInstances();
+        return layered(base(earth.EARTH_FRAG), [], billboard(earth.EARTH_ORBIT_VERT, earth.EARTH_ORBIT_FRAG, d.pos, d.v, d.count));
+      }
+    }
+  }
+
+  return {
+    render(preset: Preset, frame: Frame) {
+      let draw = scenes.get(preset);
+      if (!draw) {
+        draw = build(preset);
+        scenes.set(preset, draw);
+      }
+      gl.enable(gl.SCISSOR_TEST);
+      gl.viewport(0, 0, frame.w, frame.h);
+      gl.scissor(0, frame.y, frame.w, frame.rows);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.ALWAYS);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      draw(frame);
+      gl.bindVertexArray(null);
+      gl.depthMask(true);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+    },
+    dispose() {
+      gl.useProgram(null);
+      for (const vao of arrays) gl.deleteVertexArray(vao);
+      for (const buffer of buffers.values()) gl.deleteBuffer(buffer);
+      for (const p of programs) gl.deleteProgram(p);
+      scenes.clear();
+      arrays.length = programs.length = 0;
+      buffers.clear();
+    },
+  };
+}

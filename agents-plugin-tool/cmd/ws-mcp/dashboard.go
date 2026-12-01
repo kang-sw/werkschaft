@@ -144,6 +144,28 @@ func dashboardCommand(args []string) {
 			(*fn)(delta)
 		}
 	}
+	var harnessTokenUsage atomic.Pointer[func(wsdashboard.HarnessTokenUsageDelta)]
+	callHarnessTokenUsage := func(delta wsagent.TokenUsageDelta) {
+		fn := harnessTokenUsage.Load()
+		if fn == nil || *fn == nil {
+			return
+		}
+		var atMs int64
+		if !delta.At.IsZero() {
+			atMs = delta.At.UnixMilli()
+		}
+		(*fn)(wsdashboard.HarnessTokenUsageDelta{
+			AtMs:       atMs,
+			Harness:    delta.Harness,
+			AccountKey: delta.AccountKey,
+			Model:      delta.Model,
+			Input:      delta.Input,
+			Output:     delta.Output,
+			CacheRead:  delta.CacheRead,
+			CacheWrite: delta.CacheWrite,
+			Turns:      1,
+		})
+	}
 	// Bound once the mailbox sweep and tracker hooks start; Close calls them
 	// before closing SQLite and releasing the dashboard lock (2122).
 	var exportMailbox lateFunc
@@ -176,7 +198,7 @@ func dashboardCommand(args []string) {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -368,6 +390,8 @@ func dashboardCommand(args []string) {
 	quotaResetAtForSlot.Store(&quotaSlotFn)
 	werkUsageFn := daemon.RecordWerkUsage
 	werkUsage.Store(&werkUsageFn)
+	harnessTokenUsageFn := daemon.RecordHarnessTokenUsage
+	harnessTokenUsage.Store(&harnessTokenUsageFn)
 	host.live.Store(daemon)
 	labels.daemon.Store(daemon)
 	daemon.SetCompanionHolderAlive(companion.IsHolderAlive)
@@ -678,10 +702,10 @@ type companionRunnerHooks struct {
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
+	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -748,6 +772,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		QuotaResetAtForSlot: quotaResetAtForSlot,
 		WhiteboardRevision:  boards.Revision,
 		OnHired:             onHired,
+		OnTokenUsage:        onTokenUsage,
 		OnCompanionTurnEnd:  companion.onTurnEnd,
 		OnCompanionActivity: companion.onActivity,
 		OnCompanionClose:    companion.onClose,

@@ -93,6 +93,10 @@ func TestDashboardRecordCacheServesUnchangedParts(t *testing.T) {
 // the board (its unread count) and moves the print. The print follows only
 // this session's own entry; a contact's own entry is the contacts stamp's.
 func TestDashboardReplyRegistryKeysTheBoardByWhatItShows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	hf := newHistoryFixture(t, time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC))
 	hf.serverB = newTestBoardOwner(t, hf.root, "test")
 	if out := callToolWithKey(t, hf.serverB, 40, hf.keyB, "whiteboard.update", map[string]any{"commands": `<wb:topic name="t"><wb:add class="technical"><wb:title>q</wb:title></wb:add></wb:topic>`}); strings.Contains(out, "error") {

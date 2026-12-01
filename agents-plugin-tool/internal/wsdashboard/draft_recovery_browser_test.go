@@ -31,6 +31,10 @@ func TestDraftImageCapMatchesInbox(t *testing.T) {
 // byte identity for ID-less images, no eviction past the image cap, and
 // tombstones applied only once a write commits.
 func TestDraftRecoveryMerge(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -43,6 +47,10 @@ func TestDraftRecoveryMerge(t *testing.T) {
 }
 
 func TestDashboardDraftRecoveryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
 	}

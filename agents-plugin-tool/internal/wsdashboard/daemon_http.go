@@ -83,6 +83,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(DaemonBridgeReplyPath, d.handleDaemonBridgeReply)
 	d.registerCompanionPackRoutes(mux)
 	mux.HandleFunc(railRoute, d.handleRailRefresh)
+	mux.HandleFunc(worktreeParallelModeRoute, d.handleWorktreeParallelMode)
 	mux.HandleFunc(railLayoutRoute, d.handleRailLayout)
 	mux.HandleFunc(railAdmissionRoute, d.handleRailAdmission)
 	mux.HandleFunc(hireRoute, d.handleSessionHire)

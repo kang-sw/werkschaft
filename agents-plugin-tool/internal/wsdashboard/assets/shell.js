@@ -120,6 +120,7 @@
     "rail-layout": { width: "number", collapsed: "boolean" },
     "companion-gate": { active: "boolean" },
     "companion-entry": { float: "boolean" },
+    "companion-focus": {},
     "companion-packs-changed": {},
     "companion-stage-action": { action: "string" },
     "companion-phone": { state: "string", posture: "string" },

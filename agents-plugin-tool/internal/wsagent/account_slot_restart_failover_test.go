@@ -1920,6 +1920,10 @@ func TestReviewFinding4_QueuedSlotAfterFailoverStagingPreferredOrPreserved(t *te
 // and a conversation fails over to "default", real PiRPCBackend (wired via
 // NewRunner's slotHomeBinder) must NOT fall back to b.ResolveHome() ("work")!
 func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := t.TempDir()
 	home := t.TempDir()
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)

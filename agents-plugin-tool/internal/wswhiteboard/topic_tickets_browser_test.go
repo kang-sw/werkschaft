@@ -17,6 +17,10 @@ import (
 // status, in both themes at 1440 and 700px. Needs WS_PLAYWRIGHT_MODULE;
 // WS_TOPIC_TICKETS_SHOTS keeps the screenshots.
 func TestTopicTicketIconBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

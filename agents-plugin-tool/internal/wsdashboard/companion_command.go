@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -42,38 +41,63 @@ const (
 	companionCommandIDLimit = 64
 )
 
-// companionCommandHub keeps the newest published command. A newer command
-// replaces an older one, so a stream that falls behind sends only the newest
-// (the shell would replace the older one anyway). A stream sends only what
-// was published after it connected.
+// Retain recent original commands so each rail stream can drain its own backlog.
+const companionCommandRingCap = 64
+
 type companionCommandHub struct {
-	seqCounter atomic.Int64
 	mu         sync.Mutex
 	seq        uint64
-	payload    []byte
+	seqCounter int64
+	ring       [companionCommandRingCap][]byte
 	wake       chan struct{}
 }
 
-// current returns the newest sequence, its payload, and the channel closed
-// by the next publish.
 func (h *companionCommandHub) current() (uint64, []byte, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.wake == nil {
 		h.wake = make(chan struct{})
 	}
-	return h.seq, h.payload, h.wake
+	return h.seq, h.ring[h.seq%companionCommandRingCap], h.wake
 }
 
-func (h *companionCommandHub) publish(payload []byte) {
+func (h *companionCommandHub) since(after uint64) (uint64, [][]byte, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.wake == nil {
+		h.wake = make(chan struct{})
+	}
+	if after >= h.seq {
+		return h.seq, nil, h.wake
+	}
+	if h.seq-after > companionCommandRingCap {
+		after = h.seq - companionCommandRingCap
+	}
+	out := make([][]byte, 0, h.seq-after)
+	for seq := after + 1; seq <= h.seq; seq++ {
+		out = append(out, h.ring[seq%companionCommandRingCap])
+	}
+	return h.seq, out, h.wake
+}
+
+func (h *companionCommandHub) publish(cmd CompanionCommand) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if cmd.Seq <= 0 {
+		h.seqCounter++
+		cmd.Seq = h.seqCounter
+	}
+	payload, err := json.Marshal(cmd)
+	if err != nil {
+		return false
+	}
 	h.seq++
-	h.payload = payload
+	h.ring[h.seq%companionCommandRingCap] = payload
 	if h.wake != nil {
 		close(h.wake)
 	}
 	h.wake = make(chan struct{})
+	return true
 }
 
 // companionEpoch returns a process-instance identifier minted once per Daemon
@@ -108,15 +132,7 @@ func (d *Daemon) PublishCompanionCommand(cmd CompanionCommand) bool {
 	if cmd.Epoch == "" {
 		cmd.Epoch = d.companionEpoch()
 	}
-	if cmd.Seq <= 0 {
-		cmd.Seq = d.companionCommands.seqCounter.Add(1)
-	}
-	payload, err := json.Marshal(cmd)
-	if err != nil {
-		return false
-	}
-	d.companionCommands.publish(payload)
-	return true
+	return d.companionCommands.publish(cmd)
 }
 
 // normalizeCompanionCommand applies the payload bounds the shell enforces

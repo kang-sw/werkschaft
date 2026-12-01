@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -16,7 +17,7 @@ import (
 // replyRender renders lead replies as markdown: finished a reply entry,
 // streaming the reply still streaming.
 type replyRender struct {
-	finished, streaming func(string) template.HTML
+	finished, streaming func(string, string) template.HTML
 }
 
 // replyMarkdown renders lead replies under the served page's link rule
@@ -37,8 +38,16 @@ func replyRenderUnder(targets wswhiteboard.TextTargets) replyRender {
 	finished.Mermaid = true
 	finished.HTML = true
 	return replyRender{
-		finished:  func(s string) template.HTML { return wswhiteboard.RenderText(s, finished) },
-		streaming: func(s string) template.HTML { return wswhiteboard.RenderText(s, streaming) },
+		finished: func(s, salt string) template.HTML {
+			t := finished
+			t.Salt = salt
+			return wswhiteboard.RenderText(s, t)
+		},
+		streaming: func(s, salt string) template.HTML {
+			t := streaming
+			t.Salt = salt
+			return wswhiteboard.RenderText(s, t)
+		},
 	}
 }
 
@@ -55,7 +64,9 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 	}
 	cv := ConversationView{Reply: lead.Reply, Phase: lead.Phase, Permission: lead.Permission, Summary: liveSummary(lead.ReasoningSummary), markdown: render.finished}
 	if lead.Reply != nil {
-		cv.ReplyHTML = render.streaming(lead.Reply.Text)
+		for i, segment := range wswhiteboard.SplitReplySegmentsStreaming(lead.Reply.Text) {
+			cv.ReplySegments = append(cv.ReplySegments, render.streaming(segment, "live:"+strconv.Itoa(i)))
+		}
 	}
 	_, cv.Running, cv.Generating = splitBatches(lead.Batches)
 	cv.ToolGap = lead.ToolGap

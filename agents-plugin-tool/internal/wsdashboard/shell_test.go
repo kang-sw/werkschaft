@@ -189,6 +189,10 @@ func TestSessionPageFramesOnlyItsOwnOrigin(t *testing.T) {
 // streams its own regions without the rail, which the session page standing
 // alone carries over its own stream.
 func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startStoredRailFixture(t)
 	rail := openStream(t, f.base+railEventsRoute)
 	framed := openStream(t, f.base+"/s/livesession/events?frame=1")
@@ -282,6 +286,10 @@ if (bad.length) console.log(bad.join("\n"));
 `
 
 func TestShellScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNode(t, "shell.js", "var window = {};\nvar bad = [];\nfunction check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + \": got \" + JSON.stringify(got) + \", want \" + JSON.stringify(want)); }\n"+
 		mustAsset(t, "shell.js")+shellJSCases)
 }
@@ -371,5 +379,9 @@ if (bad.length) console.log(bad.join("\n"));
 // (kept by their key). The order and stars come rendered from the daemon's
 // rail layout, so the retired local keys move nothing.
 func TestRailMarks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNode(t, "rail marks", railJSHarness+railMarksHarness+mustAsset(t, "rail.js")+railMarksCases)
 }

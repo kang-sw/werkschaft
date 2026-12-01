@@ -21,12 +21,20 @@ import (
 // companion gaze event, structural monitor hooks reaching a fake delivery
 // sink coalesced, the stop chip, and idle frame-freedom.
 func TestDaemonGuideBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runGuideBrowserScript(t, "testdata/daemon-guide.browser.cjs")
 }
 
 // TestDaemonGuideStepsBrowser drives the hybrid tutorial (steps[], reflex
 // bubbles, prep pulse, finish CTA, companion aura) through the same fixture.
 func TestDaemonGuideStepsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs")
 }
 
@@ -34,11 +42,19 @@ func TestDaemonGuideStepsBrowser(t *testing.T) {
 // (single fire, FLIP flight, clean cancel) and the chip / HUD overlap
 // avoidance. Set WS_GUIDE_SHOTS=<dir> to keep its screenshots.
 func TestDaemonGuideIntroBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runGuideBrowserScript(t, "testdata/daemon-guide-intro.browser.cjs")
 }
 
 func runGuideBrowserScript(t *testing.T, script string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

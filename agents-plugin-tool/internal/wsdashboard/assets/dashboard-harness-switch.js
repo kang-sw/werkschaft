@@ -258,9 +258,7 @@
       if (typeof rp.P.openHarnessSwitch === "function") rp.P.openHarnessSwitch(true);
       return;
     }
-    var h = typeof region === "function" ? region("head") : null;
-    var hb = h && h.querySelector ? h.querySelector(".host.hbtn") : null;
-    var anchor = hb || anchorBtn;
+    var anchor = anchorBtn;
     if (!anchor || typeof railPopOpen !== "function") return;
     railPopOpen("sess", anchor);
     if (typeof rp !== "undefined" && rp.P && rp.kind === "sess" && typeof rp.P.openHarnessSwitch === "function") {

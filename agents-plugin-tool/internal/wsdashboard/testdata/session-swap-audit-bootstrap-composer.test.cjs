@@ -72,6 +72,10 @@ function harness() {
     flushTimers: () => flush(timers), flushFrames: () => flush(frames), costs: () => ({ writes, layouts }) };
 }
 
+function loadCancelEntry(h) {
+  h.run(source('dashboard-cancel-journal') + '\n' + extractFn(source('dashboard-composer-delivery'), 'cancelEntry'));
+}
+
 function auditHarness() {
   const h = harness();
   h.run(source('dashboard-audit-window') + '\n' + source('dashboard-audit'));
@@ -299,8 +303,7 @@ test('cancelEntry pins old rid and refuses draft restoration, focus, and error U
       c.CSS = { supports: () => true };
       c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
       h.run(source('dashboard-composer-input'));
-      const delivery = source('dashboard-composer-delivery');
-      h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+      loadCancelEntry(h);
       c.cancelEntry('held-1', () => assert.fail('stale cancel ran failed UI'));
       const req = h.requests[0]; assert.equal(req.url, '/s/s1/cancel');
       const body = deferred();
@@ -317,26 +320,12 @@ test('cancelEntry pins old rid and refuses draft restoration, focus, and error U
   }
 });
 
-test('cold page boot starts cancel restores ready and restores an immediate successful cancel', async () => {
-  const h = harness(), c = h.ctx, restored = [];
-  c.ctext = { value: '', focus: () => {} }; c.CSS = { supports: () => true };
-  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
-  h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
-  assert.equal(c.cancelRestoreBooted, true);
-  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
-  h.requests[0].resolve(response({ text: 'cold boot restore' })); await tick();
-  assert.equal(restored[0][0].text, 'cold boot restore');
-});
-
 test('cancel started after reset and resolved before destination boot restores on origin return', async () => {
   const h = harness(), c = h.ctx, restored = [];
   c.ctext = { value: '', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   h.boot('s1'); h.reset();
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
@@ -364,8 +353,7 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   h.run(source('dashboard-composer-input'));
   c.grow = () => {};
   h.run(source('dashboard-composer-restore'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset();
   h.requests[0].resolve(response({ text: 'A cancelled', images: ['a.png'],
@@ -404,8 +392,7 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   c.saveDraft = () => outgoing.promise;
   c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
   c.root.setAttribute('data-kind', 'session');
@@ -422,7 +409,7 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   let resets = 0;
   c.resetSession = () => { resets++; h.reset(); c.ctext.value = ''; };
   const swap = source('dashboard-session-swap');
-  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.run(['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
   h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
@@ -437,121 +424,33 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
 });
 
-test('aborted pre-reset swap restores A cancel queue before reload', async () => {
+test('cold initial boot arms cancel restore before the first warm swap', async () => {
   const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   c.saveDraft = () => outgoing.promise;
-  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
+  c.root.setAttribute('data-kind', 'session');
   c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
   c.window.history = c.history = { state: null, replaceState: () => {} };
-  let reloads = 0;
-  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
-  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.location = { replace: () => {}, reload: () => {} }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.swapShown = () => {};
   c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => { h.reset(); c.ctext.value = ''; };
+  c.applySwap = () => { c.rid = 's2'; h.boot('s2'); c.ctext.value = 'B draft'; };
   const swap = source('dashboard-session-swap');
-  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
-  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  h.run(['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
+  c.swapSession({ rid: 's2', path: '/s/s2' });
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
-  c.swapSession({ rid: '' }); await tick();
+  assert.equal(restored.length, 0, 'cold boot must disarm before the outgoing save');
+  outgoing.resolve(); await tick();
+  h.requests[1].resolve(response({ v: 1, kind: 'session', boot: { rid: 's2' }, regions: {}, slots: {} })); await tick(); await tick();
+  assert.equal(restored.length, 0); assert.equal(c.ctext.value, 'B draft');
+  h.reset(); c.rid = 's1'; c.ctext.value = ''; h.boot('s1'); await tick();
   assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
-  assert.equal(reloads, 0);
-  outgoing.resolve(); await tick();
-  assert.equal(reloads, 1);
-  assert.equal(c.rid, 's1');
-});
-
-test('duplicate idle empty-rid abort preserves one pending reload', async () => {
-  const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
-  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
-  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
-  h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
-  c.saveDraft = () => outgoing.promise;
-  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
-  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
-  c.window.history = c.history = { state: null, replaceState: () => {} };
-  let reloads = 0;
-  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
-  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
-  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
-  c.resetSession = () => h.reset();
-  const swap = source('dashboard-session-swap');
-  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
-  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
-  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
-  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
-  c.swapSession({ rid: '' }); await tick();
-  c.swapSession({ rid: '' }); await tick();
-  assert.equal(reloads, 0);
-  outgoing.resolve(); await tick();
-  assert.equal(reloads, 1);
-  assert.equal(restored.length, 1);
-});
-
-test('post-reset empty-rid cancel keeps the reset restore gate closed before reload', async () => {
-  const h = harness(), c = h.ctx, outgoing = deferred();
-  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
-  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = () => {};
-  h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
-  c.saveDraft = () => outgoing.promise;
-  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
-  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
-  c.window.history = c.history = { state: null, replaceState: () => {} };
-  let reloads = 0;
-  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
-  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
-  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
-  c.resetSession = () => h.reset();
-  const swap = source('dashboard-session-swap');
-  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
-  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
-  outgoing.resolve(); await tick();
-  assert.equal(c.swapReset, true);
-  c.swapSession({ rid: '' }); await tick();
-  assert.equal(c.cancelRestoreBooted, false);
-  assert.equal(reloads, 1);
-});
-
-test('aborted pre-reset reload is suppressed after a successor swap boots', async () => {
-  const h = harness(), c = h.ctx, restored = [], saveA = deferred(), saveC = deferred();
-  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
-  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
-  h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
-  c.saveDraft = () => saveA.promise;
-  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
-  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
-  c.window.history = c.history = { state: null, replaceState: () => {} };
-  let reloads = 0;
-  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
-  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
-  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
-  c.resetSession = () => h.reset();
-  c.applySwap = () => { c.rid = 's3'; h.boot('s3'); };
-  const swap = source('dashboard-session-swap');
-  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
-  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
-  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
-  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
-  c.swapSession({ rid: '' }); await tick();
-  c.saveDraft = () => saveC.promise;
-  c.swapSession({ rid: 's3', path: '/s/s3' });
-  saveC.resolve(); await tick();
-  const fragment = h.requests.at(-1);
-  fragment.resolve(response({ v: 1, kind: 'session', boot: { rid: 's3' }, regions: {}, slots: {} })); await tick(); await tick();
-  assert.equal(c.rid, 's3');
-  saveA.resolve(); await tick();
-  assert.equal(reloads, 0);
-  assert.equal(restored.length, 1);
 });
 
 test('successful cancel after destination boot waits for the origin boot', async () => {
@@ -559,8 +458,7 @@ test('successful cancel after destination boot waits for the origin boot', async
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   h.boot('s1'); c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset(); c.ctext.value = 'B draft'; c.imgs = [{ ref: 'b.png', n: 1 }];
   h.boot('s2'); await tick();
@@ -586,8 +484,7 @@ test('pre-boot cancel while re-booting the same session waits for its draft and 
   c.validCloseRequests = c.validPicks = c.validConsoles = list => list || [];
   h.run(source('dashboard-composer-input'));
   h.run(source('dashboard-composer-restore'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   h.boot('s1');
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset(); c.ctext.value = ''; c.draftReady = null;
@@ -605,8 +502,7 @@ test('cancel restore runs when draft readiness rejects without an unhandled reje
   c.ctext = { focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   h.boot('s1');
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset();
@@ -624,8 +520,7 @@ test('current-session cancel still restores held content and focuses the compose
   c.ctext = { focus: () => focuses++ }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  loadCancelEntry(h);
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'recover me' })); await tick();
   assert.equal(restored[0][0].text, 'recover me'); assert.equal(focuses, 1); assert.equal(c.notices, 1);
@@ -662,4 +557,96 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   assert.equal(calls.filter(s => s === 'voice/editor destroyed').length, 1);
   assert.equal(calls.filter(s => s === 'release').length, 1);
   assert.ok(calls.includes('popups')); assert.ok(calls.includes('frame'));
+});
+
+test('duplicate idle empty-rid abort preserves one pending reload', async () => {
+  const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  loadCancelEntry(h);
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  let reloads = 0;
+  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => h.reset();
+  const swap = source('dashboard-session-swap');
+  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + ['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  c.swapSession({ rid: '' }); await tick();
+  c.swapSession({ rid: '' }); await tick();
+  assert.equal(reloads, 0);
+  outgoing.resolve(); await tick();
+  assert.equal(reloads, 1);
+  assert.equal(restored.length, 0, 'leaving keeps the payload out of the outgoing composer');
+  assert.equal(c.pendingCancelRestores.get('s1').size, 1);
+  h.reset(); h.boot('s1'); await tick();
+  assert.equal(restored.length, 1, 'the origin boot restores the queued payload once');
+});
+
+test('post-reset empty-rid cancel keeps the journal restore gate closed before reload', async () => {
+  const h = harness(), c = h.ctx, outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = () => {};
+  h.run(source('dashboard-composer-input'));
+  loadCancelEntry(h);
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  let reloads = 0;
+  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => h.reset();
+  const swap = source('dashboard-session-swap');
+  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + ['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  outgoing.resolve(); await tick();
+  assert.equal(c.swapReset, true);
+  c.swapSession({ rid: '' }); await tick();
+  assert.equal(c.cancelRestoreBooted, false);
+  assert.equal(reloads, 1);
+});
+
+test('aborted pre-reset reload is suppressed after a successor swap boots', async () => {
+  const h = harness(), c = h.ctx, restored = [], saveA = deferred(), saveC = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  loadCancelEntry(h);
+  c.saveDraft = () => saveA.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  let reloads = 0;
+  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => h.reset();
+  c.applySwap = () => { c.rid = 's3'; h.boot('s3'); };
+  const swap = source('dashboard-session-swap');
+  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + ['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  c.swapSession({ rid: '' }); await tick();
+  c.saveDraft = () => saveC.promise;
+  c.swapSession({ rid: 's3', path: '/s/s3' });
+  saveC.resolve(); await tick();
+  const fragment = h.requests.at(-1);
+  fragment.resolve(response({ v: 1, kind: 'session', boot: { rid: 's3' }, regions: {}, slots: {} })); await tick(); await tick();
+  assert.equal(c.rid, 's3');
+  saveA.resolve(); await tick();
+  assert.equal(reloads, 0);
+  assert.equal(restored.length, 0, 'leaving keeps the payload out of the outgoing composer');
+  assert.equal(c.pendingCancelRestores.get('s1').size, 1);
+  h.reset(); h.boot('s1'); await tick();
+  assert.equal(restored.length, 1, 'the origin boot restores the queued payload once');
 });

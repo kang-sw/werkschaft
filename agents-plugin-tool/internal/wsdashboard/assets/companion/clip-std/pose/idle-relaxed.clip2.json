@@ -1,0 +1,21 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "idle_relaxed",
+  "mask": "touched",
+  "dur": 4,
+  "loop": true,
+  "steps": [
+    ["at", 0],
+    ["pose", {
+      "spine": [1.6, 0, 0],
+      "chest": [1.4, 0, 0],
+      "leftShoulder": [0, 0, -2],
+      "rightShoulder": [0, 0, 2],
+      "leftUpperArm": [0, -9, -72],
+      "rightUpperArm": [0, 9, 72],
+      "leftLowerArm": [0, -15, -5],
+      "rightLowerArm": [0, 15, 5]
+    }, {"dur": 0.3}],
+    ["blend", "std:fx/breath-calm", {"mode": "add"}]
+  ]
+}

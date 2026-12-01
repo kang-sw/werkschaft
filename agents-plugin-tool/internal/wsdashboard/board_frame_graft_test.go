@@ -14,6 +14,10 @@ import (
 // browser has moveBefore a moved section keeps its frames, so every graft
 // is kept. The cases execute under node when it is installed.
 func TestBoardFrameGraftStaysPut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)

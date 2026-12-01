@@ -1,0 +1,13 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "breath_calm",
+  "mask": "touched",
+  "blend": "add",
+  "dur": 4,
+  "loop": true,
+  "steps": [
+    ["at", 0],
+    ["bone", "spine", ["osc", 0.45, 0.25], 0, 0],
+    ["bone", "chest", ["osc", 0.72, 0.25, 0.08], 0, 0]
+  ]
+}

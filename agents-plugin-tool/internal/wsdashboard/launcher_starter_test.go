@@ -12,6 +12,10 @@ import (
 // fixture on the remote Linux test host. The fixture mocks every ws starter;
 // no ws executable is run, installed or pointed at shared daemon state.
 func TestLauncherStarterSingleFlight(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("process fixtures run only on the remote Linux host")
 	}

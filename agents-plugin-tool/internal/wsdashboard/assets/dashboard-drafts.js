@@ -55,11 +55,12 @@
   // row is the session the caller read when it started (rid then): a page
   // that swapped sessions (dashboard-session-swap.js) since never reads or
   // writes the next session's row with it.
-  function draftTransaction(write, update, row) {
+  function draftTransaction(write, update, row, db, withCancels) {
     var key = row || rid;
     return new Promise(function (resolve, reject) {
-      var tx = draftDB.transaction("drafts", write ? "readwrite" : "readonly");
+      var tx = (db || draftDB).transaction("drafts", write ? "readwrite" : "readonly");
       var store = tx.objectStore("drafts"), request = store.get(key), result;
+      var cancels = withCancels && readCancelRecords(store, key);
       request.onsuccess = function () {
         result = request.result || null;
         if (!write) return;
@@ -72,7 +73,7 @@
           else store.delete(key);
         } catch (e) { tx.abort(); }
       };
-      tx.oncomplete = function () { resolve(result); };
+      tx.oncomplete = function () { resolve(cancels ? [result, cancels()] : result); };
       tx.onabort = function () { reject(tx.error || new Error("Draft transaction aborted")); };
     });
   }
@@ -153,11 +154,18 @@
   }
   function saveDraft() {
     if (!draftStore || !draftLoaded || restoring || draftDetached) return Promise.resolve(!draftUnsaved);
+    var saved = commitDraft();
+    retireSavedCancels(saved);
+    return saved;
+  }
+  function commitDraft() {
     clearTimeout(draftTimer);
     draftTimer = null;
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var d = readDraft(), previous = draftLegacy;
     delete d.stamp;
+    delete d.cancelReceipts;
+    if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
     var projection = draftProjection(d);
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
@@ -369,15 +377,21 @@
     // the old session's, and the next session's boot runs its own.
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var legacy = draftStore.load(row);
+    draftCancelReceipts = [];
     draftLegacy = draftProjection(legacy);
     if (grid) grid.inert = true;
     draftReady = draftDatabase().then(function (db) {
       if (!live()) return null;
       draftDB = db;
-      return db ? draftTransaction(false, null, row).catch(function () { if (live()) draftDB = null; return null; }) : null;
-    }).then(function (record) {
+      return db ? draftTransaction(false, null, row, db, true).catch(function () {
+        if (live()) draftDB = null;
+        return null;
+      }) : null;
+    }).then(function (records) {
+      if (!records) return { record: null, keys: [] };
+      var record = records[0];
       var stored = live() && record && record.active && Array.isArray(record.active.images) ? record.active.images : [];
-      return Promise.all(stored.map(draftContentKey)).then(function (keys) { return { record: record, keys: keys }; });
+      return Promise.all(stored.map(draftContentKey)).then(function (keys) { return { record: record, keys: keys, cancels: records[1] }; });
     }).then(function (loaded) {
       if (!live()) return;
       var record = loaded.record, active = record && record.active, removed = new Set(record && Array.isArray(record.removed) ? record.removed : []);
@@ -427,6 +441,11 @@
       deliveries.forEach(function (m) { draftDeliveryState.set(m.id, m.state); });
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
+      draftCancelReceipts = Array.from(new Set(cancelReceipts(legacy).concat(cancelReceipts(active && active.draft))));
+      if (ctext) {
+        var cancels = readLocalCancels(row, loaded.cancels || new Map());
+        applyCancelRestores(row, cancels);
+      }
     }).finally(function () {
       if (!live()) return;
       draftLoaded = true;
@@ -577,10 +596,10 @@
   }
   if (draftStore) {
     ["input", "change", "click", "toggle"].forEach(function (t) { doc.addEventListener(t, queueDraft, true); });
-    window.addEventListener("pagehide", saveDraft);
+    window.addEventListener("pagehide", function () { persistCancelRestores(true); saveDraft(); });
     doc.addEventListener("visibilitychange", function () { if (doc.hidden) saveDraft(); });
     window.addEventListener("beforeunload", WsRail.leaveGuard(function () {
-      saveDraft();
+      persistCancelRestores(true); saveDraft();
       return draftUnsaved;
     }));
   }

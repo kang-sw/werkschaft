@@ -12,6 +12,10 @@ import (
 // TestCardFindPhraseBrowser checks that host card-find.js and the doc frame's
 // runFind match a phrase across inline formatting (e.g. bold) in Chromium.
 func TestCardFindPhraseBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

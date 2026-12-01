@@ -2625,17 +2625,14 @@ The local build script is:
 agents-plugin-tool/scripts/build-release-assets.sh [version]
 ```
 
-GitHub Actions workflow `.github/workflows/ws-mcp-ci.yml` runs the regular Go
-test group on Ubuntu and sharded Windows jobs for pull requests and manual
-dispatch. The boolean dispatch input `long_tests` defaults to false; true adds
-long-group jobs on both platforms. The optional `windows_shard` choice input
-defaults to `all` (full matrix + desktop); selecting a specific Windows shard
-runs only that Windows leg for manual debugging without desktop or full-matrix
-jobs (and therefore does not satisfy the release gate). `scripts/ci-test-shard.sh` owns group
-membership: `all` excludes long tests, `rest` also excludes `internal/mcp`, and
-`rest` + every MCP shard + `long` covers the full suite. Locally, run the script
-from `agents-plugin-tool` with `bash scripts/ci-test-shard.sh all`, adding a
-separate `long` invocation when explicitly requested.
+CI runs an Ubuntu lite job and an Ubuntu/Windows heavy matrix.
+`windows_shard` selects one heavy Windows leg for debugging. Release
+requires the full matrix and lite. Set `long_tests` to add both long jobs.
+
+From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
+the default group with `-short`. Bare selectors add `-tags=heavy`.
+`mcp`, `wsdashboard`, and `rest` partition the default group. Run `long`
+separately when requested. `verify` checks both inventories.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a successful CI run
 on the tagged commit, allowing only the two named long jobs to be skipped.
@@ -2787,11 +2784,11 @@ across local rebuilds:
 Use three verification levels while developing `ws-mcp` and plugin-managed
 runtime behavior.
 
-Level 1 validates the Go runtime and host-independent MCP server:
+Level 1 validates routine Go and MCP changes:
 
 ```bash
 cd agents-plugin-tool
-bash scripts/ci-test-shard.sh all
+bash scripts/ci-test-shard.sh lite all
 # Only when explicitly requested:
 # bash scripts/ci-test-shard.sh long
 scripts/smoke-ws-mcp.sh ..
@@ -2822,8 +2819,8 @@ codex exec --dangerously-bypass-approvals-and-sandbox --json \
 Success means the JSONL output contains an MCP tool call with server `ws`, tool
 `project_tree`, and a result whose first non-empty line is `ai-docs/`.
 
-Use Level 1 for ordinary Go/MCP changes, Level 2 for release/build changes, and
-Level 3 whenever `.codex-plugin/plugin.json`, `.mcp.json`, launcher behavior, or
+Pair Level 1 lite coverage with `go test -short -race` on the changed behavior.
+Use Level 2 for release/build changes and Level 3 whenever `.codex-plugin/plugin.json`, `.mcp.json`, launcher behavior, or
 installed plugin packaging changes.
 
 ## Troubleshooting

@@ -212,6 +212,10 @@ func TestMCPSessionEnv(t *testing.T) {
 // environment; the token is in neither its arguments nor its config, and
 // the backend reports the started process to the session.
 func TestClaudeWorkerMCPOverHTTP(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fake, out, outEnv := standin(t)
 	spec := claudeSpec(t, `{"backend":"claude","tools":["Read"],"ws_tools":["tickets.query"],"mcp_servers":{"docs":{"command":"docs-mcp"}}}`)
 	spec.Root, spec.Dir = t.TempDir(), t.TempDir()

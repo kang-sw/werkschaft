@@ -4,8 +4,9 @@
     python scripts/dev.py rerun daemon [--local | --staged PATH] [--no-seed] [--health-window SECONDS]
 
 `rerun daemon` first compiles the TypeScript frontend (agents-plugin-tool/frontend,
-into the git-ignored assets/generated/; skipped with a warning when node is
-absent), then builds agents-plugin-tool/cmd/ws-mcp from the working tree
+into the git-ignored assets/generated/ on the build host; local builds warn
+and skip this step when node is absent), then builds agents-plugin-tool/cmd/ws-mcp
+from the working tree
 (cross-built on the sys_lock remote w5090 by default, `go build` here with
 --local, or reusing an already-staged binary with --staged PATH), stages it
 under the dashboard daemon's bin/ directory exactly as the launcher
@@ -151,8 +152,12 @@ def build_remote(launcher, scratch: Path) -> Path:
     name = binary_name(launcher)
     goos, goarch = launcher.host_os(), launcher.host_arch()
     remote_cmd = (
-        "export PATH=$HOME/sdk/go/bin:$PATH; "
-        f"cd agents-plugin-tool && python3 scripts/generate-package-assets.py && mkdir -p dist-x && "
+        "export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; "
+        "cd agents-plugin-tool && node frontend/build.mjs --install && "
+        "for module in companion-stage-window companion-clip-v2; do "
+        'bundle="internal/wsdashboard/assets/generated/$module.mjs"; '
+        '[ -s "$bundle" ] || { echo "error: missing or empty frontend bundle: $bundle" >&2; exit 1; }; '
+        "done && python3 scripts/generate-package-assets.py && mkdir -p dist-x && "
         f"CGO_ENABLED=0 GOOS={goos} GOARCH={goarch} go build -o dist-x/{name} ./cmd/ws-mcp && "
         f"python3 scripts/write-runtime-metadata.py dist-x/{name}"
     )
@@ -178,10 +183,10 @@ def build_remote(launcher, scratch: Path) -> Path:
 def build_frontend() -> None:
     """Compile the TypeScript frontend into the git-ignored assets/generated/.
 
-    Runs before any go build so the binary embeds current modules. The remote
-    build syncs the working tree, generated output included, and runs no Node
-    of its own. Type checking stays out of this loop: `npm run verify` in
-    agents-plugin-tool/frontend runs it, and CI always does.
+    Runs before a local go build so the binary embeds current modules. Remote
+    builds compile the frontend on the remote because sys_lock --sync excludes
+    git-ignored generated output. Type checking stays out of this loop:
+    `npm run verify` in agents-plugin-tool/frontend runs it, and CI always does.
     """
     node = shutil.which("node")
     if not node:
@@ -243,12 +248,12 @@ def prune_go_cache(launcher=None) -> None:
 
 def build(launcher, scratch: Path, local: bool) -> Path:
     prune_go_cache(launcher)
-    build_frontend()
     if not local:
         reason = remote_available()
         if reason is None:
             return build_remote(launcher, scratch)
         print(f"notice: building locally; {reason}")
+    build_frontend()
     return build_local(launcher, scratch)
 
 

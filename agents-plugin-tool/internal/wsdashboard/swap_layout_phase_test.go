@@ -6,6 +6,10 @@ import (
 )
 
 func TestSwapLayoutPhaseContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/session-swap-layout.test.cjs locally")

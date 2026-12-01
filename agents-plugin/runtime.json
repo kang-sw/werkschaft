@@ -81,6 +81,7 @@
     "rationale.query": ">=0.54.1-dev <0.55.0",
     "git.followups": ">=0.54.1-dev <0.55.0",
     "git.merge_base": ">=0.54.1-dev <0.55.0",
+    "git.merge_plan": ">=0.54.1-dev <0.55.0",
     "git.merge": ">=0.54.1-dev <0.55.0",
     "git.commit": ">=0.54.1-dev <0.55.0",
     "worktree.acquire": ">=0.54.1-dev <0.55.0",

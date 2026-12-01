@@ -24,6 +24,10 @@ func topicStreamBoard(a, shell string, reverse bool) wswhiteboard.Regions {
 // keep their full-region protocol. The raw typed regions isolate the wire
 // contract from the whiteboard renderer's independent hash tests.
 func TestBoardTopicsStreams(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE and WebSocket settling windows")
+	}
+
 	f := startPageFixture(t)
 	shell := `<div id="reply-bar">reply</div><button class="closed-more" data-closed-next="2">closed</button>`
 	set := func(a, controls string, reverse bool, seq int) {

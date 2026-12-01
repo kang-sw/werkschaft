@@ -9,6 +9,10 @@ import (
 )
 
 func TestPillLayout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/pill-layout.test.cjs locally")
@@ -21,6 +25,10 @@ func TestPillLayout(t *testing.T) {
 }
 
 func TestPillGrowBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium pill grow regression")
 	}

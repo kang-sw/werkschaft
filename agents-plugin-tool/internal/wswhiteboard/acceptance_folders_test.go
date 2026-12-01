@@ -85,6 +85,10 @@ func TestCommandAcceptanceFolderFaultsAcceptedOnly(t *testing.T) {
 }
 
 func TestCommandAcceptanceDirectionalOldSourceReopen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	binary := os.Getenv("WS_WHITEBOARD_COMPAT_OLD")
 	if binary == "" {
 		t.Skip("build testdata/compat-old in pinned pre-feature source and set WS_WHITEBOARD_COMPAT_OLD")

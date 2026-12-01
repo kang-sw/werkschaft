@@ -137,16 +137,19 @@ func TestMetaStoresMemosAndImportIssue(t *testing.T) {
 
 	d := &Daemon{dir: dir, log: io.Discard, meta: store, metaSnap: snap, broker: newBroker(nil)}
 	d.loadMemosFromMeta(snap)
-	if got := d.memoCount(ws); got != 1 {
-		t.Fatalf("initial memoCount = %d, want 1", got)
+	if got := d.GlobalMemoCount(); got != 1 {
+		t.Fatalf("initial GlobalMemoCount = %d, want 1", got)
 	}
 
 	callMemo := func(action, id, text string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/memos", nil)
-		d.memoMu.Lock()
-		d.handleMemosMetaLocked(rec, req, ws, action, id, text)
-		d.memoMu.Unlock()
+		payload, _ := json.Marshal(map[string]string{"workspace": ws, "action": action, "id": id, "text": text})
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/rail/memos", bytes.NewReader(payload))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Host = "127.0.0.1"
+		req.Header.Set("Origin", "http://127.0.0.1")
+		req.Header.Set("Content-Type", "application/json")
+		d.handleMemos(rec, req)
 		return rec
 	}
 
@@ -157,57 +160,69 @@ func TestMetaStoresMemosAndImportIssue(t *testing.T) {
 	if rec := callMemo("add", "", "second memo"); rec.Code != http.StatusOK {
 		t.Fatalf("add second status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if got := d.memoCount(ws); got != 2 {
-		t.Fatalf("memoCount after add = %d, want 2", got)
+	if got := d.GlobalMemoCount(); got != 2 {
+		t.Fatalf("GlobalMemoCount after add = %d, want 2", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "memos")); !os.IsNotExist(err) {
 		t.Fatalf("legacy memos dir should not be recreated, err=%v", err)
 	}
 
-	// Reload from SQLite: newest-first order, edited text, preserved unknown item field.
+	// Reload from SQLite: newest-first order, edited text, preserved unknown item field, legacy untouched.
 	snap2, err := store.Load(context.Background())
 	if err != nil {
 		t.Fatalf("store.Load: %v", err)
 	}
-	md := snap2.Memos[memoWorkspaceHash(ws)]
-	if len(md.Items) != 2 {
-		t.Fatalf("reloaded memo items = %d, want 2", len(md.Items))
+	if !snap2.GlobalMemosMigrated {
+		t.Fatal("GlobalMemosMigrated = false, want true")
 	}
-	if !bytes.Contains(md.Items[1].Body, []byte(`"custom_tag":"keep-me"`)) {
-		t.Fatalf("unknown field lost on edit: %s", string(md.Items[1].Body))
+	if len(snap2.GlobalMemos) != 2 {
+		t.Fatalf("reloaded global memo items = %d, want 2", len(snap2.GlobalMemos))
 	}
-	if !bytes.Contains(md.Items[1].Body, []byte(`"text":"updated first"`)) {
-		t.Fatalf("edited text missing: %s", string(md.Items[1].Body))
+	if !bytes.Contains(snap2.GlobalMemos[1].Body, []byte(`"custom_tag":"keep-me"`)) {
+		t.Fatalf("unknown field lost on edit: %s", string(snap2.GlobalMemos[1].Body))
+	}
+	if !bytes.Contains(snap2.GlobalMemos[1].Body, []byte(`"text":"updated first"`)) {
+		t.Fatalf("edited text missing: %s", string(snap2.GlobalMemos[1].Body))
+	}
+	if md := snap2.Memos[memoWorkspaceHash(ws)]; len(md.Items) != 1 || md.Items[0].ID != "m1" {
+		t.Fatalf("legacy per-workspace memos unexpectedly modified: %+v", md.Items)
 	}
 
-	// Delete m1 and verify count drops to 1.
+	// Delete m1 and verify count drops to 1; migration does not resurrect it on reload.
 	if rec := callMemo("delete", "m1", ""); rec.Code != http.StatusOK {
 		t.Fatalf("delete m1 status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if got := d.memoCount(ws); got != 1 {
-		t.Fatalf("memoCount after delete = %d, want 1", got)
+	if got := d.GlobalMemoCount(); got != 1 {
+		t.Fatalf("GlobalMemoCount after delete = %d, want 1", got)
+	}
+	snap3, err := store.Load(context.Background())
+	if err != nil {
+		t.Fatalf("store.Load 3: %v", err)
+	}
+	dReload := &Daemon{dir: dir, log: io.Discard, meta: store, metaSnap: snap3, broker: newBroker(nil)}
+	dReload.loadMemosFromMeta(snap3)
+	if got := dReload.GlobalMemoCount(); got != 1 {
+		t.Fatalf("reloaded GlobalMemoCount = %d, want 1 (deleted item must not resurrect)", got)
 	}
 
-	// Future-schema legacy memo -> ImportIssues blocks with 409 and memoCount 0.
+	// Future-schema fallback global-memos.json blocks writes with 409.
 	futureDir := t.TempDir()
-	fFile := memoFile(futureDir, ws)
-	if err := os.MkdirAll(filepath.Dir(fFile), 0o700); err != nil {
-		t.Fatalf("mkdir future memos: %v", err)
+	if err := os.WriteFile(globalMemoFile(futureDir), []byte(`{"schema_version":9,"memos":[]}`), 0o600); err != nil {
+		t.Fatalf("write future global memo: %v", err)
 	}
-	if err := os.WriteFile(fFile, []byte(`{"schema_version":9,"workspace":"x","memos":[]}`), 0o600); err != nil {
-		t.Fatalf("write future memo: %v", err)
-	}
-	fStore, fSnap := openTestMetaStore(t, futureDir)
-	fd := &Daemon{dir: futureDir, log: io.Discard, meta: fStore, metaSnap: fSnap, broker: newBroker(nil)}
-	fd.loadMemosFromMeta(fSnap)
-	if got := fd.memoCount(ws); got != 0 {
-		t.Fatalf("future-schema memoCount = %d, want 0", got)
+	fd := &Daemon{dir: futureDir, log: io.Discard, broker: newBroker(nil)}
+	fd.loadGlobalMemosFallback()
+	if got := fd.GlobalMemoCount(); got != 0 {
+		t.Fatalf("future-schema GlobalMemoCount = %d, want 0", got)
 	}
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/memos", nil)
-	fd.memoMu.Lock()
-	fd.handleMemosMetaLocked(rec, req, ws, "add", "", "blocked")
-	fd.memoMu.Unlock()
+	payload, _ := json.Marshal(map[string]string{"action": "add", "text": "blocked"})
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/rail/memos", bytes.NewReader(payload))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1"
+	req.Header.Set("Origin", "http://127.0.0.1")
+	req.Header.Set("Content-Type", "application/json")
+	fd.handleMemos(rec, req)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("future-schema memo add status = %d, want 409", rec.Code)
 	}
@@ -249,7 +264,7 @@ func TestMetaStoresPlanUsageAndHistoryDeltas(t *testing.T) {
 		t.Fatalf("in-place update at seq=0 failed: %+v", s.hist.file.Records)
 	}
 
-	later := now.Add(15 * 24 * time.Hour)
+	later := now.Add(planUsageHistoryAge + 24*time.Hour)
 	s2 := planUsageSample{Harness: "claude", Kind: "five_hour", Source: "Claude push", ResetsAt: later.Add(5 * time.Hour).UnixMilli(), AsOf: later.UnixMilli(), Percent: 50}
 	s.appendHistoryFileLocked(&s.hist, defaultHistorySpec, []planUsageSample{s2}, later.UnixMilli())
 	s.mu.Unlock()

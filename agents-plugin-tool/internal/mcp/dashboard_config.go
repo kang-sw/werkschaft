@@ -82,14 +82,14 @@ const (
 var manifestGlobalOnlyKeys = map[string]struct{}{
 	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {},
 	wsdashboard.CompanionLevelKey: {}, wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
-	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {},
+	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {},
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},
 	wsdashboard.CompanionAttachmentsKey: {}, wsdashboard.CompanionPaletteKey: {},
 	wsauditstore.KeySessionCapMiB: {}, wsauditstore.KeyTotalCapMiB: {},
 	wsauditstore.KeyBodyCapKiB: {}, wsauditstore.KeyRetentionDays: {},
 	wsdashboard.CompanionAgentCooldownKey: {}, wsdashboard.CompanionAgentHourlyCapKey: {},
 	wsdashboard.CompanionSourcesKey: {},
-	wsdashboard.CompanionSoulKey: {}, wsdashboard.CompanionSoulDirKey: {},
+	wsdashboard.CompanionSoulKey:    {}, wsdashboard.CompanionSoulDirKey: {},
 	// The companion tiers are launch settings of a daemon-wide session that
 	// starts outside any repository or session ((1792)=a).
 	wsdashboard.CompanionBodyTierKey: {}, wsdashboard.CompanionWorkTierKey: {},

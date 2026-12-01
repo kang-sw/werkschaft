@@ -23,6 +23,10 @@ import (
 // WS_RAIL_ROW_META_SHOTS, when set to an absolute directory, also takes
 // dark and light screenshots there (expanded and collapsed).
 func TestRailRowMetaBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

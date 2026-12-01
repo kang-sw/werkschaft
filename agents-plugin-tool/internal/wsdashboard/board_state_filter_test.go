@@ -6,6 +6,10 @@ import (
 )
 
 func TestBoardStateFilter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "board state filter", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var store = {}, A, B, C, D, R, legacy, closed, tail;
@@ -126,6 +130,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardStateFilterAsks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "board ask filter", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var open, ack, no, closed, tail;
@@ -156,6 +164,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardStateFilterTickets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "board open tickets filter", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var openFeat, closedBug, researchOnly, doneOnly, plain, tail;

@@ -14,6 +14,10 @@ import (
 // permanent column from 1600px regardless of pincol. The cases execute under
 // node when it is installed.
 func TestRailKeyFromDocFrame(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	if !strings.Contains(js, "e.shiftKey || e.isComposing) return;\n      e.preventDefault();\n      railKey();") {
 		t.Error("the page's Ctrl+` keydown does not run railKey")

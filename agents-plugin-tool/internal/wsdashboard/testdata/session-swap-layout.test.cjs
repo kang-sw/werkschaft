@@ -332,7 +332,8 @@ function swapWorld() {
     agClearLoading() { events.push('unlock'); }, shPost: (type, msg) => messages.push({ type, ...msg }),
     applySwap(a) { events.push('apply:' + a.boot.rid); }, swapShown() { events.push('shown'); },
   });
-  for (const name of ['swapCapable', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8'), c);
+  for (const name of ['swapCapable', 'prepareCancelLeave', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const reply = (i, rid) => requests[i].resolve({ ok: true, json: async () => ({ v: 1, kind: 'live', boot: { rid } }) });
   const swap = rid => c.swapSession({ rid, path: '/s/' + rid, hash: '' });

@@ -9,6 +9,10 @@ import (
 // Exercise actual rail frames with connected-DOM writes and geometry/style
 // reads instrumented. Detached animation copies do not dirty page layout.
 func TestRailLayoutReadsBeforeWrites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)

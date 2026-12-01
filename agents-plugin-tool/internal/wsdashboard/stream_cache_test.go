@@ -46,6 +46,10 @@ func openStreamWith(t *testing.T, url, cookie string) <-chan sseEvent {
 // region events seen.
 func quiet(t *testing.T, events <-chan sseEvent) []regionEvent {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	var got []regionEvent
 	for {
 		ev, ok := nextRegion(t, events, settle)
@@ -99,6 +103,10 @@ func (f *pageFixture) change(t *testing.T, id, project, text string, seq int) {
 // a page holding it in its agent tree, and never a page that shows none of
 // it.
 func TestWakeRendersOnlyThePagesThatShowTheSession(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	other := t.TempDir()
 	f.addSession(t, "lonersession", other, "alone")
@@ -149,6 +157,10 @@ func TestWakeRendersOnlyThePagesThatShowTheSession(t *testing.T) {
 // token re-renders every page, and the tracker's wake reaches every stream
 // without a render (its revision rides beside the regions).
 func TestUntargetedWakesReachEveryPage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	other := t.TempDir()
 	f.addSession(t, "lonersession", other, "alone")
@@ -183,6 +195,10 @@ func TestUntargetedWakesReachEveryPage(t *testing.T) {
 // TestGitWakeReachesThePagesUnderItsRoot: a git read wakes the pages of
 // sessions under that root, and not a page under another root.
 func TestGitWakeReachesThePagesUnderItsRoot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	git := newFakeGit()
 	f := startPageFixture(t, gitBadgeOn(git))
 	f.d.git.gap = 0
@@ -214,6 +230,10 @@ func TestGitWakeReachesThePagesUnderItsRoot(t *testing.T) {
 // with another theme gets the topic frames in its own theme; and a stream
 // that filters its regions never strips them from the render it shares.
 func TestStreamsOfOnePageShareOneRender(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	// The filtered stream opens first, so the render it shares is its own.
 	filtered := openStream(t, f.base+"/s/livesession/events?regions=entries,convlive")
@@ -293,6 +313,10 @@ func (f *pageFixture) waitSkipping(t *testing.T) {
 // ticket file, after an in-place edit of a listed ticket file, and on a
 // liveness change that follows the clock alone; none of them is a wake.
 func TestRefreshTickSkipsUntilAKeyPartChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t, withRefresh)
 	ready := filepath.Join(t.TempDir(), "ready")
 	if err := os.MkdirAll(ready, 0o755); err != nil {
@@ -352,6 +376,10 @@ func TestRefreshTickSkipsUntilAKeyPartChanges(t *testing.T) {
 // its ticks while their liveness holds, and re-renders when a contact's
 // liveness changes with no wake.
 func TestRefreshTickRereadsContactLiveness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t, withRefresh)
 	page := f.src.page("livesession")
 	page.Contacts = append(page.Contacts, Contact{Address: "far@machine", LastExchange: time.Now()})
@@ -395,6 +423,10 @@ func bumpTime(t *testing.T, path string) {
 // session page for them; a moved count still shows, and a session that
 // leaves and rejoins shows its current count.
 func TestIndexReadsNoSessionPage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	other := t.TempDir()
 	f.addSession(t, "lonersession", other, "alone")
@@ -438,6 +470,10 @@ func TestIndexReadsNoSessionPage(t *testing.T) {
 // (PageContent.WatchPIDs) skips its ticks while the process's liveness
 // holds, and re-renders when it dies, with no wake and no file change.
 func TestRefreshTickFollowsAWatchedProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	var mu sync.Mutex
 	alive := true
 	prev := processAlive
@@ -488,17 +524,21 @@ func TestHostedProcessExitRefreshesHead(t *testing.T) {
 	f.src.setPage("hostprocess", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "host")})
 	f.d.Index().Refresh()
 	events := openStream(t, f.base+"/s/hostprocess/events")
-	waitRegionHolding(t, events, regionHead, `title="harness process running"`)
+	waitRegionHolding(t, events, regionHead, `data-process-running="1"`)
 	mu.Lock()
 	alive = false
 	mu.Unlock()
-	waitRegionHolding(t, events, regionHead, `class="host sse stopped"`)
+	waitRegionHolding(t, events, regionHead, `data-process-running="0"`)
 }
 
 // TestWokenPageSkipsTheNextTick: a page a wake re-rendered takes its
 // refresh stamp before that render, so the next tick over unchanged state
 // skips it rather than rendering it again.
 func TestWokenPageSkipsTheNextTick(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t, withRefresh)
 	events := openStream(t, f.base+"/s/boardsession/events")
 	quiet(t, events)

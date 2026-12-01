@@ -49,6 +49,10 @@ func (h *holderOutput) text(id string) string {
 // without one.
 func holderPython(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	for _, name := range []string{"python3", "python"} {
 		if path, err := exec.LookPath(name); err == nil {
 			if out, err := exec.Command(path, "-c", "import sys; print(sys.version_info >= (3, 10))").Output(); err == nil && strings.TrimSpace(string(out)) == "True" {
@@ -66,6 +70,10 @@ func holderPython(t *testing.T) string {
 // attached with the same child still running, receives the output the child
 // wrote while no daemon was up, and ends it through the stop route.
 func TestDaemonRestartReattachesToARunningHolder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	python := holderPython(t)
 	holdersDir := filepath.Join(t.TempDir(), wsholder.DirName)
 	// Whatever the test leaves running is stopped by a last manager.

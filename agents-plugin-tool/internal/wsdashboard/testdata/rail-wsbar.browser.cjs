@@ -42,16 +42,16 @@ const [base, shots, shortWS] = process.argv.slice(2);
         const ct = bar.querySelector('.ct');
         const tog = bar.querySelector('.wstog');
         const r = el => el.getBoundingClientRect();
-        const b = r(bar), g = r(gear), m = r(memo), c = r(ct), t = r(tog);
+        const b = r(bar), g = r(gear), c = r(ct), t = r(tog);
         const padRight = parseFloat(getComputedStyle(bar).paddingRight);
         return {
+          hasMemoCount: !!memo,
           gearDisplay: getComputedStyle(gear).display,
           gearOpacity: parseFloat(getComputedStyle(gear).opacity),
           barRect: { left: b.left, right: b.right, width: b.width },
           padRight,
           togRect: { left: t.left, right: t.right },
           gearRect: { left: g.left, right: g.right, width: g.width },
-          memoRect: { left: m.left, right: m.right, width: m.width },
           ctRect: { left: c.left, right: c.right, width: c.width },
           overflowDoc: document.documentElement.scrollWidth > window.innerWidth,
           overflowRail: rail.scrollWidth > rail.clientWidth,
@@ -61,11 +61,9 @@ const [base, shots, shortWS] = process.argv.slice(2);
       const idle = await measure();
       assert.equal(idle.overflowDoc, false, `${theme} idle: no document horizontal overflow`);
       assert.equal(idle.overflowRail, false, `${theme} idle: no rail horizontal overflow`);
+      assert.equal(idle.hasMemoCount, false, `${theme} idle: wsbar has no per-workspace memo-count`);
       assert.equal(idle.gearOpacity, 0, `${theme} idle: gear starts hidden`);
-      assert.ok(idle.gearRect.right < idle.memoRect.left, `${theme} idle: gear precedes memo-count`);
-      assert.ok(idle.memoRect.right < idle.ctRect.left, `${theme} idle: memo-count precedes ct`);
-      assert.ok(Math.abs((idle.ctRect.left - idle.memoRect.right) - 8) <= 0.5,
-        `${theme} idle: expected ~8px gap between memo-count and ct, got ${idle.ctRect.left - idle.memoRect.right}`);
+      assert.ok(idle.gearRect.right < idle.ctRect.left, `${theme} idle: gear precedes ct`);
       assert.ok(Math.abs((idle.barRect.right - idle.padRight) - idle.ctRect.right) <= 1,
         `${theme} idle: expected ct flush at right edge of wsbar`);
 
@@ -80,21 +78,18 @@ const [base, shots, shortWS] = process.argv.slice(2);
       assert.ok(hovered.gearOpacity >= 0.8, `${theme} hover: gear reveals (opacity=${hovered.gearOpacity})`);
       assert.ok(Math.abs(hovered.togRect.right - idle.togRect.right) < 0.1, `${theme} hover: wstog must not shift`);
       assert.ok(Math.abs(hovered.gearRect.left - idle.gearRect.left) < 0.1, `${theme} hover: gear must not shift`);
-      assert.ok(Math.abs(hovered.memoRect.left - idle.memoRect.left) < 0.1, `${theme} hover: memo-count must not shift`);
       assert.ok(Math.abs(hovered.ctRect.left - idle.ctRect.left) < 0.1, `${theme} hover: ct must not shift`);
 
       if (shots) {
         await page.locator('#rail').screenshot({ path: path.join(shots, `rail-wsbar-hover-${theme}.png`) });
       }
 
-      // Without data-can-control, gear is display:none and [memo-count] [ct] remain adjacent at right edge.
+      // Without data-can-control, gear is display:none and ct remains flush at right edge.
       await page.mouse.move(1200, 500);
       await page.evaluate(() => document.documentElement.removeAttribute('data-can-control'));
       await page.waitForTimeout(50);
       const readonly = await measure();
       assert.equal(readonly.gearDisplay, 'none', `${theme} readonly: gear is hidden from layout`);
-      assert.ok(Math.abs((readonly.ctRect.left - readonly.memoRect.right) - 8) <= 0.5,
-        `${theme} readonly: memo-count and ct stay ~8px apart, got ${readonly.ctRect.left - readonly.memoRect.right}`);
       assert.ok(Math.abs((readonly.barRect.right - readonly.padRight) - readonly.ctRect.right) <= 1,
         `${theme} readonly: ct stays flush at right edge`);
       await page.evaluate(() => document.documentElement.setAttribute('data-can-control', '1'));

@@ -1,3 +1,5 @@
+//go:build heavy
+
 package wsdashboard
 
 import (
@@ -10,6 +12,10 @@ import (
 // Escape collapsing even a pinned island while an outside click respects the
 // pin, and the drawer's approval signal leaving that roster out.
 func TestAgentsIslandBehavior(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/agents-island.test.cjs locally")

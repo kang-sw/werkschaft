@@ -13,6 +13,10 @@ import (
 // geometry/disposal, raycast placement and fallback, VRM 0.x/1.0 orientation,
 // and calibration offset/toggle/reset.
 func TestCompanionVrmBadgeUnit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/companion-vrm-badge.test.cjs")
 }
 
@@ -40,6 +44,10 @@ func TestCompanionVrmBadgeCalibrationAdditive(t *testing.T) {
 // Optional WS_COMPANION_BADGE_QA_SHOTS (absolute dir) writes close-up lapel,
 // oblique, profile, half-body, dashboard idle/typing and Studio UI PNGs.
 func TestCompanionVrmBadgeBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	shots := os.Getenv("WS_COMPANION_BADGE_QA_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_BADGE_QA_SHOTS must be absolute")

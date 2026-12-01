@@ -82,10 +82,6 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .rpop .rmi[aria-expanded="true"] .rmgo { transform: none; }
 .rpop .rmsess { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 8px 7px 4px; border-top: 1px solid var(--wb-muted); }
 .rlive { position: fixed; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-.host.hbtn { cursor: pointer; }
-.host.hbtn .i { width: 11px; height: 11px; stroke-width: 2; }
-.host.hbtn:hover, .host.hbtn[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted)); color: var(--wb-fg); }
-.host.hbtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .apbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 12px 10px; }
 .apbox[hidden] { display: none; }
 .apbox [hidden] { display: none !important; }
@@ -117,12 +113,11 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .apneed { background: color-mix(in srgb, var(--wb-ph-perm) 16%, var(--wb-card)); border-radius: 10px; color: inherit; font-size: 13px; }
 .apneed .i { color: var(--wb-perm-ink); }
 /* hosted-session recovery and failures: a typed failure's error ring on a
-   rail row's badge and on the head's harness chip, with the head's failure
+   rail row's badge, with the head's failure
    chip; the head's MCP-broken chip; the notice and retry lines in the
    conversation (a failed compaction's error shares the notice text); the
    background-task count in the agents popover head and beside the composer's
    subagent badge; and the session menu's restart, shown only while broken */
-.host.sse.err { color: var(--wb-fail); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 70%, transparent); }
 .chip.fail { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); cursor: help; }
 .chip.qc-chip { font-variant-numeric: tabular-nums; }
 .chip.qc-chip.scheduled { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
@@ -171,10 +166,13 @@ button.bgbadge.has-exec:hover, button.bgbadge[aria-expanded="true"]:hover { back
 button.bgbadge[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--wb-primary), var(--wb-shadow-hi); }
 button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
 .bgbadge[hidden] { display: none; }
+.bgbadge { transition: opacity .14s ease; }
+.bgbadge.idle { opacity: .6; }
+.bgbadge.idle:hover, .bgbadge.idle:focus-visible, .bgbadge.idle[aria-expanded="true"] { opacity: 1; }
 .bgbadge .i { width: 13px; height: 13px; flex: none; }
 .rpop .spact[hidden] { display: none; }
 /* common permission level (dashboard-leads.js permSeg / permState /
-   permFullAsk / permChip): the level segment spans the popover; a level
+   permFullAsk): the level segment spans the popover; a level
    derived from older settings is dashed and tagged, not checked */
 .rpop .pmseg { width: 100%; box-sizing: border-box; display: flex; flex-wrap: nowrap; }
 .rpop .pmseg button { flex: 1 1 auto; padding: 3px 6px; white-space: nowrap; font-size: 11.5px; }
@@ -238,12 +236,6 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rdeldlg .rdhd .i.pmlock { color: var(--wb-fail); }
 .rdeldlg .pmack { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fail) 45%, transparent); cursor: pointer; font-weight: 600; }
 .rdeldlg .pmack input { margin: 2px 0 0; accent-color: var(--wb-fail); flex: none; }
-/* the head chip beside the harness chip */
-.chip.pmhead { display: inline-flex; align-items: center; justify-content: center; height: 20px; width: 20px; box-sizing: border-box; margin-left: 6px; padding: 0; border-radius: 999px; background: var(--wb-muted); color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); white-space: nowrap; flex: none; }
-.chip.pmhead .i { width: 11px; height: 11px; }
-.chip.pmhead[role="button"] { cursor: pointer; }
-.chip.pmhead[role="button"]:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted)); }
-.chip.pmhead:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 /* session popover conversation-history opt-in toggle and inline restart banner */
 .rpop .spconv { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid var(--wb-muted); min-width: 0; }
 .rpop .spconv[hidden] { display: none; }

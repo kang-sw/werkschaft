@@ -35,7 +35,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -60,7 +60,7 @@ func companionBodyBaseAllows(name string) bool {
 	}
 	switch name {
 	case "call", "workflow_manual", "workflow_state", "runtime.read",
-		"git.status", "git.diff", "git.log", "git.merge_base", "git.followups",
+		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.followups",
 		"tickets.query", "tickets.verify",
 		"agenda.list", "todo.list", "todo.read",
 		"api.list", "project.tree", "rationale.query", "review.marker",
@@ -100,7 +100,7 @@ func companionBodyPhonePostureAllows(name string) bool {
 func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) string {
 	switch entry.companionRole {
 	case "":
-		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isDelegationReportTool(name) {
+		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) {
 			return fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -125,7 +125,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 // whiteboard/tracker mutations, tickets.index_init, or future unlisted
 // mutating tools) requires 1-click user approval.
 func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
-	if isDelegationReportTool(name) || isCompanionMemoryTool(name) || isAgentTool(name) || strings.HasPrefix(name, "mailbox.") {
+	if isDelegationReportTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isAgentTool(name) || strings.HasPrefix(name, "mailbox.") {
 		return true
 	}
 	if strings.HasPrefix(name, "exec.") || isFSReadTool(name) || isFSWriteTool(name) || isWebFetchTool(name) {
@@ -614,7 +614,7 @@ func permanentlyHiddenTool(name string) bool {
 }
 
 func noAgentHiddenTool(name string) bool {
-	if permanentlyHiddenTool(name) {
+	if permanentlyHiddenTool(name) || isCompanionMemoTool(name) {
 		return true
 	}
 	// A config.* knob declaring NoAgentVisible: false is hidden on the

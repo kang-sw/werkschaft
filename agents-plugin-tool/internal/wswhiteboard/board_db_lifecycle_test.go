@@ -48,6 +48,10 @@ func TestBoardDBCloseCheckpointsAndNoSharedMemory(t *testing.T) {
 }
 
 func TestBoardDBProcessKillRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if stage := os.Getenv("WS_BOARD_DB_KILL_STAGE"); stage != "" {
 		board, err := OpenBoardDB(os.Getenv("WS_BOARD_DB_KILL_DIR"), nil, BoardDBOptions{Observe: func(got string) {
 			if got == stage {

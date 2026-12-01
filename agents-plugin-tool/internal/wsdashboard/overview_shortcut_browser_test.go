@@ -12,6 +12,10 @@ import (
 
 // Uses an isolated daemon and real shell/session assets; never starts a terminal.
 func TestBoardOverviewShortcutBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

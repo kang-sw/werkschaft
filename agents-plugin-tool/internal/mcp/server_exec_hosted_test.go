@@ -75,6 +75,10 @@ type hostedExecFixture struct {
 // conversation "lead", over real session holders.
 func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Fatalf("the hosted exec tests need python3 for the session holder: %v", err)
@@ -187,6 +191,10 @@ func waitExec(t *testing.T, what string, cond func() bool) {
 }
 
 func TestExecHostedAgentlessOverride(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 5*time.Second)
 	t.Setenv(envNoAgent, "1")
 	fx.s.execCutover = wsagent.BackendAgy
@@ -220,6 +228,10 @@ func TestExecHostedAgentlessOverride(t *testing.T) {
 // the new tools and the new exec.shell form refuse, whatever session_key the
 // call carries, and a legacy launch keeps the file-backed path and key.
 func TestHostedExecNeedsTheTrustedBinding(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 5*time.Second)
 	launcher := NewServer(fx.root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, launcher, 900002, fx.root, nil))
@@ -258,6 +270,10 @@ func TestHostedExecNeedsTheTrustedBinding(t *testing.T) {
 }
 
 func TestHostedExecModelLaunchRequiresCorrelationAndAuthority(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 5*time.Second)
 	level := wsfs.AuthorityWorkdirWrite
 	fx.s.execCutover = wsagent.BackendWerk
@@ -299,6 +315,10 @@ func TestHostedExecModelLaunchRequiresCorrelationAndAuthority(t *testing.T) {
 // TestHostedExecRunAndShellForms: argv runs without a shell, the new shell
 // form runs one Bash line, and both answer with the exit and output.
 func TestHostedExecRunAndShellForms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	text, isErr := fx.call("exec.run", map[string]any{"exe": "printf", "args": []string{"%s|%s", "a b", "$HOME"}, "cwd": "sub"})
 	if isErr || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "a b|$HOME") || !strings.Contains(text, filepath.Join("sub")) {
@@ -334,6 +354,10 @@ func TestHostedExecRunAndShellForms(t *testing.T) {
 }
 
 func TestHostedExecStdinModes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 3*time.Second)
 	for _, tc := range []struct {
 		tool string
@@ -375,6 +399,10 @@ func TestHostedExecStdinModes(t *testing.T) {
 // exec.write feeds an open stdin until eof, the tail and listing show the
 // job, the end sends one notice, and exec.stop ends a running job's group.
 func TestHostedExecAsyncWriteTailListStopAndNotice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	text, isErr := fx.call("exec.run", map[string]any{"exe": "cat", "async": true, "stdin_open": true})
 	if isErr || !strings.Contains(text, "started async, exec id") || !strings.Contains(text, "status: running") {
@@ -435,6 +463,10 @@ func TestHostedExecAsyncWriteTailListStopAndNotice(t *testing.T) {
 // TestHostedExecConversionInTheSameTurn: a job outliving the window answers
 // "converted to async" in the same call and notifies once at its end.
 func TestHostedExecConversionInTheSameTurn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 300*time.Millisecond)
 	start := time.Now()
 	text, isErr := fx.call("exec.shell", map[string]any{"cmd": "sleep 1; echo late"})
@@ -464,6 +496,10 @@ func TestHostedExecConversionInTheSameTurn(t *testing.T) {
 // finishes with stdin given and with stdin absent; the five legacy readers
 // and abort work on the hosted key.
 func TestHostedExecLegacyLaunchesReadToEOF(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	legacyKey := regexp.MustCompile(`(?m)^exec_key: exec-[0-9]+-[0-9a-f]{16}$`)
 	// The legacy exec.shell runs cmd.exe on Windows unless a shell is named,
@@ -528,6 +564,10 @@ func TestHostedExecLegacyLaunchesReadToEOF(t *testing.T) {
 // guidance, as the file-backed 5 s path, and an older client's follow-up
 // status, result and abort keep working on both.
 func TestHostedExecLegacyTimedReplyMatchesTheFileBackedShape(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 300*time.Millisecond)
 	unbound := NewServer(fx.root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, unbound, 900004, fx.root, nil))
@@ -577,6 +617,10 @@ func TestHostedExecLegacyTimedReplyMatchesTheFileBackedShape(t *testing.T) {
 // TestHostedExecOldFileBackedRecordsStayReadable: the legacy readers of a
 // hosted connection still read a file-backed job and its byte offsets.
 func TestHostedExecOldFileBackedRecordsStayReadable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 10*time.Second)
 	unbound := NewServer(fx.root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, unbound, 900005, fx.root, nil))

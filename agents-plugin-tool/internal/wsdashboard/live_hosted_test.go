@@ -24,6 +24,10 @@ func (f *pageFixture) entryCounts() [3]int {
 // the index revision, though SnapshotUpdatedAt follows; closing the slot
 // serves the file again with a full re-read.
 func TestHostedSlotRendersLiveOnly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	if _, ok := f.d.OpenHostedSlot(filepath.Join(t.TempDir(), "livesession")); ok {
 		t.Fatal("a slot opened for a directory the daemon does not serve")

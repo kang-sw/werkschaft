@@ -412,6 +412,10 @@ type Event struct {
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool
+	boundary     compactBoundaryStamp
+	boundaryGate *compactBoundaryGate
+	toolStarted  bool
+	turnEnding   bool
 	// Seq is the holder record sequence of the line the event came from;
 	// 0 for the daemon's own child. Replay marks a line the runner already
 	// applied under an earlier daemon: it rebuilds state and writes
@@ -495,6 +499,9 @@ type Event struct {
 	// boundaries and user messages itself; a backend never sends
 	// turn_start, turn_end, user, or reset.
 	Live *wslive.Event
+	// TokenUsages carries normalized per-model token deltas emitted during this
+	// stream event (live non-replay delivery triggers Options.OnTokenUsage).
+	TokenUsages []TokenUsageDelta
 	// LiveCoalescesTurnEnd marks a live status immediately followed by this
 	// mapper's TurnEnd. File-only recovery can persist both in one snapshot.
 	LiveCoalescesTurnEnd bool
@@ -553,6 +560,41 @@ type Event struct {
 	UserTaken         string
 	durableSteerID    string
 	compactSteerReply *compactSteerReply
+}
+
+// TokenUsageDelta carries one normalized per-turn or per-message token usage
+// delta from any harness. Input is always raw non-cached input tokens (>= 0).
+type TokenUsageDelta struct {
+	At         time.Time
+	Harness    string
+	AccountKey string
+	Model      string
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
+	if d.Input < 0 {
+		d.Input = 0
+	}
+	if d.Output < 0 {
+		d.Output = 0
+	}
+	if d.CacheRead < 0 {
+		d.CacheRead = 0
+	}
+	if d.CacheWrite < 0 {
+		d.CacheWrite = 0
+	}
+	d.Harness = strings.TrimSpace(d.Harness)
+	d.AccountKey = strings.TrimSpace(d.AccountKey)
+	d.Model = strings.TrimSpace(d.Model)
+	if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 {
+		return TokenUsageDelta{}, false
+	}
+	return d, true
 }
 
 // SteerAnswer is how the harness answered a steer command: Refusal is

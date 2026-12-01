@@ -181,6 +181,10 @@ func testBoardIncarnationSendAdmission(t *testing.T, indexLag bool) {
 }
 
 func TestComposerBoardIncarnation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "assembled dashboard syntax", fmt.Sprintf("new (require('node:vm').Script)(%q);", src))
 	runNode(t, "composer incarnation", selectionCodecSource(t)+composerToastPrelude+composerSendSource(t, src)+composerFunc(t, src, "boardDraft")+outboxDOM+`
@@ -231,6 +235,10 @@ setTimeout(function () {
 }
 
 func TestComposerRestoredAnswerIncarnation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "restored answer incarnation", composerToastPrelude+composerFunc(t, src, "restoreHeldNow")+`
 var boardIncarnation = "2026-11-18T00:00:00.000Z", MARKER = "image ([0-9]+)";

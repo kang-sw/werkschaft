@@ -108,6 +108,10 @@ func advanceMailboxClock(t *testing.T, d time.Duration) time.Time {
 // presence record left behind by a departed holder.
 func exitedChildPID(t *testing.T) int {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("failed to run a short-lived child process: %v", err)
@@ -473,6 +477,10 @@ func TestMailboxPresenceTickerBypassesHeartbeatThrottle(t *testing.T) {
 // it. The ticker only writes a record carrying this process's PID, so without
 // that rewrite the reclaimed inbox would go stale while its owner sits idle.
 func TestMailboxPresenceTickerRefreshesReclaimedDeadPIDRecord(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	setupMailboxTestEnv(t)
 	root := t.TempDir()
 	initGit(t, root)

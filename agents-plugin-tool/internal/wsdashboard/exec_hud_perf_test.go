@@ -211,6 +211,10 @@ func TestBgExecOutputStreamAvoidsPerSampleAuthIO(t *testing.T) {
 // is the same burst of ExecJobsChanged before this change (the rail key
 // only).
 func TestExecJobsEventBurstWakeCost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("multi-stream event burst benchmark")
+	}
+
 	f, _ := startHUDFixture(t)
 	const streams, burst = 4, 200
 	var all []<-chan sseEvent

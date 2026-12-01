@@ -23,6 +23,10 @@ import (
 // still opens the row. With WS_RAIL_DRAG_SHOTS set to an absolute
 // directory it also saves the during/after screenshots there.
 func TestRailDragReorderBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	base, _ := railDragFixture(t)
 	runRailDragScript(t, base, "static")
 }
@@ -33,6 +37,10 @@ func TestRailDragReorderBrowser(t *testing.T) {
 // so the rail stream re-renders the rail several times a second. Twenty
 // drags, down and up, must each land where the line showed.
 func TestRailDragLiveBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	base, churn := railDragFixture(t)
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -153,6 +161,10 @@ func railDragFixture(t *testing.T) (string, func(n int)) {
 // the during/after drag screenshots there.
 func runRailDragScript(t *testing.T, base, mode string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	shots := os.Getenv("WS_RAIL_DRAG_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_RAIL_DRAG_SHOTS must be an absolute directory")

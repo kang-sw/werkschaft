@@ -19,6 +19,10 @@ import (
 // A message from any window but
 // its parent is ignored. The cases execute under node when it is installed.
 func TestHiddenFrameHoldsItsUpdatesUntilShown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	block := func(what, pattern string) string {
 		t.Helper()
@@ -200,6 +204,10 @@ process.stdout.write(bad.join("\n"));
 // standing alone) take one session render per change, and two shells' rail
 // streams share one rail render when its visible content changes.
 func TestFramesOfOneSessionShareOneRender(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startStoredRailFixture(t)
 	a := openStream(t, f.base+"/s/livesession/events?frame=1")
 	b := openStream(t, f.base+"/s/livesession/events?frame=1")
@@ -306,6 +314,10 @@ function click(href, mods) {
 // cancellation, and ignores removed frames. The same cases run directly with
 // node --test, without a daemon or a Go-built fixture.
 func TestShellSwitchesFramesThroughItsGlue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNode(t, "shell lifecycle", `require("./testdata/shell-lifecycle.test.cjs")().then(() => {}, error => { throw error; });`)
 }
 
@@ -315,6 +327,10 @@ func TestShellSwitchesFramesThroughItsGlue(t *testing.T) {
 // (tracker.js qShortcut's rule), and `/` skips any typing target. Runs under node when
 // it is installed.
 func TestShellHotkeyForwarderLeavesSearchKeysToTerminals(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	fwd := regexp.MustCompile(`(?s)stay with a terminal by qShortcut's target rule\.\n(    doc\.addEventListener\("keydown", function \(e\) \{.*?\n    \}\);\n)`).FindStringSubmatch(js)
 	if fwd == nil {
@@ -351,6 +367,10 @@ process.stdout.write(bad.join("\n"));
 // stream the frame opens next sends its first frame from that read instead
 // of reading the session again; a change after the page still re-renders.
 func TestFramePageAndItsStreamShareOneRead(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t)
 	reads, renders := f.src.readCount("livesession"), f.d.stats.SessionRenders.Load()
 	if code, body := get(t, f.base+"/s/livesession?frame=1"); code != http.StatusOK || !strings.Contains(body, "live board text") {

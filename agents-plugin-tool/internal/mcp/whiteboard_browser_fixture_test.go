@@ -23,6 +23,10 @@ import (
 // an opt-in browser gate using an isolated temporary test daemon.
 // The remote test runner fetches only this directory into its scratch folder.
 func TestWhiteboardBrowserFixture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	dest := os.Getenv("WS_WHITEBOARD_BROWSER_FIXTURE")
 	if dest == "" {
 		t.Skip("set WS_WHITEBOARD_BROWSER_FIXTURE to export browser fixtures")

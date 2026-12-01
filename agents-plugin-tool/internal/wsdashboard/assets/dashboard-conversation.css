@@ -10,6 +10,9 @@
 .conv { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
 .conv.clive { padding-top: 0; padding-bottom: 28px; }
 .user-batch { display: flex; flex-direction: column; gap: 10px; }
+.reply-batch { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.conv > .reply-batch { margin-block: 8px; }
+.reply-batch > .msg.fromlead { margin-block: 0; }
 .msg { max-width: 100%; }
 .msg .mh { font-size: 11.5px; color: var(--wb-muted-fg); display: flex; gap: 6px; align-items: center; margin-bottom: 3px; }
 .msg .mh b { color: var(--wb-fg); }
@@ -29,8 +32,11 @@
 .msg .bub.md h1, .msg .bub.md h2, .msg .bub.md h3, .msg .bub.md h4, .msg .bub.md h5, .msg .bub.md h6 { font-weight: 700; margin-top: 8px; }
 .msg .bub.md > h1:first-child, .msg .bub.md > h2:first-child, .msg .bub.md > h3:first-child { margin-top: 0; }
 .msg .bub.md hr { border: 0; border-top: 1px solid var(--wb-muted); margin: 8px 0; }
+.msg.fromlead.is-cont > .mh { display: none; }
+.msg.fromlead.is-cont > .bub { border-top-left-radius: 12px; }
 /* a finished reply keeps its sanitized inline HTML; paint containment keeps any of it from drawing over the composer or the steer controls */
 .msg.fromlead[data-entry] > .bub.md { contain: paint; }
+.reply-batch:is([data-entry], [data-wb-clone-entry]) > .msg.fromlead > .bub.md { contain: paint; }
 .msg .bub.md svg { max-width: 100%; height: auto; }
 /* Chat block actions (msgacts, dashboard.tmpl): a pill on the bubble's bottom-right edge,
    placed on the block, out of flow, since a finished reply's bubble clips paint. Hidden at

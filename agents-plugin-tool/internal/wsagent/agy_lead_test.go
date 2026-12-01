@@ -509,9 +509,9 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 					t.Fatalf("cutover %v, unexpected polling guidance %q: %q", tc.cutover, gone, text)
 				}
 			}
-			got, want := strings.TrimRight(text, "\n"), strings.TrimRight(base, "\n")
+			got, want := strings.TrimRight(text, "\n"), strings.TrimSuffix(withLeadSplit(base), "\n")
 			if tc.cutover {
-				want = strings.TrimRight(base, "\n") + "\n\n" + agyExecCutoverInstruction
+				want += "\n\n" + agyExecCutoverInstruction
 			}
 			if tc.cutover && !strings.HasSuffix(text, "\n") {
 				t.Fatalf("the appended rule ends the prompt with a newline: %q", text)
@@ -1118,7 +1118,7 @@ func TestAgyWorkerReattachInterceptsNativeFailureOnce(t *testing.T) {
 		c.do(func() { armed = !c.replaying && c.turn && c.rec.TurnOpen && c.modelWaitArmed })
 		return armed
 	})
-	if started, _ := timers.counts(); started != 0 || len(got.list()) != 0 {
+	if started, _ := timers.counts(); started != 1 || len(got.list()) != 0 {
 		t.Fatalf("rejoin started %d timers and reported %d results", started, len(got.list()))
 	}
 	end := `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"` + first + `"}`
@@ -1129,10 +1129,11 @@ func TestAgyWorkerReattachInterceptsNativeFailureOnce(t *testing.T) {
 	if err := json.Unmarshal(prompts[1], &params); err != nil || len(params.Prompt) != 1 || params.Prompt[0].Text != "continue" {
 		t.Fatalf("retry prompt params = %s", prompts[1])
 	}
-	if started, stopped := timers.counts(); started != 1 || stopped != 1 {
-		t.Fatalf("fallback timers started = %d, stopped = %d, want one stopped timer", started, stopped)
+	h.quiesce(id)
+	if started, stopped := timers.counts(); started != 5 || stopped != 3 {
+		t.Fatalf("timers started/stopped = %d/%d, want 5/3", started, stopped)
 	}
-	timers.fire(t, 0)
+	timers.fire(t, 2)
 	retry := agyPromptIDs(h, holder)[1]
 	h.holders.out(holder, end, // Duplicate response to the predecessor prompt.
 		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"retried result"}}}}`,

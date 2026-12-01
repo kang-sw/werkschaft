@@ -19,7 +19,7 @@ func TestPlanUsageHistoryPersistedPruningAndIdentity(t *testing.T) {
 	exact.Kind = "five_hour"
 	exact.Source = "Claude push"
 	samples := []planUsageSample{old, exact}
-	for i := 0; i < 5001; i++ {
+	for i := 0; i < planUsageHistoryCap+1; i++ {
 		v := historySample(now-int64(i), 20)
 		if i%2 == 0 {
 			v.Source = "via Codex CLI"
@@ -39,7 +39,7 @@ func TestPlanUsageHistoryPersistedPruningAndIdentity(t *testing.T) {
 	if err := json.Unmarshal(historyBytes(t, s), &disk); err != nil {
 		t.Fatal(err)
 	}
-	if len(disk.Samples) != 5002 || disk.Samples[0] != exact {
+	if len(disk.Samples) != planUsageHistoryCap+2 || disk.Samples[0] != exact {
 		t.Fatalf("stored bounds: %d", len(disk.Samples))
 	}
 	if len(s.history(now).Samples) != len(disk.Samples) {
@@ -58,7 +58,7 @@ func TestPlanUsageHistoryPersistedPruningAndIdentity(t *testing.T) {
 		t.Fatal("unknown reset real observation discarded")
 	}
 	restored := newTestPlanUsageStore(s.dir, s.home, s.getenv)
-	if len(restored.history(now).Samples) != 5002 {
+	if len(restored.history(now).Samples) != planUsageHistoryCap+2 {
 		t.Fatal("bounded history did not survive restart")
 	}
 }

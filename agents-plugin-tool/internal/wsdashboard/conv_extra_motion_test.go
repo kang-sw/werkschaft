@@ -126,6 +126,10 @@ func TestConvLiveAdditiveMotionAttributesAndExactTokens(t *testing.T) {
 }
 
 func TestConvExtraMotionEmbeddedAndUnitHarness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	assets, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatalf("loadDashboardAssets: %v", err)
@@ -146,6 +150,10 @@ func TestConvExtraMotionEmbeddedAndUnitHarness(t *testing.T) {
 }
 
 func TestConvExtraMotionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

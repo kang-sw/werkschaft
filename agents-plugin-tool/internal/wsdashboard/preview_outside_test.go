@@ -67,6 +67,10 @@ function wsT(k) { return k; }
 // own; a file inside the root still asks the preview route by GET; and the
 // card's open-in-default-app action names the file by its folder and name.
 func TestOutsidePreviewCardRemintsOnEveryLoad(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardFS.ReadFile("assets/preview.js")
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +216,10 @@ function settle() { return new Promise(function (r) { setTimeout(r, 0); }); }
 // keeps the copy-path menu and asks the route nothing. A link inside the
 // root opens as before.
 func TestOutsideLinkClickPath(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -369,6 +377,10 @@ process.stdout.write(bad.join("\n"));
 // URL. Any other page lists no such item and posts nothing. hostPath, the
 // split, is pinned for POSIX and drive-letter spellings.
 func TestLinkMenuOpensWithSystem(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -432,6 +444,10 @@ process.stdout.write(bad.join("\n"));
 // seconds (a fresh URL that failed again) leave the "no longer available"
 // note and go nowhere.
 func TestOutsideRemintPagePostsOnceAndGoesOnlyToItsOwnRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	clock := &capClock{now: time.Unix(1_800_000_000, 0)}
 	o := startOutsideFixture(t)
 	o.d.fsNow = clock.read

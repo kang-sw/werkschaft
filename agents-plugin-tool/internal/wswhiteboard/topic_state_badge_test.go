@@ -47,6 +47,10 @@ function expected(minutes,over){assert.equal(elapsed().textContent,String(minute
 
 func badgeNode(t *testing.T, body string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := embeddedAsset("ago.js")
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +68,10 @@ func badgeNode(t *testing.T, body string) {
 }
 
 func TestTopicStateBadgeResearchingMetadata(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	badgeNode(t, `
 tick(start+47*60000);expected(47,17);
 n.setAttribute('data-state','researching');window.wbAgo(n);
@@ -104,6 +112,10 @@ console.log('PASS research metadata, compact estimates, transitions and clearing
 }
 
 func TestTopicStateBadgeClockAndReconciliation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	badgeNode(t, `
 expected(0,0);
 const original=pill(),number=elapsed(),icon=pill().querySelector('svg');

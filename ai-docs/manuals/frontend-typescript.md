@@ -54,14 +54,13 @@ have run when a binary embeds modules:
 - `scripts/dev.py` (`rerun daemon`) builds the frontend before either go build.
   With no `node` on PATH it warns, saying whether any generated module is present.
 - `build-release-assets.sh` and the Windows smoke jobs build it before go build
-  and assert the seed module exists and is non-empty.
+  and assert the seed and companion stage modules exist and are non-empty.
 - `ws-mcp-CI` builds it, runs `verify`, and sets `WS_REQUIRE_FRONTEND_BUILD=1`
   so the Go smoke test fails, instead of skipping, if a module is missing.
 - A clean checkout that skips the build still compiles and passes `go test`:
   `PLACEHOLDER` keeps the embed valid and the build-dependent smoke test skips.
-  Such a binary carries no generated module. The launcher's own source-build
-  repair does not run the frontend build yet; the change that adds the first
-  module a shipped page depends on must add that step.
+  The launcher builds the frontend before source-build repair when Node is
+  available. The companion stage uses its Canvas2D tints when the module is absent.
 
 ## Consuming a module
 

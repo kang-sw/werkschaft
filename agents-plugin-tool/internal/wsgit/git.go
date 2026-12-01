@@ -26,6 +26,8 @@ type Runner interface {
 type ExecRunner struct {
 	Environ func() []string
 	Env     []string
+	// Output optionally controls command execution and output collection.
+	Output func(context.Context, *exec.Cmd, []string) ([]byte, error)
 }
 
 func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
@@ -47,6 +49,9 @@ func (r ExecRunner) RunGit(ctx context.Context, root string, args ...string) ([]
 		if len(r.Env) > 0 {
 			cmd.Env = append(os.Environ(), r.Env...)
 		}
+	}
+	if r.Output != nil {
+		return r.Output(ctx, cmd, args)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {

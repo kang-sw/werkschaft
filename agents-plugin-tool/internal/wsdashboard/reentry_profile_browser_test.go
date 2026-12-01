@@ -15,6 +15,10 @@ import (
 // structured metrics (REENTRY-METRICS) and checks count-based budgets;
 // WS_REENTRY_OUT / WS_REENTRY_BASELINE save and compare a run.
 func TestReentryProfileBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

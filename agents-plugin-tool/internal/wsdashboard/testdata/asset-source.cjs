@@ -9,6 +9,7 @@ function readAssetSource(pkg, name) {
     'wsdashboard/dashboard.css': ['pages.go', 'dashboardStyleFiles'],
     'wsdashboard/tracker.css': ['pages.go', 'trackerStyleFiles'],
     'wsdashboard/tracker.js': ['pages.go', 'trackerScriptFiles'],
+    'wsdashboard/usage.css': ['pages.go', 'usageStyleFiles'],
     'wsdashboard/usage.js': ['pages.go', 'usageScriptFiles'],
     'wsdashboard/cards.js': ['pages.go', 'cardsScriptFiles'],
     'wsdashboard/files.js': ['pages.go', 'filesScriptFiles'],

@@ -1,0 +1,212 @@
+    // Shared token views inside the WsUsage.mount closure.
+    var TM_HARNESSES = [
+      { id: "claude", badge: "Cl", label: "Claude", color: "var(--k-claude)" },
+      { id: "codex",  badge: "Co", label: "Codex",  color: "var(--k-codex)" },
+      { id: "agy",    badge: "Ag", label: "AgY",    color: "var(--k-agyg)" },
+      { id: "werk",   badge: "Wk", label: "Werk",   color: "var(--m1)" },
+      { id: "pi-rpc", badge: "Pi", label: "Pi",     color: "var(--m4)" }
+    ];
+    var TM_STACK_KEYS = [
+      { key: "cacheRead",  color: "tm-cr",  i18n: "tmColCacheRead" },
+      { key: "cacheWrite", color: "tm-cw",  i18n: "tmColCacheWrite" },
+      { key: "input",      color: "tm-in",  i18n: "tmColInput" },
+      { key: "output",     color: "tm-out", i18n: "tmColOutput" }
+    ];
+
+    function tmSumTotals(tot) {
+      if (!tot) return 0;
+      return (Number(tot.input) || 0) + (Number(tot.output) || 0) + (Number(tot.cacheRead) || 0) + (Number(tot.cacheWrite) || 0);
+    }
+
+    function tmBlankTotals() {
+      return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
+    }
+
+    function tmAddTotals(dst, src) {
+      if (!src) return;
+      dst.input += Number(src.input) || 0;
+      dst.output += Number(src.output) || 0;
+      dst.cacheRead += Number(src.cacheRead) || 0;
+      dst.cacheWrite += Number(src.cacheWrite) || 0;
+      dst.turns += Number(src.turns) || 0;
+    }
+
+    function formatMatrixTokens(n) {
+      var v = Math.round(Number(n) || 0);
+      if (v <= 0) return "0";
+      if (v < 1000) return String(v);
+      if (v < 999500) {
+        var k = v / 1000;
+        var ks = k >= 100 ? String(Math.round(k)) : k.toFixed(1).replace(/\.0$/, "");
+        return ks + "K";
+      }
+      if (v < 999500000) {
+        var m = v / 1e6;
+        var ms = m >= 100 ? String(Math.round(m)) : m.toFixed(1).replace(/\.0$/, "");
+        return ms + "M";
+      }
+      var b = v / 1e9;
+      return b.toFixed(1).replace(/\.0$/, "") + "B";
+    }
+
+    function tmExactTitle(n) {
+      var v = Math.round(Number(n) || 0);
+      try {
+        return v.toLocaleString(locale());
+      } catch (_) {
+        return String(v);
+      }
+    }
+
+    function tmCacheHitPercent(tot) {
+      if (!tot) return null;
+      var cr = Number(tot.cacheRead) || 0;
+      var denom = cr + (Number(tot.cacheWrite) || 0) + (Number(tot.input) || 0);
+      if (denom <= 0) return null;
+      return (cr / denom) * 100;
+    }
+
+    function hasTokenMatrixData() {
+      var tm = data && data.tokenMatrix;
+      if (!tm || !tm.harnesses) return false;
+      for (var i = 0; i < TM_HARNESSES.length; i++) {
+        var hv = tm.harnesses[TM_HARNESSES[i].id];
+        if (!hv) continue;
+        if (tmSumTotals(tmRolling(hv, "35d").totals) > 0 || (hv.hourly && hv.hourly.length)) return true;
+        if (tmSumTotals(hv.totals35d) > 0 || tmSumTotals(hv.totals7d) > 0) return true;
+        if (Array.isArray(hv.buckets3h) && hv.buckets3h.length > 0) return true;
+      }
+      return false;
+    }
+
+    var TM_RANGES = ["3h", "24h", "7d", "35d"];
+    var tokenViews = new Map();
+    var emptyTokenTotals = tmBlankTotals();
+    var emptyTokenWindow = { totals: emptyTokenTotals, models: [] };
+    var tokenRenderCleanup = null;
+    var pendingTokenMode = null;
+
+    function tmRolling(harness, range) {
+      return (harness && harness.rolling && harness.rolling[range]) || emptyTokenWindow;
+    }
+
+    function tmRoster(payload) {
+      return TM_HARNESSES.map(function (def) {
+        return { def: def, usage: (payload.harnesses || {})[def.id] || {} };
+      });
+    }
+
+    function tmBadge(def) {
+      var badge = el("span", "up-hb", def.badge);
+      badge.setAttribute("data-k", def.id);
+      badge.setAttribute("aria-hidden", "true");
+      return badge;
+    }
+
+    function tmNumber(tag, cls, value) {
+      var node = el(tag, cls, formatMatrixTokens(value));
+      node.title = tmExactTitle(value);
+      return node;
+    }
+
+    function tmPercent(value, digits) {
+      return value === null ? "—" : new Intl.NumberFormat(locale(), {
+        style: "percent", maximumFractionDigits: digits, minimumFractionDigits: digits
+      }).format(value / 100);
+    }
+
+    function tmButton(cls, label, action) {
+      var button = el("button", cls, label);
+      button.type = "button";
+      button.addEventListener("click", action);
+      return button;
+    }
+
+    function tmComposition(totals) {
+      var bar = el("span", "up-tv-composition");
+      var sum = tmSumTotals(totals);
+      if (sum === 0) return bar;
+      TM_STACK_KEYS.forEach(function (type) {
+        if (!totals[type.key]) return;
+        var part = el("i");
+        part.style.background = "var(--" + type.color + ")";
+        part.style.width = (totals[type.key] / sum * 100) + "%";
+        part.title = t(type.i18n) + " · " + tmExactTitle(totals[type.key]);
+        bar.appendChild(part);
+      });
+      return bar;
+    }
+
+    function tmLocalDateKey(date) {
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    }
+
+    // Walk UTC coverage as well as usage. The local hour containing each UTC
+    // start may repeat (fall back), or have no corresponding start (spring forward).
+    function tmLocalGrid(payload, now, dayCount) {
+      var today = new Date(now);
+      var dates = new Map();
+      var days = Array.from({ length: dayCount }, function (_, index) {
+        var date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dayCount + 1 + index);
+        var day = { date: date, cells: Array.from({ length: 24 }, function () { return null; }) };
+        dates.set(date.getTime(), day);
+        return day;
+      });
+      var offsets = [];
+      for (var i = 0; i < payload.hourlyCount; i++) {
+        var date = new Date(payload.hourlyStart + i * payload.bucketMs);
+        var day = dates.get(tmLocalDateKey(date));
+        if (!day) continue;
+        var hour = date.getHours();
+        if (!day.cells[hour]) day.cells[hour] = { totals: tmBlankTotals(), harnesses: Object.create(null) };
+        offsets[i] = day.cells[hour];
+      }
+      tmRoster(payload).forEach(function (row) {
+        (row.usage.hourly || []).forEach(function (entry) {
+          var cell = offsets[entry[0]];
+          if (!cell) return;
+          var totals = cell.harnesses[row.def.id] || (cell.harnesses[row.def.id] = tmBlankTotals());
+          var part = { input: entry[1], output: entry[2], cacheRead: entry[3], cacheWrite: entry[4], turns: entry[5] };
+          tmAddTotals(totals, part);
+          tmAddTotals(cell.totals, part);
+        });
+      });
+      return days;
+    }
+
+    function registerTokenView(name, label, draw) {
+      tokenViews.set(name, { label: label, draw: draw });
+    }
+
+    function clearTokenView() {
+      pendingTokenMode = null;
+      if (tokenRenderCleanup) tokenRenderCleanup();
+      tokenRenderCleanup = null;
+      var host = popover && popover.querySelector(".up-token-view");
+      if (!host || host.hidden) return;
+      host.hidden = true;
+      host.textContent = "";
+    }
+
+    function drawTokenView(view, now) {
+      var host = popover.querySelector(".up-token-view");
+      if (popover.hidden) {
+        pendingTokenMode = view;
+        return;
+      }
+      pendingTokenMode = null;
+      if (tokenRenderCleanup) tokenRenderCleanup();
+      host.hidden = false;
+      host.textContent = "";
+      var payload = data && data.tokenMatrix;
+      tokenRenderCleanup = null;
+      if (!hasTokenMatrixData()) {
+        host.appendChild(el("p", "up-tv-empty dim", t("tmEmpty")));
+        return;
+      }
+      tokenRenderCleanup = tokenViews.get(view).draw(host, payload, now) || null;
+    }
+
+    function flushTokenView() {
+      if (shown && pendingTokenMode) drawTokenView(pendingTokenMode, Date.now());
+    }

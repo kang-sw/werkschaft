@@ -145,15 +145,7 @@
   });
   if (hostedPage) {
     doc.addEventListener("click", function (e) {
-      var t = e.target, chip = t && t.closest && t.closest(".host.hbtn");
-      if (chip && (railEl || framed) && WsRail) { e.preventDefault(); railPopOpen("sess", chip); }
-      else if (t && t.closest && t.closest("#csend")) notifAsk();
-    });
-    doc.addEventListener("keydown", function (e) {
       var t = e.target;
-      if ((e.key !== "Enter" && e.key !== " ") || !t || !t.classList || !t.classList.contains("hbtn") || !(railEl || framed) || !WsRail) return;
-      e.preventDefault();
-      railPopOpen("sess", t);
+      if (t && t.closest && t.closest("#csend")) notifAsk();
     });
   }
-

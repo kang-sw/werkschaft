@@ -5,9 +5,8 @@
   // director reads too.
   const { scenarios: starters, fx: fxDefaults } = window.WsCompanionBuiltins;
 
-  // A directed beat outranks every rules scenario except the drag dangle, so
-  // the character still hangs from the pointer while it is dragged.
-  const directedPriority = 99;
+  // Routine direction outranks ambient rules. Urgent alerts and drag win.
+  const directedPriority = 62;
   const directedTTL = { min: 1000, max: 15000 };
   const quipLimit = 140;
 
@@ -19,7 +18,7 @@
     tool: { pose: "stand", expression: "focused", gaze: "scan" },
     // Thinking keeps the eyes open and blinking; the VRM co-lead rolls them up
     // and side to side (gaze "up" + fx "ponder"), so no half-lidded face.
-    thinking: { pose: "stand", gesture: "coffee", expression: "idle", gaze: "up", fx: "ponder" },
+    thinking: { pose: "stand", expression: "idle", gaze: "up", fx: "ponder" },
     // A sustained wait is calm and attentive; the `oo` startle and `!` belong
     // to the ask.open beat (attention_point), and the source pill persists.
     permission: { pose: "stand", expression: "focused", gaze: "whiteboard-ask" },
@@ -68,6 +67,8 @@
     const history = new Map();
     const starts = new Map();
     let playing = null;
+    let directed = null;
+    let isDragging = false;
 
     function matches(guard, samples, now, state) {
       if (!guard) return true;
@@ -92,14 +93,16 @@
         samples.push(now);
         if (samples.length > limit) samples.shift();
       }
+      tick(now, state.dragging);
       const simultaneous = playing?.signal && now - playing.start < 300;
       const entry = registry.get(event).find(choice =>
-        (playing?.entry.priority ?? -Infinity) <= choice.priority &&
+        Math.max(playing?.entry.priority ?? -Infinity, directed?.entry.priority ?? -Infinity) <= choice.priority &&
         !(simultaneous && signal?.source === "rail" && playing.signal.source === "frame" && playing.entry.priority === choice.priority) &&
         (now - (starts.get(choice.id) ?? -Infinity) >= choice.cooldown ||
           simultaneous && signal?.source === "frame" && playing.signal.source === "rail" && playing.entry === choice) &&
         matches(choice.when, samples, now, state));
       if (!entry) return;
+      directed = null;
       if (playing?.entry === entry && event === "mail.recv") {
         ++playing.count;
         return;
@@ -108,41 +111,43 @@
       playing = { entry, index: 0, start: now, beat: entry.beats[0], count: 1, signal };
     }
 
-    function tick(now, dragging) {
-      while (playing) {
-        const { beat, entry, start } = playing;
-        if (playing.until !== undefined) {
-          // A directed beat runs its steps, holds the last one until the TTL
-          // ends, then hands the stage back to the rules engine.
-          if (now >= playing.until) { playing = null; break; }
-          if (beat.stage === "pendulum-drag" && dragging || now - start < beat.ms ||
-              playing.index >= entry.beats.length - 1) return playing;
-          playing.start += beat.ms;
-          playing.beat = entry.beats[++playing.index];
-          continue;
-        }
-        if (beat.stage === "pendulum-drag" && dragging || now - start < beat.ms) return playing;
-        if (++playing.index >= entry.beats.length) playing = null;
-        else {
-          playing.start += beat.ms;
-          playing.beat = entry.beats[playing.index];
-        }
+    function advance(current, now, dragging) {
+      if (!current || now >= (current.until ?? Infinity)) return null;
+      while (now - current.start >= current.beat.ms) {
+        if (current.beat.stage === "pendulum-drag" && dragging) break;
+        const next = current.entry.beats[current.index + 1];
+        if (!next) return current.until === undefined ? null : current;
+        current.start += current.beat.ms;
+        current.beat = next;
+        current.index++;
       }
-      return null;
+      return current;
     }
 
-    // direct plays beat (one beat or a scenario's steps) over the rules
-    // engine until ttlMs (clamped to 1-15 s) ends. A newer call replaces it.
-    function direct(beat, now, ttlMs, id = "directed") {
+    function tick(now, dragging = isDragging) {
+      isDragging = dragging;
+      playing = advance(playing, now, dragging);
+      directed = advance(directed, now, dragging);
+      return directed || playing;
+    }
+
+    function acceptsDirect() {
+      return (playing?.entry.priority ?? -Infinity) <= directedPriority;
+    }
+
+    function direct(beat, now, ttlMs, id = "directed", partial = false) {
+      if (!acceptsDirect()) return false;
       const beats = (Array.isArray(beat) ? beat : [beat]).filter(C.record);
-      if (!beats.length) return;
+      if (!beats.length) return false;
       const ttl = C.clamp(Number.isFinite(ttlMs) ? ttlMs : 0, directedTTL.min, directedTTL.max);
       const entry = { id, priority: directedPriority, cooldown: 0, beats };
-      playing = { entry, index: 0, start: now, beat: beats[0], count: 1, until: now + ttl };
+      directed = { entry, index: 0, start: now, beat: beats[0], count: 1, until: now + ttl, partial };
+      return true;
     }
 
     return {
-      fire, tick, direct,
+      fire, tick, direct, acceptsDirect,
+      ruleBeat() { return playing; },
       scenario(id) {
         for (const list of registry.values()) {
           const entry = list.find(choice => choice.id === id);
@@ -153,9 +158,9 @@
       preferFrame(signal) {
         if (playing?.signal?.token === signal.token) playing.signal = { ...playing.signal, ...signal };
       },
-      endReply() { if (playing?.entry.id === "working_tatata" && playing.until === undefined) playing = null; },
-      clear() { playing = null; },
-      reset() { playing = null; history.clear(); starts.clear(); }
+      endReply() { if (playing?.entry.id === "working_tatata") playing = null; },
+      clear() { playing = directed = null; },
+      reset() { playing = directed = null; isDragging = false; history.clear(); starts.clear(); }
     };
   }
 
@@ -269,8 +274,10 @@
       const id = commandId(command[field], registries, builtins);
       if (id) patch[field] = id;
     }
+    if (C.timingId(command.pose)) patch.pose = command.pose;
+    if (C.timingId(command.gaze) || typeof command.gaze === "string" &&
+        command.gaze.startsWith("prop:") && C.timingId(command.gaze.slice(5))) patch.gaze = command.gaze;
     const quip = commandQuip(command.quip);
-    if (quip) patch.quip = quip;
     const rawBreakout = typeof command.breakout === "string" ? command.breakout.trim().toLowerCase() : "";
     const breakout = rawBreakout === "bleed" || rawBreakout === "roam" ? rawBreakout : "";
     const rawTarget = typeof command.breakout_target === "string" ? command.breakout_target
@@ -281,10 +288,11 @@
       if (breakoutTarget) patch.breakoutTarget = breakoutTarget;
     }
     const scenario = C.timingId(command.scenario) && runner?.scenario ? runner.scenario(command.scenario) : null;
-    if (!scenario && !Object.keys(patch).length) return null;
+    const visual = scenario || Object.keys(patch).length;
+    if (!visual && !quip) return null;
     const ttl = C.clamp(Number.isFinite(command.ttl_ms) ? command.ttl_ms : 0, directedTTL.min, directedTTL.max);
-    const steps = scenario ? scenario.beats : [{ ...passive.idle, ms: ttl }];
-    return { id: scenario?.id || "directed", ttl, breakout, breakoutTarget, beats: steps.map(step => ({ ...step, ...patch })) };
+    const beats = scenario ? scenario.beats.map(step => ({ ...step, ...patch })) : visual ? [patch] : [];
+    return { id: scenario?.id || "directed", ttl, quip, breakout, breakoutTarget, beats, partial: !scenario };
   }
 
   Object.assign(C, { scenarioRunner, timing, directedCommand, fxDefaults });

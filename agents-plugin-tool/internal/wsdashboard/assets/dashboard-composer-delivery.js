@@ -1050,33 +1050,12 @@
     noteOk(wsT("js.cancel.ok"));
     ctext.focus();
   }
-  var pendingCancelRestores = new Map();
-  var cancelRestoreBooted = true;
-  if (typeof onSessionReset === "function") onSessionReset(function () { cancelRestoreBooted = false; });
-  function flushCancelRestores() {
-    var row = rid, epoch = composerInputEpoch;
-    function run() {
-      if (row !== rid || epoch !== composerInputEpoch) return;
-      var pending = pendingCancelRestores.get(row);
-      if (!pending) return;
-      restoreHeld(pending);
-      pendingCancelRestores.delete(row);
-      if (typeof saveDraft === "function") return saveDraft();
-    }
-    return Promise.resolve(typeof draftReady === "undefined" ? null : draftReady).then(run, run);
-  }
-  if (typeof onSessionBoot === "function") onSessionBoot(function () { cancelRestoreBooted = true; flushCancelRestores(); });
   function cancelEntry(id, failed) {
     var originRid = typeof rid === "undefined" ? null : rid;
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
-    post(originRid === null ? "cancel" : "/s/" + originRid + "/cancel", { id: id }, function (ok, res) {
+    post(originRid === null ? "cancel" : "/s/" + originRid + "/cancel", { id: id }, trackCancelResponse(function (ok, res) {
       if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch) || cancelRestoreBooted === false) {
-        if (ok) {
-          var pending = pendingCancelRestores.get(originRid) || [];
-          pending.push(res);
-          pendingCancelRestores.set(originRid, pending);
-          if (originRid === rid && cancelRestoreBooted) flushCancelRestores();
-        }
+        if (ok) queueCancelRestore(originRid, id, res);
         return;
       }
       if (!ok) { failed(); noteWarn(wsT("js.cancel.fail", res)); return; }
@@ -1084,11 +1063,8 @@
       restoreHeld([res]);
       noteOk(wsT("js.cancel.ok"));
       ctext.focus();
-    });
+    }));
   }
-  // outboxSync drops the bubbles a render now shows (by id) or the session
-  // already received, and puts the rest back, in send order, after the
-  // held bubbles. Called after each convlive and entries swap.
   function outboxSync() {
     var shown = outbox.filter(function (m) { return m.acked; });
     if (!shown.length) return;

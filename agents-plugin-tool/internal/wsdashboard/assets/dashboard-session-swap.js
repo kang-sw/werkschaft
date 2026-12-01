@@ -54,40 +54,41 @@
   // The shell asks before it sends swap: a page holding a draft is left the
   // usual way (the leave prompt), never swapped.
   if (swapCapable()) window.wsCanSwapSession = function () { return !holdsDraft(); };
+  function prepareCancelLeave() {
+    return waitForCancelLeave(function () {
+      if (!swapReset && typeof saveDraft === "function") return saveDraft();
+    });
+  }
+  if (framed) window.wsPrepareCancelLeave = function () {
+    ++swapGen;
+    return prepareCancelLeave();
+  };
   // swapSession runs the shell's swap message m; resync drops the frame's
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
     if (!m.rid && !swapping) return;
     var gen = ++swapGen;
-    if (m.rid) swapReset = false;
+    function leave(navigate) {
+      return prepareCancelLeave().then(function () {
+        if (gen !== swapGen) return;
+        swapping = false;
+        navigate();
+      });
+    }
     if (!m.rid) {
       // An empty rid cancels: a page already reset loads its own address.
-      if (swapping) {
-        var restore = null;
-        if (!swapReset) {
-          if (typeof cancelRestoreBooted !== "undefined") cancelRestoreBooted = true;
-          if (typeof flushCancelRestores === "function") restore = flushCancelRestores();
-        }
-        swapping = false;
+      if (swapping || swapReset) {
         if (typeof agClearLoading === "function") agClearLoading();
-        if (!restore) { location.reload(); return; }
-        var abortGen = gen;
-        var reload = function () { if (abortGen === swapGen) location.reload(); };
-        Promise.race([Promise.resolve(restore), new Promise(function (r) { setTimeout(r, 1500); })]).then(reload, reload);
+        return leave(function () { location.reload(); });
       }
       return;
     }
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
     function fail() {
       if (gen !== swapGen) return;
-      if (typeof cancelRestoreBooted !== "undefined" && !swapReset) {
-        cancelRestoreBooted = true;
-        if (typeof flushCancelRestores === "function") flushCancelRestores();
-      }
-      swapping = false;
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
-      location.replace(src);
+      return leave(function () { location.replace(src); });
     }
     if (!swapCapable() || m.rid === rid && !swapping) { fail(); return; }
     swapping = true;
@@ -120,6 +121,7 @@
       if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
       history.replaceState(history.state, "", src);
       applySwap(a);
+      swapReset = false;
       swapping = false;
       if (resync) resync();
       shPost("swapped", { ok: true, rid: m.rid });

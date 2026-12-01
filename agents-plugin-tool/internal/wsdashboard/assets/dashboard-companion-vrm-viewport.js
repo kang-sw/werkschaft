@@ -154,17 +154,10 @@
       const slotT = snapCssToDevicePixel(anchorRect.top, activeDpr);
       const slotW = Math.max(1 / activeDpr, snapCssToDevicePixel(Math.max(1, anchorRect.width), activeDpr));
       const slotH = Math.max(1 / activeDpr, snapCssToDevicePixel(Math.max(1, anchorRect.height), activeDpr));
-      // Subtle 7% bottom-rim fade in docked mode only (never dissolves laptop/phone).
-      const rimPct = Math.min(8, Math.max(6, Math.round((Math.max(10, Math.round(slotH * 0.07)) / slotH) * 100)));
-      const fadeStartPct = 100 - rimPct;
-      const fadeMidPct = Math.round(fadeStartPct + rimPct * 0.55);
       style.setProperty("--vrm-slot-left", slotL + "px");
       style.setProperty("--vrm-slot-top", slotT + "px");
       style.setProperty("--vrm-slot-width", slotW + "px");
       style.setProperty("--vrm-slot-height", slotH + "px");
-      style.setProperty("--vrm-fade-start", fadeStartPct + "%");
-      style.setProperty("--vrm-fade-mid", fadeMidPct + "%");
-      style.setProperty("--vrm-fade-end", "100%");
       style.setProperty("--vrm-chrome-top", Math.max(0, Math.round(lastTopbarH)) + "px");
       style.setProperty("--vrm-chrome-bottom", Math.max(0, Math.round(lastBotbarH)) + "px");
       const cw = Math.max(64, Math.round(overlayMode ? viewport.width : width));
@@ -442,7 +435,7 @@
       const roll = Number.isFinite(wo?.roll) ? wo.roll : 0;
       const { pos: vrmBasePos, rot: vrmBaseRot } = S.avatar.getBaseTransform();
       const rotSign = Math.cos(vrmBaseRot.y) >= 0 ? 1 : -1;
-      S.vrm.scene.position?.set?.(vrmBasePos.x + dx, vrmBasePos.y + dy, vrmBasePos.z + dz);
+      S.vrm.scene.position?.set?.(vrmBasePos.x + dx, vrmBasePos.y + dy + (S.scrollBounceY || 0), vrmBasePos.z + dz);
       S.vrm.scene.rotation?.set?.(vrmBaseRot.x + pitch * rotSign, vrmBaseRot.y + yaw, vrmBaseRot.z + roll * rotSign);
     }
 
@@ -765,10 +758,7 @@
       return hasCachedCharBounds ? { ...cachedCharBounds } : null;
     }
 
-    // Per-frame O(1) crown anchor: the load-time head-local crown point
-    // (S.headCrown) through the head bone's current world matrix, projected
-    // into the active rect with updateCharacterBounds' math. No vector
-    // allocations; null without a rig/head/camera or behind the camera.
+    // Project the cached head-local crown into the active rect without allocating vectors.
     function getHeadAnchor() {
       const crown = S.headCrown;
       if (S.disposed || !S.vrm || !S.camera || !crown?.node || !crown.local || !crown.scratch) return null;

@@ -3,6 +3,10 @@ package wsdashboard
 import "testing"
 
 func TestPanelRowsSwapLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "swap")
 	runNode(t, "panel swap lifecycle ordering", `
 var bad=[],log=[];
@@ -42,6 +46,10 @@ process.stdout.write(bad.join("\\n"));
 // Chromium exercises real validation and DOM merging; this probe isolates the
 // production stream owner's mandatory full recovery and hidden accumulation.
 func TestPanelRowsClientRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := streamClientFuncs(t, "openStream", "connected", "connect", "showRegions")
 	runNode(t, "panel delta dispatch and recovery", streamPageHarness(t)+`
 var mode="session",rid="rid1",worktree="",hiddenRegions={},modeHash="m1",liveMode=false,sseOn=true;

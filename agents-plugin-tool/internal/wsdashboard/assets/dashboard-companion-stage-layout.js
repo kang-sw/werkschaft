@@ -378,11 +378,8 @@
       syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
-      S.quipCtrl?.hide?.();
+      deps.signals.clearDialogue();
       S.alertCtrl?.hide?.();
-      S.lastQuipPlaying = null;
-      S.lastQuipText = "";
-      S.rig?.stopSpeech?.();
       if (S.frame) { cancelAnimationFrame(S.frame); S.frame = 0; }
       if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       S.last = 0;
@@ -594,6 +591,7 @@
     function returnHome() {
       abortVrmBreakout("return-home");
       S.runner.clear();
+      deps.signals.clearDialogue();
       controls.close();
       invalidated();
     }
@@ -641,11 +639,8 @@
           S.frame = 0;
           S.last = 0;
           S.lastVrmRenderAt = -Infinity;
-          S.quipCtrl?.hide?.();
+          deps.signals.clearDialogue();
           S.alertCtrl?.hide?.();
-          S.lastQuipPlaying = null;
-          S.lastQuipText = "";
-          S.rig?.stopSpeech?.();
           S.rig?.pause?.();
         } else {
           if (deps.isVrm() && S.vrmRailVisible) {

@@ -62,12 +62,8 @@ const (
 	modelWaitBackoffFiring
 )
 
-// Owner disabled silence detection: long tool-call generation looks identical
-// to a stalled stream, while agy's in-band failures still trigger retries.
-// A hosted lead's silence timer runs again only behind agy's own log
-// (agy.stall_log_check): a firing cuts only a request with no response
-// headers since its boundary. This switch, for tests, restores the raw
-// silence cutoff that needs no log.
+// Tests can substitute a short raw-silence timer for both production
+// cutoffs to exercise retry timing independently of the log.
 var agySilenceWatchdogEnabled = false
 
 // defaultAgyModelWaitBackoff uses equal jitter: each attempt waits between
@@ -155,11 +151,7 @@ func (c *conv) loadModelWait() {
 	}
 	c.modelWaitTimeout = time.Duration(sec) * time.Second
 	c.modelWaitMaxRetries = retries
-	// The log-confirmed cutoff and the frame trace are hosted-lead only.
-	c.modelWaitLogCheck, c.agyFrameTrace = false, ""
-	if !c.rec.Lead {
-		return
-	}
+	c.agyFrameTrace = ""
 	bools := wsconfig.NewResolver(cfg, map[string]string{
 		wsconfig.ItemAgyStallLogCheck:   strconv.FormatBool(DefaultAgyStallLogCheck),
 		wsconfig.ItemAgyHTTP2FrameTrace: strconv.FormatBool(DefaultAgyHTTP2FrameTrace),
@@ -178,7 +170,7 @@ func (c *conv) loadModelWait() {
 		return v
 	}
 	c.modelWaitLogCheck = readBool(wsconfig.ItemAgyStallLogCheck, DefaultAgyStallLogCheck)
-	if readBool(wsconfig.ItemAgyHTTP2FrameTrace, DefaultAgyHTTP2FrameTrace) && c.dir != "" {
+	if c.rec.Lead && readBool(wsconfig.ItemAgyHTTP2FrameTrace, DefaultAgyHTTP2FrameTrace) && c.dir != "" {
 		c.agyFrameTrace = filepath.Join(c.dir, AgyFrameLogName)
 	}
 }
@@ -187,14 +179,14 @@ func (c *conv) loadModelWait() {
 // after at: a user-turn prompt with no turn running or the watchdog's own
 // automatic continue, with at taken before the send reaches the holder. A
 // steer and a background tool completion are not boundaries. A zero at
-// means no trustworthy time: the attempt has no boundary and never cuts.
+// means the short cutoff has no trustworthy request boundary.
 func (c *conv) markModelWaitBoundary(at time.Time) {
 	c.modelWaitBoundary = at
 	c.modelWaitContent = false
 }
 
 // silenceTimerEnabled reports whether the silence timer may arm: always in
-// the raw test mode, otherwise only for a hosted lead's log-confirmed
+// the raw test mode, otherwise only for the log-confirmed
 // cutoff while the current attempt has a boundary and no model content.
 func (c *conv) silenceTimerEnabled() bool {
 	if agySilenceWatchdogEnabled {
@@ -230,7 +222,7 @@ func (c *conv) headerlessStall() bool {
 	case agyStallUnknown:
 		if !c.agyLogNoted {
 			c.agyLogNoted = true
-			fmt.Fprintf(c.r.opts.Log, "agent %s: agy stall log check cannot confirm a stalled request (%s); silence does not interrupt this session's turns while the log stays unconfirmed\n", c.rec.ReplyID, reason)
+			fmt.Fprintf(c.r.opts.Log, "agent %s: agy stall log check cannot confirm a stalled request (%s); the short cutoff requires confirmation\n", c.rec.ReplyID, reason)
 		}
 	}
 	return false
@@ -268,27 +260,68 @@ func (c *conv) startModelWait(sentAt time.Time) {
 // armModelWait also accepts a turn recovered from holder replay, with its
 // pending tool count already restored.
 func (c *conv) armModelWait() {
-	if c.rec.Backend != BackendAgy || c.modelWaitTimeout <= 0 || !c.turn || c.replaying || c.wrapHold || c.compacting || c.compactCommand || c.compactInternalTurn || c.interruptAsked {
+	if !c.activeModelWait() {
 		return
 	}
 	c.modelWaitArmed = true
 	c.resetModelWaitTimer()
 }
 
+func (c *conv) activeModelWait() bool {
+	return c.rec.Backend == BackendAgy && c.modelWaitTimeout > 0 && c.turn &&
+		!c.replaying && !c.wrapHold && !c.compacting && !c.compactCommand &&
+		!c.compactInternalTurn && !c.interruptAsked && c.compactCut.issued == nil
+}
+
+func (c *conv) canWatchModelSilence() bool {
+	return c.modelWaitArmed && c.activeModelWait() && c.proc != nil &&
+		!c.modelWaitCancelling && c.modelWaitFailure == "" && c.modelWaitFailErr == "" &&
+		c.modelWaitBackoffC == nil && c.modelWaitPending == 0 && len(c.approvals) == 0
+}
+
 func (c *conv) resetModelWaitTimer() {
-	c.stopModelWaitTimer()
-	if !c.silenceTimerEnabled() || !c.modelWaitArmed || c.modelWaitCancelling || c.modelWaitFailure != "" || c.modelWaitFailErr != "" || c.modelWaitTimeout <= 0 {
-		return
-	}
-	if c.modelWaitPending > 0 || len(c.approvals) > 0 {
-		return
-	}
-	if c.r != nil && c.r.opts.Timer != nil {
+	c.resetShortModelWait()
+	c.stopModelWaitFallback()
+	c.syncModelWaitFallback()
+}
+
+func (c *conv) resetShortModelWait() {
+	c.stopShortModelWait()
+	if c.canWatchModelSilence() && c.silenceTimerEnabled() && c.r.opts.Timer != nil {
 		c.modelWaitC, c.modelWaitStop = c.r.opts.Timer(c.modelWaitTimeout)
 	}
 }
 
+func (c *conv) canWatchModelFallback() bool {
+	return !agySilenceWatchdogEnabled && c.canWatchModelSilence() && !c.ownsLiveExec() && c.released() == ""
+}
+
+// The loop rechecks the guards after exec ownership and other state changes.
+// Keep the current deadline until activity explicitly renews it.
+func (c *conv) syncModelWaitFallback() {
+	if c.modelWaitExecChanged.Swap(false) {
+		c.stopModelWaitFallback()
+	}
+	if !c.canWatchModelFallback() {
+		c.stopModelWaitFallback()
+	} else if c.modelWaitFallbackC == nil && c.r.opts.Timer != nil {
+		c.modelWaitFallbackC, c.modelWaitFallbackStop = c.r.opts.Timer(modelNativeIdleRetryFallback)
+	}
+}
+
+func (c *conv) stopModelWaitFallback() {
+	if c.modelWaitFallbackStop != nil {
+		c.modelWaitFallbackStop()
+	}
+	c.modelWaitFallbackC, c.modelWaitFallbackStop = nil, nil
+}
+
 func (c *conv) stopModelWaitTimer() {
+	c.stopShortModelWait()
+	c.stopModelWaitFallback()
+}
+
+func (c *conv) stopShortModelWait() {
 	if c.modelWaitStop != nil {
 		c.modelWaitStop()
 	}
@@ -332,6 +365,7 @@ func (c *conv) disarmModelWait() {
 	c.stopModelWaitBackoff()
 	c.modelWaitArmed = false
 	c.modelWaitRetries = 0
+	c.modelWaitSilence = 0
 	c.modelWaitPending = 0
 	c.modelWaitCancelling = false
 	c.modelWaitFailErr = ""
@@ -467,10 +501,7 @@ func (c *conv) modelFailureDrainTimedOut() {
 
 func (c *conv) modelWaitTimedOut() {
 	c.modelWaitC, c.modelWaitStop = nil, nil
-	if !c.modelWaitArmed || !c.turn || c.proc == nil || c.modelWaitCancelling || c.modelWaitFailErr != "" {
-		return
-	}
-	if c.modelWaitPending > 0 || len(c.approvals) > 0 {
+	if !c.canWatchModelSilence() || !c.silenceTimerEnabled() {
 		return
 	}
 	if !agySilenceWatchdogEnabled {
@@ -478,14 +509,27 @@ func (c *conv) modelWaitTimedOut() {
 		// generating; an unconfirmed log never cuts. Either way the
 		// timer runs again without spending a retry.
 		if c.modelWaitContent || !c.headerlessStall() {
-			c.resetModelWaitTimer()
+			c.resetShortModelWait()
 			return
 		}
 		// The marker follows the interrupt below, whichever branch sends it.
 		defer c.noteAgyFrameCutoff(c.proc, c.modelWaitBoundary, c.r.opts.Now())
 	}
+	c.interruptModelSilence(c.modelWaitTimeout)
+}
+
+func (c *conv) modelWaitFallbackTimedOut() {
+	c.modelWaitFallbackC, c.modelWaitFallbackStop = nil, nil
+	if !c.modelWaitExecChanged.Load() && c.canWatchModelFallback() {
+		c.interruptModelSilence(modelNativeIdleRetryFallback)
+	}
+}
+
+func (c *conv) interruptModelSilence(silence time.Duration) {
+	c.stopModelWaitTimer()
 	c.noteModelWaitFailure("")
-	dur := formatWatchdogDuration(c.modelWaitTimeout)
+	c.modelWaitSilence = silence
+	dur := formatWatchdogDuration(silence)
 	if c.modelWaitRetries < c.modelWaitMaxRetries {
 		c.modelWaitCancelling = true
 		fmt.Fprintf(c.r.opts.Log, "agent %s: agy model stream stalled for %s; interrupting before automatic continue attempt %d/%d\n", c.rec.ReplyID, dur, c.modelWaitRetries+1, c.modelWaitMaxRetries)
@@ -551,6 +595,7 @@ func (c *conv) interceptModelWaitTurnEnd(ev Event) bool {
 }
 
 func (c *conv) retryModelWait(failure string) bool {
+	c.stopModelWaitTimer()
 	c.stopModelFailureDrain()
 	c.modelWaitPending = 0
 	c.modelWaitFailure = ""
@@ -612,7 +657,7 @@ func (c *conv) modelWaitBackoffTimedOut() {
 		c.noteModelWaitFailure(failure)
 		c.modelWaitRetries++
 		if failure == "" {
-			fmt.Fprintf(c.r.opts.Log, "agent %s: agy model stream stalled for %s; sending automatic continue attempt %d/%d\n", c.rec.ReplyID, formatWatchdogDuration(c.modelWaitTimeout), c.modelWaitRetries, c.modelWaitMaxRetries)
+			fmt.Fprintf(c.r.opts.Log, "agent %s: agy model stream stalled for %s; sending automatic continue attempt %d/%d\n", c.rec.ReplyID, formatWatchdogDuration(c.modelWaitSilence), c.modelWaitRetries, c.modelWaitMaxRetries)
 		} else {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: agy reported terminal in-band model failure; sending automatic continue attempt %d/%d (%s)\n", c.rec.ReplyID, c.modelWaitRetries, c.modelWaitMaxRetries, failure)
 		}
@@ -623,7 +668,7 @@ func (c *conv) modelWaitBackoffTimedOut() {
 		return
 	}
 	if err != nil {
-		reason := fmt.Sprintf("agy model stream stalled for %s and retry send failed: %v", formatWatchdogDuration(c.modelWaitTimeout), err)
+		reason := fmt.Sprintf("agy model stream stalled for %s and retry send failed: %v", formatWatchdogDuration(c.modelWaitSilence), err)
 		if failure != "" {
 			reason = fmt.Sprintf("agy model failure retry send failed: %v (%s)", err, failure)
 		}
@@ -698,7 +743,7 @@ func agyTerminalFailureError(failure, detail string) string {
 
 func (c *conv) modelWaitExhaustedError(failure string) string {
 	if failure == "" {
-		return fmt.Sprintf("agy model stream stalled for %s after %d automatic continue attempts", formatWatchdogDuration(c.modelWaitTimeout), c.modelWaitRetries)
+		return fmt.Sprintf("agy model stream stalled for %s after %d automatic continue attempts", formatWatchdogDuration(c.modelWaitSilence), c.modelWaitRetries)
 	}
 	if strings.HasPrefix(failure, agyAPIErrorPrefix) {
 		return fmt.Sprintf("agy API error after %d automatic continue attempts: %s", c.modelWaitRetries, failure)

@@ -49,7 +49,8 @@
 
   function makeVrmRig(pack, options = {}) {
     const loadCancel = new AbortController();
-    const clipRt = typeof C.vrmClip?.createPackClipRuntime === "function" ? C.vrmClip.createPackClipRuntime(pack, loadCancel.signal) : null;
+    const clipRt = C.clipV2?.createRuntime(pack, loadCancel.signal) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
+    let clipRig, clipContext;
     const exprCtrl = new VrmExpressionController(pack?.expressionMap);
     const silentSample = C.vrmSpeech?.SILENT_SAMPLE || { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0, speaking: false, boundary: "" };
 
@@ -94,6 +95,7 @@
       rawPose: "stand",
       rawGesture: null,
       activeBeatMeta: null,
+      scrollBounceY: 0,
       pendingBreakout: null,
       clipTriggerSeq: 0,
       gaze: { x: 0, y: 0 },
@@ -113,6 +115,7 @@
     let ridObserver = null;
     let speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
     let lastSpeechSample = silentSample;
+    let speechMouthOnly = false;
     let listenersCancel = null;
 
     function safeIsSpeaking() {
@@ -127,7 +130,7 @@
     function sampleSpeechDriver(dt) {
       if (!speechDriver || typeof speechDriver.sample !== "function") {
         lastSpeechSample = silentSample;
-        exprCtrl.setSpeechSample(lastSpeechSample);
+        exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
         return;
       }
       try {
@@ -136,7 +139,7 @@
       } catch (_) {
         lastSpeechSample = silentSample;
       }
-      exprCtrl.setSpeechSample(lastSpeechSample);
+      exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
     }
 
     function bufferGesture(name) {
@@ -163,6 +166,10 @@
     }
 
     function disposeVrmOnly() {
+      setScrollBounce(0);
+      clipRig?.dispose();
+      clipRig = null;
+      springSnapshots.length = 0;
       avatar.disposeVrmState();
       // Unparent the CI pin first so deepDispose never frees its GPU resources.
       S.badge?.detach();
@@ -207,36 +214,174 @@
       vp.resetScissorState();
     }
 
+    const springSnapshots = [];
+
+    function updateVrm(dt, kick) {
+      const joints = kick && S.vrm.springBoneManager?.joints;
+      if (!joints?.size) {
+        S.vrm.update(dt);
+        return;
+      }
+      let count = 0;
+      try {
+        for (const { settings } of joints) {
+          const { gravityPower, gravityDir } = settings;
+          const saved = springSnapshots[count] ?? (springSnapshots[count] = {});
+          count++;
+          saved.settings = settings;
+          saved.power = gravityPower;
+          saved.x = gravityDir.x;
+          saved.y = gravityDir.y;
+          saved.z = gravityDir.z;
+          // Add a bounded impulse to the authored gravity vector.
+          gravityDir.multiplyScalar(gravityPower);
+          gravityDir.y += kick;
+          gravityDir.z += kick * 0.35;
+          settings.gravityPower = gravityDir.length();
+          gravityDir.normalize();
+        }
+        S.vrm.update(dt);
+      } finally {
+        while (count) {
+          const saved = springSnapshots[--count];
+          saved.settings.gravityPower = saved.power;
+          saved.settings.gravityDir.set(saved.x, saved.y, saved.z);
+          saved.settings = null;
+        }
+      }
+    }
+
+    function renderClip(dt, kick, coState, extra, velocity) {
+      const engine = clipRt?.mixerEngine?.();
+      if (!S.clipBase || !engine || !C.createClipRig) return false;
+      const { THREE } = S.runtime;
+      const look = S.vrm.lookAt;
+      clipContext = { dt, kick, coState };
+      clipRig ||= C.createClipRig(engine, {
+        THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
+        getProps: () => S.coLead?.getPropObjects?.(),
+        propPoint: (id, anchor) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor),
+        framing: avatar.getCameraFraming,
+        pose: bones => S.clipBase.follow(bones),
+        afterPose(pose) {
+          S.clipBase.afterPose(pose);
+          S.coLead?.syncPhoneToHand?.(S.palmSampler);
+        },
+        expressions(amounts, reflexes) {
+          exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
+          exprCtrl.setClipReflexes(reflexes);
+          sampleSpeechDriver(clipContext.dt);
+          exprCtrl.update(clipContext.dt);
+        },
+        spring(step) {
+          const lookAt = S.vrm.lookAt;
+          const auto = lookAt?.autoUpdate;
+          if (lookAt) lookAt.autoUpdate = false;
+          try {
+            if (step.state === "off") {
+              S.vrm.humanoid?.update?.();
+              S.vrm.nodeConstraintManager?.update?.();
+              S.vrm.expressionManager?.update?.();
+            } else updateVrm(step.dt, clipContext.kick);
+          } finally { if (lookAt) lookAt.autoUpdate = auto; }
+        },
+        baseEyes(target, saccade) {
+          S.clipBase.baseEyes?.(saccade);
+          if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
+        },
+        eyes() {
+          if (!S.vrm.lookAt?.autoUpdate) return;
+          S.vrm.humanoid?.getRawBoneNode?.("head")?.updateWorldMatrix(true, false);
+          S.lookTarget?.updateMatrixWorld(true);
+          S.vrm.lookAt.update(clipContext.dt);
+        },
+        convergence(target, ownsPhone) {
+          if (ownsPhone && target) avatar.convergePhoneEyes(1);
+          else if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
+          S.vrm.lookAt?.applier?.expressions?.update();
+        },
+        eyeSmile: () => exprCtrl.applyEyeSmile()
+      });
+      try {
+        clipRig.frame(inputs => clipRt.frame(dt, inputs, {
+          onMark: options.onClipMark, legacy: { resolveFingers: C.vrmIk?.resolveFingerSpec }
+        }), {
+          targets: S.clipBase.targets, total: S.elapsed, dt,
+          signals: {
+            "mood.energy": Number.isFinite(coState?.mood?.energy) ? coState.mood.energy : 0,
+            "speech.amp": lastSpeechSample.amp || 0,
+            "speech.env": lastSpeechSample.envelope || 0,
+            "rail.vel": velocity,
+            "rail.vel.smooth": extra?.railVelocitySmooth || velocity,
+            "working.weight": coState?.keyboardW || 0
+          }
+        });
+        return true;
+      } catch (error) {
+        options.onClipError?.(error);
+        clipRt.stop(true);
+        S.clipBase.fallback();
+        S.clipBase.baseEyes?.("auto");
+        if (look) look.target = S.lookTarget;
+        return false;
+      }
+    }
+
+    function setScrollBounce(next) {
+      if (next === S.scrollBounceY) return;
+      if (S.vrm?.scene) S.vrm.scene.position.y += next - S.scrollBounceY;
+      S.scrollBounceY = next || 0;
+    }
+
     function renderTick(dt, currentGaze, physics, extra) {
       if (S.disposed || S.paused || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
+      const velocity = extra?.railVelocity || 0;
+      const acceleration = extra?.railAcceleration || 0;
+      // Keep rail scroll feedback strongly damped: a small transient in the
+      // authored spring gravity, without a visible bob or rebound.
+      const kick = C.clamp(velocity * 0.04 + acceleration * 0.05, -0.06, 0.06);
+      // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
+      const previousBounce = S.scrollBounceY;
+      setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
-      const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
-      const held = syncPhone && coState?.phoneHoldW > 0.01;
-      if (held) S.coLead.syncPhoneToHand(S.palmSampler);
-      const look = S.vrm.lookAt;
-      const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
-      sampleSpeechDriver(clampedDt);
-      exprCtrl.update(clampedDt);
-      if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
-        // VRM.update transfers the posed normalized bones to the raw rig. LookAt
-        // reads the raw head matrix, so flush it before evaluating the new target.
-        look.autoUpdate = false;
-        try { S.vrm.update(clampedDt); } finally { look.autoUpdate = true; }
-        rawHead.updateWorldMatrix(true, false);
-        S.lookTarget.updateMatrixWorld(true);
-        look.update(clampedDt);
-        avatar.convergePhoneEyes(coState.phoneGazeW);
-        look.applier?.expressions?.update();
-      } else {
-        S.vrm.update(clampedDt);
+      if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
+        exprCtrl.setClipReflexes(null);
+        const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
+        const held = syncPhone && coState?.phoneHoldW > 0.01;
+        if (held) S.coLead.syncPhoneToHand(S.palmSampler);
+        const look = S.vrm.lookAt;
+        const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
+        sampleSpeechDriver(clampedDt);
+        exprCtrl.update(clampedDt);
+        if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
+          // VRM.update transfers the posed normalized bones to the raw rig. LookAt
+          // reads the raw head matrix, so flush it before evaluating the new target.
+          look.autoUpdate = false;
+          try { updateVrm(clampedDt, kick); } finally { look.autoUpdate = true; }
+          rawHead.updateWorldMatrix(true, false);
+          S.lookTarget.updateMatrixWorld(true);
+          look.update(clampedDt);
+          avatar.convergePhoneEyes(coState.phoneGazeW);
+          look.applier?.expressions?.update();
+        } else {
+          updateVrm(clampedDt, kick);
+        }
+        exprCtrl.applyEyeSmile();
+        if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
-      exprCtrl.applyEyeSmile();
-      if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
-      const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
-      vp.renderFrame(R, bounds);
-      avatar.maybeCalibrateHeadroom(R, bounds);
-      vp.syncCharBoundsAfterRender(primaryBounds);
+      const bounce = C.clamp(-velocity * 0.002 - acceleration * 0.0025, -0.003, 0.003);
+      setScrollBounce(bounce);
+      if (bounce !== previousBounce) vp.invalidateBounds();
+      if (bounce) S.coLead?.offsetHeldPhone?.(bounce);
+      try {
+        const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
+        vp.renderFrame(R, bounds);
+        if (!bounce) avatar.maybeCalibrateHeadroom(R, bounds);
+        vp.syncCharBoundsAfterRender(primaryBounds);
+      } finally {
+        if (bounce) S.coLead?.offsetHeldPhone?.(-bounce);
+      }
       vp.syncLaptopBoundsIfDirty();
       vp.renderDizzyFxOverlay(coState);
       framesRendered++;
@@ -430,6 +575,7 @@
         loadAndParse(true);
       }, sig);
 
+      clipRt?.warm?.();
       await loadAndParse(false);
     }
 
@@ -595,12 +741,13 @@
       getCharacterBounds: vp.getCharacterBounds,
       getHeadAnchor: vp.getHeadAnchor,
       getLaptopBounds: vp.getLaptopBounds,
-      pause() { S.paused = true; },
+      pause() { S.paused = true; setScrollBounce(0); },
       resume() { S.paused = false; },
       isContextLost() { return S.contextLost; },
       isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive()); },
       setSpeechMouthDriver(driver) {
         try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
+        speechMouthOnly = false;
         lastSpeechSample = silentSample;
         exprCtrl.setSpeechSample(lastSpeechSample);
         if (driver == null) {
@@ -620,12 +767,14 @@
         if (!speechDriver) speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
         if (!speechDriver) return false;
         try { speechDriver.start?.(text, speechOpts); } catch (_) { return false; }
+        speechMouthOnly = speechOpts?.mouthOnly === true;
         const active = safeIsSpeaking();
         if (active) options.onSpeechStart?.();
         return active;
       },
       stopSpeech() {
         try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
+        speechMouthOnly = false;
         lastSpeechSample = silentSample;
         exprCtrl.setSpeechSample(lastSpeechSample);
         options.onSpeechStop?.();

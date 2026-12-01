@@ -305,6 +305,14 @@ var wsSettingsChoiceLabels = {
     }
   });
 
+  document.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || !e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
+    var t = e.target;
+    if (t && (t.isContentEditable || (t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host")))) return;
+    e.preventDefault();
+    send("key", {key: "companion"});
+  });
+
   if (modal) document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
     // Consume before target handlers or native search clearing can erase the
@@ -462,6 +470,7 @@ var wsSettingsChoiceLabels = {
 
   function shownValue(value, key) {
     var choiceKey = key && typeof value === "string" && wsSettingsChoiceLabels[key] && wsSettingsChoiceLabels[key][value];
+    if (key === "dashboard.companion_stage_scene") choiceKey = window.WsSettingsCompanion?.stageSceneLabels?.[value];
     if (choiceKey) return tr(choiceKey);
     if (value === null || value === undefined || value === "") return tr("js.settings.empty_value");
     if (typeof value === "object") {

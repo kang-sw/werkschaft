@@ -27,6 +27,10 @@ import (
 // (absolute dir) saves the visual QA PNGs. WS_VRM0_SAMPLE / WS_VRM1_SAMPLE pick
 // real models; otherwise synthetic ones stand in.
 func TestCompanionBodyClickMessengerKnockBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -61,7 +65,7 @@ func TestCompanionBodyClickMessengerKnockBrowser(t *testing.T) {
 	}
 	vrm0ID := stageCompanionVrmPack(t, paths.packs, "vrm0-body-click-qa", "VRM 0 Fixture", os.Getenv("WS_VRM0_SAMPLE"), "0.x", buildRenderableSyntheticVRM(false))
 	vrm1ID := stageCompanionVrmPack(t, paths.packs, "vrm1-body-click-qa", "VRM 1 Fixture", os.Getenv("WS_VRM1_SAMPLE"), "1.0", buildRenderableSyntheticVRM(true))
-	rich := startCompanionRailFixture(t, backend, false)
+	rich := startCompanionRailFixture(t, backend, false, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()

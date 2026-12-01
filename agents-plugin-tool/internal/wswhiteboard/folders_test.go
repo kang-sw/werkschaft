@@ -105,6 +105,10 @@ func folderAdd(s *State) error {
 // resolved from this module, offline, with the caller's isolated environment.
 func buildPanelV050Writer(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fixture := filepath.Join("testdata", "panel-v050")
 	var manifest struct {
 		Commit     string
@@ -197,6 +201,10 @@ func buildPanelV050Writer(t *testing.T) string {
 }
 
 func TestFolderPanelNamesThroughV050Writer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	binary := buildPanelV050Writer(t)
 	patch := `<wb:topic name="Work"><wb:panel name="implementation"><wb:change><wb:old>Pending</wb:old><wb:new>Complete</wb:new></wb:change></wb:panel></wb:topic>`
 	// Recap and a valid id would allow a dangerous literal replacement if a
@@ -958,6 +966,10 @@ func TestFolderProcessWorker(t *testing.T) {
 }
 
 func TestFolderConcurrentProcesses(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	dir := t.TempDir()
 	folderOpen(t, dir, &State{Topics: []TopicDoc{{Name: "topic", Body: "body"}}})
 	var commands []*exec.Cmd

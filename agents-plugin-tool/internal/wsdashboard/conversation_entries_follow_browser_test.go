@@ -21,6 +21,10 @@ import (
 // appends and for streaming reply growth, that an upward wheel disengages it
 // and that returning to the bottom re-engages it. Disposable data, no provider.
 func TestConversationEntriesFollowBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

@@ -136,6 +136,16 @@ func (d *Daemon) RecordWerkUsage(delta WerkUsageDelta) {
 	d.planUsage.recordWerkUsage(delta)
 }
 
+// RecordHarnessTokenUsage accumulates one normalized harness turn or message
+// token delta into the daemon's in-memory 35-day token matrix and schedules a
+// debounced wsmeta SQLite flush.
+func (d *Daemon) RecordHarnessTokenUsage(delta HarnessTokenUsageDelta) {
+	if d == nil || d.planUsage == nil {
+		return
+	}
+	d.planUsage.recordTokenUsage(delta)
+}
+
 // QuotaResetAt returns a cached future quota reset timestamp (epoch ms) from
 // the daemon's in-memory plan usage store, or 0 when unavailable.
 func (d *Daemon) QuotaResetAt(backend, model string) int64 {

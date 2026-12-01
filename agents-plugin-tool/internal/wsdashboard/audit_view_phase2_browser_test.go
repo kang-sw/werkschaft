@@ -20,6 +20,10 @@ import (
 // harness chip, J/K/Enter conversation navigation & Left/Right window
 // stepping, and optional 4-shot visual captures (when WS_AUDIT_P2_SHOTS is set).
 func TestAuditViewPhase2Browser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

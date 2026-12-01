@@ -174,6 +174,10 @@ func (a *fakeQuotaAgents) Close() {}
 // exhausted state with re-schedule CTA, and read-only (can_control=false) button
 // omission. When WS_QUOTA_CONTINUATION_SHOT_DIR is set, saves dark/light shots.
 func TestQuotaContinuationUIBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium quota continuation UI test")
 	}

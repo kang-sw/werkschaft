@@ -16,6 +16,10 @@ import (
 )
 
 func TestLauncherMailboxStreamEndsWhenPOSIXParentIsKilled(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX reparenting test")
 	}
@@ -97,6 +101,10 @@ func TestLauncherMailboxStreamEndsWhenPOSIXParentIsKilled(t *testing.T) {
 }
 
 func TestLauncherMailboxStreamSurvivesArrivalsAndTimeoutThenSignal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows termination is covered by launcher parent-watch tests; Go cannot send SIGTERM there")
 	}

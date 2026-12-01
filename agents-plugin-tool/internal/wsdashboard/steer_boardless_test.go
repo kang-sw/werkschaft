@@ -96,6 +96,10 @@ func TestBoardlessPageOmitsIncarnation(t *testing.T) {
 }
 
 func TestComposerBoardlessSteerOmitsIncarnation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "boardless steer", composerToastPrelude+composerFunc(t, src, "post")+`
 var rid = "session", boardIncarnation = null, captured;

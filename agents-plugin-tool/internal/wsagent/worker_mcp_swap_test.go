@@ -59,6 +59,10 @@ func (*workerSwapProxy) Serve(_ context.Context, stream io.ReadWriteCloser) {
 }
 
 func TestHeldClaudeWorkerMCPAcrossDashboardReplacement(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h, _ := workerRecoveryHarness(t, BackendClaude)

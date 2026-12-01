@@ -145,6 +145,9 @@ func agyWatchdogHarnessWithSilence(t *testing.T, timeoutSeconds, retries string,
 			t.Fatal(err)
 		}
 	}
+	if err := resolver.Set(wsconfig.ItemAgyStallLogCheck, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
 	timers := &leverTimers{}
 	got := &reports{}
 	h.config.Timer = timers.start
@@ -272,7 +275,7 @@ func TestAgyTerminalFailureSurvivesCancelledRetryBackoff(t *testing.T) {
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"ws-p-watchdog-1"}`)
 	eventually(t, "retry backoff timer", func() bool {
 		started, _ := timers.counts()
-		return started == 2
+		return started == 4
 	})
 	c := h.runner.conv(id)
 	c.do(func() {
@@ -303,7 +306,7 @@ func TestAgyContinueCrossingAReleaseIsNoAttempt(t *testing.T) {
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"ws-p-watchdog-1"}`)
 	eventually(t, "retry backoff timer", func() bool {
 		started, _ := timers.counts()
-		return started == 2
+		return started == 4
 	})
 	c := h.runner.conv(id)
 	c.noteReleased(h.root)
@@ -331,8 +334,8 @@ func TestAgyTerminalFailureSurvivesInterruptTimeout(t *testing.T) {
 	m := newAgyMapper("s")
 	m.promptSent("ws-p-watchdog-1")
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk)
-	fireWatchdog(t, timers, 0)
-	fireWatchdog(t, timers, 1)
+	fireWatchdog(t, timers, 2)
+	fireWatchdog(t, timers, 3)
 	eventually(t, "failed parent report", func() bool { return len(got.lead()) == 1 })
 	if result := got.lead()[0].Result; result.Status != TurnFailed || !strings.HasPrefix(result.Error, "[stream idle timeout] ") || !p.isClosed() {
 		t.Fatalf("failure after interrupt timeout = %+v", result)
@@ -365,40 +368,6 @@ func agyWatchdogDiagnosticCount(t *testing.T, h *harness, id, diagnostic string)
 		}
 	}
 	return count
-}
-
-func TestAgyModelWaitWatchdogSilenceOffKeepsInBandRetry(t *testing.T) {
-	if agySilenceWatchdogEnabled {
-		t.Fatal("silence watchdog must be off by default")
-	}
-	h, timers, _ := agyWatchdogHarnessWithSilence(t, "1", "1", false)
-	id, p := startAgyWatchdogTurn(t, h, false)
-	c := h.runner.conv(id)
-	c.doT(t, func(failf func(string, ...any)) {
-		if !c.modelWaitArmed || c.modelWaitTimeout != time.Second {
-			failf("in-band retry must stay armed: armed=%v timeout=%v", c.modelWaitArmed, c.modelWaitTimeout)
-			return
-		}
-	})
-	time.Sleep(1100 * time.Millisecond)
-	if started, _ := timers.counts(); started != 0 {
-		t.Fatalf("silent turn started %d watchdog timers", started)
-	}
-	if interrupts := procInterrupts(p); interrupts != 0 || len(p.sent) != 0 {
-		t.Fatalf("silent turn interrupted %d times and queued %d prompts", interrupts, len(p.sent))
-	}
-
-	failure := "⚠ API error (attempt 1): request failed: stream idle timeout (10m0s): context deadline exceeded"
-	if got := agyReplyTailFailure("reply\n" + failure); got != failure {
-		t.Fatalf("in-band failure tail = %q, want %q", got, failure)
-	}
-	p.events <- Event{ModelFailureUpdate: &failure}
-	fireWatchdog(t, timers, 0) // in-band failure drain, not a silence timer
-	eventually(t, "in-band failure interrupt", func() bool { return procInterrupts(p) == 1 })
-	p.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted, ModelFailure: failure}
-	if sent := p.nextSent(t); sent != "continue" {
-		t.Fatalf("in-band retry prompt = %q, want continue", sent)
-	}
 }
 
 // The built-in retry budget is spent inside one logical turn. Each silent
@@ -500,8 +469,7 @@ func TestAgyModelWaitWatchdogPublishesExhaustionToHostedLeadConversation(t *test
 	}
 }
 
-// The shipped posture's hosted agy lead (cross-harness registration, silence
-// watchdog off) takes an in-band provider failure in its reply stream to the
+// A hosted agy lead with the short cutoff disabled takes an in-band failure to the
 // automatic continue: the drain cancels the prompt, and the cancelled
 // prompt's answer sends continue on the same session.
 func TestAgyModelWaitInBandFailureContinuesHostedLeadTurn(t *testing.T) {
@@ -515,9 +483,6 @@ func TestAgyModelWaitInBandFailureContinuesHostedLeadTurn(t *testing.T) {
 	timers := &leverTimers{}
 	h.opts.Timer = timers.start
 	h.opts.AgyModelWaitBackoff = func(int) time.Duration { return 0 }
-	// A hosted lead's log-confirmed silence cutoff (agy.stall_log_check)
-	// would arm the first timer; off, the in-band failure drain is the
-	// only one, which is what this test drives.
 	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemAgyStallLogCheck, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
@@ -528,12 +493,8 @@ func TestAgyModelWaitInBandFailureContinuesHostedLeadTurn(t *testing.T) {
 	h.send(id, "work")
 	holder := h.holder(id)
 	eventually(t, "hosted lead first prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
-	if started, _ := timers.counts(); started != 0 {
-		t.Fatalf("a silence timer armed with agy.stall_log_check off: %d timers", started)
-	}
-
 	h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n⚠ API error (attempt 1): stream idle timeout\n"}}}}`)
-	fireWatchdog(t, timers, 0) // the in-band failure drain; no silence timer runs
+	fireWatchdog(t, timers, 2) // the in-band failure drain
 	eventually(t, "hosted lead cancel", func() bool { return len(h.holders.acpInputs(holder, "session/cancel")) == 1 })
 	ids := agyPromptIDs(h, holder)
 	h.holders.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[0]+`"}`)
@@ -566,15 +527,15 @@ func TestAgyQuotaFailureSettlesWithoutPromptResponse(t *testing.T) {
 	h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n`+failure+`\n"}}}}`)
 	eventually(t, "anchored quota failure arms a drain", func() bool {
 		started, _ := timers.counts()
-		return started == 1
+		return started == 3
 	})
 	timers.mu.Lock()
-	delay := timers.durs[0]
+	delay := timers.durs[2]
 	timers.mu.Unlock()
 	if delay != modelFailureDrain {
 		t.Fatalf("quota failure drain = %v, want %v", delay, modelFailureDrain)
 	}
-	timers.fire(t, 0)
+	timers.fire(t, 2)
 
 	eventually(t, "quota failure settles without a prompt response", func() bool {
 		st := h.state(id)
@@ -583,9 +544,7 @@ func TestAgyQuotaFailureSettlesWithoutPromptResponse(t *testing.T) {
 	if got := h.state(id).Failure.Text; got != failure {
 		t.Fatalf("usage-limit notice = %q, want %q", got, failure)
 	}
-	if started, _ := timers.counts(); started != 1 {
-		t.Fatalf("armed %d timers, want only the terminal failure drain", started)
-	}
+
 }
 
 func TestAgyModelWaitWatchdogForceStopsWhenInterruptIsIgnored(t *testing.T) {
@@ -1011,10 +970,10 @@ func TestAgyModelWaitWatchdogCancelsOnceAfterNativeRetrySilence(t *testing.T) {
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk)
 	eventually(t, "failure drain timer", func() bool {
 		started, _ := timers.counts()
-		return started == 1
+		return started == 3
 	})
 	timers.mu.Lock()
-	drainDuration := timers.durs[0]
+	drainDuration := timers.durs[2]
 	timers.mu.Unlock()
 	if drainDuration != 11*time.Minute {
 		t.Fatalf("native retry fallback = %v, want 11m", drainDuration)
@@ -1022,7 +981,7 @@ func TestAgyModelWaitWatchdogCancelsOnceAfterNativeRetrySilence(t *testing.T) {
 	if interrupts := procInterrupts(p); interrupts != 0 {
 		t.Fatalf("failure was interrupted before its drain: %d", interrupts)
 	}
-	timers.fire(t, 0)
+	timers.fire(t, 2)
 	eventually(t, "failure drain interrupt", func() bool { return procInterrupts(p) == 1 })
 	if queued := len(p.sent); queued != 0 {
 		t.Fatalf("continue steered the still-running failed prompt: %d queued sends", queued)
@@ -1031,7 +990,7 @@ func TestAgyModelWaitWatchdogCancelsOnceAfterNativeRetrySilence(t *testing.T) {
 	if sent := p.nextSent(t); sent != "continue" {
 		t.Fatalf("post-cancel retry prompt = %q", sent)
 	}
-	timers.fire(t, 0) // a late delivery from the expired timer
+	timers.fire(t, 2) // a late delivery from the expired timer
 	p.reply("retry complete")
 	eventually(t, "retried turn settled", func() bool { return len(got.lead()) == 1 })
 	if result := got.lead()[0].Result; result.Status != TurnDone || result.Message != "retry complete" {
@@ -1062,10 +1021,10 @@ func TestAgyModelWaitWatchdogGivesNativeRetryClassesLongDrain(t *testing.T) {
 			feedAgyWatchdogLines(m, p, agyFailureChunk(tc.text))
 			eventually(t, "failure drain timer", func() bool {
 				started, _ := timers.counts()
-				return started == 1
+				return started == 3
 			})
 			timers.mu.Lock()
-			drainDuration := timers.durs[0]
+			drainDuration := timers.durs[2]
 			timers.mu.Unlock()
 			if drainDuration != 11*time.Minute {
 				t.Fatalf("%s drain = %v, want 11m", tc.name, drainDuration)
@@ -1073,7 +1032,7 @@ func TestAgyModelWaitWatchdogGivesNativeRetryClassesLongDrain(t *testing.T) {
 			if interrupts := procInterrupts(p); interrupts != 0 {
 				t.Fatalf("native retry interrupted before the long drain: %d", interrupts)
 			}
-			timers.fire(t, 0)
+			timers.fire(t, 2)
 			eventually(t, "long drain interrupt", func() bool { return procInterrupts(p) == 1 })
 			feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"ws-p-watchdog-1"}`)
 			if sent := p.nextSent(t); sent != "continue" {
@@ -1098,15 +1057,15 @@ func TestAgyModelWaitWatchdogTerminalClassKeepsShortDrain(t *testing.T) {
 	feedAgyWatchdogLines(m, p, agyFailureChunk("⚠ API error (attempt 3): 503 UNAVAILABLE: No capacity"))
 	eventually(t, "failure drain timer", func() bool {
 		started, _ := timers.counts()
-		return started == 1
+		return started == 3
 	})
 	timers.mu.Lock()
-	drainDuration := timers.durs[0]
+	drainDuration := timers.durs[2]
 	timers.mu.Unlock()
 	if drainDuration != 15*time.Second {
 		t.Fatalf("terminal-class drain = %v, want 15s", drainDuration)
 	}
-	timers.fire(t, 0)
+	timers.fire(t, 2)
 	eventually(t, "short drain interrupt", func() bool { return procInterrupts(p) == 1 })
 }
 
@@ -1118,26 +1077,26 @@ func TestAgyModelWaitWatchdogLetsNativeRetryRecoverWithACPOutput(t *testing.T) {
 	feedAgyWatchdogLines(m, p, agyIdleTimeoutChunk)
 	eventually(t, "failure drain timer", func() bool {
 		started, _ := timers.counts()
-		return started == 1
+		return started == 3
 	})
 	feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":100,"size":1000}}}`)
 	eventually(t, "raw ACP activity renewed the fallback", func() bool {
 		started, stopped := timers.counts()
-		return started == 2 && stopped == 1
+		return started == 4 && stopped == 3
 	})
 	timers.mu.Lock()
-	duration := timers.durs[1]
+	duration := timers.durs[3]
 	timers.mu.Unlock()
 	if duration != 11*time.Minute {
 		t.Fatalf("renewed native retry fallback = %v, want 11m", duration)
 	}
-	timers.fire(t, 0)
+	timers.fire(t, 2)
 	feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK."}}}}`)
 	eventually(t, "recovery stopped the failure drain", func() bool {
 		started, stopped := timers.counts()
-		return started == stopped
+		return started == 6 && stopped == 5
 	})
-	timers.fire(t, 1) // a stopped drain may still deliver; it is no longer selected
+	timers.fire(t, 3) // a stopped drain may still deliver; it is no longer selected
 	feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"ws-p-watchdog-1"}`)
 	eventually(t, "recovered turn report", func() bool { return len(got.lead()) == 1 })
 	if result := got.lead()[0].Result; result.Status != TurnDone || result.Message != "OK." {

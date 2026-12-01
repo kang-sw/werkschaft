@@ -212,6 +212,10 @@ func TestInlineCapsulesPopoverXSSEscaping(t *testing.T) {
 }
 
 func TestOutboxBubbleInlineHydrationParityNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "outbox inline hydration parity", selectionCodecSource(t)+composerToastPrelude+outboxDOM+composerFunc(t, src, "heldAct")+composerFunc(t, src, "outboxBubble")+`
 function findAll(el, pred, out) {
@@ -249,6 +253,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestInlineCapsulesRealDashboardBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run real dashboard inline capsule browser acceptance")
 	}

@@ -80,6 +80,10 @@ function hostWrites() { return writes.filter(function (w) { return w[0] === "hos
 // rail's draw does not change. The cases execute under node when it is
 // installed.
 func TestRailOffsetsSkipTheHost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +137,10 @@ process.stdout.write(bad.join("\n"));`
 // Both dashboard page kinds publish the same host inset. A document scroller
 // must not discard it just because the host itself no longer scrolls.
 func TestRailHostInsetAcrossScrollers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +182,10 @@ process.stdout.write(bad.join("\n"));`
 // clearance on the next frame, and that off() stops the rail and drops the
 // stuck shadow.
 func TestRailRefreshRepublishesOffsets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)

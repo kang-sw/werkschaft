@@ -1,0 +1,270 @@
+(function (C) {
+  "use strict";
+
+  function createClipRig(engine, options) {
+    const { THREE, vrm, scene, camera, lookTarget } = options;
+    const { Vector3, Quaternion, Euler, Matrix4 } = THREE;
+    const zero = [0, 0, 0];
+    const identity = [0, 0, 0, 1];
+    const v = new Vector3(), tmp = new Vector3(), q = new Quaternion(), e = new Euler();
+    const basis = new Matrix4(), px = new Vector3(), py = new Vector3(), pz = new Vector3();
+    const initial = new Map(), bones = new Map();
+    const palm = {};
+    const isVrm0 = String(vrm.meta?.metaVersion) === "0";
+    const names = new Set(C.vrmAvatar?.POSE_BONES || []);
+    for (const name of Object.keys(vrm.humanoid?.humanBones || {})) names.add(name);
+    for (const name of ["hips", "spine", "chest", "upperChest", "neck", "head", "jaw", "leftEye", "rightEye"]) names.add(name);
+    for (const name of names) {
+      const bone = vrm.humanoid?.getNormalizedBoneNode(name);
+      if (!bone || !bone.quaternion) continue;
+      bones.set(name, bone);
+      initial.set(name, toVrm1(bone.quaternion.toArray()));
+    }
+    const hips = bones.get("hips");
+    const hipsRest = hips?.position.clone();
+    const hipsRatio = Math.abs(hipsRest?.y || 1);
+    // rotateVRM0 turns the normalized skeleton by pi. Bone anchors in authored
+    // clips use the same forward and lateral directions on both rig versions.
+    const boneBasis = isVrm0 ? new Quaternion(0, 1, 0, 0) : new Quaternion();
+    const solvers = C.createClipWorldSolvers(THREE, vrm, boneBasis);
+    const chains = {
+      left: C.vrmIk?.measureArmChain(vrm, "left", THREE),
+      right: C.vrmIk?.measureArmChain(vrm, "right", THREE)
+    };
+    const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
+    let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
+    let clipOwnsPhone = false, headLook;
+
+    function toVrm1(quaternion) {
+      return isVrm0 ? [-quaternion[0], quaternion[1], -quaternion[2], quaternion[3]] : quaternion;
+    }
+    function transform(node, basis) {
+      if (!node) return undefined;
+      node.getWorldQuaternion(q);
+      if (basis) q.multiply(basis);
+      return { position: node.getWorldPosition(v).toArray(), rotation: q.toArray() };
+    }
+    function cupModel() {
+      if (cup) return cup;
+      const { Group, CylinderGeometry, TorusGeometry, Mesh, MeshStandardMaterial } = THREE;
+      cup = new Group();
+      cup.name = "ws-clip-coffee";
+      const ceramic = new MeshStandardMaterial({ color: 0xe4c8af, roughness: 0.42, metalness: 0.04 });
+      const dark = new MeshStandardMaterial({ color: 0x523427, roughness: 0.5 });
+      const shell = new Mesh(new CylinderGeometry(0.034, 0.027, 0.072, 20), ceramic);
+      const surface = new Mesh(new CylinderGeometry(0.0305, 0.0305, 0.002, 20), dark);
+      surface.position.y = 0.0365;
+      const handle = new Mesh(new TorusGeometry(0.021, 0.005, 7, 16), ceramic);
+      handle.position.x = 0.039;
+      cup.visible = false;
+      cup.add(shell, surface, handle);
+      scene.add(cup);
+      return cup;
+    }
+
+    function propObject(id) {
+      if (id === "coffee") return cup;
+      const label = id === "phone" || id === "smartphone" ? "phone" : id;
+      return propObjects?.find(obj => obj.name === "ws-colead-" + label);
+    }
+
+    function propAnchor(id, name, at) {
+      const obj = propObject(id);
+      const phone = id === "phone" || id === "smartphone";
+      const suffix = name.split("#")[1] || "";
+      if (id !== "coffee" && !obj) return undefined;
+      const position = at.position;
+      const rotation = at.rotation;
+      if (phone && suffix === "screen") {
+        obj.getWorldScale(v);
+        const dims = C.vrmPropModels?.PHONE_DIMS;
+        const surface = [(dims?.w || 0.19) * v.x, (dims?.h || 0.36) * v.y];
+        tmp.set(0, 0, 0.016 * v.z).applyQuaternion(q.fromArray(rotation)).add(v.fromArray(position));
+        return { position: tmp.toArray(), rotation, surface };
+      }
+      if (id === "coffee" && suffix === "grip") {
+        tmp.set(0.047, 0, 0).applyQuaternion(q.fromArray(rotation)).add(v.fromArray(position));
+        return { position: tmp.toArray(), rotation };
+      }
+      return { position, rotation };
+    }
+
+    function anchor(name) {
+      if (name === "desk#spot") {
+        const framing = options.framing?.() || {};
+        const span = framing.bustSpan || 0.3;
+        const chest = transform(bones.get("chest") || bones.get("spine") || hips);
+        const [x, y, z] = chest?.position || zero;
+        return { position: [(framing.centerX ?? x) + span * 0.67, (framing.chestY ?? y) - span * 0.52, (framing.headZ ?? z) + span * 0.91],
+          rotation: q.setFromEuler(e.set(-0.7, -0.18, -0.08, "XYZ")).toArray() };
+      }
+      if (name === "camera") return transform(camera);
+      const [part, sub] = name.split("#");
+      const match = /^(hand|palm|shoulder)_([lr])$/.exec(part);
+      if (match) {
+        const side = match[2] === "l" ? "left" : "right";
+        const upper = bones.get(side + "UpperArm");
+        const lower = bones.get(side + "LowerArm");
+        const wrist = bones.get(side + "Hand");
+        if (match[1] === "shoulder") {
+          const result = transform(upper, boneBasis), chest = bones.get("chest") || bones.get("spine");
+          if (!result || !lower || !wrist || !chest) return result;
+          lower.getWorldPosition(v);
+          const length = v.distanceTo(tmp.fromArray(result.position)) + v.distanceTo(wrist.getWorldPosition(tmp));
+          return { ...result, relativeScale: length, relativeRotation: chest.getWorldQuaternion(q).multiply(boneBasis).toArray() };
+        }
+        const result = transform(wrist, boneBasis);
+        if (match[1] !== "palm" || !result) return result;
+        const i = bones.get(side + "IndexProximal"), m = bones.get(side + "MiddleProximal"), l = bones.get(side + "LittleProximal");
+        if (i && m && l && C.vrmCoLeadPose?.computePalmFrame(
+          tmp.fromArray(result.position), i.getWorldPosition(px), m.getWorldPosition(py), l.getWorldPosition(pz), side, palm
+        )) {
+          basis.makeBasis(px.copy(palm.palmX), py.copy(palm.palmY), pz.copy(palm.palmZ));
+          return { position: [palm.center.x, palm.center.y, palm.center.z], rotation: q.setFromRotationMatrix(basis).toArray() };
+        }
+        return result;
+      }
+
+      const bone = bones.get(part);
+      if (bone) {
+        const result = transform(bone, boneBasis);
+        if (part !== "head" || !sub) return result;
+        const span = options.framing?.().bustSpan || 0.3;
+        tmp.set(sub === "cheek" ? -span * 0.23 : 0, -span * (sub === "chin" ? 0.12 : 0.01), span * 0.17)
+          .applyQuaternion(q.fromArray(result.rotation)).add(v.fromArray(result.position));
+        return { ...result, position: tmp.toArray() };
+      }
+
+      const object = propObject(part);
+      if (part === "laptop" && sub === "keyboard") {
+        const point = options.propPoint?.(part, sub);
+        if (point && object) return { position: point.toArray(), rotation: object.getWorldQuaternion(q).toArray() };
+      }
+      const at = transform(object);
+      return at && propAnchor(part, name, at);
+    }
+
+    function base() {
+      const rotations = new Map(initial);
+      for (const [name, angles] of Object.entries(baseTargets || {})) {
+        rotations.set(name, q.setFromEuler(e.set(angles[0], angles[1], angles[2], "XYZ")).toArray());
+      }
+      return { bones: rotations, hips: worldHips, hipsHeightRatio: hipsRatio };
+    }
+    function pose(result) {
+      if (options.pose) options.pose(result.bones, time.dt);
+      else for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
+      if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
+      options.afterPose?.(result);
+      vrm.scene.updateMatrixWorld(true);
+    }
+
+    function legacy(sample, weight, mode, basePose) {
+      const targets = Object.create(null);
+      for (const [name, value] of basePose.bones) {
+        e.setFromQuaternion(q.fromArray(value), "XYZ");
+        targets[name] = [e.x, e.y, e.z];
+      }
+      const result = C.vrmClip?.applySampleToTargets(sample, targets, weight, {
+        vrm, THREE, camera, chains, headPos: anchor("head")?.position || zero,
+        getPropAnchorWorld: options.propPoint
+      });
+      const output = new Map();
+      for (const [name, angles] of Object.entries(targets)) {
+        const next = q.setFromEuler(e.set(angles[0], angles[1], angles[2], "XYZ")).toArray();
+        const prior = basePose.bones.get(name);
+        if (!prior || next.some((value, i) => Math.abs(prior[i] - value) > 1e-8)) output.set(name, next);
+      }
+      const expression = new Map(Object.entries(result?.expressionTargets || {}));
+      const look = result && (result.eyeYaw !== null || result.eyePitch !== null)
+        ? { kind: "look", yaw: (result.eyeYaw || 0) * 180 / Math.PI, pitch: (result.eyePitch || 0) * 180 / Math.PI }
+        : undefined;
+      return { bones: output, expression, look };
+    }
+
+    function prop(target, weight, owners) {
+      const object = target.name === "coffee" && owners ? cupModel() : propObject(target.name);
+      if (!object) return;
+      const phone = target.name === "phone" || target.name === "smartphone";
+      if (phone) clipOwnsPhone = owners > 0;
+      if (!owners) {
+        if (weight > 0 || target.name === "coffee") object.visible = false;
+        return;
+      }
+      object.visible = true;
+      const { position, rotation } = target.transform;
+      const blend = time.scrub || target.name === "coffee" ? 1 : weight;
+      v.fromArray(position);
+      q.fromArray(rotation);
+      if (target.name === "coffee" && target.socket?.startsWith("palm")) {
+        v.add(tmp.set(-0.043, 0, 0).applyQuaternion(q));
+      }
+      if (phone && target.socket?.startsWith("palm")) {
+        const side = target.socket === "palm_l" ? 1 : -1;
+        v.add(tmp.set(side * 0.018, -0.012, 0.019).applyQuaternion(q));
+        q.multiply(new Quaternion().setFromEuler(e.set(-0.36, side * 0.10, side * -0.15, "XYZ")));
+      }
+      if (object.parent) {
+        object.parent.worldToLocal(v);
+        object.parent.getWorldQuaternion(qParent).invert();
+        q.premultiply(qParent);
+      }
+      object.position.lerp(v, blend);
+      object.quaternion.slerp(q, blend);
+      object.updateWorldMatrix(false, true);
+    }
+    const qParent = new Quaternion();
+
+    function eyes(look, weight, saccade) {
+      options.baseEyes?.(look, saccade, time);
+      if (lookTarget && look) {
+        const head = anchor("head")?.position || zero;
+        if ("point" in look) v.fromArray(look.point);
+        else {
+          const yaw = look.yaw * Math.PI / 180, pitch = look.pitch * Math.PI / 180;
+          v.set(head[0] + Math.sin(yaw) * 1.6, head[1] + Math.sin(pitch) * 1.6, head[2] + Math.cos(yaw) * Math.cos(pitch) * 1.6);
+        }
+        lookTarget.position.lerp(v, weight);
+      }
+      headLook = look;
+      options.eyes?.(look, weight, saccade, time);
+    }
+
+    const host = {
+      vrm0: isVrm0, anchor, base, pose, legacy, prop, propAnchor,
+      captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand"), boneBasis),
+      captureProp: name => transform(propObject(name)),
+      camera: () => transform(camera)?.position,
+      signal: name => signalValues?.[name],
+      clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],
+      arm: (target, weight) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined),
+      head: (target, weight) => solvers.head(target, weight),
+      expressions: (amounts, reflexes) => options.expressions?.(amounts, reflexes, time),
+      spring: step => options.spring?.(step),
+      eyes,
+      convergence: () => options.convergence?.(headLook, clipOwnsPhone, time),
+      eyeSmile: () => options.eyeSmile?.()
+    };
+    const mixer = engine.createMixer(host);
+
+    return {
+      frame(evaluate, config) {
+        time = config;
+        baseTargets = config.targets;
+        signalValues = config.signals;
+        phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
+        propObjects = options.getProps?.() || [];
+        clipOwnsPhone = false;
+        headLook = undefined;
+        worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
+        return mixer.frame(evaluate(host), config);
+      },
+      dispose() {
+        cup?.traverse(object => { object.geometry?.dispose(); object.material?.dispose(); });
+        if (cup) scene.remove(cup);
+      }
+    };
+  }
+
+  C.createClipRig = createClipRig;
+})(window.WsCompanion);

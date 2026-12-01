@@ -20,6 +20,10 @@ import (
 // Opt-in like rail_hover_browser_test.go, but no StartDaemon: only production
 // renderers/route and a private httptest transport, with no provider sources.
 func TestRailWorktreeAdmissionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run cached Chromium acceptance")
 	}

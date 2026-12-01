@@ -24,6 +24,10 @@ import (
 // starts/replaces the shared daemon or edits the user's configuration/auth.
 // The ordinary suite uses recorded streams and synthetic holders instead.
 func TestCodexInstalledAcceptance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_CODEX_LIVE") != "1" {
 		t.Skip("set WS_CODEX_LIVE=1 to authorize installed-CLI/provider acceptance")
 	}

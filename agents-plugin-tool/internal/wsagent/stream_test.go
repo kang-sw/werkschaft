@@ -21,6 +21,10 @@ func (nopMapper) mapLine([]byte, lineReplies) []Event { return nil }
 // running with the child's stderr does not keep the exited child's events
 // open past the wait delay.
 func TestExitedChildIsNotHeldByAGrandchildsStderr(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command("sh", "-c", "sleep 6 >/dev/null </dev/null & exit 0")
 	p, err := startStreamProcess(cmd, nopMapper{}, claudeProtocol{})
 	if err != nil {
@@ -55,6 +59,10 @@ func (scriptMapper) mapLine(line []byte, _ lineReplies) []Event {
 
 func startScript(t *testing.T, script string) *streamProcess {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	return startStreamFixture(t, exec.Command("sh", "-c", script))
 }
 
@@ -112,12 +120,20 @@ const streamFixtureLine = "WS_TEST_STREAM_FIXTURE_LINE"
 // the test binary directly when the test needs to kill the stdout writer.
 func startBlockingStream(t *testing.T, line string) *streamProcess {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command(os.Args[0], "-test.run=^TestStreamBlockingChild$")
 	cmd.Env = append(os.Environ(), streamFixtureLine+"="+line)
 	return startStreamFixture(t, cmd)
 }
 
 func TestStreamBlockingChild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	line, ok := os.LookupEnv(streamFixtureLine)
 	if !ok {
 		t.Skip("helper process only")
@@ -158,6 +174,10 @@ func assertStreamKilled(t *testing.T, p *streamProcess) {
 func commandName(p *streamProcess) string { return filepath.Base(p.child.(*execChild).cmd.Path) }
 
 func TestNonZeroExitIsFatalWithStderrTail(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	p := startScript(t, "head -c 5000 /dev/zero | tr '\\0' a >&2; echo boom >&2; exit 3")
 	evs := collect(t, p)
 	if len(evs) != 1 || evs[0].Fatal == nil {
@@ -178,6 +198,10 @@ func TestNonZeroExitIsFatalWithStderrTail(t *testing.T) {
 // A mapper's Fatal (a refused launch) kills the child at once rather than
 // waiting for it to exit.
 func TestFatalKillsTheChild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	p := startBlockingStream(t, "fatal launch refused")
 	evs := collect(t, p)
 	if len(evs) == 0 || evs[0].Fatal == nil || evs[0].Fatal.Error() != "launch refused" {
@@ -190,6 +214,10 @@ func TestFatalKillsTheChild(t *testing.T) {
 // Fatal and kills the child, instead of leaving the child blocked on a pipe
 // nobody reads.
 func TestScannerErrorIsFatal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	restore := maxLineBytes
 	maxLineBytes = 1 << 10
 	t.Cleanup(func() { maxLineBytes = restore })
@@ -207,6 +235,10 @@ func TestScannerErrorIsFatal(t *testing.T) {
 // Close escalates: input EOF, then SIGTERM, then SIGKILL, closeGrace apart.
 // Each stand-in prints "ready" once its signal disposition is set.
 func TestCloseEscalates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	restore := closeGrace
 	closeGrace = 200 * time.Millisecond
 	t.Cleanup(func() { closeGrace = restore })
@@ -247,6 +279,10 @@ func TestCloseEscalates(t *testing.T) {
 }
 
 func TestRequestOutcomes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	restore := controlTimeout
 	t.Cleanup(func() { controlTimeout = restore })
 

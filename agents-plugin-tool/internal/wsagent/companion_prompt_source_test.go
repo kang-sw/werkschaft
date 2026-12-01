@@ -10,6 +10,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
+func withLeadSplit(base string) string {
+	const split = "Place <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
+	return strings.TrimRight(base, "\n") + "\n\n" + split + "\n"
+}
+
 type fakePromptSource struct {
 	mu         sync.Mutex
 	head       string
@@ -60,6 +65,9 @@ func TestComposeLeadInstructionsPutsBrainPersonaBeforeManual(t *testing.T) {
 	if !(key < persona && persona < steer && persona < manual) {
 		t.Fatalf("persona block must lead, right after the key sentence: key=%d persona=%d steer=%d manual=%d", key, persona, steer, manual)
 	}
+	if strings.Count(text, "<ws:split/>") != 1 {
+		t.Fatal("Brain instructions must contain only the Brain's split guidance")
+	}
 	if strings.Count(text, "## Companion Brain Role") != 1 {
 		t.Fatalf("persona block duplicated:\n%s", text)
 	}
@@ -73,8 +81,31 @@ func TestComposeLeadInstructionsPutsBrainPersonaBeforeManual(t *testing.T) {
 	if strings.Contains(string(raw), "## Companion Brain Role") {
 		t.Fatalf("a non-companion-work lead must not carry the Brain persona:\n%s", raw)
 	}
+	if !strings.HasSuffix(string(raw), withLeadSplit("# Manual")) {
+		t.Fatal("hosted Lead instructions lack the reply split guidance")
+	}
 	if got := combineLeadManualAndAddendum("# Manual", "## Persona"); got != "## Persona\n\n# Manual" {
 		t.Fatalf("combineLeadManualAndAddendum = %q, want addendum first", got)
+	}
+}
+
+func TestReplySplitGuidanceExcludedFromEmptyBrainAndSubagent(t *testing.T) {
+	emptyBrain, err := composeLeadInstructions(t.TempDir(), Record{WSKey: "k", Lead: true, CompanionRole: companionRoleWork}, "# Manual", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subagent, err := composeInstructions(t.TempDir(), Record{WSKey: "child"}, Profile{}, "Follow the task.", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{emptyBrain, subagent} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "<ws:split/>") {
+			t.Fatalf("hosted Lead guidance leaked into %s", path)
+		}
 	}
 }
 

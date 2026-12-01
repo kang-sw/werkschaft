@@ -151,6 +151,10 @@ func TestDefaultRootPreservesDotWithoutProjectEnv(t *testing.T) {
 }
 
 func TestRuntimeCapabilitiesCommandReportsLauncherContractSurface(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -201,6 +205,10 @@ func TestRuntimeCapabilitiesCommandReportsLauncherContractSurface(t *testing.T) 
 }
 
 func TestRuntimeCapabilitiesCommandReportsNoAgentSurface(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -247,6 +255,10 @@ func TestRuntimeCapabilitiesCommandReportsNoAgentSurface(t *testing.T) {
 // "exact", so without this test the hand-maintained wsflow manifest can drift
 // silently and only fail at launcher runtime for users while CI stays green.
 func TestRuntimeCapabilitiesCommandReportsWsflowContractSurface(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -289,6 +301,10 @@ func TestRuntimeCapabilitiesCommandReportsWsflowContractSurface(t *testing.T) {
 // verb still dispatching. Asserting the exact line catches either half, and
 // the equality across modes pins that the verb set no longer varies by mode.
 func TestTopLevelUsageListsTheWholeSubcommandSet(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -322,6 +338,10 @@ func TestTopLevelUsageListsTheWholeSubcommandSet(t *testing.T) {
 // and HOME so the write never reaches a real user's or this repository's
 // config.
 func TestNoAgentCLIConfigTuneSucceeds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -357,6 +377,10 @@ func TestNoAgentCLIConfigTuneSucceeds(t *testing.T) {
 }
 
 func TestSmokeCommandRunsExecutableChecksInOneProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -381,6 +405,10 @@ func TestSmokeCommandRunsExecutableChecksInOneProcess(t *testing.T) {
 }
 
 func TestGitCLICommandsDefaultToTextAndKeepJSONFormat(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -494,6 +522,10 @@ func TestGitCLICommandsDefaultToTextAndKeepJSONFormat(t *testing.T) {
 // The spec and mental-model trailer flags retired with their layer; this pins
 // that they are gone rather than silently accepted and dropped.
 func TestGitCommitCLIRejectsRetiredDocTrailerFlags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -562,6 +594,10 @@ func TestGitCommitCLIRejectsRetiredDocTrailerFlags(t *testing.T) {
 // only piggybacked a matching --expected-branch onto an unrelated
 // flag-rejection assertion.
 func TestGitCommitCLIExpectedBranchGuard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -641,6 +677,10 @@ func TestGitCommitCLIExpectedBranchGuard(t *testing.T) {
 }
 
 func TestDocumentationCLICommandsDefaultToTextAndKeepJSONFormat(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -700,6 +740,10 @@ func TestDocumentationCLICommandsDefaultToTextAndKeepJSONFormat(t *testing.T) {
 }
 
 func TestConfigCLICommandsReturnConfigView(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -948,6 +992,10 @@ func parseSessionKeyLine(t *testing.T, text string) string {
 }
 
 func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1014,6 +1062,10 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 }
 
 func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1049,6 +1101,10 @@ func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
 }
 
 func TestToolsCommandShowUnknownToolExitsNonZero(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1077,6 +1133,10 @@ func TestToolsCommandShowUnknownToolExitsNonZero(t *testing.T) {
 // does not depend on the host's git version — the real trigger is git < 2.42,
 // where check-rules is absent and the destination pre-flight fails open.
 func TestTicketsCloseCLIDeliversPartialMutationNotice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if goruntime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory permissions do not block the move here")
 	}
@@ -1121,6 +1181,10 @@ func TestTicketsCloseCLIDeliversPartialMutationNotice(t *testing.T) {
 }
 
 func TestCallCommandMalformedJSONExitsNonZero(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1138,6 +1202,10 @@ func TestCallCommandMalformedJSONExitsNonZero(t *testing.T) {
 }
 
 func TestCallCommandUnknownToolExitsNonZero(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1155,6 +1223,10 @@ func TestCallCommandUnknownToolExitsNonZero(t *testing.T) {
 }
 
 func TestCallCommandCrossProcessSessionKeyRoundTrip(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1210,6 +1282,10 @@ func TestCallCommandCrossProcessSessionKeyRoundTrip(t *testing.T) {
 }
 
 func TestCallCommandRejectsLeadOnlyToolForNonLeadSessionKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1249,6 +1325,10 @@ func TestCallCommandRejectsLeadOnlyToolForNonLeadSessionKey(t *testing.T) {
 }
 
 func TestCallCommandColdStartWorkflowManualMintsLeadKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {

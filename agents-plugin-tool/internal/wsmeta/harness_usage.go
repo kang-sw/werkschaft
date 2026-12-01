@@ -1,0 +1,211 @@
+package wsmeta
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"time"
+)
+
+// HarnessUsageBucketMs is the fixed 1-hour UTC bucket width in milliseconds.
+const HarnessUsageBucketMs int64 = 60 * 60 * 1000
+
+// HarnessUsageRetentionDays is the default 35-day retention horizon for 1-hour
+// token usage buckets.
+const HarnessUsageRetentionDays = 35
+
+// HarnessUsageRetentionMs is HarnessUsageRetentionDays in milliseconds.
+const HarnessUsageRetentionMs int64 = int64(HarnessUsageRetentionDays) * 24 * HarnessUsageBucketMs
+
+// FloorHarnessBucketStart aligns a positive epoch-millisecond timestamp down
+// to its 1-hour UTC boundary. Non-positive timestamps return 0.
+func FloorHarnessBucketStart(ms int64) int64 {
+	if ms <= 0 {
+		return 0
+	}
+	return (ms / HarnessUsageBucketMs) * HarnessUsageBucketMs
+}
+
+// HarnessTokenUsageKey identifies one 1-hour UTC token usage bucket.
+type HarnessTokenUsageKey struct {
+	BucketStart int64
+	Harness     string
+	AccountKey  string
+	Model       string
+}
+
+// HarnessTokenUsageBucket holds cumulative token deltas (or a delta to add)
+// for one (BucketStart, Harness, AccountKey, Model) 1-hour UTC bucket.
+// InputTokens is always normalized raw non-cached input tokens.
+type HarnessTokenUsageBucket struct {
+	BucketStart      int64
+	Harness          string
+	AccountKey       string
+	Model            string
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	Turns            int64
+	UpdatedAt        int64
+}
+
+// Key returns the bucket's map key.
+func (b HarnessTokenUsageBucket) Key() HarnessTokenUsageKey {
+	return HarnessTokenUsageKey{
+		BucketStart: b.BucketStart,
+		Harness:     b.Harness,
+		AccountKey:  b.AccountKey,
+		Model:       b.Model,
+	}
+}
+
+func clampNonNegative(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+func sanitizeHarnessTokenUsageBucket(b HarnessTokenUsageBucket) (HarnessTokenUsageBucket, bool) {
+	b.Harness = strings.TrimSpace(b.Harness)
+	b.AccountKey = strings.TrimSpace(b.AccountKey)
+	b.Model = strings.TrimSpace(b.Model)
+	if b.Harness == "" || b.Model == "" {
+		return HarnessTokenUsageBucket{}, false
+	}
+	if b.BucketStart <= 0 && b.UpdatedAt > 0 {
+		b.BucketStart = FloorHarnessBucketStart(b.UpdatedAt)
+	} else {
+		b.BucketStart = FloorHarnessBucketStart(b.BucketStart)
+	}
+	if b.BucketStart <= 0 {
+		return HarnessTokenUsageBucket{}, false
+	}
+	b.InputTokens = clampNonNegative(b.InputTokens)
+	b.OutputTokens = clampNonNegative(b.OutputTokens)
+	b.CacheReadTokens = clampNonNegative(b.CacheReadTokens)
+	b.CacheWriteTokens = clampNonNegative(b.CacheWriteTokens)
+	b.Turns = clampNonNegative(b.Turns)
+	if b.UpdatedAt < 0 {
+		b.UpdatedAt = 0
+	}
+	return b, true
+}
+
+// RecordHarnessTokenUsage upserts a single token usage delta into its 1-hour UTC
+// bucket for atMs and optionally prunes buckets older than 35 days relative to
+// atMs (when pruneBeforeMs > 0, that explicit threshold is used instead).
+func (s *Store) RecordHarnessTokenUsage(
+	ctx context.Context,
+	atMs int64,
+	harness, accountKey, model string,
+	inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, turns int64,
+	pruneBeforeMs int64,
+) error {
+	if atMs <= 0 {
+		atMs = time.Now().UnixMilli()
+	}
+	bucket := HarnessTokenUsageBucket{
+		BucketStart:      FloorHarnessBucketStart(atMs),
+		Harness:          harness,
+		AccountKey:       accountKey,
+		Model:            model,
+		InputTokens:      inputTokens,
+		OutputTokens:     outputTokens,
+		CacheReadTokens:  cacheReadTokens,
+		CacheWriteTokens: cacheWriteTokens,
+		Turns:            turns,
+		UpdatedAt:        atMs,
+	}
+	if pruneBeforeMs <= 0 && bucket.BucketStart > HarnessUsageRetentionMs {
+		pruneBeforeMs = bucket.BucketStart - HarnessUsageRetentionMs
+	}
+	return s.AddHarnessTokenUsageBuckets(ctx, []HarnessTokenUsageBucket{bucket}, pruneBeforeMs)
+}
+
+// AddHarnessTokenUsageBuckets atomically upserts batched 1-hour token usage
+// bucket deltas in one relaxed WAL transaction and optionally deletes buckets
+// strictly older than pruneBeforeMs (when > 0).
+func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []HarnessTokenUsageBucket, pruneBeforeMs int64) error {
+	clean := make([]HarnessTokenUsageBucket, 0, len(buckets))
+	for _, b := range buckets {
+		if sb, ok := sanitizeHarnessTokenUsageBucket(b); ok {
+			clean = append(clean, sb)
+		}
+	}
+	if len(clean) == 0 && pruneBeforeMs <= 0 {
+		return nil
+	}
+	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
+		if len(clean) > 0 {
+			stmt, err := tx.PrepareContext(ctx, `
+				INSERT INTO harness_token_usage_buckets (
+					bucket_start, harness, account_key, model,
+					input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(bucket_start, harness, account_key, model) DO UPDATE SET
+					input_tokens = harness_token_usage_buckets.input_tokens + excluded.input_tokens,
+					output_tokens = harness_token_usage_buckets.output_tokens + excluded.output_tokens,
+					cache_read_tokens = harness_token_usage_buckets.cache_read_tokens + excluded.cache_read_tokens,
+					cache_write_tokens = harness_token_usage_buckets.cache_write_tokens + excluded.cache_write_tokens,
+					turns = harness_token_usage_buckets.turns + excluded.turns,
+					updated_at = MAX(harness_token_usage_buckets.updated_at, excluded.updated_at)
+			`)
+			if err != nil {
+				return err
+			}
+			defer stmt.Close()
+			for _, b := range clean {
+				if _, err := stmt.ExecContext(ctx,
+					b.BucketStart, b.Harness, b.AccountKey, b.Model,
+					b.InputTokens, b.OutputTokens, b.CacheReadTokens, b.CacheWriteTokens, b.Turns, b.UpdatedAt,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		if pruneBeforeMs > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM harness_token_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// LoadHarnessTokenUsage reads stored 1-hour buckets at or after sinceMs.
+func (s *Store) LoadHarnessTokenUsage(ctx context.Context, sinceMs int64) ([]HarnessTokenUsageBucket, error) {
+	if sinceMs < 0 {
+		sinceMs = 0
+	}
+	var out []HarnessTokenUsageBucket
+	err := s.read(ctx, func(q querier) error {
+		rows, err := q.QueryContext(ctx, `
+			SELECT bucket_start, harness, account_key, model,
+			       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at
+			FROM harness_token_usage_buckets
+			WHERE bucket_start >= ?
+			ORDER BY bucket_start ASC, harness ASC, account_key ASC, model ASC
+		`, sinceMs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b HarnessTokenUsageBucket
+			if err := rows.Scan(
+				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
+				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			out = append(out, b)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

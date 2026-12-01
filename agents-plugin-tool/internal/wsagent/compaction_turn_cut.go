@@ -1,0 +1,188 @@
+package wsagent
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+// compactBoundaryClock advances before mapped events enter the process queue.
+// The conversation can be behind that queue while the adapter has already
+// seen the next tool start, model output, or the natural end of the turn.
+type compactBoundaryClock struct{ atomic.Uint64 }
+
+type compactBoundaryStamp struct {
+	clock *compactBoundaryClock
+	step  uint64
+}
+
+func (clock *compactBoundaryClock) observe(events []Event, replay bool) {
+	for i := range events {
+		ev := &events[i]
+		switch {
+		case ev.toolStarted, ev.TurnStart, ev.TurnEnd, ev.turnEnding, ev.Fatal != nil,
+			ev.ModelContent, ev.ReasoningSummary != nil, ev.Live != nil && ev.Live.Kind == wslive.KindReply:
+			clock.Add(1)
+		case ev.ToolBoundary && !replay:
+			ev.boundary = compactBoundaryStamp{clock, clock.Add(1)}
+		}
+	}
+}
+
+func (b compactBoundaryStamp) claim() bool {
+	return b.clock != nil && b.clock.CompareAndSwap(b.step, b.step+1)
+}
+
+// A process that owns its model loop can make the decision at application
+// time. The producer waits only for batches with a pending self request.
+type compactBoundaryGate struct {
+	done chan struct{}
+	cut  bool
+}
+
+func (c *conv) armCompactBoundary(armed bool) {
+	if proc, ok := c.proc.(interface{ armCompactBoundary(bool) }); ok {
+		proc.armCompactBoundary(armed)
+	}
+}
+
+func (p *werkLoop) armCompactBoundary(armed bool) { p.cutRequested.Store(armed) }
+
+func (p *werkLoop) afterToolBatch(ctx context.Context) bool {
+	ev := p.mapper.batches.finish(time.Now().UnixMilli(), false)
+	if ev == nil {
+		return false
+	}
+	ev.ToolBoundary = true
+	if !p.cutRequested.Load() {
+		p.deliver(*ev)
+		return false
+	}
+	ev.boundary = compactBoundaryStamp{&p.boundaries, p.boundaries.Add(1)}
+	gate := &compactBoundaryGate{done: make(chan struct{})}
+	ev.boundaryGate = gate
+	p.deliver(*ev)
+	select {
+	case <-gate.done:
+		return gate.cut
+	case <-ctx.Done():
+		return false
+	}
+}
+
+type compactTurnCut struct {
+	attempted bool
+	issued    *compactRequest
+}
+
+func (c *conv) allowsCompactCut() bool {
+	c.mu.Lock()
+	caps := c.caps
+	c.mu.Unlock()
+	return caps != nil && caps.Allows(ItemInterrupt)
+}
+
+func (c *conv) compactQueuedGuidance(self bool) string {
+	if self && c.compactPending != nil && c.compactPending.selfQueued && c.allowsCompactCut() {
+		return ". Compaction waits for the current tool batch to finish, then requests an end to this turn. Make no further tool calls"
+	}
+	if self {
+		return ". Stop calling tools and end your turn now: compaction runs after the turn ends"
+	}
+	return ". It runs once the target's current turn ends"
+}
+
+func (c *conv) compactInterruptOwned() bool {
+	return c.compactCut.issued != nil || c.interruptAsked || c.modelWaitCancelling ||
+		c.modelWaitFailErr != "" || c.compactHardInterrupt || c.compactHardAbort
+}
+
+// cutAtToolBoundary reports whether the boundary was handled by the self-cut
+// path, including a previously issued cut still waiting for its turn end.
+func (c *conv) cutAtToolBoundary(ev Event) bool {
+	if c.compactCut.issued != nil {
+		return true
+	}
+	req := c.compactPending
+	if req == nil || !req.selfQueued || c.compactCut.attempted || c.compactInterruptOwned() ||
+		!c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.quitting ||
+		c.compacting || c.compactCommand || !c.allowsCompactCut() || c.released() != "" ||
+		!ev.boundary.claim() {
+		return false
+	}
+	c.compactCut.attempted = true
+	c.disarmModelWait()
+	if ev.boundaryGate != nil {
+		ev.boundaryGate.cut = true
+	} else if err := c.proc.Interrupt(); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: compaction turn cut failed: %v\n", c.rec.ReplyID, err)
+		return true
+	}
+	c.compactCut.issued = req
+	fmt.Fprintf(c.r.opts.Log, "agent %s: compaction turn cut issued at completed tool batch\n", c.rec.ReplyID)
+	return true
+}
+
+func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
+	req := c.compactCut.issued
+	if c.compactCut.attempted || c.compactPending != nil && c.compactPending.selfQueued {
+		c.armCompactBoundary(false)
+	}
+	c.compactCut = compactTurnCut{}
+	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && turnErr == ""
+	if cut {
+		c.compactCutResume, c.compactCutRetried = req.resume, false
+	}
+	return cut
+}
+
+// The durable record carries an existing queued/completed handoff from the
+// held cut result until the successor prompt commits. A reopened handoff can
+// resume work without reacquiring the original turn's interrupt authority.
+func (c *conv) recordDurableCutCheckpoint() {
+	if !c.compactCutResume || !c.compactResume || !c.r.durableProcess(c.rec.Backend) {
+		return
+	}
+	pc := pendingCompactionFromState(c.compactNote, true, false, c.compactOrigin)
+	pc.Stage = compactStageCompleted
+	if err := c.update(func(rec *Record) { rec.PendingCompaction = pc }); err != nil {
+		c.durableTurnError("save compacted context handoff", err)
+	}
+}
+
+func (c *conv) retryDurableCutContinuation() bool {
+	if !c.compactCutResume {
+		return false
+	}
+	c.compactResume = true
+	if !c.compactCutRetried && !c.closed && !c.quitting {
+		c.compactCutRetried = true
+		c.signalInbox()
+	}
+	return true
+}
+
+// leverHoldCap bounds how long queued input waits, after a turn that
+// carried a successful compaction lever call, for that compaction to start.
+const leverHoldCap = 5 * time.Second
+
+// holdForLever lifts the lever hold, ending its cap timer, and with arm
+// starts it anew. Lifting submits nothing itself: the caller's own kick
+// (a turn end's) or the compaction turn's end does.
+func (c *conv) holdForLever(arm bool) {
+	if c.leverStop != nil {
+		c.leverStop()
+	}
+	c.leverC, c.leverStop = nil, nil
+	if arm {
+		c.leverC, c.leverStop = c.r.opts.Timer(leverHoldCap)
+	}
+}
+
+func (c *conv) compactHoldsReport() bool {
+	return c.compactRecoveryHold || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
+		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
+}

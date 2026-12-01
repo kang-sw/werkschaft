@@ -18,6 +18,10 @@ import (
 // WS_PLAYWRIGHT_MODULE pointing at an installed Playwright module and its
 // Chromium downloaded.
 func TestSettingsGearScopeBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings gear scope Chromium acceptance")
 	}
@@ -32,6 +36,10 @@ func TestSettingsGearScopeBrowser(t *testing.T) {
 // across layer switches, with an unknown or unavailable section falling back
 // to workflow.
 func TestSettingsSectionTabBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings section tab Chromium acceptance")
 	}
@@ -42,6 +50,10 @@ func TestSettingsSectionTabBrowser(t *testing.T) {
 
 func runSettingsBrowserScript(t *testing.T, name string, script string, args ...string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", append([]string{script}, args...)...).CombinedOutput()

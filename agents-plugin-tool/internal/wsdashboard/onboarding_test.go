@@ -8,6 +8,10 @@ import "testing"
 // change, Settings closing), Harnesses readiness and the sign-in poll, the
 // Companion tiers, the Guide chapters, completion persistence, and teardown.
 func TestHomeOnboardingContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/onboarding.test.cjs")
 }
 
@@ -15,5 +19,9 @@ func TestHomeOnboardingContracts(t *testing.T) {
 // filter, the shell runner's WsDaemonGuide script, title card, and state
 // relay, and the card's Live tour chapter.
 func TestHomeOnboardingTourContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/onboarding-tour.test.cjs")
 }

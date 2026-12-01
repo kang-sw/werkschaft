@@ -17,6 +17,10 @@ import (
 
 // Run native script-continuity checks only against disposable fixture sessions.
 func TestBoardPanelFrameReuseBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

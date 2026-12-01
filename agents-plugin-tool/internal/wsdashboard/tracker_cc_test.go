@@ -25,6 +25,10 @@ func trackerBlock(t *testing.T, start, end string) string {
 // runTrackerCases runs script under node; it skips when node is not installed.
 func runTrackerCases(t *testing.T, what, script string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; " + what + " cases not executed")
@@ -50,6 +54,10 @@ function done() { if (bad.length) { console.log(bad.join('\n')); process.exit(1)
 // list-only mode, and the chip's count. The cases execute under node when it
 // is installed.
 func TestTrackerRelatedScope(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +130,10 @@ done();
 // an unknown type is left out, and a notice on a hidden item is dropped.
 // The cases execute under node when it is installed.
 func TestTrackerCCNotices(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	block := trackerBlock(t, `\n  var CC_KEY = \{`, `\n  function readMap\(\)`)
 	script := trackerCheckJS + `
 var VS, EV = {};
@@ -167,6 +179,10 @@ done();
 // the modal apply path and item.uncc {item, member} from a row's remove. The
 // cases execute under node when it is installed.
 func TestTrackerItemWindowCC(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)

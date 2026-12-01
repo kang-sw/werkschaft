@@ -2,9 +2,18 @@
 title: "Codex 과검증 방지 감독관(리드 경유 경보·백신 피드백 루프) 리서치"
 related:
   261130-feat-test-suite-lite-heavy-split: complementary proactive fast verification paths (1859=a)
+  261201-feat-ws-worker-supervisor-two-stage: actionable Layer 1 two-stage worker supervisor split (todo/, 2026-12-01)
 ---
 
 # Codex Worker Supervisor and Preventive Vaccine Feedback Loop
+
+> **2026-12-01 Update:** The **Layer 1** single-turn worker supervisor
+> (two-stage `small` triage -> `medium` alert funnel, zero disk log polling,
+> runtime `agy.*` ToS exclusion, lead-routed alerts only) has been split into
+> actionable ticket `261201-feat-ws-worker-supervisor-two-stage` (`todo/`).
+> This research ticket remains in `idea/` for **Layer 2**
+> (cross-turn lead / topic-cycle repair-round supervision) and as the blind
+> benchmark archive.
 
 ## Problem Statement and Scope
 
@@ -18,6 +27,15 @@ The supervisor complements `261130-feat-test-suite-lite-heavy-split`
 (`(1859)=a`): the lite/heavy split provides proactive fast paths; the supervisor
 provides a runtime safety net and a preventive vaccine feedback loop. Capture
 is research only, for post-v0.54.1 exploration.
+
+### Layer 2: Lead / Topic-Cycle Supervisor
+
+Layer 1, the existing ticket scope, watches verification within one worker's
+turn. The v0.54.1 release gate spun through 20 repair rounds across worker
+turns and commits. Explore a Layer 2 supervisor that tracks repeated repair
+rounds on one topic, consecutive ETA extensions, and cumulative diff and
+scope growth across commits. Escalate to the owner early enough to revise
+the scope or hold before the cycle consumes hours.
 
 ## Confirmed Design Decisions (Owner, 2026-11-30)
 
