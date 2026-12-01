@@ -150,4 +150,3 @@ void main(){
   d += (hash12(gl_FragCoord.xy * 1.37 + 17.0) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(d, 0.0, 1.0), 1.0);
 }`;
-
