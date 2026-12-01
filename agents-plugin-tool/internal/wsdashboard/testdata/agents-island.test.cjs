@@ -478,10 +478,12 @@ assert.equal(idle.querySelector('.hud-obs').textContent, 'js.hud.obsended:2');
 assert.equal(idle.children.filter(c => c.className === 'hud-obs').length, 1, 'the count is updated in place');
 assert.equal(hudCanvas.querySelector('.hud-obs').textContent, 'js.hud.obsended:2');
 
-// Re-opening full after compact must re-measure full dimensions instead of
-// reusing compact's cached box (regression for 04af032ab leaving agDone="full|").
+// The full panel is a CSS column (dashboard-agpanel.css): opening it drops
+// the compact box's inline size without reading the panel, and closing it
+// re-measures the compact box instead of keeping a stale one.
 const origPopDesc = Object.getOwnPropertyDescriptor(pop, 'offsetHeight');
-Object.defineProperty(pop, 'offsetHeight', { configurable: true, get() { reads.n++; return 320; } });
+let popReads = 0;
+Object.defineProperty(pop, 'offsetHeight', { configurable: true, get() { popReads++; return 320; } });
 try {
   hudPayload = { lead: 'coord', completed: 0, peers: 0, roots: [
     { id: 'a-reopen', label: 'worker', harness: 'claude', state: 'thinking', startedAt: 1000 }
@@ -490,14 +492,16 @@ try {
   assert.equal(island.attrs['data-mode'], 'compact');
   badge.listeners.click[0]();
   assert.equal(island.attrs['data-mode'], 'full');
-  assert.equal(island.style.height, '320px');
+  assert.deepEqual([island.style.width, island.style.height], ['', ''], 'full drops the inline box');
   close.listeners.click[0]();
   assert.equal(island.attrs['data-mode'], 'compact');
   assert.equal(island.style.height, '56px');
   badge.listeners.click[0]();
   assert.equal(island.attrs['data-mode'], 'full');
-  assert.equal(island.style.height, '320px', 're-opening full after compact restores full height');
+  assert.equal(island.style.height, '', 're-opening full after compact drops the compact height');
   close.listeners.click[0]();
+  assert.equal(island.style.height, '56px', 'closing again restores the compact height');
+  assert.equal(popReads, 0, 'the full panel is never measured');
 } finally {
   if (origPopDesc) Object.defineProperty(pop, 'offsetHeight', origPopDesc);
 }
@@ -559,7 +563,7 @@ Object.defineProperty(island, 'offsetWidth', { configurable: true, get() {
   reads.n++;
   return island.style.transition === 'none' ? 500 : 48;
 } });
-for (const mode of ['idle', 'compact', 'full']) {
+for (const mode of ['idle', 'compact']) {
   const pendingReads = [], pendingWrites = [], pendingFrames = [];
   ctx.sessionRaf = f => pendingFrames.push(f);
   ctx.wsReadPhase = f => pendingReads.push(f);
@@ -584,13 +588,23 @@ for (const mode of ['idle', 'compact', 'full']) {
   if (mode !== 'compact') assert.equal(island.style.transition, 'none', 'first paint retains disabled transitions');
   pendingFrames.splice(0).forEach(f => f());
   assert.equal(island.style.transition, 'width .2s, height .2s');
-  if (mode === 'full') {
-    assert.equal(island.style.width, '500px', 'full boot measures its destination, not the loading transition');
-    assert.equal(island.style['--ag-fw'], '500px');
-  }
   if (mode === 'idle') assert.equal(island.style.width, '140px', 'idle label keeps its intrinsic width');
 }
-island.attrs['data-mode'] = 'full';
+// A full boot has no box to measure: the CSS column applies at once.
+{
+  const pendingReads = [];
+  ctx.wsReadPhase = f => pendingReads.push(f);
+  ctx.agReset();
+  island.attrs['data-mode'] = 'full';
+  pop.hidden = false;
+  island.style.width = '48px'; island.style.height = '48px';
+  reads.n = 0;
+  ctx.agSize();
+  assert.deepEqual([reads.n, pendingReads.length], [0, 0], 'full boot reads no geometry');
+  assert.deepEqual([island.style.width, island.style.height], ['', ''], 'full boot drops the loading box');
+}
+island.attrs['data-mode'] = 'idle';
+pop.hidden = true;
 ctx.agSize();
 assert.equal(island.style.transition, 'none');
 ctx.agReset();

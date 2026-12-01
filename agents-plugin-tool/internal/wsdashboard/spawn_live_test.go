@@ -29,7 +29,7 @@ func TestAgentRowBackgroundStatus(t *testing.T) {
 		t.Fatalf("EndedStatus = %q, want background", node.EndedStatus())
 	}
 	html := renderNamed(t, "agent", node)
-	if !strings.Contains(html, `class="chip astatus">background</span>`) {
+	if !strings.Contains(html, `<span class="agp-epill">background</span>`) {
 		t.Fatalf("rendered agent row lacks background chip: %s", html)
 	}
 	// Clearing BackgroundTasks returns the row to sleep.

@@ -103,10 +103,16 @@ func TestTreeRowsPreservesSplitWithHUDDataCarrier(t *testing.T) {
 		"r1": liveSnap(now, wslive.Lead{}, wslive.Agent{ID: "l1", Label: "linked-1", Status: wslive.StatusRunning,
 			Activity: wslive.Activity{Caption: "linked </script> task"}}),
 	}
-	build := func(caption string) string {
+	// build renders the tree; batches is how many finished batches a1 holds
+	// (a row-only edit: the card's counts and list, not the HUD carrier).
+	build := func(caption string, batches int) string {
+		var done []wslive.BatchView
+		for i := 0; i < batches; i++ {
+			done = append(done, wslive.BatchView{Seq: int64(i + 1), ToolNames: []string{"Read"}, CallCount: 1, StartedAt: now.UnixMilli() - 1000, EndedAt: now.UnixMilli()})
+		}
 		snap := liveSnap(now, wslive.Lead{},
 			wslive.Agent{ID: "a1", Label: "worker-1", ReplyID: "r1", Status: wslive.StatusRunning,
-				Activity: wslive.Activity{Caption: caption, Permission: &wslive.Permission{ToolName: "bash", ArgsPreview: "echo hi"}}},
+				Activity: wslive.Activity{Caption: caption, Batches: done, Permission: &wslive.Permission{ToolName: "bash", ArgsPreview: "echo hi"}}},
 			wslive.Agent{ID: "a2", Label: "worker-2", Status: wslive.StatusDone, Alive: true},
 		)
 		v := buildSessionView(pageInputs{Session: sessions["self"], Snapshot: snap, Now: now, Lookup: lookupOf(sessions, snaps)})
@@ -116,20 +122,21 @@ func TestTreeRowsPreservesSplitWithHUDDataCarrier(t *testing.T) {
 		}
 		return string(set[regionTree].HTML)
 	}
-	firstHTML := build("step </script> one")
+	firstHTML := build("step </script> one", 0)
 	if strings.Contains(firstHTML, "linked </script> task") {
 		t.Fatalf("unescaped </script> in HUD JSON:\n%s", firstHTML)
 	}
 	first := splitTreeRows(firstHTML)
-	if first == nil || !reflect.DeepEqual(first.order, []string{"agent-lead", "agent-a1", "agent-a2"}) {
+	// The running linked delegate's own agent l1 is a grandchild card, its own row.
+	if first == nil || !reflect.DeepEqual(first.order, []string{"agent-lead", "agent-a1", "agent-l1", "agent-a2"}) {
 		t.Fatalf("splitTreeRows failed with HUD data carrier: %+v\n%s", first, firstHTML)
 	}
-	nextHTML := build("step two")
+	nextHTML := build("step </script> one", 1)
 	next := splitTreeRows(nextHTML)
 	state := keyedRowState{name: regionTree, previous: first, initialized: true}
 	name, data := state.event(newRegion(nextHTML), next)
 	patch, ok := data.(keyedRowsEvent)
 	if name != "tree-rows" || !ok || len(patch.Rows) != 1 || patch.Rows[0].Key != "agent-a1" {
-		t.Fatalf("caption-only edit did not produce single tree-rows patch: name=%q data=%+v", name, data)
+		t.Fatalf("a row-only edit did not produce single tree-rows patch: name=%q data=%+v", name, data)
 	}
 }

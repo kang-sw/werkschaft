@@ -361,7 +361,6 @@ code.fpath { font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhe
 .brow.live { font-weight: 600; }
 .brow.live .mk .spin { color: var(--wb-primary); }
 .brow.perm .mk { color: var(--wb-perm-ink); }
-.brow.ph .mk { opacity: .5; }
 .brow.live .args { font-size: 11.5px; font-weight: 400; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== agent tree ===== */
@@ -394,44 +393,17 @@ summary.ahead::-webkit-details-marker { display: none; }
 .ahead .am .ok { color: var(--wb-ok); font-weight: 700; }
 .ahead .am > .i { width: 12px; height: 12px; transition: transform .15s; }
 details[open] > .ahead .am > .i { transform: rotate(180deg); }
-.ahead .acap { flex: 1 1 0; min-width: 0; font-size: 11px; color: var(--wb-muted-fg); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ahead .nbadge { flex: none; padding: 0 4px; border: 1px dashed currentColor; border-radius: 4px; font: 800 9px/14px var(--wb-mono); color: var(--wb-muted-fg); text-transform: uppercase; }
 .ahead .alife { flex: 0 1 auto; min-width: 0; overflow: hidden; display: inline-flex; gap: 6px; font-size: 10.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A native row keeps its name readable: the status chip (observation ended,
    completion unknown is long) and the lifecycle give way first. */
 .agent.native > details > .ahead .aname { flex-shrink: 0; max-width: 45%; }
-.agent.native > details > .ahead .astatus { display: block; height: 18px; line-height: 18px; flex: 0 1 auto; min-width: 0; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent.d-unknown > details > .ahead .amk { color: var(--ring-hold, var(--wb-muted-fg)); font-weight: 800; }
 /* the lead row's live detail: the running or approval-waiting tool, one line */
-/* a subagent's telemetry (template astat); the agents popover is the
-   container, so a narrow one (a phone, where it shrinks to the screen) moves
-   the stats from the row's end to a muted second line under its name,
-   whatever the viewport is. Wide, aline is display: contents (a
-   no-op). Narrow, the summary wraps: aline takes the first line with the
-   trailing .am (flex-basis 0, so it never forces a break and keeps the
-   one-line shrink/ellipsis behaviour) and .astat a full-width second line. */
+/* The tree is an inline-size container, so a long row never widens it. */
 .r-tree { container: atree / inline-size; }
 .aline { display: contents; }
-.ahead .astat { flex: none; display: inline-flex; gap: 7px; align-items: center; font-size: 11px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ahead .astat .amodel { font-family: var(--wb-mono); font-size: 10.5px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
-.ahead .astat .aeff { font-weight: 600; }
-.ahead .astat .atps { color: var(--wb-primary); font-weight: 700; }
-@container atree (max-width: 439px) {
-  .ahead:has(> .aline) { flex-wrap: wrap; row-gap: 0; }
-  .ahead > .aline { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; }
-  .ahead > .astat { order: 1; flex: 0 0 100%; min-width: 0; padding: 0 0 2px 22px; gap: 0; overflow: hidden; }
-  .ahead > .astat > span + span::before { content: "\00b7"; margin: 0 6px; opacity: .7; }
-  .ahead > .astat .amodel { flex: 0 1 auto; min-width: 0; max-width: none; }
-  .ahead > .astat .aeff, .ahead > .astat .actx, .ahead > .astat .atps { flex: none; }
-}
-.ahead .ldet { flex: 1 1 0; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ahead .ldet .tn { font-family: var(--wb-mono); font-weight: 700; font-size: 11.5px; }
-.ahead .ldet .args { font-size: 11.5px; }
 .agent .brows { margin-left: 23px; }
-/* a running agent's fixed live rows hang from its mark on a guide line; every
-   row keeps one height so a placeholder holds the slot */
-.agent > .brows.bguide { margin-left: 7px; padding-left: 14px; border-left: 2px solid var(--wb-muted); }
-.brows.bguide > .brow { min-height: 20px; align-items: center; box-sizing: border-box; }
 .agent.done > details > .brows, .agent.failed > details > .brows { opacity: .8; }
 .agent.done > details > .ahead { opacity: .7; }
 .agent.failed > details > .ahead { opacity: .85; }

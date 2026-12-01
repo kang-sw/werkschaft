@@ -9,7 +9,10 @@ const base = process.env.AGPOP_BASE, shots = process.env.AGPOP_SHOTS;
 const rows = JSON.parse(process.env.AGPOP_ROWS);
 
 async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true }) {
-  ctx = ctx || await b.newContext({ viewport: { width, height }, colorScheme: scheme, locale: 'ko-KR' });
+  if (!ctx) {
+    ctx = await b.newContext({ viewport: { width, height }, colorScheme: scheme, locale: 'ko-KR' });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  }
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
   const tab = await ctx.newPage(), errors = [];
   tab.on('pageerror', e => errors.push(e.message));
@@ -19,7 +22,7 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
   // First paint serves the agents region as its lazy stub (frame_window.go
   // lazyTree): the island reads its .ag-source, the list comes on open (a
   // pinned island opens at once, so it materializes the list on load).
-  if (stub) assert.deepEqual(await frame.evaluate(() => [!!document.querySelector('#r-tree > .ag-source[data-lazy-tree]'), !!document.querySelector('#r-tree .thead')]), [true, false], 'the first paint serves the lazy agents stub');
+  if (stub) assert.deepEqual(await frame.evaluate(() => [!!document.querySelector('#r-tree > .ag-source[data-lazy-tree]'), !!document.querySelector('#r-tree .agp-hd')]), [true, false], 'the first paint serves the lazy agents stub');
   await tab.waitForTimeout(500);
   return { ctx, tab, frame, errors };
 }
@@ -38,6 +41,30 @@ const shot = async (tab, name) => {
   if (!shots) return;
   await tab.mouse.move(1, 1);
   await tab.screenshot({ path: `${shots}/${name}.png` });
+};
+// geo is the open panel's width, whether it hangs below the strip the island
+// keeps above it, flush with its right edge, and the stored width.
+const geo = (frame) => frame.evaluate(() => {
+  const island = document.getElementById('agisland'), pop = document.getElementById('agpop').getBoundingClientRect();
+  const strip = document.getElementById(island.classList.contains('agp-has-run') ? 'agcompact' : 'agidle').getBoundingClientRect();
+  return { w: Math.round(pop.width), below: pop.top >= strip.bottom - 1, flush: Math.abs(pop.right - strip.right) <= 1,
+    stored: localStorage.getItem('ws.dashboard.agpop.width') };
+});
+// cap is the widest the island may render: its conversation grid area (the
+// #convo cell) less the 16px gutter (the stored width can exceed it; the cell
+// wins on screen).
+const cap = (frame) => frame.evaluate(() => Math.floor(document.getElementById('convo').getBoundingClientRect().width - 16));
+// wide asserts a rendered width w is want, or the cell cap when that is narrower.
+const wide = (w, want, c, what) => assert(Math.abs(w - Math.min(want, c)) <= 1, `${what}: ${w} != min(${want}, ${c})`);
+// drag pulls the panel's left-edge grip dx pixels (negative widens it).
+const drag = async (tab, frame, dx) => {
+  const bb = await frame.locator('#agpgrip').boundingBox(), x = bb.x + bb.width / 2, y = bb.y + bb.height / 2;
+  await tab.mouse.move(x, y);
+  await tab.mouse.down();
+  await tab.mouse.move(x + dx / 2, y, { steps: 4 });
+  await tab.mouse.move(x + dx, y, { steps: 4 });
+  await tab.mouse.up();
+  await frame.waitForTimeout(100);
 };
 const fits = (s, what) => {
   const i = s.island, c = s.convo;
@@ -67,9 +94,10 @@ const fits = (s, what) => {
         return { count: nodes.length, hasPath: svgPath.includes('M') };
       });
       assert.deepEqual(compactHud, { count: 4, hasPath: true }, 'compact HUD renders visible forest, 완료 count, and SVG connectors');
-      // Clicking the compact background opens the full popover.
-      await frame.click('#agcompact', { position: { x: 2, y: 2 } });
-      await frame.locator('#agpop .thead').waitFor(); // the first open brings the list in
+      // Clicking the compact background opens the full popover. The left edge
+      // at mid height: the (2,2) corner lies outside the island's rounded clip.
+      await frame.click('#agcompact', { position: { x: 3, y: 20 } });
+      await frame.locator('#agpop .agp-hd').waitFor(); // the first open brings the list in
       assert.equal((await state(frame)).open, true);
       assert.equal(await frame.getAttribute('#agcompact', 'aria-expanded'), 'true');
       await frame.click('#agclose');
@@ -77,7 +105,7 @@ const fits = (s, what) => {
       await shot(tab, `closed-${scheme}-1440`);
       // Open: the island expands to full, top-right in the conversation cell.
       await frame.click('#sbadge');
-      await frame.locator('#agpop .thead').waitFor();
+      await frame.locator('#agpop .agp-hd').waitFor();
       s = await state(frame);
       assert(s.open && s.expanded === 'true', 'badge opens the island');
       fits(s, scheme + ' 1440');
@@ -89,11 +117,11 @@ const fits = (s, what) => {
       assert.deepEqual(loss, { missing: [], outside: 0, peers: rows.peers }, 'no row lost');
       const statuses = await frame.evaluate(() => ['a3', 'a4', 'a5'].map(id => {
         const row = document.querySelector(`#agpop details[data-key="agent-${id}"]`).closest('.agent');
-        return { legacyClass: row.classList.contains('done'), label: row.querySelector('.astatus')?.textContent || '',
+        return { legacyClass: row.classList.contains('done'), label: row.querySelector('.agp-epill')?.textContent || '',
           hover: row.querySelector('template.shp-source').content.querySelector('.shp-hd .chip').textContent };
       }));
       assert.deepEqual(statuses, [
-        { legacyClass: true, label: '', hover: '완료' },
+        { legacyClass: true, label: '완료', hover: '완료' },
         { legacyClass: true, label: '휴면', hover: '휴면' },
         { legacyClass: true, label: '완료', hover: '완료' }
       ], 'localized statuses preserve hosted sleep and show retired Pi as done');
@@ -104,28 +132,48 @@ const fits = (s, what) => {
         return { present: els.map(Boolean), ordered: els.every((e, i) => i === 0 || (els[i - 1].compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)),
           run: [...document.querySelectorAll('#agpop .tgroup.run > .agent > details')].map(d => d.getAttribute('data-key')),
           ended: [...document.querySelectorAll('#agpop .tgroup.ended > .agent > details')].map(d => d.getAttribute('data-key')),
-          child: !!document.querySelector('#agpop .tgroup.run details[data-key="agent-a1"] ~ .kids details[data-key="agent-a7"]') };
+          child: !!document.querySelector('#agpop .tgroup.run details[data-key="agent-a1"] ~ .agp-kids details[data-key="agent-a7"]') };
       });
       assert.deepEqual(order, { present: [true, true, true, true, true], ordered: true, run: ['agent-a1', 'agent-a2'], ended: ['agent-a3', 'agent-a4', 'agent-a5', 'agent-a6'], child: true }, 'group order');
       // Header chips: running, done, failed, mail, background; the pin
       // control is a pushpin.
-      const head = await frame.evaluate(() => ({ bg: document.querySelector('#agpop .thead .chip.bgt')?.textContent.trim(),
-        chips: document.querySelectorAll('#agpop .thead .chip').length, pin: document.querySelector('#agpin use')?.getAttribute('href') }));
+      const head = await frame.evaluate(() => ({ bg: document.querySelector('#agpop .agp-hd .agp-chip.bgt')?.textContent.trim(),
+        chips: document.querySelectorAll('#agpop .agp-hd .agp-chip').length, pin: document.querySelector('#agpin use')?.getAttribute('href') }));
       assert.deepEqual(head, { bg: '백그라운드 2', chips: 5, pin: '#l-pin' }, 'header chips and pin icon');
+      // The running count reconciles direct and deeper agents; direct
+      // children are three-row cards, deeper ones two-row.
+      const cards = await frame.evaluate(() => ({ run: document.querySelector('#agpop .agp-hd .agp-run').textContent.trim(),
+        d1: !!document.querySelector('#agpop .agp-d1 > details[data-key="agent-a1"] > summary > .agp-r3'),
+        kid: !!document.querySelector('#agpop .agp-kid > details[data-key="agent-a7"] > summary > .agp-r2'),
+        kid3: !!document.querySelector('#agpop .agp-kid .agp-r3') }));
+      assert.deepEqual(cards, { run: '실행 중 2 (+하위 1)', d1: true, kid: true, kid3: false }, 'running count and card rows');
+      // The panel hangs below the strip at 560px; its left edge resizes it
+      // within 480-680px and the width persists.
+      let g = await geo(frame);
+      assert.deepEqual(g, { w: 560, below: true, flush: true, stored: null }, 'default panel geometry');
       await shot(tab, `open-${scheme}-1440`);
+      const c = await cap(frame);
+      await drag(tab, frame, -300);
+      g = await geo(frame);
+      assert.deepEqual([g.stored, g.below, g.flush], ['680', true, true], 'widening clamps at 680: ' + JSON.stringify(g));
+      wide(g.w, 680, c, 'widening clamps at 680');
+      await drag(tab, frame, 400);
+      g = await geo(frame);
+      assert.deepEqual([g.w, g.stored], [480, '480'], 'narrowing clamps at 480: ' + JSON.stringify(g));
+      await drag(tab, frame, -80);
+      g = await geo(frame);
+      assert.deepEqual([g.w, g.stored], [560, '560'], 'drag back to 560: ' + JSON.stringify(g));
       // Sticky header: only the list scrolls.
       const sticky = await frame.evaluate(() => {
         const t = document.getElementById('r-tree'); t.scrollTop = t.scrollHeight;
-        const d = t.querySelector('.thead').getBoundingClientRect().top - t.getBoundingClientRect().top;
+        const d = t.querySelector('.agp-hd').getBoundingClientRect().top - t.getBoundingClientRect().top;
         const r = { scrolls: t.scrollHeight > t.clientHeight, d }; t.scrollTop = 0; return r;
       });
       assert(!sticky.scrolls || Math.abs(sticky.d) <= 1, 'header stays while the list scrolls: ' + JSON.stringify(sticky));
       // Row expansion: newest four batches, then the full output.
-      const liveLine = () => frame.evaluate(() => [...document.querySelectorAll('#agpop .agent > details[data-key="agent-a1"] ~ .brows.live > li')].filter(li => li.offsetParent).length);
-      // a1 is a native (harness-owned) row: 62abe4d51 stopped rendering the live slot line for native rows.
-      assert.equal(await liveLine(), 0, 'a native collapsed row renders no live slot line');
+      // The card's activity line replaces the old live slot line under a row.
+      assert.equal(await frame.locator('#agpop .brows.live').count(), 0, 'no live slot line under any card');
       await frame.click('#agpop details[data-key="agent-a1"] > summary');
-      assert.equal(await liveLine(), 0, 'an open row does not repeat its box\'s last call below it');
       const shown = () => frame.evaluate(() => [...document.querySelectorAll('#agpop details[data-key="agent-a1"] > .brows > li')].filter(li => li.offsetParent).length);
       assert.equal(await shown(), 4, 'expanded row shows its newest four batches');
       assert(await frame.isVisible('#agpop details[data-key="agent-a1"] > .afull'), 'full output action shows');
@@ -139,11 +187,44 @@ const fits = (s, what) => {
       assert.equal(await frame.evaluate(() => document.querySelector('#agpop details[data-key="agent-a1"]').open), true, 'row stays open across a swap');
       assert.equal(await shown(), 7, 'full output survives a swap');
       assert.equal((await state(frame)).open, true, 'island stays open across a swap');
+      // Expand-all opens every running card, then closes them together.
+      const runOpen = () => frame.evaluate(() => ({ open: [...document.querySelectorAll('#agpop .tgroup.run > .agp-card > details')].map(d => d.open),
+        pressed: document.querySelector('#agpop [data-agp-all]').getAttribute('aria-pressed') }));
+      assert.deepEqual(await runOpen(), { open: [true, false], pressed: 'false' }, 'one running card open before expand-all');
+      await frame.click('#agpop [data-agp-all]');
+      await frame.waitForTimeout(50);
+      assert.deepEqual(await runOpen(), { open: [true, true], pressed: 'true' }, 'expand-all opens every running card');
+      await shot(tab, `expandall-${scheme}-1440`);
+      await frame.click('#agpop [data-agp-all]');
+      await frame.waitForTimeout(50);
+      assert.deepEqual(await runOpen(), { open: [false, false], pressed: 'false' }, 'collapse-all closes them');
+      // Copy writes the card's reply-id and shows its check for a moment.
+      const a2 = '#agpop .agp-card:has(> details[data-key="agent-a2"])';
+      await frame.click(`${a2} .agp-copy`);
+      await frame.waitForFunction((sel) => document.querySelector(sel + ' .agp-copy').classList.contains('is-copied'), a2);
+      assert.equal(await frame.evaluate(() => navigator.clipboard.readText()), 'csschild', 'copy writes the reply-id');
+      assert.equal(await frame.evaluate((sel) => document.querySelector(sel + ' > details').open, a2), false, 'copy does not toggle the card');
+      await frame.waitForFunction((sel) => !document.querySelector(sel + ' .agp-copy').classList.contains('is-copied'), a2, { timeout: 4000 });
+      // The stop is two-step: the first click arms it and sends nothing, the
+      // second sends one close.
+      let closes = 0;
+      await tab.route('**/agents/csschild/close', async route => { closes++; await route.fulfill({ status: 200, body: '{}' }); });
+      const stop = frame.locator(`${a2} .aclose`);
+      assert(await stop.isVisible(), 'a controller sees the stop on a running card');
+      await stop.click();
+      assert.equal(await stop.evaluate(el => el.classList.contains('is-confirming')), true, 'the first click arms the stop');
+      await frame.waitForTimeout(150);
+      assert.equal(closes, 0, 'an armed stop sends nothing');
+      await shot(tab, `interrupt-confirm-${scheme}-1440`);
+      await stop.click();
+      await frame.waitForTimeout(300);
+      assert.equal(closes, 1, 'the confirming click sends one close');
+      await tab.unroute('**/agents/csschild/close');
       // Esc, outside click and the close button collapse it.
       await tab.keyboard.press('Escape');
       assert.equal((await state(frame)).open, false, 'Esc closes');
       await frame.click('#sbadge');
-      await frame.click('#convo', { position: { x: 60, y: 120 } });
+      await frame.click('#convo', { position: { x: 3, y: 120 } });
       assert.equal((await state(frame)).open, false, 'outside click closes');
       await frame.click('#sbadge');
       await frame.click('#sbadge');
@@ -151,23 +232,32 @@ const fits = (s, what) => {
       await frame.click('#sbadge');
       await frame.click('#agclose');
       assert.equal((await state(frame)).open, false, 'close button closes');
-      // Pin: an outside click leaves it open, Esc still collapses it, and it
-      // opens again on reload.
+      // Pin: an outside click and Esc leave it open, and it opens again on
+      // reload.
       await frame.click('#sbadge');
       await frame.click('#agpin');
       assert.notEqual(await frame.evaluate(() => getComputedStyle(document.querySelector('#agpin svg')).fill), 'none', 'a pinned pushpin is filled');
-      await shot(tab, `pinned-${scheme}-1440`);
-      await frame.click('#convo', { position: { x: 60, y: 120 } });
+      await drag(tab, frame, -80);
+      g = await geo(frame);
+      assert.equal(g.stored, '640', 'a pinned panel resizes: ' + JSON.stringify(g));
+      wide(g.w, 640, c, 'a pinned panel resizes');
+      await shot(tab, `pinned-resized-${scheme}-1440`);
+      await frame.click('#convo', { position: { x: 3, y: 120 } });
       s = await state(frame);
       assert(s.open && s.pinned === 'true', 'pinned island stays open on an outside click: ' + JSON.stringify(s));
       await tab.keyboard.press('Escape');
       s = await state(frame);
-      assert(!s.open && s.pinned === 'true', 'Esc collapses a pinned island and keeps the pin: ' + JSON.stringify(s));
+      assert(s.open && s.pinned === 'true', 'Esc leaves a pinned island open: ' + JSON.stringify(s));
       await tab.close();
       let again = await open(b, { width: 1440, scheme, ctx, stub: false });
       s = await state(again.frame);
       assert(s.open && s.pinned === 'true' && s.expanded === 'true', 'pin survives a reload');
+      g = await geo(again.frame);
+      assert.deepEqual([g.below, g.flush, g.stored], [true, true, '640'], 'the width survives a reload: ' + JSON.stringify(g));
+      wide(g.w, 640, c, 'the width survives a reload');
       assert.equal(await again.frame.locator('#agpop .agent:not(.root)').count() > 0, true, 'a pinned reload materializes the list');
+      // The strip above a panel that opened straight away still draws its connectors.
+      await again.frame.waitForFunction(() => (document.querySelector('#agcompact .hud-lines path')?.getAttribute('d') || '').includes('M'), null, { timeout: 5000 });
       await again.frame.click('#agclose');
       await again.tab.close();
       again = await open(b, { width: 1440, scheme, ctx });
@@ -190,7 +280,7 @@ const fits = (s, what) => {
       assert(s.island.width <= s.vw - 16, `${width}: island narrower than the viewport ${JSON.stringify(s.island)}`);
       out[width + scheme] = { width: Math.round(s.island.width), vw: s.vw };
       // The title text node follows the header icon.
-      assert.equal(await frame.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('#agpop .thead').childNodes[1]); return r.getClientRects().length; }), 1, `${width}: the island title stays on one line`);
+      assert.equal(await frame.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('#agpop .agp-title > span')); return r.getClientRects().length; }), 1, `${width}: the island title stays on one line`);
       await frame.click('#agpop details[data-key="agent-a1"] > summary');
       await shot(tab, `open-${scheme}-${width}`);
       await frame.click('#agclose');

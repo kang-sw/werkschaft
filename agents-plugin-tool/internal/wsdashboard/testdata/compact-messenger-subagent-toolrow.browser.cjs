@@ -25,13 +25,13 @@ function hudNodes(n) {
 }
 
 function html(theme, mode) {
-  const agents = [1, 2, 3, 4].map(i => `<div class="agent" style="padding:6px 0"><div class="ahead"><span class="am">agent-${i} · running a long descriptive subagent task name that must not overflow</span></div></div>`).join('');
+  const agents = [1, 2, 3, 4].map(i => `<div class="agent agp-card agp-d1 running"><details data-key="agent-${i}"><summary class="agp-sum"><span class="agp-r1"><span class="aname agp-label">agent-${i} · running a long descriptive subagent task name that must not overflow</span></span></summary></details></div>`).join('');
   return `<!doctype html><html data-theme="${theme}" data-compact="1" data-frame="1"><head><meta charset="utf-8"><style>${CSS}
   html,body{margin:0;height:100%;background:var(--wb-bg);color:var(--wb-fg)}</style></head><body class="dash live">${SPRITE}
   <div class="dgrid live" id="grid" style="width:380px;height:620px;position:relative;display:flex;flex-direction:column">
-   <div class="agisland" id="agisland" data-mode="${mode}">
+   <div class="agisland agp-has-run" id="agisland" data-mode="${mode}">
     <div class="agcompact" id="agcompact"><div class="hud-tree-scroll"><div class="hud-canvas" style="display:inline-block;line-height:0">${hudNodes(4)}</div></div></div>
-    <div class="agpop" id="agpop"><div class="r-tree"><div class="thead"><span class="sum">4 subagents</span></div><div class="tree">${agents}</div></div></div>
+    <div class="agpop" id="agpop"${mode === 'full' ? '' : ' hidden'}><div class="r-tree" id="r-tree"><div class="agp-hd"><span class="agp-title"><span>Agents</span></span></div><div class="agp-body"><section class="tgroup run agp-sec">${agents}</section></div></div></div>
    </div>
    <div class="convo" id="convo" style="flex:1;overflow:auto;padding:40px 8px 0"><div class="conv">
     <details class="toolsline d-turn" data-conv-turn="1"><summary class="conv-row d-turn-sum"><span class="row-icon d-turn-ico">${icon('check')}</span><span class="row-content d-turn-main"><span class="d-turn-head"><span class="d-turn-count">15 tool calls</span><span class="d-turn-meta"><span class="d-turn-dot">·</span><span class="d-turn-dur">2m 14s</span></span></span><span class="d-turn-dot">·</span><span class="d-turn-tok">48.2k tok</span></span><span class="row-time">15:11</span><span class="row-chevron">${icon('chev')}</span></summary></details>
@@ -40,7 +40,8 @@ function html(theme, mode) {
 }
 
 // Mirrors dashboard-composer-status.js: compact -> HUD box + padding inline;
-// full -> measure the popover at min(500px, pane) then pin width/height.
+// full -> no inline box (agFullBox): the island is a CSS column, the strip
+// then the panel at --agp-w (560px default) within the pane.
 async function applyJsBox(page, mode) {
   await page.evaluate(mode => {
     const isl = document.getElementById('agisland');
@@ -51,12 +52,7 @@ async function applyJsBox(page, mode) {
       isl.style.setProperty('--ag-cw', w + 'px'); isl.style.setProperty('--ag-ch', h + 'px');
       isl.style.width = w + 'px'; isl.style.height = h + 'px';
     } else {
-      isl.style.transition = 'none';
-      isl.style.width = '500px'; isl.style.height = 'auto';
-      const w = isl.offsetWidth;
-      isl.style.setProperty('--ag-fw', w + 'px');
-      const h = document.getElementById('agpop').offsetHeight;
-      isl.style.width = w + 'px'; isl.style.height = h + 'px';
+      isl.style.width = ''; isl.style.height = '';
     }
   }, mode);
   await page.waitForTimeout(250);
@@ -89,18 +85,14 @@ async function run(theme) {
           assert.ok(m.pop.w >= 280 && m.pop.r <= m.i.r + 0.5 && m.pop.l >= m.i.l - 0.5, `full popover fits the island: ${JSON.stringify(m)}`);
           assert.ok(!m.popOverflow, 'full popover has no horizontal overflow');
           assert.ok(m.i.w <= width - 20 - 16 + 0.5, 'full popover fits the compact pane');
-          // .agpop is pinned to --ag-fw: it must not follow the island's animated
-          // width (agWatch observes .agpop, so that would loop agMeasure).
-          const pin = await page.evaluate(() => {
-            const isl = document.getElementById('agisland'), pop = document.getElementById('agpop');
-            const fw = parseFloat(isl.style.getPropertyValue('--ag-fw'));
-            const prev = isl.style.width;
-            isl.style.transition = 'none'; isl.style.width = '120px';
-            const w = pop.getBoundingClientRect().width;
-            isl.style.width = prev;
-            return { fw, w };
+          // The panel takes the CSS width (560px, shrunk to the pane) with no
+          // script measuring, and hangs below the strip.
+          const col = await page.evaluate(() => {
+            const r = el => el.getBoundingClientRect(), pop = r(document.getElementById('agpop')), strip = r(document.getElementById('agcompact'));
+            return { popW: pop.width, popT: pop.top, stripB: strip.bottom, stripW: strip.width };
           });
-          assert.ok(Math.abs(pin.w - pin.fw) < 1, `agpop stays at --ag-fw while the island width changes: ${JSON.stringify(pin)}`);
+          assert.ok(Math.abs(col.popW - Math.min(560, width - 20 - 16)) < 1, `the panel is min(560px, pane - 16px): ${JSON.stringify(col)}`);
+          assert.ok(col.stripW > 0 && col.popT >= col.stripB - 0.5, `the panel hangs below the strip: ${JSON.stringify(col)}`);
         }
         if (mode === 'compact') {
           // a wide HUD stays clamped inside the pane, also while hovered
