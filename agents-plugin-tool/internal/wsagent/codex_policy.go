@@ -16,7 +16,6 @@ func codexDashboardTraits() wsdashboard.HarnessTraits {
 // reported mode derives the display level only while the process lives.
 func codexPermissionPolicy() PermissionPolicy {
 	return PermissionPolicy{
-		RigStudioMode: "read-only",
 		NativeModes: map[PermissionLevel]string{
 			PermissionReadOnly:     "read-only",
 			PermissionWorkdirWrite: "workspace-write",

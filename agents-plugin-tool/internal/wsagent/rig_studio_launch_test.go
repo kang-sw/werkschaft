@@ -82,16 +82,16 @@ func TestRigStudioAgyApprovalModeAndRestart(t *testing.T) {
 
 }
 
-func TestRigStudioCodexNativeReadOnlyGate(t *testing.T) {
+func TestRigStudioCodexLaunchRefused(t *testing.T) {
 	h, _ := newCodexLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
-	id := h.lead(BackendCodex, LeadOptions{CompanionRole: companionRoleRigStudio, PermissionMode: "danger-full-access"}).ID
-	h.send(id, "work")
-	holder := h.holder(id)
-	eventually(t, "Studio turn", func() bool { return len(h.holders.acpInputs(holder, "turn/start")) == 1 })
-	thread := h.holders.acpInputs(holder, "thread/start")
-	if len(thread) != 1 || jsonAt(thread[0], "sandbox") != "read-only" || jsonAt(thread[0], "approvalPolicy") != "on-request" {
-		t.Fatalf("unsafe native request: %s", thread)
+	for _, mode := range []string{"", "read-only", "danger-full-access"} {
+		if _, err := h.runner.CreateLead(BackendCodex, h.root, LeadOptions{CompanionRole: companionRoleRigStudio, PermissionMode: mode}); err == nil || !strings.Contains(err.Error(), "claude or agy") {
+			t.Fatalf("Codex Studio mode %q was not refused: %v", mode, err)
+		}
+	}
+	if h.holders.opCount("spawn") != 0 || len(h.runner.CompanionSessions(companionRoleRigStudio)) != 0 {
+		t.Fatal("refused Codex launch left a holder or session")
 	}
 }
 
@@ -100,7 +100,11 @@ func TestRigStudioRejoinRejectsUnsafeMode(t *testing.T) {
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		rec := Record{Lead: true, Backend: backend, CompanionRole: companionRoleRigStudio, PermissionMode: "unsafe"}
 		c := &conv{r: r, rec: rec}
-		if err := c.startLead(rec, Profile{}, true); err == nil || !strings.Contains(err.Error(), "unsafe permission mode") {
+		want := "unsafe permission mode"
+		if backend == BackendCodex {
+			want = "unsupported; choose claude or agy"
+		}
+		if err := c.startLead(rec, Profile{}, true); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s rejoined: %v", backend, err)
 		}
 	}

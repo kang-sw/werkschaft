@@ -77,15 +77,15 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 	regs := BuiltinBackendRegistrations()
 	r := &Runner{opts: Options{Backends: regs}}
 	for _, tc := range []struct{ backend, mode string }{
-		{BackendClaude, "default"}, {BackendCodex, "read-only"}, {BackendAgy, "default"},
-		{BackendPiRPC, ""}, {BackendWerk, ""},
+		{BackendClaude, "default"}, {BackendAgy, "default"},
+		{BackendPiRPC, ""}, {BackendWerk, ""}, {BackendCodex, ""}, {"missing", ""},
 	} {
 		mode, err := r.RigStudioPermissionMode(tc.backend)
 		if tc.mode != "" {
 			if err != nil || mode != tc.mode {
 				t.Fatalf("%s: %s %v", tc.backend, mode, err)
 			}
-		} else if err == nil || !strings.Contains(err.Error(), "claude, codex, or agy") {
+		} else if err == nil || !strings.Contains(err.Error(), "claude or agy") {
 			t.Fatalf("unsupported %s: %v", tc.backend, err)
 		}
 	}
@@ -94,6 +94,12 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 	regs["not-pi"] = reg
 	if _, err := r.RigStudioPermissionMode("not-pi"); err == nil {
 		t.Fatal("backend alias bypassed unsupported approval grade")
+	}
+	for _, backend := range []string{BackendCodex, BackendWerk} {
+		regs["renamed-"+backend] = regs[backend]
+		if _, err := r.RigStudioPermissionMode("renamed-" + backend); err == nil {
+			t.Fatalf("renamed %s bypassed missing native file capability", backend)
+		}
 	}
 	reg = regs[BackendClaude]
 	regs["renamed-capable"] = reg

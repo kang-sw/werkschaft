@@ -177,6 +177,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	mapper.codexHome = codexHomeFromEnv(env)
 	mapper.readOnlyWorker = spec.Lead == nil && policy == "never"
 	mapper.worker = spec.Lead == nil
+	mapper.rigStudio = spec.Lead != nil && spec.Lead.RigStudio
 	if attach {
 		// The holder may have dropped a reply the earlier daemon already
 		// wrote. Read its durable identity once at reattach; steady-state

@@ -9,8 +9,8 @@ import (
 )
 
 // RigStudioPermissionMode refuses adapters without native approval and a proved
-// per-write mode. In particular Pi has no approval transport, and Werk's file
-// tools require fs.* MCP calls, outside Studio's convention-only inventory.
+// per-write mode and native file tools. Pi has no approval transport; Werk's
+// file tools and Codex's reads require tools outside Studio's narrow inventory.
 func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 	reg, ok := r.opts.Backends[backend]
 	if ok && reg.Catalog != nil && reg.Permission.RigStudioMode != "" {
@@ -19,7 +19,7 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 			return reg.Permission.RigStudioMode, nil
 		}
 	}
-	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude, codex, or agy", backend)
+	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude or agy", backend)
 }
 
 func rigStudioTool(tool string) (known, write bool) {

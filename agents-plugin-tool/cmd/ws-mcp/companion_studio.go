@@ -51,11 +51,14 @@ func (r *companionRuntime) StudioSession(packID, root string) (wsdashboard.Compa
 		if _, err := r.agents.CloseConversation(rec.ReplyID); err != nil {
 			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("close stale rig-studio session: %w", err)
 		}
+		r.mu.Lock()
+		delete(r.studioClosed, rec.ReplyID)
+		r.mu.Unlock()
 	}
 	if selected.ReplyID == "" {
 		spec, ok := r.pickLaunchSpec(mcp.CompanionRoleRigStudio)
 		if !ok {
-			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("no rig-studio harness available; choose claude, codex, or agy")
+			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("no rig-studio harness available; choose claude or agy")
 		}
 		mode, err := r.agents.RigStudioPermissionMode(spec.Backend)
 		if err != nil {

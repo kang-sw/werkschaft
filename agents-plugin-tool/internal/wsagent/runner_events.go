@@ -921,7 +921,7 @@ func (c *conv) harnessReported(report HarnessReport, quiet bool) {
 	caps := profile.Resolve(role, report.Version)
 	caps.demote(report.Demoted)
 	if c.rec.CompanionRole == companionRoleRigStudio && caps.Grade(ItemApproval) != GradeNative {
-		c.setStatus(func() { c.lastErr = "rig-studio harness lacks native approval; choose claude, codex, or agy" })
+		c.setStatus(func() { c.lastErr = "rig-studio harness lacks native approval; choose claude or agy" })
 		c.stopProcess("")
 		c.notifyProcessCrash()
 		return

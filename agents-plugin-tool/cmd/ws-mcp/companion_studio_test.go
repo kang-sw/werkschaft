@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -10,11 +11,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCompanionStudioRuntimeLaunchReuseReattachCrash(t *testing.T) {
@@ -77,18 +78,66 @@ func TestCompanionStudioRuntimeLaunchReuseReattachCrash(t *testing.T) {
 
 func TestCompanionStudioRuntimeUnsupportedHarness(t *testing.T) {
 	f := newCompanionFixture(t, "rules")
-	f.rt.resolveLaunch = func(string) (companionLaunchSpec, bool) {
-		return companionLaunchSpec{Backend: wsagent.BackendPiRPC}, true
+	for _, backend := range []string{wsagent.BackendPiRPC, wsagent.BackendWerk, wsagent.BackendCodex} {
+		f.rt.resolveLaunch = func(string) (companionLaunchSpec, bool) {
+			return companionLaunchSpec{Backend: backend}, true
+		}
+		if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude or agy") {
+			t.Fatalf("unsupported %s launch: %v", backend, err)
+		}
 	}
-	if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude, codex, or agy") {
-		t.Fatalf("unsupported launch: %v", err)
+	f.rt.resolveLaunch = func(string) (companionLaunchSpec, bool) { return companionLaunchSpec{}, false }
+	if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude or agy") {
+		t.Fatalf("no harness: %v", err)
+	}
+	if sessions := f.agents.CompanionSessions(mcp.CompanionRoleRigStudio); len(sessions) != 0 {
+		t.Fatalf("refused launch left sessions: %+v", sessions)
+	}
+}
+
+func TestCompanionStudioRuntimeClosedMarkersConsumed(t *testing.T) {
+	f := newCompanionFixture(t, "rules")
+	root := t.TempDir()
+	s, err := f.rt.StudioSession("pack", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		f.rt.OnCompanionClose(mcp.CompanionRoleRigStudio, s.ReplyID, s.SessionKey, "crash")
+		next, err := f.rt.StudioSession("pack", root)
+		if err != nil || next.ReplyID == s.ReplyID {
+			t.Fatalf("replacement %d: %+v %v", i, next, err)
+		}
+		f.rt.mu.Lock()
+		pending := len(f.rt.studioClosed)
+		f.rt.mu.Unlock()
+		if pending != 0 {
+			t.Fatalf("replacement retained %d consumed closure markers", pending)
+		}
+		s = next
+	}
+	// An explicit close is absent from CompanionSessions on the next POST,
+	// so its callback must release the marker immediately.
+	f.rt.OnCompanionClose(mcp.CompanionRoleRigStudio, s.ReplyID, s.SessionKey, "crash")
+	if _, err := f.agents.CloseConversation(s.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	f.rt.mu.Lock()
+	defer f.rt.mu.Unlock()
+	if len(f.rt.studioClosed) != 0 {
+		t.Fatalf("explicit close retained markers: %v", f.rt.studioClosed)
 	}
 }
 
 func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer cancel()
 	rt := newCompanionRuntime("", "", nil, nil, io.Discard)
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	closeRelease := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(rt.Close)
+	t.Cleanup(closeRelease)
 	var calls atomic.Int32
 	rt.studioNotify = func(string) error {
 		if calls.Add(1) == 1 {
@@ -104,7 +153,7 @@ func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
 	rt.OnCompanionFilesWritten(mcp.CompanionRoleRigStudio, "studio", "key")
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
 		t.Fatal("async scan did not start")
 	}
 	for i := 0; i < 100; i++ {
@@ -118,10 +167,10 @@ func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
 		t.Fatal("Close did not drain")
 	default:
 	}
-	close(release)
+	closeRelease()
 	select {
 	case <-closed:
-	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
 		t.Fatal("Close failed to drain")
 	}
 	if calls.Load() != 2 {

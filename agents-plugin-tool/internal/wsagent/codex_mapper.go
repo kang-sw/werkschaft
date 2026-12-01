@@ -176,6 +176,7 @@ type codexMapper struct {
 	// runner is declined here instead of resting on Codex never sending one.
 	readOnlyWorker bool
 	worker         bool
+	rigStudio      bool // approval path correlation is private to Studio
 	// nativeSeen holds the subAgentActivity item ids already mapped (its
 	// item/started and item/completed envelopes are one transition), oldest
 	// first in nativeOrder and bounded by codexNativeSeenCap; nativeOpen maps
@@ -793,7 +794,7 @@ func (m *codexMapper) request(msg codexWire, replies lineReplies, now int64) []E
 	}
 	description += " (ws supports allow/deny only; session grants, policy amendments, cancel and elicitation persist are unsupported.)"
 	input := slices.Clone(msg.Params)
-	if msg.Method == "item/fileChange/requestApproval" {
+	if m.rigStudio && msg.Method == "item/fileChange/requestApproval" {
 		input = m.studioFileApproval(p.TurnID, p.ItemID, input)
 	}
 	return []Event{{Approval: &ApprovalRequest{

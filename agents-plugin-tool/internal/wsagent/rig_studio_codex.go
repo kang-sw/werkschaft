@@ -8,7 +8,7 @@ type rigStudioCodexFile struct {
 }
 
 func (m *codexMapper) rememberStudioFile(turn string, item codexItem, done bool) {
-	if item.Type != "fileChange" || item.ID == "" {
+	if !m.rigStudio || item.Type != "fileChange" || item.ID == "" {
 		return
 	}
 	if done {
@@ -86,7 +86,7 @@ func (m *codexMapper) studioFileApproval(turn, id string, raw json.RawMessage) j
 	}
 	// Never replace an explicit broad grant with a narrower-looking correlation.
 	for _, key := range []string{"grantRoot", "grant_root", "permissions", "additionalPermissions"} {
-		if raw, ok := obj[key]; ok && string(raw) != "null" {
+		if grant, ok := obj[key]; ok && string(grant) != "null" {
 			return raw
 		}
 	}

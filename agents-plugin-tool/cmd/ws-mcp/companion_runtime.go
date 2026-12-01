@@ -212,10 +212,14 @@ func (r *companionRuntime) OnCompanionTurnEnd(role, replyID, wsKey, status, errT
 func (r *companionRuntime) OnCompanionClose(role, replyID, wsKey, reason string) {
 	if role == mcp.CompanionRoleRigStudio {
 		r.mu.Lock()
-		if r.studioClosed == nil {
-			r.studioClosed = map[string]bool{}
+		if reason == "close" {
+			delete(r.studioClosed, replyID)
+		} else {
+			if r.studioClosed == nil {
+				r.studioClosed = map[string]bool{}
+			}
+			r.studioClosed[replyID] = true
 		}
-		r.studioClosed[replyID] = true
 		r.mu.Unlock()
 		return
 	}
