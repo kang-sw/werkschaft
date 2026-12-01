@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rig Studio v2 Co-Authoring · Mockup</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <!-- Unobtrusive Mockup Preview Controls Bar -->
+    <div class="mk-bar" role="region" aria-label="Mockup preview controls">
+      <span class="mk-badge">MOCKUP PREVIEW</span>
+      <div class="mk-grp">
+        <span class="mk-lbl">레이아웃</span>
+        <div class="mk-seg" id="mkLayoutSeg" role="group" aria-label="Layout mode">
+          <button type="button" data-layout="a" class="on">A · 4열 도킹</button>
+          <button type="button" data-layout="b-split">B1 · 3열 상하분할</button>
+          <button type="button" data-layout="b-tabs">B2 · 3열 탭</button>
+        </div>
+      </div>
+      <div class="mk-grp" id="mkChatWidthGrp">
+        <span class="mk-lbl">챗 폭</span>
+        <div class="mk-seg" id="mkChatToggleSeg">
+          <button type="button" id="btnToggleChat" class="on">챗 접기/펴기</button>
+        </div>
+        <span class="mk-mono mk-dim" id="mkChatWidthVal">340px</span>
+      </div>
+      <div class="mk-grp">
+        <span class="mk-lbl">뷰포트 폭</span>
+        <div class="mk-seg" id="mkWidthSeg" role="group" aria-label="Viewport simulator">
+          <button type="button" data-vw="fit" class="on">Fit</button>
+          <button type="button" data-vw="1440">1440px</button>
+          <button type="button" data-vw="1280">1280px</button>
+          <button type="button" data-vw="1120">1120px</button>
+        </div>
+      </div>
+      <span class="rs-grow"></span>
+      <span class="mk-hint mk-mono">단축키: Space 재생 · Ctrl+Z 실행취소 · 칩 드래그/더블클릭</span>
+    </div>
+
+    <!-- Viewport Width Simulator Frame -->
+    <div class="mk-viewport-host" id="mkViewportHost">
+      <div class="rs-app" id="studioApp" data-layout="a">
+        <!-- Studio Topbar -->
+        <header class="rs-topbar">
+          <div class="rs-brand">
+            <span class="rs-logo" aria-hidden="true">◈</span>
+            <b>Rig Studio</b>
+            <span class="rs-v2-pill rs-mono">v2</span>
+          </div>
+
+          <div class="rs-pack-wrap">
+            <button type="button" class="rs-pill rs-pack-pill" id="packPill" aria-haspopup="menu" aria-expanded="false">
+              <span class="rs-vdot" id="packDot"></span>
+              <span class="rs-pn" id="packName">My VRM (Local)</span>
+              <span class="rs-sw" aria-hidden="true">⇄</span>
+            </button>
+            <div class="rs-pack-menu" id="packMenu" role="menu" hidden></div>
+          </div>
+
+          <span class="rs-kitchip rs-mono" id="schemaChip">ws-companion-clip/v2</span>
+          <span class="rs-save-pill rs-mono" id="saveStatusPill">If-Match 저장됨</span>
+
+          <span class="rs-grow"></span>
+
+          <span class="rs-undo-grp" role="group" aria-label="실행 취소 및 다시 실행">
+            <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnUndo" title="실행 취소 (Ctrl+Z)" aria-label="실행 취소" disabled>↶</button>
+            <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnRedo" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행" disabled>↷</button>
+          </span>
+
+          <button type="button" class="rs-tbtn" id="btnToggleJson" aria-expanded="false">
+            <span class="rs-mono">{ }</span> JSON 소스
+          </button>
+        </header>
+
+        <!-- Dynamic Status / Read-only / Validation Error Banner -->
+        <div class="rs-banner" id="studioBanner" role="status" hidden>
+          <span class="rs-banner-tag rs-mono" id="studioBannerTag">READ-ONLY</span>
+          <span class="rs-banner-msg" id="studioBannerMsg"></span>
+          <button type="button" class="rs-tbtn primary" id="studioBannerPrimary" hidden></button>
+          <button type="button" class="rs-tbtn" id="studioBannerSecondary" hidden></button>
+        </div>
+
+        <!-- Main Studio Workspace -->
+        <main class="rs-work" id="studioWork">
+          <!-- 1. Left Clip Rail -->
+          <aside class="rs-card rs-rail" aria-label="클립 탐색기">
+            <div class="rs-rail-scroll" id="railScroll"></div>
+            <div class="rs-rail-foot">
+              <span id="railFootL">origin: local</span>
+              <span class="rs-mono" id="railFootR">3 clips</span>
+            </div>
+          </aside>
+
+          <!-- 2. Center 3D Stage + Bottom Timeline -->
+          <section class="rs-stage">
+            <div class="rs-viewport" id="vp" data-theme="dark" data-slot="280">
+              <canvas class="rs-canvas" id="studioCanvas"></canvas>
+              <svg class="rs-overlay" id="studioOverlay" xmlns="http://www.w3.org/2000/svg"></svg>
+
+              <div class="rs-float rs-f-tl">
+                <div class="rs-seg rs-modes" id="segModes" role="group" aria-label="기즈모 모드">
+                  <button type="button" data-mode="ik" class="on"><span class="rs-sw-chip rs-sw-ik"></span>ik</button>
+                  <button type="button" data-mode="pole"><span class="rs-sw-chip rs-sw-pole"></span>pole</button>
+                  <button type="button" data-mode="look"><span class="rs-sw-chip rs-sw-look"></span>look</button>
+                  <button type="button" data-mode="prop"><span class="rs-sw-chip rs-sw-prop"></span>prop</button>
+                </div>
+              </div>
+
+              <div class="rs-float rs-f-tr">
+                <div class="rs-seg" id="segSlot" role="group" aria-label="PiP 슬롯 프레이밍">
+                  <span class="rs-seg-lbl">SLOT</span>
+                  <button type="button" data-slot="220">220px</button>
+                  <button type="button" data-slot="280" class="on">280px</button>
+                  <button type="button" data-slot="360">360px</button>
+                </div>
+                <button type="button" class="rs-seg-btn" id="btnCamReset" title="카메라 초기화">↺</button>
+              </div>
+
+              <div class="rs-float rs-f-hint">
+                <span class="rs-hint" id="vpHint">기즈모를 드래그하면 활성 큐 좌표가 실시간으로 미세조정됩니다</span>
+              </div>
+
+              <!-- PiP Corner Preview Card -->
+              <div class="rs-pip" id="pipCard" data-collapsed="false">
+                <div class="rs-pip-head">
+                  <span class="rs-pip-dot" aria-hidden="true"></span>
+                  <span class="rs-pip-title">PiP 라이브 슬롯</span>
+                  <span class="rs-pip-badge rs-num" id="pipSlotBadge">280px</span>
+                  <button type="button" class="rs-pip-toggle" id="btnPipToggle" aria-expanded="true" title="PiP 접기">−</button>
+                </div>
+                <div class="rs-pip-view" id="pipView">
+                  <canvas id="pipCanvas"></canvas>
+                </div>
+              </div>
+
+              <div class="rs-float rs-f-bl">
+                <div class="rs-seg" id="segProp" role="group" aria-label="소품 오버레이">
+                  <span class="rs-seg-lbl">PROP</span>
+                  <button type="button" data-prop="auto" class="on">자동</button>
+                  <button type="button" data-prop="laptop">노트북</button>
+                  <button type="button" data-prop="smartphone">스마트폰</button>
+                </div>
+              </div>
+
+              <div class="rs-float rs-f-br">
+                <div class="rs-seg" id="segTheme" role="group" aria-label="스테이지 배경">
+                  <span class="rs-seg-lbl">STAGE</span>
+                  <button type="button" data-theme="dark" class="on">다크</button>
+                  <button type="button" data-theme="light">라이트</button>
+                </div>
+              </div>
+
+              <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
+            </div>
+
+            <!-- Timeline -->
+            <section class="rs-tl" id="tl">
+              <div class="rs-tl-bar">
+                <button type="button" class="rs-ibtn play" id="btnPlay" title="재생 / 일시정지 (Space)">▶</button>
+                <button type="button" class="rs-ibtn on" id="btnLoop" title="루프 구간 반복">⟳</button>
+                <span class="rs-tl-time rs-num" id="tlTime"><b>0.42</b> / 2.74s</span>
+                <span class="rs-tl-mark-pill rs-mono" id="tlActiveMark" hidden></span>
+                <span class="rs-grow"></span>
+                <button type="button" class="rs-tpill" id="btnSpeed" title="재생 속도 전환"><i>SPEED</i><span class="rs-num" id="vSpeed">1.0x</span></button>
+                <span class="rs-tpill rs-tpill-ro"><i>DUR</i><span class="rs-num" id="vDur">2.74s</span></span>
+                <span class="rs-tpill rs-tpill-ro" id="pLoopRange"><i>LOOP</i><span class="rs-num" id="vLoopRange">0.85–2.20s</span></span>
+              </div>
+              <div class="rs-track" id="track">
+                <div class="rs-ruler" id="ruler"></div>
+                <div class="rs-loop-band" id="loopBand" hidden></div>
+                <div class="rs-lane" id="lane"></div>
+                <div class="rs-playhead" id="playhead"></div>
+              </div>
+            </section>
+          </section>
+
+          <!-- 3. Right Container (holds Cue Inspector and/or Agent Chat depending on Layout A vs B) -->
+          <div class="rs-right-host" id="rightHost">
+            <!-- Layout B2 Tab Bar (only visible in b-tabs mode) -->
+            <div class="rs-card rs-b2-tabs-wrap" id="b2Tabs" hidden role="tablist">
+              <button type="button" class="rs-tab on" data-b2tab="cues" role="tab" aria-selected="true">Cue Tweaks <span class="rs-bdg" id="b2CueCnt">5</span></button>
+              <button type="button" class="rs-tab" data-b2tab="chat" role="tab" aria-selected="false">Agent Chat <span class="rs-bdg off" id="b2ChatBdg">SSE</span></button>
+            </div>
+
+            <!-- Cue Inspector Pane -->
+            <aside class="rs-card rs-insp-pane" id="inspPane" aria-label="큐 인스펙터">
+
+              <div class="rs-insp-head" id="inspHead">
+                <div class="rs-at-nav">
+                  <button type="button" class="rs-ibtn-sm" id="btnPrevAt" title="이전 at 마커">‹</button>
+                  <span class="rs-at-badge rs-mono" id="inspAtLabel">at 0.42s</span>
+                  <button type="button" class="rs-ibtn-sm" id="btnNextAt" title="다음 at 마커">›</button>
+                  <span class="rs-mark-chip rs-mono" id="inspMarkBadge" hidden>grab</span>
+                  <span class="rs-cnt-pill rs-num" id="inspCueCount">5 cues</span>
+                </div>
+                <div class="rs-density-seg" id="densitySeg" role="group" aria-label="큐 표시 밀도">
+                  <button type="button" data-density="compact" class="on">컴팩트 칩</button>
+                  <button type="button" data-density="rows">구조화 행</button>
+                </div>
+              </div>
+
+              <div class="rs-insp-body" id="inspBody"></div>
+
+              <!-- Collapsible JSON Source Drawer -->
+              <div class="rs-json-drawer" id="jsonDrawer" data-open="false">
+                <button type="button" class="rs-json-toggle" id="jsonDrawerHeader">
+                  <span class="rs-mono">{ }</span>
+                  <span>JSON 소스</span>
+                  <span class="rs-mono rs-json-path" id="jsonPathLabel">clips-v2/phone_check.clip2.json</span>
+                  <span class="rs-grow"></span>
+                  <span class="rs-etag-tag rs-mono" id="jsonEtagTag">If-Match: "v2-..."</span>
+                  <span class="rs-chev" aria-hidden="true">▴</span>
+                </button>
+                <div class="rs-json-body" id="jsonDrawerBody" hidden>
+                  <pre class="rs-json-pre rs-mono" id="jsonPre"></pre>
+                </div>
+              </div>
+            </aside>
+
+            <!-- Resize Handle (between Inspector and Chat in Layout A or B1) -->
+            <div class="rs-resizer" id="paneResizer" title="드래그하여 크기 조절"></div>
+
+            <!-- 4. Studio Agent Chat Pane -->
+            <aside class="rs-card rs-chat-pane" id="chatPane" aria-label="스튜디오 에이전트 챗">
+              <header class="rs-chat-head">
+                <div class="rs-chat-title-wrap">
+                  <span class="rs-chat-dot" id="sseDot"></span>
+                  <b>Studio Agent</b>
+                  <span class="rs-chat-session rs-mono">/s/studio-7f2a?frame=1&amp;compact=1</span>
+                </div>
+                <span class="rs-sse-pill rs-mono" id="sseStatusPill">SSE 연결됨</span>
+              </header>
+
+              <!-- Collapsible Ambient Context Bar (<ws-ambient>) -->
+              <div class="rs-ambient" id="ambientBar" data-open="false">
+                <button type="button" class="rs-ambient-head" id="btnAmbientToggle" aria-expanded="false">
+                  <span class="rs-mono rs-amb-tag">&lt;ws-ambient&gt;</span>
+                  <span class="rs-amb-summary rs-mono" id="ambientSummary">phone_check @ 0.42s · tweak 0</span>
+                  <span class="rs-amb-err-dot" id="ambientErrBadge" hidden>오류 1</span>
+                  <span class="rs-chev" aria-hidden="true">▾</span>
+                </button>
+                <div class="rs-ambient-body" id="ambientBody" hidden>
+                  <pre class="rs-ambient-pre rs-mono" id="ambientPre"></pre>
+                </div>
+              </div>
+
+              <!-- Chat Message Stream -->
+              <div class="rs-chat-log" id="chatLog"></div>
+
+              <!-- 3 Demo Scenario Quick Buttons + Composer -->
+              <div class="rs-chat-foot">
+                <div class="rs-demo-row" role="group" aria-label="에이전트 공동 저작 데모 시나리오">
+                  <button type="button" class="rs-demo-btn" data-scenario="phone_closer">📱 폰 3cm 가까이 + 끄덕임</button>
+                  <button type="button" class="rs-demo-btn" data-scenario="wave_faster">👋 흔들기 osc 1.5배</button>
+                  <button type="button" class="rs-demo-btn warn" data-scenario="validation_error">⚠️ 검증 오류 시뮬레이션</button>
+                </div>
+                <div class="rs-composer">
+                  <textarea id="chatInput" class="rs-composer-ta" rows="2" placeholder="에이전트에게 모션 수정을 요청하세요 (예: 폰 더 가까이, wave 속도 빠르게)..."></textarea>
+                  <button type="button" class="rs-tbtn primary rs-send-btn" id="btnSendChat">전송</button>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <script src="./clip-fixtures.js"></script>
+  <script src="./mock-api.js"></script>
+  <script src="./stage-render.js"></script>
+  <script src="./inspector.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
