@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func agySendSteerEntry(t *testing.T, h *leadHarness, id string, entry wsinbox.Entry) (string, string) {
@@ -598,7 +599,8 @@ func TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer(t *testing.T) {
 	// Start an unsolicited turn with no outstanding daemon prompt.
 	p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"unsolicited wakeup"}}}}`), 1, false)
 	// Drain initial TurnStart / Live events.
-	deadline := time.After(2 * time.Second)
+	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 2*time.Second)))
+	defer deadline.Stop()
 	sawStart := false
 	for !sawStart {
 		select {
@@ -606,7 +608,7 @@ func TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer(t *testing.T) {
 			if ev.TurnStart {
 				sawStart = true
 			}
-		case <-deadline:
+		case <-deadline.C:
 			t.Fatal("timed out waiting for unsolicited TurnStart")
 		}
 	}
@@ -616,7 +618,8 @@ func TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer(t *testing.T) {
 	p.feed([]byte(`{"jsonrpc":"2.0","id":"ws-p-e-2","error":{"code":-32603,"message":"waiting for a permission or question answer"}}`), 2, false)
 
 	var sawRefusal, sawTurnEnd bool
-	waitDeadline := time.After(2 * time.Second)
+	waitDeadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 2*time.Second)))
+	defer waitDeadline.Stop()
 	for !sawRefusal || !sawTurnEnd {
 		select {
 		case ev := <-p.events:
@@ -626,7 +629,7 @@ func TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer(t *testing.T) {
 			if ev.TurnEnd {
 				sawTurnEnd = true
 			}
-		case <-waitDeadline:
+		case <-waitDeadline.C:
 			t.Fatalf("timed out waiting for refusal (%v) and unsolicited TurnEnd (%v)", sawRefusal, sawTurnEnd)
 		}
 	}

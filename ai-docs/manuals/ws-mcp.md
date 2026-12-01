@@ -2611,9 +2611,13 @@ review-watermark frontier (`ai-docs/.review-ledger.md`):
   defaults to evaluation signing (`signing=eval`, `WERKSCHAFT_EVALUATION=1`),
   and restricts `signing=production` to `refs/heads/develop`.
 - `mode=prerelease` enforces `refs/heads/develop`, runs `.github/workflows/ws-mcp-ci.yml`
-  via `workflow_call`, selects the next patch core `X.Y.(Z+1)` (never a minor
-  bump, failing fast if `v<next-patch-core>` already exists) and next monotonic
-  `v<next-patch-core>-canary.<N>` (`N >= 1`), runs `bump-ws-version.sh`
+  via `workflow_call`, and selects a core using `bump=patch|minor`
+  (`resolve-canary-version.py --bump`, default `patch`). `patch` selects
+  `X.Y.(Z+1)` from the manifest. The owner-approved `minor` flow selects
+  `X.(Y+1).0` from the highest stable shipped or manifest major/minor;
+  existing canaries claim counters only and do not advance that baseline.
+  It fails fast if `v<core>` already exists, selects the next monotonic
+  `v<core>-canary.<N>` (`N >= 1`), runs `bump-ws-version.sh`
   ephemerally in `build`, `windows-smoke`, and `werkschaft-tauri-build.yml`
   `package` checkouts (via `bump_core`), and publishes an atomic
   draft-then-undraft GitHub prerelease targeting `GITHUB_SHA`.

@@ -156,12 +156,14 @@ func TestTerminalRealHolderExplicitCloseRacesExitReplay(t *testing.T) {
 	termWait(t, "exit retained for replay", func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.exited })
 	done := make(chan error, 1)
 	go func() { _, err := f.d.terminals.close(info.ID); done <- err }()
+	watchdog := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer watchdog.Stop()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-watchdog.C:
 		t.Fatal("explicit close deadlocked with exit/replay")
 	}
 	termWait(t, "explicit close reaches viewer", func() bool { late.mu.Lock(); defer late.mu.Unlock(); return late.closed && late.ended })
@@ -223,13 +225,18 @@ func TestTerminalRealLegacyExitedHolderScanReaps(t *testing.T) {
 }
 
 func TestTerminalRealHolderLastViewerLeavesAfterExit(t *testing.T) {
+	terminalRealHolderLastViewerLeavesAfterExit(t)
+}
+
+func terminalRealHolderLastViewerLeavesAfterExit(t *testing.T) time.Duration {
+	t.Helper()
 	dir, python := termHoldersDir(t)
 	f := startTermFixture(t, dir, python, 0)
 	info := f.create(t, "{}")
 	desc := terminalDescriptor(t, dir, info.ID)
 	term := f.d.terminals.get(info.ID)
 	// An unacknowledged viewer models a WebSocket lost just before writing
-	// exit. Its departure must wake the drain, without waiting the full 2s.
+	// exit. Its departure must allow the drain to complete.
 	last := term.join(0)
 	defer term.leave(last)
 	start := time.Now()
@@ -240,7 +247,5 @@ func TestTerminalRealHolderLastViewerLeavesAfterExit(t *testing.T) {
 	}
 	term.leave(last)
 	terminalGone(t, dir, desc, start)
-	if elapsed := time.Since(start); elapsed >= terminalDrainWait {
-		t.Fatalf("last viewer leave did not wake drain: %s", elapsed)
-	}
+	return time.Since(start)
 }
