@@ -156,7 +156,7 @@ func (s *denySet) lexical(path string) bool {
 		return true
 	}
 	s.load()
-	lower := strings.ToLower(filepath.Clean(path))
+	lower := credentialComparisonPath(path)
 	if len(s.homes) == 0 {
 		slashed := "/" + filepath.ToSlash(lower) + "/"
 		for _, name := range outsideDenied {
@@ -169,12 +169,14 @@ func (s *denySet) lexical(path string) bool {
 }
 
 func (s *denySet) containsBasePath(lower string) bool {
+	lower = credentialComparisonPath(lower)
 	for _, base := range s.lower {
+		base = credentialComparisonPath(base)
 		// At or under base, without regard to case: a case-insensitive
 		// volume reads ~/.SSH as ~/.ssh. Both sides are clean, so a prefix
 		// ending at a separator is filepath.Rel's answer without its cost.
 		if lower == base || strings.HasPrefix(lower, base) &&
-			(os.IsPathSeparator(base[len(base)-1]) || os.IsPathSeparator(lower[len(base)])) {
+			(base[len(base)-1] == '/' || lower[len(base)] == '/') {
 			return true
 		}
 	}

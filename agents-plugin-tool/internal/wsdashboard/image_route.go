@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -122,13 +123,11 @@ func OutsideImage(root, replyID string) func(path string) wswhiteboard.FileActio
 	}
 }
 
-// networkPath reports whether path starts with two separators in either
-// slash direction, a Windows UNC path (\\server\share, which would reach
-// the network) or device path (\\?\..., \\.\...), or with an NT-namespace
-// prefix (\??\, which Windows also reads as absolute and passes through to
-// any device, a network share included). It is a pure string check, so it
-// runs before the filesystem is touched and on every OS.
+// networkPath conservatively rejects network and device namespaces, except local drives.
 func networkPath(path string) bool {
+	if wsstate.LocalDrivePath(path) != path {
+		return false
+	}
 	sep := func(c byte) bool { return c == '/' || c == '\\' }
 	if len(path) >= 2 && sep(path[0]) && sep(path[1]) {
 		return true

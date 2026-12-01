@@ -446,11 +446,11 @@ func TestImageRouteServesOutsideImagesToLoopbackViewersOnly(t *testing.T) {
 }
 
 // TestNetworkPathRefusesUNCAndDevicePaths pins the pure string check that
-// refuses a Windows UNC or device path in either slash direction before the
+// refuses network and non-drive device paths in either slash direction before the
 // filesystem is touched.
 func TestNetworkPathRefusesUNCAndDevicePaths(t *testing.T) {
 	for path, want := range map[string]bool{
-		`\\server\share\x.png`: true, "//server/share/x.png": true, `\\?\C:\x.png`: true, "//?/C:/x.png": true,
+		`\\server\share\x.png`: true, "//server/share/x.png": true, `\\?\C:\x.png`: false, "//?/C:/x.png": false,
 		`\\.\PhysicalDrive0`: true, "//./x.png": true, `/\server\x.png`: true, `\/server/x.png`: true,
 		`\??\C:\x.png`: true, `\??\UNC\s\sh\x.png`: true, "/??/UNC/s/sh/x.png": true, "/??x.png": false,
 		"/tmp/x.png": false, `C:\x.png`: false, "C:/x.png": false, `\x.png`: false, "x.png": false, "": false, "/": false,
