@@ -2,6 +2,7 @@
 title: "대시보드 컴포저 우하단 세션 누적 사용량·추정 비용(Stats)"
 related:
   261120-feat-ws-dashboard-numbers-screen: "reuses the shared cumulative token bucket type (storage stays separate: live snapshot vs daemon SQLite)"
+  261201-feat-ws-telemetry-cost-pricing-table: "creates the shared pure zero-I/O `internal/wspricing` package per `(1889)=a` and `(1892)`; this ticket keeps its own `(94)=a` zero-I/O contract"
 ---
 
 # Composer footer cumulative session usage and estimated USD cost (Stats)
@@ -228,12 +229,17 @@ type CumulativeUsage struct {
      already-loaded snapshots and persist on existing flushes with zero extra
      disk reads/writes. Handle missing cumulative fields cleanly on re-upgrade
      (restart from zero or the next harness total; never emit negative deltas).
-  2. Create pure, zero-I/O package `agents-plugin-tool/internal/wspricing`
-     holding the built-in per-model API unit-price table, `AsOfDate()` metadata,
-     normalization/prefix lookup, and
-     `Estimate(modelID string, buckets wslive.TokenBuckets) (usd float64, priced bool)`.
-     Unknown/internal model IDs return `priced = false` so callers mark
-     `Unpriced: true` / `UsageCost.Incomplete = true`.
+  2. Reuse the pure, zero-I/O package
+     `agents-plugin-tool/internal/wspricing` introduced by
+     `261201-feat-ws-telemetry-cost-pricing-table`, holding the built-in
+     per-model API unit-price table, `AsOfDate()` metadata, and
+     normalization/prefix lookup. Per `(1892)`, its pricing entry point takes
+     `wspricing`'s package-local token-dimension struct and provides a
+     built-in-catalog convenience rather than taking `wslive.TokenBuckets`
+     directly. Preserve this ticket's `(94)=a` zero-I/O contract: no live
+     refresh or SQLite dependency. Unknown/internal model IDs return
+     `priced = false` so callers mark `Unpriced: true` /
+     `UsageCost.Incomplete = true`.
   3. Run explicit live `--resume` probes for Claude (`result.total_cost_usd` &
      `modelUsage`) and Codex (`thread/tokenUsage/updated` `tokenUsage.total`)
      across process restarts and record the verified semantics in the Phase 1
