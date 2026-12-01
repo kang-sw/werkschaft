@@ -558,7 +558,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T09:46:45Z"
+        "touched_at": "2026-12-01T09:49:29Z",
+        "impl": {
+          "branch": "impl/develop/rigor-perm-robe"
+        }
       }
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
