@@ -47,11 +47,21 @@ class BumpVersionTest(unittest.TestCase):
             subprocess.run(["sh", fixture / BUMP, "9.8.7"], check=True, capture_output=True)
             for path, expected in (
                 ("agents-plugin-tool/cmd/ws-mcp/main.go", 'var version = "9.8.8-dev"'),
-                ("agents-plugin-tool/scripts/build-release-assets.sh", "version=9.8.8-dev"),
-                (".github/workflows/ws-mcp-release.yml", "9.8.8-dev"),
                 ("AGENTS.md", "wsflow@9.8.7"),
             ):
                 self.assertIn(expected, (fixture / path).read_text(encoding="utf-8"))
+            workflow = (fixture / ".github/workflows/ws-mcp-release.yml").read_text()
+            self.assertIn('scripts/build-release-assets.sh "$DISPATCH_VERSION"', workflow)
+            self.assertIn('.plugin_version + "-dev"', workflow)
+            # Release builds derive the fallback from the bumped runtime manifest.
+            build_script = (fixture / "agents-plugin-tool/scripts/build-release-assets.sh").read_text()
+            version_selection = build_script.split("source_commit=", 1)[0]
+            selected = subprocess.run(
+                ["sh", "-c", version_selection + '\nprintf "%s" "$version"',
+                 str(fixture / "agents-plugin-tool/scripts/build-release-assets.sh")],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertEqual(selected.stdout, "9.8.7-dev")
             for package in ("agents-plugin-wsflow",):
                 for manifest in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):
                     self.assertEqual(json.loads((fixture / package / manifest).read_text())["version"], "9.8.7")
