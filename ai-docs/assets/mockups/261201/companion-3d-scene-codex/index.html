@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Werkschaft · A little elsewhere</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<main id="experience">
+  <div id="viewport" aria-label="Interactive three-dimensional companion environment"><canvas id="scene"></canvas><div id="boot"><span class="spinner"></span><p>Building a little elsewhere<span>Preparing two worlds, entirely on your device.</span></p></div><div id="dropHint">Drop a .vrm to bring your companion along</div></div>
+  <header class="topline"><a class="wordmark" href="#" aria-label="Werkschaft companion"><span class="mark">w</span> WERKSCHAFT <span class="slash">/</span><span class="edition">COMPANION WORLDS</span></a><div class="top-actions"><span class="live"><i></i> LIVE 3D</span><button id="layout" title="Toggle 240 by 280 docked companion preview">↙ <span>Dock preview</span></button><button id="hudToggle" aria-expanded="true" aria-controls="hud" title="Show or hide environment controls">☷</button></div></header>
+  <section class="story" aria-live="polite"><div class="eyebrow" id="location">ITALY · 41°53′ N 12°29′ E</div><h1 id="title">Between<br>centuries.</h1><p id="description">A quiet ascent through the heart of Rome.<br>Let the world unfold around you.</p><div class="chapter"><span id="sceneNumber">02</span><span class="rule"></span><span id="sceneSubtitle">THE COLOSSEUM · PANORAMIC LIFT</span></div></section>
+  <aside id="hud" class="hud" aria-label="Environment controls">
+    <div class="hud-head"><div><span class="eyebrow">MAKE YOURSELF AT HOME</span><h2>Environment</h2></div><span class="hud-dot"></span></div>
+    <div class="scene-options" role="group" aria-label="Choose a scene"><button class="scene-option active" data-scene="rome" aria-pressed="true"><span class="scene-icon">◠</span><span>Colosseum Elevator<small>Rome, Italy</small></span><span class="choice">02</span></button><button class="scene-option" data-scene="lake" aria-pressed="false"><span class="scene-icon">△</span><span>Moraine Lake<small>Banff, Canada</small></span><span class="choice">01</span></button></div>
+    <label class="field-label">Light & atmosphere</label><div class="segments" id="times" role="group" aria-label="Time of day"><button data-time="day" class="active" aria-pressed="true">Daylight</button><button data-time="golden" aria-pressed="false">Golden hour</button><button data-time="blue" aria-pressed="false">Blue hour</button></div>
+    <div class="range-label"><label for="style">Film character</label><output id="styleValue">78% anime</output></div><input id="style" type="range" min="0" max="100" value="78"><div class="range-ends"><span>Natural</span><span>Anime film</span></div>
+    <section id="rideControls"><div class="ride-heading"><label class="field-label" for="elevation">Panoramic ascent</label><button id="ride" class="small-button" aria-pressed="true">Ⅱ Pause ride</button></div><div class="level-track"><span>L1</span><span>L2</span><span>L3</span></div><input id="elevation" type="range" min="0" max="100" step="0.1" value="26"><div class="range-ends"><span id="rideStatus">Ascending</span><output id="meters">8.2 m</output></div></section>
+    <div class="range-label"><label for="angle">Camera</label><label class="check"><input id="parallax" type="checkbox" checked>Parallax</label></div><div class="segments" id="angles" role="group" aria-label="Camera angle"><button data-angle="vista" class="active" aria-pressed="true">Vista</button><button data-angle="detail" aria-pressed="false">Close-up</button><button data-angle="up" aria-pressed="false">Skyward</button></div>
+    <div class="avatar-row"><label class="check"><input id="companion" type="checkbox">Companion & desk</label><button id="upload" class="small-button" title="Choose a local VRM avatar">＋ Load .vrm</button><input id="file" type="file" accept=".vrm" hidden></div><p id="avatarStatus" class="status" role="status">Your world. Your companion. Files stay on this device.</p>
+  </aside>
+  <div id="dockShell"><div class="dock-header"><span><i></i> COMPANION</span><span>⋯</span></div><div class="dock-space"></div><div class="dock-caption"><span id="dockWorld">Colosseum</span><button id="undock" title="Return to cinematic view">↗</button></div></div>
+  <footer class="bottomline"><span class="experience-note"><i></i> A LITTLE ELSEWHERE</span><span id="hint">Drag to look around · Scroll to explore · H to hide controls</span><span id="quality">WEBGL2 · HDR</span></footer>
+  <div id="toast" role="status"></div>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
