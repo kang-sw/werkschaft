@@ -470,3 +470,36 @@
   color: var(--wb-fg);
   overflow-wrap: anywhere;
 }
+
+.ext-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ext-panel-item {
+  border: 0;
+  border-radius: 10px;
+  background: var(--ext-well);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ext-panel-frame-wrap {
+  border: 0;
+  border-radius: 8px;
+  background: var(--wb-card);
+  overflow: hidden;
+  contain: layout style;
+}
+
+.ext-panel-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  min-height: 120px;
+}
