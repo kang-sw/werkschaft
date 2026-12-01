@@ -484,10 +484,14 @@
       "registered_at": "2026-12-01T10:16:03Z"
     },
     "261201-feat-ws-companion-3d-docked-background-scenes": {
-      "registered_at": "2026-12-01T13:44:01Z"
-    },
-    "261201-feat-ws-companion-rig-studio-v2-coauthor": {
-      "registered_at": "2026-12-01T13:43:54Z"
+      "registered_at": "2026-12-01T13:44:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T17:18:36Z"
+      }
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
       "registered_at": "2026-12-01T08:03:11Z"
