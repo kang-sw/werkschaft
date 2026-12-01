@@ -516,7 +516,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "track/0.55",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-01T03:08:20Z",
         "impl": {
           "branch": "impl/track/0.55/tag-clay-finch"
