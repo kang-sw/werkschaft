@@ -545,6 +545,9 @@
     "261201-epic-ws-go-multiplexed-holder-consolidation": {
       "registered_at": "2026-12-01T09:49:37Z"
     },
+    "261201-epic-ws-ssh-remote-workspace": {
+      "registered_at": "2026-12-01T10:16:03Z"
+    },
     "261201-feat-composer-large-text-attachment": {
       "registered_at": "2026-12-01T08:52:12Z",
       "lease": {
