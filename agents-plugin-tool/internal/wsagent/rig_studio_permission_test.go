@@ -82,6 +82,18 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 	}
 }
 
+func TestRigStudioRejectsRootedAndVolumePaths(t *testing.T) {
+	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
+	for _, p := range []string{"/work/gemini/SKILL.md", `\work\gemini\SKILL.md`, `\\server\share\file`, "C:outside", `C:\outside`} {
+		for _, tool := range []string{"Read", "Write"} {
+			raw := json.RawMessage(`{"file_path":` + quoteStudio(p) + `}`)
+			if companionApprovalAllows(rec, ApprovalRequest{Tool: tool, Input: raw}) {
+				t.Fatalf("%s %q allowed", tool, p)
+			}
+		}
+	}
+}
+
 func quoteStudio(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func TestRigStudioCapabilityGate(t *testing.T) {

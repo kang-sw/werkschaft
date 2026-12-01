@@ -71,6 +71,11 @@ func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
 	}
 	for _, target := range paths {
 		if !filepath.IsAbs(target) {
+			// Root-relative, UNC and drive-relative forms are not pack-relative on
+			// Windows (and not valid anywhere): joining would falsely confine them.
+			if rigStudioRootedOrVolume(target) {
+				return false
+			}
 			target = filepath.Join(rec.Root, target)
 		}
 		resolved, err := resolvePathWithMissingLeaf(target)
@@ -83,6 +88,15 @@ func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
 		}
 	}
 	return true
+}
+
+// rigStudioRootedOrVolume reports a non-absolute path that is root-relative
+// (`/x`, `\x`, UNC) or carries a volume or drive-letter prefix (`C:x`).
+func rigStudioRootedOrVolume(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || filepath.VolumeName(p) != "" {
+		return true
+	}
+	return len(p) >= 2 && p[1] == ':' && (p[0]|0x20) >= 'a' && (p[0]|0x20) <= 'z'
 }
 
 // Glob-style tools resolve their pattern below the inspected directory. A
