@@ -72,7 +72,7 @@ func TestIdleRetirementRetriesCleanupAndReleasesOwner(t *testing.T) {
 		if attempt == 2 {
 			allow.Store(true)
 		}
-		clock.Advance(time.Second)
+		clock.Advance(time.Duration(attempt) * time.Second)
 	}
 	wstestutil.WaitSignal(t, "idle cleanup recovered without Shutdown", ended)
 	if serveErr != nil || calls.Load() != 3 || clock.count() != 0 {

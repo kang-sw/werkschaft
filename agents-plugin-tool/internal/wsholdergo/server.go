@@ -41,6 +41,7 @@ type Service struct {
 	closeHolds      int
 	cleanupErr      error
 	idleRetirement  bool
+	cleanupRetry    time.Duration
 	closeAttempt    chan struct{}
 	shutdownDone    chan struct{}
 	shutdownResult  ShutdownResult
@@ -172,6 +173,9 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 }
 
 func (s *Service) resetIdleLocked() {
+	if s.state == "accepting" {
+		s.cleanupRetry = 0
+	}
 	if s.active == 0 && s.pending == 0 && s.state == "accepting" {
 		grace := s.opts.IdleGrace
 		if s.unconsumed > 0 {
@@ -270,7 +274,12 @@ func (s *Service) maybeCloseLocked() {
 				if s.timer != nil {
 					s.timer.Stop()
 				}
-				s.timer = s.opts.Clock.AfterFunc(time.Second, func() {
+				if s.cleanupRetry == 0 {
+					s.cleanupRetry = time.Second
+				} else {
+					s.cleanupRetry = min(2*s.cleanupRetry, 30*time.Second)
+				}
+				s.timer = s.opts.Clock.AfterFunc(s.cleanupRetry, func() {
 					s.mu.Lock()
 					defer s.mu.Unlock()
 					if gen == s.timerGeneration {
@@ -284,6 +293,7 @@ func (s *Service) maybeCloseLocked() {
 		s.closing = false
 		s.retired = true
 		s.cleanupErr = nil
+		s.cleanupRetry = 0
 		s.closeRetiredLocked()
 		s.mu.Unlock()
 	}()
@@ -479,6 +489,10 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 		return r, err
 	}
 	s.state = "draining"
+	// Explicit shutdown supersedes automatic idle retirement, including an
+	// in-flight cleanup whose failure continuation has not run yet.
+	s.idleRetirement = false
+	s.cleanupRetry = 0
 	s.timerGeneration++
 	if s.timer != nil {
 		s.timer.Stop()
