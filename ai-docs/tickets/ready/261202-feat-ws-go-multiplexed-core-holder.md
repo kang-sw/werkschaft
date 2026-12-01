@@ -552,6 +552,70 @@ hostile slow output consumers while siblings remain operable. Run affected
 package tests with `-race`. This phase does not connect production consumers
 or add discovery.
 
+### Result (4dacd2bd3) - 2026-12-02
+
+Implemented the isolated Core runtime/client in `internal/wsholdergo/` and
+the early `holder serve` CLI dispatch. Checkpoints `b4d9b4c7c`, `0c27f6bbd`,
+`32aa73671` and `4dacd2bd3` deliver all three pipe child kinds, frozen v1
+framing/authentication, bounded rings/metadata/stdin/control queues, fair
+per-child delivery, reservations and normalized spawn deduplication, attachment
+epochs, explicit environment/PATH resolution, replay/gaps/terminal retention,
+acknowledgement, targeted tree termination and partial shutdown. Constructors
+remain side-effect-free; client Close detaches. Production consumers remain
+on the unchanged Python implementation.
+
+Retirement is joined before successful shutdown replies; replies flush before
+connections close and the external owner handle is released. Failed tree
+cleanup retains active ownership and supports later retry/automatic completion.
+Unix groups isolate children; Linux adopted-descendant waits are scoped to the
+owned group after the single direct waiter. Windows creation uses restricted
+inherited handles and suspended creation, Job assignment before resume, and
+complete failure unwind. Job accounting is authoritative; completion-port
+messages are bounded hints. CLI grammar, grace defaults, PTY refusal and help
+are validated before side effects, independently of dashboard/MCP startup.
+
+verification:
+
+- Runtime delegate: `go test -race -count=1 ./internal/wsholdergo` passed
+  (9.038s), plus twenty deterministic lifecycle repetitions (4.576s).
+- Integrated final-source race run passed `internal/wsholdergo` (37.505s),
+  `internal/wsholder` (22.619s), `internal/execjob` (51.608s) and
+  `cmd/ws-mcp` (216.592s). The five-package command itself exited 1 because
+  two unchanged `wsagent` Codex startup-readiness fixtures missed their marker
+  deadlines; Phase 2 records the comparison and follow-up evidence accurately.
+- Native Linux arm64 container execution passed both lock wake/cancel cases,
+  local descriptor gating, multiplexed 64-exec fixture, explicit environment
+  and PATH, targeted stop and root-exit descendant cleanup. This was a static,
+  non-race test binary on the OrbStack Linux kernel, using container-local
+  temporary files; it was not the full Linux CLI suite.
+- `GOOS=windows go vet ./...` exited 0. Portable tests exercise the
+  production-shared suspended launch/Job, dropped Job notification, strict
+  service breakaway/ownership and overlapped lock cancellation unwind seams.
+- `go test -count=1 ./internal/wstestutil/...` passed (3.380s), with no new
+  raw sleep/wall-clock timer debt. Python suite: 73 tests, 2 Windows-only
+  skips, passed in 15.021s. Legacy Child A source and regression tests remain
+  unchanged.
+- Fresh independent `code-review-lite` audited all 47 changed files in
+  `b86090a8..eb3a3f89`: zero Critical/Important findings. Complete artifact:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/58188228-01-findings.md`.
+
+unresolved:
+
+- Minor review finding: after the direct Unix child is reaped, an empty PGID
+  could theoretically be reused under rapid PID wraparound before the final
+  group signal/probe (`child.go`, `process_unix.go`, `process_other_unix.go`).
+  Recorded without a further implementation pass under the allocated lite
+  review policy.
+- Native Windows `go test` is UNEXECUTED: office host `w5090` is offline,
+  using the explicitly settled fallback (06). Cross-vet and portable mocks
+  do not verify native Windows runtime ownership or readiness. Run the native
+  host suite before declaring Windows readiness or Child C production cutover.
+
+omitted: native Windows execution and heavy-AV measurements (offline host);
+full Linux CLI/race suite (native ownership subset only); deliberate Unix
+`setsid` escape containment and SIGKILL finalization (outside the OS contract).
+No verified-Windows, AV speedup or production-consumer performance claim.
+
 ### Phase 2: Race-free discovery, ensure, idle exit and generation recovery
 
 Depends on Phase 1's working server/client. Implement atomic discovery,
