@@ -242,3 +242,101 @@ runtime/daemon/session/ticket data, and untouched Tauri browser profile), signed
 runtime fetch, runtime fallback and shell capability bridge. Record evidence
 that develop fixes survive. Do not implement the dependent ticket's
 portable/DMG/AppImage/public launch expansion here.
+
+## Execution Checkpoint - 2026-12-01
+
+Phase 1 remains incomplete. Worker `nerd-reggae-kindness` stopped under the
+non-convergence rule (`blocked`, `next: retry`); no completed Result or closure
+is claimed. Retain implementation branch `impl/develop/oak-twins-cough` in
+`/Users/kang-sw/.ws-worktrees/devenv/arrogant-entrench-jaybird`.
+
+- Base: `c4dbfdc9808896243fd6bb41f1b9152fc48833c9`.
+- `4aa3ab98f` merges all seven Electron commits through `b9c6ec10d` into the
+  current develop tree. Both base and Electron tip remain ancestors; dashboard
+  source assembly retains develop-only fragments and adds capability/runtime
+  notices. Retired Rust daemon sources/tests were removed with the shell.
+- `043c7a245` checkpoints the active Electron daemon port: SemVer/build-time/
+  content selection, 45s/140s wait budgets, bounded late-winner retry, live
+  version-guarded daemon-only update pre-drain, executable mtime retention,
+  notification surrogate handling, and profile sentinel smoke coverage.
+  This is an unfinished checkpoint: runtime update apply integration still fails.
+- `4dab69d74` reconciles Electron build/release labels, canonical wsflow-derived
+  untagged build defaults, legacy feed/artifact identity, release warnings,
+  desktop docs and the old build-slot runner. Actual `scripts/dev.py`
+  delegation builds only the Go daemon; it remains daemon-only.
+- Explicit parent steer: do not bump runtime.json, plugin/marketplace manifests,
+  required_mcp ranges or the Go daemon version in this ticket. Version stamping
+  is release-only work owned by lead-ship. Build verification used the current
+  `0.54.1-dev` contract. No canonical version files were changed.
+
+Verification completed:
+
+- `GOOS=windows go vet ./...` from agents-plugin-tool: exit 0.
+- `node native/speech/build.cjs`: native macOS arm64 release addon built.
+- `/Users/kang-sw/.cargo/bin/cargo test --manifest-path native/speech/Cargo.toml --no-default-features`:
+  15 tests passed.
+- `go test ./cmd/ws-mcp ./internal/wsruntimeupdate`: passed after generating
+  embedded inputs with `python3 agents-plugin-tool/scripts/generate-package-assets.py`.
+  Initial cmd suite failure was an environment precondition (missing generated
+  inventory.json), not a code failure.
+- Focused daemon lifecycle/endpoint/notification command passed 54 tests before
+  the later endpoint/surrogate additions. The subsequent full npm runs exercised
+  the additions but did not pass as a suite.
+- `WERKSCHAFT_DAEMON_INPUT=/tmp/ws-electron-cutover/daemon npm run build:package -- --speech-addon native/speech/dist/darwin-arm64/werkschaft-speech.node`:
+  macOS package and updater archive built. An initial invocation used the wrong
+  variable (DAEMON_ROOT instead of DAEMON_INPUT); the corrected invocation passed.
+- `node scripts/smoke-electron.cjs --app target/electron-darwin-arm64/Werkschaft.app --expect-feature speech.v1 --keep-temp`:
+  real packaged Electron 45.3.2 reached the daemon, frozen capability bridge and
+  native speech were present, genuine/tampered update checks passed, and
+  legacyDataIntact was true. Evidence directory:
+  `/private/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/werkschaft-smoke-QA4cEq`.
+  Shell SIGTERM timed out and smoke used SIGKILL; no leftover processes remained.
+  The package predates the final runtime-manager correction and release leaf;
+  rebuild/re-smoke the final integrated tree after the retry.
+- `node scripts/runtime-manifest-e2e.cjs --ws-mcp /tmp/ws-electron-cutover/ws-mcp`:
+  signed runtime install, marker binding, shell acceptance, present/up-to-date
+  reuse and tampered-signature refusal passed.
+- Release leaf inspected full outputs: Go wsrsrc passed; 51 Node packaging/
+  release tests passed; Python rebuild 48 tests and build-slot 5 tests passed;
+  all five workflow YAML files parsed; git diff --check passed.
+
+Retry blocker:
+
+`npm test` from agents-plugin-tool/desktop failed twice at
+`test/runtime-manager.test.cjs:223`, “an apply whose daemon still reports the old
+prerelease is quarantined”. Expected diagnostic:
+`reports version 0.55.1-canary.1`; actual: the generic OLDER_ATTACHED refusal.
+The attempted correction in applyPending uses `result.attempted`, but
+RuntimeManager._finish's returned public result drops that field
+(`electron/runtime-manager.cjs`, search `async _finish` and its return).
+Carry attempt provenance through the connection boundary, preserving
+quarantine/rollback behavior, then rerun the contract and integrated suite.
+Do not weaken the test to accept a failed runtime apply.
+
+Additional evidence and remaining work:
+
+- Read-only installer audit inspected all 12 stable tags v0.51.0 through
+  v0.54.2 and exact upstream tauri-cli-v2.12.4 templates. Principal product/
+  binary/manufacturer/bundle identities, default directories and UpgradeCode
+  derivation match the new bridge/WiX sources. Published installer binaries
+  and live Windows upgrades were not inspected; Windows native execution was
+  substituted per the assigned host constraint.
+- Source differences to resolve or explicitly assess during retry: WiX only
+  searches the named InstallDir registry value (legacy also searched the default
+  value for format switching); NSIS bridge recreates uninstall metadata without
+  legacy MainBinaryName; MSI Start Menu shortcut moved out of the legacy product
+  subfolder. Source evidence: tagged desktop/scripts/package.cjs and upstream
+  tauri-cli-v2.12.4 windows/nsis/installer.nsi and windows/msi/main.wxs.
+- Staged executable data is a type-5 blob. Runtime staging adds one source stat
+  and one utimes per copied binary; no interactive state-store writes were added.
+  A Windows antivirus syscall trace was not available.
+- Broad Go dashboard/all-package runs had not completed at the protocol stop;
+  do not infer a pass. Independent lite review, final integrated verification,
+  Phase 1 Result and ticket closure remain undone.
+- Portable/DMG/AppImage/public-launch expansion remains out of scope.
+- Dogfood surprise: ws transport temporarily lost the local daemon connection;
+  it recovered without credential changes. One earlier completed exec output was
+  later unavailable by id after reconnection.
+
+omitted: Independent review, completed Result and closure are deferred to retry;
+native Windows launch/installer execution uses the authorized substitute checks.
