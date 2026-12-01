@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
@@ -544,7 +545,7 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 	mustWrite(t, root, filepath.Join("ai-docs", "_review.local.md"), "## Checkpoint Nudge\nmerges: 2\nlines: 5000\nexclude: generated/**\n")
 
 	wantAdvisory := fmt.Sprintf(
-		"review watermark is 2 merges, 2 net lines behind main (thresholds: 2 merges / 5000 lines); consider running a sweep (lead-review range: %s..main).",
+		"review watermark is 2 merges, 2 net lines behind main (thresholds: 2 merges / 5000 lines); git.merge into the review track is refused; run a sweep (lead-review range: %s..main).",
 		frontierHead,
 	)
 
@@ -602,6 +603,45 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 	} {
 		if strings.Contains(body, "review watermark is") {
 			t.Fatalf("%s should stay quiet once threshold is raised above 2 merges:\n%s", name, body)
+		}
+	}
+}
+
+func TestReviewWatermarkNudgeEffectiveModes(t *testing.T) {
+	root := t.TempDir()
+	reviewNudgeTestRepo(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+	if err := wsreview.Append(root, wsreview.Entry{Base: head, Head: head, Verdict: wsreview.VerdictPass}); err != nil {
+		t.Fatal(err)
+	}
+	reviewNudgeMergeCommit(t, root, "main", "feature", "pkg/test.txt", "text\n")
+	mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 99\n")
+	s := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemReviewWatermarkMerges, "1", wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"off", "nudge", "require"} {
+		if err := resolver.Set(wsconfig.ItemReviewWatermarkMode, mode, wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {
+			t.Fatal(err)
+		}
+		text := s.reviewWatermarkNudge(root, key)
+		switch mode {
+		case "off":
+			if text != "" {
+				t.Fatalf("off=%s", text)
+			}
+		case "nudge":
+			if !strings.Contains(text, "consider running a sweep") {
+				t.Fatalf("nudge=%s", text)
+			}
+		case "require":
+			if !strings.Contains(text, "git.merge into the review track is refused") {
+				t.Fatalf("require=%s", text)
+			}
 		}
 	}
 }

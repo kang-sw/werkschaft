@@ -37,13 +37,13 @@ var localOnlyGitEnv = []string{
 //     unresolved merge base gives no advisory.
 //  4. Read `## Checkpoint Nudge` from ai-docs/_review.local.md:
 //     - Legacy-only override (`staleness: N commits` with no valid `merges:`
-//       or `lines:`): count all-ancestry commits over `<base>..<track>` and
-//       fire once at `min(N, SizeThresholdCommits)`.
+//     or `lines:`): count all-ancestry commits over `<base>..<track>` and
+//     fire once at `min(N, SizeThresholdCommits)`.
 //     - Metric mode (default, or any valid `merges:` / `lines:`): count
-//       eligible first-parent merges on `<track>` outside `<base>`'s reachable
-//       ancestry and net changed text lines over `<base>..<track>`, both
-//       excluding `ai-docs/` and configured generated-path pathspecs, and emit
-//       one advisory once either threshold is reached.
+//     eligible first-parent merges on `<track>` outside `<base>`'s reachable
+//     ancestry and net changed text lines over `<base>..<track>`, both
+//     excluding `ai-docs/` and configured generated-path pathspecs, and emit
+//     one advisory once either threshold is reached.
 func CheckpointNudge(ctx context.Context, root string) string {
 	return CheckpointNudgeWith(ctx, wsgit.ExecRunner{}, root)
 }
@@ -51,6 +51,14 @@ func CheckpointNudge(ctx context.Context, root string) string {
 // CheckpointNudgeWith is CheckpointNudge running git through runner (a
 // hosted server's runner carries its caller's environment).
 func CheckpointNudgeWith(ctx context.Context, runner wsgit.Runner, root string) string {
+	return CheckpointNudgeWithPolicy(ctx, runner, root, ResolveCheckpointPolicy(root, nil))
+}
+
+// CheckpointNudgeWithPolicy renders the session's effective policy.
+func CheckpointNudgeWithPolicy(ctx context.Context, runner wsgit.Runner, root string, policy CheckpointPolicy) string {
+	if policy.Mode == WatermarkOff {
+		return ""
+	}
 	entry, found, err := Frontier(root)
 	if err != nil {
 		return ""
@@ -60,7 +68,11 @@ func CheckpointNudgeWith(ctx context.Context, runner wsgit.Runner, root string) 
 	}
 
 	// The status helper owns the composition; the advisory is its text.
-	return checkpointStatusFound(ctx, localOnlyGitRunner(runner), root, entry).NudgeText
+	track, err := ResolveTrackWith(ctx, localOnlyGitRunner(runner), root)
+	if err != nil {
+		return ""
+	}
+	return CheckpointStatusAt(ctx, runner, root, entry, track, track, policy).NudgeText
 }
 
 func localOnlyGitRunner(runner wsgit.Runner) wsgit.Runner {

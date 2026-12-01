@@ -181,7 +181,24 @@ naming a model.
   operation or read-only diagnosis → native Git.
 - Branch integration (impl → parent, epic → review track) is lead-owned,
   through `{{.McpNamespace}}/git.merge`. Apply the project's release gate at
-  its boundary.
+  its boundary. `review.watermark_mode` defaults to `require`: an
+  over-threshold watermark instruction must be resolved before merging into
+  the review track. `nudge` keeps advisory-only behavior; `off` is silent.
+  A `review_watermark` refusal uses the ledger committed at the inspected
+  track tip. Resolve it by one of these routes:
+  - Run `{{.SkillNamespace}}:lead-review` over the reported range, commit
+    its ledger stamp on the track, then retry.
+  - Judge the reported counts, thresholds, frontier, and track together with
+    the diff's size and context; when a fresh start is appropriate, propose
+    a debt reset to the user. Explain that it accepts the range unreviewed,
+    including for the release gate. On approval, call
+    `{{.McpNamespace}}/review.stamp(base: <frontier>, head: <track tip>,
+    verdict: "bootstrap", ref: "debt-reset")`, commit the ledger stamp on
+    the track, then retry.
+  - Only with explicit user approval for this one merge, retry with
+    `watermark_override: true`, their reason in `reason`, and the refusal's
+    `source_oid` / `target_oid` in `expected_source_oid` /
+    `expected_target_oid`.
 - Root `HEAD` is on an `impl/*` branch → it is the worker's until the lead
   restores it (the occupied-root banner names the parent branch); a commit or
   ticket move there lands on the worker's branch. Housekeeping meanwhile:
@@ -237,7 +254,11 @@ Only when the user asks (the housekeeping worktree above excepted):
   branch adds on top of those merges, name interactions, and delegate their
   resolution. Use applicable target and pairwise overlap hints to focus
   semantic checks and tests. Resolve a conflicted target or checkout ownership
-  blocker before the next target write.
+  blocker before the next target write. The watermark gate counts the
+  track tip before each merge: an earlier landing can reach the threshold
+  and stop a clean wave partway. On `review_watermark`, stop the wave and
+  take a branch-integration recovery route above before continuing; do not
+  replan around the refusal.
 - When a wave lands, replan the remaining branches against the real target.
   Land each new clean wave and replan until the wave is empty. Delegate
   conflict clusters through `{{.SkillNamespace}}:lead-delegate`. Run clusters

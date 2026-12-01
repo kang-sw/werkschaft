@@ -61,14 +61,14 @@ func ticketReviewPathTools() []map[string]any {
 		},
 		{
 			"name":        "review.stamp",
-			"description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap; ref (a routed ticket stem) is required when verdict is block.",
+			"description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap; ref is required when verdict is block. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"base":    stringProperty("Reviewed range's base commit (SHA-shaped)."),
 					"head":    stringProperty("Reviewed range's head commit (SHA-shaped)."),
 					"verdict": stringProperty("One of: pass, concern, block, routed, bootstrap."),
-					"ref":     stringProperty("Routed ticket stem. Required when verdict is block; optional otherwise."),
+					"ref":     stringProperty("Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; optional otherwise."),
 				},
 				"required": []string{"base", "head", "verdict"},
 			},
