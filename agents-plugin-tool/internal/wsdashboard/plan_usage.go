@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wspricingcache"
 )
 
 const planUsageCache = "plan-usage.json"
@@ -69,6 +70,7 @@ type planUsageStore struct {
 	explicitHome string
 	accountSlots *wscred.AccountSlotRegistry
 	meta         *wsmeta.Store
+	pricing      *wspricingcache.Manager
 	getenv       func(string) string
 	claude, gpt planUsageEntry
 	lastQuery   time.Time
