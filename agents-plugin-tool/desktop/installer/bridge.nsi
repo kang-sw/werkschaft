@@ -328,6 +328,7 @@ Section "Install"
   ; Overwrite Tauri's uninstall entry under the same key.
   DeleteRegKey HKCU "${UNINSTKEY}"
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\resources\app\icons\icon.ico$\""
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"

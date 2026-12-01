@@ -121,6 +121,7 @@ test('uninstall entry: overwrites the Tauri HKCU key with the Werkschaft values'
   const install = section('Section "Install"', 'SectionEnd');
   assert.ok(install.includes('DeleteRegKey HKCU "${UNINSTKEY}"'));
   for (const [name, value] of [
+    ['MainBinaryName', '"${MAINBINARYNAME}"'],
     ['DisplayName', '"${PRODUCTNAME}"'],
     ['DisplayVersion', '"${VERSION}"'],
     ['InstallLocation', '"$INSTDIR"'],

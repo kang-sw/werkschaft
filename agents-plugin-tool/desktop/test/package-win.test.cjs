@@ -220,3 +220,33 @@ test('MSI and NSIS markers land where detectBundleType reads them', () => {
   assert.equal(detectBundleType({ platform: 'win32', execPath: 'C:\\Users\\u\\AppData\\Local\\Werkschaft\\werkschaft-desktop.exe', fs: fake }), 'nsis');
   assert.equal(win.EXE, 'werkschaft-desktop.exe');
 });
+
+test('MSI: legacy directory lookup falls back to NSIS and prefers the named MSI value', () => {
+  const property = /<Property Id="INSTALLDIR">([\s\S]*?)<\/Property>/.exec(WXS_CODE)[1];
+  const searches = [...property.matchAll(/<RegistrySearch\b([^>]+)\/>/g)].map(([, attributes]) =>
+    Object.fromEntries([...attributes.matchAll(/(\w+)="([^"]*)"/g)].map(([, key, value]) => [key, value])));
+  assert.equal(searches.length, 2);
+  assert.deepEqual(searches.map(search => search.Name || ''), ['', 'InstallDir']);
+  for (const search of searches) {
+    assert.equal(search.Root, 'HKCU');
+    assert.equal(search.Key, 'Software\\$(var.Manufacturer)\\$(var.ProductName)');
+    assert.equal(search.Type, 'raw');
+  }
+  // Model AppSearch's last-successful-match behavior using the source order.
+  const resolve = (registry) => searches.reduce((dir, search) =>
+    registry[search.Name || ''] || dir, 'C:\\Program Files\\Werkschaft');
+  assert.equal(resolve({}), 'C:\\Program Files\\Werkschaft');
+  assert.equal(resolve({ '': 'D:\\NSIS' }), 'D:\\NSIS');
+  assert.equal(resolve({ InstallDir: 'E:\\MSI' }), 'E:\\MSI');
+  assert.equal(resolve({ '': 'D:\\NSIS', InstallDir: 'E:\\MSI' }), 'E:\\MSI');
+});
+
+test('MSI: legacy product Start Menu folder owns its shortcut and uninstall cleanup', () => {
+  assert.match(WXS_CODE, /<Directory Id="ProgramMenuFolder">\s*<Directory Id="ApplicationProgramsFolder" Name="\$\(var\.ProductName\)" \/>\s*<\/Directory>/);
+  const folder = /<DirectoryRef Id="ApplicationProgramsFolder">([\s\S]*?)<\/DirectoryRef>/.exec(WXS_CODE)[1];
+  assert.match(folder, /<Component Id="ApplicationShortcut"/);
+  assert.match(folder, /<Shortcut Id="ApplicationStartMenuShortcut"/);
+  assert.match(folder, /<RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" \/>/);
+  assert.doesNotMatch(WXS_CODE, /<DirectoryRef Id="ProgramMenuFolder">/);
+  assert.equal((WXS_CODE.match(/<RemoveFolder /g) || []).length, 1);
+});
