@@ -598,7 +598,7 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 			},
 			Keys:          &spyRevisionKeyStore{},
 			LeadKeys:      &fakeLeadKeys{},
-			Holders:       newFakeHolders(),
+			Holders:       newFakeHolders(t),
 			RestoreBundle: func(_, _, wsKey string, cause RestoreCause, _ []AgentChild) (string, error) {
 				return "<ws-restore cause=\"" + string(cause) + "\">" + wsKey + "</ws-restore>", nil
 			},

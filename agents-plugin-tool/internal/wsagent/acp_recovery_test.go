@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestACPDeadSessionRPC(t *testing.T) {
@@ -111,10 +112,12 @@ func waitDeadACPReplacement(t *testing.T, h *leadHarness, id, old string) string
 					state <- "conversation loop ended"
 				}
 			}()
+			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, time.Second)))
+			defer timer.Stop()
 			select {
 			case snapshot := <-state:
 				t.Logf("loop state: %s", snapshot)
-			case <-time.After(time.Second):
+			case <-timer.C:
 				t.Log("loop state unavailable: conversation request did not finish within 1s")
 			}
 		} else {

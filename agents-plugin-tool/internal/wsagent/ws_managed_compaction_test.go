@@ -199,7 +199,7 @@ func newWSCompactTestRunner(t *testing.T, root, backendName, leadMode string, re
 		Config:        cfgOpts,
 		Keys:          &fakeKeys{},
 		LeadKeys:      keys,
-		Holders:       newFakeHolders(),
+		Holders:       newFakeHolders(t),
 		Log:           os.Stderr,
 		RestoreBundle: restoreBundle,
 		Backends:      map[string]BackendRegistration{backendName: reg},
@@ -701,7 +701,7 @@ func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
 			Config:   cfgOpts,
 			Keys:     &fakeKeys{},
 			LeadKeys: &fakeLeadKeys{},
-			Holders:  newFakeHolders(),
+			Holders:  newFakeHolders(t),
 			Log:      os.Stderr,
 			Now:      func() time.Time { return now },
 			Timer: func(time.Duration) (<-chan time.Time, func()) {
