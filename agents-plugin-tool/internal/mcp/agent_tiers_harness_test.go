@@ -52,7 +52,7 @@ func TestHostedAgyAgentTiersUsesDescriptorHarness(t *testing.T) {
 // the agy lead's own request, verified on its agy record, and succeeds. The
 // runner is a fake; the wsagent tests cover the real resolution
 // (TestAgyLeadSpawnsAgyWorkersOnEveryRoute,
-// TestAgyCrossHarnessCallersAreRefusedOnEveryRoute).
+// TestAgyCrossHarnessCallersSpawnOnEveryRoute).
 func TestHostedAgyLeadSpawnsACodexWorker(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	// The connection reads its agy descriptor (sanitized tool names) through

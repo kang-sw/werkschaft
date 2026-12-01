@@ -1130,7 +1130,7 @@
   "js.jank.subtitle.zero": "Passiver Monitor aktiv · Schwelle {0}ms · 0 Hänger erfasst",
   "js.jank.title": "UI-Hänger-Rekorder",
   "js.label.fail": "Umbenennen nicht möglich: {0}",
-  "js.lead.agy.terms": "Die Nutzung von agy über eine Drittanbieter-App wie ws kann zur Sperrung Ihres Antigravity-Kontos führen: Die Bedingungen von Google unterstützen Antigravity in anderer Software nicht.",
+  "js.lead.agy.terms": "Klausel 6 der Antigravity-Bedingungen erlaubt unterstützte ACP-Anbindungen und von anderen Harnesses aufgerufene Worker mit der unveränderten offiziellen agy-Laufzeit. Das Extrahieren von Zugangsdaten, das Umgehen der Laufzeit, ihre Nutzung als reiner Modell-Proxy und das Teilen von Nutzungsrechten sind untersagt.",
   "js.lead.archive": "Archivieren",
   "js.lead.archive.note": "Blendet sie in der Leiste aus. Mails wecken sie nicht; sie werden nach dem Zurückholen zugestellt.",
   "js.lead.close": "Schließen",

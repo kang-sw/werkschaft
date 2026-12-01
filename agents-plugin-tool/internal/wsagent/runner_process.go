@@ -240,6 +240,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 	}
 	spec := StartSpec{
+		DaemonVersion:    c.r.opts.DaemonVersion,
 		Root:             rec.Root,
 		Dir:              c.dir,
 		Profile:          def,

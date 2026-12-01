@@ -39,6 +39,8 @@ type registrationBackend interface {
 
 // StartSpec is what a backend launches a process from.
 type StartSpec struct {
+	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.
+	DaemonVersion string
 	// Root is the conversation's working root: the child's working
 	// directory, and the root relative profile paths resolve against.
 	Root string

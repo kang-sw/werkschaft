@@ -477,7 +477,7 @@ func TestAgyModelWaitInBandFailureContinuesHostedLeadTurn(t *testing.T) {
 		t.Fatal("silence watchdog must be off by default")
 	}
 	h, f := newAgyLeadHarness(t)
-	if reg := h.opts.Backends[BackendAgy]; reg.crossHarnessRefusal != agyCrossHarnessRefusal {
+	if reg := h.opts.Backends[BackendAgy]; reg.crossHarnessRefusal != "" {
 		t.Fatalf("fixture is not the shipped cross-harness posture: %+v", reg)
 	}
 	timers := &leverTimers{}

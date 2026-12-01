@@ -267,12 +267,9 @@ func TestDashboardTierRoutingViewFlagsProjectOverride(t *testing.T) {
 	}
 }
 
-// With the daemon's own agy registration, an agy route depends on the
-// view's simulated caller: the same route that ends on agy has its binding
-// in an agy preview and shows the cross-harness refusal in a Claude one (on
-// an agy caller's fallthrough too, for a Claude caller it is not); the view
-// runs no probe and the other harnesses are unaffected.
-func TestDashboardTierRoutingViewAgyRouteDependsOnTheCaller(t *testing.T) {
+// The same supported ACP route is available from both Claude and AgY
+// previews; availability still reflects installed backends without probing.
+func TestDashboardTierRoutingViewAgyRouteAllowsEveryCaller(t *testing.T) {
 	rsrc, opts := dashboardTierFixture(t)
 	regs := wsagent.BuiltinBackendRegistrations()
 	agy := regs[wsagent.BackendAgy]
@@ -280,7 +277,7 @@ func TestDashboardTierRoutingViewAgyRouteDependsOnTheCaller(t *testing.T) {
 	agy.Backend = &lifecycleBackend{}
 	regs[wsagent.BackendAgy] = agy
 	runner := wsagent.NewRunner(wsagent.Options{Backends: regs})
-	const reason = `harness "agy" accepts workers only from an agy session: Antigravity's consumer terms do not support running agy under another agent`
+	const reason = ""
 	if got := runner.SpawnableHarness(wsagent.BackendClaude, wsagent.BackendAgy); got != reason {
 		t.Fatalf("agy reason for a Claude caller = %q", got)
 	}
@@ -293,7 +290,7 @@ func TestDashboardTierRoutingViewAgyRouteDependsOnTheCaller(t *testing.T) {
 		t.Fatalf("draft error: %s", view.Error)
 	}
 	r := tierViewRoute(t, tierViewNode(t, view, "review"), "large")
-	if r.Trace != "review:large -> agy.large" || r.Unavailable != reason || r.BindingError != reason || r.Model != "" {
+	if r.Trace != "review:large -> agy.large" || r.Unavailable != reason || r.BindingError != reason || r.Model == "" {
 		t.Fatalf("review:large in a Claude preview = %+v", r)
 	}
 	if view.Unavailable["agy"] != reason {

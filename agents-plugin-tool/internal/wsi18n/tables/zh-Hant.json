@@ -1130,7 +1130,7 @@
   "js.jank.subtitle.zero": "被動監控執行中 · 閾值 {0}ms · 已記錄 0 次卡頓",
   "js.jank.title": "UI 卡頓記錄器",
   "js.label.fail": "無法重新命名：{0}",
-  "js.lead.agy.terms": "透過 ws 等第三方應用程式使用 agy 可能導致你的 Antigravity 帳戶遭停權：Google 的條款不支援在其他軟體中使用 Antigravity。",
+  "js.lead.agy.terms": "Antigravity 條款第 6 條允許透過受支援的 ACP 介面封裝未經修改的官方 agy 執行環境，以及從其他框架呼叫工作代理。禁止擷取憑證、繞過執行環境、將其用作原始模型代理或共用使用權益。",
   "js.lead.archive": "封存",
   "js.lead.archive.note": "從側欄隱藏。郵件不會喚醒它；取消封存後投遞郵件。",
   "js.lead.close": "關閉",

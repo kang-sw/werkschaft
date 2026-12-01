@@ -21,10 +21,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
-// agyCallerRefusal is the shipped agy registration's cross-harness refusal
-// (261122-feat-ws-agy-same-harness-workers, Decision 8).
-const agyCallerRefusal = `harness "agy" accepts workers only from an agy session: Antigravity's consumer terms do not support running agy under another agent`
-
 // callerBindingFixture is a daemon runner over the shipped registrations
 // (each process start captured by a fake, so no harness binary runs) with
 // an agy lead and an agy-spawned agy worker loaded from their records, and
@@ -159,16 +155,9 @@ func agentTiersOf(t *testing.T, server *mcp.Server, args map[string]any) wsagent
 	return tiers
 }
 
-// TestAgyAdmissionTrustsOnlyTheAuthenticatedBinding goes through the
-// proxy host's Accept, where a token-resolved hello's conversation becomes
-// the server's binding and the runner its memory-only caller check:
-//
-//   - a launcher connection whose hosted-session variables, registration
-//     row, harness PID, and on-disk record all name the agy lead, but which
-//     no session token binds, is refused agy workers (agent.tiers and
-//     agent.spawn);
-//   - a connection bound to the agy lead's conversation is offered them.
-func TestAgyAdmissionTrustsOnlyTheAuthenticatedBinding(t *testing.T) {
+// Backend hints do not authenticate provenance, but supported AgY ACP workers
+// can be launched by both unbound and authenticated caller connections.
+func TestAgyAdmissionAllowsWorkersWithoutBackendBinding(t *testing.T) {
 	f := newCallerBindingFixture(t)
 	row := filepath.Join(t.TempDir(), "registration.json")
 	raw, err := json.Marshal(wsdashboard.Registration{HostPID: os.Getpid()})
@@ -189,18 +178,21 @@ func TestAgyAdmissionTrustsOnlyTheAuthenticatedBinding(t *testing.T) {
 		// Precondition: the variables make it the agy lead's hosted
 		// connection (an omitted session_key is filled in with its key).
 		tiers := agentTiersOf(t, server, map[string]any{})
-		if tiers.Harness != wsagent.BackendAgy || len(tiers.Native) != 0 || !slices.Contains(tiers.Unavailable, "agy: "+agyCallerRefusal) {
+		if tiers.Harness != wsagent.BackendAgy || len(tiers.Native) != 4 || slices.ContainsFunc(tiers.Unavailable, func(e string) bool { return strings.HasPrefix(e, "agy:") }) {
 			t.Fatalf("harness %q, native %+v, unavailable %v", tiers.Harness, tiers.Native, tiers.Unavailable)
 		}
 		for _, tier := range []string{"agy.small", "small"} {
-			if text := bindingToolText(t, server, "agent.spawn", map[string]any{"prompt": "x", "tier": tier, "authority": "read-only"}); !strings.Contains(text, agyCallerRefusal) {
+			if text := bindingToolText(t, server, "agent.spawn", map[string]any{"prompt": "x", "tier": tier, "authority": "read-only"}); !strings.Contains(text, "id:") {
 				t.Fatalf("agent.spawn %s = %s", tier, text)
 			}
 		}
 		select {
 		case spec := <-f.starts:
-			t.Fatalf("a refused spawn started %+v", spec)
-		default:
+			if spec.Profile.Backend != wsagent.BackendAgy {
+				t.Fatalf("worker spec: %+v", spec)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("cross-harness agy worker did not start")
 		}
 	})
 
@@ -214,14 +206,10 @@ func TestAgyAdmissionTrustsOnlyTheAuthenticatedBinding(t *testing.T) {
 	})
 }
 
-// TestForwardingWorkerRoutedBindingRefusesCrossHarnessAgy: a spawned
-// worker's connection forwards agent.* over its capability token, so the
-// proxy host gives it no runner handle; config.resolve_agent still checks
-// the authenticated caller against the runner's memory. A Claude worker
-// (authenticated by the capability token the runner issued it) is refused
-// an agy-ending tier and keeps its Claude tier; an agy worker (bound to its
-// conversation) resolves the agy tier.
-func TestForwardingWorkerRoutedBindingRefusesCrossHarnessAgy(t *testing.T) {
+// Forwarding connections retain their authenticated backend provenance while
+// config.resolve_agent allows an AgY binding for every caller backend. Resolving
+// a binding is read-only; capability checks still guard forwarded execution.
+func TestForwardingWorkerRoutedBindingAllowsCrossHarnessAgy(t *testing.T) {
 	f := newCallerBindingFixture(t)
 	// The agy lead, on its bound connection, spawns a Claude worker.
 	lead := f.hello
@@ -245,7 +233,7 @@ func TestForwardingWorkerRoutedBindingRefusesCrossHarnessAgy(t *testing.T) {
 	forwarding := map[string]string{wsagent.EnvPiToken: token, wsagent.EnvPiEndpoint: f.daemon}
 
 	claude := f.accept(t, f.helloWith(forwarding))
-	if text := resolve(claude, f.workerKey, "agy.small"); !strings.Contains(text, agyCallerRefusal) {
+	if text := resolve(claude, f.workerKey, "agy.small"); !strings.Contains(text, `"backend":"agy"`) {
 		t.Fatalf("a Claude worker's agy tier = %s", text)
 	}
 	if text := resolve(claude, f.workerKey, "claude.small"); strings.Contains(text, "accepts workers only") || !strings.Contains(text, `"backend":"claude"`) {
@@ -253,7 +241,7 @@ func TestForwardingWorkerRoutedBindingRefusesCrossHarnessAgy(t *testing.T) {
 	}
 	// A token the runner never issued authenticates nothing.
 	stranger := f.accept(t, f.helloWith(map[string]string{wsagent.EnvPiToken: "not-issued", wsagent.EnvPiEndpoint: f.daemon}))
-	if text := resolve(stranger, f.workerKey, "agy.small"); !strings.Contains(text, agyCallerRefusal) {
+	if text := resolve(stranger, f.workerKey, "agy.small"); !strings.Contains(text, `"backend":"agy"`) {
 		t.Fatalf("an unissued token's agy tier = %s", text)
 	}
 
