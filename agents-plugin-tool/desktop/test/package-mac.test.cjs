@@ -125,7 +125,7 @@ function fakeDaemon(t) {
   });
 }
 
-test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon, addon and bundle-type', (t) => {
+test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon, addon and bundle-type', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, (t) => {
   const root = tmp(t);
   const dist = fakeElectronDist(path.join(root, 'dist'));
   const work = path.join(root, 'work');
@@ -216,11 +216,13 @@ test('verifyMacArchive: accepts one Werkschaft.app with the right plist, marker,
   assert.equal(result.version, '0.55.0');
   assert.equal(result.evaluation, false);
   assert.equal(MAX_ARCHIVE_BYTES, 256 * 1024 * 1024);
-  // The updater's own extractor and validation accept the same archive.
-  const out = path.join(dir, 'x');
-  fs.mkdirSync(out);
-  await extractTarGz(fs.readFileSync(good), out, { topLevel: 'Werkschaft.app' });
-  await validateMacApp(path.join(out, 'Werkschaft.app'));
+  // Header/plist verification above runs on every host; extraction needs POSIX modes.
+  await t.test('the updater extracts and validates the same archive', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async () => {
+    const out = path.join(dir, 'x');
+    fs.mkdirSync(out);
+    await extractTarGz(fs.readFileSync(good), out, { topLevel: 'Werkschaft.app' });
+    await validateMacApp(path.join(out, 'Werkschaft.app'));
+  });
 });
 
 test('verifyMacArchive: rejects an extra top-level entry, a wrong executable, an oversized archive, a wrong marker', async (t) => {

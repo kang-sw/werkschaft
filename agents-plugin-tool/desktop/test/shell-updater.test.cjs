@@ -293,7 +293,7 @@ test('menu: up to date, download then restart, and busy', async (t) => {
   assert.equal(later.record.spawns.length, 0);
 });
 
-test('macOS restart swaps the bundle and relaunches through the injected hook', async (t) => {
+test('macOS restart swaps the bundle and relaunches through the injected hook', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const bundle = path.join(root, 'Apps', 'Werkschaft.app');
   fs.mkdirSync(path.join(bundle, 'Contents/MacOS'), { recursive: true });

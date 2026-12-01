@@ -6,7 +6,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { extractTarGz } = require('../electron/tar-reader.cjs');
+const { extractTarGz, SafeExtractor } = require('../electron/tar-reader.cjs');
 const { tar, targz, appEntries } = require('./update-fixtures.cjs');
 
 function tmp(t) {
@@ -17,7 +17,7 @@ function tmp(t) {
 
 const extract = (bytes, root) => extractTarGz(bytes, root, { topLevel: 'Werkschaft.app' });
 
-test('extracts a bundle layout with modes and in-bundle symlinks', async (t) => {
+test('extracts a bundle layout with modes and in-bundle symlinks', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const result = await extract(targz(appEntries()), root);
   assert.equal(result.entries, 8);
@@ -34,8 +34,8 @@ test('refuses escaping, absolute, foreign top-level, special and through-link en
     'dot-dot': [{ name: 'Werkschaft.app/../evil', data: 'x' }],
     'leading dot-dot': [{ name: '../evil', data: 'x' }],
     absolute: [{ name: '/tmp/evil', data: 'x' }],
-    'extra top-level': [...appEntries(), { name: 'Other.app/x', data: 'x' }],
-    'extra top-level file': [{ name: 'README', data: 'x' }, ...appEntries()],
+    'extra top-level': [{ name: 'Werkschaft.app/x', data: 'x' }, { name: 'Other.app/x', data: 'x' }],
+    'extra top-level file': [{ name: 'README', data: 'x' }],
     'symlink escape': [{ name: 'Werkschaft.app/', type: 'dir' }, { name: 'Werkschaft.app/link', type: 'symlink', linkname: '../../etc' }],
     'symlink to bundle sibling': [{ name: 'Werkschaft.app/Contents/link', type: 'symlink', linkname: '../../Other.app' }],
     'absolute symlink': [{ name: 'Werkschaft.app/link', type: 'symlink', linkname: '/etc/passwd' }],
@@ -48,9 +48,12 @@ test('refuses escaping, absolute, foreign top-level, special and through-link en
     empty: [],
   };
   for (const [label, entries] of Object.entries(cases)) {
-    const root = tmp(t);
-    await assert.rejects(extract(targz(entries), root), (error) => error.code === 'EBADARCHIVE' || error.code === 'EEXIST', label);
-    assert.equal(fs.existsSync(path.join(path.dirname(root), 'evil')), false, label);
+    await t.test(label, { skip: process.platform === 'win32' && ['write through link', 'replace a link'].includes(label) &&
+      'requires unprivileged POSIX symlinks; link traversal and replacement also have portable fake coverage' }, async () => {
+      const root = tmp(t);
+      await assert.rejects(extract(targz(entries), root), (error) => error.code === 'EBADARCHIVE' || error.code === 'EEXIST', label);
+      assert.equal(fs.existsSync(path.join(path.dirname(root), 'evil')), false, label);
+    });
   }
 });
 
@@ -87,4 +90,28 @@ test('reads an archive made by the system tar', { skip: process.platform !== 'da
   await extract(fs.readFileSync(archive), root);
   assert.equal(fs.statSync(path.join(root, 'Werkschaft.app/Contents/MacOS/Werkschaft')).mode & 0o777, 0o755);
   assert.equal(fs.readlinkSync(path.join(root, 'Werkschaft.app/Contents/alias')), 'MacOS/Werkschaft');
+});
+
+// Emulate Windows allowing open('wx') over a dangling symlink. No symlink
+// privilege or POSIX mode support is needed to exercise the safety decision.
+test('link traversal and replacement are refused before opening a file on every host', async () => {
+  const names = ['Werkschaft.app/link', 'Werkschaft.app/link/file'];
+  if (process.platform === 'win32') names.push('Werkschaft.app/LINK');
+  for (const name of names) {
+    const nodes = new Map();
+    let opens = 0;
+    const fsp = {
+      lstat: async file => {
+        if (!nodes.has(file)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        return { isDirectory: () => nodes.get(file) === 'dir' };
+      },
+      mkdir: async file => nodes.set(file, 'dir'),
+      symlink: async (link, file) => nodes.set(file, 'link'),
+      open: async () => { opens++; return { writeFile() {}, close() {} }; },
+    };
+    const extractor = new SafeExtractor(path.resolve('extract-root'), 'Werkschaft.app', { promises: fsp });
+    await extractor.entry({ name: 'Werkschaft.app/link', type: '2', linkname: 'missing' });
+    await assert.rejects(extractor.entry({ name, type: '0', size: 1, mode: 0o644 }), /link/);
+    assert.equal(opens, 0, name);
+  }
 });
