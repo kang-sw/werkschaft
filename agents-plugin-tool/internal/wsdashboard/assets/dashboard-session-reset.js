@@ -68,6 +68,7 @@
   // script's variables: its body frames and their pending mounts, sizes and
   // viewport bands, the conversation's scroll follow, and the reveal pass.
   function resetSessionDoc() {
+    if (typeof convoFramesReset === "function") convoFramesReset();
     if (typeof pauseDocFrames === "function") pauseDocFrames(true);
     q("iframe.doc-frame").forEach(function (f) {
       try { if (window.WsNativeBrowser && window.WsNativeBrowser.release) window.WsNativeBrowser.release(f.contentWindow); } catch (e) { /* unloading */ }

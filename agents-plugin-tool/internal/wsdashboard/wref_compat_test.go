@@ -106,7 +106,7 @@ func TestWrefConversationHistoricalCompatibility(t *testing.T) {
 			for _, r := range page.Records {
 				if r.Text == raw {
 					render := replyMarkdown("", "compat", wswhiteboard.NewReferenceLookup(dashboardWrefState()))
-					out := string(render.finished(r.Text, ""))
+					out := string(render.finished(r.Text, "", "", ""))
 					checkDashboardWrefs(t, out)
 					if !strings.Contains(out, "{{42}} {{p2}}") || !strings.Contains(out, "custom 한글 &amp; label") {
 						t.Fatal(out)

@@ -32,7 +32,7 @@ func TestWrefDashboardReplyModesAndSegments(t *testing.T) {
 	page := dashboardWrefPage(s)
 	render := replyMarkdown("", "wref-session", page.References)
 	source := dashboardWrefs + ` {{42}} {{p2}} <script>attack()</script>`
-	for _, f := range []func(string, string) template.HTML{render.streaming, render.finished} {
+	for _, f := range []func(string, string) template.HTML{render.streaming, func(s, salt string) template.HTML { return render.finished(s, salt, "", "") }} {
 		out := string(f(source, ""))
 		checkDashboardWrefs(t, out)
 		if !strings.Contains(out, "{{42}} {{p2}}") || strings.Contains(out, "<script>") {
@@ -42,7 +42,7 @@ func TestWrefDashboardReplyModesAndSegments(t *testing.T) {
 	if out := string(render.streaming(`<b>literal</b> <ws:wref q="42"`, "")); !strings.Contains(out, "&lt;b&gt;") || strings.Contains(out, "data-wb-nav") {
 		t.Fatal(out)
 	}
-	if out := string(render.finished(`<b>kept</b>`, "")); !strings.Contains(out, "<b>kept</b>") {
+	if out := string(render.finished(`<b>kept</b>`, "", "", "")); !strings.Contains(out, "<b>kept</b>") {
 		t.Fatal(out)
 	}
 	ring := []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingReply, Text: dashboardWrefs + "\n<ws:split/>\n" + dashboardWrefs})}
@@ -255,5 +255,54 @@ func TestWrefNestedHTMLPreview(t *testing.T) {
 		if got := string(whiteboardPanelPreview(source, "en", lookup)); strings.Contains(got, "data-wb-nav") {
 			t.Fatalf("literal/opaque preview navigates: %s", got)
 		}
+	}
+}
+
+func TestWrefDashboardViewOwnerAndCache(t *testing.T) {
+	const source = `<ws:view><v:card><ws:wref q="42"/> <ws:wref q="99"/> <ws:wref topic="plan"/></v:card></ws:view>`
+	ring := []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingReply, Text: source})}
+	cache := newEntryCache()
+	state := dashboardWrefState()
+	render := func(page PageContent) string {
+		docs := conversationViewDocs(presentationHTML(t, ring, page, cache))
+		if len(docs) != 1 {
+			t.Fatalf("view documents: %v", docs)
+		}
+		for _, doc := range docs {
+			return doc
+		}
+		return ""
+	}
+	before := render(dashboardWrefPage(state))
+	if !strings.Contains(before, `data-wb-nav="item-42"`) || !strings.Contains(before, `data-missing="true"`) {
+		t.Fatal(before)
+	}
+	builds := cache.buildCount()
+	state.Items = append(state.Items, wswhiteboard.Item{ID: 100, Topic: "unrelated"})
+	if render(dashboardWrefPage(state)) != before || cache.buildCount() != builds {
+		t.Fatal("unrelated board edit rebuilt view")
+	}
+	state.Items = append(state.Items, wswhiteboard.Item{ID: 99, Topic: "plan"})
+	if after := render(dashboardWrefPage(state)); !strings.Contains(after, `data-wb-nav="item-99"`) || cache.buildCount() <= builds {
+		t.Fatal("view-only reference cache stale", after)
+	}
+	state.Items[0].Topic = "owner-moved"
+	if after := render(dashboardWrefPage(state)); !strings.Contains(after, `data-wb-topic="`+boardTopicTarget("owner-moved")+`"`) {
+		t.Fatal(after)
+	}
+	state.Labels["plan"] = "Owner renamed"
+	if after := render(dashboardWrefPage(state)); !strings.Contains(after, "Owner renamed") {
+		t.Fatal(after)
+	}
+	if boardless := render(PageContent{}); strings.Contains(boardless, "data-wb-nav=") || strings.Count(boardless, `data-missing="true"`) != 3 {
+		t.Fatal("boardless view borrowed references", boardless)
+	}
+	other := dashboardWrefState()
+	other.Items[0].Topic = "other-owner"
+	if after := render(dashboardWrefPage(other)); !strings.Contains(after, `data-wb-topic="`+boardTopicTarget("other-owner")+`"`) || strings.Contains(after, boardTopicTarget("owner-moved")) {
+		t.Fatal("owning board isolation", after)
+	}
+	if ring[0].Text != source {
+		t.Fatal("raw RingReply changed")
 	}
 }
