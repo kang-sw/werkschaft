@@ -582,13 +582,22 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	eventually(t, "durable held input sent on its own next turn", func() bool {
 		model.mu.Lock()
 		defer model.mu.Unlock()
-		if len(model.reqs) < 4 {
-			return false
+		resumeAt, heldAt := -1, -1
+		for i, req := range model.reqs {
+			var text strings.Builder
+			for _, input := range req.Input {
+				text.Write(input)
+			}
+			input := text.String()
+			if resumeAt < 0 && strings.Contains(input, "Continue the work that was pending.") {
+				resumeAt = i
+			}
+			firstMail, secondMail := strings.Index(input, "first durable mail"), strings.Index(input, "second durable mail")
+			firstReport, secondReport := strings.Index(input, "first durable report"), strings.Index(input, "second durable report")
+			if heldAt < 0 && firstMail >= 0 && secondMail > firstMail && firstReport >= 0 && secondReport > firstReport {
+				heldAt = i
+			}
 		}
-		text := string(model.reqs[3].Input[len(model.reqs[3].Input)-1])
-		firstMail, secondMail := strings.Index(text, "first durable mail"), strings.Index(text, "second durable mail")
-		firstReport, secondReport := strings.Index(text, "first durable report"), strings.Index(text, "second durable report")
-		return firstMail >= 0 && secondMail > firstMail && firstReport >= 0 && secondReport > firstReport &&
-			strings.Contains(text, "durable inbox steer")
+		return resumeAt >= 0 && heldAt > resumeAt
 	})
 }

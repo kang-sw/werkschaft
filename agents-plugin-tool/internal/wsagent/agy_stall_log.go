@@ -258,6 +258,7 @@ func parseAgyStallTail(tail []byte, clipped bool, boundary time.Time, skew time.
 	if boundary.IsZero() {
 		return agyStallUnknown, false, "no request boundary"
 	}
+	reqBoundary := boundary.Truncate(time.Microsecond)
 	if clipped {
 		nl := bytes.IndexByte(tail, '\n')
 		if nl < 0 {
@@ -283,7 +284,7 @@ func parseAgyStallTail(tail []byte, clipped bool, boundary time.Time, skew time.
 	}
 	recognized, main, requested := false, false, false
 	for _, line := range lines {
-		if agyPromptRequestLine(line) && !line.at.Before(boundary) {
+		if agyPromptRequestLine(line) && !line.at.Before(reqBoundary) {
 			requested = true
 		}
 		if !agyHeaderLine(line) {
