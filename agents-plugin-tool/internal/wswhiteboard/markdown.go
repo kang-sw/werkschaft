@@ -73,7 +73,7 @@ type markdown struct {
 	inlineText    goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
-	raw goldmark.Markdown
+	raw, panel goldmark.Markdown
 }
 
 func newMarkdown(p *pageData) *markdown {
@@ -113,7 +113,7 @@ func newMarkdown(p *pageData) *markdown {
 // the page sets noInlineTags. With rawHTML that parser, the raw HTML inline
 // parser, and html.WithUnsafe are on, so typed HTML is written as is (but for
 // a framed body's raw <img> paths, rawHTMLRenderer).
-func blockMarkdown(p *pageData, rawHTML bool) goldmark.Markdown {
+func blockMarkdown(p *pageData, rawHTML bool, panel ...bool) goldmark.Markdown {
 	blocks := []util.PrioritizedValue{
 		util.Prioritized(parser.NewSetextHeadingParser(), 100),
 		util.Prioritized(parser.NewThematicBreakParser(), 200),
@@ -137,6 +137,10 @@ func blockMarkdown(p *pageData, rawHTML bool) goldmark.Markdown {
 	if rawHTML {
 		blocks = append(blocks, util.Prioritized(newRawTextHTMLBlockParser(), 900))
 		options = append(options, html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(&rawHTMLRenderer{page: p}, 100)))
+	}
+	if len(panel) > 0 && panel[0] {
+		blocks = append(blocks, util.Prioritized(wsViewParser{}, 50))
+		options = append(options, renderer.WithNodeRenderers(util.Prioritized(&wsViewRenderer{page: p}, 50)))
 	}
 	if inlineTags {
 		parserOptions = append(parserOptions, parser.WithASTTransformers(util.Prioritized(inlineTagTransformer{}, 100)))
@@ -191,6 +195,14 @@ func (p *pageData) rawMarkdown() goldmark.Markdown {
 		md.raw = blockMarkdown(p, true)
 	}
 	return md.raw
+}
+
+func (p *pageData) panelMarkdown() goldmark.Markdown {
+	md := p.markdown()
+	if md.panel == nil {
+		md.panel = blockMarkdown(p, true, true)
+	}
+	return md.panel
 }
 
 // renderDoc renders a topic body: block markdown with raw HTML written as
@@ -324,7 +336,21 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 	// Rendering is sequential per page; the footnote renderer reads the prefix
 	// through its closure (blockMarkdown).
 	p.footnotePrefix = footnoteIDPrefix(salt, s)
-	refs := PrepareReferenceText(s, p.References)
+	var protected []text.Segment
+	if md == p.markdown().panel {
+		src := []byte(s)
+		doc := md.Parser().Parse(text.NewReader(src))
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if v, ok := n.(*wsViewBlock); ok && entering {
+				for i := 0; i < v.Lines().Len(); i++ {
+					protected = append(protected, v.Lines().At(i))
+				}
+				return ast.WalkSkipChildren, nil
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	refs := prepareReferenceText(s, p.References, protected)
 	p.refTrustPrefix = refs.prefix + "TRUST"
 	s = refs.Source
 	var buf bytes.Buffer

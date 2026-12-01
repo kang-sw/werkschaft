@@ -9,7 +9,16 @@
   // mixed into role colours: decisions warm, stores cool, notes paper, Gantt
   // done/active/crit status colours, a 6-colour XYChart palette.
   var m = window.mermaid;
-  if (!m) return;
+
+  // Mermaid initialize is global: static fences and interactive views share
+  // one evaluation-time queue, including hidden frames and theme redraws.
+  var state = window.__wbMermaid || (window.__wbMermaid = {});
+  if (!state.lock) state.lock = Promise.resolve();
+  if (!state.enqueue) state.enqueue = function (fn) {
+    var next = state.lock.then(fn, fn);
+    state.lock = next.catch(function () {});
+    return next;
+  };
   var doc = document, root = doc.documentElement;
 
   // ---- colour helpers ------------------------------------------------------
@@ -346,6 +355,42 @@
   // after another (mermaid.initialize is global), a pass that finds nothing
   // undrawn touches nothing. Passes queue, and one waiting pass covers any
   // number of requests made while another runs.
+  function nativePalette(tone) {
+    var probe = doc.createElement("span");
+    probe.style.display = "none";
+    doc.body.appendChild(probe);
+    var rootStyle = getComputedStyle(root), fb = FALLBACK[tone];
+    function c(name, key) {
+      if (!rootStyle.getPropertyValue(name).trim()) return fb[key];
+      probe.style.color = "var(" + name + ")";
+      return getComputedStyle(probe).color;
+    }
+    var p = {
+      bg: c("--wb-bg", "bg"), fg: c("--wb-fg", "fg"), card: c("--wb-card", "card"),
+      muted: c("--wb-muted", "muted"), mutedFg: c("--wb-muted-fg", "mutedFg"),
+      primary: c("--wb-primary", "primary"), primaryFg: c("--wb-primary-fg", "primaryFg"),
+      now: c("--wb-now", "now"), onNow: c("--wb-on-now", "onNow"),
+      ok: c("--wb-ok", "ok"), fail: c("--wb-fail", "fail"), warn: c("--wb-warn", "warn"), hot: c("--wb-hot", "hot"),
+      technical: c("--wb-technical", "technical"),
+      announced: c("--wb-announced", "announced"), onAnnounced: c("--wb-on-announced", "onAnnounced"),
+      phThink: c("--wb-ph-think", "phThink"), onPhThink: c("--wb-on-ph-think", "onPhThink")
+    };
+    Object.keys(p).forEach(function (k) {
+      // normalise to rgb()/hex so every mix sees one format
+      var v = parseColor(p[k]);
+      p[k] = v ? hex(v) : fb[k];
+    });
+    var font = getComputedStyle(doc.body).fontFamily;
+    doc.body.removeChild(probe);
+    return { colors: p, font: font };
+  }
+  if (!state.config) state.config = function (surface) {
+    var pinned = root.getAttribute("data-theme");
+    var dark = pinned ? pinned === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var resolved = nativePalette(dark ? "dark" : "light");
+    return configure(dark, surface || "card", resolved.colors, resolved.font);
+  };
+
   function pass() {
     var mm = window.mermaid;
     if (!mm) return Promise.resolve();
@@ -372,34 +417,9 @@
     if (!todo.length) return Promise.resolve();
     // mermaid's colour math cannot read var(...) strings: resolve every --wb-*
     // colour to the value the page computes for it before initializing.
-    var probe = doc.createElement("span");
-    probe.style.display = "none";
-    doc.body.appendChild(probe);
-    var rootStyle = getComputedStyle(root), fb = FALLBACK[tone];
-    function c(name, key) {
-      if (!rootStyle.getPropertyValue(name).trim()) return fb[key];
-      probe.style.color = "var(" + name + ")";
-      return getComputedStyle(probe).color;
-    }
-    var p = {
-      bg: c("--wb-bg", "bg"), fg: c("--wb-fg", "fg"), card: c("--wb-card", "card"),
-      muted: c("--wb-muted", "muted"), mutedFg: c("--wb-muted-fg", "mutedFg"),
-      primary: c("--wb-primary", "primary"), primaryFg: c("--wb-primary-fg", "primaryFg"),
-      now: c("--wb-now", "now"), onNow: c("--wb-on-now", "onNow"),
-      ok: c("--wb-ok", "ok"), fail: c("--wb-fail", "fail"), warn: c("--wb-warn", "warn"), hot: c("--wb-hot", "hot"),
-      technical: c("--wb-technical", "technical"),
-      announced: c("--wb-announced", "announced"), onAnnounced: c("--wb-on-announced", "onAnnounced"),
-      phThink: c("--wb-ph-think", "phThink"), onPhThink: c("--wb-on-ph-think", "onPhThink")
-    };
-    Object.keys(p).forEach(function (k) {
-      // normalise to rgb()/hex so every mix sees one format
-      var v = parseColor(p[k]);
-      p[k] = v ? hex(v) : fb[k];
-    });
-    var font = getComputedStyle(doc.body).fontFamily;
+    var resolved = nativePalette(tone), p = resolved.colors, font = resolved.font;
     var cardRGB = parseColor(p.card), pageRGB = parseColor(p.bg);
     var jobs = todo.map(function (pre) { return { pre: pre, src: pre.getAttribute("data-wb-src"), surface: surfaceOf(pre, cardRGB, pageRGB) }; });
-    doc.body.removeChild(probe);
     var cfg = {};
     var chain = Promise.resolve();
     jobs.forEach(function (job) {
@@ -425,10 +445,9 @@
     return chain;
   }
 
-  var state = window.__wbMermaid || (window.__wbMermaid = { running: null, waiting: false });
   function request() {
     if (!state.running) {
-      state.running = pass().then(function () { state.running = null; }, function () { state.running = null; });
+      state.running = state.enqueue(pass).then(function () { state.running = null; }, function () { state.running = null; });
       return;
     }
     if (state.waiting) return;
@@ -438,7 +457,8 @@
       request();
     });
   }
-  request();
+  if (window.wbDocMermaid) window.wbDocMermaid(request);
+  else request();
 
   // Under "auto" the OS decides: redraw when it flips. One listener per
   // window however often this script runs; it calls the latest pass, and a

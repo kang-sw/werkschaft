@@ -231,6 +231,10 @@ type ReferenceText struct {
 // PrepareReferenceText uses Markdown's own code boundaries, plus raw HTML
 // code/pre and tag boundaries. The same tokens drive HTML, text and cache keys.
 func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
+	return prepareReferenceText(source, lookup, nil)
+}
+
+func prepareReferenceText(source string, lookup ReferenceLookup, protected []text.Segment) ReferenceText {
 	r := ReferenceText{Source: source}
 	if !strings.Contains(source, "<ws:wref") {
 		return r
@@ -241,7 +245,6 @@ func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
 		r.prefix += "X"
 	}
 	src := []byte(source)
-	var protected []text.Segment
 	_ = ast.Walk(docParser.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil

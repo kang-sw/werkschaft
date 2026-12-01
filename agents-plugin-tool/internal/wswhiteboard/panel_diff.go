@@ -25,7 +25,7 @@ type panelDiff struct {
 func diffPanel(old, cur string) *panelDiff {
 	keys := func(body string) []string {
 		src := []byte(body)
-		units := bodyUnits(docParser.Parse(text.NewReader(src)), src)
+		units := bodyUnits((&pageData{}).panelMarkdown().Parser().Parse(text.NewReader(src)), src)
 		out := make([]string, len(units))
 		for i, u := range units {
 			out[i] = u.key
@@ -131,6 +131,10 @@ type panelDiffData struct {
 // panelSnapshot removes active HTML before any old content reaches an overlay.
 // A list item's nested lists are separate units, not part of its word diff.
 func (p *pageData) panelSnapshot(n ast.Node, src []byte, salt string) (string, string) {
+	if v, ok := n.(*wsViewBlock); ok {
+		raw := v.source(src)
+		return "<pre>" + template.HTMLEscapeString(raw) + "</pre>", raw
+	}
 	var buf bytes.Buffer
 	// The shared renderer unwraps a document's only paragraph. A snapshot
 	// needs a block element for both text mapping and deletion placement.
@@ -190,13 +194,14 @@ func (p *pageData) panelSnapshot(n ast.Node, src []byte, salt string) (string, s
 }
 
 func (p *pageData) renderPanel(e EntryView) template.HTML {
+	p.hasView, p.viewMermaid = false, false
 	if e.Diff == nil {
-		return p.convertWith(p.rawMarkdown(), e.Text, "entry/"+e.ID, nil)
+		return p.convertWith(p.panelMarkdown(), e.Text, "entry/"+e.ID, nil)
 	}
 	oldSrc := []byte(e.Diff.old)
-	oldUnits := bodyUnits(p.rawMarkdown().Parser().Parse(text.NewReader(oldSrc)), oldSrc)
+	oldUnits := bodyUnits(p.panelMarkdown().Parser().Parse(text.NewReader(oldSrc)), oldSrc)
 	data := panelDiffData{Prior: e.Prior, Current: VersionRef{ID: e.ID, Clock: e.Clock, Version: e.Version}}
-	out := p.convertWith(p.rawMarkdown(), e.Text, "entry/"+e.ID, func(doc ast.Node, src []byte) {
+	out := p.convertWith(p.panelMarkdown(), e.Text, "entry/"+e.ID, func(doc ast.Node, src []byte) {
 		units := bodyUnits(doc, src)
 		for _, edit := range e.Diff.edits {
 			if edit.Block > len(units) || edit.oldTo > len(oldUnits) {

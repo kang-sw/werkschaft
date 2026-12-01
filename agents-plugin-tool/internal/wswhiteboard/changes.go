@@ -113,7 +113,7 @@ func unitKey(root ast.Node, src []byte) string {
 			b.Write(n.Language(src))
 			b.WriteString("\n")
 			lines()
-		case *ast.CodeBlock, *ast.HTMLBlock:
+		case *ast.CodeBlock, *ast.HTMLBlock, *wsViewBlock:
 			lines()
 		}
 		return ast.WalkContinue, nil
