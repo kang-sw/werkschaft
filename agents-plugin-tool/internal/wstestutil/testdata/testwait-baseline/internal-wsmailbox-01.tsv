@@ -1,0 +1,5 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wsmailbox/memstore_test.go	TestMemStoreSecondPersistentOpenWaitsForThePredecessor	time.Sleep(300 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wsmailbox/memstore_test.go	TestMemStoreHeldRingDoesNotStallOtherRootsOrRepeatTheWait	time.Sleep(100 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wsmailbox/replace_file_windows_test.go	TestReplaceFileWaitsOutOpenReader	time.Sleep(100 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wsmailbox/wait_wake_test.go	TestWakeWaitCoalescesNudges	time.After(50 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.

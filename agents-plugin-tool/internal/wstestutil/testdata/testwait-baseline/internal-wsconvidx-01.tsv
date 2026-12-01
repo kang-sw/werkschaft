@@ -1,0 +1,2 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wsconvidx/store_test.go	TestStorePragmasCheckpointNewerSchemaAndPermissions	time.Sleep(80 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.

@@ -1,0 +1,4 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wsconfig/replace_file_windows_test.go	TestReplaceConfigFileWaitsOutOpenReader	time.Sleep(100 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wsconfig/scope_test.go	TestAgentsTierWriteWaitsForFileLockHolder	time.After(200 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wsconfig/tier_routing_multi_test.go	TestTierRoutingBundleCrossScopeWritesSerialize	time.After(125 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
