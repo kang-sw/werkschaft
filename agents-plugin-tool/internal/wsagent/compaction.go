@@ -2376,6 +2376,9 @@ func (c *conv) compactInput(text string) string {
 	}
 	if c.compactNote != "" {
 		text = strings.TrimSpace(c.renderPendingNote(c.compactNote)) + "\n\n" + text
+		// Resolve identities once over the entire delivered recovery payload, after
+		// every section's byte budget. Unread delivery/acknowledgement is untouched.
+		text = new(wscompact.MailProjection).Project(text)
 	}
 	return text
 }
@@ -2475,8 +2478,14 @@ func (c *conv) renderPendingNote(note string) string {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restore bundle: %v\n", rec.ReplyID, err)
 		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))
 	}
+	if c.installedWhiteboardGuidance {
+		bundle = wscompact.OmitWhiteboardQuickCard(bundle)
+	}
+	if strings.Contains(bundle, "### agenda:") && strings.Contains(tail, "<dialog>") {
+		bundle = insertBeforeRestoreClose(bundle, "Agenda is carried state; the appended dialog contains newer activity.")
+	}
 	if strings.TrimSpace(tail) != "" {
 		bundle = strings.TrimSpace(bundle) + "\n\n" + strings.TrimSpace(tail)
 	}
-	return bundle
+	return new(wscompact.MailProjection).Project(bundle)
 }

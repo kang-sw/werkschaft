@@ -35,6 +35,10 @@ type compactAgentList struct {
 }
 
 func summarizeAgentChildren(children []wsagent.AgentChild) compactAgentList {
+	return summarizeAgentChildrenWithLimit(children, recentInactiveLimit)
+}
+
+func summarizeAgentChildrenWithLimit(children []wsagent.AgentChild, inactiveLimit int) compactAgentList {
 	view := compactAgentList{Active: []wsagent.AgentChild{}, RecentInactive: []agentName{}}
 	type inactiveChild struct {
 		name     agentName
@@ -71,7 +75,7 @@ func summarizeAgentChildren(children []wsagent.AgentChild) compactAgentList {
 		}
 		return a.activity.After(b.activity)
 	})
-	limit := min(len(inactive), recentInactiveLimit)
+	limit := min(len(inactive), inactiveLimit)
 	for _, c := range inactive[:limit] {
 		view.RecentInactive = append(view.RecentInactive, c.name)
 	}

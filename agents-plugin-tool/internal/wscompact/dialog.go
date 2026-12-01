@@ -110,6 +110,7 @@ type ToolFoldCount struct {
 type DialogItem struct {
 	Kind       DialogItemKind
 	Timestamp  time.Time
+	Completed  bool
 	Truncated  bool
 	Text       string
 	ToolName   string
@@ -119,6 +120,7 @@ type DialogItem struct {
 	ToolCalls  int
 	FoldTotal  int
 	FoldCounts []ToolFoldCount
+	HistoryKey string
 	Direction  string
 	Peer       string
 	Title      string
@@ -132,6 +134,17 @@ type DialogItem struct {
 // ToolRunMaxLines tool calls into one DialogFold summary item, preserving the
 // most recent ToolRunMaxLines calls verbatim.
 func FoldToolRuns(items []DialogItem) []DialogItem {
+	filtered := make([]DialogItem, 0, len(items))
+	for _, item := range items {
+		if item.Kind == DialogTool {
+			if toolSearch(item.ToolName) {
+				continue
+			}
+			item = prepareTool(item)
+		}
+		filtered = append(filtered, item)
+	}
+	items = filtered
 	if len(items) == 0 {
 		return nil
 	}
@@ -154,7 +167,9 @@ func FoldToolRuns(items []DialogItem) []DialogItem {
 			kept := run[len(run)-ToolRunMaxLines:]
 			counts := make(map[string]int, len(folded))
 			total := 0
+			failed := false
 			for _, item := range folded {
+				failed = failed || item.ToolFailed
 				name := strings.TrimSpace(item.ToolName)
 				if name == "" {
 					continue
@@ -176,6 +191,7 @@ func FoldToolRuns(items []DialogItem) []DialogItem {
 				})
 				out = append(out, DialogItem{
 					Kind:       DialogFold,
+					ToolFailed: failed,
 					FoldTotal:  total,
 					FoldCounts: sorted,
 				})
@@ -188,8 +204,9 @@ func FoldToolRuns(items []DialogItem) []DialogItem {
 }
 
 type renderedDialogEntry struct {
-	text       string
-	toolFamily bool
+	text            string
+	toolFamily      bool
+	projectionBytes int
 }
 
 // BuildDialog renders conversation items into a bounded ## Dialog section with
@@ -216,7 +233,7 @@ func BuildDialog(pointer string, items []DialogItem, budgetBytes int, secrets ..
 	prevToolFamily := false
 	for i := len(rendered) - 1; i >= 0; i-- {
 		entry := rendered[i]
-		cost := len(entry.text) + 1 // trailing newline
+		cost := len(entry.text) + 1 + entry.projectionBytes // trailing newline and identity allowance
 		if entry.toolFamily && !prevToolFamily {
 			cost += toolGroupWrapperBytes
 		}
@@ -257,7 +274,7 @@ func BuildDialog(pointer string, items []DialogItem, budgetBytes int, secrets ..
 	}
 	out.WriteString(dialogCloseTag)
 	out.WriteString("\n")
-	return out.String()
+	return new(MailProjection).Project(out.String())
 }
 
 func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (renderedDialogEntry, bool) {
@@ -299,7 +316,13 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		}
 		maxLine := max(0, innerBudget-toolGroupWrapperBytes-1)
 		text := boundEscapedBody(line.String(), maxLine)
-		return renderedDialogEntry{text: text, toolFamily: true}, true
+		if item.Peer != "" && item.Text != "" {
+			mail := item
+			mail.Kind, mail.Direction, mail.Title = DialogMail, "sent", "mailbox.send"
+			entry, _ := renderDialogItem(mail, max(0, maxLine-len(text)-1), secrets)
+			text += "\n" + entry.text
+		}
+		return renderedDialogEntry{text: text, toolFamily: true, projectionBytes: mailProjectionAllowance * strings.Count(text, "<mail ")}, true
 
 	case DialogFold:
 		if item.FoldTotal <= 0 || len(item.FoldCounts) == 0 {
@@ -317,6 +340,9 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			return renderedDialogEntry{}, false
 		}
 		raw := fmt.Sprintf("→ (+%d more: %s)", item.FoldTotal, strings.Join(parts, ", "))
+		if item.ToolFailed {
+			raw += " ✗failed"
+		}
 		maxLine := max(0, innerBudget-toolGroupWrapperBytes-1)
 		text := boundEscapedBody(raw, maxLine)
 		return renderedDialogEntry{text: text, toolFamily: true}, true
@@ -330,6 +356,10 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			return renderedDialogEntry{}, false
 		}
 		var attrs strings.Builder
+		appendAttr(&attrs, "history-key", item.HistoryKey)
+		if body != "" {
+			appendAttr(&attrs, "body-sha", MailBodyIdentity(body))
+		}
 		appendAttr(&attrs, "direction", dir)
 		appendAttr(&attrs, "peer", peer)
 		appendAttr(&attrs, "title", title)
@@ -339,8 +369,8 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		if body == "" {
 			return renderedDialogEntry{text: "<mail" + attrs.String() + "/>"}, true
 		}
-		text := formatXMLBlock("<mail"+attrs.String()+">", "</mail>", body, innerBudget)
-		return renderedDialogEntry{text: text}, true
+		text := formatXMLBlock("<mail"+attrs.String()+">", "</mail>", body, max(0, innerBudget-mailProjectionAllowance))
+		return renderedDialogEntry{text: text, projectionBytes: mailProjectionAllowance}, true
 
 	case DialogWake:
 		cause := strings.TrimSpace(Scrub(item.Cause, secrets...))
@@ -360,8 +390,12 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		if body == "" {
 			return renderedDialogEntry{text: "<wake" + attrs.String() + "/>"}, true
 		}
-		text := formatXMLBlock("<wake"+attrs.String()+">", "</wake>", body, innerBudget)
-		return renderedDialogEntry{text: text}, true
+		if cause == "mail" {
+			body = annotateMailEnvelopes(body)
+		}
+		allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(body, -1))
+		text := formatXMLBlock("<wake"+attrs.String()+">", "</wake>", body, max(0, innerBudget-allowance))
+		return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 
 	case DialogCommand:
 		cmd := strings.TrimSpace(Scrub(item.Command, secrets...))

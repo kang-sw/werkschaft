@@ -19,6 +19,13 @@ import (
 // holds for. The row says 0 until the process exists, so a harness that
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
+	c.installedWhiteboardGuidance = false
+	guidance := false
+	launchManual := func() string {
+		manual := c.leadManual(rec)
+		guidance = permanentWhiteboardGuidance(manual)
+		return manual
+	}
 	life := c.r.lifecycle(rec.Backend)
 	durable := c.r.durableProcess(rec.Backend)
 	if durable && attach {
@@ -83,7 +90,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 				if instructions, err = composeCompanionInstructions(c.dir, rec); err != nil {
 					return err
 				}
-			} else if instructions, err = composeLeadInstructions(c.dir, rec, c.leadManual(rec), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
+			} else if instructions, err = composeLeadInstructions(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
 				return err
 			}
 		}
@@ -115,10 +122,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
 		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
 		SessionID:        rec.SessionID,
-		Cwd:          rec.Cwd,
-		SessionFile:  rec.SessionFile,
-		Instructions: instructions,
-		Holder:       holder,
+		Cwd:              rec.Cwd,
+		SessionFile:      rec.SessionFile,
+		Instructions:     instructions,
+		Holder:           holder,
 		// A hosted lead delegates through agent.spawn only. A rejoin builds
 		// no command line; the replayed init's shape shows whether the
 		// running process was started without the tool.
@@ -166,12 +173,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			},
 			Manual: func() string {
 				if rec.CompanionRole == companionRoleWork {
-					return combineLeadManualAndAddendum(c.leadManual(rec), rec.CompanionSystemPrompt)
+					return combineLeadManualAndAddendum(launchManual(), rec.CompanionSystemPrompt)
 				}
 				if rec.CompanionRole != "" {
 					return rec.CompanionSystemPrompt
 				}
-				return c.leadManual(rec)
+				return launchManual()
 			},
 			FrameTrace: c.agyFrameTrace,
 			Spawned: func(holderID string, pid int) {
@@ -322,7 +329,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if live, ok := proc.(liveLeadMode); ok {
 		activeMode = live.activePermissionMode()
 	}
-	c.setStatus(func() { c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective })
+	c.setStatus(func() {
+		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+	})
+	c.installedWhiteboardGuidance = !attach && guidance
 	c.events = proc.Events()
 	if durable {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)

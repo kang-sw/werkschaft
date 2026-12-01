@@ -146,3 +146,10 @@ func (c *conv) leadManual(rec Record) string {
 	}
 	return text
 }
+
+// permanentWhiteboardGuidance checks the rendered content, never the harness or
+// current knob. A custom/empty manual retains the restore fallback.
+func permanentWhiteboardGuidance(manual string) bool {
+	return strings.Contains(manual, "### Whiteboard\n") &&
+		strings.Contains(manual, "<wb:topic") && strings.Contains(manual, "<wb:panel")
+}

@@ -191,6 +191,9 @@ type conv struct {
 	// compactRotated is true while rotateExternalSession dispatches CompactEnd
 	// for a freshly started process that already received composed instructions.
 	compactRotated bool
+	// Installed guidance belongs to this process only. Attach after a daemon
+	// restart is unknown; successful launch replaces it, including with false.
+	installedWhiteboardGuidance bool
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
