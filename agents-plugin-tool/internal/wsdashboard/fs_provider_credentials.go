@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -98,7 +99,14 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
-	return p.deny.containsBasePath(strings.ToLower(filepath.Clean(path)))
+	name := credentialComparisonPath(path)
+	for _, base := range p.deny.bases {
+		base = credentialComparisonPath(base)
+		if name == base || strings.HasPrefix(name, strings.TrimRight(base, "/")+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *ProviderCredentialProtection) CheckPath(path string) error {
@@ -191,4 +199,14 @@ func providerCredentialLinkType(path string) (credentialLinkType, error) {
 		return credentialHardLink, err
 	}
 	return credentialNoLink, nil
+}
+
+// credentialComparisonPath compares drive aliases on every host without weakening
+// the independent file-identity checks.
+func credentialComparisonPath(p string) string {
+	p = wsstate.LocalDrivePath(p)
+	if len(p) >= 2 && p[1] == ':' {
+		return strings.ToLower(path.Clean(strings.ReplaceAll(p, "\\", "/")))
+	}
+	return strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
 }

@@ -79,7 +79,7 @@ func (m Manager) GeneratePaths(repoPath, kind string, stems []string) ([]Generat
 		paths = append(paths, GeneratedPath{
 			Kind:    kind,
 			Stem:    safeStem,
-			Path:    path,
+			Path:    PresentPath(path),
 			Created: created,
 		})
 	}
@@ -104,7 +104,7 @@ func (m Manager) generatePlanPaths(worktreePath, kind string, stems []string) ([
 		paths = append(paths, GeneratedPath{
 			Kind: kind,
 			Stem: safeStem,
-			Path: path,
+			Path: PresentPath(path),
 		})
 	}
 	return paths, nil
@@ -135,7 +135,7 @@ func (m Manager) generateClonePaths(layout Layout, kind string, stems []string) 
 		paths = append(paths, GeneratedPath{
 			Kind: kind,
 			Stem: safeStem,
-			Path: path,
+			Path: PresentPath(path),
 		})
 	}
 	return paths, nil
