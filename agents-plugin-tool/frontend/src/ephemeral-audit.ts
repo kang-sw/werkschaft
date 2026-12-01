@@ -1102,11 +1102,13 @@ export function mount(host: EphemeralAuditHost): EphemeralAuditController {
         if (seq !== listSeq || !data) return;
         snapshot = data;
         listError = "";
+        const cap = data.capacity || 50;
+        const retained = Math.max(0, Math.min(cap, (data.total_recorded || 0) - (data.evicted_count || 0)));
         host.onBadgeUpdate(
           data.on_count || 0,
           data.err_count || 0,
-          data.calls ? data.calls.length : 0,
-          data.capacity || 50,
+          retained,
+          cap,
         );
         if (popoverOpen) {
           renderMatrix();

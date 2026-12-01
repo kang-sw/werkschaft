@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -489,28 +492,43 @@ func TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff(t *testing.
 
 	t.Run("non-context outcomes keep their outcome even if caller ctx expires before return", func(t *testing.T) {
 		ctx1, cancel1 := context.WithCancel(context.Background())
-		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel1()
+		var ctx2 context.Context
+
+		var pool *EphemeralPool
 		var callNum atomic.Int32
 		fb := &fakeEphemeralBackend{
 			newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
 				p := newFakeEphemeralProcess(idx, true)
-				p.onSend = func(fp *fakeEphemeralProcess, text string) {
-					n := callNum.Add(1)
-					if n == 1 {
-						// Deliver schema-violating reply, then cancel caller ctx right after TurnEnd is buffered.
+				n := callNum.Add(1)
+				if n == 1 {
+					p.onSend = func(fp *fakeEphemeralProcess, _ string) {
+						// Mark harness stale so Execute calls slot.closeProcess()
+						// synchronously right after runTurn succeeds and before
+						// validateResponseJSON / callLog.finish run.
+						pool.InvalidateHarness("claude")
 						fp.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"tier":"bad"}`, Final: true}}
 						fp.events <- Event{TurnEnd: true}
-						cancel1()
-						return
 					}
-					fp.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"tier":"small"}`, Final: true}}
-					fp.events <- Event{TurnEnd: true}
-					cancel2()
+					p.onClose = func(_ *fakeEphemeralProcess) {
+						cancel1()
+					}
+				} else {
+					p.onSend = func(fp *fakeEphemeralProcess, _ string) {
+						pool.InvalidateHarness("claude")
+						fp.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"tier":"small"}`, Final: true}}
+						fp.events <- Event{TurnEnd: true}
+					}
+					p.onClose = func(_ *fakeEphemeralProcess) {
+						// Wait for the caller deadline to expire after runTurn
+						// already returned the valid reply, before validation/finish.
+						<-ctx2.Done()
+					}
 				}
 				return p
 			},
 		}
-		pool := NewEphemeralPool(EphemeralPoolOptions{
+		pool = NewEphemeralPool(EphemeralPoolOptions{
 			Backends:      map[string]Backend{"claude": fb},
 			ScratchRoot:   t.TempDir(),
 			SweepInterval: -1,
@@ -519,56 +537,50 @@ func TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff(t *testing.
 		rec := newTransitionRecorder(pool.CallLog())
 		schema := json.RawMessage(`{"type":"object","required":["tier"],"properties":{"tier":{"type":"string","enum":["small"]}}}`)
 
-		// Retry loop in case goroutine scheduling raced cancel1 before TurnEnd read;
-		// once runTurn returns reply+nil, validateResponseJSON must record schema_violation
-		// even though ctx1 is canceled.
+		// Case 1: schema violation with canceled caller context must record failed/schema_violation.
 		_, err := pool.Execute(ctx1, EphemeralRequest{
 			Acquire:        AcquireSpec{Harness: "claude", Model: "haiku", Mode: BoundedRotation},
-			Prompt:         "schema-race",
+			Prompt:         "schema-after-cancel",
 			ResponseSchema: schema,
 		})
-		if errors.Is(err, ErrSchemaViolation) {
-			d, _ := pool.CallLog().Get(rec.latestID())
-			if d.Status != EphemeralStatusFailed || d.ErrorCode == nil || *d.ErrorCode != EphemeralErrSchemaViolation {
-				t.Fatalf("schema violation misclassified under expired ctx: %+v", d)
-			}
+		if !errors.Is(err, ErrSchemaViolation) {
+			t.Fatalf("Case 1 err = %v, want ErrSchemaViolation", err)
+		}
+		if !errors.Is(ctx1.Err(), context.Canceled) {
+			t.Fatalf("Case 1 ctx1.Err() = %v, want context.Canceled before finish", ctx1.Err())
+		}
+		d1, ok := pool.CallLog().Get(rec.latestID())
+		if !ok {
+			t.Fatal("Case 1 detail missing")
+		}
+		if d1.Status != EphemeralStatusFailed || d1.ErrorCode == nil || *d1.ErrorCode != EphemeralErrSchemaViolation || !d1.Flags.Rejected || d1.Output == nil || d1.Output.Text != `{"tier":"bad"}` {
+			t.Fatalf("schema violation misclassified under expired ctx: %+v", d1)
 		}
 
-		// Deterministic version: cancel inside a synchronous reply before validation.
-		var syncCancel context.CancelFunc
-		fbSync := &fakeEphemeralBackend{
-			newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
-				p := newFakeEphemeralProcess(idx, true)
-				p.onSend = func(fp *fakeEphemeralProcess, text string) {
-					if text == "schema-bad" {
-						fp.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"tier":"bad"}`, Final: true}}
-					} else {
-						fp.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"tier":"small"}`, Final: true}}
-					}
-					fp.events <- Event{TurnEnd: true}
-				}
-				return p
-			},
-		}
-		poolSync := NewEphemeralPool(EphemeralPoolOptions{
-			Backends:      map[string]Backend{"claude": fbSync},
-			ScratchRoot:   t.TempDir(),
-			SweepInterval: -1,
-		})
-		defer poolSync.Close()
-		// Trigger cancel in onTransition(running) after send completes is tricky, so test directly:
-		// a deadline that expires right after reply is received keeps succeeded.
-		_ = syncCancel
-		_, err2 := pool.Execute(ctx2, EphemeralRequest{
+		// Case 2: valid reply whose caller deadline expires before finish must record succeeded.
+		var cancel2 context.CancelFunc
+		ctx2, cancel2 = context.WithDeadline(context.Background(), time.Now().Add(80*time.Millisecond))
+		defer cancel2()
+		got, err2 := pool.Execute(ctx2, EphemeralRequest{
 			Acquire:        AcquireSpec{Harness: "claude", Model: "haiku", Mode: BoundedRotation},
-			Prompt:         "succeed-race",
+			Prompt:         "succeed-at-deadline",
 			ResponseSchema: schema,
 		})
-		if err2 == nil {
-			d, _ := pool.CallLog().Get(rec.latestID())
-			if d.Status != EphemeralStatusSucceeded {
-				t.Fatalf("succeeded call misclassified under expired ctx: %+v", d)
-			}
+		if err2 != nil {
+			t.Fatalf("Case 2 err = %v, want nil", err2)
+		}
+		if got != `{"tier":"small"}` {
+			t.Fatalf("Case 2 reply = %q", got)
+		}
+		if !errors.Is(ctx2.Err(), context.DeadlineExceeded) {
+			t.Fatalf("Case 2 ctx2.Err() = %v, want context.DeadlineExceeded before finish", ctx2.Err())
+		}
+		d2, ok := pool.CallLog().Get(rec.latestID())
+		if !ok {
+			t.Fatal("Case 2 detail missing")
+		}
+		if d2.Status != EphemeralStatusSucceeded || d2.ErrorCode != nil || d2.Output == nil || d2.Output.Text != `{"tier":"small"}` {
+			t.Fatalf("succeeded call misclassified under expired deadline: %+v", d2)
 		}
 	})
 }
@@ -754,34 +766,75 @@ func TestEphemeralCallLogRingEvictionAndActiveSafety(t *testing.T) {
 }
 
 func TestEphemeralCallLogZeroFileTouches(t *testing.T) {
-	// Verify EphemeralCallLog itself performs zero file I/O, and running calls
-	// through a no-scratch backend leaves the scratch root completely untouched.
+	// Static guarantee: ephemeral_log.go imports no filesystem or disk-I/O packages.
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "ephemeral_log.go", nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatalf("parse ephemeral_log.go imports: %v", err)
+	}
+	forbidden := map[string]bool{
+		"os":                                       true,
+		"io":                                       true,
+		"io/fs":                                    true,
+		"bufio":                                    true,
+		"path/filepath":                            true,
+		"syscall":                                  true,
+		"github.com/kang-sw/devenv/internal/wsauditstore": true,
+	}
+	for _, imp := range file.Imports {
+		pkg, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			t.Fatalf("unquote import %s: %v", imp.Path.Value, err)
+		}
+		if forbidden[pkg] {
+			t.Fatalf("ephemeral_log.go must remain RAM-only and not import %q", pkg)
+		}
+	}
+
+	// Runtime guarantee: drive 60 real pool.Execute calls through a backend whose
+	// lifecycle declares EphemeralNoScratchCwd=true & EphemeralIsolatedStateDir=false
+	// ("werk") and verify the pool's ScratchRoot stays completely empty while the
+	// ring buffer records and evicts all 60 calls in RAM.
+	if lc := builtinRegistration("werk").Lifecycle; !lc.EphemeralNoScratchCwd || lc.EphemeralIsolatedStateDir {
+		t.Fatalf("expected werk lifecycle to be no-scratch/no-state-dir, got %+v", lc)
+	}
 	scratch := t.TempDir()
 	fb := &fakeEphemeralBackend{}
 	pool := NewEphemeralPool(EphemeralPoolOptions{
-		Backends:      map[string]Backend{"inproc-zero-io": fb},
+		Backends:      map[string]Backend{"werk": fb},
 		ScratchRoot:   scratch,
 		SweepInterval: -1,
 	})
 	defer pool.Close()
 
-	// Directly exercise call log with a burst of 60 calls + detail reads.
-	log := pool.CallLog()
 	for i := 0; i < 60; i++ {
-		id := log.begin(EphemeralRequest{
-			Acquire: AcquireSpec{Harness: "inproc-zero-io", Model: "m", SystemPrompt: "sys"},
-			Prompt:  strings.Repeat("p", 2048),
-		})
-		log.setStatus(id, EphemeralStatusRunning)
-		_, _ = log.Get(id)
-		log.finish(id, ephemeralFinishSpec{status: EphemeralStatusSucceeded, output: "ok"})
-		_, _ = log.Get(id)
+		if _, err := pool.Execute(context.Background(), EphemeralRequest{
+			Acquire: AcquireSpec{
+				Harness:      "werk",
+				Model:        "m",
+				Mode:         BoundedRotation,
+				SystemPrompt: "sys",
+			},
+			Prompt:      strings.Repeat("p", 512),
+			Attribution: EphemeralAttribution{Role: "zero-io", Tier: "small", Session: "s1"},
+		}); err != nil {
+			t.Fatalf("Execute #%d: %v", i, err)
+		}
+	}
+	list := pool.CallLog().List("")
+	if list.TotalRecorded != 60 || list.EvictedCount != 10 || len(list.Calls) != 50 {
+		t.Fatalf("unexpected ring counts after 60 Execute calls: total=%d evicted=%d len=%d", list.TotalRecorded, list.EvictedCount, len(list.Calls))
+	}
+	for _, c := range list.Calls {
+		if _, ok := pool.CallLog().Get(c.ID); !ok {
+			t.Fatalf("retained call %s missing from Get", c.ID)
+		}
 	}
 	entries, err := os.ReadDir(scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {
-		t.Fatalf("call log created %d entries in scratch dir, want 0", len(entries))
+		t.Fatalf("no-scratch Execute + CallLog created %d entries in scratch dir, want 0", len(entries))
 	}
 }
