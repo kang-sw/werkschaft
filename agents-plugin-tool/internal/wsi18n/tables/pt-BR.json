@@ -5047,5 +5047,13 @@
   "wt.cleanup": "Solicitar limpeza",
   "wt.cleanup.noadapter": "esta sessão não tem um adaptador de host ativo para solicitar",
   "wt.cleanup.title": "pedir à sessão que limpe os worktrees sem uso",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.usage.tm_d_estimate": "Equiv. API estimado",
+  "js.usage.tm_d_coverage": "Cobertura de preços",
+  "js.usage.tm_d_unmatched_rows": "{0} linhas sem correspondência",
+  "js.usage.tm_d_price_unavailable": "Preços indisponíveis",
+  "js.usage.tm_d_price_explanation": "Equivalente estimado de API em USD; não representa faturas reais de assinatura ou OAuth.",
+  "js.usage.tm_d_price_fallback": "Tabela de reserva integrada",
+  "js.usage.tm_d_price_source": "Preços: {0} · em {1}",
+  "js.usage.tm_d_covered": "{0} tokens com preço · {1} tokens sem preço"
 }

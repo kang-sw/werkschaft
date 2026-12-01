@@ -19,7 +19,8 @@
     }
 
     function tmBlankTotals() {
-      return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
+      return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0,
+        pricedUSD: 0, pricedTokens: 0, unpricedTokens: 0, unmatchedModelRows: 0 };
     }
 
     function tmAddTotals(dst, src) {
@@ -29,6 +30,13 @@
       dst.cacheRead += Number(src.cacheRead) || 0;
       dst.cacheWrite += Number(src.cacheWrite) || 0;
       dst.turns += Number(src.turns) || 0;
+      // Legacy rows retain their token mass as unpriced when combined with new rows.
+      var keys = ["pricedUSD", "pricedTokens", "unpricedTokens", "unmatchedModelRows"];
+      if (keys.every(function (key) { return typeof src[key] === "number" && Number.isFinite(src[key]); })) {
+        keys.forEach(function (key) { dst[key] += src[key]; });
+      } else {
+        dst.unpricedTokens += tmSumTotals(src);
+      }
     }
 
     function formatMatrixTokens(n) {

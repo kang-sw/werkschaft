@@ -5047,5 +5047,13 @@
   "wt.cleanup": "Запросить очистку",
   "wt.cleanup.noadapter": "у этой сессии нет активного адаптера хоста для запроса",
   "wt.cleanup.title": "попросить сессию очистить неиспользуемые рабочие деревья",
-  "wt.title": "Рабочие деревья"
+  "wt.title": "Рабочие деревья",
+  "js.usage.tm_d_estimate": "Оценка экв. API",
+  "js.usage.tm_d_coverage": "Покрытие ценами",
+  "js.usage.tm_d_unmatched_rows": "Несопоставленных строк: {0}",
+  "js.usage.tm_d_price_unavailable": "Цены недоступны",
+  "js.usage.tm_d_price_explanation": "Оценка эквивалента API в USD; не фактические счета за подписку или OAuth.",
+  "js.usage.tm_d_price_fallback": "Встроенная резервная таблица",
+  "js.usage.tm_d_price_source": "Цены: {0} · на {1}",
+  "js.usage.tm_d_covered": "Токенов с ценой: {0} · без цены: {1}"
 }

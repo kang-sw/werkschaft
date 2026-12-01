@@ -5047,5 +5047,13 @@
   "wt.cleanup": "请求清理",
   "wt.cleanup.noadapter": "此会话没有可询问的在线宿主适配器",
   "wt.cleanup.title": "请会话清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.usage.tm_d_estimate": "API等值估算",
+  "js.usage.tm_d_coverage": "价格覆盖率",
+  "js.usage.tm_d_unmatched_rows": "{0} 行未匹配",
+  "js.usage.tm_d_price_unavailable": "价格不可用",
+  "js.usage.tm_d_price_explanation": "按API价格折算的美元估算值，并非实际订阅或OAuth账单。",
+  "js.usage.tm_d_price_fallback": "内置备用价格表",
+  "js.usage.tm_d_price_source": "价格来源：{0} · 截至 {1}",
+  "js.usage.tm_d_covered": "已定价令牌 {0} · 未定价令牌 {1}"
 }

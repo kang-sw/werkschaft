@@ -186,3 +186,13 @@
 @container usage-pop (max-width: 420px) {
   .up-tv-c-day, .up-tv-c-axis { grid-template-rows: 15px repeat(24, 7px); }
 }
+
+/* Pricing detail remains tonal and scoped to Telemetry. */
+.d-price-note { margin: 0; color: var(--wb-muted-fg); font-size: 10px; line-height: 1.5; }
+.d-price-source { display: inline-block; margin-inline-start: 6px; padding: 1px 6px; border-radius: 5px; background: var(--wb-muted); cursor: help; }
+.d-price-value, .d-price-coverage { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.d-price-heading, .d-price-coverage { color: var(--wb-muted-fg); }
+.d-price-unmatched { display: block; font: 9px var(--wb-sans, sans-serif); color: var(--wb-muted-fg); }
+.up-tv-d-table td:not(:first-child) { font-variant-numeric: tabular-nums; }
+.up-tv-d-table-wrap { overflow-x: auto; }
+.up-tv-d-table { min-width: 760px; }

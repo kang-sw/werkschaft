@@ -1,6 +1,7 @@
 const hour = 3600000;
 const roster = ['claude', 'codex', 'agy', 'werk', 'pi-rpc'];
 const fields = ['input', 'output', 'cacheRead', 'cacheWrite', 'turns'];
+const pricingFields = ['pricedUSD', 'pricedTokens', 'unpricedTokens', 'unmatchedModelRows'];
 const blank = () => Object.fromEntries(fields.map(key => [key, 0]));
 const total = t => t.input + t.output + t.cacheRead + t.cacheWrite;
 
@@ -15,7 +16,7 @@ function quotaFixture(now) {
   ];
 }
 
-function tokenFixture(now) {
+function tokenFixture(now, pricingMode = 'known') {
   const hourlyCount = 840;
   const endMs = (Math.floor(now / hour) + 1) * hour;
   const hourlyStart = endMs - hourlyCount * hour;
@@ -46,6 +47,19 @@ function tokenFixture(now) {
         });
         models.push(primary, secondary);
       }
+      if (pricingMode !== 'legacy') {
+        for (const [index, row] of models.entries()) {
+          const unmatched = pricingMode === 'unmatched' || ((pricingMode === 'partial' || pricingMode === 'fallback') && index === 1);
+          if (unmatched) row.model = 'unknown-shared-model';
+          const missing = (pricingMode === 'partial' || pricingMode === 'fallback') && index === 0 ? row.output : 0;
+          row.pricedTokens = unmatched ? 0 : total(row) - missing;
+          row.unpricedTokens = unmatched ? total(row) : missing;
+          row.unmatchedModelRows = unmatched ? 1 : 0;
+          row.pricedUSD = pricingMode === 'free' ? 0 : pricingMode === 'tiny' ? 0.000001 : row.pricedTokens * 0.000003;
+          if (!row.pricedTokens) row.pricedUSD = 0;
+        }
+        for (const key of pricingFields) totals[key] = models.reduce((sum, row) => sum + row[key], 0);
+      }
       return { startMs, endMs, totals, models };
     }
     const rolling = Object.fromEntries(Object.entries({ '3h': 3, '24h': 24, '7d': 168, '35d': 840 })
@@ -59,7 +73,9 @@ function tokenFixture(now) {
       weeklyWindows, totals35d: rolling['35d'].totals, totals7d: rolling['7d'].totals
     };
   });
-  return { bucketMs: hour, hourlyStart, hourlyCount, harnesses };
+  return { bucketMs: hour, hourlyStart, hourlyCount, harnesses,
+    ...(pricingMode === 'legacy' ? {} : { pricing: { source: pricingMode === 'fallback' ? 'builtin' : 'models.dev',
+      asOf: pricingMode === 'fallback' ? '2026-12-01' : '2026-12-01T01:00:00Z', url: 'https://models.dev/api.json' } }) };
 }
 
 module.exports = { hour, roster, total, quotaFixture, tokenFixture };

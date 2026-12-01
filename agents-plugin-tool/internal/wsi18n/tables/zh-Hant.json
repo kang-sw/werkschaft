@@ -5047,5 +5047,13 @@
   "wt.cleanup": "請求清理",
   "wt.cleanup.noadapter": "此工作階段沒有可詢問的即時主機轉接器",
   "wt.cleanup.title": "請工作階段清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.usage.tm_d_estimate": "API等值估算",
+  "js.usage.tm_d_coverage": "價格涵蓋率",
+  "js.usage.tm_d_unmatched_rows": "{0} 列未匹配",
+  "js.usage.tm_d_price_unavailable": "價格無法取得",
+  "js.usage.tm_d_price_explanation": "按API價格換算的美元估算值，並非實際訂閱或OAuth帳單。",
+  "js.usage.tm_d_price_fallback": "內建備用價格表",
+  "js.usage.tm_d_price_source": "價格來源：{0} · 截至 {1}",
+  "js.usage.tm_d_covered": "已定價權杖 {0} · 未定價權杖 {1}"
 }

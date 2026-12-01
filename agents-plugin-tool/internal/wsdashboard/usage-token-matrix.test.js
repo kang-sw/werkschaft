@@ -8,8 +8,10 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 const USAGE_SOURCE = readAssetSource('wsdashboard', 'usage.js');
 
 function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidth = 1440, withPerfHooks = false } = {}) {
+  const ops = { created: 0, texts: 0, moves: 0, removed: 0, layouts: 0 };
   class Element {
     constructor(tag) {
+      ops.created++;
       this.tagName = tag;
       this.children = [];
       this.parentNode = null;
@@ -24,15 +26,23 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
       this.offsetWidth = 176;
       this.offsetHeight = 104;
     }
-    set textContent(value) { this._text = value; this.children = []; }
+    set textContent(value) { ops.texts++; this._text = value; this.children = []; }
     get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
     appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+    removeChild(child) { ops.removed++; this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; return child; }
+    insertBefore(child, before) {
+      ops.moves++;
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+      return child;
+    }
     setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }
     addEventListener(key, fn) { (this.events[key] ||= []).push(fn); }
     emit(key, ev = { stopPropagation() {} }) { (this.events[key] || []).forEach(fn => fn(ev)); }
     focus() { this.focused = true; }
-    getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
+    getBoundingClientRect() { ops.layouts++; return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
     querySelector(selector) {
       const cls = selector.startsWith('.') ? selector.slice(1) : null;
       for (const child of this.children) {
@@ -94,7 +104,7 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
     .replace('function renderLegend() {', 'function renderLegend() { draws.legend++;');
   vm.runInNewContext(instrumented, { window, Date: Clock, draws });
   return {
-    window, doc, top, button, observers, rafQueue, draws,
+    window, doc, top, button, observers, rafQueue, draws, ops,
     flushResize() { timers.filter(t => t.live && t.ms === 60).forEach(t => { t.live = false; t.fn(); }); },
     set(v) { payload = v; },
     fireResize(w) { observers.forEach(o => { if (o.target) o.target.clientWidth = w; o.cb([]); }); },
@@ -397,4 +407,136 @@ test('all eleven locales render all token views and headers', async () => {
       assert.doesNotMatch(pop.el.querySelector('.up-token-view').textContent, /js\.usage\.|\{\d+\}/);
     }
   }
+});
+
+const usd = (locale, value, exact = false) => new Intl.NumberFormat(locale, {
+  style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: exact ? 12 : 2
+}).format(value);
+const coverage = (locale, totals) => new Intl.NumberFormat(locale, {
+  style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1
+}).format(Math.floor(totals.pricedTokens / (totals.pricedTokens + totals.unpricedTokens) * 1000) / 1000);
+
+for (const locale of ['en', 'ko']) {
+  test('telemetry pricing states, source, ranges and tokens: ' + locale, async () => {
+    for (const variant of ['known', 'partial', 'unmatched', 'fallback', 'legacy', 'free', 'tiny', 'empty']) {
+      const payload = tokenFixture(now, variant);
+      if (variant === 'empty') {
+        for (const usage of Object.values(payload.harnesses)) {
+          for (const window of Object.values(usage.rolling)) {
+            for (const key of Object.keys(window.totals)) window.totals[key] = 0;
+            window.models = [];
+          }
+          usage.hourly = [[839, 0, 0, 0, 0, 0]];
+        }
+      }
+      const env = makeEnv({ now, locale });
+      const pop = await open(env, [], payload);
+      modeButton(pop, 'telemetry').emit('click');
+      const host = pop.el.querySelector('.up-token-view');
+      const source = host.querySelector('.d-price-source');
+      const translated = key => env.window.wsT('js.usage.tm_d_' + key);
+      assert.match(host.textContent, new RegExp(translated('estimate').replace(/[.]/g, '\.')));
+      assert.ok(host.textContent.includes(translated('price_explanation')));
+      assert.equal(source.textContent, variant === 'legacy' ? translated('price_unavailable') :
+        variant === 'fallback' ? translated('price_fallback') : 'models.dev');
+      if (variant !== 'legacy') {
+        assert.match(source.title, /2026/);
+        assert.match(source.title, /https:\/\/models.dev\/api.json/);
+      }
+      for (const range of ['3h', '24h', '7d', '35d']) {
+        nodes(host, '.up-tv-control').find(button => button.getAttribute('data-range') === range).emit('click');
+        const windows = roster.map(id => payload.harnesses[id].rolling[range]);
+        const totals = windows.reduce((sum, window) => {
+          for (const key of ['pricedUSD', 'pricedTokens', 'unpricedTokens', 'unmatchedModelRows']) sum[key] += window.totals[key] || 0;
+          return sum;
+        }, { pricedUSD: 0, pricedTokens: 0, unpricedTokens: 0, unmatchedModelRows: 0 });
+        const foot = host.querySelector('tfoot');
+        const price = foot.querySelector('.d-price-value');
+        const expectedPrice = !totals.pricedTokens || variant === 'legacy' ? '—' :
+          variant === 'tiny' ? '<' + usd(locale, 0.01) : usd(locale, totals.pricedUSD);
+        assert.equal(price.textContent, expectedPrice, variant + ' ' + range);
+        assert.equal(nodes(host, '.up-tv-d-stat')[4].querySelector('b').textContent, expectedPrice);
+        const expectedCoverage = variant === 'legacy' || variant === 'empty' ? '—' : coverage(locale, totals);
+        const footCoverage = foot.querySelector('.d-price-coverage');
+        assert.ok(footCoverage.textContent.startsWith(expectedCoverage));
+        assert.equal(nodes(host, '.up-tv-d-stat')[5].querySelector('b').textContent, footCoverage.textContent);
+        assert.equal(nodes(foot, '.d-price-unmatched').length, totals.unmatchedModelRows ? 1 : 0);
+        for (const row of nodes(host, '.up-tv-d-row')) {
+          const window = payload.harnesses[row.getAttribute('data-harness')].rolling[range];
+          assert.deepEqual(nodes(row, 'td').slice(1, 6).map(cell => cell.title),
+            ['input', 'output', 'cacheRead', 'cacheWrite', 'total'].map(key =>
+              (key === 'total' ? total(window.totals) : window.totals[key]).toLocaleString(locale)));
+          assert.equal(row.querySelector('.d-price-value').textContent,
+            variant === 'legacy' || !window.totals.pricedTokens ? '—' :
+              variant === 'tiny' ? '<' + usd(locale, 0.01) : usd(locale, window.totals.pricedUSD));
+        }
+        for (const row of nodes(host, '.up-tv-d-model')) {
+          const window = payload.harnesses[row.getAttribute('data-harness')].rolling[range];
+          const model = window.models.find(model => model.model === row.getAttribute('data-model'));
+          const expected = variant === 'legacy' || !model.pricedTokens ? '—' :
+            variant === 'tiny' ? '<' + usd(locale, 0.01) : usd(locale, model.pricedUSD);
+          assert.equal(row.querySelector('.d-price-value').textContent, expected);
+          assert.equal(nodes(row, '.d-price-unmatched').length, model.unmatchedModelRows ? 1 : 0);
+          if (variant === 'tiny') assert.ok(row.querySelector('.d-price-value').title.includes(usd(locale, model.pricedUSD, true)));
+        }
+      }
+      assert.equal(env.rafQueue.length, 0, 'no idle animation');
+    }
+  });
+}
+
+test('coverage weights tokens across harness rows and preserves legacy token mass', async () => {
+  const payload = tokenFixture(now, 'partial');
+  const values = [
+    { input: 100, pricedTokens: 90, unpricedTokens: 10, pricedUSD: 2, unmatchedModelRows: 1 },
+    { input: 900, pricedTokens: 90, unpricedTokens: 810, pricedUSD: 3, unmatchedModelRows: 1 },
+    { input: 1000 }
+  ];
+  payload.harnesses = Object.fromEntries(['claude', 'codex', 'agy'].map((id, i) => {
+    const totals = { output: 0, cacheRead: 0, cacheWrite: 0, turns: 1, ...values[i] };
+    const window = { totals, models: [{ ...totals, model: 'same-model' }] };
+    return [id, { ...payload.harnesses[id], rolling: Object.fromEntries(['3h', '24h', '7d', '35d'].map(range => [range, window])) }];
+  }));
+  const pop = await open(makeEnv({ now }), [], payload);
+  modeButton(pop, 'telemetry').emit('click');
+  const foot = pop.el.querySelector('tfoot');
+  assert.equal(foot.querySelector('.d-price-value').textContent, '$5.00');
+  assert.equal(foot.querySelector('.d-price-coverage').textContent, '9.0%2 unmatched rows');
+  assert.equal(foot.querySelector('.d-price-coverage').title, '180 priced tokens · 1,820 unpriced tokens');
+  const legacy = nodes(pop.el, '.up-tv-d-row').find(row => row.getAttribute('data-harness') === 'agy');
+  assert.equal(legacy.querySelector('.d-price-value').textContent, '—');
+  assert.equal(legacy.querySelector('.d-price-coverage').textContent, '—');
+});
+
+test('telemetry local controls reuse keyed rows with bounded DOM and layout work', async () => {
+  const env = makeEnv({ now, withPerfHooks: true });
+  const pop = await open(env, [], tokenFixture(now, 'partial'));
+  modeButton(pop, 'telemetry').emit('click');
+  const host = pop.el.querySelector('.up-token-view');
+  const body = host.querySelector('tbody');
+  const original = [...body.children];
+  const before = { ...env.ops };
+  nodes(host, '.up-tv-sort').find(button => button.getAttribute('data-sort') === 'pricedUSD').emit('click');
+  assert.equal(env.ops.created - before.created, 0);
+  assert.equal(env.ops.texts - before.texts, 2, 'only affected sort header labels change');
+  assert.ok(body.children.every(row => original.includes(row)));
+  assert.ok(env.ops.moves - before.moves <= original.length);
+  const sorted = nodes(host, '.up-tv-d-row').filter(row => !row.className.includes('is-zero'));
+  const prices = sorted.map(row => +row.querySelector('.d-price-value').textContent.replace(/[^0-9.]/g, ''));
+  assert.deepEqual(prices, [...prices].sort((a, b) => b - a));
+  const filteredBefore = { ...env.ops };
+  const zero = host.querySelector('.up-tv-d-showZero');
+  zero.checked = false; zero.emit('change');
+  assert.equal(env.ops.created - filteredBefore.created, 0);
+  assert.equal(env.ops.texts - filteredBefore.texts, 0);
+  assert.equal(env.ops.removed - filteredBefore.removed, 1);
+  assert.equal(env.ops.moves - filteredBefore.moves, 0);
+  const toggleBefore = { ...env.ops };
+  nodes(host, '.up-tv-d-row')[0].emit('click');
+  assert.equal(env.ops.created - toggleBefore.created, 0);
+  assert.equal(env.ops.texts - toggleBefore.texts, 0);
+  assert.equal(env.ops.moves - toggleBefore.moves, 0);
+  assert.equal(env.ops.layouts - before.layouts, 0, 'fixture placement has no forced layout');
+  assert.equal(env.rafQueue.length, 0);
+  console.log('Telemetry DOM costs: sort creates 0, zero filter removes 1 row, expansion creates/moves 0; forced layouts 0; idle frames 0');
 });
