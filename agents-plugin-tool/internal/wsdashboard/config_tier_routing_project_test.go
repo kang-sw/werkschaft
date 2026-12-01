@@ -44,7 +44,7 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 		return got.Code, got.Body.String()
 	}
 	global := `{"bundles":{"g":{"harness":"codex","model":"m-g"}}}`
-	project := `{"bare":{"large":"g:*"}}`
+	project := `{"nodes":{"caller":{"*":"@caller.*"},"lead":{"*":"@lead.large"}},"bare":{"small":"@caller.medium","medium":"@lead.*","large":"g:*"}}`
 	legacy := `{"bundles":{"p":{"harness":"claude","model":"m-p"}},"bare":{"large":"g:*"}}`
 
 	if code, body := save("global", "set", global, stored(wsconfig.ScopeGlobal).Revision); code != 200 {
@@ -76,7 +76,7 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 		t.Fatalf("project save = %d %s", code, body)
 	}
 	got := stored(wsconfig.ScopeProject)
-	if !got.Stored || got.Routing.Bare["large"] != "g:*" || len(got.Routing.Bundles) != 0 || got.Revision == opened.Revision {
+	if !got.Stored || got.Routing.Bare["large"] != "g:*" || got.Routing.Bare["small"] != "@caller.medium" || got.Routing.Bare["medium"] != "@lead.*" || got.Routing.Nodes["caller"]["*"] != "@caller.*" || got.Routing.Nodes["lead"]["*"] != "@lead.large" || len(got.Routing.Bundles) != 0 || got.Revision == opened.Revision {
 		t.Fatalf("project store = %+v", got)
 	}
 	if g := stored(wsconfig.ScopeGlobal); len(g.Routing.Bundles) != 1 || g.Routing.Bundles["g"].Model != "m-g" || len(g.Routing.Bare) != 0 {

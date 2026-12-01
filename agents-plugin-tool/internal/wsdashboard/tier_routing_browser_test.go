@@ -73,8 +73,8 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	seed := `{"overrides":{"workflow.lang":"English"},"structured_overrides":{"agent.tier_routing":{
 		"nodes":{"review":{"*":"codex.*"},"explore":{"*":"codex.*","small":"claude.small"},
 			"ticket-reviewer-design":{"*":"deep-review:*"},"deep-review":{"*":"deep-design"},
-			"ticket-selector":{"*":"fast-triage"},"lead-explore":{},"budget-review":{"*":"cost-saver:*"}},
-		"bundles":{"deep-design":{"harness":"claude","model":"claude-opus-4-6","effort":"high"},"fast-triage":{"harness":"agy","model":"gemini-flash","effort":"low"},
+			"caller":{},"lead":{},"ticket-selector":{"*":"fast-triage"},"lead-explore":{},"budget-review":{"*":"cost-saver:*"}},
+		"bundles":{"caller-bundle":{"harness":"claude","model":"sonnet"},"lead-bundle":{"harness":"codex","model":"gpt-5.6-luna"},"deep-design":{"harness":"claude","model":"claude-opus-4-6","effort":"high"},"fast-triage":{"harness":"agy","model":"gemini-flash","effort":"low"},
 			"cost-saver":{"slots":{
 				"small":{"harness":"claude","model":"haiku","effort":"low"},
 				"medium":{"harness":"codex","model":"gpt-5.6-luna","effort":"medium"},

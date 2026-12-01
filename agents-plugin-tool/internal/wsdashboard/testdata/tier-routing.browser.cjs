@@ -29,7 +29,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const view = async (scope, harness) => (await page.request.get(`${origin}/api/config/tier-routing?scope=${scope || 'global'}&harness=${harness || 'claude'}`)).json();
+    const view = async (scope, harness, leadHarness) => (await page.request.get(`${origin}/api/config/tier-routing?scope=${scope || 'global'}&harness=${harness || 'claude'}&lead_harness=${leadHarness || ''}`)).json();
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);
     const routeOf = (v, name, size) => nodeOf(v, name).routes.find(r => r.size === size);
     const traceOf = (v, name, size) => routeOf(v, name, size).trace;
@@ -115,6 +115,10 @@ const plain = value => JSON.parse(JSON.stringify(value));
       { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
     ] } }));
     await openSettings();
+    for (const name of ['caller', 'lead']) {
+      assert.equal(await card.locator('[data-node="' + name + '"]').count(), 1);
+      assert.equal(await matrix.locator('[data-bundle="' + name + '-bundle"]').count(), 1);
+    }
     assert.deepEqual(await matrix.locator('thead th').allTextContents(), ['Bundle', 'S', 'M', 'L', 'XL', 'Refs']);
     assert.match(await matrixRow('cost-saver').locator('.is-sink').textContent(), /caller/i);
     assert.equal(await matrixRow('opus-max').locator('td[colspan="4"]').count(), 1);
@@ -222,6 +226,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await dirtyOn().waitFor();
     await save();
     assert.equal((await view('global')).stored.bundles['cost-saver'].slots.small.model, 'claude-sonnet-4-6');
+    // Saving clicks outside the floating inspector and dismisses it.
+    await bundle('cost-saver').click();
     await slot('small').locator('.bm-slot-action .x').click();
     await panel.locator('.bm-preview-cell').first().locator('.is-sink').waitFor();
     assert.equal(await panel.locator('.bm-preview-cell').first().locator('.is-sink').textContent(), 'caller.small');
@@ -265,6 +271,71 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.deepEqual(proj.bare.filter(b => b.pointer).map(b => [b.size, b.pointer]), [['large', 'codex.small']]);
     await card.screenshot({ path: shot('project-bare-light.png') });
     console.log('bare: inline select, port drag onto a chip, x reset, saved');
+
+
+    // Explicit dynamic pointers are saved through the real Project backend,
+    // with caller and root-lead simulation travelling over both transports.
+    const simulationRequests = [];
+    const recordSimulation = req => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/config/tier-routing') simulationRequests.push({get:url.searchParams.get('lead_harness')});
+      if (url.pathname === '/api/config/tier-routing/preview') simulationRequests.push({post:req.postDataJSON()});
+    };
+    page.on('request', recordSimulation);
+    await card.locator('[data-tier-caller=codex]').click();
+    await settle(250);
+    await card.locator('[data-tier-lead=claude]').click();
+    await settle(250);
+    assert.equal(await card.locator('[data-id="@caller"] .tsub').textContent(), 'codex.*');
+    assert.equal(await card.locator('[data-id="@lead"] .tsub').textContent(), 'claude.*');
+    // A defaulted role dragged onto Caller now stores an explicit pointer.
+    await drag(card.locator('[data-node=implementer]'), card.locator('[data-id=caller]'));
+    await save();
+    proj = await view('project', 'codex', 'claude');
+    assert.equal(proj.stored.nodes['implementer']['*'], '@caller.*');
+    await openEditor('[data-node=implementer]');
+    assert.equal(await panel.locator('.prow select').first().inputValue(), 'caller:@caller');
+    assert.match(await panel.locator('.tr-explicit-hint').textContent(), /skip project bare/);
+    assert.match(await panel.locator('[data-via="@caller"]').first().textContent(), /codex/);
+    const defaultTarget = () => panel.locator('.prow select').first();
+    await defaultTarget().selectOption('lead:@lead');
+    await settle(250);
+    await panel.locator('.prow .sizesel').first().selectOption('large');
+    await settle(250);
+    await panel.locator('[data-exception=small] select').first().selectOption('caller:@caller');
+    await settle(250);
+    assert.match(await card.locator('[data-node=implementer] .ovs').textContent(), /@caller/);
+    assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /claude/);
+    assert.ok(await card.locator('.wire.explicit-lead').count());
+    assert.ok(await card.locator('.wire.explicit-caller').count());
+    await closePanel();
+    for (const kind of ['caller','lead']) for (const size of ['*',...SIZES]) {
+      assert.equal(await row('small').locator('option[value="@' + kind + '.' + size + '"]').count(), 1);
+    }
+    await row('small').locator('select').selectOption('@caller.medium');
+    await settle(250);
+    await drag(row('large').locator('[data-port]'), card.locator('[data-id="@lead"]'));
+    await save();
+    proj = await view('project', 'codex', 'claude');
+    assert.equal(proj.stored.nodes['implementer']['*'], '@lead.large');
+    assert.equal(proj.stored.nodes['implementer'].small, '@caller.*');
+    assert.equal(proj.stored.bare.small, '@caller.medium');
+    assert.equal(proj.stored.bare.large, '@lead.*');
+    assert.match(traceOf(proj, 'implementer', 'large'), /claude.large \[@lead\]/);
+    assert.match(traceOf(proj, 'implementer', 'small'), /codex.small \[@caller\]/);
+    await drag(card.locator('[data-node=implementer] .ov').first(), card.locator('[data-id="@lead"]'));
+    await save();
+    proj = await view('project', 'codex', 'claude');
+    assert.equal(proj.stored.nodes.implementer.small, '@lead.*', 'exception chip drop preserves its selector');
+    assert.equal(proj.stored.nodes.implementer['*'], '@lead.large', 'exception drop leaves default pointer intact');
+    assert.ok(simulationRequests.some(x => x.get === 'claude'));
+    assert.ok(simulationRequests.some(x => x.post?.lead_harness === 'claude' && x.post.harness === 'codex'));
+    page.off('request', recordSimulation);
+    await card.locator('[data-tier-lead=""]').click();
+    await settle(250);
+    await card.locator('[data-tier-caller=claude]').click();
+    await settle(250);
+    console.log('dynamic: caller/root-lead simulator GET and preview POST, role drops, exceptions, bare pointers, and real project saves passed');
 
     // 5. Staged reset to global: undoable, committed by Save.
     await card.locator('[data-tier-reset=project]').click();
@@ -450,9 +521,12 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const menu = frame.locator('.scb-pop:not([hidden])');
     await menu.locator('.scb-opt').first().waitFor();
     assert.equal(await menu.evaluate(el => getComputedStyle(el).zIndex), '4000');
+    // Choices are cached from the first support/choices response. Assert
+    // against the visible option instead of a later fixture's unused spelling.
+    const selectedModel = await menu.locator('.scb-opt-id').first().textContent();
     await menu.locator('.scb-opt').first().click();
     assert.equal(await insp.count(), 1, 'model suggestion keeps bundle popover open');
-    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), 'sonnet-4.6');
+    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), selectedModel);
     await insp.locator('.tr-bundle-effort').selectOption('high');
     assert.equal(await insp.count(), 1, 'effort selection keeps bundle popover open');
     await insp.locator('.tr-bundle-model').fill('sonnet');
@@ -676,6 +750,30 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openSettings();
     v = await view('global');
     assert.equal(await card.locator('.node').count(), v.nodes.length);
+
+
+    // Ordinary caller/lead bundle names remain in the user namespace too.
+    // Replace the empty nodes with bundles, then render and save an unrelated edit.
+    const named = plain(v.stored);
+    for (const name of ['caller', 'lead']) {
+      assert.deepEqual(named.nodes[name], {});
+      delete named.nodes[name];
+      named.bundles[name] = {harness:'claude', model:'sonnet'};
+    }
+    const namedWrite = await page.request.post(origin + '/api/config/set', {
+      headers:{Origin:origin}, data:{scope:'global',key:'agent.tier_routing',selectors:{},revision:v.revision,value:named}
+    });
+    assert.equal(namedWrite.status(), 200, await namedWrite.text());
+    await page.reload();
+    await openSettings();
+    for (const name of ['caller', 'lead']) assert.equal(await matrix.locator('[data-bundle="' + name + '"]').count(), 1);
+    await openEditor('[data-node=review]');
+    await panel.locator('[data-exception=xlarge] select').first().selectOption('lead:@lead');
+    await settle(250);
+    await save();
+    v = await view('global');
+    for (const name of ['caller', 'lead']) assert.deepEqual(v.stored.bundles[name], {harness:'claude',model:'sonnet'});
+    console.log('namespace: ordinary caller/lead nodes and bundles survive real saves');
 
     // 9b. Builtin read-only view exposes + Group discoverability and jumps straight into Global group creation.
     await frame.locator('[data-settings-precedence] [data-settings-scope=builtin]').click();

@@ -1,7 +1,7 @@
 // Tier routing editor drag and drop: a node card, a node's port, or a project
-// bare-size row is dragged onto a terminal (a harness card for <harness>.*, a
+// bare-size row or exception chip is dragged onto a terminal (a harness card for <harness>.*, a
 // size chip for <harness>.<size>, a bundle, or the caller card to clear the
-// pointer) or onto a group. Every drop zone is judged when the drag starts
+// pointer, or explicit @caller/@lead cards) or onto a group. Every drop zone is judged when the drag starts
 // (self, cycle, and hop-limit refusals dim the zone and say why in the tip), a
 // rubber band follows the cursor, and Esc cancels. The drag only reads and
 // edits through the host; the daemon validates the result on preview/save.
@@ -37,7 +37,10 @@
       if (e.target.closest("select, option, input, button, .insp, a")) return;
       const node = e.target.closest("[data-node]"), row = e.target.closest("[data-bare]");
       let src = null;
-      if (node) src = { type: "node", name: node.dataset.node, el: node };
+      if (node) {
+        const chip = e.target.closest("[data-selector]");
+        src = { type: "node", name: node.dataset.node, selector: chip ? chip.dataset.selector : "*", el: node };
+      }
       else if (row) src = { type: "bare", size: row.dataset.bare, el: row };
       if (!src) return;
       pending = { src: src, x: e.clientX, y: e.clientY, port: !!e.target.closest("[data-port]") };

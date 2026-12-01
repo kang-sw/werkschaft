@@ -14,7 +14,7 @@
 // the override, which a save commits. A save carries the revision of the
 // scope's own file, and the daemon refuses it once that file has changed
 // (another tab saved meanwhile). Drafts live in this page only; nothing is
-// stored in the browser but the caller harness (best effort).
+// stored in the browser but the simulation harnesses (best effort).
 //
 // Modules: -model (pure helpers), -graph (DOM), -drag, -inspector.
 (function () {
@@ -24,6 +24,7 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const CALLER_KEY = "ws.settings.tierCaller";
+  const LEAD_KEY = "ws.settings.tierLead";
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
 
   async function call(path, body) {
@@ -44,8 +45,8 @@
   const KNOWN = { config_error: 1, forbidden: 1, invalid_context: 1, invalid_request: 1, scope_unsupported: 1, target_not_found: 1, upgrade_required: 1 };
   const codeKey = (code) => "js.settings.error." + (KNOWN[code] ? code : "config_error");
   const failText = (result) => result.error || tr(codeKey(result.code));
-  function storedCaller() {
-    try { return localStorage.getItem(CALLER_KEY) || ""; } catch (error) { return ""; }
+  function storedCaller(key) {
+    try { return localStorage.getItem(key || CALLER_KEY) || ""; } catch (error) { return ""; }
   }
 
   function render(ctx) {
@@ -55,6 +56,7 @@
     const sessionCaller = callerState.manual ? "" : ctx.sessionHarness || "";
     const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
+      leadHarness: storedCaller(LEAD_KEY),
       scope: ctx.scope === "project" ? "project" : "global", harness: callerState.manual || sessionCaller || storedCaller(), view: null, loading: true, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
       seq: 0, cseq: 0, saving: false, switching: false, flash: "", late: false
@@ -144,7 +146,7 @@
     // ---- data flow
     const selection = (scope) => ({ scope: scope, target: "", context: { worktree: "", session: "" } });
     function query(scope) {
-      return "/api/config/tier-routing?scope=" + scope + "&harness=" + encodeURIComponent(S.harness || "");
+      return "/api/config/tier-routing?scope=" + scope + "&harness=" + encodeURIComponent(S.harness || "") + "&lead_harness=" + encodeURIComponent(S.leadHarness || "");
     }
     // loadScope reads a scope's stored graph and its description; fresh also
     // restarts the draft from the stored value.
@@ -206,7 +208,7 @@
       let view = s.base;
       if (dirty(S.scope)) {
         const value = M.norm(s.cur);
-        const result = await call("/api/config/tier-routing/preview", Object.assign(selection(S.scope), { harness: S.harness, value: value === null ? null : value }));
+        const result = await call("/api/config/tier-routing/preview", Object.assign(selection(S.scope), { harness: S.harness, lead_harness: S.leadHarness, value: value === null ? null : value }));
         if (mine !== S.seq) return true;
         if (!result.ok) { toast(failText(result), "bad"); return false; }
         view = result.json;
@@ -276,11 +278,11 @@
         renderAll();
       }
     }
-    async function setCaller(harness) {
-      callerState.manual = harness;
+    async function setCaller(harness, lead) {
+      if (!lead) callerState.manual = harness;
       const mine = ++S.cseq;
-      S.harness = harness;
-      try { localStorage.setItem(CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }
+      if (lead) S.leadHarness = harness; else S.harness = harness;
+      try { localStorage.setItem(lead ? LEAD_KEY : CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }
       try { await Promise.all(["global", "project"].map(function (k) { return loadScope(k, false, function () { return mine !== S.cseq; }); })); } catch (error) { /* shown on refresh */ }
       if (mine === S.cseq) refresh();
     }
@@ -319,7 +321,7 @@
       if (S.saving || S.switching) return;
       const name = src.type === "node" ? src.name : tr("js.settings.tier_routing.bare.title") + " " + src.size;
       const pointer = res.ptr || tr("js.settings.tier_routing.chip.caller");
-      if (src.type === "node") edit(tr("js.settings.tier_routing.edit.pointer", src.name, pointer), function (r) { M.setPtr(r, src.name, "*", res.ptr); }, src.name);
+      if (src.type === "node") edit(tr("js.settings.tier_routing.edit.pointer", src.name, pointer), function (r) { M.setPtr(r, src.name, src.selector || "*", res.ptr); }, src.name);
       else setBare(src.size, res.ptr);
       toast(tr("js.settings.tier_routing.drop.done", name, pointer), "ok", true);
     }
@@ -456,9 +458,17 @@
         callerBox.title = tr("js.settings.tier_routing.caller_hint", view.harness);
         callerBox.querySelectorAll("button").forEach(function (b) { b.dataset.tierCaller = b.dataset.value; });
         toolBar.append(callerBox);
+        const leadBox = el("div", "caller lead");
+        const leadLabel = tr("js.settings.tier_routing.dynamic.lead");
+        leadBox.append(el("span", "blbl", leadLabel), seg(
+          [{ value: "", label: tr("js.settings.tier_routing.dynamic.same") }].concat(view.harnesses.map(function (h) { return { value: h, label: h }; })),
+          S.leadHarness, function (h) { setCaller(h, true); }, leadLabel));
+        leadBox.title = tr("js.settings.tier_routing.dynamic.preview_hint", view.lead_harness || view.harness);
+        leadBox.querySelectorAll("button").forEach(function (b) { b.dataset.tierLead = b.dataset.value; });
+        toolBar.append(leadBox);
       }
       const legend = el("div", "legend");
-      [["default", "js.settings.tier_routing.legend.default"], ["user", "js.settings.tier_routing.legend.user"], ["exc", "js.settings.tier_routing.legend.exception"], ["bundle", "js.settings.tier_routing.legend.bundle"], ["fall", "js.settings.tier_routing.legend.caller"]].forEach(function (p) {
+      [["default", "js.settings.tier_routing.legend.default"], ["user", "js.settings.tier_routing.legend.user"], ["exc", "js.settings.tier_routing.legend.exception"], ["bundle", "js.settings.tier_routing.legend.bundle"], ["fall", "js.settings.tier_routing.legend.caller"], ["explicit-caller", "js.settings.tier_routing.dynamic.caller"], ["explicit-lead", "js.settings.tier_routing.dynamic.lead"]].forEach(function (p) {
         const item = el("span", "lg " + p[0]);
         item.append(el("i"), el("span", "", tr(p[1])));
         legend.append(item);
