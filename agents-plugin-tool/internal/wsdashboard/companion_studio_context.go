@@ -115,7 +115,11 @@ func (d *Daemon) CompanionStudioContext(replyID string) string {
 	for _, tweak := range c.Tweaks {
 		fmt.Fprintf(&out, "- %s: %g -> %g\n", companionStudioText(tweak.Path, 256), tweak.Before, tweak.After)
 	}
-	errText := b.validation
+	var validation []string
+	for _, path := range sortedCompanionKeys(b.validation) {
+		validation = append(validation, path+": "+b.validation[path])
+	}
+	errText := strings.Join(validation, "; ")
 	if errText == "" {
 		errText = "(none)"
 	}

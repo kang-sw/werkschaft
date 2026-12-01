@@ -80,9 +80,37 @@ func (d *Daemon) publishCompanionStudio(event companionStudioEvent) {
 	state := &d.companionStudio
 	state.mu.Lock()
 	if binding := state.byPack[event.PackID]; binding != nil {
-		binding.validation = event.Error
+		path := event.Path
+		if path == "" {
+			path = companionClipV2File(event.Key)
+		}
+		if event.Error == "" {
+			delete(binding.validation, path)
+		} else {
+			if binding.validation == nil {
+				binding.validation = map[string]string{}
+			}
+			binding.validation[path] = event.Error
+		}
 	}
 	state.mu.Unlock()
+}
+
+// Clearing one repaired/deleted path must leave sibling failures visible.
+func (d *Daemon) clearCompanionStudioValidation(id, path string) {
+	state := &d.companionStudio
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if binding := state.byPack[id]; binding != nil {
+		delete(binding.validation, path)
+	}
+}
+
+func (d *Daemon) companionStudioScanFailed(id, rev string, err error) error {
+	d.publishCompanionStudio(companionStudioEvent{
+		PackID: id, Path: companionClipsV2DirName + "/", ETag: rev, Source: "agent", Error: err.Error(),
+	})
+	return err
 }
 
 func (d *Daemon) companionStudioSaved(id, key, source string) {

@@ -75,6 +75,16 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 	for _, ref := range req.Refs {
 		_, key, _ := strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
 		skip := func(reason string) { result.Skipped = append(result.Skipped, companionUnpackSkip{ref, key, reason}) }
+		data := companionClipV2Std()[ref]
+		if _, err := validateCompanionClipV2(data, ""); err != nil {
+			skip(err.Error())
+			continue
+		}
+		// Embedded ref names may use hyphens; the validated document owns
+		// the portable local key. Keep its source bytes unchanged.
+		var document struct{ Key string }
+		_ = json.Unmarshal(data, &document)
+		key = document.Key
 		if seen[key] {
 			skip("duplicate key from a higher-precedence ref")
 			continue
@@ -91,11 +101,6 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 		}
 		if companionSentinelKey(key) {
 			skip("sentinel keys cannot be unpacked into actions")
-			continue
-		}
-		data := companionClipV2Std()[ref]
-		if _, err := validateCompanionClipV2(data, key); err != nil {
-			skip(err.Error())
 			continue
 		}
 		// Observe an explicitly overwritten uncatalogued file before invoking

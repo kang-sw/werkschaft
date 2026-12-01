@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,10 @@ func companionStudioUnpack(t *testing.T, f companionClipFixture, body string) co
 func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
 	f := newCompanionClipFixture(t, `,"future":{"kept":true}`)
 	result := companionStudioUnpack(t, f, `{"all":true}`)
+	wantOrder := []string{"cheer", "coffee", "dangle", "headrub", "nod", "phone_check", "point", "shake", "wave", "idle_relaxed", "fist", "open", "peace", "phone_grip", "breath_calm", "headshake"}
+	if !slices.Equal(result.Unpacked, wantOrder) {
+		t.Fatalf("deterministic group/alphabetical order: %v, want %v", result.Unpacked, wantOrder)
+	}
 	if len(result.Unpacked) == 0 || len(result.Catalog) != len(result.Unpacked) {
 		t.Fatalf("result %+v", result)
 	}
@@ -43,7 +48,7 @@ func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
 			t.Fatalf("wrong precedence bytes for %s", key)
 		}
 	}
-	for _, raw := range result.Catalog {
+	for i, raw := range result.Catalog {
 		var entry struct {
 			Key      string
 			Expose   bool
@@ -55,6 +60,9 @@ func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
 		}
 		if entry.Expose {
 			t.Fatalf("exposed draft %s", raw)
+		}
+		if entry.Key != wantOrder[i] {
+			t.Fatalf("catalog order: %s, want %s", entry.Key, wantOrder[i])
 		}
 		if entry.Key == "phone_check" && (!entry.Loop || entry.Duration != 2.74) {
 			t.Fatalf("phone_check metadata %s", raw)
@@ -75,6 +83,32 @@ func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
 	events := companionStudioRecords(t, f.d, 0)
 	if len(events) == 0 || events[len(events)-1].Source != "unpack" {
 		t.Fatal("missing unpack SSE")
+	}
+}
+
+func TestCompanionStudioUnpackUsesCanonicalEmbeddedKeys(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	result := companionStudioUnpack(t, f, `{"refs":["std:fx/breath-calm","std:hand/phone-grip","std:pose/idle-relaxed"]}`)
+	if !slices.Equal(result.Unpacked, []string{"idle_relaxed", "phone_grip", "breath_calm"}) || len(result.Skipped) != 0 {
+		t.Fatalf("canonical keys/group precedence: %+v", result)
+	}
+	for _, pair := range []struct{ ref, key string }{
+		{"std:pose/idle-relaxed", "idle_relaxed"}, {"std:hand/phone-grip", "phone_grip"}, {"std:fx/breath-calm", "breath_calm"},
+	} {
+		if got := f.file(t, companionClipV2File(pair.key)); string(got) != string(companionClipV2Std()[pair.ref]) {
+			t.Fatalf("canonical clip source bytes changed: %s", pair.ref)
+		}
+		_, name, _ := strings.Cut(strings.TrimPrefix(pair.ref, "std:"), "/")
+		f.absent(t, companionClipV2File(name))
+	}
+	result = companionStudioUnpack(t, f, `{"refs":["std:hand/phone-grip"]}`)
+	if len(result.Unpacked) != 0 || len(result.Skipped) != 1 || result.Skipped[0].Key != "phone_grip" || !strings.Contains(result.Skipped[0].Reason, "overwrite") {
+		t.Fatalf("canonical collision: %+v", result)
+	}
+	companionTestClipV2Put(t, f, "phone_grip", companionTestClipV2("phone_grip", `["expr","happy",0.8]`))
+	result = companionStudioUnpack(t, f, `{"refs":["std:hand/phone-grip"],"overwrite":true}`)
+	if !slices.Equal(result.Unpacked, []string{"phone_grip"}) || string(f.file(t, companionClipV2File("phone_grip"))) != string(companionClipV2Std()["std:hand/phone-grip"]) {
+		t.Fatalf("canonical overwrite: %+v", result)
 	}
 }
 

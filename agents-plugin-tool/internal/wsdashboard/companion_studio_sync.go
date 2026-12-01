@@ -74,14 +74,14 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	// but changing its flat asset list needs an explicit pack reload.
 	v2dir, err := s.openNamedClipsDir(dir, companionClipsV2DirName, false)
 	if err != nil {
-		return err
+		return d.companionStudioScanFailed(id, old.info.Rev, err)
 	}
 	if v2dir != nil {
 		defer v2dir.Close()
 	}
 	files, readErrors, err := s.readCompanionStudioFiles(v2dir, observed)
 	if err != nil {
-		return err
+		return d.companionStudioScanFailed(id, old.info.Rev, err)
 	}
 	base := *old
 	cat := *old.catalog
@@ -95,6 +95,7 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		}
 	}
 	changed := map[string]bool{}
+	deleted := map[string]bool{}
 	for key, file := range files {
 		name := companionClipV2File(key)
 		cat.v2.files[key+companionClipV2Ext] = true
@@ -112,6 +113,10 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	for name := range old.catalog.v2.files {
 		key := strings.TrimSuffix(name, companionClipV2Ext)
 		if _, exists := files[key]; !exists {
+			if readErrors[key] == "" && !cat.v2.declared[key] {
+				deleted[key] = true
+				continue
+			}
 			changed[key] = true
 			readErrors[key] = "clip file is missing or not a readable plain file"
 		}
@@ -192,6 +197,10 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	state.mu.Lock()
 	binding.observed = files
 	state.mu.Unlock()
+	d.clearCompanionStudioValidation(id, companionClipsV2DirName+"/")
+	for key := range deleted {
+		d.clearCompanionStudioValidation(id, companionClipV2File(key))
+	}
 	var validation error
 	for _, key := range sortedCompanionKeys(changed) {
 		if !changed[key] {
@@ -211,12 +220,6 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		}
 		d.publishCompanionStudio(event)
 	}
-	// A later successful sibling must not hide another file's validation error.
-	state.mu.Lock()
-	if validation != nil {
-		binding.validation = validation.Error()
-	}
-	state.mu.Unlock()
 	return validation
 }
 
@@ -251,9 +254,14 @@ func (s *CompanionPackStore) readCompanionStudioFiles(dir *os.File, previous map
 		}
 		s.fsop("stat")
 		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > companionClipFileCap {
+		if err != nil || !info.Mode().IsRegular() {
 			file.Close()
-			rejected[key] = "clip exceeds the 256 KiB limit or cannot be inspected"
+			rejected[key] = "clip must be a plain file"
+			continue
+		}
+		if info.Size() > companionClipFileCap {
+			file.Close()
+			rejected[key] = "clip exceeds the 256 KiB limit"
 			continue
 		}
 		total += int(info.Size())

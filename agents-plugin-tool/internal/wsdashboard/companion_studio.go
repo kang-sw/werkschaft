@@ -23,7 +23,7 @@ type CompanionStudioSession struct {
 type companionStudioBinding struct {
 	session    CompanionStudioSession
 	context    companionStudioContext
-	validation string
+	validation map[string]string
 	observed   map[string]companionStudioFile
 }
 
