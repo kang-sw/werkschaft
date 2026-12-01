@@ -662,8 +662,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     });
     assert.equal(otherWrite.status(), 200, await otherWrite.text());
     async function renameBudget() {
-      const reply = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
       await panel.locator('.bm-meta-bar input').fill('budget-mix');
+      const reply = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
       await panel.locator('.bm-meta-bar').getByRole('button', { name: 'Rename bundle', exact: true }).click();
       return reply;
     }
@@ -676,6 +676,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
     await card.locator('.tr-discard').click();
     await card.locator('.note[role=alert]').waitFor({ state: 'hidden' });
+    assert.equal(await panel.count(), 0, 'Discard dismisses the inspector through outside pointerdown');
+    await openEditor('[data-bundle-matrix=global] [data-bundle=cost-saver]');
     const renamed = await renameBudget();
     assert.equal(renamed.status(), 200, await renamed.text());
     assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
