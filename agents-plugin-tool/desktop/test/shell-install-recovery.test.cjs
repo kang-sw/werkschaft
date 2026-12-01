@@ -1,0 +1,110 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const vm = require('node:vm');
+const { ShellUpdater } = require('../electron/shell-updater.cjs');
+
+function gate() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+// Load the actual recovery entry point without Electron startup or disk state.
+function recovery(updater, runtime) {
+  const file = require.resolve('../electron/main.cjs');
+  const requireFromMain = Module.createRequire(file);
+  const ctx = {
+    __dirname: path.dirname(file), process,
+    require(name) {
+      if (name === 'electron') return { app: { requestSingleInstanceLock: () => false, quit() {}, on() {} } };
+      if (name === './identity.cjs') return { applyAppIdentity: () => ({}) };
+      return requireFromMain(name);
+    },
+    testUpdater: updater, testRuntime: runtime,
+  };
+  vm.runInNewContext(fs.readFileSync(file, 'utf8') +
+    '\nupdater = testUpdater; runtime = testRuntime; updater.waitForConnection = waitForConnection;' +
+    '\nglobalThis.testRecover = recover;', ctx, { filename: file });
+  return ctx.testRecover;
+}
+
+test('recovery stays suppressed throughout pre-drain and install, and resumes after failure', async () => {
+  for (const fails of [false, true]) {
+    const draining = gate(), drained = gate(), installing = gate(), installed = gate();
+    let recoveries = 0, quits = 0;
+    const updater = new ShellUpdater({ paths: {}, quit: () => quits++, discoverDaemon: async () => ({
+      version: '1.0.0', shutdown: async () => {},
+      waitStopped: async () => { draining.resolve(); await drained.promise; },
+    }) });
+    updater.stagedBytes = async () => Buffer.alloc(0);
+    updater.installPackage = async () => {
+      installing.resolve();
+      await installed.promise;
+      if (fails) throw new Error('cancelled installer');
+      return () => {};
+    };
+    const recover = recovery(updater, { recover: async () => { recoveries++; return { url: 'http://127.0.0.1:1234/' }; } });
+    const applying = updater.install({ version: '1.1.0' }, 'page');
+    await draining.promise;
+    assert.equal(updater.installing, true);
+    await recover();
+    assert.equal(recoveries, 0, 'watcher recovery cannot launch during the drain wait');
+    drained.resolve();
+    await installing.promise;
+    await recover();
+    assert.equal(recoveries, 0, 'watcher recovery cannot launch during installation');
+    installed.resolve();
+    const result = await applying;
+    assert.equal(updater.installing, false);
+    assert.equal(quits, fails ? 0 : 1);
+    if (fails) {
+      assert.match(result, /Could not install/);
+      await recover();
+      assert.equal(recoveries, 1);
+    } else assert.equal(result, null);
+  }
+});
+
+test('install waits for a recovery already in progress before discovering or draining', async () => {
+  const recovering = gate(), recovered = gate(), waiting = gate();
+  const events = [];
+  const updater = new ShellUpdater({ paths: {}, discoverDaemon: async () => {
+    events.push('discover');
+    return { version: '1.0.0', shutdown: async () => events.push('shutdown'), waitStopped: async () => {} };
+  } });
+  updater.stagedBytes = async () => Buffer.alloc(0);
+  updater.installPackage = async () => { events.push('install'); return () => {}; };
+  const recover = recovery(updater, { recover: async () => {
+    recovering.resolve();
+    await recovered.promise;
+    events.push('recovered');
+    return { url: 'http://127.0.0.1:1234/' };
+  } });
+  const connected = recover();
+  await recovering.promise;
+  const waitForConnection = updater.waitForConnection;
+  updater.waitForConnection = () => { waiting.resolve(); return waitForConnection(); };
+  const applied = updater.install({ version: '1.1.0' }, 'menu');
+  await waiting.promise;
+  assert.equal(updater.installing, true);
+  assert.deepEqual(events, [], 'install has reached its wait and cannot drain yet');
+  recovered.resolve();
+  await connected;
+  assert.equal(await applied, null);
+  assert.deepEqual(events, ['recovered', 'discover', 'shutdown', 'install']);
+  assert.equal(updater.installing, false);
+});
+
+test('draft cancellation and failed staged verification leave recovery enabled', async () => {
+  for (const drafted of [false, true]) {
+    const updater = new ShellUpdater({ paths: {}, draftReady: async () => drafted });
+    updater.stagedBytes = async () => { throw new Error('verification failed'); };
+    assert.match(await updater.install({ version: '1.1.0' }, 'page'), drafted ? /Could not install/ : /draft/);
+    assert.equal(updater.installing, false);
+    assert.equal(updater.closing, false);
+  }
+});

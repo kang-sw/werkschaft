@@ -212,6 +212,26 @@ test('the notice is rebuilt only when what it shows changes', async () => {
   assert.equal(p.doc.created, created, 'no DOM work for an unchanged notice');
 });
 
+test('stack eviction allows the unchanged notice to reappear without dismissing the version', async () => {
+  const bridge = fakeBridge(pending('0.55.1', '0.55.0'));
+  const p = page({ bridge });
+  const notice = p.win.WsRuntimeUpdate.mount(p.win);
+  await flush();
+  const first = p.toasts()[0];
+  for (let i = 0; i < 3; i++) p.win.WsToast.show('other ' + i, { sticky: true });
+  assert.equal(first.parentNode, null);
+  assert.equal(bridge.dismissed, 0, 'eviction is not user dismissal');
+  assert.equal(p.toasts().length, 3, 'eviction never synchronously reshow-loops');
+  bridge.emit(pending('0.55.1', '0.55.0'));
+  const next = p.toasts().find(t => text(t).includes('Werkschaft runtime'));
+  assert.ok(next);
+  button(next, 'wst-x').click();
+  bridge.emit(pending('0.55.1', '0.55.0'));
+  assert.equal(p.toasts().some(t => text(t).includes('Werkschaft runtime')), false);
+  assert.equal(bridge.dismissed, 1);
+  notice.destroy();
+});
+
 test('a change before the first state() answer wins over it', async () => {
   const bridge = fakeBridge(pending('0.55.1', '0.55.0'));
   const p = page({ bridge });

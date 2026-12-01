@@ -74,6 +74,21 @@ function attachWinner(daemon, running, candidate) {
   throw new ConnectionError(OLDER_WON, { code: 'handoff-lost' });
 }
 
+async function retryConnection(lc, options, running, previous) {
+  // Replace applied to the original incumbent. Re-evaluate a late winner as
+  // a normal connection, retaining work already attempted if this retry exits early.
+  const provenance = value => ({ ...previous, ...value,
+    attempted: previous.attempted || !!value.attempted,
+    launched: value.launched || previous.launched || null,
+  });
+  try {
+    return provenance(await connectWith(lc, 'connect', { ...options, running, replacementRetried: true }));
+  } catch (error) {
+    Object.assign(error, provenance(error));
+    throw error;
+  }
+}
+
 // `options.diagnostics` = { home, platform } for redaction in tests.
 async function connectWith(lc, intent, options = {}) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
@@ -117,12 +132,12 @@ async function connectWith(lc, intent, options = {}) {
     await lc.discard(staged);
     if (current) {
       if (!options.replacementRetried && replacement(selected, current, 'connect').replace) {
-        return connectWith(lc, intent, { ...options, running: current, replacementRetried: true });
+        return retryConnection(lc, options, current, { candidate: selected, attempted: true });
       }
-      return { ...attachWinner(current, running, selected), candidate: selected };
+      return { ...attachWinner(current, running, selected), candidate: selected, attempted: true };
     }
-    if (running && (await lc.stillHealthy(running))) return refuse(running, HEALTH_UNCERTAIN, { candidate: selected });
-    throw new ConnectionError(HEALTH_UNCERTAIN, { code: 'unhealthy' });
+    if (running && (await lc.stillHealthy(running))) return refuse(running, HEALTH_UNCERTAIN, { candidate: selected, attempted: true });
+    throw Object.assign(new ConnectionError(HEALTH_UNCERTAIN, { code: 'unhealthy' }), { candidate: selected, attempted: true });
   }
   const stage = await lc.stageRef(staged);
   const launch = await lc.launch(staged, identity, intent === 'replace');
@@ -130,7 +145,9 @@ async function connectWith(lc, intent, options = {}) {
   if (settled && !sameDaemon(settled, running) && !options.replacementRetried &&
       replacement(selected, settled, 'connect').replace) {
     await lc.collect(stage ? stage.name : null, settled);
-    return connectWith(lc, intent, { ...options, running: settled, replacementRetried: true });
+    return retryConnection(lc, options, settled, {
+      launched: stage ? stage.name : null, candidate: selected, attempted: true, became: false, launch,
+    });
   }
   // Only the stage whose own process became the daemon is last known good.
   let became = false;

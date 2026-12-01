@@ -101,8 +101,8 @@
       var key = version && !(s && s.applying) && version !== dismissed
         ? [version, String(p.current || ""), minor ? 1 : 0, error].join("\n") : "";
       if (key === shownKey) return;
-      shownKey = key;
       close();
+      shownKey = key;
       if (!key) return;
       var text = tr("ready", version);
       if (minor) {
@@ -114,6 +114,7 @@
         kind: minor || error ? "warn" : "info",
         sticky: true,
         dismiss: closeLabel,
+        onClose: function () { shown = null; shownKey = ""; },
         onDismiss: function () {
           shown = null;
           dismissed = version;

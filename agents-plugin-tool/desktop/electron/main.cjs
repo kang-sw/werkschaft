@@ -389,8 +389,12 @@ function connect(intent) {
 }
 
 function recover() {
-  if (state.connecting || state.quitting) return state.connecting;
+  if (state.connecting || state.quitting || updater?.installing) return state.connecting;
   return connect('recover');
+}
+
+function waitForConnection() {
+  return state.connecting;
 }
 
 function attach(result) {
@@ -589,6 +593,7 @@ async function start() {
       relaunch: () => app.relaunch(),
       draftReady: (options) => (exitCtl ? exitCtl.draftReady(options) : Promise.resolve(true)),
       releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
+      waitForConnection,
     });
   }
 

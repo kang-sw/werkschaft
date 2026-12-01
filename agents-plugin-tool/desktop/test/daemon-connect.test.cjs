@@ -304,6 +304,51 @@ test('late older daemon winning launch is retried only once', async () => {
   assert.equal(lc.events.filter(e => e[0] === 'launch').length, 2);
 });
 
+test('late-winner retry clears replace intent and retains prior work on early exits', async () => {
+  for (const afterLaunch of [false, true]) {
+    const initial = daemon('0.39.0'), late = daemon('0.40.0');
+    const lc = new FakeLc({ running: initial, discoveries: afterLaunch ? [initial] : [late] });
+    let selections = 0;
+    lc.select = () => {
+      if (++selections > 1) return { version: [0, 40, 0], versionText: '0.40.0' };
+      return lc.selected;
+    };
+    lc.settles = [late];
+    const result = await c.connectWith(lc, 'replace', opts);
+    assert.equal(result.daemon, late);
+    assert.equal(result.refusal, null);
+    assert.equal(result.attempted, true);
+    assert.equal(result.launched, afterLaunch ? 'daemon-New001' : null);
+    assert.equal(lc.events.filter(e => e[0] === 'launch').length, afterLaunch ? 1 : 0,
+      'equal late winner is attached instead of explicitly replaced');
+  }
+});
+
+test('late-winner retry preserves launch provenance on refusal and error', async () => {
+  for (const failure of ['auth', 'select', 'python', 'stage', 'error']) {
+    const late = daemon('0.40.0', { noToken: failure === 'auth' });
+    const lc = new FakeLc({ settles: [late] });
+    lc.settles = [() => {
+      if (failure === 'select') lc.selected = new Error('rejected');
+      if (failure === 'python') lc.python = false;
+      if (failure === 'stage') lc.stageError = new Error('disk full');
+      return late;
+    }];
+    if (failure === 'error') {
+      // Initial no-daemon Python check must succeed; the retry's check fails.
+      let checks = 0;
+      lc.pythonAvailable = () => { if (++checks > 1) throw new Error('probe failed'); return true; };
+      await assert.rejects(c.connectWith(lc, 'replace', opts), error =>
+        error.message === 'probe failed' && error.attempted === true && error.launched === 'daemon-New001');
+    } else {
+      const result = await c.connectWith(lc, 'replace', opts);
+      assert.equal(result.daemon, late);
+      assert.equal(result.attempted, true, failure);
+      assert.equal(result.launched, 'daemon-New001', failure);
+    }
+  }
+});
+
 test('handoff validates equal-version identity, predecessor build time and full prerelease order', () => {
   const candidate = { versionText: '0.55.1', buildTime: 3000, binarySha256: 'a'.repeat(64) };
   const winner = { version: '0.55.1', buildTime: 2000, contentHash: 'b'.repeat(64) };

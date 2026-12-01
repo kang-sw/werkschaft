@@ -79,6 +79,18 @@ test('a long name is cut in its stem and keeps the extension', () => {
   assert.ok(name.endsWith('.tar.gz'));
 });
 
+test('clipping cannot uncover trailing Windows dots, spaces or a device name', () => {
+  for (const ch of ['.', ' ']) {
+    // The long suffix is not treated as a short extension.
+    assert.equal(sanitize('a'.repeat(NAME_MAX - 1) + ch + 'b'.repeat(30)), 'a'.repeat(NAME_MAX - 1));
+  }
+  assert.equal(sanitize('CON' + ' '.repeat(NAME_MAX) + 'x'), '_CON');
+  const emptyAfterClip = ' ' + '.'.repeat(NAME_MAX) + 'x'.repeat(30);
+  assert.equal(sanitize(emptyAfterClip), null);
+  assert.equal(pickName(emptyAfterClip, 'https://x.test/'), 'download');
+  assert.equal(pickName(emptyAfterClip, 'https://x.test/report.zip'), 'report.zip');
+});
+
 test('the name falls back to the URL, then to "download"', () => {
   const page = 'https://x.test/s/abc/board%20one.zip?x=1';
   assert.equal(pickName('given.zip', page), 'given.zip');

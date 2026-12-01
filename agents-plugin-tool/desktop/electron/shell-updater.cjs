@@ -38,7 +38,7 @@ class ShellUpdater extends EventEmitter {
     paths, shellVersion, shellRevision, runtimeUpdate = async () => null, platform = process.platform, arch = process.arch, execPath = process.execPath,
     env = process.env, fetch = globalThis.fetch, spawn = childProcess.spawn, log = () => {},
     timers = { setTimeout, clearTimeout }, now = Date.now, pubkey = '', draftReady = async () => true,
-    quit = () => {}, relaunch, releaseDrafts, ask = async () => false, tell = async () => {},
+    quit = () => {}, relaunch, releaseDrafts, waitForConnection = async () => {}, ask = async () => false, tell = async () => {},
     bundleType, resourcesDir = process.resourcesPath, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
     discoverDaemon = () => endpoint.discoverAt(endpoint.activeCacheRoot({ env, platform }), { fetch, timers, now }),
   } = {}) {
@@ -58,6 +58,7 @@ class ShellUpdater extends EventEmitter {
     this.quit = quit;
     this.relaunch = relaunch;
     this.releaseDrafts = releaseDrafts;
+    this.waitForConnection = waitForConnection;
     this.ask = ask;
     this.tell = tell;
     this.args = args;
@@ -71,6 +72,7 @@ class ShellUpdater extends EventEmitter {
     this.state = { checked: false, busy: true, lastCheck: null, skipped: null, selected: null };
     this.cache = null;
     this.closing = false;
+    this.installing = false;
     this.label = CHECK_LABEL;
     this.timer = null;
     this.started = false;
@@ -307,7 +309,7 @@ class ShellUpdater extends EventEmitter {
       // Discovery queries live /health with a 2s bound. Never drain a newer daemon.
       const daemon = await this.discoverDaemon();
       const order = daemon ? comparePrecedence(daemon.version, version) : null;
-      if (order === null || order > 0) return;
+      if (!daemon || order > 0) return;
       await daemon.shutdown();
       await daemon.waitStopped(45000);
     } catch (error) {
@@ -349,7 +351,9 @@ class ShellUpdater extends EventEmitter {
       if (!drafted) {
         message = 'Could not save the dashboard draft. Send or discard it, then try again.';
       } else {
+        this.installing = true;
         try {
+          await this.waitForConnection();
           const bytes = await this.stagedBytes(offer);
           await this.preDrainDaemon(offer.version);
           const restart = await this.installPackage(offer, bytes);
@@ -359,6 +363,8 @@ class ShellUpdater extends EventEmitter {
         } catch (error) {
           this.log(`Shell update install failed: ${error.message}`);
           message = 'Could not install the shell update. Retry or reinstall Werkschaft.';
+        } finally {
+          this.installing = false;
         }
       }
     }

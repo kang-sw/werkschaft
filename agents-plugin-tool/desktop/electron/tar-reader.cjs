@@ -14,6 +14,8 @@ const BLOCK = 512;
 const MAX_META = 1 << 20;
 // Decompressed ceiling: a defence against a runaway archive, far above a bundle.
 const MAX_EXTRACTED = 4 * 1024 * 1024 * 1024;
+// Be conservative on macOS too: the usual bundle volume is case-insensitive.
+const archiveLinkKey = name => ['darwin', 'win32'].includes(process.platform) ? name.toLowerCase() : name;
 
 function fail(message) {
   const error = new Error(message);
@@ -198,6 +200,7 @@ class SafeExtractor {
     this.dirModes = new Map();
     this.files = new Set();
     this.links = new Set();
+    this.linkTargets = new Map();
     this.total = 0;
     this.count = 0;
   }
@@ -238,7 +241,7 @@ class SafeExtractor {
     const parent = parts.slice(0, -1);
     // Windows can replace a dangling symlink even with open('wx'). Refuse
     // archive link replacements from memory before touching the filesystem.
-    const linkKey = process.platform === 'win32' ? target.toLowerCase() : target;
+    const linkKey = archiveLinkKey(target);
     if (this.links.has(linkKey)) throw fail(`Archive entry replaces a link: ${entry.name}`);
     switch (entry.type) {
       case '5': {
@@ -263,7 +266,7 @@ class SafeExtractor {
       }
       case '2': {
         const link = entry.linkname;
-        if (!link || link.includes('\0') || link.startsWith('/')) throw fail(`Archive link escapes the bundle: ${entry.name}`);
+        if (!link || link.includes('\0') || link.includes('\\') || link.startsWith('/')) throw fail(`Archive link escapes the bundle: ${entry.name}`);
         const resolved = path.posix.normalize(path.posix.join(parent.join('/'), link));
         if (resolved !== this.topLevel && !resolved.startsWith(`${this.topLevel}/`)) {
           throw fail(`Archive link escapes the bundle: ${entry.name} -> ${link}`);
@@ -271,6 +274,7 @@ class SafeExtractor {
         await this.ensureDir(parent);
         await this.fsp.symlink(link, target);
         this.links.add(linkKey);
+        this.linkTargets.set(archiveLinkKey(parts.join('/')), { name: parts.join('/'), link });
         return null;
       }
       case '1': {
@@ -287,6 +291,30 @@ class SafeExtractor {
 
   async finish() {
     if (!this.count) throw fail(`The archive holds no ${this.topLevel}`);
+    // Resolve the completed archive graph, including forward references, before
+    // accepting it. Expand links before processing '..', as the OS does.
+    for (const { name } of this.linkTargets.values()) {
+      const pending = name.split('/').reverse(), resolved = [];
+      let followed = 0;
+      while (pending.length) {
+        const part = pending.pop();
+        if (!part || part === '.') continue;
+        if (part === '..') {
+          if (resolved.length <= 1) throw fail(`Archive link escapes the bundle: ${name}`);
+          resolved.pop();
+          continue;
+        }
+        resolved.push(part);
+        if (archiveLinkKey(resolved[0]) !== archiveLinkKey(this.topLevel)) throw fail(`Archive link escapes the bundle: ${name}`);
+        const target = this.linkTargets.get(archiveLinkKey(resolved.join('/')));
+        if (target) {
+          if (++followed > 40) throw fail(`Archive link cycle or excessive chain: ${name}`);
+          resolved.pop();
+          const parts = target.link.split('/');
+          for (let i = parts.length - 1; i >= 0; i--) pending.push(parts[i]);
+        }
+      }
+    }
     // Deepest first, so a read-only directory never blocks its children.
     const dirs = [...this.dirModes].sort((a, b) => b[0].length - a[0].length);
     for (const [dir, mode] of dirs) await this.fsp.chmod(dir, mode);
