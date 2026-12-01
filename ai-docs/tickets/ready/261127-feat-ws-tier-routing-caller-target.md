@@ -203,3 +203,86 @@ In `agents-plugin-tool/internal/mcp/dashboard_tier_routing.go:268-282`, an uncon
      - A stored graph with a node or bundle named `caller` / `lead` loads, renders, and saves unchanged; the create form still refuses names that fail `SLUG` (including any `@` name).
      - Setting a distinct Root Lead harness in the preview toolbar round-trips `lead_harness` through GET and POST `/preview`, and `@lead` terminal cards, wires, and trace chips show that harness while `@caller` ones show the Caller harness.
      - The `(122)` hint renders where both `Caller harness` and a cleared pointer are offered, and every new `js.settings.tier_routing.*` key exists in all 11 locale files (i18n parity test).
+
+
+## Execution Checkpoint (13967551b) - 2026-12-01
+
+Implementation is committed on `impl/develop/yoga-dance-tidal` from base
+`16f133f0f`. Neither phase has a Result: complete integrated verification,
+the allocated independent lite review, and closure remain pending.
+
+- `473abc157`: dynamic pointer grammar, symbolic/runtime resolution, shared
+  direct-token refusal, root record/caller contracts and in-memory ancestry.
+- `3e2bffdb5`: MCP root context, optional `config.resolve_agent` arguments,
+  render/classifier/catalog context, and distinct dashboard edge projection.
+- `a7eb47405`: every-descendant stamps, authenticated root lookup, daemon
+  index callback, worker/companion/supervisor/pooled routing and regressions.
+- `1ca5342d2`: no-key `config.resolve_agent` caller precedence and symbolic
+  no-harness preview fallback regressions.
+- `13967551b`: dashboard controls, simulation, graph/drag/trace behavior,
+  endpoint plumbing, 11-locale strings, Node and Chromium assertions.
+
+### Verification Evidence
+
+The worker read passing output for `go -C agents-plugin-tool test
+./internal/wsconfig -run TierRouting -count=1`, the targeted MCP tier-routing,
+render, classifier and alias suites, and the latest
+`go -C agents-plugin-tool test ./internal/mcp -run ResolveAgentTierDynamic
+-count=1` (1.217s).
+
+The implementation leaves read full passing outputs for:
+
+- wsagent routing/root/supervisor/companion/admission tests (4.477s), the
+  broader focused short race suite (19.609s), daemon compile/build, and
+  Windows amd64 vet for wsagent and cmd/ws-mcp.
+- Both Node tier model/UI test files: 57 passed, none failed or skipped.
+- Dashboard short TierRouting tests (1.070s) and short race tests (2.258s).
+- MCP/i18n/package `Settings|Manifest` tests and the complete i18n suite.
+- Package asset generation/check, daemon build, and Windows amd64 vet for
+  dashboard, MCP, i18n and package modules.
+
+Chromium reached the new dynamic assertions: separate caller/root GET and
+preview POST, defaulted-role caller drop, explicit default/exception targets,
+both wire kinds, actual project node/bare saves, attributed traces, and
+exception-chip-to-lead drag preserving its selector. Complete acceptance
+did not pass.
+
+### Retry Boundary
+
+Status: blocked; next: retry. The browser fixture twice expected later
+`support/choices` data after its first response had been cached. The first
+failure expected the later model spelling; after that assertion was corrected,
+the next run timed out selecting effort `max` at
+`agents-plugin-tool/internal/wsdashboard/testdata/tier-routing.browser.cjs:547`.
+The initial fixture at lines 113-114 offers only low/medium/high, while the
+later replacement at lines 437-440 adds max. This second failure with the same
+root cause triggers the Worker Protocol non-convergence stop. No further
+fixture fix or browser rerun was attempted at this tier.
+
+Failing command, cwd `agents-plugin-tool`:
+
+```text
+WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/705bc6b22212b352/node_modules/playwright WS_TIER_ROUTING_SHOTS=/tmp/tier-caller-lead-shots /opt/homebrew/bin/go test ./internal/wsdashboard -run '^TestTierRoutingUIBrowser$' -count=1 -v
+```
+
+The last browser exec was `exec_emcee-confess-dazzling` (exit 1):
+`locator.selectOption: Timeout 8000ms exceeded`; the effort select did not
+contain the requested option. Screenshots are under
+`/tmp/tier-caller-lead-shots`. A higher-tier continuation should align the
+initial fixture choices with later acceptance expectations, finish the entire
+browser suite, run integrated Level 1 lite/smoke and appropriate race/vet
+checks, then perform a fresh independent lite review before phase Results and
+ticket closure.
+
+Decisions: explicit session-key discovery remains opt-in for
+`config.resolve_agent`; no-harness adapter previews retain symbolic dynamic
+traces and use the existing default model bucket. Existing `caller`/`lead`
+names and backend admission remain unchanged. The assigned develop branch
+already includes the 0.55 promotion at the base, preserving the approved minor
+boundary.
+
+Omitted: office-only `w5090` execution was unavailable on this Mac; the parent
+approved local Go/Node and Windows vet substitution on 2026-12-01. Complete
+Chromium acceptance, final integrated verification, independent review, phase
+Results and closure are deferred to the required higher-tier retry. No
+approved visual reference is linked, so no reference comparison applies.
