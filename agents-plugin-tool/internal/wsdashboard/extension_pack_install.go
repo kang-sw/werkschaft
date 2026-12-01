@@ -184,6 +184,8 @@ type ExtensionListingItem struct {
 	Description string              `json:"description,omitempty"`
 	URL         string              `json:"url,omitempty"`
 	Runtime     string              `json:"runtime,omitempty"`
+	Entrypoint  string              `json:"entrypoint,omitempty"`
+	Command     []string            `json:"command,omitempty"`
 	Rev         string              `json:"rev,omitempty"`
 	Status      string              `json:"status"`
 	Installed   bool                `json:"installed,omitempty"`
@@ -588,6 +590,10 @@ func (s *ExtensionStore) Install(opts wsconfig.Options, plan ExtensionInstallPla
 		rev := tree.revision()
 		item.Rev = rev
 		item.Runtime = manifest.Runtime
+		item.Entrypoint = manifest.Entrypoint
+		if len(manifest.Command) > 0 {
+			item.Command = slices.Clone(manifest.Command)
+		}
 		if item.Status == companionStatusInstalled && existingReceipt != nil {
 			if (entry.URL != "" && entry.SHA256 != existingReceipt.ArchiveSHA256) ||
 				(entry.URL == "" && rev != existingReceipt.ExtensionSHA256) {

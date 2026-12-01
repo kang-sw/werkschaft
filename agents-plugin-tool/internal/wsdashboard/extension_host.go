@@ -1,0 +1,206 @@
+package wsdashboard
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsext"
+)
+
+// extensionSourceCache holds the most recently fetched extension marketplace
+// source bundle in memory for up to companionSourceCacheTTL (10m) so an
+// install click after Browse needs no second download. Any temporary git clone
+// directory is cleaned up on replacement, TTL expiry, or daemon shutdown.
+type extensionSourceCache struct {
+	mu      sync.Mutex
+	entry   *extensionSourceBundle
+	fetched time.Time
+	timer   *time.Timer
+}
+
+func (c *extensionSourceCache) peek(source string, now time.Time) (*extensionSourceBundle, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entry == nil || c.entry.origin.Source != source || now.Sub(c.fetched) >= companionSourceCacheTTL {
+		return nil, false
+	}
+	return c.entry, true
+}
+
+func (c *extensionSourceCache) put(bundle *extensionSourceBundle, now time.Time) {
+	c.mu.Lock()
+	old := c.entry
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.entry = bundle
+	c.fetched = now
+	if bundle != nil {
+		c.timer = time.AfterFunc(companionSourceCacheTTL, func() {
+			c.mu.Lock()
+			var expired *extensionSourceBundle
+			if c.entry == bundle {
+				expired = c.entry
+				c.entry = nil
+				c.timer = nil
+			}
+			c.mu.Unlock()
+			if expired != nil {
+				expired.Close()
+			}
+		})
+	}
+	c.mu.Unlock()
+	if old != nil && old != bundle {
+		old.Close()
+	}
+}
+
+func (c *extensionSourceCache) close() {
+	c.mu.Lock()
+	old := c.entry
+	c.entry = nil
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+}
+
+// extensionCredStore returns the daemon's concrete *wscred.Store when wired.
+func (d *Daemon) extensionCredStore() *wscred.Store {
+	if store, ok := d.credentials.(*wscred.Store); ok {
+		return store
+	}
+	return nil
+}
+
+// extensionSourcesRaw reads the raw whitespace-separated dashboard.extension_sources
+// value from global wsconfig without requiring a full config catalog load.
+func (d *Daemon) extensionSourcesRaw() string {
+	raw, _ := wsconfig.GlobalOverride(d.companionOptions(), ExtensionSourcesKey)
+	return raw
+}
+
+// openExtensions initializes the daemon-owned extension SQLite cache, Type 5
+// blob store, in-memory ephemeral bus, persistent state store, and per-plugin
+// ws-ext/v1 Supervisor under dashboard.lock.
+//
+// If ext-cache.sqlite fails to open (for example, ErrCacheNewerSchema from a
+// newer binary), only the extension cache is disabled; the daemon and the rest
+// of the extension host continue operating normally.
+func (d *Daemon) openExtensions(logw io.Writer) {
+	if logw == nil {
+		logw = io.Discard
+	}
+	credStore := d.extensionCredStore()
+	d.extensions.CredStore = credStore
+
+	cache, err := wsext.OpenCache(d.dir, wsext.CacheOptions{
+		Logf: func(format string, args ...any) {
+			fmt.Fprintf(logw, "dashboard: ext-cache: "+format+"\n", args...)
+		},
+	})
+	if err != nil {
+		d.extCache = nil
+		d.extCacheErr = err.Error()
+		fmt.Fprintf(logw, "dashboard: ext-cache disabled: %v\n", err)
+	} else {
+		d.extCache = cache
+		d.extCacheErr = ""
+	}
+
+	blobs, err := wsext.NewBlobStore(d.dir, wsext.BlobStoreOptions{
+		Cache: d.extCache,
+	})
+	if err != nil {
+		fmt.Fprintf(logw, "dashboard: ext-blobs disabled: %v\n", err)
+	} else {
+		d.extBlobs = blobs
+		d.extBlobs.StartSweeper(time.Minute)
+	}
+
+	d.extEphemeral = wsext.NewEphemeralBus(nil)
+
+	stateStore, err := wsext.OpenStateStore(d.companionOptions())
+	if err != nil {
+		fmt.Fprintf(logw, "dashboard: ext-state unavailable: %v\n", err)
+		return
+	}
+	d.extState = stateStore
+
+	sup, err := wsext.NewSupervisor(wsext.SupervisorOptions{
+		StateStore: stateStore,
+		CredStore:  credStore,
+		Cache:      d.extCache,
+		Blobs:      d.extBlobs,
+		Ephemeral:  d.extEphemeral,
+		OnLog: func(entry wsext.LogEntry) {
+			fmt.Fprintf(logw, "extension[%s] %s (%s): %s\n", entry.PluginID, entry.Level, entry.Source, entry.Message)
+		},
+	})
+	if err != nil {
+		fmt.Fprintf(logw, "dashboard: ext-supervisor unavailable: %v\n", err)
+		return
+	}
+	d.extSupervisor = sup
+
+	installed, scanErrs := d.extensions.Scan(d.companionOptions())
+	for _, se := range scanErrs {
+		fmt.Fprintf(logw, "dashboard: extension scan %s: %s\n", se.Path, se.Message)
+	}
+	for _, ext := range installed {
+		if _, err := d.extSupervisor.Register(ToExtensionPluginSpec(ext), false); err != nil {
+			fmt.Fprintf(logw, "dashboard: register extension %s: %v\n", ext.ID, err)
+		}
+	}
+}
+
+// closeExtensions stops all supervised extension adapters, halts the blob
+// staging sweeper, cleans up any cached source clones, and closes
+// ext-cache.sqlite cleanly before dashboard.lock is released.
+func (d *Daemon) closeExtensions() {
+	d.extSources.close()
+	if d.extSupervisor != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownDeadline)
+		_ = d.extSupervisor.Close(ctx)
+		cancel()
+		d.extSupervisor = nil
+	}
+	if d.extBlobs != nil {
+		d.extBlobs.Close()
+		d.extBlobs = nil
+	}
+	if d.extCache != nil {
+		if err := d.extCache.Close(); err != nil {
+			fmt.Fprintf(d.log, "dashboard: ext-cache close: %v\n", err)
+		}
+		d.extCache = nil
+	}
+}
+
+// ExtCache returns the daemon-owned SQLite WAL+FTS5 extension cache, or nil
+// when disabled (for example after a newer schema_version refusal).
+func (d *Daemon) ExtCache() *wsext.CacheStore { return d.extCache }
+
+// ExtCacheError returns the diagnostic reason ext-cache.sqlite was disabled at
+// startup, or empty when the cache is active.
+func (d *Daemon) ExtCacheError() string { return d.extCacheErr }
+
+// ExtBlobs returns the daemon-owned Type 5 blob store.
+func (d *Daemon) ExtBlobs() *wsext.BlobStore { return d.extBlobs }
+
+// ExtEphemeral returns the daemon-owned in-memory ephemeral event bus.
+func (d *Daemon) ExtEphemeral() *wsext.EphemeralBus { return d.extEphemeral }
+
+// ExtSupervisor returns the daemon-owned ws-ext/v1 plugin supervisor.
+func (d *Daemon) ExtSupervisor() *wsext.Supervisor { return d.extSupervisor }
