@@ -217,3 +217,68 @@ Use Windows with heavy AV as the performance baseline; label other platforms
 as supporting evidence. No new periodic scans or file touches on viewer
 detach are expected. Confirm unchanged protocol and descriptor compatibility
 with a holder started by the prior binary.
+
+## Implementation checkpoint - 2026-12-01
+
+Phase 1 remains incomplete; no Result is recorded and the ticket stays ready.
+Branch: `impl/develop/happy-kilt-other`, starting at
+`f7e020ff6da335f3302c6d37901eb379a8a46e8e`.
+
+- `143363d37` adds daemon reap for live and imported exits, off-reader
+  single-flight Stop shared with explicit close, a two-second viewer replay /
+  WebSocket-write drain bound, three cleanup attempts with 100/200 ms backoff,
+  and an additive `closed.reaped` flag. Holder protocol, descriptor, exit-file,
+  and `Manager.opMu` remain unchanged. Existing Stop wait bounds apply after
+  admission to the manager lock; no new persistence or viewer-detach file I/O.
+- `fd5b5a7a3` serializes explicit-close intent through error recovery.
+- `685296af6` checkpoints browser retention/reconnect/reconciliation and
+  Node/Chromium contracts. It is WIP because Chromium has an unresolved error.
+
+Verification read by the worker:
+
+- From `agents-plugin-tool`:
+  `go test ./internal/wsdashboard -run TestTerminalRoundTripsInputOutputResizeAndExit -count=1 -v`
+  passed (live macOS POSIX PTY; 0.54 s test time).
+- `go test ./internal/wsdashboard -run 'TestTerminal(Reap|ExplicitClose|ViewerLoss|FailedExplicit)' -count=1`
+  passed.
+- `go test -race ./internal/wsdashboard -run 'TestTerminal(Reap|ExplicitClose|ViewerLoss|FailedExplicit)' -count=1`
+  passed (9.475 s package time). Covers ordered all-viewer delivery, a stalled
+  viewer bounded at 2 s, last viewer leave, reader availability, close/exit
+  single-flight, failed close recovery, imported exit, transient retry and
+  exhausted retry budget.
+- Browser leaf reports `node --test testdata/terminal-lifecycle.test.cjs`
+  passed 2/2; `node build.mjs --install` in the frontend directory passed
+  (six bundles); focused nonbrowser Go template/card checks passed.
+- Browser leaf ran
+  `WS_PLAYWRIGHT_MODULE=/tmp/ice-pw/node_modules/playwright go test ./internal/wsdashboard -run 'TestTerminal(ChatTabs|CardScript|Button|LifecycleNode)' -count=1 -v`.
+  Expanded Chromium behavior assertions completed for tab/card exit retention,
+  visibility no-reconnect, Close without confirmation, reload pruning,
+  multiple-viewer explicit close, and disconnected-at-exit reconciliation.
+  The final browser errors assertion failed twice with the same root:
+  `TypeError: Cannot read properties of undefined (reading 'dimensions')`;
+  stack `get dimensions -> Viewport.syncScrollArea -> delayed callback`
+  after xterm disposal. Retained child log IDs:
+  `exec_skier-endurable-shrunk`, `exec_directive-margarita-chuck`.
+  Parent could not retrieve child exec IDs through its own session key; the
+  child supplied the stack and command in its report.
+- `git diff --check` passed before checkpoint commits.
+
+Stop: non-convergence (second browser failure with the same xterm disposal root),
+requiring `blocked / next: retry` under the Worker Protocol. Do not claim the
+phase complete. Retry should fix terminal disposal, then run the remaining
+real-holder restart/replay/PID-directory regressions and Python regressions,
+integrated package/race checks, `GOOS=windows go vet ./...`, lifecycle
+file-operation / latency measurements, and fresh lite review before Result
+and closure.
+
+Windows host `w5090` was offline as supplied by the lead. macOS evidence is
+supporting only; Windows heavy-AV behavior remains the baseline expectation.
+`fs_usage -w -f filesys -t 1 0` reported it requires root, so no OS file-op
+trace was obtained. No before/after or manager-lock contention measurements
+have been completed. The higher-tier retry can use scoped file-operation
+instrumentation with its limits stated explicitly.
+
+omitted: real-holder restart/replay/legacy compatibility additions; Python
+regression additions/run; file-op and launch-contention measurements; full
+integrated package/race checks; Windows vet; independent lite review; Phase 1
+Result and closure. No linked approved visual reference required comparison.
