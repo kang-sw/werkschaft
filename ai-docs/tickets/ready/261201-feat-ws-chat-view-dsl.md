@@ -207,3 +207,22 @@ Because the active Companion Brain Messenger embeds the live session page in com
 - omitted: reviewer runtime execution (parent owned); Phase Result and closure
   (blocked by repeated compact harness failure). No further implementation or
   browser retry occurred after the non-convergence stop.
+
+## Final Harness Retry Checkpoint - 2026-12-01
+
+- Compact startup now waits for the observation hook without requiring the
+  deliberately absent swap hook. Normal mode is restored before the three
+  warm-swap checks; all compact geometry and swap assertions remain intact.
+- On macOS ARM64, the requested production browser command ran twice. Normal
+  height/theme/wheel/navigation/routing/history/anchor/fold checks passed,
+  and compact startup passed. Both runs then timed out waiting for
+  compact `[data-wsv-target="A"]` before opening the geometry popover.
+  The second run captured the compact document, including rendered Mermaid
+  SVG, in `/tmp/chat-view-final-harness/browser.log`. The temporary
+  full-document diagnostic was removed after capture.
+- `GOOS=windows go vet ./...`: PASS, exit 0.
+- The repeated compact target failure triggers the delegate non-convergence
+  stop. No Phase 1 Result or completion is claimed; compact geometry and
+  warm swaps still require acceptance. Ticket stays in ready for the lead.
+- Follow-up: diagnose why the compact rendered SVG lacks the expected
+  interactive target, then rerun the complete production browser fixture.

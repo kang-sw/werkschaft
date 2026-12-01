@@ -44,7 +44,7 @@ openLinkMenu = function() { window.__chatView.links.push(arguments[0]); return o
     async function load(compact) {
       await host.locator('#session').evaluate((n, compact) => { n.style.width = compact ? '360px' : '100%'; }, compact);
       await page.goto(base + '/s/chatview?frame=1' + (compact ? '&compact=1' : ''));
-      try { await page.waitForFunction(() => !!window.__chatView && !!window.wsCanSwapSession); }
+      try { await page.waitForFunction(compact => !!window.__chatView && (compact || !!window.wsCanSwapSession), compact); }
       catch(e) { console.error('LOAD STATE', await page.evaluate(() => ({
         url: location.href, ready: document.readyState, hook: typeof __chatView, swap: typeof wsCanSwapSession,
         body: document.body.innerText.slice(0,1000), scripts: [...document.scripts].map(n=>n.src)
@@ -207,6 +207,7 @@ openLinkMenu = function() { window.__chatView.links.push(arguments[0]); return o
 
     // Repeated real fragment swaps preserve the session document, clear band nodes,
     // and discard pending mounts even when a swap interrupts frame work.
+    await load(false);
     await page.evaluate(() => { window.__documentIdentity = {}; window.__savedIdentity = window.__documentIdentity; });
     for (let i = 0; i < 3; i++) {
       await send({ wsShell: 'swap', rid: 'chatempty', path: '/s/chatempty', hash: '', anchor: '' });
