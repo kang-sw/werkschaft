@@ -545,7 +545,14 @@
       "registered_at": "2026-12-01T08:42:42Z"
     },
     "261202-feat-ws-go-multiplexed-core-holder": {
-      "registered_at": "2026-12-01T15:27:05Z"
+      "registered_at": "2026-12-01T15:27:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T15:55:55Z"
+      }
     }
   }
 }
