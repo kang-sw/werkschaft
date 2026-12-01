@@ -772,9 +772,16 @@
 
       var shell = doc.createElement("div");
       shell.className = "wsv-canvas-shell";
+      shell.setAttribute("tabindex", "0");
+      shell.setAttribute("role", "region");
+      shell.setAttribute("aria-label", spec.attrs.title || "인터랙티브 2D 다이어그램");
       if (hasBeats) shell.classList.add("wsv-has-beats");
       else if (hasDetailNodes) shell.classList.add("wsv-has-detail");
       shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
+
+      function focusShell() {
+        try { shell.focus({ preventScroll: true }); } catch (e) { /* noop */ }
+      }
 
       var main = doc.createElement("div");
       main.className = "wsv-canvas-main";
@@ -831,8 +838,9 @@
         shell.appendChild(sideSheet);
       }
 
-      // ---- 100%-Scale 2D Pan Camera & Conditional Minimap State ----
+      // ---- 100%-Scale / Fit Overview 2D Camera & Conditional Minimap State ----
       var cam = { tx: 0, ty: 0, k: 1 };
+      var camMode = "100"; // "100" (default crisp 1:1) | "fit" (bird's-eye overview)
       var worldSize = { w: 600, h: 240 };
       var nodeBoxMap = {}; // id -> { x, y, w, h } in world coordinates
       var tileMap = {};    // id -> { spec, itemEl, tileEl, hostG }
@@ -850,7 +858,8 @@
 
       function computePadding() {
         var topPad = spec.scenes.length ? 54 : 38;
-        var botPad = hasBeats ? 56 : 24;
+        // Reserve bottom space for unified bottom-center < [Fit/100%] > dock
+        var botPad = 56;
         return { x: 24, top: topPad, bottom: botPad };
       }
 
@@ -901,7 +910,10 @@
         var SVG_NS = "http://www.w3.org/2000/svg";
         var vw = viewport.clientWidth, vh = viewport.clientHeight;
         var pad = computePadding();
-        overflows = (worldSize.w > vw - pad.x * 2 + 4) || (worldSize.h > vh - pad.top - pad.bottom + 4);
+        overflows = camMode === "100" && (
+          (worldSize.w > vw - pad.x * 2 + 4) ||
+          (worldSize.h > vh - pad.top - pad.bottom + 4)
+        );
         viewport.classList.toggle("wsv-pannable", overflows);
         minimapEl.hidden = !overflows;
         if (!overflows) {
@@ -914,7 +926,6 @@
         svg.setAttribute("viewBox", "-10 -10 " + (worldSize.w + 20) + " " + (worldSize.h + 20));
         svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
 
-        // Schematic edges
         edges.forEach(function (e) {
           var a = nodeBoxMap[e.from], b = nodeBoxMap[e.to];
           if (!a || !b) return;
@@ -927,7 +938,6 @@
           svg.appendChild(line);
         });
 
-        // Schematic nodes
         mmNodeRects = {};
         Object.keys(nodeBoxMap).forEach(function (id) {
           var b = nodeBoxMap[id];
@@ -941,7 +951,6 @@
           mmNodeRects[id] = r;
         });
 
-        // Live viewport indicator rect
         mmVpRect = doc.createElementNS(SVG_NS, "rect");
         mmVpRect.setAttribute("class", "wsv-mm-vp");
         svg.appendChild(mmVpRect);
@@ -960,29 +969,62 @@
       }
 
       function applyCam(animate) {
-        var clamped = clampPan(cam.tx, cam.ty);
-        cam.tx = clamped.tx;
-        cam.ty = clamped.ty;
-        cam.k = 1;
-        world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
-        world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0)";
-        resetBtn.hidden = !(overflows && manuallyPanned);
-        updateMinimapViewport();
+        if (camMode === "100") {
+          var clamped = clampPan(cam.tx, cam.ty);
+          cam.tx = clamped.tx;
+          cam.ty = clamped.ty;
+          cam.k = 1;
+          world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
+          world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0)";
+          resetBtn.hidden = !(overflows && manuallyPanned);
+          updateMinimapViewport();
+        } else {
+          world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
+          world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0) scale(" + cam.k.toFixed(4) + ")";
+          resetBtn.hidden = true;
+        }
         if (activeNodeId && !hasBeats) positionGlassPopover();
       }
 
+      function applyFitOverview(animate) {
+        var vw = viewport.clientWidth, vh = viewport.clientHeight;
+        if (vw < 40 || vh < 40 || worldSize.w < 10 || worldSize.h < 10) return;
+        var pad = computePadding();
+        var availW = Math.max(80, vw - pad.x * 2);
+        var availH = Math.max(80, vh - pad.top - pad.bottom);
+        var k = Math.min(1, Math.max(0.28, Math.min(availW / worldSize.w, availH / worldSize.h)));
+        cam.k = k;
+        cam.tx = (vw - worldSize.w * k) / 2;
+        var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+        if (narrowGlassOpen) {
+          cam.ty = pad.top + 8;
+        } else {
+          cam.ty = pad.top + (availH - worldSize.h * k) / 2;
+        }
+        manuallyPanned = false;
+        applyCam(animate);
+      }
+
       function fitAll(animate) {
+        if (camMode === "fit") {
+          applyFitOverview(animate);
+          return;
+        }
         var vw = viewport.clientWidth, vh = viewport.clientHeight;
         if (vw < 40 || vh < 40) return;
         var pad = computePadding();
         manuallyPanned = false;
-        // At 100% scale: center when fitting, or align cleanly to leading edge (left) when wider
         cam.tx = (worldSize.w <= vw - pad.x * 2) ? (vw - worldSize.w) / 2 : pad.x;
         cam.ty = pad.top + Math.max(0, (vh - pad.top - pad.bottom - worldSize.h) / 2);
         applyCam(animate);
       }
 
       function focusCameraOn(ids, animate) {
+        if (camMode === "fit") {
+          // Keep bird's-eye overview calm and steady when stepping in Fit mode
+          applyFitOverview(animate);
+          return;
+        }
         var vw = viewport.clientWidth, vh = viewport.clientHeight;
         if (vw < 40 || vh < 40) return;
         if (!ids || !ids.length) { fitAll(animate); return; }
@@ -1003,23 +1045,59 @@
         var availH = vh - pad.top - pad.bottom;
         manuallyPanned = false;
         cam.tx = vw / 2 - cx;
-        // When narrow floating glass popover is open, place the focused node in the upper band
-        // so the frosted detail popover opens cleanly below it without covering the active tile!
         var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
         if (narrowGlassOpen) {
-          cam.ty = pad.top + 14 - minY;
+          cam.ty = pad.top + 8 - minY;
         } else {
           cam.ty = pad.top + availH / 2 - cy;
         }
         applyCam(animate);
       }
 
-      // ---- Gentle Drag-Panning ONLY when diagram overflows (ZERO wheel interception!) ----
+      var dockFitBtn = null, dockPrevBtn = null, dockNextBtn = null, dockCountEl = null;
+
+      function syncDockControls() {
+        if (!dockFitBtn) return;
+        var isFit = camMode === "fit";
+        dockFitBtn.setAttribute("aria-pressed", isFit ? "true" : "false");
+        dockFitBtn.setAttribute("data-mode", camMode);
+        dockFitBtn.title = isFit ? "100% 원본 크기로 전환 (F)" : "전체 조감(Fit)으로 전환 (F)";
+        var lbl = dockFitBtn.querySelector(".wsv-dock-fit-lbl");
+        if (lbl) lbl.textContent = isFit ? "Fit" : "100%";
+
+        if (hasBeats) {
+          dockCountEl.textContent = (activeBeatIdx + 1) + " / " + beatItems.length;
+          dockPrevBtn.disabled = activeBeatIdx <= 0;
+          dockNextBtn.disabled = activeBeatIdx >= beatItems.length - 1;
+        } else if (spec.nodes.length) {
+          var nIdx = spec.nodes.findIndex(function (n) { return n.id === activeNodeId; });
+          dockCountEl.textContent = (nIdx >= 0 ? (nIdx + 1) : "–") + " / " + spec.nodes.length;
+          dockPrevBtn.disabled = false;
+          dockNextBtn.disabled = false;
+        }
+      }
+
+      function setCamMode(nextMode, animate) {
+        var m = nextMode === "fit" ? "fit" : "100";
+        if (camMode === m) return;
+        camMode = m;
+        rebuildMinimap();
+        syncDockControls();
+        if (camMode === "fit") {
+          applyFitOverview(animate);
+        } else {
+          var focused = getFocusedIds();
+          if (focused.length) focusCameraOn(focused, animate);
+          else fitAll(animate);
+        }
+      }
+
+      // ---- Gentle Drag-Panning ONLY when diagram overflows at 100% (ZERO wheel interception!) ----
       var drag = null;
       viewport.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0 || ev.target.closest(".wsv-tile, button")) return;
-        if (!overflows) {
-          // Click on empty canvas closes narrow popover
+        focusShell();
+        if (!overflows || camMode !== "100") {
           if (activeNodeId && !hasBeats && shell.clientWidth < 860) {
             activeNodeId = "";
             refreshFocusState(false);
@@ -1203,13 +1281,12 @@
         var nh = b.h * cam.k;
         var pw = glassPop.offsetWidth || 300;
         var ph = glassPop.offsetHeight || 160;
-        var gap = 10, pad = 12;
-
-        // Place cleanly below node if room, else above, clamped strictly inside 2D canvas
+        var gap = 10, pad = 12, botClear = 56;
+        // Place cleanly below node with guaranteed clearance above bottom dock & minimap
         var top = ny + nh + gap;
-        if (top + ph > mh - pad) {
+        if (top + ph > mh - botClear) {
           var above = ny - ph - gap;
-          top = above >= 52 ? above : Math.max(52, mh - ph - pad);
+          top = above >= 52 ? above : Math.max(52, mh - ph - botClear);
         }
         var left = nx + (nw - pw) / 2;
         left = Math.max(pad, Math.min(mw - pw - pad, left));
@@ -1244,25 +1321,61 @@
         });
       }
 
+      // ---- Unified Bottom-Center Frosted-Glass Control Dock: < [count/dots · Fit/100%] > ----
+      var navDock = doc.createElement("div");
+      navDock.className = "wsv-nav-dock";
+      navDock.setAttribute("role", "toolbar");
+      navDock.setAttribute("aria-label", "다이어그램 탐색 및 보기 제어");
+      navDock.innerHTML =
+        '<button type="button" class="wsv-dock-btn" data-dock="prev" aria-label="이전" title="이전 (←)">' +
+          '<svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8 10 12.5"/></svg>' +
+        "</button>" +
+        '<span class="wsv-dock-count"></span>' +
+        '<span class="wsv-story-dots" hidden></span>' +
+        '<span class="wsv-dock-sep"></span>' +
+        '<button type="button" class="wsv-dock-fit" data-dock="fit" aria-pressed="false" data-mode="100" title="전체 조감(Fit)으로 전환 (F)">' +
+          '<svg viewBox="0 0 16 16"><path d="M2.5 6V3.5A1 1 0 0 1 3.5 2.5H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"/></svg>' +
+          '<span class="wsv-dock-fit-lbl">100%</span>' +
+        "</button>" +
+        '<button type="button" class="wsv-dock-btn" data-dock="next" aria-label="다음" title="다음 (→)">' +
+          '<svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>' +
+        "</button>";
+      main.appendChild(navDock);
+
+      dockPrevBtn = navDock.querySelector('[data-dock="prev"]');
+      dockNextBtn = navDock.querySelector('[data-dock="next"]');
+      dockFitBtn = navDock.querySelector('[data-dock="fit"]');
+      dockCountEl = navDock.querySelector(".wsv-dock-count");
+      var dotsWrap = navDock.querySelector(".wsv-story-dots");
+
+      function stepNavigation(delta) {
+        if (hasBeats) {
+          var nextBeat = Math.max(0, Math.min(beatItems.length - 1, activeBeatIdx + delta));
+          if (nextBeat !== activeBeatIdx) selectBeat(nextBeat, true);
+          return;
+        }
+        if (!spec.nodes.length) return;
+        var curIdx = spec.nodes.findIndex(function (n) { return n.id === activeNodeId; });
+        var targetIdx;
+        if (curIdx < 0) targetIdx = delta > 0 ? 0 : spec.nodes.length - 1;
+        else targetIdx = (curIdx + delta + spec.nodes.length) % spec.nodes.length;
+        activeNodeId = spec.nodes[targetIdx].id;
+        refreshFocusState(true);
+      }
+
+      dockPrevBtn.addEventListener("click", function (ev) { ev.stopPropagation(); stepNavigation(-1); });
+      dockNextBtn.addEventListener("click", function (ev) { ev.stopPropagation(); stepNavigation(1); });
+      dockFitBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        setCamMode(camMode === "fit" ? "100" : "fit", true);
+      });
+
       // ---- Integrated <v:beat> 2D Camera Scrollytelling ----
-      var beatRail = null, beatItems = [], hudStep = null, hudTitle = null, hudUp = null, hudDown = null;
+      var beatRail = null, beatItems = [];
       var suppressScrollUntil = 0;
 
       if (hasBeats) {
-        var hud = doc.createElement("div");
-        hud.className = "wsv-story-hud";
-        var hInfo = doc.createElement("div"); hInfo.className = "wsv-story-hud-info";
-        hudStep = doc.createElement("span"); hudStep.className = "wsv-story-hud-step";
-        hudTitle = doc.createElement("span"); hudTitle.className = "wsv-story-hud-title";
-        hInfo.appendChild(hudStep); hInfo.appendChild(hudTitle);
-
-        var dotsWrap = doc.createElement("div"); dotsWrap.className = "wsv-story-dots";
-        var arrowsWrap = doc.createElement("div"); arrowsWrap.className = "wsv-story-arrows";
-        hudUp = doc.createElement("button"); hudUp.type = "button"; hudUp.className = "wsv-story-arrow"; hudUp.textContent = "↑";
-        hudDown = doc.createElement("button"); hudDown.type = "button"; hudDown.className = "wsv-story-arrow"; hudDown.textContent = "↓";
-        arrowsWrap.appendChild(hudUp); arrowsWrap.appendChild(hudDown);
-        hud.appendChild(hInfo); hud.appendChild(dotsWrap); hud.appendChild(arrowsWrap);
-        main.appendChild(hud);
+        dotsWrap.hidden = false;
 
         beatRail = doc.createElement("div");
         beatRail.className = "wsv-beat-rail";
@@ -1296,17 +1409,9 @@
           function go() { selectBeat(idx, true); }
           card.addEventListener("click", go);
           card.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
-          dot.addEventListener("click", go);
+          dot.addEventListener("click", function (ev) { ev.stopPropagation(); go(); });
 
           return { spec: b, el: card, dot: dot };
-        });
-
-        hudUp.addEventListener("click", function () { if (activeBeatIdx > 0) selectBeat(activeBeatIdx - 1, true); });
-        hudDown.addEventListener("click", function () { if (activeBeatIdx < beatItems.length - 1) selectBeat(activeBeatIdx + 1, true); });
-
-        shell.addEventListener("keydown", function (ev) {
-          if (ev.key === "ArrowDown" && activeBeatIdx < beatItems.length - 1) { ev.preventDefault(); selectBeat(activeBeatIdx + 1, true); }
-          else if (ev.key === "ArrowUp" && activeBeatIdx > 0) { ev.preventDefault(); selectBeat(activeBeatIdx - 1, true); }
         });
 
         function pickBeatFromScroll() {
@@ -1337,6 +1442,31 @@
           rafScroll = requestAnimationFrame(function () { rafScroll = 0; pickBeatFromScroll(); });
         }, { passive: true });
       }
+
+      // Keyboard navigation when focused inside canvas, detail popover/sheet, dock, or beat rail
+      shell.addEventListener("keydown", function (ev) {
+        if (zoomState.overlay && !zoomState.overlay.hidden) return;
+        var t = ev.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+
+        if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          stepNavigation(1);
+        } else if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          stepNavigation(-1);
+        } else if (hasBeats && ev.key === "ArrowDown" && activeBeatIdx < beatItems.length - 1) {
+          ev.preventDefault();
+          selectBeat(activeBeatIdx + 1, true);
+        } else if (hasBeats && ev.key === "ArrowUp" && activeBeatIdx > 0) {
+          ev.preventDefault();
+          selectBeat(activeBeatIdx - 1, true);
+        } else if ((ev.key === "f" || ev.key === "F") && !t.closest("pre, code")) {
+          ev.preventDefault();
+          setCamMode(camMode === "fit" ? "100" : "fit", true);
+        }
+      });
 
       function selectBeat(idx, scrollRail) {
         activeBeatIdx = Math.max(0, Math.min(beatItems.length - 1, idx));
@@ -1390,24 +1520,22 @@
           entry.itemEl.classList.toggle("wsv-slot-dim", hasFocus && !isAct);
         });
 
-        // Story beats & HUD sync
+        // Story beats & unified dock sync
         if (hasBeats && beatItems.length) {
-          hudStep.textContent = "Step " + (activeBeatIdx + 1) + " / " + beatItems.length;
-          hudTitle.textContent = beatItems[activeBeatIdx].spec.title;
-          hudUp.disabled = activeBeatIdx <= 0;
-          hudDown.disabled = activeBeatIdx >= beatItems.length - 1;
           beatItems.forEach(function (bi, i) {
             bi.el.setAttribute("data-ws-active", i === activeBeatIdx ? "true" : "false");
             bi.dot.setAttribute("data-ws-active", i === activeBeatIdx ? "true" : "false");
           });
         }
+        syncDockControls();
 
         updateEdgeClasses();
         syncMinimapActiveNodes();
         renderDetailViews();
 
         if (moveCamera) {
-          if (focused.length) focusCameraOn(focused, true);
+          if (camMode === "fit") applyFitOverview(true);
+          else if (focused.length) focusCameraOn(focused, true);
           else fitAll(true);
         }
       }
