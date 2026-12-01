@@ -249,11 +249,3 @@ func terminalRealHolderLastViewerLeavesAfterExit(t *testing.T) time.Duration {
 	terminalGone(t, dir, desc, start)
 	return time.Since(start)
 }
-
-func testTerminalLastViewerLeaves(t *testing.T, check func(time.Duration)) {
-	t.Helper()
-	elapsed := terminalRealHolderLastViewerLeavesAfterExit(t)
-	if check != nil {
-		check(elapsed)
-	}
-}

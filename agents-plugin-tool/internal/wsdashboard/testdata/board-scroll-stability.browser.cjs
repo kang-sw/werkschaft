@@ -292,8 +292,10 @@ test('mobile hidden cold boot reveals a measured owner before the first real whe
     const box=await page.locator('#bcol').boundingBox();
     await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.wheel(0,120);
     await page.waitForFunction(()=>window.WsBoardScroll.active());
-    await page.waitForTimeout(400); await frames(page);
+    await page.waitForFunction(()=>window.WsBoardScroll.ready());
+    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
     assert.ok(await page.evaluate(()=>window.__board.warm())>=4);
+    await page.waitForFunction(()=>window.WsBoardScroll.ready());
     assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
   } finally {await browser.close();}
 });

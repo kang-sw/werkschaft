@@ -229,3 +229,27 @@ test('generic navigation retires a free landing, while a new free landing retain
   c.WsBoardAnchor.select(w.nodes[8],{smooth:false});
   assert.equal(c.freePin.card,w.nodes[8]);
 });
+
+
+test('forwarded card iframe wheel cancels smooth jump through the board owner', () => {
+  const w = clockWorld();
+  const body = { parentElement: w.col, classList: { contains: n => n === 'bc-body' } };
+  const f = { parentElement: body };
+  w.col.contains = n => n === f || n === w.col;
+  const source = asset('wsdashboard', 'dashboard-frames.js');
+  const start = source.indexOf('      var wdy = num(m.dy)');
+  const end = source.indexOf('      var gal =', start);
+  assert.ok(start > 0 && end > start);
+  w.b.jump(900, { behavior: 'smooth' }); w.native(400);
+  assert.equal(w.b.input({ type: 'wheel', target: f, deltaY: 20 }), false, 'native inner scroll stays isolated');
+  const reads = w.reads;
+  vm.runInNewContext(source.slice(start, end), {
+    m: { dy: 20, dx: 0, mode: 0 }, num: Number, f,
+    $: () => w.col, anchorCancelProg: e => w.b.input(e),
+  });
+  assert.equal(w.reads, reads);
+  assert.equal(w.b.state(), 'GESTURING');
+  w.tick();
+  assert.deepEqual(w.writes.at(-1), ['instant', 400]);
+  w.b.dispose();
+});

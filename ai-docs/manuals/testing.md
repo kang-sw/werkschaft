@@ -193,8 +193,8 @@ timing; the AST guard checks that implication independently of filenames.
 | TestUserCommandPerfProbe | internal/wsdashboard/composer_usercmd_timing_test.go / timing | Registration/page/event latency samples; TestUserCommandInteractivePathsTouchNoStore retains store-operation correctness. |
 | TestAuditSpanScanWork; TestAuditSpanScanStopsAtResponseCap | internal/wsdashboard/audit_spans_timing_test.go / timing | Amortized scan-cost ratios; default TestAuditSpanScanAgreesWithRegexp, TestAuditEventSpanCapCountsVisibleSpans and TestAuditSpanScanScratchAllocation retain results, cap and allocation contracts. Shared auditScanTime moves with these measurements. |
 | TestCompanionLeadNudgeRealWindow | internal/wsdashboard/companion_lead_nudge_timing_test.go / timing | Production 350ms debounce window; injected-window/flush coalescing and cancellation tests remain default in companion_lead_nudge_test.go. |
-| TestTerminalReapBoundsAStalledViewer | internal/wsdashboard/terminal_drain_timing_test.go / timing; TestTerminalStalledViewerDrainWindow | Real stall-window lower/upper bounds; original test retains eventual disconnect and exactly one Stop. |
-| TestTerminalRealHolderLastViewerLeavesAfterExit | internal/wsdashboard/terminal_drain_timing_test.go / timing; TestTerminalLastViewerLeaveWakeLatency | Real holder departure-to-reap budget; original test retains holder alive before viewer departure and reaped afterward. |
+| TestTerminalReapBoundsAStalledViewer | internal/wsdashboard/terminal_reap_timing_test.go / timing; TestTerminalReapStalledViewerDrainBudget | Real stall-window lower/upper bounds; original test retains eventual disconnect and exactly one Stop. |
+| TestTerminalRealHolderLastViewerLeavesAfterExit | internal/wsdashboard/terminal_reap_timing_test.go / timing; TestTerminalRealHolderLastViewerLeaveDrainBudget | Real holder departure-to-reap budget; original test retains holder alive before viewer departure and reaped afterward. |
 
 The timing tag enables the extracted composer probes directly; their former
 WS_COMPOSER_PERF gate is unnecessary. Existing short-mode and platform fixture
