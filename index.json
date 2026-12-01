@@ -484,17 +484,7 @@
       "registered_at": "2026-12-01T10:16:03Z"
     },
     "261201-feat-ws-companion-3d-docked-background-scenes": {
-      "registered_at": "2026-12-01T13:44:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T17:19:49Z",
-        "impl": {
-          "branch": "impl/develop/sugar-rule-sauna"
-        }
-      }
+      "registered_at": "2026-12-01T13:44:01Z"
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
       "registered_at": "2026-12-01T08:03:11Z"
