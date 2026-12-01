@@ -38,7 +38,7 @@ func newBrainRotateTestRunner(t *testing.T, root, backendName string, src Compan
 		Config:        cfgOpts,
 		Keys:          &fakeKeys{},
 		LeadKeys:      keys,
-		Holders:       newFakeHolders(),
+		Holders:       newFakeHolders(t),
 		Log:           os.Stderr,
 		RestoreBundle: restoreFn,
 		Backends:      map[string]BackendRegistration{backendName: reg},

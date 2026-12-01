@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wspackage"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeStream is one holder connection: what it carries (the holder's
@@ -27,6 +28,7 @@ import (
 // other, as the real client's single reader delivers it. An answer
 // therefore waits behind every record sent before it.
 type fakeStream struct {
+	t    testing.TB
 	mu   sync.Mutex
 	cond *sync.Cond
 	q    []func()
@@ -35,8 +37,8 @@ type fakeStream struct {
 	done chan struct{}
 }
 
-func newFakeStream() *fakeStream {
-	s := &fakeStream{done: make(chan struct{})}
+func newFakeStream(t testing.TB) *fakeStream {
+	s := &fakeStream{t: t, done: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
 	go func() {
 		defer close(s.done)
@@ -74,11 +76,16 @@ func (s *fakeStream) push(fn func()) {
 func (s *fakeStream) drain() {
 	sent := make(chan struct{})
 	s.push(func() { close(sent) })
-	select {
-	case <-sent:
-	case <-s.done:
-	case <-time.After(5 * time.Second):
-	}
+	wstestutil.WaitFor(s.t, 0, "fake holder stream to drain", func() (bool, string) {
+		select {
+		case <-sent:
+			return true, "records delivered"
+		case <-s.done:
+			return true, "stream stopped"
+		default:
+			return false, "delivery pending"
+		}
+	})
 }
 
 func (s *fakeStream) kill() {
@@ -118,6 +125,7 @@ type fakeHolder struct {
 // which a new runner's Scan attaches again and each holder replays its
 // whole ring.
 type fakeHolders struct {
+	t       testing.TB
 	mu      sync.Mutex
 	sinks   []wsholder.Sink
 	holders map[string]*fakeHolder
@@ -173,8 +181,8 @@ type fakeHolders struct {
 	onInput func(id string, data []byte, eof bool)
 }
 
-func newFakeHolders() *fakeHolders {
-	return &fakeHolders{holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
+func newFakeHolders(t testing.TB) *fakeHolders {
+	return &fakeHolders{t: t, holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
 }
 
 // failInputs makes the next n inputs of type kind fail (failInput).
@@ -323,10 +331,12 @@ func (f *fakeHolders) call(id, name string) error {
 	h.stream.push(func() { close(done) })
 	wait := f.callTimeout
 	f.mu.Unlock()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(f.t, wait)))
+	defer timer.Stop()
 	select {
 	case <-done:
 		return nil
-	case <-time.After(wait):
+	case <-timer.C:
 		f.mu.Lock()
 		f.timeouts++
 		f.mu.Unlock()
@@ -591,7 +601,7 @@ func (f *fakeHolders) exit(id string, code int) {
 // newStreamLocked makes a holder's delivery stream and remembers it for
 // drain, killed or not.
 func (f *fakeHolders) newStreamLocked() *fakeStream {
-	s := newFakeStream()
+	s := newFakeStream(f.t)
 	f.streams = append(f.streams, s)
 	return s
 }
@@ -931,7 +941,7 @@ var leadDaemonEnv = []string{
 
 func newLeadHarness(t *testing.T) *leadHarness {
 	t.Helper()
-	h := &leadHarness{t: t, dir: t.TempDir(), root: t.TempDir(), holders: newFakeHolders(), keys: &fakeLeadKeys{}, mail: newFakeMail(), log: &logBuffer{}}
+	h := &leadHarness{t: t, dir: t.TempDir(), root: t.TempDir(), holders: newFakeHolders(t), keys: &fakeLeadKeys{}, mail: newFakeMail(), log: &logBuffer{}}
 	// The backends' commands name no real file. On Windows harnessCommand
 	// resolves even a set command through lookPath (to find a .cmd shim to
 	// unwrap), which a missing file fails; the holders are fakes, so
@@ -1068,11 +1078,7 @@ func (h *leadHarness) gateScan() (entered <-chan struct{}, release func()) {
 // wait fails the test unless ch is closed within a few seconds.
 func wait(t *testing.T, what string, ch <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-	}
+	wstestutil.WaitSignal(t, what, ch)
 }
 
 // restart ends the daemon (its conversations' processes run on under

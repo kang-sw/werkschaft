@@ -162,7 +162,7 @@ func newSwitchTestEnv(t *testing.T, customize func(regs map[string]BackendRegist
 		Config:   cfgOpts,
 		Keys:     &fakeKeys{},
 		LeadKeys: &fakeCompanionLeadKeys{},
-		Holders:  newFakeHolders(),
+		Holders:  newFakeHolders(t),
 		WSMCP:    func(string) (MCPCommand, error) { return MCPCommand{Command: "ws-mcp"}, nil },
 		Log:      io.Discard,
 		Now: func() time.Time {
