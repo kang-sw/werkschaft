@@ -1,6 +1,8 @@
 package wsagent
 
 import (
+	"errors"
+	"fmt"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"strings"
@@ -156,4 +158,49 @@ func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool
 		queue[len(queue)-1].InboxClaims = append(queue[len(queue)-1].InboxClaims, extraClaims...)
 	}
 	return queue
+}
+
+// prepareDrainedInput retains drained input when a process start is deferred.
+func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClaims map[string]bool) bool {
+	if c.proc == nil && !durable {
+		// Re-ensure a process when the pre-drain boundary command peek was
+		// superseded by a concurrent cancel or non-boundary input.
+		if err := c.startProcess(); err != nil {
+			if rotationPending(err) != nil {
+				// This boundary was superseded after the drain. Retain every
+				// claimed input for the successful replacement's normal kick.
+				c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+				if len(orphanClaims) > 0 {
+					c.checkedOrphanClaims = true
+				}
+				c.holdPendingProcessStart(err)
+				return false
+			}
+			if errors.Is(err, errExecNotBound) {
+				// BindExecJobs signals the inbox and the kick retries. Retain
+				// the queue in memory without adding a recovery write here.
+				c.setStatus(func() { c.rec.Queued = queue })
+				if len(orphanClaims) > 0 {
+					c.checkedOrphanClaims = true
+				}
+				return false
+			}
+			var refused *admissionRefusal
+			if errors.As(err, &refused) {
+				c.refuseStart(refused)
+				if dead := c.r.deadBindingRefusal(c.record(), refused.checkout); dead != nil {
+					c.closeDeadAfterRefusal(dead)
+				}
+				return false
+			}
+			c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), false })
+			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
+			c.live.writeSnapshot()
+			c.r.notify(c.rec.ReplyID, c.rec.Root)
+			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			return false
+		}
+		c.setStatus(func() { c.wakeRefused = false })
+	}
+	return true
 }

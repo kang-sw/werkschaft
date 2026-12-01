@@ -29,8 +29,9 @@ const (
 	BoardDBCheckpointIdle     = 30 * time.Second
 	BoardDBCheckpointWALBytes = 4 << 20
 	// BoardDBOpenRetryBound covers the brief overlap while a draining daemon
-	// still owns the database in locking_mode=EXCLUSIVE.
-	BoardDBOpenRetryBound = 2 * time.Second
+	// still owns the database in locking_mode=EXCLUSIVE, including slow
+	// Windows filesystem initialization under scanner/CI contention.
+	BoardDBOpenRetryBound = 10 * time.Second
 )
 
 // BoardDBOptions supplies observability and deterministic test seams.
@@ -553,17 +554,7 @@ func openBoardDBHandle(dir string, opts BoardDBOptions) (*BoardDB, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), BoardDBOpenRetryBound)
 	defer cancel()
-	// locking_mode is deliberately first: WAL never opens a shared-memory
-	// coordination path for this daemon-owned database.
-	for _, stmt := range []string{
-		`PRAGMA locking_mode=EXCLUSIVE`,
-		`PRAGMA journal_mode=WAL`,
-		`PRAGMA synchronous=NORMAL`,
-		`PRAGMA wal_autocheckpoint=0`,
-		`PRAGMA cache_size=-256`,
-		`PRAGMA busy_timeout=100`,
-		`PRAGMA foreign_keys=ON`,
-	} {
+	for _, stmt := range boardDBOpenPragmas {
 		if err := boardSQLiteRetry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("configure board sqlite %s: %w", stmt, err)
@@ -586,4 +577,17 @@ func openBoardDBHandle(dir string, opts BoardDBOptions) (*BoardDB, error) {
 		return nil, fmt.Errorf("migrate board sqlite: %w", err)
 	}
 	return b, nil
+}
+
+// locking_mode stays first so WAL avoids shared-memory coordination. Install
+// the busy handler before WAL acquires its database lock; synchronous then
+// configures durability for the selected journal mode.
+var boardDBOpenPragmas = [...]string{
+	"PRAGMA locking_mode=EXCLUSIVE",
+	"PRAGMA busy_timeout=100",
+	"PRAGMA journal_mode=WAL",
+	"PRAGMA synchronous=NORMAL",
+	"PRAGMA wal_autocheckpoint=0",
+	"PRAGMA cache_size=-256",
+	"PRAGMA foreign_keys=ON",
 }

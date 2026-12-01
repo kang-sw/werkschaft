@@ -21,15 +21,16 @@ func queuedInboxState(host AgentHost, id string) QueuedInboxState {
 	return QueuedInboxState{}
 }
 
-func queuedInboxMarks(drained, held []wsinbox.Record, state QueuedInboxState) ([]wsinbox.Record, []wsinbox.Record) {
+func queuedInboxMarks(drained, held []wsinbox.Record, state QueuedInboxState, through ...int64) ([]wsinbox.Record, []wsinbox.Record) {
 	if !state.Pending() {
 		return drained, held
 	}
-	// A restart has text but no process-local identity. Do not infer delivery
-	// or assign held status to older identical answers. The queue still gates
-	// the watermark; marks become available after actual delivery.
-	if state.Draining || (state.HasQueued && len(state.IDs) == 0) {
-		return nil, held
+	// Without identity only the prefix covered by a confirmed watermark is
+	// safe. Never guess delivery for the trailing ambiguous window.
+	ambiguous := state.Draining || (state.HasQueued && len(state.IDs) == 0)
+	var watermark int64
+	if len(through) > 0 {
+		watermark = through[0]
 	}
 	ids := make(map[string]bool, len(state.IDs))
 	for _, id := range state.IDs {
@@ -40,9 +41,26 @@ func queuedInboxMarks(drained, held []wsinbox.Record, state QueuedInboxState) ([
 	for _, record := range drained {
 		if ids[record.ID()] {
 			waiting = append(waiting, record)
-		} else {
+		} else if !ambiguous || inboxRecordBefore(record, watermark) {
 			delivered = append(delivered, record)
 		}
 	}
 	return delivered, waiting
+}
+
+// inboxRecordBefore requires evidence for every chip; unknown times stay hidden.
+func inboxRecordBefore(record wsinbox.Record, through int64) bool {
+	if through <= 0 || len(record.Entry.Chips) == 0 {
+		return false
+	}
+	for _, chip := range record.Entry.Chips {
+		at := chip.SentAt
+		if at == 0 {
+			at = record.Entry.SentAt
+		}
+		if at <= 0 || at >= through {
+			return false
+		}
+	}
+	return true
 }
