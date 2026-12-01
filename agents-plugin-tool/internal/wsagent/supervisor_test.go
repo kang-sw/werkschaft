@@ -410,7 +410,7 @@ func TestSupervisorInterveneHostedParent(t *testing.T) {
 	env.pool.script("claude-small", supervisorPoolReply{text: supTriageWatch})
 	env.pool.script("claude-medium", supervisorPoolReply{text: supIntervene})
 	_, parentProc, parentTok := env.spawnDirectWorker(t, extLead, BackendClaude, "hosted-parent", "medium")
-	child, _, _ := env.spawnNestedChild(t, parentTok, "claude.small", "hosted-child", "work")
+	child, childProc, _ := env.spawnNestedChild(t, parentTok, "claude.small", "hosted-child", "work")
 	// The parent's turn ends; it stays open for its child.
 	env.endTurn(parentProc)
 	c := env.h.runner.conv(child.ID)
@@ -424,6 +424,8 @@ func TestSupervisorInterveneHostedParent(t *testing.T) {
 	if p := env.record(t, child.ID).Parent; p == nil || p.Kind != ParentConversation {
 		t.Fatalf("child parent = %+v, want a conversation parent", p)
 	}
+	before := env.record(t, child.ID)
+	steersBefore, _ := childProc.steered()
 
 	env.tick(t, time.UnixMilli(started).Add(11*time.Minute))
 	got := parentProc.nextSent(t)
@@ -432,6 +434,15 @@ func TestSupervisorInterveneHostedParent(t *testing.T) {
 	}
 	if a := env.alerts.texts(); len(a) != 0 {
 		t.Fatalf("external route used for a hosted parent: %q", a)
+	}
+	// The steer route leaves the worker and its report barriers alone.
+	after := env.record(t, child.ID)
+	if !reflect.DeepEqual(after.PendingReports, before.PendingReports) || after.ReportID != before.ReportID || after.LastReportedTurn != before.LastReportedTurn {
+		t.Fatalf("report barriers moved: before %+v/%q/%q after %+v/%q/%q",
+			before.PendingReports, before.ReportID, before.LastReportedTurn, after.PendingReports, after.ReportID, after.LastReportedTurn)
+	}
+	if steers, _ := childProc.steered(); len(steers) != len(steersBefore) {
+		t.Fatalf("the worker was steered %q", steers[len(steersBefore):])
 	}
 }
 

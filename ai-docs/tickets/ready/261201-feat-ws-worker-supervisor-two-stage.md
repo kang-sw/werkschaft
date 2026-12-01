@@ -609,6 +609,17 @@ Depends on Phase 1 (the setter, predicate, role resources, and guard).
     - `TestCompactCutSpawnedWorkerSettlement`: missing "continued reply";
     - `TestCommonCodeHasNoHarnessNameBranch`:
       `wsdashboard/plan_usage_token_matrix.go`.
+- **Lite review (`ebbc6be53..c7eb13289`):** clean, with 4 Minor findings.
+  - **Fixed:** `TestSupervisorInterveneHostedParent` now also asserts that the
+    worker is not steered and that its report barriers do not move.
+  - **Left as recorded behavior:**
+    - The cooldown and alert count are charged before delivery, so an alert
+      the route drops still uses its slot. This is bounded and logged.
+    - A set but unparsable harness bucket stops the lookup and leaves the
+      supervisor off. This fails safe.
+    - Alert evidence is model output derived from worker content. It is
+      clipped to 1200 runes and reaches the parent as an advisory with no
+      authority over the worker.
 
 ## Verification
 
