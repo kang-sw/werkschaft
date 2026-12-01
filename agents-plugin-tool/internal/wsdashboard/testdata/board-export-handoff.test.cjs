@@ -412,7 +412,7 @@ function createHarness(opts = {}) {
 
 test('cards.js wires download trigger with menu ARIA attrs while keeping .board-acts child layout intact', () => {
   const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
-  assert.match(cardsSrc, /b\.addEventListener\("click", function \(e\) \{ if \(run\) run\(e, b\); \}\);/);
+  assert.match(cardsSrc, /b\.addEventListener\("click", function \(e\) \{ if \(opt && run\) run\(e, b\); \}\);/);
   assert.match(cardsSrc, /download\.setAttribute\("aria-haspopup", "menu"\);/);
   assert.match(cardsSrc, /download\.setAttribute\("aria-expanded", "false"\);/);
 });

@@ -599,6 +599,7 @@ func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
 	}
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	eventually(t, "idle advisory", func() bool { return len(h.userInputs(holder)) == 2 })
+	h.quiesce(id)
 	got := h.userInputs(holder)
 	const advisory = "Context usage is 65000 tokens (65%); advisory point 60000 tokens (60%). Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
 	if got[1] != advisory {
@@ -614,6 +615,7 @@ func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
 		}
 		c.handle(compactionUsage(75000))
 	})
+	eventually(t, "milestone turn after advisory", func() bool { return len(h.userInputs(holder)) == 3 })
 	got = h.userInputs(holder)
 	if len(got) != 3 || !strings.Contains(got[2], "compaction reminder 2/3") || strings.Contains(got[2], "Continue the work") {
 		t.Fatalf("expected one milestone turn after advisory: %q", got)

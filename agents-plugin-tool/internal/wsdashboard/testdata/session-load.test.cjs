@@ -15,7 +15,7 @@ const tick = async () => { await Promise.resolve(); await Promise.resolve(); awa
 
 test('terminal list shares only concurrent requests, including failure/retry', async () => {
   const requests = [], results = [];
-  const c = vm.createContext({ worktree: '', listWait: null, folders: null, route: x => '/terminals' + x, wsT: k => k,
+  const c = vm.createContext({ worktree: '', sessionActive: true, sessionEpoch: 0, listWait: null, folders: null, route: x => '/terminals' + x, wsT: k => k,
     fetch(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); }
   });
   vm.runInContext(fn(terminal, 'list'), c);
@@ -33,7 +33,7 @@ test('terminal list shares only concurrent requests, including failure/retry', a
 test('M1: reconcile uses the shared request time, preserving newer cards', async () => {
   let now = 100, answer;
   const old = {data: {tid: 'old'}, t: {born: 90}}, recent = {data: {tid: 'new'}, t: {born: 110}};
-  const c = vm.createContext({KIND: 'terminal', worktree: '', listWait: null, listSeq: 0, folders: null, Date: {now: () => now},
+  const c = vm.createContext({KIND: 'terminal', worktree: '', sessionActive: true, sessionEpoch: 0, listWait: null, listSeq: 0, folders: null, Date: {now: () => now},
     route: () => '/terminals', wsT: k => k, cards: {list: () => [old, recent]}, gone: card => { card.removed = true; },
     fetch: () => new Promise(resolve => { answer = resolve; })});
   vm.runInContext(fn(terminal, 'list') + fn(terminal, 'reconcile'), c);

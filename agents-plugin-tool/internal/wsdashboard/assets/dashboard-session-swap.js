@@ -66,6 +66,7 @@
   // swapSession runs the shell's swap message m; resync drops the frame's
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
+    if (!m.rid && !swapping) return;
     var gen = ++swapGen;
     function leave(navigate) {
       return prepareCancelLeave().then(function () {
