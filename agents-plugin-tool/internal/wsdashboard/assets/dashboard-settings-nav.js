@@ -11,7 +11,7 @@
     {id: "companion", label: "js.settings.nav.companion", items: [
       ["companion", "js.settings.nav.companion_general"], ["companion_avatars"], ["companion_soul"]
     ]},
-    {id: "system-adapters", label: "js.settings.nav.system_adapters", items: [["compaction"], ["adapters"]]}
+    {id: "system-adapters", label: "js.settings.nav.system_adapters", items: [["compaction"], ["adapters"], ["extensions"]]}
   ];
   var order = [];
   groups.forEach(function (group) { group.items.forEach(function (item) { order.push(item[0]); }); });
