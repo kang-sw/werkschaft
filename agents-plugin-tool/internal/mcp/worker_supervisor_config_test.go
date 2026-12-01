@@ -130,7 +130,7 @@ func TestSupervisorConfigKnobsTuneAndList(t *testing.T) {
 }
 
 // The two packaged supervisor roles list as role nodes of agent.tier_routing,
-// route to claude.small and claude.medium by default, and take a user
+// route to Caller small and medium by default, and take independent stage
 // override through config.tune.
 func TestSupervisorTierRoutingListsAndOverridesRoles(t *testing.T) {
 	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
@@ -176,25 +176,25 @@ func TestSupervisorTierRoutingListsAndOverridesRoles(t *testing.T) {
 		return got
 	}
 	triage, alert := wsagent.SupervisorTriageRole+":small", wsagent.SupervisorAlertRole+":medium"
-	if got := resolve(triage); got.Backend != wsagent.BackendClaude || got.Trace != triage+" -> claude.small" {
+	if got := resolve(triage); got.Backend != wsagent.BackendCodex || got.Trace != triage+" -> small -> codex.small" {
 		t.Fatalf("default triage = %+v", got)
 	}
-	if got := resolve(alert); got.Backend != wsagent.BackendClaude || got.Trace != alert+" -> claude.medium" {
+	if got := resolve(alert); got.Backend != wsagent.BackendCodex || got.Trace != alert+" -> medium -> codex.medium" {
 		t.Fatalf("default alert = %+v", got)
 	}
 
 	if text, isErr := tuneRouting(t, f, 5, map[string]any{"nodes": map[string]any{
-		wsagent.SupervisorTriageRole: map[string]any{"*": "codex.*"},
+		wsagent.SupervisorTriageRole: map[string]any{"*": "claude.*"},
 	}}, nil); isErr {
 		t.Fatalf("supervisor role override refused: %s", text)
 	}
-	if got := resolve(triage); got.Backend != wsagent.BackendCodex || got.Trace != triage+" -> codex.small" {
+	if got := resolve(triage); got.Backend != wsagent.BackendClaude || got.Trace != triage+" -> claude.small" {
 		t.Fatalf("overridden triage = %+v", got)
 	}
-	if got := resolve(alert); got.Backend != wsagent.BackendClaude {
+	if got := resolve(alert); got.Backend != wsagent.BackendCodex {
 		t.Fatalf("the triage override moved the alert role: %+v", got)
 	}
-	if n := nodes()[wsagent.SupervisorTriageRole]; n.Pointers["*"] != "codex.*" {
+	if n := nodes()[wsagent.SupervisorTriageRole]; n.Pointers["*"] != "claude.*" {
 		t.Fatalf("listed override = %+v", n)
 	}
 }

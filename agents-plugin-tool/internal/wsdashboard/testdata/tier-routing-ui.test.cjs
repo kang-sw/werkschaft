@@ -242,14 +242,18 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     implement: {},
     review: {},
     'ticket-impl': { '*': 'implement:*' },
-    'ticket-explore': { '*': 'explore:*' }
+    'ticket-explore': { '*': 'explore:*' },
+    'worker-supervisor-triage': {},
+    'worker-supervisor-alert': {}
   };
   const kinds = {
     explore: 'group',
     implement: 'group',
     review: 'group',
     'ticket-impl': 'role',
-    'ticket-explore': 'role'
+    'ticket-explore': 'role',
+    'worker-supervisor-triage': 'role',
+    'worker-supervisor-alert': 'role'
   };
   const allNames = [...Object.keys(kinds), ...Object.keys(storedNodes).filter(n => !(n in kinds))];
   const rawNodes = {};
@@ -260,7 +264,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     rawNodes[name] = {
       name,
       kind: kinds[name] || 'user',
-      size: kinds[name] === 'role' ? 'large' : '',
+      size: name === 'worker-supervisor-triage' ? 'small' : name === 'worker-supervisor-alert' ? 'medium' : kinds[name] === 'role' ? 'large' : '',
       pointers: ptrs,
       defaults: def,
       overrides: ov
@@ -741,4 +745,18 @@ test('excluded session with stale stored caller uses daemon default', async () =
   assert.equal(result.requests[0], 'pi-rpc');
   assert.equal(result.requests[1], 'removed');
   assert.equal(result.card.querySelector('[data-tier-caller="claude"]').getAttribute('aria-pressed'), 'true');
+});
+
+test('supervisor roles use localized stage titles with stable inspectable slugs', async () => {
+  for (const table of [enTable, koTable]) {
+    const { card } = await mountEditor({table});
+    for (const [name, size] of [['worker-supervisor-triage', 'small'], ['worker-supervisor-alert', 'medium']]) {
+      const node = card.querySelector('[data-node="' + name + '"]');
+      assert.equal(node.querySelector('.nm').textContent, table['js.settings.tier_routing.role.' + name.replaceAll('-', '_')]);
+      assert.equal(node.title, name);
+      selectNode(card, name);
+      const primary = card.querySelector('[data-tier-inspector] .prow select');
+      assert.ok(primary.options.some(o => o.value === 'none:'), name + ' can return to Caller');
+    }
+  }
 });

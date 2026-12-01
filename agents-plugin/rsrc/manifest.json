@@ -54,15 +54,15 @@
     "ticket-reviewer-completeness/ticket-reviewer-completeness.md": "5b7ec46a882aaa62bcd7f54b6920640e5ad6b4b5639b7c38ef2235e9a66af99a",
     "ticket-reviewer-design/ticket-reviewer-design.md": "1f0bd67988bf76cb4f9c2c6adeac622a30ea3a28fea6a7ba72f1fa07d2554873",
     "ticket-selector/ticket-selector.md": "b0f26d5307ea7b07b0d6b8d3a69050a54e8dbefc64d162edaf64c516f2611730",
-    "ticket-worker/ticket-worker.md": "fd7d16f4902af28a6b7a2077963651fe500cb26e677cb4ffd5c82d018d613d0d",
     "ticket-worker-elevated/ticket-worker-elevated.md": "233569ff5fe24117d839daca0a7c9dbf3240fffe0a5e2e936aa2bfb51bd4ef94",
-    "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
+    "ticket-worker/ticket-worker.md": "fd7d16f4902af28a6b7a2077963651fe500cb26e677cb4ffd5c82d018d613d0d",
     "tracker-admin/tracker-admin.md": "37861d7023be09dbdcc8c65753fcdf4761be48c3f90c2ea3fb71cce0606b9721",
     "tracker-assign/tracker-assign.md": "9f656310f3307bae61fd1a0cbedce9b2260eec23d61c33889e4cd7196788dbb6",
     "tracker-hooks/tracker-hooks.md": "40c8ad62f3340bf0b9935baa5f9d8f8822c0bcd49d34b15627ac947d769fcf0c",
+    "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
     "whiteboard/whiteboard.md": "5966f0364e96fc90af4603f4068749ec02b15267962f28bd0ca2b9bc20e5bf30",
     "worker-stop-protocol.md": "64fcd0e9fff4d66edb0ed6cb6c8eea8620abc3b2f266e89e6089cf34165e4070",
-    "worker-supervisor-alert/worker-supervisor-alert.md": "2c475e6e93bba2e3517811372c834817be2e6365b32ba1cf5d95c2e7bd711873",
-    "worker-supervisor-triage/worker-supervisor-triage.md": "764f8e8acdf4f797a1a574ab705237e54a14955ae53ddecbe57007eeab80c105"
+    "worker-supervisor-alert/worker-supervisor-alert.md": "733bd28f42951c984f855206d9024b4ec317ea73d773488c975626e5da2b43fd",
+    "worker-supervisor-triage/worker-supervisor-triage.md": "da03d56c133f1279a9e3e2eb1154aef951d584c8bb3d63993b2634f60b5252b8"
   }
 }

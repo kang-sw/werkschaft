@@ -9,7 +9,7 @@ import (
 )
 
 // PlaybookTierRole is one playbook's tier-routing role declaration: the
-// role node (tier-role), its packaged default pointer (tier-parent), and
+// role node (tier-role), its optional packaged default pointer (tier-parent), and
 // the playbook's declared size (tier).
 type PlaybookTierRole struct {
 	Playbook string
@@ -21,7 +21,7 @@ type PlaybookTierRole struct {
 // TierRoles lists the tier-role declarations of every base playbook file
 // (<name>/<name>.md) in root's manifest, sorted by role. Harness and
 // profile variants share their base file's role. Two playbooks declaring
-// one role, or a role without a parent, is an error.
+// one role is an error. A role without a parent falls through to Caller.
 func TierRoles(root fs.FS) ([]PlaybookTierRole, error) {
 	manifest, err := ReadManifestFS(root)
 	if err != nil {
@@ -46,9 +46,6 @@ func TierRoles(root fs.FS) ([]PlaybookTierRole, error) {
 			continue
 		}
 		parent := strings.TrimSpace(meta.TierParent)
-		if parent == "" {
-			return nil, fmt.Errorf("%s: tier-role %q needs a tier-parent", rel, role)
-		}
 		if other, dup := seen[role]; dup {
 			return nil, fmt.Errorf("tier-role %q is declared by both %s and %s", role, other, dir)
 		}

@@ -1340,9 +1340,9 @@ Differences from a support conversation:
   prohibited. Violations may suspend Antigravity access, with an appeal path;
   Clause 6 explicitly excludes impact on the broader Google account.
   The older FAQ's consumer-plan account-rotation warning is not a prohibition
-  on supported ACP wrapping. Automatic companion tier selection and
-  supervisor pool selection still exclude agy as a conservative ws policy;
-  explicit companion selection remains available. Existing 429 quota slot
+  on supported ACP wrapping. Automatic companion tier selection still excludes
+  agy as a conservative ws policy; explicit companion selection and supervisor
+  checks remain available. Existing 429 quota slot
   failover is unchanged; 403, auth, suspension and revocation errors are
   terminal and never trigger slot failover or stall retries.
   No caller-backend restriction applies to agy spawn tiers, aliases, graph

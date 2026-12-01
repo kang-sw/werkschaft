@@ -3,7 +3,6 @@ kind: internal
 delegates: false
 tier: small
 tier-role: worker-supervisor-triage
-tier-parent: claude.small
 ---
 # Worker Supervisor Triage
 
