@@ -1,0 +1,571 @@
+package wsconfigservice
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+)
+
+type TransferRow struct {
+	TransferRecord
+	Category   string          `json:"category"`
+	Applicable bool            `json:"applicable"`
+	Status     string          `json:"status"`
+	Current    json.RawMessage `json:"current,omitempty"`
+	Warnings   []string        `json:"warnings"`
+}
+
+type TransferPreview struct {
+	Rows        []TransferRow        `json:"rows"`
+	Revision    string               `json:"revision"`
+	Diagnostics []TransferDiagnostic `json:"diagnostics"`
+}
+
+var sensitiveMember = regexp.MustCompile(`(?i)(api.?key|password|secret|credential|access.?token|refresh.?token|authorization|endpoint|source.?dir|source.?list)`)
+var absoluteMachinePath = regexp.MustCompile(`(?i)(^|[\s"'=])(?:[a-z]:[\\/]|\\\\|/(?:Users|home|private|var|etc|tmp|opt|mnt|Volumes)/)`)
+
+// portableJSON rejects nested credential-shaped data and machine paths, including
+// JSON encoded inside an ordinary string override. It never returns input text.
+func portableJSON(raw json.RawMessage) bool {
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return false
+	}
+	var walk func(any, int) bool
+	walk = func(v any, depth int) bool {
+		if depth > 64 {
+			return false
+		}
+		switch v := v.(type) {
+		case map[string]any:
+			for key, child := range v {
+				if sensitiveMember.MatchString(key) || !walk(child, depth+1) {
+					return false
+				}
+			}
+		case []any:
+			for _, child := range v {
+				if !walk(child, depth+1) {
+					return false
+				}
+			}
+		case string:
+			if strings.HasPrefix(v, "/") || strings.HasPrefix(v, "\\") || absoluteMachinePath.MatchString(v) {
+				return false
+			}
+			trimmed := strings.TrimSpace(v)
+			if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+				var nested any
+				if json.Unmarshal([]byte(trimmed), &nested) == nil && !walk(nested, depth+1) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return walk(value, 0)
+}
+
+func transferDecode(raw json.RawMessage, value any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(value); err != nil {
+		return ErrInvalid
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// StoredTransfer reads only exact raw source scopes. Excluded/unknown records
+// appear as diagnostics with no value, never as serialized configuration.
+func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) {
+	bundle := TransferBundle{}
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject} {
+		cfg, _, err := wsconfig.ReadStoredConfig(opts, scope)
+		if err != nil {
+			return TransferBundle{}, err
+		}
+		known := map[string]bool{}
+		add := func(key string, selectors map[string]string, value any) {
+			raw, _ := json.Marshal(value)
+			if stored, ok := value.(json.RawMessage); ok {
+				raw = slices.Clone(stored)
+			}
+			r := TransferRecord{Scope: scope, Key: key, Selectors: selectors, Value: raw}
+			r.ID = TransferRecordID(r)
+			category, disposition := TransferClassification(key)
+			if category == "" || disposition != "portable" || !portableJSON(raw) {
+				code := "unknown_key"
+				if disposition == "excluded" {
+					code = "excluded"
+				} else if disposition == "portable" {
+					code = "unsafe_value"
+				}
+				bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: code, Key: key, Scope: scope})
+				return
+			}
+			bundle.Records = append(bundle.Records, r)
+		}
+		for _, key := range c.keys {
+			rule := c.rules[key]
+			if strings.HasSuffix(key, ".*") || key == "agents.tier" {
+				continue
+			}
+			if rule.Structured {
+				if raw, ok := cfg.StructuredOverrides[key]; ok {
+					known[key] = true
+					add(key, nil, raw)
+				}
+				continue
+			}
+			harnesses := rule.Harnesses
+			if len(harnesses) == 0 {
+				harnesses = []string{""}
+			}
+			// Bare historical values remain distinct and selectable, without being
+			// confused with a synthesized wildcard value.
+			if len(rule.Harnesses) > 0 && !slices.Contains(harnesses, "") {
+				harnesses = append(slices.Clone(harnesses), "")
+			}
+			for _, harness := range harnesses {
+				storedKey := rule.StoreKey(harness)
+				if value, ok := cfg.Overrides[storedKey]; ok {
+					selectors := map[string]string{}
+					if harness != "" {
+						selectors["harness"] = harness
+					}
+					known[storedKey] = true
+					add(key, selectors, value)
+				}
+			}
+		}
+		for key, value := range cfg.Overrides {
+			if known[key] {
+				continue
+			}
+			if wsconfig.ValidPreferenceKey(key) {
+				known[key] = true
+				add(key, nil, value)
+				continue
+			}
+			category, disposition := TransferClassification(key)
+			_ = category
+			code := "unknown_key"
+			if disposition == "excluded" {
+				code = "excluded"
+			}
+			bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: code, Key: key, Scope: scope})
+		}
+		for key := range cfg.StructuredOverrides {
+			if known[key] {
+				continue
+			}
+			_, disposition := TransferClassification(key)
+			code := "unknown_key"
+			if disposition == "excluded" {
+				code = "excluded"
+			}
+			bundle.Diagnostics = append(bundle.Diagnostics, TransferDiagnostic{Code: code, Key: key, Scope: scope})
+		}
+		for tier, value := range cfg.Agents.Tiers {
+			add("agents.tier", map[string]string{"tier": tier}, value)
+		}
+		for tier, buckets := range cfg.Agents.ModelAliases {
+			for harness, value := range buckets {
+				add("agents.model_aliases", map[string]string{"tier": tier, "harness": harness}, value)
+			}
+		}
+	}
+	slices.SortFunc(bundle.Records, func(a, b TransferRecord) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(bundle.Diagnostics, func(a, b TransferDiagnostic) int {
+		return strings.Compare(string(a.Scope)+a.Key+a.Code, string(b.Scope)+b.Key+b.Code)
+	})
+	return bundle, nil
+}
+
+func (c *Catalog) prepareTransfer(scope wsconfig.Scope, r TransferRecord) (Mutation, TransferRecord, error) {
+	_, disposition := TransferClassification(r.Key)
+	if disposition != "portable" || !portableJSON(r.Value) {
+		return Mutation{}, r, ErrInvalid
+	}
+	if scope != wsconfig.ScopeGlobal && scope != wsconfig.ScopeProject {
+		return Mutation{}, r, ErrScope
+	}
+	if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
+		if len(r.Selectors) != 1 && r.Key == "agents.tier" {
+			return Mutation{}, r, ErrInvalid
+		}
+		if r.Key == "agents.model_aliases" && len(r.Selectors) != 2 {
+			return Mutation{}, r, ErrInvalid
+		}
+		tier, harness := r.Selectors["tier"], r.Selectors["harness"]
+		if r.Key == "agents.tier" {
+			harness = "default"
+		}
+		var value wsconfig.AgentTier
+		if transferDecode(r.Value, &value) != nil || wsconfig.ValidateStoredTier(tier, harness, value) != nil {
+			return Mutation{}, r, ErrInvalid
+		}
+		return Mutation{StoredKey: r.Key}, r, nil
+	}
+	rule, ok := c.rule(r.Key)
+	if !ok {
+		return Mutation{}, r, ErrInvalid
+	}
+	if rule.GlobalOnly && scope == wsconfig.ScopeProject && !rule.projectStored(scope) {
+		return Mutation{}, r, ErrScope
+	}
+	var value any
+	if transferDecode(r.Value, &value) != nil {
+		return Mutation{}, r, ErrInvalid
+	}
+	// Legacy bare records use the exact registered scalar validator without
+	// changing the raw key into a wildcard/harness bucket.
+	bare := len(r.Selectors) == 0 && len(rule.Harnesses) > 0
+	validationSelectors := r.Selectors
+	if bare {
+		validationSelectors = map[string]string{"harness": "*"}
+		if !slices.Contains(rule.Harnesses, "*") {
+			validationSelectors = map[string]string{"harness": rule.Harnesses[0]}
+		}
+	}
+	m, err := c.Validate(scope, Operation{Key: r.Key, Selectors: validationSelectors, Action: "set", Value: value})
+	if err != nil {
+		return Mutation{}, r, err
+	}
+	if bare {
+		m.StoredKey = r.Key
+	}
+	if m.IsStructured {
+		// Validate via the active parser; retain raw relative targets/JSON rather
+		// than persisting NormalizeObject's reconstructed representation.
+		m.Structured = r.Value
+	} else {
+		rawString, ok := value.(string)
+		if !ok {
+			return Mutation{}, r, ErrInvalid
+		}
+		m.Scalar = rawString
+	}
+	return m, r, nil
+}
+
+func transferCurrent(cfg wsconfig.Config, r TransferRecord, m Mutation) json.RawMessage {
+	var value any
+	switch r.Key {
+	case "agents.tier":
+		v, ok := cfg.Agents.Tiers[r.Selectors["tier"]]
+		if !ok {
+			return nil
+		}
+		value = v
+	case "agents.model_aliases":
+		v, ok := cfg.Agents.ModelAliases[r.Selectors["tier"]][r.Selectors["harness"]]
+		if !ok {
+			return nil
+		}
+		value = v
+	default:
+		if m.IsStructured {
+			return cfg.StructuredOverrides[m.StoredKey]
+		}
+		v, ok := cfg.Overrides[m.StoredKey]
+		if !ok {
+			return nil
+		}
+		value = v
+	}
+	raw, _ := json.Marshal(value)
+	return raw
+}
+
+func checkTransferRouting(opts wsconfig.Options, scope wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+	routing, err := wsconfig.ParseTierRouting(raw)
+	if err != nil {
+		return ErrInvalid
+	}
+	if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
+		return ErrInvalid
+	}
+	if scope == wsconfig.ScopeProject {
+		prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+		for name, bundle := range routing.Bundles {
+			old, ok := prior.Bundles[name]
+			if !ok || !reflect.DeepEqual(old, bundle) {
+				return errors.New("project_bundle")
+			}
+		}
+	} else {
+		prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+		project, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+		if err != nil {
+			return err
+		}
+		for name := range prior.Bundles {
+			if _, ok := routing.Bundles[name]; !ok && !project.Routing.ShadowsBundle(name) && len(project.Routing.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
+				return errors.New("project_bundle")
+			}
+		}
+	}
+	return nil
+}
+
+func transferCandidate(r TransferRecord, scope wsconfig.Scope) (TransferRecord, bool) {
+	if r.Key != wsconfig.ItemAgentTierRouting || r.Scope != wsconfig.ScopeProject || scope != wsconfig.ScopeGlobal {
+		return r, false
+	}
+	var value map[string]json.RawMessage
+	if json.Unmarshal(r.Value, &value) != nil {
+		return r, false
+	}
+	if _, ok := value["bare"]; !ok {
+		return r, false
+	}
+	delete(value, "bare")
+	r.Value, _ = json.Marshal(value)
+	return r, true
+}
+
+func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, bundle TransferBundle) (TransferPreview, error) {
+	cfg, revision, err := wsconfig.ReadStoredConfig(opts, scope)
+	if err != nil {
+		return TransferPreview{}, err
+	}
+	global, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+	if err != nil {
+		return TransferPreview{}, err
+	}
+	endpoints, _ := wsconfig.ParseWerkEndpoints(global.Overrides[wsconfig.ItemWerkEndpoints])
+	preview := TransferPreview{Rows: []TransferRow{}, Revision: revision, Diagnostics: bundle.Diagnostics}
+	for _, original := range bundle.Records {
+		r, stripped := transferCandidate(original, scope)
+		category, disposition := TransferClassification(r.Key)
+		row := TransferRow{TransferRecord: r, Category: category, Warnings: []string{}}
+		if stripped {
+			row.Warnings = append(row.Warnings, "bare_stripped")
+		}
+		switch {
+		case disposition == "excluded":
+			row.Status = "excluded"
+		case disposition != "portable":
+			row.Status = "unknown_key"
+		case !portableJSON(r.Value):
+			row.Status = "unsafe_value"
+		default:
+			m, _, err := c.prepareTransfer(scope, r)
+			if err != nil {
+				row.Status = "invalid_value"
+				if errors.Is(err, ErrScope) {
+					row.Status = "global_only"
+				}
+			} else {
+				if r.Key == wsconfig.ItemAgentTierRouting {
+					err = checkTransferRouting(opts, scope, r.Value, cfg)
+					if err == nil && m.checkObject != nil {
+						err = m.checkObject(opts, scope, r.Value, wsconfig.Config{})
+					}
+				}
+				if err != nil {
+					row.Status = "project_bundle"
+				} else {
+					row.Applicable = true
+					row.Status = "changed"
+					row.Current = transferCurrent(cfg, r, m)
+					if jsonEqual(row.Current, r.Value) {
+						row.Status = "unchanged"
+					}
+					if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
+						var tier wsconfig.AgentTier
+						_ = json.Unmarshal(r.Value, &tier)
+						if wsconfig.IsLocalWerkProvider(tier.Provider) {
+							if _, ok := endpoints[strings.TrimPrefix(tier.Provider, "local/")]; !ok {
+								row.Warnings = append(row.Warnings, "missing_provider")
+							}
+						}
+					}
+				}
+			}
+		}
+		if row.Status == "excluded" || row.Status == "unknown_key" || row.Status == "unsafe_value" {
+			row.Value = nil
+			row.Current = nil
+		}
+		// Destination values get the same redaction policy as imported values.
+		if row.Current != nil && !portableJSON(row.Current) {
+			row.Current = nil
+		}
+		preview.Rows = append(preview.Rows, row)
+	}
+	return preview, nil
+}
+
+func jsonEqual(a, b json.RawMessage) bool {
+	var av, bv any
+	return json.Unmarshal(a, &av) == nil && json.Unmarshal(b, &bv) == nil && reflect.DeepEqual(av, bv)
+}
+
+func selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
+	records := map[string]TransferRecord{}
+	for _, r := range bundle.Records {
+		records[r.ID] = r
+	}
+	out := []TransferRecord{}
+	seen := map[string]bool{}
+	target := map[string]TransferRecord{}
+	for _, id := range selection {
+		if seen[id] {
+			return nil, ErrInvalid
+		}
+		seen[id] = true
+		r, ok := records[id]
+		if !ok {
+			return nil, ErrInvalid
+		}
+		_, disposition := TransferClassification(r.Key)
+		if disposition != "portable" {
+			continue
+		} // never confer authority
+		identity := r
+		identity.Scope = ""
+		destination := TransferRecordID(identity)
+		if prior, ok := target[destination]; ok {
+			if !jsonEqual(prior.Value, r.Value) {
+				return nil, errors.New("conflicting_sources")
+			}
+			continue
+		}
+		target[destination] = r
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (c *Catalog) ExportTransfer(opts wsconfig.Options, selection []string) ([]byte, error) {
+	bundle, err := c.StoredTransfer(opts)
+	if err != nil {
+		return nil, err
+	}
+	records := []TransferRecord{}
+	// Both source scopes intentionally remain distinct on export, even if
+	// users choose differing values for the same destination key.
+	records = nil
+	selected := map[string]bool{}
+	for _, id := range selection {
+		selected[id] = true
+	}
+	for _, r := range bundle.Records {
+		if selected[r.ID] {
+			records = append(records, r)
+			delete(selected, r.ID)
+		}
+	}
+	if len(selected) != 0 {
+		return nil, ErrInvalid
+	}
+	bundle.Records = records
+	return EncodeTransferBundle(bundle)
+}
+
+func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bundle TransferBundle, selection []string, revision string) (string, error) {
+	selected, err := selectedTransfer(bundle, selection)
+	if err != nil {
+		return "", err
+	}
+	if len(selected) == 0 {
+		return "", ErrInvalid
+	}
+	return wsconfig.UpdateStoredConfigIf(opts, scope, revision, func(current *wsconfig.Config) error {
+		prepared := make([]Mutation, 0, len(selected))
+		records := make([]TransferRecord, 0, len(selected))
+		for _, original := range selected {
+			r, _ := transferCandidate(original, scope)
+			m, _, err := c.prepareTransfer(scope, r)
+			if err != nil {
+				return err
+			}
+			if r.Key == wsconfig.ItemAgentTierRouting {
+				if err := checkTransferRouting(opts, scope, r.Value, *current); err != nil {
+					return err
+				}
+				if m.checkObject != nil {
+					if err := m.checkObject(opts, scope, r.Value, wsconfig.Config{}); err != nil {
+						return err
+					}
+				}
+			}
+			prepared = append(prepared, m)
+			records = append(records, r)
+		}
+		scalarKeys := []string{}
+		for i, m := range prepared {
+			r := records[i]
+			switch r.Key {
+			case "agents.tier":
+				if current.Agents.Tiers == nil {
+					current.Agents.Tiers = map[string]wsconfig.AgentTier{}
+				}
+				var value wsconfig.AgentTier
+				_ = json.Unmarshal(r.Value, &value)
+				current.Agents.Tiers[r.Selectors["tier"]] = value
+			case "agents.model_aliases":
+				if current.Agents.ModelAliases == nil {
+					current.Agents.ModelAliases = map[string]map[string]wsconfig.AgentTier{}
+				}
+				tier, harness := r.Selectors["tier"], r.Selectors["harness"]
+				if current.Agents.ModelAliases[tier] == nil {
+					current.Agents.ModelAliases[tier] = map[string]wsconfig.AgentTier{}
+				}
+				var value wsconfig.AgentTier
+				_ = json.Unmarshal(r.Value, &value)
+				current.Agents.ModelAliases[tier][harness] = value
+			default:
+				if m.IsStructured {
+					if current.StructuredOverrides == nil {
+						current.StructuredOverrides = map[string]json.RawMessage{}
+					}
+					current.StructuredOverrides[m.StoredKey] = r.Value
+				} else {
+					scalarKeys = append(scalarKeys, m.StoredKey)
+					wsconfig.SetStoredOverride(current, m.StoredKey, m.Scalar)
+				}
+			}
+		}
+		// Mirrored compatibility aliases cannot silently choose a conflicting
+		// checked source. The resulting batch must satisfy every selected scalar.
+		for i, m := range prepared {
+			if m.IsStructured || records[i].Key == "agents.tier" || records[i].Key == "agents.model_aliases" {
+				continue
+			}
+			if current.Overrides[m.StoredKey] != m.Scalar {
+				return errors.New("conflicting_sources")
+			}
+		}
+		return wsconfig.CheckStoredOverrides(*current, scalarKeys)
+	})
+}
+
+// TransferSourceRows exposes the raw export selection without target
+// transformations such as stripping Project bare routes for Global import.
+func (c *Catalog) TransferSourceRows(bundle TransferBundle) TransferPreview {
+	preview := TransferPreview{Rows: []TransferRow{}, Diagnostics: bundle.Diagnostics}
+	for _, r := range bundle.Records {
+		category, _ := TransferClassification(r.Key)
+		_, _, err := c.prepareTransfer(r.Scope, r)
+		row := TransferRow{TransferRecord: r, Category: category, Applicable: err == nil, Status: "stored", Warnings: []string{}}
+		if err != nil {
+			row.Status = "invalid_value"
+		}
+		preview.Rows = append(preview.Rows, row)
+	}
+	return preview
+}
