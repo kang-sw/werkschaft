@@ -51,11 +51,13 @@ var companionRigStudioScriptFiles = []string{
 }
 
 type companionRigStudioBoot struct {
-	PackID     string `json:"packId"`
-	RuntimeURL string `json:"runtimeUrl"`
-	Lang       string `json:"lang"`
-	Theme      string `json:"theme"`
-	Version    string `json:"version"`
+	PackID     string   `json:"packId"`
+	AuthorURL  string   `json:"authorURL"`
+	StdRefs    []string `json:"stdRefs"`
+	RuntimeURL string   `json:"runtimeUrl"`
+	Lang       string   `json:"lang"`
+	Theme      string   `json:"theme"`
+	Version    string   `json:"version"`
 }
 
 type companionRigStudioPageData struct {
@@ -123,8 +125,15 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 	}
 
 	runtimeName, _ := CompanionRigStudioAsset()
+	authorName, _ := companionRigStudioAuthorAsset()
+	authorURL := ""
+	if authorName != "" {
+		authorURL = "/s/" + authorName
+	}
 	bootBytes, err := json.Marshal(companionRigStudioBoot{
 		PackID:     packID,
+		AuthorURL:  authorURL,
+		StdRefs:    companionRigStudioStdRefs(),
 		RuntimeURL: "/s/" + runtimeName,
 		Lang:       lang,
 		Theme:      theme,

@@ -5,8 +5,13 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -189,5 +194,66 @@ func TestCompanionRigStudioRouteSecurityAndRendering(t *testing.T) {
 	}
 	if !bytes.Equal(recAsset.Body.Bytes(), studioAssetData) {
 		t.Fatalf("studio runtime body mismatch (%d vs %d bytes)", recAsset.Body.Len(), len(studioAssetData))
+	}
+}
+
+// The Studio-only boot discovers built-ins from the canonical embedded asset map.
+func TestCompanionRigStudioAuthorBoot(t *testing.T) {
+	src := rigStudioAuthorDevRoot(t)
+	tmpl, err := companionRigStudioTmplFS.ReadFile("assets/companion-rig-studio.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeAsset := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(src, devAssetDir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAsset("companion-rig-studio.tmpl", tmpl)
+	writeAsset("dashboard-companion-rig-studio.css", []byte("/* test */"))
+	for _, name := range companionRigStudioScriptFiles {
+		writeAsset(name, []byte("// test script"))
+	}
+	var expected []string
+	groups := map[string]bool{}
+	for ref := range companionClipV2Std() {
+		expected = append(expected, ref)
+		group, _, _ := strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
+		groups[group] = true
+	}
+	sort.Strings(expected)
+	for _, group := range []string{"motion", "pose", "hand", "fx"} {
+		if !groups[group] {
+			t.Fatalf("canonical inventory lacks %s group", group)
+		}
+	}
+	for _, modulePresent := range []bool{false, true} {
+		if modulePresent {
+			writeRigStudioAuthorModule(t, src, "export const author = true;")
+		}
+		html, _, err := renderCompanionRigStudioPage("en", "dark", "demo", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := regexp.MustCompile(`(?s)window\.WsRigStudioBoot\s*=\s*(\{.*?\});`).FindStringSubmatch(html)
+		if len(match) != 2 {
+			t.Fatal("Studio boot JSON missing")
+		}
+		var boot companionRigStudioBoot
+		if err := json.Unmarshal([]byte(match[1]), &boot); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(boot.StdRefs, expected) {
+			t.Fatalf("boot inventory = %v, want %v", boot.StdRefs, expected)
+		}
+		wantURL := ""
+		if modulePresent {
+			name, _ := companionRigStudioAuthorAsset()
+			wantURL = "/s/" + name
+		}
+		if boot.AuthorURL != wantURL || boot.PackID != "demo" {
+			t.Fatalf("Studio boot = %+v, want authorURL %q", boot, wantURL)
+		}
 	}
 }
