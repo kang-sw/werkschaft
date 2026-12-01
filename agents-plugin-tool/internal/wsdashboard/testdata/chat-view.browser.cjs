@@ -187,7 +187,8 @@ openLinkMenu = function() { window.__chatView.links.push(arguments[0]); return o
 
     // Real compact session in the default 360px Messenger-sized iframe.
     await load(true); v = await viewFrame();
-    await v.frame.locator('[data-wsv-target="A"]').first().dispatchEvent('click');
+    // Flowcharts use overlay tiles; data-wsv-target belongs to native diagrams.
+    await v.frame.locator('.wsv-tile').filter({ hasText: 'Alpha' }).click();
     await v.frame.locator('.wsv-glass-popover:not([hidden])').waitFor();
     const geometry = await v.frame.evaluate(() => {
       const width = document.documentElement.clientWidth;

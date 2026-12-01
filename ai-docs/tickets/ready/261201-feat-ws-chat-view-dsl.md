@@ -226,3 +226,28 @@ Because the active Companion Brain Messenger embeds the live session page in com
   warm swaps still require acceptance. Ticket stays in ready for the lead.
 - Follow-up: diagnose why the compact rendered SVG lacks the expected
   interactive target, then rerun the complete production browser fixture.
+
+## Authorized Compact Diagnosis Checkpoint - 2026-12-01
+
+- Owner-authorized autonomous retry resumed from `5614a9b15`.
+  Captured compact HTML proves hydration and Mermaid rendering succeed.
+  Flowcharts use `.wsv-tile` overlay click handlers; `data-wsv-target`
+  is assigned only in the non-flowchart branch. The harness now clicks the
+  Alpha tile; all geometry assertions are unchanged.
+- Production browser acceptance now passes compact geometry: inner width
+  and scrollWidth 300px; conversation width and scrollWidth 360px;
+  popover spans x=28.48..271.52 and dock x=51.59..248.41.
+- Warm-swap diagnosis found a production failure unrelated to diagram
+  hydration: `resetSessionComposer` calls `clearMentions` on history
+  pages without a composer. `dashboard-composer-pickers.js` reads
+  `ctext.value` at line 57 when ctext is null. The exception occurs during
+  reset, forcing full-page fallback and losing the document-identity token.
+  Diagnostic output: `/tmp/chat-view-swap-diagnosis/browser.log`.
+- Two warm-swap failures invoke the delegate repeated-root-cause stop.
+  Temporary swap-error instrumentation and the exploratory band expectation
+  change were removed. Original warm-swap assertions remain intact.
+- No production code changed in this retry. The prior Windows vet and Node
+  baseline evidence remain applicable; no new Node suite runs are claimed.
+- Follow-up: make composer reset safe for composer-less history pages,
+  verify the complete warm-swap loop, rerun production-code checks if changed,
+  and record Phase 1 Result only after end-to-end acceptance passes.
