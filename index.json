@@ -568,7 +568,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T12:09:39Z"
+        "touched_at": "2026-12-01T12:12:20Z",
+        "impl": {
+          "branch": "impl/develop/plug-stack-down"
+        }
       }
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
