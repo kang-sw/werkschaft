@@ -24,11 +24,11 @@ function tmp(t) {
   return dir;
 }
 
-function packed(t, platform, ext, edit) {
+function packed(t, platform, ext, edit, packOptions = {}) {
   const dir = tmp(t), root = fakePackage(path.join(dir, 'pkg'), { platform });
   if (edit) edit(root);
   const file = path.join(dir, `ws-mcp-runtime-${platform}.${ext}`);
-  packArchive(root, file, { platform });
+  packArchive(root, file, { platform, ...packOptions });
   return { dir, file, archive: { platform, file, format: ext } };
 }
 
@@ -58,9 +58,30 @@ test('regenerates the Go fixture byte for byte', async t => {
   for (const name of [MANIFEST, `${MANIFEST}.sig`]) {
     assert.ok(fs.readFileSync(path.join(output, name)).equals(fs.readFileSync(path.join(GO_FIXTURE, name))), name);
   }
-  // The fixture's archives are what `pack` produces today.
+  // STORE fixtures pin all archive bytes across native zlib implementations.
+  // Other tests exercise the default compressed release packer.
   for (const { platform, format, file } of archives) {
-    assert.ok(fs.readFileSync(packed(t, platform, format).file).equals(fs.readFileSync(file)), `${platform} archive`);
+    assert.ok(fs.readFileSync(packed(t, platform, format, null, { compress: false }).file).equals(fs.readFileSync(file)), `${platform} archive`);
+  }
+});
+
+test('canonical fixture packs span stored blocks and preserve every payload byte', async t => {
+  const payload = Buffer.alloc(140000, 0xa5);
+  for (const [platform, format] of [['darwin-arm64', 'tar.gz'], ['windows-amd64', 'zip']]) {
+    const make = () => packed(t, platform, format, root => fs.writeFileSync(path.join(root, 'large.bin'), payload), { compress: false });
+    const first = make(), second = make();
+    const bytes = fs.readFileSync(first.file);
+    assert.ok(bytes.equals(fs.readFileSync(second.file)), `${platform} repeat pack`);
+    const result = await inspectArchive(first.file, { platform, format, version: VERSION, mcpProtocol: PROTOCOL });
+    assert.ok(result.files.includes('large.bin'));
+    if (format === 'tar.gz') {
+      assert.equal(bytes.subarray(0, 10).toString('hex'), '1f8b08000000000000ff');
+      assert.ok(zlib.gunzipSync(bytes).includes(payload));
+    } else {
+      const at = bytes.indexOf(Buffer.from('large.bin'));
+      assert.equal(bytes.readUInt16LE(at - 30 + 8), 0, 'ZIP STORE method');
+      assert.ok(bytes.subarray(at + 'large.bin'.length).includes(payload));
+    }
   }
 });
 

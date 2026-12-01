@@ -50,13 +50,15 @@ test('bundle path and bundle type come from execPath', (t) => {
   assert.equal(inst.macBundlePath('/Applications/My Werkschaft.app/Contents/MacOS/Werkschaft'), '/Applications/My Werkschaft.app');
   assert.equal(inst.macBundlePath('/usr/local/bin/Werkschaft'), null);
   assert.equal(inst.macBundlePath('/x/Electron.app/Contents/MacOS/Electron'), null);
-  const root = tmp(t);
-  const bundle = installed(root);
-  const exe = path.join(bundle, 'Contents/MacOS/Werkschaft');
-  assert.equal(inst.detectBundleType({ platform: 'darwin', execPath: exe }), 'app');
-  fs.mkdirSync(path.join(bundle, 'Contents/Resources'));
-  fs.writeFileSync(path.join(bundle, 'Contents/Resources/bundle-type'), 'dmg-dev\n');
-  assert.equal(inst.detectBundleType({ platform: 'darwin', execPath: exe }), null);
+  const exe = '/Applications/Werkschaft.app/Contents/MacOS/Werkschaft';
+  const marker = '/Applications/Werkschaft.app/Contents/Resources/bundle-type';
+  const macFiles = new Map();
+  const macFs = { readFileSync: file => { if (macFiles.has(file)) return macFiles.get(file); throw new Error('ENOENT'); } };
+  assert.equal(inst.detectBundleType({ platform: 'darwin', execPath: exe, fs: macFs }), 'app');
+  macFiles.set(marker, 'app\n');
+  assert.equal(inst.detectBundleType({ platform: 'darwin', execPath: exe, fs: macFs }), 'app');
+  macFiles.set(marker, 'dmg-dev\n');
+  assert.equal(inst.detectBundleType({ platform: 'darwin', execPath: exe, fs: macFs }), null);
   const files = new Map();
   const winFs = { readFileSync: (f) => { if (files.has(f)) return files.get(f); throw new Error('ENOENT'); }, existsSync: (f) => files.has(f) };
   const winExe = 'C:\\Users\\u\\AppData\\Local\\Werkschaft\\werkschaft-desktop.exe';
@@ -102,7 +104,7 @@ test('registryKeyExists runs reg query on a Windows host only', () => {
   assert.equal(calls.length, 1);
 });
 
-test('installs a valid bundle by rename and removes the previous one', async (t) => {
+test('installs a valid bundle by rename and removes the previous one', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const bundle = installed(root);
   const result = await inst.installMac({ bytes: targz(appEntries({ marker: 'fresh' })), bundle, spawn: fakeSpawn([]) });
@@ -113,13 +115,15 @@ test('installs a valid bundle by rename and removes the previous one', async (t)
 });
 
 test('refuses bad layouts and leaves the installed bundle untouched', async (t) => {
+  // These rejection paths need no valid framework links on the host filesystem.
+  const entries = (options) => appEntries(options).filter(e => !e.name.includes('/Frameworks/'));
   const cases = {
-    'wrong CFBundleExecutable': [appEntries({ exe: 'Other' }), /another executable/],
-    'extra top-level entry': [[...appEntries(), { name: 'Extra.app/x', data: 'x' }], /unexpected top-level entry: Extra.app/],
-    'dot-dot entry': [[...appEntries(), { name: 'Werkschaft.app/../../escape', data: 'x' }], /leaves the bundle/],
-    'symlink escape': [[...appEntries(), { name: 'Werkschaft.app/Contents/out', type: 'symlink', linkname: '../../..' }], /link escapes/],
-    'missing executable': [appEntries().filter(e => !e.name.endsWith('MacOS/Werkschaft')), /no executable/],
-    'no Info.plist': [appEntries().filter(e => !e.name.endsWith('Info.plist')), /no Info.plist/],
+    'wrong CFBundleExecutable': [entries({ exe: 'Other' }), /another executable/],
+    'extra top-level entry': [[...entries(), { name: 'Extra.app/x', data: 'x' }], /unexpected top-level entry: Extra.app/],
+    'dot-dot entry': [[...entries(), { name: 'Werkschaft.app/../../escape', data: 'x' }], /leaves the bundle/],
+    'symlink escape': [[...entries(), { name: 'Werkschaft.app/Contents/out', type: 'symlink', linkname: '../../..' }], /link escapes/],
+    'missing executable': [entries().filter(e => !e.name.endsWith('MacOS/Werkschaft')), /no executable/],
+    'no Info.plist': [entries().filter(e => !e.name.endsWith('Info.plist')), /no Info.plist/],
   };
   for (const [label, [entries, expected]] of Object.entries(cases)) {
     const root = tmp(t);
@@ -131,7 +135,7 @@ test('refuses bad layouts and leaves the installed bundle untouched', async (t) 
   }
 });
 
-test('a failed second rename puts the previous bundle back', async (t) => {
+test('a failed second rename puts the previous bundle back', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const bundle = installed(root);
   const rename = async (from, to) => {
@@ -143,7 +147,7 @@ test('a failed second rename puts the previous bundle back', async (t) => {
   assert.deepEqual(leftovers(root), []);
 });
 
-test('EPERM on the swap falls back to an administrator AppleScript doing the same moves', async (t) => {
+test('EPERM on the swap falls back to an administrator AppleScript doing the same moves', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const bundle = installed(root);
   const calls = [];
@@ -167,7 +171,7 @@ test('EPERM on the swap falls back to an administrator AppleScript doing the sam
   assert.deepEqual(leftovers(root), []);
 });
 
-test('a parent folder without write access stages in temp and uses the admin path', async (t) => {
+test('a parent folder without write access stages in temp and uses the admin path', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const temp = tmp(t);
   const bundle = installed(root);

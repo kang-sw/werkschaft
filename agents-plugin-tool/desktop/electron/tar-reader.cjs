@@ -197,6 +197,7 @@ class SafeExtractor {
     this.realDirs = new Set([root]);
     this.dirModes = new Map();
     this.files = new Set();
+    this.links = new Set();
     this.total = 0;
     this.count = 0;
   }
@@ -235,6 +236,10 @@ class SafeExtractor {
     this.count++;
     const target = path.join(this.root, ...parts);
     const parent = parts.slice(0, -1);
+    // Windows can replace a dangling symlink even with open('wx'). Refuse
+    // archive link replacements from memory before touching the filesystem.
+    const linkKey = process.platform === 'win32' ? target.toLowerCase() : target;
+    if (this.links.has(linkKey)) throw fail(`Archive entry replaces a link: ${entry.name}`);
     switch (entry.type) {
       case '5': {
         await this.ensureDir(parts);
@@ -246,7 +251,7 @@ class SafeExtractor {
         this.total += entry.size;
         if (this.total > MAX_EXTRACTED) throw fail('The archive expands beyond its limit');
         const mode = entry.mode & 0o777;
-        // 'wx' never follows or replaces an existing path.
+        // 'wx' refuses existing files/directories; archive links were rejected above.
         const handle = await this.fsp.open(target, 'wx', 0o600);
         this.files.add(parts.join('/'));
         const fsp = this.fsp;
@@ -265,6 +270,7 @@ class SafeExtractor {
         }
         await this.ensureDir(parent);
         await this.fsp.symlink(link, target);
+        this.links.add(linkKey);
         return null;
       }
       case '1': {

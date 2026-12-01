@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
+const path = require('node:path');
 const launch = require('../electron/daemon-launch.cjs');
 const { autoClock, fakeChild } = require('./runtime-harness.cjs');
 
@@ -85,7 +86,7 @@ test('launchCandidate: the daemon-start command line and environment', async () 
   assert.equal(call.options.windowsHide, true);
   assert.deepEqual(call.options.stdio, ['pipe', 'ignore', 'pipe']);
   assert.deepEqual(call.options.env, {
-    PATH: '/bin', WS_CACHE_HOME: '/cache', WS_RSRC_ROOT: '/stage/daemon-AbC123/rsrc', WS_SKILLS_ROOT: '/stage/daemon-AbC123/skills',
+    PATH: '/bin', WS_CACHE_HOME: '/cache', WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'), WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
     WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'), WS_MCP_RUNTIME_BINARY: candidate.binary,
     WS_MCP_RUNTIME_DIR: candidate.root, CLAUDE_PLUGIN_ROOT: candidate.root, WS_MCP_DAEMON_JOB_LIFETIME: '0',
   });

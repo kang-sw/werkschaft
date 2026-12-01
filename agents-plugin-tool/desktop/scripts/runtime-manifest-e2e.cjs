@@ -69,7 +69,7 @@ async function writeGoFixture(dir) {
     const archives = [];
     for (const [platform, ext] of [['darwin-arm64', 'tar.gz'], ['windows-amd64', 'zip']]) {
       const file = path.join(dir, `ws-mcp-runtime-${platform}.${ext}`);
-      packArchive(fakePackage(path.join(work, platform), { platform }), file, { platform });
+      packArchive(fakePackage(path.join(work, platform), { platform }), file, { platform, compress: false });
       archives.push({ platform, file, format: ext });
     }
     await generate({ version: VERSION, channel: 'stable', mcpProtocol: PROTOCOL, minShellAPI: 1, output: dir, archives,
