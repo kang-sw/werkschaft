@@ -552,7 +552,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T12:09:12Z"
+        "touched_at": "2026-12-01T12:12:08Z",
+        "impl": {
+          "branch": "impl/develop/fable-cork-skype"
+        }
       }
     },
     "261201-feat-ws-chat-view-dsl": {
