@@ -24,9 +24,12 @@ func TestFakeHoldersCallExpiredDeadlineReturnsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := f.holders[id].stream
-	// A stopped stream cannot answer; join it before testing the timeout.
-	stream.kill()
-	wstestutil.WaitSignal(t, "fake stream stopped", stream.done)
+	// Keep the connection alive but unable to answer, so the expired
+	// deadline tests timeout handling independently of disconnection.
+	entered, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release); stream.kill(); <-stream.done })
+	stream.push(func() { close(entered); <-release })
+	wstestutil.WaitSignal(t, "fake stream blocked before acknowledgement", entered)
 	result := make(chan error, 1)
 	go func() { result <- f.call(id, "status") }()
 	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))

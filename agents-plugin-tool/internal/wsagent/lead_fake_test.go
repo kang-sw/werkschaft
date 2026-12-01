@@ -343,7 +343,8 @@ func (f *fakeHolders) call(id, name string) error {
 		return wsholder.ErrDetached
 	}
 	done := make(chan struct{})
-	h.stream.push(func() { close(done) })
+	stream := h.stream
+	stream.push(func() { close(done) })
 	wait := f.callTimeout
 	if wait <= 0 {
 		wait = 5 * time.Second
@@ -358,12 +359,41 @@ func (f *fakeHolders) call(id, name string) error {
 	select {
 	case <-done:
 		return nil
+	case <-stream.done:
+		// Stop discards queued callbacks, including this acknowledgement.
+		// A disconnected holder answers with an error, never a timeout.
+		return wsholder.ErrDetached
 	case <-timer.C:
 		f.mu.Lock()
 		f.timeouts++
 		f.mu.Unlock()
 		return fmt.Errorf("holder: %s was not answered within %s", name, wait)
 	}
+}
+
+// A dead stream drops queued acknowledgements. Calls must observe its closure
+// even when Stop wins before the acknowledgement can be queued.
+func TestFakeHolderCallOnStoppedStream(t *testing.T) {
+	stream := newFakeStream(t)
+	t.Cleanup(func() { stream.kill(); <-stream.done })
+	stream.kill()
+	wstestutil.WaitSignal(t, "fake holder stream stopped", stream.done)
+	f := &fakeHolders{holders: map[string]*fakeHolder{
+		"stopped": {attached: true, stream: stream},
+	}, callScale: 1}
+	result := make(chan error, 1)
+	go func() { result <- f.call("stopped", "input") }()
+	wstestutil.Wait(t, "stopped holder call returns detached", func() (bool, string) {
+		select {
+		case err := <-result:
+			if !errors.Is(err, wsholder.ErrDetached) {
+				t.Fatalf("stopped holder call: %v", err)
+			}
+			return true, "detached"
+		default:
+			return false, "acknowledgement discarded; waiting for stream closure"
+		}
+	})
 }
 
 func (f *fakeHolders) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
