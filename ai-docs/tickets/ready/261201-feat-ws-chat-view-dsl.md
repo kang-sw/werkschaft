@@ -143,6 +143,26 @@ Because the active Companion Brain Messenger embeds the live session page in com
      - The narrow Companion Brain Messenger at the default `360px` popup measures the inner bubble width and shows no clipping or horizontal overflow of the frame, popover, or dock.
      - Repeated warm session swaps leave no conversation frames, observers, or pending mounts.
 
+### Result (398eb4cb0) - 2026-12-01
+
+Range: `40c40b512..024283382`. Completed reply compilation, trusted frames,
+reference isolation and lazy lifecycle: `d20a25d5788`; VM fixtures:
+`563c903a3`; compact startup/normal restoration: `5614a9b15`;
+flowchart activation: `31252a78f`; null-safe composer reset: `a4404b971`;
+compatible swap fixture, boot bands and idle snapshots: `398eb4cb0`;
+acceptance evidence: `024283382`.
+
+Chromium `TestChatViewProductionBrowser`: PASS (6.97s), including 300px
+compact geometry and three warm swaps. Focused Go contracts: both PASS.
+`GOOS=windows go vet ./...`: PASS. Node: 825/10/10 and 1250/7/19
+pass/fail/skip, zero new failures versus develop. LF/size/CSS/diff
+guardrails: PASS. Detailed commands, logs and independent review are below.
+
+Lead verified all four broad short Go failures below as pre-existing on
+`40c40b512` and unrelated, and authorized completion. This supersedes
+the checkpoint withholding. Raw transcript/T1 behavior is preserved.
+Ticket remains ready for lead closure on merge.
+
 ## Retry Checkpoint (ebd60a422) - 2026-12-01
 
 - Preserved core checkpoint `d20a25d5788`. `563c903a3` supplies the
