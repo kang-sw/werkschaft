@@ -578,7 +578,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// settling TurnFailed so a successful continuation on a healthy alternate
 	// slot avoids sending a premature exhaustion report to the parent.
 	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
-		c.unsteer()
+		c.unsteer(false)
 		wasTurnOpen := c.rec.TurnOpen
 		if c.executeQuotaSlotFailover(false) {
 			if pending := c.summaryPending; pending != nil {
@@ -657,7 +657,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.wrapHold = false
 	// A child's report steered into the turn that the turn did not take
 	// goes as the next one (children.go).
-	c.unsteer()
+	c.unsteer(false)
 	c.applySettings()
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)

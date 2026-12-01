@@ -229,7 +229,7 @@ func (c *conv) replayDone(lost bool) {
 			}
 			c.settleTurn(status, c.replayTurnError, c.turnMark)
 		}
-		c.unsteer()
+		c.unsteer(true)
 		c.releaseHeld()
 	}
 	if lost {
@@ -277,7 +277,7 @@ func (c *conv) replayDone(lost bool) {
 		return
 	}
 	if !c.turn {
-		c.unsteer()
+		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()

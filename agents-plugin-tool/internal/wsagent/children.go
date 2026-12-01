@@ -723,7 +723,7 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 		}
 	}
 	if !c.turn && !c.replaying {
-		c.unsteer()
+		c.unsteer(false)
 		c.kick()
 	}
 }
@@ -784,19 +784,22 @@ func (c *conv) liveFromSteered(s steeredReport) []wslive.Event {
 	return nil
 }
 
-// unsteer moves the steered messages no run took to the next turn's queue once
-// the turn ended and the harness answered each steer: it drops them from the
-// harness's own queue first (ClearSteered), so each is sent once. A harness
-// that cannot drop them is stopped, which drops them with it. For non-turn-
-// replacing harnesses (Pi), unanswered ones wait for their answer
-// (steerAnswered); for turn-replacing harnesses (ACP), TurnEnd already proves
-// no prompt remains outstanding. It runs in the loop.
-func (c *conv) unsteer() {
+// unsteer moves untaken messages to the next turn after the harness can no
+// longer take them. For ACP, a live TurnEnd may precede a newly written steer,
+// and SteerAnswer precedes UserTaken: neither permits requeueing that steer.
+// Its explicit refusal, acceptance, or process exit settles it instead.
+// recovered permits requeueing persisted pre-write leftovers after an idle
+// replay, when the runner has submitted no new input. It runs in the loop.
+func (c *conv) unsteer(recovered bool) {
 	if len(c.steered) == 0 || c.turn {
 		return
 	}
 	ctl := controlsFor(c.proc)
-	if !ctl.replacesTurn {
+	if ctl.replacesTurn {
+		if !recovered {
+			return
+		}
+	} else {
 		for _, s := range c.steered {
 			if s.Seq > c.steerAnswers {
 				return

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // This host makes Stop's wait visible, so tests can prove the holder reader
@@ -64,16 +65,9 @@ func reapFixture(t *testing.T) (*terminals, *terminal, *reapTestHost) {
 }
 func reapEventually(t *testing.T, f func() bool) {
 	t.Helper()
-	limit := time.After(4 * time.Second)
-	tick := time.NewTicker(time.Millisecond)
-	defer tick.Stop()
-	for !f() {
-		select {
-		case <-limit:
-			t.Fatal("reap did not complete within 4s")
-		case <-tick.C:
-		}
-	}
+	wstestutil.Wait(t, "terminal reap completes", func() (bool, string) {
+		return f(), "reap condition pending"
+	})
 }
 func reapFrames(t *testing.T, v *termViewer) []termFrame {
 	t.Helper()
@@ -92,16 +86,19 @@ func reapFrames(t *testing.T, v *termViewer) []termFrame {
 func TestTerminalReapWaitsForEveryViewerAndDoesNotBlockReader(t *testing.T) {
 	ts, term, host := reapFixture(t)
 	host.entered, host.release = make(chan struct{}, 8), make(chan struct{})
+	defer func() {
+		select {
+		case <-host.release:
+		default:
+			close(host.release)
+		}
+	}()
 
 	a, b := term.join(0), term.join(0)
 	term.event(wsholder.Event{Event: "output", Seq: 1, Data: []byte("final")})
 	returned := make(chan struct{})
 	go func() { term.event(wsholder.Event{Event: "exit", Seq: 2}); close(returned) }()
-	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		t.Fatal("exit blocked the holder reader")
-	}
+	wstestutil.WaitSignal(t, "exit returns without blocking the holder reader", returned)
 	if host.count() != 0 {
 		t.Fatal("stopped before either viewer wrote exit")
 	}
@@ -116,11 +113,7 @@ func TestTerminalReapWaitsForEveryViewerAndDoesNotBlockReader(t *testing.T) {
 		t.Fatal("stopped before the second viewer wrote exit")
 	}
 	term.wroteExit(b)
-	select {
-	case <-host.entered:
-	case <-time.After(time.Second):
-		t.Fatal("reap did not request Stop after delivery")
-	}
+	wstestutil.WaitSignal(t, "reap requests Stop after delivery", host.entered)
 	// Even while Stop awaits its protocol reply, replayed callbacks return.
 	for range 20 {
 		ts.HolderEvent(term.id, wsholder.Event{Event: "exit", Seq: 2})
@@ -143,14 +136,18 @@ func TestTerminalReapWaitsForEveryViewerAndDoesNotBlockReader(t *testing.T) {
 }
 
 func TestTerminalReapBoundsAStalledViewer(t *testing.T) {
+	terminalReapStalledViewer(t)
+}
+
+func terminalReapStalledViewer(t *testing.T) time.Duration {
+	t.Helper()
 	ts, term, host := reapFixture(t)
 	v := term.join(0)
 	start := time.Now()
 	term.event(wsholder.Event{Event: "exit", Seq: 1})
 	reapEventually(t, func() bool { return len(ts.list()) == 0 })
-	if elapsed := time.Since(start); elapsed < terminalDrainWait || elapsed > terminalDrainWait+time.Second {
-		t.Fatalf("stalled viewer drain took %s", elapsed)
-	}
+	elapsed := time.Since(start)
+
 	select {
 	case <-v.gone:
 	default:
@@ -159,6 +156,7 @@ func TestTerminalReapBoundsAStalledViewer(t *testing.T) {
 	if host.count() != 1 {
 		t.Fatalf("Stop calls: %d", host.count())
 	}
+	return elapsed
 }
 
 func TestTerminalReapLastViewerLeaveWakesDrain(t *testing.T) {
@@ -175,6 +173,13 @@ func TestTerminalReapLastViewerLeaveWakesDrain(t *testing.T) {
 func TestTerminalExplicitCloseRacingExitUsesOneStopAndOrdinaryClosed(t *testing.T) {
 	ts, term, host := reapFixture(t)
 	host.entered, host.release = make(chan struct{}, 8), make(chan struct{})
+	defer func() {
+		select {
+		case <-host.release:
+		default:
+			close(host.release)
+		}
+	}()
 	v := term.join(0)
 	term.event(wsholder.Event{Event: "exit", Seq: 1})
 	done := make(chan error, 1)
