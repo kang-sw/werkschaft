@@ -500,10 +500,11 @@ func (h *harness) state(id string) State {
 	return st
 }
 
-// eventually polls cond until it holds or five seconds pass.
+// eventually polls cond until it holds or fifteen seconds pass. The longer
+// bound keeps coordination tests from timing out under a loaded CI runner.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

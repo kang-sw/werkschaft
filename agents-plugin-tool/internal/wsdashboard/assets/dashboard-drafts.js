@@ -226,7 +226,7 @@
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
     var savedTFiles = ctext && typeof textFiles !== "undefined" ? textFiles.filter(function (f) { return !f.ref && f.blob; }).map(savedTextFile) : draftRetainedTextFiles;
-    images.forEach(function (p) {
+    images.concat(savedTFiles).forEach(function (p) {
       draftKnow(p.id);
       draftContentKey(p).then(function (key) { if (live()) draftKnow(p.id, key); });
     });
@@ -234,15 +234,10 @@
       var body = Object.assign({}, m.body);
       delete body.images;
       delete body.textFiles;
-      return { id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
+      return { entryID: m.id, id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
         body: body, back: m.back, pics: m.pics.map(savedImage), tfiles: (m.tfiles || []).map(savedTextFile) };
     });
-    // Keep the old pre-send projection until the recovery record commits.
-    // A POST starts only after this transaction (including its mirror).
-    // A completed send may be the last IndexedDB record for this session.
-    // Confirm the new legacy projection before dropping that recovery copy.
-    // A draft with images mirrors only once its record is accepted: a
-    // refused merge must leave the committed record's projection in place.
+    // Commit blob recovery before allowing the POST.
     var mirrorNow = !deliveries.length && !images.length && !savedTFiles.length;
     var textSaved = mirrorNow && saveLegacyDraft(d, projection, row);
     // A mirror written after its commit carries that write's stamp: its
@@ -263,10 +258,11 @@
     // markers on restore; another window's images come back loose.
     var record = rich ? {
       base: previous, projection: written, draft: d, images: images, textFiles: savedTFiles,
+      textMine: savedTFiles.map(function (f) { return f.id; }),
       mine: images.map(function (p) { return p.id; })
     } : null;
     var states = new Map(deliveries.map(function (m) { return [m.id, m.state]; }));
-    var key = draftRecoveryKey(record, states);
+    var key = draftRecoveryKey(record, states) + (deliveries.length ? JSON.stringify(deliveries.map(function (m) { return m.entryID; })) : "");
     var clean = draftRecoveryKey(null, new Map());
     if (key === draftCommitted && !draftWrite) {
       draftUnsaved = missingBlob || !(textSaved || rich || !hasDraft || saveLegacyDraft(d, projection, row));
@@ -288,14 +284,12 @@
     }
     var before = draftDeliveryState, conflicts = [], pass = null;
     draftDeliveryState = states;
-    // mergeImages merges this renderer's images into the row's active
-    // record. Another window may have committed images this one never
-    // loaded: their bytes are kept, and a restore reattaches them as loose
-    // markers. looseKeys are the content keys of the row's ID-less entries in
-    // order, and ownKeys those of images; without them (null) every ID-less
-    // entry is carried over as it is.
     function mergeImages(existing, looseKeys, ownKeys) {
       var current = existing && existing.active, active = record;
+      if (active) active = Object.assign({}, active, { images: active.images.concat(active.textFiles || []) });
+      var imageOnly = images;
+      images = images.concat(savedTFiles);
+      if (current) current = Object.assign({}, current, { images: (current.images || []).concat(current.textFiles || []) });
       var removed = new Set(existing && Array.isArray(existing.removed) ? existing.removed : []);
       var own = new Set(), lift = [], bury = [], loose = [], foreign = [], held = new Set(), at = 0;
       images.forEach(function (p) {
@@ -327,9 +321,9 @@
         held.add(key);
         foreign.push(Object.assign({}, p, { id: "legacy:" + key }));
       });
-      if (foreign.length || record && !record.images.every(kept)) {
-        active = Object.assign({}, record || { base: previous, projection: written, draft: d, images: [], mine: [] });
-        active.images = active.images.filter(kept).concat(foreign);
+      if (foreign.length || active && !active.images.every(kept)) {
+        active = Object.assign({}, active || { base: previous, projection: written, draft: d, images: [], mine: [] });
+        active.images = (active.images || []).filter(kept).concat(foreign);
       }
       // Two windows' images may merge past what one message carries
       // (IMG_MAX, wsinbox.MaxImages). Nothing saved is dropped to fit: the
@@ -337,6 +331,14 @@
       // holds its draft as unsaved until images are removed.
       var full = !!(foreign.length && active.images.length > IMG_MAX);
       if (full) active = Object.assign({}, current, { images: current.images.filter(function (p) { return !p || !p.id || kept(p); }) });
+      if (active) {
+        var all = active.images;
+        active = Object.assign({}, active, {
+          images: all.filter(function (p) { return !Object.prototype.hasOwnProperty.call(p, "bytes"); }),
+          textFiles: all.filter(function (p) { return Object.prototype.hasOwnProperty.call(p, "bytes"); })
+        });
+      }
+      images = imageOnly;
       return { active: active, removed: Array.from(removed).slice(-DRAFT_TOMBSTONES), full: full, lift: lift, bury: bury, loose: loose };
     }
     function settleTombstones(merge) {
@@ -350,7 +352,7 @@
       });
       deliveries.forEach(function (m) {
         var previous = before.get(m.id);
-        if (m.state === previous) return;
+        if (m.state === previous && merged[m.id] && merged[m.id].entryID === m.entryID) return;
         // Another renderer may have started or already finished this queued
         // request. Only one transaction may claim its shared queued row.
         if (previous === "queued" && (!merged[m.id] || merged[m.id].state !== "queued")) {
@@ -366,13 +368,6 @@
       // this one left it (an older page's write drops the field).
       return { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp };
     }, row);
-    // The first write starts at once (it may run on pagehide) and carries
-    // every ID-less entry over. Then their bytes are read and, while no
-    // other write came between, a second pass drops the copies of this
-    // renderer's own or removed bytes and gives the rest their legacy ID.
-    // superseded is set when another write replaced the row while this one
-    // read bytes: that writer has mirrored its own newer projection, which
-    // this renderer's late mirror must not overwrite.
     var superseded = false;
     // A session swap since leaves the write its own row and nothing else:
     // the tombstones and state it would settle are the next session's.
@@ -380,7 +375,7 @@
       if (!live()) return pass;
       settleTombstones(pass);
       if (!pass.loose.length) return pass;
-      return Promise.all([Promise.all(pass.loose.map(draftContentKey)), Promise.all(images.map(draftContentKey))]).then(function (keys) {
+      return Promise.all([Promise.all(pass.loose.map(draftContentKey)), Promise.all(images.concat(savedTFiles).map(draftContentKey))]).then(function (keys) {
         var second = null;
         return draftTransaction(true, function (existing) {
           if (!existing || existing.stamp !== stamp) { superseded = true; return undefined; }
@@ -404,7 +399,7 @@
         if (delivery) delivery.recoveryConflict = true;
       });
       if (merge.full) { draftUnsaved = true; return false; }
-      draftCommitted = draftRecoveryKey(record, states);
+      draftCommitted = key;
       // A superseded save's mirror would only be outranked by the row.
       draftUnsaved = missingBlob || !superseded && !mirrorLegacy() && !rich && hasDraft;
       return !draftUnsaved;
@@ -486,7 +481,8 @@
         draftRetainedTextFiles = active && Array.isArray(active.textFiles) ? active.textFiles : [];
       }
       var activeTextFiles = active && Array.isArray(active.textFiles) ? active.textFiles : [];
-      restoreDraft(prepared, useActive ? active.images : [], useActive && Array.isArray(active.mine) ? new Set(active.mine) : null, useActive ? activeTextFiles : []);
+      activeTextFiles.forEach(function (f) { draftKnow(f.id); });
+      restoreDraft(prepared, useActive ? active.images : [], useActive && Array.isArray(active.mine) ? new Set(active.mine) : null, useActive ? activeTextFiles : [], useActive && Array.isArray(active.textMine) ? new Set(active.textMine) : null);
       if (active && !useActive && ctext) {
         // An older page used the legacy draft in the meantime. Keep its
         // current text and put the retained blobs back under new markers.
@@ -541,10 +537,9 @@
     }
     return d;
   }
-  // restoreDraft restores saved with recoveredImages. With mine (the IDs
-  // the draft saved; an older page's record has none) only those images
-  // answer the draft's markers by number, the rest come back loose.
+  // Foreign attachments restore under fresh marker numbers.
   function restoreDraft(saved, recoveredImages, mine) {
+    var textMine = arguments[4];
     var d = boardDraft(saved);
     recoveredImages = recoveredImages || [];
     var recoveredTextFiles = Array.isArray(arguments[3]) ? arguments[3] : [];
@@ -677,10 +672,11 @@
               txtSeq = Math.max(txtSeq, f.n);
             });
             var looseTF = [];
-            recoveredTextFiles.forEach(function (f) {
+            Object.keys(haveTxt).forEach(function (n) { txtSeq = Math.max(txtSeq, +n || 0); });
+            recoveredTextFiles.slice().sort(function (a, b) { return Number(!textMine || textMine.has(b.id)) - Number(!textMine || textMine.has(a.id)); }).forEach(function (f) {
               if (!f || !f.blob) return;
               var tf = loadDraftTextFile(f);
-              var occupied = !(tf.n >= 1) || textFiles.some(function (x) { return x.n === tf.n; }) || textRefs.some(function (x) { return x.n === tf.n; });
+              var occupied = textMine && !textMine.has(f.id) || !(tf.n >= 1) || textFiles.some(function (x) { return x.n === tf.n; }) || textRefs.some(function (x) { return x.n === tf.n; });
               if (occupied) tf.n = nextTextNum();
               if (occupied || !haveTxt[tf.n]) looseTF.push(tf.n);
               textFiles.push(tf);

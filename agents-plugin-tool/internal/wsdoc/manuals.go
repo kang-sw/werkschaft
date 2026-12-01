@@ -24,8 +24,8 @@ type ManualInfo struct {
 // the ticket's literal `ai-docs/manuals/*.md` wording) and returns one
 // ManualInfo per .md file, sorted by path. A manual with no `summary:`
 // frontmatter line is still returned with Summary == "" — callers must report
-// it, not drop it (see manuals_announcement.go's computeManuals, the sole
-// remaining consumer).
+// it, not drop it. Lead announcements and child instruction snapshots render
+// these entries without including manual bodies.
 //
 // Unlike scanMentalModels, a missing ai-docs/manuals/ directory is not an
 // error: it returns (nil, nil), the expected steady state until Phase 2

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
 // Instruction files a process appends to its system prompt, and the lead workflow manual.
@@ -14,8 +16,8 @@ import (
 // instruction file or builtin text, workerNotes (when non-empty, for every
 // profile), and, when the profile allows ws tools, the conversation's ws
 // session key and direct parent's reply address, followed by steer, the
-// native-subagent line (Runner.subagentSteer; "" for none). It returns ""
-// when there is nothing to append.
+// native-subagent line (Runner.subagentSteer; "" for none), and the checkout
+// manuals summary index when present. It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string) (string, error) {
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
@@ -42,6 +44,20 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	// Snapshot the child's checkout once per instruction build, never per turn.
+	// ManualsList opens/stat/reads/closes one directory and reads each markdown
+	// file once; this adds no persisted state or lead workflow rendering.
+	if manuals, err := wsdoc.ManualsList(rec.Root); err == nil && len(manuals) > 0 {
+		var index strings.Builder
+		index.WriteString("# Manuals")
+		for _, manual := range manuals {
+			fmt.Fprintf(&index, "\n- %s", manual.Path)
+			if !strings.HasSuffix(manual.Path, ".local.md") && manual.Summary != "" {
+				fmt.Fprintf(&index, " — %s", strings.Join(strings.Fields(manual.Summary), " "))
+			}
+		}
+		parts = append(parts, index.String())
 	}
 	if len(parts) == 0 {
 		return "", nil

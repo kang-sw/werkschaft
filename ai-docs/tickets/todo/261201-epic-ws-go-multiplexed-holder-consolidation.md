@@ -1,10 +1,10 @@
 ---
-title: "Go 멀티플렉스 holder 통합: 세션·exec별 Python holder 30-60개를 데몬 수명 단위 단일 Go holder로 통합하고 엔드포인트 분리로 안전한 데몬 업데이트 보장"
+title: "Go 멀티플렉스 holder 통합: 세션·exec별 Python holder 30-60개를 Core·PTY 두 Go holder로 통합하고 엔드포인트 분리로 안전한 데몬 업데이트 보장"
 related:
-  261117-feat-ws-single-session-holder: "earlier single-holder design (Python, (17)=a/(19)=a, version coexistence (56)); candidate child whose Python decision (1960)=a supersedes - see Open Topics"
+  261117-feat-ws-single-session-holder: "superseded Python single-holder design; scheduled to be dropped"
   261114-epic-ws-common-session-foundation: "current parent of 261117-feat-ws-single-session-holder; exec started with per-job holders under it"
   261112-research-ws-ade-desktop-shell-and-rename: "origin of (494)=a: port the holder to Go"
-  261109-research-windows-code-signing-signpath: "Certum signing track a Go holder binary needs on V3 machines"
+  261109-research-windows-code-signing-signpath: "SignPath signing and existing executable trust footprint"
   261116-research-ws-holder-embeddable-python-v3: "interim Python-on-V3 experiment; superseded in direction by (1960)=a"
   261113-bug-ws-only-the-dashboard-daemon-runs-an-exe: "one-executable principle the Go holder packaging must respect"
   261120-research-ws-daemon-supervision-http-attach: "daemon supervision, kept separable from holder consolidation"
@@ -12,12 +12,12 @@ related:
   261127-bug-ws-cutover-floor-downgrade-startup-guard: "evidence that an old daemon ending live holders destroys active state"
   261117-research-ws-daemon-file-touch-map: "file-touch budget the exec path must shrink under"
   261119-epic-ws-daemon-sqlite-storage: "holders/<id>/ descriptor/exit/log files listed as daemon-side storage"
+sage-review-design: required
 ---
 
 # Go multiplexed holder consolidation
 
-Status: `idea/` epic, captured 2026-12-01 for continued discussion. Not
-reviewed; no child ticket exists yet.
+Accepted backlog epic, captured 2026-12-01. Child A is drafted below.
 
 ## Problem & Motivation
 
@@ -32,7 +32,7 @@ storms.
 
 The per-process model is the right isolation boundary for nothing the holder
 actually needs: the holder's job is only to own pipes/PTYs, buffer output, and
-outlive daemon replacement. One long-lived, multiplexed process can do that for
+outlive daemon replacement. Two long-lived, multiplexed processes can do that for
 every consumer, provided daemon updates stay safe for active sessions.
 
 ## Confirmed Direction
@@ -89,7 +89,7 @@ only the fan-out:
   matches Decision 4. It only replaces "Python" with Go and adds the separated
   namespace, so v1 Python holders and Go holders are discovered as different
   kinds.
-- *What changes:* one Go holder per protocol version, instead of one Python
+- *What changes:* two Go holders (Core and PTY) per protocol version, instead of one Python
   holder per child, and a separate endpoint namespace for Go holders that old
   daemons' `Scan` never enumerates.
 
@@ -97,8 +97,8 @@ Consequence for existing work: `261117-feat-ws-single-session-holder`
 Decision 1 ("one PC-wide **Python** holder process") conflicts with (1960)=a.
 Its other decisions are not contradicted: in-memory exec output ring, version
 coexistence with N-1 drain, holder listens / daemon dials. Decision 4 is
-confirmed again by the owner's coexistence point above. All of these are
-candidate inputs here. How that ticket is reconciled is an Open Topic.
+confirmed again by the owner's coexistence point above. These remain design inputs; that Python ticket is superseded and scheduled
+to be dropped, with new Go children replacing its implementation scope.
 
 ## Current Holder Audit Summary
 
@@ -141,13 +141,12 @@ bump, explicit owner approval). Final tiers are judged in the child tickets per
 
 ## Scope
 
-- One Go holder process per daemon lifetime that multiplexes pipe and PTY
-  children for every holder consumer kind (`lead`, `agent-worker`, `exec`,
-  `terminal`, `pi-login`).
+- Two Go holders: Core for `lead`, `worker`, `exec`; PTY for `terminal`,
+  `pi-login`. They survive daemon replacement and isolate PTY failures.
 - A holder endpoint separate from the daemon's, so daemon update/reload
   re-attaches without interrupting running children.
 - Migration of each consumer kind off per-process Python holders, and
-  retirement of the Python holder once nothing launches it.
+  retirement of new Python holder spawning while permanently preserving legacy drain.
 - The immediate terminal-holder leak fix, which is independent of the Go
   holder and ships first.
 
@@ -161,25 +160,20 @@ bump, explicit owner approval). Final tiers are judged in the child tickets per
 
 ## Child Tickets
 
-None created yet. Proposed child workstreams, in tentative order (sequencing
-is an Open Topic):
+Settled order (44)=a; each child is T0 transparent.
 
-- Planned (A): **terminal holder leak / reap fix.** Stop or reap a terminal
-  holder whose shell exited (by policy: on exit, after a grace, or when no
-  viewer is attached), and make exited holders eligible for idle cleanup.
-  Independent of the Go holder; ships on the Python holder.
-- Planned (B): **Go multiplexed holder process and separated endpoint
-  protocol.** The Go holder (launched once per daemon lifetime), its
-  endpoint/namespace distinct from the v1 per-process holders, the
-  multiplexed child protocol (spawn, write, resize, stop, output ring,
-  replay-from-seq, exit), and daemon re-attach after a replacement.
-  `261117-feat-ws-single-session-holder` is the candidate vehicle or input.
-- Planned (C): **pipe-only consumers onto the Go holder:** `exec` first (largest
-  spawn-burst win, in-memory output ring per `261117` Decision 2), then `lead`
-  and `agent-worker`.
-- Planned (D): **PTY consumers onto the Go holder via ConPTY:** `terminal` and
-  `pi-login`, plus Certum code-signing alignment for the Go holder binary
-  (`261109-research-windows-code-signing-signpath`), then retire `holder.py`.
+- A: `261201-bug-ws-terminal-holder-reap-on-exit` — independent Python
+  terminal-holder reap hotfix; ships immediately before Go migration.
+- B (planned): `ws-mcp holder serve --kind=core|pty`, Core implementation,
+  separate `<cache>/holders-go/` namespace, race-free ensure, idle exit,
+  discovery and reconnect protocol.
+- C (planned): migrate pipe consumers `exec`, `lead`, `worker`.
+- D (planned): migrate PTY consumers `terminal`, `pi-login`; retire only
+  spawning new `holder.py`. Permanently retain isolated legacy drain client
+  and frozen regression tests. Use existing SignPath signing pipeline.
+
+`261117-feat-ws-single-session-holder` is superseded and scheduled to be
+dropped; it is not Child B's execution vehicle.
 
 ## Cross-Child Decisions
 
@@ -187,7 +181,7 @@ is an Open Topic):
   separated so daemon updates never interrupt active children.
 - (1960)=a / (494)=a: the multiplexed holder is Go and is launched once per
   daemon lifetime, never per command.
-- The holder is the TCP server and the daemon is the client. The daemon
+- Each holder is the TCP server and the daemon is the client. The daemon
   launches or ensures the holder and dials it on a separated endpoint
   namespace. The holder never dials the daemon.
 - On reload or restart the daemon actively discovers running holders and
@@ -195,8 +189,34 @@ is an Open Topic):
 - Multi-version coexistence: the daemon attaches to each running holder with
   the protocol that holder speaks and lets older holders drain. New sessions
   and exec jobs go only to the newest Go holder. Existing v1 Python holders
-  are drained the same way, over the N/N-1 protocol
-  (`wsholder/holder.go:55-64`). No child forcibly replaces a live old holder.
+  remain permanently drainable through their frozen legacy protocol client;
+  today’s N/N-1 gate (`wsholder/holder.go:55-64`) does not limit that contract. No child forcibly replaces a live old holder.
+
+- **(42)=a, owner 2026-12-01 — fault isolation:** two Go multiplexed
+  holders: Core (`lead` + `worker` + `exec`) and PTY (`terminal` +
+  `pi-login`). Reduce the observed 30–60 processes to 2 in steady state;
+  older holders may temporarily coexist while draining. Isolate ConPTY/PTY
+  crashes from leads and workers. Rejected: one process for every kind
+  (shared PTY crash blast radius), and per-child holders (spawn/AV costs).
+- **(43)=a — packaging:** subcommand in the existing single `ws-mcp`
+  executable: `ws-mcp holder serve --kind=core|pty`. Preserve the updater,
+  SignPath signing and V3 AV trust footprint. Rejected: a separately shipped
+  holder executable and a new signing identity.
+- **(44)=a — sequence:** A ships immediately as an independent T0 fix;
+  then B (Core, separate namespace, race-free ensure, idle exit), C (pipe
+  consumers), D (PTY consumers and end new Python spawning). Rejected:
+  delaying A for Go consolidation or implementing the superseded Python
+  single-holder ticket first.
+- **Permanent legacy drain-only compatibility, owner directive:** D retires
+  ONLY spawning new `holder.py`. Preserve daemon reattach/drain client
+  logic for already-running legacy processes permanently, isolated in a
+  drain-only module with frozen regression tests. Arbitrary version jumps
+  must preserve live legacy sessions with zero-surprise upgrades. All A–D
+  remain strictly **T0 transparent**. An empty legacy holder directory has
+  zero runtime overhead. Rejected: N/N-1-only legacy retention, timed removal,
+  killing live old holders, and compatibility floors requiring T3.
+  The current N/N-1 implementation cited above is evidence of today's
+  limitation, not the future legacy support contract.
 
 ## Completion Criteria
 
@@ -210,34 +230,13 @@ is an Open Topic):
 
 ## Open Topics for Continued Discussion
 
-Not decisions; to be settled with the owner (new IDs only, above `(1979)`).
+Remaining implementation details only; (42), (43), (44), permanent legacy
+drain and the T0 requirement are settled above.
 
-- **Endpoint separation and daemon-update handoff: remaining details.** The
-  direction (holder serves, daemon dials), active discovery, and drain-style
-  multi-version coexistence are settled above. Still open:
-  - the discovery record for Go holders: a descriptor file in a separate
-    directory, or a well-known endpoint;
-  - the exact meaning of "ensure": a race-free single launch when two
-    daemons start at once;
-  - when an idle Go holder with no children exits;
-  - how deep the coexistence window goes. Today's daemon accepts only N and
-    N-1, so a holder two versions old would be unattachable;
-  - how an old daemon is kept from ending holders it does not understand
-    (cf. `261127-bug-ws-cutover-floor-downgrade-startup-guard`).
-- **Fault isolation and restart recovery.** One process now owns every child:
-  a holder crash kills all leads, workers, exec jobs and terminals. Options to
-  weigh: per-kind holder processes (e.g. lead/worker vs exec vs PTY), a
-  supervisor restart with what recovery semantics, and what the daemon shows
-  the user.
-- **Child-ticket sequencing.** Whether (A) ships immediately on its own;
-  whether (B) re-parents and revises `261117-feat-ws-single-session-holder`
-  (replacing its Python Decision 1) or absorbs it into a new child with the
-  old ticket dropped.
-- **Packaging vs the one-executable principle.** Whether the Go holder is the
-  `ws` binary in a holder subcommand or a separate binary, given
-  `261113-bug-ws-only-the-dashboard-daemon-runs-an-exe` and V3 behavior.
-- **Windows local census / measurement.** Count holder processes by consumer
-  kind on a real working PC, and measure exec spawn cost and V3 scan load
-  before and after, to confirm the 30-60 figure and the terminal-leak share.
-- **Compatibility tier.** Confirm the separated namespace/endpoint is T0 (old
-  daemons ignore it) and decide whether anything justifies a T3 boundary.
+- Go discovery record schema, exact ensure coordination mechanism and idle
+  timeout value are to be specified in Child B within the accepted namespace,
+  race-free ensure and idle-exit contract.
+- Future Go protocol coexistence details must preserve T0; the Python legacy
+  path remains permanently drainable across arbitrary version jumps.
+- Windows local census and before/after spawn cost and V3 scan measurements
+  remain verification work; 30–60 is an owner observation.

@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 20de3c051bf848cb
 sage-review-completeness-reviewed: 20de3c051bf848cb
+completed: 2026-12-01
 ---
 
 # Elevated worker scale gate, orchestration-first posture, and routed delegate-implementer leaves
@@ -296,3 +297,68 @@ Verification (implementer, from `agents-plugin-tool/` unless noted):
   finds no remaining clause that lets the elevated worker implement a
   multi-file feature directly, and can map every `(1983)` / `(1984)` case
   to exactly one table row.
+
+### Result (392baff4c) - 2026-12-01
+
+Implemented the independent tier/scale gate and retry table, the elevated
+worker's two direct-edit exceptions and serial routed leaves, and the
+delegate-implementer role under `implement:*`. Lead and worker renders now
+have explicit coverage for default/overridden sizes, group/role mappings,
+returned bindings, and lead-only plan reservation. The delegate body is unchanged.
+
+Decisions and adaptations:
+
+- Applied the lead's 2026-12-01 path update to the single canonical
+  `agents-plugin-wsflow/` package. The old mirror generators and dual-tree
+  assertions are retired; used the current resource manifest generator,
+  package asset generator, and canonical Python unittest suite.
+- Kept `lead-run` changes to its compact table, override phrases, and retry
+  clarification. The classifier grades the remaining scope included in the
+  cycle. Returned tiers are used as returned, including compatible slot forms.
+- T0 remains unchanged: no MCP argument, parser, writer, or stored-shape
+  changes. Existing routing maps accept arbitrary node names
+  (`wsconfig/tier_routing.go:138-160,379-387,449-455`), and recommendation
+  compatibility forms remain at `mcp/tier_routing.go:206-230`.
+  Runtime interactive file operations added: zero. Source/generated files
+  remain storage type 5.
+- The ticket's raw Go command uses the default ten-minute package timeout;
+  current CI uses `-short` for lite mode and an explicit 30-minute budget
+  (`scripts/ci-test-shard.sh:282,371-377`). MCP exhausted the default budget
+  with no assertion failure; the active golden test had run for 0 seconds.
+  This is suite/environment budget evidence, not a passing full MCP run.
+
+Verification (from `agents-plugin-tool/` unless noted):
+
+- Resource manifest and harness-golden regeneration passed; reviewed all
+  three lead-run golden diffs for the intended policy/rubric changes.
+- `python3 scripts/generate-package-assets.py` and `--check`: passed.
+- Full `go test ./internal/wsrsrc/... ./internal/mcp/... ./internal/wsagent/... ./internal/wsconfig/... ./internal/wspackage/... -count=1`:
+  wsrsrc, wsagent, wsconfig, and wspackage passed; MCP timed out at 601 seconds.
+- `go test -short ./internal/mcp -count=1 -timeout 20m`: passed (924.341 seconds).
+- Focused `go test -short -race ./internal/mcp -count=1 -run 'TestPlaybookRenderDelegateImplementer|TestPlaybookRenderGoldenTicketWorker|TestPlaybookRenderSubagentRemovedClaudeCallerUsesAgentIdioms|TestHarnessWordingGolden'`:
+  passed (7.276 seconds).
+- `GOOS=windows go vet ./...` and `go build -o /private/tmp/ws-mcp-elevated-worker-scale-gate ./cmd/ws-mcp`: passed.
+- Root `python3 -m unittest discover -s agents-plugin-wsflow/tests`: passed,
+  205 tests, three skips. Expected negative-fixture launcher diagnostics only.
+- `git diff --check`, LF-only and file-size guards: passed; no changed
+  source exceeds 40,960 bytes.
+- Independent lite review of `16f133f0f..392baff4c`: clean, zero findings.
+  Complete report read at
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/56e07e89-01-findings.md`.
+
+Fresh-reader audit: all six changed resource files were read independently.
+Fixed classifier scope and failed-xlarge retry ambiguity. Retained the settled
+scale triggers as judgment guidance (intentional difference). Build batching,
+blocked-queue verdicts, overlapping tier anchors, and the delegate entry gate
+were inherited/out of scope; changing them would expand this ticket or change
+existing policy. The audit confirmed the strict direct-edit exceptions and
+returned-binding instructions. No in-scope review findings remain.
+
+Execution note: concurrent ws exec dispatch briefly lost its local
+`/mcp/session` transport; service recovered and the missing checks were run
+sequentially. An initial Go run was stopped after audit edits invalidated its
+inputs; its output is not counted as final verification.
+
+omitted: full unshortened MCP completion after its package-budget timeout;
+retired mirror checks superseded by canonical package checks; visual comparison
+(no approved visual reference linked).

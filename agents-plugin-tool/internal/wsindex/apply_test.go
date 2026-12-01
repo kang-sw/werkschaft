@@ -56,7 +56,9 @@ func TestAcquireMatrix(t *testing.T) {
 	}{
 		{"C1 different email refused", ownerA, acquireEntry(ownerB), true, ownerA, EffectNone, false},
 		{"C1 different email with override", ownerA, withOverride(acquireEntry(ownerB), Owner{}, "user asked"), false, ownerB, EffectTakeover, false},
-		{"C2 same email different clone", ownerA, acquireEntry(ownerA2), false, ownerA2, EffectTakeover, true},
+		{"C2 same email different clone refused", ownerA, acquireEntry(ownerA2), true, ownerA, EffectNone, false},
+		{"C2 empty override reason refused", ownerA, withOverride(acquireEntry(ownerA2), ownerA, " "), true, ownerA, EffectNone, false},
+		{"C2 same email different clone override", ownerA, withOverride(acquireEntry(ownerA2), ownerA, "user asked"), false, ownerA2, EffectTakeover, false},
 		{"C3 same clone different track refused", ownerA, acquireEntry(ownerAT), true, ownerA, EffectNone, false},
 		{"C3 same clone different track with override", ownerA, withOverride(acquireEntry(ownerAT), Owner{}, "user asked"), false, ownerAT, EffectTakeover, false},
 		{"C4 same owner refreshes", ownerA, acquireEntry(ownerA), false, ownerA, EffectRefreshed, false},
@@ -262,7 +264,7 @@ func TestNeedsOverride(t *testing.T) {
 	}{
 		{OpAcquire, ownerA, ownerB, true},
 		{OpAcquire, ownerA, ownerAT, true},
-		{OpAcquire, ownerA, ownerA2, false},
+		{OpAcquire, ownerA, ownerA2, true},
 		{OpAcquire, ownerA, ownerA, false},
 		{OpClose, ownerA, ownerB, true},
 		{OpClose, ownerA, ownerAT, false},
@@ -364,18 +366,27 @@ func assertCloseOfClosedIsNoOp(t *testing.T, e PendingEntry) {
 	}
 }
 
-// C4: a replayed takeover from the same email on another clone reports the
-// takeover warning, under the ticket-index: prefix the conflict reports in the
-// same slot carry.
-func TestReplayKeepsTakeoverWarning(t *testing.T) {
-	idx := leased(ownerA, PhaseActive)
-	e := acquireEntry(ownerA2)
-	audit, report := (&Applier{Now: t0}).Replay(idx, e)
-	if len(audit) != 1 || !strings.HasPrefix(report, "ticket-index: replayed the offline acquire of "+stemX) || !strings.Contains(report, "another clone") {
-		t.Fatalf("replayed takeover = %v, %q", audit, report)
-	}
-	if holderOf(t, idx) != ownerA2 {
-		t.Fatal("the replayed takeover did not move the lease")
+// Offline acquires enforce the same owner boundary and retain override reasons.
+func TestReplayAcquireOwnerMatrix(t *testing.T) {
+	for _, caller := range []Owner{ownerA2, ownerAT, ownerB} {
+		for _, reason := range []string{"absent", "", "user asked"} {
+			t.Run(caller.String()+"/"+reason, func(t *testing.T) {
+				idx := leased(ownerA, PhaseActive)
+				before := idx.Clone()
+				e := acquireEntry(caller)
+				if reason != "absent" {
+					e = withOverride(e, ownerA, reason)
+				}
+				audit, report := (&Applier{Now: t0}).Replay(idx, e)
+				if reason != "user asked" {
+					if !equalIndex(idx, before) || len(audit) != 0 || !strings.Contains(report, "dropped the offline acquire") {
+						t.Fatalf("refused replay: audit=%v report=%q", audit, report)
+					}
+				} else if holderOf(t, idx) != caller || len(audit) != 1 || !strings.Contains(audit[0], "reason: user asked") {
+					t.Fatalf("override replay: audit=%v report=%q", audit, report)
+				}
+			})
+		}
 	}
 }
 

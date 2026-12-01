@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f8c34cdc9e6dfb79
 sage-review-completeness-reviewed: f8c34cdc9e6dfb79
+completed: 2026-12-01
 ---
 
 # Extend `<ws:view>` Rendering to Dashboard Chat and Companion Brain Messenger
@@ -142,3 +143,204 @@ Because the active Companion Brain Messenger embeds the live session page in com
      - Fold and clone frames mount on open, and a folded turn never holds two live frames for one view.
      - The narrow Companion Brain Messenger at the default `360px` popup measures the inner bubble width and shows no clipping or horizontal overflow of the frame, popover, or dock.
      - Repeated warm session swaps leave no conversation frames, observers, or pending mounts.
+
+### Result (398eb4cb0) - 2026-12-01
+
+Range: `40c40b512..024283382`. Completed reply compilation, trusted frames,
+reference isolation and lazy lifecycle: `d20a25d5788`; VM fixtures:
+`563c903a3`; compact startup/normal restoration: `5614a9b15`;
+flowchart activation: `31252a78f`; null-safe composer reset: `a4404b971`;
+compatible swap fixture, boot bands and idle snapshots: `398eb4cb0`;
+acceptance evidence: `024283382`.
+
+Chromium `TestChatViewProductionBrowser`: PASS (6.97s), including 300px
+compact geometry and three warm swaps. Focused Go contracts: both PASS.
+`GOOS=windows go vet ./...`: PASS. Node: 825/10/10 and 1250/7/19
+pass/fail/skip, zero new failures versus develop. LF/size/CSS/diff
+guardrails: PASS. Detailed commands, logs and independent review are below.
+
+Lead verified all four broad short Go failures below as pre-existing on
+`40c40b512` and unrelated, and authorized completion. This supersedes
+the checkpoint withholding. Raw transcript/T1 behavior is preserved.
+Ticket remains ready for lead closure on merge.
+
+## Retry Checkpoint (ebd60a422) - 2026-12-01
+
+- Preserved core checkpoint `d20a25d5788`. `563c903a3` supplies the
+  conversation-frame symbols in the eight board-only extracted-function VM
+  fixtures, with assertions unchanged. `ebd60a422` adds the disposable
+  production-daemon Chromium acceptance fixture and updates the expected
+  dashboard asset assembly.
+- Verification on macOS ARM64:
+  - `env -u WS_PLAYWRIGHT_MODULE go test ./internal/wswhiteboard ./internal/wsdashboard -run 'TestWSView|TestReply|TestWref|TestConversationMarkdown|Test.*Asset.*Source|Test.*DashboardSource|TestFinishedReply|TestStreamingReply' -count=1`:
+    both packages pass.
+  - `GOOS=windows go vet ./...`: pass (direct invocation, exit 0).
+  - Dashboard `env -u WS_PLAYWRIGHT_MODULE node --test *.test.js`:
+    825 pass, 10 fail, 10 skip. Dashboard `testdata/*.test.cjs`: 1249
+    pass, 7 fail, 19 skip. Both failure sets exactly match `develop`
+    `412425e30`, using the inspected baseline source-read shim. Evidence:
+    `/tmp/chat-vm-{root,testdata}.log` and
+    `/tmp/chat-vm-baseline-{root,testdata}.log`.
+  - Whiteboard `env -u WS_PLAYWRIGHT_MODULE node --test testdata/*.test.cjs`:
+    26/26 pass.
+  - LF-only, byte-size guardrails, zero CSS `:has(` additions, and
+    `git diff --check`: pass against merge-base `40c40b512`.
+- Chromium executed the production session renderer, sandbox bridge and history
+  loader: verified auto-height, theme changes, native conversation wheel
+  chaining, pointer/Enter reference navigation through `effectJump`,
+  unresolved references, link-message menu, rejected board geometry messages,
+  history insertion, bounded lazy bands, retained heights/remount, reading
+  anchor preservation, and fold-clone demotion/open with one live frame.
+- **Incomplete acceptance / mandatory non-convergence stop:** compact startup
+  twice timed out at `load(true)` waiting for `wsCanSwapSession`.
+  Diagnostics show `__chatView` exists but `wsCanSwapSession` is undefined.
+  Blame is the new test harness: `dashboard-session-swap.js:52-56`
+  intentionally disables `swapCapable()` in compact mode. This repeated
+  root cause invokes the worker stop rule; no further fix is attempted here.
+  Compact popover/dock geometry and repeated warm swaps have not run.
+- Retry action: make `load(compact)` await the hook alone for compact and
+  require swap capability only in normal mode; load the normal session again
+  before warm-swap acceptance. Run the entire acceptance fixture, review any
+  independent findings, and only then record the Phase 1 Result and close.
+- Failing command (from `agents-plugin-tool/`):
+  `WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules/playwright WS_CHAT_VIEW_ARTIFACTS=/tmp/chat-view-acceptance go test ./internal/wsdashboard -run '^TestChatViewProductionBrowser$' -count=1 -v`.
+  Full failing output: `/tmp/chat-view-acceptance/browser.log`.
+- No Phase Result or closure is claimed. No push, merge, mailbox send, remote
+  SSH, sleep, or worktree release was performed.
+- omitted: compact geometry, warm swaps, and phase completion because of the
+  non-convergence stop; independent review status follows in the next checkpoint.
+
+## Independent Review Checkpoint (ebd60a422) - 2026-12-01
+
+- Fresh allocated lite reviewer independently inspected merge-base
+  `40c40b5126904f52e0722db4e37a7f220b1bdb29` through
+  `ebd60a422fae887d5340be22c5ee5c2f27253f9a`: clean, no blocking
+  correctness, security, or test-integrity findings. Full artifact read:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/091f5d9b-01-findings.md`.
+  The review validates source and test integrity; it makes no runtime pass
+  claim for the unfinished compact/warm-swap acceptance.
+- Independently rechecked the baseline Node failure-location lists: root
+  10/10 and testdata 7/7 exactly equal the `develop` baseline.
+- The ticket verifier's sage-review-freshness advisory is accepted for these
+  checkpoint-only additions: Decisions, Constraints, Route Facts and Phase 1
+  plan remain unchanged. A new design review is unnecessary for recording
+  incomplete execution evidence.
+- omitted: reviewer runtime execution (parent owned); Phase Result and closure
+  (blocked by repeated compact harness failure). No further implementation or
+  browser retry occurred after the non-convergence stop.
+
+## Final Harness Retry Checkpoint - 2026-12-01
+
+- Compact startup now waits for the observation hook without requiring the
+  deliberately absent swap hook. Normal mode is restored before the three
+  warm-swap checks; all compact geometry and swap assertions remain intact.
+- On macOS ARM64, the requested production browser command ran twice. Normal
+  height/theme/wheel/navigation/routing/history/anchor/fold checks passed,
+  and compact startup passed. Both runs then timed out waiting for
+  compact `[data-wsv-target="A"]` before opening the geometry popover.
+  The second run captured the compact document, including rendered Mermaid
+  SVG, in `/tmp/chat-view-final-harness/browser.log`. The temporary
+  full-document diagnostic was removed after capture.
+- `GOOS=windows go vet ./...`: PASS, exit 0.
+- The repeated compact target failure triggers the delegate non-convergence
+  stop. No Phase 1 Result or completion is claimed; compact geometry and
+  warm swaps still require acceptance. Ticket stays in ready for the lead.
+- Follow-up: diagnose why the compact rendered SVG lacks the expected
+  interactive target, then rerun the complete production browser fixture.
+
+## Authorized Compact Diagnosis Checkpoint - 2026-12-01
+
+- Owner-authorized autonomous retry resumed from `5614a9b15`.
+  Captured compact HTML proves hydration and Mermaid rendering succeed.
+  Flowcharts use `.wsv-tile` overlay click handlers; `data-wsv-target`
+  is assigned only in the non-flowchart branch. The harness now clicks the
+  Alpha tile; all geometry assertions are unchanged.
+- Production browser acceptance now passes compact geometry: inner width
+  and scrollWidth 300px; conversation width and scrollWidth 360px;
+  popover spans x=28.48..271.52 and dock x=51.59..248.41.
+- Warm-swap diagnosis found a production failure unrelated to diagram
+  hydration: `resetSessionComposer` calls `clearMentions` on history
+  pages without a composer. `dashboard-composer-pickers.js` reads
+  `ctext.value` at line 57 when ctext is null. The exception occurs during
+  reset, forcing full-page fallback and losing the document-identity token.
+  Diagnostic output: `/tmp/chat-view-swap-diagnosis/browser.log`.
+- Two warm-swap failures invoke the delegate repeated-root-cause stop.
+  Temporary swap-error instrumentation and the exploratory band expectation
+  change were removed. Original warm-swap assertions remain intact.
+- No production code changed in this retry. The prior Windows vet and Node
+  baseline evidence remain applicable; no new Node suite runs are claimed.
+- Follow-up: make composer reset safe for composer-less history pages,
+  verify the complete warm-swap loop, rerun production-code checks if changed,
+  and record Phase 1 Result only after end-to-end acceptance passes.
+
+## Composer-Less Reset Checkpoint - 2026-12-01
+
+- Resumed from `31252a78f` with authorization to guard composer reset.
+  `clearMentions` now clears state with no text field, `paintMentions`
+  skips absent fields, and `grow` skips measurement without a field.
+  Sibling image cleanup/render helpers already guard their optional DOM.
+- Added `composer-reset-no-input.test.cjs`: PASS (1/1), exercising the
+  real mention-clear/paint and grow functions with null ctext and stale
+  mention state, asserting no paint or animation scheduling.
+- Production browser acceptance ran twice. Compact geometry and all
+  preceding checks pass, but the empty-session stats assertion still sees
+  `band: false` where it requires true. A session-boot band hook was
+  attempted and did not resolve that result; it was removed. Original
+  acceptance assertions remain unchanged. Repeated failure invokes the
+  delegate stop rule; warm-swap completion is not claimed.
+  Evidence: `/tmp/chat-view-reset-success/browser.log`.
+- Production-code verification:
+  - Root Node suite: 825 pass, 10 fail, 10 skip.
+  - Testdata Node suite (before the new isolated regression): 1249 pass,
+    7 fail, 19 skip. Both failure-location lists exactly match the
+    previously recorded develop baseline logs, with zero new failures.
+    Evidence: `/tmp/chat-reset-node-{root,data}.log`.
+  - `GOOS=windows go vet ./...`: PASS, exit 0.
+  - Requested short Go package suites were started, then terminated at
+    the mandatory stop to leave no running jobs; no result is claimed
+    (`/tmp/chat-reset-go-short.log` had no output).
+- Follow-up: instrument swap completion/error before interpreting the band
+  assertion, determine whether another reset helper causes fallback, finish
+  full browser and short Go verification, then record Phase 1 Result.
+  Ticket stays ready; no phase completion is claimed.
+
+## End-to-End Acceptance Checkpoint (398eb4cb0) - 2026-12-01
+
+- Fixed the final swap fixture: a destination without a saved conversation
+  has a different frame kind, correctly returning HTTP 409 and navigating.
+  The view-free destination now has plain saved messages, so both pages
+  share the production conversation layout. Boot initializes its empty band.
+  Idle assertions use the same snapshot that satisfied the wait; all expected
+  fields, compact geometry, and document-identity assertions stay intact.
+- Requested Chromium command: PASS end-to-end (6.97s test, 7.686s package),
+  including all normal checks, compact 300px geometry, and three warm swaps
+  with no stale nodes, pending mounts, or page errors. Full output and
+  screenshot: `/tmp/chat-view-phase1-pass/`.
+- Focused short Go contracts for WSView/Reply/Wref/ConversationMarkdown/
+  asset source/finished/streaming paths: both packages PASS (1.781s/1.113s).
+- Windows vet: PASS. Root Node: 825 pass/10 fail/10 skip; testdata:
+  1250 pass/7 fail/19 skip. Failure locations exactly equal the recorded
+  develop baseline; the new null-input regression passes. Logs:
+  `/tmp/chat-phase1-node-{root,data}.log`.
+- Broad short Go dashboard run FAILS three unrelated tests:
+  `TestInlineCapsulesPageAndDraftOwners`,
+  `TestPersonaPresetsHaveReplyBubbleTraits`, and
+  `TestCSSClassesDoNotCollideAcrossModules`. Their files are unchanged
+  from starting head `b21f8690f61`. Output:
+  `/tmp/chat-phase1-short.log`. Fixing capsule restore, persona budgets,
+  and memo selector ownership would expand this assignment.
+- Phase 1 Result is withheld under the lead's explicit all-checks-pass
+  prerequisite. Browser acceptance itself is complete. Lead must settle
+  the unrelated broad-suite failures before phase recording.
+
+- Broad short Go run completed (exit 1): dashboard 80.919s; whiteboard
+  239.794s also fails `TestCodeBlocksScriptReachesEveryPageAndFrame`
+  (shared form/code adjacency assertion). That test and its shared-script
+  input are unchanged from starting head. No running jobs remain.
+- Merge-base LF/size/zero CSS `:has(` checks and `git diff --check` pass;
+  ticket verification passes with the checkpoint-only freshness advisory.
+
+
+## Resolution (2026-12-01)
+
+Phase 1 merged to develop as 8e965f195 (impl/develop/plug-stack-down @ 17bde3b16). Interactive <ws:view> rendering inside chat bubbles, iframe isolation, compact 300px geometry, and warm-swap fixes verified end-to-end via TestChatViewProductionBrowser, focused Go contracts, GOOS=windows go vet, and Node regression checks.

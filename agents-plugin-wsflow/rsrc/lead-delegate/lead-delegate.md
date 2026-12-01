@@ -33,13 +33,16 @@ Apply before dispatch, and again when scope changes.
 - Give: outcome, input paths, permitted actions within the user's existing
   authorization, verification, and the boundary at which to return.
 - Give settled constraints; keep this conversation's decisions with you.
-- Tier: the workflow manual's tier rule.
+- Size: the workflow manual's tier rule.
 - Repository mutation → explicitly render `delegate-implementer` using
-  `{{.McpNamespace}}/playbook.render` with your `session_key` and hidden
+  `{{.McpNamespace}}/playbook.render` with your `session_key`,
+  `tier_override: <size>`, and hidden
   `context: {plan_stem: <short kebab-case task name>}`. When the executor
   commits in another checkout, pass it as `root_override` and use the same
   `worktree` on hosted spawn. Use the manual's explicit render launch
-  path with the returned prompt. Write the reserved plan first as described below.
+  path with the returned prompt, `recommended-tier:` passed as returned,
+  and `recommended-model:` / `recommended-reasoning-effort:` where the spawn
+  idiom takes a model. Write the reserved plan first as described below.
 - Anything else → `delegate-report`. For evidence gathering, require
   sources and material gaps in the assignment.
 

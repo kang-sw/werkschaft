@@ -34,6 +34,7 @@
 {{end}}<div id="bcol" class="bcol">{{region . "board"}}</div>
 </main></div></div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
+{{if .Frame}}<script src="/s/{{.Assets.TextFileFile}}"></script>{{else}}<script>{{.Assets.TextFileScript}}</script>{{end}}
 {{if .Frame}}<script src="/s/{{index .Assets.FrameI18nFiles lang}}"></script>
 <script src="/s/{{.Assets.FrameScriptFile}}"></script>{{if .Terminal}}
 <script src="/s/{{.Assets.FrameTermFile}}"></script>{{end}}{{if and .SysOpen (not .Worktree)}}
@@ -112,6 +113,7 @@ data-premark to reveal the rows. */}}
 <footer class="shell-bottom" id="shell-bottom" aria-label="Status bar"><div class="bot-left" id="slot-bot-left"><button type="button" class="bot-btn rail-home" title="{{t "rail.home"}}" aria-label="{{t "rail.home"}}"><svg class="i li" aria-hidden="true"><use href="#l-house"/></svg><span class="bot-lbl">{{t "rail.home"}}</span></button><button type="button" class="bot-btn memo-count" id="memo-trigger" title="{{t "rail.memo"}}" aria-label="{{t "rail.memo"}}" aria-controls="memo-pad" aria-expanded="false"><svg class="i li" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span class="bot-lbl">{{t "rail.memo"}}</span><span class="memo-badge" data-memo-count>{{.MemoCount}}</span></button><button type="button" class="bot-btn r-config-global" data-scope-entry="global" title="{{t "js.settings.rail.global"}}" aria-label="{{t "js.settings.title"}}">{{icon "gear"}}<span class="bot-lbl">{{t "js.settings.title"}}</span></button><button type="button" class="bot-btn settings-toggle" id="gear" title="{{t "gear.title"}}" aria-label="{{t "drawer.settings"}}" aria-haspopup="dialog" aria-controls="gmenu" aria-expanded="false">{{icon "gear"}}<span class="bot-lbl">{{t "drawer.settings"}}</span></button></div><div class="bot-center" id="slot-bot-center"><span class="talert" id="talert" hidden></span></div><div class="bot-right" id="slot-bot-right"><button type="button" class="usage-toggle" aria-label="Plan usage" title="Plan usage" aria-haspopup="dialog" aria-expanded="false"><span class="usage-empty">Plan usage</span></button>{{if .EphemeralCalls}}<button type="button" class="ep-trigger" id="ephemeral-trigger" data-state="idle" data-has-err="false" aria-haspopup="dialog" aria-controls="ep-pop" aria-expanded="false" title="{{t "js.ep.title"}}" aria-label="{{t "js.ep.title"}}"><span class="ep-dot" aria-hidden="true"></span><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.8 1.8L3.5 9h4.2l-.7 5.2L12.5 7H8.3l.5-5.2z"/></svg><span class="ep-count" id="ep-count">0</span></button>{{end}}{{if .Holders}}<button type="button" class="hd-trigger" id="holders-trigger" data-state="zero" aria-haspopup="dialog" aria-controls="holders-pop" aria-expanded="false" title="{{t "hd.title"}}" aria-label="{{t "hd.title"}}"><span class="hd-dot" aria-hidden="true"></span>{{icon "layers"}}<span class="hd-count" id="hd-count">0</span></button>{{end}}</div></footer>
 {{template "settings" .}}
 {{if .SysOpen}}<dialog id="workflow-settings" aria-label="{{t "js.settings.title"}}"></dialog>{{end}}
+<script>{{.Assets.TextFileScript}}</script>
 <script>{{i18n}}</script>
 <script>{{.Assets.ConfirmScript}}</script>
 <script>{{.Assets.ToastScript}}</script>
@@ -489,6 +491,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <div class="dbody">{{if .Frame}}{{template "railph"}}{{else}}<aside id="rail" class="rail" aria-label="{{t "rail.title"}}">{{region . "rail"}}{{template "rfoot"}}</aside><div class="rscrim" id="rscrim"></div>{{template "memopad"}}{{end}}<main id="grid" class="dgrid">{{template "landing" .}}</main></div>
 </div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
+<script>{{.Assets.TextFileScript}}</script>
 <script>{{i18n}}</script>
 <script>{{.Assets.ConfirmScript}}</script>
 <script>{{.Assets.ToastScript}}</script>
@@ -605,15 +608,12 @@ live phase (a stale snapshot reads as waiting, never as working). */}}
 
 {{define "agent-model-hover"}}<template class="shp-source"{{if not .IsRunning}} data-stale="1"{{end}}><div class="shp-hd"><b class="shp-nm">{{or .Label .ID}}</b>{{if .IsRunning}}{{template "tphase" .Phase}}{{else}}<span class="chip">{{template "aended" .EndedStatus}}</span>{{end}}</div><div class="shp-sub"><span>{{or .ReplyID .ID}}</span></div>{{template "observed-model" .Observed}}{{with .Model}}<div class="shp-last">{{t "hover.reported"}} · {{.}}{{if not $.Observed}} · {{t "hover.unverified"}}{{end}}</div>{{end}}{{with .Effort}}<div class="shp-last">{{t "hover.effort" .}}</div>{{end}}{{with .ContextText}}<div class="shp-last">{{t "agent.context" $.ContextTokens}} · {{.}}</div>{{end}}</template>{{end}}
 
-{{/* Evidence time and source survive idle/stopped states. The popup shows only
-its latest transition; the expanded session/agent detail owns full history. */}}
+
 {{define "observed-model"}}<div class="shp-model"><div class="shp-mtx"><span class="shp-last">{{t "hover.observed"}}</span>{{if .}}<span class="shp-mid">{{.Current.Model}}</span><span class="shp-last">{{t "hover.lastobserved"}} · {{template "clock" .Current.At}} · {{.Current.Source}}</span>{{with .Current.Effort}}<span class="shp-last">{{t "hover.effort" .}} · {{$.Current.EffortSource}}</span>{{end}}{{with .Change}}<span class="shp-last">{{.Previous}} → {{.Model}} · {{template "clock" .At}}</span>{{end}}{{else}}<span class="shp-unk">{{t "hover.unknown"}}</span>{{end}}</div>{{if .}}{{with .Current.Effort}}<span class="shp-eff">{{.}}</span>{{end}}{{end}}</div>{{end}}
 
 {{define "observed-history"}}{{if .}}{{range .History}}<li class="brow"><span class="bp">{{with .Previous}}{{.}} → {{end}}{{.Model}} · {{.Source}}</span><span class="bm">{{template "clock" .At}}</span></li>{{end}}{{end}}{{end}}
 
-{{/* The file view's pages (file_route.go): a rendered markdown file, and the
-"not viewable" page that offers the path copies only. Neither is a region;
-both inline the board's stylesheet for its colours and markdown rules. */}}
+
 {{define "filecss"}}.fileview .fwrap { max-width: 920px; margin: 0 auto; padding: 18px 20px 48px; }
 .fileview .fhead { margin-bottom: 12px; }
 .fileview code.fpath { font-size: 12.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
@@ -671,10 +671,7 @@ both inline the board's stylesheet for its colours and markdown rules. */}}
 })();</script></body></html>
 {{end}}
 
-{{/* The re-mint page (fs_outside.go): what a tab on an outside HTML file
-shows when its capability no longer verifies. Its script posts the mint for
-the path the URL named and replaces the page with the fresh URL, at most
-once in a few seconds per tab; a refused mint shows the note. */}}
+
 {{define "file-remint"}}<!DOCTYPE html>
 <html{{with .Theme}} data-theme="{{.}}"{{end}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}
 <title>{{.Abs}}</title>
