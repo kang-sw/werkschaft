@@ -55,8 +55,12 @@
   // usual way (the leave prompt), never swapped.
   if (swapCapable()) window.wsCanSwapSession = function () { return !holdsDraft(); };
   function prepareCancelLeave() {
+    var gen = swapGen;
     return waitForCancelLeave(function () {
       if (!swapReset && typeof saveDraft === "function") return saveDraft();
+    }).then(function () {
+      // A superseded leave must not reveal the next swap's retained shell.
+      if (gen === swapGen && window.WsCards) window.WsCards.releaseSessionHold();
     });
   }
   if (framed) window.wsPrepareCancelLeave = function () {
@@ -114,6 +118,7 @@
     }).then(function (a) {
       if (gen !== swapGen) return;
       if (!live || !live()) {
+        if (window.WsCards) window.WsCards.releaseSessionHold();
         swapping = false;
         if (typeof agClearLoading === "function") agClearLoading();
         return;
