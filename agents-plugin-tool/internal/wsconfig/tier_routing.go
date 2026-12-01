@@ -666,7 +666,8 @@ func (g *TierGraph) findCycle(names []string) []string {
 // TierHop is one transition of a resolution. Via says what decided it:
 // "alias" (an exact agent.tier_aliases entry), "exact" (a per-size
 // pointer), "default" (the "*" pointer), "fallthrough" (no pointer: the
-// bare size), or "caller" (the bare size's slot on the caller's harness).
+// bare size), "caller" (implicit caller slot), or "@caller"/"@lead"
+// (an explicit dynamic harness terminal).
 type TierHop struct {
 	From string `json:"from"`
 	To   string `json:"to"`

@@ -92,8 +92,11 @@ func isProviderTier(tier string, resolver *wsagent.TierBindingResolver) bool {
 // the walk fell through to the caller's harness, else <harness>.<size>. A
 // bundle terminal (its own model and effort) has none, and compat is "" for
 // it, for a token that is not routed, and when the binding does not resolve.
-func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver) (model, effort, compat string, ok bool) {
+func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, leadHarnesses ...string) (model, effort, compat string, ok bool) {
 	tier = strings.TrimSpace(tier)
+	if err := refuseDirectDynamicTier(configOpts, tier); err != nil {
+		return "", "", "", false
+	}
 	if h, t, dotted := strings.Cut(strings.ToLower(tier), "."); dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h) {
 		return "", "", "", false
 	}
@@ -105,7 +108,7 @@ func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, 
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, tier, "", "", bareHarness)
 		return model, effort, "", err == nil
 	}
-	res, binding, err := s.routedBinding(tier, walkHarness, configOpts, resolver)
+	res, binding, err := s.routedBinding(tier, walkHarness, configOpts, resolver, leadHarnesses...)
 	if res.CallerFallthrough && !res.CallerSink && !resolver.RequiresOwnBinding(res.Harness) && !errors.Is(err, errCallerRefused) {
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, res.Size, "", "", bareHarness)
 		return model, effort, res.Size, err == nil
@@ -165,12 +168,12 @@ func (e callerRefusal) Is(target error) bool { return target == errCallerRefused
 // cross-harness refusal, checked first, matches errCallerRefused. The resolution is returned whenever the walk succeeded,
 // even when the binding fails, so a caller can tell a caller-fallthrough
 // terminal apart.
-func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver) (wsconfig.TierResolution, wsconfig.AgentTier, error) {
+func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, leadHarnesses ...string) (wsconfig.TierResolution, wsconfig.AgentTier, error) {
 	graph, err := s.tierGraph(configOpts)
 	if err != nil {
 		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
 	}
-	res, err := graph.Resolve(tier, harness)
+	res, err := graph.Resolve(tier, harness, s.tierLeadHarness(harness, leadHarnesses...))
 	if err != nil {
 		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
 	}
@@ -203,12 +206,12 @@ func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options
 // falls through to the bare size resolves it as a bare recommendation for
 // harness would. A slot terminal is recommended as the bare size or
 // <harness>.<size> that a v0.51.0 spawn also accepts.
-func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options) string {
+func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options, leadHarnesses ...string) string {
 	resolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
 	if !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) && !resolver.RequiresOwnBinding(harness) && !bareRouted(tier, configOpts) {
 		return withRecommendedRenderBinding(payload, harness, tier, configOpts)
 	}
-	model, effort, compat, ok := s.renderTierBindingCompat(s.playbookHarness(), harness, tier, configOpts, resolver)
+	model, effort, compat, ok := s.renderTierBindingCompat(s.playbookHarness(), harness, tier, configOpts, resolver, leadHarnesses...)
 	if !ok {
 		return withRecommendedTier(payload, tier)
 	}
@@ -239,10 +242,13 @@ func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, 
 // bare token does (the fallback chain for harness, the default bucket when
 // harness is empty), so an unmapped role tier answers what its bare size
 // answers, plus the trace.
-func (s *Server) resolveAgentTier(tier, harness string) (resolveAgentTierResult, error) {
+func (s *Server) resolveAgentTier(tier, harness string, leadHarnesses ...string) (resolveAgentTierResult, error) {
 	opts := s.configOptions()
 	resolver := wsagent.NewTierBindingResolver(opts, s.agentBackends()...)
 	harness = strings.ToLower(strings.TrimSpace(harness))
+	if err := refuseDirectDynamicTier(opts, tier); err != nil {
+		return resolveAgentTierResult{}, err
+	}
 	if h, t, dotted := strings.Cut(strings.ToLower(strings.TrimSpace(tier)), "."); dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h) {
 		return resolveAgentTierResult{}, fmt.Errorf("tier must be small, medium, large, or xlarge, or a tier agent.spawn accepts: tier %q: harness %q is not registered in this daemon", tier, h)
 	}
@@ -265,9 +271,9 @@ func (s *Server) resolveAgentTier(tier, harness string) (resolveAgentTierResult,
 		// trace readable, as config.tune's traces show it.
 		walk = "<caller>"
 	}
-	res, binding, err := s.routedBinding(tier, walk, opts, resolver)
+	res, binding, err := s.routedBinding(tier, walk, opts, resolver, leadHarnesses...)
 	if res.CallerSink && harness == "" && s.playbookHarness() != "" {
-		res, binding, err = s.routedBinding(tier, s.playbookHarness(), opts, resolver)
+		res, binding, err = s.routedBinding(tier, s.playbookHarness(), opts, resolver, leadHarnesses...)
 	}
 	if res.CallerFallthrough && !res.CallerSink && !resolver.RequiresOwnBinding(res.Harness) && !errors.Is(err, errCallerRefused) {
 		backend, model, effort, from, err := wsconfig.ResolveAgentTierForHarness(opts, res.Size, harness)

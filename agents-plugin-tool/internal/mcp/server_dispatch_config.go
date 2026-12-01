@@ -38,7 +38,7 @@ func (s *Server) handleConfigList(id json.RawMessage, args map[string]any) respo
 	// config.tuning path: project the per-key writer schema + current values,
 	// with the no-agent full-ws-only cut applied per entry.
 	catalogResolver := s.sessionResolver(sessionKey, s.declared.withDefaults(builtinConfigAndPromptDefaults()))
-	catalog, err := buildTuningCatalog(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.noAgentMode(), s.configOptions(), s.agentBackends()...)
+	catalog, err := buildTuningCatalogForLead(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.tierLeadHarnessForKey(s.playbookHarness(), sessionKey), s.noAgentMode(), s.configOptions(), s.agentBackends()...)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -329,7 +329,18 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 	if harness == "" {
 		harness = s.currentHarness()
 	}
-	result, err := s.resolveAgentTier(tier, harness)
+	key, _ := args["session_key"].(string)
+	key = strings.TrimSpace(key)
+	if key != "" {
+		if _, found := s.lookupSession(key); !found {
+			return toolTextResponse(id, "", fmt.Errorf("config.resolve_agent: unknown_session: session key not found"))
+		}
+	}
+	lead := s.tierLeadHarnessForKey(harness, key)
+	if explicit, ok := args["lead_harness"].(string); ok {
+		lead = strings.ToLower(strings.TrimSpace(explicit))
+	}
+	result, err := s.resolveAgentTier(tier, harness, lead)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("config.resolve_agent: %w", err))
 	}
