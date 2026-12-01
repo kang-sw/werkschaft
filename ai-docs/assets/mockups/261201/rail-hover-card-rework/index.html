@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>세션 레일 호버 카드 리워크 시안 (4-섹션 핵심 브리핑)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+    <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 16 16"><rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 2.2V5M6 9h.01M10 9h.01M6 11.5h4"/></symbol>
+    <symbol id="i-term" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="2"/><path d="M5 6.4l2.2 1.8L5 10M8.5 10h2.8"/></symbol>
+    <symbol id="i-board" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.2 6h5.6M5.2 8.8h4M5.2 11.2h2.4"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 16 16"><path d="M10.8 2.6a3 3 0 0 0-3.7 3.7L3.3 10.1a1.2 1.2 0 1 0 1.7 1.7l3.8-3.8a3 3 0 0 0 3.7-3.7l-1.6 1.6-1.4-.3-.3-1.4z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 16 16"><circle cx="8" cy="5.2" r="2.6"/><path d="M3.4 13.4a4.8 4.8 0 0 1 9.2 0"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.8l1.3 4.1 4.1 1.3-4.1 1.3L8 12.6 6.7 8.5 2.6 7.2l4.1-1.3z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8v3.4l2.4 1.4"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 16 16"><rect x="2" y="3" width="5" height="10" rx="1.2"/><rect x="9" y="3" width="5" height="10" rx="1.2"/></symbol>
+  </svg>
+
+  <main class="mk-wrap">
+    <header class="mk-header">
+      <div class="mk-title-row">
+        <div class="mk-title-block">
+          <h1 class="mk-title">
+            세션 레일 호버 카드 리워크
+            <span class="mk-badge">4-Section Core Briefing · 388px</span>
+          </h1>
+          <p class="mk-sub">
+            기존 1px 테두리 KPI 3칸과 "알 수 없음" 모델 박스를 제거하고,
+            <b>헤더·컨텍스트·인라인 지표</b> + <b>하고 있는 일</b> + <b>마지막 유저/에이전트 교환</b> 중심의 무테두리 Material 토널 브리핑 카드로 재설계했습니다.
+          </p>
+        </div>
+
+        <div class="mk-view-seg" role="tablist" aria-label="보기 모드 전환">
+          <button type="button" class="mk-seg-btn" role="tab" data-view="rework" aria-selected="true">리워크 카드</button>
+          <button type="button" class="mk-seg-btn" role="tab" data-view="compare" aria-selected="false">기존 vs 리워크 비교</button>
+        </div>
+      </div>
+
+      <div class="mk-presets" role="tablist" aria-label="시나리오 프리셋">
+        <button type="button" class="mk-preset-btn" role="tab" data-scenario="streaming" aria-selected="true">
+          <span class="mk-pdot is-reply"></span>1. 실행 중 · 스트리밍
+        </button>
+        <button type="button" class="mk-preset-btn" role="tab" data-scenario="agy_fallback" aria-selected="false">
+          <span class="mk-pdot is-idle"></span>2. AgY · 설정 모델 폴백
+        </button>
+        <button type="button" class="mk-preset-btn" role="tab" data-scenario="approval" aria-selected="false">
+          <span class="mk-pdot is-perm"></span>3. 승인 대기 (권한 요청)
+        </button>
+        <button type="button" class="mk-preset-btn" role="tab" data-scenario="idle" aria-selected="false">
+          <span class="mk-pdot is-idle"></span>4. 유휴 / 대기 중
+        </button>
+        <button type="button" class="mk-preset-btn" role="tab" data-scenario="sparse_ended" aria-selected="false">
+          <span class="mk-pdot is-ended"></span>5. 외부 · 종료 세션 (희소)
+        </button>
+      </div>
+    </header>
+
+    <!-- View 1: Live Rail + Floating Hover Card -->
+    <section class="mk-stage-view" id="view-rework" aria-label="세션 레일과 라이브 호버 카드">
+      <div class="shell-frame">
+        <div class="shell-topbar">
+          <div class="shell-top-left">
+            <span class="shell-dot-brand">Ws</span>
+            <span class="shell-top-title">devenv · 세션 대시보드</span>
+            <span class="shell-top-chip">라이브 프리뷰</span>
+          </div>
+          <div class="shell-top-hint" id="pin-status-hint">
+            행에 마우스를 올리면 미리보기 · 클릭하면 해당 행으로 카드 고정
+          </div>
+        </div>
+
+        <div class="shell-body">
+          <aside class="rail" aria-label="세션 레일">
+            <div class="rhd">
+              <span class="rtitle">세션 목록</span>
+              <span class="rsp"></span>
+              <span class="rhd-chip">실시간 4</span>
+              <span class="rhd-chip perm" id="rail-perm-chip">
+                <svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>1
+              </span>
+            </div>
+
+            <div class="rlist" id="rail-list">
+              <!-- Populated by app.js -->
+            </div>
+          </aside>
+
+          <div class="stage-well">
+            <div class="stage-bg-hint">
+              <div class="stage-bg-pill">스테이지 캔버스 (Hover Card Layer · z-index: 61)</div>
+              <p class="stage-bg-copy">
+                레일 행을 호버하거나 클릭하면 카드가 해당 행의 우측 상단에 자연스럽게 정렬됩니다.
+              </p>
+            </div>
+
+            <!-- Floating Hover Card Anchor Container -->
+            <div class="hover-anchor-layer" id="hover-anchor-layer">
+              <article class="rpop shp-v2" id="live-hover-card" role="tooltip" aria-live="polite">
+                <!-- Populated by app.js -->
+              </article>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 2: Before vs After Comparison -->
+    <section class="mk-compare-view" id="view-compare" hidden aria-label="기존 카드와 리워크 카드 비교">
+      <div class="cmp-summary-bar" id="cmp-summary-bar">
+        <!-- Populated by app.js -->
+      </div>
+
+      <div class="cmp-grid">
+        <div class="cmp-col">
+          <div class="cmp-col-hd">
+            <span class="cmp-tag old">BEFORE · 기존 (.rpop.shp · 320px)</span>
+            <span class="cmp-dim" id="cmp-old-meta"></span>
+          </div>
+          <div class="cmp-card-slot">
+            <article class="rpop shp-old" id="compare-old-card" aria-label="기존 호버 카드"></article>
+          </div>
+          <ul class="cmp-notes old" id="cmp-old-notes"></ul>
+        </div>
+
+        <div class="cmp-col">
+          <div class="cmp-col-hd">
+            <span class="cmp-tag new">AFTER · 리워크 (4-섹션 브리핑 · 388px)</span>
+            <span class="cmp-dim" id="cmp-new-meta"></span>
+          </div>
+          <div class="cmp-card-slot">
+            <article class="rpop shp-v2" id="compare-new-card" aria-label="리워크 호버 카드"></article>
+          </div>
+          <ul class="cmp-notes new" id="cmp-new-notes"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
