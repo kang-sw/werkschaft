@@ -76,7 +76,8 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 	// Hosted backends may declare a harness without entering connection
 	// detection (and its config defaults). Use the same fallback as renders
 	// so agent.tiers and bare agent.spawn tiers agree.
-	caller := wsagent.LeadCaller(s.mailboxReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
+	replyID := s.mailboxReplyID(key)
+	caller := wsagent.LeadCaller(replyID, entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
 	runner := s.agents
@@ -86,7 +87,7 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
-		req.Tier = s.maybeRouteDynamicTier(ctx, key, caller.Harness, caller.Config, req, func() (wsagent.AgentTiers, error) {
+		req.Tier = s.maybeRouteDynamicTier(ctx, key, replyID, caller.Harness, caller.Config, req, func() (wsagent.AgentTiers, error) {
 			return runner.AgentTiers(caller)
 		})
 		res, err := runner.AgentSpawn(caller, req)
@@ -161,7 +162,7 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 			return toolTextResponse(id, "", err)
 		}
 		trimmedKey := strings.TrimSpace(key)
-		req.Tier = s.maybeRouteDynamicTier(ctx, trimmedKey, s.playbookHarness(), s.sessionConfigOptions(trimmedKey), req, func() (wsagent.AgentTiers, error) {
+		req.Tier = s.maybeRouteDynamicTier(ctx, trimmedKey, s.mailboxReplyID(trimmedKey), s.playbookHarness(), s.sessionConfigOptions(trimmedKey), req, func() (wsagent.AgentTiers, error) {
 			var tiers wsagent.AgentTiers
 			if err := s.workerCall(ctx, "agent.tiers", map[string]any{}, workerForwardTimeout, &tiers); err != nil {
 				return wsagent.AgentTiers{}, err

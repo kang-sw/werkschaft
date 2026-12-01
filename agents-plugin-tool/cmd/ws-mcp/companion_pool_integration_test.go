@@ -80,6 +80,9 @@ func TestCompanionPoolAdapterBridgesModesAndLifecycle(t *testing.T) {
 		SystemPrompt: "companion",
 		Timeout:      5 * time.Second,
 		Prompt:       "tick-1",
+		Role:         "companion-director",
+		Tier:         "director",
+		Session:      "reply-companion-1",
 	}
 	for i := range 3 {
 		req.Prompt = "tick"
@@ -87,6 +90,18 @@ func TestCompanionPoolAdapterBridgesModesAndLifecycle(t *testing.T) {
 		if err != nil || reply != `{"quip":"ok"}` {
 			t.Fatalf("call %d = (%q, %v)", i, reply, err)
 		}
+	}
+	logAdapter := ephemeralCallLogAdapter{log: pool.CallLog()}
+	listed := logAdapter.List("reply-companion-1")
+	if len(listed.Calls) != 3 {
+		t.Fatalf("ephemeralCallLogAdapter.List count = %d, want 3", len(listed.Calls))
+	}
+	if c := listed.Calls[0]; c.Role != "companion-director" || c.Tier != "director" || c.Session != "reply-companion-1" || c.Mode != "bounded_rotation" {
+		t.Fatalf("adapted call summary = %+v", c)
+	}
+	detail, ok := logAdapter.Get(listed.Calls[0].ID)
+	if !ok || detail.Output == nil || detail.Output.Text != `{"quip":"ok"}` {
+		t.Fatalf("adapted detail = (%+v, %v)", detail, ok)
 	}
 	fb.mu.Lock()
 	starts := len(fb.specs)

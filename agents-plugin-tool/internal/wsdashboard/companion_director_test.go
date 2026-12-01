@@ -522,6 +522,9 @@ func TestCompanionDirectorPublishes(t *testing.T) {
 	if got.Mode != CompanionModeBoundedRotation || got.MaxTurns != companionPoolMaxTurns || got.IdleTTL != companionPoolIdleTTL {
 		t.Fatalf("pool request mode=%v maxTurns=%d idleTTL=%v, want BoundedRotation/%d/%v", got.Mode, got.MaxTurns, got.IdleTTL, companionPoolMaxTurns, companionPoolIdleTTL)
 	}
+	if got.Role != "companion-director" || got.Tier != "director" || got.Session != "livesession" {
+		t.Fatalf("pool request attribution = (role=%q tier=%q session=%q), want (companion-director, director, livesession)", got.Role, got.Tier, got.Session)
+	}
 	if !strings.Contains(got.Prompt, "The session's turn just ended.") || !strings.Contains(between(t, got.Prompt, "<<<SESSION\n", "SESSION>>>"), "[") {
 		t.Fatalf("prompt lacks the trigger or ring entries:\n%s", got.Prompt)
 	}

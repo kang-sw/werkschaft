@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsredact"
@@ -105,37 +104,15 @@ func prepareBody(field, body string, seen *int, capBytes int64, reds []wsaudit.R
 // its longest head and tail whose encoded lengths fit each half of the cap,
 // cut on rune boundaries.
 func capBody(body string, capBytes int64) (string, *wsaudit.BodyTrunc) {
-	if int64(encodedLen(body)) <= capBytes {
-		return body, nil
+	stored, trunc := wsredact.CapBody(body, capBytes)
+	if trunc == nil {
+		return stored, nil
 	}
-	headShare := int(capBytes / 2)
-	tailShare := int(capBytes) - headShare
-	head := 0
-	used := 0
-	for head < len(body) {
-		w, size := encodedRuneLen(body[head:])
-		if used+w > headShare {
-			break
-		}
-		used += w
-		head += size
+	return stored, &wsaudit.BodyTrunc{
+		OriginalBytes: trunc.OriginalBytes,
+		HeadBytes:     trunc.HeadBytes,
+		TailBytes:     trunc.TailBytes,
 	}
-	tail := len(body)
-	used = 0
-	for tail > head {
-		_, size := utf8.DecodeLastRuneInString(body[:tail])
-		w, _ := encodedRuneLen(body[tail-size:])
-		if used+w > tailShare {
-			break
-		}
-		used += w
-		tail -= size
-	}
-	for tail < len(body) && encodedLen(body[tail:]) > tailShare {
-		_, size := utf8.DecodeRuneInString(body[tail:])
-		tail += size
-	}
-	return body[:head] + body[tail:], &wsaudit.BodyTrunc{OriginalBytes: len(body), HeadBytes: head, TailBytes: len(body) - tail}
 }
 
 // metadataSize is the encoded size of ev without its three bodies.

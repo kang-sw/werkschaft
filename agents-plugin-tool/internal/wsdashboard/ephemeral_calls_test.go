@@ -1,0 +1,318 @@
+package wsdashboard
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeEphemeralCallSource struct {
+	mu            sync.Mutex
+	rev           uint64
+	capacity      int
+	totalRecorded uint64
+	evictedCount  uint64
+	calls         []EphemeralCallDetail
+	wake          chan struct{}
+}
+
+func newFakeEphemeralCallSource() *fakeEphemeralCallSource {
+	return &fakeEphemeralCallSource{
+		capacity: 50,
+		wake:     make(chan struct{}),
+	}
+}
+
+func (s *fakeEphemeralCallSource) add(d EphemeralCallDetail) {
+	s.mu.Lock()
+	s.rev++
+	s.totalRecorded++
+	s.calls = append([]EphemeralCallDetail{d}, s.calls...)
+	close(s.wake)
+	s.wake = make(chan struct{})
+	s.mu.Unlock()
+}
+
+func (s *fakeEphemeralCallSource) evict(id string) {
+	s.mu.Lock()
+	s.rev++
+	out := s.calls[:0]
+	for _, c := range s.calls {
+		if c.ID == id {
+			s.evictedCount++
+			continue
+		}
+		out = append(out, c)
+	}
+	s.calls = out
+	close(s.wake)
+	s.wake = make(chan struct{})
+	s.mu.Unlock()
+}
+
+func (s *fakeEphemeralCallSource) countsLocked() (on, errCount int) {
+	for _, c := range s.calls {
+		switch c.Status {
+		case "queued", "starting", "resetting", "running":
+			on++
+		case "failed", "timed_out":
+			errCount++
+		}
+	}
+	return on, errCount
+}
+
+func (s *fakeEphemeralCallSource) List(session string) EphemeralCallList {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	on, errCount := s.countsLocked()
+	out := make([]EphemeralCallSummary, 0, len(s.calls))
+	for _, c := range s.calls {
+		if session == "" || c.Session == session {
+			out = append(out, c.EphemeralCallSummary)
+		}
+	}
+	return EphemeralCallList{
+		Rev:           s.rev,
+		Capacity:      s.capacity,
+		OnCount:       on,
+		ErrCount:      errCount,
+		TotalRecorded: s.totalRecorded,
+		EvictedCount:  s.evictedCount,
+		Calls:         out,
+	}
+}
+
+func (s *fakeEphemeralCallSource) Get(id string) (EphemeralCallDetail, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.calls {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return EphemeralCallDetail{}, false
+}
+
+func (s *fakeEphemeralCallSource) Status() (uint64, int, int, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	on, errCount := s.countsLocked()
+	return s.rev, on, errCount, s.wake
+}
+
+func TestEphemeralCallsRoutesListFilterDetailEvictionAndLocalGuard(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	nowMs := int64(1764572400000)
+	startedMs := nowMs + 100
+	endedMs := nowMs + 850
+	errCode := "timeout"
+
+	src.add(EphemeralCallDetail{
+		EphemeralCallSummary: EphemeralCallSummary{
+			ID: "ep_done1", Seq: 1, Status: "failed", Role: "tier-router", Tier: "classifier",
+			Session: "sess-a", Harness: "codex", Model: "gpt-5.4-mini", Effort: "low", Mode: "pure_one_shot",
+			CreatedAt: nowMs, StartedAt: &startedMs, EndedAt: &endedMs, ErrorCode: &errCode,
+			Usage: &EphemeralCallUsage{Input: 100, Output: 25},
+			Flags: EphemeralCallFlags{Redacted: true},
+		},
+		SystemPrompt: &EphemeralCallBody{Text: "sys", OriginalBytes: 3},
+		Prompt:       &EphemeralCallBody{Text: "prompt", OriginalBytes: 6, Redactions: 1},
+		Output:       &EphemeralCallBody{Text: "", OriginalBytes: 0},
+		Error:        &EphemeralCallBody{Text: "timed out", OriginalBytes: 9},
+	})
+	src.add(EphemeralCallDetail{
+		EphemeralCallSummary: EphemeralCallSummary{
+			ID: "ep_live2", Seq: 2, Status: "running", Role: "companion-director", Tier: "director",
+			Session: "sess-b", Harness: "claude", Model: "haiku", Effort: "low", Mode: "bounded_rotation",
+			CreatedAt: nowMs + 1000, StartedAt: &startedMs,
+		},
+		SystemPrompt: &EphemeralCallBody{Text: "sys2", OriginalBytes: 4},
+		Prompt:       &EphemeralCallBody{Text: "prompt2", OriginalBytes: 7},
+	})
+
+	d := authFixture(t)
+	d.lan = true
+	d.ephemeralCalls = src
+	lanToken, err := d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-local viewers (LAN token) receive 404 on both routes.
+	localPeer := authRequest(http.MethodGet, "/", "").RemoteAddr
+	lanPeer := net.JoinHostPort(net.IPv4(192, 0, 2, 8).String(), "8888")
+	for _, path := range []string{"/api/ephemeral/calls", "/api/ephemeral/calls/ep_done1"} {
+		for _, v := range []viewer{
+			{peer: lanPeer, host: "dashboard.example", cookie: lanToken},
+			{peer: lanPeer, host: "localhost:43210", cookie: lanToken},
+			{peer: localPeer, host: "dashboard.example", cookie: lanToken},
+		} {
+			if w := serve(d, v, http.MethodGet, path, ""); w.Code != http.StatusNotFound {
+				t.Fatalf("LAN viewer on %s = %d, want 404", path, w.Code)
+			}
+		}
+	}
+
+	// Local viewer gets full list with contract shape.
+	req := authRequest(http.MethodGet, "/api/ephemeral/calls", "")
+	req.AddCookie(authCookie(t, d))
+	w := authServe(d, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/ephemeral/calls = %d %s", w.Code, w.Body.String())
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", cc)
+	}
+	var list EphemeralCallList
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Rev != 2 || list.Capacity != 50 || list.OnCount != 1 || list.ErrCount != 1 || list.TotalRecorded != 2 || len(list.Calls) != 2 {
+		t.Fatalf("list = %+v", list)
+	}
+
+	// ?session= filters calls while counts remain global.
+	reqSess := authRequest(http.MethodGet, "/api/ephemeral/calls?session=sess-a", "")
+	reqSess.AddCookie(authCookie(t, d))
+	wSess := authServe(d, reqSess)
+	if wSess.Code != http.StatusOK {
+		t.Fatalf("GET /api/ephemeral/calls?session=sess-a = %d", wSess.Code)
+	}
+	var filtered EphemeralCallList
+	if err := json.Unmarshal(wSess.Body.Bytes(), &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Calls) != 1 || filtered.Calls[0].ID != "ep_done1" || filtered.OnCount != 1 || filtered.ErrCount != 1 {
+		t.Fatalf("filtered list = %+v", filtered)
+	}
+
+	// Detail route returns full payload and 404 after eviction.
+	reqDet := authRequest(http.MethodGet, "/api/ephemeral/calls/ep_done1", "")
+	reqDet.AddCookie(authCookie(t, d))
+	wDet := authServe(d, reqDet)
+	if wDet.Code != http.StatusOK {
+		t.Fatalf("GET detail = %d %s", wDet.Code, wDet.Body.String())
+	}
+	var det EphemeralCallDetail
+	if err := json.Unmarshal(wDet.Body.Bytes(), &det); err != nil {
+		t.Fatal(err)
+	}
+	if det.ID != "ep_done1" || det.Prompt == nil || det.Prompt.Redactions != 1 || det.Error == nil || det.Error.Text != "timed out" {
+		t.Fatalf("detail = %+v", det)
+	}
+
+	src.evict("ep_done1")
+	reqEvicted := authRequest(http.MethodGet, "/api/ephemeral/calls/ep_done1", "")
+	reqEvicted.AddCookie(authCookie(t, d))
+	if wEv := authServe(d, reqEvicted); wEv.Code != http.StatusNotFound {
+		t.Fatalf("evicted detail = %d, want 404", wEv.Code)
+	}
+}
+
+func TestEphemeralCallsRailEventConnectTransitionAndNonLocalSuppression(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.EphemeralCalls = src
+	})
+
+	// Local rail stream gets initial ephemeral-calls event on connect (even at rev=0)
+	// and another event on transition.
+	rail := openSSE(t, f.base+"/rail/events")
+	waitEvent := func(wantSubstr string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case ev := <-rail:
+				if ev.name == ephemeralCallsEvent && strings.Contains(ev.data, wantSubstr) {
+					return
+				}
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		t.Fatalf("did not receive %s containing %q", ephemeralCallsEvent, wantSubstr)
+	}
+
+	waitEvent(`"rev":0,"on":0,"err":0`)
+
+	src.add(EphemeralCallDetail{
+		EphemeralCallSummary: EphemeralCallSummary{
+			ID: "ep_run1", Seq: 1, Status: "running", Role: "tier-router",
+		},
+	})
+	waitEvent(`"rev":1,"on":1,"err":0`)
+
+	// Non-local (LAN-token) rail stream must NEVER receive ephemeral-calls.
+	fLan := startPageFixture(t, func(o *DaemonOptions) {
+		o.LAN = true
+		o.bindHost = "127.0.0.1"
+		o.EphemeralCalls = src
+	})
+	lanToken, err := fLan.d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	req := authRequest(http.MethodGet, "/rail/events", "").WithContext(ctx)
+	req.RemoteAddr = net.JoinHostPort(net.IPv4(192, 0, 2, 8).String(), "9999")
+	req.Host = "dashboard.example"
+	req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: lanToken})
+	rec := &syncFlushRecorder{header: make(http.Header)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fLan.d.Handler().ServeHTTP(rec, req)
+	}()
+
+	// Trigger a state change while the LAN stream is open.
+	time.Sleep(80 * time.Millisecond)
+	src.add(EphemeralCallDetail{
+		EphemeralCallSummary: EphemeralCallSummary{
+			ID: "ep_fail2", Seq: 2, Status: "failed", Role: "tier-router",
+		},
+	})
+	time.Sleep(80 * time.Millisecond)
+	cancel()
+	<-done
+	body := rec.snapshot()
+	if strings.Contains(body, "event: "+ephemeralCallsEvent) {
+		t.Fatalf("non-local rail stream emitted %s:\n%s", ephemeralCallsEvent, body)
+	}
+}
+
+type syncFlushRecorder struct {
+	mu     sync.Mutex
+	header http.Header
+	code   int
+	buf    bytes.Buffer
+}
+
+func (r *syncFlushRecorder) Header() http.Header { return r.header }
+func (r *syncFlushRecorder) WriteHeader(code int) {
+	r.mu.Lock()
+	if r.code == 0 {
+		r.code = code
+	}
+	r.mu.Unlock()
+}
+func (r *syncFlushRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.code == 0 {
+		r.code = http.StatusOK
+	}
+	return r.buf.Write(p)
+}
+func (r *syncFlushRecorder) Flush() {}
+func (r *syncFlushRecorder) snapshot() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.String()
+}
