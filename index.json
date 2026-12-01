@@ -532,6 +532,12 @@
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
     },
+    "261201-feat-ws-compact-pooled-summarizer-and-restore-dedup": {
+      "registered_at": "2026-12-01T07:49:05Z"
+    },
+    "261201-feat-ws-ext-chat-mcp-integration": {
+      "registered_at": "2026-12-01T08:03:11Z"
+    },
     "261201-feat-ws-whiteboard-topic-agent-relate": {
       "registered_at": "2026-12-01T07:25:44Z"
     },
