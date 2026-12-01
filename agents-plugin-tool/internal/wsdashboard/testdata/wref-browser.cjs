@@ -25,6 +25,8 @@ async function until(check, why) {
     const host = await context.newPage();
     const errors = [];
     const consoleMessages = [];
+    const failedRequests = [];
+    host.on('requestfailed', r => failedRequests.push({ url: r.url(), error: r.failure() }));
     host.on('pageerror', e => errors.push(e.message));
     host.on('console', message => {
       consoleMessages.push({ type: message.type(), text: message.text() });
@@ -49,14 +51,34 @@ async function until(check, why) {
               id: n.id, className: n.className, hidden: n.hidden, html: n.outerHTML.slice(0, 6000) })),
             body: document.body && document.body.innerText.slice(0, 1500) })).catch(e => ({ error: e.message })) })));
         console.error('wref startup diagnostics', JSON.stringify({ hostURL: host.url(), sessionURL: page.url(),
-          frames, consoleMessages, pageErrors: errors }, null, 2));
+          frames, consoleMessages, failedRequests, pageErrors: errors }, null, 2));
         throw error;
       }
     }
 
-    async function load(mode) {
-      await page.goto(`${base}/s/wref${mode}?frame=1`);
+    async function frameDiagnostics(error) {
+      const frames = await Promise.all(host.frames().map(async frame => ({ url: frame.url(),
+        state: await frame.evaluate(() => ({ ready: document.readyState,
+          nodes: [...document.querySelectorAll('div.doc-frame[data-doc-key="entry:e201"], iframe[data-doc-key="entry:e201"]')].map(n => ({
+            tag: n.tagName, attrs: [...n.attributes].map(a => [a.name, a.value.slice(0, 120)]),
+            rect: n.getBoundingClientRect().toJSON(),
+            ancestors: [...function* () { for (let p=n.parentElement;p;p=p.parentElement) if (p.tagName === 'DETAILS' || p.tagName === 'SECTION' || p.id === 'bcol' || p === document.documentElement) yield {
+              tag: p.tagName, id: p.id, cls: p.className, open: p.open, hidden: p.hidden,
+              attrs: [...p.attributes].filter(a => /shell|staged|hidden/.test(a.name)).map(a => [a.name,a.value]),
+              near: p.wbNear, banded: !!p.wbBand, display: getComputedStyle(p).display, rect: p.getBoundingClientRect().toJSON() }; }()] }))
+        })).catch(e => ({ error: e.message })) })));
+      console.error('wref panel diagnostics', JSON.stringify({ error: error.message, frames,
+        consoleMessages, failedRequests, pageErrors: errors }, null, 2));
+    }
+    async function navigate(session) {
+      await page.goto(`${base}/s/${session}?frame=1`);
       await waitForLead();
+      // Framed sessions stay staged until their shell first shows them.
+      await host.evaluate(() => document.getElementById('session').contentWindow.postMessage(
+        { wsShell: 'shown', shown: true }, location.origin));
+    }
+    async function load(mode) {
+      await navigate(`wref${mode}`);
       await until(() => page.evaluate(() => !!window.wbHistory && !!window.WsCards), 'production owners initialized');
     }
     async function tab(name) {
@@ -76,7 +98,8 @@ async function until(check, why) {
       await panel.scrollIntoViewIfNeeded();
       // mountFrame replaces the placeholder; the key belongs to the iframe.
       const frameEl = page.locator('iframe[data-doc-key="entry:e201"]');
-      await frameEl.waitFor();
+      try { await frameEl.waitFor(); }
+      catch (error) { await frameDiagnostics(error); throw error; }
       const frame = await (await frameEl.elementHandle()).contentFrame();
       return frame.locator(suffix).first();
     }
@@ -124,8 +147,7 @@ async function until(check, why) {
     await iframeChip.evaluate(() => parent.postMessage({ wbDoc: 'jump', docKey: 'forged', topic: 'topic-706c616e', id: 'e8' }, '*'));
     await page.waitForTimeout(100);
     assert.notEqual(await page.evaluate(() => document.activeElement.id), 'e8', 'recognized iframe still requires matching docKey');
-    await page.goto(`${base}/s/wrefboardless?frame=1`);
-    await waitForLead();
+    await navigate('wrefboardless');
     assert.equal(await page.locator('.fromlead .wbref[data-missing="true"]').count(), 4, 'another session has no borrowed lookup');
     assert.equal(await page.locator('.fromlead [data-wb-nav]').count(), 0);
     await load('open');
@@ -133,10 +155,22 @@ async function until(check, why) {
     assert((await page.locator('.fromlead').textContent()).includes('{{42}} {{p2}}'));
     assert.equal(await page.locator('.fromlead code .wbref').count(), 0, 'code remains literal');
     assert(await page.locator('.card.policy .cbar .wbref').count(), 'real policy cbar includes common chips');
+    const design = await context.newPage();
+    await design.goto(mockup);
+    await design.locator('#ctx-5').waitFor();
+    assert.equal(await design.locator('[data-style="tonal"]').getAttribute('aria-selected'), 'true', 'linked Variant A selected');
+    const visualEvidence = [];
+    function style(n) {
+      const c = getComputedStyle(n), i = getComputedStyle(n.querySelector('svg'));
+      return { background: c.backgroundColor, color: c.color, border: c.borderWidth,
+        radius: c.borderRadius, padding: c.padding, font: c.fontFamily, weight: c.fontWeight,
+        icon: [i.width, i.height, i.strokeWidth] };
+    }
     for (const theme of ['dark', 'light']) {
-      await page.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), theme);
-      await tab('board');
-      await page.locator('#p3').evaluate(n => { n.open = true; });
+      await host.evaluate(theme => document.getElementById('session').contentWindow.postMessage(
+        { wsShell: 'theme', theme }, location.origin), theme);
+      await until(() => page.evaluate(t => document.documentElement.getAttribute('data-theme') === t, theme), 'production theme applied');
+      await design.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), theme);
       const production = [
         ['1-topic-question', '#topic-736f75726365'],
         ['2-panel-options', '#e201'],
@@ -146,19 +180,29 @@ async function until(check, why) {
       ];
       for (const [name, selector] of production) {
         await tab(name.startsWith('3') || name.startsWith('4') ? 'chat' : 'board');
-        await page.locator(selector).first().screenshot({ path: path.join(artifacts, `production-${theme}-${name}.png`) });
+        if (name.startsWith('2')) await source('iframe', 'e8');
+        const owner = page.locator(selector).first();
+        await host.mouse.move(0, 0);
+        await owner.screenshot({ path: path.join(artifacts, `production-${theme}-${name}.png`) });
+        const chip = owner.locator('.wbref[data-kind="q"]:not([data-missing])').first();
+        // The panel's reference lives inside its opaque-origin document.
+        const actual = name.startsWith('2') ? await source('iframe', 'item-42') : chip;
+        const expected = design.locator(name.startsWith('5') ? '.cbar .wbref[data-kind="q"]' : '#ctx-3 .wbref[data-kind="q"]').first();
+        assert.deepEqual(await actual.evaluate(style), await expected.evaluate(style), `${theme}/${name}: tonal style matches approved context`);
+        await actual.focus();
+        assert.equal(await actual.evaluate(n => getComputedStyle(n).outlineWidth), '2px');
+        await owner.screenshot({ path: path.join(artifacts, `production-${theme}-${name}-focus.png`) });
+        await actual.hover();
+        await page.waitForTimeout(180);
+        assert.notEqual(await actual.evaluate(n => getComputedStyle(n).transform), 'none');
+        await owner.screenshot({ path: path.join(artifacts, `production-${theme}-${name}-hover.png`) });
+        visualEvidence.push(`${theme}/${name}: tonal/icon/focus/hover parity`);
       }
-    }
-    const design = await context.newPage();
-    await design.goto(mockup);
-    await design.locator('#ctx-5').waitFor();
-    assert.equal(await design.locator('[data-style="tonal"]').getAttribute('aria-selected'), 'true', 'actual linked Variant A selected');
-    for (const theme of ['dark', 'light']) {
-      await design.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), theme);
       for (let i = 1; i <= 5; i++) await design.locator(`#ctx-${i}`).screenshot({ path: path.join(artifacts, `mockup-${theme}-context-${i}.png`) });
     }
+    fs.writeFileSync(path.join(artifacts, 'visual-evidence.json'), JSON.stringify(visualEvidence, null, 2));
     assert.deepEqual(errors, [], 'production page has no uncaught errors');
-    console.log(`PASS ${activations} exact production activations; missing/session/code/provenance guards; 20 dark/light production + actual mockup screenshots`);
+    console.log(`PASS ${activations} exact production activations; missing/session/code/provenance guards; dark/light five-context tonal/icon/focus/hover parity and production + approved mockup screenshots`);
     await context.close();
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
