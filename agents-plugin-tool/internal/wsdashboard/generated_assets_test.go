@@ -26,7 +26,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount"} {
+	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount"} {
 		t.Run(name, func(t *testing.T) {
 			got, err := generatedAssetFrom(nil, name)
 			if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
@@ -35,8 +35,8 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 			if err != nil {
 				t.Fatalf("build the frontend before building the daemon: %v", err)
 			}
-			if !bytes.Contains(got, []byte("export {")) || !bytes.Contains(got, []byte(symbol)) {
-				t.Fatalf("%s is missing its compiled ES module export %s", name, symbol)
+			if !bytes.Contains(got, []byte(symbol)) || (name != "textfile-classic.mjs" && !bytes.Contains(got, []byte("export {"))) {
+				t.Fatalf("%s is missing its compiled export %s", name, symbol)
 			}
 		})
 	}
@@ -74,6 +74,13 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 		if err != nil || string(got) != body {
 			t.Fatalf("dev module = %q, %v; want %q", got, err, body)
 		}
+	}
+	classic := []byte("window.WsTextFile = {};\n")
+	if err := os.WriteFile(filepath.Join(genDir, "textfile-classic.mjs"), classic, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, "textfile-classic.mjs"); err != nil || !bytes.Equal(got, classic) {
+		t.Fatalf("classic dev asset: %q, %v", got, err)
 	}
 	for _, name := range []string{"", "../dashboard.js", "sub/x.mjs", `sub\x.mjs`, "x.mjs:s", "x.js", "PLACEHOLDER", "x.mjs "} {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrInvalid) {
@@ -142,6 +149,13 @@ func TestTextFileAssetRoute(t *testing.T) {
 	}
 	if !regexp.MustCompile(`^textfile-[0-9a-f]{24}\.mjs$`).MatchString(name) {
 		t.Fatalf("expected a content-hashed filename, got %s", name)
+	}
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal([]byte(a.data.TextFileScript), data) {
+		t.Fatal("pages must inline the generated classic helpers separately from the dashboard bundle")
 	}
 	f := startPageFixture(t)
 	request := authRequest("GET", "/s/"+name, "")

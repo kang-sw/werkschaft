@@ -700,6 +700,7 @@ type pageAssetsData struct {
 	// runtime ES module (/s/<CompanionVrmFile>); never inlined into dashboard.tmpl.
 	CompanionVrmFile   string
 	StageWindowFile    string
+	TextFileScript     template.JS
 	TextFileFile       string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -810,7 +811,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	mermaidName, _ := wswhiteboard.MermaidAsset()
 	companionVrmName, _ := CompanionVrmAsset()
 	companionStageWindowName, _ := companionStageWindowAsset()
-	textFileName, _ := textFileAsset()
+	textFileName, textFileScript := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
 	lucide, lerr := lucideSprite()
 	if lerr != nil {
@@ -897,6 +898,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CompanionCSS:       template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:   companionVrmName,
 			StageWindowFile:    companionStageWindowName,
+			TextFileScript:     template.JS(textFileScript),
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
 			SettingsCSS:        template.CSS(get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),

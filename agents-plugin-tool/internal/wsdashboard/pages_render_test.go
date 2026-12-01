@@ -49,8 +49,8 @@ func TestSessionPageRendersLiveRegions(t *testing.T) {
 			t.Errorf("session page carries %q", leak)
 		}
 	}
-	// A file: URL, as a word: the inlined string table says "profile:".
-	if regexp.MustCompile(`\bfile:`).MatchString(body) {
+	// Check URL attributes; generated JavaScript may use a "file" object key.
+	if regexp.MustCompile(`(?i)\b(?:href|src|action)\s*=\s*["']\s*file:`).MatchString(body) {
 		t.Errorf("session page carries a file: URL")
 	}
 }

@@ -360,12 +360,7 @@
     if (m.row.parentNode) m.row.parentNode.removeChild(m.row);
     if (outboxRows) outboxRows.hidden = !outboxRows.firstChild;
   }
-  // outboxBubble is the held bubble the server will render, built from what
-  // was sent: the page's own origin and held labels (the first rendered
-  // ones), the text as typed, the image thumbnails, and the held bubble's
-  // steer and cancel buttons for the id its post returned (a send is never
-  // steered yet), which the conversation's click wiring handles as the
-  // server's.
+  // Build the held bubble from the accepted send.
   function outboxBubble(m) {
     var el = doc.createElement("div"), mh = doc.createElement("div"), bub = doc.createElement("div");
     var src = doc.querySelector("#convo .msg .src.wb"), tag = doc.querySelector("#r-convlive .heldtag:not(.steertag)");
@@ -1109,7 +1104,14 @@
     saveDraft();
     post(url, { id: id }, function (ok, res) {
       m.skewCancelling = false;
-      if (!ok) { saveDraft(); outboxSync(); noteWarn(wsT("js.cancel.fail", res)); return; }
+      if (!ok) {
+        outboxUnrow(m);
+        showRecoveredDeliveries();
+        saveDraft();
+        noteWarn(wsT("js.cancel.fail", res));
+        outboxPump();
+        return;
+      }
       if (outbox.indexOf(m) >= 0) outboxReturn([m]);
       noteWarn(wsT("js.textfile.skew.missing"));
       outboxPump();

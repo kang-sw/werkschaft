@@ -34,6 +34,7 @@
 {{end}}<div id="bcol" class="bcol">{{region . "board"}}</div>
 </main></div></div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
+{{if .Frame}}<script src="/s/{{.Assets.TextFileFile}}"></script>{{else}}<script>{{.Assets.TextFileScript}}</script>{{end}}
 {{if .Frame}}<script src="/s/{{index .Assets.FrameI18nFiles lang}}"></script>
 <script src="/s/{{.Assets.FrameScriptFile}}"></script>{{if .Terminal}}
 <script src="/s/{{.Assets.FrameTermFile}}"></script>{{end}}{{if and .SysOpen (not .Worktree)}}
@@ -66,8 +67,7 @@ window.wbMermaidFile = {{.Assets.MermaidFile}};</script>
 <script>{{.Assets.WebScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
-{{if .Frame}}<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile; await import("/s/{{.Assets.ScriptFile}}");</script>{{else}}<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile;
-{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
+{{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 </body></html>
 {{end}}
 
@@ -113,6 +113,7 @@ data-premark to reveal the rows. */}}
 <footer class="shell-bottom" id="shell-bottom" aria-label="Status bar"><div class="bot-left" id="slot-bot-left"><button type="button" class="bot-btn rail-home" title="{{t "rail.home"}}" aria-label="{{t "rail.home"}}"><svg class="i li" aria-hidden="true"><use href="#l-house"/></svg><span class="bot-lbl">{{t "rail.home"}}</span></button><button type="button" class="bot-btn memo-count" id="memo-trigger" title="{{t "rail.memo"}}" aria-label="{{t "rail.memo"}}" aria-controls="memo-pad" aria-expanded="false"><svg class="i li" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span class="bot-lbl">{{t "rail.memo"}}</span><span class="memo-badge" data-memo-count>{{.MemoCount}}</span></button><button type="button" class="bot-btn r-config-global" data-scope-entry="global" title="{{t "js.settings.rail.global"}}" aria-label="{{t "js.settings.title"}}">{{icon "gear"}}<span class="bot-lbl">{{t "js.settings.title"}}</span></button><button type="button" class="bot-btn settings-toggle" id="gear" title="{{t "gear.title"}}" aria-label="{{t "drawer.settings"}}" aria-haspopup="dialog" aria-controls="gmenu" aria-expanded="false">{{icon "gear"}}<span class="bot-lbl">{{t "drawer.settings"}}</span></button></div><div class="bot-center" id="slot-bot-center"><span class="talert" id="talert" hidden></span></div><div class="bot-right" id="slot-bot-right"><button type="button" class="usage-toggle" aria-label="Plan usage" title="Plan usage" aria-haspopup="dialog" aria-expanded="false"><span class="usage-empty">Plan usage</span></button>{{if .EphemeralCalls}}<button type="button" class="ep-trigger" id="ephemeral-trigger" data-state="idle" data-has-err="false" aria-haspopup="dialog" aria-controls="ep-pop" aria-expanded="false" title="{{t "js.ep.title"}}" aria-label="{{t "js.ep.title"}}"><span class="ep-dot" aria-hidden="true"></span><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.8 1.8L3.5 9h4.2l-.7 5.2L12.5 7H8.3l.5-5.2z"/></svg><span class="ep-count" id="ep-count">0</span></button>{{end}}{{if .Holders}}<button type="button" class="hd-trigger" id="holders-trigger" data-state="zero" aria-haspopup="dialog" aria-controls="holders-pop" aria-expanded="false" title="{{t "hd.title"}}" aria-label="{{t "hd.title"}}"><span class="hd-dot" aria-hidden="true"></span>{{icon "layers"}}<span class="hd-count" id="hd-count">0</span></button>{{end}}</div></footer>
 {{template "settings" .}}
 {{if .SysOpen}}<dialog id="workflow-settings" aria-label="{{t "js.settings.title"}}"></dialog>{{end}}
+<script>{{.Assets.TextFileScript}}</script>
 <script>{{i18n}}</script>
 <script>{{.Assets.ConfirmScript}}</script>
 <script>{{.Assets.ToastScript}}</script>
@@ -130,8 +131,7 @@ window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}</scr
 <script>{{.Assets.FilesScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
-<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile;
-{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 </body></html>
 {{end}}
 
@@ -491,6 +491,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <div class="dbody">{{if .Frame}}{{template "railph"}}{{else}}<aside id="rail" class="rail" aria-label="{{t "rail.title"}}">{{region . "rail"}}{{template "rfoot"}}</aside><div class="rscrim" id="rscrim"></div>{{template "memopad"}}{{end}}<main id="grid" class="dgrid">{{template "landing" .}}</main></div>
 </div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
+<script>{{.Assets.TextFileScript}}</script>
 <script>{{i18n}}</script>
 <script>{{.Assets.ConfirmScript}}</script>
 <script>{{.Assets.ToastScript}}</script>
@@ -503,8 +504,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
-<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile;
-{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 </body></html>
 {{end}}
 

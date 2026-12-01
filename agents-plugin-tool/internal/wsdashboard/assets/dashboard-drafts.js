@@ -399,7 +399,7 @@
         if (delivery) delivery.recoveryConflict = true;
       });
       if (merge.full) { draftUnsaved = true; return false; }
-      draftCommitted = draftRecoveryKey(record, states);
+      draftCommitted = key;
       // A superseded save's mirror would only be outranked by the row.
       draftUnsaved = missingBlob || !superseded && !mirrorLegacy() && !rich && hasDraft;
       return !draftUnsaved;
