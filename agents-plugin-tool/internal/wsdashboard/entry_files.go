@@ -97,14 +97,12 @@ func (c *entryFiles) readHeld(dir string) ([]wsinbox.Record, error) {
 }
 
 // readClaimed reads staged runner claims (runner-claims/) whose delivery is
-// still pending acceptance or requeued. When no claims are staged (the steady
-// state), ClaimNames returns empty from cache with zero entry file reads.
+// still pending acceptance or requeued. Within fileCacheValidationInterval,
+// empty/absent runner-claims/ returns from cache with zero Stat calls, and a
+// non-empty directory reads directly from the cached listing without a second
+// directory stat.
 func (c *entryFiles) readClaimed(dir string) ([]wsinbox.Record, error) {
-	names, err := wsinbox.ClaimNames(dir)
-	if err != nil || len(names) == 0 {
-		return nil, err
-	}
-	return wsinbox.PendingClaims(dir, nil)
+	return wsinbox.PendingClaimsWithin(dir, fileCacheValidationInterval, nil)
 }
 
 // session returns replyID's entries, creating them; the caller holds mu.

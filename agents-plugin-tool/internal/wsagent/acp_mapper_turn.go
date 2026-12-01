@@ -102,6 +102,7 @@ func (m *acpMapper) endTurn(msg acpMessage, now int64) []Event {
 	m.inTurn = false
 	m.unsolicitedTurn = false
 	m.untrackedTurn = false
+	m.untrackedWasUnsolicited = false
 	m.wakeStepHadText = false
 	m.wakeSawUsage = false
 	m.stopWakeTimerLocked()

@@ -450,10 +450,11 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 		err = checkoutReleasedRefusal(refusedBy)
 	}
 	if err != nil {
-		c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-		delete(c.steerLive, seq)
-		c.dropAmbientSteer(ambientID)
-		c.requeueSteerEntries([]steeredReport{steered})
+		// Preserve FIFO order across any already-in-flight unconfirmed steers
+		// (e.g., S1 already in c.steered before S2's write failed): stopProcess
+		// below ends the process before S1 can be confirmed, so requeue all
+		// unconfirmed steers in order now in one atomic record update.
+		c.requeueSteered()
 		c.setStatus(func() { c.lastErr = "send the steered message: " + err.Error() })
 		c.stopProcess("")
 		if !c.closed && !c.quitting {
@@ -632,12 +633,15 @@ func (c *conv) kickInput() {
 			return
 		}
 	} else if !c.checkedOrphanClaims {
-		c.checkedOrphanClaims = true
-		if orphan, claimErr := wsinbox.PendingClaims(c.inbox, c.committedClaims()); claimErr == nil && len(orphan) > 0 {
-			pending = orphan
-			orphanClaims = make(map[string]bool, len(orphan))
-			for _, rec := range orphan {
-				orphanClaims[rec.Name] = true
+		if orphan, claimErr := wsinbox.PendingClaims(c.inbox, c.committedClaims()); claimErr == nil {
+			if len(orphan) == 0 {
+				c.checkedOrphanClaims = true
+			} else {
+				pending = orphan
+				orphanClaims = make(map[string]bool, len(orphan))
+				for _, rec := range orphan {
+					orphanClaims[rec.Name] = true
+				}
 			}
 		}
 	}
@@ -780,6 +784,9 @@ func (c *conv) kickInput() {
 		}
 	}
 	if len(queue) == 0 && len(mail) == 0 && !reportsWake {
+		if len(orphanClaims) > 0 {
+			c.checkedOrphanClaims = true
+		}
 		// A cancel took the message after the start: the process waits for
 		// input like after a turn.
 		c.voidCancelled()
@@ -811,6 +818,9 @@ func (c *conv) kickInput() {
 			rec.Queued = rest
 			rec.Drained, rec.Voided = c.drained, c.voided
 		})
+		if len(orphanClaims) > 0 {
+			c.checkedOrphanClaims = true
+		}
 		if err := c.coldRestartPendingAccountSlot("clear"); err != nil {
 			c.setStatus(func() { c.lastErr = "account slot switch on /clear: " + err.Error() })
 			c.live.writeSnapshot()
@@ -830,6 +840,9 @@ func (c *conv) kickInput() {
 				rec.Queued = rest
 				rec.Drained, rec.Voided = c.drained, c.voided
 			})
+			if len(orphanClaims) > 0 {
+				c.checkedOrphanClaims = true
+			}
 			if c.compactPending == nil && !c.compacting && !c.compactCommand && !c.compactStage1Active {
 				c.compactPending = &compactRequest{resume: false, internal: false, auto: false, stage1: true}
 				c.publishCompaction(false)
@@ -847,6 +860,9 @@ func (c *conv) kickInput() {
 				rec.Queued = rest
 				rec.Drained, rec.Voided = c.drained, c.voided
 			})
+			if len(orphanClaims) > 0 {
+				c.checkedOrphanClaims = true
+			}
 			if c.compactPending == nil && !c.compacting && !c.compactCommand {
 				c.compactPending = &compactRequest{resume: false, internal: false, auto: false, triggerPath: "account_slot_compact"}
 				c.publishCompaction(false)
@@ -865,6 +881,9 @@ func (c *conv) kickInput() {
 				// This boundary was superseded after the drain. Retain every
 				// claimed input for the successful replacement's normal kick.
 				c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+				if len(orphanClaims) > 0 {
+					c.checkedOrphanClaims = true
+				}
 				c.holdPendingProcessStart(err)
 				return
 			}
@@ -915,6 +934,9 @@ func (c *conv) kickInput() {
 	if !durable && len(recs) > 0 {
 		// Keep drained input recoverable until the send succeeds.
 		c.update(func(rec *Record) { rec.Queued = queue })
+		if len(orphanClaims) > 0 {
+			c.checkedOrphanClaims = true
+		}
 	}
 	// The turn reaches the page only once its send went through: a failed
 	// send leaves no user entry or turn line of its own (its error shows),

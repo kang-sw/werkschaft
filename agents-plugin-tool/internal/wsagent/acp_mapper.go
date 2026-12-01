@@ -62,9 +62,10 @@ type acpMapper struct {
 	steerText       map[string]string
 	steerOrder      []string
 	recoveredSteers []string
-	inTurn          bool
-	unsolicitedTurn bool
-	untrackedTurn   bool
+	inTurn                  bool
+	unsolicitedTurn         bool
+	untrackedTurn           bool
+	untrackedWasUnsolicited bool
 	wakeStepHadText bool
 	wakeSawUsage    bool
 	openCalls       map[string]bool
@@ -309,6 +310,7 @@ func (m *acpMapper) promptSentSteer(id, text string) {
 }
 
 func (m *acpMapper) promptSentTextLocked(id, text string, steer bool) {
+	wasUnsolicited := m.unsolicitedTurn
 	if m.unsolicitedTurn {
 		m.rate.dropUntracked()
 	}
@@ -320,6 +322,9 @@ func (m *acpMapper) promptSentTextLocked(id, text string, steer bool) {
 		// sent: keep tracking that an untracked prompt is still active if this
 		// steer is rejected.
 		m.untrackedTurn = true
+		if wasUnsolicited {
+			m.untrackedWasUnsolicited = true
+		}
 	}
 	// A second prompt while one is outstanding (or an explicit steer while a
 	// reattached/untracked turn runs) is a steer even when the agent has not
@@ -330,6 +335,7 @@ func (m *acpMapper) promptSentTextLocked(id, text string, steer bool) {
 		m.steerOrder = append(m.steerOrder, id)
 	} else {
 		m.untrackedTurn = false
+		m.untrackedWasUnsolicited = false
 		m.recoveryText = nil
 		m.recoveryOrder = nil
 	}
@@ -370,6 +376,15 @@ func (m *acpMapper) beginCompactionSteerLocked(id string) (sid string, active bo
 	return sid, true
 }
 
+func (m *acpMapper) restoreUnsolicitedLocked(replaying bool) {
+	if len(m.outstanding) == 0 && m.reattachedPromptAfter == nil && m.untrackedTurn && m.untrackedWasUnsolicited {
+		m.untrackedTurn = false
+		m.untrackedWasUnsolicited = false
+		m.unsolicitedTurn = true
+		m.armWakeIfReadyLocked(replaying)
+	}
+}
+
 func (m *acpMapper) promptDropped(id string) {
 	m.mu.Lock()
 	delete(m.recoveryText, id)
@@ -381,6 +396,7 @@ func (m *acpMapper) promptDropped(id string) {
 	delete(m.steerText, id)
 	m.steerOrder = slices.DeleteFunc(m.steerOrder, func(steerID string) bool { return steerID == id })
 	m.rate.promptDropped(id)
+	m.restoreUnsolicitedLocked(false)
 	m.mu.Unlock()
 }
 
@@ -582,11 +598,27 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 					out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: msg.Error.Message, Text: selfSteerText}})
 				}
 				// Keep the running turn open when another prompt is still
-				// active; only end the turn if no prompt remains.
+				// active; only end the turn if no prompt remains. If the
+				// underlying turn was an unsolicited wakeup turn, restore its
+				// quiet-close timer so the turn cannot strand open.
 				if len(m.outstanding) > 0 || m.reattachedPromptAfter != nil || m.untrackedTurn {
+					m.restoreUnsolicitedLocked(replaying)
 					return out
 				}
 				return append(out, m.endTurn(msg, now)...)
+			}
+			// On reattach, an in-flight steer from the previous daemon sits in
+			// recoveredSteers rather than steerText/outstanding. An error
+			// response arriving while that turn is active refuses the earliest
+			// recovered steer without prematurely ending the underlying prompt
+			// or letting the later end_turn falsely acknowledge it.
+			if !ours && len(m.recoveredSteers) > 0 && (m.reattachedPromptAfter == nil || reattached) {
+				text := m.recoveredSteers[0]
+				m.recoveredSteers = m.recoveredSteers[1:]
+				if text != "" {
+					out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: msg.Error.Message, Text: text}})
+				}
+				return out
 			}
 			// An error on a non-steer prompt does not confirm any queued steer;
 			// leave pending steers in steerText/steerOrder for their own
@@ -608,6 +640,7 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 			m.steerOrder = slices.DeleteFunc(m.steerOrder, func(steerID string) bool { return steerID == id })
 			tookSteer = true
 			m.untrackedTurn = false
+			m.untrackedWasUnsolicited = false
 			if selfSteerText != "" {
 				steerEvents = append(steerEvents, Event{SteerAnswer: &SteerAnswer{Text: selfSteerText}}, Event{UserTaken: selfSteerText})
 			}
@@ -620,6 +653,7 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 					tookSteer = true
 					if !ours {
 						m.untrackedTurn = false
+						m.untrackedWasUnsolicited = false
 					}
 					if text != "" {
 						steerEvents = append(steerEvents, Event{SteerAnswer: &SteerAnswer{Text: text}}, Event{UserTaken: text})
@@ -633,6 +667,10 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 		if recoveredSteer {
 			text := m.recoveredSteers[0]
 			m.recoveredSteers = m.recoveredSteers[1:]
+			// Finalize the superseded prompt's accumulated reply before the
+			// recovered steer's own reply chunks begin, so the two replies do
+			// not concatenate into a single entry.
+			steerEvents = append(m.flushReply(nil), steerEvents...)
 			steerEvents = append(steerEvents, Event{SteerAnswer: &SteerAnswer{Text: text}}, Event{UserTaken: text})
 		}
 		var rateEv *Event
@@ -645,7 +683,7 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 				OutputRate: &wslive.OutputRate{OutputTps: rateCopy, At: now},
 			}}
 		}
-		if len(m.outstanding) > 0 || (reattached && recoveredSteer) || (!ours && !reattached && !m.inTurn) {
+		if len(m.outstanding) > 0 || recoveredSteer || (!ours && !reattached && !m.inTurn) {
 			if td, ok := acpPromptTokenUsage(msg.Result, m.model, time.UnixMilli(now)); ok {
 				if rateEv != nil {
 					rateEv.TokenUsages = []TokenUsageDelta{td}

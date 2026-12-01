@@ -276,7 +276,7 @@ func holdsMessages(inbox string) bool {
 	if err != nil || len(names) > 0 {
 		return true
 	}
-	claims, err := wsinbox.ClaimNames(inbox)
+	claims, err := wsinbox.ClaimNamesWithin(inbox, fileCacheValidationInterval)
 	return err != nil || len(claims) > 0
 }
 

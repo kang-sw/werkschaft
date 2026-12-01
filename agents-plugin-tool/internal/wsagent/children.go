@@ -749,13 +749,16 @@ func (c *conv) steerTaken(text string, quiet bool) {
 					c.inboxMutated(len(s.InboxClaims))
 				}
 			}
-			if !quiet {
-				if len(live) == 0 {
-					live = c.liveFromSteered(s)
-				}
-				if len(live) > 0 {
-					c.applyLive(live)
-				}
+			// A confirmed lead steer deferred its user/wake bubble until
+			// acceptance; because saveSteered above already removed s from
+			// Record.Steered, publishing here runs once even when acceptance
+			// arrives during replay (quiet == true) without duplicating on a
+			// later replay.
+			if len(live) == 0 {
+				live = c.liveFromSteered(s)
+			}
+			if len(live) > 0 {
+				c.applyLive(live)
 			}
 			if len(live) > 0 || len(s.InboxClaims) > 0 {
 				c.changed(quiet)

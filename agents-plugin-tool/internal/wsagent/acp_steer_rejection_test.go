@@ -531,3 +531,421 @@ func TestAgyLeadConsecutiveDashboardAndMailboxSteers(t *testing.T) {
 		}
 	})
 }
+
+// TestAgyLeadFailedSteerWritePreservesFIFOOrder verifies that when S1 is
+// already in flight in c.steered and a second steer S2 hits a synchronous
+// transport write error, both steers are requeued in FIFO order [S1, S2]
+// before stopping the broken process.
+func TestAgyLeadFailedSteerWritePreservesFIFOOrder(t *testing.T) {
+	h, f := newAgyLeadHarness(t)
+	h.startAt("http://127.0.0.1:1")
+	id := h.lead(BackendAgy, LeadOptions{}).ID
+	f.replyID = id
+
+	h.send(id, "turn one")
+	holder1 := h.holder(id)
+	eventually(t, "Turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder1)) == 1 })
+	h.quiesce(id)
+
+	// S1 succeeds in writing and remains unconfirmed in c.steered.
+	_, wantS1 := agySendSteerEntry(t, h, id, wsinbox.Entry{
+		Parts: []string{"first steer message"},
+		Chips: []wsinbox.Chip{{ID: "61", Answer: "a"}},
+	})
+	eventually(t, "S1 prompt written", func() bool { return len(agyPromptIDs(h, holder1)) == 2 })
+	h.quiesce(id)
+
+	// Fail S2's synchronous write to holder1.
+	h.holders.failInputs("", 1)
+	_, wantS2 := agySendSteerEntry(t, h, id, wsinbox.Entry{
+		Parts: []string{"second steer message"},
+		Chips: []wsinbox.Chip{{ID: "62", Answer: "b"}},
+	})
+
+	eventually(t, "replacement holder delivers [S1, S2]", func() bool {
+		holder2 := h.holder(id)
+		return holder2 != "" && holder2 != holder1 && len(agyPromptIDs(h, holder2)) == 1
+	})
+	holder2 := h.holder(id)
+	prompts := agyPromptTexts(h, holder2)
+	if len(prompts) != 1 {
+		t.Fatalf("recovered prompts = %q, want 1", prompts)
+	}
+	i1 := strings.Index(prompts[0], wantS1)
+	i2 := strings.Index(prompts[0], wantS2)
+	if i1 < 0 || i2 < 0 || i1 >= i2 {
+		t.Fatalf("recovered prompt did not preserve [S1, S2] FIFO order: i1=%d i2=%d prompt=%q", i1, i2, prompts[0])
+	}
+	h.holders.out(holder2, `{"jsonrpc":"2.0","id":"`+agyPromptIDs(h, holder2)[0]+`","result":{"stopReason":"end_turn"}}`)
+	h.idle(id)
+}
+
+// TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer verifies that when a
+// steer sent during an active unsolicitedTurn is rejected (-32603), the mapper
+// emits the refusal, restores unsolicitedTurn, and re-arms the quiet wake timer
+// so the turn closes cleanly instead of stranding open indefinitely.
+func TestAcpMapperUnsolicitedTurnSteerRefusalRearmsWakeTimer(t *testing.T) {
+	const quiet = 40 * time.Millisecond
+	restoreIdle := agyWakeIdleQuiet
+	agyWakeIdleQuiet = quiet
+	t.Cleanup(func() { agyWakeIdleQuiet = restoreIdle })
+
+	m := newAgyMapper("s")
+	p := &agyProcess{streamProcess: newStreamProcess(m, agyProtocol{}), m: m}
+	m.setWakeClose(p.closeUnsolicitedTurn)
+	t.Cleanup(m.stopWakeTimer)
+
+	// Start an unsolicited turn with no outstanding daemon prompt.
+	p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"unsolicited wakeup"}}}}`), 1, false)
+	// Drain initial TurnStart / Live events.
+	deadline := time.After(2 * time.Second)
+	sawStart := false
+	for !sawStart {
+		select {
+		case ev := <-p.events:
+			if ev.TurnStart {
+				sawStart = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for unsolicited TurnStart")
+		}
+	}
+
+	// Steer during the unsolicited turn, then reject the steer with -32603.
+	m.promptSentSteer("ws-p-e-2", "board answer during unsolicited")
+	p.feed([]byte(`{"jsonrpc":"2.0","id":"ws-p-e-2","error":{"code":-32603,"message":"waiting for a permission or question answer"}}`), 2, false)
+
+	var sawRefusal, sawTurnEnd bool
+	waitDeadline := time.After(2 * time.Second)
+	for !sawRefusal || !sawTurnEnd {
+		select {
+		case ev := <-p.events:
+			if ev.SteerAnswer != nil && strings.Contains(ev.SteerAnswer.Refusal, "waiting for a permission") && ev.SteerAnswer.Text == "board answer during unsolicited" {
+				sawRefusal = true
+			}
+			if ev.TurnEnd {
+				sawTurnEnd = true
+			}
+		case <-waitDeadline:
+			t.Fatalf("timed out waiting for refusal (%v) and unsolicited TurnEnd (%v)", sawRefusal, sawTurnEnd)
+		}
+	}
+}
+
+// TestAgyLeadReattachWithInFlightSteered covers the three hosted-lead reattach
+// cases when rec.Steered holds an unconfirmed dashboard steer across a daemon
+// restart:
+//  1. the steer's -32603 refusal arrives after reattach -> refused & requeued
+//     without ending the active turn or letting P1's end_turn falsely accept it;
+//  2. the turn already ended offline without accepting the steer -> replayDone
+//     unsteers and kicks Turn 2 immediately instead of stranding rec.Steered;
+//  3. the steer was accepted while offline (replayed quiet == true) -> claim
+//     is acknowledged and the deferred user bubble is written to the ring once.
+func TestAgyLeadReattachWithInFlightSteered(t *testing.T) {
+	t.Run("steer rejected after reattach is requeued cleanly", func(t *testing.T) {
+		h, f := newAgyLeadHarness(t)
+		h.startAt("http://127.0.0.1:1")
+		id := h.lead(BackendAgy, LeadOptions{}).ID
+		f.replyID = id
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
+
+		h.send(id, "turn one")
+		holder := h.holder(id)
+		eventually(t, "Turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
+		// Emit an update so Turn 1 has content in the holder ring.
+		h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working..."}}}}`)
+		h.quiesce(id)
+
+		claimName, wantText := agySendSteerEntry(t, h, id, wsinbox.Entry{
+			Parts: []string{"answers"},
+			Chips: []wsinbox.Chip{{ID: "51", Answer: "a"}},
+		})
+		eventually(t, "steer prompt written", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+		h.quiesce(id)
+		ids := agyPromptIDs(h, holder)
+
+		// Restart daemon while P1 and unconfirmed S1 are both in flight.
+		h.runner.Close()
+		h.holders.restart()
+		h.startAt("http://127.0.0.1:1")
+		h.quiesce(id)
+
+		// After reattach, S1 is rejected with -32603 while P1 is still active.
+		h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+ids[1]+`","error":{"code":-32603,"message":"waiting for a permission or question answer"}}`)
+		eventually(t, "reattached steer requeued on refusal", func() bool { return len(h.record(id).Queued) == 1 })
+		h.quiesce(id)
+
+		// Turn 1 must still be running and claim must still be in runner-claims/.
+		if st := h.state(id); st.Status != StatusRunning {
+			t.Fatalf("status after reattached steer refusal = %q, want %q", st.Status, StatusRunning)
+		}
+		if claims, err := wsinbox.ClaimNames(inbox); err != nil || !slices.Equal(claims, []string{claimName}) {
+			t.Fatalf("claims after reattached steer refusal = %v (%v), want [%s]", claims, err, claimName)
+		}
+
+		// P1 finishes cleanly -> must NOT falsely accept S1; Turn 2 delivers S1.
+		h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+ids[0]+`","result":{"stopReason":"end_turn"}}`)
+		eventually(t, "Turn 2 delivers requeued steer after reattach", func() bool { return len(agyPromptIDs(h, holder)) == 3 })
+		h.quiesce(id)
+
+		prompts := agyPromptTexts(h, holder)
+		if !strings.Contains(prompts[2], wantText) {
+			t.Fatalf("Turn 2 prompt = %q, want %q", prompts[2], wantText)
+		}
+		if claims, err := wsinbox.ClaimNames(inbox); err != nil || len(claims) != 0 {
+			t.Fatalf("claims after Turn 2 = %v (%v), want empty", claims, err)
+		}
+		ids = agyPromptIDs(h, holder)
+		h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+ids[2]+`","result":{"stopReason":"end_turn"}}`)
+		h.idle(id)
+		if got := ringTexts(h.ring(id), wslive.RingUser); len(got) != 2 {
+			t.Fatalf("ring user bubbles = %d (%q), want 2", len(got), got)
+		}
+	})
+
+	t.Run("turn ended offline without steer acceptance unsteers on replayDone", func(t *testing.T) {
+		h, f := newAgyLeadHarness(t)
+		h.startAt("http://127.0.0.1:1")
+		id := h.lead(BackendAgy, LeadOptions{}).ID
+		f.replyID = id
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
+
+		h.send(id, "turn one")
+		holder := h.holder(id)
+		eventually(t, "Turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
+		h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working..."}}}}`)
+		h.quiesce(id)
+
+		_, wantText := agySendSteerEntry(t, h, id, wsinbox.Entry{
+			Parts: []string{"answers"},
+			Chips: []wsinbox.Chip{{ID: "52", Answer: "b"}},
+		})
+		eventually(t, "steer prompt written", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+		h.quiesce(id)
+		ids := agyPromptIDs(h, holder)
+
+		// Stop the daemon, finish Turn 1 offline with S1 refused + P1 ended,
+		// then start a fresh daemon.
+		h.runner.Close()
+		h.holders.restart()
+		h.holders.out(holder,
+			`{"jsonrpc":"2.0","id":"`+ids[1]+`","error":{"code":-32603,"message":"waiting for a permission or question answer"}}`,
+			`{"jsonrpc":"2.0","id":"`+ids[0]+`","result":{"stopReason":"end_turn"}}`,
+		)
+		h.startAt("http://127.0.0.1:1")
+
+		// replayDone sees !c.turn, unsteers/kicks immediately, and delivers Turn 2.
+		eventually(t, "Turn 2 delivers steer after offline turn end", func() bool { return len(agyPromptIDs(h, holder)) == 3 })
+		h.quiesce(id)
+		prompts := agyPromptTexts(h, holder)
+		if !strings.Contains(prompts[2], wantText) {
+			t.Fatalf("Turn 2 prompt = %q, want %q", prompts[2], wantText)
+		}
+		if claims, err := wsinbox.ClaimNames(inbox); err != nil || len(claims) != 0 {
+			t.Fatalf("claims after Turn 2 = %v (%v), want empty", claims, err)
+		}
+		ids = agyPromptIDs(h, holder)
+		h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+ids[2]+`","result":{"stopReason":"end_turn"}}`)
+		h.idle(id)
+		if got := ringTexts(h.ring(id), wslive.RingUser); len(got) != 2 {
+			t.Fatalf("ring user bubbles = %d (%q), want 2", len(got), got)
+		}
+	})
+
+	t.Run("steer accepted during offline replay publishes deferred user bubble once", func(t *testing.T) {
+		h, f := newAgyLeadHarness(t)
+		h.startAt("http://127.0.0.1:1")
+		id := h.lead(BackendAgy, LeadOptions{}).ID
+		f.replyID = id
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
+
+		h.send(id, "turn one")
+		holder := h.holder(id)
+		eventually(t, "Turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
+		h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working..."}}}}`)
+		h.quiesce(id)
+
+		_, wantText := agySendSteerEntry(t, h, id, wsinbox.Entry{
+			Parts: []string{"answers"},
+			Chips: []wsinbox.Chip{{ID: "53", Answer: "c"}},
+		})
+		eventually(t, "steer prompt written", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+		h.quiesce(id)
+		ids := agyPromptIDs(h, holder)
+
+		// Stop the daemon; while offline, ACP accepts S1 (P1 responds end_turn)
+		// and finishes S1 (S1 responds end_turn).
+		h.runner.Close()
+		h.holders.restart()
+		h.holders.out(holder,
+			`{"jsonrpc":"2.0","id":"`+ids[0]+`","result":{"stopReason":"end_turn"}}`,
+			`{"jsonrpc":"2.0","id":"`+ids[1]+`","result":{"stopReason":"end_turn"}}`,
+		)
+		h.startAt("http://127.0.0.1:1")
+		eventually(t, "replay completes and settles", func() bool {
+			c := h.runner.conv(id)
+			if c == nil {
+				return false
+			}
+			replaying := true
+			c.do(func() { replaying = c.replaying })
+			return !replaying && h.state(id).Status == StatusIdle
+		})
+		h.quiesce(id)
+
+		if claims, err := wsinbox.ClaimNames(inbox); err != nil || len(claims) != 0 {
+			t.Fatalf("claims after replayed acceptance = %v (%v), want empty", claims, err)
+		}
+		if drained, err := wsinbox.Drained(inbox); err != nil || len(drained) != 2 {
+			t.Fatalf("drained after replayed acceptance = %d (%v), want 2", len(drained), err)
+		}
+		if rec := h.record(id); len(rec.Steered) != 0 || len(rec.Queued) != 0 {
+			t.Fatalf("leftover steered/queued after replayed acceptance: steered=%+v queued=%+v", rec.Steered, rec.Queued)
+		}
+		got := ringTexts(h.ring(id), wslive.RingUser)
+		if len(got) != 2 || got[1] != wantText {
+			t.Fatalf("ring user bubbles after replayed acceptance = %q, want 2 with second %q", got, wantText)
+		}
+		// Must not re-send Turn 2 since S1 was accepted.
+		if n := len(agyPromptIDs(h, holder)); n != 2 {
+			t.Fatalf("prompt count after replayed acceptance = %d, want 2", n)
+		}
+	})
+
+	t.Run("unanswered rec.Steered when turn already idle unsteers at replayDone", func(t *testing.T) {
+		h, f := newAgyLeadHarness(t)
+		h.startAt("http://127.0.0.1:1")
+		id := h.lead(BackendAgy, LeadOptions{}).ID
+		f.replyID = id
+		inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
+
+		h.send(id, "turn one")
+		holder := h.holder(id)
+		eventually(t, "Turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
+		h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+agyPromptIDs(h, holder)[0]+`","result":{"stopReason":"end_turn"}}`)
+		h.idle(id)
+
+		// Emulate a turn that already ended before replay with a persisted
+		// rec.Steered entry (e.g. crash between saveSteered and st.Steer write):
+		// replayDone finishes with !c.turn and len(c.steered) == 1, so it must
+		// unsteer and kick Turn 2 immediately instead of stranding rec.Steered.
+		h.runner.Close()
+		h.holders.restart()
+		now := time.Now()
+		extraEntry := wsinbox.Entry{
+			Parts:  []string{"stranded pre-write steer"},
+			Chips:  []wsinbox.Chip{{ID: "55", Answer: "e", SentAt: now.UnixMilli()}},
+			SentAt: now.UnixMilli(),
+			Steer:  true,
+		}
+		wantExtra := strings.TrimSpace(extraEntry.Text())
+		if _, _, err := wsinbox.Send(inbox, extraEntry, now); err != nil {
+			t.Fatal(err)
+		}
+		held, err := wsinbox.Held(inbox)
+		if err != nil || len(held) != 1 {
+			t.Fatalf("held = %d (%v), want 1", len(held), err)
+		}
+		claimed, err := wsinbox.ClaimInputs(inbox, held)
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("ClaimInputs = %d (%v), want 1", len(claimed), err)
+		}
+		h.editRecord(id, func(m map[string]any) {
+			m["steered"] = []any{map[string]any{
+				"text":         wantExtra,
+				"seq":          1,
+				"inbox_claims": []any{claimed[0].Name},
+				"queued": []any{map[string]any{
+					"text":         wantExtra,
+					"user":         true,
+					"inbox_claims": []any{claimed[0].Name},
+				}},
+			}}
+		})
+		h.startAt("http://127.0.0.1:1")
+
+		// replayDone sees !c.turn, unsteers rec.Steered -> rec.Queued, and starts Turn 2.
+		eventually(t, "Turn 2 delivers unsteered entry after replayDone", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+		h.quiesce(id)
+		prompts := agyPromptTexts(h, holder)
+		if !strings.Contains(prompts[1], wantExtra) {
+			t.Fatalf("Turn 2 prompt = %q, want %q", prompts[1], wantExtra)
+		}
+		if claims, err := wsinbox.ClaimNames(inbox); err != nil || len(claims) != 0 {
+			t.Fatalf("claims after Turn 2 = %v (%v), want empty", claims, err)
+		}
+		ids := agyPromptIDs(h, holder)
+		h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+ids[1]+`","result":{"stopReason":"end_turn"}}`)
+		h.idle(id)
+	})
+}
+
+// TestAgyLeadOrphanClaimSurvivesDeferredStart verifies that an orphan staged
+// claim in runner-claims/ is not dropped if kickInput returns early before
+// startProcess/persistence (e.g. while the first holder scan is still pending).
+func TestAgyLeadOrphanClaimSurvivesDeferredStart(t *testing.T) {
+	h, f := newAgyLeadHarness(t)
+	h.startAt("http://127.0.0.1:1")
+	id := h.lead(BackendAgy, LeadOptions{}).ID
+	f.replyID = id
+	inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
+
+	// Run Turn 1 so rec.HolderID is populated, then finish Turn 1.
+	h.send(id, "turn one")
+	holder1 := h.holder(id)
+	eventually(t, "Turn 1 prompt", func() bool { return len(agyPromptIDs(h, holder1)) == 1 })
+	h.holders.out(holder1, `{"jsonrpc":"2.0","id":"`+agyPromptIDs(h, holder1)[0]+`","result":{"stopReason":"end_turn"}}`)
+	h.idle(id)
+
+	// Stop daemon, vanish holder1, and plant an orphan staged claim in runner-claims/.
+	h.runner.Close()
+	h.holders.vanish(holder1)
+	now := time.Now()
+	orphanEntry := wsinbox.Entry{
+		Parts:  []string{"orphan after crash"},
+		Chips:  []wsinbox.Chip{{ID: "91", Answer: "a", SentAt: now.UnixMilli()}},
+		SentAt: now.UnixMilli(),
+		Steer:  true,
+	}
+	wantText := strings.TrimSpace(orphanEntry.Text())
+	if _, _, err := wsinbox.Send(inbox, orphanEntry, now); err != nil {
+		t.Fatal(err)
+	}
+	held, err := wsinbox.Held(inbox)
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held before orphan claim = %d (%v), want 1", len(held), err)
+	}
+	if claimed, err := wsinbox.ClaimInputs(inbox, held); err != nil || len(claimed) != 1 {
+		t.Fatalf("ClaimInputs = %d (%v), want 1", len(claimed), err)
+	}
+
+	// Gate the restarted daemon's initial holder scan so kickInput returns early
+	// at !c.r.scanDone() before persisting the orphan claim.
+	entered, release := h.gateScan()
+	h.startAt("http://127.0.0.1:1")
+	<-entered
+	h.runner.InboxChanged(id)
+	h.quiesce(id)
+
+	// Orphan claim must still be in runner-claims/ (deferred, not forgotten).
+	if claims, err := wsinbox.ClaimNames(inbox); err != nil || len(claims) != 1 {
+		t.Fatalf("orphan claims while scan gated = %v (%v), want 1", claims, err)
+	}
+
+	// Release scan -> runner starts holder2 and delivers the orphan claim.
+	release()
+	eventually(t, "holder2 starts and delivers orphan claim", func() bool {
+		holder2 := h.holder(id)
+		return holder2 != "" && holder2 != holder1 && len(agyPromptIDs(h, holder2)) == 1
+	})
+	holder2 := h.holder(id)
+	prompts := agyPromptTexts(h, holder2)
+	if len(prompts) != 1 || !strings.Contains(prompts[0], wantText) {
+		t.Fatalf("holder2 prompt = %q, want orphan text %q", prompts, wantText)
+	}
+	if claims, err := wsinbox.ClaimNames(inbox); err != nil || len(claims) != 0 {
+		t.Fatalf("claims after orphan delivery = %v (%v), want empty", claims, err)
+	}
+	h.holders.out(holder2, `{"jsonrpc":"2.0","id":"`+agyPromptIDs(h, holder2)[0]+`","result":{"stopReason":"end_turn"}}`)
+	h.idle(id)
+}

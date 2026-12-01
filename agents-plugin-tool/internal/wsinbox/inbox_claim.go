@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -22,6 +23,9 @@ const (
 const cronClaimField = "runnerCronClaim"
 
 func claimDir(dir string) string { return filepath.Join(dir, "runner-claims") }
+
+// ClaimDir returns the staging directory for runner claims under inbox dir.
+func ClaimDir(dir string) string { return claimDir(dir) }
 
 // VisitTurnInputPaths visits held and claimed inputs a durable runner can
 // restore, without opening their contents.
@@ -46,7 +50,13 @@ func VisitTurnInputPaths(dir string, visit func(string) error) error {
 // ClaimNames returns the staged entry names under runner-claims/, oldest first.
 // A missing staging directory holds none.
 func ClaimNames(dir string) ([]string, error) {
-	return Names(claimDir(dir))
+	return ClaimNamesWithin(dir, 0)
+}
+
+// ClaimNamesWithin is ClaimNames with an opt-in fallback revalidation window
+// maxAge (see NamesWithin).
+func ClaimNamesWithin(dir string, maxAge time.Duration) ([]string, error) {
+	return NamesWithin(claimDir(dir), maxAge)
 }
 
 // DiscardClaims drops staging for a closed conversation. The runner must
@@ -61,9 +71,17 @@ func DiscardClaims(dir string) error {
 // commit their input queue. The private queue record lists the names from
 // its last committed claim, which are already represented in that queue.
 func PendingClaims(dir string, committed []string) ([]Record, error) {
+	return PendingClaimsWithin(dir, 0, committed)
+}
+
+// PendingClaimsWithin is PendingClaims with an opt-in fallback revalidation
+// window maxAge (see NamesWithin). When no claims are staged (steady state), it
+// returns nil without statting disk within maxAge; when non-empty, it reads the
+// returned names directly without a second directory stat.
+func PendingClaimsWithin(dir string, maxAge time.Duration, committed []string) ([]Record, error) {
 	claims := claimDir(dir)
-	names, err := Names(claims)
-	if err != nil {
+	names, err := NamesWithin(claims, maxAge)
+	if err != nil || len(names) == 0 {
 		return nil, err
 	}
 	var records []Record

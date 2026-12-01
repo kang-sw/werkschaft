@@ -277,6 +277,7 @@ func (c *conv) replayDone(lost bool) {
 		return
 	}
 	if !c.turn {
+		c.unsteer()
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()
