@@ -45,7 +45,8 @@ type pageReader struct {
 	// agents supplies in-memory hosted/child settings metadata when present.
 	agents AgentHost
 	// cardBound reports subordinate card-bound sessions whose Record.Parent is nil.
-	cardBound func(replyID string) bool
+	cardBound     func(replyID string) bool
+	answerThrough func(string) int64
 }
 
 func (r pageReader) clock() time.Time {
@@ -338,7 +339,11 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			}
 		}
 		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
-		in.Drained, in.Claimed = queuedInboxMarks(in.Drained, in.Claimed, queuedInboxState(r.agents, replyID))
+		var through int64
+		if r.answerThrough != nil {
+			through = r.answerThrough(replyID)
+		}
+		in.Drained, in.Claimed = queuedInboxMarks(in.Drained, in.Claimed, queuedInboxState(r.agents, replyID), through)
 		in.AttachDir = wsinbox.AttachmentsDir(inbox)
 		lookup := r.lookup()
 		in.Lookup = sessionLookup{
@@ -510,7 +515,7 @@ func (r pageReader) indexView() IndexView {
 }
 
 func (d *Daemon) pages() pageReader {
-	return pageReader{dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses}
+	return pageReader{dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.
@@ -518,4 +523,12 @@ func (d *Daemon) pagesIn(lang string) pageReader {
 	r := d.pages()
 	r.lang = lang
 	return r
+}
+
+// cachedAnswerThrough reads only the daemon's memory mirror. Readers without
+// that mirror conservatively hide ambiguous marks rather than touching disk.
+func (d *Daemon) cachedAnswerThrough(id string) int64 {
+	d.inboxMu.Lock()
+	defer d.inboxMu.Unlock()
+	return d.ackChecks[id].Through
 }

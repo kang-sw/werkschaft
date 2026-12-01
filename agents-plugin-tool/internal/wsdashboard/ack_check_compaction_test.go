@@ -38,7 +38,7 @@ func TestAckCompactionWaitsForQueuedAnswer(t *testing.T) {
 	}
 	// The commit gate must independently reject a queue appearing after read.
 	s, _ := f.d.index.Session(ackID)
-	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(f.d.agents, ackID))
+	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, QueuedInboxState{})
 	if got := f.record(ackID).Through; got != 1 {
 		t.Fatalf("commit advanced through %d", got)
 	}
@@ -70,9 +70,11 @@ func TestSentMarkQueuedAnswerRemainsHeld(t *testing.T) {
 func TestQueuedInboxFileOperations(t *testing.T) {
 	rec := wsinbox.Record{Entry: wsinbox.Entry{Parts: []string{"<wb:answers>yes</wb:answers>"}}}
 	host := &queuedAnswerHost{state: QueuedInboxState{HasQueued: true, IDs: []string{rec.ID()}}}
+	d := &Daemon{ackChecks: map[string]ackCheckRecord{ackID: {Through: 20}}}
 	before := wsstate.FileIOCounters()["file_io_total"]
 	state := queuedInboxState(host, ackID)
-	queuedInboxMarks([]wsinbox.Record{rec}, nil, state)
+	queuedInboxMarks([]wsinbox.Record{rec}, nil, state, d.cachedAnswerThrough(ackID))
+	queuedInboxMarks([]wsinbox.Record{rec}, nil, QueuedInboxState{Draining: true}, d.cachedAnswerThrough(ackID))
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
 		t.Fatalf("queued gate/projection made %d file operations", delta)
 	}
@@ -115,7 +117,7 @@ func TestAckQueuedDrainTransitionCannotAdvance(t *testing.T) {
 		host.state = state
 		host.mu.Unlock()
 		f.d.checkAnswers(ackID)
-		f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(f.d.agents, ackID))
+		f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, QueuedInboxState{})
 		if f.record(ackID).Through != 1 {
 			t.Fatalf("advanced during transition: %+v", state)
 		}
@@ -184,5 +186,22 @@ func TestAckQueuedEpochRejectsCompletedInterveningDrain(t *testing.T) {
 	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(host, ackID))
 	if f.record(ackID).Through != start {
 		t.Fatal("stable epoch did not commit")
+	}
+}
+
+func TestQueuedInboxAmbiguousHistory(t *testing.T) {
+	old := wsinbox.Record{Name: "old.json", Entry: wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "01", Answer: "yes", SentAt: 10}}}}
+	recent := old
+	recent.Name = "recent.json"
+	recent.Entry.Chips = []wsinbox.Chip{{ID: "02", Answer: "yes", SentAt: 20}}
+	for _, state := range []QueuedInboxState{{Draining: true}, {HasQueued: true}, {Draining: true, IDs: []string{old.ID()}}} {
+		delivered, held := queuedInboxMarks([]wsinbox.Record{old, recent}, nil, state, 20)
+		if len(state.IDs) == 0 {
+			if len(delivered) != 1 || delivered[0].ID() != old.ID() || len(held) != 0 {
+				t.Fatalf("history: %v %v", delivered, held)
+			}
+		} else if len(delivered) != 0 || len(held) != 1 {
+			t.Fatalf("exact pending ID lost: %v %v", delivered, held)
+		}
 	}
 }

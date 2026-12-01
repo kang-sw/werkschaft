@@ -777,41 +777,10 @@ func (c *conv) kickInput() {
 			return
 		}
 	}
-	if c.proc == nil && !durable {
-		// Re-ensure a process when the pre-drain boundary command peek was
-		// superseded by a concurrent cancel or non-boundary input.
-		if err := c.startProcess(); err != nil {
-			if rotationPending(err) != nil {
-				// This boundary was superseded after the drain. Retain every
-				// claimed input for the successful replacement's normal kick.
-				c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
-				if len(orphanClaims) > 0 {
-					c.checkedOrphanClaims = true
-				}
-				c.holdPendingProcessStart(err)
-				return
-			}
-			if errors.Is(err, errExecNotBound) {
-				// Held: BindExecJobs signals the inbox and the kick retries.
-				return
-			}
-			var refused *admissionRefusal
-			if errors.As(err, &refused) {
-				c.refuseStart(refused)
-				if dead := c.r.deadBindingRefusal(c.record(), refused.checkout); dead != nil {
-					c.closeDeadAfterRefusal(dead)
-				}
-				return
-			}
-			c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), false })
-			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
-			c.live.writeSnapshot()
-			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
-			return
-		}
-		c.setStatus(func() { c.wakeRefused = false })
+	if !c.prepareDrainedInput(durable, queue, orphanClaims) {
+		return
 	}
+
 	if cmd != nil {
 		mail, reports = nil, nil
 	}
@@ -835,6 +804,7 @@ func (c *conv) kickInput() {
 	sentAt := c.r.opts.Now()
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
+
 	if !durable && len(recs) > 0 {
 		// Keep drained input recoverable until the send succeeds.
 		c.update(func(rec *Record) { rec.Queued = queue })
@@ -842,6 +812,7 @@ func (c *conv) kickInput() {
 			c.checkedOrphanClaims = true
 		}
 	}
+
 	// The turn reaches the page only once its send went through: a failed
 	// send leaves no user entry or turn line of its own (its error shows),
 	// so its retry shows the message once. The process's events for the
