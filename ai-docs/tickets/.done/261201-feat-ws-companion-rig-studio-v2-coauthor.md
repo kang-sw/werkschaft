@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 83492d52066769b4
 sage-review-completeness-reviewed: 83492d52066769b4
+completed: 2026-12-02
 ---
 
 # Rig Studio v2 File-First Agent Co-Authoring & Per-Parameter Numeric Fine-Tuning UI
@@ -26,6 +27,7 @@ This ticket delivers Child #2 of `261201-epic-ws-companion-clip-v2-animation-sys
 
 ## Decisions
 
+- **Codex read boundary (`(1908)`, lead-confirmed)**: Refuse Codex Studio: shell-off removes its file-read surface and convention-only MCP supplies none. Admit Claude/Agy; do not widen tools. Supersedes Codex alternatives above.
 - **Dedicated Studio hosted agent session & narrow pack-scoped security profile (`(1870)=a`, `(1888)`, `(1890)=a`, T0)**:
   - Rig Studio spawns/reuses a dedicated hosted lead session scoped to the active local pack directory (`~/.ws/companions/<pack-id>/`, non-Git `plain` mode) using the existing `wsagent.Record` fields (`Root` set directly to the local pack directory so `Record.Cwd` stays empty like other daemon-started companion sessions, `CompanionRole: "rig-studio"`, `CompanionSystemPrompt`) with zero persisted session-schema changes (`(1888)`, technical: `MintCompanionLead` accepts any plain directory as `Root` per `internal/mcp/agent_keys.go#L123-L136` and `record.go#L69-L72`, avoiding unnecessary `LeadOptions.Cwd` plumbing unless a path constraint surfaces; rejected: plumbing a duplicate `LeadOptions.Cwd` when `Root` already scopes native `read`/`edit`/`write` tools to the pack folder).
   - **Narrow pack-scoped security & tool-permission contract (`(1890)=a`)**:
@@ -209,6 +211,10 @@ Implement the T0 Go backend surface and embedded documentation needed for file-f
      - Reload the pack store snapshot on **both** success and validation failure (so `pack.info.Rev` covers rejected-file digests and subsequent `If-Match` `PUT` / `Ctrl+Z` revert never sticks on 409): emit `clip-v2-updated` on success, or emit `clip-v2-error` (carrying the refreshed `etag`) + record `last_validation_error` in the in-memory Studio context on failure.
 - **Verification**: Go unit and HTTP/SSE route tests covering `ws-companion-anim-clip` convention lookup, `fork-local`, `clips-v2/unpack` (including `overwrite: false`/`true`, `motion`>`pose`>`hand`>`fx` built-in `nod`/`point` collisions, v1 collision skipping, `std:motion/laptop_work` sentinel-key skipping per `(1895)`, `companionActionsMax = 64` cap skipping per `(1896)`, and `pack.json` `clips_v2.actions` registration with `expose: false`), `CompanionRoleRigStudio` gates (`MintCompanionLead`/`EnsureCompanionLead`, `companionMarkerAllowsTool` allowing only `ws/convention.read`, approval-gated launch-mode pinning per `(1897)`, and `companionApprovalAllows` allowing pack-scoped read/search/edit/write while refusing shell and out-of-pack paths across harnesses), `studio/session` (T0 `Record` round-trip, `Root`, `CompanionRole`), `studio/context` ambient injection, zero-polling agent-write -> `validateCompanionClipV2` (agents-plugin-tool/internal/wsdashboard/companion_pack_clips_v2.go#L22-L25) -> auto-cataloging new agent-written clips with `expose: false` (and v1-collision, sentinel-key, and 64-cap rejections) -> SSE `clip-v2-updated` / `clip-v2-error` (including snapshot/etag refresh on failure so repair `PUT` succeeds), and Studio CSP `frame-src 'self'`. Run `GOOS=windows go vet ./...` and targeted `go test`.
 
+### Result (95929f4e1) - 2026-12-02
+
+Landed T0 sessions/gates, convention, fork/unpack, RAM ambient and validation/SSE. Build, Windows vet, focused Go/race47 and wsdoc passed. Lite review a4aa63a5 Important fixed in 8b40cea85; event ordering fixed in 95929f4e1. Agy universal read/search confinement remains unverified. No schema/dependency change.
+
 ### Phase 2: Rig Studio v2 Co-Authoring UI, Numeric Fine-Tuning Chips, Gizmo Offset Patching & Real-VRM E2E
 
 Build the Rig Studio v2 frontend co-authoring experience matching `ai-docs/assets/mockups/261201/rig-studio-v2-coauthor/index.html` on top of Phase 1's landed backend APIs (pending 261201-feat-ws-companion-rig-studio-v2-coauthor#phase1):
@@ -232,3 +238,7 @@ Build the Rig Studio v2 frontend co-authoring experience matching `ai-docs/asset
 - **Verification**:
   - Frontend TypeScript build + Node unit tests for `clip/v2` AST numeric-chip extraction/patching (S-expr preservation, `opts.offset` non-destructive gizmo patch on `ik`/`prop`/`hips`, read-only anchor `look`/`pole` vs draggable `rel`/literal `look`/`pole` per `(1892)=a`), Undo/Redo across agent SSE reloads and concurrent active-turn saves (`(1889)`), `&studio=1` pre-send flush/abort-on-error handshake (`(1883)`), `clip-v2-error` etag refresh (`(1886)`), and ambient payload serialization.
   - Playwright headless Chromium E2E against a real running daemon and real VRM 0.x & VRM 1.0 avatars covering: official pack fork-to-local, `std:` unpack (confirming `expose: false` default in catalog), `phone_check` numeric chip scrubbing + Undo/Redo, Studio-agent clip write + daemon hook trigger -> zero-polling SSE hot-reload preserving `playhead_s` + `clip-v2-error` banner (`(1884)`), embedded chat iframe load without CSP violations, and side-by-side capture comparison against `ai-docs/assets/mockups/261201/rig-studio-v2-coauthor/index.html` at both `1440px` and `1280px`.
+
+### Result (95929f4e1) - 2026-12-02
+
+Landed responsive coauthoring, AST chips/gizmos, history/SSE and pre-send flush. Strict frontend194, build7, VM26, event/race4, i18n22 and real VRM0/1 coauthor E2E passed; legacy E2E passed at909f00cac. Broad run initially failed namespace/load-sensitive tests and unused Saved key; isolated reruns and restored-toast checks passed. Compared /tmp/rig-studio-review-ui-qa/actual-{1440,1280-split,1280-tabs}.png vs /tmp/rig-studio-v2-qa/reference-{1440,1280-split,1280-tabs}.png: mismatch (headers, controls, timeline, source footer, narrow fold); responsive structure matches. No re-review under lite policy.
