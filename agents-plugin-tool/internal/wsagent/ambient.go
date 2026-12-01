@@ -83,7 +83,8 @@ func (c *conv) refreshAmbient() {
 }
 
 // turnInput composes model-only turn input. Compaction notes go first, then
-// the passive receipts of dashboard-run commands, and ambient stays last. Both are kept out of dashboard and history user text.
+// passive dashboard receipts and board notices, then the turn body; ambient
+// stays last. These additions stay out of dashboard and history user text.
 //
 // whiteboard is the whiteboard-only state the turn's entries leave; a lead in
 // the sticky whiteboard-only state (Record.WhiteboardOnly) gets the directive
@@ -99,7 +100,7 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 		c.passive.dropStaleAdvisory(rev, ok)
 	}
 	if block, took := c.passive.render(c.openGen()); block != "" {
-		// Passive receipts of dashboard-run commands ride this send; they are
+		// Passive receipts and board notices ride this send; they are
 		// acknowledged only once the send is accepted (passiveTook).
 		c.passiveTook = took
 		if strings.TrimSpace(text) == "" {
