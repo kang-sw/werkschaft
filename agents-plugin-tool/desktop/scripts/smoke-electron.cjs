@@ -173,6 +173,11 @@ async function stopPid(pid, label, report, graceMs = 10000) {
   report.stopped.push({ label, pid, gone: !aliveP(pid) });
 }
 
+// An endpoint is trusted on Windows only under this run's fresh cache.
+function isolatedDaemonCache(base, cache) {
+  return !!base && !!cache && path.resolve(cache) === path.join(path.resolve(base), 'cache');
+}
+
 async function runApp(options) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-smoke-')));
   const report = { base, ok: false, mode: null, checks: {}, notes: [], stopped: [], leftovers: [] };
@@ -269,7 +274,7 @@ async function runApp(options) {
     for (const pid of [...owned].reverse()) if (pid !== child.pid) await stopPid(pid, 'electron-child', report, 3000);
     if (Number.isInteger(daemonPid) && daemonPid > 0) {
       const row = processTable().find((p) => p.pid === daemonPid);
-      if (process.platform === 'win32' || row && row.command.includes(base) || row && options.daemonRoot && row.command.includes(path.resolve(options.daemonRoot))) {
+      if ((process.platform === 'win32' && isolatedDaemonCache(base, env.WS_CACHE_HOME)) || row && row.command.includes(base) || row && options.daemonRoot && row.command.includes(path.resolve(options.daemonRoot))) {
         report.daemonPid = daemonPid;
         await stopPid(daemonPid, 'daemon', report, 15000);
       } else if (row) report.notes.push(`endpoint PID ${daemonPid} is not this run's daemon; left alone`);
@@ -335,4 +340,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run };
+module.exports = { run, isolatedDaemonCache };

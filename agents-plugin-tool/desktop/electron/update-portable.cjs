@@ -84,8 +84,18 @@ try {
   $failure = $_ | Out-String
   try {
     if ($installed) {
-      foreach ($name in $retained) { [IO.Directory]::Move((Join-Path $p.target $name), (Join-Path $p.backup $name)) }
-      [IO.Directory]::Move($p.target, $p.staged)
+      # Keep retained data in the live target until its lock has cleared.
+      $deadline = [DateTime]::UtcNow.AddSeconds($p.waitSeconds)
+      while ($true) {
+        try {
+          [IO.Directory]::Move($p.target, $p.staged)
+          break
+        } catch {
+          if ([DateTime]::UtcNow -ge $deadline) { throw }
+          Start-Sleep -Milliseconds 250
+        }
+      }
+      foreach ($name in $retained) { [IO.Directory]::Move((Join-Path $p.staged $name), (Join-Path $p.backup $name)) }
     }
     if ($movedOld) { [IO.Directory]::Move($p.backup, $p.target) }
     # A parent still running after timeout needs no second instance.
@@ -112,7 +122,15 @@ async function installPortable({ bytes, execPath, selectedData = [], args = [], 
   fs = nodeFs, spawn, waitSeconds = WAIT_SECONDS, cwd = process.cwd() }) {
   if (path.win32.basename(execPath).toLowerCase() !== WINDOWS_EXE) throw new Error('Unknown portable executable');
   env = handoffEnv(env, 'win32', cwd);
-  const target = path.win32.dirname(execPath), retain = retainedRoots(target, [...selectedData, env.WS_CACHE_HOME]), fsp = fs.promises;
+  const fsp = fs.promises;
+  const target = await fsp.realpath(path.win32.dirname(execPath));
+  const locations = await Promise.all([...selectedData, env.WS_CACHE_HOME].filter(Boolean).map(async location => {
+    try { return await fsp.realpath(location); } catch (error) {
+      if (error.code === 'ENOENT') return location;
+      throw error;
+    }
+  }));
+  const retain = retainedRoots(target, locations);
   if (!(await fsp.lstat(target)).isDirectory()) throw new Error('Portable install is not a directory');
   const work = await fsp.mkdtemp(path.win32.join(path.win32.dirname(target), '.Werkschaft.update-'));
   try {

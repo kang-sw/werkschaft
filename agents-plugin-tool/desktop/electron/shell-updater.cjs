@@ -221,7 +221,8 @@ class ShellUpdater extends EventEmitter {
       state.checked = true;
       const outcome = result.outcome;
       const failed = !outcome || ['error', 'incompatible', 'quarantined'].includes(outcome.status);
-      event = { state: failed ? 'error' : 'runtime', runtimeStatus: outcome?.status, version: result.runtime.version, action: label,
+      if (failed && !manual) this.log('Background runtime update check failed: ' + (outcome?.error || outcome?.status || 'no answer'));
+      event = { state: manual ? (failed ? 'error' : 'runtime') : 'phase', runtimeStatus: outcome?.status, version: result.runtime.version, action: label,
         message: failed ? outcome?.error || 'The runtime update could not be downloaded. Retry from Check for Updates.' : undefined };
     } else if (result.ok && result.offer) {
       state.checked = true;
