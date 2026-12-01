@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,20 +38,23 @@ func TestRailHoverUpdatesBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 	})
 	updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		phase := wslive.PhaseThinking
-		if r.URL.Query().Get("idle") == "1" {
-			phase = wslive.PhaseIdle
-		}
+		// Each push changes hover-only evidence: the working turn's start, or
+		// the idle session's last-turn duration. The script waits for its mark.
 		now := time.Now()
+		lead := wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}, TurnStartedAt: now.UnixMilli()}
+		mark := fmt.Sprintf(`data-ms="%d"`, now.UnixMilli())
+		if r.URL.Query().Get("idle") == "1" {
+			lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}, PreviousTurnMs: now.UnixMilli()%1e9 + 1}
+			mark = fmt.Sprintf(`data-span="%d"`, lead.PreviousTurnMs)
+		}
 		writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
-			SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
-			Lead: wslive.Lead{Activity: wslive.Activity{Phase: phase}},
+			SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: lead,
 		})
 		// The fake source does not fingerprint snapshots itself; model the
 		// production source's changed fingerprint to wake the rail stream.
 		f.src.set("livesession", SessionData{HasBoard: true, Fingerprint: now.String(), SnapshotUpdatedAt: now})
 		f.d.Index().Refresh()
-		json.NewEncoder(w).Encode(map[string]int64{"at": now.UnixMilli()})
+		json.NewEncoder(w).Encode(map[string]string{"at": mark})
 	}))
 	defer updates.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

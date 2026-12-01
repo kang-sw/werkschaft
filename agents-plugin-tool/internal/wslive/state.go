@@ -266,10 +266,10 @@ type State struct {
 	pendingWake        bool
 	turnWake           bool
 	previousTurnMs     int64
-	summary        summaryState
-	lastTurnOutput *ModelObservation
-	outputRate     *OutputRate
-	reply          *Reply
+	summary            summaryState
+	lastTurnOutput     *ModelObservation
+	outputRate         *OutputRate
+	reply              *Reply
 	// compactStartedAt is the running compaction's start, 0 when none runs;
 	// compactTrigger is its trigger, which an end without one inherits.
 	compactStartedAt int64
@@ -1008,6 +1008,13 @@ func (st *State) FlushTools() []RingEntry {
 	var res Result
 	st.flushTools(&res)
 	return res.Ring
+}
+
+// ToolGap is a copy of the open tool gap (the finished batches since the last
+// conversation entry) without flushing it; nil when no batch finished in it.
+// Like every State method it runs on the state's owner goroutine.
+func (st *State) ToolGap() *ToolSummary {
+	return st.gap.summary()
 }
 
 // countFinished counts each newly finished batch of list once and returns

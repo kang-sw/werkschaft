@@ -106,6 +106,9 @@ var shippedTierRoleInventory = map[string][2]string{
 	"ticket-fact-populator":        {"review:*", "medium"},
 	"fresh-read-doc-auditor":       {"review:*", "large"},
 	"fresh-reader-audit":           {"review:*", "large"},
+	// The worker supervisor's internal stage roles point at a pinned harness.
+	"worker-supervisor-triage": {"claude.small", "small"},
+	"worker-supervisor-alert":  {"claude.medium", "medium"},
 }
 
 // Every tier-declaring playbook carries its role and default parent, with

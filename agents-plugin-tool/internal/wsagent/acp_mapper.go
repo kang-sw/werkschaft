@@ -42,6 +42,10 @@ type acpMapper struct {
 	// models are the ACP variant ids; model is the current config value.
 	models []string
 	model  string
+	// reported is the model last published as Event.ReportedModel, so an
+	// unchanged report is not re-sent. It is display metadata only: token
+	// attribution reads model, and nothing here touches ObservedModel.
+	reported string
 	// initDemoted and sessionDemoted are the items the initialize answer
 	// and the session's own reports show a mismatched shape for.
 	initDemoted    []CapabilityItem
@@ -365,10 +369,10 @@ func (m *acpMapper) promptDropped(id string) {
 }
 
 // answerFor is the raw request id and option id that answer approval id. A
-// denial is reject_once only: reject_always would make the agent refuse
-// that tool for the rest of the session, past the one request denied. A
-// request without reject_once gets no answer (AnswerApproval:
-// errNoApprovalAnswer) and stays for the user.
+// decision selects only a once option: an always option would persist a
+// one-request decision into later requests or a reused ephemeral session.
+// Without the requested once option, AnswerApproval returns errNoApprovalAnswer
+// and leaves the request pending.
 func (m *acpMapper) answerFor(id string, allow bool) (json.RawMessage, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -378,7 +382,7 @@ func (m *acpMapper) answerFor(id string, allow bool) (json.RawMessage, string, e
 	}
 	kinds := []string{"reject_once"}
 	if allow {
-		kinds = []string{"allow_once", "allow_always"}
+		kinds = []string{"allow_once"}
 	}
 	for _, kind := range kinds {
 		for _, o := range a.options {
@@ -462,7 +466,7 @@ func (m *acpMapper) request(msg acpMessage, replies lineReplies, now int64) []Ev
 		// Ephemeral sessions have no interactive approver: deny immediately so
 		// ACP permission requests never stall until caller Timeout.
 		outcome := map[string]any{"outcome": "cancelled"}
-		for _, kind := range []string{"reject_once", "reject_always"} {
+		for _, kind := range []string{"reject_once"} {
 			found := false
 			for _, o := range p.Options {
 				if o.Kind == kind {
@@ -642,8 +646,22 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 		return m.opened(msg.Result)
 	case acpKindConfig:
 		m.configOptions(msg.Result)
+		return m.reportModel()
 	}
 	return nil
+}
+
+// reportModel publishes the session's ACP-reported current model when it
+// changed to a non-empty id. The event feeds the live host state's display
+// model (wslive.Host.ReportedModel) only; it is never an observed model and
+// never re-attributes usage.
+func (m *acpMapper) reportModel() []Event {
+	model := strings.TrimSpace(m.model)
+	if model == "" || model == m.reported {
+		return nil
+	}
+	m.reported = model
+	return []Event{{ReportedModel: model}}
 }
 
 func acpPromptTokenUsage(result json.RawMessage, model string, at time.Time) (TokenUsageDelta, bool) {

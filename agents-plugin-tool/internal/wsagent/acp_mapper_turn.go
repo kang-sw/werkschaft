@@ -3,6 +3,7 @@ package wsagent
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -110,6 +111,14 @@ func (m *acpMapper) endTurn(msg acpMessage, now int64) []Event {
 	switch {
 	case msg.Error != nil:
 		ev.TurnError = m.d.label() + ": " + msg.Error.Message
+		if isACPAuthError(msg) {
+			// Preserve typed status/data evidence when the human message is generic,
+			// so an in-flight watchdog cancellation cannot retry an auth failure.
+			ev.ModelFailure = fmt.Sprintf("%s: error %d: %s", m.d.label(), msg.Error.Code, msg.Error.Message)
+			if !isAuthFailureText(ev.ModelFailure) {
+				ev.ModelFailure = "authentication failed: " + ev.ModelFailure
+			}
+		}
 	case r.StopReason == "cancelled":
 		ev.TurnReason = wslive.TurnAborted
 	case r.StopReason != "" && r.StopReason != "end_turn":
@@ -262,6 +271,7 @@ func (m *acpMapper) update(params json.RawMessage, replies lineReplies, now int6
 		return []Event{{PermissionMode: u.CurrentModeID}}
 	case "config_option_update":
 		m.configOptions(params2configOptions(params))
+		return m.reportModel()
 	}
 	return nil
 }

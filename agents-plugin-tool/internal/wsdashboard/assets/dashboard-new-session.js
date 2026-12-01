@@ -134,7 +134,7 @@
     err.setAttribute("aria-live", "polite");
     err.hidden = true;
 
-    // Full-width Harness segmented bar + agy terms notice
+    // Full-width Harness segmented bar + agy ACP usage note
     var hsec = el.appendChild(mk("div", "ns-har spsec"));
     hsec.appendChild(mk("div", "ns-lbl", wsT("js.sup.harness")));
     var seg = hsec.appendChild(mk("div", "ns-hs spseg"));

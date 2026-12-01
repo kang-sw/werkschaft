@@ -158,6 +158,9 @@ func declaredPlaybookVariables(s *Server, rsrcRoot fs.FS, name, profile string) 
 	if err != nil {
 		return nil, err
 	}
+	if pb.Meta.Kind == wsrsrc.KindInternal {
+		return nil, wsrsrc.ErrPlaybookNotFound{Name: name}
+	}
 	declared := make(map[string]bool, len(pb.Meta.Variables))
 	for _, variable := range pb.Meta.Variables {
 		declared[variable] = true

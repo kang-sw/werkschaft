@@ -159,6 +159,20 @@ type LifecyclePolicy struct {
 	// slot authenticates via the OS keychain rather than a credential file
 	// inside an isolated slot directory.
 	DefaultSlotUsesKeychain bool
+	// SupervisorIneligible marks a backend the worker supervisor must never
+	// invoke automatically: a Stage 1 or Stage 2 target whose runtime harness
+	// sets it is refused before any EphemeralPool call, whatever tier routing
+	// resolved it to. Zero: eligible.
+	SupervisorIneligible bool
+}
+
+// supervisorIneligible reports whether harness's backend registration (the
+// runner's, else the built-in one) refuses automated supervisor invocation.
+func supervisorIneligible(backends map[string]BackendRegistration, harness string) bool {
+	if reg, ok := backends[harness]; ok {
+		return reg.Lifecycle.SupervisorIneligible
+	}
+	return builtinRegistration(harness).Lifecycle.SupervisorIneligible
 }
 
 // ExecOptIn names an exec-cutover opt-in: the config Key that must say on and

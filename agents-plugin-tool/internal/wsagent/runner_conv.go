@@ -122,6 +122,11 @@ type conv struct {
 	// and rejoin.
 	cutoverInstructed int
 	activeMode        string
+	// reportedModel is the current model an ACP harness last reported
+	// (Event.ReportedModel), published as wslive.Host.ReportedModel for the
+	// dashboard's display fallback. Display only: usage and pricing never
+	// read it, and it never becomes an observed model.
+	reportedModel string
 	// dashboardControlEffective is the running lead process's attach-time
 	// snapshot of Record.DashboardControlAccess; under mu.
 	dashboardControlEffective bool
@@ -573,6 +578,10 @@ type conv struct {
 	steered       []steeredReport
 	steerSeq      int
 	steerAnswers  int
+
+	// sup is the worker supervisor's clock-gate and alert bookkeeping
+	// (supervisor.go). Under mu; memory only.
+	sup supervisorState
 }
 
 // do runs fn in the loop and waits for it; false when the loop has ended. The

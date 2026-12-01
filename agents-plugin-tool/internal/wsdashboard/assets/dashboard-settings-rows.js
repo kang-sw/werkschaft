@@ -605,7 +605,14 @@
 
     function activeBucket(key, entries) {
       var choices = harnessChoices(entries), active = buckets.get(key);
-      return choices.includes(active) ? active : choices[0];
+      if (choices.includes(active)) return active;
+      var h = sessionHarness(getSnapshot());
+      var saved = entries.some(function (entry) {
+        return entry.selectors.harness === h && entry.layers.some(function (layer) {
+          return layer.scope !== "builtin" && layer.selected !== undefined;
+        });
+      });
+      return choices.includes(h) && saved ? h : choices[0];
     }
 
     function bucketShort(name) {
@@ -763,5 +770,22 @@
     };
   }
 
-  window.WsSettingsRows = { create: create };
+  // A completed snapshot is authoritative: omission means no live session.
+  function sessionHarness(snapshot) {
+    var h = snapshot && snapshot.session_harness;
+    if (!h && !snapshot) {
+      try {
+        var id = new URLSearchParams(window.location.search).get("session");
+        var row = id && window.parent !== window && window.parent.document.querySelector(".rail .rs.cur");
+        if (row && row.getAttribute("data-rid") === id) {
+          var badge = row.querySelector(".hb[data-h]") || window.parent.document.querySelector(".tph-id[data-h]");
+          h = badge && badge.getAttribute("data-h");
+        }
+      } catch (error) { /* Ignore inaccessible parents. */ }
+    }
+    h = typeof h === "string" ? h.trim().toLowerCase() : "";
+    return ["claude", "codex", "agy", "werk", "pi-rpc"].includes(h) ? h : "";
+  }
+
+  window.WsSettingsRows = { create: create, sessionHarness: sessionHarness };
 })();

@@ -424,6 +424,10 @@ func (c *conv) onModelActivity(pending int, content bool) {
 // the accumulated reply tail. Later model output clears the failure; a
 // prompt response goes through the existing settlement and retry path.
 func (c *conv) onModelFailure(failure string) {
+	if failure != "" && isAuthFailureText(failure) && c.turn && c.proc != nil {
+		c.failModelWaitImmediately(agyTerminalFailureError(failure, ""))
+		return
+	}
 	if !c.modelWaitArmed || c.modelWaitCancelling || c.modelWaitFailErr != "" {
 		return
 	}
@@ -468,6 +472,10 @@ func (c *conv) resetModelFailureDrain(d time.Duration) {
 func (c *conv) modelFailureDrainTimedOut() {
 	c.modelWaitDrainC, c.modelWaitDrainStop = nil, nil
 	if !c.modelWaitArmed || !c.turn || c.proc == nil || c.modelWaitFailure == "" || c.modelWaitCancelling || c.modelWaitFailErr != "" {
+		return
+	}
+	if isAuthFailureText(c.modelWaitFailure) {
+		c.failModelWaitImmediately(agyTerminalFailureError(c.modelWaitFailure, ""))
 		return
 	}
 	if c.modelWaitPending > 0 || len(c.approvals) > 0 {
@@ -569,6 +577,9 @@ func (c *conv) modelWaitCancelTimedOut() {
 // turn open, sends `continue`, and rearms the watchdog.
 func (c *conv) interceptModelWaitTurnEnd(ev Event) bool {
 	if !c.modelWaitArmed || !c.turn || c.proc == nil {
+		return false
+	}
+	if isAuthFailureText(ev.ModelFailure) || isAuthFailureText(ev.TurnError) {
 		return false
 	}
 	if ev.ModelFailure != "" && (c.modelWaitFailureExcluded || c.modelWaitPending > 0 || len(c.approvals) > 0 || isAgyQuotaText(ev.ModelFailure)) {
@@ -713,6 +724,9 @@ func (c *conv) cancelModelWaitBackoff() {
 // modelWaitTurnError returns the TurnFailed error message to apply when a
 // watched turn settles after exhausting its retry budget.
 func (c *conv) modelWaitTurnError(ev Event) string {
+	if isAuthFailureText(ev.ModelFailure) || isAuthFailureText(ev.TurnError) {
+		return ""
+	}
 	if !c.modelWaitArmed {
 		return ""
 	}
@@ -778,6 +792,10 @@ func agyModelFailureClass(failure string) string {
 	}
 	lower := strings.ToLower(failure)
 	switch {
+	case isAuthFailureText(failure):
+		return "authentication/access denied"
+	case isAgyQuotaText(failure):
+		return "quota exhausted"
 	case strings.Contains(lower, "no capacity"):
 		if strings.Contains(lower, "503") || strings.Contains(lower, "unavailable") {
 			return "no capacity (503/UNAVAILABLE)"

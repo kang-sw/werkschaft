@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -26,8 +25,8 @@ func TestSessionHoverExistingEvidence(t *testing.T) {
 		t.Fatalf("working hover = %+v", row.Hover)
 	}
 	html := renderNamed(t, "session-hover", row)
-	contains(t, "working hover", html, "&lt;unsafe&gt;", "Observed output model", "Unknown", "123,400 / 200K", "CH 94%", "~$1.84&#43;", "Current turn", "Last snapshot", `data-f="since"`)
-	for _, forbidden := range []string{"must-not-inherit", "high", "38 t/s", "five_hour", "sb-lim", "5-hour", "weekly", "onclick", "<button"} {
+	contains(t, "working hover", html, "&lt;unsafe&gt;", `class="rhc-pill run"`, "123,400 / 200K", "CH 94%", "Context window", "Current turn", `data-f="since"`, `class="rhc-metric sub"`, `class="rhc-block rhc-act"`)
+	for _, forbidden := range []string{"must-not-inherit", "high", "38 t/s", "five_hour", "sb-lim", "5-hour", "weekly", "onclick", "<button", "rhc-model", "1.84"} {
 		if strings.Contains(html, forbidden) {
 			t.Errorf("hover invents evidence or controls %q: %s", forbidden, html)
 		}
@@ -36,9 +35,9 @@ func TestSessionHoverExistingEvidence(t *testing.T) {
 	snap.Lead.Phase, snap.Lead.TurnStartedAt = wslive.PhaseIdle, 0
 	row = railRow(railInput{Session: Session{Registration: reg}, Snapshot: snap}, true, now)
 	html = renderNamed(t, "session-hover", row)
-	contains(t, "idle hover", html, "Last turn", "Last-turn output rate", `data-span="23000"`, `class="na">—`)
-	if strings.Contains(html, `data-f="since"`) {
-		t.Error("idle hover ticks the last turn")
+	contains(t, "idle hover", html, "Last turn", `data-span="23000"`, `class="rhc-pill wait"`)
+	if strings.Contains(html, `data-f="since"`) || strings.Contains(html, "t/s") {
+		t.Error("idle hover ticks the last turn or invents a rate")
 	}
 
 	ended := reg
@@ -56,11 +55,16 @@ func TestSessionHoverExistingEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := railRow(railInput{Session: Session{Registration: tc.reg}, Snapshot: tc.snap}, tc.live, now)
-			if !r.Hover.Stale || r.Hover.TurnStartedAt != 0 || r.Hover.Phase != "" {
+			if !r.Hover.Stale || r.Hover.TurnStartedAt != 0 || r.Hover.Phase != "" || r.Hover.Act != nil || r.Hover.Children != 0 {
 				t.Fatalf("stale/absent hover claims live activity: %+v", r.Hover)
 			}
 			out := renderNamed(t, "session-hover", r)
-			contains(t, "stale source", out, `data-stale="1"`, "Unknown")
+			contains(t, "stale source", out, `data-stale="1"`, `data-rhc="1"`)
+			for _, live := range []string{"rhc-act", "rhc-pill run", "rhc-dot"} {
+				if strings.Contains(out, live) {
+					t.Errorf("stale hover shows %q: %s", live, out)
+				}
+			}
 		})
 	}
 }
@@ -74,9 +78,9 @@ func TestSessionHoverObservedIdentityAndLastTurnRate(t *testing.T) {
 	reg := Registration{ReplyID: "lead1", Harness: "pi", HeartbeatAt: stampFor(now)}
 	row := railRow(railInput{Session: Session{Registration: reg}, Snapshot: snap}, true, now)
 	html := renderNamed(t, "session-hover", row)
-	contains(t, "observed hover", html, "&lt;physical&gt;", "Last observed", "pi.assistant", `data-ms="`+fmt.Sprint(at)+`"`, "previous-model → &lt;physical&gt;", `class="tps">42`, "Last-turn output rate", "message")
-	if strings.Contains(html, "first-model") || strings.Contains(html, "Unknown") {
-		t.Fatalf("popup showed full history or unknown: %s", html)
+	contains(t, "observed hover", html, `class="rhc-model observed" data-src="observed"><span class="rhc-mid">&lt;physical&gt;</span></span>`, `class="rhc-eff">low`, `class="tps">42`)
+	if strings.Contains(html, "first-model") || strings.Contains(html, "previous-model") || strings.Contains(html, "rhc-mtag") {
+		t.Fatalf("popup showed history or a fallback tag on observed identity: %s", html)
 	}
 	history := renderNamed(t, "r-entries", SessionView{ModelHistory: []ModelHistoryRow{{Observed: observed}}})
 	contains(t, "detail history", history, "Observed model history", "first-model", "previous-model", "&lt;physical&gt;")
@@ -90,7 +94,7 @@ func TestSessionHoverObservedIdentityAndLastTurnRate(t *testing.T) {
 	if row.Hover.Rate != 0 || row.Hover.Observed.Current.At != at {
 		t.Fatalf("stopped rate/evidence: %+v", row.Hover)
 	}
-	contains(t, "stopped provenance", renderNamed(t, "session-hover", row), "Last observed", "&lt;physical&gt;")
+	contains(t, "stopped provenance", renderNamed(t, "session-hover", row), `data-src="observed"`, "&lt;physical&gt;", `data-stale="1"`)
 }
 
 func TestAgentModelHoverOwnEvidenceOverridesReportedModel(t *testing.T) {
@@ -132,7 +136,7 @@ func TestSessionHoverTooltipBoundary(t *testing.T) {
 		t.Error("rail reply-ID tooltip remains")
 	}
 	css := mustAsset(t, "dashboard.css")
-	contains(t, "read-only geometry", css, `.rpop.shp { position: fixed;`, `width: 320px;`, `pointer-events: none;`, `.rpop.shp * { pointer-events: none; }`, `.rpop.shp[hidden] { display: none; }`)
+	contains(t, "read-only geometry", css, `.rpop.shp { position: fixed;`, `width: 320px;`, `pointer-events: none;`, `.rpop.shp * { pointer-events: none; }`, `.rpop.shp[hidden] { display: none; }`, `.rpop.shp.rhc {`, `width: 388px;`, `@media (prefers-reduced-motion: reduce) { .rhc-dot`)
 }
 
 func TestAgentModelHoverProvenance(t *testing.T) {
@@ -212,22 +216,43 @@ func TestSessionHoverAgyOutputRateAndUnknownModel(t *testing.T) {
 		},
 	}
 
-	// Idle after eligible turn: hover shows rounded rate and Unknown observed model.
+	// Idle after eligible turn: hover shows rounded rate and no model at all
+	// while neither the protocol nor the record names one.
 	row := railRow(railInput{Session: Session{Registration: reg, Label: "agy worker"}, Snapshot: snap}, true, now)
-	if row.Hover.Rate != 70 || row.Hover.RateAt != at || row.Hover.Observed != nil {
+	if row.Hover.Rate != 70 || row.Hover.RateAt != at || row.Hover.Observed != nil || row.Hover.Model != "" {
 		t.Fatalf("idle agy hover = %+v", row.Hover)
 	}
 	html := renderNamed(t, "session-hover", row)
-	contains(t, "idle agy hover", html, "Observed output model", "Unknown", `class="tps">70`, "Last-turn output rate")
+	contains(t, "idle agy hover", html, `class="tps">70`, `class="rhc-hname">agy`)
+	if strings.Contains(html, "rhc-model") {
+		t.Fatalf("hover invented a model: %s", html)
+	}
 
-	// Second turn generating: hover retains prior rate and keeps Unknown observed model.
+	// The configured Record.Model is a labelled display fallback only.
+	meta := bootstrapMetaHost{meta: AgentSessionMeta{Model: "gemini-3.8-flash", Effort: "high"}, found: true}
+	row = railRow(railInput{Session: Session{Registration: reg, Label: "agy worker"}, Snapshot: snap, AgentMeta: meta}, true, now)
+	if row.Hover.Model != "gemini-3.8-flash" || row.Hover.ModelSource != ModelConfigured || !row.Hover.EffortConfigured || row.Hover.Observed != nil || snap.Lead.Observed != nil {
+		t.Fatalf("configured agy hover = %+v", row.Hover)
+	}
+	contains(t, "configured agy hover", renderNamed(t, "session-hover", row), `class="rhc-model configured"`, `<span class="rhc-mtag">configured</span>`, `class="rhc-eff cfg">high`)
+
+	// The ACP-reported model outranks the record and is tagged as reported.
+	snap.Host = &wslive.Host{ReportedModel: "gemini-3.9-pro"}
+	row = railRow(railInput{Session: Session{Registration: reg, Label: "agy worker"}, Snapshot: snap, AgentMeta: meta}, true, now)
+	if row.Hover.Model != "gemini-3.9-pro" || row.Hover.ModelSource != ModelReported || row.Hover.Observed != nil || snap.Lead.Observed != nil {
+		t.Fatalf("reported agy hover = %+v", row.Hover)
+	}
+	contains(t, "reported agy hover", renderNamed(t, "session-hover", row), `class="rhc-model reported"`, `<span class="rhc-mtag">reported</span>`)
+	snap.Host = nil
+
+	// Second turn generating: hover retains prior rate and keeps no observed model.
 	snap.Lead.Phase, snap.Lead.TurnStartedAt = wslive.PhaseReplying, at+1000
 	row = railRow(railInput{Session: Session{Registration: reg, Label: "agy worker"}, Snapshot: snap}, true, now)
 	if row.Hover.Rate != 70 || row.Hover.RateAt != at || row.Hover.Observed != nil {
 		t.Fatalf("working agy hover = %+v", row.Hover)
 	}
 	html = renderNamed(t, "session-hover", row)
-	contains(t, "working agy hover", html, "Observed output model", "Unknown", `class="tps">70`, "Output rate")
+	contains(t, "working agy hover", html, `class="tps">70`, `class="rhc-pill run"`, "Writing a reply")
 
 	// Stopped/stale agy session hides live rate.
 	stopped := reg

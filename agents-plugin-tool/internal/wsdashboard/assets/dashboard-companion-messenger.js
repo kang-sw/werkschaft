@@ -361,6 +361,10 @@
 
     function reposition() {
       if (!S.popup || !S.mounted) return;
+      if (S.popup.hasAttribute("data-settings-docked")) {
+        S.popup.parentElement.style.setProperty("--ws-cm-dock-width", (S.resizer?.size()?.width || POPUP_DEFAULT_W) + "px");
+        return;
+      }
       const vw = global.innerWidth || 1280;
       const vh = global.innerHeight || 800;
       const sz = S.resizer?.size();
@@ -556,6 +560,7 @@
     }
 
     function dispose() {
+      F.releaseSettingsPopup?.();
       S.cancel?.abort();
       S.cancel = null;
       try { S.inputApi?.destroy?.(); } catch (_) { /* best effort */ }
@@ -592,6 +597,11 @@
       close: F.close,
       toggle: F.toggle,
       keyboardToggle: F.keyboardToggle,
+      beginSettings: F.beginSettings,
+      endSettings: F.endSettings,
+      syncSettings: F.syncSettings,
+      settingsShortcut: F.settingsShortcut,
+      settingsFocus: F.settingsFocus,
       reposition,
       applySnapshot: F.applySnapshot,
       syncTheme: F.syncTheme,

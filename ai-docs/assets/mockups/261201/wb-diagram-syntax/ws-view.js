@@ -1,0 +1,1647 @@
+/* ==========================================================================
+   ws-view.js — Reactive Runtime, 3-Plane 2D Camera & Mermaid Bridge
+   Supports:
+     - High-level <v:mermaid> primitives: <v:node>, <v:scene>, <v:beat>
+     - General UI primitives: <ws:view>, <v:split>, <v:grid>, <v:stack>,
+       <v:row>, <v:tabs>/<v:tab>, <v:card>, <v:callout>, <v:badge>, <v:kv>,
+       <v:trigger>, <v:when>, <v:popover>, <v:drawer>
+   ========================================================================== */
+(function (global) {
+  "use strict";
+
+  var doc = document;
+  var rootEl = doc.documentElement;
+  var mmdSeq = 0;
+  var activeViews = [];
+
+  // ---- 1. Color & Mermaid Editorial Semantic Config ------------------------
+
+  var FALLBACK = {
+    dark: {
+      bg: "#121418", fg: "#e7e7e4", card: "#1e2024", muted: "#23262c", mutedFg: "#a2a6ad",
+      primary: "#7aa2ff", primaryFg: "#0c1424", now: "#243457", onNow: "#d3defb",
+      ok: "#6cc39a", fail: "#f0797e", warn: "#e0a36c", hot: "#fb923c", technical: "#26385e",
+      announced: "#1f4433", onAnnounced: "#c6ead6", phThink: "#3d2f6b", onPhThink: "#ddd3fb"
+    },
+    light: {
+      bg: "#f4f4f1", fg: "#1b1d21", card: "#ffffff", muted: "#e9e8e3", mutedFg: "#5f646b",
+      primary: "#2b62d9", primaryFg: "#ffffff", now: "#2b62d9", onNow: "#ffffff",
+      ok: "#1d7348", fail: "#c0262d", warn: "#c27a00", hot: "#d95d16", technical: "#2457c5",
+      announced: "#1d7348", onAnnounced: "#ffffff", phThink: "#6a4fc4", onPhThink: "#ffffff"
+    }
+  };
+
+  function parseColor(s) {
+    var h = /^#([0-9a-f]{6})$/i.exec(String(s || "").trim());
+    if (h) return [parseInt(h[1].slice(0, 2), 16), parseInt(h[1].slice(2, 4), 16), parseInt(h[1].slice(4, 6), 16), 1];
+    var n = String(s || "").match(/-?[\d.]+(?:e-?\d+)?%?/g);
+    if (!n || n.length < 3) return null;
+    var v = n.map(function (x) { return x.slice(-1) === "%" ? parseFloat(x) / 100 : parseFloat(x); });
+    if (/^color\(/i.test(s)) v = [v[0] * 255, v[1] * 255, v[2] * 255, v.length > 3 ? v[3] : 1];
+    else if (v.length < 4) v.push(1);
+    return v;
+  }
+
+  function toHex(v) {
+    return "#" + [0, 1, 2].map(function (i) {
+      var x = Math.max(0, Math.min(255, Math.round(v[i])));
+      return (x < 16 ? "0" : "") + x.toString(16);
+    }).join("");
+  }
+
+  function mix(fg, bg, w) {
+    var a = parseColor(fg), b = parseColor(bg);
+    if (!a || !b) return fg;
+    return toHex([0, 1, 2].map(function (i) { return a[i] * w + b[i] * (1 - w); }));
+  }
+
+  function alpha(c, a) {
+    var v = parseColor(c);
+    if (!v) return c;
+    return "rgba(" + Math.round(v[0]) + ", " + Math.round(v[1]) + ", " + Math.round(v[2]) + ", " + a + ")";
+  }
+
+  function isDarkTheme() {
+    var pinned = rootEl.getAttribute("data-theme");
+    if (pinned) return pinned === "dark";
+    return !!(global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+
+  function resolvePalette(dark) {
+    var fb = FALLBACK[dark ? "dark" : "light"];
+    var probe = doc.createElement("span");
+    probe.style.display = "none";
+    doc.body.appendChild(probe);
+    var rootStyle = getComputedStyle(rootEl);
+    function c(name, key) {
+      if (!rootStyle.getPropertyValue(name).trim()) return fb[key];
+      probe.style.color = "var(" + name + ")";
+      var val = parseColor(getComputedStyle(probe).color);
+      return val ? toHex(val) : fb[key];
+    }
+    var p = {
+      bg: c("--wb-bg", "bg"), fg: c("--wb-fg", "fg"), card: c("--wb-card", "card"),
+      muted: c("--wb-muted", "muted"), mutedFg: c("--wb-muted-fg", "mutedFg"),
+      primary: c("--wb-primary", "primary"), primaryFg: c("--wb-primary-fg", "primaryFg"),
+      now: c("--wb-now", "now"), onNow: c("--wb-on-now", "onNow"),
+      ok: c("--wb-ok", "ok"), fail: c("--wb-fail", "fail"), warn: c("--wb-warn", "warn"), hot: c("--wb-hot", "hot"),
+      technical: c("--wb-technical", "technical"), announced: c("--wb-announced", "announced"),
+      onAnnounced: c("--wb-on-announced", "onAnnounced"), phThink: c("--wb-ph-think", "phThink"),
+      onPhThink: c("--wb-on-ph-think", "onPhThink")
+    };
+    doc.body.removeChild(probe);
+    return p;
+  }
+
+  function buildMermaidConfig(dark, p, font) {
+    var container = dark ? "#121418" : "#f4f4f1";
+    var nodeBg = dark ? "#21242b" : "#ffffff";
+    var lineStrong = alpha(p.fg, dark ? 0.14 : 0.22);
+    var edge = dark ? "#687082" : mix(p.fg, p.mutedFg, 0.25);
+    var edgeLabelBg = dark ? "#1a1d24" : "#ffffff";
+    var edgeLabelBorder = dark ? "rgba(255,255,255,0.09)" : "rgba(27,29,33,0.12)";
+    var cluster = mix(p.primary, dark ? "#181b22" : "#ffffff", dark ? 0.06 : 0.04);
+    var clusterBorder = mix(p.primary, container, dark ? 0.26 : 0.24);
+
+    var css = [
+      ".flowchart-link,.edgePath .path,.relation,.transition{stroke:" + edge + ";stroke-width:1.45px;}",
+      'marker.flowchart-v2 .arrowMarkerPath,.arrowheadPath{fill:' + edge + ";stroke:" + edge + ";}",
+      ".edgeLabel,.edgeLabel p,.edgeLabel span,.labelBkg{background:" + edgeLabelBg + " !important;background-color:" + edgeLabelBg + " !important;color:" + p.mutedFg + " !important;opacity:1 !important;}",
+      ".edgeLabel .labelBkg:not(:has(> .edgeLabel:empty)){padding:2px 8px !important;border-radius:999px !important;border:1px solid " + edgeLabelBorder + " !important;}",
+      'g.edgeLabel:has(> .label > foreignObject[width="0"]),.edgeLabel .labelBkg:has(> .edgeLabel:empty),.edgeLabel foreignObject[width="0"],.edgeLabel foreignObject[height="0"]{display:none !important;padding:0 !important;border:0 !important;background:transparent !important;}',
+      ".edgeLabel,.edgeLabel p,.edgeLabel span{font-size:11px !important;font-weight:600 !important;line-height:1.3 !important;}",
+      ".edgeLabel rect{fill:" + edgeLabelBg + " !important;opacity:1 !important;}",
+      ".node rect.label-container,.node circle.label-container,.node ellipse.label-container{fill:" + nodeBg + ";stroke:" + lineStrong + ";stroke-width:1px;}",
+      ".node rect.basic{rx:10px;ry:10px;}",
+      ".node .label,.nodeLabel{color:" + p.fg + ";fill:" + p.fg + ";font-size:12.5px;}",
+      ".cluster rect{fill:" + cluster + " !important;stroke:" + clusterBorder + " !important;stroke-width:1px !important;rx:12px;ry:12px;}",
+      ".cluster-label .nodeLabel{color:" + p.primary + " !important;font-size:11.5px !important;font-weight:650 !important;}"
+    ].join("");
+
+    return {
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: "base",
+      darkMode: dark,
+      fontFamily: font,
+      suppressErrorRendering: true,
+      flowchart: { htmlLabels: true, curve: "basis", nodeSpacing: 46, rankSpacing: 64, padding: 14 },
+      themeVariables: {
+        darkMode: dark,
+        background: container,
+        fontFamily: font,
+        fontSize: "13px",
+        primaryColor: nodeBg, primaryTextColor: p.fg, primaryBorderColor: lineStrong,
+        lineColor: edge, edgeLabelBackground: edgeLabelBg,
+        clusterBkg: cluster, clusterBorder: clusterBorder
+      },
+      themeCSS: css
+    };
+  }
+
+  var mmdQueue = Promise.resolve();
+  function enqueueMermaid(fn) {
+    mmdQueue = mmdQueue.then(fn, fn);
+    return mmdQueue;
+  }
+
+  // ---- 2. Expression, State & DSL Preprocessor Helpers ---------------------
+
+  function stripQuotes(s) {
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+    return s;
+  }
+
+  function parseStateSpec(spec) {
+    var out = {};
+    if (!spec) return out;
+    String(spec).split(";").forEach(function (pair) {
+      var trimmed = pair.trim();
+      if (!trimmed) return;
+      var eq = trimmed.indexOf("=");
+      if (eq < 0) out[trimmed] = "";
+      else out[trimmed.slice(0, eq).trim()] = stripQuotes(trimmed.slice(eq + 1).trim());
+    });
+    return out;
+  }
+
+  function evalAtom(atom, state) {
+    var s = atom.trim();
+    if (!s) return false;
+    var m = /^!empty\s+([a-zA-Z0-9_.-]+)$/.exec(s) || /^([a-zA-Z0-9_.-]+)\s+!empty$/.exec(s);
+    if (m) return String(state[m[1]] == null ? "" : state[m[1]]).trim().length > 0;
+    m = /^empty\s+([a-zA-Z0-9_.-]+)$/.exec(s) || /^([a-zA-Z0-9_.-]+)\s+empty$/.exec(s);
+    if (m) return String(state[m[1]] == null ? "" : state[m[1]]).trim().length === 0;
+    m = /^([a-zA-Z0-9_.-]+)\s+in\s+(.+)$/.exec(s);
+    if (m) {
+      var cur = String(state[m[1]] == null ? "" : state[m[1]]);
+      return m[2].split(",").map(function (x) { return stripQuotes(x.trim()); }).indexOf(cur) !== -1;
+    }
+    m = /^([a-zA-Z0-9_.-]+)\s*(==|!=)\s*(.*)$/.exec(s);
+    if (m) {
+      var lhs = String(state[m[1]] == null ? "" : state[m[1]]);
+      var rhs = stripQuotes(m[3].trim());
+      return m[2] === "==" ? lhs === rhs : lhs !== rhs;
+    }
+    if (s.charAt(0) === "!") return !String(state[s.slice(1).trim()] || "").trim();
+    return String(state[s] == null ? "" : state[s]).trim().length > 0;
+  }
+
+  function evalExpr(expr, state) {
+    if (!expr) return true;
+    var orParts = String(expr).split("||");
+    for (var i = 0; i < orParts.length; i++) {
+      var andParts = orParts[i].split("&&");
+      var ok = true;
+      for (var j = 0; j < andParts.length; j++) {
+        if (!evalAtom(andParts[j], state)) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  function extractPrimaryKey(expr) {
+    var m = /(?:!empty\s+|empty\s+|!)?([a-zA-Z0-9_.-]+)/.exec(String(expr || "").trim());
+    return m ? m[1] : "";
+  }
+
+  function dedent(text) {
+    var lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    while (lines.length && !lines[0].trim()) lines.shift();
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    var minIndent = Infinity;
+    lines.forEach(function (l) {
+      if (!l.trim()) return;
+      var m = /^(\s*)/.exec(l);
+      if (m && m[1].length < minIndent) minIndent = m[1].length;
+    });
+    if (!isFinite(minIndent)) minIndent = 0;
+    return lines.map(function (l) { return l.slice(minIndent); }).join("\n");
+  }
+
+  function parseTagAttrs(attrStr) {
+    var attrs = {};
+    var re = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+)))?/g;
+    var m;
+    while ((m = re.exec(attrStr || "")) !== null) {
+      var val = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : "true"));
+      attrs[m[1].toLowerCase()] = val;
+    }
+    return attrs;
+  }
+
+  function expandSelfClosing(html) {
+    return html.replace(/<((?:ws|v):[a-z][a-z0-9-]*)(\b[^>]*?)\/>/gi, "<$1$2></$1>");
+  }
+
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function splitCsv(s) {
+    if (!s) return [];
+    return String(s).split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  function visualLen(s) {
+    var n = 0;
+    for (var i = 0; i < (s || "").length; i++) {
+      n += s.charCodeAt(i) > 255 ? 1.55 : 0.95;
+    }
+    return n;
+  }
+
+  function preprocessDsl(rawDsl) {
+    var mmdBlocks = [];
+    var replaced = String(rawDsl || "").replace(
+      /<v:mermaid(\b[^>]*)>([\s\S]*?)<\/v:mermaid>/gi,
+      function (_, attrStr, body) {
+        var idx = mmdBlocks.length;
+        var nodes = [];
+        var scenes = [];
+        var beats = [];
+        var raw = body;
+
+        // 1. Extract <v:node ...>...</v:node> and self-closing <v:node ... />
+        raw = raw.replace(
+          /<v:node(\b[^>]*?)(?:\/>|>([\s\S]*?)<\/v:node>)/gi,
+          function (__n, nAttr, nBody) {
+            var a = parseTagAttrs(nAttr);
+            var title = a.title || a["for"] || "";
+            var summary = a.summary || a.subtitle || "";
+            var badge = a.badge || "";
+            var estW = Math.round(Math.max(
+              visualLen(title) * 8.2 + (badge ? visualLen(badge) * 6.5 + 34 : 26) + 22,
+              visualLen(summary) * 6.8 + 30
+            ));
+            var w = parseInt(a.w || "", 10) || Math.min(238, Math.max(174, estW));
+            var h = parseInt(a.h || "", 10) || (summary ? 64 : 46);
+            nodes.push({
+              id: a["for"] || a.node || "",
+              title: title,
+              summary: summary,
+              badge: badge,
+              tone: a.tone || "default",
+              w: w,
+              h: h,
+              detailHtml: (nBody || "").trim()
+            });
+            return "";
+          }
+        );
+
+        // 2. Extract <v:scene ... /> or <v:scene ...></v:scene>
+        raw = raw.replace(
+          /<v:scene(\b[^>]*?)(?:\/>|>[\s\S]*?<\/v:scene>)/gi,
+          function (__sc, scAttr) {
+            var a = parseTagAttrs(scAttr);
+            scenes.push({
+              label: a.label || "보기",
+              focus: splitCsv(a.focus)
+            });
+            return "";
+          }
+        );
+
+        // 3. Extract <v:beat ...>...</v:beat>
+        raw = raw.replace(
+          /<v:beat(\b[^>]*?)(?:\/>|>([\s\S]*?)<\/v:beat>)/gi,
+          function (__bt, btAttr, btBody) {
+            var a = parseTagAttrs(btAttr);
+            beats.push({
+              focus: splitCsv(a.focus),
+              title: a.title || "",
+              badge: a.badge || "",
+              tone: a.tone || "blue",
+              bodyHtml: (btBody || "").trim()
+            });
+            return "";
+          }
+        );
+
+        mmdBlocks.push({
+          attrs: parseTagAttrs(attrStr),
+          source: dedent(raw),
+          nodes: nodes,
+          scenes: scenes,
+          beats: beats
+        });
+        return '<v:mermaid' + attrStr + ' data-wsv-mmd-idx="' + idx + '"></v:mermaid>';
+      }
+    );
+
+    return {
+      html: expandSelfClosing(replaced),
+      mmdBlocks: mmdBlocks
+    };
+  }
+
+  function prepareMermaidSource(source, nodes) {
+    var out = source;
+    var padX = 56;
+    var padY = 26;
+    var extraDefs = [];
+
+    nodes.forEach(function (n) {
+      if (!n.id) return;
+      var innerW = Math.max(48, n.w - padX);
+      var innerH = Math.max(20, n.h - padY);
+      var marker = "<span data-wsv-node='" + n.id + "' style='display:inline-block;width:" + innerW + "px;height:" + innerH + "px;'></span>";
+      // Append clean node definition override so Mermaid Dagre reserves exact tile geometry
+      extraDefs.push("  " + n.id + '["' + marker + '"]');
+    });
+
+    if (extraDefs.length) {
+      out = out + "\n" + extraDefs.join("\n");
+    }
+    return out;
+  }
+
+  function findNodeHost(svg, nodeId) {
+    if (!svg || !nodeId) return null;
+    var marker = svg.querySelector('[data-wsv-node="' + nodeId + '"]');
+    if (marker) {
+      var g = marker.closest("g.node") || marker.closest("g[id]");
+      if (g) return g;
+    }
+    var byData = svg.querySelector('g.node[data-id="' + nodeId + '"]');
+    if (byData) return byData;
+    var re = new RegExp("(?:^|-)(?:flowchart|state)-" + escapeRegExp(nodeId) + "(?:-\\d+)?$");
+    var all = svg.querySelectorAll("g[id]");
+    for (var i = 0; i < all.length; i++) {
+      if (re.test(all[i].id)) return all[i];
+    }
+    return null;
+  }
+
+  function parseEdgeEndpoints(dataId, knownIds) {
+    // Mermaid 11 emits data-id="L_<FROM>_<TO>_<idx>"
+    var m = /^L_(.+)_\d+$/.exec(String(dataId || ""));
+    if (!m) return null;
+    var body = m[1];
+    // Match against known node IDs (longest first) for unambiguous underscore handling
+    var sorted = knownIds.slice().sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < sorted.length; i++) {
+      var from = sorted[i];
+      if (body.indexOf(from + "_") === 0) {
+        var rest = body.slice(from.length + 1);
+        if (knownIds.indexOf(rest) !== -1) return { from: from, to: rest };
+      }
+    }
+    var parts = body.split("_");
+    if (parts.length === 2) return { from: parts[0], to: parts[1] };
+    return null;
+  }
+
+  // ---- 3. Fullscreen Static Zoom Modal -------------------------------------
+
+  var zoomState = { overlay: null, scaler: null, label: null, title: null, scale: 1 };
+
+  function ensureZoomOverlay() {
+    if (zoomState.overlay) return zoomState;
+    var overlay = doc.createElement("div");
+    overlay.className = "wsv-zoom-overlay";
+    overlay.hidden = true;
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.innerHTML =
+      '<div class="wsv-zoom-dialog">' +
+        '<div class="wsv-zoom-bar">' +
+          '<span class="wsv-zoom-title">다이어그램 확대 보기</span>' +
+          '<div class="wsv-zoom-controls">' +
+            '<button type="button" class="wsv-zoom-btn" data-zoom="out">−</button>' +
+            '<span class="wsv-zoom-btn" data-zoom="pct" style="cursor:default">100%</span>' +
+            '<button type="button" class="wsv-zoom-btn" data-zoom="in">+</button>' +
+            '<button type="button" class="wsv-zoom-btn" data-zoom="reset">맞춤</button>' +
+            '<button type="button" class="wsv-zoom-btn" data-zoom="close">✕ 닫기</button>' +
+          "</div>" +
+        "</div>" +
+        '<div class="wsv-zoom-canvas"><div class="wsv-zoom-scaler"></div></div>' +
+      "</div>";
+    doc.body.appendChild(overlay);
+    zoomState.overlay = overlay;
+    zoomState.scaler = overlay.querySelector(".wsv-zoom-scaler");
+    zoomState.label = overlay.querySelector('[data-zoom="pct"]');
+    zoomState.title = overlay.querySelector(".wsv-zoom-title");
+
+    function applyScale() {
+      zoomState.scaler.style.transform = "scale(" + zoomState.scale + ")";
+      zoomState.label.textContent = Math.round(zoomState.scale * 100) + "%";
+    }
+    function close() { overlay.hidden = true; zoomState.scaler.innerHTML = ""; }
+
+    overlay.addEventListener("click", function (ev) {
+      if (ev.target === overlay) { close(); return; }
+      var btn = ev.target.closest("[data-zoom]");
+      if (!btn) return;
+      var act = btn.getAttribute("data-zoom");
+      if (act === "close") close();
+      else if (act === "in") { zoomState.scale = Math.min(2.4, +(zoomState.scale + 0.2).toFixed(2)); applyScale(); }
+      else if (act === "out") { zoomState.scale = Math.max(0.5, +(zoomState.scale - 0.2).toFixed(2)); applyScale(); }
+      else if (act === "reset") { zoomState.scale = 1; applyScale(); }
+    });
+    doc.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !overlay.hidden) close(); });
+    zoomState.applyScale = applyScale;
+    return zoomState;
+  }
+
+  function openZoomPreview(worldEl, w, h, titleText) {
+    var z = ensureZoomOverlay();
+    z.title.textContent = titleText || "2D 다이어그램 정적 확대 보기";
+    var clone = worldEl.cloneNode(true);
+    clone.style.position = "relative";
+    clone.style.transform = "none";
+    clone.style.pointerEvents = "none";
+    clone.style.width = Math.round(w) + "px";
+    clone.style.height = Math.round(h) + "px";
+    z.scaler.innerHTML = "";
+    z.scaler.appendChild(clone);
+    z.scale = 1.1;
+    z.applyScale();
+    z.overlay.hidden = false;
+  }
+
+  // ---- 4. View Instance Compiler & Reactive Store --------------------------
+
+  function createView(rawDsl, mountTarget) {
+    var prep = preprocessDsl(rawDsl);
+    var parsed = new DOMParser().parseFromString(prep.html, "text/html");
+    var srcRoot = parsed.body.querySelector("ws\\:view") || parsed.body.firstElementChild;
+    if (!srcRoot) return null;
+
+    var state = parseStateSpec(srcRoot.getAttribute("state"));
+    var watchers = [];
+    var popovers = [];
+    var mermaidControllers = [];
+    var cleanups = [];
+
+    var viewEl = doc.createElement("div");
+    viewEl.className = "wsv-view";
+
+    function toneClass(tone) {
+      var valid = ["default", "blue", "amber", "green", "purple", "red", "muted"];
+      var t = (tone || "default").toLowerCase();
+      return "wsv-tone-" + (valid.indexOf(t) !== -1 ? t : "default");
+    }
+
+    function applyAction(el) {
+      var changed = false;
+      var wsSet = el.getAttribute("data-ws-set");
+      var wsToggle = el.getAttribute("data-ws-toggle");
+      if (wsSet) {
+        var pairs = parseStateSpec(wsSet);
+        Object.keys(pairs).forEach(function (k) {
+          if (state[k] !== pairs[k]) { state[k] = pairs[k]; changed = true; }
+        });
+      }
+      if (wsToggle) {
+        var t = wsToggle.trim();
+        var eq = t.indexOf("=");
+        if (eq < 0) { state[t] = state[t] ? "" : "true"; changed = true; }
+        else {
+          var tk = t.slice(0, eq).trim(), tv = stripQuotes(t.slice(eq + 1).trim());
+          state[tk] = state[tk] === tv ? "" : tv;
+          changed = true;
+        }
+      }
+      if (changed) sync();
+    }
+
+    function bindInteractiveAttrs(srcEl, outEl) {
+      var wsSet = srcEl.getAttribute("ws-set");
+      var wsToggle = srcEl.getAttribute("ws-toggle");
+      var activeWhen = srcEl.getAttribute("active-when");
+      if (wsSet) outEl.setAttribute("data-ws-set", wsSet);
+      if (wsToggle) outEl.setAttribute("data-ws-toggle", wsToggle);
+
+      var hasAction = !!(wsSet || wsToggle);
+      if (hasAction) {
+        if (outEl.tagName !== "BUTTON") {
+          outEl.setAttribute("role", "button");
+          outEl.setAttribute("tabindex", "0");
+          outEl.addEventListener("keydown", function (ev) {
+            if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); applyAction(outEl); }
+          });
+        }
+        outEl.addEventListener("click", function (ev) { ev.stopPropagation(); applyAction(outEl); });
+      }
+      if (activeWhen || wsSet || wsToggle) {
+        watchers.push(function () {
+          var isAct = false;
+          if (activeWhen) isAct = evalExpr(activeWhen, state);
+          else if (wsToggle) {
+            var t = wsToggle.trim(), eq = t.indexOf("=");
+            isAct = eq < 0 ? !!state[t] : state[t.slice(0, eq).trim()] === stripQuotes(t.slice(eq + 1).trim());
+          } else if (wsSet) {
+            var pairs = parseStateSpec(wsSet), keys = Object.keys(pairs);
+            isAct = keys.length > 0 && keys.every(function (k) { return String(state[k] || "") === pairs[k]; });
+          }
+          outEl.setAttribute("data-ws-active", isAct ? "true" : "false");
+          if (outEl.tagName === "BUTTON" || outEl.getAttribute("role") === "button") {
+            outEl.setAttribute("aria-pressed", isAct ? "true" : "false");
+          }
+        });
+      }
+      return hasAction;
+    }
+
+    function positionPopover(entry) {
+      var pop = entry.el;
+      if (pop.hidden) return;
+      var anchor = entry.anchorEl;
+      if (!anchor || (anchor.offsetWidth === 0 && anchor.offsetHeight === 0)) {
+        pop.setAttribute("data-ws-open", "false");
+        pop.hidden = true;
+        return;
+      }
+      var frame = viewEl.closest(".wsv-panel-frame") || viewEl;
+      var fr = frame.getBoundingClientRect();
+      var bound = {
+        left: Math.max(0, fr.left), top: Math.max(0, fr.top),
+        right: Math.min(global.innerWidth, fr.right), bottom: Math.min(global.innerHeight, fr.bottom)
+      };
+      var vr = viewEl.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+      var gap = 6, margin = 8;
+      var popW = pop.offsetWidth || 240, popH = pop.offsetHeight || 120;
+      var spaceBelow = bound.bottom - ar.bottom - gap - margin;
+      var spaceAbove = ar.top - bound.top - gap - margin;
+      var placement = "bottom", topVp = ar.bottom + gap;
+      var maxH = Math.max(110, Math.min(320, spaceBelow));
+      if (spaceBelow < popH && spaceAbove > spaceBelow) {
+        placement = "top";
+        maxH = Math.max(110, Math.min(320, spaceAbove));
+        topVp = Math.max(bound.top + margin, ar.top - gap - Math.min(popH, maxH));
+      }
+      var prefLeft = entry.align === "right" ? (ar.right - popW) : ar.left;
+      var maxLeft = Math.max(bound.left + margin, bound.right - margin - popW);
+      var leftVp = Math.min(Math.max(prefLeft, bound.left + margin), maxLeft);
+      pop.setAttribute("data-placement", placement);
+      pop.style.left = Math.round(leftVp - vr.left) + "px";
+      pop.style.top = Math.round(topVp - vr.top) + "px";
+      pop.style.maxHeight = Math.round(maxH) + "px";
+    }
+
+    function compileChildren(srcParent, destParent) {
+      var prevOut = null;
+      Array.prototype.forEach.call(srcParent.childNodes, function (child) {
+        if (child.nodeType === 3) {
+          if (child.textContent && child.textContent.trim()) destParent.appendChild(doc.createTextNode(child.textContent));
+          else if (child.textContent && destParent.childNodes.length) destParent.appendChild(doc.createTextNode(" "));
+          return;
+        }
+        if (child.nodeType !== 1) return;
+        var built = compileElement(child, prevOut);
+        if (built && !built.__wsvPortaled) { destParent.appendChild(built); prevOut = built; }
+      });
+    }
+
+    function compileHtmlFragment(htmlStr, destEl) {
+      var frag = new DOMParser().parseFromString(expandSelfClosing(htmlStr || ""), "text/html");
+      compileChildren(frag.body, destEl);
+    }
+
+    function compileElement(el, prevSibling) {
+      var tag = el.tagName.toLowerCase();
+
+      if (tag === "v:split") {
+        var d = doc.createElement("div");
+        d.className = "wsv-split wsv-split-" + (el.getAttribute("cols") || "1:1").replace(":", "-");
+        compileChildren(el, d);
+        return d;
+      }
+      if (tag === "v:grid") {
+        var g = doc.createElement("div");
+        g.className = "wsv-grid wsv-grid-" + (el.getAttribute("cols") || "2");
+        compileChildren(el, g);
+        return g;
+      }
+      if (tag === "v:stack" || tag === "v:row") {
+        var box = doc.createElement("div");
+        box.className = tag === "v:stack" ? "wsv-stack" : "wsv-row";
+        var align = el.getAttribute("align");
+        if (align === "between") box.className += " wsv-row-between";
+        if (align === "end") box.className += " wsv-row-end";
+        compileChildren(el, box);
+        return box;
+      }
+      if (tag === "v:tabs") {
+        var sk = el.getAttribute("state") || "tab";
+        var wrap = doc.createElement("div");
+        wrap.className = "wsv-tabs-wrap";
+        var bar = doc.createElement("div");
+        bar.className = "wsv-tabs";
+        bar.setAttribute("role", "tablist");
+        wrap.appendChild(bar);
+        Array.prototype.filter.call(el.children, function (c) { return c.tagName.toLowerCase() === "v:tab"; }).forEach(function (tabSrc, idx) {
+          var val = tabSrc.getAttribute("value") || String(idx);
+          if (state[sk] === undefined && idx === 0) state[sk] = val;
+          var btn = doc.createElement("button");
+          btn.type = "button"; btn.className = "wsv-tab"; btn.setAttribute("role", "tab");
+          btn.textContent = tabSrc.getAttribute("label") || val;
+          btn.addEventListener("click", function () { state[sk] = val; sync(); });
+          bar.appendChild(btn);
+          var panel = null;
+          if (tabSrc.innerHTML.trim()) {
+            panel = doc.createElement("div");
+            panel.className = "wsv-tab-panel";
+            compileChildren(tabSrc, panel);
+            wrap.appendChild(panel);
+          }
+          watchers.push(function () {
+            var active = String(state[sk] || "") === val;
+            btn.setAttribute("data-ws-active", active ? "true" : "false");
+            btn.setAttribute("aria-selected", active ? "true" : "false");
+            if (panel) panel.hidden = !active;
+          });
+        });
+        return wrap;
+      }
+      if (tag === "v:card") {
+        var card = doc.createElement("div");
+        var tone = el.getAttribute("tone") || "default";
+        card.className = "wsv-card " + toneClass(tone);
+        if (bindInteractiveAttrs(el, card)) card.classList.add("wsv-interactive");
+        var title = el.getAttribute("title"), subtitle = el.getAttribute("subtitle"), badge = el.getAttribute("badge");
+        if (title || subtitle || badge) {
+          var head = doc.createElement("div"); head.className = "wsv-card-head";
+          var titles = doc.createElement("div"); titles.className = "wsv-card-titles";
+          if (title) { var h = doc.createElement("div"); h.className = "wsv-card-title"; h.textContent = title; titles.appendChild(h); }
+          if (subtitle) { var sub = doc.createElement("div"); sub.className = "wsv-card-sub"; sub.textContent = subtitle; titles.appendChild(sub); }
+          head.appendChild(titles);
+          if (badge) { var b = doc.createElement("span"); b.className = "wsv-badge " + toneClass(el.getAttribute("badge-tone") || tone); b.textContent = badge; head.appendChild(b); }
+          card.appendChild(head);
+        }
+        var body = doc.createElement("div"); body.className = "wsv-card-body";
+        compileChildren(el, body);
+        if (body.childNodes.length) card.appendChild(body);
+        return card;
+      }
+      if (tag === "v:callout") {
+        var co = doc.createElement("div");
+        co.className = "wsv-callout " + toneClass(el.getAttribute("tone") || "blue");
+        if (el.getAttribute("title")) { var cth = doc.createElement("div"); cth.className = "wsv-callout-title"; cth.textContent = el.getAttribute("title"); co.appendChild(cth); }
+        var cbody = doc.createElement("div"); compileChildren(el, cbody); co.appendChild(cbody);
+        return co;
+      }
+      if (tag === "v:badge") {
+        var bd = doc.createElement("span");
+        bd.className = "wsv-badge " + toneClass(el.getAttribute("tone") || "default");
+        if (el.getAttribute("dot") === "true" || el.hasAttribute("dot")) { var dot = doc.createElement("span"); dot.className = "wsv-badge-dot"; bd.appendChild(dot); }
+        compileChildren(el, bd);
+        bindInteractiveAttrs(el, bd);
+        return bd;
+      }
+      if (tag === "v:kv") {
+        var row = doc.createElement("div"); row.className = "wsv-kv";
+        var kEl = doc.createElement("span"); kEl.className = "wsv-kv-k"; kEl.textContent = el.getAttribute("k") || el.getAttribute("label") || "";
+        var vEl = doc.createElement("span"); vEl.className = "wsv-kv-v";
+        if (el.getAttribute("mono") === "true" || el.hasAttribute("mono")) vEl.classList.add("wsv-mono");
+        if (el.getAttribute("tone")) vEl.classList.add(toneClass(el.getAttribute("tone")));
+        var vAttr = el.getAttribute("v") || el.getAttribute("value");
+        if (vAttr) vEl.textContent = vAttr; else compileChildren(el, vEl);
+        row.appendChild(kEl); row.appendChild(vEl);
+        return row;
+      }
+      if (tag === "v:trigger") {
+        var trig = doc.createElement("button"); trig.type = "button";
+        trig.className = "wsv-trigger wsv-var-" + (el.getAttribute("variant") || "subtle");
+        compileChildren(el, trig);
+        bindInteractiveAttrs(el, trig);
+        return trig;
+      }
+      if (tag === "v:when") {
+        var expr = el.getAttribute("expr") || "";
+        var w = doc.createElement("div"); w.className = "wsv-when";
+        compileChildren(el, w);
+        watchers.push(function () { w.hidden = !evalExpr(expr, state); });
+        return w;
+      }
+      if (tag === "v:popover") {
+        var popExpr = el.getAttribute("when") || "", popKey = extractPrimaryKey(popExpr);
+        var pop = doc.createElement("div"); pop.className = "wsv-popover"; pop.hidden = true; pop.setAttribute("role", "dialog");
+        if (el.getAttribute("title")) {
+          var pHead = doc.createElement("div"); pHead.className = "wsv-popover-head";
+          var pT = doc.createElement("span"); pT.className = "wsv-popover-title"; pT.textContent = el.getAttribute("title");
+          var pX = doc.createElement("button"); pX.type = "button"; pX.className = "wsv-popover-close"; pX.textContent = "×";
+          pX.addEventListener("click", function (ev) { ev.stopPropagation(); if (popKey) { state[popKey] = ""; sync(); } });
+          pHead.appendChild(pT); pHead.appendChild(pX); pop.appendChild(pHead);
+        }
+        var pBody = doc.createElement("div"); pBody.className = "wsv-popover-body"; compileChildren(el, pBody); pop.appendChild(pBody);
+        pop.addEventListener("click", function (ev) { ev.stopPropagation(); });
+        var entry = { el: pop, expr: popExpr, stateKey: popKey, anchorEl: prevSibling, align: el.getAttribute("align") || "left" };
+        popovers.push(entry); viewEl.appendChild(pop);
+        watchers.push(function () {
+          if (evalExpr(popExpr, state)) {
+            pop.hidden = false; positionPopover(entry);
+            requestAnimationFrame(function () { positionPopover(entry); pop.setAttribute("data-ws-open", "true"); });
+          } else { pop.setAttribute("data-ws-open", "false"); pop.hidden = true; }
+        });
+        pop.__wsvPortaled = true;
+        return pop;
+      }
+      if (tag === "v:drawer") {
+        var drExpr = el.getAttribute("when") || "";
+        var dr = doc.createElement("div"); dr.className = "wsv-drawer"; dr.setAttribute("data-ws-open", "false");
+        var clip = doc.createElement("div"); clip.className = "wsv-drawer-clip";
+        var inner = doc.createElement("div"); inner.className = "wsv-drawer-inner";
+        if (el.getAttribute("title")) { var dt = doc.createElement("div"); dt.className = "wsv-drawer-title"; dt.textContent = el.getAttribute("title"); inner.appendChild(dt); }
+        compileChildren(el, inner); clip.appendChild(inner); dr.appendChild(clip);
+        watchers.push(function () { dr.setAttribute("data-ws-open", evalExpr(drExpr, state) ? "true" : "false"); });
+        return dr;
+      }
+      if (tag === "v:mermaid") {
+        var idx = parseInt(el.getAttribute("data-wsv-mmd-idx"), 10);
+        return prep.mmdBlocks[idx] ? buildInteractiveCanvas(prep.mmdBlocks[idx]) : null;
+      }
+
+      var clone = doc.createElement(el.tagName.toLowerCase());
+      Array.prototype.forEach.call(el.attributes, function (a) { if (!/^on/i.test(a.name)) clone.setAttribute(a.name, a.value); });
+      compileChildren(el, clone);
+      bindInteractiveAttrs(el, clone);
+      return clone;
+    }
+
+    // ---- 5. 3-Plane Interactive 2D Canvas (<v:mermaid> + <v:node>/<v:scene>/<v:beat>) --
+
+    function buildInteractiveCanvas(spec) {
+      var hasBeats = spec.beats.length > 0;
+      var hasDetailNodes = spec.nodes.some(function (n) { return !!n.detailHtml; });
+      var canvasH = parseInt(spec.attrs.height || (hasBeats ? "540" : "430"), 10) || 430;
+      var reducedMotion = !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+      var shell = doc.createElement("div");
+      shell.className = "wsv-canvas-shell";
+      if (hasBeats) shell.classList.add("wsv-has-beats");
+      else if (hasDetailNodes) shell.classList.add("wsv-has-detail");
+      shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
+
+      var main = doc.createElement("div");
+      main.className = "wsv-canvas-main";
+      shell.appendChild(main);
+
+      // Top-left floating frosted Scene Lens Bar
+      var sceneBar = doc.createElement("div");
+      sceneBar.className = "wsv-scene-bar";
+      main.appendChild(sceneBar);
+
+      // Top-right quiet corner toolbar: conditional reset pill (only when panned) + explicit zoom modal
+      var camBar = doc.createElement("div");
+      camBar.className = "wsv-cam-bar";
+      camBar.innerHTML =
+        '<button type="button" class="wsv-cam-btn" data-cam="reset" hidden title="초기 위치로 복귀">초기 위치</button>' +
+        '<button type="button" class="wsv-cam-btn" data-cam="zoom" title="정적 확대 보기">⤢ 확대</button>';
+      main.appendChild(camBar);
+      var resetBtn = camBar.querySelector('[data-cam="reset"]');
+
+      // Plane 0 Viewport & Transform World (always 100% crisp native scale, k = 1)
+      var viewport = doc.createElement("div");
+      viewport.className = "wsv-cam-viewport";
+      var world = doc.createElement("div");
+      world.className = "wsv-cam-world";
+      var svgHost = doc.createElement("div");
+      svgHost.className = "wsv-mmd-svg";
+      var slotLayer = doc.createElement("div");
+      slotLayer.className = "wsv-slot-layer";
+      world.appendChild(svgHost);
+      world.appendChild(slotLayer);
+      viewport.appendChild(world);
+      main.appendChild(viewport);
+
+      // Conditional Bottom-Right Frosted-Glass Minimap (visible ONLY when diagram overflows viewport)
+      var minimapEl = doc.createElement("div");
+      minimapEl.className = "wsv-minimap";
+      minimapEl.hidden = true;
+      minimapEl.setAttribute("role", "region");
+      minimapEl.setAttribute("aria-label", "다이어그램 미니맵 (클릭/드래그하여 이동)");
+      main.appendChild(minimapEl);
+
+      // Plane 2 Floating Frosted-Glass Detail Popover (narrow mode)
+      var glassPop = doc.createElement("div");
+      glassPop.className = "wsv-glass-popover";
+      glassPop.hidden = true;
+      glassPop.addEventListener("click", function (ev) { ev.stopPropagation(); });
+      main.appendChild(glassPop);
+
+      // Wide mode Docked Detail Side Sheet (when <v:node> has detail and no <v:beat>)
+      var sideSheet = null;
+      if (!hasBeats && hasDetailNodes) {
+        sideSheet = doc.createElement("aside");
+        sideSheet.className = "wsv-side-sheet";
+        shell.appendChild(sideSheet);
+      }
+
+      // ---- 100%-Scale 2D Pan Camera & Conditional Minimap State ----
+      var cam = { tx: 0, ty: 0, k: 1 };
+      var worldSize = { w: 600, h: 240 };
+      var nodeBoxMap = {}; // id -> { x, y, w, h } in world coordinates
+      var tileMap = {};    // id -> { spec, itemEl, tileEl, hostG }
+      var edges = [];      // [{ path, from, to }]
+      var hoveredNodeId = "";
+      var manuallyPanned = false;
+      var overflows = false;
+      var mmVpRect = null;
+      var mmNodeRects = {};
+
+      // Canvas interaction state
+      var activeSceneIdx = spec.scenes.length ? 0 : -1;
+      var activeNodeId = (!hasBeats && spec.attrs.active) ? spec.attrs.active : "";
+      var activeBeatIdx = hasBeats ? 0 : -1;
+
+      function computePadding() {
+        var topPad = spec.scenes.length ? 54 : 38;
+        var botPad = hasBeats ? 56 : 24;
+        return { x: 24, top: topPad, bottom: botPad };
+      }
+
+      function clampPan(tx, ty) {
+        var vw = viewport.clientWidth, vh = viewport.clientHeight;
+        var pad = computePadding();
+        var availW = vw - pad.x * 2;
+        var availH = vh - pad.top - pad.bottom;
+
+        var cx, cy;
+        if (worldSize.w <= availW) {
+          cx = (vw - worldSize.w) / 2;
+        } else {
+          var minTx = vw - pad.x - worldSize.w;
+          var maxTx = pad.x;
+          cx = Math.max(minTx, Math.min(maxTx, tx));
+        }
+
+        if (worldSize.h <= availH) {
+          var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+          if (narrowGlassOpen) {
+            cy = Math.max(pad.top - 56, Math.min(pad.top + availH - worldSize.h, ty));
+          } else {
+            cy = pad.top + (availH - worldSize.h) / 2;
+          }
+        } else {
+          var minTy = vh - pad.bottom - worldSize.h;
+          var maxTy = pad.top;
+          cy = Math.max(minTy, Math.min(maxTy, ty));
+        }
+        return { tx: cx, ty: cy };
+      }
+
+      function updateMinimapViewport() {
+        if (!mmVpRect || minimapEl.hidden) return;
+        var vw = viewport.clientWidth, vh = viewport.clientHeight;
+        var vx = Math.max(0, Math.min(worldSize.w, -cam.tx));
+        var vy = Math.max(0, Math.min(worldSize.h, -cam.ty));
+        var vwClamped = Math.max(16, Math.min(worldSize.w - vx, vw));
+        var vhClamped = Math.max(16, Math.min(worldSize.h - vy, vh));
+        mmVpRect.setAttribute("x", vx.toFixed(1));
+        mmVpRect.setAttribute("y", vy.toFixed(1));
+        mmVpRect.setAttribute("width", vwClamped.toFixed(1));
+        mmVpRect.setAttribute("height", vhClamped.toFixed(1));
+      }
+
+      function rebuildMinimap() {
+        var SVG_NS = "http://www.w3.org/2000/svg";
+        var vw = viewport.clientWidth, vh = viewport.clientHeight;
+        var pad = computePadding();
+        overflows = (worldSize.w > vw - pad.x * 2 + 4) || (worldSize.h > vh - pad.top - pad.bottom + 4);
+        viewport.classList.toggle("wsv-pannable", overflows);
+        minimapEl.hidden = !overflows;
+        if (!overflows) {
+          manuallyPanned = false;
+          resetBtn.hidden = true;
+          return;
+        }
+
+        var svg = doc.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "-10 -10 " + (worldSize.w + 20) + " " + (worldSize.h + 20));
+        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+        // Schematic edges
+        edges.forEach(function (e) {
+          var a = nodeBoxMap[e.from], b = nodeBoxMap[e.to];
+          if (!a || !b) return;
+          var line = doc.createElementNS(SVG_NS, "line");
+          line.setAttribute("class", "wsv-mm-edge");
+          line.setAttribute("x1", (a.x + a.w / 2).toFixed(1));
+          line.setAttribute("y1", (a.y + a.h / 2).toFixed(1));
+          line.setAttribute("x2", (b.x + b.w / 2).toFixed(1));
+          line.setAttribute("y2", (b.y + b.h / 2).toFixed(1));
+          svg.appendChild(line);
+        });
+
+        // Schematic nodes
+        mmNodeRects = {};
+        Object.keys(nodeBoxMap).forEach(function (id) {
+          var b = nodeBoxMap[id];
+          var r = doc.createElementNS(SVG_NS, "rect");
+          r.setAttribute("class", "wsv-mm-node");
+          r.setAttribute("x", b.x.toFixed(1));
+          r.setAttribute("y", b.y.toFixed(1));
+          r.setAttribute("width", b.w.toFixed(1));
+          r.setAttribute("height", b.h.toFixed(1));
+          svg.appendChild(r);
+          mmNodeRects[id] = r;
+        });
+
+        // Live viewport indicator rect
+        mmVpRect = doc.createElementNS(SVG_NS, "rect");
+        mmVpRect.setAttribute("class", "wsv-mm-vp");
+        svg.appendChild(mmVpRect);
+
+        minimapEl.innerHTML = "";
+        minimapEl.appendChild(svg);
+        syncMinimapActiveNodes();
+        updateMinimapViewport();
+      }
+
+      function syncMinimapActiveNodes() {
+        var focused = getFocusedIds();
+        Object.keys(mmNodeRects).forEach(function (id) {
+          mmNodeRects[id].classList.toggle("wsv-mm-active", focused.indexOf(id) !== -1);
+        });
+      }
+
+      function applyCam(animate) {
+        var clamped = clampPan(cam.tx, cam.ty);
+        cam.tx = clamped.tx;
+        cam.ty = clamped.ty;
+        cam.k = 1;
+        world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
+        world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0)";
+        resetBtn.hidden = !(overflows && manuallyPanned);
+        updateMinimapViewport();
+        if (activeNodeId && !hasBeats) positionGlassPopover();
+      }
+
+      function fitAll(animate) {
+        var vw = viewport.clientWidth, vh = viewport.clientHeight;
+        if (vw < 40 || vh < 40) return;
+        var pad = computePadding();
+        manuallyPanned = false;
+        // At 100% scale: center when fitting, or align cleanly to leading edge (left) when wider
+        cam.tx = (worldSize.w <= vw - pad.x * 2) ? (vw - worldSize.w) / 2 : pad.x;
+        cam.ty = pad.top + Math.max(0, (vh - pad.top - pad.bottom - worldSize.h) / 2);
+        applyCam(animate);
+      }
+
+      function focusCameraOn(ids, animate) {
+        var vw = viewport.clientWidth, vh = viewport.clientHeight;
+        if (vw < 40 || vh < 40) return;
+        if (!ids || !ids.length) { fitAll(animate); return; }
+        var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, found = 0;
+        ids.forEach(function (id) {
+          var b = nodeBoxMap[id];
+          if (!b) return;
+          found++;
+          if (b.x < minX) minX = b.x;
+          if (b.y < minY) minY = b.y;
+          if (b.x + b.w > maxX) maxX = b.x + b.w;
+          if (b.y + b.h > maxY) maxY = b.y + b.h;
+        });
+        if (!found) { fitAll(animate); return; }
+        var pad = computePadding();
+        var cx = (minX + maxX) / 2;
+        var cy = (minY + maxY) / 2;
+        var availH = vh - pad.top - pad.bottom;
+        manuallyPanned = false;
+        cam.tx = vw / 2 - cx;
+        // When narrow floating glass popover is open, place the focused node in the upper band
+        // so the frosted detail popover opens cleanly below it without covering the active tile!
+        var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+        if (narrowGlassOpen) {
+          cam.ty = pad.top + 14 - minY;
+        } else {
+          cam.ty = pad.top + availH / 2 - cy;
+        }
+        applyCam(animate);
+      }
+
+      // ---- Gentle Drag-Panning ONLY when diagram overflows (ZERO wheel interception!) ----
+      var drag = null;
+      viewport.addEventListener("pointerdown", function (ev) {
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, button")) return;
+        if (!overflows) {
+          // Click on empty canvas closes narrow popover
+          if (activeNodeId && !hasBeats && shell.clientWidth < 860) {
+            activeNodeId = "";
+            refreshFocusState(false);
+          }
+          return;
+        }
+        drag = { sx: ev.clientX, sy: ev.clientY, tx: cam.tx, ty: cam.ty, moved: false };
+        viewport.classList.add("wsv-panning");
+        viewport.setPointerCapture(ev.pointerId);
+      });
+      viewport.addEventListener("pointermove", function (ev) {
+        if (!drag) return;
+        var dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+          drag.moved = true;
+          manuallyPanned = true;
+        }
+        cam.tx = drag.tx + dx;
+        cam.ty = drag.ty + dy;
+        applyCam(false);
+      });
+      function endDrag(ev) {
+        if (!drag) return;
+        var wasMoved = drag.moved;
+        drag = null;
+        viewport.classList.remove("wsv-panning");
+        try { viewport.releasePointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+        if (!wasMoved && activeNodeId && !hasBeats && shell.clientWidth < 860) {
+          activeNodeId = "";
+          refreshFocusState(false);
+        }
+      }
+      viewport.addEventListener("pointerup", endDrag);
+      viewport.addEventListener("pointercancel", endDrag);
+
+      // ---- Interactive Minimap Click / Drag Panning ----
+      var mmDrag = false;
+      function panFromMinimapEvent(ev, animate) {
+        var svg = minimapEl.querySelector("svg");
+        if (!svg) return;
+        var r = svg.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) return;
+        var vbW = worldSize.w + 20, vbH = worldSize.h + 20;
+        var scale = Math.min(r.width / vbW, r.height / vbH);
+        var offX = (r.width - vbW * scale) / 2;
+        var offY = (r.height - vbH * scale) / 2;
+        var wx = ((ev.clientX - r.left) - offX) / scale - 10;
+        var wy = ((ev.clientY - r.top) - offY) / scale - 10;
+        manuallyPanned = true;
+        cam.tx = viewport.clientWidth / 2 - wx;
+        cam.ty = viewport.clientHeight / 2 - wy;
+        applyCam(animate);
+      }
+      minimapEl.addEventListener("pointerdown", function (ev) {
+        if (ev.button !== 0) return;
+        ev.stopPropagation();
+        mmDrag = true;
+        minimapEl.setPointerCapture(ev.pointerId);
+        panFromMinimapEvent(ev, true);
+      });
+      minimapEl.addEventListener("pointermove", function (ev) {
+        if (!mmDrag) return;
+        panFromMinimapEvent(ev, false);
+      });
+      function endMmDrag(ev) {
+        if (!mmDrag) return;
+        mmDrag = false;
+        try { minimapEl.releasePointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+      }
+      minimapEl.addEventListener("pointerup", endMmDrag);
+      minimapEl.addEventListener("pointercancel", endMmDrag);
+
+      camBar.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-cam]");
+        if (!btn) return;
+        var act = btn.getAttribute("data-cam");
+        if (act === "reset") {
+          var focused = getFocusedIds();
+          if (focused.length) focusCameraOn(focused, true);
+          else fitAll(true);
+        } else if (act === "zoom") {
+          openZoomPreview(world, worldSize.w, worldSize.h, spec.attrs.title || "다이어그램 정적 확대");
+        }
+      });
+
+      // ---- Scene Lens Bar (<v:scene>) ----
+      var sceneBtns = spec.scenes.map(function (sc, idx) {
+        var btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = "wsv-scene-btn";
+        btn.textContent = sc.label;
+        btn.addEventListener("click", function () {
+          activeSceneIdx = idx;
+          if (sc.focus.length === 0) activeNodeId = "";
+          else if (activeNodeId && sc.focus.indexOf(activeNodeId) === -1) activeNodeId = "";
+          refreshFocusState(true);
+        });
+        sceneBar.appendChild(btn);
+        return btn;
+      });
+
+      // ---- Detail Panel Renderer (Shared by Narrow Frosted Popover & Wide Docked Sheet) ----
+      var detailNodes = spec.nodes.filter(function (n) { return !!n.detailHtml; });
+
+      function buildDetailDom(nodeSpec) {
+        var card = doc.createElement("div");
+        card.className = "wsv-detail-card " + toneClass(nodeSpec.tone);
+
+        var head = doc.createElement("div");
+        head.className = "wsv-detail-head";
+        var titles = doc.createElement("div");
+        titles.className = "wsv-detail-titles";
+        var tRow = doc.createElement("div");
+        tRow.className = "wsv-detail-title";
+        var dot = doc.createElement("span"); dot.className = "wsv-tile-dot";
+        tRow.appendChild(dot);
+        var tSpan = doc.createElement("span"); tSpan.textContent = nodeSpec.title;
+        tRow.appendChild(tSpan);
+        if (nodeSpec.badge) {
+          var bSpan = doc.createElement("span"); bSpan.className = "wsv-tile-badge"; bSpan.textContent = nodeSpec.badge;
+          tRow.appendChild(bSpan);
+        }
+        titles.appendChild(tRow);
+        if (nodeSpec.summary) {
+          var sub = doc.createElement("div"); sub.className = "wsv-detail-sub"; sub.textContent = nodeSpec.summary;
+          titles.appendChild(sub);
+        }
+        var closeBtn = doc.createElement("button");
+        closeBtn.type = "button"; closeBtn.className = "wsv-popover-close"; closeBtn.setAttribute("aria-label", "닫기"); closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          activeNodeId = "";
+          refreshFocusState(true);
+        });
+        head.appendChild(titles);
+        head.appendChild(closeBtn);
+        card.appendChild(head);
+
+        var body = doc.createElement("div");
+        body.className = "wsv-detail-body";
+        compileHtmlFragment(nodeSpec.detailHtml, body);
+        card.appendChild(body);
+
+        if (detailNodes.length > 1) {
+          var curIdx = detailNodes.findIndex(function (n) { return n.id === nodeSpec.id; });
+          var foot = doc.createElement("div");
+          foot.className = "wsv-detail-foot";
+          var prevBtn = doc.createElement("button");
+          prevBtn.type = "button"; prevBtn.className = "wsv-detail-nav-btn"; prevBtn.textContent = "← 이전 노드";
+          var idxLbl = doc.createElement("span");
+          idxLbl.className = "wsv-detail-idx"; idxLbl.textContent = (curIdx + 1) + " / " + detailNodes.length;
+          var nextBtn = doc.createElement("button");
+          nextBtn.type = "button"; nextBtn.className = "wsv-detail-nav-btn"; nextBtn.textContent = "다음 노드 →";
+          prevBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var prev = detailNodes[(curIdx - 1 + detailNodes.length) % detailNodes.length];
+            activeNodeId = prev.id;
+            refreshFocusState(true);
+          });
+          nextBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var next = detailNodes[(curIdx + 1) % detailNodes.length];
+            activeNodeId = next.id;
+            refreshFocusState(true);
+          });
+          foot.appendChild(prevBtn); foot.appendChild(idxLbl); foot.appendChild(nextBtn);
+          card.appendChild(foot);
+        }
+
+        return card;
+      }
+
+      function positionGlassPopover() {
+        if (glassPop.hidden || !activeNodeId) return;
+        var b = nodeBoxMap[activeNodeId];
+        var mw = main.clientWidth, mh = main.clientHeight;
+        if (!b || mw < 40 || mh < 40) return;
+        var nx = cam.tx + b.x * cam.k;
+        var ny = cam.ty + b.y * cam.k;
+        var nw = b.w * cam.k;
+        var nh = b.h * cam.k;
+        var pw = glassPop.offsetWidth || 300;
+        var ph = glassPop.offsetHeight || 160;
+        var gap = 10, pad = 12;
+
+        // Place cleanly below node if room, else above, clamped strictly inside 2D canvas
+        var top = ny + nh + gap;
+        if (top + ph > mh - pad) {
+          var above = ny - ph - gap;
+          top = above >= 52 ? above : Math.max(52, mh - ph - pad);
+        }
+        var left = nx + (nw - pw) / 2;
+        left = Math.max(pad, Math.min(mw - pw - pad, left));
+        glassPop.style.left = Math.round(left) + "px";
+        glassPop.style.top = Math.round(top) + "px";
+      }
+
+      function renderDetailViews() {
+        if (hasBeats || !hasDetailNodes) return;
+        var found = detailNodes.find(function (n) { return n.id === activeNodeId; });
+        var wasOpen = shell.getAttribute("data-detail-open") === "true";
+        if (!found) {
+          shell.setAttribute("data-detail-open", "false");
+          glassPop.setAttribute("data-ws-open", "false");
+          glassPop.hidden = true;
+          if (sideSheet) sideSheet.innerHTML = "";
+          if (wasOpen) requestAnimationFrame(function () { fitAll(true); });
+          return;
+        }
+
+        shell.setAttribute("data-detail-open", "true");
+        glassPop.innerHTML = "";
+        glassPop.appendChild(buildDetailDom(found));
+        glassPop.hidden = false;
+        if (sideSheet) {
+          sideSheet.innerHTML = "";
+          sideSheet.appendChild(buildDetailDom(found));
+        }
+        requestAnimationFrame(function () {
+          positionGlassPopover();
+          glassPop.setAttribute("data-ws-open", "true");
+        });
+      }
+
+      // ---- Integrated <v:beat> 2D Camera Scrollytelling ----
+      var beatRail = null, beatItems = [], hudStep = null, hudTitle = null, hudUp = null, hudDown = null;
+      var suppressScrollUntil = 0;
+
+      if (hasBeats) {
+        var hud = doc.createElement("div");
+        hud.className = "wsv-story-hud";
+        var hInfo = doc.createElement("div"); hInfo.className = "wsv-story-hud-info";
+        hudStep = doc.createElement("span"); hudStep.className = "wsv-story-hud-step";
+        hudTitle = doc.createElement("span"); hudTitle.className = "wsv-story-hud-title";
+        hInfo.appendChild(hudStep); hInfo.appendChild(hudTitle);
+
+        var dotsWrap = doc.createElement("div"); dotsWrap.className = "wsv-story-dots";
+        var arrowsWrap = doc.createElement("div"); arrowsWrap.className = "wsv-story-arrows";
+        hudUp = doc.createElement("button"); hudUp.type = "button"; hudUp.className = "wsv-story-arrow"; hudUp.textContent = "↑";
+        hudDown = doc.createElement("button"); hudDown.type = "button"; hudDown.className = "wsv-story-arrow"; hudDown.textContent = "↓";
+        arrowsWrap.appendChild(hudUp); arrowsWrap.appendChild(hudDown);
+        hud.appendChild(hInfo); hud.appendChild(dotsWrap); hud.appendChild(arrowsWrap);
+        main.appendChild(hud);
+
+        beatRail = doc.createElement("div");
+        beatRail.className = "wsv-beat-rail";
+        beatRail.setAttribute("tabindex", "0");
+        shell.appendChild(beatRail);
+
+        beatItems = spec.beats.map(function (b, idx) {
+          var card = doc.createElement("article");
+          card.className = "wsv-beat " + toneClass(b.tone);
+          card.setAttribute("role", "button");
+          card.setAttribute("tabindex", "0");
+
+          var head = doc.createElement("div"); head.className = "wsv-beat-head";
+          var titleEl = doc.createElement("h4"); titleEl.className = "wsv-beat-title"; titleEl.textContent = b.title;
+          head.appendChild(titleEl);
+          if (b.badge) {
+            var badgeEl = doc.createElement("span"); badgeEl.className = "wsv-badge " + toneClass(b.tone); badgeEl.textContent = b.badge;
+            head.appendChild(badgeEl);
+          }
+          card.appendChild(head);
+
+          var body = doc.createElement("div"); body.className = "wsv-beat-body";
+          compileHtmlFragment(b.bodyHtml, body);
+          if (body.childNodes.length) card.appendChild(body);
+          beatRail.appendChild(card);
+
+          var dot = doc.createElement("button");
+          dot.type = "button"; dot.className = "wsv-story-dot"; dot.title = b.title;
+          dotsWrap.appendChild(dot);
+
+          function go() { selectBeat(idx, true); }
+          card.addEventListener("click", go);
+          card.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
+          dot.addEventListener("click", go);
+
+          return { spec: b, el: card, dot: dot };
+        });
+
+        hudUp.addEventListener("click", function () { if (activeBeatIdx > 0) selectBeat(activeBeatIdx - 1, true); });
+        hudDown.addEventListener("click", function () { if (activeBeatIdx < beatItems.length - 1) selectBeat(activeBeatIdx + 1, true); });
+
+        shell.addEventListener("keydown", function (ev) {
+          if (ev.key === "ArrowDown" && activeBeatIdx < beatItems.length - 1) { ev.preventDefault(); selectBeat(activeBeatIdx + 1, true); }
+          else if (ev.key === "ArrowUp" && activeBeatIdx > 0) { ev.preventDefault(); selectBeat(activeBeatIdx - 1, true); }
+        });
+
+        function pickBeatFromScroll() {
+          if (performance.now() < suppressScrollUntil || !beatItems.length) return;
+          var rr = beatRail.getBoundingClientRect();
+          if (rr.height < 40) return;
+          var chosen = 0;
+          if (beatRail.scrollTop <= 8) chosen = 0;
+          else if (beatRail.scrollTop + beatRail.clientHeight >= beatRail.scrollHeight - 8) chosen = beatItems.length - 1;
+          else {
+            var focalY = rr.top + rr.height * 0.34;
+            var best = Infinity;
+            beatItems.forEach(function (bi, i) {
+              var r = bi.el.getBoundingClientRect();
+              var dist = Math.abs((r.top + r.height * 0.5) - focalY);
+              if (dist < best) { best = dist; chosen = i; }
+            });
+          }
+          if (chosen !== activeBeatIdx) {
+            activeBeatIdx = chosen;
+            refreshFocusState(true);
+          }
+        }
+
+        var rafScroll = 0;
+        beatRail.addEventListener("scroll", function () {
+          if (performance.now() < suppressScrollUntil || rafScroll) return;
+          rafScroll = requestAnimationFrame(function () { rafScroll = 0; pickBeatFromScroll(); });
+        }, { passive: true });
+      }
+
+      function selectBeat(idx, scrollRail) {
+        activeBeatIdx = Math.max(0, Math.min(beatItems.length - 1, idx));
+        if (scrollRail && beatRail && beatItems[activeBeatIdx]) {
+          suppressScrollUntil = performance.now() + 520;
+          var bi = beatItems[activeBeatIdx];
+          var rr = beatRail.getBoundingClientRect(), br = bi.el.getBoundingClientRect();
+          var target = Math.max(0, (br.top - rr.top + beatRail.scrollTop) - Math.round(rr.height * 0.24));
+          if (activeBeatIdx === 0) target = 0;
+          beatRail.scrollTo({ top: target, behavior: reducedMotion ? "auto" : "smooth" });
+        }
+        refreshFocusState(true);
+      }
+
+      // ---- Unified Focus, Edge Flow Animation & Camera Framing ----
+      function getFocusedIds() {
+        if (hasBeats && beatItems[activeBeatIdx]) return beatItems[activeBeatIdx].spec.focus;
+        if (activeNodeId) return [activeNodeId];
+        if (activeSceneIdx >= 0 && spec.scenes[activeSceneIdx]) return spec.scenes[activeSceneIdx].focus;
+        return [];
+      }
+
+      function updateEdgeClasses() {
+        var focused = getFocusedIds();
+        var hasFocus = focused.length > 0;
+        edges.forEach(function (e) {
+          var isHover = !!(hoveredNodeId && (e.from === hoveredNodeId || e.to === hoveredNodeId));
+          var isActive = false;
+          if (focused.length === 1) isActive = (e.from === focused[0] || e.to === focused[0]);
+          else if (focused.length > 1) isActive = (focused.indexOf(e.from) !== -1 && focused.indexOf(e.to) !== -1);
+          e.path.classList.toggle("wsv-edge-active", isActive);
+          e.path.classList.toggle("wsv-edge-hover", !isActive && isHover);
+          e.path.classList.toggle("wsv-edge-dim", hasFocus && !isActive && !isHover);
+        });
+      }
+
+      function refreshFocusState(moveCamera) {
+        var focused = getFocusedIds();
+        var hasFocus = focused.length > 0;
+
+        // Scene bar state
+        sceneBtns.forEach(function (btn, i) {
+          btn.setAttribute("data-ws-active", (!activeNodeId && i === activeSceneIdx) ? "true" : "false");
+        });
+
+        // Tile active & 0.60 dim states
+        Object.keys(tileMap).forEach(function (id) {
+          var entry = tileMap[id];
+          var isAct = focused.indexOf(id) !== -1;
+          entry.tileEl.setAttribute("data-ws-active", isAct ? "true" : "false");
+          entry.itemEl.classList.toggle("wsv-slot-dim", hasFocus && !isAct);
+        });
+
+        // Story beats & HUD sync
+        if (hasBeats && beatItems.length) {
+          hudStep.textContent = "Step " + (activeBeatIdx + 1) + " / " + beatItems.length;
+          hudTitle.textContent = beatItems[activeBeatIdx].spec.title;
+          hudUp.disabled = activeBeatIdx <= 0;
+          hudDown.disabled = activeBeatIdx >= beatItems.length - 1;
+          beatItems.forEach(function (bi, i) {
+            bi.el.setAttribute("data-ws-active", i === activeBeatIdx ? "true" : "false");
+            bi.dot.setAttribute("data-ws-active", i === activeBeatIdx ? "true" : "false");
+          });
+        }
+
+        updateEdgeClasses();
+        syncMinimapActiveNodes();
+        renderDetailViews();
+
+        if (moveCamera) {
+          if (focused.length) focusCameraOn(focused, true);
+          else fitAll(true);
+        }
+      }
+
+      // ---- Build Machined Plane 1 Tiles ONCE ----
+      spec.nodes.forEach(function (n) {
+        var item = doc.createElement("div");
+        item.className = "wsv-slot-item";
+        var tile = doc.createElement("button");
+        tile.type = "button";
+        tile.className = "wsv-tile " + toneClass(n.tone);
+
+        var top = doc.createElement("div"); top.className = "wsv-tile-top";
+        var tRow = doc.createElement("div"); tRow.className = "wsv-tile-title-row";
+        var dot = doc.createElement("span"); dot.className = "wsv-tile-dot";
+        var titleSpan = doc.createElement("span"); titleSpan.className = "wsv-tile-title"; titleSpan.textContent = n.title;
+        tRow.appendChild(dot); tRow.appendChild(titleSpan);
+        top.appendChild(tRow);
+
+        var right = doc.createElement("div"); right.className = "wsv-tile-right";
+        if (n.badge) {
+          var badgeSpan = doc.createElement("span"); badgeSpan.className = "wsv-tile-badge"; badgeSpan.textContent = n.badge;
+          right.appendChild(badgeSpan);
+        }
+        if (n.detailHtml) {
+          var cue = doc.createElement("span"); cue.className = "wsv-tile-cue"; cue.textContent = "↗";
+          right.appendChild(cue);
+        }
+        top.appendChild(right);
+        tile.appendChild(top);
+
+        if (n.summary) {
+          var sum = doc.createElement("div"); sum.className = "wsv-tile-summary"; sum.textContent = n.summary;
+          tile.appendChild(sum);
+        }
+
+        tile.addEventListener("mouseenter", function () { hoveredNodeId = n.id; updateEdgeClasses(); });
+        tile.addEventListener("mouseleave", function () { hoveredNodeId = ""; updateEdgeClasses(); });
+        tile.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          if (hasBeats) {
+            // Jump to the beat focusing this node
+            var beatMatch = beatItems.findIndex(function (bi) { return bi.spec.focus.indexOf(n.id) !== -1; });
+            if (beatMatch !== -1) selectBeat(beatMatch, true);
+          } else {
+            activeNodeId = (activeNodeId === n.id) ? "" : n.id;
+            refreshFocusState(true);
+          }
+        });
+
+        item.appendChild(tile);
+        slotLayer.appendChild(item);
+        tileMap[n.id] = { spec: n, itemEl: item, tileEl: tile, hostG: null };
+      });
+
+      var preparedSrc = prepareMermaidSource(spec.source, spec.nodes);
+      var knownNodeIds = spec.nodes.map(function (n) { return n.id; });
+
+      function mountSvgGeometry() {
+        var svg = svgHost.querySelector("svg");
+        if (!svg) return;
+        var vb = svg.viewBox && svg.viewBox.baseVal;
+        var w = (vb && vb.width > 0) ? vb.width : (svg.getBoundingClientRect().width || 600);
+        var h = (vb && vb.height > 0) ? vb.height : (svg.getBoundingClientRect().height || 240);
+        worldSize.w = w;
+        worldSize.h = h;
+
+        // Lock SVG at exact 1:1 natural user-unit pixels inside .wsv-cam-world
+        svg.style.width = w + "px";
+        svg.style.height = h + "px";
+        svg.style.maxWidth = "none";
+        world.style.width = w + "px";
+        world.style.height = h + "px";
+
+        // Reset camera temporarily to identity to measure exact 1:1 SVG node bounding boxes
+        var prevT = world.style.transform;
+        world.classList.remove("wsv-cam-anim");
+        world.style.transform = "none";
+        var wr = world.getBoundingClientRect();
+
+        nodeBoxMap = {};
+        spec.nodes.forEach(function (n) {
+          var hostG = findNodeHost(svg, n.id);
+          var entry = tileMap[n.id];
+          if (!hostG || !entry) return;
+          entry.hostG = hostG;
+          hostG.classList.add("wsv-slot-host");
+          var shape = hostG.querySelector("rect.label-container, rect.basic, polygon.label-container") || hostG;
+          var r = shape.getBoundingClientRect();
+          if (r.width > 4 && r.height > 4) {
+            var box = { x: r.left - wr.left, y: r.top - wr.top, w: r.width, h: r.height };
+            nodeBoxMap[n.id] = box;
+            entry.itemEl.style.left = box.x + "px";
+            entry.itemEl.style.top = box.y + "px";
+            entry.itemEl.style.width = box.w + "px";
+            entry.itemEl.style.height = box.h + "px";
+          }
+        });
+
+        // Parse Mermaid 11 flowchart edges for animated flow & hover highlight
+        edges = [];
+        Array.prototype.forEach.call(svg.querySelectorAll('path[data-edge="true"], path.flowchart-link'), function (p) {
+          var ep = parseEdgeEndpoints(p.getAttribute("data-id") || p.id, knownNodeIds);
+          if (ep) edges.push({ path: p, from: ep.from, to: ep.to });
+        });
+
+        world.style.transform = prevT;
+        rebuildMinimap();
+        refreshFocusState(false);
+        var initFocus = getFocusedIds();
+        if (initFocus.length) focusCameraOn(initFocus, false);
+        else fitAll(false);
+      }
+
+      function renderDiagram() {
+        var mm = global.mermaid;
+        if (!mm) {
+          svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 런타임 없음</div></div>';
+          return Promise.resolve();
+        }
+        return enqueueMermaid(function () {
+          var dark = isDarkTheme();
+          var palette = resolvePalette(dark);
+          var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
+          mm.initialize(buildMermaidConfig(dark, palette, font));
+          var id = "wsvm" + (++mmdSeq);
+          return Promise.resolve()
+            .then(function () { return mm.render(id, preparedSrc); })
+            .then(function (res) {
+              svgHost.innerHTML = res.svg;
+              if (res.bindFunctions) res.bindFunctions(svgHost);
+              mountSvgGeometry();
+            }, function (err) {
+              var msg = String(err && err.message ? err.message : err || "Mermaid render error");
+              svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
+                msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
+            })
+            .then(function () {
+              var stray = doc.getElementById("d" + id);
+              if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+            });
+        });
+      }
+
+      // Live ResizeObserver: re-evaluate conditional minimap & re-center 100%-scale canvas
+      if (typeof ResizeObserver !== "undefined") {
+        var lastW = 0;
+        var ro = new ResizeObserver(function () {
+          var cw = viewport.clientWidth;
+          if (cw > 20 && Math.abs(cw - lastW) > 6) {
+            lastW = cw;
+            rebuildMinimap();
+            var curFocus = getFocusedIds();
+            if (curFocus.length) focusCameraOn(curFocus, true);
+            else fitAll(true);
+            positionGlassPopover();
+          }
+        });
+        ro.observe(viewport);
+        cleanups.push(function () { ro.disconnect(); });
+      }
+
+      // ESC dismisses floating detail popover
+      function onEsc(ev) {
+        if (ev.key === "Escape" && activeNodeId && !hasBeats) {
+          activeNodeId = "";
+          refreshFocusState(true);
+        }
+      }
+      doc.addEventListener("keydown", onEsc);
+      cleanups.push(function () { doc.removeEventListener("keydown", onEsc); });
+
+      mermaidControllers.push({ render: renderDiagram });
+      return shell;
+    }
+
+    function sync() {
+      watchers.forEach(function (fn) { fn(); });
+    }
+
+    compileChildren(srcRoot, viewEl);
+    mountTarget.innerHTML = "";
+    mountTarget.appendChild(viewEl);
+    sync();
+
+    var readyPromise = Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(function () { sync(); });
+
+    function onDocClick() {
+      var closed = false;
+      popovers.forEach(function (e) { if (!e.el.hidden && e.stateKey) { state[e.stateKey] = ""; closed = true; } });
+      if (closed) sync();
+    }
+    function onDocKey(ev) {
+      if (ev.key !== "Escape") return;
+      var closed = false;
+      popovers.forEach(function (e) { if (!e.el.hidden && e.stateKey) { state[e.stateKey] = ""; closed = true; } });
+      if (closed) sync();
+    }
+    doc.addEventListener("click", onDocClick);
+    doc.addEventListener("keydown", onDocKey);
+
+    var instance = {
+      el: viewEl,
+      state: state,
+      ready: readyPromise,
+      sync: sync,
+      rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
+      destroy: function () {
+        doc.removeEventListener("click", onDocClick);
+        doc.removeEventListener("keydown", onDocKey);
+        cleanups.forEach(function (fn) { try { fn(); } catch (e) { /* noop */ } });
+        var i = activeViews.indexOf(instance);
+        if (i !== -1) activeViews.splice(i, 1);
+      }
+    };
+    activeViews.push(instance);
+    return instance;
+  }
+
+  // ---- 6. Public API & Theme Observer --------------------------------------
+
+  function refreshTheme() {
+    return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
+  }
+
+  new MutationObserver(function (muts) {
+    for (var i = 0; i < muts.length; i++) {
+      if (muts[i].attributeName === "data-theme") { refreshTheme(); break; }
+    }
+  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme"] });
+
+  global.WsView = {
+    mount: createView,
+    refreshTheme: refreshTheme,
+    evalExpr: evalExpr
+  };
+})(window);

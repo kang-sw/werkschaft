@@ -117,7 +117,7 @@ async function saveShot(page, name) {
     // Check Settings modal has enabled Open Studio button pointing at /companion/studio?pack=<vrm1ID>
     await dashPage.locator('.ws-companion-gear').click({ force: true });
     await dashPage.locator('#workflow-settings[open]').waitFor();
-    const settingsFrame = dashPage.frameLocator('#workflow-settings[open] > iframe');
+    const settingsFrame = dashPage.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await settingsFrame.locator('[data-settings-section="companion_avatars"]').click();
     const openStudioBtn = settingsFrame.locator('[data-companion-open-studio]');
     await openStudioBtn.waitFor();

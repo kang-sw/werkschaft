@@ -51,7 +51,7 @@ async function captureSettingsFull(page, frame, outPath) {
   if (!qaShots) return;
   fs.mkdirSync(qaShots, { recursive: true });
   const modal = page.locator('#workflow-settings[open]');
-  const iframeEl = page.locator('#workflow-settings[open] > iframe');
+  const iframeEl = page.locator('#workflow-settings[open] #workflow-settings-card > iframe');
   const prevHeight = await modal.evaluate(el => el.style.height);
   const contentHeight = await frame.locator('.scontent').evaluate(el => {
     el.scrollTop = 0;
@@ -109,7 +109,7 @@ async function captureSettingsFull(page, frame, outPath) {
     const setTheme = async (sframe, theme) => {
       await page.evaluate(t => {
         document.documentElement.setAttribute('data-theme', t);
-        const frame = document.querySelector('#workflow-settings[open] > iframe');
+        const frame = document.querySelector('#workflow-settings[open] #workflow-settings-card > iframe');
         frame?.contentWindow?.postMessage({ wsShell: 'theme', theme: t }, location.origin);
       }, theme);
       await sframe.locator('html[data-theme="' + theme + '"]').waitFor();
@@ -137,7 +137,7 @@ async function captureSettingsFull(page, frame, outPath) {
       document.querySelector('[data-scope-entry="global"]')?.click();
     });
     await page.locator('#workflow-settings[open]').waitFor();
-    const sframe = page.frameLocator('#workflow-settings[open] > iframe');
+    const sframe = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await sframe.locator('[data-settings-section="companion"]').click();
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
@@ -165,7 +165,7 @@ async function captureSettingsFull(page, frame, outPath) {
     // Switch to Light theme for Shot 2 (and verify Soul & Memory borderless layout too).
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'light');
-      const frame = document.querySelector('#workflow-settings[open] > iframe');
+      const frame = document.querySelector('#workflow-settings[open] #workflow-settings-card > iframe');
       frame?.contentWindow?.postMessage({ wsShell: 'theme', theme: 'light' }, location.origin);
     });
     await sframe.locator('html[data-theme="light"]').waitFor();
@@ -182,7 +182,7 @@ async function captureSettingsFull(page, frame, outPath) {
     // verify disabled-but-editable banner, then verify VRM dropzone + Advanced .zip accordion stay editable on Avatars & Packs.
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'dark');
-      const frame = document.querySelector('#workflow-settings[open] > iframe');
+      const frame = document.querySelector('#workflow-settings[open] #workflow-settings-card > iframe');
       frame?.contentWindow?.postMessage({ wsShell: 'theme', theme: 'dark' }, location.origin);
     });
     await sframe.locator('html[data-theme="dark"]').waitFor();
@@ -244,7 +244,7 @@ async function captureSettingsFull(page, frame, outPath) {
     await page.waitForTimeout(100);
     await page.locator('.ws-companion-gear').click();
     await page.locator('#workflow-settings[open]').waitFor();
-    const sframe2 = page.frameLocator('#workflow-settings[open] > iframe');
+    const sframe2 = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await sframe2.locator('[data-companion-settings-panel]').waitFor();
     assert.equal(await page.locator('dialog.ws-companion-settings').count(), 0, 'legacy floating modal never opens');
     const activeTab = await sframe2.locator('[data-settings-section="companion"]').getAttribute('aria-current');

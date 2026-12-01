@@ -56,16 +56,12 @@ type CompanionTierOption struct {
 	Target  string `json:"target,omitempty"`
 }
 
-// companionAutoHarnesses are the companion harnesses auto may launch: those
-// whose registration carries no cross-harness refusal. A refused harness
-// (one whose provider's terms restrict third-party use) hosts a companion
-// only when a value names it (<harness>.<tier>, or an alias or bundle that
-// ends on it), so auto never spends its quota unasked, even when it is the
-// only harness installed.
+// companionAutoHarnesses excludes explicit-only companion backends so auto
+// never spends their quota unasked, even when only that harness is installed.
 func (r *Runner) companionAutoHarnesses(all []string) []string {
 	var out []string
 	for _, name := range all {
-		if r.opts.Backends[name].crossHarnessRefusal == "" {
+		if !r.opts.Backends[name].ManualCompanionOnly && r.opts.Backends[name].crossHarnessRefusal == "" {
 			out = append(out, name)
 		}
 	}
@@ -123,7 +119,7 @@ func (r *Runner) companionHarnessGap(harness string) string {
 // the harness it names (<harness>.<tier>, an alias, or a routing token; a
 // bare tier uses the first auto companion harness) and must have a slot
 // there; any value that cannot launch falls back to auto with
-// FallbackReason. A harness with a cross-harness refusal is explicit-only.
+// FallbackReason. A ManualCompanionOnly harness is explicit-only.
 func (r *Runner) ResolveCompanionTier(cfg wsconfig.Options, configured, autoSize string) CompanionTierResolution {
 	raw := strings.ToLower(strings.TrimSpace(configured))
 	harnesses := r.companionHarnesses()

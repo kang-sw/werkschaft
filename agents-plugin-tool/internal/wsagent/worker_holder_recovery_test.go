@@ -32,8 +32,7 @@ func workerRecoveryHarness(t *testing.T, backend string, autoApprove ...bool) (*
 	h.opts.Report = got.add
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	reg := h.opts.Backends[backend]
-	// An agy registration keeps the shipped cross-harness refusal: its
-	// workers are spawned by a verified agy lead (spawnHeldRecoveryWorker).
+	// Register the worker role over the fake transport for every harness.
 	reg.WorkerCapable = true
 	reg.WorkerProfile = AgentWorkerProfile(backend)
 	reg.WorkerHTTPMCP = true
@@ -57,7 +56,7 @@ func spawnHeldRecoveryWorker(t *testing.T, h *leadHarness, backend, authority st
 	t.Helper()
 	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
 	if backend == BackendAgy {
-		// agy admits workers from an agy session alone.
+		// Exercise verified same-harness provenance as well as cross-harness tests.
 		caller = verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.opts.Config)
 	}
 	res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: backend + ".small", Authority: authority})

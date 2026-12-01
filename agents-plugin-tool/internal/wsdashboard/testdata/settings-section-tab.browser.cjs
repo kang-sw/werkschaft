@@ -13,14 +13,14 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     const errors = [];
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => errors.push(error.message));
-    const frame = () => page.frameLocator('#workflow-settings[open] > iframe');
+    const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const scopeButton = name => frame().locator('[data-settings-precedence] [data-settings-scope=' + name + ']');
     const tab = name => frame().locator('[data-settings-section=' + name + ']');
     const frameUrl = async () => {
-      const handle = await page.locator('#workflow-settings > iframe').elementHandle();
+      const handle = await page.locator('#workflow-settings-card > iframe').elementHandle();
       return new URL((await handle.contentFrame()).url());
     };
-    const frameHandle = async () => (await (await page.locator('#workflow-settings > iframe').elementHandle()).contentFrame());
+    const frameHandle = async () => (await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame());
     const until = async (read, want, label) => {
       let got;
       for (let i = 0; i < 100; i++) {

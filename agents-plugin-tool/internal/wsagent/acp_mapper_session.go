@@ -116,6 +116,7 @@ func (m *acpMapper) opened(result json.RawMessage) []Event {
 		m.curMode = r.Modes.CurrentModeID
 		out = append(out, Event{PermissionMode: r.Modes.CurrentModeID})
 	}
+	out = append(out, m.reportModel()...)
 	return append(out, m.harnessReport())
 }
 

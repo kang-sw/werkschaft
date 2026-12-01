@@ -299,6 +299,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// A child loaded before its parent found no parent to report to.
 	r.deliverPending()
 	r.startParkSweeper()
+	r.startSupervisor()
 	if r.opts.Holders == nil {
 		// No holder to wait for.
 		r.markScanned()

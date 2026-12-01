@@ -174,7 +174,7 @@ func agyCommandRan(raw json.RawMessage) bool {
 // model-failure line indicates a quota or rate-limit exhaustion rather than a
 // transient transport/capacity stall.
 func isAgyQuotaText(text string) bool {
-	if text == "" {
+	if text == "" || isAuthFailureText(text) {
 		return false
 	}
 	lower := strings.ToLower(text)
@@ -216,6 +216,10 @@ func hasHTTPStatus429(lower string) bool {
 // agyUsageLimitAlert classifies an ACP prompt error or anchored in-band model
 // failure into a common NoticeUsageLimit alert.
 func agyUsageLimitAlert(msg acpMessage, modelFailure string, now int64) *wslive.Notice {
+	// Access failures take precedence even when the payload also mentions quota.
+	if isACPAuthError(msg) || isAuthFailureText(modelFailure) {
+		return nil
+	}
 	if msg.Error != nil {
 		dataText := string(msg.Error.Data)
 		if msg.Error.Code == 429 || msg.Error.Code == 8 || isAgyQuotaText(msg.Error.Message) || isAgyQuotaText(dataText) {

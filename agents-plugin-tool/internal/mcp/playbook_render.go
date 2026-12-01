@@ -159,6 +159,10 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	if err != nil {
 		return "", "", err
 	}
+	if pb.Meta.Kind == wsrsrc.KindInternal {
+		// A daemon-internal resource (a supervisor stage role) is no playbook.
+		return "", "", wsrsrc.ErrPlaybookNotFound{Name: name}
+	}
 	if descriptor.playbookCommands {
 		// Its sessions have no ws skills: a skill reference names the
 		// dashboard command that runs the playbook (skillRef).
