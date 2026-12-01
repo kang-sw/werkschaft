@@ -616,6 +616,77 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 	}
 }
 
+// TestInterpreterFallsBackToPyLauncherOnWindows pins that when Python is unset
+// and python3 is absent on Windows PATH, the manager falls back to `py -3`,
+// passing `-3` ahead of the holder script to start; on non-Windows it does not
+// probe `py`.
+func TestInterpreterFallsBackToPyLauncherOnWindows(t *testing.T) {
+	var asked []string
+	var startedExe string
+	var startedArgs []string
+	m := New(Options{
+		Dir:  t.TempDir(),
+		goos: "windows",
+		lookPath: func(name string) (string, error) {
+			asked = append(asked, name)
+			if name == "py" {
+				return `C:\Windows\py.exe`, nil
+			}
+			return "", exec.ErrNotFound
+		},
+		start: func(exe string, args []string, dir string, breakaway bool) (*exec.Cmd, error) {
+			startedExe = exe
+			startedArgs = append([]string(nil), args...)
+			return nil, errors.New("stop-after-capture")
+		},
+	})
+	_, err := m.Launch(nil)
+	if err == nil || !strings.Contains(err.Error(), "stop-after-capture") {
+		t.Fatalf("Launch = %v, want injected start error", err)
+	}
+	if len(asked) != 2 || asked[0] != "python3" || asked[1] != "py" {
+		t.Fatalf("PATH lookups = %v, want [python3 py]", asked)
+	}
+	if startedExe != `C:\Windows\py.exe` {
+		t.Fatalf("started exe = %q, want py.exe", startedExe)
+	}
+	if len(startedArgs) < 2 || startedArgs[0] != "-3" || !strings.HasSuffix(startedArgs[1], ".py") {
+		t.Fatalf("started args = %v, want [-3 <script.py> ...]", startedArgs)
+	}
+
+	// Non-Windows does not probe py.
+	var nonWinAsked []string
+	nonWin := New(Options{
+		Dir:  t.TempDir(),
+		goos: "linux",
+		lookPath: func(name string) (string, error) {
+			nonWinAsked = append(nonWinAsked, name)
+			return "", exec.ErrNotFound
+		},
+	})
+	if _, _, err := nonWin.python(); err == nil {
+		t.Fatal("non-Windows python() succeeded without python3")
+	}
+	if len(nonWinAsked) != 1 || nonWinAsked[0] != "python3" {
+		t.Fatalf("non-Windows lookups = %v, want [python3]", nonWinAsked)
+	}
+
+	// Windows with neither python3 nor py names PythonEnv, python3, and py.
+	winNone := New(Options{
+		Dir:  t.TempDir(),
+		goos: "windows",
+		lookPath: func(string) (string, error) {
+			return "", exec.ErrNotFound
+		},
+	})
+	if _, _, err := winNone.python(); err == nil ||
+		!strings.Contains(err.Error(), PythonEnv) ||
+		!strings.Contains(err.Error(), "python3") ||
+		!strings.Contains(err.Error(), "py") {
+		t.Fatalf("Windows python() with none = %v, want error naming %s, python3, and py", err, PythonEnv)
+	}
+}
+
 // TestFailedStartsAreListed pins that a holder that cannot start, or ends
 // before it registers, is kept for the listing, newest first and bounded,
 // and leaves no directory behind.

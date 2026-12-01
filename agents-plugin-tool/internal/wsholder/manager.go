@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ type Options struct {
 	// (processStartTicks), alive (processAlive), and kill (killHolder).
 	holderArgs   []string
 	startTimeout time.Duration
+	goos         string
 	lookPath     func(string) (string, error)
 	start        func(exe string, args []string, dir string, breakaway bool) (*exec.Cmd, error)
 	breakaway    *bool
@@ -200,6 +202,9 @@ func New(opts Options) *Manager {
 	}
 	if opts.startTimeout <= 0 {
 		opts.startTimeout = defaultStartTimeout
+	}
+	if opts.goos == "" {
+		opts.goos = runtime.GOOS
 	}
 	if opts.lookPath == nil {
 		opts.lookPath = exec.LookPath
