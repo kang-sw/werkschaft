@@ -692,12 +692,17 @@ func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write 
 		return err
 	}
 	if legacy {
-		return s.migrateRecord(d, sessionKey, &record)
+		if err := s.migrateRecord(d, sessionKey, &record); err != nil {
+			return err
+		}
+		s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
+		return nil
 	}
 	if err := s.writeParts(d, sessionKey, &record, write&^partWhiteboard); err != nil {
 		return err
 	}
 	removeLegacyRecord(d, sessionKey)
+	s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
 	return nil
 }
 
@@ -724,6 +729,7 @@ func (s *sessionStore) readStateWithError(sessionKey string, parts recordPart) (
 		return sessionRecord{}, err
 	}
 	s.touch(d, sessionKey)
+	s.cacheCompactionSummary(d, sessionKey, record, parts, 0)
 	return record, nil
 }
 
