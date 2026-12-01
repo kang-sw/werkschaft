@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsreview"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -693,7 +691,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			body = injectBootstrapStalenessWarning(body, notesCleanupWarning(s.gitRunner(), canonical, notes, notesCleanupNow()))
 			body = injectBootstrapStalenessWarning(body, computeManualsFor(canonical, plain))
 			if !plain {
-				body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), canonical))
+				body = injectBootstrapStalenessWarning(body, s.reviewWatermarkNudge(canonical, mintedKey))
 				if nudge := reviewTrackNudge(canonical); nudge != "" {
 					body = injectReviewTrackNudge(body, nudge)
 					_ = s.sessions.setReviewTrackNudgeShown(mintedKey)
@@ -763,7 +761,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
 					body = injectParallelWorktreeDirective(body)
 				}
-				body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), rec.Root))
+				body = injectBootstrapStalenessWarning(body, s.reviewWatermarkNudge(rec.Root, key))
 			}
 			if !rec.ReviewTrackNudgeShown && !plain {
 				if nudge := reviewTrackNudge(rec.Root); nudge != "" {

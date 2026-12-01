@@ -57,4 +57,17 @@ mixed
 
 ## Deep Review                         ← optional
 threshold: 20 files / 500 lines
+
+## Checkpoint Nudge                    ← optional
+merges: 10
+lines: 5000
+exclude: <repo-relative Git pathspec>
 ```
+
+For each threshold, a configured `review.watermark_merges` /
+`review.watermark_lines` value wins over the file line, then the built-in
+default applies; `exclude:` is file-only, and `review.watermark_mode` is
+config-only (`require` by default, `nudge` advisory, `off` silent).
+For legacy commit-count mode, use `staleness: <commit count>` instead of
+`merges:` and `lines:`; a staleness-only file retains legacy mode when neither
+threshold is configured. A configured threshold selects metric mode.

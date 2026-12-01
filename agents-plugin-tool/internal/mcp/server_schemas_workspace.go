@@ -270,13 +270,15 @@ func gitWorktreeTools() []map[string]any {
 		},
 		{
 			"name":        "git.merge",
-			"description": "Lead-only. Merge a local branch with --no-ff; needs a clean index, leaves target checked out. Deletes merged impl/* and goal/* sources. Main/master needs release_target_override and refusal OIDs. Conflicts stay on target for lead-delegate. Relay size advisories to the user; do not split files yourself.",
+			"description": "Lead-only. Merge a local branch with --no-ff; needs a clean index, leaves target checked out. Deletes merged impl/* and goal/* sources. Main/master needs release_target_override and refusal OIDs. In review.watermark_mode require, overdue review-track merges need a committed sweep/reset stamp or a user-approved pinned watermark_override with reason. Conflicts stay on target for lead-delegate. Relay size advisories to the user; do not split files yourself.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"branch":                  stringProperty("Source; defaults to current branch. impl/* must be impl/root/stem."),
 					"target":                  stringProperty("Target; defaults to source impl/root/stem's root, else required."),
 					"release_target_override": map[string]any{"type": "boolean", "default": false, "description": "Acknowledge main/master policy; requires both OIDs, never waives must-resolve findings."},
+					"watermark_override":      map[string]any{"type": "boolean", "default": false, "description": "One-merge review watermark bypass, only on explicit user approval; requires a non-empty reason and both refusal OIDs. Does not waive release-target policy."},
+					"reason":                  stringProperty("User-approved reason for watermark_override."),
 					"expected_source_oid":     stringProperty("The refusal's source_oid."),
 					"expected_target_oid":     stringProperty("The refusal's target_oid."),
 					"title":                   stringProperty("Merge commit title."),

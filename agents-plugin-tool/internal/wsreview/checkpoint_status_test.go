@@ -98,7 +98,7 @@ func TestCheckpointStatusMissingAndNoRepo(t *testing.T) {
 		root := t.TempDir()
 		reviewTestInitRepoOnBranch(t, root, "main")
 		st := statusOf(t, root)
-		if st != (CheckpointStatus{State: CheckpointMissing}) {
+		if st != (CheckpointStatus{State: CheckpointMissing, Mode: WatermarkRequire}) {
 			t.Fatalf("status = %+v, want bare missing", st)
 		}
 		if _, err := os.Stat(LedgerPath(root)); !os.IsNotExist(err) {
@@ -106,13 +106,13 @@ func TestCheckpointStatusMissingAndNoRepo(t *testing.T) {
 		}
 	})
 	t.Run("not a git repository", func(t *testing.T) {
-		if st := statusOf(t, t.TempDir()); st != (CheckpointStatus{State: CheckpointNoRepo}) {
+		if st := statusOf(t, t.TempDir()); st != (CheckpointStatus{State: CheckpointNoRepo, Mode: WatermarkRequire}) {
 			t.Fatalf("status = %+v, want bare norepo", st)
 		}
 	})
 	t.Run("ledger but no resolvable track is norepo", func(t *testing.T) {
 		root, _ := checkpointStatusSeed(t, "feature-only")
-		if st := statusOf(t, root); st != (CheckpointStatus{State: CheckpointNoRepo}) {
+		if st := statusOf(t, root); st != (CheckpointStatus{State: CheckpointNoRepo, Mode: WatermarkRequire}) {
 			t.Fatalf("status = %+v, want bare norepo", st)
 		}
 	})
@@ -138,7 +138,7 @@ func TestCheckpointStatusUncomputableCountsStayOK(t *testing.T) {
 
 // TestCheckpointStatusJSONShape pins the wire keys the dashboard page reads.
 func TestCheckpointStatusJSONShape(t *testing.T) {
-	raw, err := json.Marshal(CheckpointStatus{State: CheckpointMissing})
+	raw, err := json.Marshal(CheckpointStatus{State: CheckpointMissing, Mode: WatermarkRequire})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestCheckpointStatusJSONShape(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"state", "has_ledger", "frontier", "track", "legacy_mode", "merges_behind", "lines_behind",
+	for _, key := range []string{"state", "mode", "has_ledger", "frontier", "track", "legacy_mode", "merges_behind", "lines_behind",
 		"merges_threshold", "lines_threshold", "legacy_commits_behind", "legacy_threshold", "nudge", "nudge_text"} {
 		if _, ok := m[key]; !ok {
 			t.Errorf("JSON lacks %q: %s", key, raw)

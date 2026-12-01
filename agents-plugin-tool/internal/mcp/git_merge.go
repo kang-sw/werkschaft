@@ -16,6 +16,8 @@ import (
 
 type implMergeAcknowledgement struct {
 	ReleaseTargetOverride bool
+	WatermarkOverride     bool
+	Reason                string
 	ExpectedSourceOID     string
 	ExpectedTargetOID     string
 }
@@ -73,7 +75,7 @@ func (r implMergeResult) text() string {
 	return text
 }
 
-func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, branch, target string, message wsgit.CommitOptions, acknowledgement implMergeAcknowledgement, poolRoots []string, sizeGuard mergeSizeGuard) (implMergeResult, error) {
+func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, branch, target string, message wsgit.CommitOptions, acknowledgement implMergeAcknowledgement, poolRoots []string, sizeGuard mergeSizeGuard, policyLookups ...wsreview.PolicyLookup) (implMergeResult, error) {
 	result := implMergeResult{}
 	run := func(args ...string) (string, error) {
 		out, err := runner.RunGit(ctx, root, args...)
@@ -134,7 +136,7 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	}
 	blocked := func() (implMergeResult, error) {
 		result.Status = "policy_blocked"
-		if releaseTarget {
+		if releaseTarget || acknowledgement.WatermarkOverride || hasMergeDiagnostic(result.Diagnostics, "review_watermark") {
 			return result, nil
 		}
 		return result, fmt.Errorf("%s", result.Diagnostics[0].Reason)
@@ -272,7 +274,10 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 		}
 	}
 	checkTargetHeld()
-	if acknowledgement.ReleaseTargetOverride {
+	if acknowledgement.WatermarkOverride && strings.TrimSpace(acknowledgement.Reason) == "" {
+		add("watermark_reason_required", "watermark_override requires a non-empty reason", "Retry with the user-approved reason for this one merge.")
+	}
+	if acknowledgement.ReleaseTargetOverride || acknowledgement.WatermarkOverride {
 		if !validMergeOID(acknowledgement.ExpectedSourceOID) || !validMergeOID(acknowledgement.ExpectedTargetOID) {
 			add("expected_oids_required", "An override requires both full inspected commit OIDs", "Retry with expected_source_oid and expected_target_oid from the inspected refusal.")
 		} else {
@@ -324,6 +329,14 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 			}
 		}
 	}
+	var lookup wsreview.PolicyLookup
+	if len(policyLookups) > 0 {
+		lookup = policyLookups[0]
+	}
+	watermark, watermarkDue := mergeWatermarkStatus(ctx, root, runner, mergeRoot, result.TargetOID, lookup)
+	if watermarkDue && !acknowledgement.WatermarkOverride {
+		add("review_watermark", watermark.NudgeText, watermarkMergeResolution(watermark, result.TargetOID))
+	}
 	if len(result.Diagnostics) > 0 {
 		return blocked()
 	}
@@ -363,6 +376,20 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	checkTips()
 	if len(result.Diagnostics) > 0 {
 		return blocked()
+	}
+	if acknowledgement.WatermarkOverride {
+		diagnostic := implMergeDiagnostic{Code: "watermark_override_unused", Classification: "advisory", Reason: "The pinned watermark override was valid, but no watermark gate applied.", Resolution: "The merge proceeds; the review ledger is unchanged."}
+		if watermarkDue {
+			reason := strings.TrimSpace(acknowledgement.Reason)
+			counts := fmt.Sprintf("%d merges, %d net lines", watermark.MergesBehind, watermark.LinesBehind)
+			if watermark.LegacyMode {
+				counts = fmt.Sprintf("%d commits", watermark.LegacyCommitsBehind)
+			}
+			diagnostic.Code = "review_watermark_override"
+			diagnostic.Reason = fmt.Sprintf("Review watermark override: %s (%s behind %s).", reason, counts, mergeRoot)
+			message.AIContext = append(message.AIContext, fmt.Sprintf("review watermark override: %s (%s behind %s)", reason, counts, mergeRoot))
+		}
+		result.Diagnostics = append(result.Diagnostics, diagnostic)
 	}
 	// directoryRenames=false: moving the last file out of a status directory
 	// (ready/ -> .done/) reads as a whole-directory rename and would drag the

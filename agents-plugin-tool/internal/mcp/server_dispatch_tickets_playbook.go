@@ -207,7 +207,7 @@ func (s *Server) handleTicketsClose(id json.RawMessage, args, meta map[string]an
 		text += "next_instruction: " + nudge + "\n"
 	}
 	if s.reviewNudgeWanted(callerKey) {
-		if reviewNudge := wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), root); reviewNudge != "" {
+		if reviewNudge := s.reviewWatermarkNudge(root, callerKey); reviewNudge != "" {
 			text += "review-watermark: " + reviewNudge + "\n"
 		}
 	}
