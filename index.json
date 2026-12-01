@@ -536,7 +536,14 @@
       "registered_at": "2026-12-01T08:52:12Z"
     },
     "261201-feat-note-expose-to-workers": {
-      "registered_at": "2026-12-01T08:52:47Z"
+      "registered_at": "2026-12-01T08:52:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T09:53:38Z"
+      }
     },
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
