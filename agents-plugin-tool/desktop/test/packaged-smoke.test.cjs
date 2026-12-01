@@ -52,3 +52,12 @@ test('AppImage verification resolves its own mounted app instead of a checkout o
   assert.equal(report.appRoot, '/tmp/mount/resources/app');
   assert.equal(check(path.resolve(__dirname, '..')).ok, true);
 });
+
+test('Windows endpoint cleanup requires the fresh smoke cache, not a shared cache', () => {
+  const { isolatedDaemonCache } = require('../scripts/smoke-electron.cjs');
+  const base = path.resolve('smoke-run');
+  assert.equal(isolatedDaemonCache(base, path.join(base, 'cache')), true);
+  for (const cache of [undefined, '', path.resolve('shared-cache'), base, path.join(base, 'cache-other')]) {
+    assert.equal(isolatedDaemonCache(base, cache), false);
+  }
+});

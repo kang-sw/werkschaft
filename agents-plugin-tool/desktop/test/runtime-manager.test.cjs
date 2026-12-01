@@ -600,3 +600,12 @@ test('an explicit target resurfaces dismissed runtime apply and reports shell AP
   assert.equal(refusing.manager.runtimeUpdateState().pending, null);
   assert.equal(refusing.world.starts.length, starts);
 });
+
+test('stable-return with an already stable runtime skips fetch and staging', async t => {
+  const s = await runningAt(t, '0.55.1');
+  const before = s.world.fetches.length;
+  const result = await s.manager.checkForUpdate({ action: 'stable-return', version: '0.55.2' });
+  assert.deepEqual(result, { status: 'up-to-date', version: '0.55.1' });
+  assert.equal(s.world.fetches.length, before);
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+});

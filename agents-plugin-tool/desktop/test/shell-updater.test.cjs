@@ -480,3 +480,13 @@ test('restart drains the discovered daemon before installing the verified packag
   assert.deepEqual(events, ['discover', 'shutdown', 'stopped', 'install', 'relaunch']);
   assert.equal(h.record.quits, 1);
 });
+
+test('background runtime failures publish silent phases while manual failures remain visible', async t => {
+  for (const outcome of [null, { status: 'error' }, { status: 'incompatible' }, { status: 'quarantined' }]) {
+    const h = harness(t);
+    const up = h.make({ runtimeUpdate: async () => outcome });
+    up.feed.check = async () => ({ runtime: { version: '1.3.0' } });
+    assert.equal((await up.check(f.ACTIONS.STABLE, false)).state, 'phase');
+    assert.equal((await up.check(f.ACTIONS.STABLE, true)).state, 'error');
+  }
+});

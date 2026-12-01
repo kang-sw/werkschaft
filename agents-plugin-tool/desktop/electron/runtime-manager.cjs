@@ -396,6 +396,9 @@ class RuntimeManager extends EventEmitter {
     }
     const channel = target ? target.action === ACTIONS.CANARY ? 'canary' : 'stable' : this.channel();
     const returning = target?.action === ACTIONS.STABLE_RETURN;
+    if (returning && parseSemver(current)?.pre.length === 0) {
+      return { status: 'up-to-date', version: current };
+    }
     const args = fetcher.fetchArgs({ channel, into: this.paths.runtimeUpdates, shellApi: this.apiVersion,
       currentVersion: returning ? null : current, mcpProtocol: this.bundledProtocol() });
     if (target) args.push('--manifest-url', assetUrl(GITHUB, 'v' + target.version, 'ws-mcp-runtime.json'));

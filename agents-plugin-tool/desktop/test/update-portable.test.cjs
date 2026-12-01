@@ -74,7 +74,7 @@ test('handoff extracts beside install and launches detached PowerShell before an
   const io = windowsFs(), calls = [], env = { SYSTEMROOT: 'C:\\Windows', WS_CACHE_HOME: path.win32.normalize(shared) };
   const result = await portable.installPortable({ bytes: archive(), execPath, env, fs: io.fs, spawn: spawnFake(calls),
     selectedData: [path.join(root, 'Local', 'dev.werkschaft.desktop'), shared], args: ['a b'] });
-  assert.equal(path.dirname(result.plan.work), root);
+  assert.equal(path.dirname(result.plan.work), fs.realpathSync(root));
   assert.deepEqual(result.plan.retain, ['portable-data']);
   assert.equal(result.plan.pid, process.pid); assert.equal(result.plan.waitSeconds, 120);
   assert.equal(calls[0].file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
@@ -156,4 +156,57 @@ test('native Windows helper waits for running exe, retains data, rolls back fail
       assert.equal(fs.readFileSync(path.join(cache, 'launched'), 'utf8'), 'yes');
       assert.equal(fs.existsSync(path.join(work, 'failure.txt')), failSwap);
     }
+  });
+
+test('rollback retries target evacuation before moving retained data out of the live install', () => {
+  const script = portable.portableScript({});
+  const rollback = script.slice(script.indexOf('if ($installed)'));
+  const move = rollback.indexOf('[IO.Directory]::Move($p.target, $p.staged)');
+  const retain = rollback.indexOf('foreach ($name in $retained)');
+  assert.ok(move > 0 && retain > move);
+  assert.match(rollback.slice(0, retain), /while \(\$true\)/);
+  assert.match(rollback.slice(0, retain), /UtcNow -ge \$deadline/);
+  assert.match(rollback.slice(retain), /Join-Path \$p.staged \$name/);
+});
+
+test('junction install and canonical selected cache retain the custom root', async t => {
+  const root = tmp(t, 'desktop-junction-');
+  const target = path.join(root, 'real'), alias = path.join(root, 'alias');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  fs.mkdirSync(path.join(target, 'custom'));
+  const result = await portable.installPortable({ bytes: archive(),
+    execPath: path.join(alias, 'werkschaft-desktop.exe'),
+    selectedData: [fs.realpathSync(path.join(target, 'custom'))],
+    env: { WS_CACHE_HOME: path.join(alias, 'custom') },
+    fs: windowsFs().fs, spawn: spawnFake([]) });
+  assert.equal(result.plan.target, fs.realpathSync(target));
+  assert.deepEqual(result.plan.retain, ['portable-data', 'custom']);
+});
+
+test('native rollback preserves live data during a transient target lock and restores the old install',
+  { skip: process.platform !== 'win32', timeout: 30000 }, async t => {
+    const root = tmp(t, 'desktop-rollback-'), target = path.join(root, 'App'), work = path.join(root, 'update');
+    fs.mkdirSync(target); fs.mkdirSync(work);
+    fs.copyFileSync(process.execPath, path.join(target, 'werkschaft-desktop.exe'));
+    fs.mkdirSync(path.join(target, 'portable-data'));
+    fs.writeFileSync(path.join(target, 'portable-data', 'profile'), 'keep');
+    const staged = path.join(work, 'next'); fs.mkdirSync(staged);
+    fs.copyFileSync(process.execPath, path.join(staged, 'werkschaft-desktop.exe'));
+    const launched = path.join(root, 'launched');
+    const plan = { target, staged, backup: path.join(work, 'previous'), work,
+      pid: 2147483647, waitSeconds: 3, retain: ['portable-data'],
+      arguments: portable.windowsArguments(['-e', "require('node:fs').writeFileSync(" + JSON.stringify(launched) + ", 'yes')"]) };
+    const script = portable.portableScript(plan)
+      .replace('  Launch-App\n} catch', "  throw 'fixture launch failure'\n} catch")
+      .replace('[IO.Directory]::Move($p.target, $p.staged)',
+        "if (-not $script:lockRetried) {\n" +
+        "  if (-not (Test-Path -LiteralPath (Join-Path $p.target 'portable-data/profile'))) { exit 9 }\n" +
+        "  $script:lockRetried = $true\n  throw 'fixture transient lock'\n}\n" +
+        '[IO.Directory]::Move($p.target, $p.staged)');
+    const helper = path.join(work, 'swap.ps1'); fs.writeFileSync(helper, '\ufeff' + script);
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper]);
+    assert.equal((await once(child, 'exit'))[0], 1);
+    assert.equal(fs.readFileSync(path.join(target, 'portable-data', 'profile'), 'utf8'), 'keep');
+    assert.equal(fs.readFileSync(launched, 'utf8'), 'yes');
   });

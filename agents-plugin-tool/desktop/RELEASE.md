@@ -194,7 +194,7 @@ dependencies, run `node desktop/scripts/windows-version-info.cjs <exe>
 --source-commit <commit>` with the build's ldflag values. Package assembly
 copies the validated executable unchanged. The Electron stamp occurs during
 Windows app assembly. Inspect either PE on any host with
-`node scripts/verify-windows-version.cjs <exe> <version> daemon|desktop`.
+`node desktop/scripts/verify-windows-version.cjs <exe> <version> daemon|desktop`.
 
 Put the three platform output directories under one `tauri-platforms` directory.
 With the corresponding public key in `WERKSCHAFT_UPDATER_PUBLIC_KEY`, run

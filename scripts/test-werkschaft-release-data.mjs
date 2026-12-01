@@ -213,3 +213,13 @@ test('static onboarding stays GUI-only and resolves availability at Latest', () 
     assert.doesNotMatch(readFileSync(file, 'utf8'), /v0\.53\.2/);
   }
 });
+
+test('docs and changelog static fallbacks use current download and signing copy', () => {
+  for (const file of ['site/docs.html', 'site/changelog.html']) {
+    const html = readFileSync(file, 'utf8');
+    assert.equal(html.includes('v0.53.2'), false);
+    assert.equal(html.includes('SignPath OSS (Windows)'), false);
+    assert.match(html, /Code Signing Policy/);
+  }
+  assert.match(readFileSync('site/docs.html', 'utf8'), /Download Latest/);
+});
