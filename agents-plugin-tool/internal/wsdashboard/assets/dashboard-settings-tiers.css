@@ -64,9 +64,9 @@
 .tr-card .tr-add-group-ro:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
 .tr-card .tr-open-scope { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 10%, transparent); }
 .tr-card .tr-open-scope:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
-.tr-card .grp-form { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; max-width: 100%; }
-.tr-card .grp-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.tr-card .grp-target { height: 26px; max-width: 260px; }
+.tr-card .grp-form { box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; max-width: 100%; }
+.tr-card .grp-main { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+.tr-card .grp-target { height: 26px; width: 100%; }
 .tr-card .grp-hint { margin: 0; font-size: 11px; color: var(--wb-muted-fg); }
 .tr-card .grp-err { font-size: 11.5px; color: var(--wb-fail); }
 /* legend */
@@ -90,11 +90,11 @@
 .tr-card .hint { margin: 0; font-size: 11.5px; color: var(--wb-muted-fg); }
 .tr-card .tr-caller-hint { padding: 5px 8px; border-radius: 7px; background: color-mix(in srgb, var(--wb-warn) 10%, var(--wb-card)); color: var(--wb-warn-ink); }
 /* inspector */
-.tr-card .insp { background: var(--wb-card); border-radius: 10px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); display: flex; flex-direction: column; min-width: 0; }
-.tr-card .insp-hd { display: flex; align-items: center; gap: 7px; padding: 9px 10px 8px 12px; }
+.tr-card .insp { position: fixed; z-index: 3500; width: min(360px, calc(100vw - 16px)); box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; background: var(--wb-card); border-radius: 10px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); display: flex; flex-direction: column; min-width: 0; }
+.tr-card .insp-hd { flex-shrink: 0; display: flex; align-items: center; gap: 7px; padding: 9px 10px 8px 12px; }
 .tr-card .iname { font-size: 13px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.tr-card .insp-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 10px; overflow: auto; min-height: 0; }
-.tr-card .insp-foot { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 10px; background: color-mix(in srgb, var(--wb-fg) 3%, transparent); border-radius: 0 0 10px 10px; }
+.tr-card .insp-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 10px; flex-shrink: 0; min-height: 0; }
+.tr-card .insp-foot { flex-shrink: 0; display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 10px; background: color-mix(in srgb, var(--wb-fg) 3%, transparent); border-radius: 0 0 10px 10px; }
 .tr-card .insp-foot:empty { display: none; }
 .tr-card .sect-lbl, .tr-card .sect-hd b { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--wb-muted-fg); }
 .tr-card .sect-hd { display: flex; flex-direction: column; margin-top: 2px; }
@@ -141,19 +141,10 @@
 .tr-card .toast.bad { color: var(--wb-fail); }
 .tr-card .toast.warn { color: var(--wb-warn-ink); }
 .tr-card .toast .btn { color: var(--wb-fg); }
-/* wide: the inspector docks to the right of the stage */
 @media (min-width: 1000px) {
-  .tr-card .stage-wrap.has-insp { grid-template-columns: minmax(0, 1fr) 290px; }
-  .tr-card .has-insp .brow .bn { display: none; }
-  .tr-card .insp { position: sticky; top: 8px; max-height: calc(100vh - var(--dock-h) - 20px); }
   .tr-card .dirty .sp { display: block; }
 }
-/* narrow: the inspector is a bottom sheet above the dock and slides away during a drag */
 @media (max-width: 999px) {
-  .tr-card .insp { position: fixed; left: 8px; right: 8px; bottom: calc(var(--dock-h) + 8px); max-height: min(40vh, 330px); z-index: 50; transition: opacity .15s, transform .15s; }
-  .tr-card .itrace { display: none; }
-  .tr-card.dragging .insp { opacity: 0; transform: translateY(20px); }
-  .tr-card .stage-wrap.has-insp { padding-bottom: min(40vh, 330px); }
   .tr-card .legend { margin-left: 0; }
   .tr-card .prec { order: 5; }
   .tr-card .status { margin-left: 0; }
