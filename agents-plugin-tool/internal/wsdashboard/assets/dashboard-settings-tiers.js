@@ -620,6 +620,7 @@
     });
     function onKey(e) {
       if (!card.isConnected) { dispose(); return; }
+      if (e.target.closest && e.target.closest("dialog.settings-transfer")) return;
       if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !S.drag && S.selected) {
         e.preventDefault();
         e.stopPropagation();

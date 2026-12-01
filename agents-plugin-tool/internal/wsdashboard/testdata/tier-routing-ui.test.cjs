@@ -967,3 +967,30 @@ test('transfer refresh preserves unfinished inspector input before it becomes a 
   assert.equal(name.value, 'unfinished-group');
   assert.deepEqual(f.scopeRequests.slice(-2).sort(), ['global', 'project']);
 });
+
+test('transfer controls and dialog preserve the inspector and own their keyboard events', async () => {
+  const {card, doc, win} = await mountEditor({openTransfer() {}});
+  card.querySelector('.tr-add-group').click();
+  const pop = card.querySelector('[data-tier-inspector]');
+  const input = pop.querySelector('input');
+  input.value = 'unfinished-draft';
+  const toolbar = card.querySelector('[data-tier-transfer]');
+  const header = doc.createElement('button');
+  header.dataset.settingsTransfer = 'import';
+  doc.body.append(header);
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'settings-transfer';
+  const control = doc.createElement('button');
+  dialog.append(control);
+  doc.body.append(dialog);
+  for (const target of [toolbar, header, control]) {
+    doc.dispatchEvent({type: 'pointerdown', target});
+    assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+    assert.equal(input.value, 'unfinished-draft');
+  }
+  let intercepted = false;
+  win.dispatchEvent({type: 'keydown', key: 'Escape', target: control,
+    preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
+  assert.equal(intercepted, false, 'native transfer dialog receives Escape');
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+});

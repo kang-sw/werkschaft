@@ -552,8 +552,9 @@
     }
     function outside(e) {
       if (!box) return;
-      // Settings combobox menus live outside this panel at z-index 4000.
-      if (e.target.closest && e.target.closest(".scb-pop")) return;
+      // Transfer opens beside a live draft and refreshes it without replacing
+      // unfinished inputs. Its triggers and modal must not dismiss the inspector.
+      if (e.target.closest && e.target.closest(".scb-pop, [data-tier-transfer], [data-settings-transfer], dialog.settings-transfer")) return;
       const target = anchor();
       if (!box.contains(e.target) && !(target && target.contains(e.target))) host.select(null);
     }
