@@ -300,7 +300,9 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
-	companionPacks CompanionPackStore
+	companionPacks         CompanionPackStore
+	companionStudio        companionStudioState
+	companionStudioSession atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
 	// companionFetch downloads pack sources, only on a user's click.
 	companionFetch companionFetcher
 	// companionSources holds the last fetched source zip for its install.
@@ -420,29 +422,29 @@ type Daemon struct {
 	userCmds atomic.Pointer[UserCommandService]
 	// credentials is DaemonOptions.Credentials (or a test's
 	// credentialSource), nil without one.
-	credentials            credentialStore
-	accountSlots           *wscred.AccountSlotRegistry
-	accountSignIn          accountSignIn
-	slotSignIn             accountSlotSignIn
+	credentials               credentialStore
+	accountSlots              *wscred.AccountSlotRegistry
+	accountSignIn             accountSignIn
+	slotSignIn                accountSlotSignIn
 	slotAuthPreflight         func(harness, configDir string) error
 	slotLoginCmd              func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	setActiveSlotWithRevision func(harness, slotID string) (uint64, bool, error)
 	removeSlotWithRevision    func(harness, slotID string) (uint64, bool, error)
-	slotSignInTimeout      time.Duration
-	harnessAuth            harnessAuthManager
-	harnessAuthCmd         func(harness string) (string, []string, error)
-	harnessAuthTimeout     time.Duration
-	piRuntime              *wspiruntime.Manager
-	onPiRuntimeChanged     func()
-	piRuntimeState         piRuntimeController
-	piRuntimeInstall       func(context.Context, wspiruntime.ProgressFunc) error
-	piLogin                piLoginController
-	piNative               piNativeController
-	piLoginTimeout         time.Duration
-	piLoginIdleTimeout     time.Duration
-	piLoginDisconnectGrace time.Duration
-	piLoginCommand         func(provider string) (string, []string, error)
-	accountRev             atomic.Int64
+	slotSignInTimeout         time.Duration
+	harnessAuth               harnessAuthManager
+	harnessAuthCmd            func(harness string) (string, []string, error)
+	harnessAuthTimeout        time.Duration
+	piRuntime                 *wspiruntime.Manager
+	onPiRuntimeChanged        func()
+	piRuntimeState            piRuntimeController
+	piRuntimeInstall          func(context.Context, wspiruntime.ProgressFunc) error
+	piLogin                   piLoginController
+	piNative                  piNativeController
+	piLoginTimeout            time.Duration
+	piLoginIdleTimeout        time.Duration
+	piLoginDisconnectGrace    time.Duration
+	piLoginCommand            func(provider string) (string, []string, error)
+	accountRev                atomic.Int64
 	// voice test hooks (nil in production).
 	voiceBaseURLs   map[wscred.ProviderID]string
 	voiceHTTPClient *http.Client
@@ -511,9 +513,9 @@ type Daemon struct {
 	secretSharing   func(error) bool
 	secretRetryWait time.Duration
 	// auth holds bounded, ephemeral login codes and the exchange rate window.
-	auth      localhostAuth
+	auth        localhostAuth
 	clipboard   clipboardWriter
-	memoMu      sync.Mutex        // serializes machine-global memo read/modify/write
+	memoMu      sync.Mutex         // serializes machine-global memo read/modify/write
 	globalMemos *cachedGlobalMemos // memoMu; in-memory machine-global memo cache (0 disk reads)
 	// labelMu and hiringMu are leaf locks ordered strictly after hireMu so
 	// approveHireLocked -> CreateHireLead -> OnHired -> RecordHired never
@@ -605,7 +607,7 @@ type Daemon struct {
 	holders HolderHost
 	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
 	// not wired (ephemeral_calls.go).
-	ephemeralCalls EphemeralCallLogSource
+	ephemeralCalls   EphemeralCallLogSource
 	fullStopMu       sync.Mutex
 	fullStopAccepted bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring

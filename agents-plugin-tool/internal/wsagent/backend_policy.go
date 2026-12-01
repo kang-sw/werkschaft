@@ -18,6 +18,9 @@ import (
 // common permission levels. It is runtime-only registration data: nothing here
 // is written to a profile, record, or config.
 type PermissionPolicy struct {
+	// RigStudioMode is an adapter-proved mode that asks before each native write.
+	// Empty refuses Studio launches; approval support alone is insufficient.
+	RigStudioMode string
 	// NativeModes maps a common lead level to the native mode a launch opens
 	// in for it. Empty: the backend derives no native mode from a level, and
 	// its native mode is never observed or reconciled against a selection.

@@ -78,7 +78,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-pickers.js",
 	"dashboard-composer-highlight.js",
 	"dashboard-composer-selections.js",
-	"dashboard-composer-delivery.js",
+	"dashboard-composer-delivery.js", "dashboard-composer-outbox-bubble.js",
 	"dashboard-whiteboard-only.js",
 	"dashboard-composer-exec.js",
 	"dashboard-composer-ucmd-editor.js",

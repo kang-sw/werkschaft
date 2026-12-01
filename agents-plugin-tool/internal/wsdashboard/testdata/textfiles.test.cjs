@@ -482,6 +482,7 @@ function buildFullFixture(opts) {
   ctx.window.WsTextFile = textFile;
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textfiles.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-delivery.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-outbox-bubble.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-restore.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-drafts.js'), ctx);
   ctx.draftDB = env.fakeDB;

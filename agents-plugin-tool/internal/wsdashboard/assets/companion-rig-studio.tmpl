@@ -7,7 +7,7 @@
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
 <body>
-<div class="rs-app" id="studioApp">
+<div class="rs-app" id="studioApp" data-right-layout="split" data-right-tab="inspector">
   <header class="rs-topbar">
     <div class="rs-brand">
       <span class="rs-logo" aria-hidden="true">◈</span>
@@ -54,9 +54,16 @@
     </div>
   </section>
 
+  <div class="rs-banner" id="studioForkBanner" hidden>
+    <span>Read-only pack · Fork a local copy to co-author clips.</span>
+    <button type="button" class="rs-tbtn primary" id="studioFork">Fork to Local Pack</button>
+  </div>
   <main class="rs-work" id="studioWork">
     <aside class="rs-card rs-rail">
       <div class="rs-rail-scroll" id="railScroll"></div>
+      <div class="rsa-library-head"><b>Built-in std:</b><button type="button" class="rs-tbtn" id="studioUnpackAll">Unpack All</button></div>
+      <div class="rsa-library" id="studioLibrary"></div>
+      <button type="button" class="rs-tbtn" id="studioUnpack" hidden>Unpack to clips-v2/</button>
       <div class="rs-rail-foot">
         <span id="railFootL"></span>
         <span class="rs-mono" id="railFootR"></span>
@@ -141,6 +148,11 @@
       </section>
     </section>
 
+    <section class="rsa-right-dock">
+      <nav class="rsa-dock-controls" aria-label="Right pane layout">
+        <button type="button" data-studio-layout="split">Split</button><button type="button" data-studio-layout="tabs">Tabs</button>
+        <button type="button" data-studio-tab="inspector">Inspector</button><button type="button" data-studio-tab="chat">Chat</button>
+      </nav>
     <aside class="rs-card rs-insp">
       <div class="rs-tabs" role="tablist">
         <button type="button" class="rs-tab on" data-tab="rig" role="tab" aria-selected="true">{{t "js.companion.rig_studio.tab.rig"}}</button>
@@ -150,6 +162,14 @@
       <div class="rs-insp-body" id="inspBody"></div>
       <button type="button" class="rs-expo-strip" id="expoStrip"></button>
     </aside>
+    <aside class="rs-card rsa-chat-pane">
+      <div class="rsa-chat-resize" id="studioChatResize" role="separator" aria-label="Resize chat"></div>
+      <header class="rsa-chat-head"><b>Studio Agent</b><button type="button" class="rs-tbtn" id="studioChatCollapse" aria-label="Collapse chat">⇥</button></header>
+      <span class="rsa-agent-status" id="studioAgentStatus">Connecting…</span>
+      <details class="rsa-ambient"><summary>Live context</summary><div id="studioAmbient">No clip selected</div></details>
+      <iframe id="studioChat" title="Studio Agent Chat" class="rsa-chat-frame"></iframe>
+    </aside>
+    </section>
   </main>
 </div>
 

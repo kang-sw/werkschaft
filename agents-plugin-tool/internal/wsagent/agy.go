@@ -59,6 +59,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		Backend:         b,
 		LeadProfile:     LeadProfileAgy,
 		PermissionModes: AgyPermissionModes,
+		Permission:      agyPermissionPolicy(),
 		Catalog:         AgyCatalog(),
 		ToolNameScheme:  ToolNameSchemeSanitize,
 		CallFallback:    true,

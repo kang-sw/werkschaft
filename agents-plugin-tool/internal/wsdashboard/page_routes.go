@@ -182,6 +182,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveGuideAsset(w, data)
 		return
 	}
+	if rest == companionRigStudioAuthorModule || strings.HasPrefix(rest, "companion-rig-studio-author-") {
+		serveCompanionRigStudioAuthorModule(w, r, rest)
+		return
+	}
 	if rest == companionClipV2Module || strings.HasPrefix(rest, "companion-clip-v2-") {
 		serveCompanionClipV2Module(w, r, rest)
 		return

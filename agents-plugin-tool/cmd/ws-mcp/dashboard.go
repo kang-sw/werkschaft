@@ -22,9 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
-	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -128,6 +126,19 @@ func dashboardCommand(args []string) {
 			if rt := companionRT.Load(); rt != nil {
 				rt.OnCompanionTurnEnd(role, replyID, wsKey, status, errText)
 			}
+		},
+		onFilesWritten: func(role, replyID, wsKey string) {
+			if rt := companionRT.Load(); rt != nil {
+				rt.OnCompanionFilesWritten(role, replyID, wsKey)
+			}
+		},
+		studioContext: func(replyID string) string {
+			if rt := companionRT.Load(); rt != nil {
+				if d := rt.liveDaemon(); d != nil {
+					return d.CompanionStudioContext(replyID)
+				}
+			}
+			return ""
 		},
 		onActivity: func(role, replyID, wsKey string) {
 			if rt := companionRT.Load(); rt != nil {
@@ -426,6 +437,7 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionMessengerClosed(companion.OnMessengerClosed)
 	daemon.SetCompanionAgents(companion.AgentsReadback)
 	daemon.SetCompanionBrain(companion.BrainEndpoint)
+	daemon.SetCompanionStudioSession(companion.StudioSession)
 	daemon.SetCompanionPuppeteerTier(companion.PuppeteerTier)
 	daemon.SetCompanionPersonaChanged(companion.OnPersonaChanged)
 	companion.Start()
@@ -805,142 +817,6 @@ func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *
 	holders.AddSink(execLink)
 	return holders
 }
-
-// newAgentRunner is the daemon's agent runner: the registered backends,
-// ws-mcp's key store for conversation keys, and the plugin's Python launcher
-// for the ws-mcp it attaches to a conversation whose profile allows ws tools.
-// trackerChanged runs after a conversation's successful tracker write;
-// agyActivity runs after a hosted agy turn settles. labels resolves the
-// sender legend of the mail the runner delivers; nil shows none.
-func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store) *wsagent.Runner {
-	return newAgentRunnerWithHired(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, nil, holders, boards, labels, credentials, nil)
-}
-
-type companionRunnerHooks struct {
-	onTurnEnd  func(role, replyID, wsKey, status, errText string)
-	onActivity func(role, replyID, wsKey string)
-	onClose    func(role, replyID, wsKey, reason string)
-}
-
-func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
-}
-
-func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
-	if notes == nil {
-		return nil
-	}
-	return func(root string) (string, error) {
-		return wsnote.WorkerNotesBlock(notes, root, wsconfig.Options{}, wsstate.Options{})
-	}
-}
-
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
-	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
-	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
-	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
-		modelWaitSeconds = 0
-	}
-	keys := mcp.NewAgentKeyStore(boards)
-	if piRuntime == nil {
-		piRuntime = wspiruntime.NewManager(wspiruntime.Options{})
-	}
-	backends := wsagent.WithPiRuntime(wsagent.BuiltinBackendRegistrations(), piRuntime)
-	var loadProviderConfig func(wsconfig.Options) error
-	if credentials != nil {
-		backends = wsagent.WithProviderCredentials(backends, credentials, credentialStatus(credentials))
-		loadProviderConfig = credentials.LoadLocalEndpoints
-	}
-	if onWerkUsage != nil {
-		backends = wsagent.WithWerkUsageReporter(backends, onWerkUsage)
-	}
-	var lookupParentHarness func(string) string
-	if len(parentHarness) > 0 {
-		lookupParentHarness = parentHarness[0]
-	}
-	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
-	var runner *wsagent.Runner
-	runner = wsagent.NewRunner(wsagent.Options{
-		ParentHarness:              lookupParentHarness,
-		LoadProviderConfig:         loadProviderConfig,
-		AccountSlots:               accountSlots,
-		PiRuntime:                  piRuntime,
-		Dir:                        dir,
-		DaemonVersion:              version,
-		AgyModelWaitTimeoutSeconds: &modelWaitSeconds,
-		AgyModelWaitRetries:        &modelWaitRetries,
-		Backends:                   backends,
-		Keys:                       keys,
-		RenderAgentPlaybook: func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
-			return renderWorkerPlaybook(hostedRender(backends[caller.Harness], boards, runner), caller, ref, resolve)
-		},
-		// A lead session's process runs under a session holder with a lead
-		// key of its own.
-		Holders:  wsagent.ManagerHost{Manager: holders},
-		LeadKeys: keys,
-		// The daemon, not the session's own mailbox wait, delivers a lead
-		// session's mail, each submission with its sender legend.
-		Mail:       mail,
-		MailLegend: mail.Legend,
-		// A waiting child holds no loop: its record stays and a send or its
-		// mail rehydrates it (the idle-child I/O storm fix).
-		ParkIdleChildren: true,
-		WSMCP: func(root string) (wsagent.MCPCommand, error) {
-			return agentMCPCommand(root, version)
-		},
-		DaemonMCP: agentDaemonMCP,
-		// A hosted lead's launch appends its workflow manual to its prompt,
-		// and a lead without ws skills runs the package's lead playbooks as
-		// dashboard commands whose turn carries the playbook body.
-		LeadManual: func(backend, dir, key string) (string, error) {
-			return renderLeadManual(hostedRender(backends[backend], boards, runner), dir, key)
-		},
-		WorkerNotes:      workerNotesHook(notes),
-		LeadSessionState: keys.RenderHostedSessionState,
-		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
-			return renderHostedRestoreBundle(hostedRender(backends[backend], boards, runner), dir, key, cause, children)
-		},
-		PlaybookCommands: hostedPlaybookCommands,
-		ExpandCommand: func(backend, dir, key, name string) (string, error) {
-			return renderLeadPlaybook(hostedRender(backends[backend], boards, runner), dir, key, name)
-		},
-		Log:                 logw,
-		TrackerChanged:      trackerChanged,
-		AgyActivity:         agyActivity,
-		QuotaResetAt:        quotaResetAt,
-		QuotaResetAtForSlot: quotaResetAtForSlot,
-		WhiteboardRevision:  boards.Revision,
-		OnHired:             onHired,
-		OnTokenUsage:        onTokenUsage,
-		OnCompanionTurnEnd:  companion.onTurnEnd,
-		OnCompanionActivity: companion.onActivity,
-		OnCompanionClose:    companion.onClose,
-		Report:              mcp.AgentTurnReporter(logw),
-		// A worker supervisor alert for an external lead is mail of its own,
-		// never a turn report.
-		SupervisorAlert: mcp.SupervisorAlertPoster(logw),
-		// A spawned child's turn report names the pooled worktrees it
-		// acquired and still holds, from memory when it holds none.
-		WorktreeNudge: mcp.ChildWorktreeNudge,
-		// agent.spawn routes role tiers through the packaged playbook
-		// roles' agent.tier_routing graph.
-		TierRoles: mcp.PackagedTierRoles,
-		// A message that cannot wake its sleeping agent stays queued; its
-		// sender hears why once.
-		WakeRefused:       mcp.AgentWakeRefused(logw),
-		WakeUndeliverable: mcp.AgentWakeUndeliverable(logw),
-		// A message for an agent whose worktree was released after it was
-		// bound there never reaches it; its sender hears why.
-		CheckoutReleased: mcp.AgentCheckoutReleased(logw),
-	})
-	return runner
-}
-
-// dashboardSpawner starts a detached daemon process with the given ws-mcp
-// arguments.
-type dashboardSpawner func(args []string) error
-
-type dashboardPreparer func(args []string) (func(bool) error, error)
 
 func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {
 	spawn := func(args []string) error {

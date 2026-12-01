@@ -19,6 +19,18 @@ import (
 // holds for. The row says 0 until the process exists, so a harness that
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
+	if rec.CompanionRole == companionRoleRigStudio {
+		mode, err := c.r.RigStudioPermissionMode(rec.Backend)
+		if err != nil {
+			return err
+		}
+		// Held processes do not consume launch flags. Refuse an unsafe old holder.
+		if attach && (rec.PermissionMode != mode || rec.AgyBypass) {
+			return fmt.Errorf("rig-studio holder has an unsafe permission mode; close and reopen Studio")
+		}
+		rec.PermissionMode, rec.AgyBypass = mode, false
+		c.update(func(r *Record) { r.PermissionMode, r.AgyBypass = mode, false })
+	}
 	c.installedWhiteboardGuidance = false
 	guidance := false
 	launchManual := func() string {
@@ -131,6 +143,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		// running process was started without the tool.
 		RemoveSubagents: RemovesSubagents(rec),
 		Lead: &LeadSpec{
+			RigStudio:            rec.CompanionRole == companionRoleRigStudio,
 			DaemonVersion:        c.r.opts.DaemonVersion,
 			PermissionMode:       rec.launchPermissionMode(),
 			PluginIsolation:      leadPluginIsolation(rec.PluginIsolation),
@@ -297,6 +310,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	if !attach {
 		c.permissionNudge(level, false, "")
+	}
+	if rec.CompanionRole == companionRoleRigStudio {
+		// Studio policy wins over explicit selections and exec-cutover preferences.
+		spec.Lead.PermissionMode = c.r.permissionPolicy(rec.Backend).RigStudioMode
+		spec.PermissionLevel = ""
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {

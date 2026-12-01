@@ -1,0 +1,133 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+
+	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+const companionStudioPrompt = `You are the Rig Studio animation coauthor for this local pack.
+Before authoring or editing clips, call ws/convention.read(name: "ws-companion-anim-clip") and follow its live schema.
+Read the current clip before editing. Write authoritative clips-v2/<key>.clip2.json files directly under this pack Root using native file tools. Shell and other ws tools are unavailable.
+The model-only <ws-ambient> / <ws-studio-context> block supplies current selection, playhead, recent user tweaks, and validation errors. Refresh your interpretation on every turn; browser edits may arrive while you work.
+Valid new clips are cataloged automatically with expose:false. Keep drafts unexposed unless the user explicitly requests exposure. Preserve expression ASTs, marks, references, and loop ranges. Explain changes concisely.`
+
+// StudioSession is called only after the HTTP handler validates the authorable
+// local pack. Serialize liveness, duplicate cleanup and launch as one operation.
+func (r *companionRuntime) StudioSession(packID, root string) (wsdashboard.CompanionStudioSession, error) {
+	r.mu.Lock()
+	if r.closedRuntime {
+		r.mu.Unlock()
+		return wsdashboard.CompanionStudioSession{}, fmt.Errorf("companion runtime is closed")
+	}
+	r.wg.Add(1)
+	r.mu.Unlock()
+	defer r.wg.Done()
+	r.studioLaunchMu.Lock()
+	defer r.studioLaunchMu.Unlock()
+	if r.agents == nil || !filepath.IsAbs(root) {
+		return wsdashboard.CompanionStudioSession{}, fmt.Errorf("rig-studio hosted runner or pack Root unavailable")
+	}
+	root = filepath.Clean(root)
+	var selected wsagent.Record
+	for _, rec := range r.agents.CompanionSessions(mcp.CompanionRoleRigStudio) {
+		if rec.Root != root {
+			continue
+		}
+		r.mu.Lock()
+		closed := r.studioClosed[rec.ReplyID]
+		r.mu.Unlock()
+		mode, modeErr := r.agents.RigStudioPermissionMode(rec.Backend)
+		if r.agents.IsConversationLive(rec.ReplyID) && !r.agents.HasUsableHarness(rec.WSKey) {
+			closed = true
+		}
+		if selected.ReplyID == "" && !closed && modeErr == nil && rec.PermissionMode == mode && !rec.AgyBypass && rec.Cwd == "" && r.agents.IsConversationOpen(rec.ReplyID) {
+			selected = rec
+			continue
+		}
+		if _, err := r.agents.CloseConversation(rec.ReplyID); err != nil {
+			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("close stale rig-studio session: %w", err)
+		}
+		r.mu.Lock()
+		delete(r.studioClosed, rec.ReplyID)
+		r.mu.Unlock()
+	}
+	if selected.ReplyID == "" {
+		spec, ok := r.pickLaunchSpec(mcp.CompanionRoleRigStudio)
+		if !ok {
+			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("no rig-studio harness available; choose claude or agy")
+		}
+		mode, err := r.agents.RigStudioPermissionMode(spec.Backend)
+		if err != nil {
+			return wsdashboard.CompanionStudioSession{}, err
+		}
+		state, err := r.agents.CreateLead(spec.Backend, root, wsagent.LeadOptions{
+			CompanionRole: mcp.CompanionRoleRigStudio, CompanionSystemPrompt: companionStudioPrompt,
+			PermissionMode: mode, Model: spec.Model, Effort: spec.Effort, Provider: spec.Provider,
+		})
+		if err != nil {
+			return wsdashboard.CompanionStudioSession{}, err
+		}
+		var found bool
+		selected, found = r.agents.CompanionRecord(state.ID)
+		if !found {
+			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("rig-studio record unavailable after launch")
+		}
+	}
+	return wsdashboard.CompanionStudioSession{ReplyID: selected.ReplyID, SessionKey: selected.WSKey, PackID: packID, Cwd: root, FrameURL: "/s/" + selected.ReplyID + "?frame=1&compact=1&studio=1"}, nil
+}
+
+type companionStudioJob struct{ again bool }
+
+// OnCompanionFilesWritten schedules bounded targeted pack validation, never
+// filesystem work on the runner loop. Bursts share one worker and one dirty bit.
+func (r *companionRuntime) OnCompanionFilesWritten(role, replyID, wsKey string) {
+	if role != mcp.CompanionRoleRigStudio {
+		return
+	}
+	r.mu.Lock()
+	if r.closedRuntime {
+		r.mu.Unlock()
+		return
+	}
+	if r.studioJobs == nil {
+		r.studioJobs = map[string]*companionStudioJob{}
+	}
+	if job := r.studioJobs[replyID]; job != nil {
+		job.again = true
+		r.mu.Unlock()
+		return
+	}
+	job := &companionStudioJob{}
+	r.studioJobs[replyID] = job
+	r.wg.Add(1)
+	r.mu.Unlock()
+	go func() {
+		defer r.wg.Done()
+		for {
+			notify := r.studioNotify
+			if notify == nil {
+				if d := r.liveDaemon(); d != nil {
+					notify = d.NotifyCompanionStudioFiles
+				}
+			}
+			if notify != nil {
+				if err := notify(replyID); err != nil {
+					fmt.Fprintf(r.logw, "rig-studio %s files: %v\n", replyID, err)
+				}
+			}
+			r.mu.Lock()
+			if job.again {
+				job.again = false
+				r.mu.Unlock()
+				continue
+			}
+			delete(r.studioJobs, replyID)
+			r.mu.Unlock()
+			return
+		}
+	}()
+}

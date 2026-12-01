@@ -381,7 +381,7 @@ test('Ask Agent serializes <ws:ucmd> XML with proper escaping and omits optional
 });
 
 test('optimistic held outboxBubble hydrates <ws:ucmd> cards adjacent to <wb:selection> blocks', () => {
-  const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
+  const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js') + readAssetSource('wsdashboard', 'dashboard-composer-outbox-bubble.js');
   const bundlesSrc = readAssetSource('wsdashboard', 'dashboard-bundles.js');
 
   function extractFunc(src, name) {

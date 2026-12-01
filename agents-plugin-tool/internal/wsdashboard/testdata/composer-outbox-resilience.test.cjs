@@ -28,7 +28,7 @@ function fixture() {
     saveDraft: () => Promise.resolve(true), followConvo() {}, boardFlushViewed() {}, chipList: () => [], topicNotes: () => [],
     wsT: x => x, boardOwn: {}, draftDetached: false, noteWarn() {}, window: {},
   });
-  vm.runInContext(section, context);
+  vm.runInContext(section + readAssetSource('wsdashboard', 'dashboard-composer-outbox-bubble.js'), context);
   function message() { return { body: {}, pics: [], own: [], user, back: { text: 'hello' }, row: el() }; }
   return { context, el, message, released, get live() { return live; }, replaceLive() { live = el(); },
     setUser(value) { user = value; }, advance(ms) { now += ms; for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); } }, timers };
