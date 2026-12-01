@@ -111,6 +111,7 @@ func directIntake(t *testing.T, s *Server, key string, events ...map[string]any)
 // and once more when the server closes, which releases the slot.
 func TestHostedLiveHandsSnapshotsOverInMemory(t *testing.T) {
 	f := newLiveFixture(t, true)
+	registerDashboardServerCleanup(t, f.server)
 	fastLive(t, 5*time.Millisecond)
 	host := &fakeLiveHost{serve: true}
 	f.server.live.host = host
@@ -169,7 +170,7 @@ func TestHostedLiveOutputRateDefersSidecarToRecoveryFlush(t *testing.T) {
 	// The session holds its rate log's append handle open by design; Windows
 	// cannot delete the file under it, so close the server before the temp
 	// directory is removed.
-	t.Cleanup(func() { f.server.Close() })
+	registerDashboardServerCleanup(t, f.server)
 	directIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
 	slot := host.slot(t)
 	waitFor(t, "initial hosted snapshot", func() bool { return len(slot.published()) > 0 })
@@ -211,7 +212,7 @@ func TestHostedLiveIdleHeartbeatWritesNothing(t *testing.T) {
 		// than StaleAfterBeats real heartbeats.
 		s.now = func() time.Time { return time.UnixMilli(clock.Add(40_000)) }
 	})
-	t.Cleanup(func() { f.server.Close() })
+	registerDashboardServerCleanup(t, f.server)
 
 	intake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
 	waitFor(t, "the first snapshot write", func() bool { return writes.Load() == 1 })
@@ -251,7 +252,7 @@ func TestHostedLiveBusyTurnFlushesEachHeartbeat(t *testing.T) {
 		s.heartbeat = time.Hour
 		s.now = func() time.Time { return time.UnixMilli(clock.Load()) }
 	})
-	t.Cleanup(func() { f.server.Close() })
+	registerDashboardServerCleanup(t, f.server)
 
 	directIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
 	waitFor(t, "the first snapshot write", func() bool { return writes.Load() == 1 })
@@ -281,6 +282,7 @@ func TestHostedLiveBusyTurnFlushesEachHeartbeat(t *testing.T) {
 // directory the daemon does not serve writes the file at every fire.
 func TestHostedLiveUnservedDirStaysDirect(t *testing.T) {
 	f := newLiveFixture(t, true)
+	registerDashboardServerCleanup(t, f.server)
 	fastLive(t, 5*time.Millisecond)
 	f.server.live.host = &fakeLiveHost{serve: false}
 	writes := countWrites(t)

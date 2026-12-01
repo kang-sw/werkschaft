@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // dashboardSessionEnv isolates the cache (and so the session registry and the
@@ -43,10 +44,39 @@ func dashboardGitRoot(t *testing.T) string {
 	return root
 }
 
+func joinDashboardNudges(t *testing.T, s *Server) {
+	t.Helper()
+	if s == nil {
+		return
+	}
+	s.dashboard.mu.Lock()
+	done := s.dashboard.nudgesDone
+	s.dashboard.mu.Unlock()
+	if done != nil {
+		wstestutil.WaitSignal(t, "dashboard nudge sender exit", done)
+	}
+}
+
+func registerDashboardServerCleanup(t *testing.T, s *Server) {
+	t.Helper()
+	if s == nil {
+		return
+	}
+	t.Cleanup(func() {
+		s.Close()
+		joinDashboardNudges(t, s)
+	})
+}
+
 // dashboardSessionServer builds a server whose launcher listed the ws
 // manifest beside the shipped ws dashboard manifest (enabled) or an
 // off-by-default copy of it (disabled), and logs a top-level lead session in at root.
 func dashboardSessionServer(t *testing.T, root string, enabled bool) (s *Server, key, loginRoot string) {
+	t.Helper()
+	return newDashboardSessionServer(t, root, enabled, true)
+}
+
+func newDashboardSessionServer(t *testing.T, root string, enabled, registerCleanup bool) (s *Server, key, loginRoot string) {
 	t.Helper()
 	dashboard := dashboardPackages[0].dashboard
 	if !enabled {
@@ -54,6 +84,9 @@ func dashboardSessionServer(t *testing.T, root string, enabled bool) (s *Server,
 	}
 	t.Setenv(envConfigManifests, claudeManifestPath+";"+dashboard)
 	s = NewServer(root, "test")
+	if registerCleanup {
+		registerDashboardServerCleanup(t, s)
+	}
 	s.sessionHarness = "claude"
 	key, loginRoot = parseLoginResponse(t, callLogin(t, s, 900000, root, nil))
 	return s, key, loginRoot
@@ -254,6 +287,7 @@ func TestDashboardKeyOffAndKeyOnServersOnOneRoot(t *testing.T) {
 	sOff, keyOff, _ := dashboardSessionServer(t, root, false)
 	_, keyOn, loginRoot := dashboardSessionServer(t, root, true)
 	sOn := newTestBoardOwner(t, root, "test")
+	registerDashboardServerCleanup(t, sOn)
 	sOn.sessionHarness = "claude"
 
 	for _, c := range []struct {
@@ -312,13 +346,7 @@ func TestDashboardNudgeFailureLeavesTheToolResultUnchanged(t *testing.T) {
 		// Register before the fake daemon: release its hung requests before
 		// joining the sender, but keep cache/config homes until it has exited.
 		t.Cleanup(func() {
-			if s != nil && s.dashboard.nudgesDone != nil {
-				select {
-				case <-s.dashboard.nudgesDone:
-				case <-time.After(5 * time.Second):
-					t.Error("nudge sender did not exit before subtest cleanup")
-				}
-			}
+			joinDashboardNudges(t, s)
 		})
 		var fake *fakeDaemon
 		switch mode {
@@ -330,7 +358,7 @@ func TestDashboardNudgeFailureLeavesTheToolResultUnchanged(t *testing.T) {
 			startFakeDaemon(t, dir, 0, true)
 		}
 		root := dashboardGitRoot(t)
-		s, key, loginRoot := dashboardSessionServer(t, root, true)
+		s, key, loginRoot := newDashboardSessionServer(t, root, true, false)
 		// Close stops queueing but drains asynchronously; the earlier cleanup
 		// joins it before Setenv can expose the next subtest's daemon.
 		t.Cleanup(s.Close)

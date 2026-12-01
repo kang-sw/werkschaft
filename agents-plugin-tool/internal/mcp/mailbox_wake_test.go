@@ -25,6 +25,7 @@ func requireHardWake(t *testing.T, sub *wswake.Sub) {
 // session changes nothing for the send.
 func TestDirectMailboxSendNudgesFromAnUnregisteredSender(t *testing.T) {
 	f := newLiveFixture(t, false)
+	registerDashboardServerCleanup(t, f.server)
 	fake := startFakeDaemon(t, f.stateDir, http.StatusNotFound, false)
 	sub := wswake.Mailbox.Subscribe()
 	defer sub.Close()
@@ -47,6 +48,7 @@ func TestDirectMailboxSendNudgesFromAnUnregisteredSender(t *testing.T) {
 // out.
 func TestHostedMailboxSendPostsNoNudge(t *testing.T) {
 	f := newLiveFixture(t, false)
+	registerDashboardServerCleanup(t, f.server)
 	f.server.live.host = &fakeLiveHost{serve: true}
 	fake := startFakeDaemon(t, f.stateDir, http.StatusNoContent, false)
 	sub := wswake.Mailbox.Subscribe()
