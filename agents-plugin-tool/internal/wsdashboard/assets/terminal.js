@@ -495,8 +495,8 @@
     s.fit = new window.FitAddon.FitAddon();
     term.loadAddon(s.fit);
     term.open(s.host);
-    guardViewport(s);
     holdSelection(s);
+    guardViewport(s);
     measure(term);
     if (s.exited) term.options.disableStdin = true;
     // In the maximize sheet Esc returns the terminal to its card (the
