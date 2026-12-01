@@ -38,7 +38,7 @@ func TestEstimateDimensionsAndMatching(t *testing.T) {
 }
 
 func TestModelsDevValidationAndFirstParty(t *testing.T) {
-	raw := []byte(`{"openai":{"models":{"gpt-test":{"cost":{"input":2,"output":8,"cache_read":0}}}},"reseller":{"models":{"gpt-test":{"cost":{"input":0.01,"output":0.01}}}}}`)
+	raw := []byte(`{"openai":{"models":{"gpt-test":{"cost":{"input":2,"output":8,"cache_read":0}}}},"google":{"models":{"imagen-4":{"cost":{"input":2}}}},"reseller":{"models":{"gpt-test":{"cost":{"input":0.01,"output":0.01}}}}}`)
 	c, err := ParseModelsDev(raw, "2026-12-01T00:00:00Z")
 	if err != nil {
 		t.Fatal(err)

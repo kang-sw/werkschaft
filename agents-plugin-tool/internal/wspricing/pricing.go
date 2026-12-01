@@ -108,6 +108,9 @@ func ParseModelsDev(raw []byte, asOf string) (Catalog, error) {
 	c := Catalog{meta: Metadata{Source: "models.dev", AsOf: asOf, URL: "https://models.dev/api.json"}, models: map[string]Rates{}}
 	for _, provider := range []string{"anthropic", "openai", "google"} {
 		for id, model := range root[provider].Models {
+			if familyProvider(id) == "" {
+				continue // Ignore first-party image, embedding and other unsupported families.
+			}
 			if familyProvider(id) != provider {
 				return Catalog{}, fmt.Errorf("pricing: unexpected first-party ID %q", id)
 			}

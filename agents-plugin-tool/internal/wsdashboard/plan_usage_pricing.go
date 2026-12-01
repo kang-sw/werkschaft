@@ -15,8 +15,8 @@ func (s *planUsageStore) pricingCatalog() wspricing.Catalog {
 
 // startPricing runs only during daemon initialization, before publication.
 // The one startup cache read uses the already held metadata handle. Joining
-// probes on shutdown keeps its HTTP request and WAL write inside store life.
-func (s *planUsageStore) startPricing() {
+// the dedicated completion channel on shutdown keeps its HTTP request and WAL write inside store life.
+func (s *planUsageStore) startPricing(options ...wspricingcache.Options) {
 	if s == nil {
 		return
 	}
@@ -26,13 +26,16 @@ func (s *planUsageStore) startPricing() {
 		return
 	}
 	opts := wspricingcache.Options{}
-	if s.meta != nil {
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	if opts.Store == nil && s.meta != nil {
 		opts.Store = s.meta
 	}
 	s.pricing = wspricingcache.New(s.lifetimeCtx, opts)
-	s.probes.Add(1)
+	s.pricingDone = make(chan struct{})
 	go func() {
-		defer s.probes.Done()
+		defer close(s.pricingDone)
 		s.pricing.Run(s.lifetimeCtx)
 	}()
 }
