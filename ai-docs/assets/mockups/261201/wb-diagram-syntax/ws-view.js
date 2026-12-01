@@ -1593,13 +1593,52 @@
 
       var preparedSrc = prepareMermaidSource(spec.source, spec.nodes);
       var knownNodeIds = spec.nodes.map(function (n) { return n.id; });
+      var hasValidRender = false;
+      var renderPending = false;
+      var isRendering = false;
+      var degenerateRetries = 0;
+
+      // Hide tile overlay until a non-degenerate Mermaid layout positions every node
+      slotLayer.style.visibility = "hidden";
+
+      function hasUsableLayout() {
+        if (!viewport.isConnected) return false;
+        if (doc.visibilityState === "hidden") return false;
+        if (global.innerWidth < 32 || global.innerHeight < 32) return false;
+        var vr = viewport.getBoundingClientRect();
+        return vr.width >= 32 && vr.height >= 32;
+      }
+
+      function isDegenerateLayout() {
+        if (spec.nodes.length <= 1) return false;
+        var ids = Object.keys(nodeBoxMap);
+        if (ids.length < spec.nodes.length) return true;
+        if (worldSize.w < 120 || worldSize.h < 40) return true;
+        for (var i = 0; i < ids.length; i++) {
+          var a = nodeBoxMap[ids[i]];
+          var ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+          for (var j = i + 1; j < ids.length; j++) {
+            var b = nodeBoxMap[ids[j]];
+            var bx = b.x + b.w / 2, by = b.y + b.h / 2;
+            if (Math.abs(ax - bx) < 14 && Math.abs(ay - by) < 14) return true;
+            var ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+            var oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+            var minArea = Math.min(a.w * a.h, b.w * b.h);
+            if (minArea > 0 && (ox * oy) / minArea > 0.35) return true;
+          }
+        }
+        return false;
+      }
 
       function mountSvgGeometry() {
         var svg = svgHost.querySelector("svg");
-        if (!svg) return;
+        if (!svg) return false;
+        if (!hasUsableLayout()) return false;
+
         var vb = svg.viewBox && svg.viewBox.baseVal;
-        var w = (vb && vb.width > 0) ? vb.width : (svg.getBoundingClientRect().width || 600);
-        var h = (vb && vb.height > 0) ? vb.height : (svg.getBoundingClientRect().height || 240);
+        var w = (vb && vb.width > 0) ? vb.width : (svg.getBoundingClientRect().width || 0);
+        var h = (vb && vb.height > 0) ? vb.height : (svg.getBoundingClientRect().height || 0);
+        if (w < 40 || h < 20) return false;
         worldSize.w = w;
         worldSize.h = h;
 
@@ -1625,7 +1664,7 @@
           hostG.classList.add("wsv-slot-host");
           var shape = hostG.querySelector("rect.label-container, rect.basic, polygon.label-container") || hostG;
           var r = shape.getBoundingClientRect();
-          if (r.width > 4 && r.height > 4) {
+          if (r.width > 12 && r.height > 12) {
             var box = { x: r.left - wr.left, y: r.top - wr.top, w: r.width, h: r.height };
             nodeBoxMap[n.id] = box;
             entry.itemEl.style.left = box.x + "px";
@@ -1635,6 +1674,13 @@
           }
         });
 
+        world.style.transform = prevT;
+
+        if (isDegenerateLayout()) {
+          slotLayer.style.visibility = "hidden";
+          return false;
+        }
+
         // Parse Mermaid 11 flowchart edges for animated flow & hover highlight
         edges = [];
         Array.prototype.forEach.call(svg.querySelectorAll('path[data-edge="true"], path.flowchart-link'), function (p) {
@@ -1642,12 +1688,18 @@
           if (ep) edges.push({ path: p, from: ep.from, to: ep.to });
         });
 
-        world.style.transform = prevT;
+        slotLayer.style.visibility = "";
+        hasValidRender = true;
+        renderPending = false;
+        degenerateRetries = 0;
+
         rebuildMinimap();
         refreshFocusState(false);
         var initFocus = getFocusedIds();
-        if (initFocus.length) focusCameraOn(initFocus, false);
+        if (camMode === "fit") applyFitOverview(false);
+        else if (initFocus.length) focusCameraOn(initFocus, false);
         else fitAll(false);
+        return true;
       }
 
       function renderDiagram() {
@@ -1656,7 +1708,26 @@
           svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 런타임 없음</div></div>';
           return Promise.resolve();
         }
+        // Defer Mermaid rendering while iframe/panel is hidden or 0x0:
+        // Mermaid htmlLabels measure as 0x0 when Chromium has no layout box, causing Dagre to stack all nodes at (0,0).
+        if (!hasUsableLayout()) {
+          renderPending = true;
+          slotLayer.style.visibility = "hidden";
+          return Promise.resolve();
+        }
+        if (isRendering) {
+          renderPending = true;
+          return Promise.resolve();
+        }
+        isRendering = true;
+        renderPending = false;
+
         return enqueueMermaid(function () {
+          if (!hasUsableLayout()) {
+            isRendering = false;
+            renderPending = true;
+            return;
+          }
           var dark = isDarkTheme();
           var palette = resolvePalette(dark);
           var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
@@ -1667,35 +1738,85 @@
             .then(function (res) {
               svgHost.innerHTML = res.svg;
               if (res.bindFunctions) res.bindFunctions(svgHost);
-              mountSvgGeometry();
+              var ok = mountSvgGeometry();
+              if (!ok && degenerateRetries < 3) {
+                degenerateRetries++;
+                renderPending = true;
+                setTimeout(function () {
+                  if (renderPending && hasUsableLayout()) renderDiagram();
+                }, 90 * degenerateRetries);
+              }
             }, function (err) {
               var msg = String(err && err.message ? err.message : err || "Mermaid render error");
               svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
                 msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
             })
             .then(function () {
+              isRendering = false;
               var stray = doc.getElementById("d" + id);
               if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+              if (renderPending && !hasValidRender && hasUsableLayout() && degenerateRetries < 3) {
+                renderDiagram();
+              }
             });
         });
       }
 
-      // Live ResizeObserver: re-evaluate conditional minimap & re-center 100%-scale canvas
+      function onLayoutRevealOrResize() {
+        var cw = viewport.clientWidth, ch = viewport.clientHeight;
+        if (cw < 32 || ch < 32 || !hasUsableLayout()) return;
+        if (!hasValidRender || renderPending) {
+          lastW = cw;
+          lastH = ch;
+          renderDiagram();
+          return;
+        }
+        if (Math.abs(cw - lastW) > 6 || Math.abs(ch - lastH) > 6) {
+          lastW = cw;
+          lastH = ch;
+          rebuildMinimap();
+          var curFocus = getFocusedIds();
+          if (camMode === "fit") applyFitOverview(true);
+          else if (curFocus.length) focusCameraOn(curFocus, true);
+          else fitAll(true);
+          positionGlassPopover();
+        }
+      }
+
+      var lastW = 0, lastH = 0;
+
+      // Live ResizeObserver: handles 0 -> >0 reveal (collapsed panel/iframe) AND narrow <-> wide switches
       if (typeof ResizeObserver !== "undefined") {
-        var lastW = 0;
-        var ro = new ResizeObserver(function () {
-          var cw = viewport.clientWidth;
-          if (cw > 20 && Math.abs(cw - lastW) > 6) {
-            lastW = cw;
-            rebuildMinimap();
-            var curFocus = getFocusedIds();
-            if (curFocus.length) focusCameraOn(curFocus, true);
-            else fitAll(true);
-            positionGlassPopover();
-          }
-        });
+        var ro = new ResizeObserver(onLayoutRevealOrResize);
         ro.observe(viewport);
         cleanups.push(function () { ro.disconnect(); });
+      }
+
+      // IntersectionObserver & visibility/window resize safety nets for display:none / 0x0 iframe reveals
+      if (typeof IntersectionObserver !== "undefined") {
+        var ioVis = new IntersectionObserver(function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) onLayoutRevealOrResize();
+        }, { threshold: 0.01 });
+        ioVis.observe(viewport);
+        cleanups.push(function () { ioVis.disconnect(); });
+      }
+
+      function onVisOrWinResize() { onLayoutRevealOrResize(); }
+      global.addEventListener("resize", onVisOrWinResize);
+      doc.addEventListener("visibilitychange", onVisOrWinResize);
+      cleanups.push(function () {
+        global.removeEventListener("resize", onVisOrWinResize);
+        doc.removeEventListener("visibilitychange", onVisOrWinResize);
+      });
+
+      if (doc.fonts && doc.fonts.ready) {
+        doc.fonts.ready.then(function () {
+          if (!hasValidRender && hasUsableLayout()) renderDiagram();
+          else if (hasValidRender && hasUsableLayout() && isDegenerateLayout() && degenerateRetries < 3) {
+            hasValidRender = false;
+            renderDiagram();
+          }
+        });
       }
 
       // ESC dismisses floating detail popover
