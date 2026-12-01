@@ -467,7 +467,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T13:21:45Z"
+        "touched_at": "2026-12-01T13:23:58Z",
+        "impl": {
+          "branch": "impl/develop/yoga-dance-tidal"
+        }
       }
     },
     "261127-feat-ws-whiteboard-selected-topics-html-export": {
