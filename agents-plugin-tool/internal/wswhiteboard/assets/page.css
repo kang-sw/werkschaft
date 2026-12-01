@@ -255,7 +255,7 @@ a { color: var(--wb-primary); }
 }
 
 .wbref:not([data-missing="true"]):hover,
-.wbref.is-active {
+.wbref.wbref-active {
   background: color-mix(in srgb, var(--ref-c) 24%, var(--wb-muted));
   color: var(--wb-fg);
   transform: translateY(-0.5px);

@@ -266,20 +266,26 @@ func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
 	var b strings.Builder
 	last, pi := 0, 0
 	lastClose := strings.LastIndex(source, "</ws:wref>")
+	opaqueTail := false
 	parseAt := func(i int) (ReferenceToken, int) {
 		candidate := source[i:]
 		// Without a later closing tag, do not rescan the remaining payload
 		// for each incomplete paired opener (including inside code/pre).
-		if i > lastClose && strings.HasPrefix(candidate, "<ws:wref") {
+		if strings.HasPrefix(candidate, "<ws:wref") {
 			if end := refTagEnd(candidate); end >= 0 {
-				candidate = candidate[:end+1]
+				if i > lastClose {
+					candidate = candidate[:end+1]
+				}
 			} else {
-				candidate = ""
+				// An unfinished quoted tag owns the remaining source. Scanning
+				// it again at each nested '<' would make partial streams quadratic.
+				opaqueTail = true
+				return ReferenceToken{}, 0
 			}
 		}
 		return ParseReference(candidate)
 	}
-	literal := ""
+	var literals []string
 	for i := 0; i < len(source); {
 		for pi < len(protected) && protected[pi].Stop <= i {
 			pi++
@@ -292,37 +298,37 @@ func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
 			i++
 			continue
 		}
-		if literal != "" {
-			close := "</" + literal
-			if len(source)-i > len(close) && strings.EqualFold(source[i:i+len(close)], close) && (source[i+len(close)] == '>' || refSpace(source[i+len(close)])) {
-				literal = ""
-			} else {
-				if literal == "code" || literal == "pre" {
-					if _, n := parseAt(i); n > 0 {
-						b.WriteString(source[last:i])
-						b.WriteString(r.marker(len(r.refs)))
-						r.refs = append(r.refs, Reference{Label: source[i : i+n], literal: true})
-						i += n
-						last = i
-						continue
-					}
+		if len(literals) > 0 {
+			literal := literals[len(literals)-1]
+			if literal != "code" && literal != "pre" {
+				// HTML raw-text elements end at their own closing tag, even
+				// when the tag-looking text is quoted in a script or stylesheet.
+				close := "</" + literal
+				if len(source)-i <= len(close) || !strings.EqualFold(source[i:i+len(close)], close) || (source[i+len(close)] != '>' && !refSpace(source[i+len(close)])) {
+					i++
+					continue
 				}
-				i++
-				continue
 			}
 		}
 		escaped := false
 		for j := i - 1; j >= 0 && source[j] == '\\'; j-- {
 			escaped = !escaped
 		}
-		if !escaped {
+		if !escaped || len(literals) > 0 {
 			if t, n := parseAt(i); n > 0 {
 				b.WriteString(source[last:i])
 				b.WriteString(r.marker(len(r.refs)))
-				r.refs = append(r.refs, lookup.Resolve(t))
+				if len(literals) > 0 {
+					r.refs = append(r.refs, Reference{Label: source[i : i+n], literal: true})
+				} else {
+					r.refs = append(r.refs, lookup.Resolve(t))
+				}
 				i += n
 				last = i
 				continue
+			}
+			if opaqueTail {
+				break
 			}
 		}
 		// A comparison or repeated '<' cannot begin HTML markup. Avoid a
@@ -338,16 +344,28 @@ func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
 		}
 		z := xhtml.NewTokenizer(strings.NewReader(source[i:]))
 		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			// Incomplete markup consumes the remaining stream as one opaque
+			// tail; do not retry tokenization from its nested '<' characters.
+			break
+		}
 		if tt != xhtml.StartTagToken && tt != xhtml.EndTagToken && tt != xhtml.SelfClosingTagToken && tt != xhtml.CommentToken && tt != xhtml.DoctypeToken {
 			i++
 			continue
 		}
 		rawLen := len(z.Raw())
-		if tt == xhtml.StartTagToken {
+		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
 			name, _ := z.TagName()
 			s := string(name)
-			if s == "code" || s == "pre" || s == "script" || s == "style" || s == "textarea" {
-				literal = s
+			if tt == xhtml.StartTagToken && (s == "code" || s == "pre" || s == "script" || s == "style" || s == "textarea") {
+				literals = append(literals, s)
+			} else if tt == xhtml.EndTagToken {
+				for j := len(literals) - 1; j >= 0; j-- {
+					if literals[j] == s {
+						literals = literals[:j]
+						break
+					}
+				}
 			}
 		}
 		i += rawLen

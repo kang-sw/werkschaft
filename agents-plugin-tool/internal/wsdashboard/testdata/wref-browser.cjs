@@ -22,13 +22,41 @@ async function until(check, why) {
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
     context.setDefaultTimeout(12000);
-    const page = await context.newPage();
+    const host = await context.newPage();
     const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-    
+    const consoleMessages = [];
+    host.on('pageerror', e => errors.push(e.message));
+    host.on('console', message => {
+      consoleMessages.push({ type: message.type(), text: message.text() });
+      if (consoleMessages.length > 50) consoleMessages.shift();
+    });
+    // A frame=1 document intentionally redirects when opened at top level
+    // (dashboard.js). Match the real shell and the working reply-split gate.
+    await host.route('**/__wref-host', route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><body style="margin:0"><iframe id="session" style="position:absolute;inset:0;width:100%;height:100%;border:0"></iframe>' }));
+    await host.goto(`${base}/__wref-host`);
+    const page = await (await host.locator('#session').elementHandle()).contentFrame();
+
+    async function waitForLead() {
+      try {
+        await page.locator('.fromlead .wbref').first().waitFor({ state: 'attached' });
+      } catch (error) {
+        const frames = await Promise.all(host.frames().map(async frame => ({ url: frame.url(),
+          state: await frame.evaluate(() => ({ title: document.title, ready: document.readyState,
+            fromlead: document.querySelectorAll('.fromlead').length,
+            refs: document.querySelectorAll('.fromlead .wbref').length,
+            conversation: [...document.querySelectorAll('.conv, #convo, #r-entries')].map(n => ({
+              id: n.id, className: n.className, hidden: n.hidden, html: n.outerHTML.slice(0, 6000) })),
+            body: document.body && document.body.innerText.slice(0, 1500) })).catch(e => ({ error: e.message })) })));
+        console.error('wref startup diagnostics', JSON.stringify({ hostURL: host.url(), sessionURL: page.url(),
+          frames, consoleMessages, pageErrors: errors }, null, 2));
+        throw error;
+      }
+    }
+
     async function load(mode) {
       await page.goto(`${base}/s/wref${mode}?frame=1`);
-      await page.locator('.fromlead .wbref').first().waitFor({ state: 'attached' });
+      await waitForLead();
       await until(() => page.evaluate(() => !!window.wbHistory && !!window.WsCards), 'production owners initialized');
     }
     async function tab(name) {
@@ -95,7 +123,7 @@ async function until(check, why) {
     await page.waitForTimeout(100);
     assert.notEqual(await page.evaluate(() => document.activeElement.id), 'e8', 'recognized iframe still requires matching docKey');
     await page.goto(`${base}/s/wrefboardless?frame=1`);
-    await page.locator('.fromlead .wbref').first().waitFor({ state: 'attached' });
+    await waitForLead();
     assert.equal(await page.locator('.fromlead .wbref[data-missing="true"]').count(), 4, 'another session has no borrowed lookup');
     assert.equal(await page.locator('.fromlead [data-wb-nav]').count(), 0);
     await load('open');

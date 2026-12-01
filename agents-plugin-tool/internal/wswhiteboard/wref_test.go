@@ -95,6 +95,52 @@ func TestWrefDecodedLabelsDoNotReenterReplacement(t *testing.T) {
 	}
 }
 
+func TestWrefNestedLiteralMarkup(t *testing.T) {
+	lookup := NewReferenceLookup(wrefState())
+	const token = `<ws:wref q="123"/>`
+	for name, literal := range map[string]string{
+		"nested code":     `<code><code>inner</code>` + token + `</code>`,
+		"nested pre":      `<pre><pre>inner</pre>` + token + `</pre>`,
+		"mixed":           `<pre><code>inner</code>` + token + `</pre>`,
+		"comment close":   `<code><!-- </code> -->` + token + `</code>`,
+		"quoted close":    `<pre><span title="</pre>">inner</span>` + token + `</pre>`,
+		"escaped literal": `<code>\` + token + `</code>`,
+		"raw child":       `<code><script>"</code>"</script>` + token + `</code>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := literal + "\n\nOutside " + token
+			refs := PrepareReferenceText(source, lookup)
+			if got := refs.Plain(); got != literal+"\n\nOutside (123)" {
+				t.Fatalf("literal plain projection changed: %q", got)
+			}
+			for _, raw := range []bool{false, true} {
+				out := string(RenderText(source, TextTargets{References: lookup, HTML: raw}))
+				if strings.Count(out, `data-wb-nav="item-123"`) != 1 || strings.Contains(out, "WSWREFTOKEN") {
+					t.Fatalf("raw=%t: %s", raw, out)
+				}
+				if !strings.Contains(out, "&lt;ws:wref") {
+					t.Fatalf("raw=%t literal tag vanished: %s", raw, out)
+				}
+			}
+		})
+	}
+}
+
+func TestWrefIncompleteMarkupTail(t *testing.T) {
+	lookup := NewReferenceLookup(wrefState())
+	for name, source := range map[string]string{
+		"quoted references": `<ws:wref q="` + strings.Repeat(`<ws:wref q=unfinished `, 70000) + `<ws:wref q='123'/>`,
+		"generic tags":      strings.Repeat(`<a `, 500000) + `<ws:wref q="123"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			refs := PrepareReferenceText(source, lookup)
+			if refs.Source != source || refs.Plain() != source || refs.Key() != "" {
+				t.Fatal("incomplete markup gained navigation or changed source")
+			}
+		})
+	}
+}
+
 func TestWrefTextAndSystemProjection(t *testing.T) {
 	s := wrefState()
 	if got := s.TextRefs(`<ws:wref q="123"/> <ws:wref p="3"/> <ws:wref topic="plan"/> <ws:wref e="12">custom</ws:wref> {{123}}`); got != "(123) p3 Current plan custom {{123}}" {
