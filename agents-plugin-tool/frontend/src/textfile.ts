@@ -12,7 +12,7 @@ export const TEXTFILE_NAME_MAX_BYTES = 120;
 const TEXT_ATTACHMENT_NAME_RE = /^[0-9a-f]{16}-[1-9][0-9]?\.txt$/;
 const TEXTREF_HEADER_RE = /^<textref id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})">$/;
 const TEXTFILE_HEADER_RE =
-  /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&\x00-\x1f\x7f]*)")? path="([^"<>&\x00-\x1f\x7f]+)">$/;
+  /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&/\\\x00-\x1f\x7f]+)")? path="([^"<>\x00\r\n]+)">$/;
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
@@ -265,6 +265,7 @@ function tryParseTextFileAt(
   const lines = Number(m[3]);
   const previewBytes = Number(m[4]);
   const name = m[5] ?? "";
+  if (name && utf8ByteLength(name) > TEXTFILE_NAME_MAX_BYTES) return null;
   const filePath = m[6] ?? "";
   const bodyStart = gt + 1;
   const bodyEnd = bodyStart + previewBytes;
@@ -404,6 +405,7 @@ export function skipTextFile(s: string, start: number): number {
   const header = s.slice(start, gt + 1);
   const m = TEXTFILE_HEADER_RE.exec(header);
   if (!m) return -1;
+  if (m[5] && utf8ByteLength(m[5]) > TEXTFILE_NAME_MAX_BYTES) return -1;
   const targetBytes = Number(m[4]);
   if (!Number.isFinite(targetBytes) || targetBytes < 0) return -1;
   let pos = gt + 1;

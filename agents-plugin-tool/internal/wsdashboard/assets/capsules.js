@@ -38,8 +38,19 @@
     var gt = s.indexOf(">", start + 10);
     if (gt < 0 || gt - start > 4096) return -1;
     var hdr = s.slice(start, gt + 1);
-    var m = /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&\x00-\x1f\x7f]*)")? path="([^"<>&\x00-\x1f\x7f]+)">$/.exec(hdr);
+    var m = /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&/\\\x00-\x1f\x7f]+)")? path="([^"<>\x00\r\n]+)">$/.exec(hdr);
     if (!m) return -1;
+    if (m[5]) {
+      var nb = 0;
+      for (var ni = 0; ni < m[5].length; ni++) {
+        var nc = m[5].charCodeAt(ni);
+        if (nc <= 0x7f) nb += 1;
+        else if (nc <= 0x7ff) nb += 2;
+        else if (nc >= 0xd800 && nc <= 0xdbff && ni + 1 < m[5].length && m[5].charCodeAt(ni + 1) >= 0xdc00 && m[5].charCodeAt(ni + 1) <= 0xdfff) { nb += 4; ni++; }
+        else nb += 3;
+        if (nb > 120) return -1;
+      }
+    }
     var targetBytes = Number(m[4]);
     if (!Number.isFinite(targetBytes) || targetBytes < 0) return -1;
     var pos = gt + 1, bytes = 0;

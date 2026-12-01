@@ -404,6 +404,21 @@ func TestTextFileSSRHeldAndDeliveredParityAndSecurity(t *testing.T) {
 			}
 		})
 	}
+
+	// Verify mailbox_badge skipTextfile accepts '&' in path (matching wsinbox)
+	// and rejects invalid empty/slash name attributes.
+	ampPath := filepath.Join(t.TempDir(), "R&D", "attachments", validName)
+	ampPreview := `opaque <mailbox id="id:hidden"/> body`
+	ampBlock := fmt.Sprintf(`<textfile id="#1" bytes="100" lines="1" preview="%d" name="ok.log" path="%s">%s</textfile>`, len(ampPreview), ampPath, ampPreview)
+	if end, ok := skipTextfile(ampBlock, 0); !ok || end != len(ampBlock) {
+		t.Fatalf("skipTextfile rejected & path block: end=%d ok=%v", end, ok)
+	}
+	for _, badName := range []string{"", "a/b.log", `a\b.log`, strings.Repeat("x", 121)} {
+		badBlock := fmt.Sprintf(`<textfile id="#1" bytes="100" lines="1" preview="2" name="%s" path="%s">hi</textfile>`, badName, ampPath)
+		if _, ok := skipTextfile(badBlock, 0); ok {
+			t.Fatalf("skipTextfile accepted invalid name %q", badName)
+		}
+	}
 }
 
 func TestTextFileComposerClientSuite(t *testing.T) {

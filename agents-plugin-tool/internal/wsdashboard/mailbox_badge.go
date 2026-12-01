@@ -143,23 +143,20 @@ func skipTextfile(s string, start int) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	readQuoted := func(allowEmpty bool) bool {
-		vStart := p
-		for p < len(s) && s[p] != '"' {
-			b := s[p]
-			if b < 0x20 || b == 0x7f || b == '<' || b == '>' || b == '&' {
-				return false
-			}
-			p++
-		}
-		if p >= len(s) || s[p] != '"' || (!allowEmpty && p == vStart) {
-			return false
-		}
-		return true
-	}
 	if strings.HasPrefix(s[p:], `" name="`) {
 		p += len(`" name="`)
-		if !readQuoted(true) {
+		nameStart := p
+		for p < len(s) && s[p] != '"' {
+			b := s[p]
+			if b < 0x20 || b == 0x7f || b == '<' || b == '>' || b == '&' || b == '/' || b == '\\' {
+				return 0, false
+			}
+			p++
+			if p-nameStart > 120 {
+				return 0, false
+			}
+		}
+		if p >= len(s) || s[p] != '"' || p == nameStart {
 			return 0, false
 		}
 	}
@@ -167,7 +164,15 @@ func skipTextfile(s string, start int) (int, bool) {
 		return 0, false
 	}
 	p += len(`" path="`)
-	if !readQuoted(false) {
+	pathStart := p
+	for p < len(s) && s[p] != '"' {
+		b := s[p]
+		if b == '<' || b == '>' || b == 0 || b == '\r' || b == '\n' {
+			return 0, false
+		}
+		p++
+	}
+	if p >= len(s) || s[p] != '"' || p == pathStart {
 		return 0, false
 	}
 	if !strings.HasPrefix(s[p:], `">`) {

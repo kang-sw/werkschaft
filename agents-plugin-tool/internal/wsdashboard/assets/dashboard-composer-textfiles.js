@@ -11,7 +11,7 @@
   var TEXTFILE_PREVIEW_SLICE = 64 * 1024;
   var TEXTFILE_NAME_MAX_BYTES = 120;
   var TEXT_ATTACH_NAME_RE = /^[0-9a-f]{16}-[1-9][0-9]?\.txt$/;
-  var TEXTFILE_HDR_RE = /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&\x00-\x1f\x7f]*)")? path="([^"<>&\x00-\x1f\x7f]+)">$/;
+  var TEXTFILE_HDR_RE = /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&/\\\x00-\x1f\x7f]+)")? path="([^"<>\x00\r\n]+)">$/;
   var _utf8FatalDec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: true }) : null;
   var tfPreviewSeq = 0;
 
@@ -150,7 +150,7 @@
             var fNum = +fm[1], fBytes = +fm[2], fLines = +fm[3], fPrev = +fm[4];
             var fName = fm[5] || "", fPath = fm[6] || "";
             var fStart = fgt + 1, fEnd = fStart + fPrev;
-            if (fEnd + closeFile.length <= raw.length && matchAt(fEnd, closeFile)) {
+            if ((!fName || utf8ByteLen(fName) <= TEXTFILE_NAME_MAX_BYTES) && fEnd + closeFile.length <= raw.length && matchAt(fEnd, closeFile)) {
               if (pos > plainStart) parts.push({ text: decodeUTF8(raw, plainStart, pos) });
               var preview = decodeUTF8(raw, fStart, fEnd);
               var rawBlock = decodeUTF8(raw, pos, fEnd + closeFile.length);

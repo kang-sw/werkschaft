@@ -111,6 +111,26 @@ test("parseTextBlocks and stripTextBlocks frame UTF-8 bytes, keep previews opaqu
   const idx = wrapped.indexOf("<textfile ");
   const end = skipTextFile(wrapped, idx);
   assert.equal(wrapped.slice(end), " post");
+
+  // Paths containing '&' (e.g. D:\R&D\...) match Go's grammar and are accepted.
+  const ampPath = String.raw`D:\R&D\worktree\inbox\attachments\0123456789abcdef-2.txt`;
+  const ampTag = `<textfile id="#4" bytes="90000" lines="50" preview="${pBytes}" name="amp.log" path="${ampPath}">${preview}</textfile>`;
+  const ampParsed = parseTextFiles(ampTag);
+  assert.equal(ampParsed.length, 1);
+  assert.equal(ampParsed[0]!.path, ampPath);
+  assert.equal(ampParsed[0]!.attachmentName, "0123456789abcdef-2.txt");
+  const ampStripped = stripTextBlocks(`Check [Text #4]\n\n${ampTag}`);
+  assert.equal(ampStripped.files.length, 1);
+  assert.equal(ampStripped.text, "Check [Text #4]");
+  assert.equal(skipTextFile(`x ${ampTag} y`, 2), 2 + ampTag.length);
+
+  // Invalid name attributes (empty, slash, backslash, >120 UTF-8 bytes) stay literal like Go.
+  const longName = "a".repeat(121);
+  for (const badName of ["", "sub/file.txt", String.raw`sub\file.txt`, longName]) {
+    const badNameTag = `<textfile id="#5" bytes="10" lines="1" preview="2" name="${badName}" path="${validPath}">hi</textfile>`;
+    assert.equal(parseTextFiles(badNameTag).length, 0, `expected name=${JSON.stringify(badName)} rejected`);
+    assert.equal(skipTextFile(badNameTag, 0), -1, `expected skipTextFile to reject name=${JSON.stringify(badName)}`);
+  }
 });
 
 test("planSendTextBudget promotes largest inline bodies for (1966)=a and enforces reserve and 8-slot caps", () => {

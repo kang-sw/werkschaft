@@ -746,6 +746,25 @@ test('cancel round-trip restores <textfile> to ref tile and re-sends via textFil
   assert.equal(f.posts.length, 1);
   assert.equal(f.posts[0].body.textFiles, undefined);
   assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0].body.textFileRefs)), [{ ref: '0123456789abcdef-1.txt', n: 1, name: 'trace.log' }]);
+
+  // Path containing '&' (e.g. D:\R&D\...) matches Go grammar across cancel restore,
+  // re-send, and capsules.js skipTextfile opacity; invalid name attrs stay literal.
+  const fAmp = buildFullFixture();
+  const ampPreview = 'line1 <mailbox id="id:inside"/>';
+  const ampPath = 'D:\\R&D\\worktree\\inbox\\attachments\\0123456789abcdef-2.txt';
+  const ampTag = `<textfile id="#2" bytes="90000" lines="50" preview="${Buffer.byteLength(ampPreview, 'utf8')}" name="r_and_d.log" path="${ampPath}">${ampPreview}</textfile>`;
+  const badNameTag = '<textfile id="#3" bytes="10" lines="1" preview="2" name="a/b.log" path="/sess/attachments/0123456789abcdef-3.txt">hi</textfile>';
+  fAmp.ctx.restoreHeld([{ text: 'Check [Text #2] ' + badNameTag + '\n\n' + ampTag }]);
+  assert.equal(fAmp.ctx.textFiles.length, 1);
+  assert.equal(fAmp.ctx.textFiles[0].n, 1);
+  assert.equal(fAmp.ctx.textFiles[0].ref, '0123456789abcdef-2.txt');
+  assert.equal(fAmp.ctx.textFiles[0].name, 'r_and_d.log');
+  assert.equal(fAmp.ctext.value, 'Check [Text #1] ' + badNameTag);
+  // Also verify capsules.js skipTextfile skips the &-path tag so inner <mailbox> stays opaque.
+  const caps = fAmp.ctx.WsCapsules || (fAmp.ctx.window && fAmp.ctx.window.WsCapsules);
+  if (caps && typeof caps.scanMailboxTags === 'function') {
+    assert.equal(caps.scanMailboxTags('pre ' + ampTag + ' <mailbox id="id:outer"/>').length, 1);
+  }
 });
 
 test('skew guard refuses send when assetsSkewed and missing-echo cancels just-held entry and restores draft', async () => {

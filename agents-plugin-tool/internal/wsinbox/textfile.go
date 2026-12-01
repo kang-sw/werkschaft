@@ -691,8 +691,10 @@ func StripTextBlocksWhere(text string, acceptFile func(TextFile) bool) (string, 
 		return text, nil, nil
 	}
 	var prose strings.Builder
+	hadStripped := false
 	for i, p := range parts {
 		if stripped[i] {
+			hadStripped = true
 			continue
 		}
 		seg := p.Text
@@ -710,10 +712,11 @@ func StripTextBlocksWhere(text string, acceptFile func(TextFile) bool) (string, 
 		if seg == "" {
 			continue
 		}
-		if prose.Len() > 0 && !strings.HasSuffix(prose.String(), "\n") && !strings.HasPrefix(seg, "\n") {
+		if hadStripped && prose.Len() > 0 && !strings.HasSuffix(prose.String(), "\n") && !strings.HasPrefix(seg, "\n") {
 			prose.WriteString("\n\n")
 		}
 		prose.WriteString(seg)
+		hadStripped = false
 	}
 	return prose.String(), refs, files
 }
