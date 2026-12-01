@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // lockSeamClock is a race-safe settable clock for the summary lock seams.
@@ -54,19 +55,19 @@ func (s *ringStall) open() { s.releaseOnce.Do(func() { close(s.release) }) }
 // pace the test.
 func awaitLockSeam(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("%s did not complete", what)
-	}
+	wstestutil.WaitSignal(t, what, ch)
 }
 
-// stillBlocked fails if ch closes within a short window: the step is fenced.
+// stillBlocked observes a competing operation after its call-boundary signal
+// while the writer is known to hold the relevant lock. The lock APIs expose no
+// acquisition callback; this window samples an illegal bypass, not scheduler
+// completion. Callers release the writer and join the competitor even on failure.
 func stillBlocked(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-ch:
 		t.Fatalf("%s bypassed an active fence", what)
+	// testwait:allow observe lock bypass with writer held and contender at call boundary; cleanup releases then joins both
 	case <-time.After(100 * time.Millisecond):
 	}
 }
@@ -122,10 +123,7 @@ func startStalledRingWrite(t *testing.T, c *conv, stall *ringStall) (done chan s
 	// lets the parked write finish before its slot closes.
 	t.Cleanup(func() {
 		stall.open()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-		}
+		awaitLockSeam(t, done, "stalled ring writer cleanup after release")
 	})
 	awaitLockSeam(t, stall.entered, c.rec.ReplyID+" ring append reaching its stall")
 	return done, appended
@@ -152,7 +150,6 @@ func TestStalledRingWriteDoesNotBlockAnotherHostedSession(t *testing.T) {
 	r.convs[a.rec.ReplyID] = a
 	r.convs[b.rec.ReplyID] = b
 	r.mu.Unlock()
-	start := clock.now().Format(time.RFC3339)
 
 	var bWrites atomic.Int32
 	b.live.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
@@ -185,8 +182,6 @@ func TestStalledRingWriteDoesNotBlockAnotherHostedSession(t *testing.T) {
 	}()
 	awaitLockSeam(t, publishDone, "lockbeta slot publish while lockalpha's ring append is stalled")
 
-	_ = start
-
 	stall.open()
 	awaitLockSeam(t, aDone, "lockalpha ring append after release")
 	if !*aAppended {
@@ -212,11 +207,21 @@ func TestHostedSlotTakeoverWaitsForStalledRingWrite(t *testing.T) {
 	aDone, aAppended := startStalledRingWrite(t, a, stall)
 
 	taken := make(chan struct{})
+	entering := make(chan struct{})
 	var second wsdashboard.HostedSlot
 	go func() {
 		defer close(taken)
+		close(entering)
 		second, _ = d.OpenHostedSlot(wsdashboard.SessionDir(base, a.rec.ReplyID))
 	}()
+	t.Cleanup(func() {
+		stall.open()
+		awaitLockSeam(t, taken, "takeover cleanup after writer release")
+		if second != nil {
+			second.Close()
+		}
+	})
+	awaitLockSeam(t, entering, "takeover reaching OpenHostedSlot")
 	stillBlocked(t, taken, "takeover of lockalpha during its stalled ring append")
 
 	stall.open()
@@ -228,7 +233,6 @@ func TestHostedSlotTakeoverWaitsForStalledRingWrite(t *testing.T) {
 	if second == nil {
 		t.Fatal("takeover refused")
 	}
-	t.Cleanup(second.Close)
 
 	if release, ok := first.(wsdashboard.LiveSlotOwner).LockOwner(); ok {
 		release()
@@ -260,6 +264,7 @@ func TestSummaryOwnerRolloverWaitsForHeldWriter(t *testing.T) {
 	defer func() {
 		if !released {
 			release1()
+			released = true
 		}
 	}()
 
@@ -274,12 +279,33 @@ func TestSummaryOwnerRolloverWaitsForHeldWriter(t *testing.T) {
 
 	c2 := &conv{r: r, rec: c1.rec}
 	swapped := make(chan struct{})
+	entering := make(chan struct{})
 	go func() {
 		defer close(swapped)
+		close(entering)
 		r.setSummaryOwner(c1.rec.ReplyID, c2)
 	}()
+	t.Cleanup(func() {
+		if !released {
+			release1()
+			released = true
+		}
+		awaitLockSeam(t, swapped, "owner rollover cleanup after writer release")
+	})
+	awaitLockSeam(t, entering, "rollover reaching setSummaryOwner")
 	stillBlocked(t, swapped, "generation 2 owner change of lockalpha while generation 1 writes")
-	if got := r.summaryOwner(c1.rec.ReplyID); got != c1 {
+	// A regressed contender could retain the map guard while awaiting the
+	// writer. Never block this test on that guard with release1 still held.
+	var owner *conv
+	wstestutil.Wait(t, "summary map readable while writer held", func() (bool, string) {
+		if !r.summaryMu.TryLock() {
+			return false, "summary map guard held by contender"
+		}
+		owner = r.summaryOwners[c1.rec.ReplyID]
+		r.summaryMu.Unlock()
+		return true, "summary owner sampled"
+	})
+	if owner != c1 {
 		t.Fatal("summary owner changed under a held writer")
 	}
 

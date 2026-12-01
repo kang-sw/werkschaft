@@ -217,7 +217,8 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 		Report:  func(rep wsagent.TurnReport) { f.reports <- rep },
 	})
 	r.ExpectExecJobs()
-	host := &proxyHost{dir: f.state, logw: f.log, agents: r}
+	host := runnerProxyHost(t, r)
+	host.dir, host.logw = f.state, f.log
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: f.state, Home: f.home, Version: version, Proxy: werkProxyFileHook{host, record}, Log: f.log, Holders: holders, Agents: r})
 	if err != nil {
 		t.Fatal(err)

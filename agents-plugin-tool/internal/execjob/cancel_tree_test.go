@@ -3,11 +3,12 @@ package execjob
 import (
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // runSpawnChild and runSpawnParent are dispatched by the shared
@@ -19,6 +20,7 @@ import (
 // liveness, then blocks long enough that only the cancel path should reap it.
 func runSpawnChild(pidFile string) {
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o644)
+	// testwait:allow Keep the process alive so only subtree cancellation ends it.
 	time.Sleep(60 * time.Second)
 	os.Exit(0)
 }
@@ -33,6 +35,7 @@ func runSpawnParent(childPidFile string) {
 	if err := child.Start(); err != nil {
 		os.Exit(3)
 	}
+	// testwait:allow Keep the process alive so only subtree cancellation ends it.
 	time.Sleep(60 * time.Second)
 	os.Exit(0)
 }
@@ -52,12 +55,27 @@ func TestCancelProcessReapsChildTree(t *testing.T) {
 		t.Fatalf("start parent: %v", err)
 	}
 	parentPID := parent.Process.Pid
+	parentDone := make(chan struct{})
+	go func() {
+		_, _ = parent.Process.Wait()
+		close(parentDone)
+	}()
+	var childPID int
 	t.Cleanup(func() {
 		_ = cancelProcess(parentPID)
-		_, _ = parent.Process.Wait()
+		// Even a regressed cancelProcess must not leave the deliberate 60s
+		// fixtures running after a failed bounded assertion.
+		_ = parent.Process.Kill()
+		if childPID > 0 && aliveForTest(childPID) {
+			if child, err := os.FindProcess(childPID); err == nil {
+				_ = child.Kill()
+				_ = child.Release()
+			}
+		}
+		waitExecSignal(t, "spawn parent cleanup", parentDone)
 	})
 
-	childPID := waitForChildPID(t, childPidFile)
+	childPID = waitForChildPID(t, childPidFile)
 	if !aliveForTest(childPID) {
 		t.Fatalf("child %d not alive before cancel", childPID)
 	}
@@ -67,36 +85,24 @@ func TestCancelProcessReapsChildTree(t *testing.T) {
 	}
 	// Reap the parent so its slot is released; the cancel must have reaped the
 	// child independently (it is not the parent's direct waitpid target here).
-	_, _ = parent.Process.Wait()
+	waitExecSignal(t, "cancelled parent reaped", parentDone)
 
-	if !pollUntilDead(childPID, 5*time.Second) {
-		t.Fatalf("child %d still alive after cancel on %s; subtree not reaped", childPID, runtime.GOOS)
-	}
+	wstestutil.Wait(t, "cancelled child exits", func() (bool, string) {
+		alive := aliveForTest(childPID)
+		return !alive, "child alive=" + strconv.FormatBool(alive)
+	})
 }
 
 func waitForChildPID(t *testing.T, pidFile string) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	var pid int
+	wstestutil.Wait(t, "child PID publication", func() (bool, string) {
 		raw, err := os.ReadFile(pidFile)
-		if err == nil {
-			if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 0 {
-				return pid
-			}
+		if err != nil {
+			return false, err.Error()
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("child pid file %s never populated", pidFile)
-	return 0
-}
-
-func pollUntilDead(pid int, within time.Duration) bool {
-	deadline := time.Now().Add(within)
-	for time.Now().Before(deadline) {
-		if !aliveForTest(pid) {
-			return true
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return !aliveForTest(pid)
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return err == nil && pid > 0, string(raw)
+	})
+	return pid
 }
