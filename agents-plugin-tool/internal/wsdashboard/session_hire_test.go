@@ -897,3 +897,29 @@ func TestHiringRosterOmitsArchivedKeepsAsleep(t *testing.T) {
 		t.Fatalf("roster = %+v", rows)
 	}
 }
+
+func TestSessionHireClosedMetadataRosterAndRequester(t *testing.T) {
+	f, sessions := closedLifecycleFixture(t)
+	for _, s := range sessions {
+		if res := hirePost(f.d, railLayoutRoute, `{"op":"attach","rid":"`+s.ReplyID+`","parent":"livesession"}`); res.Code != 200 {
+			t.Fatal(res.Body)
+		}
+	}
+	rows, err := f.d.sessionRoster("livesession")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessions {
+		for _, row := range rows {
+			if row.Mailbox == "id:"+s.ReplyID {
+				t.Fatalf("closed session in hire roster: %+v", row)
+			}
+		}
+		if _, err := f.d.hiringEligible(s.ReplyID); err == nil || !strings.Contains(err.Error(), "ended") {
+			t.Fatalf("closed requester %s authorized: %v", s.ReplyID, err)
+		}
+		if res := hirePost(f.d, "/s/"+s.ReplyID+"/hiring", `{"enabled":true}`); res.Code != http.StatusConflict {
+			t.Fatalf("closed requester %s enabled hiring: %d %s", s.ReplyID, res.Code, res.Body)
+		}
+	}
+}

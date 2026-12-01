@@ -647,3 +647,18 @@ func TestBootstrapCheckDistrustsAStaleBadgeAndAnInvalidatedInflightRead(t *testi
 		t.Fatalf("the next request must re-read the disk and see the bootstrap (stats=%d, before=%d)", stats, before)
 	}
 }
+
+func TestBootstrapClosedMetadataFallback(t *testing.T) {
+	host := &stubRecordOnlyAgentHost{records: map[string]AgentRecordSnapshot{}}
+	for _, s := range closedLifecycleSessions(testNow, "/project") {
+		host.records[s.ReplyID] = AgentRecordSnapshot{Lead: true, ClosedAt: stampFor(testNow)}
+		if bootstrapLeadSession(s, host, nil, testNow) {
+			t.Fatalf("bootstrap prompt admitted closed record: %s", s.ReplyID)
+		}
+	}
+	open := Session{Registration: Registration{ReplyID: "openlead", Project: "/project", Hosted: true}}
+	host.records[open.ReplyID] = AgentRecordSnapshot{Lead: true}
+	if !bootstrapLeadSession(open, host, nil, testNow) {
+		t.Fatal("record-only fallback refused open lead")
+	}
+}
