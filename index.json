@@ -448,7 +448,14 @@
       "registered_at": "2026-11-27T04:44:53Z"
     },
     "261127-feat-ws-plugin-marketplace-python-ipc": {
-      "registered_at": "2026-11-27T04:44:46Z"
+      "registered_at": "2026-11-27T04:44:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T10:08:57Z"
+      }
     },
     "261127-feat-ws-tier-routing-caller-target": {
       "registered_at": "2026-11-27T04:44:39Z"
