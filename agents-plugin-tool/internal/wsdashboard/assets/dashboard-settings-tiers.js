@@ -57,7 +57,7 @@
     const S = {
       scope: ctx.scope === "project" ? "project" : "global", harness: callerState.manual || sessionCaller || storedCaller(), view: null, loading: true, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
-      seq: 0, cseq: 0, saving: false, switching: false, groupInput: false, flash: "", notice: "", late: false
+      seq: 0, cseq: 0, saving: false, switching: false, flash: "", notice: "", late: false
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -72,7 +72,7 @@
     const body = el("div", "body"), dock = el("div", "dock"), toastBox = el("div", "toast");
     toastBox.setAttribute("role", "status");
     card.append(head, body, dock, toastBox);
-    let observer = null, toastTimer = 0;
+    let observer = null, dockObserver = null, lifetime = null, disposed = false, toastTimer = 0;
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved));
@@ -182,8 +182,7 @@
         if (!S.selected) S.selected = null;
         await refresh();
         if (pendingNewGroup) {
-          S.groupInput = true;
-          renderToolBar();
+          select({ type: "newgroup" });
         }
       } catch (error) {
         S.loadError = error.code || "config_error";
@@ -201,6 +200,7 @@
         if (!result.ok) { toast(failText(result), "bad"); return false; }
         view = result.json;
       }
+      if (disposed) return false;
       S.loading = false;
       S.view = view;
       if (S.selected && S.selected.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
@@ -271,8 +271,15 @@
     function select(sel) {
       S.selected = sel;
       if (!sel || sel.type !== "newbundle") S.bundleDraft = null;
-      renderBody();
-      renderDock();
+      if (sel) {
+        renderBody();
+        renderDock();
+      } else {
+        floating.close();
+        body.querySelectorAll(".node.sel, .term.bundle.sel").forEach(function (n) { n.classList.remove("sel"); });
+        // Preserve outside pointerdown targets, including the Save dock.
+        applyFocus();
+      }
     }
     function toggleNode(name) { select(S.selected && S.selected.type === "node" && S.selected.name === name ? null : { type: "node", name: name }); }
     function setHover(focus) {
@@ -300,8 +307,10 @@
       afterDrag: function () { if (S.late) { S.late = false; renderAll(); } }
     };
 
+    const floating = window.WsTierInspector.floating(host);
+
     // ---- rendering
-    function renderAll() { renderStatus(); renderScopeBar(); renderToolBar(); renderBody(); renderDock(); }
+    function renderAll() { if (disposed) return; renderStatus(); renderScopeBar(); renderToolBar(); renderBody(); renderDock(); }
     function renderStatus() {
       const v = S.view;
       status.className = "status" + (v ? (v.error ? " bad" : " ok") : "");
@@ -402,64 +411,8 @@
           roNav.append(pbtn);
         }
         toolBar.append(roNav);
-      } else if (S.groupInput) {
-        const form = el("form", "grp-form"), mainRow = el("div", "grp-main"), input = el("input", "inp mono"), err = el("span", "grp-err");
-        err.setAttribute("role", "alert");
-        input.type = "text";
-        input.maxLength = 32;
-        input.placeholder = tr("js.settings.tier_routing.group.placeholder");
-        input.setAttribute("aria-label", tr("js.settings.tier_routing.group.placeholder"));
-        const targetSel = el("select", "sel mono grp-target");
-        targetSel.setAttribute("aria-label", tr("js.settings.tier_routing.group.initial_target"));
-        const callerOpt = el("option", "", tr("js.settings.tier_routing.group.target_caller", S.view ? S.view.harness : ""));
-        callerOpt.value = "";
-        targetSel.append(callerOpt);
-        const hGroup = document.createElement("optgroup");
-        hGroup.label = tr("js.settings.tier_routing.group.harnesses");
-        const harnesses = M.PALETTE.concat((S.view && S.view.harnesses ? S.view.harnesses : []).filter(function (h) {
-          return M.PALETTE.indexOf(h) < 0 && h !== "pi";
-        }));
-        harnesses.forEach(function (h) {
-          const o = el("option", "", h + ".*");
-          o.value = h + ".*";
-          hGroup.append(o);
-        });
-        targetSel.append(hGroup);
-        if (S.view && S.view.bundles && S.view.bundles.length) {
-          const bGroup = document.createElement("optgroup");
-          bGroup.label = tr("js.settings.tier_routing.group.bundles");
-          S.view.bundles.forEach(function (b) {
-            const o = el("option", "", b.name);
-            o.value = b.name;
-            bGroup.append(o);
-          });
-          targetSel.append(bGroup);
-        }
-        const hint = el("p", "grp-hint");
-        function syncHint() {
-          const v = targetSel.value, h = S.view ? S.view.harness : "";
-          if (!v) hint.textContent = tr(S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint", h);
-          else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
-        }
-        targetSel.addEventListener("change", syncHint);
-        syncHint();
-        const ok = btn("btn pri", tr("js.settings.tier_routing.group.add"));
-        ok.type = "submit";
-        mainRow.append(input, targetSel, ok, btn("btn ghost", tr("js.settings.tier_routing.cancel"), function () { S.groupInput = false; renderToolBar(); }), err);
-        form.append(mainRow, hint);
-        form.addEventListener("submit", function (ev) {
-          ev.preventDefault();
-          const name = input.value.trim(), why = S.view ? window.WsTierInspector.slug(host, name) : "";
-          if (why) { err.textContent = why; input.focus(); return; }
-          const ptr = targetSel.value;
-          S.groupInput = false;
-          S.selected = { type: "node", name: name };
-          edit(tr("js.settings.tier_routing.edit.add_group", name), function (r) { M.setPtr(r, name, "*", ptr); }, name);
-        });
-        toolBar.append(form);
-        setTimeout(function () { if (input.isConnected) input.focus(); }, 0);
       } else {
-        const add = btn("btn ghost tr-add-group", tr("js.settings.tier_routing.group.new"), function () { S.groupInput = true; renderToolBar(); });
+        const add = btn("btn ghost tr-add-group", tr("js.settings.tier_routing.group.new"), function () { select({ type: "newgroup" }); });
         add.disabled = !S.view;
         groupControls.append(add);
       }
@@ -485,6 +438,10 @@
       return n;
     }
     function renderBody() {
+      if (disposed) return;
+      const oldScroll = body.querySelector(".gscroll");
+      const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
+      floating.close();
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
       if (S.loadError) {
@@ -497,7 +454,7 @@
         body.append(skeleton, note(tr("js.settings.tier_routing.loading"), "", "status"));
         return;
       }
-      const view = S.view, wrap = el("div", "stage-wrap" + (S.selected ? " has-insp" : "")), main = el("div", "main");
+      const view = S.view, wrap = el("div", "stage-wrap"), main = el("div", "main");
       if (S.notice) main.append(note(S.notice, "bad", "alert"));
       if (S.scope === "project" && view.inherits && M.norm(sc().cur) === null) main.append(note(tr("js.settings.tier_routing.inherit_note"), "info", "status"));
       if (view.collisions && view.collisions.length) main.append(note(tr("js.settings.tier_routing.collisions") + " " + view.collisions.join("; "), "", "status"));
@@ -505,10 +462,11 @@
       const scroller = G.graph(host);
       main.append(scroller);
       wrap.append(main);
-      if (S.selected) wrap.append(window.WsTierInspector.render(host));
       if (!editable) wrap.querySelectorAll(".bare select, .bare .x").forEach(function (c) { c.disabled = true; });
       body.append(wrap);
-      requestAnimationFrame(function () { G.drawWires(body, S.view); applyFocus(); flash(); });
+      scroller.scrollLeft = scrollLeft;
+      if (S.selected) floating.open();
+      requestAnimationFrame(function () { if (disposed) return; G.drawWires(body, S.view); applyFocus(); flash(); floating.position(); });
       if (typeof ResizeObserver === "function") {
         observer = new ResizeObserver(function () { requestAnimationFrame(function () { G.drawWires(body, S.view); }); });
         observer.observe(scroller.querySelector(".graph"));
@@ -565,6 +523,7 @@
       card.style.setProperty("--dock-h", dock.offsetHeight + "px");
     }
     function toast(text, kind, withUndo) {
+      if (disposed) return;
       toastBox.replaceChildren(el("span", "", text));
       toastBox.className = "toast on " + (kind || "");
       if (withUndo) toastBox.append(btn("btn ghost", tr("js.settings.tier_routing.dock.undo"), function () { undo(); toastBox.className = "toast"; }));
@@ -591,6 +550,8 @@
       if (!S.drag) setHover(e.relatedTarget ? focusTarget(e.relatedTarget) : null);
     });
     body.addEventListener("click", function (e) {
+      const n = !editable && e.target.closest("[data-node]");
+      if (n && !S.drag) toggleNode(n.dataset.node);
       const b = e.target.closest("[data-bundle]");
       if (b && !S.drag) select({ type: "bundle", name: b.dataset.bundle });
     });
@@ -599,12 +560,39 @@
       if (n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleNode(n.dataset.node); }
     });
     function onKey(e) {
-      if (!card.isConnected) { window.removeEventListener("keydown", onKey); return; }
-      if (e.key === "Escape" && !S.drag && S.selected) select(null);
+      if (!card.isConnected) { dispose(); return; }
+      if (e.key === "Escape" && !e.isComposing && !S.drag && S.selected) {
+        e.preventDefault();
+        e.stopPropagation();
+        const cb = window.WsSettingsCombobox;
+        if (!(cb && cb.closeActive && cb.closeActive())) select(null);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && editable && !(e.target.closest && e.target.closest("input, select, textarea"))) { e.preventDefault(); undo(); }
     }
-    window.addEventListener("keydown", onKey);
-    if (typeof ResizeObserver === "function") new ResizeObserver(function () { card.style.setProperty("--dock-h", dock.offsetHeight + "px"); }).observe(dock);
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      floating.close();
+      if (observer) observer.disconnect();
+      if (dockObserver) dockObserver.disconnect();
+      if (lifetime) lifetime.disconnect();
+      clearTimeout(toastTimer);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pagehide", dispose);
+    }
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pagehide", dispose);
+    if (typeof MutationObserver === "function") {
+      // Settings replaces its section subtree; detach global listeners in the
+      // same mutation delivery, including when the session frame is removed.
+      lifetime = new MutationObserver(function () { if (!card.isConnected) dispose(); });
+      lifetime.observe(document.body, { childList: true, subtree: true });
+    }
+    if (typeof ResizeObserver === "function") {
+      dockObserver = new ResizeObserver(function () { card.style.setProperty("--dock-h", dock.offsetHeight + "px"); });
+      dockObserver.observe(dock);
+    }
     window.WsTierDrag.attach(host);
     renderAll();
     init();

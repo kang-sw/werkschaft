@@ -121,7 +121,13 @@ function makeFakeDoc() {
         return el.tagName === 'SELECT' ? el.querySelectorAll('option') : [];
       },
       get lastChild() { return el.children[el.children.length - 1] || null; },
-      getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 26, width: 100, height: 26 }),
+      getBoundingClientRect: () => el._rect || ({ left: 0, right: 100, top: 0, bottom: 26, width: el.tagName === 'ASIDE' ? 360 : 100, height: el.tagName === 'ASIDE' ? 400 : 26 }),
+      scrollHeight: tag === 'aside' ? 400 : 26,
+      remove() {
+        if (el.parentNode) el.parentNode.children = el.parentNode.children.filter(c => c !== el);
+        el.parentNode = null;
+        el.isConnected = false;
+      },
       classList: {
         add(...cls) {
           const cur = new Set(el._className.split(/\s+/).filter(Boolean));
@@ -147,6 +153,7 @@ function makeFakeDoc() {
         else el.attrs[k] = String(v);
       },
       getAttribute(k) {
+        if (k.startsWith('data-')) return el.dataset[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] ?? null;
         if (k === 'class') return el._className || null;
         return Object.prototype.hasOwnProperty.call(el.attrs, k) ? el.attrs[k] : null;
       },
@@ -229,8 +236,10 @@ function makeFakeDoc() {
     documentElement: makeNode('html'),
     createElement: makeNode,
     createElementNS: (_, tag) => makeNode(tag),
-    addEventListener() {},
-    removeEventListener() {}
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
+    dispatchEvent(e) { for (const fn of [...(this.listeners[e.type] || [])]) fn(e); }
   };
   return { doc, makeNode };
 }
@@ -363,10 +372,14 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
   const requests = [];
   const previews = [];
+  const mutationObservers = [];
   const win = {
     wsT: trFrom(table),
-    addEventListener() {},
-    removeEventListener() {},
+    innerWidth: 1440, innerHeight: 1000,
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
+    dispatchEvent(e) { for (const fn of [...(this.listeners[e.type] || [])]) fn(e); },
     localStorage,
     sessionStorage,
     requestAnimationFrame(fn) { fn(); }
@@ -382,6 +395,11 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
     clearTimeout() {},
     requestAnimationFrame(fn) { fn(); },
     ResizeObserver: undefined,
+    MutationObserver: class {
+      constructor(fn) { this.fn = fn; mutationObservers.push(this); }
+      observe() { this.active = true; }
+      disconnect() { this.active = false; }
+    },
     CSS: { escape: s => s },
     fetch: async (url, opts) => {
       if (url.startsWith('/api/config/tier-routing?')) {
@@ -429,7 +447,8 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests };
+  return { card, win, doc, sessionStorage, previews, requests,
+    flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
 
 function selectNode(card, name) {
@@ -741,4 +760,120 @@ test('excluded session with stale stored caller uses daemon default', async () =
   assert.equal(result.requests[0], 'pi-rpc');
   assert.equal(result.requests[1], 'removed');
   assert.equal(result.card.querySelector('[data-tier-caller="claude"]').getAttribute('aria-pressed'), 'true');
+});
+
+
+for (const width of [1440, 800]) {
+  test('all editor surfaces use one card-contained floating popover at ' + width, async () => {
+    const { card, win, doc } = await mountEditor({storedGlobal: {
+      nodes: { 'my-group': {} }, bundles: { deep: { harness: 'claude', model: 'opus' } }
+    }});
+    win.innerWidth = width;
+    const openers = [
+      () => selectNode(card, 'ticket-impl'),
+      () => selectNode(card, 'review'),
+      () => selectNode(card, 'my-group'),
+      () => card.querySelector('[data-bundle="deep"]').click(),
+      () => card.querySelector('.tr-add-group').click(),
+      () => card.querySelector('.addb').click()
+    ];
+    for (const open of openers) {
+      card.querySelector('.gscroll').scrollLeft = 170;
+      open();
+      const pop = card.querySelector('[data-tier-inspector]');
+      assert.equal(pop.parentNode, card, 'popover stays in scoped card outside graph');
+      assert.equal(pop.style.top, '32px', 'six pixels directly below trigger');
+      assert.equal(card.querySelector('.gscroll').scrollLeft, 170, 'selection preserves horizontal pan');
+      assert.equal(card.querySelector('.has-insp'), null, 'no reserved inspector column');
+      assert.equal(card.querySelector('.tool-bar .grp-form'), null, 'creation never uses inline toolbar');
+      assert.equal(doc.listeners.pointerdown.length, 1);
+      assert.equal(win.listeners.resize.length, 1);
+      assert.equal(win.listeners.scroll.length, 1);
+      pop.querySelector('.close').click();
+      assert.equal(card.querySelector('[data-tier-inspector]'), null);
+      assert.equal(doc.listeners.pointerdown.length, 0);
+      assert.equal(win.listeners.resize.length, 0);
+      assert.equal(win.listeners.scroll.length, 0);
+    }
+  });
+}
+
+test('floating geometry flips, clamps, reacquires anchors and ignores internal scroll', async () => {
+  const { card, win } = await mountEditor();
+  selectNode(card, 'review');
+  const pop = card.querySelector('[data-tier-inspector]');
+  const target = card.querySelector('[data-node="review"]');
+  target._rect = {left: 1400, top: 900, bottom: 926, width: 100, height: 26};
+  win.dispatchEvent({type: 'scroll', target: card.querySelector('.gscroll')});
+  assert.equal(pop.style.top, 'auto');
+  assert.equal(pop.style.bottom, '106px');
+  assert.equal(pop.style.left, '1072px');
+  assert.equal(pop.style.maxHeight, '886px');
+  win.innerWidth = 800;
+  win.innerHeight = 320;
+  target._rect = {left: -200, top: 140, bottom: 166, width: 100, height: 26};
+  win.dispatchEvent({type: 'resize'});
+  assert.equal(pop.style.left, '8px');
+  assert.equal(pop.style.top, '172px', 'below wins when it has more room');
+  assert.equal(pop.style.maxHeight, '140px');
+  const before = pop.style.top;
+  target._rect.top = 0;
+  win.dispatchEvent({type: 'scroll', target: pop});
+  assert.equal(pop.style.top, before, 'internal scroll does not cause layout');
+});
+
+test('outside dismissal preserves triggers; nested combobox and Escape close one layer', async () => {
+  const { card, win, doc } = await mountEditor();
+  card.querySelector('.addb').click();
+  const pop = card.querySelector('[data-tier-inspector]');
+  const menu = doc.createElement('ul');
+  menu.className = 'scb-pop';
+  doc.body.append(menu);
+  doc.dispatchEvent({type: 'pointerdown', target: menu});
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+  let comboOpen = true;
+  win.WsSettingsCombobox = { closeActive() { const wasOpen = comboOpen; comboOpen = false; return wasOpen; } };
+  const escape = () => win.dispatchEvent({type: 'keydown', key: 'Escape', target: pop, preventDefault() {}, stopPropagation() {}});
+  escape();
+  assert.equal(comboOpen, false);
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+  escape();
+  assert.equal(card.querySelector('[data-tier-inspector]'), null);
+  selectNode(card, 'review');
+  const target = card.querySelector('[data-node="ticket-impl"]');
+  doc.dispatchEvent({type: 'pointerdown', target});
+  assert.equal(card.querySelector('[data-tier-inspector]'), null);
+  assert.equal(card.querySelector('[data-node="ticket-impl"]'), target, 'outside pointerdown preserves pending click/drag');
+  card.querySelector('.tr-add-group').click();
+  const saveTarget = card.querySelector('.dock .tr-save');
+  doc.dispatchEvent({type: 'pointerdown', target: saveTarget});
+  assert.equal(card.querySelector('[data-tier-inspector]'), null);
+  assert.equal(card.querySelector('.dock .tr-save'), saveTarget, 'outside dismissal preserves pending Save click');
+  card.querySelector('.tr-add-group').click();
+  win.dispatchEvent({type: 'pagehide'});
+  assert.equal(win.listeners.keydown.length, 0);
+  assert.equal(win.listeners.pagehide.length, 0);
+  assert.equal(win.listeners.resize.length, 0);
+  assert.equal(win.listeners.scroll.length, 0);
+  assert.equal(doc.listeners.pointerdown.length, 0);
+});
+
+test('Settings section removal tears down popup and lifetime listeners immediately', async () => {
+  const {card, win, doc, flushMutations} = await mountEditor();
+  card.querySelector('.tr-add-group').click();
+  card.remove();
+  flushMutations();
+  for (const name of ['keydown', 'pagehide', 'resize', 'scroll']) assert.equal(win.listeners[name].length, 0, name);
+  assert.equal(doc.listeners.pointerdown.length, 0);
+  assert.equal(card.querySelector('[data-tier-inspector]'), null);
+});
+
+test('read-only cards open anchored inspectors on click and keep editing disabled', async () => {
+  const {card} = await mountEditor({editable:false});
+  card.querySelector('[data-node="review"]').click();
+  const pop = card.querySelector('[data-tier-inspector]');
+  assert.ok(pop);
+  assert.equal(pop.parentNode, card);
+  assert.ok(pop.querySelectorAll('select').every(n => n.disabled));
+  assert.equal(pop.querySelector('.close').disabled, false);
 });
