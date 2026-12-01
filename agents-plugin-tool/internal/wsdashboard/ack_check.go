@@ -310,21 +310,36 @@ func (d *Daemon) checkAnswers(replyID string) {
 		return
 	}
 	inbox := sessionInbox(d.dir, replyID)
-	if holdsMessages(inbox) {
+	state := queuedInboxState(d.agents, replyID)
+	if state.Pending() {
 		return
 	}
-	rec := d.readAckCheck(replyID, sessionDir)
+	// Serialize inbox evidence with dashboard sends; runner drains are detected
+	// by the two epoch snapshots without holding their state lock across I/O.
+	d.inboxMu.Lock()
+	held := holdsMessages(inbox)
+	var rec ackCheckRecord
+	var drained []wsinbox.Record
+	if !held {
+		rec = d.readAckCheckLocked(replyID, sessionDir)
+		if start > rec.InterruptedAt && rec.Through > 0 && start > rec.Through {
+			drained, _ = d.entryFiles.readDrained(replyID, inbox)
+		}
+	}
+	d.inboxMu.Unlock()
+	if held {
+		return
+	}
 	if start <= rec.InterruptedAt {
 		return
 	}
 	if rec.Through == 0 {
-		d.commitAnswerCheck(s, sessionDir, inbox, rec, start, nil)
+		d.commitAnswerCheck(s, sessionDir, inbox, rec, start, nil, state)
 		return
 	}
 	if start <= rec.Through {
 		return
 	}
-	drained, _ := d.entryFiles.readDrained(replyID, inbox)
 	// The re-ask rule only drops chips, so a batch empty before the board
 	// read stays empty: the board is read only for a batch.
 	if len(ackBatch(drained, nil, rec.Through, start)) == 0 {
@@ -334,16 +349,23 @@ func (d *Daemon) checkAnswers(replyID string) {
 	if !ok {
 		return
 	}
-	d.commitAnswerCheck(s, sessionDir, inbox, rec, start, ackNudgeIDs(drained, items, rec.Through, start))
+	d.commitAnswerCheck(s, sessionDir, inbox, rec, start, ackNudgeIDs(drained, items, rec.Through, start), state)
 }
 
 // commitAnswerCheck moves the session's record from read to through start
 // and, when ids is non-empty, holds the nudge naming them, under
 // d.inboxMu; it does neither when a message is held now or the record
 // changed since read (another check, or an interrupt, ran in between).
-func (d *Daemon) commitAnswerCheck(s Session, sessionDir, inbox string, read ackCheckRecord, start int64, ids []int) {
+func (d *Daemon) commitAnswerCheck(s Session, sessionDir, inbox string, read ackCheckRecord, start int64, ids []int, state QueuedInboxState) {
 	d.inboxMu.Lock()
-	if holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
+	if state.Pending() || holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
+		d.inboxMu.Unlock()
+		return
+	}
+	// Snapshot locks are released before every inbox read and metadata write.
+	// An intervening drain, queue mutation or turn edge invalidates the batch.
+	current := queuedInboxState(d.agents, s.ReplyID)
+	if current.Pending() || current.Epoch != state.Epoch {
 		d.inboxMu.Unlock()
 		return
 	}
