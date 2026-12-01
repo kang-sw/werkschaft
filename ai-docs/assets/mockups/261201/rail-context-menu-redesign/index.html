@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>세션 레일 우클릭 컨텍스트 메뉴 리디자인 시안 (New Session 토널 문법 정렬)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+    <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
+    <symbol id="i-power" viewBox="0 0 16 16"><path d="M8 2.2v5.2"/><path d="M4.6 4.4a5 5 0 1 0 6.8 0"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7.2a1.3 1.3 0 0 0 1.3-1.3V6"/><path d="M6.4 8.9h3.2"/></symbol>
+    <symbol id="i-archive-restore" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h1.6M13 6v6.2a1.3 1.3 0 0 1-1.3 1.3H10"/><path d="M8 13.8V8.4M5.9 10.4 8 8.3l2.1 2.1"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16"><path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6z"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></symbol>
+  </svg>
+
+  <main class="mk-wrap">
+    <header class="mk-header">
+      <div class="mk-title-row">
+        <h1 class="mk-title">
+          세션 레일 컨텍스트 메뉴 리디자인
+          <span class="mk-badge">New Session Tonal Grammar</span>
+        </h1>
+        <p class="mk-sub">
+          <code>dashboard-new-session.css</code>의 보더리스 토널 웰(<code>--ns-s2</code> / <code>--ns-s3</code> / <code>--ns-well</code>)을 <code>.rpop.rmenu</code> + <code>.rmsess</code>에 적용
+        </p>
+      </div>
+
+      <div class="mk-bar">
+        <div class="mk-grp">
+          <span class="mk-glbl">레이아웃</span>
+          <div class="mk-seg" role="tablist" aria-label="레이아웃 시안 선택">
+            <button type="button" role="tab" data-opt="a" aria-selected="true">Option A · 컴팩트 토널 스택 (340px)</button>
+            <button type="button" role="tab" data-opt="b" aria-selected="false">Option B · 퀵 액션 헤더 + 도크 (360px)</button>
+            <button type="button" role="tab" data-opt="compare" aria-selected="false">Before ↔ After 비교</button>
+          </div>
+        </div>
+
+        <div class="mk-grp">
+          <span class="mk-glbl">상태</span>
+          <div class="mk-seg" role="tablist" aria-label="메뉴 상태 선택">
+            <button type="button" role="tab" data-state="active_lead" aria-selected="true">기본 호스트 리드</button>
+            <button type="button" role="tab" data-state="warning_pending" aria-selected="false">전체 권한 · 재시작 대기 · MCP 끊김</button>
+            <button type="button" role="tab" data-state="derived_switch" aria-selected="false">추정 권한 · 하네스 전환 · 하위 이동</button>
+            <button type="button" role="tab" data-state="child_and_ended" aria-selected="false">하위 에이전트 · 보관/종료</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section class="mk-stage" aria-label="미리보기 스테이지">
+      <div id="mk-stage-grid" class="mk-stage-grid">
+        <aside id="mk-rail-sim" class="mk-rail-sim" aria-label="시뮬레이션된 세션 레일"></aside>
+        <div id="mk-preview-col" class="mk-preview-col"></div>
+      </div>
+    </section>
+
+    <section class="mk-notes" aria-label="설계 결정 및 옵션 트레이드오프">
+      <div class="mk-note-blk">
+        <h3>새 세션 모달과의 시각적 통합 포인트</h3>
+        <ul>
+          <li>내부 <code>border-top</code> 구분선과 <code>box-shadow: inset</code> 테두리를 제거하고 <code>--ns-well</code>(<code>78% --wb-bg</code>) 토널 그룹 웰로 구획 분리</li>
+          <li><code>모델</code>·<code>노력 수준</code>을 우측 정렬 160px 셀렉트에서 <code>5fr / 4fr</code> 나란한 <code>--ns-s2</code> 함몰 컨트롤 웰로 전환</li>
+          <li>권한 요약과 4단계 캡슐(<code>기본(기존 동작)</code>/<code>읽기 전용</code>/<code>작업 폴더 쓰기</code>/<code>전체</code>)을 하나의 권한 웰로 통합 (<code>전체</code> 위험 틴트 및 <code>추정</code> 점선 표시 유지)</li>
+          <li>스위치(<code>대시보드 제어 MCP</code>, <code>전체 대화 기록 접근 권한</code>)와 <code>하네스 전환</code> 아코디언을 통일된 <code>.ns-sw</code> 토글·웰 규격으로 정렬</li>
+        </ul>
+      </div>
+
+      <div class="mk-note-blk">
+        <h3>Option A vs Option B 트레이드오프</h3>
+        <ul>
+          <li><strong>Option A (340px 스택):</strong> 상단 행 메뉴(<code>이름 바꾸기</code>·<code>주소 복사</code>·<code>즐겨찾기</code>·<code>이동</code>)와 하단 액션 설명문을 풀 텍스트로 유지해 발견성과 키보드 메뉴 탐색 일관성이 높음.</li>
+          <li><strong>Option B (360px 퀵 헤더 + 도크):</strong> 상단 3개 액션을 28px 툴팁 아이콘 버튼으로, 하단 <code>중지</code>·<code>재시작</code>·<code>보관</code>·<code>삭제</code>를 가로 도크로 압축해 전체 세로 높이를 ~30% 이상 절감(작은 노트북 화면 스크롤 최소화).</li>
+        </ul>
+      </div>
+
+      <div class="mk-note-blk">
+        <h3>실제 기능 제약 준수 체크</h3>
+        <ul>
+          <li>존재하지 않는 컨트롤 미추가(계정 슬롯 선택, 히스토리 이동, 터미널로 넘기기 제외)</li>
+          <li>하위 에이전트 시 모델·노력 수준 읽기 전용, 권한 세그먼트·대시보드 제어·대화 기록·하네스 전환·보관 숨김, <code>상위 세션에서 분리</code> 노출</li>
+          <li>위험 <code>중지</code>·<code>보관</code>·<code>삭제</code>는 1.5초 길게 누르기(<code>d-hold-bar</code>)로 동작</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <div id="mk-toast" class="mk-toast" role="status" aria-live="polite" hidden></div>
+  <script src="./app.js"></script>
+</body>
+</html>
