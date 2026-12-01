@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -125,7 +126,15 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 				if len(companionActionIndices(items, key)) == 0 && len(items) >= companionActionsMax {
 					return nil, errors.New("clips_v2.actions is at the 64-entry cap")
 				}
-				return original(p)
+				change, err := original(p)
+				if err == nil {
+					// Unpack copies the embedded file verbatim, beyond its JSON token.
+					change.write, change.data = "", nil
+					if !bytes.Equal(p.clips[companionClipV2File(key)], data) {
+						change.write, change.data = companionClipV2File(key), data
+					}
+				}
+				return change, err
 			}
 			_, err = d.companionPacks.editPack(d.companionOptions(), id, pack.info.Rev, plan)
 		}
