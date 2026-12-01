@@ -181,23 +181,25 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 	}
 
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
-	if err != nil {
-		if c.compacting {
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
+	return afterSessionRotation(rotated, err, func(rotated bool, err error) error {
+		if err != nil {
+			if c.compacting {
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
+			}
+			c.publishCompaction(false)
+			return err
+		}
+		if !rotated {
+			c.publishCompaction(false)
+			return errors.New("harness switch rotation did not complete")
+		}
+		if c.compactPending == queuedCompact {
+			c.compactPending = nil
 		}
 		c.publishCompaction(false)
-		return err
-	}
-	if !rotated {
-		c.publishCompaction(false)
-		return errors.New("harness switch rotation did not complete")
-	}
-	if c.compactPending == queuedCompact {
-		c.compactPending = nil
-	}
-	c.publishCompaction(false)
-	return nil
+		return nil
+	})
 }
 
 // mayRaisePermission reports whether switching from sourceLevel to targetLevel

@@ -582,6 +582,12 @@ type conv struct {
 	steerSeq      int
 	steerAnswers  int
 
+	// Summary route/state caches and an in-flight rotation are loop-owned.
+	summaryCache       compactionSummaryCache
+	summaryStatePrimed bool
+	summaryPending     *pendingRotation
+	summaryTurnEpoch   uint64
+
 	// sup is the worker supervisor's clock-gate and alert bookkeeping
 	// (supervisor.go). Under mu; memory only.
 	sup supervisorState
@@ -649,6 +655,7 @@ func (c *conv) loop() {
 	// instance's membership goes with it.
 	defer c.publishAwake(false)
 	defer func() {
+		c.cancelSummaryRotation()
 		c.stopCompactWatchdog()
 		c.stopModelWaitTimer()
 		c.stopModelWaitBackoff()

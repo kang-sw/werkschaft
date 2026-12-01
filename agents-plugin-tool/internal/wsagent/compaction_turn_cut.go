@@ -183,6 +183,6 @@ func (c *conv) holdForLever(arm bool) {
 }
 
 func (c *conv) compactHoldsReport() bool {
-	return c.compactRecoveryHold || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
+	return c.summaryPending != nil || c.compactRecoveryHold || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
 		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
 }
