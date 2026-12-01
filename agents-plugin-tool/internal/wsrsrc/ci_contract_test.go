@@ -786,8 +786,12 @@ func TestReleaseAssetsDefaultVersionUsesWSFlow(t *testing.T) {
 	if err != nil {
 		t.Skip("bash unavailable")
 	}
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 unavailable")
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node unavailable")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git unavailable")
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "build-release-assets.sh"))
 	if err != nil {
@@ -822,10 +826,18 @@ func TestReleaseAssetsDefaultVersionUsesWSFlow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(scriptDir, "resolve-release-version.cjs"), resolver, 0644); err != nil {
 		t.Fatal(err)
 	}
-	fakeGit := "#!/bin/sh\n[ -n \"$EXACT_TAG\" ] || exit 1\nprintf '%s\\n' \"$EXACT_TAG\"\n"
-	if err := os.WriteFile(filepath.Join(root, "git"), []byte(fakeGit), 0755); err != nil {
-		t.Fatal(err)
+	// Native Windows Node cannot execute an extensionless shell git stub.
+	// Use real tags so Bash and the resolver exercise the same Git executable.
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(git, append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
 	}
+	gitRun("init", "--quiet")
+	gitRun("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+		"-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "fixture")
 	for _, tt := range []struct {
 		name, argument, tag, want string
 	}{
@@ -835,8 +847,11 @@ func TestReleaseAssetsDefaultVersionUsesWSFlow(t *testing.T) {
 		{"explicit dispatch", "v0.55.8-dev", "v0.55.7", "0.55.8-dev"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.tag != "" {
+				gitRun("-c", "tag.gpgsign=false", "tag", tt.tag)
+				defer gitRun("tag", "-d", tt.tag)
+			}
 			cmd := exec.Command(bash, script, tt.argument)
-			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"), "EXACT_TAG="+tt.tag)
 			out, err := cmd.CombinedOutput()
 			if err != nil || strings.TrimSpace(string(out)) != tt.want {
 				t.Fatalf("version = %q (%v), want %q", out, err, tt.want)

@@ -58,6 +58,7 @@ const state = {
   secondaries: new Set(),
   connecting: null,
   ownConnect: false,
+  recoveryDeferred: false,
   pendingNotice: null,
   quitting: false,
   hidePending: false,
@@ -389,8 +390,19 @@ function connect(intent) {
 }
 
 function recover() {
-  if (state.connecting || state.quitting || updater?.installing) return state.connecting;
+  if (state.quitting) return state.connecting;
+  if (updater?.installing) {
+    state.recoveryDeferred = true;
+    return state.connecting;
+  }
+  if (state.connecting) return state.connecting;
   return connect('recover');
+}
+
+function resumeRecovery({ failed, drainAttempted }) {
+  const needed = state.recoveryDeferred || drainAttempted;
+  state.recoveryDeferred = false;
+  if (failed && needed) return recover();
 }
 
 function waitForConnection() {
@@ -595,6 +607,7 @@ async function start() {
       releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
       waitForConnection,
     });
+    updater.on('install-settled', resumeRecovery);
   }
 
   const cards = { handle: (op, fields) => (state.main && state.main.cards ? state.main.cards.handle(op, fields) : false) };

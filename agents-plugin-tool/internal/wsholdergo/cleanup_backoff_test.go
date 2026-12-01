@@ -126,9 +126,9 @@ func TestIdleCleanupBackoffResetsOnActivityAndCleanIdle(t *testing.T) {
 	}
 }
 
-// Cancellation must also fence failures that finish after Shutdown has taken
-// over retirement, not just an already queued timer after successful cleanup.
-func TestIdleCleanupBackoffFailedShutdownCancelsRetry(t *testing.T) {
+// An un-retried Shutdown must retain idle cleanup retries, both when a retry
+// is already queued and when the first failing cleanup is still in flight.
+func TestIdleCleanupBackoffFailedShutdownPreservesRetry(t *testing.T) {
 	for _, inFlight := range []bool{false, true} {
 		t.Run(fmt.Sprintf("in-flight=%t", inFlight), func(t *testing.T) {
 			clock := newClock()
@@ -175,7 +175,7 @@ func TestIdleCleanupBackoffFailedShutdownCancelsRetry(t *testing.T) {
 				wstestutil.Wait(t, "explicit shutdown fenced idle retirement", func() (bool, string) {
 					s.mu.Lock()
 					defer s.mu.Unlock()
-					return s.shutdownRunning && !s.idleRetirement, fmt.Sprintf("shutdown=%t idle=%t", s.shutdownRunning, s.idleRetirement)
+					return s.shutdownRunning && s.idleRetirement, fmt.Sprintf("shutdown=%t idle=%t", s.shutdownRunning, s.idleRetirement)
 				})
 				unblock.Do(func() { close(release) })
 			}
@@ -184,21 +184,16 @@ func TestIdleCleanupBackoffFailedShutdownCancelsRetry(t *testing.T) {
 			if result.ShuttingDown || s.State() != "draining" {
 				t.Fatalf("failed shutdown lost ownership: %+v state=%s", result, s.State())
 			}
-			s.mu.Lock()
-			backoff := s.cleanupRetry
-			s.mu.Unlock()
 			before := calls.Load()
+			waitCleanupRetry(t, s, clock, &calls, before, time.Second)
 			if stale != nil {
-				stale()
-			}
-			clock.Advance(time.Hour)
-			if backoff != 0 || clock.count() != 0 || calls.Load() != before {
-				t.Fatalf("failed shutdown rearmed idle cleanup: backoff=%s timers=%d calls=%d want=%d", backoff, clock.count(), calls.Load(), before)
+				stale() // Superseded callback must not launch another attempt.
 			}
 			allow.Store(true)
-			result, shutdownErr = s.Shutdown(testContext(t), ShutdownOptions{})
-			if shutdownErr != nil || !result.ShuttingDown {
-				t.Fatalf("explicit cleanup retry failed: %+v %v", result, shutdownErr)
+			clock.Advance(time.Second)
+			wstestutil.WaitSignal(t, "automatic cleanup retry closes service", s.Done())
+			if calls.Load() != before+1 || clock.count() != 0 {
+				t.Fatalf("retry calls=%d timers=%d", calls.Load(), clock.count())
 			}
 		})
 	}

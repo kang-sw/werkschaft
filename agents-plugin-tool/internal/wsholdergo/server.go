@@ -489,9 +489,8 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 		return r, err
 	}
 	s.state = "draining"
-	// Explicit shutdown supersedes automatic idle retirement, including an
-	// in-flight cleanup whose failure continuation has not run yet.
-	s.idleRetirement = false
+	// Preserve automatic retries when Shutdown joins an idle retirement.
+	// Serve may invoke Shutdown only once after cancellation or Accept failure.
 	s.cleanupRetry = 0
 	s.timerGeneration++
 	if s.timer != nil {

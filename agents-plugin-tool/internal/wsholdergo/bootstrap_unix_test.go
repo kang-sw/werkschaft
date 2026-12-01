@@ -56,6 +56,9 @@ func TestPreparedServiceSIGPIPEAndChildDefault(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+		if t.Failed() {
+			os.Exit(1)
+		}
 		r, w, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)

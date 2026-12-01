@@ -140,6 +140,20 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 			// evidence of retirement. Preserve them for the caller.
 			return nil, false, attachErr
 		}
+		if attachErr != nil && !errors.Is(attachErr, os.ErrNotExist) {
+			// A live listener can transiently refuse connections. Retry only
+			// sockets against the retained record, without rereading files or
+			// waiting for a healthy owner to release its lifetime lock.
+			c, err := retryBusyOwnerAttach(ctx, wallClock{}, attachErr, func() (*Client, error) { return Attach(ctx, r) })
+			if err == nil {
+				err = checkAccepting(ctx, c)
+				if err != nil {
+					c.Close()
+					return nil, emptyDraining(err), err
+				}
+			}
+			return c, false, err
+		}
 		return nil, true, nil
 	}
 	if err != nil {
@@ -182,6 +196,28 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 		}
 	}
 	return c, false, err
+}
+
+// A bounded retry preserves the last dial error rather than hiding it behind
+// the startup deadline. The clock and dial function keep timing deterministic.
+func retryBusyOwnerAttach(ctx context.Context, clock Clock, err error, attach func() (*Client, error)) (*Client, error) {
+	for range 3 {
+		ready := make(chan struct{})
+		timer := clock.AfterFunc(100*time.Millisecond, func() { close(ready) })
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, errors.Join(err, ctx.Err())
+		case <-ready:
+		}
+		timer.Stop()
+		var c *Client
+		c, err = attach()
+		if err == nil || !retryOwnerAttach(err) {
+			return c, err
+		}
+	}
+	return nil, err
 }
 
 // Retry only transport dial failures consistent with a disappearing listener.
