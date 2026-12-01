@@ -35,7 +35,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   }));
  }
  async function snap(frame,name){if(shots)await frame.locator(".wsv-view").first().screenshot({path:path.join(shots,name+".png"),animations:"disabled"});}
- for(const name of ["state","class","er","sequence","gantt","timeline","git","pie","mindmap","missing"]){
+ for(const name of ["state","class","er","sequence","gantt","timeline","git","pie","mindmap","missing","declarations"]){
   const f=await open(name);await ready(f);const g=await geometry(f);
   console.log("DIAGRAM",name,JSON.stringify({geometry:g,warnings}));
   if(["state","class","er","sequence","gantt"].includes(name))assert.equal(g[0].targets.length,2,name+" native adapters");

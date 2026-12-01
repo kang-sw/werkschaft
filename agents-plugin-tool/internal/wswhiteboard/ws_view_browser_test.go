@@ -69,6 +69,13 @@ flowchart LR
  <v:node for="A" title="Alpha">Detail A</v:node>
  <v:node for="Typo" title="Missing">Missing detail</v:node>
 </v:mermaid></ws:view>`
+	cases["declarations"] = `<ws:view><v:mermaid height="480">
+flowchart LR
+1 -- sends --> 2
+<v:node for="1" title="One">First detail</v:node>
+<v:node for="2" title="Two">Second detail</v:node>
+<v:node for="sends" title="Label typo">Unresolved label detail</v:node>
+</v:mermaid></ws:view>`
 	cases["mixed"] = "```mermaid\nflowchart LR\nX[Static X]-->Y[Static Y]\n```\n\n" + cases["s1"] + "\n\n" + cases["class"]
 	assets, err := loadAssets()
 	if err != nil {

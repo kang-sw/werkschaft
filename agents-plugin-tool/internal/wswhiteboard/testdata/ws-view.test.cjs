@@ -48,6 +48,20 @@ test('flow IDs come from endpoints, ampersand lists, shapes, classes and subgrap
   assert.equal(f.prepareMermaidSource(native,[{id:'A',w:180,h:60}]),native);
 });
 
+test('declaration endpoints exclude labels and retain numeric, Unicode and chained IDs',()=>{
+  const h=harness();h.view();const f=h.ctx.helpers;
+  for(const source of [
+    'flowchart LR\nA -- sends --> B -- returns --> C',
+    'flowchart LR\nA--sends-->B-->C',
+    'flowchart LR; A -->|sends| B; B---C',
+    'flowchart LR\nA["sends; not a node"] --> B:::blue\nB -. returns .-> C',
+  ]) assert.deepEqual(Array.from(f.declaredFlowIds(source)).sort(),['A','B','C'],source);
+  const source='flowchart LR\n1 -- sends --> 2\n노드[Label]-->3';
+  assert.deepEqual(Array.from(f.declaredFlowIds(source)).sort(),['1','2','3','노드'].sort());
+  const prepared=f.prepareMermaidSource(source,[{id:'1',w:180,h:60},{id:'sends',w:180,h:60}]);
+  assert.match(prepared,/data-wsv-node='1'/);assert.doesNotMatch(prepared,/data-wsv-node='sends'/);
+});
+
 test('URL schemes cannot hide active content in controls or whitespace', () => {
   const h=harness();h.view();const safe=h.ctx.helpers.safeURL;
   for(const url of ['javascript:alert(1)','JaVa\nScRiPt:alert(1)','data:image/svg+xml,x','vbscript:x','file:///secret']) assert.equal(safe(url),false,url);

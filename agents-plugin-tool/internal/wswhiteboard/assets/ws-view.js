@@ -368,22 +368,56 @@
   function declaredFlowIds(source) {
     var ids = new Set();
     if (!isFlowDiagram(source)) return ids;
-    String(source).split(/[\n;]/).forEach(function (line) {
-      line = line.replace(/%%.*$/, "").trim();
-      if (/^(?:flowchart|graph|click|style|classDef|class|linkStyle|direction|end)\b/i.test(line)) return;
-      var sub = /^subgraph\s+([\w-]+)/i.exec(line);
-      if (sub) { ids.add(sub[1]); return; }
-      line = line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
-      line = line.replace(/([A-Za-z_][\w-]*)\s*(?:\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|:::[\w-]+)/g, function (_, id) { ids.add(id); return id; });
-      line = line.replace(/\|[^|]*\|/g, "");
-      var endpoint = "[A-Za-z_][\\w-]*(?:\\s*&\\s*[A-Za-z_][\\w-]*)*";
-      var edge = new RegExp("(" + endpoint + ")\\s*(?:[ox]?(?:--+|==+|-[.]-)[ox>]?)(?:\\s*)(" + endpoint + ")", "g");
-      var m;
-      while ((m = edge.exec(line))) {
-        (m[1] + "&" + m[2]).split("&").forEach(function (id) { ids.add(id.trim()); });
-        edge.lastIndex = m.index + m[0].length - m[2].length;
+    // Consume endpoint/edge pairs. Scanning every word around a dash mistakes
+    // Mermaid's text edge labels for declarations and fabricates stray nodes.
+    function node(text) {
+      var id = /^[\p{L}\p{N}_]+(?:-(?![-.>])[\p{L}\p{N}_]+)*/u.exec(text);
+      if (!id) return null;
+      var at = id[0].length;
+      while (/\s/.test(text.charAt(at)) && at < text.length) at++;
+      var opens = { "[": "]", "(": ")", "{": "}" }, stack = [], quote = "";
+      if (opens[text.charAt(at)]) {
+        stack.push(opens[text.charAt(at++)]);
+        while (at < text.length && stack.length) {
+          var ch = text.charAt(at++);
+          if (quote) {
+            if (ch === "\\") at++;
+            else if (ch === quote) quote = "";
+          } else if (ch === '"' || ch === "'") quote = ch;
+          else if (opens[ch]) stack.push(opens[ch]);
+          else if (ch === stack[stack.length - 1]) stack.pop();
+        }
       }
-      if (/^[A-Za-z_][\w-]*$/.test(line)) ids.add(line);
+      var cls = /^:::[\w-]+/.exec(text.slice(at));
+      if (cls) at += cls[0].length;
+      return { id: id[0], length: at };
+    }
+    function edge(text) {
+      var simple = /^(?:<?(?:-{2,}[>ox]|={2,}>|-\.-[>]?|[-=]{3,})|[ox]-{2,}[>ox]?)/.exec(text);
+      var labeled = simple || /^(?:--(?![-=>ox])[\s\S]*?--[>ox]?|==(?![=>])[\s\S]*?==>?|-\.(?!-)[\s\S]*?\.->?)/.exec(text);
+      if (!labeled) return 0;
+      var at = labeled[0].length, pipe = /^\s*\|[^|]*\|/.exec(text.slice(at));
+      return at + (pipe ? pipe[0].length : 0);
+    }
+    String(source).split("\n").forEach(function (line) {
+      line = line.replace(/%%.*$/, "").trim();
+      line = line.replace(/^(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\b/i, "").trim();
+      if (/^(?:click|style|classDef|class|linkStyle|direction|end)\b/i.test(line)) return;
+      var sub = /^subgraph\s+([^\s\[;]+)/i.exec(line);
+      if (sub) { ids.add(sub[1]); return; }
+      while (line) {
+        line = line.replace(/^\s*;\s*/, "").trim();
+        var n = node(line);
+        if (!n) break;
+        ids.add(n.id);
+        line = line.slice(n.length).trim();
+        if (line.charAt(0) === "&") line = line.slice(1).trim();
+        else if (line.charAt(0) !== ";") {
+          var length = edge(line);
+          if (!length) break;
+          line = line.slice(length).trim();
+        }
+      }
     });
     return ids;
   }
