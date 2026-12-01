@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 02bd9b42c55bee85
 sage-review-design-reviewed: 02bd9b42c55bee85
+completed: 2026-12-02
 ---
 
 # Go multiplexed Core holder service and discovery (Child B)
@@ -637,6 +638,147 @@ verification per `## Verification`. Record exact results, platform limitations
 or unexecuted native Windows host evidence, source-backed T0 matrix and
 performance counters. Production selection stays Python throughout; deliver no
 partial consumer adapter to demonstrate the new service.
+
+### Result (eb3a3f896) - 2026-12-02
+
+Completed generation discovery/ensure and acceptance in `32aa73671`,
+`4dacd2bd3` and `eb3a3f896`. Immutable v1 records, current-user permissions,
+OS creation identities, conservative stale cleanup, generation indexing,
+typed `ErrBinaryReplaced`/`ErrHolderDraining`, private bootstrap and detached
+service ownership are implemented. Constructors remain lazy; cached endpoints
+and child operations use memory/socket state. No production consumer cutover,
+legacy protocol change, compatibility floor or minor bump was introduced.
+
+Coordination uses cancellable native notification waits around nonblocking
+advisory acquisition: Darwin flock/kqueue unlock notifications, Linux POSIX
+locks/inotify/eventfd with a canonical local gate before opening any lock
+descriptor, and Windows overlapped LockFileEx/CancelIoEx completion
+reconciliation. Linux release closes its exclusively managed descriptor;
+additional same-process opens/closes of the owned inode are forbidden. Locks
+are never unlinked. Ensure releases startup ownership before waiting for an
+initializing/retiring owner, then reacquires and rereads once. Replacement
+startup coordinates the actual executable generation and leaves an existing
+or newly published newer generation intact after the typed mismatch.
+
+Real race-instrumented CLI fixtures establish convergence of 32 goroutines
+and 16 independent launchers at common barriers, with one cold service start
+and zero existing-service starts. They cover direct contenders, unpublished
+startup cancellation/reaping, owner-stall cancellation, publication versus
+starter EOF, retirement failure/retry, draining pagination, two real binary
+hashes serving concurrently and replacement with/without an already-running
+new generation. A daemon helper exits with two live lead/worker children;
+another child emits and exits after helper Wait. Fresh managers preserve
+PIDs/stdin, resume sequence cursors and recover complete replay. Injected
+clocks/barriers cover both idle/admission winners, pending/failed launches,
+10m/24h retention, ack reset, partial shutdown and record-before-owner handoff.
+The only acceptance production seam is `ServeOptions.Clock` forwarding.
+
+Directional T0 evidence:
+
+| Reader/writer | Source boundary and exercised behavior |
+|---|---|
+| Old Python holder/client | Unchanged `wsholder/holder.go` (`DirName`, `ReadDescriptor`), `manager_scan.go` (`Scan`, `scanOne`) and `holder.py` descriptor publication read/write only `holders/<id>/descriptor.json`. Live legacy attach, replay, stdin, stop, scan and script pruning leave Go/future records byte-identical. |
+| New Go service/discovery | `wsholdergo/discovery.go` publishes and enumerates only `holders-go/`; live discovery leaves the legacy descriptor byte-identical. Future/malformed/authentication/identity-uncertain records are preserved. |
+| Reopen | `TestAcceptanceLiveLegacyT0Coexistence` closes/reopens both unchanged legacy and new managers, recovers the same children, replays old output and continues stdin. Legacy stop leaves the Go child running. No overwritten data needs reconstruction. |
+
+Scoped operation evidence (`TestAcceptanceScopedFileOperations` and
+`TestAcceptanceActualLauncherOperationBoundary`):
+
+| Action / observer boundary | Observed wrapper calls |
+|---|---|
+| Actual CLI cold launcher, identity captured explicitly | mkdir 1, canonicalize 1, coordination opens 2, targeted/census record reads 2, directory census 1; directory ACL 1, lock-watch setup 2, service start 1. Executable capture separately records open/read-hash/close once each. |
+| In-process bootstrap service, launcher owns startup | mkdir, canonicalize, owner open, reclaim-record read, temp census, exclusive temp create, write, close and rename: 1 each; directory ACL, record ACL, self identity query and lock-watch setup: 1 each. Actual CLI launcher observation cannot observe another process's service hashing/publication/cleanup. |
+| Connected warm ensure, reserve/spawn, stdin/output/status/replay/signal/ack/exit, disconnect and cached redial | 0 across all observed categories. Generation footprint stays at 3 files through 67 requested children; no per-child files or helper listeners. Native starter topology supplies one requested child/tree per spawn; this is source-backed topology plus footprint evidence, not complete OS process tracing. |
+| Lost-endpoint explicit recovery | 1 directory census + 3 record reads for 3 entries (dead supported, future unsupported, malformed); all bytes preserved. Cached redial is attempted first and costs 0 wrappers. |
+| Shutdown / injected-idle retirement | startup coordination open 1, guarded record read 1, own-record unlink 1, lock-watch setup 1; both coordination files remain. Cost is per incarnation, independent of child/output counts. |
+
+These are wrapper calls, **not complete syscall counts**: record reads wrap
+open/read/close; canonicalization wraps path resolution. Kernel lock/watch,
+ACL/identity and executable sources are separated. OS image/cwd validation,
+library/runtime I/O, handle/listener operations and child-program filesystem
+work were not traced. No idle/stat/read/reopen timing loop was added.
+
+Supporting before/after fixture evidence was captured by
+`go test -tags timing -count=1 -timeout=5m -v ./internal/wsholdergo -run '^TestHolderFixtureTimingEvidence$'`
+(passed, 6.346s; full output read). macOS arm64, no race instrumentation,
+one sample/action, same child test image/argv/payload, one echo, one signal
+target and 64 emit requests; build and namespace census excluded, image start
+and event/status wait-helper overhead included:
+
+| Fixture action | Direct Go client | Python per-child baseline |
+|---|---:|---:|
+| Cold | 802.026ms (actual hash + Ensure/start) | 52.798ms (script stage + empty holder start) |
+| Prepared warm spawn | 2.574ms | 1.769ms |
+| stdin/output/status | 12.426ms | 12.200ms |
+| 64-exec burst | 113.263ms | 3567.437ms |
+| Reconnect | 0.916ms (cached redial) | 7.467ms (scan/attach all 66 holders) |
+| Status after reconnect | 4.973ms | 7.491ms |
+| Explicit cleanup | 0.548ms (Shutdown + owner release) | 257.410ms (StopAll) |
+
+Go observed one service launch plus 66 requested children and a peak of
+3 files/1 directory, ending at 2 retained locks. Legacy observed 66 Python
+holder registrations/listeners plus 66 requested children and a peak of
+133 files/68 directories, ending at one staged script/2 directories. Legacy
+file operations are untraced: source-backed minima include a child directory,
+script staging/reuse checks and descriptor temp open/write/close/replace per
+holder; observed namespace footprints are not operation counts. Go idle
+retirement after a simulated deadline took 268.75us. Legacy real 24h expiry
+cannot be shortened through unchanged exported options, so comparable cleanup
+uses explicit StopAll/Shutdown. These differing cold/reconnect boundaries and
+single samples establish no AV or end-user/production speedup; C/D own consumer
+before/after measurement.
+
+verification (from `agents-plugin-tool/`, inherited `WS_MCP_NAMESPACE` cleared;
+full retained output read for every command):
+
+| Command / lane | Exact outcome |
+|---|---|
+| Embedded preparation | `node frontend/build.mjs --install` and `python3 scripts/generate-package-assets.py` passed before module commands. |
+| Required five-package `go test -race -count=1 -timeout=15m ...` | Exit 1: Core 37.505s, legacy holder 22.619s, execjob 51.608s, CLI 216.592s passed; wsagent 467.424s failed two pre-Close Codex marker waits. See diagnosis below; do not interpret this aggregate command as passing. |
+| Required named singleton/idle/reconnect `-race -count=20 -timeout=15m` | Passed, 134.948s. Integration binaries are race-instrumented in this lane. |
+| `bash scripts/ci-test-shard.sh verify` | Passed: full/lite inventories each 61 packages, zero gaps/duplicates; 59 default packages plus 2 explicit long packages. |
+| `bash scripts/ci-test-shard.sh lite all` | Exit 1: only `wsawake/TestCaffeinateStartsAndReapsOneHelper` missed its 5s args-file wait. Every other selected package passed, including MCP 799.380s, wsagent 327.139s, dashboard 70.882s and Core 18.014s. No all-green aggregate claim. |
+| Isolated full current `go test -race -count=1 -timeout=15m ./internal/wsagent` | Passed, 356.262s, with no code/assertion change and no concurrent broad suite. |
+| Isolated current `go test -short -count=1 ./internal/wsawake` | Passed, 3.500s. |
+| Baseline archive comparison at `b86090a8` | Full wsagent race passed 364.715s; its two focused Codex cases passed 2.831s. Full wsawake short passed 2.822s. Current focused Codex cases also passed 3.922s. Baseline prepared with git archive, without switching/resetting/adding a worktree. |
+| `GOOS=windows go vet ./...` | Exit 0, no output; portable production-shared launch/Job/lock unwind tests also passed in the race package lane. This is not native Windows execution. |
+| `go test -count=1 ./internal/wstestutil/...` | Passed, 3.380s; zero new AST sleep/timing debt. |
+| `python3 -m unittest discover -s internal/wsholder/tests` | Passed: 73 tests, 2 Windows-only skips, 15.021s. |
+| `scripts/smoke-ws-mcp.sh ..` | Passed, 13.1s, private cache and checkout resources. Initial invocation inherited the worker allowlist excluding ferrule; cleared worker bindings for the fixture. Unchanged MCP/script source confirmed; no implementation fix. |
+| Native Linux arm64 ownership subset | All five selected lock/process tests passed using a static cross-built test binary in cached `python:3.12-slim`, container-local `/tmp`, OrbStack kernel 7.0.14. Includes independent-process lock wake/cancel, local gate, 64 children, env/PATH and descendant reap; no race/full CLI claim. |
+| Acceptance delegate | New default tests `-race` passed 9.476s; timing lane 6.346s; timer guard 2.144s; Windows timing-tag vet and committed diff check passed. |
+| Independent review / diff | Fresh lite review of `b86090a8..eb3a3f89`: zero Critical/Important, one Minor recorded in Phase 1. `git diff --check` passed. Only ticket documentation changed after reviewed/tested source. |
+
+Diagnosis: the original aggregate failures occurred in unchanged packages
+with fixed startup-readiness waits, before their intended lifecycle assertions.
+Ephemeral Codex execution bypasses holders. Neither original failure was
+reproduced on the starting commit, so they are **not** presented as
+baseline-reproduced inherited failures. Isolated current full-package runs
+passed, and source/dependencies for wsagent, wsawake, legacy holder and execjob
+are unchanged. Concurrent-run load is a hypothesis, not a proven root cause.
+The exact initiating cause remains unresolved; no test deadline/assertion was
+weakened and no out-of-scope EphemeralPool/awake code was changed.
+
+unresolved:
+
+- Test stability: original aggregate race/lite commands exited nonzero on the
+  startup waits above; isolated current and baseline packages pass, but the
+  original initiating cause is unproven. Preserve these command outcomes for
+  subsequent CI comparison rather than claim complete aggregate success.
+- Minor: Unix post-Wait PGID reuse window from the independent review, as
+  recorded in Phase 1; no Critical/Important review findings remain.
+- Native Windows `go test` suite is UNEXECUTED because `w5090` is offline
+  under settled fallback (06). Full cross-vet and portable mocks do not verify
+  Windows runtime ownership/readiness. A native Windows-host run is pending
+  before Windows readiness or Child C production cutover.
+
+omitted: native Windows suite and primary heavy-AV measurements (offline
+host); OS syscall/process/listener traces (unavailable); actual legacy 24h
+idle-expiry timing (unchanged exported API); full Linux CLI/race suite (native
+ownership subset only); configured long/heavy/timing inventories outside the
+requested lite lane, except the explicitly executed timing fixture. Production
+consumer migration and its performance measurement remain C/D work. No
+verified-Windows, AV-speedup or production-performance claim is made.
 
 ## Verification
 
