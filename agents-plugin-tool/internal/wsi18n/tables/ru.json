@@ -2794,7 +2794,7 @@
   "js.settings.transfer.category.compaction": "Сжатие",
   "js.settings.transfer.category.companion": "Компаньон",
   "js.settings.transfer.category.fixed_tiers": "Фиксированные уровни и псевдонимы моделей",
-  "js.settings.transfer.category.other": "Прочее / пропущено",
+  "js.settings.transfer.category.misc": "Прочее / пропущено",
   "js.settings.transfer.category.prompts": "Промпты и предпочтения",
   "js.settings.transfer.category.tier_routing": "Маршрутизация уровней",
   "js.settings.transfer.category.workflow": "Рабочий процесс",

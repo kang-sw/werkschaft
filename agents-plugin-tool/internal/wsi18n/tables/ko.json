@@ -2794,7 +2794,7 @@
   "js.settings.transfer.category.compaction": "압축",
   "js.settings.transfer.category.companion": "컴패니언",
   "js.settings.transfer.category.fixed_tiers": "고정 티어 및 모델 별칭",
-  "js.settings.transfer.category.other": "기타 / 건너뜀",
+  "js.settings.transfer.category.misc": "기타 / 건너뜀",
   "js.settings.transfer.category.prompts": "프롬프트 및 환경설정",
   "js.settings.transfer.category.tier_routing": "티어 라우팅",
   "js.settings.transfer.category.workflow": "워크플로",

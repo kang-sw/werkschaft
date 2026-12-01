@@ -234,6 +234,7 @@ function makeFakeDoc() {
   const doc = {
     body: makeNode('body'),
     documentElement: makeNode('html'),
+    querySelector(selector) { return this.body.querySelector(selector); },
     createElement: makeNode,
     createElementNS: (_, tag) => makeNode(tag),
     listeners: {},
@@ -980,6 +981,7 @@ test('transfer controls and dialog preserve the inspector and own their keyboard
   doc.body.append(header);
   const dialog = doc.createElement('dialog');
   dialog.className = 'settings-transfer';
+  dialog.setAttribute("open", "");
   const control = doc.createElement('button');
   dialog.append(control);
   doc.body.append(dialog);
@@ -991,6 +993,8 @@ test('transfer controls and dialog preserve the inspector and own their keyboard
   let intercepted = false;
   win.dispatchEvent({type: 'keydown', key: 'Escape', target: control,
     preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
-  assert.equal(intercepted, false, 'native transfer dialog receives Escape');
+  win.dispatchEvent({type: 'keydown', key: 'Escape', target: doc.body,
+    preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
+  assert.equal(intercepted, false, 'native transfer dialog receives Escape even when disabling Apply moved focus to body');
   assert.equal(card.querySelector('[data-tier-inspector]'), pop);
 });

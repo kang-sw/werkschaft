@@ -2794,7 +2794,7 @@
   "js.settings.transfer.category.compaction": "圧縮",
   "js.settings.transfer.category.companion": "コンパニオン",
   "js.settings.transfer.category.fixed_tiers": "固定ティアとモデルエイリアス",
-  "js.settings.transfer.category.other": "その他・スキップ",
+  "js.settings.transfer.category.misc": "その他・スキップ",
   "js.settings.transfer.category.prompts": "プロンプトと設定",
   "js.settings.transfer.category.tier_routing": "ティアルーティング",
   "js.settings.transfer.category.workflow": "ワークフロー",

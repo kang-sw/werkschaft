@@ -2794,7 +2794,7 @@
   "js.settings.transfer.category.compaction": "壓縮",
   "js.settings.transfer.category.companion": "夥伴",
   "js.settings.transfer.category.fixed_tiers": "固定層級與模型別名",
-  "js.settings.transfer.category.other": "其他／已略過",
+  "js.settings.transfer.category.misc": "其他／已略過",
   "js.settings.transfer.category.prompts": "提示詞與偏好",
   "js.settings.transfer.category.tier_routing": "層級路由",
   "js.settings.transfer.category.workflow": "工作流程",

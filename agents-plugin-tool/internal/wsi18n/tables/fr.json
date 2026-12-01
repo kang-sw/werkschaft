@@ -2794,7 +2794,7 @@
   "js.settings.transfer.category.compaction": "Compactage",
   "js.settings.transfer.category.companion": "Compagnon",
   "js.settings.transfer.category.fixed_tiers": "Niveaux fixes et alias de modèles",
-  "js.settings.transfer.category.other": "Autres / ignorés",
+  "js.settings.transfer.category.misc": "Autres / ignorés",
   "js.settings.transfer.category.prompts": "Prompts et préférences",
   "js.settings.transfer.category.tier_routing": "Routage des niveaux",
   "js.settings.transfer.category.workflow": "Flux de travail",

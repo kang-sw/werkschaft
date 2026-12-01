@@ -2794,7 +2794,7 @@
   "js.settings.transfer.category.compaction": "Compaction",
   "js.settings.transfer.category.companion": "Companion",
   "js.settings.transfer.category.fixed_tiers": "Fixed tiers and model aliases",
-  "js.settings.transfer.category.other": "Other / skipped",
+  "js.settings.transfer.category.misc": "Other / skipped",
   "js.settings.transfer.category.prompts": "Prompts and preferences",
   "js.settings.transfer.category.tier_routing": "Tier routing",
   "js.settings.transfer.category.workflow": "Workflow",

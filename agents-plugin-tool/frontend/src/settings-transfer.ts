@@ -17,8 +17,73 @@ export interface SettingsTransferOptions {
   onApplied: () => Promise<boolean>;
 }
 
-const prefix = "js.settings.transfer.";
-const tr = (key: string, ...args: (string | number)[]) => window.wsT(prefix + key, ...args);
+// Explicit IDs keep dynamically chosen labels visible to the translation inventory.
+const labels: Record<string, string> = {
+  "all": "js.settings.transfer.all",
+  "applied": "js.settings.transfer.applied",
+  "apply": "js.settings.transfer.apply",
+  "applying": "js.settings.transfer.applying",
+  "bare_stripped": "js.settings.transfer.bare_stripped",
+  "category.adapters": "js.settings.transfer.category.adapters",
+  "category.agents": "js.settings.transfer.category.agents",
+  "category.compaction": "js.settings.transfer.category.compaction",
+  "category.companion": "js.settings.transfer.category.companion",
+  "category.fixed_tiers": "js.settings.transfer.category.fixed_tiers",
+  "category.misc": "js.settings.transfer.category.misc",
+  "category.prompts": "js.settings.transfer.category.prompts",
+  "category.tier_routing": "js.settings.transfer.category.tier_routing",
+  "category.workflow": "js.settings.transfer.category.workflow",
+  "changed": "js.settings.transfer.changed",
+  "choose": "js.settings.transfer.choose",
+  "choose_zip": "js.settings.transfer.choose_zip",
+  "close": "js.settings.transfer.close",
+  "conflicting_sources": "js.settings.transfer.conflicting_sources",
+  "current": "js.settings.transfer.current",
+  "diff": "js.settings.transfer.diff",
+  "download": "js.settings.transfer.download",
+  "downloaded": "js.settings.transfer.downloaded",
+  "draft_conflict": "js.settings.transfer.draft_conflict",
+  "empty": "js.settings.transfer.empty",
+  "error": "js.settings.transfer.error",
+  "excluded": "js.settings.transfer.excluded",
+  "expand": "js.settings.transfer.expand",
+  "export": "js.settings.transfer.export",
+  "export_help": "js.settings.transfer.export_help",
+  "forbidden": "js.settings.transfer.forbidden",
+  "global": "js.settings.transfer.global",
+  "global_only": "js.settings.transfer.global_only",
+  "import": "js.settings.transfer.import",
+  "import_help": "js.settings.transfer.import_help",
+  "incoming": "js.settings.transfer.incoming",
+  "invalid_context": "js.settings.transfer.invalid_context",
+  "invalid_request": "js.settings.transfer.invalid_request",
+  "invalid_value": "js.settings.transfer.invalid_value",
+  "loading": "js.settings.transfer.loading",
+  "missing_provider": "js.settings.transfer.missing_provider",
+  "mode": "js.settings.transfer.mode",
+  "not_stored": "js.settings.transfer.not_stored",
+  "preview": "js.settings.transfer.preview",
+  "preview_required": "js.settings.transfer.preview_required",
+  "project": "js.settings.transfer.project",
+  "project_bundle": "js.settings.transfer.project_bundle",
+  "refresh_error": "js.settings.transfer.refresh_error",
+  "scope_unsupported": "js.settings.transfer.scope_unsupported",
+  "selected": "js.settings.transfer.selected",
+  "skipped": "js.settings.transfer.skipped",
+  "source": "js.settings.transfer.source",
+  "stale_revision": "js.settings.transfer.stale_revision",
+  "stored": "js.settings.transfer.stored",
+  "target": "js.settings.transfer.target",
+  "target_not_found": "js.settings.transfer.target_not_found",
+  "title": "js.settings.transfer.title",
+  "too_large": "js.settings.transfer.too_large",
+  "unchanged": "js.settings.transfer.unchanged",
+  "unknown_key": "js.settings.transfer.unknown_key",
+  "unsafe_value": "js.settings.transfer.unsafe_value",
+  "upload": "js.settings.transfer.upload",
+  "value": "js.settings.transfer.value",
+};
+const tr = (key: string, ...args: (string | number)[]) => window.wsT(labels[key] ?? labels.skipped!, ...args);
 const categories = new Set(["tier_routing", "fixed_tiers", "workflow", "agents", "compaction", "prompts", "adapters", "companion"]);
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] {
@@ -194,7 +259,7 @@ export async function openSettingsTransfer(options: SettingsTransferOptions): Pr
     diagnostics.replaceChildren();
     const byCategory = new Map<string, TransferRow[]>();
     for (const row of model.rows) {
-      const category = categories.has(row.category) ? row.category : "other";
+      const category = categories.has(row.category) ? row.category : "misc";
       const rows = byCategory.get(category) ?? [];
       rows.push(row);
       byCategory.set(category, rows);
