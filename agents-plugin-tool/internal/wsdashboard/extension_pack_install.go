@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
 )
 
@@ -227,6 +228,11 @@ type ExtensionStore struct {
 	rename    func(oldPath, newPath string) error
 	removeAll func(path string) error
 	now       func() time.Time
+	// CredStore optionally injects the live credential store so Uninstall
+	// clears the removed plugin's config_secrets and runtime_session. When nil,
+	// Uninstall falls back to clearing any existing credentials.json under
+	// opts.CacheHome without creating a new file.
+	CredStore *wscred.Store
 }
 
 func (s *ExtensionStore) clock() time.Time {
@@ -902,8 +908,30 @@ func (s *ExtensionStore) Uninstall(opts wsconfig.Options, id string) error {
 	if err := s.renameFile(target, filepath.Join(run, companionUninstallAside+id)); err != nil {
 		return companionRefuse(http.StatusInternalServerError, "cannot remove the extension directory")
 	}
-	// Drop the uninstalled plugin's extensions-state.json entry (leaving other
-	// plugins and unknown members intact; updates never touch this file).
-	_ = wsext.RemovePluginState(opts, id)
+	// Drop the uninstalled plugin's extensions-state.json entry and wscred
+	// plugin credentials (leaving other plugins and unknown members intact;
+	// updates never touch these files).
+	if err := wsext.RemovePluginState(opts, id); err != nil {
+		return companionRefuse(http.StatusInternalServerError, "removed extension files but failed to clear extension state: "+err.Error())
+	}
+	if err := s.removePluginCredentials(opts, id); err != nil {
+		return companionRefuse(http.StatusInternalServerError, "removed extension files but failed to clear extension credentials: "+err.Error())
+	}
 	return nil
+}
+
+func (s *ExtensionStore) removePluginCredentials(opts wsconfig.Options, id string) error {
+	if s.CredStore != nil {
+		_, err := s.CredStore.RemoveExtensionPlugin(id)
+		return err
+	}
+	credPath, err := wscred.DefaultPath(opts.CacheHome)
+	if err != nil {
+		return nil
+	}
+	if _, err := os.Stat(credPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	_, err = wscred.NewStore(credPath).RemoveExtensionPlugin(id)
+	return err
 }

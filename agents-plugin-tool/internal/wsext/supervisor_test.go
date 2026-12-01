@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -45,20 +44,42 @@ func TestHelperExtProcesses(t *testing.T) {
 		}
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
+	case "eof_probe":
+		// Conforming adapter: blocks reading stdin and exits immediately on EOF
+		// (works on all platforms including macOS when the host dies).
+		pidFile := os.Getenv("WS_EXT_ORPHAN_PID_FILE")
+		if pidFile != "" {
+			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		}
+		buf := make([]byte, 64)
+		for {
+			if _, err := os.Stdin.Read(buf); err != nil {
+				os.Exit(0)
+			}
+		}
 	}
 }
 
 func runTestKillHostHelper() {
 	pidFile := os.Getenv("WS_EXT_ORPHAN_PID_FILE")
+	childMode := os.Getenv("WS_EXT_HOST_CHILD_MODE")
+	if childMode == "" {
+		childMode = "orphan_probe"
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		os.Exit(2)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestHelperExtProcesses$")
 	cmd.Env = append(os.Environ(),
-		"WS_EXT_TEST_HELPER=orphan_probe",
+		"WS_EXT_TEST_HELPER="+childMode,
 		"WS_EXT_ORPHAN_PID_FILE="+pidFile,
 	)
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		os.Exit(4)
+	}
+	defer stdinPipe.Close()
 	mp, err := startManagedProcess(cmd)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "startManagedProcess failed: %v\n", err)
@@ -125,33 +146,43 @@ func runTestExecAdapter() {
 		if len(line) == 0 {
 			continue
 		}
-		var env map[string]any
+		var env rpcEnvelope
 		if json.Unmarshal(line, &env) != nil {
 			continue
 		}
 		// Response to an Ext -> Host request.
-		if _, hasMethod := env["method"]; !hasMethod {
-			if idFloat, ok := env["id"].(float64); ok {
-				id := int64(idFloat)
+		if env.Method == "" {
+			var id int64
+			if json.Unmarshal(env.ID, &id) == nil {
+				var rawResp map[string]any
+				_ = json.Unmarshal(line, &rawResp)
 				pendingMu.Lock()
 				ch, exists := pendingCh[id]
 				delete(pendingCh, id)
 				pendingMu.Unlock()
 				if exists {
-					ch <- env
+					ch <- rawResp
 				}
 			}
 			continue
 		}
 
-		method, _ := env["method"].(string)
-		id := env["id"]
-		rawParams, _ := json.Marshal(env["params"])
+		method := env.Method
+		id := env.ID
+		rawParams := env.Params
 
 		go func(method string, id any, rawParams []byte) {
 			switch method {
 			case MethodExtInitialize:
 				_ = json.Unmarshal(rawParams, &lastInit)
+				if behavior == "hang_initialize" {
+					if pidFile := os.Getenv("WS_EXT_INIT_PID_FILE"); pidFile != "" {
+						_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+					}
+					// Hang inside ext/initialize until killed or stdin EOF.
+					time.Sleep(30 * time.Second)
+					return
+				}
 				fmt.Fprintln(os.Stderr, "exec adapter initialized on stderr")
 				send(map[string]any{
 					"jsonrpc": "2.0",
@@ -228,10 +259,8 @@ func runTestExecAdapter() {
 				})
 
 			case "test/session_ops":
-				// 1. Save runtime_session
-				r1 := callHost(MethodAuthSessionSave, map[string]any{
-					"runtime_session": map[string]any{"token": "sess-v2", "step": 2},
-				})
+				// 1. Save runtime_session (including a 64-bit integer beyond float64 precision)
+				r1 := callHost(MethodAuthSessionSave, json.RawMessage(`{"runtime_session":{"token":"sess-v2","step":2,"user_id":1100000000000000001}}`))
 				// 2. Attempt to overwrite config_secrets (must be refused with -32602)
 				r2 := callHost(MethodAuthSessionSave, map[string]any{
 					"runtime_session": map[string]any{"token": "sess-v2"},
@@ -513,14 +542,26 @@ func TestSupervisorLifecycleModes2TierCredsAndAuthStateMachine(t *testing.T) {
 			t.Fatalf("%s error = %#v, want -32601", key, e)
 		}
 	}
-	// Verify tier-1 config_secrets stayed untouched while tier-2 updated to sess-v2.
+	// Verify tier-1 config_secrets stayed untouched while tier-2 updated to sess-v2
+	// with exact 64-bit integer precision preserved.
 	storedSecrets, _ := credStore.ExtensionPluginConfigSecrets("demo-exec")
 	if storedSecrets["api_token"].Reveal() != "user-static-secret-1234" {
 		t.Fatal("tier-1 config_secrets was modified")
 	}
-	storedSess, _ := credStore.ExtensionPluginRuntimeSession("demo-exec")
-	if storedSess["token"] != "sess-v2" {
-		t.Fatalf("runtime_session = %#v, want sess-v2", storedSess)
+	storedSessRaw, _ := credStore.ExtensionPluginRuntimeSessionRaw("demo-exec")
+	if !strings.Contains(string(storedSessRaw), `"token":"sess-v2"`) || !strings.Contains(string(storedSessRaw), `"user_id":1100000000000000001`) {
+		t.Fatalf("runtime_session = %s, want sess-v2 and exact 64-bit user_id", storedSessRaw)
+	}
+	// Verify re-hydration through ext/initialize preserves exact 64-bit integer.
+	if _, err := sup.Restart(ctx, "demo-exec"); err != nil {
+		t.Fatalf("Restart after session_save: %v", err)
+	}
+	var inspectedRaw json.RawMessage
+	if err := sup.Call(ctx, "demo-exec", "test/inspect", nil, &inspectedRaw); err != nil {
+		t.Fatalf("test/inspect after restart: %v", err)
+	}
+	if !strings.Contains(string(inspectedRaw), `"user_id":1100000000000000001`) {
+		t.Fatalf("re-hydrated ext/initialize lost 64-bit integer precision: %s", inspectedRaw)
 	}
 
 	// 4. Multi-step interactive re-auth loop (including opaque challenge_asset_blob_id).
@@ -775,15 +816,15 @@ for raw in sys.stdin:
 		t.Fatal(err)
 	}
 
-	netCfg := NetworkConfig{
+	// Leaving TLSVerify nil must still pass tls_verify=true to the adapter.
+	netOpts := NetworkOptions{
 		HTTPProxy:    "http://proxy.example.invalid:8080",
 		CABundlePath: "/etc/ssl/test-ca.pem",
-		TLSVerify:    true,
 	}
 	sup, err := NewSupervisor(SupervisorOptions{
 		StateStore: NewStateStore(filepath.Join(root, StateFileName)),
 		CredStore:  wscred.NewStore(filepath.Join(root, "auth", wscred.FileName)),
-		Network:    &netCfg,
+		Network:    &netOpts,
 		Timing:     TimingConfig{InitializeTimeout: 5 * time.Second, ShutdownDrainWindow: 1 * time.Second},
 	})
 	if err != nil {
@@ -813,69 +854,158 @@ for raw in sys.stdin:
 		t.Fatalf("python test/env: %v", err)
 	}
 	if envOut["PYTHONUTF8"] != "1" || envOut["PYTHONUNBUFFERED"] != "1" ||
-		envOut["HTTP_PROXY"] != netCfg.HTTPProxy || envOut["SSL_CERT_FILE"] != netCfg.CABundlePath {
+		envOut["HTTP_PROXY"] != netOpts.HTTPProxy || envOut["SSL_CERT_FILE"] != netOpts.CABundlePath {
 		t.Fatalf("python env = %#v", envOut)
+	}
+	if !sup.netCfg.TLSVerify {
+		t.Fatal("partial NetworkOptions with nil TLSVerify must default TLSVerify=true")
 	}
 }
 
-func TestKillHostProcessLeavesNoOrphanAdapter(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		t.Skip("OS-enforced kill-on-host-SIGKILL requires Windows Job Object or Linux Pdeathsig")
+func TestSupervisorUninstallDuringInFlightInitializeCancelsAndCleansUp(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "init.pid")
+	root := t.TempDir()
+	stateStore := NewStateStore(filepath.Join(root, StateFileName))
+	credStore := wscred.NewStore(filepath.Join(root, "auth", wscred.FileName))
+	pluginDir := filepath.Join(root, "extensions", "demo-hang")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pidFile := filepath.Join(t.TempDir(), "orphan.pid")
-	hostCmd := exec.Command(exe, "-test.run=^TestHelperExtProcesses$")
-	hostCmd.Env = append(os.Environ(),
-		"WS_EXT_TEST_HELPER=host",
-		"WS_EXT_ORPHAN_PID_FILE="+pidFile,
-	)
-	stdout, err := hostCmd.StdoutPipe()
+	sup, err := NewSupervisor(SupervisorOptions{
+		StateStore: stateStore,
+		CredStore:  credStore,
+		Timing: TimingConfig{
+			InitializeTimeout:   15 * time.Second,
+			ShutdownDrainWindow: 200 * time.Millisecond,
+		},
+		BaseEnv: append(os.Environ(),
+			"WS_EXT_TEST_HELPER=adapter",
+			"WS_EXT_ADAPTER_BEHAVIOR=hang_initialize",
+			"WS_EXT_INIT_PID_FILE="+pidFile,
+		),
+		LookPath: func(name string) (string, error) {
+			if name == "test-adapter" {
+				return exe, nil
+			}
+			return exec.LookPath(name)
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := hostCmd.Start(); err != nil {
-		t.Fatalf("start helper host: %v", err)
-	}
-	defer func() {
-		_ = hostCmd.Process.Kill()
-		_ = hostCmd.Wait()
-	}()
+	defer sup.Close(context.Background())
 
-	readyCh := make(chan int, 1)
-	go func() {
-		sc := bufio.NewScanner(stdout)
-		for sc.Scan() {
-			line := sc.Text()
-			if rest, ok := strings.CutPrefix(line, "READY "); ok {
-				if pid, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
-					readyCh <- pid
-					return
+	if _, err := sup.Register(execSpec("demo-hang", pluginDir, RunModeBackground), true); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until the adapter subprocess has started and is blocked inside ext/initialize.
+	var childPID int
+	waitCondition(t, 5*time.Second, "adapter entered hanging ext/initialize", func() bool {
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil || pid <= 0 {
+			return false
+		}
+		childPID = pid
+		return isPIDAlive(childPID)
+	})
+
+	// Uninstall while ext/initialize is still in flight must cancel it immediately and leave no process alive.
+	start := time.Now()
+	if err := sup.OnUninstall(context.Background(), "demo-hang"); err != nil {
+		t.Fatalf("OnUninstall during in-flight init: %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("OnUninstall did not cancel in-flight initialize promptly: %v", time.Since(start))
+	}
+	waitCondition(t, 2*time.Second, "in-flight adapter process killed on uninstall", func() bool {
+		return !isPIDAlive(childPID)
+	})
+	if _, ok := sup.Snapshot("demo-hang"); ok {
+		t.Fatal("uninstalled plugin still present in Supervisor")
+	}
+}
+
+func TestKillHostProcessLeavesNoOrphanAdapter(t *testing.T) {
+	runCase := func(t *testing.T, childMode string) {
+		t.Helper()
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pidFile := filepath.Join(t.TempDir(), "orphan.pid")
+		hostCmd := exec.Command(exe, "-test.run=^TestHelperExtProcesses$")
+		hostCmd.Env = append(os.Environ(),
+			"WS_EXT_TEST_HELPER=host",
+			"WS_EXT_HOST_CHILD_MODE="+childMode,
+			"WS_EXT_ORPHAN_PID_FILE="+pidFile,
+		)
+		stdout, err := hostCmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hostCmd.Start(); err != nil {
+			t.Fatalf("start helper host: %v", err)
+		}
+		defer func() {
+			_ = hostCmd.Process.Kill()
+			_ = hostCmd.Wait()
+		}()
+
+		readyCh := make(chan int, 1)
+		go func() {
+			sc := bufio.NewScanner(stdout)
+			for sc.Scan() {
+				line := sc.Text()
+				if rest, ok := strings.CutPrefix(line, "READY "); ok {
+					if pid, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
+						readyCh <- pid
+						return
+					}
 				}
 			}
+		}()
+
+		var adapterPID int
+		select {
+		case adapterPID = <-readyCh:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for helper host READY")
 		}
-	}()
+		if adapterPID <= 0 || !isPIDAlive(adapterPID) {
+			t.Fatalf("expected live adapter PID, got %d", adapterPID)
+		}
 
-	var adapterPID int
-	select {
-	case adapterPID = <-readyCh:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for helper host READY")
-	}
-	if adapterPID <= 0 || !isPIDAlive(adapterPID) {
-		t.Fatalf("expected live adapter PID, got %d", adapterPID)
+		// Abruptly kill the host process (SIGKILL / TerminateProcess, NOT clean stop).
+		if err := hostCmd.Process.Kill(); err != nil {
+			t.Fatalf("kill helper host: %v", err)
+		}
+		_ = hostCmd.Wait()
+
+		waitCondition(t, 4*time.Second, "adapter terminated on abrupt host death", func() bool {
+			return !isPIDAlive(adapterPID)
+		})
 	}
 
-	// Abruptly kill the host process (SIGKILL / TerminateProcess, NOT clean stop).
-	if err := hostCmd.Process.Kill(); err != nil {
-		t.Fatalf("kill helper host: %v", err)
-	}
-	_ = hostCmd.Wait()
+	// Conforming stdin-EOF adapter must exit on abrupt host death on every OS.
+	t.Run("conforming_stdin_eof", func(t *testing.T) {
+		runCase(t, "eof_probe")
+	})
 
-	waitCondition(t, 4*time.Second, "orphan adapter terminated on host death", func() bool {
-		return !isPIDAlive(adapterPID)
+	// Non-conforming adapter ignoring stdin EOF must still be killed by the OS
+	// kill-on-close binding on Windows (Job Object) and Linux (Pdeathsig).
+	t.Run("nonconforming_kill_on_close", func(t *testing.T) {
+		if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+			t.Skip("OS-enforced kill-on-close for non-conforming adapters requires Windows Job Object or Linux Pdeathsig")
+		}
+		runCase(t, "orphan_probe")
 	})
 }
 
@@ -889,29 +1019,4 @@ func waitCondition(t *testing.T, timeout time.Duration, desc string, cond func()
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
-}
-
-func isPIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	if runtime.GOOS == "linux" {
-		// Check /proc/<pid>/stat to also detect zombies ("Z") as dead!
-		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			return false
-		}
-		s := string(raw)
-		if idx := strings.LastIndex(s, ")"); idx > 0 && idx+2 < len(s) {
-			if s[idx+2] == 'Z' {
-				return false
-			}
-		}
-		return true
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	return proc.Signal(syscall.Signal(0)) == nil
 }

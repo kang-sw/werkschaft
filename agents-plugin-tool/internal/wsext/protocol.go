@@ -1,6 +1,7 @@
 package wsext
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -115,19 +116,48 @@ func DefaultNetworkConfig() NetworkConfig {
 	return NetworkConfig{TLSVerify: true}
 }
 
+// NetworkOptions configures host network settings for adapters. Leaving
+// TLSVerify nil defaults to strict TLS verification enabled (true), even when
+// proxy or CA bundle fields are populated.
+type NetworkOptions struct {
+	HTTPProxy    string
+	HTTPSProxy   string
+	NoProxy      string
+	CABundlePath string
+	TLSVerify    *bool
+}
+
+// Resolve converts NetworkOptions into a wire NetworkConfig with TLSVerify
+// defaulting to true unless explicitly set to false.
+func (o NetworkOptions) Resolve() NetworkConfig {
+	tlsVerify := true
+	if o.TLSVerify != nil {
+		tlsVerify = *o.TLSVerify
+	}
+	return NetworkConfig{
+		HTTPProxy:    o.HTTPProxy,
+		HTTPSProxy:   o.HTTPSProxy,
+		NoProxy:      o.NoProxy,
+		CABundlePath: o.CABundlePath,
+		TLSVerify:    tlsVerify,
+	}
+}
+
 // LimitsHint communicates host-side wire limits during ext/initialize.
 type LimitsHint struct {
 	MaxFrameBytes int `json:"max_frame_bytes"`
 }
 
 // InitializeParams is the Host -> Ext ext/initialize request payload.
+// RuntimeSession is carried as raw JSON bytes so opaque adapter values
+// (including 64-bit integer IDs) round-trip without float64 rounding.
 type InitializeParams struct {
 	Protocol       string            `json:"protocol"`
 	PluginID       string            `json:"plugin_id"`
 	InstanceID     string            `json:"instance_id"`
 	Config         map[string]any    `json:"config"`
 	ConfigSecrets  map[string]string `json:"config_secrets"`
-	RuntimeSession map[string]any    `json:"runtime_session"`
+	RuntimeSession json.RawMessage   `json:"runtime_session"`
 	Network        NetworkConfig     `json:"network"`
 	LimitsHint     LimitsHint        `json:"limits_hint"`
 }

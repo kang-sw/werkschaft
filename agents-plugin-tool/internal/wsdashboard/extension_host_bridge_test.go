@@ -4,12 +4,28 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
 )
 
 func TestExtensionStoreUpdatePreservesInstanceIDAndUninstallDropsState(t *testing.T) {
 	cfgHome := t.TempDir()
-	opts := wsconfig.Options{ConfigHome: cfgHome}
+	cacheHome := t.TempDir()
+	opts := wsconfig.Options{ConfigHome: cfgHome, CacheHome: cacheHome}
+	credPath, err := wscred.DefaultPath(cacheHome)
+	if err != nil {
+		t.Fatalf("wscred.DefaultPath: %v", err)
+	}
+	credStore := wscred.NewStore(credPath)
+	if _, err := credStore.SetExtensionPluginConfigSecret("chat-alpha", "api_token", wscred.NewSecret("alpha-secret-value")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := credStore.SaveExtensionPluginRuntimeSession("chat-alpha", map[string]any{"tok": "alpha-sess"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := credStore.SetExtensionPluginConfigSecret("chat-keep", "api_token", wscred.NewSecret("keep-secret-value")); err != nil {
+		t.Fatal(err)
+	}
 	store := &ExtensionStore{}
 
 	stateStore, err := wsext.OpenStateStore(opts)
@@ -80,19 +96,37 @@ func TestExtensionStoreUpdatePreservesInstanceIDAndUninstallDropsState(t *testin
 		t.Fatalf("after update state = (%+v, %v, %v), want instance_id %s", psAfterUpdate, ok, err, origID)
 	}
 
-	// Uninstall must drop chat-alpha from extensions-state.json while preserving chat-keep.
+	// Uninstall must drop chat-alpha from extensions-state.json AND wscred while preserving chat-keep.
 	if err := store.Uninstall(opts, "chat-alpha"); err != nil {
 		t.Fatalf("Uninstall: %v", err)
+	}
+	// A subsequent write through the original long-lived StateStore must reload
+	// from disk and NEVER resurrect chat-alpha!
+	if _, _, err := stateStore.SetEnabled("chat-keep", false); err != nil {
+		t.Fatalf("long-lived StateStore write after Uninstall: %v", err)
 	}
 	reopened2, err := wsext.OpenStateStore(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := reopened2.Get("chat-alpha"); err != nil || ok {
-		t.Fatalf("chat-alpha still present in extensions-state.json after Uninstall: ok=%v err=%v", ok, err)
+		t.Fatalf("chat-alpha resurrected or remained in extensions-state.json after Uninstall: ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := reopened2.Get("chat-keep"); err != nil || !ok {
-		t.Fatalf("chat-keep was unexpectedly removed: ok=%v err=%v", ok, err)
+	if psKeep, ok, err := reopened2.Get("chat-keep"); err != nil || !ok || psKeep.Enabled {
+		t.Fatalf("chat-keep state = (%+v, %v, %v)", psKeep, ok, err)
+	}
+	reopenedCred := wscred.NewStore(credPath)
+	alphaSec, err := reopenedCred.ExtensionPluginConfigSecrets("chat-alpha")
+	if err != nil || len(alphaSec) != 0 {
+		t.Fatalf("chat-alpha secrets remained after Uninstall: %v %v", len(alphaSec), err)
+	}
+	alphaSess, err := reopenedCred.ExtensionPluginRuntimeSession("chat-alpha")
+	if err != nil || len(alphaSess) != 0 {
+		t.Fatalf("chat-alpha runtime_session remained after Uninstall: %#v %v", alphaSess, err)
+	}
+	keepSec, err := reopenedCred.ExtensionPluginConfigSecrets("chat-keep")
+	if err != nil || keepSec["api_token"].Reveal() != "keep-secret-value" {
+		t.Fatalf("chat-keep secrets damaged by Uninstall: %v", err)
 	}
 }
 

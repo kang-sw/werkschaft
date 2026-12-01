@@ -208,6 +208,7 @@ func (s *Store) RemoveExtensionPluginConfigSecret(pluginID, key string) (bool, e
 
 // ExtensionPluginRuntimeSession returns a fresh copy of the adapter-managed
 // tier-2 runtime_session object for pluginID (empty non-nil map when absent).
+// JSON numbers are decoded as json.Number so 64-bit integers never lose precision.
 func (s *Store) ExtensionPluginRuntimeSession(pluginID string) (map[string]any, error) {
 	if err := validateExtensionPluginID(pluginID); err != nil {
 		return nil, err
@@ -221,18 +222,53 @@ func (s *Store) ExtensionPluginRuntimeSession(pluginID string) (map[string]any, 
 	return decodeAnyObject(pluginObj[extensionRuntimeSessionKey]), nil
 }
 
+// ExtensionPluginRuntimeSessionRaw returns the canonical JSON object bytes for
+// pluginID's runtime_session (or "{}" when absent), preserving exact JSON
+// number tokens (such as 64-bit integer IDs).
+func (s *Store) ExtensionPluginRuntimeSessionRaw(pluginID string) (json.RawMessage, error) {
+	if err := validateExtensionPluginID(pluginID); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(false); err != nil {
+		return nil, err
+	}
+	pluginObj := s.doc.extensionPluginRaw(pluginID)
+	raw, ok := pluginObj[extensionRuntimeSessionKey]
+	if !ok || len(bytes.TrimSpace(raw)) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	canonical, err := canonicalizeRuntimeSessionRaw(raw)
+	if err != nil {
+		return json.RawMessage("{}"), nil
+	}
+	return canonical, nil
+}
+
 // SaveExtensionPluginRuntimeSession writes the adapter-managed tier-2
 // runtime_session object for pluginID (auth/session_save). It never modifies
 // config_secrets, other plugins, source_tokens, providers, or unknown fields,
 // and skips writing when the canonical JSON object is unchanged.
 func (s *Store) SaveExtensionPluginRuntimeSession(pluginID string, session map[string]any) (bool, error) {
+	if session == nil {
+		return false, InvalidKeyError("runtime_session must be a JSON object")
+	}
+	raw, err := marshalRuntimeSession(session)
+	if err != nil {
+		return false, err
+	}
+	return s.SaveExtensionPluginRuntimeSessionRaw(pluginID, raw)
+}
+
+// SaveExtensionPluginRuntimeSessionRaw writes a raw JSON object into pluginID's
+// tier-2 runtime_session slot while preserving exact JSON number precision
+// (e.g., 64-bit integers). Validation errors return InvalidKeyError.
+func (s *Store) SaveExtensionPluginRuntimeSessionRaw(pluginID string, raw json.RawMessage) (bool, error) {
 	if err := validateExtensionPluginID(pluginID); err != nil {
 		return false, err
 	}
-	if session == nil {
-		return false, errors.New("runtime_session must be a JSON object")
-	}
-	encodedSession, err := marshalRuntimeSession(session)
+	encodedSession, err := canonicalizeRuntimeSessionRaw(raw)
 	if err != nil {
 		return false, err
 	}
@@ -243,8 +279,7 @@ func (s *Store) SaveExtensionPluginRuntimeSession(pluginID string, session map[s
 	}
 	curPluginObj := s.doc.extensionPluginRaw(pluginID)
 	if existingRaw, ok := curPluginObj[extensionRuntimeSessionKey]; ok {
-		existingMap := decodeAnyObject(existingRaw)
-		if existingCanonical, err := json.Marshal(existingMap); err == nil && bytes.Equal(existingCanonical, encodedSession) {
+		if existingCanonical, err := canonicalizeRuntimeSessionRaw(existingRaw); err == nil && bytes.Equal(existingCanonical, encodedSession) {
 			return false, nil
 		}
 	}
@@ -352,11 +387,45 @@ func decodeAnyObject(raw json.RawMessage) map[string]any {
 	if len(raw) == 0 {
 		return out
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil || m == nil {
+	if dec.Decode(&m) != nil || m == nil {
 		return out
 	}
 	return m
+}
+
+func canonicalizeRuntimeSessionRaw(raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, InvalidKeyError("runtime_session must be a JSON object")
+	}
+	if len(trimmed) > maxExtensionRuntimeSessionBytes {
+		return nil, InvalidKeyError(fmt.Sprintf("runtime_session exceeds %d bytes", maxExtensionRuntimeSessionBytes))
+	}
+	if !utf8.Valid(trimmed) {
+		return nil, InvalidKeyError("runtime_session must be valid UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return nil, InvalidKeyError("runtime_session must be a valid JSON object")
+	}
+	// Reject trailing garbage after the JSON object.
+	var trailing any
+	if dec.Decode(&trailing) == nil {
+		return nil, InvalidKeyError("runtime_session must be a single JSON object")
+	}
+	canonical, err := json.Marshal(obj)
+	if err != nil {
+		return nil, InvalidKeyError("runtime_session is not JSON-serializable")
+	}
+	if len(canonical) > maxExtensionRuntimeSessionBytes {
+		return nil, InvalidKeyError(fmt.Sprintf("runtime_session exceeds %d bytes", maxExtensionRuntimeSessionBytes))
+	}
+	return json.RawMessage(canonical), nil
 }
 
 func storeExtensionPluginObject(
@@ -492,13 +561,13 @@ func validateExtensionConfigSecretValue(val string) error {
 func marshalRuntimeSession(session map[string]any) (json.RawMessage, error) {
 	raw, err := json.Marshal(session)
 	if err != nil {
-		return nil, errors.New("runtime_session is not JSON-serializable")
+		return nil, InvalidKeyError("runtime_session is not JSON-serializable")
 	}
 	if len(raw) > maxExtensionRuntimeSessionBytes {
-		return nil, fmt.Errorf("runtime_session exceeds %d bytes", maxExtensionRuntimeSessionBytes)
+		return nil, InvalidKeyError(fmt.Sprintf("runtime_session exceeds %d bytes", maxExtensionRuntimeSessionBytes))
 	}
 	if !utf8.Valid(raw) {
-		return nil, errors.New("runtime_session must be valid UTF-8")
+		return nil, InvalidKeyError("runtime_session must be valid UTF-8")
 	}
 	return json.RawMessage(raw), nil
 }

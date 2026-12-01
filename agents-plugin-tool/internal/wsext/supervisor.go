@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -62,7 +63,7 @@ type SupervisorOptions struct {
 	StateStore     *StateStore
 	CredStore      *wscred.Store
 	Timing         TimingConfig
-	Network        *NetworkConfig // nil defaults to DefaultNetworkConfig() (TLSVerify: true)
+	Network        *NetworkOptions // nil or unset TLSVerify defaults to TLSVerify=true
 	OnLog          func(LogEntry)
 	OnStatus       func(PluginSnapshot)
 	OnRequest      ExtRequestHandler
@@ -96,7 +97,7 @@ func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 	}
 	netCfg := DefaultNetworkConfig()
 	if opts.Network != nil {
-		netCfg = *opts.Network
+		netCfg = opts.Network.Resolve()
 	}
 	netCfg = NormalizeNetworkConfig(netCfg, opts.Getenv)
 	return &Supervisor{
@@ -321,8 +322,9 @@ func (s *Supervisor) OnUpgrade(ctx context.Context, spec PluginSpec) (PluginSnap
 	return snap, nil
 }
 
-// OnUninstall cleanly stops a plugin, removes it from supervision, deletes its
-// extensions-state.json entry, and clears its wscred plugin credentials.
+// OnUninstall cleanly stops a plugin (cancelling any in-flight start), removes
+// it from supervision, deletes its extensions-state.json entry, and clears its
+// wscred plugin credentials.
 func (s *Supervisor) OnUninstall(ctx context.Context, pluginID string) error {
 	if err := ValidatePluginID(pluginID); err != nil {
 		return err
@@ -333,6 +335,9 @@ func (s *Supervisor) OnUninstall(ctx context.Context, pluginID string) error {
 	s.mu.Unlock()
 
 	if runner != nil {
+		runner.mu.Lock()
+		runner.uninstalled = true
+		runner.mu.Unlock()
 		runner.stop(ctx)
 	}
 	if _, err := s.opts.StateStore.Delete(pluginID); err != nil {
@@ -513,11 +518,14 @@ func (s *Supervisor) runner(pluginID string) (*pluginRunner, error) {
 }
 
 type pluginRunner struct {
-	sup *Supervisor
+	sup      *Supervisor
+	pluginID string // immutable after construction; safe to read without mu
 
-	mu    sync.Mutex
-	spec  PluginSpec
-	state PluginState
+	mu          sync.Mutex
+	spec        PluginSpec
+	state       PluginState
+	uninstalled bool
+	stopEpoch   uint64
 
 	gen                uint64
 	intentionalStopGen uint64
@@ -525,11 +533,12 @@ type pluginRunner struct {
 	transport          *Transport
 	loopCancel         context.CancelFunc
 
-	starting   bool
-	startDone  chan struct{}
-	startErr   error
-	inFlight   int
-	idlePokeCh chan struct{}
+	starting    bool
+	startDone   chan struct{}
+	startCancel context.CancelFunc
+	startErr    error
+	inFlight    int
+	idlePokeCh  chan struct{}
 
 	lastActivity          time.Time
 	startedAt             time.Time
@@ -551,6 +560,7 @@ type pluginRunner struct {
 func newPluginRunner(sup *Supervisor, spec PluginSpec, state PluginState) *pluginRunner {
 	return &pluginRunner{
 		sup:        sup,
+		pluginID:   spec.ID,
 		spec:       spec,
 		state:      state,
 		idlePokeCh: make(chan struct{}, 1),
@@ -703,6 +713,10 @@ func (r *pluginRunner) ensureRunning(ctx context.Context) error {
 			r.mu.Unlock()
 			return ErrTransportClosed
 		}
+		if r.uninstalled {
+			r.mu.Unlock()
+			return ErrPluginNotFound
+		}
 		if !r.state.Enabled {
 			r.mu.Unlock()
 			return ErrPluginDisabled
@@ -730,14 +744,19 @@ func (r *pluginRunner) ensureRunning(ctx context.Context) error {
 		r.startErr = nil
 		ch := make(chan struct{})
 		r.startDone = ch
+		startCtx, startCancel := context.WithCancel(ctx)
+		r.startCancel = startCancel
+		epoch := r.stopEpoch
 		spec := r.spec
 		state := r.state
 		r.mu.Unlock()
 
-		err := r.startAndInitialize(ctx, spec, state)
+		err := r.startAndInitialize(startCtx, epoch, spec, state)
+		startCancel()
 
 		r.mu.Lock()
 		r.starting = false
+		r.startCancel = nil
 		r.startErr = err
 		close(ch)
 		r.startDone = nil
@@ -746,7 +765,7 @@ func (r *pluginRunner) ensureRunning(ctx context.Context) error {
 	}
 }
 
-func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, state PluginState) error {
+func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spec PluginSpec, state PluginState) error {
 	cmd, err := buildAdapterCommand(spec, r.sup.netCfg, r.sup.launchOpts())
 	if err != nil {
 		return err
@@ -755,21 +774,30 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, 
 	if err != nil {
 		return fmt.Errorf("open adapter stdin: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Use explicit os.Pipe pairs for stdout and stderr so cmd.Wait() never
+	// closes the read ends before readLoop and readStderr drain trailing output.
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
-		return fmt.Errorf("open adapter stdout: %w", err)
+		return fmt.Errorf("create adapter stdout pipe: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
-		_ = stdout.Close()
-		return fmt.Errorf("open adapter stderr: %w", err)
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		return fmt.Errorf("create adapter stderr pipe: %w", err)
 	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
 	mp, err := startManagedProcess(cmd)
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
 	if err != nil {
 		_ = stdin.Close()
+		_ = stdoutR.Close()
+		_ = stderrR.Close()
 		return fmt.Errorf("start adapter %s: %w", spec.ID, err)
 	}
 
@@ -778,9 +806,9 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, 
 	gen := r.gen
 	r.mu.Unlock()
 
-	go r.readStderr(stderr)
+	go r.readStderr(stderrR)
 
-	tr := NewTransport(stdin, stdout, TransportOptions{
+	tr := NewTransport(stdin, stdoutR, TransportOptions{
 		MaxFrameBytes: MaxFrameBytes,
 		HandleRequest: func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
 			r.touchActivity()
@@ -792,11 +820,17 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, 
 		},
 	})
 
-	initParams, err := r.buildInitializeParams(spec, state)
-	if err != nil {
+	closeInitFailure := func() {
 		_ = tr.Close()
 		_ = mp.Kill()
 		<-mp.Done()
+		<-tr.Done()
+		_ = stdoutR.Close()
+	}
+
+	initParams, err := r.buildInitializeParams(spec, state)
+	if err != nil {
+		closeInitFailure()
 		return err
 	}
 
@@ -806,27 +840,29 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, 
 
 	var initRes InitializeResult
 	if err := tr.Call(initCtx, MethodExtInitialize, initParams, &initRes); err != nil {
-		_ = tr.Close()
-		_ = mp.Kill()
-		<-mp.Done()
+		closeInitFailure()
 		return fmt.Errorf("ext/initialize %s: %w", spec.ID, err)
 	}
 	if err := ValidateInitializeResult(initRes); err != nil {
-		_ = tr.Close()
-		_ = mp.Kill()
-		<-mp.Done()
+		closeInitFailure()
 		return err
 	}
 
 	loopCtx, loopCancel := context.WithCancel(context.Background())
 
 	r.mu.Lock()
-	// Check if disabled or supervisor closed while ext/initialize was in flight.
-	if !r.state.Enabled || r.sup.isClosed() {
+	// Reject stale starts when stop(), OnUpgrade(), OnUninstall(), disable, or
+	// Close() intervened while ext/initialize was in flight.
+	if r.stopEpoch != epoch || r.uninstalled || !r.state.Enabled || r.sup.isClosed() {
 		r.intentionalStopGen = gen
 		r.mu.Unlock()
 		loopCancel()
 		r.gracefulShutdown(mp, tr)
+		<-tr.Done()
+		_ = stdoutR.Close()
+		if r.uninstalled {
+			return ErrPluginNotFound
+		}
 		return ErrPluginDisabled
 	}
 	now := r.sup.now()
@@ -854,7 +890,7 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, 
 	s := r.sup
 	s.emitStatus(snap)
 
-	go r.watchExit(gen, mp, tr, loopCancel)
+	go r.watchExit(gen, mp, tr, stdoutR, loopCancel)
 	go r.pingLoop(loopCtx, gen, mp, tr)
 	go r.idleLoop(loopCtx, gen)
 	return nil
@@ -863,7 +899,7 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, 
 func (r *pluginRunner) buildInitializeParams(spec PluginSpec, state PluginState) (InitializeParams, error) {
 	cfg := filterNonSecretConfig(state.Config, spec.SecretConfigKeys)
 	secrets := map[string]string{}
-	runtimeSess := map[string]any{}
+	runtimeSess := json.RawMessage("{}")
 	if r.sup.opts.CredStore != nil {
 		secMap, err := r.sup.opts.CredStore.ExtensionPluginConfigSecrets(spec.ID)
 		if err != nil {
@@ -872,12 +908,12 @@ func (r *pluginRunner) buildInitializeParams(spec PluginSpec, state PluginState)
 		for k, s := range secMap {
 			secrets[k] = s.Reveal()
 		}
-		sess, err := r.sup.opts.CredStore.ExtensionPluginRuntimeSession(spec.ID)
+		sessRaw, err := r.sup.opts.CredStore.ExtensionPluginRuntimeSessionRaw(spec.ID)
 		if err != nil {
 			return InitializeParams{}, fmt.Errorf("load runtime_session for %s: %w", spec.ID, err)
 		}
-		if sess != nil {
-			runtimeSess = sess
+		if len(sessRaw) > 0 {
+			runtimeSess = sessRaw
 		}
 	}
 	return InitializeParams{
@@ -906,7 +942,7 @@ func (r *pluginRunner) readStderr(rc io.ReadCloser) {
 		line, err := readBoundedLine(reader, maxStderrLineBytes)
 		if len(line) > 0 {
 			r.sup.emitLog(LogEntry{
-				PluginID: r.spec.ID,
+				PluginID: r.pluginID,
 				Source:   "stderr",
 				Level:    "stderr",
 				Message:  string(line),
@@ -972,12 +1008,12 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 		if !ok {
 			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "auth/session_save requires runtime_session object"}
 		}
-		var sess map[string]any
-		if err := json.Unmarshal(rawSess, &sess); err != nil || sess == nil {
-			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "runtime_session must be a JSON object"}
-		}
-		if _, err := r.sup.opts.CredStore.SaveExtensionPluginRuntimeSession(r.spec.ID, sess); err != nil {
-			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: err.Error()}
+		if _, err := r.sup.opts.CredStore.SaveExtensionPluginRuntimeSessionRaw(r.pluginID, rawSess); err != nil {
+			var invErr wscred.InvalidKeyError
+			if errors.As(err, &invErr) {
+				return nil, &RPCError{Code: JSONRPCInvalidParams, Message: err.Error()}
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
 		}
 		return map[string]any{}, nil
 
@@ -985,7 +1021,7 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 		if r.sup.opts.CredStore == nil {
 			return nil, &RPCError{Code: JSONRPCInternalError, Message: "credential store unavailable"}
 		}
-		if _, err := r.sup.opts.CredStore.ClearExtensionPluginRuntimeSession(r.spec.ID); err != nil {
+		if _, err := r.sup.opts.CredStore.ClearExtensionPluginRuntimeSession(r.pluginID); err != nil {
 			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
 		}
 		return map[string]any{}, nil
@@ -1006,7 +1042,7 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 
 	default:
 		if r.sup.opts.OnRequest != nil {
-			return r.sup.opts.OnRequest(ctx, r.spec.ID, method, params)
+			return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
 		}
 		return nil, &RPCError{Code: JSONRPCMethodNotFound, Message: "Method not found"}
 	}
@@ -1054,7 +1090,7 @@ func (r *pluginRunner) handleInboundNotification(method string, params json.RawM
 			level = "info"
 		}
 		r.sup.emitLog(LogEntry{
-			PluginID: r.spec.ID,
+			PluginID: r.pluginID,
 			Source:   MethodExtLog,
 			Level:    level,
 			Message:  lg.Message,
@@ -1064,7 +1100,7 @@ func (r *pluginRunner) handleInboundNotification(method string, params json.RawM
 
 	default:
 		if r.sup.opts.OnNotification != nil {
-			r.sup.opts.OnNotification(r.spec.ID, method, params)
+			r.sup.opts.OnNotification(r.pluginID, method, params)
 		}
 	}
 }
@@ -1149,7 +1185,7 @@ func (r *pluginRunner) pingLoop(ctx context.Context, gen uint64, mp *managedProc
 			misses++
 			if misses >= r.sup.timing.PingMissLimit {
 				r.sup.emitLog(LogEntry{
-					PluginID: r.spec.ID,
+					PluginID: r.pluginID,
 					Source:   "host",
 					Level:    "warn",
 					Message:  fmt.Sprintf("ext/ping missed %d consecutive checks; restarting adapter", misses),
@@ -1210,7 +1246,7 @@ func (r *pluginRunner) idleLoop(ctx context.Context, gen uint64) {
 	}
 }
 
-func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, loopCancel context.CancelFunc) {
+func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, stdoutR io.Closer, loopCancel context.CancelFunc) {
 	select {
 	case <-mp.Done():
 	case <-tr.Done():
@@ -1224,6 +1260,9 @@ func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, loo
 	}
 	loopCancel()
 	_ = tr.Close()
+	// Drain transport reader before closing stdoutR so trailing frames are read.
+	<-tr.Done()
+	_ = stdoutR.Close()
 
 	r.mu.Lock()
 	if r.gen == gen {
@@ -1232,7 +1271,7 @@ func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, loo
 		r.loopCancel = nil
 		r.auth.clear()
 	}
-	intentional := r.intentionalStopGen == gen || !r.state.Enabled || r.sup.isClosed()
+	intentional := r.intentionalStopGen == gen || r.uninstalled || !r.state.Enabled || r.sup.isClosed()
 	if intentional {
 		snap := r.snapshotLocked()
 		r.mu.Unlock()
@@ -1246,7 +1285,7 @@ func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, loo
 }
 
 func (r *pluginRunner) recordStartFailure(err error) {
-	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrManualRestartRequired) {
+	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrPluginNotFound) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrManualRestartRequired) {
 		r.mu.Lock()
 		if errors.Is(err, ErrTrustConsentRequired) {
 			r.status = StateError
@@ -1258,7 +1297,7 @@ func (r *pluginRunner) recordStartFailure(err error) {
 		return
 	}
 	r.mu.Lock()
-	if !r.state.Enabled || r.sup.isClosed() {
+	if r.uninstalled || !r.state.Enabled || r.sup.isClosed() {
 		r.mu.Unlock()
 		return
 	}
@@ -1309,28 +1348,41 @@ func (r *pluginRunner) handleUnexpectedCrashLocked(waitErr, trErr error) {
 }
 
 func (r *pluginRunner) stop(ctx context.Context) {
-	r.mu.Lock()
-	r.cancelBackoffLocked()
-	gen := r.gen
-	mp := r.proc
-	tr := r.transport
-	loopCancel := r.loopCancel
-	if mp != nil {
-		r.intentionalStopGen = gen
-	}
-	r.proc = nil
-	r.transport = nil
-	r.loopCancel = nil
-	r.auth.clear()
-	r.mu.Unlock()
+	for {
+		r.mu.Lock()
+		r.stopEpoch++
+		r.cancelBackoffLocked()
+		startCancel := r.startCancel
+		startDone := r.startDone
+		gen := r.gen
+		mp := r.proc
+		tr := r.transport
+		loopCancel := r.loopCancel
+		if mp != nil {
+			r.intentionalStopGen = gen
+		}
+		r.proc = nil
+		r.transport = nil
+		r.loopCancel = nil
+		r.auth.clear()
+		r.mu.Unlock()
 
-	if loopCancel != nil {
-		loopCancel()
-	}
-	if mp == nil {
+		if startCancel != nil {
+			startCancel()
+		}
+		if loopCancel != nil {
+			loopCancel()
+		}
+		if mp != nil {
+			r.gracefulShutdown(mp, tr)
+		}
+		if startDone != nil {
+			<-startDone
+			// Loop once more in case a process became visible right as startDone finished.
+			continue
+		}
 		return
 	}
-	r.gracefulShutdown(mp, tr)
 }
 
 func (r *pluginRunner) stopIfGeneration(ctx context.Context, gen uint64) {

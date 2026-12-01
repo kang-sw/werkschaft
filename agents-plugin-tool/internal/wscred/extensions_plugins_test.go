@@ -68,27 +68,19 @@ func TestExtensionPluginTwoTierCredentialsAndT0RoundTrip(t *testing.T) {
 		t.Fatalf("SetExtensionPluginConfigSecret(signing_key) = (%v, %v), want (true, nil)", changed, err)
 	}
 
-	// Tier 2: adapter-managed runtime_session.
-	sess := map[string]any{
-		"cookie":     "sid=opaque-runtime-cookie",
-		"expires_at": float64(1796136000),
-		"nested":     map[string]any{"ok": true},
-	}
-	changed, err = store.SaveExtensionPluginRuntimeSession("example-chat", sess)
+	// Tier 2: adapter-managed runtime_session (including 64-bit integers beyond float64 precision).
+	rawSess := json.RawMessage(`{"cookie":"sid=opaque-runtime-cookie","expires_at":1796136000,"user_id":1100000000000000001,"nested":{"ok":true,"snowflake":9007199254740993}}`)
+	changed, err = store.SaveExtensionPluginRuntimeSessionRaw("example-chat", rawSess)
 	if err != nil || !changed {
-		t.Fatalf("SaveExtensionPluginRuntimeSession = (%v, %v), want (true, nil)", changed, err)
+		t.Fatalf("SaveExtensionPluginRuntimeSessionRaw = (%v, %v), want (true, nil)", changed, err)
 	}
-	// Identical session write is a no-op.
-	changed, err = store.SaveExtensionPluginRuntimeSession("example-chat", map[string]any{
-		"nested":     map[string]any{"ok": true},
-		"expires_at": float64(1796136000),
-		"cookie":     "sid=opaque-runtime-cookie",
-	})
+	// Identical session write (even with reordered keys) is a no-op.
+	changed, err = store.SaveExtensionPluginRuntimeSessionRaw("example-chat", json.RawMessage(`{"nested":{"snowflake":9007199254740993,"ok":true},"user_id":1100000000000000001,"expires_at":1796136000,"cookie":"sid=opaque-runtime-cookie"}`))
 	if err != nil || changed {
-		t.Fatalf("repeat SaveExtensionPluginRuntimeSession = (%v, %v), want (false, nil)", changed, err)
+		t.Fatalf("repeat SaveExtensionPluginRuntimeSessionRaw = (%v, %v), want (false, nil)", changed, err)
 	}
 
-	// Reopen and verify isolation, redaction, and schema_version=1.
+	// Reopen and verify isolation, redaction, exact 64-bit integer preservation, and schema_version=1.
 	reopened := NewStore(path)
 	gotSecrets, err := reopened.ExtensionPluginConfigSecrets("example-chat")
 	if err != nil {
@@ -97,12 +89,19 @@ func TestExtensionPluginTwoTierCredentialsAndT0RoundTrip(t *testing.T) {
 	if gotSecrets["api_token"].Reveal() != apiToken || gotSecrets["signing_key"].Reveal() != pemSecret {
 		t.Fatalf("config_secrets mismatch: got keys=%d", len(gotSecrets))
 	}
+	gotSessRaw, err := reopened.ExtensionPluginRuntimeSessionRaw("example-chat")
+	if err != nil {
+		t.Fatalf("ExtensionPluginRuntimeSessionRaw: %v", err)
+	}
+	if !strings.Contains(string(gotSessRaw), `"user_id":1100000000000000001`) || !strings.Contains(string(gotSessRaw), `"snowflake":9007199254740993`) {
+		t.Fatalf("runtime_session lost 64-bit integer precision: %s", gotSessRaw)
+	}
 	gotSess, err := reopened.ExtensionPluginRuntimeSession("example-chat")
 	if err != nil {
 		t.Fatalf("ExtensionPluginRuntimeSession: %v", err)
 	}
-	if gotSess["cookie"] != "sid=opaque-runtime-cookie" {
-		t.Fatalf("runtime_session = %#v, want cookie preserved", gotSess)
+	if gotSess["cookie"] != "sid=opaque-runtime-cookie" || gotSess["user_id"] != json.Number("1100000000000000001") {
+		t.Fatalf("runtime_session = %#v, want cookie and exact json.Number user_id", gotSess)
 	}
 
 	// Redacted auth status must never expose raw secret values or multiline tails.

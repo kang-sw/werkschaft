@@ -269,7 +269,9 @@ func (s *StateStore) loadLocked(force bool) error {
 }
 
 func (s *StateStore) prepareWriteLocked() error {
-	if err := s.loadLocked(false); err != nil {
+	// Reload before every write (matching wscred.Store) so an uninstall or
+	// sibling store write on disk is never overwritten from a stale doc.
+	if err := s.loadLocked(true); err != nil {
 		return err
 	}
 	if s.doc.version > stateSchemaVersion {
