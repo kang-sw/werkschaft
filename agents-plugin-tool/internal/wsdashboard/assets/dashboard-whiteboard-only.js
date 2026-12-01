@@ -1,8 +1,8 @@
 // Whiteboard-only mode: a per-session composer toggle. While ON, a send
 // carries whiteboard_first (the daemon adds a model-only directive) and the
-// lead's plain replies fold into their turn's drawer. The reply nodes stay in
-// place, hidden, so the entries merge keeps its one-node-per-entry contract;
-// clones fill the drawers. The toggle exists only on a session with an
+// lead's replies fold into their turn's drawer except the completed tail reply.
+// Hidden reply nodes stay in place for the entries merge's one-node-per-entry
+// contract; clones fill the drawers. The toggle exists only on a session with an
 // <ws-ambient> (the page renders #wbonly then); without the button the mode
 // is OFF whatever is stored.
   var WBONLY_KEY = "ws.dashboard.whiteboardFirst." + rid;
@@ -39,8 +39,8 @@
       if (node.matches("." + WB_CLUSTER)) return false;
       // Any entry row can start or end a cluster run (a system mail joins one,
       // a user message splits one), so every keyed row counts.
-      if (node.matches("[data-entry], [data-conv-turn], .turnline")) return true;
-      return !!(node.querySelector && node.querySelector("[data-entry], [data-conv-turn]"));
+      if (node.matches("[data-entry], [data-conv-turn], .turnline, .msg.fromlead.streaming, .permwait")) return true;
+      return !!(node.querySelector && node.querySelector("[data-entry], [data-conv-turn], .msg.fromlead.streaming, .permwait"));
     }
     return true;
   }
@@ -65,34 +65,76 @@
     var flush = function () {
       wbFoldRaf = 0;
       wbFoldTimer = 0;
-      if (wbOnlyOn()) wbFoldSync();
+      if (wbOnlyOn()) {
+        var tok = ConvoScroll.captureAnchor();
+        wbFoldSync();
+        ConvoScroll.restoreAnchor(tok, true);
+      }
     };
     if (typeof requestAnimationFrame === "function") wbFoldRaf = requestAnimationFrame(flush);
     else if (typeof setTimeout === "function") wbFoldTimer = setTimeout(flush, 0);
     else flush();
+  }
+  // The live summary is replaced by each SSE frame. Carry reply clones with
+  // their local state so selections and nested disclosures survive that swap.
+  function wbFoldCarryLive(oldTurn, turn) {
+    var prev = wbTurnState && oldTurn ? wbTurnState.get(oldTurn) : null;
+    var drawer = turn && turn.querySelector("[data-conv-turn-drawer]");
+    if (!prev || !drawer || !turn.hasAttribute("data-replies")) return;
+    prev.clones.forEach(function (copy) { drawer.appendChild(copy); });
+    wbTurnState.set(turn, prev);
+    wbTurnState.delete(oldTurn);
+  }
+  // Server bookkeeping is invisible. Our folded/clustered rows still count:
+  // generated visibility must not feed back into the exemption decision.
+  // Tail probes happen before the fold writes.
+  function wbTailHidden(row) {
+    if (row.hidden || row.hasAttribute("data-absorbed") || row.hasAttribute("data-turn-absorbed") ||
+        row.hasAttribute("data-turn-live-absorbed") || row.getAttribute("data-mail-wake") === "suppressed") return true;
+    if (row.hasAttribute("data-wb-folded") || row.hasAttribute("data-wb-clustered")) return false;
+    return typeof getComputedStyle === "function" && getComputedStyle(row).display === "none";
   }
   function wbFoldSync() {
     wbCancelScheduledFold();
     var box = entriesBox();
     if (!box) return;
     try {
-      var on = wbOnlyOn();
+      var on = wbOnlyOn(), live = typeof region === "function" ? region("convlive") : null;
+      var roots = live ? [box, live] : [box];
       if (!on) {
-        box.querySelectorAll("[data-wb-clone]").forEach(function (n) { n.remove(); });
+        roots.forEach(function (host) { host.querySelectorAll("[data-wb-clone]").forEach(function (n) { n.remove(); }); });
         box.querySelectorAll("[data-wb-folded]").forEach(function (n) { n.removeAttribute("data-wb-folded"); });
         box.querySelectorAll("[data-conv-turn-plain]").forEach(function (n) { n.hidden = true; });
-        box.querySelectorAll("[data-conv-turn-folded]").forEach(function (n) { n.hidden = true; });
+        roots.forEach(function (host) { host.querySelectorAll("[data-conv-turn-folded]").forEach(function (n) { if (!n.hidden) n.hidden = true; }); });
         if (wbTurnState) wbTurnState = new WeakMap();
         wbClusterOff(box);
         return;
       }
-      var replies = Object.create(null);
+      var replies = Object.create(null), closings = Object.create(null);
       Array.prototype.forEach.call(box.children, function (r) {
         if (r.matches(".msg.fromlead[data-entry], .reply-batch[data-entry]")) replies[r.getAttribute("data-entry")] = r;
+        if (r.matches(".turn-with-summary[data-entry], .turnline[data-entry]")) closings[r.getAttribute("data-entry")] = r;
+      });
+      var tailRows = [];
+      // Only the final two visible rows can be the reply and its own closing
+      // host. Older rows cannot affect eligibility, so avoid probing them.
+      for (var t = box.children.length - 1; t >= 0 && tailRows.length < 2; t--) {
+        var row = box.children[t];
+        if (!row.matches("." + WB_CLUSTER) && !wbTailHidden(row)) tailRows.push(row);
+      }
+      var tail = tailRows[0], beforeTail = tailRows[1];
+      var liveResult = live && Array.prototype.some.call(live.querySelectorAll(".msg.fromlead.streaming, .permwait"), function (row) { return !wbTailHidden(row); });
+      var turns = [];
+      roots.forEach(function (host) { host.querySelectorAll("[data-conv-turn][data-replies]").forEach(function (turn) { turns.push(turn); }); });
+      // During the entries/convlive SSE handoff, completed ownership wins
+      // over the still-installed live summary from the previous frame.
+      var completedReplies = Object.create(null);
+      turns.forEach(function (turn) {
+        if (!turn.matches(".d-turn-live")) turn.getAttribute("data-replies").split(" ").forEach(function (key) { completedReplies[key] = true; });
       });
       var desiredFolded = typeof Set === "function" ? new Set() : null;
       var desiredShown = typeof Set === "function" ? new Set() : null;
-      box.querySelectorAll("[data-conv-turn][data-replies]").forEach(function (turn) {
+      turns.forEach(function (turn) {
         var drawer = turn.querySelector("[data-conv-turn-drawer]"), plain = turn.hasAttribute("data-conv-turn-plain");
         var chip = plain ? null : turn.querySelector("[data-conv-turn-folded]");
         var prev = wbTurnState ? wbTurnState.get(turn) : null;
@@ -106,15 +148,26 @@
         var sources = [];
         turn.getAttribute("data-replies").split(" ").forEach(function (key) {
           var reply = replies[key];
-          if (reply) sources.push(reply);
+          if (reply && (!turn.matches(".d-turn-live") || !completedReplies[key])) sources.push(reply);
         });
+        var last = sources[sources.length - 1];
+        // Plain/reasoning hosts can close after their own final reply. Match
+        // the closing RingTurn key so another turn's host still breaks it.
+        var ownHost = plain ? turn.parentNode : turn;
+        var ownClose = closings[turn.getAttribute("data-turn-key")];
+        if (!turn.matches(".d-turn-live") && !liveResult && last &&
+            (tail === last || ((tail === ownHost || tail === ownClose) && beforeTail === last))) sources.pop();
         if (!sources.length) {
           if (prev && prev.clones) prev.clones.forEach(function (n) { n.remove(); });
           else if (drawer.querySelectorAll) drawer.querySelectorAll("[data-wb-clone]").forEach(function (n) { n.remove(); });
           if (wbTurnState) wbTurnState.delete(turn);
-          if (plain) turn.hidden = true;
-          else if (chip) chip.hidden = true;
+          if (plain && !turn.hidden) turn.hidden = true;
+          else if (chip && !chip.hidden) chip.hidden = true;
           return;
+        }
+        if (chip) {
+          var count = chip.querySelector("[data-conv-turn-folded-count]");
+          if (count) wbSetText(count, " (" + sources.length + ")");
         }
         var line = plain && turn.parentNode ? turn.parentNode.querySelector(".turnline") : null;
         if (prev && wbSameSources(prev.sources, sources) && prev.plain === plain && prev.line === line) {
@@ -135,22 +188,32 @@
           }
           return;
         }
-        if (prev && prev.clones) prev.clones.forEach(function (n) { n.remove(); });
+        if (prev && prev.clones) prev.clones.forEach(function (n, i) { if (sources.indexOf(prev.sources[i]) < 0) n.remove(); });
         else if (drawer.querySelectorAll) drawer.querySelectorAll("[data-wb-clone]").forEach(function (n) { n.remove(); });
         var clones = [];
         for (var j = 0; j < sources.length; j++) {
-          var reply = sources[j];
-          var copy = reply.cloneNode(true);
-          copy.removeAttribute("data-entry");
-          copy.setAttribute("data-wb-clone", "1");
-          copy.setAttribute("data-wb-clone-entry", reply.getAttribute("data-entry") || "");
-          drawer.appendChild(copy);
+          var reply = sources[j], oldIndex = prev ? prev.sources.indexOf(reply) : -1;
+          var copy = oldIndex >= 0 ? prev.clones[oldIndex] : null;
+          if (!copy) {
+            copy = reply.cloneNode(true);
+            copy.removeAttribute("data-entry");
+            copy.removeAttribute("data-wb-folded");
+            copy.setAttribute("data-wb-clone", "1");
+            copy.setAttribute("data-wb-clone-entry", reply.getAttribute("data-entry") || "");
+          }
           clones.push(copy);
-          reply.setAttribute("data-wb-folded", "1");
+          if (reply.getAttribute("data-wb-folded") !== "1") reply.setAttribute("data-wb-folded", "1");
           if (desiredFolded) desiredFolded.add(reply);
         }
+        var cursor = null;
+        for (var c = clones.length - 1; c >= 0; c--) {
+          var copy = clones[c], at = Array.prototype.indexOf.call(drawer.children, copy);
+          var next = at >= 0 ? drawer.children[at + 1] || null : null;
+          if (copy.parentNode !== drawer || next !== cursor) drawer.insertBefore(copy, cursor);
+          cursor = copy;
+        }
         if (plain) {
-          turn.hidden = false;
+          if (turn.hidden) turn.hidden = false;
           if (desiredShown) desiredShown.add(turn);
           // The summary stands in for the turn's own .turnline beside it.
           if (line) {
@@ -158,7 +221,7 @@
             if (desiredFolded) desiredFolded.add(line);
           }
         } else if (chip) {
-          chip.hidden = false;
+          if (chip.hidden) chip.hidden = false;
           if (desiredShown) desiredShown.add(chip);
         }
         if (wbTurnState) wbTurnState.set(turn, { sources: sources, clones: clones, plain: plain, line: line });
@@ -170,11 +233,11 @@
       }
       if (desiredShown) {
         box.querySelectorAll("[data-conv-turn-plain]").forEach(function (n) {
-          if (!desiredShown.has(n)) n.hidden = true;
+          if (!desiredShown.has(n) && !n.hidden) n.hidden = true;
         });
-        box.querySelectorAll("[data-conv-turn-folded]").forEach(function (n) {
-          if (!desiredShown.has(n)) n.hidden = true;
-        });
+        roots.forEach(function (host) { host.querySelectorAll("[data-conv-turn-folded]").forEach(function (n) {
+          if (!desiredShown.has(n) && !n.hidden) n.hidden = true;
+        }); });
       }
       wbClusterSync(box);
     } finally {
@@ -422,7 +485,7 @@
     }
     if (wbInFlight > 0 || !changed) return;
     wbStore(info.on);
-    if (info.on !== wbOnlyOn()) wbApply(info.on, true);
+    if (info.on !== wbOnlyOn()) { wbApply(info.on, true); return true; }
   }
   (function wbInit() {
     var b = wbButton();
@@ -487,6 +550,8 @@
         if (wbOnlyOn() && wbNeedsFoldForMutations(records)) wbScheduleFoldSync();
       });
       wbObserver.observe(box, { childList: true });
+      var live = typeof region === "function" ? region("convlive") : null;
+      if (live) wbObserver.observe(live, { childList: true, subtree: true });
     }
   })();
   // A swap (dashboard-session-swap.js) brings in a session with its own
@@ -498,6 +563,7 @@
     wbSeq++; wbInFlight = 0; wbConfirmedSeq = wbSeq;
     wbCancelScheduledFold();
     wbClusterOpen = Object.create(null);
+    if (wbTurnState) wbTurnState = new WeakMap();
     var info = wbServerInfo();
     wbConfirmed = wbLastServer = info ? info.on : null;
     wbLastRev = info ? info.rev : 0;
@@ -505,5 +571,10 @@
     if (wbLastServer !== null) wbStore(initial);
     wbApply(initial, false);
     var box = entriesBox();
-    if (wbObserver) { wbObserver.disconnect(); if (box) wbObserver.observe(box, { childList: true }); }
+    if (wbObserver) {
+      wbObserver.disconnect();
+      if (box) wbObserver.observe(box, { childList: true });
+      var live = typeof region === "function" ? region("convlive") : null;
+      if (live) wbObserver.observe(live, { childList: true, subtree: true });
+    }
   });

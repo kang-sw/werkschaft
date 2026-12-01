@@ -187,6 +187,8 @@
           if (window.wbHistory && window.wbHistory.refreshImages) window.wbHistory.refreshImages(doc);
         } else if (name === "convlive") {
           swapConvLive(el, html);
+          var wbModeApplied = typeof wbSyncFromServer === "function" && wbSyncFromServer();
+          if (!wbModeApplied && typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
         } else {
           el.innerHTML = html;
           if (name === "rail" && WsRail) railHoverUpdates = WsRail.hoverUpdates(el);
@@ -240,7 +242,6 @@
     if (TL_REGIONS[name]) { delete tlHeld[name]; tlCount(); }
     if (name === "convlive") {
       syncBadge();
-      if (typeof wbSyncFromServer === "function") wbSyncFromServer();
     }
     if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
     // A list that arrives while a / waits in the box opens the picker.
