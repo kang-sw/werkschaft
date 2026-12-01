@@ -115,3 +115,80 @@ test('terminal unmount preserves saved tabs, disposes viewers, and invalidates o
   staged[0]();
   assert.equal(document.head.children.length, 0, 'retired staged tab cannot start an emulator');
 });
+
+test('ordered exit retains card and tab viewers through reap, disconnect and reconciliation', async () => {
+  for (const isTab of [false, true]) {
+    const root = element('html');
+    root.setAttribute('data-rid', 'A'); root.setAttribute('data-term', 'xterm.js');
+    const ctabs = element(), panes = element(), listeners = {}, sockets = [], timers = new Map();
+    const now = 100;
+    let nextTimer = 0, confirms = 0, closes = 0;
+    const storage = new Map();
+    const liveCards = [];
+    const ctx = {
+      document: { documentElement: root, createElement: element, hidden: false,
+        addEventListener(k, fn) { listeners[k] = fn; }, getElementById() { return null; } },
+      location: { protocol: 'http:', host: 'localhost' }, wsT: k => k,
+      Date: { now: () => now }, atob: s => Buffer.from(s, 'base64').toString('binary'), Uint8Array,
+      setTimeout(fn) { timers.set(++nextTimer, fn); return nextTimer; },
+      clearTimeout(id) { timers.delete(id); },
+      MutationObserver: class { observe() {} },
+      localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
+      fetch: async () => ({ ok: true, json: async () => ({ terminals: [] }) }),
+      wsConfirm: async () => { confirms++; return true; },
+      WsCards: { register() {}, list: () => liveCards },
+      WebSocket: class {
+        constructor() { this.readyState = 1; sockets.push(this); }
+        send() {}
+        close() { this.readyState = 3; this.onclose(); }
+      },
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    // Expose the shared private handlers only inside this VM, without shipping test hooks.
+    vm.runInContext(source.replace('  window.WsTerm =', '  window.__handlers = { frame, connect, retry, reconcile, closing, closeTab, removeTab, reconcileTabs, saveTabStore, add: function(c) { tabList.push(c); tabUI.ctabs = c.tabEl.parentNode; tabUI.panes = c.paneEl.parentNode; } };\n  window.WsTerm ='), ctx);
+    const h = ctx.__handlers;
+    assert.ok(h);
+    ctx.WsTerm.setup({ post: (route, body, done) => { closes++; done(true, {}); } });
+    const c = { isTab, data: { tid: 'done' }, el: element(), tabEl: element(), paneEl: element(),
+      t: { born: 0, last: 0, fails: 0, term: { options: {}, write(b) { this.output = b; }, dispose() {} }, endText: element(), end: element() },
+      close() { if (isTab) h.removeTab('done'); else { this.t.gone = true; liveCards.splice(liveCards.indexOf(this), 1); } },
+      title() {} };
+    c.el.isConnected = true; ctabs.appendChild(c.tabEl); panes.appendChild(c.paneEl);
+    if (isTab) h.add(c); else liveCards.push(c);
+    h.connect(c);
+    let ws = sockets.at(-1);
+    h.frame(c, { t: 'hello', state: 'exited' });
+    assert.equal(c.t.exited, undefined, 'hello must allow replay reconnect');
+    h.frame(c, { t: 'exit', exit_code: 7 });
+    assert.equal(c.t.exited, undefined, 'only a sequenced exit finishes replay');
+    ws.close();
+    assert.equal(timers.size, 1);
+    h.connect(c); ws = sockets.at(-1);
+    h.frame(c, { t: 'out', seq: 1, data: Buffer.from('final output').toString('base64') });
+    h.frame(c, { t: 'exit', seq: 2, exit_code: 7 });
+    const output = c.t.term.output;
+    assert.equal(c.t.end.hidden, false);
+    assert.equal(c.t.term.options.disableStdin, true);
+    h.frame(c, { t: 'closed', reaped: true });
+    ws.close(); h.retry(c); h.connect(c);
+    assert.equal(sockets.length, 2, 'no reconnect after ordered exit');
+    assert.equal(timers.size, 0, 'exit cancels pending retries');
+    h.reconcile(); await settle();
+    assert.equal(c.t.gone, undefined, 'missing exited view survives reconciliation');
+    assert.equal(c.t.term.output, output, 'scrollback emulator survives reap');
+    // Plain closed takes precedence even after ordered exit (explicit-close race).
+    h.frame(c, { t: 'closed' });
+    assert.equal(c.t.gone, true);
+    if (isTab) assert.equal(ctabs.children.length, 0, 'plain closed removes the exited tab');
+
+    // Missing views without an exit must disappear rather than retry indefinitely.
+    c.t.gone = false; c.t.disposed = false; c.t.exited = null;
+    if (!isTab) liveCards.push(c);
+    else { ctabs.appendChild(c.tabEl); panes.appendChild(c.paneEl); h.add(c); }
+    h.reconcile(); await settle();
+    assert.equal(c.t.gone, true);
+    assert.equal(confirms, 0);
+    assert.equal(closes, 0);
+  }
+});

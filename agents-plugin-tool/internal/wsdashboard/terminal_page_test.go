@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -149,5 +150,18 @@ func TestBoardCardsJoinTheTopicRail(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %q", want)
 		}
+	}
+}
+
+// Run the VM contracts in the normal focused terminal test suite as well.
+func TestTerminalLifecycleNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command(node, "--test", "testdata/terminal-lifecycle.test.cjs").CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("terminal lifecycle contracts: %v", err)
 	}
 }

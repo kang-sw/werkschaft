@@ -18,7 +18,8 @@
   // exist: the page reads its list on load and when it becomes visible
   // again, opens a card for each of this session's terminals that has none
   // (at the terminal's start time, so it stands where it stood), and drops
-  // the cards whose terminal is gone.
+  // the cards whose terminal is gone. A viewer that received ordered exit
+  // keeps its scrollback in memory until Close; reload reconciles it away.
   var doc = document, root = doc.documentElement, cards = window.WsCards;
   var script = root.getAttribute("data-term"), worktree = root.getAttribute("data-worktree") || "";
   var rid = worktree ? "host0" : root.getAttribute("data-rid");
@@ -214,7 +215,7 @@
     var s = c.t;
     clearTimeout(s.retryTimer);
     s.retryTimer = 0;
-    if (s.gone || s.ws) return;
+    if (s.gone || s.exited || s.ws) return;
     var url = (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + route("/" + encodeURIComponent(c.data.tid) + "/ws?from=" + (s.last ? s.last + 1 : 0));
     var ws;
     try { ws = new WebSocket(url); } catch (e) { retry(c); return; }
@@ -234,7 +235,7 @@
     ws.onclose = function () {
       if (s.ws !== ws) return;
       s.ws = null;
-      if (!s.gone) {
+      if (!s.gone && !s.exited) {
         if (window.wsDashboardLoginProbe) window.wsDashboardLoginProbe();
         retry(c);
       }
@@ -245,7 +246,7 @@
   // still there.
   function retry(c) {
     var s = c.t;
-    if (s.gone || s.retryTimer) return;
+    if (s.gone || s.exited || s.retryTimer) return;
     s.fails++;
     status(c);
     if (s.fails >= 2) reconcile();
@@ -257,7 +258,7 @@
       case "hello":
         s.fails = 0;
         s.live = true;
-        if (f.state === "exited") ended(c, f);
+        // hello precedes replay; only the ordered exit record ends this viewer.
         status(c);
         break;
       case "out":
@@ -273,7 +274,7 @@
         break;
       case "exit":
         if (f.seq) s.last = f.seq;
-        ended(c, f);
+        if (f.seq) ended(c, f);
         break;
       case "gap":
         // The marker in the output stands where the records went missing;
@@ -285,6 +286,7 @@
         s.gap.hidden = false;
         break;
       case "closed":
+        if (f.reaped && s.exited) break;
         gone(c);
         break;
       case "ping":
@@ -298,6 +300,8 @@
     var s = c.t;
     if (s.exited) return;
     s.exited = { code: f.exit_code, signal: f.signal };
+    clearTimeout(s.retryTimer);
+    s.retryTimer = 0;
     if (s.term) s.term.options.disableStdin = true;
     var text = f.signal != null ? wsT("js.term.exit.signal", f.signal) : f.exit_code != null ? wsT("js.term.exit.code", f.exit_code) : wsT("js.term.exit.done");
     s.endText.textContent = text;
@@ -593,14 +597,15 @@
   }
   // reconcile opens a card for each of this session's terminals that has
   // none, at its start time, and drops the cards whose terminal the daemon
-  // no longer lists. A card opened after the list was asked for stays.
+  // no longer lists, except viewers that received exit and retain scrollback.
+  // A card opened after the list was asked for stays.
   function reconcile() {
     var seq = ++listSeq;
     list(function (err, v, asked) {
       if (err || seq !== listSeq) return;
       var known = {};
       (v.terminals || []).concat(v.orphans || []).forEach(function (t) { known[t.id] = t; });
-      cards.list(KIND).forEach(function (c) { if (c.t && c.t.born < asked && !known[c.data.tid]) gone(c); });
+      cards.list(KIND).forEach(function (c) { if (c.t && c.t.born < asked && !c.t.exited && !known[c.data.tid]) gone(c); });
       if (typeof reconcileTabs === "function") reconcileTabs(known, v.terminals || [], asked);
       (v.terminals || []).forEach(function (t) { if (!cardFor(t.id) && !(typeof isTabTerm === "function" && isTabTerm(t.id))) cards.open(KIND, record(t), t.started_at || undefined); });
     });
@@ -972,7 +977,7 @@
     var liveById = {};
     terminals.forEach(function (t) { liveById[t.id] = t; });
     tabList.slice().forEach(function (tab) {
-      if (tab.t && tab.t.born < asked && !known[tab.data.tid]) removeTab(tab.data.tid);
+      if (tab.t && tab.t.born < asked && !tab.t.exited && !known[tab.data.tid]) removeTab(tab.data.tid);
     });
     var stored = loadTabStore(), pruned = [];
     stored.forEach(function (entry) {
