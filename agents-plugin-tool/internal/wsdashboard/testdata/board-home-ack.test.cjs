@@ -81,7 +81,7 @@ function returningBoard() {
         if (opt && opt.capture === false) return { scroller: scroller };
         captures++;
         var y = anchor - scroller.scrollTop;
-        return { apply: function () { corrections++; scroller.scrollTop = anchor - y; } };
+        return { apply: function () { corrections++; scroller.scrollTop = anchor - y; }, end: function () {} };
       }, init: function () {}, restore: function () {}
     } };
     function boardHome() { throw Error('return must not navigate home'); }

@@ -548,7 +548,7 @@
   function applyFrameHeights() {
     if (shHidden) { frameSizes.clear(); frameSizeFrame = 0; return; }
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "applyFrameHeights") : null;
-    var jCount = 0;
+    var jCount = 0, update = null, kept = null;
     try {
     // While overview is active or transitioning, off-preview board frames are
     // inside display:none containers and report collapsed heights; defer them
@@ -589,8 +589,9 @@
       if (f.isConnected === false) { batch.delete(f); return; }
       if (Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) >= 1) f.wbKeep = false;
     });
+    if (batch.size && typeof BoardScroll !== "undefined") update = BoardScroll.beginUpdate("frames");
     convoFrameHeights(batch);
-    var kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
+    kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
     var pinLayout = false;
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
@@ -619,9 +620,12 @@
       postTheme(f);
     });
     if (kept) kept.h.apply();
-    if (pinLayout) freePinLayout();
+    if (update) BoardScroll.applyGeometryDelta("frames", { layout: true });
+    else if (pinLayout) freePinLayout();
     jCount = batch.size;
     } finally {
+      if (kept && kept.h.end) kept.h.end();
+      if (update) BoardScroll.commitUpdate(update);
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
   }

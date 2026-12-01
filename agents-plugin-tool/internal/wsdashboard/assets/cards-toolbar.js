@@ -67,14 +67,9 @@
     toolbarFit.probing = false;
     window.addEventListener("resize", function () { fitToolbar(false); });
     if (window.ResizeObserver) {
-      // fitToolbar toggles data-toolbar-fit on toolbar itself (2-row 50px <->
-      // 1-row 34px); mutating the observed element's height synchronously
-      // during ResizeObserver delivery causes an undelivered-notification loop.
       var fitFrame = 0, fitWidth = null;
       new window.ResizeObserver(function (entries) {
         var width = entries[0].contentRect.width;
-        // Fitting changes our height, not the available width. Counts and
-        // action changes have their own invalidation; do not refit ourselves.
         if (fitWidth !== null && Math.abs(width - fitWidth) < 0.25) return;
         fitWidth = width;
         if (typeof requestAnimationFrame !== "function") { fitToolbar(false); return; }
@@ -91,7 +86,6 @@
     }
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { fitToolbar(true); });
   }
-  // The sticky root keeps the original flex footprint. Only its face changes
   // height: no scroll writer, replacement controls, or transient measuring DOM.
   var floatQueue = null;
   function floatToolbar() {
@@ -460,6 +454,8 @@
     else if (has) n.removeAttribute("data-state-filtered");
   }
   function countTopics() {
+    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("filter");
+    try {
     if (!stateUI || !galEl) return;
     var totals = {}, seen = new Set();
     filterValues.forEach(function (v) { totals[v] = 0; });
@@ -524,6 +520,7 @@
     if (!toolbarChanged && toolbarFit.width > 0 && toolbarFit.contentSig === sig) placeStatePop();
     else fitToolbar(false);
     if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+    } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("filter", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   function topicName(n) {
     return n && n.nodeType === 1 && n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic") ? n.getAttribute("data-topic") : null;
@@ -747,12 +744,10 @@
     place(p, function (n) { return n === toolbar; });
     if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
   }
-  // place puts the docked nodes into their panes, then settles the board
-  // (fixed: what the board's settle never moves): a node docked from the
-  // board moves into its pane before the board lets it go, and one undocked
-  // moves out of its pane into the board. What the gallery no longer holds
-  // goes last, so nothing the board takes is detached on its way.
+  // Place docked nodes before settling the board, retaining frame identity.
   function place(p, fixed) {
+    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("dock");
+    try {
     p.pins.forEach(releaseFreeNode);
     var built = buildGallery(p.pins);
     settle(board, p.board, fixed, new Set(p.pins));
@@ -760,5 +755,6 @@
     p.pins.concat(p.board).forEach(function (n) { var name = topicName(n); if (name !== null && topics[name]) topics[name].el = n; });
     paintGallery();
     decorate();
+    } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("dock", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
 

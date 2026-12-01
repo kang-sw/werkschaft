@@ -38,7 +38,7 @@ func TestBoardEntryFrameBridgeStaysNarrow(t *testing.T) {
 	if listener == "" {
 		t.Fatal("no source-gated frame listener")
 	}
-	runNode(t, "entry frame bridge", `
+	runNode(t, "entry frame bridge", boardFrameClientDependencies+`
 var bad = [];
 var doc = { body: { classList: { contains: function () { return false; } } } }, grid = null, tkApi = null;
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
@@ -347,7 +347,7 @@ swap("board","new-board","board-html",true);
 var prepared=function(name){return ["init:","history:","watch:","open:","times:","images:","heights:","frames:","answers:"].map(function(s){return s+name;});};
 check("board lifecycle ordering and exactly-once owner corrections",log,
   ["capture:board","capture:pins","keep:old-main","keep:old-pin","morph","sweep","band:topic","band:pin-topic"]
-  .concat(prepared("topic"),prepared("pin-topic"),["hash:board","scroll","apply:old-main","apply:old-pin","pending"]));
+  .concat(prepared("topic"),prepared("pin-topic"),["hash:board","scroll","pending","apply:old-main","apply:old-pin"]));
 check("owner captures apply before the batched numeric restore",[main.scrollTop,pins.scrollTop,outer.scrollTop],[400,500,0]);
 flushAnimationFrames();
 check("both reader owners survive numeric restoration",[main.scrollTop,pins.scrollTop,outer.scrollTop],[400,500,40]);

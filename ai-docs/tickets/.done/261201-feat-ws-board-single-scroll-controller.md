@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7f1a2071629aa6cd
 sage-review-completeness-reviewed: 7f1a2071629aa6cd
+completed: 2026-12-02
 ---
 
 # Main board single scroll controller and update-boundary stability
@@ -624,3 +625,13 @@ Verification and exit criteria:
   for every touched file and prove T0 by confirming no protocol/store/schema
   diff. Document actual commands/results and any blocker precisely in the
   phase Result; no success claim from skipped or unrun acceptance checks.
+
+### Result (65a2af0f51) - 2026-12-02
+
+Phase 2 complete: transactional updates, durable reading anchors and late resizing.
+All verification and independent audit passed; see [receipt](../../ref/261201-board-scroll-phase2-verification.md).
+
+
+## Resolution (2026-12-02)
+
+Phase 2 complete; all verification and audit passed.

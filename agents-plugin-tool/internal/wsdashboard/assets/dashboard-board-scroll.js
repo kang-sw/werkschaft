@@ -3,6 +3,8 @@
     if (!freeActive || freeSuspended || !entries || !entries.length) return;
     var col = $("bcol"), board = region("board"), list = anchorCards();
     if (!col || !board || !list.length || freeWinEnd < freeWinStart) return;
+    var controlledResize = typeof BoardScroll !== "undefined" && BoardScroll.hasReading();
+    if (controlledResize) { BoardScroll.beforeResize(); BoardScroll.applyGeometryDelta("card-resize"); }
     var viewTopY = col.scrollTop + anchorSized.padTop + anchorRailInset(col);
     var anchor = freeFindTopVisibleIdx(list, col, viewTopY);
     var mutated = false;
@@ -41,7 +43,7 @@
         }
       }
     }
-    if (!mutated) return;
+    if (!mutated) { if (controlledResize) BoardScroll.syncGeometry(); return; }
     if (freeWinStart === 0) {
       var y0 = freePos.get(list[0]);
       if (y0 !== undefined) {
@@ -90,8 +92,8 @@
       }
     }
     // Pinned: compensate now, in this callback, so no frame paints the unshifted card.
-    freePinSync();
-    freePinLayout();
+    if (controlledResize) BoardScroll.syncGeometry();
+    else { freePinSync(); freePinLayout(); }
   }
   function freeFlushScrolledOutHeld() {
     if (typeof boardPending === "undefined" || !Object.keys(boardPending).length) return;
@@ -160,6 +162,7 @@
     freeIdleTimer = 0;
     // Momentum pauses look idle: wait for the gesture to settle, then flush.
     if (typeof boardGestureHold === "function" && boardGestureHold("idle", freeIdleRecenter)) return;
+    if (typeof BoardScroll !== "undefined") BoardScroll.beforeResize();
     try {
       if (!freeActive || freeSuspended) return;
       if (typeof dialScrubbing !== "undefined" && dialScrubbing) return;

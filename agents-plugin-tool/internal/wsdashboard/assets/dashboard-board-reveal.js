@@ -29,10 +29,13 @@
   function boardRevealNow() {
     var col = $("bcol");
     if (boardRevealHidden() || !col || !window.WsBoardAnchor) return;
+    var update = typeof BoardScroll !== "undefined" ? BoardScroll.beginUpdate("reveal") : null;
+    try {
     if (typeof freeHeightCache !== "undefined") freeHeightCache._skippedHidden = false;
     boardRevealRemeasure(col);
     window.WsBoardAnchor.settle();
     boardRevealWake();
+    } finally { if (update) BoardScroll.commitUpdate(update); }
   }
   // boardRevealWake is the show's IO-independent backstop: pauseDocFrames(false)
   // runs before this pass settles, and a band edge missed across a hide/show

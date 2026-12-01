@@ -85,6 +85,8 @@
   }
   window.addEventListener("resize", function () { sizeSheet(maxed); });
   function maximize(c, floating) {
+    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("maximize");
+    try {
     if (c && window.WsOverview && window.WsOverview.holding()) { window.WsOverview.after(function () { maximize(c, floating); }); return; }
     var floatOn = !!(floating && c instanceof Card && c.kind === "explorer");
     if (maxed === c) {
@@ -170,6 +172,7 @@
     sizeSheet(c);
     c.sized();
     c.minBtn.focus();
+    } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("maximize", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   // A board node drawn large is the whiteboard's own (cards.js never
   // builds it), and a board update may bring it anew, so its sheet names
@@ -203,6 +206,8 @@
     doc.documentElement.setAttribute("data-board-max", galEl && el && galEl.contains(el) ? "gal" : "");
   }
   function grow(t) {
+    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("sheet");
+    try {
     var n = sheetNode(t);
     if (t.el && t.el !== n) shrinkNode(t);
     t.el = n;
@@ -237,6 +242,7 @@
     }
     n.setAttribute("data-max", "");
     sizeSheetFrames(n, true);
+    } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("sheet", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   function sizeSheetFrames(n, maximized) {
     n.querySelectorAll("iframe.doc-frame").forEach(function (f) {
@@ -257,6 +263,8 @@
   // shrink draws t's node in its place again and returns its maximize
   // button, the focus's way back.
   function shrink(t) {
+    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("sheet-restore");
+    try {
     var n = t.el && t.el.isConnected ? t.el : null;
     if (t.el) shrinkNode(t);
     var skipFreeCol = t.topic && typeof t.freeOffset === "number" && isFinite(t.freeOffset)
@@ -269,6 +277,7 @@
       else s[0].scrollTop = s[1];
     });
     return n ? sheetBtn(n, "d-max") : null;
+    } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("sheet-restore", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   // follow draws a large board node large again after a board update: on
   // its new node, or, with the node gone, nothing is large any more. A

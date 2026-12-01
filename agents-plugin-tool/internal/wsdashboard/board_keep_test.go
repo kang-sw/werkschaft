@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// The board swap captures only inner scrollers (docked panes and the current
-// card), applies them once after the morph, then settles the card anchor; it
-// never numerically restores an owned scroller.
+// The board swap captures before mutation, prepares inner scrollers and card
+// layout, then closes its owner handles once after pending state publication.
+// Generic numeric restoration never writes an owned scroller.
 func TestBoardKeepWiring(t *testing.T) {
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
@@ -17,16 +17,20 @@ func TestBoardKeepWiring(t *testing.T) {
 	js := string(data)
 	swap := dashboardFuncs(t, "swap")
 	order := []string{
+		"boardUpdate = BoardScroll.beginUpdate(\"board\");",
 		"html = boardStageInput(boardLatest.html || html);",
 		"var anchored = board ? anchorCards() : null;",
-		"var kept = board ? boardKeep() : null",
+		"kept = board ? boardKeep() : null",
 		"ins = morphBoard(el, html, boardPrev);",
 		"window.wbHistory.sweep();",
 		"window.wbHistory.restore(n, history);",
 		"watchBoard(n);",
 		"restoreScroll(scroll);",
-		"if (kept) kept.h.apply();",
 		"anchorSettle(anchored);",
+		"boardRecordPending(); boardPendingBadge(); boardHoldIndicators();",
+		"if (kept) kept.h.apply();",
+		"if (kept && kept.h.end) kept.h.end();",
+		"if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);",
 	}
 	at := 0
 	for _, s := range order {

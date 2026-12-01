@@ -242,7 +242,7 @@
       if (!exempt && !desc.collapsed && !defer && node.nodeType === 1 && node.hasAttribute &&
           node.hasAttribute("data-topic") && !node.hasAttribute("data-wb-virtual") &&
           node.querySelector && node.querySelector(":scope > .tophead") && topicKey(node) !== null) {
-        snap = typeof virtualCaptureForCollapse === "function"
+        snap = opts.snapshots && opts.snapshots.has(node) ? opts.snapshots.get(node) : typeof virtualCaptureForCollapse === "function"
           ? virtualCaptureForCollapse(node, cold)
           : {
               scrollTop: cold ? 0 : (node.scrollTop || 0),
@@ -306,7 +306,7 @@
     freeStageWant = stageH;
     var priorH = parseFloat(board.style.minHeight) || 0;
     // Keep the browser from clamping scrollTop while a wheel gesture is active.
-    keepRunway = keepRunway || (typeof BoardScroll !== "undefined" && BoardScroll.blocked());
+    keepRunway = keepRunway || (typeof BoardScroll !== "undefined" && (BoardScroll.blocked() || BoardScroll.transaction()));
     freeStagePending = keepRunway && stageH < priorH;
     if (freeStagePending) return priorH;
     if (typeof BoardScroll !== "undefined") BoardScroll.bounds(stageH - anchorSized.h);
@@ -316,6 +316,7 @@
     return stageH;
   }
   function freeShiftScroll(col, delta, knownTop) {
+    if (typeof BoardScroll !== "undefined" && BoardScroll.projectShift(delta)) return;
     var top = typeof knownTop === "number" ? knownTop : typeof anchorPhased !== "undefined" && anchorPhased ? anchorBootScrollTop : col.scrollTop;
     var atJump = freeJump && !freeJump.moving && Math.abs(top - freeJump.top) <= 1;
     var next = Math.max(0, top + delta);
@@ -403,6 +404,7 @@
       if (moving) freeScheduleIdle(col);
       else freeStartPinWindow();
     }
+    if (!phased && !moving && typeof BoardScroll !== "undefined") BoardScroll.remember(pin && pin.node);
   }
   function freeLandTarget(node, top, smooth, offset, recheck) {
     var col = $("bcol"), card = freeActive && anchorOwner(node);
@@ -413,6 +415,10 @@
     return true;
   }
   function freePinLayout() {
+    if (typeof BoardScroll !== "undefined" && BoardScroll.hasReading()) {
+      if (!BoardScroll.applying()) BoardScroll.applyGeometryDelta("pin", { layout: true });
+      return;
+    }
     var p = freePinned();
     if (!p) return;
     p.dirty = true;
@@ -437,6 +443,7 @@
   // freePinSync applies the pin's offset compensation immediately (the rAF in
   // freePinLayout stays as the settle pass) unless the reader's gesture owns scrollTop.
   function freePinSync() {
+    if (typeof BoardScroll !== "undefined" && BoardScroll.hasReading()) { BoardScroll.syncGeometry(); return; }
     var p = freePinned();
     if (!p || p.recheck || (freeJump && freeJump.moving) || !freeJump) return;
     if (typeof boardGestureActive === "function" && boardGestureActive()) return;
@@ -450,6 +457,7 @@
   }
   function freeLayout(opts) {
     opts = opts || {};
+    if (!opts.scrollTick && typeof BoardScroll !== "undefined") BoardScroll.beforeLayout();
     freeLastShift = 0;
     var col = $("bcol"), board = region("board");
     var list = opts.list || anchorCards();
@@ -561,8 +569,11 @@
         offNodes.push(dn);
       });
     }
+    // Preparation may expose the maximum possible window before final
+    // heights choose a smaller one. Re-park all departures, including widgets.
+    if (opts.preparedDepartures) offNodes = Array.from(new Set(offNodes.concat(opts.preparedDepartures)));
     if (offNodes.length) {
-      freeApplyOffWindow(offNodes, scrubbing, { cold: !wasActive, deferCheck: hysteresisCheck });
+      freeApplyOffWindow(offNodes, scrubbing, { cold: !wasActive, deferCheck: hysteresisCheck, snapshots: opts.collapseSnapshots });
     }
 
     // Keep WsBoardVirtual's near set aligned with the active free-canvas window.
@@ -656,5 +667,6 @@
         else freeUpdateMoreAndStage(board, list, end, ys[end], heights[end], false);
       }
     } else freePinLayout();
+    if (typeof BoardScroll !== "undefined" && !anchorPhased && !opts.scrollTick && !opts.jump && !BoardScroll.transaction()) BoardScroll.remember();
     return true;
   }
