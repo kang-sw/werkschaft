@@ -511,7 +511,17 @@
       }
     },
     "261130-refactor-drop-ws-plugin-unify-wsflow": {
-      "registered_at": "2026-11-30T06:42:08Z"
+      "registered_at": "2026-11-30T06:42:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "track/0.55",
+        "phase": "active",
+        "touched_at": "2026-12-01T03:07:08Z",
+        "impl": {
+          "branch": "impl/track/0.55/tag-clay-finch"
+        }
+      }
     },
     "261130-research-codex-worker-supervisor-vaccine": {
       "registered_at": "2026-11-30T07:12:28Z"
