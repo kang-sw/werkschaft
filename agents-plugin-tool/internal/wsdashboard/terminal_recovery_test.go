@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // These POSIX acceptance tests check the process itself, independently of the
@@ -34,19 +36,15 @@ func terminalDescriptor(t *testing.T, dir, id string) wsholder.Descriptor {
 
 func terminalGone(t *testing.T, dir string, d wsholder.Descriptor, start time.Time) {
 	t.Helper()
-	deadline := start.Add(5 * time.Second)
-	for {
+	wstestutil.Wait(t, "holder cleanup", func() (bool, string) {
 		_, err := os.Stat(filepath.Join(dir, d.ID))
 		alive := terminalPIDAlive(d.PID)
 		if !alive && os.IsNotExist(err) {
 			t.Logf("holder %s PID %d gone and directory deleted after %s (bound 5s)", d.ID, d.PID, time.Since(start))
-			return
+			return true, "holder gone and directory deleted"
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cleanup exceeded 5s: pid=%d alive=%v directory error=%v", d.PID, alive, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false, fmt.Sprintf("pid alive=%v directory error=%v", alive, err)
+	})
 }
 
 func terminalInput(t *testing.T, m *wsholder.Manager, id, line string) {

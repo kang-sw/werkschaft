@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Opt-in supporting measurements: the overlay script instruments actual direct
@@ -60,6 +61,8 @@ func TestTerminalLifecycleMeasurement(t *testing.T) {
 				termWait(t, "visible exit", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.exit != nil })
 				visible = time.Since(start)
 				if prior {
+					// The pre-reap baseline intentionally observes holder retention for 350ms.
+					// testwait:allow opt-in pre-reap retention observation window
 					time.Sleep(350 * time.Millisecond)
 				} else {
 					termWait(t, "exit cleanup", func() bool { _, err := os.Stat(filepath.Join(dir, info.ID)); return os.IsNotExist(err) })
@@ -147,10 +150,12 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 	done := make(chan outcome, 1)
 	begin := time.Now()
 	go func() { i, e := create(); done <- outcome{i, e, time.Since(begin)} }()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 100*time.Millisecond)))
+	defer timer.Stop()
 	select {
 	case got := <-done:
 		t.Fatalf("create passed opMu while reap callback held it: %+v", got)
-	case <-time.After(100 * time.Millisecond):
+	case <-timer.C:
 	}
 	blocked := time.Since(begin)
 	close(release)
@@ -207,14 +212,8 @@ func TestTerminalLifecycleNaturalReapContention(t *testing.T) {
 	if err := m.Client(info.ID).Input([]byte("exit 0\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-h.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("background reap did not enter Stop")
-	}
-	// Let the real Stop send its protocol request and wait for the process.
+	wstestutil.WaitSignal(t, "background reap entered Stop", h.entered)
 	// The completion channel proves shutdown was still underway at launch.
-	time.Sleep(10 * time.Millisecond)
 	select {
 	case elapsed := <-h.finished:
 		t.Fatalf("holder shutdown finished before contention measurement: %s", elapsed)
