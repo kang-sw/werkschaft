@@ -56,21 +56,36 @@ function harness(idle: boolean) {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   }
+  function restore() {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+    saved.clear();
+  }
   let idleNow = idle;
-  const stage = mount({
-    bay: bay as never, canvas: canvas as never, fallback() {}, isIdle: () => idleNow, activity() {},
-  }, "meadow");
-  stage.bind(list as never);
-  const passes = uniformCalls;
-  assert.ok(passes > 0, "bind draws the first frame");
+  let stage: ReturnType<typeof mount>;
+  let passes = 0;
+  try {
+    stage = mount({
+      bay: bay as never, canvas: canvas as never, fallback() {}, isIdle: () => idleNow, activity() {},
+    }, "meadow");
+    stage.bind(list as never);
+    passes = uniformCalls;
+    assert.ok(passes > 0, "bind draws the first frame");
+  } catch (error) {
+    restore();
+    throw error;
+  }
   function advance(milliseconds: number) {
     const end = now + milliseconds;
     for (;;) {
       const next = [...tasks].sort((a, b) => a[1].at - b[1].at)[0];
       if (!next || next[1].at > end) break;
-      tasks.delete(next[0]); frames.delete(next[0]); now = next[1].at; next[1].run();
+      // A task overdue after a stall fires at the stalled time; the clock never runs backward.
+      tasks.delete(next[0]); frames.delete(next[0]); now = Math.max(now, next[1].at); next[1].run();
     }
-    now = end;
+    now = Math.max(now, end);
   }
   return {
     advance,
@@ -92,11 +107,7 @@ function harness(idle: boolean) {
     },
     stall(milliseconds: number) { now += milliseconds; },
     dispose() {
-      stage.dispose();
-      for (const [name, descriptor] of saved) {
-        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-        else delete (globalThis as Record<string, unknown>)[name];
-      }
+      try { stage.dispose(); } finally { restore(); }
     },
   };
 }
@@ -132,13 +143,14 @@ test("stage window clamps frame dt across a long stall", (t) => {
   t.after(h.dispose);
   h.advance(500);
   h.stall(5000);
-  h.waitForFrame();
-  const count = h.frameTimes().length;
-  h.advance(100);
+  const before = h.draws();
+  // The overdue frame fires at the stalled timestamp; the clock never moves backward.
+  h.advance(17);
+  assert.equal(h.draws() - before, 1, "one draw for the stalled frame, no catch-up burst");
   const times = h.frameTimes();
-  assert.ok(times.length > count, "a frame drew after the stall");
-  for (let i = 1; i < times.length; i++) {
-    const dt = times[i]! - times[i - 1]!;
-    assert.ok(dt >= 0 && dt <= 0.2 + 1e-9, `dt ${dt}`);
-  }
+  const dts = times.slice(1).map((time, i) => time - times[i]!);
+  assert.ok(dts.every(dt => dt >= 0 && dt <= 0.2 + 1e-9), `dts ${dts}`);
+  assert.ok(Math.abs(dts[dts.length - 1]! - 0.2) < 1e-9, `stall dt clamped to 0.2, got ${dts[dts.length - 1]}`);
+  h.advance(1000);
+  assert.ok(h.draws() - before >= 29, "cadence resumes after the stall");
 });
