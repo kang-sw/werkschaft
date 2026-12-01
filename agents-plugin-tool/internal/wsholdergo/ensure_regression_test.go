@@ -149,8 +149,8 @@ func TestManagerEmptyDrainingRelaunches(t *testing.T) {
 	}
 }
 
-// The owner may outlive its listener/record during retirement, or be another
-// Ensure briefly waiting on the crashed holder. Neither is a permanent error.
+// A missing record can mean retirement. A retained record with a refused
+// listener gets bounded socket retries and preserves the dial error.
 func TestEnsureBusyOwnerRetriesRetiringEndpoint(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing-record=%t", missing), func(t *testing.T) {
@@ -183,8 +183,8 @@ func TestEnsureBusyOwnerRetriesRetiringEndpoint(t *testing.T) {
 			if c != nil {
 				c.Close()
 			}
-			if c != nil || !wait || err != nil {
-				t.Fatalf("retirement must wait: client=%v wait=%t err=%v", c != nil, wait, err)
+			if c != nil || (missing && (!wait || err != nil)) || (!missing && (wait || !connectionRefused(err))) {
+				t.Fatalf("retirement outcome: client=%v wait=%t err=%v", c != nil, wait, err)
 			}
 		})
 	}

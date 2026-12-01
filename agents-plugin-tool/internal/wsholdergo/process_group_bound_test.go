@@ -1,4 +1,4 @@
-//go:build linux
+//go:build !windows
 
 package wsholdergo
 
@@ -31,7 +31,7 @@ func (p *boundedGroupProcess) Close() error {
 	})
 }
 
-func TestLinuxBoundedReapPublishesCleanupPending(t *testing.T) {
+func TestUnixBoundedReapPublishesCleanupPending(t *testing.T) {
 	clock := newClock()
 	p := &boundedGroupProcess{fakeProcess: newProcess(), clock: clock, entered: make(chan struct{})}
 	var release sync.Once
@@ -46,7 +46,7 @@ func TestLinuxBoundedReapPublishesCleanupPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.finish()
-	wstestutil.WaitSignal(t, "Linux group cleanup entered", p.entered)
+	wstestutil.WaitSignal(t, "Unix group cleanup entered", p.entered)
 	wstestutil.Wait(t, "group poll armed", func() (bool, string) {
 		return clock.count() == 1, fmt.Sprintf("timers=%d", clock.count())
 	})
@@ -65,7 +65,7 @@ func TestLinuxBoundedReapPublishesCleanupPending(t *testing.T) {
 	waitState(t, s, spec.ChildID, "exited")
 }
 
-func TestLinuxReapProbeOutcomes(t *testing.T) {
+func TestUnixReapProbeOutcomes(t *testing.T) {
 	for _, want := range []error{syscall.ESRCH, syscall.EPERM} {
 		clock := newClock()
 		err := reapGroupWithClock(42, clock, func(pgid int, sig syscall.Signal) error {

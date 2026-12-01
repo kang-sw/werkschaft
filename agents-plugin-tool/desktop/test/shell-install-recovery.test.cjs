@@ -28,6 +28,7 @@ function recovery(updater, runtime) {
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8') +
     '\nupdater = testUpdater; runtime = testRuntime; updater.waitForConnection = waitForConnection;' +
+    "\nupdater.on('install-settled', resumeRecovery);" +
     '\nglobalThis.testRecover = recover;', ctx, { filename: file });
   return ctx.testRecover;
 }
@@ -63,9 +64,11 @@ test('recovery stays suppressed throughout pre-drain and install, and resumes af
     assert.equal(quits, fails ? 0 : 1);
     if (fails) {
       assert.match(result, /Could not install/);
-      await recover();
-      assert.equal(recoveries, 1);
-    } else assert.equal(result, null);
+      assert.equal(recoveries, 1, 'suppressed watcher loss is replayed automatically');
+    } else {
+      assert.equal(result, null);
+      assert.equal(recoveries, 0, 'a successful install quits without recovery');
+    }
   }
 });
 
@@ -107,4 +110,47 @@ test('draft cancellation and failed staged verification leave recovery enabled',
     assert.equal(updater.installing, false);
     assert.equal(updater.closing, false);
   }
+});
+
+test('failed install after pre-drain reconnects even before the watcher reports loss', async () => {
+  const events = [], reconnected = gate();
+  const updater = new ShellUpdater({ paths: {}, discoverDaemon: async () => ({
+    version: '1.0.0', shutdown: async () => events.push('shutdown'),
+    waitStopped: async () => events.push('stopped'),
+  }) });
+  updater.stagedBytes = async () => Buffer.alloc(0);
+  updater.installPackage = async () => { events.push('install'); throw new Error('cancelled installer'); };
+  recovery(updater, { recover: async () => {
+    assert.equal(updater.installing, false);
+    events.push('recover');
+    reconnected.resolve();
+    return { url: 'http://127.0.0.1:1234/' };
+  } });
+  assert.match(await updater.install({ version: '1.1.0' }, 'page'), /Could not install/);
+  await reconnected.promise;
+  assert.deepEqual(events, ['shutdown', 'stopped', 'install', 'recover']);
+});
+
+test('a loss suppressed during staged verification is replayed when verification fails', async () => {
+  const verifying = gate(), fail = gate();
+  let recoveries = 0;
+  const updater = new ShellUpdater({ paths: {} });
+  updater.stagedBytes = async () => {
+    verifying.resolve();
+    await fail.promise;
+    throw new Error('verification failed');
+  };
+  updater.preDrainDaemon = async () => assert.fail('verification failed before draining');
+  const recover = recovery(updater, { recover: async () => {
+    assert.equal(updater.installing, false);
+    recoveries++;
+    return { url: 'http://127.0.0.1:1234/' };
+  } });
+  const applying = updater.install({ version: '1.1.0' }, 'page');
+  await verifying.promise;
+  await recover();
+  assert.equal(recoveries, 0);
+  fail.resolve();
+  assert.match(await applying, /Could not install/);
+  assert.equal(recoveries, 1, 'the one-shot loss needs no subsequent watcher event');
 });

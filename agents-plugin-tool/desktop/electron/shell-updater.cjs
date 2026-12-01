@@ -352,19 +352,23 @@ class ShellUpdater extends EventEmitter {
         message = 'Could not save the dashboard draft. Send or discard it, then try again.';
       } else {
         this.installing = true;
+        let drainAttempted = false, applied = false;
         try {
           await this.waitForConnection();
           const bytes = await this.stagedBytes(offer);
+          drainAttempted = true;
           await this.preDrainDaemon(offer.version);
           const restart = await this.installPackage(offer, bytes);
           restart();
           this.quit();
+          applied = true;
           return null;
         } catch (error) {
           this.log(`Shell update install failed: ${error.message}`);
           message = 'Could not install the shell update. Retry or reinstall Werkschaft.';
         } finally {
           this.installing = false;
+          this.emit('install-settled', { failed: !applied, drainAttempted });
         }
       }
     }

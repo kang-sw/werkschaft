@@ -76,6 +76,7 @@ test('refuses escaping, absolute, foreign top-level, special and through-link en
     fifo: [{ name: 'Werkschaft.app/pipe', type: 'fifo' }],
     'hardlink outside': [{ name: 'Werkschaft.app/h', type: 'hardlink', linkname: '../etc/passwd' }],
     backslash: [{ name: 'Werkschaft.app\\..\\evil', data: 'x' }],
+    'backslash symlink target': [{ name: 'Werkschaft.app/link', type: 'symlink', linkname: 'Contents\\..\\..\\evil' }],
     empty: [],
   };
   for (const [label, entries] of Object.entries(cases)) {
