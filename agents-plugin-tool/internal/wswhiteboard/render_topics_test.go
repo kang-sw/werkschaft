@@ -25,7 +25,7 @@ func TestTopicUnitsUnfamiliarLayoutFallsBack(t *testing.T) {
 func TestTopicUnitsMatchFullRender(t *testing.T) {
 	st := streamFixture()
 	// Include a capped topic, cross-topic item/panel links, and a body frame.
-	mustApply(t, st, `<wb:topic name="units"><wb:body>Body {{1}} and {{p1}}.</wb:body><wb:log>Latest log</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="units"><wb:body>Body <ws:wref q="1"/> and <ws:wref p="1"/>.</wb:body><wb:log>Latest log</wb:log></wb:topic>`)
 	view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "fixture"})
 	if len(view.Topics) < 2 {
 		t.Fatal("fixture needs topics")
@@ -90,14 +90,13 @@ func TestTopicUnitsMatchFullRender(t *testing.T) {
 		if again != regions || renders != before {
 			t.Fatal("unchanged view rendered topics or lost output")
 		}
-		// A reference's known/on-page state is shared render input, not part
-		// of the authored topic itself. A cache must never keep its old link.
-		view.Stored[99999] = !view.Stored[99999]
+		// Unrelated target membership does not invalidate rendered topics.
+		view.References["q:99999"] = Reference{Kind: "q", ID: "99999", Resolved: true}
 		if _, _, err := RenderRegionsWithTopics(view, reuse); err != nil {
 			t.Fatal(err)
 		}
-		if renders == before {
-			t.Fatal("reference membership did not invalidate topics")
+		if renders != before {
+			t.Fatal("unrelated reference membership invalidated topics")
 		}
 	}
 }

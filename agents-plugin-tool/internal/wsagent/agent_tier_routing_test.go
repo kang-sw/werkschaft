@@ -350,10 +350,38 @@ func shippedRoutingHarness(t *testing.T) (*harness, []wsrsrc.PlaybookTierRole) {
 func TestShippedPlaybookRecommendationsSpawnWithAndWithoutAMapping(t *testing.T) {
 	h, declared := shippedRoutingHarness(t)
 	lead := h.leadCaller()
+	// A role-free tier binds the same however the role nodes map, so each
+	// launches once: every spawn stays an awake child of the one lead,
+	// within its spawn width cap.
+	bareSeen := map[string]spawnBinding{}
+	bare := func(tier string) spawnBinding {
+		if b, ok := bareSeen[tier]; ok {
+			return b
+		}
+		b := h.spawnBinding(lead, tier)
+		bareSeen[tier] = b
+		return b
+	}
+	// A role whose packaged parent pins a harness (the worker supervisor's
+	// internal stage roles) launches that pinned target, mapped or not.
+	pinned := func(d wsrsrc.PlaybookTierRole) (spawnBinding, bool) {
+		if !strings.Contains(d.Parent, ".") {
+			return spawnBinding{}, false
+		}
+		_, size, _ := strings.Cut(d.Parent, ".")
+		b := bare(d.Parent)
+		return spawnBinding{b.Backend, b.Model, b.Effort, size}, true
+	}
 	for _, d := range declared {
 		rec := d.Role + ":" + d.Size
-		if got, bare := h.spawnBinding(lead, rec), h.spawnBinding(lead, d.Size); got != bare {
-			t.Fatalf("%s = %+v, bare %s = %+v", rec, got, d.Size, bare)
+		if want, ok := pinned(d); ok {
+			if got := h.spawnBinding(lead, rec); got != want {
+				t.Fatalf("%s = %+v, pinned %s = %+v", rec, got, d.Parent, want)
+			}
+			continue
+		}
+		if got, want := h.spawnBinding(lead, rec), bare(d.Size); got != want {
+			t.Fatalf("%s = %+v, bare %s = %+v", rec, got, d.Size, want)
 		}
 	}
 
@@ -362,12 +390,15 @@ func TestShippedPlaybookRecommendationsSpawnWithAndWithoutAMapping(t *testing.T)
 		"explore":{"*":"claude.*"},
 		"ticket-worker-elevated":{"*":"claude.small"}
 	}}`)
-	codex := func(size string) spawnBinding { return h.spawnBinding(lead, "codex."+size) }
-	claude := func(size string) spawnBinding { return h.spawnBinding(lead, "claude."+size) }
+	codex := func(size string) spawnBinding { return bare("codex." + size) }
+	claude := func(size string) spawnBinding { return bare("claude." + size) }
 	for _, d := range declared {
 		got := h.spawnBinding(lead, d.Role+":"+d.Size)
 		var want spawnBinding
+		pinnedWant, isPinned := pinned(d)
 		switch {
+		case isPinned:
+			want = pinnedWant
 		case d.Role == "ticket-worker-elevated":
 			want = spawnBinding{claude("small").Backend, claude("small").Model, claude("small").Effort, "small"}
 		case strings.HasPrefix(d.Parent, "review:"):
@@ -375,7 +406,7 @@ func TestShippedPlaybookRecommendationsSpawnWithAndWithoutAMapping(t *testing.T)
 		case strings.HasPrefix(d.Parent, "explore:"):
 			want = claude(d.Size)
 		default:
-			want = h.spawnBinding(lead, d.Size)
+			want = bare(d.Size)
 		}
 		if got != want {
 			t.Fatalf("mapped %s:%s = %+v, want %+v", d.Role, d.Size, got, want)

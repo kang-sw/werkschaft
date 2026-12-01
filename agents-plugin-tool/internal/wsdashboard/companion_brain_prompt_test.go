@@ -190,3 +190,66 @@ func TestCompanionBrainHeadDescribesOptionalPuppeteer(t *testing.T) {
 		t.Fatal("changing the Puppeteer setting changed the Brain head")
 	}
 }
+
+func TestCompanionBrainPromptInteractiveGuideTour(t *testing.T) {
+	sheet := CharacteristicSheet{Name: "Aria"}
+	for name, prompt := range map[string]string{
+		"head":   BuildCompanionBrainPromptHead(sheet, "en"),
+		"system": BuildCompanionBrainSystemPrompt(sheet, "en", ""),
+	} {
+		for _, want := range []string{
+			"`daemon.tabs`",
+			"`daemon.dom`",
+			"`daemon.ui`",
+			"`navigate`",
+			"`open_settings`",
+			"`select_panel`",
+			"guest-session non-interference rule",
+			"`daemon.highlight`",
+			"`next_prep_message`",
+			"`clear` or `clear_all`",
+			"`daemon.monitor`",
+			"`guide_step`",
+			"`guide_finished`",
+			"`highlight_clicked`",
+			`daemon.monitor(action="stop")`,
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s prompt missing guide-tour guidance %q", name, want)
+			}
+		}
+		for _, bad := range []string{
+			"laptop posture",
+			"holding the phone",
+			"delegate_work",
+			"click_ref",
+			"fill_ref",
+		} {
+			if strings.Contains(prompt, bad) {
+				t.Errorf("%s prompt retained legacy Body or forbidden UI token %q", name, bad)
+			}
+		}
+		guidelinesAt := strings.Index(prompt, "Companion Brain guidelines:")
+		guideAt := strings.Index(prompt, "Interactive dashboard guide tours:")
+		identityAt := strings.Index(prompt, "Global companion identity:")
+		if guidelinesAt < 0 || guideAt <= guidelinesAt || identityAt <= guideAt {
+			t.Errorf("%s prompt placed guide-tour guidance out of order (guidelines=%d guide=%d identity=%d)", name, guidelinesAt, guideAt, identityAt)
+		}
+	}
+
+	body := BuildCompanionBodyLaunchPrompt(sheet, "en")
+	for _, absent := range []string{
+		"Interactive guide",
+		"Interactive dashboard guide tours",
+		"daemon.tabs",
+		"daemon.dom",
+		"daemon.highlight",
+		"daemon.monitor",
+		"guide_step",
+		"guide_finished",
+	} {
+		if strings.Contains(body, absent) {
+			t.Errorf("legacy Body launch prompt must no longer embed %q", absent)
+		}
+	}
+}

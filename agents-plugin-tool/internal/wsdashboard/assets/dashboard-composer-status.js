@@ -119,6 +119,11 @@
   // project from it without moving tree nodes, preserving disclosure state.
   var agpop = $("agpop"), agpin = $("agpin"), agisland = $("agisland"), agcompact = $("agcompact"), agidle = $("agidle"), agloading = $("agloading");
   var AGPIN_KEY = "ws.dashboard.agpop.pin", agFull = {}, agRunning = 0, agSeen = false, agDismissed = false;
+  // The expanded panel hangs below the strip at a user width (--agp-w, kept
+  // per browser), dragged from its left edge within AGW_MIN..AGW_MAX.
+  var AGW_KEY = "ws.dashboard.agpop.width", AGW_MIN = 480, AGW_MAX = 680, agCopied = {};
+  function agClampW(w) { return Math.max(AGW_MIN, Math.min(AGW_MAX, Math.round(w))); }
+  function agSetW(w) { if (agisland && agisland.style && agisland.style.setProperty) agisland.style.setProperty("--agp-w", w + "px"); }
   function ensureAgLoading() {
     if (agloading && (!agisland || agloading.parentNode === agisland)) return agloading;
     if (!agisland) return null;
@@ -143,11 +148,9 @@
     if (agisland.style.removeProperty) {
       agisland.style.removeProperty("--ag-cw");
       agisland.style.removeProperty("--ag-ch");
-      agisland.style.removeProperty("--ag-fw");
     } else {
       delete agisland.style["--ag-cw"];
       delete agisland.style["--ag-ch"];
-      delete agisland.style["--ag-fw"];
     }
   }
   function agClearLoading() {
@@ -178,9 +181,12 @@
     if (!agisland) return;
     var mode = agisland.getAttribute("data-mode");
     if (mode === "loading") return;
+    // The full panel sizes itself in CSS (agFullBox), so nothing it observes
+    // needs a measure.
+    if (mode === "full") return;
     var hit = entries.some(function (e) {
       var t = e.target;
-      return t === $("convo") || (mode === "full" && t === agpop) || (mode === "compact" && t !== agpop);
+      return t === $("convo") || mode === "compact";
     });
     if (!hit) return;
     agDone = ""; agBox = undefined;
@@ -189,7 +195,7 @@
   function agWatch() {
     if (!agRO) return;
     [agcompact && agcompact.querySelector && agcompact.querySelector(".hud-canvas"),
-      agcompact && agcompact.querySelector && agcompact.querySelector(".hud-tree-scroll"), agpop, $("convo")].forEach(function (el) {
+      agcompact && agcompact.querySelector && agcompact.querySelector(".hud-tree-scroll"), $("convo")].forEach(function (el) {
       if (el && agWatched.indexOf(el) < 0) { agWatched.push(el); agRO.observe(el); }
     });
   }
@@ -197,6 +203,7 @@
     if (!agisland || agisland.hidden) return;
     var mode = agisland.getAttribute("data-mode");
     if (mode === "loading") return;
+    if (mode === "full") { agFullBox(); return; }
     if (typeof swapBoot !== "undefined" && swapBoot) {
       agWatch();
       // The new session replaces the loading island: measure at its final
@@ -204,7 +211,7 @@
       if (mode !== "compact") {
         if (agBootTransition === null) agBootTransition = agisland.style.transition || "";
         agisland.style.transition = "none";
-        agisland.style.width = mode === "full" ? "500px" : "100%";
+        agisland.style.width = "100%";
         agisland.style.height = "auto";
       }
       if (!agBootQueued) {
@@ -236,6 +243,16 @@
     if (agSig(mode) !== agDone) agMeasure();
   }
   function agSig(mode) { return mode + "|" + (mode === "idle" && agidle ? agidle.textContent : ""); }
+  // agFullBox drops the pixel box the other views animate through: the full
+  // island is a CSS column (the strip, then the panel at --agp-w) that
+  // stretches down the conversation cell, so it neither reads layout nor
+  // writes per update.
+  function agFullBox() {
+    agBox = undefined;
+    agDone = "";
+    if (agisland.style.width) agisland.style.width = "";
+    if (agisland.style.height) agisland.style.height = "";
+  }
   // agMeasure reads the island's sizes in one pass, before any write, and
   // applies them. It forces layout, so it runs from the observer callback
   // (clean layout) or, without a ResizeObserver, from every update.
@@ -248,8 +265,8 @@
   function agMeasure(phased) {
     if (!agisland || agisland.hidden) return;
     var mode = agisland.getAttribute("data-mode");
-    if (mode === "loading") return;
-    var view = mode === "full" ? agpop : mode === "compact" ? agcompact : agidle;
+    if (mode === "loading" || mode === "full") return;
+    var view = mode === "compact" ? agcompact : agidle;
     if (agisland.getClientRects && !agisland.getClientRects().length) {
       if (mode === "compact") agBox = { hidden: true }; else agDone = agSig(mode);
       return;
@@ -279,11 +296,9 @@
     // so both dimensions can transition even during a streaming update.
     agDone = agSig(mode);
     if (phased) {
-      var finalWidth = agisland.offsetWidth;
-      if (mode === "idle") finalWidth = Math.min(finalWidth, view.offsetWidth);
+      var finalWidth = Math.min(agisland.offsetWidth, view.offsetWidth);
       var finalHeight = view.offsetHeight;
       wsWritePhase(function () {
-        if (mode === "full") agisland.style.setProperty("--ag-fw", finalWidth + "px");
         agisland.style.width = finalWidth + "px";
         agisland.style.height = finalHeight + "px";
       });
@@ -291,11 +306,9 @@
     }
     var box = agisland.getBoundingClientRect(), transition = agisland.style.transition;
     agisland.style.transition = "none";
-    agisland.style.width = mode === "full" ? "500px" : "100%";
+    agisland.style.width = "100%";
     agisland.style.height = "auto";
-    var width = agisland.offsetWidth;
-    if (mode === "idle") width = Math.min(width, view.offsetWidth);
-    else agisland.style.setProperty("--ag-fw", width + "px");
+    var width = Math.min(agisland.offsetWidth, view.offsetWidth);
     var height = view.offsetHeight;
     agisland.style.width = box.width + "px";
     agisland.style.height = box.height + "px";
@@ -328,6 +341,7 @@
     if (agisland) {
       var nextHidden = !open && !agSeen;
       var nextMode = open ? "full" : agRunning ? "compact" : "idle";
+      agMarkRun();
       if (agisland.hidden !== nextHidden) agisland.hidden = nextHidden;
       if (agisland.getAttribute("data-mode") !== nextMode) agisland.setAttribute("data-mode", nextMode);
     }
@@ -336,7 +350,14 @@
       if (el && el.getAttribute("aria-expanded") !== expanded) el.setAttribute("aria-expanded", expanded);
     });
     agSize();
-    if (!open && agRunning && typeof hudScheduleConnectors === "function") hudScheduleConnectors();
+    // The strip stays above the open panel, so its connectors draw in both modes.
+    if (agRunning && typeof hudScheduleConnectors === "function") hudScheduleConnectors();
+  }
+  // agMarkRun tells the CSS which strip the full island keeps above the
+  // panel: the compact HUD while agents run, else the idle pill.
+  function agMarkRun() {
+    var run = agRunning > 0;
+    if (agisland && agisland.classList.contains("agp-has-run") !== run) agisland.classList.toggle("agp-has-run", run);
   }
   function agPinned() { return agpin.getAttribute("aria-pressed") === "true"; }
   function agPin(on) {
@@ -351,15 +372,56 @@
     var firstSeen = !agSeen && (info.visibleCount > 0 || q(".tgroup .agent", tree).length > 0);
     if (firstSeen) agSeen = true;
     agRunning = info.visibleCount;
+    agMarkRun();
     if (firstSeen && agPinned() && !agDismissed && agpop.hidden) agOpen(true);
     else if (agpop.hidden) agOpen(false);
     else { agClearLoading(); agSize(); }
+  }
+  // agRunCards are the running section's direct cards, which the section's
+  // expand-all button opens and closes together.
+  function agRunCards() { return q(".tgroup.run > .agp-card > details[data-key]", agpop); }
+  // agPanelState re-applies the panel's transient button states after a tree
+  // swap replaced their nodes: a copied ID's check and the expand-all toggle.
+  function agPanelState() {
+    q("[data-agp-copy]", agpop).forEach(function (b) {
+      var on = !!agCopied[b.getAttribute("data-agp-copy")];
+      if (b.classList.contains("is-copied") !== on) b.classList.toggle("is-copied", on);
+    });
+    var all = agpop.querySelector("[data-agp-all]");
+    if (all) {
+      var cards = agRunCards(), pressed = cards.length > 0 && cards.every(function (d) { return d.open; }) ? "true" : "false";
+      if (all.getAttribute("aria-pressed") !== pressed) all.setAttribute("aria-pressed", pressed);
+    }
+  }
+  function agCopy(btn) {
+    var rid = btn.getAttribute("data-agp-copy"), clip = navigator.clipboard;
+    if (!rid) return;
+    function copied() {
+      if (agCopied[rid]) clearTimeout(agCopied[rid]);
+      agCopied[rid] = setTimeout(function () { delete agCopied[rid]; agPanelState(); }, 1500);
+      agPanelState();
+    }
+    if (clip && clip.writeText) { clip.writeText(rid).then(copied, function () {}); return; }
+    // No async clipboard outside a secure context (plain-http LAN access):
+    // copy through a transient selection instead.
+    var ta = doc.createElement("textarea");
+    ta.value = rid;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    doc.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = doc.execCommand("copy"); } catch (_) { ok = false; }
+    ta.remove();
+    btn.focus();
+    if (ok) copied();
   }
   function agSwapped() {
     agAwaitingBoot = false;
     if (sbadge) sbadge.disabled = false;
     if (!agpop) return;
     q("details[data-key]", agpop).forEach(function (d) { d.classList.toggle("d-full", !!agFull[d.getAttribute("data-key")]); });
+    agPanelState();
     agProject();
     syncBadge();
   }
@@ -373,6 +435,8 @@
       if (el && el.getAttribute("aria-expanded") !== "false") el.setAttribute("aria-expanded", "false");
     });
     agFull = {};
+    Object.keys(agCopied).forEach(function (rid) { clearTimeout(agCopied[rid]); });
+    agCopied = {};
     agRunning = 0;
     agSeen = false;
     agDismissed = false;
@@ -392,21 +456,94 @@
   if (agpop && sbadge && agpin) {
     sbadge.addEventListener("click", function () { agDismissed = !agpop.hidden; agOpen(agpop.hidden); });
     if (agidle) {
-      agidle.addEventListener("click", function () { agOpen(true); });
-      agidle.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); agOpen(true); } });
+      // The idle pill stays above the open panel, so it toggles like the strip.
+      agidle.addEventListener("click", function () { agOpen(agpop.hidden); });
+      agidle.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); agOpen(agpop.hidden); } });
     }
     agpin.addEventListener("click", function () { agPin(!agPinned()); if (typeof treeMaterialize === "function") treeMaterialize(); });
     $("agclose").addEventListener("click", function () { agPin(false); agOpen(false); sbadge.focus(); });
-    agpop.addEventListener("click", function (e) {
-      var b = e.target.closest && e.target.closest("[data-full]"), d = b && b.closest("details[data-key]");
-      if (!d) return;
-      agFull[d.getAttribute("data-key")] = true;
-      d.classList.add("d-full");
-      setTimeout(agSize, 0);
+    var agw = parseInt(load(AGW_KEY), 10);
+    if (agw > 0) agSetW(agClampW(agw));
+    var agGrip = $("agpgrip");
+    if (agGrip && agisland) agGrip.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      var x0 = e.clientX, w0 = agisland.getBoundingClientRect().width, w = agClampW(w0), moved = false, done = false;
+      agGrip.classList.add("is-dragging");
+      if (agGrip.setPointerCapture) agGrip.setPointerCapture(e.pointerId);
+      function move(ev) {
+        var next = agClampW(w0 + x0 - ev.clientX);
+        if (next !== w) { w = next; moved = true; agSetW(w); }
+      }
+      // end runs once: on release, cancel, or a capture lost when the panel
+      // hides mid-drag. Only a drag that changed the width is saved.
+      function end() {
+        if (done) return;
+        done = true;
+        agGrip.classList.remove("is-dragging");
+        agGrip.removeEventListener("pointermove", move);
+        agGrip.removeEventListener("pointerup", end);
+        agGrip.removeEventListener("pointercancel", end);
+        agGrip.removeEventListener("lostpointercapture", end);
+        if (moved) save(AGW_KEY, String(w));
+      }
+      agGrip.addEventListener("pointermove", move);
+      agGrip.addEventListener("pointerup", end);
+      agGrip.addEventListener("pointercancel", end);
+      agGrip.addEventListener("lostpointercapture", end);
     });
-    agpop.addEventListener("toggle", function () { setTimeout(agSize, 0); }, true);
+    // Card actions. A linked card's summary opens its session; any other
+    // card's summary toggles its batches as a details does. The chevron
+    // toggles without navigating, copy writes the reply-id, and expand-all
+    // opens or closes every running card. The stop (.aclose) is
+    // dashboard-hud.js's.
+    agpop.addEventListener("click", function (e) {
+      var t = e.target && e.target.closest ? e.target : null;
+      if (!t) return;
+      var b = t.closest("[data-full]"), d = b && b.closest("details[data-key]");
+      if (d) {
+        agFull[d.getAttribute("data-key")] = true;
+        d.classList.add("d-full");
+        return;
+      }
+      var chev = t.closest("[data-agp-chev]");
+      if (chev) {
+        e.preventDefault();
+        var cd = chev.closest("details");
+        if (cd) cd.open = !cd.open;
+        return;
+      }
+      var cp = t.closest("[data-agp-copy]");
+      if (cp) { e.preventDefault(); agCopy(cp); return; }
+      var all = t.closest("[data-agp-all]");
+      if (all) {
+        var open = all.getAttribute("aria-pressed") !== "true";
+        agRunCards().forEach(function (rd) { if (rd.open !== open) rd.open = open; });
+        all.setAttribute("aria-pressed", open ? "true" : "false");
+        return;
+      }
+      var link = t.closest("a.agp-open");
+      var card = !link && !t.closest("button, a") && t.closest("summary.agp-sum") ? t.closest(".agp-card") : null;
+      var href = link ? link.getAttribute("href") : card && card.getAttribute("data-href");
+      if (!href || e.button || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        // The link keeps the browser's own new-tab handling; a card summary
+        // opens the session in a new tab instead of toggling.
+        if (card) { e.preventDefault(); window.open(href, "_blank", "noopener"); }
+        return;
+      }
+      e.preventDefault();
+      if (typeof go === "function") go(href);
+      else if (window.location) window.location.href = href;
+    });
+    var agToggleT = 0;
+    agpop.addEventListener("toggle", function () {
+      if (agToggleT) return;
+      agToggleT = setTimeout(function () { agToggleT = 0; agPanelState(); agSize(); }, 0);
+    }, true);
     doc.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape" || e.defaultPrevented || agpop.hidden) return;
+      // A pinned panel stays open; its close button still closes it.
+      if (e.key !== "Escape" || e.defaultPrevented || agpop.hidden || agPinned()) return;
       var inside = agpop.contains(doc.activeElement);
       agDismissed = true;
       agOpen(false);

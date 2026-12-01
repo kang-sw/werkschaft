@@ -133,22 +133,21 @@ const base = process.env.TREE_ROWS_BASE;
     assert(await frame.evaluate(() => latestParent === document.querySelector('#r-tree details[data-key="agent-parent"]').parentElement), 'child-only edit retains its parent node');
     assert.deepEqual(deltaKeys(await update('both', 'both-two')), ['agent-parent', 'agent-child']);
     await waitText('both-two');
-    assert.deepEqual(await frame.evaluate(() => ['parent', 'child'].map(key => document.querySelector(`#r-tree details[data-key="agent-${key}"] .acap`).textContent)), ['both-two', 'both-two'], 'simultaneous parent and child edits both materialize');
-    assert.equal(await frame.locator('#r-tree details[data-key="agent-parent"] ~ .kids details[data-key="agent-child"]').count(), 1, 'changed child remains nested exactly once');
+    assert.deepEqual(await frame.evaluate(() => ['parent', 'child'].map(key => document.querySelector(`#r-tree details[data-key="agent-${key}"] :is(.agp-cap, .agp-ktool)`).textContent)), ['both-two', 'both-two'], 'simultaneous parent and child edits both materialize');
+    assert.equal(await frame.locator('#r-tree details[data-key="agent-parent"] ~ .agp-kids details[data-key="agent-child"]').count(), 1, 'changed child remains nested exactly once');
     assert.deepEqual(await expanded(), { open: true, full: true, batches: 7 }, 'simultaneous replacements retain full disclosure');
 
     // Pin/close controls are outside the replaced region. An ordinary delta
-    // keeps their nodes and state; an outside click follows the pin, and Esc
-    // collapses the island while the pin stays.
+    // keeps their nodes and state; an outside click and Esc follow the pin,
+    // and the close button closes it.
     await frame.click('#agpin');
     assert.deepEqual(deltaKeys(await update('parent', 'pinned-three')), ['agent-parent']);
     await waitText('pinned-three');
-    await frame.click('#convo', { position: { x: 60, y: 120 } });
+    await frame.click('#convo', { position: { x: 3, y: 120 } });
     assert(await frame.isVisible('#agpop'), 'pin survives row updates and an outside click');
     await page.keyboard.press('Escape');
     assert.equal(await frame.locator('#agpin').getAttribute('aria-pressed'), 'true', 'Esc keeps the pin');
-    await frame.waitForFunction(() => document.getElementById('agpop').hidden);
-    await frame.click('#sbadge');
+    assert(await frame.isVisible('#agpop'), 'Esc leaves a pinned panel open');
     await frame.click('#agclose');
     assert.deepEqual(deltaKeys(await update('child', 'closed-four')), ['agent-child']);
     await waitText('closed-four');
@@ -201,7 +200,7 @@ const base = process.env.TREE_ROWS_BASE;
     assert(await frame.evaluate(() => document.getElementById('agpin') === pinNode && document.activeElement === pinNode), 'full fallback retains external control identity and focus');
     assert(await frame.isVisible('#agpop'));
     assert.equal(await frame.evaluate(() => document.getElementById('r-tree').scrollTop), scroll);
-    assert(await frame.locator('#r-tree .thead .bgt').count(), 'new shell chip rendered');
+    assert(await frame.locator('#r-tree .agp-hd .bgt').count(), 'new shell chip rendered');
     const slots = await frame.evaluate(() => { const walk = document.createTreeWalker(document.getElementById('r-tree'), NodeFilter.SHOW_COMMENT), found = []; while (walk.nextNode()) if (walk.currentNode.data.startsWith('ws-tree-row-')) found.push(walk.currentNode.data); return found; });
     assert.deepEqual(slots, [], 'no private slots in final DOM');
     assert.deepEqual(errors, [], 'no page errors');

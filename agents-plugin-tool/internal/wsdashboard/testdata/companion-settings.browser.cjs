@@ -119,7 +119,7 @@ async function shot(page, name) {
     assert.equal(await page.locator('dialog.ws-companion-settings').count(), 0, 'retired floating modal must not render');
     const settingsDialog = page.locator('#workflow-settings[open]');
     await settingsDialog.waitFor();
-    const sframe = page.frameLocator('#workflow-settings[open] > iframe');
+    const sframe = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
 
@@ -289,7 +289,7 @@ async function shot(page, name) {
     const writesBeforeNonGlobal = writes.length;
     await page.goto(base + '/settings?scope=project&section=companion');
     await settingsDialog.waitFor();
-    const sessFrame = page.frameLocator('#workflow-settings[open] > iframe');
+    const sessFrame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const standaloneView = sessFrame.locator('[data-settings-view]');
     await standaloneView.waitFor();
     await sessFrame.locator('[data-companion-settings-panel]').waitFor();

@@ -33,20 +33,20 @@ const [base, capturePath] = process.argv.slice(2);
     const agyRow = page.locator('#r-rail .rs[data-rid="agychild"]');
     await agyRow.waitFor({ state: 'visible' });
     await agyRow.locator('.rl').focus();
-    const popup = page.locator('.shp');
+    const popup = page.locator('.rpop.shp.rhc');
     await popup.waitFor({ state: 'visible' });
 
-    const hoverText = await popup.innerText();
-    assert.ok(hoverText.includes('출력 속도'), `hover lacks 출력 속도: ${hoverText}`);
-    assert.ok(hoverText.includes('알 수 없음'), `hover observed model not unknown: ${hoverText}`);
-    const tpsText = (await popup.locator('.shp-stat b.tps').textContent()).trim();
+    // AgY never yields an observed output model: the header may carry only a
+    // labelled reported/configured fallback.
+    assert.equal(await popup.locator('.rhc-model.observed').count(), 0, 'agy hover claimed an observed model');
+    const tpsText = (await popup.locator('.rhc-metric b.tps').textContent()).trim();
     assert.equal(tpsText, '70', `hover rate = ${tpsText}, want 70`);
 
     if (capturePath) {
       await page.screenshot({ path: capturePath });
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: agy subagent 2nd-turn row (70 t/s) and hover card (출력 속도 70, observed model 알 수 없음) verified');
+    console.log('PASS: agy subagent 2nd-turn row (70 t/s) and hover card (70 t/s, no observed model) verified');
   } finally {
     await browser.close();
   }

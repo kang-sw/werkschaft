@@ -37,7 +37,7 @@ test('messenger toggles and respects pin; focus works for legacy and Brain', () 
   let focus = 0, brain = 0;
   const ctx = vm.createContext({ S, postToBrainFrame:()=>brain++,
     open:()=>{S.openState=true; return true;}, close:()=>{S.openState=false; return true;} });
-  vm.runInContext(block(read('dashboard-companion-messenger-control.js'), '    function focusComposer()', '    function open()'), ctx);
+  vm.runInContext(block(read('dashboard-companion-messenger-control.js'), '    function focusComposer()', '    function open('), ctx);
   ctx.keyboardToggle(); assert.ok(S.openState);
   ctx.keyboardToggle(); assert.ok(!S.openState);
   S.openState = true; S.pinned = true; ctx.keyboardToggle();
@@ -91,7 +91,7 @@ test('compact Brain shortcut receiver validates origin/source and ignores closed
   vm.runInNewContext(listener, {
     global:{addEventListener:(_,fn)=>handler=fn}, S, sig:{},
     currentOrigin:()=> 'http://localhost', docRef:()=>null, CustomEvent:class {},
-    keyboardToggle:()=>calls++
+    keyboardToggle:()=>calls++, settingsShortcut:()=>false
   });
   const msg = {origin:'http://localhost', source:frame, data:{wsShell:'key', key:'companion'}};
   handler(msg); assert.equal(calls, 1);

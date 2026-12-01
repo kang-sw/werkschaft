@@ -52,8 +52,7 @@ var (
 	mermaidOnce sync.Once
 	mermaidName string
 
-	itemRefPrefix = regexp.MustCompile(`^\{\{(p[1-9][0-9]*|[0-9]+)\}\}`)
-	drivePath     = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
 
 // MermaidAsset returns the shared mermaid script's file name, which carries
@@ -78,13 +77,12 @@ type markdown struct {
 }
 
 func newMarkdown(p *pageData) *markdown {
-	refs := util.Prioritized(itemRefParser{stored: p.Stored, panels: p.StoredPanels}, 100)
 	// Inline only: the paragraph is the one block parser, so list markers,
 	// headings, fences, and quotes stay literal text, and no paragraph
 	// transformer turns a "[x]: y" title into a link definition.
 	inlineOptions := []parser.Option{
 		parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
-		parser.WithInlineParsers(inlineParsers(refs, false, !p.noInlineTags, true)...),
+		parser.WithInlineParsers(inlineParsers(false, !p.noInlineTags, true)...),
 	}
 	if !p.noInlineTags {
 		inlineOptions = append(inlineOptions, parser.WithASTTransformers(util.Prioritized(inlineTagTransformer{}, 100)))
@@ -101,11 +99,11 @@ func newMarkdown(p *pageData) *markdown {
 			parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
 			// No emphasis parser: link fields and readings are paths and
 			// identifiers, so * and _ stay literal.
-			parser.WithInlineParsers(inlineParsers(refs, false, false, false)...),
+			parser.WithInlineParsers(inlineParsers(false, false, false)...),
 		)),
 		goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, inline: true}, 100))),
 	)
-	return &markdown{block: blockMarkdown(p, refs, false), inline: inline, inlineText: plain}
+	return &markdown{block: blockMarkdown(p, false), inline: inline, inlineText: plain}
 }
 
 // blockMarkdown is the block pipeline with hard-wrapped lines. Without
@@ -115,7 +113,7 @@ func newMarkdown(p *pageData) *markdown {
 // the page sets noInlineTags. With rawHTML that parser, the raw HTML inline
 // parser, and html.WithUnsafe are on, so typed HTML is written as is (but for
 // a framed body's raw <img> paths, rawHTMLRenderer).
-func blockMarkdown(p *pageData, refs util.PrioritizedValue, rawHTML bool) goldmark.Markdown {
+func blockMarkdown(p *pageData, rawHTML bool) goldmark.Markdown {
 	blocks := []util.PrioritizedValue{
 		util.Prioritized(parser.NewSetextHeadingParser(), 100),
 		util.Prioritized(parser.NewThematicBreakParser(), 200),
@@ -133,7 +131,7 @@ func blockMarkdown(p *pageData, refs util.PrioritizedValue, rawHTML bool) goldma
 	}
 	inlineTags := !rawHTML && !p.noInlineTags
 	parserOptions := []parser.Option{
-		parser.WithInlineParsers(inlineParsers(refs, rawHTML, inlineTags, true)...),
+		parser.WithInlineParsers(inlineParsers(rawHTML, inlineTags, true)...),
 		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
 	}
 	if rawHTML {
@@ -160,12 +158,11 @@ func blockMarkdown(p *pageData, refs util.PrioritizedValue, rawHTML bool) goldma
 // and path parsers (bare_links.go), with the raw
 // HTML parser when rawHTML, the allowlisted inline tags (inline_tags.go)
 // when inlineTags, and the emphasis parser only when emphasis.
-func inlineParsers(refs util.PrioritizedValue, rawHTML, inlineTags, emphasis bool) []util.PrioritizedValue {
+func inlineParsers(rawHTML, inlineTags, emphasis bool) []util.PrioritizedValue {
 	list := []util.PrioritizedValue{
 		util.Prioritized(codePathParser{parser.NewCodeSpanParser()}, 100),
 		util.Prioritized(parser.NewLinkParser(), 200),
 		util.Prioritized(parser.NewAutoLinkParser(), 300),
-		refs,
 	}
 	if emphasis {
 		list = append(list, util.Prioritized(NewCJKEmphasisParser(), 500))
@@ -191,7 +188,7 @@ func (p *pageData) markdown() *markdown {
 func (p *pageData) rawMarkdown() goldmark.Markdown {
 	md := p.markdown()
 	if md.raw == nil {
-		md.raw = blockMarkdown(p, util.Prioritized(itemRefParser{stored: p.Stored, panels: p.StoredPanels}, 100), true)
+		md.raw = blockMarkdown(p, true)
 	}
 	return md.raw
 }
@@ -327,6 +324,9 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 	// Rendering is sequential per page; the footnote renderer reads the prefix
 	// through its closure (blockMarkdown).
 	p.footnotePrefix = footnoteIDPrefix(salt, s)
+	refs := PrepareReferenceText(s, p.References)
+	p.refTrustPrefix = refs.prefix + "TRUST"
+	s = refs.Source
 	var buf bytes.Buffer
 	var err error
 	if prepare == nil {
@@ -342,7 +342,9 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 		// returns; escaped text is the safe fallback all the same.
 		return template.HTML(template.HTMLEscapeString(s))
 	}
-	return template.HTML(strings.TrimRight(buf.String(), "\n"))
+	return template.HTML(refs.restoreHTML(strings.TrimRight(buf.String(), "\n"), func(ref Reference, inLink bool) string {
+		return referenceHTML(ref, inLink, p.trusted, p.refTrustPrefix)
+	}))
 }
 
 // target is a resolved link or image destination: an href (an image's src),
@@ -590,52 +592,6 @@ func (p *pageData) fileHref(path, suffix string) string {
 	return href + suffix
 }
 
-// itemRefParser turns {{nn}} into an item reference node. Running as a
-// goldmark inline parser keeps a reference inside a code span or code block
-// literal. An ID the store does not hold stays verbatim text.
-type itemRefParser struct {
-	stored map[int]bool
-	panels map[string]bool
-}
-
-func (itemRefParser) Trigger() []byte { return []byte{'{'} }
-
-func (r itemRefParser) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Node {
-	line, _ := block.PeekLine()
-	m := itemRefPrefix.FindSubmatch(line)
-	if m == nil {
-		return nil
-	}
-	ref := string(m[1])
-	if strings.HasPrefix(ref, "p") {
-		if !r.panels[ref] {
-			return nil
-		}
-		block.Advance(len(m[0]))
-		return &itemRefNode{PanelID: ref}
-	}
-	id, err := strconv.Atoi(ref)
-	if err != nil || !r.stored[id] {
-		return nil
-	}
-	block.Advance(len(m[0]))
-	return &itemRefNode{ID: id}
-}
-
-var kindItemRef = ast.NewNodeKind("WhiteboardItemRef")
-
-type itemRefNode struct {
-	ast.BaseInline
-	ID      int
-	PanelID string
-}
-
-func (n *itemRefNode) Kind() ast.NodeKind { return kindItemRef }
-
-func (n *itemRefNode) Dump(source []byte, level int) {
-	ast.DumpHelper(n, source, level, map[string]string{"ID": strconv.Itoa(n.ID), "PanelID": n.PanelID}, nil)
-}
-
 // mdRenderer overrides goldmark's HTML renderer for every node that carries
 // a destination, for mermaid fences, for item references, and for paragraphs.
 type mdRenderer struct {
@@ -649,7 +605,6 @@ func (r *mdRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindAutoLink, r.autoLink)
 	reg.Register(ast.KindImage, r.image)
 	reg.Register(ast.KindFencedCodeBlock, r.fencedCode)
-	reg.Register(kindItemRef, r.itemRef)
 	reg.Register(kindChange, renderChange)
 	reg.Register(kindInlineTag, renderInlineTag)
 	reg.Register(kindInlineBreak, renderInlineBreak)
@@ -956,12 +911,6 @@ func writeAltText(w util.BufWriter, source []byte, n ast.Node) {
 			}
 		case *ast.String:
 			_, _ = w.Write(util.EscapeHTML(t.Value))
-		case *itemRefNode:
-			if t.PanelID != "" {
-				_, _ = w.WriteString(t.PanelID)
-			} else {
-				_, _ = w.WriteString(FormatID(t.ID))
-			}
 		default:
 			writeAltText(w, source, c)
 		}
@@ -1094,31 +1043,4 @@ func diffHunkCount(s string) int {
 		return -1
 	}
 	return n
-}
-
-// itemRef renders a reference to an item on the page as an in-page anchor
-// and any other stored item as plain (nn); inside a link it is plain text,
-// since anchors do not nest.
-func (r *mdRenderer) itemRef(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
-	if !entering {
-		return ast.WalkContinue, nil
-	}
-	n := node.(*itemRefNode)
-	label, target, onPage := FormatID(n.ID), "item-"+strconv.Itoa(n.ID), r.page.onPage[n.ID]
-	if n.PanelID != "" {
-		label, target, onPage = n.PanelID, n.PanelID, r.page.panelOnPage[n.PanelID]
-	}
-	inLink := false
-	for a := n.Parent(); a != nil; a = a.Parent() {
-		if a.Kind() == ast.KindLink {
-			inLink = true
-			break
-		}
-	}
-	if onPage && !inLink {
-		_, _ = w.WriteString(`<a href="#` + target + `">` + label + `</a>`)
-	} else {
-		_, _ = w.WriteString(label)
-	}
-	return ast.WalkSkipChildren, nil
 }

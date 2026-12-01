@@ -842,13 +842,45 @@
   // list, then the menu, the focus back on the row's link. The items are
   // made at each open, from the row as it was then; each one acts on the
   // row as the rail shows it when picked.
+  // Its left column (or its only one) heads the items with the row's
+  // identity (badge, name, status, reply-id); the session's controls end
+  // it, and the session's setup cards fill a right column once shown.
   var RM_HOLD = 500, rmHold = null, rmHeld = false;
   function rpRowMake() {
     var P = { gen: 0, rid: "", sess: null };
-    var el = P.el = mk("div", "rpop rmenu");
+    var el = P.el = mk("div", "rpop rmenu lmenu-pop");
     el.hidden = true;
-    var list = el.appendChild(mk("div", "rmlist")), under = null, sub = null;
+    var colAct = el.appendChild(mk("div", "lmenu-col-act"));
+    var idBox = colAct.appendChild(mk("div", "lmenu-id"));
+    var grp = colAct.appendChild(mk("div", "lmenu-act-group"));
+    grp.appendChild(mk("div", "lmenu-sec-lbl", wsT("js.lmenu.actions")));
+    var list = grp.appendChild(mk("div", "rmlist")), under = null, sub = null;
     list.setAttribute("role", "menu");
+    var colSetup = el.appendChild(mk("div", "lmenu-col-setup"));
+    colSetup.hidden = true;
+    // idDraw heads the menu with row as the rail shows it.
+    function idDraw(id, row) {
+      idBox.textContent = "";
+      var top = idBox.appendChild(mk("div", "lmenu-id-top"));
+      var hb = row.querySelector(".hb"), label = hb ? hb.getAttribute("aria-label") || "" : "";
+      if (hb) {
+        var b = top.appendChild(hb.cloneNode(true));
+        b.removeAttribute("id");
+        b.setAttribute("aria-hidden", "true");
+      }
+      top.appendChild(mk("span", "lmenu-id-title", railName(row)));
+      var meta = idBox.appendChild(mk("div", "lmenu-id-meta"));
+      var cut = label.indexOf(" · "), status = cut >= 0 ? label.slice(cut + 3) : "";
+      var ended = row.classList.contains("ended") || row.classList.contains("archived");
+      if (status) meta.appendChild(mk("span", "lmenu-status" + (ended ? " is-ended" : row.querySelector(".hbr") ? "" : " is-idle"), status));
+      var r = meta.appendChild(mk("span", "lmenu-id-rid", id));
+      r.title = id;
+    }
+    // setupShow shows the session's setup column beside the items.
+    function setupShow(on) {
+      el.classList.toggle("lmenu-two", on);
+      colSetup.hidden = !on;
+    }
     function rowNow() {
       var r = region("rail");
       return r ? WsRail.refind(r, { cls: "rs", attr: "data-rid", val: P.rid }) : null;
@@ -889,8 +921,9 @@
         else if (items(sub)[0]) items(sub)[0].focus();
         return;
       } else if (e.key === "ArrowLeft" && sub && box === sub) {
+        // Inside the list, ArrowLeft closes it alone (not a card's tip).
         e.preventDefault();
-        P.back();
+        subBack();
         return;
       } else return;
       e.preventDefault();
@@ -970,21 +1003,32 @@
         if (rev.title) rb.title = rev.title;
         if (rev.getAttribute("aria-disabled") === "true") rb.setAttribute("aria-disabled", "true");
       }
+      setupShow(false);
       if (row.querySelector(".hosted")) {
-        if (!P.sess) P.sess = rpSessMake(true);
-        el.appendChild(P.sess.el);
+        if (!P.sess) {
+          P.sess = rpSessMake(true);
+          P.sess.shown = setupShow;
+          colSetup.appendChild(P.sess.el);
+          colAct.appendChild(P.sess.life);
+        }
         P.sess.open(id);
       } else if (P.sess) P.sess.close();
+      idDraw(id, row);
     };
-    // back closes the open "move under" list, the focus back on its item;
-    // false when none is open.
+    // back closes a layer the session's cards have open (a list, a tip),
+    // else the open "move under" list, the focus back on its item; false
+    // when none is open.
     P.back = function () {
+      if (P.sess && P.sess.back && P.sess.back()) return true;
+      return subBack();
+    };
+    function subBack() {
       if (!sub || sub.hidden) return false;
       subShow(false);
       railPopPlace();
       under.focus();
       return true;
-    };
+    }
     P.focus = function () {
       var f = items(list)[0];
       if (f) f.focus();
@@ -993,6 +1037,7 @@
       P.gen++;
       if (sub) subShow(false);
       if (P.sess) P.sess.close();
+      setupShow(false);
     };
     return P;
   }

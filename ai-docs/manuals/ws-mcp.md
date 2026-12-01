@@ -1326,79 +1326,35 @@ Differences from a support conversation:
   spelling only, without the hosted lead's implicit-key rule or authority.
   `WorkerCapable` and `WorkerProfile` admit worker tiers; `WorkerHTTPMCP`
   selects HTTP attachment. Claude uses HTTP.
-  **agy workers run for agy callers only** (owner decision (1546),
-  2026-11-22, revising (1545)): Antigravity's terms say its login used
-  through third-party software can get the account suspended and that
-  wrapping its CLI in another coding agent is unsupported on consumer plans,
-  which a Claude or Codex session driving an agy worker is; agy-to-agy
-  use is the owner's accepted risk. The registration option
-  `crossHarnessRefusal` (set only for agy, which is `WorkerCapable`) admits
-  a worker on that backend only for a caller verified on the same backend,
-  and is the refusal's text; a backend without it admits every caller. One
-  check (`admitWorker`, `internal/wsagent/agent_tools.go`) decides every
-  worker entry: `agent.spawn` (an `agy.<tier>`, an agy caller's bare tier,
-  an alias, or a graph route or bundle ending on agy), the profile-based
-  `POST /agents` (no spawning session, so 403), and every launch, wake, or
-  rejoin of an existing agy worker record (`admitWorkerRecord`).
-  The caller's backend counts only when verified (`AgentCaller.VerifiedBackend`):
-  on an MCP connection, the backend of the open conversation the connection
-  is authenticated as, read from the daemon runner's memory
-  (`agentAdmissionBackend`, `internal/mcp/agent_tools.go`;
-  `Runner.CallerBackend`): a hosted session token's binding
-  (`ProxyHello.Conversation`, never decoded from a launcher hello) or, on a
-  launcher connection, the worker capability token the runner issued into
-  its environment; on the token route, the holder's record backend for a
-  nested spawn. Hosted-session variables, the registration row, and the
-  record file are not a binding, and no `agent.json` is read on an
-  `agent.*` call. The connection's detected harness (launcher hello,
-  initialize `clientInfo`) selects tiers only; an unbound connection (a
-  lead started outside the daemon) is cross-harness. A spawn stamps the verified caller backend on the child
-  (`Record.SpawnerBackend`, a top-level omitempty field, apart from
-  `Parent`, whose whole value keys the child index); a record without the
-  stamp on an option backend takes its parent record's backend, resolved at
-  startup from all records read before any rejoin
-  (`resolveSpawnerBackends`), and is otherwise refused. The record check
-  reads the backend, lead flag, and stamp before any profile, so an edited
-  or removed profile cannot mask the refusal; a lead is never refused. A
-  refused message, mail, or resume stays queued and the record stays
-  listed, with the refusal as its error; it is derived again on every load,
-  with no stored reason and before any profile, compaction, watchdog, or
-  permission config read.
-  On daemon start a held cross-harness agy worker is never rejoined. Its
-  holder is attached only for the ownership match every held worker passes
-  (`checkReattach`, `workerHolderMatches`), with replay, events, and the MCP
-  bearer kept closed and no profile or config read. A matching holder is
-  then stopped (`retireCrossHarnessWorker`): an open turn settles failed
-  with the refusal. A failed stop keeps the holder in the record and is
-  retried on every heartbeat until it succeeds; a user's Stop meanwhile
-  retries the holder's own stop and keeps the holder if that fails too. A
-  close (directly or through a parent's cascade) also retries that stop
-  first and, if it fails, is refused (`errHolderNotEnded`, HTTP 409). The
-  conversation stays open with its holder and heartbeat retry, the cascade
-  closes no ancestor, and closing again retries. A downgrade retirement
-  whose stop failed behaves the same way. Only the heartbeat's successful
-  retry wakes input queued meanwhile: after a deliberate Stop it waits for
-  the next send. A daemon that dies between clearing the holder and
-  settling the turn leaves the next load to settle it failed with the same
-  refusal, not as interrupted. A mismatched or already rejected holder is
-  never stopped; the record only drops the association. Either way the
-  record stays listed, stopped, and its activity is stamped, so child
-  expiry gives it one full interval. An agy-parented agy worker rejoins
-  and wakes as any other worker.
-  `agent.tiers` and route resolution depend on the caller: for a verified
-  agy caller agy tiers are spawnable; for any other, agy is listed under
-  `Unavailable` with the refusal, and aliases, routes, and bundles ending
-  on agy carry it. The dashboard tier view checks availability for its
-  simulated caller harness (an agy preview admits agy, a Claude preview
-  shows the refusal), and the MCP routed binding (`playbook.render`'s
-  recommendation, `config.resolve_agent`) returns no binding after a
-  refusal, even at the caller fallthrough (`errCallerRefused`,
-  `internal/mcp/tier_routing.go`). Every daemon-hosted connection gets that
-  check (`ServerOptions.CallerBinding`, the runner's read-only memory view),
-  a token-forwarding worker's too, which holds no runner handle. agy leads keep peer mail and the
-  watchdog's automatic `continue` and may spawn available workers, including
-  agy. The dashboard's hosted lead popover still offers agy and shows a
-  terms warning while agy is picked.
+  **agy workers accept callers from every harness.** Antigravity's
+  [Terms, Clause 6](https://antigravity.google/terms/) (verified December 1,
+  2026; Last-Modified `Tue, 01 Dec 2026 02:52:21 GMT`) permits supported ACP
+  wrapping of the unmodified harness, calls as a tool or subagent from another
+  harness, headless CLI use, and supported customization (agents, MCP servers,
+  skills, rules, hooks, plugins and prompt extensions). ws launches the
+  official `agy acp` runtime and leaves its own agent loop in control.
+  Credentials and entitlements must stay inside that official runtime;
+  extracting tokens for external use, modifying or bypassing the runtime,
+  using it as a raw model proxy for an external agent loop or inference
+  backend, and sharing, pooling or reselling individual entitlements remain
+  prohibited. Violations may suspend Antigravity access, with an appeal path;
+  Clause 6 explicitly excludes impact on the broader Google account.
+  The older FAQ's consumer-plan account-rotation warning is not a prohibition
+  on supported ACP wrapping. Automatic companion tier selection and
+  supervisor pool selection still exclude agy as a conservative ws policy;
+  explicit companion selection remains available. Existing 429 quota slot
+  failover is unchanged; 403, auth, suspension and revocation errors are
+  terminal and never trigger slot failover or stall retries.
+  No caller-backend restriction applies to agy spawn tiers, aliases, graph
+  routes, bundles, profile-based creation, wakes or holder rejoins. Existing
+  spawner stamps remain provenance, not agy admission requirements. The
+  generic restricted-backend registration option and holder retirement path
+  remain available without a shipped backend enabling them. Worker
+  authority, ownership matching, exec cutover, stall watchdog, unmanaged-slot
+  refusal and the probe latch retain their existing checks. All ACP worker
+  handshakes identify the ws daemon version. Permission answers select only
+  `allow_once` or `reject_once`; a missing once option never escalates to an
+  always decision, including reused ephemeral sessions.
 - **No ws plugin (Claude).** A Claude lead loads no ws bundle: the installed
   `ws` and `wsflow` plugins are turned off for the launch (`--settings`
   `enabledPlugins`), its ws-mcp is the `--mcp-config` server `ws` (no
@@ -1966,7 +1922,7 @@ continues (`internal/wsagent/runner_events.go` L804-818).
 |---|---|---|---|
 | Hosted Claude, agy, or Codex lead | Session holder (`internal/wsagent/runner_process.go` L229-258, L294-312) | Yes, while holder and child survive | Replace; check rejoin if progress stalls. |
 | Durable werk lead or worker | Daemon (`internal/wsagent/runner_durable.go`) | The loop stops and the successor recovers the conversation and its recoverable turn from the journal | Replace to keep durable sessions open. Use Full Quit to close them. |
-| Claude, Codex, or agy-parented agy `agent.spawn` worker | Session holder (`internal/wsagent/runner_process.go`, `startWorker`) | Yes inside a turn, while holder and child survive; a finished, idle worker is put to sleep instead (see below) | Replace; check rejoin if progress stalls. A sleeping worker wakes on its next message. |
+| Claude, Codex, or agy `agent.spawn` worker | Session holder (`internal/wsagent/runner_process.go`, `startWorker`) | Yes inside a turn, while holder and child survive; a finished, idle worker is put to sleep instead (see below) | Replace; check rejoin if progress stalls. A sleeping worker wakes on its next message. |
 | Legacy direct worker still running under an older daemon | Daemon subprocess | No; shutdown stops it | Send a new message after replace; its next launch uses a holder. |
 
 Healthy held leads and workers can continue through a normal daemon replacement.

@@ -194,6 +194,7 @@ func (c *conv) companionLiveBlock() string {
 // accepted, or drops it when the send failed, so the next turn carries it
 // again.
 func (c *conv) companionLiveSettled(sent bool) {
+	c.compactionAmbientSettled(sent)
 	if c.companionLive.pending == nil {
 		return
 	}
@@ -207,6 +208,7 @@ func (c *conv) companionLiveSettled(sent bool) {
 // companionLiveReset makes the next delivery a full snapshot: a new process
 // may hold a context that never saw the last one.
 func (c *conv) companionLiveReset() {
+	c.compactionAmbient = compactionAmbientState{}
 	c.companionLive = companionLiveState{}
 }
 
@@ -236,9 +238,11 @@ func (c *conv) steerCompanionLive() {
 		return
 	}
 	if err := ctl.steer.Steer(c.steerWithDirective(ambientBlock(text), nil)); err != nil {
+		c.compactionAmbientSettled(false)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer live context: %v\n", c.rec.ReplyID, err)
 		return
 	}
+	c.compactionAmbientSettled(true)
 	c.modelWaitSteered()
 	c.companionLive.delivered, c.companionLive.compactions = &snap, compactions
 }

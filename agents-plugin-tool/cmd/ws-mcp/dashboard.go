@@ -213,6 +213,13 @@ func dashboardCommand(args []string) {
 		Backends:    poolBackends,
 		ScratchRoot: companionScratchRoot(dir, logw),
 	})
+	// The worker supervisor runs its stages on the pool; no worker is
+	// watched until agent.worker_supervisor opts its harness in.
+	agents.SetSupervisor(wsagent.SupervisorWiring{
+		Pool:   ephemeralPool,
+		Policy: wsagent.ConfigSupervisorPolicy,
+		Stages: mcp.PackagedSupervisorStages,
+	})
 	var closePoolOnce sync.Once
 	closePool := func() {
 		closePoolOnce.Do(func() {
@@ -780,6 +787,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionActivity: companion.onActivity,
 		OnCompanionClose:    companion.onClose,
 		Report:              mcp.AgentTurnReporter(logw),
+		// A worker supervisor alert for an external lead is mail of its own,
+		// never a turn report.
+		SupervisorAlert: mcp.SupervisorAlertPoster(logw),
 		// A spawned child's turn report names the pooled worktrees it
 		// acquired and still holds, from memory when it holds none.
 		WorktreeNudge: mcp.ChildWorktreeNudge,

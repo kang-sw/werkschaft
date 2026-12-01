@@ -32,7 +32,7 @@ async function holdAction(page, locator, holdMs) {
 async function openRowArchive(page, id) {
   await page.mouse.move(5, 5);
   await page.locator(row(id) + ' .rl').click({ button: 'right' });
-  const item = page.locator('.rpop.rmenu .rmsess .spact', { hasText: '보관' }).first();
+  const item = page.locator('.rpop.rmenu .lmenu-life .spact', { hasText: '보관' }).first();
   await item.waitFor();
   return item;
 }
@@ -348,7 +348,7 @@ async function capture(browser) {
         await shoot('row-hover-archive-action');
         await page.mouse.move(5, 999);
         await page.locator(row('reviewer') + ' .rl').click({ button: 'right' });
-        await page.locator('.rpop.rmenu .rmsess:not([hidden])').waitFor();
+        await page.locator('.rpop.rmenu .lmenu-setup:not([hidden])').waitFor();
         await page.waitForTimeout(200);
         const a = await rail.boundingBox(), m = await page.locator('.rpop.rmenu').boundingBox();
         const x = Math.max(0, Math.min(a.x, m.x) - 8), y = Math.max(0, Math.min(a.y, m.y) - 8);

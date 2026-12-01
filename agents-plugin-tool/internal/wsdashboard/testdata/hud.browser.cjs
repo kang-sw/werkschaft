@@ -235,7 +235,8 @@ async function checkKeyedRebuild(frame) {
       assert(flat.islandZ > 4 && flat.islandZ < flat.drawerZ, `agisland z-index (${flat.islandZ}) > 4 and < drawer (${flat.drawerZ})`);
       assert(flat.tipZ > 4 && flat.tipZ < flat.drawerZ, `hud-tooltip z-index (${flat.tipZ}) > 4 and < drawer (${flat.drawerZ})`);
       if (shots) await frame.locator('#agisland').screenshot({ path: `${shots}/hud-compact-${scheme}.png` });
-      await frame.click('#agcompact', { position: { x: 2, y: 2 } });
+      // Mid-height left edge: the (2,2) corner is outside the rounded clip.
+      await frame.click('#agcompact', { position: { x: 4, y: 14 } });
       await frame.locator('#agisland[data-mode="full"]').waitFor();
       assert.equal(await frame.getAttribute('#agcompact', 'aria-expanded'), 'true');
       if (shots && scheme === 'dark') await tab.screenshot({ path: `${shots}/hud-expanded-dark.png` });
@@ -359,20 +360,11 @@ async function checkKeyedRebuild(frame) {
         await tab.screenshot({ path: `${dir}/close-modal-${scheme}.png` });
         await dialog.locator('.pbtn:not(.danger)').click();
         assert.equal(closes, 0, 'cancel sends no request');
-        await frame.click('#agcompact', { position: { x: 2, y: 2 } });
-        await frame.locator('#agpop details[data-key="agent-h1"] > summary').click();
-        await frame.waitForTimeout(500);
-        const row = frame.locator('#agpop .agent:has(> details[data-key="agent-h2"])');
-        await row.locator('> details > summary').hover();
-        const rowClose = row.locator('> details > summary > .aclose');
-        await rowClose.waitFor({ state: 'visible' });
-        await frame.waitForTimeout(250);
-        await tab.screenshot({ path: `${dir}/agpop-hover-${scheme}.png` });
-        await rowClose.click();
-        await dialog.waitFor();
-        await dialog.locator('.pbtn.danger').click();
-        await frame.waitForTimeout(150);
-        assert.equal(closes, 1, 'confirmed close sends one request');
+        // The agents panel's two-step stop sits on direct cards only
+        // (agent-popover.browser.cjs); h2 is a grandchild card without one.
+        await frame.click('#agcompact', { position: { x: 4, y: 14 } });
+        await frame.locator('#agpop .agp-hd').waitFor();
+        assert.equal(await frame.locator('#agpop .agent:has(> details[data-key="agent-h2"]) .aclose').count(), 0, 'a grandchild card has no stop');
         await tab.unroute('**/agents/boardsession/close');
         if (await frame.locator('#agclose').isVisible()) await frame.locator('#agclose').click();
       }

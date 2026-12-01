@@ -24,6 +24,10 @@ type RailRow struct {
 	// row sits under, never a per-row git read: set by buildRailView once
 	// that worktree's branch is known.
 	Project, MailboxOpen string
+	// Branch is the branch of the worktree the row sits under (railMailbox),
+	// empty for a plain folder or a detached head; the hover card's footer
+	// shows it.
+	Branch string
 	// Working reports a lead at work: a live adapter and a phase other than
 	// idle and permission (a permission wait is the lead waiting on the
 	// user). The index's working total counts permission waits; the rail
@@ -290,9 +294,16 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			}
 		}
 	}
+	// One in-memory runner lookup serves the safe-stop state, the archived
+	// last-active time, and the hover's configured model.
+	var meta AgentSessionMeta
+	var metaFound bool
+	if in.AgentMeta != nil {
+		meta, metaFound = in.AgentMeta.SessionMeta(reg.ReplyID)
+	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {
-			if meta, found := in.AgentMeta.SessionMeta(reg.ReplyID); found {
+			if metaFound {
 				row.HasProcess = meta.HasProcess
 				row.SafeStop = meta.SafeStop
 			}
@@ -307,23 +318,40 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		}
 	}
 	if archived {
-		row.LastActive = railArchivedLastActive(reg, row.LastTool, in.Message.LastAt, in.AgentMeta)
+		var metaAt int64
+		if metaFound {
+			metaAt = parseRailTimeMs(meta.LastActiveAt)
+		}
+		row.LastActive = railArchivedLastActive(reg, row.LastTool, in.Message.LastAt, metaAt)
 	}
+	if !metaFound {
+		meta = AgentSessionMeta{}
+	}
+	railRowHover(&row, in, snap, meta.Model, meta.Effort, now)
 	return row
+}
+
+// railRowHover completes the row's hover card from memory only: the display
+// model by precedence (hoverModel), the live activity and counts, and the
+// last exchange. The configured model is the runner's in-memory record
+// (AgentSessionMeta), a display fallback only.
+func railRowHover(row *RailRow, in railInput, snap *wslive.Snapshot, cfgModel, cfgEffort string, now time.Time) {
+	h := &row.Hover
+	h.Model, h.ModelSource, h.Effort, h.EffortConfigured = hoverModel(snap, cfgModel, cfgEffort)
+	if !h.Stale && snap != nil && row.Exit == nil && row.Lifecycle != SessionStopped && adapterPresent(snap, now) {
+		h.Children, h.Execs = row.Subagents, row.OwnExecJobs
+		h.Act = hoverActivity(snap, row.OwnExecJobs)
+	}
+	h.hoverExchange(in.Message, snap)
+	h.LastAt = max(row.LastTool, in.Message.LastAt)
 }
 
 // railArchivedLastActive computes an archived row's last-active timestamp
 // (epoch ms) without using heartbeat-polluted Registration.LastSeen():
-//  1. max(LastTool, ring LastAt, AgentSessionMeta.LastActiveAt)
+//  1. max(LastTool, ring LastAt, AgentSessionMeta.LastActiveAt as metaAt)
 //  2. Registration.HostStoppedAt
 //  3. Registration.RegisteredAt
-func railArchivedLastActive(reg Registration, lastTool, ringLastAt int64, agentMeta AgentSessionMetaHost) int64 {
-	var metaAt int64
-	if agentMeta != nil {
-		if meta, found := agentMeta.SessionMeta(reg.ReplyID); found {
-			metaAt = parseRailTimeMs(meta.LastActiveAt)
-		}
-	}
+func railArchivedLastActive(reg Registration, lastTool, ringLastAt, metaAt int64) int64 {
 	if activity := max(lastTool, ringLastAt, metaAt); activity > 0 {
 		return activity
 	}
@@ -356,6 +384,7 @@ func railMailbox(rows []RailRow, root, branch string) {
 	for i := range rows {
 		r := &rows[i]
 		r.MailboxOpen = mailboxOpen(r.ReplyID, r.Project, root, branch, r.Harness)
+		r.Branch = branch
 	}
 }
 

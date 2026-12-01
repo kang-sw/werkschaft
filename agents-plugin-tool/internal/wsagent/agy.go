@@ -79,11 +79,10 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		// overridden via agy.prefer_native_subagent / agy.avoid_agy_subagent.
 		PreferNativeSubagent: true,
 		ResolveLeadSubagent:  agyLeadSubagentPolicy,
-		// Same-harness workers only: an agy session (a hosted agy lead, or
-		// an agy worker spawning a nested child) may run agy workers; every
-		// other caller, and a creation with none, is refused (admitWorker).
+		// Supported ACP wrapping admits workers from any harness. Automatic
+		// companion selection remains explicit-only by owner policy.
 		WorkerCapable:       true,
-		crossHarnessRefusal: agyCrossHarnessRefusal,
+		ManualCompanionOnly: true,
 		WorkerProfile:       AgentWorkerProfile(BackendAgy),
 		WorkerHTTPMCP:       true,
 		WorkerAutoApprove:   true,
@@ -97,6 +96,8 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			SingleHardCompactionSteer: true,
 			EphemeralIsolatedStateDir: true,
 			DefaultSlotUsesKeychain:   true,
+			// Automatic pool selection stays conservative; manual workers are allowed.
+			SupervisorIneligible: true,
 		},
 		// Native default mode asks before each run_command, and the daemon
 		// refuses it (agy 1.5.14 live probe: native auto and
@@ -116,14 +117,6 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		},
 	}
 }
-
-// agyCrossHarnessRefusal refuses an agy worker entry whose caller is not an
-// agy session. Antigravity's FAQ says an Antigravity login used through
-// third-party software violates its terms and that wrapping its CLI in
-// another coding agent is unsupported on consumer plans, which is what an
-// agy worker under a Claude, Codex, or Pi session is. agy-to-agy use is the
-// owner's accepted risk, restrained by the lead's manual alone.
-const agyCrossHarnessRefusal = `harness "agy" accepts workers only from an agy session: Antigravity's consumer terms do not support running agy under another agent`
 
 // AgyPermissionModes are the hosted lead choices. bypass is ws-side intent;
 // the process still runs in agy's native default mode.

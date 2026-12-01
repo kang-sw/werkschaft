@@ -7,6 +7,7 @@ const leadPermSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissi
 const leadMenuSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-menu.js', 'utf8');
 const leadsSrc = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
 const switchSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-switch.js', 'utf8');
+const heroSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-hero.js', 'utf8');
 
 function extractSlice(src, startMarker, endMarker) {
   const s = src.indexOf(startMarker);
@@ -104,7 +105,7 @@ function makeEnv(opts = {}) {
     removeAttribute(k) { delete this.attrs[k]; }
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
     addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); }
-    fire(k, ev = {}) { (this.listeners[k] || []).forEach(fn => fn(Object.assign({ target: this, preventDefault() {} }, ev))); }
+    fire(k, ev = {}) { (this.listeners[k] || []).forEach(fn => fn(Object.assign({ target: this, preventDefault() {}, stopPropagation() {} }, ev))); }
     click() { if (!this.disabled) this.fire('click'); }
     focus() { focused = this; }
     all(pred) { return [...(pred(this) ? [this] : []), ...this.children.flatMap(c => c.all(pred))]; }
@@ -194,6 +195,7 @@ function makeEnv(opts = {}) {
     extractSlice(leadPermSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
     extractSlice(leadPermSrc, '  function leadErr(', '  // Shared by the child header') +
     leadPermSrc.slice(leadPermSrc.indexOf('  function leadChoices(')) +
+    heroSrc +
     leadMenuSrc.slice(leadMenuSrc.indexOf('  var leadActions = new Set();')) +
     extractSlice(leadsSrc, '  // leadGone reports', '  // leadFetch reads the viewed session') +
     extractSlice(leadsSrc, '  var quotaState = { busy: false, sig: "" };', '  // leadKey is the conversation');
@@ -262,11 +264,166 @@ const SAMPLE_CHOICES = {
   ]
 };
 
-test('dashboard-harness-switch.js contains zero hardcoded harness names', () => {
+test('dashboard-harness-switch.js and the hero card contain zero hardcoded harness names', () => {
   for (const name of ['claude', 'codex', 'agy', 'werk', 'gemini', 'pi']) {
     const re = new RegExp(`['"\`]${name}['"\`]`, 'i');
     assert.equal(re.test(switchSrc), false, `must not hardcode harness name ${name}`);
+    assert.equal(re.test(heroSrc), false, `hero must not hardcode harness name ${name}`);
   }
+});
+
+// The hero card (dashboard-lead-hero.js) of a session menu: its pill bar
+// ([data-harness-switch] > [data-hs-target]), model picker trigger
+// ([data-hs-model]) and list ([data-model-id]), and effort stops
+// ([data-effort-stop]).
+function heroParts(P) {
+  const hero = P.el.querySelector('.lmenu-hero');
+  assert.ok(hero, 'hero card rendered');
+  return {
+    hero,
+    sec: hero.querySelector('[data-harness-switch="1"]'),
+    bar: hero.querySelector('.lmenu-hs-bar'),
+    trig: hero.querySelector('[data-hs-model="1"]'),
+    pop: hero.querySelector('.lmenu-model-pop'),
+    list: hero.querySelector('.lmenu-model-list'),
+    search: hero.querySelector('.lmenu-model-search'),
+    stops: hero.querySelector('[data-hs-effort="1"]'),
+    submit: hero.querySelector('[data-hs-submit="1"]'),
+    err: hero.querySelector('[data-hs-error="1"]'),
+    foot: hero.querySelector('.lmenu-hs-foot'),
+    flow: hero.querySelector('.lmenu-hs-flow'),
+    cue: hero.querySelector('.lmenu-hero-cue'),
+    chip: hero.querySelector('.lmenu-hs-cur'),
+    title: hero.querySelector('.lmenu-card-title')
+  };
+}
+const pillKeys = h => h.bar.children.map(b => b.getAttribute('data-hs-target'));
+const checkedPill = h => (h.bar.children.find(b => b.getAttribute('aria-checked') === 'true') || {}).getAttribute?.('data-hs-target') ?? null;
+function pickTarget(h, k) {
+  const pill = h.bar.querySelector(`[data-hs-target="${k}"]`);
+  assert.ok(pill, 'pill for ' + k);
+  pill.click();
+}
+function pickModel(h, id) {
+  if (h.pop.hidden) h.trig.click();
+  assert.equal(h.pop.hidden, false, 'model list opens');
+  const li = h.list.querySelector(`[data-model-id="${id}"]`);
+  assert.ok(li, 'model option ' + id);
+  li.click();
+  assert.equal(h.pop.hidden, true, 'a pick closes the model list');
+}
+function pickEffort(h, lv) {
+  const b = h.stops.querySelector(`[data-effort-stop="${lv}"]`);
+  assert.ok(b, 'effort stop ' + lv);
+  b.click();
+}
+
+test('lmenuFuzzy matches in-order subsequences and lmenuFilter ranks label matches first', () => {
+  const { ctx } = makeEnv({ supChoices: SAMPLE_CHOICES });
+  assert.deepEqual(Array.from(ctx.lmenuFuzzy('claude-opus-4', 'cop').indices), [0, 7, 8]);
+  assert.equal(ctx.lmenuFuzzy('claude-opus-4', 'x'), null);
+  assert.equal(ctx.lmenuFuzzy('abc', 'cba'), null, 'order matters');
+  assert.equal(ctx.lmenuFuzzy('abc', '  ').indices.length, 0, 'blank query matches everything');
+  assert.ok(ctx.lmenuFuzzy('gpt-5', 'g5').score > ctx.lmenuFuzzy('xgxxxx5', 'g5').score, 'word starts score higher');
+  const items = [
+    { id: 'a', label: 'gpt-5-mini' },
+    { id: 'b', label: 'gpt-5' },
+    { id: 'c', label: 'other', sub: 'gpt 5 alias' },
+    { id: 'd', label: 'unrelated' }
+  ];
+  const out = ctx.lmenuFilter(items, 'gpt5');
+  assert.deepEqual(Array.from(out, e => e.item.id), ['b', 'a', 'c'],'shorter label first, sub-only match last, misses dropped');
+  assert.equal(out[2].indices.length, 0, 'sub-only match carries no label highlights');
+  assert.deepEqual(Array.from(ctx.lmenuFilter(items, ''), e => e.item.id),['a', 'b', 'c', 'd'], 'empty query keeps order');
+});
+
+test('hero on the current harness applies model/effort picks at once and offers no CTA', () => {
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', model: 'alpha-1', effort: 'low', status: 'idle' };
+  const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const h = heroParts(env.ctx.rp.P);
+  assert.equal(h.hero.classList.contains('has-target'), false);
+  assert.equal(h.title.textContent.startsWith('js.lmenu.hero.model'), true, 'model · effort title');
+  assert.equal(h.chip.textContent, 'alpha');
+  assert.equal(h.cue.hidden, false, 'immediate-apply cue shown');
+  assert.equal(h.foot.hidden, true, 'no switch CTA on the current harness');
+  assert.deepEqual(pillKeys(h), ['alpha', 'beta']);
+  assert.equal(h.bar.children[0].classList.contains('is-current'), true, 'current harness pill tinted');
+  assert.equal(checkedPill(h), 'alpha');
+  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['low', 'high']);
+  assert.equal(h.stops.querySelector('[data-effort-stop="low"]').classList.contains('is-active'), true);
+
+  pickEffort(h, 'high');
+  assert.equal(env.posts.length, 1);
+  assert.equal(env.posts[0].route, '/agents/lead-1/settings');
+  assert.deepEqual(env.posts[0].body, { effort: 'high' });
+});
+
+test('hero picker filters fuzzily with highlights and handles Enter, Escape, and P.back', () => {
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
+  const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const sess = env.ctx.rp.P;
+  const h = heroParts(sess);
+  pickTarget(h, 'beta');
+
+  h.trig.click();
+  assert.equal(h.pop.hidden, false);
+  assert.equal(h.trig.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['', 'beta-pro', 'beta-fast']);
+  assert.ok(h.list.children[0].querySelector('.lmenu-model-chk'), 'the picked (default) option carries the check');
+  h.search.value = 'fast';
+  h.search.fire('input');
+  assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['beta-fast']);
+  const hit = h.list.children[0].find(n => n.tag === 'mark');
+  assert.ok(hit && hit.cls === 'lmenu-hit', 'matched characters are marked');
+  assert.equal(hit.textContent, 'fast');
+  h.search.fire('keydown', { key: 'Enter' });
+  assert.equal(h.pop.hidden, true, 'Enter picks and closes');
+  assert.equal(env.getFocused(), h.trig, 'focus returns to the trigger');
+  assert.equal(h.flow.title, 'alpha → beta · beta-fast');
+
+  h.search.value = 'zzz';
+  h.trig.click();
+  assert.equal(h.search.value, '', 'reopening clears the query');
+  h.search.value = 'zzz';
+  h.search.fire('input');
+  assert.ok(h.list.querySelector('.lmenu-model-empty'), 'no-match row');
+  h.search.fire('keydown', { key: 'Escape' });
+  assert.equal(h.pop.hidden, true, 'Escape closes the list');
+
+  h.trig.click();
+  assert.equal(sess.back(), true, 'P.back closes the open model list first');
+  assert.equal(h.pop.hidden, true);
+  assert.equal(sess.back(), false, 'nothing left to close: Escape closes the menu');
+  assert.equal(env.posts.length, 0, 'target picks never post');
+});
+
+test('hero CTA row summarizes Cur → Target · model · effort and switches title', () => {
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
+  const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const h = heroParts(env.ctx.rp.P);
+  pickTarget(h, 'beta');
+  assert.equal(h.hero.classList.contains('has-target'), true);
+  assert.equal(h.title.textContent.startsWith('js.hswitch.title'), true, 'switch title');
+  assert.equal(h.chip.textContent, 'alpha → beta');
+  assert.equal(h.chip.classList.contains('is-switch'), true);
+  assert.equal(h.cue.hidden, true);
+  assert.equal(h.foot.hidden, false);
+  assert.equal(h.flow.title, 'alpha → beta · js.sup.default');
+  assert.equal(h.submit.textContent, 'js.hswitch.go');
+  pickModel(h, 'beta-pro');
+  pickEffort(h, 'high');
+  assert.equal(h.flow.title, 'alpha → beta · beta-pro · high');
+  assert.equal(h.trig.querySelector('.lmenu-model-name').textContent, 'beta-pro');
+  // Clicking the current pill drops the target and its picks.
+  pickTarget(h, 'alpha');
+  assert.equal(h.hero.classList.contains('has-target'), false);
+  assert.equal(h.foot.hidden, true);
+  pickTarget(h, 'beta');
+  assert.equal(h.flow.title, 'alpha → beta · js.sup.default', 'a new target starts without picks');
+  assert.equal(env.posts.length, 0);
 });
 
 test('quotaDraw renders Switch harness button in exhausted, scheduled, and ready states and stays idle on unchanged polls', () => {
@@ -328,37 +485,36 @@ test('one-click Switch harness in #qcbox opens switcher with current harness & h
   assert.equal(env.popOpens[0].anchor, swBtn);
 
   const sess = env.ctx.rp.P;
-  const sec = sess.el.querySelector('[data-harness-switch="1"]');
-  assert.ok(sec);
-  assert.equal(sec.hidden, false);
-  assert.equal(sec.open, true);
+  const h = heroParts(sess);
+  assert.ok(h.sec);
+  assert.equal(h.sec.hidden, false);
 
-  const targetSel = sec.querySelector('[data-hs-target="1"]');
-  const submitBtn = sec.querySelector('[data-hs-submit="1"]');
-  const optionVals = targetSel.children.map(o => o.value);
-  // Only placeholder "" + "beta" (excludes current "alpha", harness_switch:false "gamma-durable",
+  // Only the current "alpha" (tinted) + "beta" (excludes harness_switch:false "gamma-durable",
   // unavailable "delta-offline", and missing flag "epsilon-noswitch").
-  assert.deepEqual(optionVals, ['', 'beta']);
-  assert.equal(targetSel.value, '', 'must never preselect a target harness');
-  assert.equal(submitBtn.disabled, true, 'submit disabled until user picks target');
-  assert.equal(env.getFocused(), targetSel, 'focus moves to target selector');
+  assert.deepEqual(pillKeys(h), ['alpha', 'beta']);
+  assert.equal(h.bar.children[0].classList.contains('is-current'), true);
+  assert.equal(checkedPill(h), 'alpha', 'must never preselect a target harness');
+  assert.equal(h.hero.classList.contains('has-target'), false);
+  assert.equal(h.submit.disabled, true, 'submit disabled until user picks target');
+  assert.equal(env.getFocused(), h.bar.children[1], 'focus moves to the first target pill');
 
-  // Unchanged state redraw preserves options and button/error text with zero DOM mutations inside switcher.
-  const prevOpts = targetSel.children.slice();
+  // Unchanged state redraw preserves pills and button/error text with zero DOM mutations inside the hero.
+  const prevPills = h.bar.children.slice();
   env.resetMutations();
   sess.draw();
-  assert.equal(env.mutationsUnder(sec), 0, 'unchanged redraw causes zero DOM mutations in switcher');
-  assert.equal(targetSel.children.length, prevOpts.length);
-  for (let i = 0; i < prevOpts.length; i++) {
-    assert.equal(targetSel.children[i], prevOpts[i], 'option node ' + i + ' must not be recreated');
+  assert.equal(env.mutationsUnder(h.hero), 0, 'unchanged redraw causes zero DOM mutations in hero');
+  assert.equal(h.bar.children.length, prevPills.length);
+  for (let i = 0; i < prevPills.length; i++) {
+    assert.equal(h.bar.children[i], prevPills[i], 'pill node ' + i + ' must not be recreated');
   }
 
-  // With a target selected, unchanged redraw also produces zero DOM mutations in switcher (models/efforts/button).
-  targetSel.value = 'beta';
-  targetSel.fire('change');
+  // With a target selected, unchanged redraw also produces zero DOM mutations in the hero (models/efforts/button).
+  pickTarget(h, 'beta');
+  assert.equal(checkedPill(h), 'beta');
+  assert.equal(h.submit.disabled, false);
   env.resetMutations();
   sess.draw();
-  assert.equal(env.mutationsUnder(sec), 0, 'unchanged redraw with target selected causes zero DOM mutations in switcher');
+  assert.equal(env.mutationsUnder(h.hero), 0, 'unchanged redraw with target selected causes zero DOM mutations in hero');
 });
 
 test('submitting harness switch posts POST /agents/<id>/harness with omitted defaults or chosen model/effort/provider', () => {
@@ -368,18 +524,19 @@ test('submitting harness switch posts POST /agents/<id>/harness with omitted def
   const sess = env.ctx.rp.P;
   sess.openHarnessSwitch(true);
 
-  const sec = sess.el.querySelector('[data-harness-switch="1"]');
-  const targetSel = sec.querySelector('[data-hs-target="1"]');
-  const modelSel = sec.querySelector('[data-hs-model="1"]');
-  const effortSel = sec.querySelector('[data-hs-effort="1"]');
-  const submitBtn = sec.querySelector('[data-hs-submit="1"]');
+  const h = heroParts(sess);
+  const submitBtn = h.submit;
 
   // Pick target "beta", leaving model & effort empty (target defaults).
-  targetSel.value = 'beta';
-  targetSel.fire('change');
+  pickTarget(h, 'beta');
   assert.equal(submitBtn.disabled, false);
-  assert.deepEqual(modelSel.children.map(o => o.value), ['', 'beta-pro', 'beta-fast']);
-  assert.deepEqual(effortSel.children.map(o => o.value), ['', 'medium', 'high']);
+  h.trig.click();
+  assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['', 'beta-pro', 'beta-fast']);
+  h.trig.click();
+  assert.equal(h.pop.hidden, true);
+  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['medium', 'high']);
+  assert.equal(h.stops.children.some(b => b.classList.contains('is-active')), false, 'no effort preselected');
+  assert.equal(env.posts.length, 0, 'picks for the target never post');
 
   submitBtn.click();
   assert.equal(env.posts.length, 1);
@@ -392,17 +549,16 @@ test('submitting harness switch posts POST /agents/<id>/harness with omitted def
   const nextState = { id: 'lead-1', lead: true, can_control: true, backend: 'beta', model: 'beta-fast', effort: 'medium', status: 'idle' };
   env.posts[0].done(200, nextState, '');
   assert.equal(env.ctx.lead.st.backend, 'beta');
-  assert.equal(sec.open, false);
+  assert.equal(h.hero.classList.contains('has-target'), false, 'success drops the target');
   assert.equal(env.toasts[env.toasts.length - 1].msg, 'js.hswitch.done(beta)');
 
   // Now switch from beta back to alpha with explicit model + effort.
   // First also test provider forwarding when switching to beta-pro:
   env.ctx.lead.st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
   sess.openHarnessSwitch(false);
-  targetSel.value = 'beta';
-  targetSel.fire('change');
-  modelSel.value = 'beta-pro';
-  effortSel.value = 'high';
+  pickTarget(h, 'beta');
+  pickModel(h, 'beta-pro');
+  pickEffort(h, 'high');
   submitBtn.click();
   assert.equal(env.posts.length, 2);
   assert.deepEqual(env.posts[1].body, { harness: 'beta', model: 'beta-pro', provider: 'vendor-b', effort: 'high' });
@@ -415,13 +571,11 @@ test('busy (409) and unsupported (400) errors surface localized inline feedback 
   const sess = env.ctx.rp.P;
   sess.openHarnessSwitch(false);
 
-  const sec = sess.el.querySelector('[data-harness-switch="1"]');
-  const targetSel = sec.querySelector('[data-hs-target="1"]');
-  const submitBtn = sec.querySelector('[data-hs-submit="1"]');
-  const errLine = sec.querySelector('[data-hs-error="1"]');
+  const h = heroParts(sess);
+  const submitBtn = h.submit;
+  const errLine = h.err;
 
-  targetSel.value = 'beta';
-  targetSel.fire('change');
+  pickTarget(h, 'beta');
   submitBtn.click();
   assert.equal(env.posts.length, 1);
 
@@ -463,10 +617,11 @@ test('busy (409) and unsupported (400) errors surface localized inline feedback 
 
   // openHarnessSwitcher with already-open sess popover reuses it without reopening
   const opensBefore = env.popOpens.length;
-  sec.open = false;
   env.ctx.openHarnessSwitcher(env.quotaAnchor);
   assert.equal(env.popOpens.length, opensBefore, 'must not reopen already-open sess popover');
-  assert.equal(sec.open, true, 'must expand harness switch disclosure in open sess popover');
+  assert.equal(h.hero.classList.contains('has-target'), false, 'switcher restarts without a target');
+  assert.equal(errLine.hidden, true, 'switcher restarts without the old error');
+  assert.equal(env.getFocused(), h.bar.querySelector('[data-hs-target="beta"]'), 'focus moves to the target pill');
 });
 
 test('switcher and #qcbox button are hidden for durable (harness_switch:false) current harness and child sessions', () => {
@@ -582,15 +737,13 @@ test('shared rail row popover isolates cross-session switches without corrupting
   rowPop.st = stA;
   rowPop.draw();
 
-  const sec = rowPop.el.querySelector('[data-harness-switch="1"]');
-  const targetSel = sec.querySelector('[data-hs-target="1"]');
-  const submitBtn = sec.querySelector('[data-hs-submit="1"]');
-  const errLine = sec.querySelector('[data-hs-error="1"]');
+  const h = heroParts(rowPop);
+  const submitBtn = h.submit;
+  const errLine = h.err;
 
   // Start switching row A while page views session B.
   rowPop.openHarnessSwitch(false);
-  targetSel.value = 'beta';
-  targetSel.fire('change');
+  pickTarget(h, 'beta');
   submitBtn.click();
   assert.equal(env.posts.length, 1);
   assert.equal(env.posts[0].route, '/agents/lead-A/harness');
@@ -602,19 +755,20 @@ test('shared rail row popover isolates cross-session switches without corrupting
   rowPop.draw();
   rowPop.openHarnessSwitch(false);
   assert.equal(submitBtn.textContent, 'js.hswitch.go', 'row B must not inherit row A switching state');
-  assert.equal(targetSel.disabled, false, 'row B selector must stay unlocked');
+  assert.equal(h.hero.classList.contains('has-target'), false, 'row B must not inherit row A target');
+  assert.equal(h.bar.querySelector('[data-hs-target="beta"]').disabled, false, 'row B pills must stay unlocked');
+  pickTarget(h, 'beta');
 
-  // Row A's 200 arrives: must NOT overwrite viewed lead.st (lead-B), rowPop.st (lead-B), or close row B's section.
+  // Row A's 200 arrives: must NOT overwrite viewed lead.st (lead-B), rowPop.st (lead-B), or drop row B's target.
   const nextA = { id: 'lead-A', lead: true, can_control: true, backend: 'beta', status: 'idle' };
   env.posts[0].done(200, nextA, '');
   assert.equal(env.ctx.lead.st.id, 'lead-B', 'viewed lead.st must remain lead-B');
   assert.equal(env.ctx.lead.st.backend, 'alpha', 'viewed lead.st backend must not be corrupted');
   assert.equal(rowPop.st.id, 'lead-B', 'row popover state must remain lead-B');
-  assert.equal(sec.open, true, 'row B switcher disclosure must stay open');
+  assert.equal(checkedPill(h), 'beta', 'row B target pick must stay');
+  assert.equal(h.hero.classList.contains('has-target'), true, 'row B switcher must stay in switch mode');
 
   // Conversely, start switching viewed session B from its row menu, then open row A's menu before 200 arrives.
-  targetSel.value = 'beta';
-  targetSel.fire('change');
   submitBtn.click();
   assert.equal(env.posts.length, 2);
   assert.equal(env.posts[1].route, '/agents/lead-B/harness');
@@ -629,8 +783,7 @@ test('shared rail row popover isolates cross-session switches without corrupting
   assert.equal(rowPop.st.id, 'lead-A', 'other open row popover state stays untouched');
 
   // Error on row A after switching popover to row B routes to toast, not row B's inline error or P.fetch().
-  targetSel.value = 'alpha';
-  targetSel.fire('change');
+  pickTarget(h, 'alpha');
   submitBtn.click();
   assert.equal(env.posts.length, 3);
   assert.equal(env.posts[2].route, '/agents/lead-A/harness');

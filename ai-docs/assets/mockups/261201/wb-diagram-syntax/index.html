@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ws:view 3-Plane 2D 캔버스 & 온디맨드 화이트보드 DSL</title>
+  <script>
+    (function () {
+      var p = new URLSearchParams(location.search || "");
+      var t = p.get("theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+  <link rel="stylesheet" href="./ws-view.css">
+  <style>
+    /* ---- Exact --wb-* tokens from wswhiteboard/assets/page.css + dashboard-style.md ---- */
+    :root {
+      --wb-bg: #f3f3f0;
+      --wb-fg: #1b1d21;
+      --wb-card: #ffffff;
+      --wb-muted: #e9e8e3;
+      --wb-muted-fg: #5f646b;
+      --wb-primary: #2b62d9;
+      --wb-primary-fg: #ffffff;
+      --wb-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+      --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      --wb-ok: #1d7348;
+      --wb-warn: #c27a00;
+      --wb-warn-ink: #a35f00;
+      --wb-fail: #c0262d;
+      --wb-hot: #d95d16;
+      --wb-ph-think: #6a4fc4;
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .10), 0 2px 6px rgb(0 0 0 / .05);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .14), 0 8px 20px rgb(0 0 0 / .09);
+      --wb-radius: 12px;
+      --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      color-scheme: light;
+    }
+
+    :root[data-theme="dark"] {
+      --wb-bg: #111317;
+      --wb-fg: #e7e7e4;
+      --wb-card: #1a1c22;
+      --wb-muted: #262930;
+      --wb-muted-fg: #9ea3ac;
+      --wb-primary: #7aa2ff;
+      --wb-primary-fg: #0c1424;
+      --wb-ok: #6cc39a;
+      --wb-warn: #e0a36c;
+      --wb-warn-ink: #e0a36c;
+      --wb-fail: #f0797e;
+      --wb-hot: #fb923c;
+      --wb-ph-think: #3d2f6b;
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .45), 0 3px 10px rgb(0 0 0 / .28);
+      --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent; }
+    html, body { margin: 0; min-height: 100%; background: var(--wb-bg); color: var(--wb-fg); font: 14px/1.5 var(--wb-sans); }
+
+    .mock-shell {
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 12px 16px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .mock-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 10px;
+      padding: 6px 8px;
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+    }
+
+    .mock-seg {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--wb-bg) 55%, var(--wb-muted));
+    }
+
+    .mock-seg-btn {
+      border: 0;
+      border-radius: 7px;
+      padding: 5px 10px;
+      background: transparent;
+      color: var(--wb-muted-fg);
+      font: 600 12px/1.3 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .mock-seg-btn:hover { color: var(--wb-fg); }
+    .mock-seg-btn[aria-selected="true"],
+    .mock-seg-btn[aria-pressed="true"] {
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: 0 1px 3px rgb(0 0 0 / .22);
+    }
+
+    .mock-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 29px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: var(--wb-muted);
+      color: var(--wb-fg);
+      font: 600 12px/1 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .mock-btn:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted)); }
+    .mock-btn[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+      color: var(--wb-primary);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, transparent);
+    }
+
+    /* Collapsible DSL source viewer */
+    .mock-dsl {
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+      overflow: hidden;
+    }
+    .mock-dsl[hidden] { display: none; }
+    .mock-dsl-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      background: color-mix(in srgb, var(--wb-muted) 65%, var(--wb-card));
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--wb-muted-fg);
+    }
+    .mock-dsl-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .mock-dsl-pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+      color: var(--wb-primary);
+      font: 700 11px/1.35 var(--wb-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .mock-dsl-pre {
+      margin: 0;
+      padding: 12px 14px;
+      max-height: 360px;
+      overflow: auto;
+      background: color-mix(in srgb, var(--wb-bg) 68%, var(--wb-card));
+      font: 12px/1.55 var(--wb-mono);
+      color: var(--wb-fg);
+      tab-size: 2;
+      white-space: pre;
+    }
+    .hl-tag { color: var(--wb-primary); font-weight: 600; }
+    .hl-attr { color: var(--wb-warn-ink); }
+    .hl-val { color: var(--wb-ok); }
+
+    /* Simulated Whiteboard Panel with live Narrow (640px) <-> Expanded (100%) switching */
+    .mock-panel-wrap {
+      width: 100%;
+      margin: 0 auto;
+    }
+    .mock-panel-wrap.mock-anim {
+      transition: max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .mock-panel-wrap[data-width="narrow"] { max-width: 640px; }
+    .mock-panel-wrap[data-width="wide"] { max-width: 100%; }
+
+    .mock-panel {
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+      overflow: hidden;
+    }
+
+    .mock-panel-cap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      border-left: 3px solid var(--wb-primary);
+      background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card));
+    }
+
+    .mock-panel-title { font-size: 13.5px; font-weight: 700; color: var(--wb-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mock-panel-meta { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; font: 600 11px/1 var(--wb-mono); color: var(--wb-muted-fg); }
+    .mock-panel-ver {
+      padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+      background: color-mix(in srgb, var(--wb-primary) 15%, transparent);
+      color: var(--wb-primary); font-weight: 700;
+    }
+
+    .mock-panel-body.doc-body {
+      padding: 12px 14px 14px;
+      border-left: 3px solid color-mix(in srgb, var(--wb-primary) 20%, transparent);
+      overflow: hidden;
+      min-width: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="mock-shell">
+    <header class="mock-bar" aria-label="목업 시나리오 및 폭 제어">
+      <div class="mock-seg" role="tablist" aria-label="시나리오 선택">
+        <button type="button" class="mock-seg-btn" role="tab" data-scene="s1" aria-selected="false">1 · 2D 캔버스 + 온디맨드 상세</button>
+        <button type="button" class="mock-seg-btn" role="tab" data-scene="s2" aria-selected="false">2 · 2D 카메라 스크롤 투어</button>
+        <button type="button" class="mock-seg-btn" role="tab" data-scene="s3" aria-selected="false">3 · 컴포넌트 &amp; 톤 시스템</button>
+      </div>
+
+      <div class="mock-actions">
+        <div class="mock-seg" role="group" aria-label="패널 폭 전환">
+          <button type="button" class="mock-seg-btn" data-panel-width="narrow" aria-pressed="false">좁은 패널 640px</button>
+          <button type="button" class="mock-seg-btn" data-panel-width="wide" aria-pressed="false">확장 패널 100%</button>
+        </div>
+        <button type="button" class="mock-btn" id="btn-dsl" aria-pressed="false">&lt;/&gt; 작성 DSL 보기</button>
+        <button type="button" class="mock-btn" id="btn-theme" title="다크 / 라이트 테마 전환">☀ 라이트</button>
+      </div>
+    </header>
+
+    <section class="mock-dsl" id="dsl-panel" hidden aria-label="활성 시나리오 원본 DSL">
+      <div class="mock-dsl-head">
+        <div class="mock-dsl-meta">
+          <span>실제 렌더링된 &lt;ws:view&gt; XML 원본</span>
+          <span class="mock-dsl-pill" id="dsl-lines">0줄 순수 XML · CSS 0줄 · JS 0줄</span>
+        </div>
+        <button type="button" class="mock-btn" id="btn-copy-dsl" style="height:24px;padding:0 8px;font-size:11.5px;">복사</button>
+      </div>
+      <pre class="mock-dsl-pre" id="dsl-code"></pre>
+    </section>
+
+    <div class="mock-panel-wrap" id="panel-wrap" data-width="narrow">
+      <article class="mock-panel">
+        <div class="mock-panel-cap">
+          <div class="mock-panel-title" id="panel-title">2-Stage Worker Supervisor 아키텍처</div>
+          <div class="mock-panel-meta">
+            <span id="panel-width-badge">640px</span>
+            <span id="panel-name">supervisor-2d.view</span>
+            <span class="mock-panel-ver">ws:view v4</span>
+          </div>
+        </div>
+        <div class="mock-panel-body doc-body wsv-panel-frame" id="panel-mount"></div>
+      </article>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       SCENARIO 1: 2D Canvas + On-Demand Frosted Detail (33 lines pure XML!)
+       ====================================================================== -->
+  <script type="text/ws-view" id="tpl-s1" data-title="2-Stage Worker Supervisor · 2D 캔버스 & 온디맨드 상세" data-name="supervisor-2d.view">
+<ws:view>
+  <v:mermaid height="468" active="S1">
+    flowchart LR
+      W --> S1 -->|의심| S2 -->|확정| ACT
+      S1 -->|정상| OK
+      S2 -->|오탐| OK
+
+    <v:scene label="전체 보기" focus="" />
+    <v:scene label="정상 경로 ($0)" focus="W,S1,OK" />
+    <v:scene label="과검증 경보" focus="S1,S2,ACT" />
+
+    <v:node for="W" title="워커 실행" summary="격리 워크트리 · 툴 스트림" badge="Worker" tone="default">
+      <p>구현 워커의 툴 호출 이벤트만 인메모리 링버퍼로 관측하며 디스크 쓰기를 유발하지 않습니다.</p>
+      <v:kv k="관측 대상" v="exec / edit / test" mono="true" />
+      <v:kv k="파일 I/O" v="0회 (인메모리)" tone="green" />
+    </v:node>
+    <v:node for="S1" title="Stage 1 · 결정적 탐지" summary="비용 $0 · 30초 주기" badge="Rule" tone="blue">
+      <p>동일 테스트 반복 횟수와 diff 정체를 결정적 규칙으로 필터링해 95% 이상의 정상 세션을 즉시 통과시킵니다.</p>
+      <v:kv k="실행 주기" v="30초 타이머" />
+      <v:kv k="토큰 비용" v="$0 / 세션" tone="green" />
+      <v:kv k="의심 조건" v="반복 >= 3 && diff == 0" mono="true" />
+    </v:node>
+    <v:node for="S2" title="Stage 2 · AI 판단기" summary="Haiku · 의심 시만 호출" badge="LLM" tone="purple">
+      <p>전체 로그 대신 1.2 KB 이하 압축 스냅샷만 받아 진짜 과검증 루프인지 최종 판별합니다.</p>
+      <v:kv k="호출 모델" v="small tier (Haiku)" mono="true" />
+      <v:kv k="오탐 방어" v="신뢰도 0.80 미만 기각" tone="amber" />
+    </v:node>
+    <v:node for="ACT" title="경보 발행" summary="리드 메일박스 비동기 권고" badge="Alert" tone="red">
+      <p>워커를 강제 종료하지 않고 리드에게 방향 수정 권고와 근거 스냅샷을 전달합니다.</p>
+      <v:kv k="전달 경로" v="mailbox.send -> lead" mono="true" />
+      <v:kv k="쿨다운" v="세션당 5분" />
+    </v:node>
+    <v:node for="OK" title="정상 유지" summary="무개입 통과 · 연속성 보존" badge="Healthy" tone="green">
+      <p>이상 징후가 없거나 오탐으로 판정되어 워커가 방해 없이 작업을 이어갑니다.</p>
+      <v:kv k="통과율" v="96.4%" tone="green" />
+    </v:node>
+  </v:mermaid>
+</ws:view>
+  </script>
+
+  <!-- ======================================================================
+       SCENARIO 2: 2D Camera Scroll Tour (31 lines pure XML!)
+       ====================================================================== -->
+  <script type="text/ws-view" id="tpl-s2" data-title="에이전트 턴 → 감독관 개입 · 2D 카메라 스크롤 투어" data-name="supervisor-tour.view">
+<ws:view>
+  <v:mermaid height="540">
+    flowchart LR
+      W --> S1 -->|의심| S2 -->|확정| ACT
+      S1 -->|정상| OK
+      S2 -->|오탐| OK
+
+    <v:node for="W" title="워커 실행" summary="격리 워크트리 · 툴 스트림" badge="Worker" tone="default" />
+    <v:node for="S1" title="Stage 1 · 결정적 탐지" summary="비용 $0 · 30초 주기" badge="Rule" tone="blue" />
+    <v:node for="S2" title="Stage 2 · AI 판단기" summary="Haiku · 의심 시만" badge="LLM" tone="purple" />
+    <v:node for="ACT" title="경보 발행" summary="리드 메일박스 권고" badge="Alert" tone="red" />
+    <v:node for="OK" title="정상 유지" summary="무개입 통과 96.4%" badge="Healthy" tone="green" />
+
+    <v:beat focus="W" title="01 · 워커 자율 실행 시작" badge="Worker" tone="default">
+      <p>구현 워커가 격리 워크트리에서 수정·테스트를 수행하며 이벤트를 인메모리 링버퍼로만 흘려보냅니다.</p>
+      <v:kv k="파일 I/O" v="0회" tone="green" />
+    </v:beat>
+    <v:beat focus="W,S1" title="02 · Stage 1 결정적 룰 감지" badge="Rule · $0" tone="blue">
+      <p>30초 주기로 동일 테스트 반복과 diff 정체를 계산합니다. 정상 세션 대부분은 토큰 $0으로 즉시 통과합니다.</p>
+      <v:kv k="의심 조건" v="반복 >= 3 && diff == 0" mono="true" />
+    </v:beat>
+    <v:beat focus="S1,S2" title="03 · Stage 2 경량 AI 판단기" badge="LLM" tone="purple">
+      <p>의심 신호가 잡힌 ~4% 세션만 1.2 KB 압축 스냅샷을 Haiku에 전달해 진짜 과검증 루프인지 판별합니다.</p>
+      <v:kv k="신뢰도 임계값" v="0.80 이상 확정" tone="amber" />
+    </v:beat>
+    <v:beat focus="S2,ACT" title="04 · 리드 메일박스 비동기 경보" badge="Alert" tone="red">
+      <p>과검증 확정 시 워커를 강제 종료하지 않고 리드에게 근거 스냅샷과 방향 전환 권고를 보냅니다.</p>
+      <v:kv k="전달 채널" v="mailbox.send -> lead" mono="true" />
+    </v:beat>
+    <v:beat focus="S1,S2,OK" title="05 · 오탐 기각 · 무개입 지속" badge="Healthy" tone="green">
+      <p>정상 탐색으로 판정되면 조용히 기각되어 워커가 흐름을 끊기지 않고 작업을 마무리합니다.</p>
+      <v:kv k="무개입 통과율" v="96.4%" tone="green" />
+    </v:beat>
+  </v:mermaid>
+</ws:view>
+  </script>
+
+  <!-- ======================================================================
+       SCENARIO 3: Machined Component & 7-Tone Visual Spec Sheet
+       ====================================================================== -->
+  <script type="text/ws-view" id="tpl-s3" data-title="3-Plane 머신드 톤 시스템 & 일반 컴포넌트 스펙" data-name="component-spec.view">
+<ws:view state="picked=blue; tab=grid; pop=; drawer=">
+  <div class="wsv-section-label">1 · 7가지 머신드 타일 톤 (상단 스펙큘러 베벨 · 클릭하여 담백한 1px 활성 상태 확인)</div>
+  <v:grid cols="4">
+    <v:card title="default" subtitle="기본 엘리베이션" badge="Surface" tone="default" ws-set="picked=default">상단 베벨 + 중립 그림자</v:card>
+    <v:card title="blue" subtitle="주 흐름 · 규칙" badge="Primary" tone="blue" ws-set="picked=blue">절제된 1px 액센트 림</v:card>
+    <v:card title="amber" subtitle="주의 · 결정" badge="Policy" tone="amber" ws-set="picked=amber">따뜻한 결정 시맨틱 톤</v:card>
+    <v:card title="green" subtitle="정상 · 완료" badge="Healthy" tone="green" ws-set="picked=green">안정적인 통과 시그널</v:card>
+  </v:grid>
+  <v:grid cols="3">
+    <v:card title="purple" subtitle="AI 추론 · LLM" badge="LLM" tone="purple" ws-set="picked=purple">차분한 보라 시맨틱 워시</v:card>
+    <v:card title="red" subtitle="경보 · 차단" badge="Alert" tone="red" ws-set="picked=red">블룸 없는 선명한 경고</v:card>
+    <v:card title="muted" subtitle="리세스드 기준선" badge="Quiet" tone="muted" ws-set="picked=muted">배경에 가라앉는 보조 표면</v:card>
+  </v:grid>
+
+  <div class="wsv-section-label">2 · 프로스트 글래스 Popover · In-flow Drawer · 반응형 Tabs</div>
+  <v:tabs state="tab">
+    <v:tab value="grid" label="경계 클램핑 & 인플로우 확장">
+      <v:card title="패널 경계 안전성 검증 (좁은 640px / 확장 100% 전환 테스트)" tone="default">
+        <v:row align="between">
+          <v:row>
+            <v:trigger ws-toggle="pop=left">좌측 글래스 Popover ▾</v:trigger>
+            <v:popover when="pop == left" title="Plane 2 프로스트 글래스 Popover">
+              <p><code>backdrop-filter: blur(16px)</code>와 상단 스펙큘러 하이라이트로 3번째 공간 평면을 형성합니다.</p>
+            </v:popover>
+            <v:trigger ws-toggle="drawer=flow" variant="pill">In-flow Drawer 열기</v:trigger>
+          </v:row>
+          <v:row>
+            <v:trigger ws-toggle="pop=right" variant="primary">우측 경계 클램핑 ▾</v:trigger>
+            <v:popover when="pop == right" title="우측 자동 클램핑 확인">
+              <p>좁은 640px 패널에서도 iframe 밖으로 잘리지 않고 내부 여백 8px 안쪽에 정렬됩니다.</p>
+              <v:kv k="클램프 마진" v="8px" mono="true" tone="green" />
+            </v:popover>
+          </v:row>
+        </v:row>
+        <v:drawer when="drawer == flow" title="정상 문서 흐름 확장 (ResizeObserver 호환)">
+          <p>패널 높이가 자연스럽게 늘어나며 스크롤 휠을 가로채지 않습니다.</p>
+        </v:drawer>
+      </v:card>
+    </v:tab>
+    <v:tab value="badges" label="배지 & 콜아웃">
+      <v:stack>
+        <v:row>
+          <v:badge tone="default">default</v:badge>
+          <v:badge tone="blue" dot="true">blue</v:badge>
+          <v:badge tone="amber" dot="true">amber</v:badge>
+          <v:badge tone="green" dot="true">green</v:badge>
+          <v:badge tone="purple" dot="true">purple</v:badge>
+          <v:badge tone="red" dot="true">red</v:badge>
+          <v:badge tone="muted">muted</v:badge>
+        </v:row>
+        <v:callout tone="blue" title="담백한 3-Plane 시각 위계">
+          네온 블룸 없이 도트 그리드(Plane 0) → 머신드 타일(Plane 1) → 프로스트 글래스 오버레이(Plane 2)로 깊이감을 만듭니다.
+        </v:callout>
+      </v:stack>
+    </v:tab>
+  </v:tabs>
+</ws:view>
+  </script>
+
+  <script src="./mermaid.min.js"></script>
+  <script src="./ws-view.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var doc = document;
+      var root = doc.documentElement;
+      var mountEl = doc.getElementById("panel-mount");
+      var panelWrap = doc.getElementById("panel-wrap");
+      var widthBadge = doc.getElementById("panel-width-badge");
+      var titleEl = doc.getElementById("panel-title");
+      var nameEl = doc.getElementById("panel-name");
+      var dslPanel = doc.getElementById("dsl-panel");
+      var dslCode = doc.getElementById("dsl-code");
+      var dslLines = doc.getElementById("dsl-lines");
+      var btnDsl = doc.getElementById("btn-dsl");
+      var btnTheme = doc.getElementById("btn-theme");
+      var btnCopy = doc.getElementById("btn-copy-dsl");
+
+      var currentView = null;
+      var currentRawDsl = "";
+
+      function escapeHtml(s) {
+        return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      function highlightDsl(raw) {
+        return escapeHtml(raw).replace(
+          /(&lt;\/?(?:ws|v):[a-z0-9-]+)([\s\S]*?)(\/?&gt;)/gi,
+          function (_, openTag, attrs, closeTag) {
+            var hlAttrs = attrs.replace(
+              /\b([a-zA-Z0-9_-]+)="([^"]*)"/g,
+              '<span class="hl-attr">$1</span>=<span class="hl-val">"$2"</span>'
+            );
+            return '<span class="hl-tag">' + openTag + "</span>" + hlAttrs + '<span class="hl-tag">' + closeTag + "</span>";
+          }
+        );
+      }
+
+      function trimTemplate(src) {
+        return String(src || "").replace(/^\s*\n/, "").replace(/\s+$/, "");
+      }
+
+      function setPanelWidth(mode) {
+        var m = mode === "wide" ? "wide" : "narrow";
+        panelWrap.setAttribute("data-width", m);
+        widthBadge.textContent = m === "narrow" ? "640px (좁은 패널)" : "100% (확장 패널)";
+        Array.prototype.forEach.call(doc.querySelectorAll("[data-panel-width]"), function (b) {
+          b.setAttribute("aria-pressed", b.getAttribute("data-panel-width") === m ? "true" : "false");
+        });
+      }
+
+      function loadScenario(key) {
+        var tpl = doc.getElementById("tpl-" + key);
+        if (!tpl) return;
+        if (currentView) { currentView.destroy(); currentView = null; }
+
+        titleEl.textContent = tpl.getAttribute("data-title") || "";
+        nameEl.textContent = tpl.getAttribute("data-name") || "";
+
+        currentRawDsl = trimTemplate(tpl.textContent);
+        dslCode.innerHTML = highlightDsl(currentRawDsl);
+        var nLines = currentRawDsl.split("\n").length;
+        dslLines.textContent = nLines + "줄 순수 XML · CSS 0줄 · JS 0줄";
+
+        Array.prototype.forEach.call(doc.querySelectorAll("[data-scene]"), function (tab) {
+          tab.setAttribute("aria-selected", tab.getAttribute("data-scene") === key ? "true" : "false");
+        });
+
+        currentView = window.WsView.mount(currentRawDsl, mountEl);
+      }
+
+      Array.prototype.forEach.call(doc.querySelectorAll("[data-scene]"), function (tab) {
+        tab.addEventListener("click", function () { loadScenario(tab.getAttribute("data-scene")); });
+      });
+
+      Array.prototype.forEach.call(doc.querySelectorAll("[data-panel-width]"), function (btn) {
+        btn.addEventListener("click", function () {
+          panelWrap.classList.add("mock-anim");
+          setPanelWidth(btn.getAttribute("data-panel-width"));
+        });
+      });
+
+      btnDsl.addEventListener("click", function () {
+        var show = dslPanel.hidden;
+        dslPanel.hidden = !show;
+        btnDsl.setAttribute("aria-pressed", show ? "true" : "false");
+      });
+
+      btnCopy.addEventListener("click", function () {
+        var done = function () { btnCopy.textContent = "복사됨"; setTimeout(function () { btnCopy.textContent = "복사"; }, 1200); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(currentRawDsl).then(done, done);
+        else { done(); }
+      });
+
+      function syncThemeBtn() {
+        btnTheme.textContent = root.getAttribute("data-theme") !== "light" ? "☀ 라이트" : "☾ 다크";
+      }
+
+      btnTheme.addEventListener("click", function () {
+        root.setAttribute("data-theme", root.getAttribute("data-theme") === "light" ? "dark" : "light");
+        syncThemeBtn();
+      });
+
+      var params = new URLSearchParams(window.location.search || "");
+      var initWidth = params.get("width") === "wide" ? "wide" : "narrow";
+      var initScene = params.get("scene");
+      if (initScene !== "s1" && initScene !== "s2" && initScene !== "s3") initScene = "s1";
+
+      syncThemeBtn();
+      setPanelWidth(initWidth);
+      loadScenario(initScene);
+    })();
+  </script>
+</body>
+</html>

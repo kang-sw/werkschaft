@@ -357,6 +357,11 @@ func init() {
 	RegisterDefaultScope(ItemWerkWebSearchMaxResults, ScopeGlobal)
 	RegisterDefaultScope(ItemWerkWebSearchEngine, ScopeGlobal)
 	RegisterDefaultScope(ItemWerkWebSearchSIWC, ScopeGlobal)
+	// The worker supervisor guardrails are a cross-project habit, global by
+	// default; its toggle (agent.worker_supervisor and its harness buckets)
+	// stays unregistered so a scope-less opt-in lands in the project.
+	RegisterDefaultScope(ItemAgentWorkerSupervisorCooldownMinutes, ScopeGlobal)
+	RegisterDefaultScope(ItemAgentWorkerSupervisorAlertCap, ScopeGlobal)
 	// sage_review* keys default to project scope: they are project-level opt-ins
 	// that should persist across sessions for the same project.
 	RegisterDefaultScope(ItemSageReview, ScopeProject)

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"sync"
@@ -277,6 +278,12 @@ type Options struct {
 	// this daemon's exit cut off. Closing the conversation reports nothing.
 	// It runs on the conversation's loop and must not block on the runner.
 	Report func(TurnReport)
+	// SupervisorAlert, when not nil, delivers the worker supervisor's alert
+	// about a spawned worker to its external lead parent (ParentLead): a
+	// daemon notice, not a turn report, so it never goes through Report. Nil
+	// drops such alerts to the log. A hosted conversation parent takes its
+	// alert through its own loop instead (supervisor.go).
+	SupervisorAlert func(parent ParentRef, text string)
 	// WorktreeNudge, when not nil, returns the block a spawned child's
 	// turn-done report appends naming the pooled worktrees the child (ws
 	// session key wsKey, reply-id replyID) acquired and still holds, "" when
@@ -414,6 +421,10 @@ type Runner struct {
 	// the checked ceiling so config edits cannot widen it between create
 	// and process start. Ordinary conversations still resolve on every start.
 	fixedProfile *ResolvedProfile
+	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
+	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
+	supervisor     SupervisorWiring
+	supervisorDiff func(ctx context.Context, dir string) string
 
 	mu            sync.Mutex
 	convs         map[string]*conv

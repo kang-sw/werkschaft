@@ -64,6 +64,12 @@ type railMessage struct {
 	Text   string
 	User   bool
 	LastAt int64
+	// UserText and AgentText are the last user message and the last lead
+	// reply, each one line (hoverMessageRunes), for the hover card's
+	// exchange; AgentBeforeUser marks a reply older than that user message
+	// (an answer to an earlier one).
+	UserText, AgentText string
+	AgentBeforeUser     bool
 }
 
 // buildRailView groups the listed sessions by workspace and worktree. Stopped

@@ -357,10 +357,11 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
   };
 }
 
-async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, canOpenScope, openScope, failScope } = {}) {
+async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, failScope } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
-  const localStorage = createMemoryStorage();
+  const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
+  const requests = [];
   const previews = [];
   const win = {
     wsT: trFrom(table),
@@ -390,7 +391,9 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
           assert.equal(sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'intent cleared before fetch');
           throw new Error('injected load failure');
         }
-        const h = u.searchParams.get('harness') || 'claude';
+        const requested = u.searchParams.get('harness');
+        requests.push(requested);
+        const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
         const v = buildView(stored, sc, h);
         if (sc === 'project' && !storedProject) {
@@ -419,6 +422,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
   }
 
   const card = win.WsSettingsTierRouting.render({
+    sessionHarness, callerState,
     entry: { key: 'agent.tier_routing' },
     editable,
     scope,
@@ -430,7 +434,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews };
+  return { card, win, doc, sessionStorage, previews, requests };
 }
 
 function selectNode(card, name) {
@@ -569,6 +573,7 @@ test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.na
   const calls = [];
   const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
   const matrix = sandbox.window.WsSettingsTierMatrix.create({
     el: () => ({}),
@@ -742,4 +747,24 @@ test('Project pointers can pin a Global bundle without copying its definition', 
   size.value = 'large';
   size.dispatchEvent({ type: 'change', bubbles: true });
   assert.equal(previews.at(-1).value.nodes.review['*'], 'cost-saver:large');
+});
+
+for (const sessionHarness of ['claude', 'codex', 'agy', 'werk', 'pi-rpc', '']) {
+  test('session caller priority and manual persistence: ' + sessionHarness, async () => {
+    const callerState = {};
+    const first = await mountEditor({sessionHarness, callerState, storedCaller:'codex'});
+    const expected = sessionHarness && sessionHarness !== 'pi-rpc' ? sessionHarness : 'codex';
+    assert.equal(first.card.querySelector('[data-tier-caller="' + expected + '"]').getAttribute('aria-pressed'), 'true');
+    if (sessionHarness) assert.equal(first.requests[0], sessionHarness);
+    first.card.querySelector('[data-tier-caller="agy"]').click();
+    await new Promise(r => setImmediate(r));
+    const next = await mountEditor({sessionHarness:'claude', callerState, storedCaller:'codex'});
+    assert.equal(next.requests[0], 'agy');
+  });
+}
+test('excluded session with stale stored caller uses daemon default', async () => {
+  const result = await mountEditor({sessionHarness:'pi-rpc', storedCaller:'removed'});
+  assert.equal(result.requests[0], 'pi-rpc');
+  assert.equal(result.requests[1], 'removed');
+  assert.equal(result.card.querySelector('[data-tier-caller="claude"]').getAttribute('aria-pressed'), 'true');
 });

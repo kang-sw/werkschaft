@@ -116,7 +116,18 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
           await pop.waitFor();
           await page.waitForTimeout(200);
+          // The permission card keeps its state and native mode behind "Advanced".
+          const adv = pop.locator('.lmenu-adv-btn');
+          if (await adv.isVisible() && await adv.getAttribute('aria-expanded') !== 'true') {
+            await adv.click();
+            await page.waitForTimeout(100);
+          }
           return pop;
+        }
+        // levelPick opens the menu's level dropdown and picks level.
+        async function levelPick(pop, level) {
+          await pop.locator('.lmenu-sel').click();
+          await pop.locator(`.lmenu-dd .pmseg [data-level="${level}"]`).click();
         }
         async function closePop() { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
         const name = n => `${n}-${theme}-${width}.png`;
@@ -290,7 +301,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await load(STATES.derived, choices(true));
           pop = await menu();
           S.choices = choices(true, { lead: false });
-          await pop.locator('.pmseg [data-level="read-only"]').click();
+          await levelPick(pop, 'read-only');
           await pop.locator('.err:not(:empty)').waitFor();
           assert.equal(S.posts.length, 0, 'non-lead harness with levels sends no settings request');
           await closePop();

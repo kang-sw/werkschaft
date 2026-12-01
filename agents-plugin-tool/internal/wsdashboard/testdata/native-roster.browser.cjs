@@ -56,18 +56,17 @@ async function run(browser, lang) {
   await tab.mouse.move(5, 5);
   await frame.locator('#agcompact').click({ position: { x: 4, y: 4 } });
   await frame.locator('#agisland[data-mode="full"]').waitFor();
-  assert.equal(await frame.locator('#agpop .agent.running.native .bguide').count(), 0, 'running native row has no placeholder line');
   const ended = frame.locator('#agpop .tgroup.ended');
   await ended.waitFor();
   const unknownRow = ended.locator('.agent[data-end-unknown="1"]');
   assert.equal(await unknownRow.count(), 1, 'one end-unknown row in the ended group');
-  assert.equal(await unknownRow.locator('.amk').first().innerText(), '?');
+  assert.equal(await unknownRow.locator('.agp-emk').first().innerText(), '?');
   assert.equal(await unknownRow.locator('.nbadge').count(), 1);
   assert.equal(await unknownRow.locator('.alife time').count(), 1, 'end-unknown row shows its start only');
   {
-    const chip = await unknownRow.locator('.astatus').boundingBox(), row = await unknownRow.locator('.ahead').boundingBox();
+    const chip = await unknownRow.locator('.agp-epill').boundingBox(), row = await unknownRow.locator('summary').first().boundingBox();
     assert(chip.width < row.width / 2, `status chip is bounded: ${JSON.stringify({ chip, row })}`);
-    const st = unknownRow.locator('.astatus');
+    const st = unknownRow.locator('.agp-epill');
     assert.equal(await st.innerText(), lang === 'ko' ? '관찰 종료' : 'observation ended', 'status chip carries the short phrase');
     assert.equal(await st.getAttribute('title'), lang === 'ko' ? '관찰 종료, 완료 여부 모름' : 'observation ended, completion unknown', 'full sentence stays in the tooltip');
     assert.equal(await st.evaluate(el => { const c = getComputedStyle(el); return [c.display, c.overflow, c.whiteSpace, c.textOverflow].join(); }), 'block,hidden,nowrap,ellipsis', 'ellipsis safety net is renderable');
@@ -76,11 +75,10 @@ async function run(browser, lang) {
       assert(full, 'lifecycle columns are not clipped');
     }
   }
-  assert.equal(await ended.locator('.agent.native .bguide').count(), 0, 'no placeholder slots on native rows');
   const codexRow = ended.locator('.agent.native:not([data-end-unknown])');
   assert.equal(await codexRow.count(), 1, 'one completed native row');
   assert.equal(await codexRow.locator('.alife time').count(), 2, 'completed native row shows start and end');
-  assert.equal(await codexRow.locator('.amk').first().innerText(), '✓');
+  assert.equal(await codexRow.locator('.agp-emk').first().innerText(), '✓');
   await frame.waitForTimeout(200);
   if (shots) {
     await frame.locator('#agpop').screenshot({ path: path.join(shots, `expanded-ended-group-${lang}.png`) });

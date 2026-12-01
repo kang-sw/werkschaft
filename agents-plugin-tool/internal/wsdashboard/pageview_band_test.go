@@ -132,8 +132,7 @@ func TestBandContextStates(t *testing.T) {
 }
 
 // TestSLineRetiresFolderLimitsAndCost pins that r-sline emits no folder,
-// usage limit, or cost chips in the composer footer while BandView.Cost remains
-// populated for the rail row hover card.
+// usage limit, or cost chips in the composer footer.
 func TestSLineRetiresFolderLimitsAndCost(t *testing.T) {
 	five := time.Date(2026, 11, 7, 18, 0, 0, 0, time.UTC).UnixMilli()
 	week := time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC).UnixMilli()
@@ -142,9 +141,6 @@ func TestSLineRetiresFolderLimitsAndCost(t *testing.T) {
 	snap.Usage = &wslive.Usage{
 		Limits: []wslive.UsageLimit{{Kind: wslive.LimitFiveHour, Percent: 97, ResetsAt: five}, {Kind: wslive.LimitSevenDay, Percent: 81.4, ResetsAt: week}},
 		Cost:   &wslive.UsageCost{USD: 1.84, Estimate: true},
-	}
-	if bv := bandView(snap); bv.Cost != "~$1.84" {
-		t.Fatalf("BandView.Cost = %q, want ~$1.84 for rail hover", bv.Cost)
 	}
 	_, sline := bandRegions(t, snap.Usage, snap.Repo)
 	if sline != "" {

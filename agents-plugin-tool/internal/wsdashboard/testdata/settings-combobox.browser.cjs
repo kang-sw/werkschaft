@@ -84,7 +84,7 @@ const CHOICES = {
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
     const base = new URL(page.url()).origin;
-    const frame = () => page.frameLocator('#workflow-settings[open] > iframe');
+    const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
 
     async function setTheme(theme) {
       await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);

@@ -150,7 +150,7 @@ func TestHostedRecoveryAndFailures(t *testing.T) {
 			t.Errorf("head lacks %s:\n%s", want, head)
 		}
 	}
-	if want := `<span class="chip bgt" title="background tasks the harness runs: shells, monitors, and background subagents">Background 2</span>`; !strings.Contains(tree, want) {
+	if want := `<span class="agp-chip bgt" title="background tasks the harness runs: shells, monitors, and background subagents">Background 2</span>`; !strings.Contains(tree, want) {
 		t.Errorf("agents panel head lacks %s:\n%s", want, tree)
 	}
 	for _, want := range []string{
@@ -283,24 +283,3 @@ func renderNamed(t *testing.T, name string, data any) string {
 	}
 	return buf.String()
 }
-
-// liveList is the one ol.brows.live in html, with its rows split out.
-func liveList(t *testing.T, html string) (list string, rows []string) {
-	t.Helper()
-	const open = `<ol class="brows live bguide">`
-	if n := strings.Count(html, open); n != 1 {
-		t.Fatalf("live lists = %d, want 1: %s", n, html)
-	}
-	i := strings.Index(html, open) + len(open)
-	list = html[i : i+strings.Index(html[i:], "</ol>")]
-	for _, r := range strings.SplitAfter(list, "</li>") {
-		if r != "" {
-			rows = append(rows, r)
-		}
-	}
-	return list, rows
-}
-
-// TestRunningAgentHasOneLiveSlot pins the fixed live row: a running agent
-// always shows exactly one, the latest entry, a pending permission prompt in
-// place of it, a placeholder when there is nothing.

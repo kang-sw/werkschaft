@@ -68,12 +68,11 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .dgrid.live > .agisland[data-mode="compact"], .dgrid.live > .agisland[data-mode="idle"] { background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: none; }
 .dgrid.live > .agisland[data-mode="loading"] { background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: none; }
 .dgrid.live > .agisland[data-mode="compact"] { border-radius: 12px; transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), height 160ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius .2s ease; }
-.agisland[data-mode="full"] { width: 500px; border-radius: 10px; }
-.agview, .agpop { position: absolute; top: 0; right: 0; box-sizing: border-box; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease, visibility 0s linear .12s; }
-.agisland:not([data-mode="compact"]) > .agcompact *, .agisland:not([data-mode="compact"]) > .agcompact *::before, .agisland:not([data-mode="compact"]) > .agcompact *::after,
-.agisland:not([data-mode="full"]) > .agpop *, .agisland:not([data-mode="full"]) > .agpop *::before, .agisland:not([data-mode="full"]) > .agpop *::after { animation-play-state: paused !important; }
+/* The full island (the strip above the panel) is laid out in dashboard-agpanel.css. */
+.agview { position: absolute; top: 0; right: 0; box-sizing: border-box; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease, visibility 0s linear .12s; }
+.agisland:not([data-mode="compact"]):not([data-mode="full"].agp-has-run) > .agcompact *, .agisland:not([data-mode="compact"]):not([data-mode="full"].agp-has-run) > .agcompact *::before, .agisland:not([data-mode="compact"]):not([data-mode="full"].agp-has-run) > .agcompact *::after { animation-play-state: paused !important; }
 .agisland:not([data-mode="loading"]) > .agloading *, .agisland:not([data-mode="loading"]) > .agloading *::before, .agisland:not([data-mode="loading"]) > .agloading *::after { animation-play-state: paused !important; }
-.agisland[data-mode="compact"] > .agcompact, .agisland[data-mode="idle"] > .agidle, .agisland[data-mode="full"] > .agpop { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .12s ease .06s, visibility 0s; }
+.agisland[data-mode="compact"] > .agcompact, .agisland[data-mode="idle"] > .agidle { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .12s ease .06s, visibility 0s; }
 .agisland[data-mode="loading"] > .agloading { opacity: 1; visibility: visible; pointer-events: none; transition: opacity .12s ease, visibility 0s; }
 .agidle { cursor: pointer; display: flex; align-items: center; justify-content: center; width: 48px; height: 30px; white-space: nowrap; color: var(--wb-muted-fg); font-size: 11.5px; font-weight: 700; }
 .agidle:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -3px; }
@@ -107,15 +106,10 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
   .tree-kids { gap: 5px; padding-top: 9px; }
 }
 .node-slot { position: relative; display: inline-flex; align-items: center; justify-content: center; }
-.hud-close, .aclose { border: 0; border-radius: 50%; background: var(--wb-card); color: var(--wb-muted-fg); cursor: pointer; font: 700 12px/1 var(--wb-sans); box-shadow: 0 0 0 1px var(--wb-line); transition: opacity .12s ease; }
+.hud-close { border: 0; border-radius: 50%; background: var(--wb-card); color: var(--wb-muted-fg); cursor: pointer; font: 700 12px/1 var(--wb-sans); box-shadow: 0 0 0 1px var(--wb-line); transition: opacity .12s ease; }
 .hud-close { position: absolute; top: -5px; right: -5px; z-index: 6; width: 14px; height: 14px; padding: 0; opacity: 0; }
 .node-slot:hover .hud-close, .node-slot:focus-within .hud-close { opacity: 1; }
-.hud-close:hover, .hud-close:focus-visible, .aclose:hover, .aclose:focus-visible { color: var(--ring-fail); outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-.agpop .agent { position: relative; }
-.agpop .aclose { position: absolute; top: 4px; right: 2px; z-index: 2; width: 18px; height: 18px; padding: 0; opacity: 0; }
-.agpop .ahead:has(> .aclose:not([hidden])) .am { padding-right: 20px; }
-.agpop .ahead:hover > .aclose, .agpop .ahead:focus-within > .aclose { opacity: 1; }
-.agpop .aclose[hidden] { display: none; }
+.hud-close:hover, .hud-close:focus-visible { color: var(--ring-fail); outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .hud-node { position: relative; width: 24px; height: 24px; border-radius: 7px; padding: 0; border: 0; background: color-mix(in srgb, var(--wb-card) 72%, transparent); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .12s ease, opacity .15s ease; }
 .hud-node:hover, .hud-node:focus-visible, .hud-node.is-hovered { transform: translateY(-1px); outline: none; }
 .hud-node:focus-visible { box-shadow: 0 0 0 1.5px var(--wb-primary); }
@@ -211,40 +205,7 @@ html.rpop-open .tt-cmp .d-now::before { animation-play-state: paused; }
 /* The label sits in the island, so chat text behind the translucent glass must not read through it. */
 .dgrid.live > .agisland:is([data-mode="compact"], [data-mode="idle"]):has(.hud-obs) { background: var(--wb-card); }
 @media (prefers-reduced-motion: reduce) { .agisland, .agview, .agpop, .agcompact::before, .hud-node, .hud-ring, .hud-ring::before, .hud-folded, .hud-close, .aclose { transition: none !important; } .hud-node[data-state] .hud-ring { animation: none; } }
-/* Keep the hidden full view measurable for the island's size transition;
-   data-mode controls its visibility and the hidden attribute remains JS state. */
-.agpop, .agpop[hidden] { width: var(--ag-fw, 500px); max-height: 60vh; max-height: 60dvh; display: flex; flex-direction: column; overflow: hidden; }
-.agpop > .r-tree { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-/* The title keeps one line; the chips wrap below one another instead. */
-.agpop .thead { white-space: nowrap; background: var(--wb-card); box-shadow: 0 1px 0 var(--wb-line); }
-.agpop .thead .sum { margin-right: 60px; }
-.agpop .tree { padding: 4px 12px 8px; }
-.agpop .thead .chip { background: none; box-shadow: inset 0 0 0 1px var(--wb-line); }
-.agpop .thead .chip.crun { color: var(--wb-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 45%, transparent); }
-.agpop .thead .chip.cdone { color: var(--wb-ok); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ok) 45%, transparent); }
-.agpop .thead .chip.cfail { color: var(--wb-fail); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fail) 45%, transparent); }
-.agctl { position: absolute; z-index: 2; top: 1px; right: 6px; display: flex; gap: 2px; }
-.agctl button { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
-.agctl button:hover { background: var(--wb-muted); color: var(--wb-fg); }
-.agctl button:focus-visible { outline: 1.5px solid var(--wb-primary); }
-.agctl .agpin[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); }
-.agctl .li { width: 15px; height: 15px; transform: rotate(45deg); }
-.agctl .agpin[aria-pressed="true"] .li { fill: currentColor; }
-.agfoot { flex: none; padding: 7px 12px; font-size: 11px; color: var(--wb-muted-fg); box-shadow: 0 -1px 0 var(--wb-line); }
-.agpop .tgroup { margin-top: 6px; }
-.agpop .tgroup > .pghead { padding: 4px 0 2px; font-size: 11.5px; }
 .tbg { display: flex; align-items: center; gap: 8px; padding: 3px 0 3px 4px; font-size: 12px; }
 .tbg .i { width: 12px; height: 12px; color: var(--wb-primary); }
-/* An expanded row shows its newest four batches in a box until its
-   full-output action (afull) shows the rest. */
-.agpop details[open] > .brows { margin: 2px 0 4px 23px; padding: 4px 10px; border-radius: 8px; background: var(--wb-muted); }
-.agpop details:not(.d-full) > .brows > li:not(:nth-last-child(-n+4)) { display: none; }
-/* An open row's box already holds the finished batch its live line repeats;
-   only a running, generating or permission line stays below it. */
-.agpop .agent > details[open] ~ .brows.live > .brow:is(.done, .fail) { display: none; }
-.agpop .agent > details[open] ~ .brows.live:not(:has(> li:not(.done, .fail))) { display: none; }
-.afull { display: none; }
-.agpop details[open]:not(.d-full) > .afull { display: inline-flex; margin: 0 0 6px 33px; padding: 0; border: 0; background: none; font: inherit; font-size: 11.5px; font-weight: 700; color: var(--wb-primary); cursor: pointer; }
-.agpop .afull::after { content: " \2197"; }
 @keyframes ibadge-rise { from { opacity: 0; transform: translateY(40%); } }
 @media (prefers-reduced-motion: reduce) { .ibadge:not([hidden]), .sbadge, .ibadge.busy .istop { animation: none; } }

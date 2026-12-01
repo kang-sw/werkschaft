@@ -112,9 +112,12 @@ func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, clai
 		}
 	})
 	if err != nil {
+		c.compactionAmbientSettled(false)
 		c.durableTurnError("save steering", err)
 		return false
 	}
+	// Submission only queues a steer; the harness receipt establishes delivery.
+	c.compactionAmbientSteerQueued(steer.ID)
 	if err := c.ackInboxClaims(); err != nil {
 		c.durableTurnError("acknowledge steering", err)
 	}
@@ -134,6 +137,7 @@ func (c *conv) acceptDurableSteer(id string) {
 	if pos < 0 {
 		return
 	}
+	c.compactionAmbientSteerAccepted(id)
 	mark := max(c.turnMark, c.rec.DurableSteers[pos].Mark)
 	err := c.commitDurableRecord(func(rec *Record) {
 		rec.DurableSteers = slices.Delete(slices.Clone(rec.DurableSteers), pos, pos+1)

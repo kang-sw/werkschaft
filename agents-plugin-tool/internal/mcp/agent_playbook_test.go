@@ -242,6 +242,7 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
 		"probe/probe.md":          probe + "claude model={{.RoleModel}}\n",
 		"probe/probe.codex.md":    probe + "codex model={{.RoleModel}}\n",
+		"internal/internal.md":    "---\nkind: internal\nrole: delegate\ntier: small\n---\nprivate supervisor instructions\n",
 		"plain/plain.md":          "---\nkind: render\nrole: leaf\ntier: small\n---\nplain\n",
 		"sub/sub.md":              "---\nkind: render\nrole: sublead\ntier: small\n---\nsublead\n",
 		"tierless.md":             "---\nkind: render\n---\nno tier\n",
@@ -270,6 +271,7 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 	for name, want := range map[string]string{
 		"sub": "playbook.render", "delegate-implementer": "playbook.render",
 		"tierless": "pass tierless:<size>", "missing": "missing",
+		"internal": "no such rsrc playbook",
 	} {
 		mustRefuse(f.server, f.key, name, want, nil)
 	}

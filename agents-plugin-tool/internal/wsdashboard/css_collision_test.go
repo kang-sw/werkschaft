@@ -309,6 +309,20 @@ func TestCSSClassesDoNotCollideAcrossModules(t *testing.T) {
 				css = strings.Replace(css, exception.rule, clean, 1)
 			}
 		}
+		if m.name == "memo" {
+			// These host selectors only position memo-count controls; other
+			// uses of their shared class names still enter the collision scan.
+			for _, exception := range []struct{ rule, fragment string }{
+				{`.rail .rfoot > .btn.gear.memo-count .memo-badge { order: 2; }`, `.rfoot > .btn.gear`},
+				{`.shell-bottom .bot-btn.memo-count { width: auto; padding: 0 5px; }`, `.shell-bottom .bot-btn`},
+			} {
+				if strings.Count(css, exception.rule) != 1 {
+					t.Errorf("memo intentional host rule missing or repeated: %s", exception.rule)
+				}
+				clean := strings.Replace(exception.rule, exception.fragment, "", 1)
+				css = strings.Replace(css, exception.rule, clean, 1)
+			}
+		}
 		for c := range cssClasses(css, m.root) {
 			owners[c] = append(owners[c], m.name)
 		}

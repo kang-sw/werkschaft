@@ -633,3 +633,20 @@
   color: var(--wb-ok);
 }
 
+
+/* Settings owns the top layer; the live panel occupies its right-hand slot. */
+#companion-messenger[data-settings-docked] {
+  position: relative;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  transform: none;
+  border: 0;
+  border-radius: var(--wb-radius);
+  box-shadow: var(--wb-shadow-hi);
+}
+#companion-messenger[data-settings-docked] .ws-cm-caret,
+#companion-messenger[data-settings-docked] .ws-cm-grip { display: none; }

@@ -50,9 +50,12 @@
 
   function render(ctx) {
     const editable = !!ctx.editable;
+    const callerState = ctx.callerState || {};
+    let triedSessionFallback = false;
+    const sessionCaller = callerState.manual ? "" : ctx.sessionHarness || "";
     const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
-      scope: ctx.scope === "project" ? "project" : "global", harness: storedCaller(), view: null, loading: true, loadError: "",
+      scope: ctx.scope === "project" ? "project" : "global", harness: callerState.manual || sessionCaller || storedCaller(), view: null, loading: true, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
       seq: 0, cseq: 0, saving: false, switching: false, groupInput: false, flash: "", late: false
     };
@@ -158,6 +161,11 @@
         s.undo = [];
         s.label = "";
         s.notice = "";
+      }
+      if (!triedSessionFallback && sessionCaller && !result.json.harnesses.includes(sessionCaller) && S.harness === sessionCaller) {
+        triedSessionFallback = true;
+        S.harness = storedCaller();
+        return loadScope(scope, fresh, stale);
       }
       S.harness = result.json.harness;
       return result.json;
@@ -269,6 +277,7 @@
       }
     }
     async function setCaller(harness) {
+      callerState.manual = harness;
       const mine = ++S.cseq;
       S.harness = harness;
       try { localStorage.setItem(CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }

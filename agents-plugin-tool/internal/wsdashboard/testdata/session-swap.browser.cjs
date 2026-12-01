@@ -166,8 +166,19 @@ const probe = () => {
       await sheet.waitFor({ state: 'hidden' });
       await wait(100);
     }
-    // swap posts the shell's swap message and waits for the frame's swapped.
-    async function swap(id, ok = true) {
+    // Hold the real fragment response so assertions see reset's entire fetch gap.
+    let heldFragment = null;
+    await tab.route(/\/fragment\?.*&kind=/, route => { heldFragment = route; });
+    const slot = () => f.evaluate(() => {
+      const g = document.getElementById('bgal'), root = document.documentElement;
+      return { width: document.getElementById('grid').getBoundingClientRect().width,
+        galleryWidth: g.getBoundingClientRect().width, mode: root.getAttribute('data-gal'),
+        pincol: root.hasAttribute('data-pincol'), eff: root.style.getPropertyValue('--bgal-eff-w'),
+        hidden: g.hidden, display: getComputedStyle(g).display,
+        identity: g === window.__cardInfrastructure[1], held: g.hasAttribute('data-session-hold'), inert: g.inert,
+        concealed: [...g.children].every(n => getComputedStyle(n).visibility === 'hidden' && getComputedStyle(n).pointerEvents === 'none') };
+    });
+    async function swap(id, ok = true, transition = null, layoutOnly = false) {
       if (ok) {
         await f.evaluate(() => {
           window.__oldCardChrome = [...window.WsCards.list().map(c => c.el),
@@ -176,14 +187,45 @@ const probe = () => {
         });
         await f.waitForFunction(() => !!document.querySelector('.oq-updates:not([hidden])'));
       }
+      const beforeSlot = await slot();
+      heldFragment = null;
       const n = await tab.evaluate(() => window.msgs.length);
       await tab.evaluate(id => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, hash: '', anchor: '' }, location.origin), id);
+      for (let i = 0; i < 200 && !heldFragment; i++) await wait(25);
+      assert.ok(heldFragment, 'fragment is held after reset for ' + id);
+      for (let sample = 0; sample < 3; sample++) {
+        await wait(75);
+        const gap = await slot();
+        assert.ok(gap.identity && gap.held && gap.inert && gap.concealed, 'retained shell is concealed and inert during fetch: ' + JSON.stringify(gap));
+        for (const key of ['width', 'galleryWidth', 'mode', 'pincol', 'eff', 'hidden', 'display'])
+          assert.equal(gap[key], beforeSlot[key], 'reset preserves outer ' + key + ' during delayed fetch to ' + id);
+        if (ok) assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session DOM is detached before fragment arrives');
+      }
+      if (transition?.width) {
+        await tab.setViewportSize({ width: transition.width, height: 1000 });
+        await f.waitForFunction(width => innerWidth === width, transition.width);
+        await wait(150);
+        const resized = await slot();
+        assert.equal(resized.mode, beforeSlot.mode, 'unbound resize retains old gallery mode until mount');
+        assert.equal(resized.eff, beforeSlot.eff, 'unbound resize retains effective width until mount');
+        assert.ok(resized.held && resized.inert && resized.concealed);
+      }
+      const endGap = await slot();
+      await heldFragment.continue(); heldFragment = null;
       let m = null;
       for (let i = 0; i < 400 && !m; i++) { m = await tab.evaluate(n => window.msgs.slice(n).find(x => x.wsShell === 'swapped'), n); if (!m) await wait(25); }
       assert.ok(m, 'swapped arrives for ' + id);
       assert.deepEqual({ ok: m.ok, rid: m.rid }, { ok, rid: id }, 'the swap to ' + id + (ok ? ' lands in place' : ' falls back to a load'));
-      await wait(2000);
+      await wait(layoutOnly ? 500 : 2000);
       if (ok) {
+        const bound = await slot();
+        assert.ok(bound.identity && !bound.held && !bound.inert && !bound.hidden, 'incoming mount releases hold on the same always-open shell');
+        assert.equal(bound.mode, transition?.mode || beforeSlot.mode, 'incoming layout reconciles viewport/mode');
+        if (!transition || bound.mode === endGap.mode)
+          assert.equal(bound.width, endGap.width, 'main pane does not expand/shrink after bind');
+        if (transition?.mode === 'col') assert.ok(bound.pincol && bound.galleryWidth > 0 && bound.width < transition.width, 'wide boot restores reserved column');
+        if (transition?.mode === 'narrow') assert.equal(bound.pincol, false, 'narrow boot uses overlay');
+        console.log('SLOT ' + id + ' ' + JSON.stringify({ before: beforeSlot.width, gap: endGap.width, bound: bound.width, mode: bound.mode }));
         assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session cards, user pages, panes and dots are detached');
         assert.equal(await f.evaluate(() => window.__cardInfrastructure.every(n => n.isConnected) &&
           window.WsCards.toolbar() === window.__cardInfrastructure[0] &&
@@ -200,7 +242,7 @@ const probe = () => {
           window.wbPill.update();
         });
       }
-      if (ok) await checkExplorer(id);
+      if (ok && !layoutOnly) await checkExplorer(id);
       return ok ? snap() : null;
     }
     const identity = await f.evaluate(() => (window.__identity = 'original'));
@@ -283,6 +325,37 @@ const probe = () => {
     assert.ok(a2.elements <= a1.elements, 'A -> B -> A grows no elements (' + a1.elements + ' -> ' + a2.elements + ')');
     assert.deepEqual(a2.state.open.slice().sort(), aOpen.slice().sort(), 'A\'s open state, as A left it, is A\'s again');
     assert.deepEqual(a3.state.open.slice().sort(), aOpen.slice().sort(), 'and stays A\'s after another visit to B');
+    // These layout-only cycles need a rendered frame, without repeating the
+    // desktop explorer/leak stabilization waits exercised by the cycles above.
+    const swapLayout = (id, transition = null) => swap(id, true, transition, true);
+    // Narrow boot, then a return to a wide column while the fragment is held.
+    await swapLayout('livepeer', { width: 1000, mode: 'narrow' });
+    await swapLayout('livesession');
+    await swapLayout('livepeer', { width: 2560, mode: 'col' });
+    // A tabs source uses the narrow gallery even on a wide viewport. Boot's
+    // existing auto-layout policy reconciles it to a column on the next session.
+    await f.evaluate(() => {
+      document.getElementById('grid').setAttribute('data-layout', 'tabs');
+      window.WsCards.relayout();
+    });
+    await wait(500);
+    assert.equal((await slot()).mode, 'narrow');
+    await swapLayout('livesession', { width: 2560, mode: 'col' });
+    await swapLayout('livepeer'); // Pinned -> pinned, wide column, no mode/viewport change.
+    assert.equal(await cardStore('livesession'), aStored, 'viewport/mode transitions preserve exact A storage');
+    assert.equal(await cardStore('livepeer'), bStored, 'viewport/mode transitions preserve exact B storage');
+    // Close B's pin as a user action, then exercise a pinned -> empty wide
+    // swap without changing the viewport. An empty gallery still owns its column.
+    await f.evaluate(() => window.WsCards.list('panel')[0].close());
+    await wait(500);
+    assert.deepEqual(await panelCards(), []);
+    const bEmptyStored = await cardStore('livepeer');
+    await swapLayout('livesession');
+    await swapLayout('livepeer');
+    assert.deepEqual(await panelCards(), [], 'empty B remains empty after wide pinned -> empty swap');
+    assert.equal((await slot()).mode, 'col', 'empty gallery keeps its wide column');
+    assert.equal(await cardStore('livesession'), aStored, 'wide pinned -> empty swap preserves A byte for byte');
+    assert.equal(await cardStore('livepeer'), bEmptyStored, 'wide empty B preserves its own exact record');
     // A session of another kind (409) loads in the same frame instead.
     await swap('boardsession', false);
     const g = await frame();
@@ -293,10 +366,21 @@ const probe = () => {
 
     // The real shell: a session switch swaps in its one frame.
     const shell = await context.newPage();
+    await shell.addInitScript(() => {
+      if (window !== window.top) return;
+      window.__swapReady = false;
+      window.addEventListener('message', e => {
+        if (e.data?.wsShell === 'ready' && e.data.swap === 1) window.__swapReady = true;
+      });
+    });
     shell.on('pageerror', e => errors.push(e.message));
     await shell.goto(base + '/s/livesession');
     const active = () => shell.evaluate(() => { const f = document.querySelector('#frames > iframe.on'); try { return f && f.contentWindow.location.pathname + '|' + f.contentDocument.readyState + '|' + (typeof f.contentWindow.wsCanSwapSession); } catch (e) { return ''; } });
     for (let i = 0; i < 400 && await active() !== '/s/livesession|complete|function'; i++) await wait(25);
+    await shell.waitForFunction(() => {
+      const on = window.WsShellState?.().on;
+      return window.__swapReady && on?.ready && on.shownSent && on.el.contentWindow.wsCanSwapSession?.();
+    });
     await wait(1500);
     await shell.evaluate(() => {
       window.__maxFrames = 0;

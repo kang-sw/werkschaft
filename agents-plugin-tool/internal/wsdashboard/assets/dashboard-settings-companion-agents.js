@@ -13,7 +13,7 @@
     { id: "work", key: "dashboard.companion_work_tier", hint: "js.settings.companion.agents.work_hint" }
   ];
   var AUTO = "auto";
-  // The harness whose consumer terms the lead modal warns about
+  // The harness whose supported ACP usage note the lead modal shows
   // (dashboard-new-session.js shows js.lead.agy.terms for the same name).
   var TERMS_HARNESS = "agy";
 
@@ -164,7 +164,7 @@
     return !options && value.indexOf(".") > 0 ? value.split(".")[0] : "";
   }
 
-  // The agy consumer-terms notice of the lead modal (same text), shown once
+  // The agy ACP usage note of the lead modal (same text), shown once
   // when either listed role is set to launch on it.
   function termsNotice(ctx, roles) {
     var used = roles.some(function (role) {
@@ -197,7 +197,7 @@
     return card;
   }
 
-  // renderRoleBlock answers one role's row (and its agy terms notice) for a
+  // renderRoleBlock answers one role's row (and its agy ACP usage note) for a
   // host card: the level-aware Companion page puts the Brain (work) role in
   // the Brain card and the Puppeteer (body) role in the avatar-only Body card.
   function renderRoleBlock(ctx, id) {

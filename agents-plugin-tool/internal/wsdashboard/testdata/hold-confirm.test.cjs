@@ -414,13 +414,15 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     }
     return null;
   }
+  // A row menu places the session controls (P.life) in its own column.
+  const menuRoot = { children: [P.el, P.life] };
 
   // 1. Safe stop: moon icon, single click posts immediately without hold or modal.
   P.rid = 's1';
   P.st = { id: 's1', backend: 'claude', status: 'running', can_control: true, process: true, safe_stop: true, hidden: false };
   P.draw();
-  assert.equal(findAction(P.el, 'js.lead.handoff'), null, 'deprecated handoff button is omitted from session menu');
-  const stopBtn = findAction(P.el, 'js.lead.stop');
+  assert.equal(findAction(menuRoot, 'js.lead.handoff'), null, 'deprecated handoff button is omitted from session menu');
+  const stopBtn = findAction(menuRoot, 'js.lead.stop');
   assert(stopBtn, 'stop button exists');
   assert.equal(stopBtn.firstChild.getAttribute('data-icon'), 'moon');
   assert.equal(stopBtn.classList.contains('danger'), false);
@@ -448,7 +450,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
   assert.equal(confirmCalled, 0);
 
   // 3. Archive (hide) requires 1500ms hold; unhide is immediate single click.
-  const archBtn = findAction(P.el, 'js.lead.archive');
+  const archBtn = findAction(menuRoot, 'js.lead.archive');
   assert(archBtn, 'archive button exists');
   assert.equal(archBtn.classList.contains('d-hold-btn'), true);
   h.fire(archBtn, 'click');
@@ -475,7 +477,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
   P.rid = 'child1';
   P.st = { id: 'child1', backend: 'claude', status: 'running', can_control: true, process: true, is_child: true, label: 'Worker' };
   P.draw();
-  const closeBtn = findAction(P.el, 'js.lead.close');
+  const closeBtn = findAction(menuRoot, 'js.lead.close');
   assert(closeBtn, 'close button exists');
   assert.equal(closeBtn.classList.contains('d-hold-btn'), true);
   // Hold buttons stack .gs-idle and .gs-ready in 1/1 grid with zero text swap on ready; non-hold restart stays plain.
@@ -487,7 +489,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     }
     return null;
   }
-  const restartBtn = findAction(P.el, 'js.lead.restart');
+  const restartBtn = findAction(menuRoot, 'js.lead.restart');
   assert(restartBtn, 'restart button exists');
   assert.equal(findClass(restartBtn, 'gs-idle'), null, 'non-hold restart keeps plain .gs');
   assert.equal(findClass(restartBtn, 'gs-ready'), null, 'non-hold restart has no .gs-ready');

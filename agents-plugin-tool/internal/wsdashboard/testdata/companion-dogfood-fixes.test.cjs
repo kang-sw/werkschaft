@@ -90,8 +90,8 @@ test("messenger relays frame presence and sends as ws-shell-activity", () => {
     WsCompanion: { reflex: { onUserSend: d => sends.push(["reflex", d.rid]) } }
   };
   const S = { brainFrame: { contentWindow: frameWin }, opts: { onUserSend: d => sends.push(["opts", d.rid]) } };
-  vm.runInNewContext(`(function (global, S, currentOrigin, docRef, sig, CustomEvent) { ${m[0]} })`, {})(
-    global, S, () => "http://localhost", () => ({ dispatchEvent: ev => events.push(ev.type) }), {}, class { constructor(t) { this.type = t; } });
+  vm.runInNewContext(`(function (global, S, currentOrigin, docRef, sig, CustomEvent, settingsShortcut, keyboardToggle, isSettingsDocked, close, settingsUserSend) { ${m[0]} })`, {})(
+    global, S, () => "http://localhost", () => ({ dispatchEvent: ev => events.push(ev.type) }), {}, class { constructor(t) { this.type = t; } }, () => false, () => {}, () => false, () => {}, () => {});
   const send = (data, source = frameWin, origin = "http://localhost") => handler({ origin, source, data });
   send({ wsShell: "press" });
   send({ wsShell: "activity" });

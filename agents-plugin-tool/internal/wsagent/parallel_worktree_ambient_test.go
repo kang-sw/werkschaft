@@ -38,17 +38,18 @@ func TestAmbientSteerWithParallelWorktreeDirective(t *testing.T) {
 	if !c.parallelWorktree {
 		t.Fatal("c.parallelWorktree = false after refreshAmbient, want true")
 	}
-	if !strings.Contains(c.ambient, ParallelWorktreeDirective) || !strings.Contains(c.ambient, "Korean") {
-		t.Fatalf("c.ambient missing combined directives: %q", c.ambient)
+	if strings.Contains(c.ambient, ParallelWorktreeDirective) || !strings.Contains(c.ambient, "Korean") {
+		t.Fatalf("c.ambient must contain only per-turn language: %q", c.ambient)
 	}
 	if got := c.steerWithDirective("steer message", []wsinbox.Record{{}}); !strings.Contains(got, ParallelWorktreeDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
 		t.Fatalf("steerWithDirective ON = %q", got)
 	}
-	if got := c.steerWithDirective("steer message", []wsinbox.Record{{Entry: wsinbox.Entry{WhiteboardFirst: true}}}); !strings.Contains(got, ParallelWorktreeDirective) || !strings.Contains(got, whiteboardFirstDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
+	c.compactionAmbientSettled(true)
+	if got := c.steerWithDirective("steer message", []wsinbox.Record{{Entry: wsinbox.Entry{WhiteboardFirst: true}}}); strings.Contains(got, ParallelWorktreeDirective) || !strings.Contains(got, whiteboardFirstDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
 		t.Fatalf("steerWithDirective ON+whiteboard = %q", got)
 	}
 
-	// Toggle OFF -> refreshAmbient removes it immediately.
+	// Toggle OFF -> refreshAmbient stages a one-time revocation.
 	if err := mgr.SetParallelWorktreeMode(repo, false); err != nil {
 		t.Fatalf("SetParallelWorktreeMode(false): %v", err)
 	}
@@ -59,8 +60,8 @@ func TestAmbientSteerWithParallelWorktreeDirective(t *testing.T) {
 	if strings.Contains(c.ambient, ParallelWorktreeDirective) {
 		t.Fatalf("c.ambient retained directive after disable: %q", c.ambient)
 	}
-	if got := c.steerWithDirective("steer message", []wsinbox.Record{{}}); got != "steer message" {
-		t.Fatalf("steerWithDirective OFF = %q, want unchanged text", got)
+	if got := c.steerWithDirective("steer message", []wsinbox.Record{{}}); !strings.Contains(got, parallelWorktreeInactiveDirective) {
+		t.Fatalf("steerWithDirective OFF = %q, want revocation", got)
 	}
 }
 
@@ -84,13 +85,13 @@ func TestHostedLeadAmbientParallelWorktreeLiveToggle(t *testing.T) {
 	h.holders.out(holder, turnLines("sess-1", "u1", "ok")...)
 	h.idle(id)
 
-	// Toggle OFF while hosted lead is open -> RefreshAmbient -> next turn drops it.
+	// Toggle OFF while hosted lead is open -> next turn explicitly revokes it.
 	if err := mgr.SetParallelWorktreeMode(h.root, false); err != nil {
 		t.Fatalf("SetParallelWorktreeMode(false): %v", err)
 	}
 	h.runner.RefreshAmbient()
 	h.send(id, "second turn")
-	wantSecond := h.envelope("second turn")
+	wantSecond := h.envelope("second turn") + "\n\n" + ambientBlock(parallelWorktreeInactiveDirective)
 	eventually(t, "second turn removes parallel directive", func() bool {
 		return slices.Equal(h.userInputs(holder), []string{wantFirst, wantSecond})
 	})

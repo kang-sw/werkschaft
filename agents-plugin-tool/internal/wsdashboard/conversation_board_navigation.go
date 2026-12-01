@@ -2,7 +2,6 @@ package wsdashboard
 
 import (
 	"encoding/hex"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -101,11 +100,15 @@ func (e ConvEntry) MentionChips() []conversationChip { return mentionChips(e.Men
 func (h HeldView) AnswerChips() []conversationChip   { return answerChips(h.Answers(), h.BoardTargets) }
 func (h HeldView) MentionChips() []conversationChip  { return mentionChips(h.Mentions, h.BoardTargets) }
 
-func attributeBoardNavigation(cv *ConversationView, targets map[string]string) {
+func attributeBoardNavigation(cv *ConversationView, targets map[string]string, pages ...PageContent) {
 	var entries func([]ConvEntry)
 	entries = func(list []ConvEntry) {
 		for i := range list {
 			list[i].BoardTargets = targets
+			if len(pages) > 0 {
+				list[i].References = pages[0].References
+				list[i].SystemEntries = pages[0].SystemEntries
+			}
 			entries(list[i].UserBlocks)
 		}
 	}
@@ -115,38 +118,15 @@ func attributeBoardNavigation(cv *ConversationView, targets map[string]string) {
 	}
 }
 
-type conversationBoardText struct {
-	Text, Target, TopicTarget string
-}
-
-// Match the board's digits-only item grammar (and its durable panel grammar).
-// Unlike markdown, these card previews are plain text, not interpreted HTML.
-var conversationBoardRef = regexp.MustCompile(`\{\{(p[1-9][0-9]*|[0-9]+)\}\}`)
-
-func conversationBoardTextParts(text string, targets map[string]string) []conversationBoardText {
-	var out []conversationBoardText
-	last := 0
-	for _, m := range conversationBoardRef.FindAllStringSubmatchIndex(text, -1) {
-		ref := text[m[2]:m[3]]
-		target, label := ref, ref
-		if !strings.HasPrefix(ref, "p") {
-			id, err := strconv.Atoi(ref)
-			if err != nil || id < 1 || id > 999999 {
-				continue
-			}
-			label = "(" + strconv.Itoa(id) + ")"
-			target = "item-" + strconv.Itoa(id)
+// Historical system projection requires both retained identity and exact source.
+// A producer-looking authored log never gains authority from its text alone.
+func (e ConvEntry) effectReferenceSource(effect wswhiteboard.Effect) string {
+	if effect.Kind == "log" {
+		if actual, ok := e.SystemEntries[effect.EntryID]; ok && actual.Kind == wswhiteboard.EntrySystem && actual.Text == effect.After {
+			return wswhiteboard.EntryReferenceSource(actual)
 		}
-		if m[0] > last {
-			out = append(out, conversationBoardText{Text: text[last:m[0]]})
-		}
-		out = append(out, conversationBoardText{Text: label, Target: target, TopicTarget: targets[target]})
-		last = m[1]
 	}
-	if last < len(text) {
-		out = append(out, conversationBoardText{Text: text[last:]})
-	}
-	return out
+	return effect.After
 }
 
 // Only referenced destinations enter the entry cache key. Unrelated board
@@ -156,11 +136,13 @@ func boardNavigationKey(e ConvEntry) string {
 	for _, chip := range append(e.AnswerChips(), e.MentionChips()...) {
 		b.WriteString("\x00" + chip.Target + "\x00" + chip.TopicTarget)
 	}
-	for _, topic := range e.WhiteboardCard().Topics {
-		for _, row := range topic.Rows {
-			for _, part := range row.Parts {
-				b.WriteString("\x00" + part.Target + "\x00" + part.TopicTarget)
-			}
+	b.WriteString(wswhiteboard.PrepareReferenceText(e.Text, e.References).Key())
+	for _, effect := range e.WhiteboardChanges() {
+		if effect.Kind == "log" || effect.Kind == "panel" {
+			source := e.effectReferenceSource(effect)
+			// Include provenance even if its item is currently missing.
+			b.WriteString("\x00system:" + strconv.FormatBool(source != effect.After))
+			b.WriteString(wswhiteboard.PrepareReferenceText(source, e.References).Key())
 		}
 	}
 	for _, block := range e.UserBlocks {

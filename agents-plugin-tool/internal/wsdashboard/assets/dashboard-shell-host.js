@@ -235,8 +235,18 @@
       });
       shSettingsEntry = entry;
       frame.src = dest.src;
-      shSettingsDialog.appendChild(frame);
+      var stage = doc.createElement("div"), card = doc.createElement("div"), slot = doc.createElement("div");
+      stage.id = "workflow-settings-stage";
+      card.id = "workflow-settings-card";
+      slot.id = "workflow-settings-chat";
+      slot.hidden = true;
+      card.appendChild(frame);
+      stage.appendChild(card);
+      stage.appendChild(slot);
+      shSettingsDialog.appendChild(stage);
+      entry.stage = stage;
       shSettingsDialog.showModal();
+      window.WsCompanionMessenger?.beginSettings?.(shSettingsDialog, slot);
     } else if (!same) {
       shSettingsEntry.href = dest.href;
       // A normal iframe navigation creates a joint session-history entry.
@@ -260,8 +270,9 @@
     if (!shSettingsEntry) return;
     var entry = shSettingsEntry;
     shSettingsEntry = null;
+    window.WsCompanionMessenger?.endSettings?.();
     shSettingsDialog.close();
-    entry.el.remove();
+    entry.stage.remove();
     if (location.pathname === "/settings") {
       // A /settings load reveals Home: name the route for its listeners
       // (Home's docked rail) as a navigation would.

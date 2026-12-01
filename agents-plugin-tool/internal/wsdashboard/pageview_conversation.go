@@ -28,8 +28,12 @@ type replyRender struct {
 // the page; the streaming reply shows raw HTML as text and keeps mermaid
 // fences code blocks, since it re-renders every tick and a half-closed tag
 // would shake the layout and a diagram would redraw with it.
-func replyMarkdown(root, replyID string) replyRender {
-	return replyRenderUnder(servedTargets(root, replyID))
+func replyMarkdown(root, replyID string, references ...wswhiteboard.ReferenceLookup) replyRender {
+	targets := servedTargets(root, replyID)
+	if len(references) > 0 {
+		targets.References = references[0]
+	}
+	return replyRenderUnder(targets)
 }
 
 // replyRenderUnder is replyMarkdown under the link rule targets.

@@ -39,6 +39,8 @@ type registrationBackend interface {
 
 // StartSpec is what a backend launches a process from.
 type StartSpec struct {
+	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.
+	DaemonVersion string
 	// Root is the conversation's working root: the child's working
 	// directory, and the root relative profile paths resolve against.
 	Root string
@@ -453,6 +455,11 @@ type Event struct {
 	UnrequestedSubagent string
 	// PermissionMode is the permission mode the harness reports it runs in.
 	PermissionMode string
+	// ReportedModel is the current model id an ACP agent reports for its
+	// session (session/new models or the model config option). It is display
+	// metadata for the live host state only: it never becomes an observed
+	// model and never re-attributes token usage or pricing.
+	ReportedModel string
 	// HarnessState is the state the harness reports it moved to
 	// (HarnessRunning, HarnessWaiting, HarnessIdle).
 	HarnessState string

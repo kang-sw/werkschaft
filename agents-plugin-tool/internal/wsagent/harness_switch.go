@@ -241,6 +241,7 @@ type harnessSwitchState struct {
 	prevCaps                *Capabilities
 	prevCommands            []wslive.SlashCommand
 	prevActiveMode          string
+	prevReportedModel       string
 	prevDashboardControl    bool
 	prevUsageLimitSettled   bool
 	prevExhausted           map[string]wslive.Notice
@@ -299,7 +300,9 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		n := *c.quotaFailoverNotice
 		prevFailoverNotice = &n
 	}
-	hadRetiredHostState := c.bgTasks != 0 || c.background != nil || c.monitors != nil || c.retry != nil || c.alerted
+	// A reported model is host state too: the target harness must not inherit
+	// the source's ACP model on its Host.
+	hadRetiredHostState := c.bgTasks != 0 || c.background != nil || c.monitors != nil || c.retry != nil || c.alerted || c.reportedModel != ""
 	s := &harnessSwitchState{
 		prevRec:                 prevRec,
 		hadQuotaContinuation:    prevRec.QuotaContinuation != nil,
@@ -311,6 +314,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevCaps:                c.caps,
 		prevCommands:            c.commands,
 		prevActiveMode:          c.activeMode,
+		prevReportedModel:       c.reportedModel,
 		prevDashboardControl:    c.dashboardControlEffective,
 		prevUsageLimitSettled:   c.usageLimitSettled,
 		prevExhausted:           c.exhausted,
@@ -362,6 +366,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		c.failure = nil
 		c.mcpBroken = nil
 		c.activeMode = ""
+		c.reportedModel = ""
 		c.bgTasks = 0
 		c.background = nil
 		c.monitors = nil
@@ -482,6 +487,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 		c.failure = s.prevFailure
 		c.mcpBroken = s.prevMCPBroken
 		c.activeMode = s.prevActiveMode
+		c.reportedModel = s.prevReportedModel
 		c.dashboardControlEffective = s.prevDashboardControl
 		c.lastErr = s.prevLastErr
 		c.unrequestedCmdWarn = s.prevUnrequestedCmdWarn
