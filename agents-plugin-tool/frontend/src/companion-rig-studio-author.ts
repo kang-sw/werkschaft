@@ -10,3 +10,6 @@ export { createStudioContext, serializeStudioContext } from "./lib/companion-rig
 export type { StudioTweak, StudioContextInput, StudioContextPayload } from "./lib/companion-rig-studio-author/context.ts";
 export { requestStudioBeforeSend } from "./lib/companion-rig-studio-author/before-send.ts";
 export type { BeforeSendWindow, BeforeSendScheduler, BeforeSendOptions } from "./lib/companion-rig-studio-author/before-send.ts";
+
+export { mountStudioWorkspace } from "./lib/companion-rig-studio-author/workspace.ts";
+export { createStudioStageAuthoring } from "./lib/companion-rig-studio-author/stage.ts";

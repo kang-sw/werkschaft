@@ -1,0 +1,76 @@
+import { compileClip } from "../companion-clip-v2/compile.ts";
+import { sampleTrack } from "../companion-clip-v2/track.ts";
+import type { CaptureInputs } from "../companion-clip-v2/track.ts";
+import type { ValueInputs } from "../companion-clip-v2/value.ts";
+import type { Vec3 } from "../companion-clip-v2/math.ts";
+import type { GizmoBinding, GizmoEdit, GizmoTransform } from "./gizmo.ts";
+import type { StudioAsset } from "./asset.ts";
+
+interface Mesh {
+  visible: boolean;
+  position: { fromArray(value: readonly number[]): void; toArray(): number[] };
+}
+interface StageOptions {
+  mesh: Mesh;
+  transform: { attach(mesh: Mesh): void; detach(): void };
+  getFrame(): { host: ValueInputs & CaptureInputs; total: number } | undefined;
+  asset(): StudioAsset | undefined;
+  active(): void;
+}
+/** Uses the playback host and the engine's own cue sampler; no parallel coordinate model. */
+export function createStudioStageAuthoring(options: StageOptions) {
+  let binding: GizmoBinding | null = null, start: Vec3 = [0, 0, 0], eye: Vec3 = [0, 0, 0];
+  let dragging = false;
+  function set(next: GizmoBinding | null, step?: unknown) {
+    binding = next;
+    if (dragging) return;
+    const frame = options.getFrame(), asset = options.asset();
+    if (!next || !frame || !asset || !Array.isArray(step)) {
+      options.mesh.visible = false; options.transform.detach(); return;
+    }
+    const clip = compileClip({ ...asset.document, steps: [step] }, asset.program.closure.clips);
+    const cue = [...clip.tracks.values()].flat()[0];
+    if (!cue) return;
+    const channel = sampleTrack({ cue, fraction: 1, totalAtCue: frame.total, blendWeight: 1, maskWeight: 1,
+      frame: { inputs: frame.host, total: frame.total, scrub: true, phases: new Map() }, memory: {} }, frame.host);
+    let point: Vec3 | undefined;
+    if (channel?.kind === "ik") point = next.slot === "pole" ? channel.pole : channel.point;
+    else if (channel?.kind === "hips") point = channel.position;
+    else if (channel?.kind === "prop") point = channel.transform.position;
+    else if (channel?.kind === "look") {
+      eye = frame.host.anchor("head")?.position ?? [0, 0, 0];
+      if ("point" in channel) point = channel.point;
+      else {
+        const yaw = channel.yaw * Math.PI / 180, pitch = channel.pitch * Math.PI / 180;
+        point = [eye[0] + Math.sin(yaw) * 1.6, eye[1] + Math.sin(pitch) * 1.6,
+          eye[2] + Math.cos(yaw) * Math.cos(pitch) * 1.6];
+      }
+    }
+    options.mesh.visible = !!point;
+    if (point) { options.mesh.position.fromArray(point); start = [...point]; }
+    if (point && next.mode !== "readonly") options.transform.attach(options.mesh);
+    else options.transform.detach();
+    options.active();
+  }
+  return {
+    set,
+    enabled: () => binding !== null,
+    drag(value: boolean) { dragging = value; if (value) start = options.mesh.position.toArray() as unknown as Vec3; },
+    basis(next: GizmoBinding): GizmoTransform | undefined {
+      if (next.basis.kind === "world") return { rotation: [0, 0, 0, 1] };
+      const anchor = options.getFrame()?.host.anchor(next.basis.anchor ?? "hips");
+      return anchor && { rotation: next.basis.kind === "relative" ? anchor.relativeRotation ?? anchor.rotation : anchor.rotation,
+        scale: next.basis.kind === "relative" ? anchor.relativeScale ?? 1 : 1 };
+    },
+    edit(): GizmoEdit | undefined {
+      if (!binding || binding.mode === "readonly") return;
+      const position = options.mesh.position.toArray();
+      if (binding.mode === "dir") {
+        const dx = position[0]! - eye[0], dy = position[1]! - eye[1], dz = position[2]! - eye[2];
+        const pitch = Math.asin(Math.max(-1, Math.min(1, dy / 1.6)));
+        return { kind: "direction", yaw: Math.atan2(dx, dz / Math.max(.0001, Math.cos(pitch))) * 180 / Math.PI, pitch: pitch * 180 / Math.PI };
+      }
+      return { kind: "world-delta", delta: position.map((value, index) => value - start[index]!) as unknown as Vec3 };
+    }
+  };
+}

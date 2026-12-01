@@ -108,7 +108,7 @@
   }
 
   function applyHistoryStep(dir) {
-    if (state.saving || !state.packInfo || !ui.errorSec.hidden) return false;
+    if (!state.packInfo || !ui.errorSec.hidden) return false;
     const prevKey = state.selectedKey;
     const res = dir === "redo" ? history.redo() : history.undo();
     if (!res) return false;
@@ -150,6 +150,7 @@
     renderInspector();
     renderExpoStrip();
     syncTopBar();
+    S.author?.restore();
     evaluateCurrentPose();
     return true;
   }
@@ -175,86 +176,86 @@
   }
 
   function isReadOnlyKey(key) {
-    return isReadOnlyClip(state.items.get(key)) || C.clipV2?.catalog(state.manifest).has(key);
+    return isReadOnlyClip(state.items.get(key));
   }
 
   async function saveAllDirty() {
-    if (state.saving || !state.packInfo) return;
+    if (S.author) return S.author.flush();
+    return saveDirtyBatch();
+  }
+
+  async function saveDirtyBatch() {
+    if (!state.packInfo) return;
     history.flushPendingTx();
-    const dirty = dirtyItems().filter(it => !isReadOnlyKey(it.key));
+    const dirty = dirtyItems();
     if (!dirty.length && !state.calibrationDirty) return;
-    for (const it of dirty) {
-      if (!it.isSentinel) {
-        const kc = validateActionKey(it.key);
-        if (!kc.ok) { showBanner(tr("js.companion.rig_studio.err.bad_key"), { error: true }); return; }
-        const dc = validateDescription(it.description || "");
-        if (!dc.ok) { showBanner(tr("js.companion.rig_studio.err.bad_desc"), { error: true }); return; }
-      }
-    }
+    const packId = state.packInfo.id;
     state.saving = true;
     syncTopBar();
-    hideBanner();
     try {
-      for (const it of dirty) {
-        if (isReadOnlyKey(it.key)) continue;
-        const body = buildPutPayload(it);
-        const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/clips/" + encodeURIComponent(it.key), {
-          method: "PUT",
-          credentials: "same-origin",
+      for (const item of dirty) {
+        if (isReadOnlyClip(item)) continue;
+        const submitted = C.rigStudioHistory.cloneItemSlice(item);
+        submitted.diskInvalid = false;
+        submitted.saved = true;
+        if (!item.isSentinel && (!validateActionKey(item.key).ok || !validateDescription(item.description || "").ok)) {
+          throw new Error("Invalid action key or description");
+        }
+        const v2 = item.kind === "clip-v2";
+        const body = v2 ? S.author.buildPayload(submitted) : buildPutPayload(submitted);
+        const epoch = state.revEpoch || 0;
+        const response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + (v2 ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key), {
+          method: "PUT", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "If-Match": '"' + state.rev + '"' },
           body: JSON.stringify(body)
         });
-        const data = await resp.json().catch(() => null);
-        if (resp.status === 412 || resp.status === 409) {
-          showBanner(data?.error || tr("js.companion.rig_studio.err.conflict"), { error: true, reload: true });
-          return;
+        const data = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(data?.error || ("Save failed (" + response.status + ")"));
+        if (state.packInfo?.id !== packId) return;
+        // An SSE revision received during this PUT is newer than its submitted base.
+        if ((state.revEpoch || 0) === epoch) {
+          if (data?.pack?.rev) state.rev = data.pack.rev;
+          if (data?.pack) state.packInfo = data.pack;
         }
-        if (!resp.ok) {
-          showBanner(data?.error || ("Save failed (" + resp.status + ")"), { error: true });
-          return;
+        const live = state.items.get(item.key);
+        if (live && (live.remoteEpoch || 0) === (submitted.remoteEpoch || 0)) {
+          live.saved = true;
+          live.rawEntry = body.entry;
+          if (JSON.stringify(live.clip) === JSON.stringify(submitted.clip)) live.diskInvalid = false;
+          history.recordSavedItem(live, submitted);
+          if (v2) S.author?.saved(item.key);
         }
-        if (data?.pack?.rev) state.rev = data.pack.rev;
-        if (data?.pack) state.packInfo = data.pack;
-        it.saved = true;
-        it.rawEntry = body.entry;
-        history.recordSavedItem(it);
       }
       if (state.calibrationDirty) {
-        const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/calibration", {
-          method: "PUT",
-          credentials: "same-origin",
+        const submitted = JSON.parse(JSON.stringify(state.calibration));
+        const epoch = state.revEpoch || 0;
+        const response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + "/calibration", {
+          method: "PUT", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "If-Match": '"' + state.rev + '"' },
-          body: JSON.stringify(state.calibration)
+          body: JSON.stringify(submitted)
         });
-        const data = await resp.json().catch(() => null);
-        if (resp.status === 412 || resp.status === 409) {
-          showBanner(data?.error || tr("js.companion.rig_studio.err.conflict"), { error: true, reload: true });
-          return;
+        const data = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(data?.error || ("Calibration save failed (" + response.status + ")"));
+        if ((state.revEpoch || 0) === epoch) {
+          if (data?.pack?.rev) state.rev = data.pack.rev;
+          if (data?.pack) state.packInfo = data.pack;
         }
-        if (!resp.ok) {
-          showBanner(data?.error || ("Calibration save failed (" + resp.status + ")"), { error: true });
-          return;
-        }
-        if (data?.pack?.rev) state.rev = data.pack.rev;
-        if (data?.pack) state.packInfo = data.pack;
-        history.recordSavedCalibration(state.calibration);
+        history.recordSavedCalibration(submitted);
       }
-      notifyBroadcast(state.packInfo.id, state.rev);
-      showToast(tr("js.companion.rig_studio.toast.saved"));
-      renderRail(); renderInspector(); renderExpoStrip();
-    } catch (err) {
-      showBanner(err?.message || "Save failed", { error: true });
-    } finally {
-      state.saving = false;
-      syncTopBar();
-    }
+      notifyBroadcast(packId, state.rev);
+      renderRail(); renderExpoStrip();
+      S.author?.time();
+    } catch (error) {
+      showBanner(error?.message || "Save failed", { error: true });
+      throw error;
+    } finally { state.saving = false; syncTopBar(); }
   }
 
   async function deleteClipFromPack(item) {
     if (!state.packInfo || !item?.saved || isReadOnlyClip(item) || isReadOnlyKey(item.key)) return;
     hideBanner();
     try {
-      const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/clips/" + encodeURIComponent(item.key), {
+      const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + (item.kind === "clip-v2" ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key), {
         method: "DELETE",
         credentials: "same-origin",
         headers: { "If-Match": '"' + state.rev + '"' }
@@ -298,7 +299,7 @@
     ui.impReplaceRow.hidden = !existsSaved;
     ui.impReplaceSwt.classList.toggle("on", ui.impReplaceChk.checked);
     const keyOk = validateActionKey(key).ok;
-    const readOnly = isReadOnlyKey(key);
+    const readOnly = isReadOnlyKey(key) || state.items.get(key)?.kind === "clip-v2";
     if (readOnly) {
       ui.impErr.textContent = CLIP_V2_NOTICE;
       ui.impErr.hidden = false;
@@ -312,7 +313,7 @@
   async function submitVrmaImport() {
     if (!state.packInfo || !state.pendingVrmaFile) return;
     const key = ui.impKeyInp.value.trim();
-    if (isReadOnlyKey(key)) {
+    if (isReadOnlyKey(key) || state.items.get(key)?.kind === "clip-v2") {
       syncImportModalState();
       return;
     }
@@ -396,13 +397,13 @@
     }
     const cat = await catResp.json();
     state.packs = Array.isArray(cat?.packs) ? cat.packs : [];
-    const authorable = state.packs.filter(p => isPackAuthorable(p).ok);
+    const authorable = state.packs.filter(p => p.renderer === "vrm");
 
     let target = null;
     if (requestedId) {
       target = state.packs.find(p => p.id === requestedId) || null;
       const check = isPackAuthorable(target);
-      if (!check.ok) {
+      if (!check.ok && target?.renderer !== "vrm") {
         ui.packName.textContent = requestedId;
         ui.packDot.classList.add("warn");
         const PACK_REASON_KEYS = {
@@ -440,6 +441,8 @@
     }
     state.manifest = await mResp.json();
     populateItemsFromManifest(state.manifest);
+    for (const item of state.items.values()) item.readOnly = !isPackAuthorable(target).ok;
+    void S.author?.pack();
 
     if (!stage) {
       stage = C.rigStudioStage.createStage({
@@ -449,6 +452,7 @@
         pipViewEl: ui.pipView,
         getSpeed: () => currentSpeed(),
         onGizmoSelect: ({ mode, side }) => {
+          if (getSelectedItem()?.kind === "clip-v2") return;
           if (isReadOnlyClip(getSelectedItem())) return;
           state.mode = mode;
           if (side) state.handSide = side;
@@ -456,6 +460,7 @@
           if (state.inspectorTab === "rig") renderInspector();
         },
         onGizmoDragState: dragging => {
+          if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState(dragging); return; }
           if (dragging) {
             if (isReadOnlyClip(getSelectedItem())) return;
             if (state.mode === "prop") {
@@ -475,6 +480,7 @@
         },
         onGizmoDrag: ev => {
           const item = getSelectedItem();
+          if (item?.kind === "clip-v2") { S.author?.gizmoMove(); return; }
           if (isReadOnlyClip(item)) return;
           if (ev.kind === "prop") {
             if (!state.calibration.props) state.calibration.props = {};
@@ -510,7 +516,7 @@
             updateTimelineTimeReadout(dur);
             return;
           }
-          if (isReadOnlyClip(item)) {
+          if (item?.kind === "clip-v2") {
             const asset = item.v2Asset;
             if (!asset) { setPlaying(false); return; }
             const { duration, loop } = asset;
@@ -613,7 +619,7 @@
     });
     ui.btnLoop.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item || isReadOnlyClip(item) || item.kind === "builtin") return;
+      if (!item || isReadOnlyClip(item) || item.kind === "builtin" || item.kind === "clip-v2") return;
       history.runTx({ kind: "item", key: item.key }, () => {
         item.loop = !item.loop;
         if (item.clip) item.clip.loop = item.loop;
@@ -682,7 +688,7 @@
       if (!canPlay(item) || !scrubLaneWidth) return;
       const dur = clipDuration(item);
       const u = Math.max(0, Math.min(1, (clientX - scrubLaneLeft) / scrubLaneWidth));
-      state.playTime = isReadOnlyClip(item) ? u * dur : Number((u * dur).toFixed(2));
+      state.playTime = item.kind === "clip-v2" ? u * dur : Number((u * dur).toFixed(2));
       state.v2Total = state.playTime;
       updateTimelineTimeReadout(dur);
       if (item.kind === "vrma") stage?.seekVrma(state.playTime);
@@ -743,7 +749,7 @@
       agentTab?.click();
     });
 
-    ui.btnSave.addEventListener("click", saveAllDirty);
+    ui.btnSave.addEventListener("click", () => { void saveAllDirty().catch(() => {}); });
 
     // Export modal
     ui.btnExport.addEventListener("click", () => {
@@ -796,7 +802,7 @@
     ui.impSubmit.addEventListener("click", submitVrmaImport);
   }
 
-  S.deleteClipFromPack = deleteClipFromPack;
+  Object.assign(S, { deleteClipFromPack, saveDirtyBatch, loadPackAndBoot, isPackAuthorable });
 
   // Automation / QA handle
   window.WsRigStudio = {
@@ -832,5 +838,14 @@
   applyTheme(state.theme);
   applySlot(state.slotPx);
   applyMode("ik");
-  loadPackAndBoot(state.boot.packId || "");
+  (async () => {
+    if (state.boot.authorURL) {
+      try {
+        const author = await import(state.boot.authorURL);
+        C.createStudioStageAuthoring = author.createStudioStageAuthoring;
+        S.author = author.mountStudioWorkspace(S, C.clipV2);
+      } catch (error) { showBanner(error?.message || "Studio authoring failed to load", { error: true }); }
+    }
+    await loadPackAndBoot(state.boot.packId || "");
+  })();
 })(window.WsCompanion);

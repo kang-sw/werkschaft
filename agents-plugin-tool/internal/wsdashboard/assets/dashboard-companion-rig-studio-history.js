@@ -30,6 +30,10 @@
       duration_s: item.duration_s,
       rawEntry: item.rawEntry ? cloneJson(item.rawEntry) : null,
       clip: item.clip ? cloneJson(item.clip) : null,
+      remoteEpoch: item.remoteEpoch || 0,
+      v2Asset: item.v2Asset || null, // opaque compile context; never clone engines
+      readOnly: !!item.readOnly,
+      diskInvalid: !!item.diskInvalid,
       vrmaBuffer: item.vrmaBuffer || null, // preserved by reference (never cloned)
       dirty: !!item.dirty
     };
@@ -193,6 +197,7 @@
       expose_to_agent: !!item.expose_to_agent,
       loop: !!item.loop,
       duration_s: Number.isFinite(item.duration_s) ? item.duration_s : null,
+      diskInvalid: !!item.diskInvalid,
       clip: canonicalizeClip(item.clip)
     });
   }
@@ -247,10 +252,10 @@
       for (let i = redoStack.length - 1; i >= 0; i--) if (isUnsafeAcrossSave(redoStack[i])) redoStack.splice(i, 1);
     }
 
-    function recordSavedItem(item) {
+    function recordSavedItem(item, acknowledged) {
       if (!item || !item.key) return;
-      savedItems.set(item.key, serializeItem(item));
-      item.dirty = false;
+      savedItems.set(item.key, serializeItem(acknowledged || item));
+      item.dirty = isItemDirty(item);
       if (item.saved) {
         fenceSavedItemHistory(item.key);
         notify();
@@ -263,7 +268,7 @@
 
     function recordSavedCalibration(cal) {
       savedCalibrationJson = serializeCalibration(cal);
-      setCalibrationDirty?.(false);
+      setCalibrationDirty?.(isCalibrationDirty(getCalibration()));
     }
 
     function isItemDirty(item) {

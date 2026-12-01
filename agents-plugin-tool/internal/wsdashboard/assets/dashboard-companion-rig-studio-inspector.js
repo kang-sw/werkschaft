@@ -98,6 +98,7 @@
     const item = getSelectedItem();
     renderInspectorHeader(item);
     ui.inspBody.replaceChildren();
+    if (item?.kind === "clip-v2") { S.author?.inspector(); return; }
     if (!item || isReadOnlyClip(item)) return;
 
     if (state.inspectorTab === "agent") {

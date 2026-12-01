@@ -1,0 +1,339 @@
+import { recompileStudioAsset } from "./asset.ts";
+import { createStudioSaveQueue } from "./save.ts";
+import { patchNumericLiteral, formatASTPath } from "./numbers.ts";
+import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
+import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
+import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
+import { serializeStudioContext } from "./context.ts";
+import type { StudioTweak } from "./context.ts";
+import { renderStudioInspector, studioButton, studioNode } from "./inspector.ts";
+import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
+import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const etag = (value: string) => value.replace(/^"|"$/g, "");
+async function jsonRequest(url: string, body?: unknown) {
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store",
+    ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+  const data = await response.json() as Record<string, unknown>;
+  if (!response.ok) throw new Error(String(data.error || "Request failed (" + response.status + ")"));
+  return data;
+}
+
+export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): StudioWorkspace {
+  const { state, history } = S;
+  const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const frame = byId<HTMLIFrameElement>("studioChat");
+  const status = byId("studioAgentStatus");
+  const ambient = byId("studioAmbient");
+  const library = byId("studioLibrary");
+  const tweaks: StudioTweak[] = [];
+  const baselines = new Map<string, ClipV2Document>();
+  const errors = new Map<string, string>();
+  const submitted: string[] = [];
+  let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
+  let selectedSlot: GizmoSlot = "target";
+  let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
+  let eventWork: Promise<void> = Promise.resolve();
+  const editable = () => S.isPackAuthorable(state.packInfo).ok;
+  const packURL = () => "/api/companion/packs/" + encodeURIComponent(state.packInfo!.id);
+  const current = () => S.getSelectedItem();
+  const showError = (error: unknown) => S.showBanner(message(error), { error: true });
+  const flushQueue = createStudioSaveQueue(() => S.saveDirtyBatch(), () =>
+    [...state.items.values()].some(item => item.dirty && !item.readOnly) || state.calibrationDirty);
+  async function flush() {
+    clearTimeout(saveTimer);
+    if (gesture) throw new Error("Finish the active Studio edit before sending");
+    history.flushPendingTx();
+    try { await eventWork; await flushQueue(); } catch (error) { showError(error); throw error; }
+  }
+  function release() {
+    clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => { void flush().catch(showError); }, 300);
+    time();
+  }
+  function refresh() {
+    displayedGroup = "";
+    S.renderRail(); S.renderTimeline(); S.renderInspector(); S.renderExpoStrip(); S.syncTopBar(); S.evaluateCurrentPose();
+  }
+  function install(item: StudioItem, document: ClipV2Document) {
+    if (!item.v2Asset) throw new Error("Clip compile context missing");
+    item.v2Asset = recompileStudioAsset(item.v2Asset, document);
+    item.clip = item.v2Asset.document;
+    item.diskInvalid = false;
+    history.syncItemDirty(item);
+    S.evaluateCurrentPose(); S.syncTopBar();
+  }
+  function begin() {
+    const item = current(); if (!item || item.readOnly) return;
+    clearTimeout(saveTimer); gesture = true;
+    history.beginTx({ kind: "item", key: item.key });
+  }
+  function end() {
+    if (!gesture) return;
+    gesture = false; history.commitTx(); S.syncTopBar();
+    S.renderTimeline(); release();
+  }
+  async function source(raw: string) {
+    const item = current(); if (!item?.v2Asset || item.readOnly) return;
+    // Validate raw bytes first: JSON.parse alone conceals duplicate keys.
+    const checked = item.v2Asset.engine.validateClipV2(raw, item.clip!.key);
+    const asset = item.v2Asset, gen = packGeneration;
+    const closure = await asset.engine.loadClipClosure(item.key, async (kind, key) => {
+      if (key === item.key && kind === "v2") return raw;
+      const url = kind === "std" ? "/api/companion/clips-v2/std/" + key.slice(4).split("/").map(encodeURIComponent).join("/") + ".clip2.json"
+        : packURL() + (kind === "v2" ? "/clips-v2/" : "/clips/") + encodeURIComponent(key) + (kind === "v2" ? ".clip2.json" : ".clip.json") + "?rev=" + encodeURIComponent(state.rev);
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (response.status === 404) return undefined;
+      if (!response.ok) throw new Error("Dependency load failed (" + response.status + ")");
+      return response.text();
+    });
+    if (gen !== packGeneration || current() !== item) throw new Error("Selection changed while validating source");
+    const program = asset.engine.compileClosure(closure);
+    const info = asset.engine.createPlayback(program).info;
+    history.runTx({ kind: "item", key: item.key }, () => {
+      item.clip = checked.document;
+      item.v2Asset = { ...asset, document: checked.document, program, duration: info.duration / 1000, loop: info.loop };
+      item.diskInvalid = false; history.syncItemDirty(item);
+    });
+    refresh(); release();
+  }
+  function inspector() {
+    const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
+    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+    renderStudioInspector(S.ui.inspBody, item.clip, group, !!item.readOnly,
+      baselines.get(item.key) ?? item.clip, item.description ?? "", !!item.expose_to_agent, {
+        begin, end, source, error: showError,
+        cue(index, slot = "target") { selectedStep = index; selectedSlot = slot; pose(); time(); },
+        number(chip, value) {
+          if (!item.clip || item.readOnly) return;
+          const next = patchNumericLiteral(item.clip, chip.path, value);
+          install(item, next);
+          tweaks.push({ path: formatASTPath(chip.path), before: chip.value, after: value, at: new Date().toISOString() });
+          if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
+        },
+        metadata(description, expose) {
+          history.runTx({ kind: "item", key: item.key }, () => {
+            item.description = description; item.expose_to_agent = expose; history.syncItemDirty(item);
+          }); S.syncTopBar(); release();
+        }
+      });
+    displayedGroup = item.key + ":" + group?.atS;
+  }
+  function seek(at: number) {
+    state.playTime = state.v2Total = at; S.setPlaying(false);
+    S.updateTimelineTimeReadout(current()?.v2Asset?.duration ?? 0); S.evaluateCurrentPose(); inspector();
+  }
+  function timeline() {
+    const item = current(); if (!item?.clip) return;
+    const groups = groupTimeline(item.clip), duration = item.v2Asset?.duration ?? 1;
+    S.ui.lane.replaceChildren();
+    for (const group of groups) {
+      const button = studioButton(group.atS.toFixed(2) + "s" + (group.marks.length ? " · " + group.marks.map(mark => mark.name).join(" · ") : ""), () => seek(group.atS), "rs-kfc rsa-marker");
+      button.style.left = Math.min(95, group.atS / Math.max(.01, duration) * 100) + "%";
+      button.dataset.at = String(group.atS); S.ui.lane.append(button);
+    }
+  }
+  function time() {
+    const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
+    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+    if (!gesture && displayedGroup !== item.key + ":" + group?.atS) inspector();
+    if (!contextTimer) contextTimer = window.setTimeout(() => { contextTimer = 0; void context().catch(showError); }, 180);
+  }
+  let contextWork: Promise<void> = Promise.resolve();
+  function context(): Promise<void> {
+    contextWork = contextWork.catch(() => {}).then(postContext);
+    return contextWork;
+  }
+  async function postContext() {
+    const item = current(); if (!item?.clip || !state.packInfo || !editable()) return;
+    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+    const cue = group?.cues.find(cue => cue.stepIndex === selectedStep) ?? group?.cues[0];
+    const body = serializeStudioContext({ packId: state.packInfo.id, clipKey: item.clip.key,
+      sourceKind: item.stdRef ? "std" : "pack", ...(item.stdRef ? { clipPath: item.stdRef } : {}),
+      playheadS: state.playTime, selectedAtS: group?.atS ?? 0, selectedCueIndex: cue?.cueIndex ?? -1,
+      selectedTarget: cue ? String(item.clip.steps[cue.stepIndex]?.slice(0, 2).join(":")) : "",
+      recentUserTweaks: tweaks });
+    ambient.textContent = state.packInfo.id + " · " + item.clip.key + " · " + state.playTime.toFixed(2) + "s · " + tweaks.length + " tweaks";
+    const response = await fetch("/api/companion/studio/context", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body });
+    if (!response.ok) throw new Error("Studio context failed (" + response.status + ")");
+  }
+  function pose() {
+    const item = current(); if (!item?.clip || item.kind !== "clip-v2") { S.stage?.setAuthorGizmo(null); return; }
+    if (gesture) return;
+    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+    if (!group?.cues.some(cue => cue.stepIndex === selectedStep)) selectedStep = group?.cues.find(cue => ["ik", "look", "hips", "prop"].includes(cue.opcode))?.stepIndex ?? -1;
+    if (selectedStep < 0) { S.stage?.setAuthorGizmo(null); return; }
+    const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
+    S.stage?.setAuthorGizmo({ ...binding, ...(item.readOnly ? { mode: "readonly" as const } : {}) }, item.clip.steps[selectedStep]);
+  }
+  function selection() {
+    const item = current(); selectedStep = -1; selectedSlot = "target";
+    byId("studioUnpack").hidden = !editable() || !item?.stdRef;
+    if (item?.clip && !baselines.has(item.key)) baselines.set(item.key, item.clip);
+    displayedGroup = ""; inspector(); pose(); time();
+  }
+  function restore() {
+    const item = current();
+    if (item?.clip && item.v2Asset) {
+      try { item.v2Asset = recompileStudioAsset(item.v2Asset, item.clip); } catch (error) { showError(error); }
+      // Invalid agent bytes are represented in history separately from last valid pose.
+      if (!item.diskInvalid) errors.delete(item.key);
+    }
+    refresh(); release();
+  }
+  function buildPayload(item: StudioItem) {
+    if (!item.clip || item.readOnly) throw new Error("Clip is read-only");
+    item.v2Asset?.engine.validateClipV2(JSON.stringify(item.clip), item.key);
+    const entry = { ...item.rawEntry, description: item.description ?? "", expose: !!item.expose_to_agent };
+    const fingerprint = item.key + ":" + JSON.stringify(item.clip);
+    submitted.push(fingerprint); if (submitted.length > 16) submitted.shift();
+    return { clip: item.clip, entry };
+  }
+  async function applyEvent(data: Record<string, unknown>, invalid = false) {
+    const key = String(data.key || "");
+    if (!key) return;
+    let item = state.items.get(key);
+    if (invalid) {
+      errors.set(key, String(data.error || "Clip validation failed"));
+      if (item) {
+        history.beginTx({ kind: "item", key }); item.diskInvalid = true; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1; history.commitTx();
+        history.recordSavedItem(item);
+      }
+      showError(key + ": " + errors.get(key)); return;
+    }
+    const document = data.clip as ClipV2Document | undefined;
+    if (!document) return;
+    const fingerprint = key + ":" + JSON.stringify(document);
+    if (data.source === "put" && submitted.includes(fingerprint)) return;
+    let asset;
+    if (item?.v2Asset) {
+      const checked = item.v2Asset.engine.validateClipV2(JSON.stringify(document), key);
+      const previous = item.v2Asset.engine.validateClipV2(JSON.stringify(item.clip), key);
+      if (JSON.stringify(checked.refs) === JSON.stringify(previous.refs)) asset = recompileStudioAsset(item.v2Asset, document);
+    }
+    asset ??= await api.open({ id: state.packInfo!.id, rev: state.rev, manifest: state.manifest }, key);
+    if (!item) {
+      item = { key, kind: "clip-v2", clip: null, v2Asset: null, saved: true,
+        rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false };
+    }
+    history.beginTx({ kind: "item", key });
+    item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
+    state.items.set(key, item); history.commitTx(); history.recordSavedItem(item);
+    errors.delete(key);
+    if (errors.size) showError([...errors].map(([key, error]) => key + ": " + error).join("; "));
+    else byId("studioBanner").hidden = true;
+    refresh();
+    try { const channel = new BroadcastChannel("ws-companion-packs"); channel.postMessage({ type: "companion-packs-changed", pack: state.packInfo!.id, rev: state.rev }); channel.close(); } catch { /* unavailable embed */ }
+  }
+  async function reconcile() {
+    const catalog = await jsonRequest("/api/companion/packs");
+    const packs = catalog.packs as { id: string; rev: string }[];
+    const pack = packs.find(pack => pack.id === state.packInfo?.id);
+    if (pack?.rev) { state.rev = pack.rev; state.revEpoch = (state.revEpoch ?? 0) + 1; }
+    const manifest = await jsonRequest(packURL() + "/pack.json?rev=" + encodeURIComponent(state.rev));
+    state.manifest = manifest;
+    const v2 = manifest.clips_v2 as { actions?: { key: string }[] } | undefined;
+    for (const entry of v2?.actions ?? []) {
+      const asset = await api.open({ id: state.packInfo!.id, rev: state.rev, manifest }, entry.key);
+      if (JSON.stringify(state.items.get(entry.key)?.clip) !== JSON.stringify(asset.document)) {
+        await applyEvent({ key: entry.key, clip: asset.document, source: "reconnect" });
+      }
+    }
+  }
+  async function pack() {
+    const gen = ++packGeneration; events?.close(); events = undefined;
+    clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); tweaks.length = 0;
+    for (const item of state.items.values()) item.readOnly = !editable();
+    byId("studioForkBanner").hidden = editable();
+    frame.removeAttribute("src"); status.textContent = editable() ? "Connecting…" : "Fork to start co-authoring";
+    library.replaceChildren();
+    for (const group of ["motion", "pose", "hand", "fx"]) {
+      const details = studioNode("details", "rsa-library-group"); details.open = group === "motion";
+      details.append(studioNode("summary", "", "std:" + group));
+      for (const ref of state.boot.stdRefs?.filter(ref => ref.startsWith("std:" + group + "/")) ?? []) {
+        details.append(studioButton(ref.slice(ref.indexOf("/") + 1), () => { void previewStd(ref).catch(showError); }, "rsa-library-clip"));
+      } library.append(details);
+    }
+    if (!editable()) return;
+    const id = state.packInfo!.id;
+    events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));
+    let opened = false;
+    events.addEventListener("open", () => {
+      if (opened) eventWork = eventWork.then(reconcile).catch(showError); opened = true;
+    });
+    for (const type of ["clip-v2-updated", "clip-v2-error"]) events.addEventListener(type, event => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as Record<string, unknown>;
+      if (gen !== packGeneration || data.pack_id !== id) return;
+      if (typeof data.etag === "string") { state.rev = etag(data.etag); state.revEpoch = (state.revEpoch ?? 0) + 1; }
+      eventWork = eventWork.then(async () => { if (gen === packGeneration) await applyEvent(data, type === "clip-v2-error"); }).catch(showError);
+    });
+    try {
+      const data = await jsonRequest("/api/companion/studio/session", { pack_id: id });
+      if (gen !== packGeneration) return;
+      frame.src = String(data.frame_url); status.textContent = "Studio Agent · Ready";
+    } catch (error) { if (gen === packGeneration) { status.textContent = message(error); showError(error); } }
+  }
+  async function previewStd(ref: string) {
+    const asset = await api.open({ id: state.packInfo!.id, rev: state.rev, manifest: state.manifest }, ref);
+    state.items.set(ref, { key: ref, kind: "clip-v2", clip: asset.document, v2Asset: asset, readOnly: true, stdRef: ref, dirty: false });
+    await S.selectClip(ref);
+    byId("studioUnpack").hidden = !editable();
+  }
+  byId("studioFork").addEventListener("click", () => { void jsonRequest(packURL() + "/fork-local", {}).then(data => S.loadPackAndBoot(String(data.id))).catch(showError); });
+  async function unpack(all: boolean) {
+    await flush();
+    const result = await jsonRequest(packURL() + "/clips-v2/unpack", all ? { all: true, overwrite: false } : { refs: [current()?.stdRef], overwrite: false });
+    await reconcile();
+    const keys = result.unpacked as string[];
+    if (keys[0]) await S.selectClip(keys[0]);
+    S.showToast(keys.length + " unpacked · " + (result.skipped as unknown[]).length + " skipped");
+  }
+  byId("studioUnpack").addEventListener("click", () => { void unpack(false).catch(showError); });
+  byId("studioUnpackAll").addEventListener("click", () => { void unpack(true).catch(showError); });
+  window.addEventListener("message", event => {
+    if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+    const data = event.data as Record<string, unknown> | null; if (!data) return;
+    if (data.wsCompanionCompact === "before-send" && typeof data.reqId === "string") {
+      const reply = (ok: boolean, error?: string) => {
+        if (event.source !== frame.contentWindow) return;
+        frame.contentWindow?.postMessage({ wsCompanionCompact: "before-send-ack", reqId: data.reqId, ok, error }, location.origin);
+      };
+      void flush().then(async () => { clearTimeout(contextTimer); contextTimer = 0; await context(); }).then(() => reply(true), error => { showError(error); reply(false, message(error)); });
+    } else if (data.wsCompanionCompact === "save-error") showError(data.error);
+    else if (data.wsCompanionCompact === "studio-state") status.textContent = data.busy ? "Studio Agent · Editing…" : "Studio Agent · Ready";
+  });
+  byId("studioChatCollapse").addEventListener("click", () => byId("studioApp").classList.toggle("rsa-chat-collapsed"));
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-layout]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightLayout = button.dataset.studioLayout; });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-tab]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightTab = button.dataset.studioTab; });
+  const resize = byId("studioChatResize");
+  resize.addEventListener("pointerdown", event => {
+    resize.setPointerCapture(event.pointerId);
+    const move = (event: PointerEvent) => byId("studioApp").style.setProperty("--chat-w", Math.max(260, Math.min(480, innerWidth - event.clientX)) + "px");
+    const end = () => { resize.removeEventListener("pointermove", move); resize.removeEventListener("pointerup", end); };
+    resize.addEventListener("pointermove", move); resize.addEventListener("pointerup", end);
+  });
+  return { pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload,
+    saved(key) {
+      errors.delete(key);
+      if (errors.size) showError([...errors].map(([key, error]) => key + ": " + error).join("; "));
+      else byId("studioBanner").hidden = true;
+    },
+    gizmoState(dragging) {
+      const item = current(); if (!item?.clip || item.readOnly || selectedStep < 0) return;
+      if (dragging) {
+        const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
+        drag = createGizmoDrag(item.clip, selectedStep, selectedSlot, S.stage?.getAuthorBasis(binding)); lastEdit = undefined; begin();
+      } else {
+        if (drag && lastEdit) { const result = drag.finish(lastEdit); install(item, result.document); if (!result.ok) showError(result.error); }
+        drag = undefined; end(); pose();
+      }
+    },
+    gizmoMove() {
+      const item = current(); const edit = S.stage?.getAuthorEdit();
+      if (!item || !drag || !edit) return;
+      lastEdit = edit; const result = drag.preview(edit);
+      if (result.ok) install(item, result.document); else showError(result.error);
+    }
+  };
+}

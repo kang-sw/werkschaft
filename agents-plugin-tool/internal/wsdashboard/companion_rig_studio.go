@@ -112,6 +112,12 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 		return "", "", fmt.Errorf("read studio css: %w", err)
 	}
 
+	authorCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-author.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio author css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
+
 	var jsBuf strings.Builder
 	for i, name := range companionRigStudioScriptFiles {
 		raw, rerr := readCompanionRigStudioAsset(name)

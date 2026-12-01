@@ -137,7 +137,7 @@
   }
 
   function syncUndoButtons() {
-    const busy = state.saving || !state.packInfo || !ui.errorSec.hidden;
+    const busy = !state.packInfo || !ui.errorSec.hidden;
     if (ui.btnUndo) ui.btnUndo.disabled = busy || !history.canUndo();
     if (ui.btnRedo) ui.btnRedo.disabled = busy || !history.canRedo();
   }
@@ -312,10 +312,12 @@
     const item = getSelectedItem();
     const stage = S.stage;
     if (!item || !stage) return;
-    if (isReadOnlyClip(item) && item.v2Asset) {
+    if ((item.kind === "clip-v2" || isClipV2(item.clip)) && item.v2Asset) {
       stage.applyClipV2(item.v2Asset, state.v2Total, dt);
+      S.author?.pose();
       return;
     }
+    stage.setAuthorGizmo?.(null);
     if (item.kind === "vrma") {
       stage.setClipEditable?.(false);
       return;
@@ -549,6 +551,8 @@
         if (gen !== selectGen) return;
         if (!isClipV2(asset.document)) throw new Error(CLIP_V2_NOTICE);
         item.v2Asset = asset;
+        item.clip = asset.document;
+        history.recordSavedItem(item);
       } catch (err) {
         if (gen === selectGen) showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
       } finally {
@@ -610,6 +614,7 @@
     S.renderExpoStrip?.();
     syncTopBar();
     evaluateCurrentPose();
+    S.author?.selection();
   }
 
   function setPlaying(flag) {
@@ -621,13 +626,13 @@
   }
 
   function canPlay(item) {
-    if (isReadOnlyClip(item)) return !!item.v2Asset;
+    if (item?.kind === "clip-v2" || isClipV2(item?.clip)) return !!item.v2Asset;
     return item?.kind === "vrma" || (item?.kind === "clip" && !!item.clip);
   }
 
   function renderTimeline() {
     const item = getSelectedItem();
-    const readOnly = isReadOnlyClip(item);
+    const readOnly = item?.kind === "clip-v2" || isClipV2(item?.clip);
     const isEditableClip = !readOnly && item?.kind === "clip" && !!item.clip;
     const dur = clipDuration(item);
     ui.btnPlay.disabled = readOnly ? !canPlay(item) : !item || (item.kind !== "clip" && item.kind !== "vrma");
@@ -660,7 +665,9 @@
 
     // Keyframe cards
     ui.lane.replaceChildren();
-    if (readOnly) {
+    if (readOnly && S.author) {
+      S.author.timeline();
+    } else if (readOnly) {
       const notice = el("span", "rs-note", CLIP_V2_NOTICE);
       notice.setAttribute("role", "status");
       ui.lane.appendChild(notice);
@@ -721,7 +728,8 @@
   }
 
   function updateTimelineTimeReadout(dur) {
-    const d = isReadOnlyClip(getSelectedItem()) ? dur : Math.max(0.1, Number(dur) || 1.4);
+    S.author?.time();
+    const d = getSelectedItem()?.kind === "clip-v2" ? dur : Math.max(0.1, Number(dur) || 1.4);
     ensureTimelineTimeNodes();
     const curStr = state.playTime.toFixed(2);
     if (curStr !== lastTimeCurStr) {
