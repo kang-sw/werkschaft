@@ -365,3 +365,42 @@ func TestPagesRefuseANonLoopbackHost(t *testing.T) {
 		}
 	}
 }
+
+// Interactive assets use the same public, exact-name frame asset route. The
+// opaque-origin panel cannot send the dashboard cookie in LAN mode.
+func TestWSViewAssetsArePublicExactNames(t *testing.T) {
+	state := &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Name: "view", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Text: `<ws:view><v:card>hello</v:card></ws:view>`}}}}}
+	regions, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`wb-ws-view-[0-9a-f]{12}\.(?:css|js)`).FindAllString(html.UnescapeString(string(regions.Board)+string(regions.Panels)), -1)
+	if len(names) != 2 {
+		t.Fatalf("view assets=%v", names)
+	}
+	lan := startPageFixture(t, lanMode)
+	stranger := viewer{name: "opaque view frame", peer: "192.168.7.30:50000", host: "192.168.7.20:" + strconv.Itoa(lan.d.Endpoint().Port)}
+	for _, name := range names {
+		data, ct, ok := wswhiteboard.FrameAsset(name)
+		if !ok {
+			t.Fatal(name)
+		}
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := serve(lan.d, stranger, method, "/s/"+name, "")
+			if rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+				t.Fatalf("%s %s=%d", method, name, rec.Code)
+			}
+			if rec.Header().Get("Content-Type") != ct || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+				t.Fatalf("headers for %s: %v", name, rec.Header())
+			}
+			if method == http.MethodGet && rec.Body.String() != string(data) {
+				t.Fatal("asset bytes changed", name)
+			}
+		}
+		for _, target := range []struct{ method, path string }{{http.MethodPost, "/s/" + name}, {http.MethodGet, "/s/" + name + "x"}, {http.MethodGet, "/s/livesession/" + name}} {
+			if rec := serve(lan.d, stranger, target.method, target.path, ""); !refusedByGuard(rec) {
+				t.Errorf("%s %s bypassed auth: %d", target.method, target.path, rec.Code)
+			}
+		}
+	}
+}

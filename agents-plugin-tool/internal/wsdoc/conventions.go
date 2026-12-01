@@ -13,6 +13,7 @@ var conventionFS embed.FS
 
 var conventionCanonicalNames = []string{
 	"ticket-conventions",
+	"ws-view",
 }
 
 var conventionAliases = map[string]string{
