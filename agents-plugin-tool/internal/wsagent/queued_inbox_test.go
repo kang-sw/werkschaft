@@ -21,23 +21,15 @@ func TestQueuedInboxDrainWindowAndBatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c.mu.Lock()
-	c.beginInboxDrainLocked()
-	records, err := wsinbox.Drain(c.inbox)
-	c.trackInboxRecordsLocked(records)
-	c.mu.Unlock()
-	if err != nil || len(records) != 2 {
-		t.Fatalf("drain: %+v, %v", records, err)
+	initial := r.QueuedInboxState("lead")
+	c.beginInboxDrain()
+	records, _ := c.drainUnconfirmedInbox(false, nil)
+	if len(records) != 2 {
+		t.Fatalf("drain: %+v", records)
 	}
-	// This is the real drain-to-queue gap: inbox files have moved, but the
-	// queue has not been recorded. A snapshot and a commit both see it held.
 	state := r.QueuedInboxState("lead")
-	if !state.Draining || state.HasQueued || len(state.IDs) != 2 {
+	if !state.Draining || state.HasQueued || len(state.IDs) != 2 || state.Epoch <= initial.Epoch {
 		t.Fatalf("gap: %+v", state)
-	}
-	called := false
-	if r.WithQueuedInboxIdle("lead", func() { called = true }) || called {
-		t.Fatal("commit crossed drain gap")
 	}
 	state.IDs[0] = "tampered"
 	for _, id := range r.QueuedInboxState("lead").IDs {
@@ -46,66 +38,110 @@ func TestQueuedInboxDrainWindowAndBatch(t *testing.T) {
 		}
 	}
 	c.mu.Lock()
-	ids := []string{records[0].ID(), records[1].ID()}
-	c.rec.Queued = []QueuedInput{{Text: "A\n\nB", inboxIDs: ids}}
+	c.rec.Queued = []QueuedInput{{Text: "A\n\nB", inboxIDs: []string{records[0].ID(), records[1].ID()}}}
 	c.mu.Unlock()
 	c.endInboxDrain()
-	state = r.QueuedInboxState("lead")
-	if state.Draining || !state.HasQueued || len(state.IDs) != 2 {
-		t.Fatalf("queued batch: %+v", state)
+	queued := r.QueuedInboxState("lead")
+	if queued.Draining || !queued.HasQueued || len(queued.IDs) != 2 || queued.Epoch <= state.Epoch {
+		t.Fatalf("queued batch: %+v", queued)
 	}
-	if r.WithQueuedInboxIdle("lead", func() { t.Error("queued commit") }) {
-		t.Fatal("queued batch admitted")
-	}
-	// A successful next dispatch removes exactly the consumed batch.
+	c.beginInboxDrain()
 	c.mu.Lock()
-	c.beginInboxDrainLocked()
 	c.rec.Queued = nil
 	c.mu.Unlock()
 	c.endInboxDrain()
-	if !r.WithQueuedInboxIdle("lead", func() { called = true }) || !called {
-		t.Fatal("delivered batch never released")
+	if state := r.QueuedInboxState("lead"); state.Pending() || state.Epoch <= queued.Epoch {
+		t.Fatalf("delivered: %+v", state)
 	}
 }
 
-func TestQueuedInboxConcurrentSnapshotsAndCommit(t *testing.T) {
+func TestQueuedInboxConcurrentSnapshots(t *testing.T) {
 	c := &conv{}
 	r := &Runner{convs: map[string]*conv{"lead": c}}
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
-	defer unblock()
-	go func() { defer close(done); r.WithQueuedInboxIdle("lead", func() { close(entered); <-release }) }()
-	wstestutil.WaitSignal(t, "commit owns inbox lock", entered)
-	writerEntered, writerDone := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer close(writerDone)
-		close(writerEntered)
+		defer close(done)
+		close(entered)
+		<-release
 		for i := 0; i < 200; i++ {
+			c.beginInboxDrain()
 			c.mu.Lock()
-			c.beginInboxDrainLocked()
 			c.rec.Queued = append(c.rec.Queued, QueuedInput{Text: fmt.Sprint(i), inboxIDs: []string{fmt.Sprint(i)}})
-			c.trackInboxRecordsLocked([]wsinbox.Record{{Name: fmt.Sprintf("%d.json", i)}})
+			c.inboxEpoch++
 			c.mu.Unlock()
 			c.endInboxDrain()
 		}
 	}()
-	wstestutil.WaitSignal(t, "writer attempts drain lock", writerEntered)
+	defer func() { unblock(); wstestutil.WaitSignal(t, "queue writer joined", done) }()
+	wstestutil.WaitSignal(t, "queue writer entered", entered)
 	unblock()
-	wstestutil.WaitSignal(t, "commit released", done)
+	var epoch uint64
 	for i := 0; i < 200; i++ {
 		state := r.QueuedInboxState("lead")
+		if state.Epoch < epoch {
+			t.Fatal("epoch moved backward")
+		}
+		epoch = state.Epoch
 		if len(state.IDs) > 0 {
 			state.IDs[0] = "local copy"
 		}
-		r.WithQueuedInboxIdle("lead", func() {
-			// Callback and drain share mu; state cannot change beneath the commit.
-			if c.drainingInbox != 0 || len(c.rec.Queued) > 0 {
-				t.Error("commit entered with pending input")
-			}
-		})
 	}
-	wstestutil.WaitSignal(t, "writer finished", writerDone)
+}
+
+func TestQueuedInboxDrainPanicCleanup(t *testing.T) {
+	c := &conv{inbox: t.TempDir()}
+	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Steer: true, Parts: []string{"answer"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var caught any
+	func() {
+		defer func() { caught = recover() }()
+		c.beginInboxDrain()
+		defer c.endInboxDrain()
+		c.drainUnconfirmedInbox(true, func(wsinbox.Entry) bool {
+			if !c.mu.TryLock() {
+				t.Error("drain callback holds snapshot lock")
+			} else {
+				c.mu.Unlock()
+			}
+			panic("synthetic drain panic")
+		})
+	}()
+	if caught != "synthetic drain panic" {
+		t.Fatalf("panic: %v", caught)
+	}
+	r := &Runner{convs: map[string]*conv{"lead": c}}
+	state := r.QueuedInboxState("lead")
+	if state.Draining || state.Epoch != 2 {
+		t.Fatalf("panic cleanup: %+v", state)
+	}
+	if !c.wmu.TryLock() {
+		t.Fatal("panic leaked write lock")
+	}
+	c.wmu.Unlock()
+}
+
+func TestQueuedInboxEpochTracksQueueAndTurns(t *testing.T) {
+	h := compactionHarness(t)
+	id, _ := h.runLead("one")
+	c := h.runner.conv(id)
+	c.do(func() {
+		before := h.runner.QueuedInboxState(id)
+		c.update(func(rec *Record) { rec.Queued = append(rec.Queued, QueuedInput{Text: "queued"}) })
+		queued := h.runner.QueuedInboxState(id)
+		if queued.Epoch <= before.Epoch || !queued.HasQueued {
+			t.Error("queue mutation did not advance epoch")
+		}
+		c.setStatus(func() { c.turn = false })
+		ended := h.runner.QueuedInboxState(id)
+		c.setStatus(func() { c.turn = true })
+		started := h.runner.QueuedInboxState(id)
+		if ended.Running || !started.Running || ended.Epoch <= queued.Epoch || started.Epoch <= ended.Epoch {
+			t.Errorf("turn edges: %+v %+v", ended, started)
+		}
+	})
 }
 
 func TestQueuedInboxIdentityIsNotPersisted(t *testing.T) {
@@ -136,27 +172,14 @@ func TestQueuedInboxIdentityIsNotPersisted(t *testing.T) {
 	}
 }
 
-func TestQueuedInboxCommitWaitsForActiveTurn(t *testing.T) {
-	c := &conv{turn: true}
-	r := &Runner{convs: map[string]*conv{"lead": c}}
-	if r.WithQueuedInboxIdle("lead", func() { t.Error("active turn admitted watermark") }) {
-		t.Fatal("active turn guard")
-	}
-}
-
 func TestQueuedInboxStateTouchesNoFiles(t *testing.T) {
-	c := &conv{rec: Record{Queued: []QueuedInput{{Text: "input", inboxIDs: []string{"one"}}}}, queuedInboxIDs: map[string]bool{"one": true}}
+	c := &conv{rec: Record{Queued: []QueuedInput{{Text: "input", inboxIDs: []string{"one"}}}}}
 	r := &Runner{convs: map[string]*conv{"lead": c}}
 	before := wsstate.FileIOCounters()["file_io_total"]
-	state := r.QueuedInboxState("lead")
-	if !state.Pending() {
-		t.Fatal("missing queued state")
-	}
-	if r.WithQueuedInboxIdle("lead", func() { t.Error("queued input admitted") }) {
-		t.Fatal("queued gate")
+	if !r.QueuedInboxState("lead").Pending() {
+		t.Fatal("missing queue")
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
-		t.Fatalf("runner query/gate made %d file operations", delta)
+		t.Fatalf("snapshot made %d file operations", delta)
 	}
-	t.Log("runner queue state and gate: 0 file operations")
 }

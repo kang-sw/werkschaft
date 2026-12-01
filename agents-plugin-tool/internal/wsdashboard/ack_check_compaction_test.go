@@ -24,16 +24,6 @@ func (h *queuedAnswerHost) QueuedInboxState(string) QueuedInboxState {
 	return s
 }
 
-func (h *queuedAnswerHost) WithQueuedInboxIdle(_ string, commit func()) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.state.Pending() {
-		return false
-	}
-	commit()
-	return true
-}
-
 func TestAckCompactionWaitsForQueuedAnswer(t *testing.T) {
 	f := newAckFixture(t)
 	host := &queuedAnswerHost{state: QueuedInboxState{HasQueued: true}}
@@ -48,7 +38,7 @@ func TestAckCompactionWaitsForQueuedAnswer(t *testing.T) {
 	}
 	// The commit gate must independently reject a queue appearing after read.
 	s, _ := f.d.index.Session(ackID)
-	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil)
+	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(f.d.agents, ackID))
 	if got := f.record(ackID).Through; got != 1 {
 		t.Fatalf("commit advanced through %d", got)
 	}
@@ -125,7 +115,7 @@ func TestAckQueuedDrainTransitionCannotAdvance(t *testing.T) {
 		host.state = state
 		host.mu.Unlock()
 		f.d.checkAnswers(ackID)
-		f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil)
+		f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(f.d.agents, ackID))
 		if f.record(ackID).Through != 1 {
 			t.Fatalf("advanced during transition: %+v", state)
 		}
@@ -167,9 +157,32 @@ func TestAckQueuedConcurrentDrainState(t *testing.T) {
 	unblock()
 	for i := 0; i < 128; i++ {
 		f.d.checkAnswers(ackID)
-		f.d.commitAnswerCheck(session, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil)
+		f.d.commitAnswerCheck(session, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(f.d.agents, ackID))
 	}
 	if f.record(ackID).Through != 1 {
 		t.Fatal("concurrent drain/queue advanced watermark")
+	}
+}
+
+func TestAckQueuedEpochRejectsCompletedInterveningDrain(t *testing.T) {
+	f := newAckFixture(t)
+	host := &queuedAnswerHost{state: QueuedInboxState{Epoch: 1}}
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) { o.Agents = host; o.ackDelay = time.Hour })
+	f.waitIndexed(ackID)
+	f.seed(ackID, 1)
+	start := f.turn(ackID, 1, "completed")
+	s, _ := f.d.index.Session(ackID)
+	before := queuedInboxState(host, ackID)
+	// A complete drain/send can leave every pending flag false again.
+	host.mu.Lock()
+	host.state.Epoch += 2
+	host.mu.Unlock()
+	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, before)
+	if f.record(ackID).Through != 1 {
+		t.Fatal("stale epoch advanced watermark")
+	}
+	f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil, queuedInboxState(host, ackID))
+	if f.record(ackID).Through != start {
+		t.Fatal("stable epoch did not commit")
 	}
 }

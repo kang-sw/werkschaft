@@ -41,12 +41,10 @@ func (c *conv) steer() {
 		c.steerConfirmedLead(st, take)
 		return
 	}
-	c.mu.Lock()
-	c.beginInboxDrainLocked()
+	c.beginInboxDrain()
 	defer c.endInboxDrain()
-	recs, _ := wsinbox.DrainSteerWhere(c.inbox, take)
-	c.trackInboxRecordsLocked(recs)
-	c.held = max(0, c.held-len(recs))
+	recs, _ := c.drainUnconfirmedInbox(true, take)
+	c.mu.Lock()
 	from := c.drained
 	c.mu.Unlock()
 	c.inboxMutated(len(recs))

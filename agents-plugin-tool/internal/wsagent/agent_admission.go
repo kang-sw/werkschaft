@@ -169,6 +169,9 @@ func (c *conv) awakeNoExecLocked() bool {
 // fields so lock-free readers (OwnsLive, awakeChildrenLocked) never take c.mu.
 // Caller holds c.mu (or owns c before publication).
 func (c *conv) syncStateLocked() {
+	// Conservatively invalidate inbox evidence on every published state change,
+	// including queued input mutations and turn start/end transitions.
+	c.inboxEpoch++
 	if c.rec.HolderID != "" {
 		c.lifecycleHolderID = c.rec.HolderID
 	}

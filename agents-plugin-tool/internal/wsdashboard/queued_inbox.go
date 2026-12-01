@@ -5,25 +5,20 @@ import "github.com/kang-sw/devenv/internal/wsinbox"
 // QueuedInboxState is process-local delivery evidence; it has no wire or
 // recovery representation. IDs belong to exact unsent inbox entries.
 type QueuedInboxState struct {
-	IDs                 []string
-	HasQueued, Draining bool
+	IDs                          []string
+	HasQueued, Draining, Running bool
+	Epoch                        uint64
 }
 
-func (s QueuedInboxState) Pending() bool { return s.HasQueued || s.Draining || len(s.IDs) > 0 }
+func (s QueuedInboxState) Pending() bool {
+	return s.HasQueued || s.Draining || s.Running || len(s.IDs) > 0
+}
 
 func queuedInboxState(host AgentHost, id string) QueuedInboxState {
 	if h, ok := host.(interface{ QueuedInboxState(string) QueuedInboxState }); ok {
 		return h.QueuedInboxState(id)
 	}
 	return QueuedInboxState{}
-}
-
-func withQueuedInboxIdle(host AgentHost, id string, commit func()) {
-	if h, ok := host.(interface{ WithQueuedInboxIdle(string, func()) bool }); ok {
-		h.WithQueuedInboxIdle(id, commit)
-	} else if !queuedInboxState(host, id).Pending() {
-		commit()
-	}
 }
 
 func queuedInboxMarks(drained, held []wsinbox.Record, state QueuedInboxState) ([]wsinbox.Record, []wsinbox.Record) {

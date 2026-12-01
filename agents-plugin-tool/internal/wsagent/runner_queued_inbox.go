@@ -50,7 +50,7 @@ func (r *Runner) QueuedInboxState(id string) wsdashboard.QueuedInboxState {
 }
 
 func (c *conv) queuedInboxStateLocked() wsdashboard.QueuedInboxState {
-	state := wsdashboard.QueuedInboxState{HasQueued: len(c.rec.Queued) > 0, Draining: c.drainingInbox > 0}
+	state := wsdashboard.QueuedInboxState{HasQueued: len(c.rec.Queued) > 0, Draining: c.drainingInbox > 0, Running: c.turn, Epoch: c.inboxEpoch}
 	// Queued batches carry their own identity after dispatch. During a drain,
 	// use the IDs already published before queue recording. Any unidentified
 	// recovered input makes the entire presentation uncertain.
@@ -70,31 +70,36 @@ func (c *conv) queuedInboxStateLocked() wsdashboard.QueuedInboxState {
 	return state
 }
 
-// WithQueuedInboxIdle serializes the existing watermark commit with Drain.
-// The callback must not call back into the runner while the lock is held.
-func (r *Runner) WithQueuedInboxIdle(id string, commit func()) bool {
-	r.mu.Lock()
-	c := r.convs[id]
-	rec := r.closed[id]
-	r.mu.Unlock()
-	if c == nil {
-		if len(rec.Queued) > 0 {
-			return false
-		}
-		commit()
-		return true
-	}
+// beginInboxDrain publishes the transition before any drain I/O. Callers
+// register endInboxDrain only after this method has released mu.
+func (c *conv) beginInboxDrain() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.turn || c.queuedInboxStateLocked().Pending() {
-		return false
-	}
-	commit()
-	return true
+	c.drainingInbox++
+	c.inboxEpoch++
 }
 
-// Caller holds mu across the drain and publication of its exact entry IDs.
-func (c *conv) beginInboxDrainLocked() { c.drainingInbox++ }
+// The existing write mutex preserves Send/Drain coverage ordering while
+// leaving the snapshot mutex available throughout inbox I/O.
+func (c *conv) drainUnconfirmedInbox(steer bool, take func(wsinbox.Entry) bool) ([]wsinbox.Record, uint64) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.mu.Lock()
+	covered := c.sends
+	c.mu.Unlock()
+	var records []wsinbox.Record
+	if steer {
+		records, _ = wsinbox.DrainSteerWhere(c.inbox, take)
+	} else {
+		records, _ = wsinbox.Drain(c.inbox)
+	}
+	c.mu.Lock()
+	c.trackInboxRecordsLocked(records)
+	c.held = max(0, c.held-len(records))
+	c.mu.Unlock()
+	return records, covered
+}
+
 func (c *conv) trackInboxRecordsLocked(records []wsinbox.Record) {
 	if c.queuedInboxIDs == nil {
 		c.queuedInboxIDs = make(map[string]bool)
@@ -111,6 +116,7 @@ func (c *conv) endInboxDrain() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.drainingInbox--
+	c.inboxEpoch++
 	c.queuedInboxIDs = nil
 	for _, input := range c.rec.Queued {
 		if len(input.inboxIDs) > 0 && c.queuedInboxIDs == nil {

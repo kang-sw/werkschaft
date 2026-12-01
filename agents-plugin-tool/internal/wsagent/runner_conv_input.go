@@ -603,13 +603,13 @@ func (c *conv) kickInput() {
 		}
 		c.setStatus(func() { c.wakeRefused = false })
 	}
-	// Under mu, as Send writes: count the sends covered by the drain
-	// (Wait's turn marks).
+	// Preserve Send coverage while keeping non-durable drain I/O off mu.
 	var isolatedCron bool
-	c.mu.Lock()
-	covered := c.sends
+	var covered uint64
 	var recs []wsinbox.Record
 	if durable {
+		c.mu.Lock()
+		covered = c.sends
 		// Refresh under the same lock as Send, since a process start
 		// can take time and the earlier held snapshot is only advisory.
 		held, err = wsinbox.Held(c.inbox)
@@ -634,14 +634,13 @@ func (c *conv) kickInput() {
 				recs, err = wsinbox.ClaimInputs(c.inbox, held)
 			})
 		}
+		c.held = max(0, c.held-len(recs))
+		c.mu.Unlock()
 	} else {
-		c.beginInboxDrainLocked()
+		c.beginInboxDrain()
 		defer c.endInboxDrain()
-		recs, _ = wsinbox.Drain(c.inbox)
-		c.trackInboxRecordsLocked(recs)
+		recs, covered = c.drainUnconfirmedInbox(false, nil)
 	}
-	c.held = max(0, c.held-len(recs))
-	c.mu.Unlock()
 	c.inboxMutated(len(recs))
 	if durable && err != nil {
 		c.durableTurnError("claim input", err)
