@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f8c34cdc9e6dfb79
 sage-review-completeness-reviewed: f8c34cdc9e6dfb79
+completed: 2026-12-01
 ---
 
 # Extend `<ws:view>` Rendering to Dashboard Chat and Companion Brain Messenger
@@ -338,3 +339,8 @@ Ticket remains ready for lead closure on merge.
   input are unchanged from starting head. No running jobs remain.
 - Merge-base LF/size/zero CSS `:has(` checks and `git diff --check` pass;
   ticket verification passes with the checkpoint-only freshness advisory.
+
+
+## Resolution (2026-12-01)
+
+Phase 1 merged to develop as 8e965f195 (impl/develop/plug-stack-down @ 17bde3b16). Interactive <ws:view> rendering inside chat bubbles, iframe isolation, compact 300px geometry, and warm-swap fixes verified end-to-end via TestChatViewProductionBrowser, focused Go contracts, GOOS=windows go vet, and Node regression checks.
