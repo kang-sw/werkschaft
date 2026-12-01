@@ -192,3 +192,68 @@ test('ordered exit retains card and tab viewers through reap, disconnect and rec
     assert.equal(closes, 0);
   }
 });
+
+test('disposal cancels viewport refresh and guards delayed viewport and resize callbacks', () => {
+  const root = element('html');
+  root.setAttribute('data-rid', 'A'); root.setAttribute('data-term', 'xterm.js');
+  const timers = new Map(), frames = new Map(), observers = [];
+  let next = 0, renderer = { dimensions: {} }, syncs = 0, refreshes = 0, fits = 0, disposals = 0;
+  const viewport = {
+    _refreshAnimationFrame: null,
+    syncScrollArea() { assert.ok(renderer.dimensions); syncs++; },
+    _innerRefresh() { assert.ok(renderer.dimensions); refreshes++; this._refreshAnimationFrame = null; },
+    reset() { ctx.requestAnimationFrame(() => this.syncScrollArea()); },
+    _refresh() { this._refreshAnimationFrame = ctx.requestAnimationFrame(() => this._innerRefresh()); },
+  };
+  const ctx = {
+    document: { documentElement: root, createElement: element, addEventListener() {} },
+    wsT: k => k, MutationObserver: class { observe() {} },
+    WsCards: { register() {}, list: () => [] },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    setTimeout(fn) { timers.set(++next, fn); return next; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame(fn) { frames.set(++next, fn); return next; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    addEventListener() {}, removeEventListener() {},
+    ResizeObserver: class {
+      constructor(fn) { this.callback = fn; observers.push(this); }
+      observe() {}
+      disconnect() { this.disconnected = true; }
+    },
+    FitAddon: { FitAddon: class { proposeDimensions() { fits++; return null; } } },
+    Terminal: class {
+      constructor() { this.options = {}; this._core = { viewport }; }
+      loadAddon() {}
+      open() { ctx.setTimeout(() => viewport.syncScrollArea()); }
+      attachCustomKeyEventHandler() {}
+      onData() {} onBinary() {} onWriteParsed() {}
+      dispose() { disposals++; renderer = undefined; }
+    },
+  };
+  ctx.window = ctx; vm.createContext(ctx);
+  vm.runInContext(source.replace('  window.WsTerm =', '  window.__handlers = { start, stop };\n  window.WsTerm ='), ctx);
+  const c = { isTab: true, data: { tid: 'done' }, t: { host: element(), exited: { code: 0 } } };
+  c.t.host.clientWidth = c.t.host.clientHeight = 100;
+  const { start, stop } = ctx.__handlers;
+  start(c);
+  // Both entry points still perform their work while the terminal is alive.
+  viewport.syncScrollArea(); viewport._innerRefresh();
+  assert.deepEqual([syncs, refreshes], [1, 1]);
+  viewport.reset(); viewport._refresh();
+  const refreshId = viewport._refreshAnimationFrame;
+  const pendingRefresh = frames.get(refreshId);
+  observers[0].callback();
+  const pendingFit = [...timers.values()].at(-1);
+  const fitsBefore = fits;
+  stop(c); stop(c);
+  assert.equal(disposals, 1);
+  assert.equal(observers[0].disconnected, true);
+  assert.equal(frames.has(refreshId), false, 'owned viewport refresh frame is cancelled');
+  assert.equal(viewport._refreshAnimationFrame, null);
+  // Dispatch callbacks already queued before cancellation, including the
+  // unowned constructor timeout and reset frame from xterm 5.5.
+  for (const fn of timers.values()) fn();
+  for (const fn of frames.values()) fn();
+  pendingRefresh(); pendingFit(); observers[0].callback();
+  assert.deepEqual([syncs, refreshes, fits], [1, 1, fitsBefore], 'disposed callbacks never reach renderer or fit addon');
+});

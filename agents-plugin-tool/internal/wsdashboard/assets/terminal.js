@@ -451,13 +451,34 @@
       draw.call(rs, a, b, m);
     }
     rs.handleSelectionChanged = function (a, b, m) {
+      if (s.gone) return;
       if (boxed()) { s.held = null; now(a, b, m); } else s.held = [a, b, m];
     };
     s.release = function () {
       var h = s.held;
-      if (!h || !boxed()) return;
+      if (s.gone || !h || !boxed()) return;
       s.held = null;
       if (drawn || (h[0] && h[1])) now(h[0], h[1], h[2]);
+    };
+  }
+  // xterm 5.5 leaves its Viewport constructor timeout and reset rAF
+  // unowned; syncScrollArea then reads a renderer already cleared by dispose.
+  // Guard their entry points per viewer and cancel the tracked refresh frame.
+  function guardViewport(s) {
+    var viewport = s.term._core && s.term._core.viewport;
+    if (!viewport) return;
+    var sync = viewport.syncScrollArea, refresh = viewport._innerRefresh;
+    viewport.syncScrollArea = function () {
+      if (!s.gone) return sync.apply(viewport, arguments);
+    };
+    viewport._innerRefresh = function () {
+      if (!s.gone) return refresh.apply(viewport, arguments);
+    };
+    s.cancelViewport = function () {
+      if (viewport._refreshAnimationFrame != null) {
+        window.cancelAnimationFrame(viewport._refreshAnimationFrame);
+        viewport._refreshAnimationFrame = null;
+      }
     };
   }
   function start(c) {
@@ -474,6 +495,7 @@
     s.fit = new window.FitAddon.FitAddon();
     term.loadAddon(s.fit);
     term.open(s.host);
+    guardViewport(s);
     holdSelection(s);
     measure(term);
     if (s.exited) term.options.disableStdin = true;
@@ -526,7 +548,8 @@
     if (s.io) s.io.disconnect();
     if (s.onWinFocus) window.removeEventListener("focus", s.onWinFocus);
     if (s.ws) { var ws = s.ws; s.ws = null; try { ws.close(); } catch (e) { /* closing */ } }
-    if (s.term) { try { s.term.dispose(); } catch (e) { /* gone */ } s.term = null; }
+    if (s.cancelViewport) { s.cancelViewport(); s.cancelViewport = null; }
+    if (s.term) { s.term.dispose(); s.term = null; }
     s.release = s.held = null;
   }
   // closing asks before a running shell ends, then closes the terminal

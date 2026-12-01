@@ -43,7 +43,9 @@ async function until(fn, what, ms = 10000) {
       await until(() => tab.evaluate(theme => document.documentElement.getAttribute('data-theme') === theme, theme), theme + ' shell theme');
       await until(() => page.evaluate(theme => document.documentElement.getAttribute('data-theme') === theme, theme), theme + ' session theme');
     }
-    tab.on('pageerror', e => { errors.push(e.message); console.error('pageerror:', e.stack); });
+    function recordError(e) { errors.push(e.message); console.error('pageerror:', e.stack); }
+    tab.on('pageerror', recordError);
+    context.on('page', p => p.on('pageerror', recordError));
     tab.on('request', r => {
       const u = new URL(r.url());
       if (u.pathname === '/s/livesession/terminals' && r.method() === 'POST') termPosts.push(r.postDataJSON());
@@ -271,6 +273,42 @@ async function until(fn, what, ms = 10000) {
       await view.locator('.tm-end button').click();
       await until(async () => await view.count() === 0, kind + ' closes without confirmation');
       assert.equal(await page2.locator('dialog.ws-confirm').count(), 0);
+    }
+    // Close synchronously with xterm viewport work still queued. The
+    // constructor timeout and reset frame in 5.5 both call syncScrollArea
+    // after dispose unless the viewer guards them.
+    await page2.evaluate(() => {
+      const Native = window.Terminal;
+      window.Terminal = class extends Native {
+        constructor(options) { super(options); window.__disposalTerm = this; }
+      };
+    });
+    for (const kind of ['tab', 'card']) {
+      if (kind === 'tab') await page2.locator('#ctabs [data-ctab-add-term]').click();
+      else {
+        await page2.locator('#board-term-slot .tnew').click();
+        await page2.locator('#board-term-slot .tpop .topt').first().click();
+      }
+      const selector = kind === 'tab' ? '#cterm-panes .d-tpane' : '.bcard[data-kind="terminal"]';
+      await page2.locator(selector + ' textarea').waitFor();
+      const closePath = await page2.evaluate(() => {
+        const term = window.__disposalTerm, viewport = term._core.viewport;
+        const ws = window.__terminalSockets.at(-1);
+        viewport.syncScrollArea(true);
+        setTimeout(() => viewport.syncScrollArea(), 0);
+        viewport.reset();
+        viewport._refresh();
+        if (viewport._refreshAnimationFrame == null) throw new Error('viewport refresh was not queued');
+        // Use the ordinary server-close handler for both card and tab.
+        ws.onmessage({ data: JSON.stringify({ t: 'closed' }) });
+        if (!term._core._isDisposed) throw new Error('terminal was not disposed');
+        if (viewport._refreshAnimationFrame != null) throw new Error('viewport refresh was not cancelled');
+        return new URL(ws.url).pathname.replace(/\/ws$/, '/close');
+      });
+      await until(async () => await page2.locator(selector).count() === 0, kind + ' disposed with pending callbacks');
+      await page2.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 100)));
+      assert.equal(errors.length, 0, kind + ' pending callbacks produce zero page errors');
+      assert.equal(await page2.evaluate(async path => (await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).ok, closePath), true);
     }
     // Reload prunes a retained tab's placement instead of resurrecting it.
     await page2.locator('#ctabs [data-ctab-add-term]').click();
