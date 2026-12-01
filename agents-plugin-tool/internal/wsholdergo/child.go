@@ -1,0 +1,555 @@
+package wsholdergo
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"io"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+)
+
+type inputChunk struct {
+	data []byte
+	eof  bool
+}
+type child struct {
+	id, kind, state        string
+	session                json.RawMessage
+	digest                 [32]byte
+	metadata, launchBytes  int
+	expires                time.Time
+	proc                   Process
+	pid                    int
+	epoch                  uint64
+	attachment             *subscription
+	attachedAt, terminalAt uint64
+	ring                   outputRing
+	totals                 Totals
+	exit                   *ExitStatus
+	acked                  bool
+	inputClosed            bool
+	input                  []inputChunk
+	inputBytes             int
+	inputWake              chan struct{}
+	inputDone              chan struct{}
+	launched               chan struct{}
+	done                   chan struct{}
+	stopDone               chan struct{}
+	stopErr                error
+	cleanupWake            chan struct{}
+	cleanupErr             error
+}
+
+func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
+	var zero [32]byte
+	if spec.Kind != "lead" && spec.Kind != "worker" && spec.Kind != "exec" {
+		return spec, zero, 0, bad("unsupported child kind")
+	}
+	if spec.Mode != "" && spec.Mode != "pipe" {
+		return spec, zero, 0, bad("Core supports pipe mode only")
+	}
+	spec.Mode = "pipe"
+	if spec.Env == nil {
+		return spec, zero, 0, bad("explicit complete env is required")
+	}
+	if len(spec.Argv) == 0 || spec.Argv[0] == "" {
+		return spec, zero, 0, bad("argv must name an executable")
+	}
+	if !filepath.IsAbs(spec.Cwd) || strings.ContainsRune(spec.Cwd, 0) {
+		return spec, zero, 0, bad("cwd must be absolute")
+	}
+	spec.Cwd = filepath.Clean(spec.Cwd)
+	launchBytes := 0
+	for _, arg := range spec.Argv {
+		if strings.ContainsRune(arg, 0) {
+			return spec, zero, 0, bad("argv contains NUL")
+		}
+		launchBytes += len(arg) + 1
+	}
+	seen := make(map[string]bool, len(spec.Env))
+	for _, env := range spec.Env {
+		key, _, ok := strings.Cut(env, "=")
+		if !ok || key == "" || strings.ContainsRune(env, 0) {
+			return spec, zero, 0, bad("env must contain KEY=value entries")
+		}
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		if seen[key] {
+			return spec, zero, 0, bad("duplicate environment key")
+		}
+		seen[key] = true
+		launchBytes += len(env) + 1
+	}
+	if launchBytes > 256<<10 {
+		return spec, zero, 0, bad("argv/environment exceeds 256 KiB")
+	}
+	if len(spec.Session) > 16<<10 {
+		return spec, zero, 0, bad("session exceeds 16 KiB")
+	}
+	if len(spec.Session) == 0 {
+		spec.Session = json.RawMessage("null")
+	}
+	var session any
+	dec := json.NewDecoder(bytes.NewReader(spec.Session))
+	dec.UseNumber()
+	if err := dec.Decode(&session); err != nil {
+		return spec, zero, 0, bad("session must be JSON")
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return spec, zero, 0, bad("session must contain one JSON value")
+	}
+	spec.Session, _ = json.Marshal(session)
+	if len(spec.Input) > MaxInputBytes {
+		return spec, zero, 0, bad("initial input exceeds 256 KiB")
+	}
+	if spec.RingBytes == 0 {
+		spec.RingBytes = 32 << 20
+		if spec.Kind == "exec" {
+			spec.RingBytes = 4 << 20
+		}
+	}
+	if spec.RingBytes < 1 || spec.RingBytes > 1<<30 {
+		return spec, zero, 0, bad("ring_bytes must be 1..1073741824")
+	}
+	spec.Argv = append([]string(nil), spec.Argv...)
+	spec.Env = append([]string{}, spec.Env...)
+	sort.Strings(spec.Env)
+	spec.Input = append([]byte(nil), spec.Input...)
+	encoded, _ := json.Marshal(spec)
+	return spec, sha256.Sum256(encoded), launchBytes, nil
+}
+
+// spawn admission happens only after complete validation. Duplicate requests
+// compare a normalized digest and join the same launch; they never take over an
+// existing attachment or retain another copy of its environment.
+func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (Status, error) {
+	spec, digest, launchBytes, err := normalizeSpec(raw)
+	if err != nil {
+		return Status{}, err
+	}
+	if s.opts.Hooks.BeforeSpawnAdmission != nil {
+		s.opts.Hooks.BeforeSpawnAdmission()
+	}
+	s.mu.Lock()
+	if c := s.children[spec.ChildID]; s.state != "accepting" && (c == nil || c.state == "reserved") {
+		s.mu.Unlock()
+		return Status{}, refusal("draining", "holder is draining")
+	}
+	c, err := s.lookupLocked(spec.ChildID)
+	if err != nil {
+		s.mu.Unlock()
+		return Status{}, err
+	}
+	if c.state != "reserved" {
+		if c.digest != digest {
+			s.mu.Unlock()
+			return Status{}, refusal("id_conflict", "child ID has another normalized spec")
+		}
+		launched := c.launched
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return Status{}, uncertain("disconnected", ctx.Err().Error(), c.id)
+		case <-launched:
+		}
+		return s.status(c.id)
+	}
+	if s.state != "accepting" {
+		s.mu.Unlock()
+		return Status{}, refusal("draining", "holder is draining")
+	}
+	if !s.opts.Clock.Now().Before(c.expires) {
+		delete(s.children, c.id)
+		s.pending--
+		s.resetIdleLocked()
+		s.scheduleLocked()
+		s.mu.Unlock()
+		return Status{}, uncertain("result_expired", "reservation expired", spec.ChildID)
+	}
+	metadata := len(spec.Session) + len(spec.Kind) + len(c.id) + 256
+	if s.metadata+metadata+launchBytes > s.opts.Limits.MetadataBytes {
+		s.mu.Unlock()
+		return Status{}, refusal("capacity", "aggregate metadata capacity reached")
+	}
+	if len(spec.Input) > s.opts.Limits.ChildStdinBytes || s.stdinBytes+len(spec.Input) > s.opts.Limits.StdinBytes {
+		s.mu.Unlock()
+		return Status{}, refusal("capacity", "stdin capacity reached")
+	}
+	c.state = "pending"
+	c.kind = spec.Kind
+	c.session = spec.Session
+	c.digest = digest
+	c.metadata = metadata
+	c.launchBytes = launchBytes
+	c.ring.limit = spec.RingBytes
+	c.launched = make(chan struct{})
+	c.done = make(chan struct{})
+	c.inputWake = make(chan struct{}, 1)
+	c.inputDone = make(chan struct{})
+	c.cleanupWake = make(chan struct{}, 1)
+	s.metadata += metadata + launchBytes
+	if len(spec.Input) > 0 || spec.InputEOF {
+		c.input = append(c.input, inputChunk{spec.Input, spec.InputEOF})
+		c.inputBytes = len(spec.Input)
+		s.stdinBytes += len(spec.Input)
+	}
+	c.inputClosed = spec.InputEOF
+	if conn != nil {
+		s.attachLocked(conn, c, 0)
+	} else {
+		c.epoch++
+	}
+	s.resetIdleLocked()
+	s.scheduleLocked()
+	s.mu.Unlock()
+	// The admitted launch outlives the request connection. Cancellation must not
+	// make a lost spawn reply look like permission to start a second child.
+	go s.launch(c, spec)
+	select {
+	case <-ctx.Done():
+		return Status{}, uncertain("disconnected", ctx.Err().Error(), c.id)
+	case <-c.launched:
+	}
+	return s.status(c.id)
+}
+func (s *Service) launch(c *child, spec SpawnSpec) {
+	p, err := s.opts.Starter.Start(context.Background(), spec)
+	s.mu.Lock()
+	s.metadata -= c.launchBytes
+	c.launchBytes = 0
+	if err != nil {
+		s.pending--
+		s.clearInputLocked(c)
+		close(c.inputDone)
+		close(c.launched)
+		s.finishLocked(c, ExitStatus{Code: -1, Reason: "launch_failed"})
+		s.mu.Unlock()
+		return
+	}
+	c.proc = p
+	c.pid = p.PID()
+	c.state = "running"
+	s.pending--
+	s.active++
+	close(c.launched)
+	s.wakeLocked(c)
+	s.mu.Unlock()
+	go s.inputLoop(c)
+	readers := make(chan struct{})
+	go func() {
+		done := make(chan struct{})
+		go func() { s.readOutput(c, p.Stderr(), "stderr"); close(done) }()
+		s.readOutput(c, p.Stdout(), "stdout")
+		<-done
+		close(readers)
+	}()
+	// One and only one direct-process waiter, even during Stop/Shutdown.
+	exit := p.Wait()
+	// A root exit is not tree completion: descendants can still hold the pipes.
+	if err := p.SignalTree("KILL"); err != nil {
+		exit.Reason = "tree_cleanup_failed"
+	}
+	p.Stdin().Close()
+	cutoff := make(chan struct{})
+	timer := s.opts.Clock.AfterFunc(2*time.Second, func() { close(cutoff) })
+	select {
+	case <-readers:
+	case <-cutoff:
+		p.Stdout().Close()
+		p.Stderr().Close()
+		<-readers
+		exit.Reason = "output_drain_cutoff"
+	}
+	timer.Stop()
+	// Release queued input and wake the writer before joining it. Stdin.Close
+	// interrupts a blocked write; no service lock is held across that operation.
+	s.mu.Lock()
+	s.clearInputLocked(c)
+	c.inputClosed = true
+	s.wakeLocked(c)
+	s.mu.Unlock()
+	<-c.inputDone
+	for {
+		if err := p.Close(); err == nil {
+			break
+		} else {
+			s.mu.Lock()
+			c.cleanupErr = err
+			c.state = "cleanup_pending"
+			s.notifyChildLocked(c)
+			s.mu.Unlock()
+		}
+		var ready <-chan struct{}
+		if notifier, ok := p.(CleanupNotifier); ok {
+			ready = notifier.CleanupReady()
+		}
+		select {
+		case <-c.cleanupWake:
+		case <-ready:
+		}
+	}
+	s.mu.Lock()
+	s.active--
+	s.finishLocked(c, exit)
+	s.mu.Unlock()
+}
+func (s *Service) finishLocked(c *child, exit ExitStatus) {
+	c.state = "exited"
+	c.exit = &exit
+	c.inputClosed = true
+	s.ordinal++
+	c.terminalAt = s.ordinal
+	s.unconsumed++
+	totals := c.totals
+	e := Event{Op: "exit", ChildID: c.id, Seq: c.ring.next, Totals: &totals, Exit: &exit}
+	c.ring.next++
+	c.ring.terminal = &e
+	close(c.done)
+	s.notifyChildLocked(c)
+	s.evictTerminalLocked()
+	s.resetIdleLocked()
+	s.scheduleLocked()
+	s.maybeCloseLocked()
+}
+func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
+	defer reader.Close()
+	r := bufio.NewReaderSize(reader, 32<<10)
+	for {
+		data, err := r.ReadSlice('\n')
+		if len(data) > 0 {
+			s.mu.Lock()
+			offset := c.totals.Stdout
+			if stream == "stderr" {
+				offset = c.totals.Stderr
+				c.totals.Stderr += uint64(len(data))
+			} else {
+				c.totals.Stdout += uint64(len(data))
+			}
+			e := Event{Op: "output", ChildID: c.id, Seq: c.ring.next, Stream: stream, Data: append([]byte(nil), data...), StreamOffset: offset, CombinedOffset: c.totals.Combined, Partial: data[len(data)-1] != '\n'}
+			c.totals.Combined += uint64(len(data))
+			c.ring.next++
+			s.ordinal++
+			cost := int64(len(data) + 256)
+			c.ring.records = append(c.ring.records, ringRecord{e, s.ordinal, cost})
+			c.ring.bytes += cost
+			s.outputBytes += cost
+			s.trimOutputLocked(c)
+			s.notifyChildLocked(c)
+			s.mu.Unlock()
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return
+		}
+	}
+}
+func (s *Service) wakeLocked(c *child) {
+	select {
+	case c.inputWake <- struct{}{}:
+	default:
+	}
+}
+func (s *Service) clearInputLocked(c *child) {
+	s.stdinBytes -= c.inputBytes
+	c.inputBytes = 0
+	c.input = nil
+}
+func (s *Service) inputLoop(c *child) {
+	defer close(c.inputDone)
+	for {
+		s.mu.Lock()
+		if len(c.input) == 0 {
+			closed := c.inputClosed
+			s.mu.Unlock()
+			if closed {
+				c.proc.Stdin().Close()
+				return
+			}
+			<-c.inputWake
+			continue
+		}
+		chunk := c.input[0]
+		c.input[0] = inputChunk{}
+		c.input = c.input[1:]
+		s.mu.Unlock()
+		err := writeFull(c.proc.Stdin(), chunk.data)
+		s.mu.Lock()
+		// Cleanup may already have released the whole queue, including in-flight
+		// bytes. Subtract only the still-accounted portion.
+		n := min(len(chunk.data), c.inputBytes)
+		c.inputBytes -= n
+		s.stdinBytes -= n
+		if err != nil || chunk.eof {
+			c.inputClosed = true
+			s.clearInputLocked(c)
+		}
+		s.mu.Unlock()
+		if err != nil || chunk.eof {
+			c.proc.Stdin().Close()
+			return
+		}
+	}
+}
+func (s *Service) writableLocked(conn *serverConn, id string, epoch uint64) (*child, error) {
+	c, err := s.lookupLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	if epoch == 0 || c.epoch != epoch || c.attachment == nil || c.attachment.conn != conn {
+		return nil, refusal("detached", "attachment epoch was replaced")
+	}
+	return c, nil
+}
+func (s *Service) stdin(conn *serverConn, id string, epoch uint64, data []byte, eof bool) (int, error) {
+	if len(data) > MaxInputBytes {
+		return 0, bad("stdin exceeds 256 KiB")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.writableLocked(conn, id, epoch)
+	if err != nil {
+		return 0, err
+	}
+	if c.inputClosed {
+		if eof && len(data) == 0 {
+			return 0, nil
+		}
+		return 0, refusal("input_closed", "child input is closed")
+	}
+	if c.inputBytes+len(data) > s.opts.Limits.ChildStdinBytes || s.stdinBytes+len(data) > s.opts.Limits.StdinBytes {
+		return 0, refusal("capacity", "stdin queue is full")
+	}
+	if len(data) > 0 || eof {
+		c.input = append(c.input, inputChunk{append([]byte(nil), data...), eof})
+		c.inputBytes += len(data)
+		s.stdinBytes += len(data)
+		if eof {
+			c.inputClosed = true
+		}
+		s.wakeLocked(c)
+	}
+	return len(data), nil
+}
+func (s *Service) signal(conn *serverConn, id string, epoch uint64, signal string) error {
+	if err := validateSignal(signal); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	c, err := s.writableLocked(conn, id, epoch)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	p := c.proc
+	state := c.state
+	s.mu.Unlock()
+	if state == "exited" {
+		return nil
+	}
+	if p == nil {
+		return refusal("pending", "child has not started")
+	}
+	return p.SignalTree(signal)
+}
+func (s *Service) stop(conn *serverConn, id string, epoch uint64) error {
+	s.mu.Lock()
+	c, err := s.writableLocked(conn, id, epoch)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.stopChild(context.Background(), c, 5*time.Second)
+}
+func (s *Service) stopChild(ctx context.Context, c *child, grace time.Duration) error {
+	s.mu.Lock()
+	if c.state == "exited" {
+		s.mu.Unlock()
+		return nil
+	}
+	if c.stopDone != nil {
+		done := c.stopDone
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+		s.mu.Lock()
+		err := c.stopErr
+		s.mu.Unlock()
+		return err
+	}
+	c.stopDone = make(chan struct{})
+	done := c.stopDone
+	s.mu.Unlock()
+	err := s.terminate(ctx, c, grace)
+	s.mu.Lock()
+	c.stopErr = err
+	close(done)
+	c.stopDone = nil
+	s.mu.Unlock()
+	return err
+}
+func (s *Service) terminate(ctx context.Context, c *child, grace time.Duration) error {
+	// A pending starter is required to finish within the launch contract; this
+	// bounded wait reports remaining without forgetting the admitted launch.
+	if !s.waitFor(ctx, c.launched, grace+2*time.Second) {
+		return refusal("cleanup_pending", "child launch is still pending")
+	}
+	s.mu.Lock()
+	p := c.proc
+	exited := c.state == "exited"
+	s.mu.Unlock()
+	if exited {
+		return nil
+	}
+	if p == nil {
+		return nil
+	}
+	if grace > 0 {
+		if err := p.SignalTree("TERM"); err != nil {
+			if e, ok := err.(*Error); !ok || e.Code != "unsupported_signal" {
+				return err
+			}
+		} else if s.waitFor(ctx, c.done, grace) {
+			return nil
+		}
+	}
+	if err := p.SignalTree("KILL"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	select {
+	case c.cleanupWake <- struct{}{}:
+	default:
+	}
+	s.mu.Unlock()
+	if !s.waitFor(ctx, c.done, 2*time.Second) {
+		return refusal("cleanup_pending", "owned child has not completed cleanup")
+	}
+	return nil
+}
+func (s *Service) waitFor(ctx context.Context, done <-chan struct{}, budget time.Duration) bool {
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	expired := make(chan struct{})
+	t := s.opts.Clock.AfterFunc(budget, func() { close(expired) })
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-expired:
+		return false
+	}
+}
