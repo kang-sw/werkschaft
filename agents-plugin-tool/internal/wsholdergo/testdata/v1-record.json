@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "4d06cdd59f3a106e799558e428fdf30e",
+  "pid": 12345,
+  "port": 54321,
+  "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "kind": "core",
+  "protocol_version": 1,
+  "binary_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+  "started_at": "2026-12-02T00:00:00Z",
+  "start_ticks": 123456
+}

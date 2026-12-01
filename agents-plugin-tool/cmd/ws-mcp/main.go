@@ -22,6 +22,8 @@ func main() {
 	// one-shot product commands share the same core as daemon-hosted CLI.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "holder":
+			os.Exit(holderMain(os.Args[2:], os.Stderr))
 		case "serve":
 			serve(os.Args[2:])
 			return

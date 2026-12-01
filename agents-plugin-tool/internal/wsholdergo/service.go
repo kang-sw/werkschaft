@@ -1,0 +1,250 @@
+package wsholdergo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const DefaultStartupTimeout = 20 * time.Second
+const bootstrapEnvironment = "WS_HOLDER_GO_BOOTSTRAP"
+
+// Bootstrap uses private inherited pipes, never a token in argv or diagnostic
+// stdout. The launcher keeps Control open until readiness/authentication. EOF
+// before publication aborts startup; EOF after publication has no lifetime role.
+type Bootstrap struct {
+	Control io.ReadCloser
+	Ready   io.WriteCloser
+}
+
+func BootstrapFromEnvironment() *Bootstrap {
+	if os.Getenv(bootstrapEnvironment) != "stdio-v1" {
+		return nil
+	}
+	return &Bootstrap{Control: os.Stdin, Ready: os.Stdout}
+}
+func ScrubServiceEnvironment() {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "WS_") && (strings.HasPrefix(upper, "WS_MCP_") || strings.HasPrefix(upper, "WS_DAEMON_") || strings.Contains(upper, "ENDPOINT") || strings.Contains(upper, "BOOTSTRAP") || strings.HasSuffix(upper, "_TOKEN")) {
+			os.Unsetenv(key)
+		}
+	}
+}
+
+type ServeOptions struct {
+	CacheDir                                   string
+	Executable                                 ExecutableIdentity
+	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
+	Limits                                     Limits
+	Observe                                    Observer
+	Bootstrap                                  *Bootstrap
+	// Ready is an optional pre-publication barrier. Cleanup runs before guarded
+	// retirement; its failure retains the record and permits Shutdown retry.
+	Hooks Hooks
+}
+
+// ServeCoreHolder takes the generation owner lock before listening. Direct
+// callers additionally coordinate startup; bootstrap children rely on their
+// launcher's startup lock. Owner release follows Serve's flushed shutdown.
+func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
+	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
+		return err
+	}
+	if _, err := o.Limits.normalized(); err != nil {
+		return err
+	}
+	dir, err := discoveryDir(o.CacheDir)
+	if err != nil {
+		return err
+	}
+	if o.StartupTimeout == 0 {
+		o.StartupTimeout = DefaultStartupTimeout
+	}
+	startup, cancel := context.WithTimeout(ctx, o.StartupTimeout)
+	defer cancel()
+	var publication sync.Mutex
+	published := false
+	var controlDone chan struct{}
+	if o.Bootstrap != nil {
+		defer o.Bootstrap.Ready.Close()
+		defer o.Bootstrap.Control.Close()
+		controlDone = make(chan struct{})
+		go func() {
+			defer close(controlDone)
+			io.Copy(io.Discard, o.Bootstrap.Control)
+			publication.Lock()
+			defer publication.Unlock()
+			if !published {
+				cancel()
+			}
+		}()
+		defer func() { o.Bootstrap.Control.Close(); <-controlDone }()
+	}
+	if o.Executable.Hash == "" {
+		o.Executable, err = CurrentExecutableIdentity(o.Observe)
+		if err != nil {
+			return err
+		}
+	}
+	dir, err = initializeDir(dir, o.Observe)
+	if err != nil {
+		return err
+	}
+	gen := o.Executable.Generation()
+	var start *heldLock
+	if o.Bootstrap == nil {
+		start, err = acquireLock(startup, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if start != nil {
+				start.Close()
+			}
+		}()
+	}
+	owner, err := acquireLock(startup, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	// An available owner lock is necessary but not sufficient for replacement.
+	if err = reclaimRecord(dir, gen, o.Observe); err != nil {
+		return err
+	}
+	if err = reclaimTemps(dir, gen, o.Observe); err != nil {
+		return err
+	}
+	o.Observe.emit("identity", "query_self")
+	identity, err := queryProcessIdentity(os.Getpid())
+	if err != nil {
+		return err
+	}
+	id, err := randomHex(16)
+	if err != nil {
+		return err
+	}
+	token, err := randomHex(32)
+	if err != nil {
+		return err
+	}
+	r := Record{Schema: 1, ID: id, PID: os.Getpid(), Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash, StartedAt: identity.started.UTC().Format(time.RFC3339Nano), StartTicks: identity.ticks}
+	e := Endpoint{ID: id, Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash}
+	hooks := o.Hooks
+	hooks.Ready = func(_ context.Context, endpoint Endpoint) error {
+		if o.Hooks.Ready != nil {
+			if err := o.Hooks.Ready(startup, endpoint); err != nil {
+				return err
+			}
+		}
+		_, port, _ := net.SplitHostPort(endpoint.Address)
+		r.Port, _ = strconv.Atoi(port)
+		publication.Lock()
+		if err := startup.Err(); err != nil {
+			publication.Unlock()
+			return err
+		}
+		err := publishRecord(dir, r, o.Observe)
+		if err == nil {
+			published = true
+		}
+		publication.Unlock()
+		if err != nil {
+			return err
+		}
+		cancel() // Stop the startup deadline; lifetime uses ctx, not startup.
+		if o.Bootstrap != nil {
+			// Readiness failure after publication cannot cancel a live service.
+			_ = json.NewEncoder(o.Bootstrap.Ready).Encode(r)
+			o.Bootstrap.Ready.Close()
+			o.Bootstrap.Control.Close()
+			<-controlDone
+		}
+		if start != nil {
+			start.Close()
+			start = nil
+		}
+		return nil
+	}
+	hooks.Cleanup = func(cleanup context.Context, endpoint Endpoint) error {
+		if o.Hooks.Cleanup != nil {
+			if err := o.Hooks.Cleanup(cleanup, endpoint); err != nil {
+				return err
+			}
+		}
+		publication.Lock()
+		didPublish := published
+		publication.Unlock()
+		if !didPublish {
+			return nil
+		}
+		// Direct startup failure still owns startup. Ready releases it before
+		// accepting, so normal retirement always takes it outside runtime mu.
+		if start != nil {
+			return guardedUnlink(dir, r, o.Observe)
+		}
+		lock, err := acquireLock(cleanup, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		return guardedUnlink(dir, r, o.Observe)
+	}
+	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Hooks: hooks})
+	if err != nil {
+		return err
+	}
+	if err = startup.Err(); err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+func reclaimRecord(dir, gen string, observe Observer) error {
+	r, err := readRecord(filepath.Join(dir, gen+".json"), observe)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dead, err := processDeadOrReused(r, observe)
+	if err != nil {
+		return err
+	}
+	if !dead {
+		return refusal("identity_uncertain", "recorded holder process is still alive; preserved")
+	}
+	return guardedUnlink(dir, r, observe)
+}
+
+func reclaimTemps(dir, gen string, observe Observer) error {
+	observe.emit("state", "read_dir")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), gen+".") && strings.HasSuffix(entry.Name(), ".tmp") {
+			observe.emit("state", "unlink_temp")
+			if err = os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

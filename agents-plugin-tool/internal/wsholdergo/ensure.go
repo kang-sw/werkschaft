@@ -1,0 +1,316 @@
+package wsholdergo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+type ErrBinaryReplaced struct{ ExpectedHash, ObservedHash, ExpectedGeneration, ObservedGeneration string }
+
+func (e *ErrBinaryReplaced) Error() string {
+	return fmt.Sprintf("holder binary replaced: expected %s, observed %s", e.ExpectedGeneration, e.ObservedGeneration)
+}
+
+type ErrHolderDraining struct {
+	HolderID          string
+	RemainingChildIDs []string
+}
+
+func (e *ErrHolderDraining) Error() string {
+	return fmt.Sprintf("holder %s is draining (%d remaining children)", e.HolderID, len(e.RemainingChildIDs))
+}
+
+type EnsureOptions struct {
+	CacheDir                                   string
+	Executable                                 ExecutableIdentity
+	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
+	Observe                                    Observer
+}
+
+func validateStartup(idle, unconsumed, timeout time.Duration, e ExecutableIdentity) error {
+	if idle < 0 || unconsumed < 0 || timeout < 0 {
+		return bad("startup and grace durations must be positive")
+	}
+	if idle == 0 {
+		idle = DefaultIdleGrace
+	}
+	if unconsumed != 0 && unconsumed < idle {
+		return bad("unconsumed grace must be at least idle grace")
+	}
+	if e.Hash != "" && (!validHex(e.Hash, 64) || !filepath.IsAbs(e.Path)) {
+		return bad("invalid executable identity")
+	}
+	if e.Hash == "" && e.Path != "" {
+		return bad("executable path requires its captured hash")
+	}
+	return nil
+}
+
+// EnsureCoreHolder authenticates before returning. It never automatically
+// replays child operations and never kills an authenticated existing service.
+func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
+	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
+		return nil, err
+	}
+	dir, err := discoveryDir(o.CacheDir)
+	if err != nil {
+		return nil, err
+	}
+	if o.StartupTimeout == 0 {
+		o.StartupTimeout = DefaultStartupTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.StartupTimeout)
+	defer cancel()
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if o.Executable.Hash == "" {
+		o.Executable, err = CurrentExecutableIdentity(o.Observe)
+		if err != nil {
+			return nil, err
+		}
+	}
+	dir, err = initializeDir(dir, o.Observe)
+	if err != nil {
+		return nil, err
+	}
+	gen := o.Executable.Generation()
+	for {
+		start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
+		if err != nil {
+			return nil, err
+		}
+		c, waitOwner, err := ensureLocked(ctx, dir, o)
+		start.Close()
+		if !waitOwner {
+			return c, err
+		}
+		// Retirement needs startup too. Release it BEFORE waiting for the
+		// owner, then reacquire and reread once; never wait with both held.
+		owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), true, o.Observe)
+		if err != nil {
+			return nil, err
+		}
+		owner.Close()
+	}
+}
+func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, error) {
+	gen := o.Executable.Generation()
+	r, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe)
+	if readErr == nil {
+		c, err := Attach(ctx, r)
+		if err == nil {
+			err = checkAccepting(ctx, c)
+			if err == nil {
+				return c, false, nil
+			}
+			c.Close()
+			var draining *ErrHolderDraining
+			if errors.As(err, &draining) && len(draining.RemainingChildIDs) == 0 {
+				return nil, true, nil
+			}
+			return nil, false, err
+		}
+		var wire *Error
+		if errors.As(err, &wire) {
+			return nil, false, err
+		} // Authentication/identity uncertainty is never stale proof.
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return nil, false, readErr
+	}
+	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
+	if errors.Is(err, errLockBusy) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if readErr == nil {
+		dead, identityErr := processDeadOrReused(r, o.Observe)
+		if identityErr != nil {
+			owner.Close()
+			return nil, false, identityErr
+		}
+		if !dead {
+			owner.Close()
+			return nil, false, refusal("identity_uncertain", "recorded holder process is still alive; preserved")
+		}
+		if err = guardedUnlink(dir, r, o.Observe); err != nil {
+			owner.Close()
+			return nil, false, err
+		}
+	}
+	owner.Close()
+	ready, err := launchCore(ctx, dir, o)
+	if err != nil {
+		return nil, false, err
+	}
+	if ready.BinaryHash != o.Executable.Hash {
+		return nil, false, &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: ready.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: ready.Generation()}
+	}
+	c, err := Attach(ctx, ready)
+	if err == nil {
+		err = checkAccepting(ctx, c)
+		if err != nil {
+			c.Close()
+			c = nil
+		}
+	}
+	return c, false, err
+}
+func checkAccepting(ctx context.Context, c *Client) error {
+	var remaining []string
+	after := ""
+	for {
+		v, err := c.List(ctx, ListOptions{After: after})
+		if err != nil {
+			return err
+		}
+		if v.State == "accepting" {
+			return nil
+		}
+		for _, child := range v.Children {
+			if child.State != "exited" {
+				remaining = append(remaining, child.ChildID)
+			}
+		}
+		if v.Next == "" {
+			break
+		}
+		after = v.Next
+	}
+	return &ErrHolderDraining{HolderID: c.Endpoint().ID, RemainingChildIDs: remaining}
+}
+
+// Manager lazily resolves identity/root and caches connected reuse. Construction
+// does no hashing, file access, socket work or process creation. Close detaches.
+type Manager struct {
+	opts   EnsureOptions
+	gate   chan struct{}
+	mu     sync.Mutex
+	client *Client
+	index  []Discovered
+	closed bool
+}
+
+func NewManager(o EnsureOptions) (*Manager, error) {
+	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
+		return nil, err
+	}
+	if o.CacheDir != "" && !filepath.IsAbs(o.CacheDir) {
+		return nil, bad("cache directory must be absolute")
+	}
+	return &Manager{opts: o, gate: make(chan struct{}, 1)}, nil
+}
+func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
+	select {
+	case m.gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-m.gate }()
+	m.mu.Lock()
+	closed, c := m.closed, m.client
+	m.mu.Unlock()
+	if closed {
+		return nil, refusal("closed", "holder manager closed")
+	}
+	if c != nil && c.Err() == nil {
+		if err := checkAccepting(ctx, c); err == nil {
+			return c, nil
+		} else {
+			return nil, err
+		}
+	}
+	if c != nil {
+		// Lost transport does not imply lost endpoint. Redial the retained
+		// immutable identity before paying for any recovery census or locks.
+		redial, dialErr := Dial(ctx, c.Endpoint())
+		if dialErr == nil {
+			if err := checkAccepting(ctx, redial); err != nil {
+				redial.Close()
+				return nil, err
+			}
+			m.mu.Lock()
+			if m.closed {
+				m.mu.Unlock()
+				redial.Close()
+				return nil, refusal("closed", "holder manager closed")
+			}
+			m.client = redial
+			m.mu.Unlock()
+			c.Close()
+			return redial, nil
+		}
+		c.Close()
+	}
+	var err error
+	if m.opts.Executable.Hash == "" {
+		m.opts.Executable, err = CurrentExecutableIdentity(m.opts.Observe)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c, err = EnsureCoreHolder(ctx, m.opts)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		c.Close()
+		return nil, refusal("closed", "holder manager closed")
+	}
+	m.client = c
+	m.mu.Unlock()
+	// One census per cold manager start/recovery indexes older generations too.
+	// Connected reuse above performs no file operations.
+	_, _ = m.Discover(ctx)
+	return c, nil
+}
+func (m *Manager) Discover(ctx context.Context) ([]Discovered, error) {
+	entries, err := Discover(ctx, DiscoveryOptions{CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})
+	if err == nil {
+		m.mu.Lock()
+		m.index = append([]Discovered(nil), entries...)
+		m.mu.Unlock()
+	}
+	return entries, err
+}
+func (m *Manager) Index() []Discovered {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]Discovered(nil), m.index...)
+}
+
+// Recover first redials the cached immutable endpoint. Only a lost endpoint
+// triggers an explicit directory census; this method never spawns a service.
+func (m *Manager) Recover(ctx context.Context) ([]Discovered, error) {
+	m.mu.Lock()
+	c := m.client
+	m.mu.Unlock()
+	if c != nil {
+		redial, err := Dial(ctx, c.Endpoint())
+		if err == nil {
+			redial.Close()
+			return m.Index(), nil
+		}
+	}
+	return m.Discover(ctx)
+}
+func (m *Manager) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	c := m.client
+	m.client = nil
+	m.mu.Unlock()
+	if c != nil {
+		return c.Close()
+	}
+	return nil
+}

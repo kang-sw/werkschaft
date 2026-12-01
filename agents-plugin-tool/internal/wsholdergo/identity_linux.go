@@ -1,0 +1,45 @@
+package wsholdergo
+
+import (
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func queryProcessIdentity(pid int) (processIdentity, error) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return processIdentity{}, err
+	}
+	end := strings.LastIndexByte(string(b), ')')
+	if end < 0 {
+		return processIdentity{}, errors.New("unreadable process identity")
+	}
+	f := strings.Fields(string(b[end+1:]))
+	if len(f) <= 19 {
+		return processIdentity{}, errors.New("short process identity")
+	}
+	ticks, err := strconv.ParseUint(f[19], 10, 64)
+	if err != nil {
+		return processIdentity{}, err
+	}
+	// Linux USER_HZ is 100 on supported Go architectures. Wall-clock creation
+	// is descriptive; start ticks alone decide identity despite clock changes.
+	b, err = os.ReadFile("/proc/stat")
+	if err != nil {
+		return processIdentity{}, err
+	}
+	var boot int64
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "btime ") {
+			boot, err = strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "btime ")), 10, 64)
+			break
+		}
+	}
+	if err != nil || boot == 0 {
+		return processIdentity{}, errors.New("missing Linux boot time")
+	}
+	return processIdentity{started: time.Unix(boot+int64(ticks/100), int64(ticks%100)*int64(time.Second)/100).UTC(), ticks: ticks}, nil
+}
