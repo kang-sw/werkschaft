@@ -13,20 +13,20 @@ export interface Vector3 {
   applyQuaternion(q: Quaternion): this; project(c: Camera): this; transformDirection(m: Matrix4): this;
 }
 export interface Vector4 { x: number; y: number; z: number; w: number; set(x: number,y: number,z: number,w: number): this; copy(v: Vector4): this }
-export interface Quaternion { setFromEuler(e: Euler): this; copy(q: Quaternion): this; clone(): Quaternion }
+export interface Quaternion { setFromEuler(e: Euler): this; setFromUnitVectors(a: Vector3,b: Vector3): this; setFromAxisAngle(a: Vector3,n: number): this; copy(q: Quaternion): this; clone(): Quaternion }
 export interface Euler { x: number; y: number; z: number; set(x: number,y: number,z: number,order?: string): this }
 export interface Matrix4 {
   elements: number[]; set(...n: number[]): this; copy(m: Matrix4): this; clone(): Matrix4;
   multiply(m: Matrix4): this; premultiply(m: Matrix4): this; invert(): this;
   multiplyMatrices(a: Matrix4,b: Matrix4): this; makeTranslation(x: number,y: number,z: number): this;
   makeRotationX(n: number): this; makeRotationY(n: number): this; makeRotationZ(n: number): this;
-  makeScale(x: number,y: number,z: number): this; compose(p: Vector3,q: Quaternion,s: Vector3): this;
+  makeScale(x: number,y: number,z: number): this; makeBasis(x: Vector3,y: Vector3,z: Vector3): this; scale(v: Vector3): this; setPosition(x: number,y: number,z: number): this; compose(p: Vector3,q: Quaternion,s: Vector3): this;
 }
 export interface Color { r: number; g: number; b: number; setHex(n: number): this; setRGB(r: number,g: number,b: number): this }
 export interface Texture extends Disposable { isTexture: true; isRenderTargetTexture?: boolean; type: number; minFilter: number; magFilter: number; needsUpdate: boolean; colorSpace: string; wrapS: number; wrapT: number }
 export interface BufferAttribute {
   array: Float32Array; count: number; itemSize: number; needsUpdate: boolean;
-  setUsage(n: number): this; setXYZ(i: number,x: number,y: number,z: number): this;
+  setUsage(n: number): this; setX(i: number,x: number): this; setXYZ(i: number,x: number,y: number,z: number): this;
   getX(i: number): number; getY(i: number): number; getZ(i: number): number;
 }
 export interface BufferGeometry extends Disposable {
@@ -49,7 +49,7 @@ export interface ShaderParameters<U extends UniformMap = UniformMap> {
   uniforms?: U; vertexShader?: string; fragmentShader?: string; defines?: Record<string, string | number | boolean>;
   side?: number; transparent?: boolean; depthWrite?: boolean; depthTest?: boolean; alphaToCoverage?: boolean;
   blending?: number; blendEquation?: number; blendSrc?: number; blendDst?: number;
-  blendSrcAlpha?: number; blendDstAlpha?: number; toneMapped?: boolean;
+  blendSrcAlpha?: number; blendDstAlpha?: number; toneMapped?: boolean; premultipliedAlpha?: boolean;
 }
 export interface Layers { set(n: number): void; enable(n: number): void; disable(n: number): void }
 export interface Object3D {
@@ -65,7 +65,7 @@ export interface Object3D {
   lookAt(v: Vector3): void; lookAt(x: number,y: number,z: number): void;
 }
 export interface Mesh extends Object3D { geometry: BufferGeometry; material: Material | Material[] }
-export interface InstancedMesh extends Mesh { instanceMatrix: BufferAttribute; count: number; setMatrixAt(i: number,m: Matrix4): void }
+export interface InstancedMesh extends Mesh, Disposable { instanceMatrix: BufferAttribute; count: number; setMatrixAt(i: number,m: Matrix4): void }
 export interface Scene extends Object3D { background: Color | Texture | null; overrideMaterial: Material | null }
 export interface Camera extends Object3D {
   near: number; far: number; projectionMatrix: Matrix4; matrixWorldInverse: Matrix4;
@@ -104,13 +104,15 @@ export interface Three {
   InstancedBufferAttribute: new(a: Float32Array,n: number) => BufferAttribute;
   BoxGeometry: new(w?: number,h?: number,d?: number) => BufferGeometry;
   PlaneGeometry: new(w?: number,h?: number,ws?: number,hs?: number) => BufferGeometry;
-  SphereGeometry: new(r?: number,ws?: number,hs?: number) => BufferGeometry;
+  SphereGeometry: new(r?: number,ws?: number,hs?: number,ps?: number,pl?: number,ts?: number,tl?: number) => BufferGeometry;
   CylinderGeometry: new(rt?: number,rb?: number,h?: number,rs?: number,hs?: number,open?: boolean,start?: number,length?: number) => BufferGeometry;
   ConeGeometry: new(r?: number,h?: number,rs?: number,hs?: number,open?: boolean) => BufferGeometry;
   TorusGeometry: new(r?: number,t?: number,rs?: number,ts?: number,arc?: number) => BufferGeometry;
   CircleGeometry: new(r?: number,s?: number) => BufferGeometry;
-  Shape: new() => Shape; Path: new() => ShapePath;
-  ExtrudeGeometry: new(s: Shape,o: {depth: number; bevelEnabled: boolean; curveSegments: number; steps: number}) => BufferGeometry;
+  IcosahedronGeometry: new(r?: number,detail?: number) => BufferGeometry;
+  ShapeGeometry: new(s: Shape,segments?: number) => BufferGeometry;
+  Shape: new(points?: Vector2[]) => Shape; Path: new() => ShapePath;
+  ExtrudeGeometry: new(s: Shape,o: {depth: number; bevelEnabled: boolean; curveSegments: number; steps?: number}) => BufferGeometry;
   ShaderMaterial: new<U extends UniformMap>(p: ShaderParameters<U>) => ShaderMaterial<U>;
   CanvasTexture: new(c: HTMLCanvasElement) => Texture;
   DepthTexture: new(w: number,h: number) => Texture;

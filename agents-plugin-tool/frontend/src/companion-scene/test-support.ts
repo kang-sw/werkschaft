@@ -46,22 +46,36 @@ export function fakeThree(float = true) {
     normalize() { return this.multiplyScalar(1/(this.length() || 1)); }
     distanceToSquared(v: Vec) { return (this.x-v.x)**2+(this.y-v.y)**2+(this.z-v.z)**2; }
     dot(v: Vec) { return this.x*v.x+this.y*v.y+this.z*v.z; }
+    crossVectors(a: Vec,b: Vec) { return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x); }
+    subVectors(a: Vec,b: Vec) { return this.copy(a).sub(b); }
     project() { return this; }
     transformDirection() { return this.normalize(); }
   }
   class Matrix {
     set() { return this; } copy() { return this; } multiplyMatrices() { return this; } multiply() { return this; }
+    makeBasis() { return this; } scale() { return this; } setPosition() { return this; }
+    makeTranslation() { return this; } makeRotationX() { return this; } makeRotationY() { return this; } makeRotationZ() { return this; }
+    compose() { return this; }
+  }
+  class Quaternion {
+    setFromEuler() { return this; } setFromUnitVectors() { return this; } setFromAxisAngle() { return this; }
+  }
+  class Shape {
+    holes: Shape[] = [];
+    moveTo() { return this; } lineTo() { return this; } absarc() { return this; } closePath() { return this; }
   }
   class Object {
     children: Object[] = []; parent: Object | null = null;
     position = new Vec(); scale = new Vec(1,1,1); up = new Vec(0,1,0); matrixWorld = new Matrix();
+    rotation = new Vec(); quaternion = new Quaternion();
     visible = true; userData: Record<string,unknown> = {}; name = ""; renderOrder=0; frustumCulled=true;
     layers = { set() {}, enable() {}, disable() {} };
     add(...objects: Object[]) { for (const o of objects) { this.children.push(o); o.parent=this; } return this; }
-    remove(o: Object) { this.children=this.children.filter(c => c!==o); o.parent=null; return this; }
+    remove(...objects: Object[]) { this.children=this.children.filter(c => !objects.includes(c)); objects.forEach(o => o.parent=null); return this; }
     traverse(fn: (o: Object) => void) { fn(this); this.children.forEach(c => c.traverse(fn)); }
     updateWorldMatrix() {} updateMatrixWorld() {} lookAt() {}
     localToWorld(v: Vec) { v.add(this.position); if (this.parent) this.parent.localToWorld(v); return v; }
+    worldToLocal(v: Vec) { if (this.parent) this.parent.worldToLocal(v); return v.sub(this.position); }
     getWorldPosition(v: Vec) { v.set(0,0,0); return this.localToWorld(v); }
   }
   class Attribute {
@@ -70,12 +84,27 @@ export function fakeThree(float = true) {
     constructor(array: Float32Array,itemSize: number) { this.array=array; this.itemSize=itemSize; }
     get count() { return this.array.length/this.itemSize; }
     setUsage() { return this; }
+    getX(i: number) { return this.array[i*this.itemSize]!; }
+    getY(i: number) { return this.array[i*this.itemSize+1]!; }
+    getZ(i: number) { return this.array[i*this.itemSize+2]!; }
+    setX(i: number,x: number) { this.array[i*this.itemSize]=x; return this; }
+    setXYZ(i: number,x: number,y: number,z: number) { this.array.set([x,y,z],i*this.itemSize); return this; }
   }
   class Geometry extends Resource {
     attributes: Record<string,Attribute> = {}; index: Attribute | null=null; instanceCount=0;
     constructor() { super("geometry"); this.setAttribute("position",new Attribute(new Float32Array(12),3)); }
     setAttribute(key: string,a: Attribute) { this.attributes[key]=a; return this; }
     setIndex(a: number[]) { this.index=new Attribute(new Float32Array(a),1); return this; }
+    clone() {
+      const g = new Geometry();
+      for (const [key,a] of globalThis.Object.entries(this.attributes)) g.setAttribute(key,new Attribute(a.array.slice(),a.itemSize));
+      g.index=this.index; return g;
+    }
+    toNonIndexed() { const g=this.clone(); g.index=null; return g; }
+    computeVertexNormals() { this.setAttribute("normal",new Attribute(new Float32Array(this.attributes.position!.array.length).fill(1),3)); }
+    computeBoundingSphere() {} computeBoundingBox() {}
+    applyMatrix4() { return this; } translate() { return this; }
+    rotateX() { return this; } rotateY() { return this; } rotateZ() { return this; }
   }
   class Material extends Resource {
     uniforms: Record<string,{value: unknown}> = {};
@@ -86,6 +115,12 @@ export function fakeThree(float = true) {
     isMesh=true;
     geometry: Geometry; material: Material;
     constructor(geometry: Geometry,material: Material) { super(); this.geometry=geometry; this.material=material; }
+  }
+  class InstancedMesh extends Mesh {
+    instanceMatrix=new Attribute(new Float32Array(0),16); count: number;
+    resource=new Resource("instances");
+    constructor(g: Geometry,m: Material,n: number) { super(g,m); this.count=n; }
+    setMatrixAt() {} dispose() { this.resource.dispose(); }
   }
   class Camera extends Object {
     matrixWorldInverse=new Matrix(); projectionMatrix=new Matrix();
@@ -137,7 +172,8 @@ export function fakeThree(float = true) {
   }
   const THREE = {
     Vector2:Vec,Vector3:Vec,Vector4:Vec,Matrix4:Matrix,Color,Group:Object,Object3D:Object,Scene:Object,
-    Mesh,Points:Mesh,PerspectiveCamera:Camera,OrthographicCamera:Camera,
+    Mesh,InstancedMesh,Points:Mesh,Quaternion,Euler:Vec,Shape,Path:Shape,PerspectiveCamera:Camera,OrthographicCamera:Camera,
+    BoxGeometry:Geometry,CylinderGeometry:Geometry,TorusGeometry:Geometry,CircleGeometry:Geometry,ShapeGeometry:Geometry,ExtrudeGeometry:Geometry,IcosahedronGeometry:Geometry,
     BufferGeometry:Geometry,InstancedBufferGeometry:Geometry,PlaneGeometry:Geometry,SphereGeometry:Geometry,
     BufferAttribute:Attribute,InstancedBufferAttribute:Attribute,ShaderMaterial:Material,
     WebGLRenderTarget:Target,DepthTexture:Texture,CanvasTexture:Texture,WebGLRenderer:Renderer,
