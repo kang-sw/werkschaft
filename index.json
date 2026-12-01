@@ -532,6 +532,9 @@
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
     },
+    "261201-feat-ws-whiteboard-topic-agent-relate": {
+      "registered_at": "2026-12-01T07:25:44Z"
+    },
     "261201-feat-ws-whiteboard-view-dsl": {
       "registered_at": "2026-12-01T06:08:44Z",
       "lease": {
