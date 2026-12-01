@@ -309,17 +309,19 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 		slotOverrideRev: admitCur.rev,
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
-	if err != nil {
-		if checkout, ok := releasedInput(err); ok {
-			return true, deadCheckoutRefusal(checkout)
+	return true, afterSessionRotation(rotated, err, func(rotated bool, err error) error {
+		if err != nil {
+			if checkout, ok := releasedInput(err); ok {
+				return deadCheckoutRefusal(checkout)
+			}
+			return err
 		}
-		return true, err
-	}
-	if !rotated {
-		return true, errors.New("account slot restart rotation did not complete")
-	}
-	c.commitHarnessSlotCursor(admitCur)
-	return true, nil
+		if !rotated {
+			return errors.New("account slot restart rotation did not complete")
+		}
+		c.commitHarnessSlotCursor(admitCur)
+		return nil
+	})
 }
 
 func (c *conv) isSlot2aTurnRejection(err error) bool {
@@ -463,38 +465,42 @@ func (c *conv) fallbackSlot2aTo2b(cause error) error {
 		slotOverrideRev: rec.validAccountSlotRev(),
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
-	if err != nil {
-		return fmt.Errorf("slot 2b fallback rotation: %w", err)
-	}
-	if !rotated {
-		return errors.New("slot 2b fallback rotation did not complete")
-	}
-	return nil
+	return afterSessionRotation(rotated, err, func(rotated bool, err error) error {
+		if err != nil {
+			return fmt.Errorf("slot 2b fallback rotation: %w", err)
+		}
+		if !rotated {
+			return errors.New("slot 2b fallback rotation did not complete")
+		}
+		return nil
+	})
 }
 
 // recoverSlot2aTurn keeps the interrupted logical turn open through rotation
 // and one restored continuation. Queued input remains held until that turn ends.
 func (c *conv) recoverSlot2aTurn(cause error) error {
 	boundary := c.record()
-	defer func() {
-		// Rotation's internal prompt can replace a held worker's boundary.
-		// Retain the original reportable turn even when rotation/send fails.
-		if rec := c.record(); rec.TurnOpen != boundary.TurnOpen || rec.TurnStartedAt != boundary.TurnStartedAt || rec.TurnStartSeq != boundary.TurnStartSeq {
-			c.update(func(rec *Record) {
-				rec.TurnOpen = boundary.TurnOpen
-				rec.TurnStartedAt = boundary.TurnStartedAt
-				rec.TurnStartSeq = boundary.TurnStartSeq
-			})
+	return afterRotation(c.fallbackSlot2aTo2b(cause), func(err error) error {
+		defer func() {
+			// Rotation's internal prompt can replace a held worker's boundary.
+			// Retain the original reportable turn even when rotation/send fails.
+			if rec := c.record(); rec.TurnOpen != boundary.TurnOpen || rec.TurnStartedAt != boundary.TurnStartedAt || rec.TurnStartSeq != boundary.TurnStartSeq {
+				c.update(func(rec *Record) {
+					rec.TurnOpen = boundary.TurnOpen
+					rec.TurnStartedAt = boundary.TurnStartedAt
+					rec.TurnStartSeq = boundary.TurnStartSeq
+				})
+			}
+		}()
+		if err != nil {
+			return err
 		}
-	}()
-	if err := c.fallbackSlot2aTo2b(cause); err != nil {
-		return err
-	}
-	if err := c.sendRestoredSlotContinuation("[system] The resumed session rejected your previous turn. Continue the interrupted task from the restored state without repeating completed actions."); err != nil {
-		return fmt.Errorf("slot 2b fallback continuation: %w", err)
-	}
-	c.reply = ""
-	return nil
+		if err := c.sendRestoredSlotContinuation("[system] The resumed session rejected your previous turn. Continue the interrupted task from the restored state without repeating completed actions."); err != nil {
+			return fmt.Errorf("slot 2b fallback continuation: %w", err)
+		}
+		c.reply = ""
+		return nil
+	})
 }
 
 // switchAccountSlotNow performs an immediate Stop+Restart account slot switch
@@ -592,25 +598,37 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 		slotOverrideRev: admitCur.rev,
 		targetSlotID:    target,
 	}
-	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
-	if err != nil || !rotated {
-		// Restore prior pending slot on rotation failure without advancing
-		// harnessSlotCursor so earlier in-flight broadcasts remain eligible.
-		c.update(func(r *Record) {
-			r.PendingAccountSlotID = prevPending
-			r.AccountSlotStamp = cloneAccountSlotStamp(prevStamp)
-		})
-		if err == nil {
-			err = errors.New("account_slot_switch_failed")
+	staged := c.record()
+	rollback := func() {
+		fresh := c.record()
+		sameStamp := (fresh.AccountSlotStamp == nil && staged.AccountSlotStamp == nil) ||
+			(fresh.AccountSlotStamp != nil && staged.AccountSlotStamp != nil && *fresh.AccountSlotStamp == *staged.AccountSlotStamp)
+		if fresh.PendingAccountSlotID == staged.PendingAccountSlotID && fresh.AccountSlotRev == staged.AccountSlotRev && sameStamp {
+			c.update(func(r *Record) {
+				r.PendingAccountSlotID = prevPending
+				r.AccountSlotStamp = cloneAccountSlotStamp(prevStamp)
+			})
 		}
+	}
+	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
+	if pending := rotationPending(err); pending != nil {
+		pending.abort = append(pending.abort, rollback)
+	}
+	err = afterSessionRotation(rotated, err, func(rotated bool, err error) error {
+		if err != nil || !rotated {
+			rollback()
+			if err == nil {
+				err = errors.New("account_slot_switch_failed")
+			}
+			return err
+		}
+		c.commitHarnessSlotCursor(admitCur)
+		return nil
+	})
+	if err != nil && rotationPending(err) == nil {
 		return wsdashboard.AccountSlotSwitchResult{}, err
 	}
-	c.commitHarnessSlotCursor(admitCur)
-	return wsdashboard.AccountSlotSwitchResult{
-		ConversationID: rec.ReplyID,
-		AccountSlotID:  target,
-		Mode:           "rotated_2b",
-	}, nil
+	return wsdashboard.AccountSlotSwitchResult{ConversationID: rec.ReplyID, AccountSlotID: target, Mode: "rotated_2b"}, err
 }
 
 func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (bool, error) {
@@ -1131,7 +1149,11 @@ func (r *Runner) SwitchConversationAccountSlotNow(id, slotID string) (wsdashboar
 			}
 			return wsdashboard.AccountSlotSwitchResult{}, endedError(c.record())
 		}
-		return res, err
+		err = awaitRotation(err)
+		if err != nil {
+			return wsdashboard.AccountSlotSwitchResult{}, err
+		}
+		return res, nil
 	}
 }
 

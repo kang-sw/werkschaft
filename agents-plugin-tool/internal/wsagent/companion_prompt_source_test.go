@@ -94,7 +94,7 @@ func TestReplySplitGuidanceExcludedFromEmptyBrainAndSubagent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subagent, err := composeInstructions(t.TempDir(), Record{WSKey: "child"}, Profile{}, "Follow the task.", "")
+	subagent, err := composeInstructions(t.TempDir(), Record{WSKey: "child"}, Profile{}, "Follow the task.", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

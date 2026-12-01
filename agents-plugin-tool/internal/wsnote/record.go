@@ -26,12 +26,16 @@ import "encoding/json"
 // SetVisible/RepoSetVisible) — note.write always preserves the existing
 // value on an overwrite and initializes true on a brand new key (see
 // Write/writeRepoRecordFile), never accepting it from the caller.
+// ExposeToWorkers opts a visible note into spawned workers' instructions;
+// default false, taken from the incoming record on every write (including
+// overwrites) and preserved by SetVisible/RepoSetVisible.
 type Record struct {
-	Key       string `json:"key"`
-	Value     string `json:"value"`
-	Priority  int    `json:"priority"`
-	WrittenAt string `json:"written_at"`
-	Visible   bool   `json:"visible"`
+	Key             string `json:"key"`
+	Value           string `json:"value"`
+	Priority        int    `json:"priority"`
+	WrittenAt       string `json:"written_at"`
+	Visible         bool   `json:"visible"`
+	ExposeToWorkers bool   `json:"expose_to_workers"`
 }
 
 // UnmarshalJSON decodes a Record with a migration-safe default for Visible:
@@ -41,13 +45,16 @@ type Record struct {
 // OPPOSITE of the required migration contract — so this decodes "visible"
 // through a *bool shadow field instead: nil (key absent, or explicit JSON
 // null) defaults to true, while an explicit true/false decodes as given.
+// ExposeToWorkers defaults to false when absent or null, matching its opt-in
+// contract.
 func (r *Record) UnmarshalJSON(data []byte) error {
 	var shadow struct {
-		Key       string `json:"key"`
-		Value     string `json:"value"`
-		Priority  int    `json:"priority"`
-		WrittenAt string `json:"written_at"`
-		Visible   *bool  `json:"visible"`
+		Key             string `json:"key"`
+		Value           string `json:"value"`
+		Priority        int    `json:"priority"`
+		WrittenAt       string `json:"written_at"`
+		Visible         *bool  `json:"visible"`
+		ExposeToWorkers bool   `json:"expose_to_workers"`
 	}
 	if err := json.Unmarshal(data, &shadow); err != nil {
 		return err
@@ -61,5 +68,6 @@ func (r *Record) UnmarshalJSON(data []byte) error {
 	} else {
 		r.Visible = *shadow.Visible
 	}
+	r.ExposeToWorkers = shadow.ExposeToWorkers
 	return nil
 }

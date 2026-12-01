@@ -172,9 +172,11 @@ func renderSessionStateBody(rec sessionRecord, includeWhiteboardQuickCard bool) 
 	}
 
 	// Todo summary.
-	sb.WriteString("\n### Todos\n")
-	sb.WriteString(renderTodos(rec.Todos, false))
-	sb.WriteString("\n")
+	if len(rec.Todos) > 0 {
+		sb.WriteString("\n### Todos\n")
+		sb.WriteString(renderTodos(rec.Todos, false))
+		sb.WriteString("\n")
+	}
 
 	return sb.String()
 }
@@ -202,15 +204,17 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 	sb.WriteString("<session-state>\n")
 	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateBody(rec, whiteboardQuickCard)), "\n"))
 	sb.WriteString("\n</session-state>\n\n")
-	sb.WriteString("<work-target>\n## Work Target\n")
-	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderHostedWorkTarget(rec.Agenda["implement"])), "\n"))
-	sb.WriteString("\n</work-target>\n\n")
+	if target := renderHostedWorkTarget(rec.Agenda["implement"]); target != "none recorded\n" {
+		sb.WriteString("<work-target>\n## Work Target\n")
+		sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(target), "\n"))
+		sb.WriteString("\n</work-target>\n\n")
+	}
 	sb.WriteString("<direct-children>\n## Direct Children\n")
 	var childBuf strings.Builder
 	if len(children) == 0 {
 		childBuf.WriteString("none\n")
 	} else {
-		view := summarizeAgentChildren(children)
+		view := summarizeAgentChildrenWithLimit(children, 3)
 		for _, child := range view.Active {
 			fmt.Fprintf(&childBuf, "- %s", child.Address)
 			if child.Label != "" {
@@ -226,7 +230,12 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 			childBuf.WriteString("\n")
 		}
 		for _, name := range view.RecentInactive {
-			fmt.Fprintf(&childBuf, "- %s\n", name)
+			for _, child := range children {
+				if child.Address == name.Address {
+					fmt.Fprintf(&childBuf, "- %s: %s\n", name, child.State)
+					break
+				}
+			}
 		}
 		childBuf.WriteString(view.summary())
 	}
@@ -258,17 +267,18 @@ func renderRecentMailRestoreSection(recent []mailboxHistoryRecord, totalRecv int
 	anyTruncated := false
 	for i, r := range recent {
 		id := mailboxHistoryID(r.Name)
-		header := fmt.Sprintf("- id=%s from=%s at=%s\n",
+		header := fmt.Sprintf("- id=%s from=%s at=%s body-sha=%s\n",
 			wscompact.EscapeFramingCloseTags(id),
 			wscompact.EscapeFramingCloseTags(r.Counterparty),
 			wscompact.EscapeFramingCloseTags(r.Time),
+			wscompact.MailBodyIdentity(strings.TrimRight(r.Body, "\n")),
 		)
 		leftCount := len(recent) - i
 		reserveAfter := max(0, (leftCount-1)*200)
 		entryBudget := min(4096, max(160, remaining-reserveAfter))
 		hint := fmt.Sprintf("\n  [truncated; call mailbox.read(id: %q) for full body]", id)
 		escapedBody := wscompact.EscapeFramingCloseTags(strings.TrimRight(r.Body, "\n"))
-		bodyBudget := entryBudget - len(header) - 2
+		bodyBudget := entryBudget - len(header) - 82
 		renderedBody := ""
 		if bodyBudget > 0 {
 			if len(escapedBody) <= bodyBudget {

@@ -208,11 +208,11 @@ func TestUserCommandWithAdjacentImages(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rest, content, images, _ := splitSelectionContent(tc.input, attachDir, "livesession")
+			rest, content, images, _, _ := splitSelectionContent(tc.input, attachDir, "livesession")
 			if len(images) != 1 || images[0].Name != imgName {
 				t.Fatalf("images = %+v, want 1 attachment %s", images, imgName)
 			}
-			hyd := hydrateUserMessage("en", mailboxContext{}, nil, nil, nil, nil, nil, nil, nil, rest, nil, content)
+			hyd := hydrateUserMessage("en", mailboxContext{}, nil, nil, nil, nil, nil, nil, nil, nil, rest, nil, content)
 			if !hyd.Grouped {
 				t.Fatalf("expected grouped content for %q", tc.input)
 			}

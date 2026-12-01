@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -50,15 +51,16 @@ var (
 
 // AcquireSpec identifies an exact warm slot and its rotation/idle policy.
 type AcquireSpec struct {
-	Harness      string
-	Model        string
-	Effort       string
-	Provider     string
-	Mode         AcquireMode
-	MaxTurns     int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
-	MaxTokens    int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
-	SystemPrompt string
-	IdleTTL      time.Duration // 0 -> DefaultEphemeralIdleTTL
+	AccountSlotID string
+	Harness       string
+	Model         string
+	Effort        string
+	Provider      string
+	Mode          AcquireMode
+	MaxTurns      int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
+	MaxTokens     int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
+	SystemPrompt  string
+	IdleTTL       time.Duration // 0 -> DefaultEphemeralIdleTTL
 }
 
 // EphemeralRequest is one lightweight call executed by EphemeralPool.
@@ -77,6 +79,9 @@ type EphemeralPoolOptions struct {
 	// backends with credentials or Command overrides, or fakes in tests).
 	// Missing harnesses fall back to builtinRegistration(harness).Backend.
 	Backends map[string]Backend
+	// ResolveAccountSlot authenticates an explicit slot at process startup.
+	// Empty slots preserve the backend's existing default environment.
+	ResolveAccountSlot func(harness, slot string) (configDir string, err error)
 	// ScratchRoot is the parent directory for pool-owned empty scratch cwds
 	// and isolated ephemeral state trees. Empty uses os.TempDir().
 	ScratchRoot string
@@ -97,22 +102,28 @@ type EphemeralPoolOptions struct {
 }
 
 type ephemeralSlotKey struct {
-	harness      string
-	model        string
-	effort       string
-	provider     string
-	mode         AcquireMode
-	systemPrompt string
+	accountSlotID string
+	harness       string
+	model         string
+	effort        string
+	provider      string
+	mode          AcquireMode
+	systemPrompt  string
 }
 
 func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
+	slot := spec.AccountSlotID
+	if slot != "" {
+		slot = wscred.NormalizeAccountSlotID(slot)
+	}
 	return ephemeralSlotKey{
-		harness:      strings.TrimSpace(spec.Harness),
-		model:        strings.TrimSpace(spec.Model),
-		effort:       strings.TrimSpace(spec.Effort),
-		provider:     strings.TrimSpace(spec.Provider),
-		mode:         spec.Mode,
-		systemPrompt: strings.TrimSpace(spec.SystemPrompt),
+		accountSlotID: slot,
+		harness:       strings.TrimSpace(spec.Harness),
+		model:         strings.TrimSpace(spec.Model),
+		effort:        strings.TrimSpace(spec.Effort),
+		provider:      strings.TrimSpace(spec.Provider),
+		mode:          spec.Mode,
+		systemPrompt:  strings.TrimSpace(spec.SystemPrompt),
 	}
 }
 
@@ -199,16 +210,17 @@ type ephemeralSlot struct {
 }
 
 // EphemeralPool caches warm, non-persistent wsagent.Process slots keyed by
-// exact (harness, model, effort, provider, mode, systemPrompt) with lazy start,
+// exact (harness, accountSlotID, model, effort, provider, mode, systemPrompt) with lazy start,
 // FIFO per-slot serialization, bounded rotation or per-call reset, idle TTL
 // eviction, and bounded cleanup of isolated harness state directories.
 type EphemeralPool struct {
-	backends         map[string]Backend
-	scratchRoot      string
-	defaultIdleTTL   time.Duration
-	defaultTimeout   time.Duration
-	maxStateSessions int
-	now              func() time.Time
+	resolveAccountSlot func(harness, slot string) (string, error)
+	backends           map[string]Backend
+	scratchRoot        string
+	defaultIdleTTL     time.Duration
+	defaultTimeout     time.Duration
+	maxStateSessions   int
+	now                func() time.Time
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -252,16 +264,17 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &EphemeralPool{
-		backends:         backends,
-		scratchRoot:      opts.ScratchRoot,
-		defaultIdleTTL:   idleTTL,
-		defaultTimeout:   defaultTimeout,
-		maxStateSessions: maxState,
-		now:              nowFn,
-		ctx:              ctx,
-		cancel:           cancel,
-		callLog:          NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
-		slots:            make(map[ephemeralSlotKey]*ephemeralSlot),
+		resolveAccountSlot: opts.ResolveAccountSlot,
+		backends:           backends,
+		scratchRoot:        opts.ScratchRoot,
+		defaultIdleTTL:     idleTTL,
+		defaultTimeout:     defaultTimeout,
+		maxStateSessions:   maxState,
+		now:                nowFn,
+		ctx:                ctx,
+		cancel:             cancel,
+		callLog:            NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
+		slots:              make(map[ephemeralSlotKey]*ephemeralSlot),
 	}
 	sweep := opts.SweepInterval
 	if sweep == 0 {
@@ -876,6 +889,31 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 	}
 	started := make(chan startResult, 1)
 	go func() {
+		if slot.key.accountSlotID != "" {
+			if !wscred.SupportedSlotHarness(slot.key.harness) {
+				started <- startResult{err: errors.New("ephemeral pool: account_slot_unsupported")}
+				return
+			}
+			if p.resolveAccountSlot == nil {
+				started <- startResult{err: errors.New("ephemeral pool: account slot resolver is unavailable")}
+				return
+			}
+			configDir, err := p.resolveAccountSlot(slot.key.harness, slot.key.accountSlotID)
+			if err != nil {
+				started <- startResult{err: err}
+				return
+			}
+			if slot.key.accountSlotID != wscred.DefaultAccountSlotID && strings.TrimSpace(configDir) == "" {
+				started <- startResult{err: errors.New("ephemeral pool: account slot config directory is empty")}
+				return
+			}
+			spec.AccountSlotID = slot.key.accountSlotID
+			spec.AccountConfigDir = configDir
+		}
+		if err := ctx.Err(); err != nil {
+			started <- startResult{err: err}
+			return
+		}
 		proc, err := backend.Start(p.ctx, spec)
 		started <- startResult{proc: proc, err: err}
 	}()

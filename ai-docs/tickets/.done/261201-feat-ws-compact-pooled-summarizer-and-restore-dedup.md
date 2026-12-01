@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f3a84f50f03d6bc7
 sage-review-completeness-reviewed: f3a84f50f03d6bc7
+completed: 2026-12-01
 ---
 
 # Unify pooled compaction summaries and remove restore duplication
@@ -267,6 +268,34 @@ malformed tool previews and tool-fold filtering. Record byte/token reduction and
 zero incremental file-operation evidence. These are implementation expectations,
 not tests claimed run during ticket creation.
 
+### Result (8af4e1751) - 2026-12-01
+
+Landed in-memory recovery projection, tool-preview sanitization, consumed-exec
+summaries, empty-section omission, restore-specific inactive-child cap/statuses,
+and process-scoped evidence of installed Whiteboard guidance. Original-body
+SHA-256 in existing rendered metadata preserves identity across section budgets;
+raw ring/mail records and unread acknowledgement remain unchanged (T0).
+Custom/companion/failed-render/restart and knob transitions retain the card when
+installed guidance is unknown.
+
+Remote w5090 verification: `go test ./internal/wscompact ./internal/wsagent
+./internal/mcp ./internal/wslive -count=1` passed with six documented baseline
+roots excluded; all five unaffected CompactCutSpawnedWorkerSettlement subcases
+passed separately. Focused `go test -race` on wscompact/wsagent/mcp passed,
+including recovery, rendering, child-list and corrected empty-Todos fixtures.
+The unfiltered run exposed unchanged baseline failures: ExploreAgent/SpawnIdiom
+fixtures, harness-name allowlist, AgY timestamp precision and descendant_resume
+double-TurnEnd. Lead independently confirmed these and directed no unrelated
+fixes. Only descendant_resume is omitted from the settlement root.
+
+Repeated-mail fixture: 5923 -> 3155 bytes (46.7%); byte/4 token proxy 1481 -> 789,
+not tokenizer counts. Truncated recent/full-trigger fixtures preserve one/two
+distinct identical messages (14331 -> 10537 and 28547 -> 20959 bytes).
+Across 100 loaded-payload projections, baseline and added FileIOCounters were
+zero for every counted operation. New pure helpers contain no filesystem calls;
+existing state-provider/reread/rotation I/O is outside this delta. Windows
+scanner latency and syscall-tracer measurements were unavailable.
+
 ### Phase 2: Summarize through EphemeralPool at the rotation boundary
 
 Depends on Phase 1's landed result. Add one summary hook in
@@ -313,3 +342,122 @@ summary invocation per actual rotation, old toggle behavior, fallback continuity
 no extra file I/O, and no tool-result/file enrichment. Exercise old-reader config
 rewrite/new reopen preservation and existing ring fixtures to prove T0. Record
 actual commands/results, compatibility verdict and per-action I/O counts in Result.
+
+### Result (b89fd2f8b) - 2026-12-01
+
+Implemented the opt-in `compaction.summary_mode=pooled` hook at the shared
+rotation boundary; `self` remains the default. Dedicated packaged
+`compaction-summary` PureOneShot uses a 60-second acquisition-plus-turn deadline,
+existing response-schema validation and LeadSummary parsing. Explicit supplied
+summaries win; pooled ws-lead compaction skips the Stage 1 self-summary steer,
+while automatic native-first compaction still pools only on actual rotation.
+Malformed/empty/unsupported/failed/timed-out calls retain mechanical or worker
+fallback and rotate once.
+
+Summary execution runs outside the conversation loop with loaded dialog, mail,
+agenda/todo snapshots and existing reread path names. Pending futures keep input
+and worker reports held; completion rechecks process identity, turn epoch and
+stop/close/supersession before checkpoint construction. Harness/account/quota,
+native recovery, processless pending-slot startup, explicit restart and ACP
+recovery defer their continuation and settlement until completion. Stop/close
+and shutdown cancel without delivering stale continuations. Existing late slot
+selection, authentication and pending-choice consumption remain authoritative.
+
+Routes/mode and agenda/todo are cached at startup/config invalidation; summary
+actions use memory only. Effective tier caps apply after alias/bundle and
+cross-harness routing, retaining destination harness and source pre-switch tier.
+Tierless sessions use the resolved default medium; unparseable recorded tiers
+cap at small. A memory-only destination/current/pending slot peek supplies the
+pool key. Explicit-slot pool startup authenticates and installs that slot's
+credential configuration, and rejects unavailable slots without default-account
+fallback. Settings and role UI cover all 11 locales; canonical and generated
+wsflow role/manifest parity passed.
+
+All Go tests/builds ran on `w5090` through `bash D:/sys_lock.sh remote
+w5090 run compact-summarizer 25 --sync D:/Workspace/Repos/.ws-worktrees/devenv/faction-cathouse-helpline -- '<command>'`, with
+`$HOME/.local/node/bin:$HOME/sdk/go/bin` on PATH and package assets generated
+before Go commands. No local Windows Go tests/builds ran.
+
+- `go test ./internal/wscompact ./internal/wsagent ./internal/wsconfig ./internal/mcp ./internal/wslive -skip "^(TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps|TestAgyStallCutoffWorkerUsesItsOwnLog|TestCommonCodeHasNoHarnessNameBranch|TestCompactCutSpawnedWorkerSettlement|TestClaudeSpawnIdiomRendersAtEverySite|TestSpawnIdiomSitesListIsComplete)$" -count=1`:
+  PASS (0.312/209.384/20.088/341.817/4.913 seconds). The five unaffected
+  `TestCompactCutSpawnedWorkerSettlement` subcases passed separately via
+  `-run "^TestCompactCutSpawnedWorkerSettlement$/(self_default_native|self_resume_rotates|self_no_resume|descendant_default|descendant_no_resume)$" -count=1 -v`.
+- `go test ./internal/wsdashboard ./internal/wsi18n ./internal/wsrsrc/... ./internal/wspackage/... -count=1`:
+  localization/resource/package PASS; full dashboard FAIL only on the five
+  additional baseline roots listed below. No unfiltered dashboard pass claimed.
+- `go build -o /dev/null ./cmd/ws-mcp` and
+  `python3 scripts/generate-package-assets.py --check`: PASS.
+- `go test -short -race ./internal/wsagent ./internal/mcp ./internal/wscompact ./internal/wsconfig -run "Test(PooledSummary|ProcessRestartAutoAppliesPendingAccountSlot|AccountSlotRestart|CompactionSummary|EphemeralPool|ResolveEphemeralAccountSlot|Recovery)" -count=1 -v`:
+  PASS (6.581/1.472/1.624/1.037 seconds), including latest processless startup,
+  explicit restart, routing, timeout/cancellation, quota report holds and T0 tests.
+- `bash scripts/ci-test-shard.sh lite all -skip "^(TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps|TestAgyStallCutoffWorkerUsesItsOwnLog|TestCommonCodeHasNoHarnessNameBranch|TestCompactCutSpawnedWorkerSettlement|TestClaudeSpawnIdiomRendersAtEverySite|TestSpawnIdiomSitesListIsComplete|TestPersonaPresetsHaveReplyBubbleTraits|TestUserCommandClientSuites|TestCSSClassesDoNotCollideAcrossModules|TestHoldersTriggerInTheShellBar|TestShellPostLayout)$"`:
+  every package passed except the two additional baseline cases below; this
+  command exited 1. Lead explicitly directed no unrelated fixes or another broad
+  rerun after independently confirming both. `bash scripts/smoke-ws-mcp.sh "$smoke_root"`:
+  PASS (exit 0, 15.6 seconds) against an isolated temporary Git fixture with `ai-docs/`,
+  AGENTS.md and a separate WS_CACHE_HOME; fixture/cache removed by EXIT trap.
+  Initial smoke setup attempts stopped before completion: executable bit lost
+  during Windows sync (exit 126), omitted `.git` rejected at login, then a
+  minimal Git fixture lacked project_tree's `ai-docs/` prerequisite. Bash plus
+  the complete fixture resolves those distinct environment prerequisites;
+  the smoke source and live daemon were unchanged.
+- Prerequisite verification also passed full wsconfig, pool/slot tests,
+  config/settings/locale tests, manifest/mirror/package parity, embedded role
+  loading, short race and wsflow Python tests (22 tests, two expected skips).
+  Real CLI pool probes remained opt-in; the jq-dependent release-only resource
+  gate was unavailable. Full outputs of every executed command were read.
+
+Baseline exceptions (all independently confirmed by the lead; no feature failure
+was excluded): Phase 1's six roots are
+`TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps`,
+`TestAgyStallCutoffWorkerUsesItsOwnLog`,
+`TestCommonCodeHasNoHarnessNameBranch`,
+`TestCompactCutSpawnedWorkerSettlement` (only `descendant_resume` omitted;
+other five subcases passed), `TestClaudeSpawnIdiomRendersAtEverySite` and
+`TestSpawnIdiomSitesListIsComplete`. Full dashboard added
+`TestPersonaPresetsHaveReplyBubbleTraits`, `TestUserCommandClientSuites`,
+`TestCSSClassesDoNotCollideAcrossModules`, `TestHoldersTriggerInTheShellBar`
+and `TestShellPostLayout`. The final lite run added
+`TestCompactCutDurableWorkerSettlesAfterContinuation` (fixed-request-index
+race under parallel load, release fix `5b191edb0`; the earlier full run passed)
+and `TestCodeBlocksScriptReachesEveryPageAndFrame` (script adjacency drift).
+The lead confirmed dashboard/Whiteboard fixes in `4e5d3892e` and remaining
+baseline work in release CI `46625403035`; none were changed on this branch.
+
+One sync SHA mismatch and one Windows scheduler-state replace denial occurred
+before tests; subsequent recovery/sequential submission succeeded. Local final
+checks passed: clean checkout, `git diff --check`, LF in all 73 changed text
+files and no Co-Authored-By trailers.
+
+
+Compatibility verdict: T0, patch-safe. No MCP argument, persistent record,
+tracker event, routing object member or schema version changed. Pre-addition
+`e2a6abc32` config.go:35-54,87-95 retains generic overrides and raw structured
+maps; config.go:864-881 and preserve.go:14-45 preserve them across typed rewrites.
+Its tier_routing.go:80-94,122-155 accepts existing arbitrary nodes and
+:306-348 treats an unfamiliar packaged role as a user node. Current
+compaction.go:94-136 and tier_routing.go:889-912 reopen those retained values.
+`TestCompactionSummaryDowngradeRewriteAndReopen` writes the actual pooled setting
+and `nodes.compaction-summary.*=codex.small`, applies unrelated scalar/tier edits
+through frozen pre-addition typed representations in global/project files, then
+reopens with the new resolver/graph. This is source-backed old-format
+rewrite/reopen evidence, not execution of an installed old daemon. Raw ring
+fixtures remain unchanged and readable.
+
+FileIOCounters: 100 loaded agenda/todo snapshot reads, 100 prompt/response
+projections, cached route/slot peeks, and success/timeout summary handoffs each
+add zero counted operations. Handoff measurement holds the loop before existing
+rotation; pool scratch/process lifecycle and pre-existing ring/reread/rotation
+operations are excluded. No prompt/transcript files or tool-result/file-content
+enrichment were added. Windows scanner latency/syscall measurements and live
+installed-plugin/real-CLI probes were not performed.
+
+Fresh independent Lite review of `b5c871f6c..b89fd2f8b` found no introduced
+correctness or test-integrity findings. All work remains committed on the
+implementation branch; merge, push, live-daemon reload and worktree release are
+left to the lead.
+
+
+## Resolution (2026-12-01)
+
+Completed both phases: recovery payload deduplication and opt-in pooled compaction summaries. Independent Lite review is clean. Remote build, asset validation, in-scope full/race coverage, T0 rewrite/reopen and isolated MCP smoke passed; broad-suite failures are documented lead-confirmed baseline exceptions. Implementation branch is retained for the lead; no merge, push, live reload or worktree release.

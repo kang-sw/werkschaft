@@ -76,8 +76,10 @@ type LeadOptions struct {
 	// ConvHistoryAccess opts the new lead into conv.* MCP tools. Additive T0.
 	ConvHistoryAccess bool
 	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
-	// creation so pre-chat wake turns run in whiteboard-only mode. Additive T0.
-	WhiteboardFirst bool
+	// creation so pre-chat wake turns run in whiteboard-only mode. Nil
+	// defaults to true for non-companion hosted leads; explicit false turns it
+	// off. Additive T0.
+	WhiteboardFirst *bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	PermissionFullAck      bool
@@ -324,7 +326,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if lead != nil {
 		rec.Lead = true
-		rec.WhiteboardOnly = lead.WhiteboardFirst
+		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {

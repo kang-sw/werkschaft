@@ -191,6 +191,9 @@ type conv struct {
 	// compactRotated is true while rotateExternalSession dispatches CompactEnd
 	// for a freshly started process that already received composed instructions.
 	compactRotated bool
+	// Installed guidance belongs to this process only. Attach after a daemon
+	// restart is unknown; successful launch replaces it, including with false.
+	installedWhiteboardGuidance bool
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
@@ -579,6 +582,12 @@ type conv struct {
 	steerSeq      int
 	steerAnswers  int
 
+	// Summary route/state caches and an in-flight rotation are loop-owned.
+	summaryCache       compactionSummaryCache
+	summaryStatePrimed bool
+	summaryPending     *pendingRotation
+	summaryTurnEpoch   uint64
+
 	// sup is the worker supervisor's clock-gate and alert bookkeeping
 	// (supervisor.go). Under mu; memory only.
 	sup supervisorState
@@ -646,6 +655,7 @@ func (c *conv) loop() {
 	// instance's membership goes with it.
 	defer c.publishAwake(false)
 	defer func() {
+		c.cancelSummaryRotation()
 		c.stopCompactWatchdog()
 		c.stopModelWaitTimer()
 		c.stopModelWaitBackoff()

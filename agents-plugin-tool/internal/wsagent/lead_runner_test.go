@@ -645,7 +645,8 @@ func TestSteeredMessageWaitsInAProfileConversation(t *testing.T) {
 // a daemon restart, and merges with a dashboard message held beside it.
 func TestLeadMailIsDeliveredAsATurn(t *testing.T) {
 	h := newLeadHarness(t).start()
-	id := h.lead(BackendClaude, LeadOptions{}).ID
+	wbf := false
+	id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &wbf}).ID
 	key := h.record(id).WSKey
 	h.holders.set(func() { h.holders.spawnErr = errors.New("no room") })
 	h.mail.deliver(key, "From a@x: ping")

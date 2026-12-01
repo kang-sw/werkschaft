@@ -173,7 +173,7 @@ function dialogParts(d) {
   f.start.click();
   assert.equal(w.posts.length, 1);
   assert.equal(w.posts[0].route, '/agents/leads');
-  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_mode: 'auto', conv_history_access: false });
+  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_mode: 'auto', conv_history_access: false, whiteboard_first: true });
   assert.equal(w.fetches.length, 0, 'the default start needs no preflight');
   assert(!f.seg.all(n => n.attrs['data-harness'] === 'pi').length);
 }
@@ -194,7 +194,7 @@ function dialogParts(d) {
   f.pickMode('plan');
   f.start.click();
   assert.equal(w.fetches.length, 0);
-  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_mode: 'plan', conv_history_access: false }, 'native controls keep working under Advanced');
+  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_mode: 'plan', conv_history_access: false, whiteboard_first: true }, 'native controls keep working under Advanced');
 }
 
 // 3. The three levels: each decides the native mode (the row fixed, the
@@ -214,7 +214,7 @@ for (const [level, native] of [['read-only', 'plan'], ['workdir-write', 'acceptE
   w.choices(choices());
   assert.equal(w.posts.length, 1);
   assert.equal(w.posts[0].route, '/agents/leads/permission');
-  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_level: level, conv_history_access: false });
+  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_level: level, conv_history_access: false, whiteboard_first: true });
   w.posts[0].done(201, { id: 'made' }, '');
   assert.deepEqual(w.events.slice(-1), [['go', '/s/made']]);
   // Back to the default the user's own native pick returns.
@@ -237,7 +237,7 @@ for (const [level, native] of [['read-only', 'plan'], ['workdir-write', 'acceptE
   f.start.click();
   w.choices(choices());
   assert.equal(w.posts[0].route, '/agents/leads/permission');
-  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'codex', plugin_isolation: 'default', permission_level: 'workdir-write', conv_history_access: false });
+  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'codex', plugin_isolation: 'default', permission_level: 'workdir-write', conv_history_access: false, whiteboard_first: true });
 }
 
 // 4. Full: Start opens the warning and sends nothing; cancel leaves the
@@ -280,7 +280,7 @@ for (const [level, native] of [['read-only', 'plan'], ['workdir-write', 'acceptE
   assert.equal(w.posts.length, 0);
   w.choices(choices());
   assert.equal(w.posts[0].route, '/agents/leads/permission');
-  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_level: 'full', permission_full_ack: true, conv_history_access: false });
+  assert.deepEqual(w.posts[0].body, { root: '/repo', harness: 'claude', plugin_isolation: 'default', permission_level: 'full', permission_full_ack: true, conv_history_access: false, whiteboard_first: true });
   // leadBody never acknowledges without the grant, nor for another level.
   assert.equal('permission_full_ack' in w.ctx.WsRail.leadBody('/r', { harness: 'claude', level: 'full' }), false);
   assert.equal('permission_full_ack' in w.ctx.WsRail.leadBody('/r', { harness: 'claude', level: 'read-only', ack: true }), false);

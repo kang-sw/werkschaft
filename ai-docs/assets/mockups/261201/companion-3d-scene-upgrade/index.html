@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Werkschaft Companion 3D Scene Look-Dev</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell" data-layout="wide">
+    <!-- Top Floating Werkschaft Tonal HUD -->
+    <header class="hud-top">
+      <div class="hud-group">
+        <nav class="hud-pill" aria-label="3D 장면 선택">
+          <button type="button" class="seg-btn" data-scene="moraine">
+            <span class="seg-dot"></span>1. 모레인 호수 알파인
+          </button>
+          <button type="button" class="seg-btn active" data-scene="colosseum">
+            <span class="seg-dot"></span>2. 콜로세움 유리 엘리베이터
+          </button>
+        </nav>
+
+        <div class="hud-pill" role="group" aria-label="프레임 비율 전환">
+          <button type="button" class="seg-btn active" data-layout-mode="wide">와이드 시네마틱</button>
+          <button type="button" class="seg-btn" data-layout-mode="slot">좌하단 슬롯 (240×280)</button>
+        </div>
+      </div>
+
+      <div class="hud-group">
+        <button type="button" id="btn-avatar-toggle" class="action-btn" title="전경 동반자 아바타 및 노트북 표시 전환">
+          <span>아바타 + 노트북</span>
+        </button>
+
+        <button type="button" id="btn-vrm-upload" class="action-btn" title="로컬 .vrm 파일 불러오기 또는 캔버스에 드래그 앤 드롭">
+          <span>VRM 불러오기</span>
+        </button>
+        <input id="vrm-file-input" type="file" accept=".vrm" hidden />
+
+        <button type="button" id="btn-drawer-toggle" class="action-btn active" title="룩데브 조정 패널 열기/접기">
+          <span>조정 패널</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Collapsible Floating Look-Dev Drawer -->
+    <aside id="lookdev-drawer" class="lookdev-drawer" aria-label="룩데브 제어 패널">
+      <div class="drawer-head">
+        <span class="drawer-title">Shinkai Look-Dev</span>
+        <span id="telemetry-fps" class="telemetry-chip">60 FPS · HDR</span>
+      </div>
+
+      <div class="control-block">
+        <div class="control-label-row">
+          <span>시간대 조명</span>
+          <span class="control-value">실시간 전환</span>
+        </div>
+        <div class="tod-grid" role="group" aria-label="시간대 프리셋">
+          <button type="button" class="tod-btn active" data-tod="noon">정오 청명</button>
+          <button type="button" class="tod-btn" data-tod="golden">골든아워</button>
+          <button type="button" class="tod-btn" data-tod="twilight">황혼 매직</button>
+        </div>
+      </div>
+
+      <div class="control-block">
+        <div class="control-label-row">
+          <label for="slider-style">스타일 밸런스</label>
+          <span id="val-style" class="control-value">78%</span>
+        </div>
+        <input id="slider-style" class="wb-range" type="range" min="0" max="1" step="0.01" value="0.78" />
+        <div class="slider-ends">
+          <span>포토리얼</span>
+          <span>극장판 애니</span>
+        </div>
+      </div>
+
+      <div class="control-block">
+        <div class="control-label-row">
+          <label for="slider-bloom">블룸 · 시네마틱 글로우</label>
+          <span id="val-bloom" class="control-value">100%</span>
+        </div>
+        <input id="slider-bloom" class="wb-range" type="range" min="0" max="1.5" step="0.02" value="1.0" />
+      </div>
+
+      <div class="drawer-row-actions">
+        <button type="button" id="btn-parallax-toggle" class="mini-btn active">마우스 패럴랙스</button>
+        <button type="button" id="btn-reset-view" class="mini-btn">시점 초기화</button>
+      </div>
+
+      <div class="vrm-status-box">
+        <span id="vrm-status-name" class="vrm-status-name">기본 스타일라이즈드 스탠드인</span>
+        <button type="button" id="btn-vrm-clear" class="vrm-clear-btn">초기화</button>
+      </div>
+    </aside>
+
+    <!-- Main Stage Backdrop (Wide vs Docked 240x280 Werkschaft Rail Mockup) -->
+    <main class="stage-backdrop">
+      <div id="wide-stage-host" class="wide-stage-host">
+        <div id="viewport-frame" class="viewport-frame">
+          <canvas id="scene-canvas"></canvas>
+          <div class="slot-overlay-chrome">
+            <div class="slot-resize-grip"></div>
+            <div class="slot-gear-badge" aria-hidden="true">⚙</div>
+            <div class="slot-dim-tag">240 × 280</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Docked Werkschaft Rail Mockup (visible in 240x280 slot mode) -->
+      <section class="rail-mockup" aria-label="Werkschaft 좌측 사이드바 프리뷰">
+        <div class="rail-header">
+          <div class="rail-brand">
+            <span class="rail-brand-dot"></span>
+            <span>Werkschaft</span>
+          </div>
+          <span class="rail-badge">240×280</span>
+        </div>
+
+        <div class="rail-sessions">
+          <div class="rail-section-label">Active Sessions</div>
+          <div class="rail-row active">
+            <span>companion-3d-lookdev</span>
+            <span class="rail-row-status live">live</span>
+          </div>
+          <div class="rail-row">
+            <span>vrm-bust-framing</span>
+            <span class="rail-row-status ok">done</span>
+          </div>
+          <div class="rail-row">
+            <span>shader-postfx-pass</span>
+            <span class="rail-row-status">idle</span>
+          </div>
+        </div>
+
+        <div id="slot-dock-anchor" class="slot-dock-anchor"></div>
+      </section>
+
+      <!-- Companion Dark Stage Preview beside the rail in slot mode -->
+      <section class="ide-stage-preview" aria-label="대시보드 스테이지 컨텍스트">
+        <div class="stage-preview-top">
+          <span class="stage-preview-pill">좌하단 도킹 슬롯 프리뷰</span>
+          <h2 class="stage-preview-title">실제 대시보드 240×280 슬롯 가독성 점검</h2>
+          <p class="stage-preview-desc">
+            좌하단 동반자 카드에 3D 배경 씬과 아바타 버스트 프레이밍을 실시간 합성한 상태입니다.
+            드래그로 시점을 둘러보거나 <strong>.vrm</strong> 파일을 창 위로 드롭해 실제 아바타와 조명 반응을 바로 확인해보세요.
+          </p>
+          <div class="stage-preview-cards">
+            <div class="stage-mini-card">
+              <h4>실시간 환경 반사광</h4>
+              <p>모레인 빙하 터쿼이즈 하단 바운스와 콜로세움 트래버틴 온광이 아바타에 실시간 반영됩니다.</p>
+            </div>
+            <div class="stage-mini-card">
+              <h4>HDR 멀티패스 블룸</h4>
+              <p>HalfFloat HDR 타깃 + 4단 카와세 다운/업샘플 블룸 + 애너모픽 선 플레어 합성 파이프라인.</p>
+            </div>
+          </div>
+        </div>
+        <div class="stage-preview-footer">
+          <span>드래그: 시점 회전 · 더블클릭: 초기화</span>
+          <span>WebGL2 · Zero External CDN</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom-Left Scene Caption (Wide Mode) -->
+    <div class="scene-caption">
+      <div id="caption-title" class="scene-caption-title">콜로세움 파노라마 유리 엘리베이터</div>
+      <div id="caption-sub" class="scene-caption-sub">0m 석재 샤프트 → 24m L4 ATTICO 실시간 상승 시네마틱</div>
+    </div>
+
+    <!-- Bottom-Center Elevator Transport HUD (Scene 2) -->
+    <div id="elevator-hud" class="elevator-hud" role="region" aria-label="엘리베이터 운행 제어">
+      <div class="elev-readout">
+        <span id="elev-dir-arrow" class="elev-dir-arrow">▲</span>
+        <span id="elev-floor-label" class="elev-floor-label">L1 ARENA</span>
+        <span id="elev-alt-label" class="elev-alt-label">3.8m</span>
+      </div>
+
+      <div class="elev-btn-group">
+        <button type="button" id="btn-elev-up" class="elev-btn">↑ 상승</button>
+        <button type="button" id="btn-elev-down" class="elev-btn">↓ 하강</button>
+        <button type="button" id="btn-elev-auto" class="elev-btn active">일시정지</button>
+      </div>
+
+      <div class="elev-scrubber-wrap" title="엘리베이터 고도 직접 조절 (0m ~ 24m)">
+        <input id="slider-elev-alt" class="wb-range" type="range" min="0" max="1" step="0.002" value="0.16" aria-label="엘리베이터 고도" />
+      </div>
+    </div>
+
+    <!-- VRM Drag-and-Drop Overlay -->
+    <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+      <strong>.vrm 파일을 여기에 놓으세요</strong>
+      <span>현재 3D 씬의 태양광·반사광·림라이트가 실시간으로 적용됩니다</span>
+    </div>
+
+    <!-- Compact Toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

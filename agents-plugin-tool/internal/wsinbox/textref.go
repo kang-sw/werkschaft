@@ -107,9 +107,10 @@ func parseTextRefAt(text string) (TextRef, int, bool) {
 }
 
 // ParseTextRefs splits text losslessly into plain segments and valid
-// length-framed <textref> blocks. Adjacent plain segments are coalesced.
-// Malformed headers, byte-length mismatches, missing closing tags, and
-// truncated blocks stay literal plain text without swallowing later valid tags.
+// length-framed <textref> blocks, skipping valid <textfile> previews as opaque
+// plain text. Adjacent plain segments are coalesced. Malformed headers,
+// byte-length mismatches, missing closing tags, and truncated blocks stay
+// literal plain text without swallowing later valid tags.
 func ParseTextRefs(text string) []TextRefPart {
 	if text == "" {
 		return nil
@@ -117,6 +118,7 @@ func ParseTextRefs(text string) []TextRefPart {
 	if !strings.Contains(text, textRefOpenPrefix) {
 		return []TextRefPart{{Text: text}}
 	}
+	blocks := ParseTextBlocks(text)
 	var parts []TextRefPart
 	appendPlain := func(s string) {
 		if s == "" {
@@ -128,26 +130,13 @@ func ParseTextRefs(text string) []TextRefPart {
 		}
 		parts = append(parts, TextRefPart{Text: s})
 	}
-	pos := 0
-	plainStart := 0
-	for pos < len(text) {
-		rel := strings.Index(text[pos:], textRefOpenPrefix)
-		if rel < 0 {
-			break
+	for _, b := range blocks {
+		if b.TextRef != nil {
+			parts = append(parts, TextRefPart{Text: b.Text, TextRef: b.TextRef})
+		} else {
+			appendPlain(b.Text)
 		}
-		tagStart := pos + rel
-		ref, consumed, ok := parseTextRefAt(text[tagStart:])
-		if !ok {
-			pos = tagStart + 1
-			continue
-		}
-		appendPlain(text[plainStart:tagStart])
-		r := ref
-		parts = append(parts, TextRefPart{Text: text[tagStart : tagStart+consumed], TextRef: &r})
-		pos = tagStart + consumed
-		plainStart = pos
 	}
-	appendPlain(text[plainStart:])
 	return parts
 }
 

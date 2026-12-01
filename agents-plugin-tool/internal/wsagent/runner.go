@@ -173,6 +173,12 @@ type Options struct {
 	// daemon supplies the function; nil, or an error, leaves the prompt
 	// with the key sentence alone.
 	LeadManual func(backend, dir, key string) (string, error)
+	// WorkerNotes renders the "# Worker Notes" block appended to every
+	// non-lead agent.spawn child's instructions (composeInstructions),
+	// resolved against the child record's Root. Nil, or an empty return,
+	// appends nothing; an error is logged and degrades without failing the
+	// spawn.
+	WorkerNotes func(root string) (string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)
@@ -377,7 +383,7 @@ type Options struct {
 	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
-	removeRetiredPiArchive func(string) error // archive removal fault in tests
+	removeRetiredPiArchive      func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
 }
@@ -415,8 +421,9 @@ type Runner struct {
 	fixedProfile *ResolvedProfile
 	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
 	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
-	supervisor     SupervisorWiring
-	supervisorDiff func(ctx context.Context, dir string) string
+	compactionSummary CompactionSummaryWiring
+	supervisor        SupervisorWiring
+	supervisorDiff    func(ctx context.Context, dir string) string
 
 	mu            sync.Mutex
 	convs         map[string]*conv

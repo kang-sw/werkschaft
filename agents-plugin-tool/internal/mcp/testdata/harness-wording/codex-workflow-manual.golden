@@ -156,6 +156,9 @@ naming a model.
 - Note layer → the narrowest that reaches its readers: `worktree` by
   default; `clone` only if a session in another worktree would fail without
   it; `machine` only if a session in another project would.
+- Worker-visible note → set `expose_to_workers: true` on
+  `ws/note.write` to inject a binding rule into every spawned
+  worker's instructions (omitted writes `false`, including on overwrite).
 - Spawned worker → writes no notes; puts the fact in its final report for
   the lead to write.
 - Not notes: repository facts (the source tree), commit rationale

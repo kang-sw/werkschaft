@@ -479,7 +479,7 @@
     if (n && n.tagName === f.tag && n.getAttribute("href") === f.href) n.focus({ preventScroll: true });
   }
 
-  var ASSETS_TRIED = "ws.dashboard.assetsreload";
+  var ASSETS_TRIED = "ws.dashboard.assetsreload", assetsSkewed = false;
   var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
   // re-baseline rail attention so stale arrivals never storm; short reconnects
@@ -830,6 +830,7 @@
     function onAssets(ev) {
       var mine = root.getAttribute("data-assets"), tried = null;
       if (!ev || !ev.id || !mine || ev.id === mine) return;
+      assetsSkewed = true;
       try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
       if (holdsDraft() || shDrafts() || tried === ev.id) { banner(wsT("js.banner.updated")); return; }
       try { window.sessionStorage.setItem(ASSETS_TRIED, ev.id); } catch (x) {}
