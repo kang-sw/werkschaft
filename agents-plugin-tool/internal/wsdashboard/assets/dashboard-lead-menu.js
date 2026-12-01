@@ -17,79 +17,31 @@
   // session's routes, and the section shows only while its state says
   // this viewer holds the controls. A change to the viewed session updates
   // the page's own state (lead.st) too.
+  // Its cards (the rail context menu's setup column): the hero (model and
+  // effort, or the harness switch; dashboard-lead-hero.js), permission (a
+  // level list and an "Advanced" tray with the state and native mode), and
+  // the MCP switches. Its session controls (P.life: stop, restart, archive,
+  // close) close the head's menu; inRow they are the row menu's to place.
   var leadActions = new Set();
   function rpSessMake(inRow) {
     var P = { gen: 0, busy: false, rid: rid, st: null };
-    var el = P.el = inRow ? mk("div", "rmsess") : rpPop(wsT("js.lead.menu"));
+    var el = P.el = inRow ? mk("div", "lmenu-setup") : rpPop(wsT("js.lead.menu"));
     if (inRow) {
       el.hidden = true;
       el.setAttribute("role", "group");
       el.setAttribute("aria-label", wsT("js.lead.menu"));
+    } else {
+      el.classList.add("lmenu-setup");
+      el.classList.add("lmenu-solo");
+      el.appendChild(mk("div", "sphd", wsT("js.lead.menu")));
     }
-    el.appendChild(mk("div", "sphd", wsT("js.lead.menu")));
-    // The session's permission state, then (a lead on a daemon that offers
-    // levels for its harness) the level to change it to: a pick re-reads
-    // the support and posts to settings/permission at once; "full" first
-    // opens the warning, and its cancel leaves the session as it was.
-    var pst = el.appendChild(mk("div", "pmstate"));
-    var pchg = el.appendChild(mk("div", "spsec pmchg"));
-    pchg.appendChild(mk("div", "splbl", wsT("js.perm.title")));
-    var pseg = permSeg(pchg, pickLevel);
-    var pwhat = pchg.appendChild(mk("p", "pmwhat")), pmap = pchg.appendChild(mk("p", "pmmap")), pfine = pchg.appendChild(mk("p", "pmfine"));
-    var dcsec = el.appendChild(mk("div", "spsec dcsec"));
-    dcsec.hidden = true;
-    var dchead = dcsec.appendChild(mk("div", "dchd"));
-    dchead.appendChild(mk("div", "splbl", wsT("js.dc.title")));
-    var dcSw = dchead.appendChild(rpBtn("dc-sw", ""));
-    dcSw.setAttribute("role", "switch");
-    dcSw.setAttribute("data-dashboard-control-toggle", "1");
-    dcSw.setAttribute("aria-label", wsT("js.dc.title"));
-    dcSw.setAttribute("aria-checked", "false");
-    dcSw.appendChild(mk("i"));
-    var dcStateLbl = dcSw.appendChild(mk("span", null, wsT("js.dc.off")));
-    dcsec.appendChild(mk("p", "spdesc dcdesc", wsT("js.dc.desc")));
-    var dcPend = dcsec.appendChild(mk("div", "dcpend"));
-    dcPend.setAttribute("data-dashboard-control-pending", "1");
-    dcPend.setAttribute("role", "status");
-    dcPend.hidden = true;
-    dcPend.appendChild(mk("span", "dcbadge", wsT("js.dc.pending.badge")));
-    var dcPendText = dcPend.appendChild(mk("span", "dcpend-text"));
-    var dcStopBtn = dcPend.appendChild(rpBtn("dc-stop-btn", wsT("js.dc.stop_now")));
-    dcStopBtn.setAttribute("data-dashboard-control-stop", "1");
-    var opts = el.appendChild(mk("div", "spopts"));
-    var adv = el.appendChild(mk("details", "pmadv")), advSum = adv.appendChild(mk("summary", null, wsT("js.perm.adv")));
-    var advOwn = advSum.appendChild(mk("span", "pmown", wsT("js.perm.adv.owned")));
-    adv.open = true;
-    var rows = leadRows(opts, function (sel) {
-      var body = {};
-      if (sel === rows.model) body.model = sel.value;
-      else if (sel === rows.effort) body.effort = sel.value;
-      else body.permission_mode = sel.value;
-      act("settings", body);
-    }, adv);
-    var convSec = el.appendChild(mk("div", "spsec spconv"));
-    convSec.hidden = true;
-    var convRow = convSec.appendChild(mk("div", "spconv-row"));
-    var convSw = convRow.appendChild(rpBtn("spconv-sw", ""));
-    convSw.setAttribute("role", "switch");
-    convSw.setAttribute("data-conv-history-toggle", "1");
-    convSw.setAttribute("aria-checked", "false");
-    convSw.setAttribute("aria-label", wsT("js.lead.conv_history"));
-    convSw.title = wsT("js.lead.conv_history.hint");
-    convSw.appendChild(mk("i"));
-    convSw.appendChild(mk("span", "spconv-lbl", wsT("js.lead.conv_history")));
-    var convHint = convSec.appendChild(mk("p", "spdesc spconv-hint", wsT("js.lead.conv_history.hint")));
-    var convRestart = convSec.appendChild(mk("div", "spconv-restart"));
-    convRestart.setAttribute("data-conv-restart-banner", "1");
-    convRestart.setAttribute("role", "status");
-    convRestart.hidden = true;
-    convRestart.appendChild(mk("span", "spconv-rtxt", wsT("js.lead.conv_history.restart_needed")));
-    var convStopNow = convRestart.appendChild(rpBtn("spconv-stop", wsT("js.lead.conv_history.stop_now")));
-    convStopNow.setAttribute("data-conv-stop-now", "1");
-    var hswitch = typeof makeHarnessSwitchSection === "function" ? makeHarnessSwitchSection({
+    function setText(node, t) { if (node.textContent !== t) node.textContent = t; }
+    function tip(t) { return typeof lmenuTip === "function" ? lmenuTip(t).el : mk("span", "lmenu-tip"); }
+    var hero = typeof lmenuHero === "function" ? lmenuHero({
       getState: state,
       getId: function () { return P.rid; },
       isBusy: function () { return P.busy; },
+      apply: function (body) { act("settings", body); },
       onStart: function (target) {
         if (P.rid === target) { P.busy = true; P.draw(); }
       },
@@ -109,9 +61,147 @@
       },
       onResize: function () { if (typeof railPopPlace === "function") railPopPlace(); }
     }) : null;
-    if (hswitch) el.appendChild(hswitch.el);
-    el.appendChild(mk("p", "spnote", wsT("js.lead.menu.note")));
-    var acts = el.appendChild(mk("div", "spacts"));
+    if (hero) el.appendChild(hero.el);
+    var roNote = el.appendChild(mk("div", "lmenu-readonly-note"));
+    roNote.appendChild(gIcon("lock"));
+    roNote.appendChild(mk("span", null, wsT("js.lmenu.readonly")));
+    roNote.hidden = true;
+    // The permission card: (a lead on a daemon that offers levels for its
+    // harness) the level to change it to: a pick re-reads the support and
+    // posts to settings/permission at once; "full" first opens the
+    // warning, and its cancel leaves the session as it was. "Advanced"
+    // opens the session's permission state and the native mode; without
+    // levels they show at once.
+    var pcard = el.appendChild(mk("section", "lmenu-card lmenu-perm"));
+    var prow = pcard.appendChild(mk("div", "lmenu-perm-row"));
+    var plbl = prow.appendChild(mk("span", "lmenu-perm-lbl"));
+    plbl.appendChild(mk("span", null, wsT("js.lmenu.perm")));
+    plbl.appendChild(tip(wsT("js.lmenu.perm.tip")));
+    var pchg = prow.appendChild(mk("div", "pmchg lmenu-perm-main"));
+    var psel = pchg.appendChild(rpBtn("lmenu-sel"));
+    psel.setAttribute("aria-haspopup", "true");
+    psel.setAttribute("aria-expanded", "false");
+    var pselT = psel.appendChild(mk("span", "lmenu-sel-t"));
+    psel.appendChild(gIcon("chev")).setAttribute("class", "i lmenu-sel-chev");
+    var pdd = pchg.appendChild(mk("div", "lmenu-dd"));
+    pdd.hidden = true;
+    var pseg = permSeg(pdd, pickLevel);
+    var ppill = pchg.appendChild(mk("span", "lmenu-perm-pill"));
+    var advBtn = prow.appendChild(rpBtn("lmenu-adv-btn"));
+    advBtn.setAttribute("aria-expanded", "false");
+    advBtn.appendChild(mk("span", null, wsT("js.lmenu.adv")));
+    advBtn.appendChild(mk("span", "lmenu-ar", "▾"));
+    var advOpen = false;
+    var tray = pcard.appendChild(mk("div", "lmenu-perm-adv"));
+    var pinfo = tray.appendChild(mk("div", "lmenu-perm-info"));
+    var pwhat = pinfo.appendChild(mk("p", "pmwhat")), pmap = pinfo.appendChild(mk("p", "pmmap")), pfine = pinfo.appendChild(mk("p", "pmfine"));
+    var pst = tray.appendChild(mk("div", "pmstate"));
+    var opts = tray.appendChild(mk("div", "spopts"));
+    var adv = tray.appendChild(mk("details", "pmadv")), advSum = adv.appendChild(mk("summary", null, wsT("js.perm.adv")));
+    var advOwn = advSum.appendChild(mk("span", "pmown", wsT("js.perm.adv.owned")));
+    adv.open = true;
+    var rows = leadRows(opts, function (sel) {
+      var body = {};
+      if (sel === rows.model) body.model = sel.value;
+      else if (sel === rows.effort) body.effort = sel.value;
+      else body.permission_mode = sel.value;
+      act("settings", body);
+    }, adv);
+    // The hero owns the model and effort; their option rows stay unseen.
+    if (hero) [opts.children[0], opts.children[3], opts.children[4]].forEach(function (n) { if (n) n.hidden = true; });
+    function pddClose(focus) {
+      if (pdd.hidden) return false;
+      pdd.hidden = true;
+      psel.setAttribute("aria-expanded", "false");
+      if (typeof lmenuLayerDrop === "function") lmenuLayerDrop(pdd);
+      if (focus && psel.focus) psel.focus();
+      return true;
+    }
+    function pddOpen() {
+      if (psel.disabled || !pdd.hidden) return;
+      pdd.hidden = false;
+      psel.setAttribute("aria-expanded", "true");
+      if (typeof lmenuFloat === "function") lmenuFloat(pdd, psel, 196);
+      if (typeof lmenuLayerSet === "function") lmenuLayerSet({ el: pdd, anchor: psel, close: pddClose });
+      var f = pseg.el && (pseg.el.querySelector('[aria-checked="true"]') || pseg.el.querySelector("[data-level]"));
+      if (f && f.focus) f.focus();
+    }
+    psel.addEventListener("click", function () {
+      if (!pddClose(true)) pddOpen();
+    });
+    psel.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); pddOpen(); }
+    });
+    // A pick closes the list; the full warning, when it opens, keeps the
+    // focus it took.
+    pdd.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest && e.target.closest("[data-level]");
+      if (b) pddClose(!(typeof permFullOpen === "function" && permFullOpen()));
+    });
+    pdd.addEventListener("keydown", function (e) {
+      if (e.key === "Tab") { pddClose(false); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" || !pseg.el) return;
+      var bs = Array.prototype.filter.call(pseg.el.querySelectorAll("[data-level]"), function (b) { return !b.disabled; });
+      var i = bs.indexOf(e.target);
+      e.preventDefault();
+      var n = bs[e.key === "ArrowDown" ? (i + 1) % bs.length : (i + bs.length - 1) % bs.length];
+      if (n) n.focus();
+    });
+    advBtn.addEventListener("click", function () {
+      advOpen = !advOpen;
+      P.draw();
+      if (typeof railPopPlace === "function") railPopPlace();
+    });
+    // The MCP card: one switch line each, the description behind its "?".
+    var tcard = el.appendChild(mk("section", "lmenu-card lmenu-tog-card"));
+    tcard.hidden = true;
+    var dcsec = tcard.appendChild(mk("div", "dcsec lmenu-tog-blk"));
+    dcsec.hidden = true;
+    var dchead = dcsec.appendChild(mk("div", "lmenu-tog-row"));
+    var dcl = dchead.appendChild(mk("div", "lmenu-tog-left"));
+    dcl.appendChild(mk("span", "lmenu-tog-title", wsT("js.dc.title")));
+    dcl.appendChild(tip(wsT("js.dc.desc")));
+    var dcSw = dchead.appendChild(rpBtn("lmenu-sw", ""));
+    dcSw.setAttribute("role", "switch");
+    dcSw.setAttribute("data-dashboard-control-toggle", "1");
+    dcSw.setAttribute("aria-label", wsT("js.dc.title"));
+    dcSw.setAttribute("aria-checked", "false");
+    var dcStateLbl = dcSw.appendChild(mk("span", "lmenu-sw-state", wsT("js.dc.off")));
+    dcSw.appendChild(mk("i"));
+    var dcPend = dcsec.appendChild(mk("div", "lmenu-pend"));
+    dcPend.setAttribute("data-dashboard-control-pending", "1");
+    dcPend.setAttribute("role", "status");
+    dcPend.hidden = true;
+    dcPend.appendChild(mk("span", "lmenu-pend-badge", wsT("js.dc.pending.badge")));
+    var dcPendText = dcPend.appendChild(mk("span", "lmenu-pend-msg"));
+    var dcStopBtn = dcPend.appendChild(rpBtn("lmenu-pend-stop", wsT("js.dc.stop_now")));
+    dcStopBtn.setAttribute("data-dashboard-control-stop", "1");
+    var convSec = tcard.appendChild(mk("div", "spconv lmenu-tog-blk"));
+    convSec.hidden = true;
+    var convRow = convSec.appendChild(mk("div", "lmenu-tog-row"));
+    var convL = convRow.appendChild(mk("div", "lmenu-tog-left"));
+    convL.appendChild(mk("span", "lmenu-tog-title", wsT("js.lead.conv_history")));
+    convL.appendChild(tip(wsT("js.lead.conv_history.hint")));
+    var convSw = convRow.appendChild(rpBtn("lmenu-sw", ""));
+    convSw.setAttribute("role", "switch");
+    convSw.setAttribute("data-conv-history-toggle", "1");
+    convSw.setAttribute("aria-checked", "false");
+    convSw.setAttribute("aria-label", wsT("js.lead.conv_history"));
+    convSw.title = wsT("js.lead.conv_history.hint");
+    var convStateLbl = convSw.appendChild(mk("span", "lmenu-sw-state", wsT("js.dc.off")));
+    convSw.appendChild(mk("i"));
+    var convRestart = convSec.appendChild(mk("div", "lmenu-pend"));
+    convRestart.setAttribute("data-conv-restart-banner", "1");
+    convRestart.setAttribute("role", "status");
+    convRestart.hidden = true;
+    convRestart.appendChild(mk("span", "lmenu-pend-msg", wsT("js.lead.conv_history.restart_needed")));
+    var convStopNow = convRestart.appendChild(rpBtn("lmenu-pend-stop", wsT("js.lead.conv_history.stop_now")));
+    convStopNow.setAttribute("data-conv-stop-now", "1");
+    var life = P.life = mk("div", "lmenu-life");
+    life.appendChild(mk("div", "lmenu-sec-lbl", wsT("js.lmenu.control")));
+    var acts = life.appendChild(mk("div", "spacts"));
+    if (inRow) life.hidden = true;
+    else el.appendChild(life);
     function actBtn(icon, cls, title, hold) {
       var b = acts.appendChild(rpBtn("spact" + cls));
       b.appendChild(typeof icon === "string" ? gIcon(icon) : icon);
@@ -361,6 +451,8 @@
         var can = !!(st && st.can_control && !leadGone(st));
         if (el.hidden !== !can) {
           el.hidden = !can;
+          life.hidden = !can;
+          if (P.shown) P.shown(can);
           railPopPlace();
         }
         if (!can) return;
@@ -372,11 +464,14 @@
       rows.disable(P.busy);
       var safeStop = canClickStop(st);
       var isLead = !!st.lead && !st.is_child;
+      roNote.hidden = !st.is_child;
       convSec.hidden = !isLead;
+      tcard.hidden = dcsec.hidden && convSec.hidden;
       if (isLead) {
         var convCur = !!st.conv_history_access;
         var convEff = typeof st.conv_history_access_effective === "boolean" ? st.conv_history_access_effective : convCur;
         convSw.setAttribute("aria-checked", String(convCur));
+        setText(convStateLbl, wsT(convCur ? "js.dc.on" : "js.dc.off"));
         convSw.disabled = P.busy;
         var needRestart = !!st.process && convCur !== convEff;
         convRestart.hidden = !needRestart;
@@ -393,7 +488,7 @@
         convRestart.hidden = true;
         convStopHold.cancel();
       }
-      if (hswitch) hswitch.draw(st);
+      if (hero) hero.draw();
       stop.b.disabled = P.busy || !st.process;
       var stopSig = (st.process ? "1" : "0") + ":" + (safeStop ? "1" : "0");
       if (stop.b.getAttribute("data-stop-sig") !== stopSig) {
@@ -431,11 +526,13 @@
       var gen = ++P.gen;
       P.busy = false;
       failed = "";
+      advOpen = false;
+      pddClose(false);
       if (inRow) {
         P.rid = id;
         P.st = null;
       }
-      if (hswitch) hswitch.reset();
+      if (hero) hero.reset();
       P.draw();
       var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
       leadChoices(redraw, redraw, function () { return P.live(gen); });
@@ -457,7 +554,19 @@
         if (cur) permMap(pmap, harness, cur, String(st.permission_mode || ""), true);
         else pmap.hidden = true;
         pfine.textContent = wsT(cur ? "js.perm.fine.explicit" : "js.perm.fine.derived");
-      }
+        setText(pselT, wsT(PERM_LABEL[cur || level] || "js.perm.level.default"));
+        psel.disabled = P.busy;
+        if (P.busy) pddClose(false);
+        var pill = explicit && level === "full" ? ["bypass", "js.lead.ns.danger.badge"] : explicit && level ? ["applied", "js.lmenu.pill.applied"] : level ? ["derived", "js.perm.tag.derived"] : ["", "js.sup.default"];
+        var pillCls = "lmenu-perm-pill" + (pill[0] ? " " + pill[0] : "");
+        if (ppill.getAttribute("class") !== pillCls) ppill.setAttribute("class", pillCls);
+        setText(ppill, wsT(pill[1]));
+      } else pddClose(false);
+      pinfo.hidden = !supported;
+      advBtn.hidden = !supported;
+      tray.hidden = supported && !advOpen;
+      advBtn.setAttribute("aria-expanded", String(supported && advOpen));
+      pcard.hidden = !(supported || !pst.hidden || modes);
       var owned = supported && cur && modes ? String(st.permission_mode || "") : "";
       rows.own(owned, owned ? wsT("js.perm.adv.owned.note", wsT(PERM_LABEL[cur])) : "");
       advOwn.hidden = !owned;
@@ -487,18 +596,29 @@
       if (read) leadChoices(redraw, redraw, function () { return P.live(gen); });
     };
     P.openHarnessSwitch = function (focusTarget) {
-      if (hswitch) hswitch.open(focusTarget);
+      if (hero) hero.open(focusTarget);
     };
-    P.focus = function () { rows.model.focus(); };
+    P.focus = function () {
+      if (hero) hero.focus();
+      else if (rows.model.focus) rows.model.focus();
+    };
+    // back closes the open model list, then the level list, then a shown
+    // tooltip; false when none is open (Escape then closes the menu).
+    P.back = function () {
+      return !!((hero && hero.back()) || pddClose(true) || (typeof lmenuTipHide === "function" && lmenuTipHide()));
+    };
     P.close = function () {
       stopHold.cancel();
       archiveHold.cancel();
       closeHold.cancel();
       permFullDrop();
-      if (hswitch) hswitch.reset();
+      pddClose(false);
+      if (typeof lmenuTipHide === "function") lmenuTipHide();
+      if (hero) hero.reset();
       if (!inRow) return;
       P.gen++;
       el.hidden = true;
+      life.hidden = true;
     };
     return P;
   }
