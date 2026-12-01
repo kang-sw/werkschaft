@@ -52,7 +52,7 @@ Object.assign(context, {
   holdSync: false, syncMarkers: noop, MARKER: '\\[Image #([1-9][0-9]{0,5})\\]'
 });
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
-vm.runInContext(['mk', 'licon', 'ibtn', 'decorate'].map(n => fn(cards, n)).join('\n') + ['validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessage', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
+vm.runInContext(['mk', 'licon', 'ibtn', 'decorate'].map(n => fn(cards, n)).join('\n') + ['validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
 context.persistOutbox = done => done(true);
 // Only the production delegated click block: the rest owns unrelated menus.
 vm.runInContext(dash.slice(dash.indexOf('  doc.addEventListener("click", function (e) {', dash.indexOf('// --- clicks:')), dash.indexOf('  // --- link actions:')), context);
