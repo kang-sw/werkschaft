@@ -88,7 +88,12 @@ type Record struct {
 	BinaryHash      string `json:"binary_hash"`
 	StartedAt       string `json:"started_at"`
 	StartTicks      uint64 `json:"start_ticks,omitempty"`
+	RestartSafe     *bool  `json:"restart_safe,omitempty"`
 }
+
+// IsRestartSafe preserves the isolation contract of records predating this
+// optional field. The record is immutable; older readers never rewrite it.
+func (r Record) IsRestartSafe() bool { return r.RestartSafe == nil || *r.RestartSafe }
 
 func (r Record) String() string {
 	return fmt.Sprintf("holder %s pid=%d generation=%s", r.ID, r.PID, r.Generation())
@@ -286,7 +291,11 @@ func guardedUnlink(dir string, expected Record, observe Observer) error {
 	if err != nil {
 		return err
 	}
-	if r != expected {
+	// JSON decoding allocates a new bool pointer. Compare its meaning rather
+	// than its address while retaining the full incarnation guard.
+	sameSafety := r.IsRestartSafe() == expected.IsRestartSafe()
+	r.RestartSafe, expected.RestartSafe = nil, nil
+	if r != expected || !sameSafety {
 		return refusal("incarnation_changed", "holder record changed; preserved")
 	}
 	observe.emit("state", "unlink")

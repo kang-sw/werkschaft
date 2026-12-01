@@ -51,6 +51,9 @@ type ServeOptions struct {
 	Observe                                    Observer
 	Clock                                      Clock
 	Bootstrap                                  *Bootstrap
+	// RestartSafe reports service isolation. Nil preserves the default for
+	// in-process callers; executable entrypoints pass their ownership result.
+	RestartSafe *bool
 	// Ready is an optional pre-publication barrier. Cleanup runs before guarded
 	// retirement; its failure retains the record and permits Shutdown retry.
 	Hooks Hooks
@@ -160,7 +163,8 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 	if err != nil {
 		return err
 	}
-	r := Record{Schema: 1, ID: id, PID: os.Getpid(), Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash, StartedAt: identity.started.UTC().Format(time.RFC3339Nano), StartTicks: identity.ticks}
+	restartSafe := o.RestartSafe == nil || *o.RestartSafe
+	r := Record{RestartSafe: &restartSafe, Schema: 1, ID: id, PID: os.Getpid(), Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash, StartedAt: identity.started.UTC().Format(time.RFC3339Nano), StartTicks: identity.ticks}
 	e := Endpoint{ID: id, Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash}
 	hooks := o.Hooks
 	hooks.Ready = func(_ context.Context, endpoint Endpoint) error {

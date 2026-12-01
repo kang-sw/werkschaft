@@ -8,10 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 )
 
 // startBootstrapTransaction always drops the launcher's child-side copies.
-// Failure additionally closes every parent pipe. No restart-unsafe retry exists.
+// Failure additionally closes every parent pipe after all launch attempts.
 func startBootstrapTransaction(start func() error, childEnds, allEnds func()) error {
 	err := start()
 	childEnds()
@@ -32,8 +33,13 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		readyWrite.Close()
 		return Record{}, err
 	}
-	closeChild := func() { readyWrite.Close(); controlRead.Close() }
-	closeAll := func() { closeChild(); readyRead.Close(); controlWrite.Close() }
+	var childClosed, parentClosed sync.Once
+	closeChild := func() { childClosed.Do(func() { readyWrite.Close(); controlRead.Close() }) }
+	closeControl := sync.OnceFunc(func() { controlWrite.Close() })
+	closeAll := func() {
+		closeChild()
+		parentClosed.Do(func() { readyRead.Close(); closeControl() })
+	}
 	defer closeAll()
 	idle := o.IdleGrace
 	if idle == 0 {
@@ -45,19 +51,29 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	}
 	// The CLI takes a cache ROOT, not its holders-go child directory.
 	args := []string{"holder", "serve", "--kind=core", "--cache-dir=" + filepath.Dir(dir), "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
-	cmd := exec.Command(o.Executable.Path, args...)
-	cmd.Stdin = controlRead
-	cmd.Stdout = readyWrite
-	cmd.Env = append(os.Environ(), bootstrapEnvironment+"=stdio-v1", bootstrapExpectedHash+"="+o.Executable.Hash)
-	o.Observe.emit("process", "start_service")
-	if err = startBootstrapTransaction(func() error { return startServiceCommand(cmd) }, closeChild, closeAll); err != nil {
+	newCommand := func() *exec.Cmd {
+		cmd := exec.Command(o.Executable.Path, args...)
+		// Caller-owned *os.File handles survive a failed Start: os/exec only
+		// closes descriptors it creates. Do not use Cmd.StdinPipe/StdoutPipe
+		// here: Start closes those on failure, invalidating a fallback.
+		cmd.Stdin = controlRead
+		cmd.Stdout = readyWrite
+		cmd.Env = append(os.Environ(), bootstrapEnvironment+"=stdio-v1", bootstrapExpectedHash+"="+o.Executable.Hash)
+		return cmd
+	}
+	var cmd *exec.Cmd
+	if err = startBootstrapTransaction(func() error {
+		o.Observe.emit("process", "start_service")
+		cmd, err = startServiceCommand(newCommand)
+		return err
+	}, closeChild, closeAll); err != nil {
 		return Record{}, err
 	}
 	// Exactly one waiter owns this process, including every startup failure.
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	joined := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(joined); controlWrite.Close() })
+	stop := context.AfterFunc(ctx, func() { defer close(joined); closeControl() })
 	defer func() {
 		if !stop() {
 			<-joined
@@ -73,7 +89,7 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		// detached service intact; the caller handles hash mismatch or cancel.
 		return r, nil
 	}
-	controlWrite.Close()
+	closeControl()
 	// EOF is startup cancellation. The service reconciles it with publication
 	// under its publication mutex before closing readiness. A valid published
 	// record may survive a crash between rename and readiness; never kill it.
@@ -90,22 +106,34 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	return Record{}, errors.New("holder startup ended without valid private readiness")
 }
 
-// Kept separate from grace defaults: helper tests can assert a single strict
-// native start without relying on a Windows host or inheritable real handles.
-// CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB.
-// Shared with the native adapter so portable failure tests exercise its exact
-// single strict attempt rather than a restart-unsafe fallback.
-const windowsServiceFlags uint32 = 0x09000200
+// CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, with breakaway on the first
+// attempt. Some containing Jobs deny breakaway; their services remain usable
+// but publish restart_safe=false after checking their actual ownership.
+const windowsServiceFlags uint32 = 0x08000200
+const windowsBreakawayFlag uint32 = 0x01000000
 
-func startWindowsServiceWith(start func(uint32) error) error { return start(windowsServiceFlags) }
+// The factory must return a fresh command for each attempt. Even a failed
+// os/exec Start consumes command state; retrying that command is invalid.
+func startWindowsServiceWith(newCommand func() *exec.Cmd, start func(*exec.Cmd, uint32) error, accessDenied func(error) bool) (*exec.Cmd, error) {
+	cmd := newCommand()
+	err := start(cmd, windowsServiceFlags|windowsBreakawayFlag)
+	if err != nil && accessDenied(err) {
+		cmd = newCommand()
+		err = start(cmd, windowsServiceFlags)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return cmd, nil
+}
 
-func checkWindowsServiceOwnership(inJob func() (bool, error), detachConsole func() error) error {
+func checkWindowsServiceOwnership(inJob func() (bool, error), detachConsole func() error) (bool, error) {
 	owned, err := inJob()
 	if err != nil {
-		return err
+		return false, refusal("startup_ownership", err.Error())
 	}
-	if owned {
-		return refusal("startup_ownership", "holder cannot publish while retained in a containing Windows Job")
+	if err := detachConsole(); err != nil {
+		return false, refusal("startup_ownership", err.Error())
 	}
-	return detachConsole()
+	return !owned, nil
 }

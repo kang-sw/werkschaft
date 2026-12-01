@@ -11,7 +11,7 @@ import (
 
 func TestServiceReadinessSurvivesBrokenStdout(t *testing.T) {
 	if os.Getenv("HOLDER_BROKEN_READY_HELPER") == "1" {
-		if err := PrepareServiceProcess(); err != nil {
+		if safe, err := PrepareServiceProcess(); err != nil || !safe {
 			os.Exit(2)
 		}
 		if _, err := os.Stdout.Write([]byte("readiness")); err == nil {
