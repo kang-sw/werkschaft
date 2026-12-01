@@ -235,6 +235,9 @@ func (r *Runner) SetPermissionLevel(id string, level PermissionLevel) (State, er
 }
 
 func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
+	if c.record().CompanionRole == companionRoleRigStudio {
+		return badRequest("rig-studio permissions are fixed; reopen Studio to change harness")
+	}
 	rec := c.record()
 	detachedLeadFallback := false
 	selection := c.r.permissionSlot(rec.ReplyID, c.dir)
@@ -311,6 +314,9 @@ func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
 }
 
 func (c *conv) setNativePermissionMode(mode string, user bool) error {
+	if c.record().CompanionRole == companionRoleRigStudio {
+		return badRequest("rig-studio permissions are fixed; reopen Studio to change harness")
+	}
 	rec := c.record()
 	if !rec.Lead || len(c.r.opts.Backends[rec.Backend].PermissionModes) == 0 {
 		return categorized(ErrUnsupported, badRequest("the permission mode applies to a supported lead session only"))
@@ -388,6 +394,13 @@ func (c *conv) reconcileLeadPermission() {
 		// The cutover's mode, never the saved one, is what the process must
 		// run in; the record keeps the saved preference.
 		if !c.dirtyMode && c.activeMode != "" && c.activeMode != mode {
+			c.dirtyMode, c.reconcileMode = true, true
+		}
+		return
+	}
+	if rec.CompanionRole == companionRoleRigStudio {
+		mode, err := c.r.RigStudioPermissionMode(rec.Backend)
+		if err == nil && c.activeMode != "" && c.activeMode != mode {
 			c.dirtyMode, c.reconcileMode = true, true
 		}
 		return

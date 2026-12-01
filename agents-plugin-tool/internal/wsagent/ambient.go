@@ -116,6 +116,9 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 // folding in companion live context and whiteboardFirstDirective when applicable.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := ambientWithDirective(c.ambient, c.compactionAmbientBlock())
+	if c.rec.CompanionRole == companionRoleRigStudio && c.r.opts.CompanionStudioContext != nil {
+		ambient = ambientWithDirective(ambient, c.r.opts.CompanionStudioContext(c.rec.ReplyID))
+	}
 	if live := c.companionLiveBlock(); live != "" {
 		// The Brain's roster and focus: a full snapshot on a context's first
 		// turn, then only changes (companion_live.go).

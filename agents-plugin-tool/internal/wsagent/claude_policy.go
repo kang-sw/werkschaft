@@ -12,6 +12,7 @@ import (
 // omitted mode runs as the user's default, which asks before edits.
 func claudePermissionPolicy() PermissionPolicy {
 	return PermissionPolicy{
+		RigStudioMode: "default",
 		NativeModes: map[PermissionLevel]string{
 			PermissionReadOnly:     "plan",
 			PermissionWorkdirWrite: "acceptEdits",

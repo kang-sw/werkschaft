@@ -108,6 +108,13 @@ func (r *Runner) Create(profile, root string) (State, error) {
 // the builtin lead profile of that harness (or the user's definition of the
 // same name). The caller has passed the trusted gate.
 func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, error) {
+	if opts.CompanionRole == companionRoleRigStudio {
+		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
+		if err != nil {
+			return State{}, err
+		}
+		opts.PermissionMode, opts.PermissionLevel = mode, ""
+	}
 	profile := LeadProfileFor(strings.TrimSpace(backend), r.opts.Backends)
 	if profile == "" {
 		return State{}, categorized(ErrInvalidProfile, badRequest("harness must be one of %s; got %q", strings.Join(r.leadHarnesses(), ", "), backend))
@@ -280,8 +287,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if !ok {
 			return State{}, badRequest("companion lead sessions require a companion-capable key store")
 		}
-		if gitRoot, gitErr := r.opts.LeadKeys.LeadRoot(root); gitErr == nil && gitRoot != "" {
-			root = gitRoot
+		if lead.CompanionRole != companionRoleRigStudio {
+			if gitRoot, gitErr := r.opts.LeadKeys.LeadRoot(root); gitErr == nil && gitRoot != "" {
+				root = gitRoot
+			}
 		}
 		if key, err = cks.MintCompanionLead(root, lead.CompanionRole); err != nil {
 			return State{}, fmt.Errorf("mint the companion session key: %w", err)

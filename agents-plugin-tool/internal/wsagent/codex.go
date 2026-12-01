@@ -158,7 +158,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	env := codexEnv(spec)
 	args := append(pre, "app-server")
 	var disableMCP []string
-	if spec.Ephemeral {
+	if spec.Ephemeral || (spec.Lead != nil && spec.Lead.RigStudio) {
 		// Disable plugin MCP servers, codex_apps connectors, and every user
 		// MCP server declared in $CODEX_HOME/config.toml before app-server
 		// initialization so none connect or expose tools to ephemeral turns.
@@ -439,6 +439,9 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 			tools[name] = map[string]any{"approval_mode": "approve"}
 		}
 	}
+	if spec.Lead != nil && spec.Lead.RigStudio {
+		tools = map[string]any{"convention.read": map[string]any{"approval_mode": "approve"}}
+	}
 	if len(tools) > 0 {
 		server["tools"] = tools
 	}
@@ -448,6 +451,17 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 			"ws":     server,
 			"wsflow": map[string]any{"url": spec.MCPSession.URL, "enabled": false},
 		},
+	}
+	if spec.Lead != nil && spec.Lead.RigStudio {
+		config["features"] = map[string]any{"shell_tool": false, "apps": false, "plugins": false}
+		config["web_search"] = "disabled"
+		servers := config["mcp_servers"].(map[string]any)
+		for _, name := range disableMCP {
+			if name != "ws" {
+				servers[name] = map[string]any{"enabled": false}
+			}
+		}
+		return config
 	}
 	if spec.ExecCutover {
 		// The shell tool is off on start and resume alike; a later

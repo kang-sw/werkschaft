@@ -305,6 +305,11 @@ type Options struct {
 	// companion session or of a child spawned by a companion session (used to
 	// renew sliding lease/delegation deadlines). Must not block on the runner.
 	OnCompanionActivity func(role, replyID, wsKey string)
+	// OnCompanionFilesWritten runs only after a file-write tool batch completes.
+	// Callbacks must return without waiting for filesystem work.
+	OnCompanionFilesWritten func(role, replyID, wsKey string)
+	// CompanionStudioContext reads current model-only context from RAM.
+	CompanionStudioContext func(replyID string) string
 	// OnCompanionClose, when not nil, is called when a companion-role
 	// conversation closes or its backend process exits unexpectedly
 	// (reason: "close" or "crash"). Must not block on the runner.

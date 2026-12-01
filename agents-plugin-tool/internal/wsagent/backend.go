@@ -146,6 +146,8 @@ type StartSpec struct {
 
 // LeadSpec is what a lead conversation's process starts with.
 type LeadSpec struct {
+	// RigStudio isolates permission settings for the pack-scoped coauthor. Runtime only.
+	RigStudio bool
 	// DaemonVersion is the running daemon's version, not the plugin starter's.
 	DaemonVersion string
 	// PermissionMode is the native permission mode to launch a lead in.

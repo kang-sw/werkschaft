@@ -166,10 +166,11 @@ type codexMapper struct {
 	finished  map[string]bool
 	// persisted contains native reply identities read once from the durable
 	// conversation ring before reattach, not merely from the holder replay.
-	persisted map[string]bool
-	approvals map[string]*codexPendingApproval
-	compact   bool
-	retry     int
+	persisted   map[string]bool
+	approvals   map[string]*codexPendingApproval
+	studioFiles map[string]rigStudioCodexFile
+	compact     bool
+	retry       int
 	// readOnlyWorker is set at start for a worker opened with approval policy
 	// never: it has no approval path, so a server request that would reach the
 	// runner is declined here instead of resting on Codex never sending one.
@@ -529,6 +530,7 @@ func codexPermissionObservation(sandbox, approval json.RawMessage, worker bool) 
 }
 
 func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []Event {
+	m.rememberStudioFile(turn, item, done)
 	if item.ID == "" || m.finished[item.ID] || (!done && m.started[item.ID]) {
 		return nil
 	}
@@ -790,8 +792,12 @@ func (m *codexMapper) request(msg codexWire, replies lineReplies, now int64) []E
 		description = p.Command
 	}
 	description += " (ws supports allow/deny only; session grants, policy amendments, cancel and elicitation persist are unsupported.)"
+	input := slices.Clone(msg.Params)
+	if msg.Method == "item/fileChange/requestApproval" {
+		input = m.studioFileApproval(p.TurnID, p.ItemID, input)
+	}
 	return []Event{{Approval: &ApprovalRequest{
-		ID: id, Tool: msg.Method, Input: slices.Clone(msg.Params),
+		ID: id, Tool: msg.Method, Input: input,
 		Description: description, ToolUseID: p.ItemID, StartedAt: now,
 	}}}
 }
