@@ -8,7 +8,7 @@ import * as geom from "../geom.ts";
 import * as sky from "../sky.ts";
 import * as particles from "../particles.ts";
 import * as tod from "../tod.ts";
-import { createResources, disposeObject } from "../resources.ts";
+import { createResources, sceneResources, disposeObject } from "../resources.ts";
 import { reflectionSize } from "../quality.ts";
 import type { EngineApi, Frame } from "../types.ts";
 
@@ -30,7 +30,7 @@ function fixture(t: test.TestContext, abortAt = Infinity, failConsole = false) {
     else Reflect.deleteProperty(globalThis, "document");
   });
   const api: EngineApi = {
-    ...engine, glsl, geom, sky, particles, tod, reflectionSize, createResources, disposeObject,
+    ...engine, glsl, geom, sky, particles, tod, reflectionSize, createResources, sceneResources, disposeObject,
     async yieldBuild(s) {
       s.throwIfAborted();
       if (++yields === abortAt) signal.abort(new Error("cancelled build"));

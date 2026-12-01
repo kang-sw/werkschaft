@@ -232,5 +232,6 @@ func (s *CompanionPackStore) observeCompanionStudioTarget(opts wsconfig.Options,
 		return err
 	}
 	s.active.Store(snapshot.replace(next))
+	s.fsop("publish") // trace-only seam, not a file operation: lets tests act between publish and the caller's reload
 	return nil
 }

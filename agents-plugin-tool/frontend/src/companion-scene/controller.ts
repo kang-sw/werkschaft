@@ -7,7 +7,7 @@ import * as geom from "./geom.ts";
 import * as sky from "./sky.ts";
 import * as particles from "./particles.ts";
 import * as tod from "./tod.ts";
-import { createResources, disposeObject, yieldBuild } from "./resources.ts";
+import { createResources, sceneResources, disposeObject, yieldBuild } from "./resources.ts";
 
 declare global {
   interface Window { __wsCompanionSceneDebug?: { stylize?: number; tod?: string; timeOverride?: number } }
@@ -28,7 +28,7 @@ export function mount(opts: Options, initial: Initial): Handle {
     get quality() { return engine.quality; }, get hdr() { return engine.hdr; },
     reflectionSize: (w, h, q = engine.quality) => reflectionSize(w, h, q),
     createRenderTarget: engine.createRenderTarget, releaseRenderTarget: engine.releaseRenderTarget,
-    renderTo: engine.renderTo, createResources, disposeObject, yieldBuild,
+    renderTo: engine.renderTo, createResources, sceneResources, disposeObject, yieldBuild,
   };
   let sceneId = initial.scene, mode = isTod(initial.tod) ? initial.tod : "auto";
   let scene: SceneInstance | null = null, fx: ReturnType<typeof particles.createParticles> | null = null;

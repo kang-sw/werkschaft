@@ -1,7 +1,6 @@
 import type { SceneContext, SceneInstance } from "../types.ts";
 import type { TodPresets } from "../tod.ts";
 import type { Vector3 } from "../three-types.ts";
-import { sceneResources } from "./allocations.ts";
 import { createShaders } from "./shaders.ts";
 import { makeTerrain, buildTerrainGeometry, ROCK } from "./terrain.ts";
 import { createScenery } from "./scenery.ts";
@@ -9,7 +8,7 @@ import { createWater } from "./water.ts";
 
 export async function createScene({ THREE: runtime, engineApi, signal, quality }: SceneContext): Promise<SceneInstance> {
   signal.throwIfAborted();
-  const resources = sceneResources(runtime, engineApi), { THREE } = resources;
+  const resources = engineApi.sceneResources(runtime), { THREE } = resources;
   const scene = new THREE.Scene();
   scene.name = "moraine";
   let water: ReturnType<typeof createWater> | undefined;
