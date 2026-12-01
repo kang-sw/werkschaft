@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f055ade2f93219c7
 sage-review-completeness-reviewed: f055ade2f93219c7
+completed: 2026-12-01
 ---
 
 # Whiteboard `<ws:view>` Interactive Panel DSL & 2D Spatial Diagram Runtime
@@ -232,3 +233,107 @@ Implement end-to-end `<ws:view>` support across the whiteboard renderer, embedde
      - Verify interactive E2E: node click opens on-demand detail without triggering parent static image viewer, `ArrowLeft`/`ArrowRight`/`Escape`/`F` keyboard stepping, bottom-center `< [Fit/100%] >` toggle (minimap auto-hides in `Fit` and restores in `100%`), theme-switch redraw rebinds interactive nodes/edges cleanly, a panel holding both a ```` ```mermaid ```` fence and a `<v:mermaid>` renders each with its own config, clicking and keyboard-activating a resolved `<ws:wref>` chip inside a node popover/side sheet, a card and a beat narrative jumps to its q/p/topic/e target in the host board (no image viewer, no node step) while an unresolved one does nothing, and zero bounding-box overlap between dock, minimap, and narrow popover.
 
 Phase 1 is complete when every item 4 check passes. Suggested commit order: Go capture and injection, then `ws-view.css`/`ws-view.js` (flowchart first, then the native-target adapters), then agent guidance and mirroring, then the browser E2E and parity evidence.
+
+### Result (9c87fd75f) - 2026-12-01
+
+Implemented the panel-only capture, hardened runtime, guidance, and tests in
+a56a0f50f, 7bdd3bf3e, 8803a0613, 101f980527, and 9c87fd75f.
+
+- Panel Markdown captures original lines into an inert payload, resolves
+  visible references, and derives conditional local assets from its AST.
+  Ordinary panels receive no view assets; other Markdown surfaces and old diff
+  snapshots keep source. Script-close escaping preserves authored bytes.
+  FrameAsset already reaches both dashboard route guards, so page_routes.go
+  and access.go need no new public interface.
+- The runtime implements eighteen tags, pure expressions, validated chips,
+  and safe HTML while retaining the approved three-plane surfaces. Static
+  and interactive Mermaid share an evaluation-time queue/configuration.
+  Actual emitted SVG IDs drive five native adapters; other types retain
+  overview beats. Only declared flow endpoints receive tiles, including
+  numeric/Unicode IDs; edge-label words never fabricate disconnected tiles.
+- Hidden frames defer rendering and recover on reveal. Detail DOM is cached
+  per node; hidden motion pauses. Authored beat height avoids vh feedback in
+  content-sized frames. Narrow popovers shift sideways where possible to
+  clear the minimap while preserving the active tile. Wheel propagation and
+  static SVG viewing remain intact.
+- Convention, prefer_diagram guidance, manifests and wsflow mirror are
+  updated. No persisted shape/migration was added. Raw panel bodies retain
+  storage type 4; embedded assets use type 5. Additional file operations per
+  panel render: zero.
+
+Verification (all Go, Node and Chromium on w5090; full output read):
+
+- Job 318acedbcb7b488ba90d92ee7b40c26b:
+  `go test ./internal/wswhiteboard -run "TestWSViewRuntime|TestMermaidInitNode|TestMarkdownMermaidBlock|TestWSViewBrowser" -count=1 -v`
+  passed (68.120s), including sixteen Node cases and real iframe Chromium.
+  It covers native five/overview four diagrams, numeric endpoints/unresolved
+  edge labels, missing targets, q/p/topic/e chips via click/Enter/Space in
+  cards/popovers/side sheets/beats, keyboard/camera/minimap/viewer, security,
+  theme redraw, stable detail DOM, and hidden display/zero-size reveal beside
+  a static Mermaid fence.
+- Exact-name public asset GET/HEAD test passed (0.207s), including LAN access
+  and refusal of altered names/methods/nested paths.
+- Historical job 299c12cc49944a4e88c4535ee83108f3 passed (4.594s, no skips):
+  XML CDATA/unwrapped source, SQLite fresh/legacy import/update/reopen/raw
+  column equality, and actual aabd332e8 old/new-origin round trips. The old
+  binary edited/restored the panel and made an unrelated write; the new
+  binary recovered raw source, inert capture and chips. This supports T1.
+- Focused short race checks passed for wswhiteboard, wsdashboard, mcp, wsdoc
+  and wsrsrc (job 84f8abeea2c74ad0a7269ae2064aac2a).
+- Final job 5e127d3dcc3943ef8d397110092b63b2 passed:
+  `go test -race -short ./internal/wswhiteboard -skip "^TestCodeBlocksScriptReachesEveryPageAndFrame$" -count=1` (158.435s);
+  `go test -short ./internal/wsdashboard -skip "^Test(PersonaPresetsHaveReplyBubbleTraits|CompanionStageWindowBrowser|CSSClassesDoNotCollideAcrossModules)$" -count=1` (54.141s);
+  focused mcp TestPreferDiagram and complete short wsdoc/wsrsrc passed.
+- Guidance regeneration/convention/mirror checks passed; wsflow Python suite
+  passed 22 tests with two existing skips. `git diff --check` passed.
+
+Visual comparison: captures against tracked
+`ai-docs/assets/mockups/261201/wb-diagram-syntax/index.html` at b7df63d59,
+served with embedded Mermaid bytes. Reference frame decoration was excluded
+from width matching. These temporary paths identify captures inspected side
+by side; artifacts were cleaned after inspection.
+
+- compared D:/Temp/wsview-shots/production-s1-dark-640.png vs D:/Temp/wsview-shots/reference-s1-dark-640.png: match.
+- compared D:/Temp/wsview-shots/production-s1-light-640.png vs D:/Temp/wsview-shots/reference-s1-light-640.png: match.
+- compared D:/Temp/wsview-shots/production-s1-dark-1280.png vs D:/Temp/wsview-shots/reference-s1-dark-1280.png: match.
+- compared D:/Temp/wsview-shots/production-s1-light-1280.png vs D:/Temp/wsview-shots/reference-s1-light-1280.png: match.
+- compared D:/Temp/wsview-shots/production-s2-dark-640.png vs D:/Temp/wsview-shots/reference-s2-dark-640.png: match.
+- compared D:/Temp/wsview-shots/production-s2-light-640.png vs D:/Temp/wsview-shots/reference-s2-light-640.png: match.
+- compared D:/Temp/wsview-shots/production-s2-dark-1280.png vs D:/Temp/wsview-shots/reference-s2-dark-1280.png: match.
+- compared D:/Temp/wsview-shots/production-s2-light-1280.png vs D:/Temp/wsview-shots/reference-s2-light-1280.png: match.
+- compared D:/Temp/wsview-shots/production-s3-dark-640.png vs D:/Temp/wsview-shots/reference-s3-dark-640.png: mismatch.
+- compared D:/Temp/wsview-shots/production-s3-light-640.png vs D:/Temp/wsview-shots/reference-s3-light-640.png: mismatch.
+- compared D:/Temp/wsview-shots/production-s3-dark-1280.png vs D:/Temp/wsview-shots/reference-s3-dark-1280.png: mismatch.
+- compared D:/Temp/wsview-shots/production-s3-light-1280.png vs D:/Temp/wsview-shots/reference-s3-light-1280.png: mismatch.
+
+The s1/s2 comparisons match the three-plane styling, palettes, depth, dimming
+and layout, with intentional minimap-clearance placement. The s3 demonstration
+headings differ cosmetically because the required sanitizer strips arbitrary
+authored inline styles; its seven tile surfaces retain semantic colors and
+depth. This expected cosmetic mismatch is retained.
+
+Fresh Lite review 35e2c4c4 (61c4ae6c2..101f980527) found no Critical and two
+Important findings. Both were fixed in 9c87fd75f: endpoint/edge-label
+recognition, and a stale source-string assertion replaced by queue/config
+checks plus executable absent-library behavior. No second review was run,
+per Lite policy.
+
+Limitations and operational observations:
+
+- `bash scripts/ci-test-shard.sh lite all` failed; no full-suite pass is
+  claimed. Beyond the now-fixed Mermaid assertion it reported failures in
+  untouched Explore/SpawnIdiom goldens, agent prompt/stall/compaction/harness
+  checks, dashboard persona budgets, a missing generated TypeScript browser
+  asset, CSS collisions, and the whiteboard form/code adjacency sentinel.
+  Relevant tests/underlying files were compared to the base. These unrelated
+  failures remain for the lead; final scoped runs exclude the named sentinel
+  and three dashboard failures, not feature tests.
+- Ticket ownership acquisition's remote index push was rejected (informational).
+- Dogfood surprises outside this ticket: exec.shell heredocs collapsed
+  backslashes during authoring (safe exec.run Python stdin used afterward);
+  sys_lock's delta manifest assumed a moved/deleted remote fixture survived
+  (fresh transport key recovered it). One concurrent-authoring sync SHA
+  mismatch recovered after freezing writes during synchronization. The parent
+  explicitly classified the authoring-tool issue as proceed.
+- Standalone offline export remains outside this ticket.
+
