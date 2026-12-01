@@ -139,7 +139,13 @@ func ValidateStoredTier(tier, harness string, value AgentTier) error {
 	if _, err := resolveSlotBackend(key, value.Backend, value.Model); err != nil {
 		return err
 	}
-	return ValidateTierProvider(key, value.Provider)
+	providerHarness := key
+	// Legacy tiers and default aliases name their backend in the raw leaf;
+	// they are not a harness-local bucket.
+	if key == "default" || key == "pi" {
+		providerHarness = value.Backend
+	}
+	return ValidateTierProvider(providerHarness, value.Provider)
 }
 
 // CheckStoredOverrides runs registered cross-key checks after the batch has

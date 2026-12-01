@@ -34,43 +34,68 @@ var absoluteMachinePath = regexp.MustCompile(`(?i)(^|[\s"'=])(?:[a-z]:[\\/]|\\\\
 // portableJSON rejects nested credential-shaped data and machine paths, including
 // JSON encoded inside an ordinary string override. It never returns input text.
 func portableJSON(raw json.RawMessage) bool {
-	var value any
-	if json.Unmarshal(raw, &value) != nil {
+	return portableJSONDepth(raw, 0)
+}
+
+func portableJSONDepth(raw json.RawMessage, depth int) bool {
+	if depth > 64 {
 		return false
 	}
-	var walk func(any, int) bool
-	walk = func(v any, depth int) bool {
-		if depth > 64 {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var walk func(int) bool
+	walk = func(level int) bool {
+		if level > 64 {
 			return false
 		}
-		switch v := v.(type) {
-		case map[string]any:
-			for key, child := range v {
-				if sensitiveMember.MatchString(key) || !walk(child, depth+1) {
-					return false
+		token, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		switch token := token.(type) {
+		case json.Delim:
+			switch token {
+			case '{':
+				seen := map[string]bool{}
+				for dec.More() {
+					field, err := dec.Token()
+					if err != nil {
+						return false
+					}
+					key, ok := field.(string)
+					if !ok || seen[key] || sensitiveMember.MatchString(key) || strings.EqualFold(key, "token") {
+						return false
+					}
+					seen[key] = true
+					if !walk(level + 1) {
+						return false
+					}
 				}
-			}
-		case []any:
-			for _, child := range v {
-				if !walk(child, depth+1) {
-					return false
+				close, err := dec.Token()
+				return err == nil && close == json.Delim('}')
+			case '[':
+				for dec.More() {
+					if !walk(level + 1) {
+						return false
+					}
 				}
-			}
-		case string:
-			if strings.HasPrefix(v, "/") || strings.HasPrefix(v, "\\") || absoluteMachinePath.MatchString(v) {
+				close, err := dec.Token()
+				return err == nil && close == json.Delim(']')
+			default:
 				return false
 			}
-			trimmed := strings.TrimSpace(v)
-			if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-				var nested any
-				if json.Unmarshal([]byte(trimmed), &nested) == nil && !walk(nested, depth+1) {
-					return false
-				}
+		case string:
+			if strings.HasPrefix(token, "/") || strings.HasPrefix(token, "\\") || absoluteMachinePath.MatchString(token) {
+				return false
+			}
+			trimmed := strings.TrimSpace(token)
+			if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && json.Valid([]byte(trimmed)) {
+				return portableJSONDepth([]byte(trimmed), level+1)
 			}
 		}
 		return true
 	}
-	return walk(value, 0)
+	return walk(depth) && func() bool { _, err := dec.Token(); return err == io.EOF }()
 }
 
 func transferDecode(raw json.RawMessage, value any) error {
@@ -139,7 +164,7 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 			}
 			for _, harness := range harnesses {
 				storedKey := rule.StoreKey(harness)
-				if value, ok := cfg.Overrides[storedKey]; ok {
+				if value, ok := cfg.Overrides[storedKey]; ok && !known[storedKey] {
 					selectors := map[string]string{}
 					if harness != "" {
 						selectors["harness"] = harness
@@ -357,7 +382,7 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 		switch {
 		case disposition == "excluded":
 			row.Status = "excluded"
-		case disposition != "portable":
+		case disposition != "portable" || !c.transferRegistered(r.Key):
 			row.Status = "unknown_key"
 		case !portableJSON(r.Value):
 			row.Status = "unsafe_value"
@@ -414,7 +439,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 	return json.Unmarshal(a, &av) == nil && json.Unmarshal(b, &bv) == nil && reflect.DeepEqual(av, bv)
 }
 
-func selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
+func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
 	records := map[string]TransferRecord{}
 	for _, r := range bundle.Records {
 		records[r.ID] = r
@@ -477,7 +502,7 @@ func (c *Catalog) ExportTransfer(opts wsconfig.Options, selection []string) ([]b
 }
 
 func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bundle TransferBundle, selection []string, revision string) (string, error) {
-	selected, err := selectedTransfer(bundle, selection)
+	selected, err := c.selectedTransfer(bundle, selection)
 	if err != nil {
 		return "", err
 	}
@@ -486,6 +511,7 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 	}
 	return wsconfig.UpdateStoredConfigIf(opts, scope, revision, func(current *wsconfig.Config) error {
 		prepared := make([]Mutation, 0, len(selected))
+		destinations := map[string]json.RawMessage{}
 		records := make([]TransferRecord, 0, len(selected))
 		for _, original := range selected {
 			r, _ := transferCandidate(original, scope)
@@ -503,6 +529,14 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 					}
 				}
 			}
+			destination := m.StoredKey
+			if r.Key == "agents.tier" || r.Key == "agents.model_aliases" {
+				destination += ":" + r.Selectors["tier"] + ":" + r.Selectors["harness"]
+			}
+			if prior, ok := destinations[destination]; ok && !jsonEqual(prior, r.Value) {
+				return errors.New("conflicting_sources")
+			}
+			destinations[destination] = r.Value
 			prepared = append(prepared, m)
 			records = append(records, r)
 		}
@@ -568,4 +602,12 @@ func (c *Catalog) TransferSourceRows(bundle TransferBundle) TransferPreview {
 		preview.Rows = append(preview.Rows, row)
 	}
 	return preview
+}
+
+func (c *Catalog) transferRegistered(key string) bool {
+	if key == "agents.tier" || key == "agents.model_aliases" {
+		return true
+	}
+	_, ok := c.rule(key)
+	return ok && !strings.HasSuffix(key, ".*")
 }

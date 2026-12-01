@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
@@ -235,5 +237,68 @@ func TestTransferConflictsAndBareStrip(t *testing.T) {
 	cfg, _, _ := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
 	if bytes.Contains(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting], []byte("bare")) || !bytes.Contains(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting], []byte("codex.*")) {
 		t.Fatal("bare strip lost routing")
+	}
+}
+
+func TestTransferNestedRedactionScansDuplicateMembers(t *testing.T) {
+	for _, raw := range []string{
+		`{"safe":{"api_key":"hidden"},"safe":"visible"}`,
+		`{"token":"hidden"}`,
+		`"{\"token\":\"hidden\"}"`,
+		`{"model":"m","model":"n"}`,
+		`"C:\\Users\\person\\secret"`,
+		`"run from /Users/person/private"`,
+	} {
+		if portableJSON(json.RawMessage(raw)) {
+			t.Errorf("unsafe nested input accepted: %s", raw)
+		}
+	}
+}
+
+func TestTransferFileOperationMeasurements(t *testing.T) {
+	c := transferCatalog(t)
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject} {
+		saveTransferConfig(t, opts, scope, wsconfig.Config{Overrides: map[string]string{"workflow.lang": "en"}})
+	}
+	bundle, _ := c.StoredTransfer(opts)
+	var selected []string
+	for _, r := range bundle.Records {
+		if r.Scope == wsconfig.ScopeGlobal {
+			selected = append(selected, r.ID)
+		}
+	}
+	measure := func(name string, action func() error) {
+		t.Helper()
+		before := wsstate.FileIOCounters()
+		start := time.Now()
+		if err := action(); err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(start)
+		after := wsstate.FileIOCounters()
+		delta := map[string]int64{}
+		for key, value := range after {
+			if strings.HasPrefix(key, "file_io_") && !strings.HasPrefix(key, "file_io_site:") && value != before[key] {
+				delta[key] = value - before[key]
+			}
+		}
+		t.Logf("%s: %v wrapper operations, %s (macOS; flock internal syscalls excluded)", name, delta, elapsed)
+	}
+	measure("export", func() error { _, err := c.ExportTransfer(opts, selected); return err })
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject} {
+		record := transferRecord(wsconfig.ScopeGlobal, "workflow.lang", `"ko"`, nil)
+		input := TransferBundle{Records: []TransferRecord{record}}
+		var preview TransferPreview
+		measure("preview/"+string(scope), func() error { var err error; preview, err = c.PreviewTransfer(opts, scope, input); return err })
+		measure("apply/"+string(scope), func() error {
+			_, err := c.ApplyTransfer(opts, scope, input, []string{record.ID}, preview.Revision)
+			return err
+		})
+		preview, _ = c.PreviewTransfer(opts, scope, input)
+		measure("noop/"+string(scope), func() error {
+			_, err := c.ApplyTransfer(opts, scope, input, []string{record.ID}, preview.Revision)
+			return err
+		})
 	}
 }
