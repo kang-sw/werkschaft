@@ -8,6 +8,7 @@ related:
   261130-refactor-drop-ws-plugin-unify-wsflow: coordinates
 sage-review-design-reviewed: b0e3243947ec287f
 sage-review-completeness-reviewed: b0e3243947ec287f
+completed: 2026-12-01
 ---
 
 # Unified whiteboard and conversation references
@@ -348,6 +349,24 @@ text projections. Use the selected visual variant for board chips in both themes
 Preserve retained source and verify T1 round trips. This slice owns board
 behavior; conversation integration depends on its shared contract.
 
+### Result (c638c2dab) - 2026-12-01
+
+Implemented the shared parser/resolver and immutable loaded-board lookup in
+`wref.go`, with canonical/custom labels for all four kinds, normalized aliases,
+safe invalid/missing labels, complete-token streaming, literal code boundaries,
+and generated-chip trust. Board titles, logs, every item field, picked options,
+Markdown/raw HTML panels and text projections share this contract. Authored
+braces are literal; attributed system producer forms resolve without changing
+stored text or matchers. Query discovery/stream/current/item summaries now use
+loaded-board resolution; direct entry/panel retrieval preserves exact payloads.
+
+Verification: final-tree acceptance A below covers grammar, commands, every
+board pipeline, hostile input, all literal boundaries (including nested and
+self-closing nonvoid HTML), plain/system projections, browser appearance and
+actual historical board round trips. The focused review contracts also passed
+on w5090 (`exec_squire-murmuring-outsmart`, 0.051s board / 0.079s dashboard).
+T1 and zero-I/O evidence are recorded with the final acceptance below.
+
 ### Phase 2: Conversation, previews and navigation integration
 
 Depends on Phase 1. Supply loaded-board context to ordinary streaming and
@@ -358,6 +377,31 @@ Preserve generated chip attributes in previews without widening HTML trust.
 Extend doc-frame fragment forwarding for topic/eN. Keep composer mentions
 working unchanged. Verify every target from each surface in the matrix below,
 including closed-topic reveal, lazy topic mounting and session isolation.
+
+### Result (c638c2dab) - 2026-12-01
+
+Integrated loaded-board resolution into live/committed/segmented replies,
+logs, recaps, update cards, previews, board-less rendering, and local cache
+dependency fingerprints. Nested raw-HTML previews preserve shared reference
+markers through HTML collapse and existing sanitization. Iframe forwarding
+supports item/check, panel, entry and encoded-topic anchors with existing
+origin/frame validation. Composer mention metadata/capsules remain covered.
+
+The iframe timeout was a fixture lifecycle error: diagnostics observed a
+connected zero-height placeholder, open details and visible ancestry, with no
+console/page errors. The framed fixture had never received the real shell's
+first shown message, so mounting correctly stayed staged. Its parent now sends
+that handshake. The browser matrix reaches all five production surfaces and
+open/closed/lazy targets. The expanded visual gate exposed generic update-card
+anchor styles overriding chip color/weight; six generic anchor rules now
+exclude the exact wbref class. The theme comparison waits for the existing
+130ms transition to settle.
+
+Verification: final acceptance A covers all 180 exact production activations,
+missing/session/code/provenance guards, retained-ring compatibility, cache
+refresh/isolation, and composer/Node/browser contracts. Side-by-side visual
+comparison evidence below covers all five contexts in both themes, focus/hover
+and the policy-header contrast override.
 
 ### Phase 3: Shipped syntax guidance and final acceptance
 
@@ -373,6 +417,175 @@ fixtures; avoid brace deprecation notices. Run wsflow mirroring/product-mode
 checks and complete the cross-surface regression matrix. Record actual
 commands, results, compatibility coordinates and file-operation measurements
 in Result before completion.
+
+### Result (c638c2dab) - 2026-12-01
+
+Shipped guidance and MCP recap fixtures landed in `e2af2f7e2`. The canonical
+whiteboard resource teaches only ws:wref, including all kinds, paired labels,
+normalization, muted fallback and literal examples. Generated wsflow resources
+and manifests match byte-for-byte. The shipped-tree audit found no additional
+authored-brace teaching to change; real template placeholders and composer
+mention metadata remain intact. Resource guards cover both products and
+namespaces; MCP fixtures cover agent/panel summaries and literal braces.
+
+Independent full-branch lite review read
+`74725cc11..cc13e9d7e`. Its complete artifact is
+`C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@439570fb/review-paths/5bc5bed2-01-findings.md`.
+There were no Critical findings and three Important findings: missing real
+query-summary projection, references swallowed by enclosing preview HTML, and
+self-closing literal HTML openings. All three were fixed with regressions in
+`c638c2dab`; focused checks passed. The one-pass lite allocation requires no
+second review. No introduced review finding remains unresolved.
+
+#### Fresh final-tree acceptance
+
+All runtime verification ran on w5090 against `c638c2dab`, never on Windows.
+Each group used `bash D:/sys_lock.sh remote w5090 run <label> 25 --sync`
+with worktree `D:/Workspace/Repos/.ws-worktrees/devenv/chowder-pectin-wince`,
+then `-- '<remote command>'`. PATH prepended `$HOME/.local/node/bin` and
+`$HOME/sdk/go/bin`. A additionally exported:
+
+```sh
+WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright
+PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright
+WS_WREF_ARTIFACTS=$PWD/wref-artifacts
+WS_WREF_COMPAT_SOURCE=/storage/sys-lock/src/bb2cab0bf0056efcfcbfcb52
+```
+
+A (`wref-final-core`, `exec_limpness-covenant-drab`) ran from
+`agents-plugin-tool`, chained with `&&`:
+
+```sh
+go vet ./internal/wsxmlcmd ./internal/wswhiteboard ./internal/wsdashboard ./internal/mcp ./internal/wsdoc ./internal/wsi18n ./internal/wsrsrc
+go test ./internal/wsxmlcmd ./internal/wswhiteboard -skip "^(TestCodeBlocksScriptReachesEveryPageAndFrame|TestPillGrowBrowser)$" -count=1
+go test -short ./internal/wsdashboard -skip "^TestCSSClassesDoNotCollideAcrossModules$" -count=1
+go test ./internal/wsdashboard -run "^TestWref" -count=1 -v
+go test ./internal/wsdashboard -run "Test(ConversationBadgeNavigationNode|SplitReply|InlineCapsules|ComposerInline|OutboxBubble|ComposerOutbox|MessageCarriesMentions|MessageEntryMentions|FrameInlineClient)" -count=1 -v
+go test -tags heavy ./internal/wsdashboard -run "^Test(InlineCapsulesBehavior|ComposerInlineWireAndHelpers)$" -count=1 -v
+```
+
+A result: PASS, exit zero; all 10,583 output bytes read. XML 40.571s, board 221.234s, dashboard short 51.322s, Wref 74.293s (browser 73.66s), selected Node/browser 7.053s, heavy contracts 0.177s.
+
+B (`wref-final-resources`, `exec_sagging-unluckily-agreed`) first ran
+`python3 agents-plugin-tool/scripts/generate-package-assets.py` from the root,
+then, from `agents-plugin-tool`, chained:
+
+```sh
+go test ./internal/mcp -skip "^Test(ClaudeSpawnIdiomRendersAtEverySite|SpawnIdiomSitesListIsComplete)$" -count=1
+go test ./internal/wsdoc ./internal/wsi18n ./internal/wsrsrc -count=1
+```
+
+It then ran `python3 -m unittest discover agents-plugin-wsflow/tests` from the
+root. B result: PASS, exit zero; all 710 output bytes read. MCP 321.634s, wsdoc 5.429s, wsi18n 6.965s, wsrsrc 1.199s; wsflow Python 22 tests in 4.351s, two skips. Regenerating embedded inputs is the
+documented source-test prerequisite in `ws-mcp.md`; stale warm-checkout assets
+had caused two settings-catalog failures, which passed with fresh generation.
+They are environment failures, not baseline exclusions.
+
+C (`wref-final-css`, `exec_calamity-daytime-varmint`) ran
+`go test ./internal/wsdashboard -run '^TestCSSClassesDoNotCollideAcrossModules$' -count=1`.
+C result: exit one with exactly the five documented baseline collisions below, zero new wbref collisions; all 1,887 final CSS output bytes read. The prior actual old/current comparison
+(`exec_dwelling-mud-custody`, all output read) reported exactly the same five
+baseline names: `bot-btn`, `btn`, `gear`, `rfoot`, `shell-bottom`, with zero new
+wbref collisions. The earlier introduced active-modifier collision is fixed.
+
+D (`wref-final-generated`, `exec_math-overstay-discard`) ran after B:
+
+```sh
+python3 agents-plugin-tool/scripts/generate-package-assets.py --check
+cd agents-plugin-tool
+go vet ./internal/wsxmlcmd ./internal/wswhiteboard ./internal/wsdashboard ./internal/mcp ./internal/wsdoc ./internal/wsi18n ./internal/wsrsrc
+```
+
+The generator check and vet were chained with `&&`. D result: PASS, exit zero;
+all 363 output bytes read. This verifies the fresh generated package inputs.
+
+Baseline classification: two existing board failures were previously reproduced
+at the base and remain excluded: asset-adjacency expectations in
+`TestCodeBlocksScriptReachesEveryPageAndFrame`, and removed pill wrappers in
+`TestPillGrowBrowser`. The existing iframe-anchor test's topic expectation was
+updated for this ticket's intentional e/topic support; it passes with metadata
+and modifier-key guards. Unfiltered MCP initially exposed two stale-asset
+settings failures plus `TestClaudeSpawnIdiomRendersAtEverySite` and
+`TestSpawnIdiomSitesListIsComplete`. An exact `74725cc11` archive on w5090,
+with embedded assets regenerated, passed both settings tests and reproduced
+only those two unrelated explore/spawn-guidance failures
+(`exec_amiss-salaried-trailside`, all 5,784 bytes read). Their source/guidance
+is untouched. Final B excludes only those two tests; unrelated code is unchanged.
+
+Matrix coverage (A/B are the fresh groups above):
+
+| Matrix row | Evidence |
+|---|---|
+| Grammar/resolver | A board `TestWrefGrammarAndResolution` |
+| Literal/streaming boundaries | A board literal/nested/incomplete/large/entity tests; dashboard reply modes |
+| Command parsing | A XML `TestWrefBodiesPreserveForeignNamespaceAndBoundaries`; board command pass-through |
+| Board rendering | A every-pipeline, board-fields/retained-entry and picked-chip tests |
+| Sanitizers | A render-boundaries/trust and encoded-forgery tests; dashboard preview/trust plus nested HTML |
+| Text consumers | A real query-summary projection and canonical/custom text tests; B MCP authored-reference restore fixtures |
+| System events | A historical/missing and text/system projection; dashboard provenance |
+| Board-less RenderText | A dashboard reply-mode no-board cases, both raw/escaped |
+| Conversation | A reply modes/segments, logs/recaps/preview and nested HTML |
+| Cache | A board folded-history dependencies; dashboard refresh/isolation |
+| Compatibility | A actual old/new board and conversation historical tests, both writer directions |
+| Browser jumps | A 180 exact-target activations across 3 modes, 5 surfaces, 4 kinds, 3 inputs |
+| Appearance | A board dark/light appearance; five production-context style/focus/hover checks |
+| Chromium mockup parity | A captures plus manual side-by-side comparison below |
+| Composer boundary | A selected composer/capsule/outbox/mention/browser/Node and two heavy contracts |
+| Performance | A loaded-board render/update wrapper delta zero; dependency-local cache tests; source audit |
+
+T1 evidence: actual old source is `aabd332e8`, not an emulated parser. Both
+old-write and new-write paths exercise old parse/store/load/render, an unrelated
+old write, and new reopen. Exact item JSON/log/panel source and retained reply
+source survive; chips recover and authored braces remain literal. Old and new
+board writers retain JSON strings and separate panel text
+(`board_db_write.go:155-178,270-294`); readers restore it at
+`board_db_import.go:177-208`. Ring writers marshal retained entries at
+`wslive/ring_store.go:705,998`, and segment readers unmarshal at `:479`;
+public `ReadRingPage` is `ring.go:218`. These storage paths and system-event
+producers/matchers are unchanged by this branch.
+New display-only paths are `wref.go:39,201,233,394,450,541`,
+`store.go:401,406`, and real query summary routing in `query_entries.go:449`.
+No schema, protocol, argument or version fence changed; no reference DB exists.
+
+Performance: loaded board + chat reference render/update measured 3133 before and 3133 after, delta zero. Counters cover project wrappers, not raw OS or
+third-party calls; source inspection supplements them. Lookup, parsing,
+projection and dependency collection use only already-loaded memory and invoke
+no filesystem or subprocess operations. No new polling, idle frames, or broad
+DOM replacement was added. Runtime was remote per V3 policy; no Windows AV
+latency claim is made.
+
+Visual evidence: A fetched `wref-artifacts` into
+`C:/Users/user/AppData/Local/Temp/wref-final`. The linked approved reference is
+`ai-docs/assets/mockups/261201/wb-wref-chips/index.html`, Variant A. Its actual
+Chromium render was captured, rather than recreating a CSS-only reference.
+For both `dark` and `light`, manual comparison used these production/reference
+capture pairs under that directory:
+
+| Context | Production capture | Approved mockup capture |
+|---|---|---|
+| 1 | `production-{theme}-1-topic-question.png` | `mockup-{theme}-context-1.png` |
+| 2 | `production-{theme}-2-panel-options.png` | `mockup-{theme}-context-2.png` |
+| 3 | `production-{theme}-3-lead-chat.png` | `mockup-{theme}-context-3.png` |
+| 4 | `production-{theme}-4-update-card.png` | `mockup-{theme}-context-4.png` |
+| 5 | `production-{theme}-5-edge-cases.png` | `mockup-{theme}-context-5.png` |
+
+Compared all ten production captures in the table vs their corresponding approved mockup captures: match. Also compared `comparison-dark.jpg` and `comparison-light.jpg` vs the linked Variant A reference: match. The comparison covers the chip treatment within each
+real context: borderless tonal fill, semantic accents/icons, typography,
+ellipsis, muted missing labels, code/brace adjacency, visible keyboard focus,
+hover lift and the high-contrast policy-header override. Fixture prose, target
+numbers and container dimensions differ. Computed-style checks independently
+assert all kinds in both themes and each production context; focus/hover
+captures and `visual-evidence.json` supplement manual comparison.
+
+Local final checks: `git diff --check 74725cc11` passed; UTF-8/LF/no-NUL scan
+passed all 57 changed text files; no Co-Authored-By trailer exists in the branch.
+Canonical/generated whiteboard guidance and manifests compare byte-identical.
+Final cleanup: removed `D:/Temp/wref-board-matches.txt`, `D:/Temp/wref-compat/`
+and `D:/Temp/wref-phase2/`, plus the owned stale `wref-base-check/`,
+`wref-format/` and `wref-visual/` directories under the local temp directory.
+Only the small final visual gate evidence is retained there (2.32 MB);
+the phase-result scratch file is removed after recording.
+The worktree and branch are retained for the lead; no merge, push or release.
 
 ## Verification matrix
 
@@ -565,3 +778,8 @@ guidance, generated mirrors and MCP fixtures remain unchanged. Independent
 review, the remaining browser cross product, fresh final-tree acceptance,
 phase Results, ticket closure, and final temporary-artifact cleanup remain
 pending. No phase is claimed complete by this checkpoint.
+
+
+## Resolution (2026-12-01)
+
+All three phases are complete. Fresh w5090 acceptance, actual historical T1 round trips, zero file-operation delta, 180 browser activations, all ten Variant A comparisons, shipped mirrors and independent lite-review fixes are recorded in the phase Results. The five CSS collisions and two excluded tests each in board and MCP are documented pre-existing baselines; no introduced finding remains. Ticket verification passed with a Sage freshness warning, explicitly accepted: comparison to the approved base confirms Decisions, Constraints, phase plans and the verification matrix are unchanged; only implementation Results/checkpoints were added. The clean implementation branch and worktree remain retained for the lead without merge, push or release.
