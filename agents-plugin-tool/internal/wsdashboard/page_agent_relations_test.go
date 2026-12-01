@@ -65,6 +65,24 @@ func TestBoardAgentBindingUsesOnlyResidentSnapshots(t *testing.T) {
 	}
 }
 
+func TestBoardAgentSourcesBoundBeforeFirstPage(t *testing.T) {
+	var source *relationPageFake
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		source = &relationPageFake{pageFake: o.Sessions.(*pageFake), status: "running"}
+		o.Sessions = source
+	})
+	source.badgeMu.Lock()
+	snapshot := source.snapshot
+	source.badgeMu.Unlock()
+	if snapshot == nil {
+		t.Fatal("direct history requests have no badge sources before the first page")
+	}
+	f.d.snapshots.SetLive(f.d.dir, "owner", wslive.Snapshot{Agents: []wslive.Agent{{ReplyID: "related", Status: "running"}}})
+	if snap := snapshot("owner"); snap == nil || len(snap.Agents) != 1 {
+		t.Fatal("startup binding lost resident snapshot evidence")
+	}
+}
+
 func TestBoardAgentLiveRenderInvalidation(t *testing.T) {
 	var source *relationPageFake
 	f := startPageFixture(t, func(o *DaemonOptions) {

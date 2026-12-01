@@ -7,16 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 type boardAgentSources struct {
-	records AgentRecordReader
-	lineage interface {
-		Lineage(string) (wsagent.State, error)
-	}
+	records  AgentRecordReader
 	snapshot func(string) *wslive.Snapshot
 }
 
@@ -25,9 +21,6 @@ type boardAgentSources struct {
 func (src *DashboardSessionSource) SetBoardAgentSources(host any, snapshot func(string) *wslive.Snapshot) {
 	sources := boardAgentSources{snapshot: snapshot}
 	sources.records, _ = host.(AgentRecordReader)
-	sources.lineage, _ = host.(interface {
-		Lineage(string) (wsagent.State, error)
-	})
 	src.boards.mu.Lock()
 	src.boards.agentSources = sources
 	src.boards.mu.Unlock()
@@ -51,17 +44,14 @@ func (r *dashboardBoardAgents) AgentStatus(id string) (wswhiteboard.AgentBadge, 
 		return badge, true
 	}
 	b := wswhiteboard.AgentBadge{ReplyID: id, Status: "unknown"}
+	// Lineage projects even open records through closedState; only resident
+	// record stamps prove closure here.
 	if r.sources.records != nil {
 		if rec, ok := r.sources.records.RecordByReplyID(id); ok {
 			b.Label, b.Model, b.Tier = rec.Label, rec.Model, rec.Tier
 			if rec.ClosedAt != "" || rec.HandedOffAt != "" {
 				b.Status = "closed"
 			}
-		}
-	}
-	if r.sources.lineage != nil && b.Status != "closed" {
-		if st, err := r.sources.lineage.Lineage(id); err == nil && wsagent.AgentStatus(st) == wsagent.AgentClosed {
-			b.Status = "closed"
 		}
 	}
 	if b.Status != "closed" && r.sources.snapshot != nil {

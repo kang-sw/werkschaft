@@ -16,7 +16,6 @@ import (
 
 type badgeAgentHost struct {
 	records map[string]wsagent.Record
-	states  map[string]wsagent.State
 }
 
 func (h *badgeAgentHost) RecordByReplyID(id string) (wsagent.Record, bool) {
@@ -24,14 +23,19 @@ func (h *badgeAgentHost) RecordByReplyID(id string) (wsagent.Record, bool) {
 	return r, ok
 }
 func (h *badgeAgentHost) Lineage(id string) (wsagent.State, error) {
-	if st, ok := h.states[id]; ok {
-		return st, nil
+	if rec, ok := h.records[id]; ok {
+		// Runner.Lineage projects identity through closedState even when the
+		// record is open. Only the persisted closure fields prove closure.
+		return wsagent.State{ID: id, Status: wsagent.StatusClosed, ClosedAt: rec.ClosedAt, HandedOffAt: rec.HandedOffAt}, nil
 	}
 	return wsagent.State{}, errors.New("not found")
 }
 
 func TestDashboardAgentBadgeProjection(t *testing.T) {
-	host := &badgeAgentHost{records: map[string]wsagent.Record{"child": {Label: "worker", Model: "record-model", Tier: "large"}}, states: map[string]wsagent.State{}}
+	host := &badgeAgentHost{records: map[string]wsagent.Record{"child": {Label: "worker", Model: "record-model", Tier: "large"}}}
+	if st, err := host.Lineage("child"); err != nil || st.Status != wsagent.StatusClosed || st.ClosedAt != "" {
+		t.Fatal("test host must match the runner's identity-only Lineage contract")
+	}
 	snap := &wslive.Snapshot{Agents: []wslive.Agent{{ID: "pi:child", Status: "running", Label: "reviewer", Model: "live-model", Alive: true}}}
 	src := &DashboardSessionSource{}
 	src.SetBoardAgentSources(host, func(id string) *wslive.Snapshot {
@@ -62,12 +66,11 @@ func TestDashboardAgentBadgeProjection(t *testing.T) {
 	if b := project(); b.Status != "closed" || b.Alive || b.Holding || b.Label != "retained" {
 		t.Fatalf("closure precedence: %+v", b)
 	}
-	host.records["child"] = wsagent.Record{Label: "retained"}
-	host.states["child"] = wsagent.State{Status: wsagent.StatusHandedOff}
+	host.records["child"] = wsagent.Record{Label: "retained", HandedOffAt: "2026-12-01T00:00:00Z"}
 	if b := project(); b.Status != "closed" {
-		t.Fatalf("lineage closure: %+v", b)
+		t.Fatalf("handoff closure: %+v", b)
 	}
-	delete(host.states, "child")
+	host.records["child"] = wsagent.Record{Label: "retained"}
 	snap.Agents = nil
 	if b := project(); b.StateLabel() != "unavailable" || b.Label != "retained" {
 		t.Fatalf("missing snapshot: %+v", b)
