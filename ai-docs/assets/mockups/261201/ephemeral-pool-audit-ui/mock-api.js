@@ -5,18 +5,21 @@
   //   GET /api/ephemeral/calls
   //   GET /api/ephemeral/calls/<id>
   //   /rail/events (event: "ephemeral-calls")
-  var CAPACITY = 12;
+  var CAPACITY = 16;
   var now = Date.now();
 
   var INITIAL_CALLS = [
     {
-      id: "ep_01jf9a8w1r",
-      seq: 19,
+      id: "ep_01jf9b1k2a",
+      seq: 31,
       status: "running",
       attribution: {
+        role: "supervisor·s1",
         caller_family: "supervisor-stage1",
         purpose: "워커 스톨 1차 분류 (Triage)",
-        owning_session: "ws-lead / #04",
+        tier: "small",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
@@ -27,11 +30,11 @@
         effort: "low"
       },
       lifecycle: {
-        created_at: now - 4200,
-        started_at: now - 3920,
+        created_at: now - 2400,
+        started_at: now - 2180,
         ended_at: null,
-        queued_ms: 280,
-        exec_ms: 3920
+        queued_ms: 220,
+        exec_ms: 2180
       },
       usage: null,
       flags: {
@@ -55,31 +58,40 @@
       raw_rejected_output: "",
       error: null,
       redactions: [],
-      stored_trunc: null
+      stored_trunc: null,
+      _autoFinishMs: 7500,
+      _autoOutcome: {
+        status: "succeeded",
+        output: '{\n  "decision": "healthy",\n  "confidence": 0.93,\n  "reason": "go test suite progressing normally; no deadlock detected."\n}',
+        usage: { input_tokens: 1420, output_tokens: 210, cached_tokens: 512, total_tokens: 1630 }
+      }
     },
     {
-      id: "ep_01jf9a8t4q",
-      seq: 18,
-      status: "queued",
+      id: "ep_01jf9b1h8z",
+      seq: 30,
+      status: "running",
       attribution: {
+        role: "compaction",
         caller_family: "compaction-summary",
         purpose: "세션 컨텍스트 컴팩션 요약",
+        tier: "medium",
         owning_session: "ws-worker-03",
+        is_current_session: false,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
       },
       runtime: {
-        harness: "codex",
-        model: "gpt-5.4-mini",
-        effort: "medium"
+        harness: "agy",
+        model: "gemini-3-flash",
+        effort: "low"
       },
       lifecycle: {
-        created_at: now - 950,
-        started_at: null,
+        created_at: now - 1600,
+        started_at: now - 1420,
         ended_at: null,
-        queued_ms: 950,
-        exec_ms: null
+        queued_ms: 180,
+        exec_ms: 1420
       },
       usage: null,
       flags: {
@@ -100,16 +112,25 @@
       raw_rejected_output: "",
       error: null,
       redactions: [],
-      stored_trunc: null
+      stored_trunc: null,
+      _autoFinishMs: 9800,
+      _autoOutcome: {
+        status: "succeeded",
+        output: "## Compaction Summary\n- Verified `internal/mcp/ephemeral_routes.go` handlers.\n- Remaining: wire `/rail/events` `ephemeral-calls` SSE fan-out.",
+        usage: { input_tokens: 4820, output_tokens: 184, cached_tokens: 1024, total_tokens: 5004 }
+      }
     },
     {
-      id: "ep_01jf9a7c2m",
-      seq: 17,
+      id: "ep_01jf9a9e4m",
+      seq: 29,
       status: "failed",
       attribution: {
+        role: "tier-router",
         caller_family: "tier-router",
         purpose: "동적 티어 라우팅 분류 (JSON Schema)",
-        owning_session: "ws-lead / #04",
+        tier: "classifier",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
@@ -163,20 +184,23 @@
       stored_trunc: null
     },
     {
-      id: "ep_01jf9a5x9k",
-      seq: 16,
+      id: "ep_01jf9a7x9k",
+      seq: 28,
       status: "succeeded",
       attribution: {
+        role: "companion",
         caller_family: "companion-director",
         purpose: "컴패니언 턴 연출 디렉팅",
-        owning_session: "companion-ui",
+        tier: "director",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "BoundedRotation",
         rotation_turn: 4,
         rotation_limit: 8
       },
       runtime: {
         harness: "claude",
-        model: "sonnet-4.5",
+        model: "claude-sonnet-4.5",
         effort: "medium"
       },
       lifecycle: {
@@ -218,26 +242,29 @@
       stored_trunc: null
     },
     {
-      id: "ep_01jf9a3p7b",
-      seq: 15,
+      id: "ep_01jf9a5p7b",
+      seq: 27,
       status: "timed_out",
       attribution: {
+        role: "supervisor·s2",
         caller_family: "supervisor-stage2",
         purpose: "워커 교착 심층 에스컬레이션",
-        owning_session: "ws-lead / #04",
+        tier: "medium",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
       },
       runtime: {
         harness: "claude",
-        model: "haiku-4.5",
+        model: "claude-haiku-4.5",
         effort: "medium"
       },
       lifecycle: {
-        created_at: now - 210000,
-        started_at: now - 209690,
-        ended_at: now - 149690,
+        created_at: now - 165000,
+        started_at: now - 164690,
+        ended_at: now - 104690,
         queued_ms: 310,
         exec_ms: 60000
       },
@@ -265,13 +292,16 @@
       stored_trunc: null
     },
     {
-      id: "ep_01jf99z21a",
-      seq: 14,
+      id: "ep_01jf9a2z1a",
+      seq: 26,
       status: "succeeded",
       attribution: {
+        role: "compaction",
         caller_family: "compaction-summary",
         purpose: "대형 빌드 로그 압축 요약",
+        tier: "medium",
         owning_session: "ws-worker-01",
+        is_current_session: false,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
@@ -282,9 +312,9 @@
         effort: "medium"
       },
       lifecycle: {
-        created_at: now - 310000,
-        started_at: now - 309820,
-        ended_at: now - 306110,
+        created_at: now - 230000,
+        started_at: now - 229820,
+        ended_at: now - 226110,
         queued_ms: 180,
         exec_ms: 3710
       },
@@ -331,25 +361,28 @@
     },
     {
       id: "ep_01jf99w88d",
-      seq: 13,
+      seq: 25,
       status: "cancelled",
       attribution: {
+        role: "supervisor·s1",
         caller_family: "supervisor-stage1",
         purpose: "워커 스톨 1차 분류 (Triage)",
-        owning_session: "ws-lead / #04",
+        tier: "small",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
       },
       runtime: {
-        harness: "codex",
-        model: "gpt-5.4-mini",
+        harness: "werk",
+        model: "qwen3-30b-a3b",
         effort: "low"
       },
       lifecycle: {
-        created_at: now - 480000,
-        started_at: now - 479810,
-        ended_at: now - 479190,
+        created_at: now - 340000,
+        started_at: now - 339810,
+        ended_at: now - 339190,
         queued_ms: 190,
         exec_ms: 620
       },
@@ -376,25 +409,28 @@
     },
     {
       id: "ep_01jf99s03c",
-      seq: 12,
+      seq: 24,
       status: "succeeded",
       attribution: {
+        role: "tier-router",
         caller_family: "tier-router",
         purpose: "동적 티어 라우팅 분류 (JSON Schema)",
-        owning_session: "ws-lead / #04",
+        tier: "classifier",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
       },
       runtime: {
         harness: "claude",
-        model: "haiku-4.5",
+        model: "claude-haiku-4.5",
         effort: "low"
       },
       lifecycle: {
-        created_at: now - 640000,
-        started_at: now - 639890,
-        ended_at: now - 639120,
+        created_at: now - 480000,
+        started_at: now - 479890,
+        ended_at: now - 479120,
         queued_ms: 110,
         exec_ms: 770
       },
@@ -422,14 +458,199 @@
       error: null,
       redactions: [],
       stored_trunc: null
+    },
+    {
+      id: "ep_01jf99m51p",
+      seq: 23,
+      status: "succeeded",
+      attribution: {
+        role: "companion",
+        caller_family: "companion-director",
+        purpose: "컴패니언 턴 연출 디렉팅",
+        tier: "director",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
+        context_mode: "BoundedRotation",
+        rotation_turn: 3,
+        rotation_limit: 8
+      },
+      runtime: {
+        harness: "claude",
+        model: "claude-sonnet-4.5",
+        effort: "medium"
+      },
+      lifecycle: {
+        created_at: now - 620000,
+        started_at: now - 619860,
+        ended_at: now - 617950,
+        queued_ms: 140,
+        exec_ms: 1910
+      },
+      usage: {
+        input_tokens: 2910,
+        output_tokens: 188,
+        cached_tokens: 1640,
+        total_tokens: 3098
+      },
+      flags: {
+        redacted: false,
+        truncated: false,
+        has_raw_rejected: false
+      },
+      system_prompt:
+        "You are companion-director running in BoundedRotation mode (max 8 turns before fresh worker rotation).",
+      prompt:
+        "rotation_turn: 3/8 (context retained from turns 1..2)\nevent: phase_transition\nactive_phase: tool_exec",
+      output: '{"mood":"attentive","pose":"lean_in","caption":"빌드 결과 확인 중","ttl_ms":3500}',
+      raw_rejected_output: "",
+      error: null,
+      redactions: [],
+      stored_trunc: null
+    },
+    {
+      id: "ep_01jf99g12r",
+      seq: 22,
+      status: "succeeded",
+      attribution: {
+        role: "supervisor·s1",
+        caller_family: "supervisor-stage1",
+        purpose: "워커 스톨 1차 분류 (Triage)",
+        tier: "small",
+        owning_session: "ws-worker-02",
+        is_current_session: false,
+        context_mode: "PureOneShot",
+        rotation_turn: null,
+        rotation_limit: null
+      },
+      runtime: {
+        harness: "agy",
+        model: "gemini-3-flash-lite",
+        effort: "low"
+      },
+      lifecycle: {
+        created_at: now - 820000,
+        started_at: now - 819870,
+        ended_at: now - 819240,
+        queued_ms: 130,
+        exec_ms: 630
+      },
+      usage: {
+        input_tokens: 610,
+        output_tokens: 42,
+        cached_tokens: 0,
+        total_tokens: 652
+      },
+      flags: {
+        redacted: false,
+        truncated: false,
+        has_raw_rejected: false
+      },
+      system_prompt: "You are supervisor-stage1, a stateless one-shot worker triage classifier.",
+      prompt: "worker_id: agy-worker-02\nidle_seconds: 51",
+      output: '{"decision":"healthy","confidence":0.97,"reason":"Streaming output active."}',
+      raw_rejected_output: "",
+      error: null,
+      redactions: [],
+      stored_trunc: null
+    },
+    {
+      id: "ep_01jf99a08x",
+      seq: 21,
+      status: "succeeded",
+      attribution: {
+        role: "tier-router",
+        caller_family: "tier-router",
+        purpose: "동적 티어 라우팅 분류 (JSON Schema)",
+        tier: "classifier",
+        owning_session: "ws-worker-01",
+        is_current_session: false,
+        context_mode: "PureOneShot",
+        rotation_turn: null,
+        rotation_limit: null
+      },
+      runtime: {
+        harness: "werk",
+        model: "gpt-5.4-mini",
+        effort: "low"
+      },
+      lifecycle: {
+        created_at: now - 960000,
+        started_at: now - 959850,
+        ended_at: now - 959010,
+        queued_ms: 150,
+        exec_ms: 840
+      },
+      usage: {
+        input_tokens: 940,
+        output_tokens: 55,
+        cached_tokens: 0,
+        total_tokens: 995
+      },
+      flags: {
+        redacted: false,
+        truncated: false,
+        has_raw_rejected: false
+      },
+      system_prompt: "Classify incoming task complexity into small|medium|large|xlarge.",
+      prompt: "task_title: Wire SSE ephemeral-calls event payload\nfiles_touched: 2",
+      output: '{"tier":"medium","rationale":"Crosses backend SSE broadcaster and shell subscription."}',
+      raw_rejected_output: "",
+      error: null,
+      redactions: [],
+      stored_trunc: null
+    },
+    {
+      id: "ep_01jf99244v",
+      seq: 20,
+      status: "succeeded",
+      attribution: {
+        role: "supervisor·s2",
+        caller_family: "supervisor-stage2",
+        purpose: "워커 교착 심층 에스컬레이션",
+        tier: "medium",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
+        context_mode: "PureOneShot",
+        rotation_turn: null,
+        rotation_limit: null
+      },
+      runtime: {
+        harness: "claude",
+        model: "claude-haiku-4.5",
+        effort: "medium"
+      },
+      lifecycle: {
+        created_at: now - 1150000,
+        started_at: now - 1149740,
+        ended_at: now - 1146890,
+        queued_ms: 260,
+        exec_ms: 2850
+      },
+      usage: {
+        input_tokens: 2150,
+        output_tokens: 140,
+        cached_tokens: 1024,
+        total_tokens: 2290
+      },
+      flags: {
+        redacted: false,
+        truncated: false,
+        has_raw_rejected: false
+      },
+      system_prompt: "You are supervisor-stage2. Diagnose deadlock or stalled subprocess root cause.",
+      prompt: "worker_id: codex-worker-01\nstage1_verdict: escalate_stage2\nstalled_duration_s: 190",
+      output: '{"action":"steer","reason":"Subprocess waiting on interactive pager; send non-interactive flag."}',
+      raw_rejected_output: "",
+      error: null,
+      redactions: [],
+      stored_trunc: null
     }
   ];
 
-  // Live state
   var state = {
     capacity: CAPACITY,
-    nextSeq: 20,
-    evictedCount: 11,
+    nextSeq: 32,
+    evictedCount: 19,
     calls: INITIAL_CALLS.map(cloneObj),
     listeners: []
   };
@@ -452,18 +673,18 @@
     };
   }
 
+  function isOnStatus(st) {
+    return st === "running" || st === "starting" || st === "queued";
+  }
+
   function buildSnapshot() {
-    var active = 0;
-    var queued = 0;
+    var on = 0;
     for (var i = 0; i < state.calls.length; i++) {
-      var st = state.calls[i].status;
-      if (st === "running" || st === "starting") active++;
-      else if (st === "queued") queued++;
+      if (isOnStatus(state.calls[i].status)) on++;
     }
     return {
       capacity: state.capacity,
-      active: active,
-      queued: queued,
+      on_count: on,
       total_recorded: state.nextSeq - 1,
       evicted_count: state.evictedCount,
       calls: state.calls.map(summarizeCall)
@@ -482,7 +703,7 @@
       try {
         state.listeners[i](payload);
       } catch (err) {
-        // Ignore subscriber errors in mock emitter
+        // ignore listener failure
       }
     }
   }
@@ -506,80 +727,124 @@
     return "ep_" + Math.random().toString(36).slice(2, 11);
   }
 
-  function buildTemplate(kind, seq) {
-    var ts = Date.now();
-    if (kind === "supervisor") {
-      return {
-        id: randomId(),
-        seq: seq,
-        status: "queued",
-        attribution: {
-          caller_family: "supervisor-stage1",
-          purpose: "워커 스톨 1차 분류 (Triage)",
-          owning_session: "ws-lead / #04",
-          context_mode: "PureOneShot",
-          rotation_turn: null,
-          rotation_limit: null
-        },
-        runtime: { harness: "codex", model: "gpt-5.4-mini", effort: "low" },
-        lifecycle: { created_at: ts, started_at: null, ended_at: null, queued_ms: 0, exec_ms: null },
-        usage: null,
-        flags: { redacted: false, truncated: false, has_raw_rejected: false },
-        system_prompt:
-          "You are supervisor-stage1, a stateless one-shot worker triage classifier.\nReturn JSON: {\"decision\":\"healthy|stalled|escalate_stage2\",\"reason\":\"...\"}",
-        prompt:
-          "worker_id: agy-worker-11\n" +
-          "idle_seconds: 78\n" +
-          "last_tool: mcp_ws_tickets_verify",
-        output: "",
-        raw_rejected_output: "",
-        error: null,
-        redactions: [],
-        stored_trunc: null,
-        _simTarget: {
-          outcome: "succeeded",
-          execDuration: 1900,
-          output: '{\n  "decision": "healthy",\n  "confidence": 0.94,\n  "reason": "Waiting on verification command completion; output progressing."\n}',
-          usage: { input_tokens: 720, output_tokens: 58, cached_tokens: 256, total_tokens: 778 }
-        }
-      };
-    }
+  function scheduleFinish(rec, delayMs, outcome) {
+    setTimeout(function () {
+      var cur = findCall(rec.id);
+      if (!cur || !isOnStatus(cur.status)) return;
+      cur.status = outcome.status;
+      cur.lifecycle.ended_at = Date.now();
+      cur.lifecycle.exec_ms = outcome.reportedExecMs || (cur.lifecycle.ended_at - (cur.lifecycle.started_at || cur.lifecycle.created_at));
+      if (outcome.output) cur.output = outcome.output;
+      if (outcome.raw_rejected_output) cur.raw_rejected_output = outcome.raw_rejected_output;
+      if (outcome.error) cur.error = cloneObj(outcome.error);
+      if (outcome.usage) cur.usage = cloneObj(outcome.usage);
+      emitEvent("completed", cur.id);
+    }, delayMs);
+  }
 
-    if (kind === "compaction") {
+  // Schedule auto-completion for initial seed ON records so badge ticks 2 -> 1 -> 0 naturally
+  state.calls.forEach(function (c) {
+    if (c._autoFinishMs && c._autoOutcome) {
+      scheduleFinish(c, c._autoFinishMs, c._autoOutcome);
+      delete c._autoFinishMs;
+      delete c._autoOutcome;
+    }
+  });
+
+  function buildTemplate(kind, seq, variant) {
+    var ts = Date.now();
+    if (kind === "oneshot") {
+      var roles = [
+        {
+          role: "supervisor·s1",
+          family: "supervisor-stage1",
+          purpose: "워커 스톨 1차 분류 (Triage)",
+          tier: "small",
+          harness: "codex",
+          model: "gpt-5.4-mini",
+          effort: "low",
+          session: "ws-lead #04",
+          isCur: true,
+          out: '{\n  "decision": "healthy",\n  "confidence": 0.95,\n  "reason": "Verification command actively writing stdout."\n}',
+          usage: { input_tokens: 780, output_tokens: 64, cached_tokens: 256, total_tokens: 844 }
+        },
+        {
+          role: "compaction",
+          family: "compaction-summary",
+          purpose: "세션 컨텍스트 컴팩션 요약",
+          tier: "medium",
+          harness: "agy",
+          model: "gemini-3-flash",
+          effort: "low",
+          session: "ws-worker-05",
+          isCur: false,
+          redacted: true,
+          truncated: true,
+          out: "## Compacted Context\n- Updated `EphemeralPool.Execute` ring buffer telemetry.\n- Secret key masked before storage.",
+          usage: { input_tokens: 6420, output_tokens: 290, cached_tokens: 0, total_tokens: 6710 }
+        },
+        {
+          role: "companion",
+          family: "companion-director",
+          purpose: "컴패니언 턴 연출 디렉팅",
+          tier: "director",
+          harness: "claude",
+          model: "claude-sonnet-4.5",
+          effort: "medium",
+          session: "ws-lead #04",
+          isCur: true,
+          rotation: [5, 8],
+          out: '{"mood":"engaged","pose":"glance_right","caption":"실시간 링 버퍼 갱신됨","ttl_ms":3800}',
+          usage: { input_tokens: 3560, output_tokens: 192, cached_tokens: 2100, total_tokens: 3752 }
+        },
+        {
+          role: "tier-router",
+          family: "tier-router",
+          purpose: "동적 티어 라우팅 분류 (JSON Schema)",
+          tier: "classifier",
+          harness: "werk",
+          model: "gpt-5.4-mini",
+          effort: "low",
+          session: "ws-worker-02",
+          isCur: false,
+          out: '{"tier":"small","rationale":"Single-file UI helper refactor."}',
+          usage: { input_tokens: 710, output_tokens: 44, cached_tokens: 0, total_tokens: 754 }
+        }
+      ];
+      var pick = roles[(variant || 0) % roles.length];
       return {
         id: randomId(),
         seq: seq,
         status: "queued",
         attribution: {
-          caller_family: "compaction-summary",
-          purpose: "세션 컨텍스트 컴팩션 요약",
-          owning_session: "ws-worker-05",
-          context_mode: "PureOneShot",
-          rotation_turn: null,
-          rotation_limit: null
+          role: pick.role,
+          caller_family: pick.family,
+          purpose: pick.purpose,
+          tier: pick.tier,
+          owning_session: pick.session,
+          is_current_session: pick.isCur,
+          context_mode: pick.rotation ? "BoundedRotation" : "PureOneShot",
+          rotation_turn: pick.rotation ? pick.rotation[0] : null,
+          rotation_limit: pick.rotation ? pick.rotation[1] : null
         },
-        runtime: { harness: "codex", model: "gpt-5.4-mini", effort: "medium" },
+        runtime: { harness: pick.harness, model: pick.model, effort: pick.effort },
         lifecycle: { created_at: ts, started_at: null, ended_at: null, queued_ms: 0, exec_ms: null },
         usage: null,
-        flags: { redacted: true, truncated: true, has_raw_rejected: false },
-        system_prompt: "Summarize evicted conversation context without losing paths or test verdicts.",
-        prompt:
-          "session: ws-worker-05\n" +
-          "AUTH_KEY=***\n" +
-          "diff_stat_head:\n" +
-          " internal/mcp/ephemeral_pool.go | 118 +++++++++++++++++++++++\n" +
-          "diff_stat_tail:\n" +
-          " 4 files changed, 290 insertions(+), 12 deletions(-)",
+        flags: { redacted: !!pick.redacted, truncated: !!pick.truncated, has_raw_rejected: false },
+        system_prompt: "Stateless EphemeralPool.Execute call (" + pick.family + "). Follow structured output contract.",
+        prompt: pick.redacted
+          ? "session: " + pick.session + "\nAPI_SECRET=***\ndiff_head:\n+ EphemeralPool.Execute hook\ndiff_tail:\n+ RingBuffer capacity " + CAPACITY
+          : "session: " + pick.session + "\nseq: #" + seq + "\ntrigger: live_simulation",
         output: "",
         raw_rejected_output: "",
         error: null,
-        redactions: [{ field: "prompt", offset: 29, rule: "secret_key", length: 32, count: 1 }],
-        stored_trunc: { prompt: { original_bytes: 18940, head_bytes: 108, tail_bytes: 94 } },
+        redactions: pick.redacted ? [{ field: "prompt", offset: 28, rule: "api_key", length: 34, count: 1 }] : [],
+        stored_trunc: pick.truncated ? { prompt: { original_bytes: 18420, head_bytes: 96, tail_bytes: 88 } } : null,
         _simTarget: {
-          outcome: "succeeded",
-          execDuration: 2400,
-          output: "## Compacted Context\n- Implemented `EphemeralPool.Execute` ring buffer hook (capacity 32).\n- Masked secret key excluded cleanly.",
-          usage: { input_tokens: 6420, output_tokens: 290, cached_tokens: 0, total_tokens: 6710 }
+          status: "succeeded",
+          execDuration: 1700 + ((variant || 0) % 3) * 650,
+          output: pick.out,
+          usage: pick.usage
         }
       };
     }
@@ -590,30 +855,33 @@
         seq: seq,
         status: "queued",
         attribution: {
+          role: "tier-router",
           caller_family: "tier-router",
           purpose: "동적 티어 라우팅 분류 (JSON Schema)",
-          owning_session: "ws-lead / #04",
+          tier: "classifier",
+          owning_session: "ws-lead #04",
+          is_current_session: true,
           context_mode: "PureOneShot",
           rotation_turn: null,
           rotation_limit: null
         },
-        runtime: { harness: "claude", model: "haiku-4.5", effort: "low" },
+        runtime: { harness: "claude", model: "claude-haiku-4.5", effort: "low" },
         lifecycle: { created_at: ts, started_at: null, ended_at: null, queued_ms: 0, exec_ms: null },
         usage: null,
         flags: { redacted: false, truncated: false, has_raw_rejected: true },
         system_prompt:
           "Return strict JSON matching {\"tier\":\"small|medium|large|xlarge\",\"rationale\":\"string\"}.",
         prompt:
-          "task_title: Live simulation schema validation test\nscope: ephemeral audit panel",
+          "task_title: Live simulation schema validation test\nscope: ephemeral matrix grid + audit popup",
         output: "",
         raw_rejected_output: "",
         error: null,
         redactions: [],
         stored_trunc: null,
         _simTarget: {
-          outcome: "failed",
+          status: "failed",
           execDuration: 1500,
-          raw_rejected_output: '{"tier": "XL", "reason": "Multi-file SSE + popover alignment"}',
+          raw_rejected_output: '{"tier": "XL", "reason": "Cross-module SSE + floating audit window"}',
           error: {
             code: "SCHEMA_VALIDATION_FAILED",
             message: 'JSON schema mismatch: $.tier="XL" invalid (expected small|medium|large|xlarge); missing required property "rationale".',
@@ -630,14 +898,17 @@
       seq: seq,
       status: "queued",
       attribution: {
+        role: "supervisor·s2",
         caller_family: "supervisor-stage2",
         purpose: "워커 교착 심층 에스컬레이션",
-        owning_session: "ws-lead / #04",
+        tier: "medium",
+        owning_session: "ws-lead #04",
+        is_current_session: true,
         context_mode: "PureOneShot",
         rotation_turn: null,
         rotation_limit: null
       },
-      runtime: { harness: "claude", model: "haiku-4.5", effort: "medium" },
+      runtime: { harness: "claude", model: "claude-haiku-4.5", effort: "medium" },
       lifecycle: { created_at: ts, started_at: null, ended_at: null, queued_ms: 0, exec_ms: null },
       usage: null,
       flags: { redacted: false, truncated: false, has_raw_rejected: false },
@@ -651,8 +922,8 @@
       redactions: [],
       stored_trunc: null,
       _simTarget: {
-        outcome: "timed_out",
-        execDuration: 2800,
+        status: "timed_out",
+        execDuration: 2600,
         reportedExecMs: 60000,
         error: {
           code: "EXEC_TIMEOUT",
@@ -664,7 +935,7 @@
     };
   }
 
-  // Advance ticking timers for initially-running or queued records
+  // Live ticking timer for running / queued entries
   setInterval(function () {
     var changed = false;
     var t = Date.now();
@@ -673,37 +944,58 @@
       if (c.status === "running" && c.lifecycle.started_at) {
         c.lifecycle.exec_ms = t - c.lifecycle.started_at;
         changed = true;
-      } else if (c.status === "queued" && c.lifecycle.created_at) {
+      } else if ((c.status === "queued" || c.status === "starting") && c.lifecycle.created_at) {
         c.lifecycle.queued_ms = t - c.lifecycle.created_at;
         changed = true;
       }
     }
     if (changed) emitEvent("tick", null);
-  }, 500);
+  }, 250);
 
-  // Also gently finish the seed running/queued entries only if user doesn't mind?
-  // Better: keep seed ep_01jf9a8w1r running for ~12s or until user simulates/cancels,
-  // or let seed items stay steady unless simulated? Keeping seed running item ticking
-  // gives immediate live feel on page open! Let's let it stay running unless cancelled.
+  function launchOne(kind, variant, queueDelay) {
+    var seq = state.nextSeq++;
+    var rec = buildTemplate(kind, seq, variant);
+    var target = rec._simTarget;
+    delete rec._simTarget;
+    pushToRing(rec);
+    emitEvent("created", rec.id);
+
+    setTimeout(function () {
+      var cur = findCall(rec.id);
+      if (!cur || !isOnStatus(cur.status)) return;
+      cur.status = "starting";
+      cur.lifecycle.queued_ms = Date.now() - cur.lifecycle.created_at;
+      emitEvent("updated", cur.id);
+
+      setTimeout(function () {
+        var runCur = findCall(rec.id);
+        if (!runCur || !isOnStatus(runCur.status)) return;
+        runCur.status = "running";
+        runCur.lifecycle.started_at = Date.now();
+        runCur.lifecycle.queued_ms = runCur.lifecycle.started_at - runCur.lifecycle.created_at;
+        runCur.lifecycle.exec_ms = 0;
+        emitEvent("updated", runCur.id);
+
+        scheduleFinish(runCur, target.execDuration, target);
+      }, 220);
+    }, queueDelay || 280);
+
+    return rec.id;
+  }
 
   var api = {
-    // Mirrors GET /api/ephemeral/calls
     listCalls: function () {
       return Promise.resolve(buildSnapshot());
     },
 
-    // Mirrors GET /api/ephemeral/calls/<id>
     getCall: function (id) {
       var rec = findCall(id);
       if (!rec) {
-        return Promise.reject({ status: 404, message: "Ring buffer entry evicted or not found" });
+        return Promise.reject({ status: 404, message: "링 버퍼에서 퇴출되었거나 찾을 수 없습니다." });
       }
-      var copy = cloneObj(rec);
-      delete copy._simTarget;
-      return Promise.resolve(copy);
+      return Promise.resolve(cloneObj(rec));
     },
 
-    // Mirrors /rail/events "ephemeral-calls" subscription
     subscribe: function (fn) {
       if (typeof fn !== "function") return function () {};
       state.listeners.push(fn);
@@ -712,68 +1004,33 @@
       };
     },
 
-    // Live simulation trigger for preview toolbar
     simulate: function (kind) {
-      var seq = state.nextSeq++;
-      var rec = buildTemplate(kind, seq);
-      var target = rec._simTarget;
-      pushToRing(rec);
-      emitEvent("created", rec.id);
-
-      // queued -> starting
-      setTimeout(function () {
-        var cur = findCall(rec.id);
-        if (!cur || cur.status === "cancelled") return;
-        cur.status = "starting";
-        cur.lifecycle.queued_ms = Date.now() - cur.lifecycle.created_at;
-        emitEvent("updated", cur.id);
-
-        // starting -> running
-        setTimeout(function () {
-          var runCur = findCall(rec.id);
-          if (!runCur || runCur.status === "cancelled") return;
-          runCur.status = "running";
-          runCur.lifecycle.started_at = Date.now();
-          runCur.lifecycle.queued_ms = runCur.lifecycle.started_at - runCur.lifecycle.created_at;
-          runCur.lifecycle.exec_ms = 0;
-          emitEvent("updated", runCur.id);
-
-          // running -> terminal
-          setTimeout(function () {
-            var endCur = findCall(rec.id);
-            if (!endCur || endCur.status === "cancelled") return;
-            endCur.status = target.outcome;
-            endCur.lifecycle.ended_at = Date.now();
-            endCur.lifecycle.exec_ms = target.reportedExecMs || (endCur.lifecycle.ended_at - endCur.lifecycle.started_at);
-            if (target.output) endCur.output = target.output;
-            if (target.raw_rejected_output) endCur.raw_rejected_output = target.raw_rejected_output;
-            if (target.error) endCur.error = cloneObj(target.error);
-            if (target.usage) endCur.usage = cloneObj(target.usage);
-            emitEvent("completed", endCur.id);
-          }, target.execDuration);
-        }, 280);
-      }, 360);
-
-      return rec.id;
+      if (kind === "burst") {
+        var ids = [];
+        for (var i = 0; i < 6; i++) {
+          (function (idx) {
+            setTimeout(function () {
+              var k = idx === 4 ? "schema_error" : "oneshot";
+              launchOne(k, idx, 220 + idx * 90);
+            }, idx * 140);
+          })(i);
+        }
+        return ids;
+      }
+      return launchOne(kind, Math.floor(Math.random() * 4), 260);
     },
 
     cancelCall: function (id) {
       var cur = findCall(id);
-      if (!cur) return Promise.resolve(false);
-      if (cur.status !== "queued" && cur.status !== "starting" && cur.status !== "running") {
-        return Promise.resolve(false);
-      }
+      if (!cur || !isOnStatus(cur.status)) return Promise.resolve(false);
       var ts = Date.now();
       cur.status = "cancelled";
       cur.lifecycle.ended_at = ts;
-      if (cur.lifecycle.started_at) {
-        cur.lifecycle.exec_ms = ts - cur.lifecycle.started_at;
-      } else {
-        cur.lifecycle.queued_ms = ts - cur.lifecycle.created_at;
-      }
+      if (cur.lifecycle.started_at) cur.lifecycle.exec_ms = ts - cur.lifecycle.started_at;
+      else cur.lifecycle.queued_ms = ts - cur.lifecycle.created_at;
       cur.error = {
         code: "USER_CANCELLED",
-        message: "Cancelled from EphemeralPool audit popover.",
+        message: "Audit Log 팝업에서 사용자가 호출을 중단했습니다.",
         async_cleanup: "비동기 정리 진행됨"
       };
       emitEvent("completed", cur.id);

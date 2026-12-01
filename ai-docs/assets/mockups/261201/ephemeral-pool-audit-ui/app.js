@@ -5,18 +5,19 @@
   if (!api) return;
 
   var state = {
-    triggerOption: "option-b", // "option-a" | "option-b"
-    theme: "dark",             // "dark" | "light"
-    viewport: "desktop",       // "desktop" | "medium" | "compact"
-    activePopover: "ephemeral",// null | "ephemeral" | "holders" | "usage"
-    paused: false,
-    filter: "all",             // "all" | "active" | "issues" | "rotation"
-    selectedId: "ep_01jf9a7c2m",
-    activeTab: "output",       // "system" | "prompt" | "output" | "error"
-    wrap: true,
+    theme: "dark",              // "dark" | "light"
+    viewport: "desktop",        // "desktop" | "medium" | "compact"
+    activePopover: "ephemeral", // null | "ephemeral" | "holders" | "usage"
+    filter: "all",              // "all" | "on" | "err"
+    onlyCurrentSession: false,
     snapshot: null,
-    detail: null,
-    detailError: null,
+    selectedId: "ep_01jf9a9e4m",
+    auditOpen: true,
+    auditDetail: null,
+    auditError: null,
+    auditTab: "output",         // "prompt" | "system" | "output" | "meta"
+    wrap: true,
+    dragPos: null,              // { left, top } when user drags .au-win
     copyTimer: 0
   };
 
@@ -24,29 +25,37 @@
   var simViewport = doc.getElementById("sim-viewport");
   var shellBottom = doc.getElementById("shell-bottom");
   var talert = doc.getElementById("talert");
-  var epWrap = doc.getElementById("ep-trigger-wrap");
-  var epStripBar = doc.getElementById("ep-strip-bar");
   var epTrigger = doc.getElementById("ephemeral-trigger");
   var holdersTrigger = doc.getElementById("holders-trigger");
   var usageTrigger = doc.getElementById("usage-trigger");
 
   var epPop = doc.getElementById("ep-pop");
-  var epDetailPop = doc.getElementById("ep-detail-pop");
   var holdersPop = doc.getElementById("holders-pop");
   var usagePop = doc.getElementById("usage-pop");
 
   var epSumEl = doc.getElementById("ep-sum");
-  var epLiveBadge = doc.getElementById("ep-live-badge");
-  var epLiveLbl = doc.getElementById("ep-live-lbl");
-  var epPauseBtn = doc.getElementById("ep-pause-btn");
   var epRefreshBtn = doc.getElementById("ep-refresh-btn");
   var epCloseBtn = doc.getElementById("ep-close-btn");
   var epFiltersEl = doc.getElementById("ep-filters");
   var epCapMetaEl = doc.getElementById("ep-cap-meta");
-  var epListEl = doc.getElementById("ep-list");
-  var epDrillHost = doc.getElementById("ep-drill-host");
-  var epCrumbLbl = doc.getElementById("ep-crumb-lbl");
-  var epBackBtn = doc.getElementById("ep-back-btn");
+  var epTbody = doc.getElementById("ep-tbody");
+  var epEmpty = doc.getElementById("ep-empty");
+
+  var auWin = doc.getElementById("ep-au-win");
+  var auWhd = doc.getElementById("ep-au-whd");
+  var auStatus = doc.getElementById("ep-au-status");
+  var auName = doc.getElementById("ep-au-name");
+  var auId = doc.getElementById("ep-au-id");
+  var auPrev = doc.getElementById("ep-au-prev");
+  var auNext = doc.getElementById("ep-au-next");
+  var auCancel = doc.getElementById("ep-au-cancel");
+  var auClose = doc.getElementById("ep-au-close");
+  var auTabs = doc.getElementById("ep-au-tabs");
+  var auTbar = doc.getElementById("ep-au-tbar");
+  var auTbarInfo = doc.getElementById("ep-au-tbar-info");
+  var auWrapBtn = doc.getElementById("ep-au-wrap");
+  var auCopyBtn = doc.getElementById("ep-au-copy");
+  var auPanel = doc.getElementById("ep-au-panel");
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -57,28 +66,42 @@
       .replace(/'/g, "&#39;");
   }
 
-  function fmtMs(ms) {
+  function isOnStatus(st) {
+    return st === "running" || st === "starting" || st === "queued";
+  }
+
+  function statusCode(st) {
+    if (isOnStatus(st)) return "ON";
+    if (st === "succeeded") return "OK";
+    if (st === "failed") return "ERR";
+    if (st === "timed_out") return "T/O";
+    if (st === "cancelled") return "CNCL";
+    return String(st || "?").toUpperCase();
+  }
+
+  function statusClass(st) {
+    if (isOnStatus(st)) return "st-on";
+    if (st === "succeeded") return "st-ok";
+    if (st === "failed") return "st-err";
+    if (st === "timed_out") return "st-to";
+    return "st-cncl";
+  }
+
+  function fmtDur(ms) {
     if (typeof ms !== "number" || !isFinite(ms) || ms < 0) return "—";
     if (ms < 1000) return Math.round(ms) + "ms";
-    return (ms / 1000).toFixed(ms < 10000 ? 2 : 1) + "s";
+    return (ms / 1000).toFixed(1) + "s";
   }
 
-  function fmtBytes(n) {
-    if (typeof n !== "number" || !isFinite(n) || n < 0) return "0 B";
-    if (n < 1024) return Math.round(n) + " B";
-    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
-    return (n / 1048576).toFixed(1) + " MB";
+  function fmtCompactTok(n) {
+    if (typeof n !== "number" || !isFinite(n)) return "—";
+    if (n < 1000) return String(Math.round(n));
+    return (n / 1000).toFixed(1) + "k";
   }
 
-  function fmtAge(ts) {
-    if (!ts) return "—";
-    var diff = Math.max(0, Date.now() - ts);
-    if (diff < 5000) return "방금";
-    var s = Math.floor(diff / 1000);
-    if (s < 60) return s + "초 전";
-    var m = Math.floor(s / 60);
-    if (m < 60) return m + "분 전";
-    return Math.floor(m / 60) + "시간 전";
+  function fmtTokensCell(u) {
+    if (!u) return "—";
+    return fmtCompactTok(u.input_tokens) + " / " + fmtCompactTok(u.output_tokens);
   }
 
   function fmtClock(ts) {
@@ -89,28 +112,11 @@
       .join(":");
   }
 
-  function statusLabel(st) {
-    switch (st) {
-      case "queued": return "대기";
-      case "starting": return "시작중";
-      case "running": return "실행중";
-      case "succeeded": return "완료";
-      case "failed": return "실패";
-      case "timed_out": return "시간초과";
-      case "cancelled": return "취소됨";
-      default: return st || "알 수 없음";
-    }
-  }
-
-  function shortFamily(family) {
-    switch (family) {
-      case "supervisor-stage1": return "sup1";
-      case "supervisor-stage2": return "sup2";
-      case "tier-router": return "tier";
-      case "companion-director": return "comp";
-      case "compaction-summary": return "cmpct";
-      default: return (family || "call").slice(0, 6);
-    }
+  function fmtBytes(n) {
+    if (typeof n !== "number" || !isFinite(n) || n < 0) return "0 B";
+    if (n < 1024) return Math.round(n) + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
   }
 
   function isNarrowMode() {
@@ -130,18 +136,12 @@
     simViewport.classList.toggle("is-medium", effectiveMedium);
     talert.hidden = state.viewport !== "medium";
 
-    epWrap.setAttribute("data-option", state.triggerOption);
-    epStripBar.hidden = state.triggerOption !== "option-b";
-
-    // Sync toolbar buttons
     var btns = doc.querySelectorAll("[data-ctrl]");
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
       var k = b.getAttribute("data-ctrl");
       var v = b.getAttribute("data-val");
-      var on = (k === "option" && state.triggerOption === v) ||
-               (k === "theme" && state.theme === v) ||
-               (k === "vp" && state.viewport === v);
+      var on = (k === "theme" && state.theme === v) || (k === "vp" && state.viewport === v);
       b.setAttribute("aria-pressed", on ? "true" : "false");
     }
 
@@ -162,188 +162,120 @@
     if (!snap) return;
 
     var calls = snap.calls || [];
-    var running = snap.active || 0;
-    var queued = snap.queued || 0;
-    var issues = 0;
-    var hasFail = false;
-    var hasWarn = false;
+    var onCount = snap.on_count || 0;
+    var errCount = 0;
     for (var i = 0; i < calls.length; i++) {
-      if (calls[i].status === "failed") { issues++; hasFail = true; }
-      else if (calls[i].status === "timed_out") { issues++; hasWarn = true; }
+      if (calls[i].status === "failed" || calls[i].status === "timed_out") errCount++;
     }
 
-    var trigState = (running + queued) > 0 ? "active" : hasFail ? "fail" : hasWarn ? "warn" : "idle";
-    epTrigger.setAttribute("data-state", trigState);
+    epTrigger.setAttribute("data-state", onCount > 0 ? "on" : "idle");
+    epTrigger.setAttribute("data-has-err", errCount > 0 ? "true" : "false");
 
-    var countText = (running + queued) > 0
-      ? (running + queued) + "/" + calls.length
-      : String(calls.length);
     var countEl = epTrigger.querySelector(".ep-count");
-    if (countEl) countEl.textContent = countText;
+    if (countEl) countEl.textContent = String(onCount);
 
-    var tipParts = ["임시 에이전트 풀 (RAM 링 버퍼 " + calls.length + "/" + snap.capacity + ")"];
-    if (running) tipParts.push("실행중 " + running);
-    if (queued) tipParts.push("대기 " + queued);
-    if (issues) tipParts.push("오류/시간초과 " + issues);
+    var tipParts = ["EphemeralPool — ON " + onCount + "건"];
+    tipParts.push("링 버퍼 " + calls.length + "/" + snap.capacity);
+    if (errCount > 0) tipParts.push("최근 오류/타임아웃 " + errCount + "건");
     var tip = tipParts.join(" · ");
     epTrigger.title = tip;
     epTrigger.setAttribute("aria-label", tip);
 
-    // Option B recent-6 strip
-    var recent = calls.slice(0, 6);
-    var html = "";
-    for (var r = 0; r < recent.length; r++) {
-      var c = recent[r];
-      var isCur = state.activePopover === "ephemeral" && state.selectedId === c.id;
-      var cTip = c.attribution.caller_family + " · " + statusLabel(c.status) + " (" + c.runtime.harness + " / " + c.runtime.model + ")";
-      html += '<button type="button" class="ep-strip-chip" data-strip-id="' + esc(c.id) + '" aria-current="' + (isCur ? "true" : "false") + '" title="' + esc(cTip) + '">' +
-        '<span class="ep-sdot st-' + esc(c.status) + '"></span>' +
-        '<span class="ep-strip-tag">' + esc(shortFamily(c.attribution.caller_family)) + "</span>" +
-        "</button>";
-    }
-    epStripBar.innerHTML = html;
     fitBottomBar();
-  }
-
-  function renderPopoverChrome() {
-    var snap = state.snapshot;
-    if (!snap) return;
-
-    var calls = snap.calls || [];
-    var active = snap.active || 0;
-    var queued = snap.queued || 0;
-    var failCount = 0;
-    var warnCount = 0;
-    for (var i = 0; i < calls.length; i++) {
-      if (calls[i].status === "failed") failCount++;
-      if (calls[i].status === "timed_out") warnCount++;
-    }
-
-    if (active > 0 || queued > 0) {
-      epSumEl.textContent = "실행 " + active + (queued ? " · 대기 " + queued : "");
-      epSumEl.setAttribute("data-tone", "active");
-    } else if (failCount > 0) {
-      epSumEl.textContent = "실패 " + failCount + "건";
-      epSumEl.setAttribute("data-tone", "fail");
-    } else if (warnCount > 0) {
-      epSumEl.textContent = "시간초과 " + warnCount + "건";
-      epSumEl.setAttribute("data-tone", "warn");
-    } else {
-      epSumEl.textContent = "정상";
-      epSumEl.setAttribute("data-tone", "ok");
-    }
-
-    epLiveBadge.setAttribute("data-paused", state.paused ? "true" : "false");
-    epLiveLbl.textContent = state.paused ? "일시정지" : "실시간";
-    epPauseBtn.setAttribute("aria-pressed", state.paused ? "true" : "false");
-    epPauseBtn.title = state.paused ? "실시간 수신 재개" : "실시간 수신 일시정지";
-
-    epCapMetaEl.innerHTML = "링 <b>" + calls.length + "/" + snap.capacity + "</b> · 퇴출 <b>" + snap.evicted_count + "</b>";
-
-    // Filter chips
-    var counts = { all: calls.length, active: 0, issues: 0, rotation: 0 };
-    for (var j = 0; j < calls.length; j++) {
-      var x = calls[j];
-      if (x.status === "running" || x.status === "starting" || x.status === "queued") counts.active++;
-      if (x.status === "failed" || x.status === "timed_out" || x.status === "cancelled") counts.issues++;
-      if (x.attribution.context_mode === "BoundedRotation") counts.rotation++;
-    }
-    var defs = [
-      ["all", "전체", counts.all, false],
-      ["active", "실행/대기", counts.active, false],
-      ["issues", "오류/중단", counts.issues, counts.issues > 0],
-      ["rotation", "BoundedRotation", counts.rotation, false]
-    ];
-    epFiltersEl.innerHTML = defs.map(function (d) {
-      return '<button type="button" class="ep-fchip' + (d[3] ? " has-err" : "") + '" data-filter="' + d[0] + '" aria-pressed="' + (state.filter === d[0] ? "true" : "false") + '">' +
-        esc(d[1]) + " " + d[2] + "</button>";
-    }).join("");
   }
 
   function filteredCalls() {
     var calls = (state.snapshot && state.snapshot.calls) || [];
-    if (state.filter === "all") return calls;
     return calls.filter(function (c) {
-      if (state.filter === "active") return c.status === "running" || c.status === "starting" || c.status === "queued";
-      if (state.filter === "issues") return c.status === "failed" || c.status === "timed_out" || c.status === "cancelled";
-      if (state.filter === "rotation") return c.attribution.context_mode === "BoundedRotation";
+      if (state.onlyCurrentSession && !c.attribution.is_current_session) return false;
+      if (state.filter === "on") return isOnStatus(c.status);
+      if (state.filter === "err") return c.status === "failed" || c.status === "timed_out";
       return true;
     });
   }
 
-  function renderList() {
-    renderPopoverChrome();
+  function renderMatrixChrome() {
+    var snap = state.snapshot;
+    if (!snap) return;
+    var calls = snap.calls || [];
+    var onCount = snap.on_count || 0;
+
+    epSumEl.textContent = (onCount > 0 ? onCount + " ON · " : "") + calls.length + "/" + snap.capacity;
+    epSumEl.setAttribute("data-tone", onCount > 0 ? "on" : "idle");
+    epCapMetaEl.innerHTML = "총 <b>" + snap.total_recorded + "</b> · 퇴출 <b>" + snap.evicted_count + "</b>";
+
+    var errCnt = 0;
+    var curSessCnt = 0;
+    for (var i = 0; i < calls.length; i++) {
+      if (calls[i].status === "failed" || calls[i].status === "timed_out") errCnt++;
+      if (calls[i].attribution.is_current_session) curSessCnt++;
+    }
+
+    epFiltersEl.innerHTML =
+      '<button type="button" class="ep-fchip" data-filter="all" aria-pressed="' + (state.filter === "all") + '">전체 ' + calls.length + "</button>" +
+      '<button type="button" class="ep-fchip" data-filter="on" aria-pressed="' + (state.filter === "on") + '">실행 중 ' + onCount + "</button>" +
+      '<button type="button" class="ep-fchip' + (errCnt > 0 ? " is-err" : "") + '" data-filter="err" aria-pressed="' + (state.filter === "err") + '">오류 ' + errCnt + "</button>" +
+      '<span class="ep-fdiv" aria-hidden="true"></span>' +
+      '<button type="button" class="ep-fchip" data-cur-sess aria-pressed="' + state.onlyCurrentSession + '">현재 세션 ' + curSessCnt + "</button>";
+  }
+
+  function renderMatrix() {
+    renderMatrixChrome();
     var list = filteredCalls();
     if (!list.length) {
-      epListEl.innerHTML = '<div class="ep-empty">선택한 필터에 해당하는 링 버퍼 호출이 없습니다.</div>';
+      epTbody.innerHTML = "";
+      epEmpty.hidden = false;
       return;
     }
+    epEmpty.hidden = true;
 
     var html = "";
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
-      var sel = state.selectedId === c.id;
+      var sel = state.auditOpen && state.selectedId === c.id;
       var attr = c.attribution;
       var rt = c.runtime;
       var lc = c.lifecycle;
+      var on = isOnStatus(c.status);
+      var durMs = c.status === "queued" || c.status === "starting" ? lc.queued_ms : lc.exec_ms;
 
-      var modeBadge = attr.context_mode === "BoundedRotation"
-        ? '<span class="ep-mode-pill is-rot">BoundedRotation · turn ' + attr.rotation_turn + "/" + attr.rotation_limit + "</span>"
-        : '<span class="ep-mode-pill">PureOneShot</span>';
+      var rotHtml = attr.context_mode === "BoundedRotation"
+        ? '<span class="ep-rot-tag" title="BoundedRotation 컨텍스트 유지">' + attr.rotation_turn + "/" + attr.rotation_limit + "</span>"
+        : "";
+      var flagDot = (c.flags.redacted || c.flags.truncated)
+        ? '<span class="ep-flag-dot" title="' + (c.flags.redacted ? "[REDACTED] " : "") + (c.flags.truncated ? "truncated" : "") + '"></span>'
+        : "";
 
-      var flags = "";
-      if (c.flags.has_raw_rejected) flags += '<span class="ep-flag schema-err">raw rejected</span>';
-      if (c.flags.redacted) flags += '<span class="ep-flag redacted">[REDACTED]</span>';
-      if (c.flags.truncated) flags += '<span class="ep-flag truncated">truncated</span>';
-      if (c.usage === null && (c.status === "succeeded" || c.status === "timed_out" || c.status === "cancelled")) {
-        flags += '<span class="ep-flag na-usage">usage: N/A</span>';
-      }
-
-      var timingStr = c.status === "queued"
-        ? "대기 " + fmtMs(lc.queued_ms)
-        : (lc.exec_ms != null ? fmtMs(lc.exec_ms) : "—");
-
-      html += '<button type="button" class="ep-row' + (sel ? " is-sel" : "") + '" data-call-id="' + esc(c.id) + '">' +
-        '<span class="ep-row-dot ep-sdot st-' + esc(c.status) + '"></span>' +
-        '<span class="ep-row-main">' +
-          '<span class="ep-row-l1">' +
-            '<span class="ep-family">' + esc(attr.caller_family) + "</span>" +
-            modeBadge +
-          "</span>" +
-          '<span class="ep-row-l2">' +
-            '<span class="ep-purpose">' + esc(attr.purpose) + "</span>" +
-            "<span>·</span>" +
-            '<span class="ep-runtime">' + esc(rt.harness + " · " + rt.model + " · " + rt.effort) + "</span>" +
-          "</span>" +
-          (flags ? '<span class="ep-flags">' + flags + "</span>" : "") +
-        "</span>" +
-        '<span class="ep-row-right">' +
-          '<span class="ep-status-pill st-' + esc(c.status) + '">' + esc(statusLabel(c.status)) + "</span>" +
-          '<span class="ep-timing">' + esc(timingStr) + "</span>" +
-          '<span class="ep-age">' + esc(fmtAge(lc.created_at)) + "</span>" +
-        "</span>" +
-      "</button>";
+      html += '<tr class="ep-mrow' + (sel ? " is-sel" : "") + '" data-call-id="' + esc(c.id) + '" tabindex="0">' +
+        '<td><span class="ep-st ' + statusClass(c.status) + '">' + esc(statusCode(c.status)) + "</span></td>" +
+        '<td><span class="ep-cell-role"><span class="ep-role-nm">' + esc(attr.role) + "</span>" + rotHtml + flagDot + "</span></td>" +
+        '<td class="ep-cell-mono">' + esc(attr.tier) + "</td>" +
+        '<td class="ep-cell-mono">' + esc(rt.harness) + "</td>" +
+        '<td class="ep-cell-model" title="' + esc(rt.model + " · " + rt.effort) + '">' + esc(rt.model + " · " + rt.effort) + "</td>" +
+        '<td class="ep-cell-mono num">' + esc(fmtTokensCell(c.usage)) + "</td>" +
+        '<td class="ep-cell-mono ep-cell-dur num' + (on ? " is-live" : "") + '">' + esc(fmtDur(durMs)) + "</td>" +
+        '<td class="ep-cell-mono num">' + esc(fmtClock(lc.created_at)) + "</td>" +
+      "</tr>";
     }
-    epListEl.innerHTML = html;
+    epTbody.innerHTML = html;
   }
 
   function renderCodeBody(text, field, detail) {
     var src = String(text || "");
     if (!src) {
-      return '<div class="ep-empty-tab">기록된 내용이 없습니다.</div>';
+      return '<div class="au-state">기록된 페이로드가 없습니다.</div>';
     }
     var trunc = detail.stored_trunc && detail.stored_trunc[field];
     var reds = (detail.redactions || []).filter(function (r) { return r.field === field; });
     var lines = src.split("\n");
-    var gapAfter = trunc ? 3 : -1; // place seam between head excerpt and tail excerpt in mock
+    var gapAfter = trunc ? 2 : -1;
 
     var html = '<div class="au-code' + (state.wrap ? " au-wrap" : "") + '">';
     for (var i = 0; i < lines.length; i++) {
-      var ln = lines[i];
-      var lineHtml = esc(ln);
+      var lineHtml = esc(lines[i]);
       if (reds.length && lineHtml.indexOf("***") !== -1) {
         var r = reds[0];
-        var chip = '<span class="au-red" title="마스킹 규칙: ' + esc(r.rule) + ' (' + r.length + 'B)">🔒 ' + esc(r.rule) + " · " + r.length + "B</span>";
+        var chip = '<span class="au-red" title="마스킹 규칙: ' + esc(r.rule) + " (" + r.length + 'B)">🔒 ' + esc(r.rule) + " · " + r.length + "B</span>";
         lineHtml = lineHtml.replace("***", chip);
       }
       html += '<div class="au-line"><span class="au-lnum">' + (i + 1) + '</span><span class="au-ltxt">' + (lineHtml || " ") + "</span></div>";
@@ -357,132 +289,150 @@
   }
 
   function getTabPayload(detail, tab) {
-    if (!detail) return { text: "", field: tab };
-    if (tab === "system") return { text: detail.system_prompt, field: "system_prompt" };
-    if (tab === "prompt") return { text: detail.prompt, field: "prompt" };
+    if (!detail) return "";
+    if (tab === "prompt") return detail.prompt || "";
+    if (tab === "system") return detail.system_prompt || "";
     if (tab === "output") {
-      if (detail.flags.has_raw_rejected && detail.raw_rejected_output) {
-        return { text: detail.raw_rejected_output, field: "raw_rejected_output" };
-      }
-      return { text: detail.output, field: "output" };
+      if (detail.flags.has_raw_rejected && detail.raw_rejected_output) return detail.raw_rejected_output;
+      return detail.output || "";
     }
-    if (tab === "error") {
-      if (!detail.error) return { text: "", field: "error" };
-      var errTxt = "[" + detail.error.code + "]\n" + detail.error.message;
-      if (detail.error.async_cleanup) errTxt += "\n\nasync_cleanup: " + detail.error.async_cleanup;
-      return { text: errTxt, field: "error" };
+    if (tab === "meta") {
+      return JSON.stringify({
+        id: detail.id,
+        seq: detail.seq,
+        status: detail.status,
+        attribution: detail.attribution,
+        runtime: detail.runtime,
+        lifecycle: detail.lifecycle,
+        usage: detail.usage,
+        error: detail.error
+      }, null, 2);
     }
-    return { text: "", field: tab };
+    return "";
   }
 
-  function buildInspectorHTML(detail) {
+  function renderAuditBanners(detail) {
+    var html = "";
+    if (detail.attribution.context_mode === "BoundedRotation") {
+      html += '<div class="au-banner is-info"><span><strong>BoundedRotation 컨텍스트 유지:</strong> turn ' +
+        detail.attribution.rotation_turn + "/" + detail.attribution.rotation_limit +
+        " — 이전 턴 대화 컨텍스트가 유지된 상태에서 실행되었습니다 (PureOneShot 아님).</span></div>";
+    }
+    if (detail.status === "failed" && detail.flags.has_raw_rejected && detail.error) {
+      html += '<div class="au-banner is-err"><span><strong>스키마 검증 실패 (' + esc(detail.error.code) + "):</strong> " +
+        esc(detail.error.message) + " — 거부된 원시 응답(raw_rejected_output)을 보존했습니다.</span></div>";
+    }
+    if (detail.status === "timed_out" && detail.error) {
+      html += '<div class="au-banner is-warn"><span><strong>60초 상한 타임아웃:</strong> ' +
+        esc(detail.error.message) + (detail.error.async_cleanup ? " (" + esc(detail.error.async_cleanup) + ")" : "") + "</span></div>";
+    }
+    if (detail.status === "cancelled" && detail.error) {
+      html += '<div class="au-banner"><span><strong>호출 취소됨:</strong> ' + esc(detail.error.message) + "</span></div>";
+    }
+    return html;
+  }
+
+  function renderAuditMeta(detail) {
     var attr = detail.attribution;
     var rt = detail.runtime;
     var lc = detail.lifecycle;
     var u = detail.usage;
-
-    var modeText = attr.context_mode === "BoundedRotation"
-      ? "BoundedRotation (turn " + attr.rotation_turn + "/" + attr.rotation_limit + " · 컨텍스트 유지)"
-      : "PureOneShot (무상태 단일 실행)";
-
-    var usageText = u
-      ? "in " + u.input_tokens.toLocaleString() + " · out " + u.output_tokens.toLocaleString() +
-        (u.cached_tokens ? " (cached " + u.cached_tokens.toLocaleString() + ")" : "") +
-        " · total " + u.total_tokens.toLocaleString()
-      : "N/A (미제공 또는 완료 전)";
-
-    var timingText = "queue " + fmtMs(lc.queued_ms) + " · exec " + (lc.exec_ms != null ? fmtMs(lc.exec_ms) : "—");
-    var isLive = detail.status === "running" || detail.status === "starting" || detail.status === "queued";
-
-    var banners = "";
-    if (detail.status === "failed" && detail.flags.has_raw_rejected) {
-      banners += '<div class="ep-alert-banner is-fail"><span><strong>스키마 검증 실패:</strong> 거부된 원시 응답(Raw Rejected Output)이 아래 Output 탭에 그대로 보존되었습니다.</span></div>';
-    } else if (detail.status === "timed_out" && detail.error && detail.error.async_cleanup) {
-      banners += '<div class="ep-alert-banner is-warn"><span><strong>60초 상한 시간초과:</strong> ' + esc(detail.error.async_cleanup) + "</span></div>";
-    }
-
-    var outTabLabel = detail.flags.has_raw_rejected ? "Output (Raw Rejected)" : "Output";
-    var payload = getTabPayload(detail, state.activeTab);
-    var byteLen = payload.text ? new Blob([payload.text]).size : 0;
-
-    var tabs = [
-      ["system", "System Prompt", ""],
-      ["prompt", "Prompt", detail.flags.truncated ? '<span class="ep-tab-badge is-warn">trunc</span>' : (detail.flags.redacted ? '<span class="ep-tab-badge is-warn">redacted</span>' : "")],
-      ["output", outTabLabel, detail.flags.has_raw_rejected ? '<span class="ep-tab-badge is-err">rejected</span>' : ""],
-      ["error", "Error", detail.error ? '<span class="ep-tab-badge is-err">1</span>' : ""]
+    var rows = [
+      ["호출 역할 / 패밀리", attr.role + " (" + attr.caller_family + ")"],
+      ["목적", attr.purpose],
+      ["소유 세션", attr.owning_session],
+      ["컨텍스트 모드", attr.context_mode === "BoundedRotation" ? "BoundedRotation · turn " + attr.rotation_turn + "/" + attr.rotation_limit : "PureOneShot"],
+      ["하네스 · 모델 · Effort", rt.harness + " · " + rt.model + " · " + rt.effort],
+      ["티어", attr.tier],
+      ["지연 / 실행 시간", "queue " + fmtDur(lc.queued_ms) + " · exec " + fmtDur(lc.exec_ms)],
+      ["타임스탬프", "생성 " + fmtClock(lc.created_at) + (lc.ended_at ? " → 종료 " + fmtClock(lc.ended_at) : " · 진행중")],
+      ["토큰 사용량 (in / out / cache)", u ? u.input_tokens.toLocaleString() + " / " + u.output_tokens.toLocaleString() + " / " + u.cached_tokens.toLocaleString() + " (합계 " + u.total_tokens.toLocaleString() + ")" : "N/A (미제공 또는 완료 전)"]
     ];
-
-    var tabsHtml = tabs.map(function (t) {
-      return '<button type="button" class="ep-tab" role="tab" data-insp-tab="' + t[0] + '" aria-selected="' + (state.activeTab === t[0] ? "true" : "false") + '">' +
-        esc(t[1]) + t[2] + "</button>";
-    }).join("");
-
-    return (
-      '<div class="ep-insp-hd">' +
-        '<span class="ep-sdot st-' + esc(detail.status) + '"></span>' +
-        '<span class="ep-insp-title">' + esc(attr.caller_family) + "</span>" +
-        '<span class="ep-status-pill st-' + esc(detail.status) + '">' + esc(statusLabel(detail.status)) + "</span>" +
-        '<span class="ep-insp-id">#' + detail.seq + " · " + esc(detail.id) + "</span>" +
-        '<span class="ep-sp"></span>' +
-        (isLive ? '<button type="button" class="ep-tbtn" data-insp-cancel="' + esc(detail.id) + '" style="color:var(--wb-fail)">중단</button>' : "") +
-        (!isNarrowMode() ? '<button type="button" class="ep-ibtn" data-insp-close title="상세 닫기" aria-label="상세 닫기"><svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>' : "") +
-      "</div>" +
-      '<div class="ep-insp-scroll">' +
-        '<div class="ep-meta-grid">' +
-          '<div class="ep-kv"><span class="ep-k">Attribution · 역할 및 소유</span><span class="ep-v">' + esc(attr.purpose) + '</span><span class="ep-v-sub">세션 ' + esc(attr.owning_session) + " · " + esc(modeText) + "</span></div>" +
-          '<div class="ep-kv"><span class="ep-k">Runtime · 실행 환경</span><span class="ep-v">' + esc(rt.harness + " · " + rt.model + " · " + rt.effort) + '</span><span class="ep-v-sub">단일 후크 EphemeralPool.Execute</span></div>' +
-          '<div class="ep-kv"><span class="ep-k">Lifecycle · 지연/실행 시간</span><span class="ep-v">' + esc(timingText) + '</span><span class="ep-v-sub">생성 ' + esc(fmtClock(lc.created_at)) + (lc.ended_at ? " → 종료 " + esc(fmtClock(lc.ended_at)) : " · 진행중") + "</span></div>" +
-          '<div class="ep-kv"><span class="ep-k">Token Usage · 토큰 사용량</span><span class="ep-v">' + esc(usageText) + '</span><span class="ep-v-sub">' + (detail.flags.redacted ? "[REDACTED] 시크릿 마스킹 적용" : "RAM 링 버퍼 보존") + "</span></div>" +
-        "</div>" +
-        banners +
-        '<nav class="ep-tabs" role="tablist">' + tabsHtml + "</nav>" +
-        '<div class="ep-tbar">' +
-          '<span class="ep-tbar-info">' + (payload.text ? esc(fmtBytes(byteLen)) + " · " + payload.text.split("\n").length + " lines" : "비어 있음") + "</span>" +
-          '<span class="ep-tbar-sp"></span>' +
-          '<button type="button" class="ep-tbtn" data-insp-wrap aria-pressed="' + (state.wrap ? "true" : "false") + '">줄 바꿈</button>' +
-          '<button type="button" class="ep-tbtn" data-insp-copy' + (!payload.text ? " disabled" : "") + ">복사</button>" +
-        "</div>" +
-        '<div class="ep-tabpanel">' + renderCodeBody(payload.text, payload.field, detail) + "</div>" +
-      "</div>"
-    );
+    if (detail.error) {
+      rows.push(["오류 코드 / 메시지", detail.error.code + " — " + detail.error.message, true]);
+      if (detail.error.async_cleanup) {
+        rows.push(["비동기 정리", detail.error.async_cleanup, true]);
+      }
+    }
+    return '<div class="au-meta">' + rows.map(function (r) {
+      return '<div class="au-kv' + (r[2] ? " span2" : "") + '"><span class="au-k">' + esc(r[0]) + '</span><span class="au-v">' + esc(r[1]) + "</span></div>";
+    }).join("") + "</div>";
   }
 
-  function renderInspector() {
-    var narrow = isNarrowMode();
-    var hasSel = !!state.selectedId;
-
-    if (state.activePopover !== "ephemeral" || !hasSel) {
-      epPop.classList.remove("is-drilldown");
-      epDetailPop.hidden = true;
-      placePopovers();
+  function renderAuditPopup() {
+    if (!state.auditOpen || !state.selectedId) {
+      auWin.hidden = true;
       return;
     }
 
-    var content = "";
-    if (state.detailError) {
-      content = '<div class="ep-empty-tab">' + esc(state.detailError) + "</div>";
-    } else if (!state.detail) {
-      content = '<div class="ep-empty-tab">상세 정보를 불러오는 중...</div>';
-    } else {
-      content = buildInspectorHTML(state.detail);
+    var d = state.auditDetail;
+    auWin.hidden = false;
+
+    var list = filteredCalls();
+    var idx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === state.selectedId) { idx = i; break; }
+    }
+    auPrev.disabled = idx <= 0;
+    auNext.disabled = idx < 0 || idx >= list.length - 1;
+
+    if (state.auditError) {
+      auStatus.className = "ep-st st-err";
+      auStatus.textContent = "ERR";
+      auName.textContent = state.selectedId;
+      auId.textContent = "";
+      auCancel.hidden = true;
+      auTbar.hidden = true;
+      auPanel.innerHTML = '<div class="au-state">' + esc(state.auditError) + "</div>";
+      placeAuditWin();
+      return;
     }
 
-    if (narrow) {
-      epDetailPop.hidden = true;
-      epPop.classList.add("is-drilldown");
-      epCrumbLbl.textContent = state.detail
-        ? state.detail.attribution.caller_family + " · #" + state.detail.seq
-        : state.selectedId;
-      epDrillHost.innerHTML = content;
-    } else {
-      epPop.classList.remove("is-drilldown");
-      epDetailPop.innerHTML = content;
-      epDetailPop.hidden = false;
+    if (!d) {
+      auPanel.innerHTML = '<div class="au-state">감사 로그를 불러오는 중...</div>';
+      placeAuditWin();
+      return;
     }
-    placePopovers();
+
+    auStatus.className = "ep-st " + statusClass(d.status);
+    auStatus.textContent = statusCode(d.status);
+    auName.textContent = d.attribution.role + " · " + d.runtime.harness + "/" + d.runtime.model;
+    auId.textContent = "#" + d.seq + " · " + d.id;
+    auCancel.hidden = !isOnStatus(d.status);
+
+    var outTabTxt = d.flags.has_raw_rejected ? "응답 / Raw (거부됨)" : "응답 / Raw";
+    var tabs = [
+      ["prompt", "프롬프트", d.flags.truncated ? '<span class="au-tab-cnt is-warn">trunc</span>' : (d.flags.redacted ? '<span class="au-tab-cnt is-warn">masked</span>' : "")],
+      ["system", "시스템", ""],
+      ["output", outTabTxt, d.flags.has_raw_rejected ? '<span class="au-tab-cnt is-err">rejected</span>' : ""],
+      ["meta", "메타", d.error ? '<span class="au-tab-cnt is-err">!</span>' : ""]
+    ];
+    auTabs.innerHTML = tabs.map(function (t) {
+      return '<button type="button" class="au-tab" role="tab" data-au-tab="' + t[0] + '" aria-selected="' + (state.auditTab === t[0]) + '">' +
+        esc(t[1]) + t[2] + "</button>";
+    }).join("");
+
+    var isMeta = state.auditTab === "meta";
+    var text = getTabPayload(d, state.auditTab);
+    auTbar.hidden = false;
+    auWrapBtn.hidden = isMeta;
+    auWrapBtn.setAttribute("aria-pressed", state.wrap ? "true" : "false");
+    auCopyBtn.disabled = !text;
+
+    if (isMeta) {
+      auTbarInfo.textContent = "Execution Metadata · JSON 복사 가능";
+      auPanel.innerHTML = renderAuditBanners(d) + renderAuditMeta(d);
+    } else {
+      var bytes = text ? new Blob([text]).size : 0;
+      auTbarInfo.textContent = text ? fmtBytes(bytes) + " · " + text.split("\n").length + " lines" : "비어 있음";
+      var field = state.auditTab === "prompt" ? "prompt" : state.auditTab === "system" ? "system_prompt" : (d.flags.has_raw_rejected ? "raw_rejected_output" : "output");
+      auPanel.innerHTML = renderAuditBanners(d) + renderCodeBody(text, field, d);
+    }
+
+    placeAuditWin();
   }
 
-  function placePopovers() {
+  function placeMatrixPopover() {
     var vpRect = simViewport.getBoundingClientRect();
     var barRect = shellBottom.getBoundingClientRect();
     var vw = vpRect.width;
@@ -490,10 +440,10 @@
     var margin = 8;
     var bottomAnchor = barRect.top - vpRect.top - 4;
 
-    function placeAboveTrigger(popEl, trigEl) {
+    function placeAbove(popEl, trigEl) {
       if (!popEl || popEl.hidden || !trigEl) return;
       var a = trigEl.getBoundingClientRect();
-      var maxH = Math.max(160, Math.min(560, vh - 56, Math.floor(bottomAnchor - margin)));
+      var maxH = Math.max(180, Math.min(520, vh - 54, Math.floor(bottomAnchor - margin)));
       popEl.style.maxHeight = maxH + "px";
       var w = popEl.offsetWidth;
       var h = Math.min(popEl.offsetHeight, maxH);
@@ -502,28 +452,42 @@
       var top = Math.round(Math.max(margin, bottomAnchor - h));
       popEl.style.left = left + "px";
       popEl.style.top = top + "px";
-      return { left: left, top: top, width: w, height: h };
     }
 
-    if (state.activePopover === "ephemeral") {
-      var mainBox = placeAboveTrigger(epPop, epTrigger);
-      if (!epDetailPop.hidden && mainBox) {
-        var dMaxH = Math.max(220, Math.min(600, vh - 56, Math.floor(bottomAnchor - margin)));
-        epDetailPop.style.maxHeight = dMaxH + "px";
-        var dw = Math.min(530, mainBox.left - margin * 2);
-        epDetailPop.style.width = Math.max(360, dw) + "px";
-        var actualDw = epDetailPop.offsetWidth;
-        var dh = Math.min(epDetailPop.offsetHeight, dMaxH);
-        var dLeft = Math.max(margin, mainBox.left - 8 - actualDw);
-        var dTop = Math.round(Math.max(margin, bottomAnchor - dh));
-        epDetailPop.style.left = dLeft + "px";
-        epDetailPop.style.top = dTop + "px";
-      }
-    } else if (state.activePopover === "holders") {
-      placeAboveTrigger(holdersPop, holdersTrigger);
-    } else if (state.activePopover === "usage") {
-      placeAboveTrigger(usagePop, usageTrigger);
+    if (state.activePopover === "ephemeral") placeAbove(epPop, epTrigger);
+    else if (state.activePopover === "holders") placeAbove(holdersPop, holdersTrigger);
+    else if (state.activePopover === "usage") placeAbove(usagePop, usageTrigger);
+  }
+
+  function placeAuditWin() {
+    if (auWin.hidden || isNarrowMode()) return;
+    var vw = simViewport.clientWidth;
+    var vh = simViewport.clientHeight;
+    var margin = 10;
+    var topLimit = 44;
+    var botLimit = vh - 34;
+
+    var w = Math.min(560, vw - margin * 2);
+    var h = Math.min(510, botLimit - topLimit);
+    auWin.style.width = w + "px";
+    auWin.style.height = h + "px";
+
+    if (state.dragPos) {
+      var dl = Math.max(margin, Math.min(state.dragPos.left, vw - w - margin));
+      var dt = Math.max(topLimit, Math.min(state.dragPos.top, botLimit - h));
+      auWin.style.left = Math.round(dl) + "px";
+      auWin.style.top = Math.round(dt) + "px";
+      return;
     }
+
+    // Position beside/left of matrix popover when room exists, else overlap cleanly offset
+    var epLeft = parseFloat(epPop.style.left);
+    var defaultLeft = !epPop.hidden && !isNaN(epLeft) && epLeft > 380
+      ? Math.max(margin, epLeft - w - 10)
+      : Math.max(margin, Math.round((vw - w) / 2 - 40));
+    var defaultTop = Math.max(topLimit, Math.round(botLimit - h - 10));
+    auWin.style.left = defaultLeft + "px";
+    auWin.style.top = defaultTop + "px";
   }
 
   function setPopover(kind) {
@@ -535,177 +499,163 @@
     epPop.hidden = kind !== "ephemeral";
     holdersPop.hidden = kind !== "holders";
     usagePop.hidden = kind !== "usage";
-    if (kind !== "ephemeral") epDetailPop.hidden = true;
 
-    renderTrigger();
     if (kind === "ephemeral") {
-      renderList();
-      if (state.selectedId) loadDetail(state.selectedId, false);
-      else renderInspector();
-    } else {
-      placePopovers();
+      renderMatrix();
     }
+    placeMatrixPopover();
+    if (state.auditOpen) placeAuditWin();
   }
 
-  function pickDefaultTab(detail) {
-    if (!detail) return "prompt";
-    if (detail.status === "failed") return detail.flags.has_raw_rejected ? "output" : "error";
-    if (detail.status === "timed_out" || detail.status === "cancelled") return "error";
-    if (detail.output) return "output";
+  function pickDefaultTab(d) {
+    if (!d) return "prompt";
+    if (d.status === "failed") return d.flags.has_raw_rejected ? "output" : "meta";
+    if (d.status === "timed_out" || d.status === "cancelled") return "meta";
+    if (d.output) return "output";
     return "prompt";
   }
 
-  function loadDetail(id, autoTab) {
-    if (!id) {
-      state.detail = null;
-      state.detailError = null;
-      renderInspector();
-      return;
-    }
+  function loadAudit(id, autoTab) {
+    if (!id) return;
     api.getCall(id).then(function (rec) {
       if (state.selectedId !== id) return;
-      state.detail = rec;
-      state.detailError = null;
-      if (autoTab) state.activeTab = pickDefaultTab(rec);
-      renderInspector();
+      state.auditDetail = rec;
+      state.auditError = null;
+      if (autoTab) state.auditTab = pickDefaultTab(rec);
+      renderMatrix();
+      renderAuditPopup();
     }).catch(function (err) {
       if (state.selectedId !== id) return;
-      state.detail = null;
-      state.detailError = (err && err.message) || "항목을 찾을 수 없습니다 (링 버퍼에서 퇴출됨).";
-      renderInspector();
+      state.auditDetail = null;
+      state.auditError = (err && err.message) || "항목을 불러올 수 없습니다.";
+      renderMatrix();
+      renderAuditPopup();
     });
   }
 
-  function selectCall(id, openPopover) {
+  function openAuditRow(id) {
     state.selectedId = id;
-    if (openPopover && state.activePopover !== "ephemeral") {
-      state.activePopover = "ephemeral";
-      epPop.hidden = false;
-      holdersPop.hidden = true;
-      usagePop.hidden = true;
-      epTrigger.setAttribute("aria-expanded", "true");
-      holdersTrigger.setAttribute("aria-expanded", "false");
-      usageTrigger.setAttribute("aria-expanded", "false");
-    }
-    renderTrigger();
-    renderList();
-    loadDetail(id, true);
+    state.auditOpen = true;
+    loadAudit(id, true);
   }
 
-  function refreshCalls() {
+  function refreshAll() {
     return api.listCalls().then(function (snap) {
       state.snapshot = snap;
-      if (state.selectedId) {
-        var stillPresent = snap.calls.some(function (c) { return c.id === state.selectedId; });
-        if (!stillPresent) state.selectedId = null;
-      }
       renderTrigger();
       if (state.activePopover === "ephemeral") {
-        renderList();
-        if (state.selectedId) loadDetail(state.selectedId, false);
-        else renderInspector();
+        renderMatrix();
+        placeMatrixPopover();
+      }
+      if (state.auditOpen && state.selectedId) {
+        loadAudit(state.selectedId, false);
       }
     });
   }
 
-  // Event listeners
+  // Dragging for desktop .au-win
+  var drag = null;
+  auWhd.addEventListener("pointerdown", function (e) {
+    if (isNarrowMode() || e.target.closest("button")) return;
+    var r = auWin.getBoundingClientRect();
+    var vp = simViewport.getBoundingClientRect();
+    drag = {
+      id: e.pointerId,
+      ox: e.clientX - r.left,
+      oy: e.clientY - r.top,
+      vpLeft: vp.left,
+      vpTop: vp.top
+    };
+    auWhd.setPointerCapture(e.pointerId);
+  });
+
+  auWhd.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    state.dragPos = {
+      left: e.clientX - drag.vpLeft - drag.ox,
+      top: e.clientY - drag.vpTop - drag.oy
+    };
+    placeAuditWin();
+  });
+
+  auWhd.addEventListener("pointerup", function (e) {
+    if (drag && e.pointerId === drag.id) drag = null;
+  });
+
+  // Event delegation
   doc.addEventListener("click", function (e) {
     var ctrlBtn = e.target.closest && e.target.closest("[data-ctrl]");
     if (ctrlBtn) {
       var k = ctrlBtn.getAttribute("data-ctrl");
       var v = ctrlBtn.getAttribute("data-val");
-      if (k === "option") state.triggerOption = v;
-      else if (k === "theme") state.theme = v;
+      if (k === "theme") state.theme = v;
       else if (k === "vp") {
         state.viewport = v;
-        if (v !== "desktop" && state.activePopover === "ephemeral" && state.selectedId) {
-          // On narrow switches, stay coherent
-        }
+        state.dragPos = null;
       }
       applyToolbarState();
-      renderTrigger();
-      if (state.activePopover === "ephemeral") renderInspector();
-      else placePopovers();
+      placeMatrixPopover();
+      renderAuditPopup();
       return;
     }
 
     var simBtn = e.target.closest && e.target.closest("[data-sim]");
     if (simBtn) {
-      var simKind = simBtn.getAttribute("data-sim");
-      var newId = api.simulate(simKind);
-      // Automatically focus the newly created call if popover is open
-      if (state.activePopover === "ephemeral") {
-        selectCall(newId, false);
-      }
-      return;
-    }
-
-    var stripBtn = e.target.closest && e.target.closest("[data-strip-id]");
-    if (stripBtn) {
-      selectCall(stripBtn.getAttribute("data-strip-id"), true);
+      api.simulate(simBtn.getAttribute("data-sim"));
       return;
     }
 
     var fBtn = e.target.closest && e.target.closest("[data-filter]");
     if (fBtn) {
       state.filter = fBtn.getAttribute("data-filter");
-      renderList();
-      placePopovers();
+      renderMatrix();
+      placeMatrixPopover();
       return;
     }
 
-    var rowBtn = e.target.closest && e.target.closest("[data-call-id]");
-    if (rowBtn) {
-      selectCall(rowBtn.getAttribute("data-call-id"), false);
+    if (e.target.closest && e.target.closest("[data-cur-sess]")) {
+      state.onlyCurrentSession = !state.onlyCurrentSession;
+      renderMatrix();
+      placeMatrixPopover();
       return;
     }
 
-    var tabBtn = e.target.closest && e.target.closest("[data-insp-tab]");
+    var row = e.target.closest && e.target.closest("tr.ep-mrow[data-call-id]");
+    if (row) {
+      openAuditRow(row.getAttribute("data-call-id"));
+      return;
+    }
+
+    var tabBtn = e.target.closest && e.target.closest("[data-au-tab]");
     if (tabBtn) {
-      state.activeTab = tabBtn.getAttribute("data-insp-tab");
-      renderInspector();
+      state.auditTab = tabBtn.getAttribute("data-au-tab");
+      renderAuditPopup();
       return;
     }
 
-    if (e.target.closest && e.target.closest("[data-insp-wrap]")) {
-      state.wrap = !state.wrap;
-      renderInspector();
+    if (e.target.closest && e.target.closest("[data-close-sib]")) {
+      setPopover(null);
       return;
     }
 
-    var copyBtn = e.target.closest && e.target.closest("[data-insp-copy]");
-    if (copyBtn && state.detail) {
-      var payload = getTabPayload(state.detail, state.activeTab);
-      if (payload.text && navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(payload.text).catch(function () {});
+    // Outside click inside simViewport closes open matrix popover (not audit popup unless clicked outside both)
+    if (simViewport.contains(e.target)) {
+      var inTrig = e.target.closest("#ephemeral-trigger, #holders-trigger, #usage-trigger");
+      var inPop = e.target.closest(".rpop");
+      var inAu = e.target.closest("#ep-au-win");
+      if (state.activePopover && !inTrig && !inPop && !inAu) {
+        setPopover(null);
       }
-      copyBtn.textContent = "복사됨";
-      clearTimeout(state.copyTimer);
-      state.copyTimer = setTimeout(function () {
-        if (copyBtn) copyBtn.textContent = "복사";
-      }, 1200);
-      return;
     }
+  });
 
-    var cancelBtn = e.target.closest && e.target.closest("[data-insp-cancel]");
-    if (cancelBtn) {
-      api.cancelCall(cancelBtn.getAttribute("data-insp-cancel"));
-      return;
-    }
-
-    if (e.target.closest && e.target.closest("[data-insp-close]")) {
-      state.selectedId = null;
-      renderTrigger();
-      renderList();
-      renderInspector();
-      return;
-    }
-
-    // Outside click inside simulated viewport closes open popovers
-    if (state.activePopover && simViewport.contains(e.target)) {
-      var insidePop = e.target.closest(".rpop") || e.target.closest("#ephemeral-trigger") ||
-        e.target.closest("#holders-trigger") || e.target.closest("#usage-trigger");
-      if (!insidePop) setPopover(null);
+  epTbody.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") {
+      var row = e.target.closest && e.target.closest("tr.ep-mrow[data-call-id]");
+      if (row) {
+        e.preventDefault();
+        openAuditRow(row.getAttribute("data-call-id"));
+      }
     }
   });
 
@@ -721,78 +671,110 @@
     setPopover(state.activePopover === "usage" ? null : "usage");
   });
 
-  epCloseBtn.addEventListener("click", function () {
-    setPopover(null);
+  epRefreshBtn.addEventListener("click", refreshAll);
+  epCloseBtn.addEventListener("click", function () { setPopover(null); });
+
+  auClose.addEventListener("click", function () {
+    state.auditOpen = false;
+    renderMatrix();
+    renderAuditPopup();
   });
 
-  epPauseBtn.addEventListener("click", function () {
-    state.paused = !state.paused;
-    renderPopoverChrome();
-    if (!state.paused) refreshCalls();
+  auPrev.addEventListener("click", function () {
+    var list = filteredCalls();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === state.selectedId && i > 0) {
+        openAuditRow(list[i - 1].id);
+        break;
+      }
+    }
   });
 
-  epRefreshBtn.addEventListener("click", function () {
-    refreshCalls();
+  auNext.addEventListener("click", function () {
+    var list = filteredCalls();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === state.selectedId && i < list.length - 1) {
+        openAuditRow(list[i + 1].id);
+        break;
+      }
+    }
   });
 
-  epBackBtn.addEventListener("click", function () {
-    state.selectedId = null;
-    renderTrigger();
-    renderList();
-    renderInspector();
+  auCancel.addEventListener("click", function () {
+    if (state.selectedId) api.cancelCall(state.selectedId);
   });
 
-  doc.querySelectorAll("[data-close-sib]").forEach(function (btn) {
-    btn.addEventListener("click", function () { setPopover(null); });
+  auWrapBtn.addEventListener("click", function () {
+    state.wrap = !state.wrap;
+    renderAuditPopup();
+  });
+
+  auCopyBtn.addEventListener("click", function () {
+    if (!state.auditDetail) return;
+    var text = getTabPayload(state.auditDetail, state.auditTab);
+    if (text && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(function () {});
+    }
+    auCopyBtn.textContent = "복사됨";
+    clearTimeout(state.copyTimer);
+    state.copyTimer = setTimeout(function () {
+      auCopyBtn.textContent = "복사";
+    }, 1200);
   });
 
   doc.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && state.activePopover) {
-      if (state.activePopover === "ephemeral" && state.selectedId) {
-        state.selectedId = null;
-        renderTrigger();
-        renderList();
-        renderInspector();
-      } else {
+    if (e.key === "Escape") {
+      if (state.auditOpen) {
+        state.auditOpen = false;
+        renderMatrix();
+        renderAuditPopup();
+      } else if (state.activePopover) {
         setPopover(null);
       }
     }
   });
 
-  // Subscribe to simulated /rail/events "ephemeral-calls" updates
+  // Live SSE event stream subscription (preserves active tab & scroll position)
   api.subscribe(function (ev) {
-    if (state.paused && ev.kind !== "tick") return;
-    if (state.paused) return;
     state.snapshot = ev.snapshot;
     renderTrigger();
+
     if (state.activePopover === "ephemeral") {
-      renderList();
-      if (state.selectedId && (ev.call_id === state.selectedId || ev.kind === "tick")) {
-        // Refresh selected detail smoothly without clobbering scroll/tab
-        api.getCall(state.selectedId).then(function (rec) {
-          if (state.selectedId !== rec.id) return;
-          var panel = doc.querySelector(".ep-tabpanel");
-          var prevScroll = panel ? panel.scrollTop : 0;
-          state.detail = rec;
-          renderInspector();
-          var nextPanel = doc.querySelector(".ep-tabpanel");
-          if (nextPanel) nextPanel.scrollTop = prevScroll;
-        }).catch(function () {});
-      }
+      var wrapEl = doc.querySelector(".ep-table-wrap");
+      var prevTblScroll = wrapEl ? wrapEl.scrollTop : 0;
+      renderMatrix();
+      if (wrapEl) wrapEl.scrollTop = prevTblScroll;
+    }
+
+    if (state.auditOpen && state.selectedId && (ev.call_id === state.selectedId || ev.kind === "tick")) {
+      api.getCall(state.selectedId).then(function (rec) {
+        if (state.selectedId !== rec.id || !state.auditOpen) return;
+        var prevScroll = auPanel.scrollTop;
+        state.auditDetail = rec;
+        state.auditError = null;
+        renderAuditPopup();
+        auPanel.scrollTop = prevScroll;
+      }).catch(function (err) {
+        if (!state.auditOpen) return;
+        state.auditDetail = null;
+        state.auditError = (err && err.message) || "링 버퍼에서 퇴출됨";
+        renderAuditPopup();
+      });
     }
   });
 
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
       applyToolbarState();
-      if (state.activePopover === "ephemeral") renderInspector();
-      else placePopovers();
+      placeMatrixPopover();
+      renderAuditPopup();
     }).observe(simViewport);
   }
 
   // Boot
   applyToolbarState();
-  refreshCalls().then(function () {
+  refreshAll().then(function () {
     setPopover("ephemeral");
+    renderAuditPopup();
   });
 })(document);
