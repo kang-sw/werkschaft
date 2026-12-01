@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 657c1fb53e3c379a
 sage-review-completeness-reviewed: 657c1fb53e3c379a
+completed: 2026-12-01
 ---
 
 # Electron 0.55 Cutover and track/electron Reconciliation
@@ -243,100 +244,115 @@ runtime fetch, runtime fallback and shell capability bridge. Record evidence
 that develop fixes survive. Do not implement the dependent ticket's
 portable/DMG/AppImage/public launch expansion here.
 
-## Execution Checkpoint - 2026-12-01
+### Result (3ee77ddf4) - 2026-12-01
 
-Phase 1 remains incomplete. Worker `nerd-reggae-kindness` stopped under the
-non-convergence rule (`blocked`, `next: retry`); no completed Result or closure
-is claimed. Retain implementation branch `impl/develop/oak-twins-cough` in
-`/Users/kang-sw/.ws-worktrees/devenv/arrogant-entrench-jaybird`.
+Landed the Electron cutover on `impl/develop/oak-twins-cough`, based on
+`c4dbfdc98`. Merge `4aa3ab98f` retains both the current develop base and
+Electron tip `b9c6ec10d` as ancestors. Dashboard source assembly retains every
+existing fragment and its order, adding desktop capabilities and runtime-update
+notices; no frontend source was replaced.
 
-- Base: `c4dbfdc9808896243fd6bb41f1b9152fc48833c9`.
-- `4aa3ab98f` merges all seven Electron commits through `b9c6ec10d` into the
-  current develop tree. Both base and Electron tip remain ancestors; dashboard
-  source assembly retains develop-only fragments and adds capability/runtime
-  notices. Retired Rust daemon sources/tests were removed with the shell.
-- `043c7a245` checkpoints the active Electron daemon port: SemVer/build-time/
-  content selection, 45s/140s wait budgets, bounded late-winner retry, live
-  version-guarded daemon-only update pre-drain, executable mtime retention,
-  notification surrogate handling, and profile sentinel smoke coverage.
-  This is an unfinished checkpoint: runtime update apply integration still fails.
-- `4dab69d74` reconciles Electron build/release labels, canonical wsflow-derived
-  untagged build defaults, legacy feed/artifact identity, release warnings,
-  desktop docs and the old build-slot runner. Actual `scripts/dev.py`
-  delegation builds only the Go daemon; it remains daemon-only.
-- Explicit parent steer: do not bump runtime.json, plugin/marketplace manifests,
-  required_mcp ranges or the Go daemon version in this ticket. Version stamping
-  is release-only work owned by lead-ship. Build verification used the current
-  `0.54.1-dev` contract. No canonical version files were changed.
+Implementation and decisions:
 
-Verification completed:
+- `043c7a245` ports develop's daemon replacement behavior into active Electron:
+  full SemVer/build-time/content selection, 45s start and 140s starter budgets,
+  bounded late-winner retry, live 2s health/version-guarded daemon-only pre-drain,
+  staged executable mtime retention, notification tag/surrogate parity, and
+  pre-existing profile/data sentinels.
+- `4d8c7f07c` and `3ee77ddf4` preserve attempted/launched provenance through
+  both successful connection returns and failed final identity checks.
+  Failed launched updates quarantine and roll back to LKG; pre-launch refusals
+  remain pending. Fresh version diagnostics apply only to an attempted
+  older-daemon handoff, retaining crash diagnostics. Existing prerelease
+  quarantine assertions were not weakened.
+- `3cae913485` restores three concrete Windows continuity contracts: WiX reads
+  the default registry value before the named InstallDir value (named wins),
+  NSIS recreates MainBinaryName metadata, and MSI retains the product Start
+  Menu subfolder and its scoped cleanup. Source checks cover all 12 stable
+  v0.51.0–v0.54.2 tags and exact tauri-cli-v2.12.4 NSIS/WiX templates; installer
+  invocation, feed, executable, UpgradeCode and bundle identities remain intact.
+- `4dab69d74` reconciles Electron release/CI/build-slot entry points while
+  retaining legacy updater/artifact names, develop CI/canary behavior and
+  daemon-only `scripts/dev.py rerun daemon` dispatch. Release documentation
+  warns that unsent Tauri drafts/browser-local state do not transfer; old
+  WebView2/WKWebView profiles remain untouched for rollback.
+- Canonical runtime/plugin/marketplace manifests and daemon version authority
+  are unchanged. Verification uses the current 0.54.1-dev daemon contract;
+  canonical 0.55.0 stamping belongs exclusively to lead-ship. The previously
+  authorized T3 verdict is unchanged; installer parity restoration is T0.
+- Executable staging remains a type-5 blob. Source-counted mtime preservation
+  adds one stat and one utimes per copied binary; final provenance repairs add
+  no I/O. Installer parity adds one registry lookup and one metadata write per
+  installation and relocates existing folder cleanup. No Windows antivirus
+  syscall trace was available.
 
-- `GOOS=windows go vet ./...` from agents-plugin-tool: exit 0.
-- `node native/speech/build.cjs`: native macOS arm64 release addon built.
-- `/Users/kang-sw/.cargo/bin/cargo test --manifest-path native/speech/Cargo.toml --no-default-features`:
-  15 tests passed.
-- `go test ./cmd/ws-mcp ./internal/wsruntimeupdate`: passed after generating
-  embedded inputs with `python3 agents-plugin-tool/scripts/generate-package-assets.py`.
-  Initial cmd suite failure was an environment precondition (missing generated
-  inventory.json), not a code failure.
-- Focused daemon lifecycle/endpoint/notification command passed 54 tests before
-  the later endpoint/surrogate additions. The subsequent full npm runs exercised
-  the additions but did not pass as a suite.
-- `WERKSCHAFT_DAEMON_INPUT=/tmp/ws-electron-cutover/daemon npm run build:package -- --speech-addon native/speech/dist/darwin-arm64/werkschaft-speech.node`:
-  macOS package and updater archive built. An initial invocation used the wrong
-  variable (DAEMON_ROOT instead of DAEMON_INPUT); the corrected invocation passed.
+Verification (full command outputs read):
+
+- Desktop `npm test`: final exit 0 after `3ee77ddf4` (dot reporter, 505 cases;
+  one optional Playwright case skipped). Focused runtime-manager tests: 27/27;
+  installer source/mocked contracts: 22/22. `f7d9fda1b` removes an imported
+  test's trailing blank line; full-range `git diff --check` passes.
+- Fresh Go daemon build, metadata and daemon-input assembly, followed by
+  `WERKSCHAFT_DAEMON_INPUT=/tmp/ws-electron-cutover/daemon-final npm run build:package -- --speech-addon native/speech/dist/darwin-arm64/werkschaft-speech.node`:
+  passed after the final runtime fix. Packaged runtime-manager bytes equal the
+  committed source. `codesign --verify --deep --strict`: passed.
 - `node scripts/smoke-electron.cjs --app target/electron-darwin-arm64/Werkschaft.app --expect-feature speech.v1 --keep-temp`:
-  real packaged Electron 45.3.2 reached the daemon, frozen capability bridge and
-  native speech were present, genuine/tampered update checks passed, and
-  legacyDataIntact was true. Evidence directory:
-  `/private/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/werkschaft-smoke-QA4cEq`.
-  Shell SIGTERM timed out and smoke used SIGKILL; no leftover processes remained.
-  The package predates the final runtime-manager correction and release leaf;
-  rebuild/re-smoke the final integrated tree after the retry.
-- `node scripts/runtime-manifest-e2e.cjs --ws-mcp /tmp/ws-electron-cutover/ws-mcp`:
-  signed runtime install, marker binding, shell acceptance, present/up-to-date
-  reuse and tampered-signature refusal passed.
-- Release leaf inspected full outputs: Go wsrsrc passed; 51 Node packaging/
-  release tests passed; Python rebuild 48 tests and build-slot 5 tests passed;
-  all five workflow YAML files parsed; git diff --check passed.
+  final real Electron 45.3.2 smoke passed; dashboard reached, speech advertised,
+  capabilities frozen, genuine signatures accepted and tampered signatures
+  rejected, legacyDataIntact true, no fatal logs or leftover processes.
+  Evidence: `/private/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/werkschaft-smoke-AmMEe4`.
+- `node scripts/runtime-manifest-e2e.cjs --ws-mcp /tmp/ws-electron-cutover/ws-mcp-final`:
+  passed again after the final fix: signed install, digest/version binding,
+  shell acceptance, present/up-to-date reuse and tampered-signature refusal.
+- `go test -count=1 -timeout 20m ./cmd/ws-mcp ./internal/wsruntimeupdate/... ./internal/wsdashboard/... ./internal/wsrsrc`
+  with embedded-package/frontend checks enabled: cmd/ws-mcp (193s),
+  wsruntimeupdate (3s) and wsrsrc (9s) passed; the broad dashboard suite failed
+  only the 11 untouched baseline tests listed below. The printpubkey fixture
+  helper also compiled successfully.
+- Fresh focused dashboard run covering Desktop, RuntimeUpdate, Voice, Speech,
+  ToastStack, TabLabelCount, PagesCarryTheToastStackAndTitleHost,
+  DashboardAssetSourceAssembly, GeneratedAsset and RailNavigation: passed
+  (2.608s). Separate exact `TestFilesDndClient`: passed (1.165s).
+- `GOOS=windows go vet ./...`: passed. `node native/speech/build.cjs`: passed.
+  `cargo test --locked --manifest-path native/speech/Cargo.toml --no-default-features`:
+  15/15 passed. Python dev/frontend tests: 48 passed; build-slot tests: 5 passed.
+  All five affected workflow YAML files parsed. These Go/native/Python/workflow
+  inputs were unchanged by the final Electron-only repair, so their passing
+  evidence remains applicable.
 
-Retry blocker:
+Independent one-pass code-review-lite covered `c4dbfdc98..f7d9fda1b`.
+No Critical finding; its Important identity-recheck provenance finding was
+fixed by `3ee77ddf4` with public quarantine/rollback and attach-only regression
+tests, then integrated desktop/package/smoke checks passed. No second review
+was dispatched, per lite allocation. Complete review artifact:
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/6fc306e4-01-findings.md`.
 
-`npm test` from agents-plugin-tool/desktop failed twice at
-`test/runtime-manager.test.cjs:223`, “an apply whose daemon still reports the old
-prerelease is quarantined”. Expected diagnostic:
-`reports version 0.55.1-canary.1`; actual: the generic OLDER_ATTACHED refusal.
-The attempted correction in applyPending uses `result.attempted`, but
-RuntimeManager._finish's returned public result drops that field
-(`electron/runtime-manager.cjs`, search `async _finish` and its return).
-Carry attempt provenance through the connection boundary, preserving
-quarantine/rollback behavior, then rerun the contract and integrated suite.
-Do not weaken the test to accept a failed runtime apply.
+Unresolved baseline verification, explicitly retained under the lead's scope
+steer:
 
-Additional evidence and remaining work:
+- TestImageCapIsPerMessage expects stale "9 images" text; unchanged
+  inbox_routes.go correctly returns 413 with "9 attachments".
+- TestBoardFrameBands, TestBoardFramesMountLazily, TestBoardFrameHeightsBatch,
+  TestBoardFramesMountPaced, TestBoardKeepsUnchangedEntryFrames,
+  TestSearchKeyFromDocFrame, TestMockupFrameMountUnmountReuseAndSearch,
+  TestRailKeyFromDocFrame and TestBoardEntryFrameBridgeStaysNarrow omit
+  conversation-frame helpers or doc globals from their extracted-function VMs.
+- TestShellPostLayout omits companionRelayGate from its VM.
+- All failing fixtures and relevant frame/conversation/shell/attachment sources
+  are byte-identical to `c4dbfdc98`; the frontend diff is empty. Static
+  reconstruction of both assembled dashboard scripts confirms all 50 extracted
+  functions and the frame message listener are identical. The cutover did not
+  regress these inputs. No unrelated dashboard tests were edited or rerun
+  against their known failures.
+- Review Minor: installWindows reads injected env.SYSTEMROOT while
+  registryKeyExists accepts SystemRoot too; real Windows process.env lookup is
+  case-insensitive. Left unchanged as a harmless injected-environment discrepancy.
 
-- Read-only installer audit inspected all 12 stable tags v0.51.0 through
-  v0.54.2 and exact upstream tauri-cli-v2.12.4 templates. Principal product/
-  binary/manufacturer/bundle identities, default directories and UpgradeCode
-  derivation match the new bridge/WiX sources. Published installer binaries
-  and live Windows upgrades were not inspected; Windows native execution was
-  substituted per the assigned host constraint.
-- Source differences to resolve or explicitly assess during retry: WiX only
-  searches the named InstallDir registry value (legacy also searched the default
-  value for format switching); NSIS bridge recreates uninstall metadata without
-  legacy MainBinaryName; MSI Start Menu shortcut moved out of the legacy product
-  subfolder. Source evidence: tagged desktop/scripts/package.cjs and upstream
-  tauri-cli-v2.12.4 windows/nsis/installer.nsi and windows/msi/main.wxs.
-- Staged executable data is a type-5 blob. Runtime staging adds one source stat
-  and one utimes per copied binary; no interactive state-store writes were added.
-  A Windows antivirus syscall trace was not available.
-- Broad Go dashboard/all-package runs had not completed at the protocol stop;
-  do not infer a pass. Independent lite review, final integrated verification,
-  Phase 1 Result and ticket closure remain undone.
-- Portable/DMG/AppImage/public-launch expansion remains out of scope.
-- Dogfood surprise: ws transport temporarily lost the local daemon connection;
-  it recovered without credential changes. One earlier completed exec output was
-  later unavailable by id after reconnection.
-
-omitted: Independent review, completed Result and closure are deferred to retry;
-native Windows launch/installer execution uses the authorized substitute checks.
+omitted: Native Windows launch/installer execution uses the explicitly authorized
+Windows-vet/unit/mocked/source substitute because w5090 is offline. Optional
+Playwright coverage was not enabled; real packaged Electron smoke ran.
+The lite reviewer did not read every line of native speech, secondary Electron
+modules/packaging scripts or Go hash/download/SemVer helpers; its artifact
+records the exact sampling limits. No approved visual reference was linked.
+Portable/DMG/AppImage/public-launch expansion remains in the dependent ticket;
+the lead owns the related 261122/261127 target updates upon merge.
