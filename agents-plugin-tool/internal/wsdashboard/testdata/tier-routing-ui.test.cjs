@@ -83,6 +83,27 @@ function matchSelector(node, selector) {
 function makeFakeDoc() {
   let activeElement = null;
   function makeNode(tag) {
+    const setConnected = (node, connected) => {
+      if (!node || typeof node !== 'object') return;
+      node.isConnected = connected;
+      for (const child of node.children || []) setConnected(child, connected);
+    };
+    const detachChildren = () => {
+      for (const child of el.children) {
+        if (child.parentNode === el) child.parentNode = null;
+        setConnected(child, false);
+      }
+      el.children = [];
+    };
+    const add = (child, front = false) => {
+      if (!child) return;
+      if (typeof child === 'string') child = {tagName:'#TEXT', textContent:child, children:[], parentNode:el};
+      else if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(c => c !== child);
+      child.parentNode = el;
+      setConnected(child, el.isConnected);
+      if (front) el.children.unshift(child);
+      else el.children.push(child);
+    };
     const el = {
       tagName: tag.toUpperCase(),
       _className: '',
@@ -106,7 +127,7 @@ function makeFakeDoc() {
         return el.children.map(c => c.textContent).join('');
       },
       set textContent(v) {
-        el.children = [];
+        detachChildren();
         el._text = v === undefined || v === null ? '' : String(v);
       },
       get value() { return el._value; },
@@ -120,7 +141,7 @@ function makeFakeDoc() {
       remove() {
         if (el.parentNode) el.parentNode.children = el.parentNode.children.filter(c => c !== el);
         el.parentNode = null;
-        el.isConnected = false;
+        setConnected(el, false);
       },
       classList: {
         add(...cls) {
@@ -154,31 +175,17 @@ function makeFakeDoc() {
       removeAttribute(k) { delete el.attrs[k]; },
       hasAttribute(k) { return Object.prototype.hasOwnProperty.call(el.attrs, k); },
       append(...nodes) {
-        for (const child of nodes) {
-          if (child === null || child === undefined) continue;
-          if (typeof child === 'string') {
-            el.children.push({ tagName: '#TEXT', textContent: child, children: [], className: '', dataset: {}, attrs: {}, parentNode: el });
-          } else {
-            child.parentNode = el;
-            el.children.push(child);
-          }
-        }
+        nodes.forEach(child => add(child));
         if (el.tagName === 'SELECT' && !el._value) {
           const first = el.options[0];
           if (first) el._value = first.value;
         }
       },
       prepend(...nodes) {
-        for (let i = nodes.length - 1; i >= 0; i--) {
-          const child = nodes[i];
-          if (child) {
-            child.parentNode = el;
-            el.children.unshift(child);
-          }
-        }
+        for (let i = nodes.length - 1; i >= 0; i--) add(nodes[i], true);
       },
       replaceChildren(...nodes) {
-        el.children = [];
+        detachChildren();
         el._text = '';
         el.append(...nodes);
       },
@@ -521,7 +528,6 @@ test('toolbar cache preserves unchanged buttons and restores focused replacement
 
   const old = card.querySelector('[data-tier-lead="codex"]');
   old.focus();
-  old.isConnected = false;
   old.click();
   await tick();
   const replacement = card.querySelector('[data-tier-lead="codex"]');
@@ -574,7 +580,6 @@ test('Builtin read-only view exposes + Group and Global/Project switches and ope
   const savedSeed = ro.sessionStorage.dump();
   assert.equal(savedSeed['ws.settings.tierNewGroup'], 'global');
 
-  // Now mount the destination Global editor with that sessionStorage key
   const dest = await mountEditor({ scope: 'global', editable: true, sessionStorageSeed: savedSeed });
   assert.ok(dest.card.querySelector('.grp-form input'), '+ Group form opens automatically after jumping from Builtin');
   assert.equal(dest.sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'pending flag is consumed once');
@@ -651,7 +656,6 @@ test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.na
 test('custom Level 1 group creation supports Caller {} and harness targets, rejects legacy tier names, and lets Level 2 roles attach with T0 JSON', async () => {
   const { card, previews } = await mountEditor({ scope: 'global', editable: true });
 
-  // Open + Group form
   card.querySelector('.tr-add-group').click();
   const form = card.querySelector('.grp-form');
   const input = form.querySelector('input');
@@ -660,13 +664,11 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   assert.equal(targetSel.value, '');
   assert.match(hint.textContent, /Saves \{\}/);
 
-  // Reserved legacy tier spelling is rejected inline
   input.value = 'small';
   form.dispatchEvent({ type: 'submit', bubbles: true });
   assert.match(form.querySelector('.grp-err').textContent, /reserved tier size name/);
   assert.equal(previews.length, 0);
 
-  // Create Caller-passthrough custom group {}
   input.value = 'l1-caller';
   form.dispatchEvent({ type: 'submit', bubbles: true });
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -677,7 +679,6 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   assert.equal(callerNodeCard.querySelector('.tag.mine').textContent, 'custom group');
   assert.equal(callerNodeCard.querySelector('.tag.caller-pill').textContent, '→ Caller');
 
-  // Create harness-pointed custom group codex.*
   card.querySelector('.tr-add-group').click();
   const form2 = card.querySelector('.grp-form');
   form2.querySelector('input').value = 'l1-codex';
@@ -692,7 +693,6 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   });
   assert.equal(card.querySelector('[data-node="l1-codex"] .tag.caller-pill'), null, 'pointed group omits caller pill');
 
-  // Attach Level 2 role ticket-impl to l1-caller:* via Inspector dropdown
   selectNode(card, 'ticket-impl');
   const rolePrimary = card.querySelector('[data-tier-inspector] .prow select');
   rolePrimary.value = 'node:l1-caller';
@@ -707,7 +707,6 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
       'ticket-impl': { '*': 'l1-caller:*' }
     }
   });
-  // Verify strict T0: no caller.* and no empty string targets anywhere
   const serialized = JSON.stringify(savedDraft);
   assert.ok(!serialized.includes('caller.'), 'no non-T0 caller.* target');
   assert.ok(!serialized.includes('""'), 'no non-T0 empty string target');
