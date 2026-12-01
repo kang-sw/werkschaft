@@ -549,7 +549,14 @@
       "registered_at": "2026-12-01T10:16:03Z"
     },
     "261201-feat-elevated-worker-scale-gate-and-orchestration": {
-      "registered_at": "2026-12-01T10:14:57Z"
+      "registered_at": "2026-12-01T10:14:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T12:09:12Z"
+      }
     },
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
