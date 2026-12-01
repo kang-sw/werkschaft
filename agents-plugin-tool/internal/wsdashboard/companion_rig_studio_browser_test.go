@@ -180,6 +180,9 @@ func TestCompanionRigStudioBrowser(t *testing.T) {
 		Lead:          wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
 	})
 	f.d.Index().Refresh()
+	f.d.SetCompanionStudioSession(func(string, string) (CompanionStudioSession, error) {
+		return CompanionStudioSession{ReplyID: "livesession", SessionKey: "legacy-browser"}, nil
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

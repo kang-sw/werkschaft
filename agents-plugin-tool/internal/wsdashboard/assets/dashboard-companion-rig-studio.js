@@ -194,6 +194,7 @@
     syncTopBar();
     try {
       for (const item of dirty) {
+        S.author?.assertIdle();
         if (isReadOnlyClip(item)) continue;
         const submitted = C.rigStudioHistory.cloneItemSlice(item);
         submitted.diskInvalid = false;
@@ -204,12 +205,14 @@
         const v2 = item.kind === "clip-v2";
         const body = v2 ? S.author.buildPayload(submitted) : buildPutPayload(submitted);
         const epoch = state.revEpoch || 0;
-        const response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + (v2 ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key), {
+        let response;
+        try { response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + (v2 ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key), {
           method: "PUT", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "If-Match": '"' + state.rev + '"' },
           body: JSON.stringify(body)
-        });
+        }); } catch (error) { if (v2) S.author?.saveSettled(submitted); throw error; }
         const data = await response.json().catch(() => null);
+        if (v2) S.author?.saveSettled(submitted, response.ok ? data?.pack?.rev : undefined);
         if (!response.ok) throw new Error(data?.error || ("Save failed (" + response.status + ")"));
         if (state.packInfo?.id !== packId) return;
         // An SSE revision received during this PUT is newer than its submitted base.
@@ -227,6 +230,7 @@
         }
       }
       if (state.calibrationDirty) {
+        S.author?.assertIdle();
         const submitted = JSON.parse(JSON.stringify(state.calibration));
         const epoch = state.revEpoch || 0;
         const response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + "/calibration", {
@@ -236,6 +240,7 @@
         });
         const data = await response.json().catch(() => null);
         if (!response.ok) throw new Error(data?.error || ("Calibration save failed (" + response.status + ")"));
+        if (state.packInfo?.id !== packId) return;
         if ((state.revEpoch || 0) === epoch) {
           if (data?.pack?.rev) state.rev = data.pack.rev;
           if (data?.pack) state.packInfo = data.pack;

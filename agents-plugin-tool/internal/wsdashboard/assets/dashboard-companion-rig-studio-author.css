@@ -1,6 +1,6 @@
 /* Studio co-authoring uses the same tonal ladder as the classic controls. */
-.rs-app { --chat-w: 320px; }
-.rs-work { grid-template-columns: 202px minmax(300px, 1fr) 300px var(--chat-w); gap: 8px; }
+.rs-app { --chat-w: 340px; }
+.rs-work { grid-template-columns: 232px minmax(300px, 1fr) 340px var(--chat-w); gap: 10px; }
 .rsa-right-dock { display: contents; }
 .rsa-dock-controls { display: none; }
 .rs-rail { overflow: hidden; }
@@ -18,13 +18,17 @@
 .rsa-ambient summary { cursor: pointer; }
 .rsa-chat-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--wb-card); }
 .rsa-chat-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; cursor: col-resize; z-index: 3; touch-action: none; }
-.rsa-chat-collapsed .rs-work { grid-template-columns: 202px minmax(300px, 1fr) 300px 36px; }
+.rsa-chat-collapsed .rs-work { grid-template-columns: 232px minmax(300px, 1fr) 340px 36px; }
 .rsa-chat-collapsed .rsa-chat-pane > :not(.rsa-chat-head) { display: none; }
 .rsa-chat-collapsed .rsa-chat-head { padding: 4px; }
 .rsa-chat-collapsed .rsa-chat-head b { display: none; }
 .rsa-inspector-tools { display: flex; align-items: center; gap: 8px; justify-content: space-between; font-size: 11px; padding: 10px 0; }
 .rsa-inspector-tools .rs-tbtn { height: 23px; font-size: 10px; padding: 0 6px; }
-.rsa-cue { margin: 2px 0 10px; }
+.rsa-cue { margin: 2px 0 6px; padding: 6px 8px; background: var(--wb-well); border-radius: 8px; }
+.rsa-cue[data-op="prop"] { background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-well)); }
+.rsa-v2 .rs-tabs { display: none; }
+.rsa-v2 .rs-insp-head { min-height: 32px; }
+.rsa-v2 .rs-insp-body { padding: 0 8px 10px; }
 .rsa-cue-title { color: var(--wb-primary); font: 11px var(--wb-mono); padding: 3px 0 6px; text-align: left; }
 .rsa-chip-wrap { display: flex; gap: 5px 4px; flex-wrap: wrap; }
 .rsa-number { display: inline-flex; align-items: center; background: var(--wb-wash); border-radius: 5px; min-height: 24px; max-width: 100%; font: 10px var(--wb-mono); }
@@ -43,7 +47,7 @@
 .rsa-expose { display: flex; align-items: center; gap: 6px; padding: 8px 0; }
 .rsa-marker { min-width: 52px; padding: 5px 7px; height: auto; top: 7px; font: 10px var(--wb-mono); }
 @media (max-width: 1350px) {
-  .rs-work, .rsa-chat-collapsed .rs-work { grid-template-columns: 190px minmax(280px, 1fr) 330px; }
+  .rs-work, .rsa-chat-collapsed .rs-work { grid-template-columns: 232px minmax(280px, 1fr) 368px; }
   .rsa-right-dock { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .rsa-dock-controls { display: flex; flex: none; align-items: center; gap: 5px; background: var(--wb-card); border-radius: 8px; padding: 4px; }
   .rsa-dock-controls button { padding: 4px 8px; border-radius: 5px; font-size: 11px; }

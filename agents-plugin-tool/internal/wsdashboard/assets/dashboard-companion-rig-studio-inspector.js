@@ -96,6 +96,7 @@
   function renderInspector() {
     liveSliders.clear();
     const item = getSelectedItem();
+    ui.inspBody.closest?.(".rs-insp")?.classList.toggle("rsa-v2", item?.kind === "clip-v2");
     renderInspectorHeader(item);
     ui.inspBody.replaceChildren();
     if (item?.kind === "clip-v2") { S.author?.inspector(); return; }

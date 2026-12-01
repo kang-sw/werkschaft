@@ -1,4 +1,5 @@
 import { recompileStudioAsset } from "./asset.ts";
+import { createStudioEchoGuard } from "./sync.ts";
 import { createStudioSaveQueue } from "./save.ts";
 import { patchNumericLiteral, formatASTPath } from "./numbers.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
@@ -30,22 +31,24 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const tweaks: StudioTweak[] = [];
   const baselines = new Map<string, ClipV2Document>();
   const errors = new Map<string, string>();
-  const submitted: string[] = [];
+  const echoes = createStudioEchoGuard();
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let eventWork: Promise<void> = Promise.resolve();
+  const gestureWaiters: (() => void)[] = [];
   const editable = () => S.isPackAuthorable(state.packInfo).ok;
   const packURL = () => "/api/companion/packs/" + encodeURIComponent(state.packInfo!.id);
   const current = () => S.getSelectedItem();
   const showError = (error: unknown) => S.showBanner(message(error), { error: true });
-  const flushQueue = createStudioSaveQueue(() => S.saveDirtyBatch(), () =>
+  const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
+  const flushQueue = createStudioSaveQueue(() => { assertIdle(); return S.saveDirtyBatch(); }, () =>
     [...state.items.values()].some(item => item.dirty && !item.readOnly) || state.calibrationDirty);
   async function flush() {
     clearTimeout(saveTimer);
-    if (gesture) throw new Error("Finish the active Studio edit before sending");
+    assertIdle();
     history.flushPendingTx();
-    try { await eventWork; await flushQueue(); } catch (error) { showError(error); throw error; }
+    try { await eventWork; assertIdle(); await flushQueue(); assertIdle(); } catch (error) { showError(error); throw error; }
   }
   function release() {
     clearTimeout(saveTimer);
@@ -71,7 +74,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   function end() {
     if (!gesture) return;
-    gesture = false; history.commitTx(); S.syncTopBar();
+    gesture = false; history.commitTx();
+    gestureWaiters.splice(0).forEach(resolve => resolve()); S.syncTopBar();
     S.renderTimeline(); release();
   }
   async function source(raw: string) {
@@ -152,7 +156,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const body = serializeStudioContext({ packId: state.packInfo.id, clipKey: item.clip.key,
       sourceKind: item.stdRef ? "std" : "pack", ...(item.stdRef ? { clipPath: item.stdRef } : {}),
       playheadS: state.playTime, selectedAtS: group?.atS ?? 0, selectedCueIndex: cue?.cueIndex ?? -1,
-      selectedTarget: cue ? String(item.clip.steps[cue.stepIndex]?.slice(0, 2).join(":")) : "",
+      selectedTarget: cue ? cue.opcode + (typeof item.clip.steps[cue.stepIndex]?.[1] === "string" ? ":" + item.clip.steps[cue.stepIndex]![1] : "") : "",
       recentUserTweaks: tweaks });
     ambient.textContent = state.packInfo.id + " · " + item.clip.key + " · " + state.playTime.toFixed(2) + "s · " + tweaks.length + " tweaks";
     const response = await fetch("/api/companion/studio/context", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body });
@@ -186,13 +190,16 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (!item.clip || item.readOnly) throw new Error("Clip is read-only");
     item.v2Asset?.engine.validateClipV2(JSON.stringify(item.clip), item.key);
     const entry = { ...item.rawEntry, description: item.description ?? "", expose: !!item.expose_to_agent };
-    const fingerprint = item.key + ":" + JSON.stringify(item.clip);
-    submitted.push(fingerprint); if (submitted.length > 16) submitted.shift();
+    echoes.begin(item.key, item.clip);
     return { clip: item.clip, entry };
   }
   async function applyEvent(data: Record<string, unknown>, invalid = false) {
     const key = String(data.key || "");
-    if (!key) return;
+    const errorKey = key || String(data.path || "clips-v2/");
+    if (!key) { if (invalid) { errors.set(errorKey, String(data.error || "Clip validation failed")); showError(errorKey + ": " + errors.get(errorKey)); } return; }
+    const gen = packGeneration, id = state.packInfo!.id;
+    if (gesture) await new Promise<void>(resolve => gestureWaiters.push(resolve));
+    if (gen !== packGeneration || state.packInfo?.id !== id) return;
     let item = state.items.get(key);
     if (invalid) {
       errors.set(key, String(data.error || "Clip validation failed"));
@@ -204,15 +211,15 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     }
     const document = data.clip as ClipV2Document | undefined;
     if (!document) return;
-    const fingerprint = key + ":" + JSON.stringify(document);
-    if (data.source === "put" && submitted.includes(fingerprint)) return;
+    if (data.source === "put" && echoes.consume(key, document, String(data.etag || ""))) return;
     let asset;
     if (item?.v2Asset) {
       const checked = item.v2Asset.engine.validateClipV2(JSON.stringify(document), key);
       const previous = item.v2Asset.engine.validateClipV2(JSON.stringify(item.clip), key);
       if (JSON.stringify(checked.refs) === JSON.stringify(previous.refs)) asset = recompileStudioAsset(item.v2Asset, document);
     }
-    asset ??= await api.open({ id: state.packInfo!.id, rev: state.rev, manifest: state.manifest }, key);
+    asset ??= await api.open({ id, rev: state.rev, manifest: state.manifest }, key);
+    if (gen !== packGeneration || state.packInfo?.id !== id) return;
     if (!item) {
       item = { key, kind: "clip-v2", clip: null, v2Asset: null, saved: true,
         rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false };
@@ -227,23 +234,37 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     try { const channel = new BroadcastChannel("ws-companion-packs"); channel.postMessage({ type: "companion-packs-changed", pack: state.packInfo!.id, rev: state.rev }); channel.close(); } catch { /* unavailable embed */ }
   }
   async function reconcile() {
+    const gen = packGeneration, id = state.packInfo!.id;
+    const valid = () => gen === packGeneration && state.packInfo?.id === id;
     const catalog = await jsonRequest("/api/companion/packs");
+    if (!valid()) return;
     const packs = catalog.packs as { id: string; rev: string }[];
     const pack = packs.find(pack => pack.id === state.packInfo?.id);
     if (pack?.rev) { state.rev = pack.rev; state.revEpoch = (state.revEpoch ?? 0) + 1; }
     const manifest = await jsonRequest(packURL() + "/pack.json?rev=" + encodeURIComponent(state.rev));
+    if (!valid()) return;
     state.manifest = manifest;
     const v2 = manifest.clips_v2 as { actions?: { key: string }[] } | undefined;
     for (const entry of v2?.actions ?? []) {
-      const asset = await api.open({ id: state.packInfo!.id, rev: state.rev, manifest }, entry.key);
+      if (!valid()) return;
+      if (state.items.get(entry.key)?.dirty) continue;
+      const asset = await api.open({ id, rev: state.rev, manifest }, entry.key);
+      if (!valid()) return;
+      if (state.items.get(entry.key)?.dirty) continue;
+      const unloaded = state.items.get(entry.key);
+      if (unloaded && !unloaded.clip) { unloaded.clip = asset.document; unloaded.v2Asset = asset; history.recordSavedItem(unloaded); continue; }
       if (JSON.stringify(state.items.get(entry.key)?.clip) !== JSON.stringify(asset.document)) {
         await applyEvent({ key: entry.key, clip: asset.document, source: "reconnect" });
+        if (!valid()) return;
+        const item = state.items.get(entry.key);
+        if (item) { item.rawEntry = entry; item.description = String((entry as Record<string, unknown>).description || ""); item.expose_to_agent = !!(entry as Record<string, unknown>).expose; history.recordSavedItem(item); }
       }
     }
   }
   async function pack() {
     const gen = ++packGeneration; events?.close(); events = undefined;
-    clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); tweaks.length = 0;
+    gesture = false; gestureWaiters.splice(0).forEach(resolve => resolve());
+    clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
     for (const item of state.items.values()) item.readOnly = !editable();
     byId("studioForkBanner").hidden = editable();
     frame.removeAttribute("src"); status.textContent = editable() ? "Connecting…" : "Fork to start co-authoring";
@@ -258,9 +279,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (!editable()) return;
     const id = state.packInfo!.id;
     events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));
-    let opened = false;
     events.addEventListener("open", () => {
-      if (opened) eventWork = eventWork.then(reconcile).catch(showError); opened = true;
+      eventWork = eventWork.then(async () => { if (gen === packGeneration) await reconcile(); }).catch(showError);
     });
     for (const type of ["clip-v2-updated", "clip-v2-error"]) events.addEventListener(type, event => {
       const data = JSON.parse((event as MessageEvent<string>).data) as Record<string, unknown>;
@@ -275,7 +295,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     } catch (error) { if (gen === packGeneration) { status.textContent = message(error); showError(error); } }
   }
   async function previewStd(ref: string) {
-    const asset = await api.open({ id: state.packInfo!.id, rev: state.rev, manifest: state.manifest }, ref);
+    const gen = packGeneration, id = state.packInfo!.id;
+    const asset = await api.open({ id, rev: state.rev, manifest: state.manifest }, ref);
+    if (gen !== packGeneration || state.packInfo?.id !== id) return;
     state.items.set(ref, { key: ref, kind: "clip-v2", clip: asset.document, v2Asset: asset, readOnly: true, stdRef: ref, dirty: false });
     await S.selectClip(ref);
     byId("studioUnpack").hidden = !editable();
@@ -286,7 +308,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const result = await jsonRequest(packURL() + "/clips-v2/unpack", all ? { all: true, overwrite: false } : { refs: [current()?.stdRef], overwrite: false });
     await reconcile();
     const keys = result.unpacked as string[];
-    if (keys[0]) await S.selectClip(keys[0]);
+    if (keys[0] && !all) await S.selectClip(keys[0]);
     S.showToast(keys.length + " unpacked · " + (result.skipped as unknown[]).length + " skipped");
   }
   byId("studioUnpack").addEventListener("click", () => { void unpack(false).catch(showError); });
@@ -313,7 +335,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const end = () => { resize.removeEventListener("pointermove", move); resize.removeEventListener("pointerup", end); };
     resize.addEventListener("pointermove", move); resize.addEventListener("pointerup", end);
   });
-  return { pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload,
+  return { pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
+    saveSettled(item, rev) { echoes.settle(item.key, item.clip, rev); },
     saved(key) {
       errors.delete(key);
       if (errors.size) showError([...errors].map(([key, error]) => key + ": " + error).join("; "));

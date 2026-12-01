@@ -58,6 +58,8 @@ export interface StudioWorkspace {
   timeline(): void; inspector(): void; restore(): void;
   flush(): Promise<void>; release(): void;
   gizmoState(dragging: boolean): void; gizmoMove(): void;
+  assertIdle(): void;
+  saveSettled(item: StudioItem, rev?: string): void;
   saved(key: string): void;
   buildPayload(item: StudioItem): { clip: ClipV2Document; entry: Record<string, unknown> };
 }

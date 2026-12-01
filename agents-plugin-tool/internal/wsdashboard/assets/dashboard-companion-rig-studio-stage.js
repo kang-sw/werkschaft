@@ -945,7 +945,8 @@
       markActive,
       getDebugState() {
         return {
-          orbit: camera ? { position: camera.position.toArray(), target: orbit?.target.toArray() } : null,
+          orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
+            target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
           ready: !!vrm,
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",

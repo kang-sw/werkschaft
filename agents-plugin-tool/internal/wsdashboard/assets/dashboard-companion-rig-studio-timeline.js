@@ -185,7 +185,7 @@
 
   function customActionsList() {
     const out = [];
-    for (const it of state.items.values()) if (!it.isSentinel) out.push(it);
+    for (const it of state.items.values()) if (!it.isSentinel && !it.stdRef) out.push(it);
     return out;
   }
 
@@ -198,7 +198,7 @@
     ui.saveCnt.hidden = dirtyCount === 0;
     const item = getSelectedItem();
     ui.btnExport.disabled = isReadOnlyClip(item) || !item || item.kind !== "clip" || !item.clip;
-    ui.btnImport.disabled = !state.packInfo;
+    ui.btnImport.disabled = !C.rigStudio.isPackAuthorable(state.packInfo).ok;
 
     const preview = formatActionsPreview(customActionsList());
     ui.tabBadge.textContent = String(preview.exposedCount);
@@ -386,10 +386,11 @@
       frag.appendChild(btn);
     }
 
-    const actions = customActionsList();
+    const actions = customActionsList().sort((a, b) => Number(b.kind === "clip-v2") - Number(a.kind === "clip-v2"));
+    const actionFrag = document.createDocumentFragment();
     const cLbl = el("div", "rs-sec-lbl spaced");
     cLbl.append(el("span", "", tr("js.companion.rig_studio.custom_actions")), el("small", "", String(actions.length)));
-    frag.appendChild(cLbl);
+    actionFrag.appendChild(cLbl);
 
     for (const it of actions) {
       const btn = el("button", "rs-clip-row" + (state.selectedKey === it.key ? " cur" : ""));
@@ -407,16 +408,18 @@
         it.expose_to_agent ? tr("js.companion.rig_studio.tag.exposed") : tr("js.companion.rig_studio.tag.private")));
       btn.append(el("span", "rs-cr-dot " + dotCls), main, end);
       btn.addEventListener("click", () => selectClip(it.key));
-      frag.appendChild(btn);
+      actionFrag.appendChild(btn);
     }
 
     const addBtn = el("button", "rs-add-row", "+ " + tr("js.companion.rig_studio.new_clip"));
     addBtn.type = "button";
     addBtn.id = "btnNewClip";
+    addBtn.disabled = !C.rigStudio.isPackAuthorable(state.packInfo).ok;
     addBtn.addEventListener("click", createNewActionClip);
     frag.appendChild(addBtn);
 
-    ui.railScroll.replaceChildren(frag);
+    if (actions.some(item => item.kind === "clip-v2")) ui.railScroll.replaceChildren(actionFrag, frag);
+    else ui.railScroll.replaceChildren(frag, actionFrag);
     const exposedN = actions.filter(a => a.expose_to_agent).length;
     ui.railFootL.textContent = tr("js.companion.rig_studio.rail_foot_clips", actions.length + sentOverrides);
     ui.railFootR.textContent = tr("js.companion.rig_studio.rail_foot_exposed", exposedN);

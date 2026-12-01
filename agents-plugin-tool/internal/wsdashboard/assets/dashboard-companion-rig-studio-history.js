@@ -490,6 +490,7 @@
         const restored = cloneItemSlice(targetSnap);
         if (liveTarget && liveTarget.saved) {
           restored.saved = true;
+          restored.remoteEpoch = liveTarget.remoteEpoch || 0;
           restored.rawEntry = liveTarget.rawEntry ? cloneJson(liveTarget.rawEntry) : null;
           restored.file = liveTarget.file || restored.file;
           if (!restored.vrmaBuffer && liveTarget.vrmaBuffer) restored.vrmaBuffer = liveTarget.vrmaBuffer;

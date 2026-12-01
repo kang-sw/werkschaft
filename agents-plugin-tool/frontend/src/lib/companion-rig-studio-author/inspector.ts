@@ -27,8 +27,8 @@ export interface InspectorActions {
 export function renderStudioInspector(root: HTMLElement, document: ClipV2Document, group: TimelineGroup | undefined,
   readOnly: boolean, baseline: ClipV2Document, description: string, expose: boolean, actions: InspectorActions) {
   const header = studioNode("div", "rsa-inspector-tools");
-  let rows = false;
-  header.append(studioNode("b", "", "Cue Inspector"), studioButton("구조화 행", () => {
+  let rows = root.classList.contains("rsa-rows");
+  header.append(studioNode("b", "", "at " + (group?.atS ?? 0).toFixed(2) + "s · " + (group?.marks.map(mark => mark.name).join(" · ") || "cues")), studioButton("Rows / Chips", () => {
     rows = !rows; root.classList.toggle("rsa-rows", rows);
   }));
   const body = studioNode("div", "rsa-cues");
@@ -39,6 +39,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     const step = document.steps[index]!;
     const cue = studioNode("section", "rsa-cue");
     cue.dataset.step = String(index);
+    cue.dataset.op = String(step[0]);
     cue.append(studioButton(String(step[0]) + "  " + (typeof step[1] === "string" ? step[1] : ""), () => actions.cue(index), "rsa-cue-title"));
     if (step[0] === "ik" && step.some(value => value && typeof value === "object" && !Array.isArray(value) && "pole" in value)) {
       cue.append(studioButton("Pole", () => actions.cue(index, "pole"), "rsa-cue-title"));
