@@ -311,7 +311,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   tauri-desktop:
-    name: Tauri desktop
+    name: Electron desktop
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' }}
     # Required by werkschaft-tauri-build.yml's publish job declaration (skipped on branch refs).
@@ -350,7 +350,7 @@ jobs:
           name: ws-mcp-assets
           path: ${{ runner.temp }}/ws-mcp-assets
 
-      - name: Download Tauri release assets
+      - name: Download Electron release assets
         uses: actions/download-artifact@v5
         with:
           name: werkschaft-tauri-assets
@@ -362,7 +362,7 @@ jobs:
           name: ws-mcp-runtime-assets
           path: ${{ runner.temp }}/runtime-release
 
-      - name: Verify native checksums, Tauri release feed and runtime feed
+      - name: Verify native checksums, legacy shell feed and runtime feed
         env:
           CANARY_VERSION: ${{ needs.plan.outputs.version }}
           WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ vars.WERKSCHAFT_UPDATER_PUBLIC_KEY }}
@@ -409,7 +409,7 @@ jobs:
             fi
           }
           trap cleanup EXIT
-          notes="Automated develop canary prerelease ${CANARY_TAG} from ${GITHUB_SHA}."
+          notes="Automated develop canary prerelease ${CANARY_TAG} from ${GITHUB_SHA}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           gh release create "$CANARY_TAG" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \

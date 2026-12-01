@@ -9,7 +9,7 @@ if [ -z "$version" ]; then
   if git -C "$tool_dir" describe --tags --exact-match >/dev/null 2>&1; then
     version=$(git -C "$tool_dir" describe --tags --exact-match)
   else
-    version=0.54.2-dev
+    version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugin_version"] + "-dev")' "$tool_dir/../agents-plugin-wsflow/runtime.json")
   fi
 fi
 version=${version#v}

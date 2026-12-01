@@ -20,6 +20,8 @@ on:
       - ".github/workflows/ws-mcp-ci.yml"
       - ".github/workflows/werkschaft-tauri-build.yml"
       - "agents-plugin-tool/**"
+      - "scripts/dev.py"
+      - "scripts/test_dev*.py"
       - "agents-plugin-wsflow/**"
   workflow_call:
     inputs:
@@ -232,6 +234,10 @@ jobs:
         run: |
           python -m unittest discover -s ../agents-plugin-wsflow/tests -v
           python -m unittest discover -s scripts -p 'test_*version.py' -v
+
+      - name: Test daemon rebuild helper contracts
+        working-directory: ${{ github.workspace }}
+        run: python -m unittest discover -s scripts -p 'test_dev*.py' -v
 
       - name: Race-check in-memory routing and serialization
         run: >-

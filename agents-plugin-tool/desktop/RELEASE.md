@@ -13,7 +13,7 @@ other packaging dependency (see [Packaging decisions](#packaging-decisions)).
 
 ## Update contract
 
-Installed 0.54.x shells (Tauri) update into the Electron shell through the
+Installed 0.51.x–0.54.x shells (Tauri) update into the Electron shell through the
 same feed, so these names are permanent. Never rename them:
 
 | Target in `werkschaft-tauri-update.json` | Asset with matching `.sig` | Bundle type |
@@ -37,6 +37,13 @@ same feed, so these names are permanent. Never rename them:
 - Windows keeps the executable name `werkschaft-desktop.exe`, the Tauri
   install directories, the NSIS uninstall registry key, and the MSI upgrade
   code, so an update replaces the 0.54.x install in place.
+
+Before a Tauri-to-Electron update, tell users: **unsent drafts and
+browser-local UI state do not transfer**. Send or save drafts first. Runtime,
+daemon, session and ticket data are retained, and Tauri's WebView2/WKWebView
+profiles remain untouched for rollback. Electron uses `userData/electron`
+for its Chromium session data. The same separation must permit launching over
+pre-existing Tauri profiles and older 0.50.x Electron userData/cache directories.
 
 ## Actions dry runs
 
@@ -281,7 +288,7 @@ combined payload is verified. Exact `vX.Y.Z-canary.N` tags add the signed
 desktop assets and feed to the native prerelease (`--latest=false`). Other
 tags retain native-only behavior. Check the complete workflow and confirm
 `releases/latest` resolves to a stable release. Follow the
-[release procedure](../../ai-docs/ship/ws.md) for CI, approval, and tagging.
+[release procedure](../../../ai-docs/ship/ws.md) for CI, approval, and tagging.
 
 Updater signatures authenticate update payloads. Apple Developer ID signing
 and notarization and Windows Authenticode signing remain deferred.
@@ -306,21 +313,27 @@ A same-core canary also exercises the MSI equal-core version replacement.
    stage and restart into the canary. Confirm the running version and
    **Back to stable**. Pick stable, stage, restart, and confirm stable
    retains the same or newer running daemon. Check a draft saved through the
-   restart.
+   restart within Electron.
 3. Repeat with missing checksum, bad signature, changed bytes, and an
    interrupted transfer. Confirm refusal and retry against the valid feed.
    Stage an update, select the other channel, quit before downloading, and
    confirm reopen offers no superseded restart. Force an install or swap
    failure and verify retry or reinstall with the retained profile.
-4. Bridge from Tauri: on disposable machines with a 0.54.x install (NSIS
-   on one, MSI on another), point an evaluation-signed 0.54.x build at the
-   evaluation feed and update.
+4. Bridge from each prior shipped Tauri line (0.51.x–0.54.x): on disposable
+   machines, exercise the NSIS, MSI and macOS app handoffs through the
+   evaluation feed with an evaluation-signed legacy build.
    - Confirm the Electron shell lands in the same directory, and that only
      one uninstall entry and one set of shortcuts remain.
    - On NSIS, confirm `$INSTDIR\daemon` is gone, `resources\bundle-type`
      reads `nsis`, and a daemon that was running survives the update.
    - On macOS, confirm `Werkschaft.app` is replaced in place and its
      `bundle-type` reads `app`.
+   - Confirm runtime, daemon, session and ticket data remain intact and
+     Tauri's WebView2/WKWebView profile is unchanged on disk. Confirm unsent
+     Tauri drafts and browser-local UI state are absent in Electron, and that
+     the release warning was visible before updating.
+   - Launch over pre-existing 0.50.x Electron userData/cache directories and
+     Tauri profiles; verify startup reaches the dashboard without wedging.
    - Record the values in the pin table above.
    - Record Gatekeeper and SmartScreen prompts on the authorized native
      test hosts.

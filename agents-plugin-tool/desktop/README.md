@@ -1,19 +1,20 @@
 # Werkschaft desktop shell
 
-> **Electron cutover (Stage E1, `track/electron`).** The shell is now a thin
-> Electron app: `electron/main.cjs` (main process), `electron/preload.cjs`
-> (sandboxed bridge globals + frozen `window.__wsDesktopCaps`), and focused
-> modules for the daemon runtime (`runtime-manager.cjs`), self-update
-> (`shell-updater.cjs`), in-card browser (`browser-cards.cjs`) and native
-> bridges. Tests: `npm test` (`node --test "test/*.test.cjs" …`; Node 25
-> rejects a bare directory argument). Packaging is Electron as of Stage E2
-> ([Build and run](#build-and-run), [RELEASE.md](RELEASE.md)). CI and the
-> native speech addon follow in the rest of E2. Other sections below may
-> still describe the 0.54.0 Tauri shell.
+Werkschaft uses the Electron shell for 0.55+: `electron/main.cjs` owns the
+main process, `electron/preload.cjs` exposes the sandboxed bridge and frozen
+`window.__wsDesktopCaps`, and focused modules provide daemon lifecycle,
+updates, browser cards and native capabilities. Build, test and release
+entry points use Electron; the Rust native speech addon supplies voice support.
+
+When upgrading from Tauri, **unsent drafts and browser-local UI state do not
+transfer**. Send or save drafts before updating. Runtime, daemon, session and
+ticket data are retained. Tauri's WebView2/WKWebView browser profiles remain
+untouched for rollback; Electron stores Chromium session data in the separate
+`electron` directory under `userData`.
 
 Werkschaft opens the dashboard at its verified `http://127.0.0.1:<port>/`
 origin. It discovers the endpoint under `WS_CACHE_HOME` or the default ws
-cache root and starts the bundled daemon when needed. A newer numeric core
+cache root and starts the bundled daemon when needed. A newer SemVer version
 replaces an older daemon, including across minors. **Connection → Replace
 daemon (same core)** also allows an equal-core swap. **Connection → Retry**
 (`Cmd+R` on macOS, `Ctrl+R` on Windows) repeats discovery and connection.
@@ -52,10 +53,10 @@ its own (the browser notification, or a toast) instead, never both. Clicking
 an OS notification does not open the session yet.
 
 For development, set `WERKSCHAFT_DAEMON_ROOT` to an absolute path to a prepared
-candidate directory before launching Tauri. It has the same layout as the
+candidate directory before launching Electron. It has the same layout as the
 bundled input and needs the current daemon starter. A development candidate
 may differ from its runtime contract by patch version. The override belongs
-to the Tauri launch environment.
+to the Electron launch environment.
 
 ## Build and run
 
@@ -71,14 +72,16 @@ that it reaches the recovery page (no daemon package) or the dashboard.
 For a packaged build, first build a daemon for the target platform
 with the current generated inventory embedded and matching version metadata.
 Its version core must equal `plugin_version` in
-`agents-plugin-wsflow/runtime.json` (0.53.2 below).
+`agents-plugin-wsflow/runtime.json` (read it from the checkout for each build).
 For example, from the repository root on macOS arm64:
 
 ```sh
 cd agents-plugin-tool
+version="$(python3 -c 'import json; print(json.load(open("../agents-plugin-wsflow/runtime.json"))["plugin_version"] + "-dev")')"
+node frontend/build.mjs --install
 python3 scripts/generate-package-assets.py
-go build -trimpath -ldflags '-s -w -X main.version=0.53.2-dev' -o /tmp/ws-mcp-darwin-arm64 ./cmd/ws-mcp
-python3 scripts/write-runtime-metadata.py /tmp/ws-mcp-darwin-arm64 --version 0.53.2-dev
+go build -trimpath -ldflags "-s -w -X main.version=$version" -o /tmp/ws-mcp-darwin-arm64 ./cmd/ws-mcp
+python3 scripts/write-runtime-metadata.py /tmp/ws-mcp-darwin-arm64 --version "$version"
 node desktop/scripts/assemble-daemon-input.cjs --binary /tmp/ws-mcp-darwin-arm64 --out /tmp/werkschaft-daemon-input --platform darwin
 cd desktop
 npm ci --no-audit --no-fund
@@ -109,9 +112,11 @@ A local build has no updater key, so it never offers updates.
 On Windows x64, from `agents-plugin-tool` in PowerShell:
 
 ```powershell
+$version = (Get-Content ../agents-plugin-wsflow/runtime.json -Raw | ConvertFrom-Json).plugin_version + "-dev"
+node frontend/build.mjs --install
 python scripts/generate-package-assets.py
-go build -trimpath -ldflags '-s -w -X main.version=0.53.2-dev' -o "$env:TEMP\ws-mcp-windows-amd64.exe" ./cmd/ws-mcp
-python scripts/write-runtime-metadata.py "$env:TEMP\ws-mcp-windows-amd64.exe" --version 0.53.2-dev
+go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$env:TEMP\ws-mcp-windows-amd64.exe" ./cmd/ws-mcp
+python scripts/write-runtime-metadata.py "$env:TEMP\ws-mcp-windows-amd64.exe" --version "$version"
 node desktop/scripts/assemble-daemon-input.cjs --binary "$env:TEMP\ws-mcp-windows-amd64.exe" --out "$env:TEMP\werkschaft-daemon-input" --platform win32
 cd desktop
 npm ci --no-audit --no-fund
@@ -127,11 +132,17 @@ also build the installers, which need NSIS 3 and WiX Toolset 3. See
 [Release packaging](RELEASE.md) for signed installers, the update contract,
 and workflow artifacts.
 
+`python scripts/dev.py rerun daemon` from the repository root rebuilds and
+replaces only the Go daemon. Use `npm run build:package` in this directory
+for the Electron shell.
+
 The packaging checks are `node --test scripts/test-package.cjs` plus
 `test/package-*.test.cjs` and `test/bridge-nsh.test.cjs`.
 
-`scripts/build-slot.py` remains the bounded debug build runner from the
-attach-only research. Its process-group regressions can run without Cargo:
+`scripts/build-slot.py --allocated` runs `npm test` and `npm run build:package`
+within one 25-minute budget on a POSIX host, retaining process-group cleanup.
+Prepare the Electron runtime and `WERKSCHAFT_DAEMON_INPUT` first. Its mocked
+process-group regressions run without building the app:
 
 ```sh
 python3 -m unittest discover -s scripts -p test_build_slot.py -v
@@ -144,17 +155,16 @@ python3 -m unittest discover -s scripts -p test_build_slot.py -v
   login gate when cookie setup fails. **Copy Browser Login Link to Clipboard**
   mints a path-scoped link and writes it directly to the system clipboard.
 - The app allows its connection and Python guide only as top-level bundled
-  documents. Those pages and the dashboard have no Tauri IPC permissions; the
-  one page with any is the Windows title strip, below. Approved dashboard
+  documents. The preload bridge validates
+  the sender and pins dashboard requests to the verified daemon origin. Approved dashboard
   frames stay on the pinned origin or use blank/srcdoc documents. External
   HTTP(S) links open in the system browser from top-level links and popups.
-  Other schemes are blocked. Popup requests never create a second webview.
+  Other schemes are blocked. External popup requests open in the system browser.
 - Downloads are accepted only from the pinned dashboard origin and saved to the
   user's Downloads folder under the server's file name, cleaned to one path
   component and numbered `name (1).ext` rather than overwriting; a native
-  notification reports the end. macOS needs the navigation delegate to hand
-  WebKit's download to Wry; on Windows the same handler replaces WebView2's
-  default download UI (Wry already suppresses it).
+  notification reports the end. Electron's session download handler owns
+  the save destination and completion notification.
 - The renderer uses the dashboard's existing draft storage. The native close
   asks the pinned top-level renderer whether it recovered the draft and shows
   the native **Stay / Close** prompt if recovery fails or the renderer is too
@@ -162,41 +172,10 @@ python3 -m unittest discover -s scripts -p test_build_slot.py -v
 - The View menu provides zoom and release DevTools
   (`Cmd+Option+I` on macOS, `Ctrl+Shift+I` on Windows, or `F12`).
   Starting a second instance restores the original window.
-- On Windows the main window has no system title bar or menu bar. One strip
-  (34 logical pixels, the bundled `ui/strip.html`) across its top holds the
-  icon, the window title, the menu labels (File, Edit, Window, Help,
-  Connection, View) and the minimize, maximize and close buttons; the dashboard
-  fills the rest. The strip is its own child webview, labelled `main-strip`,
-  and it is the only page with Tauri IPC. The `title-strip` capability grants
-  it, by webview label and not by window, five fixed commands and no plugin or
-  core permission: `strip_popup` (show one of the existing native menus at a
-  label), `strip_minimize`, `strip_toggle_maximize`, `strip_close` and
-  `strip_drag`. Each command also refuses any other webview. The menu items,
-  accelerators and actions are the same ones the macOS menu bar has. The
-  shell pushes state into the strip with fixed scripts (maximized, focused,
-  title, theme, and the maximize button's hover, which the shell hit-tests so
-  Windows 11 can offer its snap layouts there), and the page sends only the
-  five commands.
-  The close button takes the window's usual close, which hides the app to the
-  tray. The strip's webview cannot navigate away from its page, opens no
-  windows, and has DevTools, context menus and the browser's keys off. Page
-  zoom changes only the dashboard's webview. Secondary windows keep the system
-  title bar and menu bar.
-- The strip follows the dashboard's theme. The dashboard's page gets a small
-  injected bridge (`theme-bridge.js`, installed like the notify bridge in the
-  main window's pinned top frame only) that posts the resolved theme, the
-  pinned `data-theme` or else the OS preference, as the exact text
-  `werkschaft:theme:light` or `werkschaft:theme:dark` through
-  `chrome.webview.postMessage`. The shell accepts it only from the pinned
-  dashboard origin's top frame in the current window generation, and parses
-  nothing else out of it. Until the dashboard reports, the strip follows the OS
-  preference.
-- Without a menu bar, **F10** and a lone **Alt** open the File menu and
-  **Alt+F/E/W/H/C/V** open File, Edit, Window, Help, Connection and View, from
-  the dashboard or the strip. The shortcuts the menu items carry still work
-  from the focused webview as before, and **Ctrl+M** minimizes, as the Window
-  menu's item does. The maximize button offers the Windows 11 snap layouts: it
-  is a native hit-test region, not part of the strip page.
+- On Windows the main window uses a bundled title strip for its menus,
+  window title and window controls. Its close button hides the app to the
+  tray. The strip and dashboard receive their scoped preload bridges; the
+  main process owns window actions and validates their sender.
 
 ## Shell updates
 
@@ -214,9 +193,10 @@ ordering.
 
 If download or verification fails, check again from Settings and retry.
 If installation fails, reopen Werkschaft and retry the staged update or
-reinstall from the release page. Existing Electron users must manually install
-Tauri from the release page. Tauri uses its own WebView profile and starts
-with default window settings.
+reinstall from the release page. Installed Tauri 0.51.x–0.54.x builds use the
+retained `werkschaft-tauri-update.json` feed to upgrade to Electron through
+the same app/NSIS/MSI handoff. Tauri browser profiles stay untouched, and
+browser-local state starts separately in Electron as described above.
 
 On a disposable smoke host, point the signed evaluation builds at the
 downloaded dry-run artifacts with:

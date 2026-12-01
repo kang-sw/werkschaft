@@ -37,7 +37,7 @@ on:
 
 jobs:
   package:
-    name: Package Tauri (${{ matrix.platform }}, ${{ matrix.arch }})
+    name: Package Electron (${{ matrix.platform }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     permissions:
@@ -192,7 +192,7 @@ jobs:
           compression-level: 0
 
   combine:
-    name: Verify and combine Tauri release assets
+    name: Verify and combine Electron release assets
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -218,7 +218,7 @@ jobs:
           node agents-plugin-tool/desktop/scripts/release.cjs
           --input "$RUNNER_TEMP/tauri-platforms" --output "$RUNNER_TEMP/tauri-release" --version "$RELEASE_VERSION"
 
-      - name: Upload the combined Tauri payload
+      - name: Upload the combined Electron payload
         uses: actions/upload-artifact@v7
         with:
           name: werkschaft-tauri-assets
@@ -268,7 +268,7 @@ jobs:
           compression-level: 0
 
   publish:
-    name: Publish Tauri assets to the native tag release
+    name: Publish Electron assets to the native tag release
     needs: combine
     if: ${{ !inputs.dry_run && github.ref == format('refs/tags/v{0}', inputs.version) }}
     runs-on: ubuntu-latest
@@ -343,6 +343,6 @@ jobs:
             else
               # With attachments gh creates a draft and publishes it only after every upload succeeds.
               gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
-                --title "$GITHUB_REF_NAME" --notes "Automated ws-mcp release assets for ${GITHUB_REF_NAME}."
+                --title "$GITHUB_REF_NAME" --notes "Automated ws-mcp release assets for ${GITHUB_REF_NAME}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
             fi
           fi

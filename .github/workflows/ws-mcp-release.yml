@@ -15,11 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to embed in ws-mcp binaries, for example 0.54.2-dev"
+        description: "Version to embed in ws-mcp binaries; empty uses the checkout wsflow version with -dev"
         required: false
-        default: "0.54.2-dev"
+        default: ""
       tauri_dry_run:
-        description: "Build signed Tauri desktop artifacts without publishing; supply a stable or canary version"
+        description: "Build signed Electron desktop artifacts without publishing; supply a stable or canary version"
         type: boolean
         required: false
         default: false
@@ -64,7 +64,7 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Select the Tauri build version
+      - name: Select the Electron build version
         id: route
         env:
           TAURI_DRY_RUN: ${{ inputs.tauri_dry_run }}
@@ -137,7 +137,7 @@ jobs:
           elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
             scripts/build-release-assets.sh "${GITHUB_REF_NAME}"
           else
-            scripts/build-release-assets.sh 0.54.2-dev
+            scripts/build-release-assets.sh
           fi
 
       - name: Verify release asset checksums
@@ -153,12 +153,12 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub release assets
-        # The Tauri publisher handles exact stable tags and includes the native assets.
+        # The Electron publisher handles exact stable tags and includes the native assets.
         if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (steps.route.outputs.tauri_version == '' || contains(steps.route.outputs.tauri_version, '-canary.'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Automated ws-mcp release assets for ${GITHUB_REF_NAME}."
+          notes="Automated ws-mcp release assets for ${GITHUB_REF_NAME}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           release_flags=()
           if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$ ]]; then
             release_flags=(--prerelease --latest=false)
@@ -204,7 +204,7 @@ jobs:
           } elseif ($env:GITHUB_REF -like "refs/tags/*") {
             $buildVersion = $env:GITHUB_REF_NAME -replace '^v', ''
           } else {
-            $buildVersion = "0.54.2-dev"
+            $buildVersion = (Get-Content ../agents-plugin-wsflow/runtime.json -Raw | ConvertFrom-Json).plugin_version + "-dev"
           }
           if ($buildVersion -notmatch '^[0-9A-Za-z._+-]+$') {
             throw "Invalid build version: $buildVersion"
@@ -237,7 +237,7 @@ jobs:
           & $exe smoke --root $root
 
   tauri-desktop:
-    name: Tauri desktop
+    name: Electron desktop
     needs: build
     if: needs.build.outputs.tauri_version != ''
     uses: ./.github/workflows/werkschaft-tauri-build.yml
