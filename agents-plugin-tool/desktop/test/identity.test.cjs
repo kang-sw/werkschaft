@@ -1,5 +1,6 @@
 'use strict';
 const test = require('node:test');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const identity = require('../electron/identity.cjs');
@@ -31,10 +32,10 @@ test('Windows user data is %LOCALAPPDATA%, never Roaming %APPDATA%', () => {
 
 test('paths: sessionData, runtime updates, quarantine and stages', () => {
   const mac = identity.paths('/Users/a/Library/Application Support/dev.werkschaft.desktop');
-  assert.equal(mac.sessionData, '/Users/a/Library/Application Support/dev.werkschaft.desktop/electron');
-  assert.equal(mac.runtimeUpdates, '/Users/a/Library/Application Support/dev.werkschaft.desktop/runtime-updates');
-  assert.equal(mac.quarantine, '/Users/a/Library/Application Support/dev.werkschaft.desktop/runtime-updates/quarantine.json');
-  assert.equal(mac.daemonStages, '/Users/a/Library/Application Support/dev.werkschaft.desktop/daemon-stages');
+  assert.equal(mac.sessionData, path.join(mac.userData, 'electron'));
+  assert.equal(mac.runtimeUpdates, path.join(mac.userData, 'runtime-updates'));
+  assert.equal(mac.quarantine, path.join(mac.userData, 'runtime-updates', 'quarantine.json'));
+  assert.equal(mac.daemonStages, path.join(mac.userData, 'daemon-stages'));
   const win = identity.paths('C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop');
   assert.equal(win.sessionData, 'C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop\\electron');
   assert.equal(win.quarantine, 'C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop\\runtime-updates\\quarantine.json');

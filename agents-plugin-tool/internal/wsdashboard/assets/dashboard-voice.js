@@ -3,19 +3,16 @@
 // OS native bridge adapter & frame relay live in dashboard-voice-native.js.
 (function () {
   "use strict";
-
   var MIME_PREFERENCES = [
     { mime: "audio/webm;codecs=opus", ext: "webm" },
     { mime: "audio/webm", ext: "webm" },
     { mime: "audio/mp4", ext: "m4a" },
     { mime: "audio/ogg;codecs=opus", ext: "ogg" }
   ];
-
   function translate(key) {
     if (typeof window.wsT === "function") return window.wsT(key);
     return key;
   }
-
   function extensionForMime(mime) {
     var base = String(mime || "").split(";")[0].trim().toLowerCase();
     switch (base) {
@@ -32,7 +29,6 @@
       default: return "webm";
     }
   }
-
   function selectRecorderCodec(MediaRecorderCtor) {
     if (!MediaRecorderCtor) return { mode: "pcm", mime: "audio/wav", ext: "wav" };
     if (typeof MediaRecorderCtor.isTypeSupported !== "function") {
@@ -48,7 +44,6 @@
     }
     return { mode: "pcm", mime: "audio/wav", ext: "wav" };
   }
-
   function encodeWavPCM16(chunks, sampleRate) {
     var total = 0;
     for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
@@ -81,7 +76,6 @@
     }
     return new Blob([buffer], { type: "audio/wav" });
   }
-
   function stopStreamTracks(stream) {
     if (!stream || typeof stream.getTracks !== "function") return;
     try {
@@ -91,7 +85,6 @@
       }
     } catch (e) {}
   }
-
   // Single active recorder lock across top-level and same-origin ?frame=1 composers.
   var fallbackLockHost = {};
   function lockHost() {
@@ -100,32 +93,27 @@
     } catch (e) {}
     return window || fallbackLockHost;
   }
-
   function acquireRecorderLock(owner) {
     var host = lockHost();
     if (host.__wsVoiceActiveOwner && host.__wsVoiceActiveOwner !== owner) return false;
     host.__wsVoiceActiveOwner = owner;
     return true;
   }
-
   function releaseRecorderLock(owner) {
     var host = lockHost();
     if (host.__wsVoiceActiveOwner === owner) {
       host.__wsVoiceActiveOwner = null;
     }
   }
-
   function hasActiveRecorderLock() {
     var host = lockHost();
     return !!host.__wsVoiceActiveOwner;
   }
-
   function voiceError(code, message) {
     var err = new Error(message || code || "upstream_error");
     err.code = code || "upstream_error";
     return err;
   }
-
   function parseSSEFrames(buffer, onEvent) {
     var normalized = buffer.replace(/\r\n/g, "\n");
     var idx;
@@ -148,7 +136,6 @@
     }
     return normalized;
   }
-
   function readTranscribeResponse(response, onPartial) {
     var ctype = "";
     try {
@@ -222,14 +209,12 @@
       return { text: finalText };
     });
   }
-
   function createExternalBackend(descriptor, deps) {
     deps = deps || {};
     var getFetch = function () { return deps.fetch || window.fetch; };
     var getMediaDevices = function () { return deps.mediaDevices || (window.navigator && window.navigator.mediaDevices); };
     var getMediaRecorder = function () { return deps.MediaRecorder !== undefined ? deps.MediaRecorder : window.MediaRecorder; };
     var getAudioContext = function () { return deps.AudioContext || window.AudioContext || window.webkitAudioContext; };
-
     var partialCb = null;
     var activeStream = null;
     var activeRecorder = null;
@@ -242,13 +227,11 @@
     var captureGeneration = 0;
     var lastAudio = null; // Memory-only; never written to storage or disk.
     var activeCtx = null;
-
     function pickModel(ctx) {
       if (ctx && ctx.model) return ctx.model;
       if (descriptor.models && descriptor.models.length) return descriptor.models[0].id;
       return "";
     }
-
     function cleanupCapture() {
       if (activePCM) {
         try { activePCM.processor.disconnect(); } catch (e) {}
@@ -262,7 +245,6 @@
         activeStream = null;
       }
     }
-
     function uploadBlob(entry, gen) {
       var fetchFn = getFetch();
       if (typeof fetchFn !== "function") return Promise.reject(voiceError("no_fetch"));
@@ -293,7 +275,6 @@
         if (activeAbort === controller) activeAbort = null;
       });
     }
-
     return {
       id: descriptor.id,
       label: descriptor.label || descriptor.id,
@@ -435,11 +416,9 @@
       }
     };
   }
-
   // Provider-agnostic registry & optional post-processing hook.
   var registry = Object.create(null);
   var globalPostProcess = null;
-
   function registerBackend(backend) {
     if (!backend || typeof backend.id !== "string" || !backend.id) {
       throw new Error("Voice backend must have a non-empty id");
@@ -447,27 +426,21 @@
     registry[backend.id] = backend;
     return backend;
   }
-
   function unregisterBackend(id) {
     delete registry[id];
   }
-
   function getBackend(id) {
     return id && registry[id] ? registry[id] : null;
   }
-
   function listBackends() {
     return Object.keys(registry).map(function (k) { return registry[k]; });
   }
-
   function setPostProcess(fn) {
     globalPostProcess = typeof fn === "function" ? fn : null;
   }
-
   function getPostProcess() {
     return globalPostProcess;
   }
-
   // Walk the effective order left-to-right and pick the first backend available
   // in the current environment; fall back to legacy selected ID when order is empty.
   function resolveOrder(order, fallbackId) {
@@ -484,7 +457,6 @@
     }
     return null;
   }
-
   function normalizeCapabilities(data, eligible) {
     var list = Array.isArray(data && data.backends) ? data.backends : [];
     var rawSelected = data && data.selected ? data.selected : null;
@@ -520,7 +492,6 @@
       openrouterSharedKey: !!(data && data.openrouter_shared_key)
     };
   }
-
   function discoverCapabilities(opts) {
     opts = opts || {};
     var fetchFn = opts.fetch || window.fetch;
@@ -561,7 +532,6 @@
       return normalizeCapabilities(data, true);
     });
   }
-
   function createController(opts) {
     opts = opts || {};
     var owner = {};

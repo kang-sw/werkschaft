@@ -1,5 +1,7 @@
 package wsagent
 
+import "github.com/kang-sw/devenv/internal/wsinbox"
+
 // finishClose is the rest of a close, once the conversation is marked
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
@@ -15,6 +17,7 @@ func (c *conv) finishClose() {
 	c.collectionClosed()
 	c.hold(nil)
 	c.dropHeld()
+	_ = wsinbox.DiscardClaims(c.inbox)
 	c.live.setAdapter("")
 	c.writeRegistration()
 	if c.rec.TurnOpen {

@@ -58,6 +58,7 @@ class BumpVersionTest(unittest.TestCase):
             selected = subprocess.run(["sh", build], capture_output=True, text=True, check=True)
             self.assertEqual(selected.stdout.strip(), "9.8.7-dev")
             workflow = (fixture / ".github/workflows/ws-mcp-release.yml").read_text()
+            self.assertIn('scripts/build-release-assets.sh "$DISPATCH_VERSION"', workflow)
             self.assertIn("(Get-Content ../agents-plugin-wsflow/runtime.json -Raw | ConvertFrom-Json).plugin_version + \"-dev\"", workflow)
             for package in ("agents-plugin-wsflow",):
                 for manifest in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):

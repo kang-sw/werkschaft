@@ -162,6 +162,68 @@ class ResolveCanaryVersionTest(unittest.TestCase):
             self.assertEqual(plan["tag"], "v0.53.3-canary.1")
             self.assertEqual(plan["bump_core"], "0.53.3")
 
+    def test_patch_explicit_matches_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.54.1")
+            kwargs = dict(repo=repo, mode="prerelease", ref="refs/heads/develop",
+                          remote_tags=["v0.54.2-canary.3"], release_tags=[])
+            self.assertEqual(MOD.resolve_canary_plan(**kwargs),
+                             MOD.resolve_canary_plan(**kwargs, bump="patch"))
+
+    def test_minor_canary_uses_stable_baseline_and_preserves_manifest(self):
+        cases = [
+            ([], [], "0.55.0-canary.1"),
+            (["v0.54.99", "v0.54.2-canary.90"], [], "0.55.0-canary.1"),
+            (["refs/tags/v0.55.0-canary.1^{}"], [], "0.55.0-canary.2"),
+            ([], ["v0.55.0-canary.1"], "0.55.0-canary.2"),
+            (["v0.55.0-canary.3"], ["v0.55.0-canary.5"], "0.55.0-canary.6"),
+            (["v0.56.2", "v0.99.0-canary.8"], [], "0.57.0-canary.1"),
+            ([], ["v1.2.3"], "1.3.0-canary.1"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.54.1")
+            manifest = repo / "agents-plugin-wsflow/runtime.json"
+            original = manifest.read_bytes()
+            for remote, releases, version in cases:
+                with self.subTest(remote=remote, releases=releases):
+                    plan = MOD.resolve_canary_plan(
+                        repo=repo, mode="prerelease", ref="refs/heads/develop",
+                        bump="minor", remote_tags=remote, release_tags=releases)
+                    self.assertEqual(plan["version"], version)
+                    self.assertEqual(plan["tag"], f"v{version}")
+                    self.assertEqual(plan["bump_core"], version.split("-")[0])
+                    self.assertEqual(plan["eval_signing"], "false")
+                    self.assertEqual(manifest.read_bytes(), original)
+
+    def test_minor_fetches_all_remote_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.54.1")
+            with mock.patch.object(MOD, "fetch_remote_canary_tags", return_value=["v0.55.1"]) as fetch:
+                plan = MOD.resolve_canary_plan(repo=repo, mode="prerelease",
+                    ref="refs/heads/develop", bump="minor", release_tags=[])
+            fetch.assert_called_once_with(repo, None)
+            self.assertEqual(plan["tag"], "v0.56.0-canary.1")
+
+    def test_cli_minor_and_invalid_bump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.54.1")
+            argv = [sys.executable, str(SCRIPT), "resolve", "--repo", str(repo),
+                    "--mode", "prerelease", "--ref", "refs/heads/develop",
+                    "--skip-remote", "--format", "json", "--bump"]
+            proc = subprocess.run([*argv, "minor"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["tag"], "v0.55.0-canary.1")
+            proc = subprocess.run([*argv, "major"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("invalid choice", proc.stderr)
+            with self.assertRaisesRegex(ValueError, "unsupported bump"):
+                MOD.resolve_canary_plan(repo=repo, mode="prerelease",
+                    ref="refs/heads/develop", bump="major", skip_remote=True)
+
     def test_parse_release_tag_list_accepts_whitespace_and_commas(self):
         self.assertEqual(MOD.parse_release_tag_list(""), [])
         self.assertEqual(MOD.parse_release_tag_list("  \n"), [])

@@ -482,6 +482,7 @@
       var open = (entry.editable || entry.disabled_reason === "global_only") && pageScope !== "builtin" && ctx.enabledWhenMet(spec);
       return window.WsSettingsTierRouting.render({
         sessionHarness: currentSessionHarness(), callerState: ctx.callerState,
+        openTransfer: ctx.openTransfer,
         entry: entry, editable: open, scope: pageScope, label: tr(spec.label), description: tr(spec.description),
         lockText: rows.reasonLabel(entry, spec),
         canOpenScope: function (targetScope) {

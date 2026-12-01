@@ -262,7 +262,12 @@
     var skipFreeCol = t.topic && typeof t.freeOffset === "number" && isFinite(t.freeOffset)
       && window.WsBoardAnchor && window.WsBoardAnchor.free && window.WsBoardAnchor.free()
       ? doc.getElementById("bcol") : null;
-    (t.scroll || []).forEach(function (s) { if (s[0] !== skipFreeCol) s[0].scrollTop = s[1]; });
+    (t.scroll || []).forEach(function (s) {
+      if (s[0] === skipFreeCol) return;
+      var owner = window.WsBoardScroll;
+      if (owner && owner.owns(s[0])) owner.set(s[1], "geometry", { knownTop: s[0].scrollTop, max: s[0].scrollHeight - s[0].clientHeight });
+      else s[0].scrollTop = s[1];
+    });
     return n ? sheetBtn(n, "d-max") : null;
   }
   // follow draws a large board node large again after a board update: on

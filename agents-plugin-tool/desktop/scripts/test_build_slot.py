@@ -30,7 +30,7 @@ class OwnedGroupsTests(unittest.TestCase):
         with patch.object(runner.os, "killpg", create=True) as killpg:
             self.assertFalse(groups.present(123))
             groups.send(123, signal.SIGTERM)
-            groups.send(123, signal.SIGKILL)
+            groups.send(123, getattr(signal, "SIGKILL", 9))
             killpg.assert_not_called()
         self.assertEqual(groups.ids, [123])
         self.assertEqual(groups.retired, [123])
@@ -56,7 +56,7 @@ class OwnedGroupsTests(unittest.TestCase):
             groups.send(123, signal.SIGTERM)
             self.assertEqual(killpg.call_args_list, [call(123, 0), call(123, signal.SIGTERM)])
         with patch.object(runner.os, "killpg", create=True) as killpg:
-            groups.send(123, signal.SIGKILL)
+            groups.send(123, getattr(signal, "SIGKILL", 9))
             killpg.assert_not_called()
         self.assertEqual(groups.retired, [123])
 
@@ -71,7 +71,12 @@ class RunnerStepBoundaryTests(unittest.TestCase):
                 patch.object(runner, "OwnedGroups", return_value=groups),
                 patch.object(runner.subprocess, "Popen", side_effect=processes) as popen,
                 patch.object(runner.os, "killpg", create=True, side_effect=probe) as killpg,
-                patch.object(runner.signal, "signal"),
+                # Windows exposes SIGTERM/SIGINT but no SIGKILL. Exercise that
+                # signal surface on every host while mocking POSIX group calls.
+                patch.object(runner, "signal", SimpleNamespace(
+                    SIGTERM=signal.SIGTERM, SIGINT=signal.SIGINT,
+                    SIG_IGN=signal.SIG_IGN, signal=Mock(),
+                )),
                 redirect_stdout(io.StringIO()),
             ):
                 result = runner.main()
@@ -81,7 +86,7 @@ class RunnerStepBoundaryTests(unittest.TestCase):
                 self.assertEqual(commands[0], ["npm", "test"])
                 if len(commands) > 1:
                     self.assertEqual(commands[1], ["npm", "run", "build:package"])
-                self.assertIn("target/electron-", summary["artifact"])
+                self.assertIn("target/electron-", Path(summary["artifact"]).as_posix())
                 self.assertEqual(popen.call_args.kwargs["env"]["CI"], "true")
                 probes = killpg.call_args_list
         return result, summary, spawn_count, probes, groups
@@ -114,7 +119,7 @@ class RunnerStepBoundaryTests(unittest.TestCase):
         self.assertEqual(summary["lingering_groups"], [])
         with patch.object(runner.os, "killpg", create=True) as killpg:
             groups.send(123, signal.SIGTERM)
-            groups.send(123, signal.SIGKILL)
+            groups.send(123, getattr(signal, "SIGKILL", 9))
             killpg.assert_not_called()
 
     def test_absent_groups_allow_the_normal_two_step_build(self):

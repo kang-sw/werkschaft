@@ -3,6 +3,8 @@ package wsagent
 import (
 	"sync"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestWorkerLifecycleCapturesHolderIdentityAndSyntheticEnd(t *testing.T) {
@@ -68,5 +70,46 @@ func TestWorkerLifecycleCapturesHolderIdentityAndSyntheticEnd(t *testing.T) {
 	}
 	if started != before {
 		t.Fatal("captured identity mutated")
+	}
+}
+
+// Recovery must preserve the interrupted result while emitting the existing
+// failed lifecycle kind understood by whiteboard append-only history readers.
+func TestInterruptedRecoveryEmitsFailedLifecycle(t *testing.T) {
+	h, _ := spawnHarness(t)
+	id := h.spawn("first", leadParent).ID
+	h.backend.waitProc(t, 0).nextSent(t)
+	wstestutil.Wait(t, "open turn", func() (bool, string) {
+		rec := h.runner.conv(id).record()
+		return rec.TurnOpen, "waiting for durable turn boundary"
+	})
+	h.runner.Close()
+	h.runner = NewRunner(h.config)
+	t.Cleanup(h.runner.Close)
+	var mu sync.Mutex
+	var transitions []LifecycleTransition
+	stop := h.runner.Watch(func(st State) {
+		if st.ID == id && st.Transition != nil {
+			mu.Lock()
+			transitions = append(transitions, *st.Transition)
+			mu.Unlock()
+		}
+	})
+	defer stop()
+	h.runner.Start(nil)
+	wstestutil.Wait(t, "recovery lifecycle", func() (bool, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(transitions) > 0, "waiting for recovery transition"
+	})
+	h.runner.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(transitions) != 1 || transitions[0].Kind != "failed" {
+		t.Fatalf("recovery transitions = %+v", transitions)
+	}
+	rec := h.runner.conv(id).record()
+	if rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted || rec.TurnOpen {
+		t.Fatalf("recovered record = %+v", rec)
 	}
 }

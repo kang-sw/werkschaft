@@ -303,3 +303,24 @@ test('late older daemon winning launch is retried only once', async () => {
   assert.equal(result.daemon, winner);
   assert.equal(lc.events.filter(e => e[0] === 'launch').length, 2);
 });
+
+test('handoff validates equal-version identity, predecessor build time and full prerelease order', () => {
+  const candidate = { versionText: '0.55.1', buildTime: 3000, binarySha256: 'a'.repeat(64) };
+  const winner = { version: '0.55.1', buildTime: 2000, contentHash: 'b'.repeat(64) };
+  assert.throws(() => c.attachWinner(winner, null, candidate), { reason: c.OLDER_WON });
+  assert.equal(c.attachWinner(winner, { ...winner, buildTime: 1000 }, candidate).refusal, c.OLDER_ATTACHED);
+  assert.throws(() => c.attachWinner(winner, { ...winner, buildTime: 2500 }, candidate), { reason: c.OLDER_WON });
+  for (const buildTime of [0, 1000, 2000]) {
+    assert.equal(c.attachWinner(winner, null, { ...candidate, buildTime }).refusal, null);
+  }
+  assert.equal(c.attachWinner({ ...winner, contentHash: candidate.binarySha256.toUpperCase() }, null, candidate).refusal, null);
+  for (const buildTime of [0, 2000]) {
+    assert.equal(c.attachWinner(winner, { ...winner, buildTime }, candidate).refusal, c.OLDER_ATTACHED);
+  }
+  assert.throws(() => c.attachWinner({ version: '0.55.0' }, null, candidate), { reason: c.OLDER_WON });
+  assert.throws(() => c.attachWinner(winner, { version: 'unknown' }, candidate), { reason: c.OLDER_WON });
+  assert.throws(() => c.attachWinner({ version: 'unknown' }, null, candidate), { reason: c.OLDER_WON });
+  assert.throws(() => c.attachWinner({ version: '0.55.0-dev' }, { version: '0.55.0' }, candidate), { reason: c.OLDER_WON });
+  assert.equal(c.attachWinner({ version: '0.55.0-canary.10' }, { version: '0.55.0-canary.2' }, candidate).refusal, c.OLDER_ATTACHED);
+  assert.equal(c.attachWinner({ version: '0.55.1' }, null, { ...candidate, versionText: '0.55.1-dev' }).refusal, null);
+});

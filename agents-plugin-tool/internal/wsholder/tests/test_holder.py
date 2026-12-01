@@ -1530,6 +1530,29 @@ class WindowsPriorityQoSTest(unittest.TestCase):
         child.close()
         fake_job.close.assert_called_once_with()
 
+    def test_conpty_exit_releases_console_before_handle_cleanup(self):
+        # Runs on POSIX too: after_exit must unblock the output reader before
+        # Holder._watch_child joins it and appends exit. No live Win32 API needed.
+        child = holder_mod.ConPtyChild.__new__(holder_mod.ConPtyChild)
+        child.lock = threading.Lock()
+        child.closed = False
+        child.hpc = 101
+        child.in_write, child.out_read, child.process = 102, 103, 104
+        child._qos_job = mock.Mock()
+        job = child._qos_job
+        calls = []
+        child.k32 = mock.Mock()
+        child.k32.ClosePseudoConsole.side_effect = lambda h: calls.append(("console", h))
+        child.k32.CloseHandle.side_effect = lambda h: calls.append(("handle", h))
+
+        child.after_exit()
+        child.after_exit()
+        self.assertEqual(calls, [("console", 101)])
+        job.close.assert_called_once_with()
+        child.close()
+        self.assertEqual(calls, [("console", 101), ("handle", 102), ("handle", 103), ("handle", 104)])
+        job.close.assert_called_once_with()
+
     def test_windows_descendant_qos_job_iocp_clears_new_process_and_closes_cleanly(self):
         import queue
 

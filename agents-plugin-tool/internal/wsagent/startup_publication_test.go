@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type startupGateHolders struct {
@@ -29,14 +30,16 @@ func (h *startupGateHolders) LaunchWith(wsholder.LaunchSpec) (string, error) {
 func (h *startupGateHolders) Spawn(string, wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
 	return wsholder.ChildStatus{}, nil
 }
-func (h *startupGateHolders) Input(string, []byte, bool) error          { return nil }
-func (h *startupGateHolders) Status(string) (wsholder.AttachInfo, error) { return wsholder.AttachInfo{}, nil }
-func (h *startupGateHolders) Stop(string) error                         { return nil }
+func (h *startupGateHolders) Input(string, []byte, bool) error { return nil }
+func (h *startupGateHolders) Status(string) (wsholder.AttachInfo, error) {
+	return wsholder.AttachInfo{}, nil
+}
+func (h *startupGateHolders) Stop(string) error { return nil }
 
 type startupTestKeys struct{}
 
-func (startupTestKeys) Mint(string) (string, error)    { return "minted-key", nil }
-func (startupTestKeys) Ensure(string, string) error    { return nil }
+func (startupTestKeys) Mint(string) (string, error) { return "minted-key", nil }
+func (startupTestKeys) Ensure(string, string) error { return nil }
 
 type startupTestBackend struct {
 	onStart func(spec StartSpec) (Process, error)
@@ -57,11 +60,11 @@ func newStartupTestProc() *startupTestProc {
 	}
 }
 
-func (p *startupTestProc) Send(string) error       { return nil }
-func (p *startupTestProc) Interrupt() error        { return nil }
-func (p *startupTestProc) SetModel(string) error   { return ErrUnsupported }
-func (p *startupTestProc) SetEffort(string) error  { return ErrUnsupported }
-func (p *startupTestProc) Events() <-chan Event    { return p.events }
+func (p *startupTestProc) Send(string) error      { return nil }
+func (p *startupTestProc) Interrupt() error       { return nil }
+func (p *startupTestProc) SetModel(string) error  { return ErrUnsupported }
+func (p *startupTestProc) SetEffort(string) error { return ErrUnsupported }
+func (p *startupTestProc) Events() <-chan Event   { return p.events }
 func (p *startupTestProc) Close() error {
 	p.once.Do(func() {
 		close(p.events)
@@ -160,14 +163,21 @@ func TestStartForPublicationDefersProcesslessKickUntilServing(t *testing.T) {
 		r.StartForPublication(nil, serving)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("StartForPublication blocked waiting on processless kick")
-	}
+	wstestutil.WaitSignal(t, "StartForPublication returned before serving", done)
 
-	// Give conversation loops a brief window to confirm no pre-serving Start fires.
-	time.Sleep(100 * time.Millisecond)
+	// Both loops have reached the publication fence. Checking the deferred
+	// flags establishes the boundary instead of hoping a sleep ran the loops.
+	wstestutil.Wait(t, "both processless kicks deferred", func() (bool, string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for _, id := range []string{idInbox, idMail} {
+			c := r.convs[id]
+			if c == nil || !c.kickDeferred.Load() {
+				return false, "kick not deferred for " + id
+			}
+		}
+		return true, "both kicks reached the fence"
+	})
 	if got := preServingStarts.Load(); got != 0 {
 		t.Fatalf("backend Start called %d time(s) before serving closed", got)
 	}
@@ -180,12 +190,13 @@ func TestStartForPublicationDefersProcesslessKickUntilServing(t *testing.T) {
 	// Closing serving must wake and start both deferred conversations.
 	close(serving)
 	want := map[string]bool{idInbox: false, idMail: false}
-	deadline := time.After(5 * time.Second)
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
 	for !(want[idInbox] && want[idMail]) {
 		select {
 		case id := <-startedCh:
 			want[id] = true
-		case <-deadline:
+		case <-timer.C:
 			t.Fatalf("timed out waiting for deferred kicks after serving closed: got=%v", want)
 		}
 	}
@@ -259,11 +270,7 @@ func TestHolderChildSettlesOnSyntheticExit(t *testing.T) {
 		Reason: "unknown",
 	})
 
-	select {
-	case <-p.exited:
-	case <-time.After(2 * time.Second):
-		t.Fatal("streamProcess did not exit on synthetic holder exit")
-	}
+	wstestutil.WaitSignal(t, "streamProcess synthetic holder exit", p.exited)
 
 	var gotFatal error
 	for ev := range p.events {
@@ -355,12 +362,14 @@ func TestKickStoreThenRecheckPreventsMissedWakeupOnServingClose(t *testing.T) {
 	}
 	c.signalInbox()
 
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
 	select {
 	case got := <-startedCh:
 		if got != id {
 			t.Fatalf("started conversation = %s, want %s", got, id)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("missed wakeup: kick stranded after serving closed between check and Store(true)")
 	}
 }

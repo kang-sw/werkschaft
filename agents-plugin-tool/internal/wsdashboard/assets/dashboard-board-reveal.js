@@ -22,6 +22,7 @@
     anchorSized.w = w - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
     anchorSized.h = anchorSized.bounded ? h - padTop - (parseFloat(cs.paddingBottom) || 0) : 0;
     anchorSized.padTop = padTop;
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) BoardScroll.measure(col.scrollTop, Math.max(0, col.scrollHeight - h));
     anchorApplySizes(col);
     return true;
   }

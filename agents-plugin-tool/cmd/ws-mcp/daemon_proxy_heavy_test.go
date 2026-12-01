@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -111,14 +112,27 @@ func TestHostedMailboxWaitEndsWithItsConnection(t *testing.T) {
 		return m.PID
 	}
 	waitUntil(t, 5*time.Second, "the replacement wait owns the marker", func() bool { return markerPID() == h.ep.PID })
-	first.conn.Close()
-	// The first wait's end (its connection is gone) must leave the
-	// replacement's marker alone, for as long as that end can take.
-	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if markerPID() != h.ep.PID {
-			t.Fatal("the old wait's cleanup removed the replacement wait's marker")
+	// EOF on the launcher's write side cancels the command while preserving
+	// the read side for its final frame: that frame follows deferred cleanup.
+	if err := first.conn.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		frame, ok := first.readLine(5 * time.Second)
+		if !ok {
+			t.Fatal("first wait ended before cancellation acknowledgement")
+		}
+		if frame["final"] == true {
+			if code, _ := frame["exit_code"].(float64); int(code) != mailboxWaitExitInterrupted {
+				t.Fatalf("cancelled wait = %v", frame)
+			}
+			break
 		}
 	}
+	if markerPID() != h.ep.PID {
+		t.Fatal("old wait cleanup removed replacement marker")
+	}
+	first.conn.Close()
 
 	// The remaining wait ends with its connection, clearing its marker; no
 	// final frame reaches a launcher that is gone, so the stream just ends.
@@ -323,12 +337,18 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 		}
 		c.conn.Close()
 	}
-	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		ep, err := wsdashboard.ReadEndpoint(h.dir)
-		if err != nil || ep.PID != successor.PID {
-			t.Fatalf("a session the LAN change does not apply to replaced the daemon: %+v, %v", ep, err)
-		}
+	// initialize has completed after Accept's synchronous configuration guard.
+	// A replacement intent is logged synchronously before its goroutine starts,
+	// so this also catches a scheduled replacement that has not published yet.
+	ignoredLog, err := os.ReadFile(filepath.Join(h.dir, "dashboard.log"))
+	if err != nil || strings.Contains(string(ignoredLog), "global dashboard.lan_enabled is now false; replacing this daemon") {
+		t.Fatalf("ignored hellos scheduled a replacement: %v", err)
 	}
+	ep, err := wsdashboard.ReadEndpoint(h.dir)
+	if err != nil || ep.PID != successor.PID {
+		t.Fatalf("ignored hellos replaced daemon: %+v, %v", ep, err)
+	}
+
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, successor); err != nil || !info.LAN {
 		t.Fatalf("health after the ignored hellos = %+v, %v", info, err)
 	}
@@ -420,6 +440,11 @@ func TestHostedMailboxWaitWokenByMailExitsZeroOnTheStream(t *testing.T) {
 // mailbox ring, so an outside write is refused, and an unregistered nudge
 // is still answered 404.
 func TestHostedMailboxWaitWakesOnNamedMail(t *testing.T) {
+	testHostedNamedMail(t, nil)
+}
+
+func testHostedNamedMail(t *testing.T, checkLatency func(time.Time)) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -445,8 +470,7 @@ func TestHostedMailboxWaitWakesOnNamedMail(t *testing.T) {
 		_, ok, err := daemonMail.ReadListeningMarker(waitKey)
 		return err == nil && ok
 	})
-	// Past the wait's first peek, so the mail below is found by a wake.
-	time.Sleep(300 * time.Millisecond)
+	// The listening marker establishes that the hosted wait is registered.
 
 	if err := daemonMail.Store().WithLock(store, func(s *wsmailbox.StoreFile) error {
 		s.Queues = wsmailbox.AppendQueue(s.Queues, "alice", wsmailbox.Envelope{Content: "outside mail"})
@@ -472,8 +496,8 @@ func TestHostedMailboxWaitWakesOnNamedMail(t *testing.T) {
 			final = frame
 		}
 	}
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Fatalf("the wait returned %v after the send, want about a second at most", elapsed)
+	if checkLatency != nil {
+		checkLatency(start)
 	}
 	if code, _ := final["exit_code"].(float64); code != 0 || !strings.Contains(final["data"].(string), "named mail") {
 		t.Fatalf("final frame = %v, want exit_code 0 with the named mail", final)

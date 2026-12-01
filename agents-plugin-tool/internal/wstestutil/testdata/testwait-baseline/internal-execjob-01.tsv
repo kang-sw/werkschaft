@@ -1,8 +1,4 @@
 # path	function	call	occurrence	category	owner	rationale
-internal/execjob/cancel_tree_test.go	runSpawnChild	time.Sleep(60 * time.Second)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
-internal/execjob/cancel_tree_test.go	runSpawnParent	time.Sleep(60 * time.Second)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
-internal/execjob/cancel_tree_test.go	waitForChildPID	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/execjob/cancel_tree_test.go	pollUntilDead	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/execjob_test.go	TestLongLargeAndAbort	time.Sleep(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/execjob_test.go	TestHelperProcess	time.Sleep(6 * time.Second)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
 internal/execjob/execjob_test.go	TestHelperProcess	time.Sleep(30 * time.Second)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
@@ -11,13 +7,8 @@ internal/execjob/hosted_composer_test.go	TestHostedConvertCommitsOneOutcome	time
 internal/execjob/hosted_composer_test.go	TestHostedConvertCommitsOneOutcome	time.Sleep(50 * time.Millisecond)	2	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_fence_test.go	TestHostedStopOwnerWaitsForAnInFlightSpawn	time.After(200 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_fence_test.go	TestHostedJobStoppedBeforeItsHolderLaunchIsNotPrunedMeanwhile	time.Sleep(5 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/execjob/hosted_hud_test.go	TestUserStopSettingStoppingFirstMarksTheJobAnAgentStopJoins	time.After(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/execjob/hosted_hud_test.go	TestFailedStopAttemptFailsItsJoinersAndTheNextUserStopStillMarks	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/execjob/hosted_test.go	eventuallyExec	time.Sleep(2 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_test.go	TestHostedLateRunningRowNeverOverwritesTheEnd	time.Sleep(2 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_test.go	TestHostedWindowExcludesApprovalAndRechecksTheLiveMode	time.Sleep(250 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_test.go	TestHostedWindowExcludesApprovalAndRechecksTheLiveMode	time.Sleep(30 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/execjob/hosted_test.go	TestHostedInterruptStopsAndDrainConverts	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/execjob/hosted_test.go	TestHostedInterruptStopsAndDrainConverts	time.Sleep(20 * time.Millisecond)	2	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_test.go	TestHostedRepeatedHolderEndsKeepTheCopyUntilADeleteSucceeds	time.Sleep(3 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/execjob/hosted_test.go	TestHostedEarlyHolderEndReadsTheJobUnderTheLock	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.

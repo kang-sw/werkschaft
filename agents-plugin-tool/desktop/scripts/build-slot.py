@@ -128,7 +128,7 @@ def main():
         while time.monotonic() < term_deadline and any(groups.present(g) for g in tuple(groups.active)):
             time.sleep(0.1)
         for group in tuple(groups.active):
-            groups.send(group, signal.SIGKILL)
+            groups.send(group, getattr(signal, "SIGKILL", 9))
         while time.monotonic() < cleanup_deadline and any(groups.present(g) for g in tuple(groups.active)):
             time.sleep(0.1)
         lingering = [group for group in tuple(groups.active) if groups.present(group)]

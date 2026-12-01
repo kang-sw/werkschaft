@@ -221,12 +221,19 @@ fetched state.
   (xvfb/extract-and-run on Linux), checking bundled daemon startup and retained
   legacy profiles. It inspects VERSIONINFO in both Windows executables and
   verifies signatures and checksums before upload/publication.
-- Updater signing uses the configured Tauri keys. Apple Developer ID signing
+- Updater signing uses the configured updater keys. Apple Developer ID signing
   and notarization and Windows Authenticode signing remain deferred.
   Gatekeeper or SmartScreen may prompt during native acceptance.
 - Wait for all `Electron desktop` package, combine and publish jobs. Existing
   Tauri and Electron installs update through the retained feed and installer
-  identities; follow the native acceptance checks in the desktop release guide.
+  identities. Send or save drafts before updating: unsent drafts and browser-local
+  UI state do not transfer. Runtime, daemon, session and ticket data remain;
+  Tauri browser profiles stay untouched for rollback. Follow the native
+  acceptance checks in the desktop release guide.
+- Canary publication also updates the runtime manifest and signature on the
+  moving `runtime-canary` prerelease unless it already serves a newer version.
+  Keep the historical workflow filename, `werkschaft-tauri-assets` artifact
+  and `werkschaft-tauri-update.json` feed names for upgrade continuity.
 
 ### Desktop dry run before shipping
 
@@ -382,25 +389,28 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
   - Automatically runs `.github/workflows/ws-mcp-ci.yml` via `workflow_call`
     (with optional `-f long_tests=true`) and requires it to pass before
     building.
-  - Automatically derives the **next patch core** `X.Y.(Z+1)` from
-    `agents-plugin-wsflow/runtime.json` (strictly patch-only — **do not publish a
-    minor-core canary** unless a separately approved T3 flow is defined, because
-    a higher minor would raise the shared daemon floor, break older plugin
-    sessions, and `Back to stable` would not restore that daemon), verifies
-    `v<next-patch-core>` does not already exist on origin, and picks the next
+  - Selects the canary core with `bump=patch|minor` (default `patch`;
+    `resolve-canary-version.py --bump`). `patch` selects `X.Y.(Z+1)`
+    from `agents-plugin-wsflow/runtime.json`. The owner-approved
+    `bump=minor` flow selects `X.(Y+1).0` from the highest stable shipped
+    or manifest major/minor. Existing canaries claim counters only; they do
+    not advance that baseline. A minor canary raises the shared daemon floor;
+    older plugin sessions require an update and restart, and `Back to stable`
+    does not restore the daemon.
+  - Verifies `v<core>` does not already exist on origin and picks the next
     monotonic integer `N = max(claimed, 0) + 1` (`N >= 1`) for
-    `v<next-patch-core>-canary.<N>` across remote tags (`git ls-remote --tags
-    origin`) and GitHub Releases, **including orphaned draft releases** left by
-    a failed publish. Drafts are invisible to `contents: read` tokens, so a
+    `v<core>-canary.<N>` across remote tags (`git ls-remote --tags origin`)
+    and GitHub Releases, **including orphaned draft releases** left by a
+    failed publish. Drafts are invisible to `contents: read` tokens, so a
     checkout-free `release-scan` job (`contents: write`, develop prerelease
     only) lists release tags and hands them to the read-only `plan` job via
     `--release-tags`; a failed scan fails the plan closed.
-  - Ephemerally runs `agents-plugin-tool/scripts/bump-ws-version.sh
-    <next-patch-core>` inside the `build`, `windows-smoke`, and
-    `werkschaft-tauri-build.yml` `package` checkout jobs without committing or
-    pushing to `develop`/`main`, so embedded package inventories, binary
-    metadata, `agents-plugin-wsflow/runtime.json`, `package.cjs`, `release.cjs`,
-    and `werkschaft-tauri-update.json` all agree on `<next-patch-core>-canary.<N>`.
+  - Ephemerally runs `agents-plugin-tool/scripts/bump-ws-version.sh <core>`
+    inside the `build`, `windows-smoke`, and `werkschaft-tauri-build.yml`
+    `package` checkout jobs without committing or pushing to `develop`/`main`,
+    so embedded package inventories, binary metadata,
+    `agents-plugin-wsflow/runtime.json`, `package.cjs`, `release.cjs`, and
+    `werkschaft-tauri-update.json` all agree on `<core>-canary.<N>`.
   - Signs with production `TAURI_SIGNING_PRIVATE_KEY` and
     `WERKSCHAFT_UPDATER_PUBLIC_KEY` (`WERKSCHAFT_EVALUATION` unset), verifies
     `SHA256SUMS`, `Werkschaft-SHA256SUMS`, the signed three-platform runtime
@@ -460,8 +470,9 @@ tag-driven path remains intact:
 
 1. Fetch origin and tags, confirm local `develop` contains `origin/develop`, and
    cut an ephemeral `release/canary-<core>` branch in its own worktree.
-2. Run `agents-plugin-tool/scripts/bump-ws-version.sh <core>` (`X.Y.(Z+1)`,
-   never a minor bump) on that branch, commit, and verify `plugin_version=<core>`
+2. Select `<core>` using the primary path's `bump=patch|minor` rule above,
+   then run `agents-plugin-tool/scripts/bump-ws-version.sh <core>` on that
+   branch, commit, and verify `plugin_version=<core>`
    and `release_tag=v<core>`.
 3. Push the ephemeral branch, dispatch `ws-mcp CI` for that exact SHA, and wait
    for green Linux and Windows legs.

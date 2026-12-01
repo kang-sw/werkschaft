@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b14f4d29eb508cf4
 sage-review-completeness-reviewed: b14f4d29eb508cf4
+completed: 2026-12-02
 ---
 
 # Three-Layer CI Timing Reform
@@ -350,6 +351,146 @@ and existing heavy-tag tests selectable. Record before/after ratchet counts per
 package and demonstrate cleanup completes under cancellation and blocked
 callbacks. Do not assert that a local pass reproduces loaded Windows CI.
 
+### Result (fa816fa49) - 2026-12-02
+
+Phase 2 migrates one or more high-risk correctness fixture families in every
+priority package. Production APIs, locking, timers and persisted state are
+unchanged (T0). Phase 1's plan and Result are unchanged; the ticket stays in
+ready/ for Phase 3.
+
+- wsagent: startup publication now waits for both processless kicks to reach
+  their deferred fence; held-writer/takeover fixtures signal contender entry,
+  release before joining on failure, and sample the summary map with TryLock
+  rather than blocking while retaining the writer. The lock APIs expose no
+  acquisition callback, so the remaining 100ms bypass observation has an exact
+  marker explaining the held fixture state and cleanup. Shared eventually and
+  readEventually use wstestutil. The reported
+  TestACPDeadLiveFailureAfterReplayKeepsBufferedEvidence now inherits the
+  original 15s local maximum scaled to 45s on CI, with an unchanged 10ms helper
+  cadence; its 20-repeat and race runs pass.
+- ws-mcp: readiness uses an unbuffered gate handshake, and valid binding
+  coverage separately observes the serial request handler parked directly in
+  execFor's select before binding and closing readiness. Listing tasks are
+  canceled/joined, socket and predicate waits use CI-scaled deadlines, mailbox
+  cancellation checks the final interrupted frame after cleanup, tracker
+  propagation uses bounded conditions, and ignored LAN hellos check synchronous
+  replacement intent. Slow-git cleanup releases its fixture. Broad tests
+  exposed missing shared board stores in runner-backed proxy fixtures;
+  runnerProxyHost supplies that dependency in six constructions. This is
+  fixture completion, with no production nil handling added.
+- wsdashboard: the composer operation-count test observes actual terminal job
+  state/output reaching its card instead of sleeping for settle ticks. It
+  retains zero composer file operations for interactive actions and exactly
+  eight for oversize finalization plus sweep; failure cleanup clears its hook.
+- execjob: stop joiners are observed receiving directly inside Hosted.stop,
+  rather than assumed joined after a sleep. Held callbacks and ID-reuse gates
+  release before joining on failure. Cancel/drain triggers run at spawn entry;
+  child PID/reaping waits are bounded. Parent reaping runs once and is bounded,
+  preventing a broken cancellation from passing after the deliberate 60s
+  fixture's natural expiry. Failure cleanup terminates the owned fixtures.
+  Both deliberate child blockers retain precise adjacent markers.
+
+Exact AST exceptions shrink only:
+
+| Package | Before | After |
+|---|---:|---:|
+| internal/wsagent | 139 | 135 |
+| cmd/ws-mcp | 42 | 36 |
+| internal/wsdashboard | 148 | 147 |
+| internal/execjob | 22 | 13 |
+| Other packages | 129 | 129 |
+| Total | 480 | 460 |
+
+The [remaining-site review](../assets/261201-chore-ci-timing-reform/phase2-remaining-index.md)
+covers all 783 direct timer/context call occurrences: wsagent 259, ws-mcp 76,
+wsdashboard 430, execjob 18, including long watchdogs and forms outside the
+ratchet. A final Go AST comparison found zero missing, stale or duplicate
+identities. Rows identify the actual assertion and retained watchdog,
+independent fixture debt, deliberate blocker or Phase 3 handoff. Dispositions:
+401 bounded, 355 legacy B, five mixed splits, five C handoffs, one explicit
+held-writer observation and 16 fixture blockers. Legacy B rows remain known
+synchronization debt in separate historical fixtures; they are not new
+exceptions or claims that an elapsed window proves ordering. The exact
+baseline remains ratcheted. No test was extracted or renamed into a timing
+lane in this phase, so there is no extracted-test mapping.
+
+All Go commands below run from agents-plugin-tool with
+env -u WS_MCP_NAMESPACE, uncached counts and bounded package timeouts:
+
+- CI=1 go test -count=20 -timeout 12m -run
+  '^(TestStartForPublicationDefersProcesslessKickUntilServing|TestKickStoreThenRecheckPreventsMissedWakeupOnServingClose|TestHolderChildSettlesOnSyntheticExit|TestStalledRingWriteDoesNotBlockAnotherHostedSession|TestHostedSlotTakeoverWaitsForStalledRingWrite|TestSummaryOwnerRolloverWaitsForHeldWriter|TestACPDeadLiveFailureAfterReplayKeepsBufferedEvidence)$'
+  ./internal/wsagent: pass; same family -short -race -count=1: pass.
+- CI=1 go test -race -count=20 -timeout 5m -run
+  'Test(CutoverConnections|NonCutover|ExecForWaitBounds|TrackerWatch|StartTracker|LateFunc|ProcStatus)'
+  ./cmd/ws-mcp: pass. Final readiness fix: -count=20 both normally and with
+  -race using '^(TestCutoverConnections|TestNonCutover|TestExecForWaitBounds)':
+  pass. Worker-token/readiness fixture race selector with -count=20: pass.
+- CI=1 go test -tags heavy -count=20 -timeout 15m -run
+  'TestHosted(SessionReleases|MailboxWait)' ./cmd/ws-mcp: pass.
+  Separate 20-repeat LAN replacement family: pass. The combined changed hosted
+  family with -tags heavy -race -count=1: pass; final LAN race rerun: pass.
+  Existing subprocess daemon fixture binaries are not race-instrumented.
+- CI=1 go test -count=20 -timeout 5m -run
+  '^TestComposerInteractivePathsTouchNoFiles$' ./internal/wsdashboard: pass;
+  -race -count=5: pass. Composer family with -tags heavy and with -short:
+  pass (existing short-mode daemon skips remain).
+- CI=1 go test -count=20 -timeout 5m -run
+  'Test(Hosted|UserStop|FailedStop|CancelProcess)' ./internal/execjob:
+  pass. Join/cancel/drain and reused-ID selectors with -race -count=20:
+  pass. Final bounded parent-reaping version of
+  TestCancelProcessReapsChildTree with -count=20, both normally and with
+  -race: pass.
+- Package normal and heavy suites pass for wsagent and execjob. Command
+  package normal and heavy reruns pass after completing the proxy fixtures.
+  Short suites pass for all four packages; later readiness/reaping changes
+  also have the final repeated checks above.
+- Full normal and heavy dashboard suites fail the same 12 existing frontend
+  fixture tests listed below. Replaying precisely those tests with a Go
+  overlay restoring the only modified dashboard test file to ecb9fbe6f HEAD
+  reproduced all 12 failures. Production and those fixture sources are
+  unchanged. This does not constitute a green full-package dashboard gate.
+- CI unset and CI=1 go test -count=1 -short ./internal/wstestutil: pass.
+  Final verbose ratchet: 1,870 parsed sources, 460 exact exceptions.
+- GOOS=windows go vet ./...: pass after final code changes.
+- bash scripts/ci-test-shard.sh verify: pass for full and lite, 59 packages,
+  zero test/package gaps or duplicates. An initial inventory comparison
+  overlapped source edits; stable-source rerun passed.
+- node frontend/build.mjs --install and
+  python3 scripts/generate-package-assets.py: pass.
+  Manual-summary wsdoc tests and TestAgentChildManualsUseCheckout: pass.
+- LF, git diff --check, all non-exempt files below 40,960 bytes, no growth in
+  pre-existing oversized files, zero CSS :has additions and zero retired
+  agents-plugin/ edits: pass.
+
+The 12 reproduced baseline failures are TestImageCapIsPerMessage,
+TestBoardFrameBands, TestBoardFramesMountLazily, TestBoardFrameHeightsBatch,
+TestBoardFramesMountPaced, TestBoardKeepsUnchangedEntryFrames,
+TestConversationPresentationMergePreservesIdentityAndDisclosures,
+TestSearchKeyFromDocFrame, TestMockupFrameMountUnmountReuseAndSearch,
+TestRailKeyFromDocFrame, TestShellPostLayout and
+TestBoardEntryFrameBridgeStaysNarrow. Failures include missing convoFrame,
+convoFramesSync, convoFrameSwap, doc and companionRelayGate fixture globals,
+and a missing querySelector fixture method. These frontend fixture repairs
+are outside this timing phase; report them at the lead's next merge point.
+
+Independent code-review-lite by id:leverscatchablesquintdecal found one
+Important: valid readiness coverage could take the fast path. Fixed by
+observing the parked lookup before binding. Independent read-only
+codex.medium follow-up by id:sweepsquishiertweetcage reviewed that fix, shared
+board fixtures and bounded parent reaping: clean, zero Important/Critical
+findings. Two nonblocking minor notes remain: the execjob stack probe's fixed
+1 MiB buffer could truncate under extreme goroutine counts, and deferring
+result-channel closure would cover a panic before its current close.
+Read-only tool policy prevented reviewers rerunning Go tests; caller commands
+above supply execution evidence.
+
+Wait support adds zero filesystem operations. Tracker/PID fixture predicates
+retain their fixture reads; slow-git failure release adds one test-only file
+write. Tables and source are storage type 5. No runtime persistence changes,
+loaded Windows/Ubuntu execution or release gate pass is claimed. Phase 3
+owns timing extraction, mappings and its documented manual timing commands;
+automatic timing-lane compilation remains absent.
+
 ### Phase 3: Separate irreducible wall-clock tests from correctness coverage
 
 Depends on Phase 2's classified remainder. Review pure timing assertions in
@@ -377,6 +518,90 @@ must remain visible in the opt-in command rather than being skipped on CI.
 Record the absence of automatic timing-lane compilation as the explicit
 limitation in (2034); the manual command is the verification path for this phase.
 
+### Result (21166a4cf) - 2026-12-02
+
+Phase 3 completes the final extraction with 15 measurements in 13 timing
+files. The [testing manual](../../manuals/testing.md#extracted-timing-tests)
+records every original name, destination/build expression, real-time reason
+and default correctness companion. Nine standalone tests retain their names;
+six mixed tests gain separate measurement names. Named-mail latency requires
+heavy && timing; send evidence requires !windows && timing. The composer
+probes run directly with the tag, and send evidence defaults to a temporary
+output directory. Existing platform/short fixture limits remain; CI does not
+suppress measurements.
+
+Default coverage retains cancellation entry/return, collection deadline
+arithmetic and release, mailbox delivery/refusal, zero-I/O HUD operations,
+terminal disconnect/reaping, and WebSocket subscription/pong/close cleanup.
+Parallel daemon teardown now uses two entered gates instead of a wall-clock
+ratio. Count-only and mock-clock tests stay default. The external terminal
+lifecycle overlay instrumentation remains separate, as documented.
+Production code, APIs, locks, runtime timers and persistence are unchanged
+(T0; storage type 5 for these tracked test/doc sources).
+
+| Exact AST exceptions | Before | After |
+|---|---:|---:|
+| internal/wsagent | 135 | 134 |
+| cmd/ws-mcp | 36 | 36 |
+| internal/wsdashboard | 147 | 142 |
+| internal/execjob | 13 | 13 |
+| Other packages | 129 | 129 |
+| Total | 460 | 454 |
+
+Final ratchet parses 1,897 test files. Only migrated/eliminated rows were
+removed; no exceptions were added. Build expressions, rather than filenames,
+control timing eligibility.
+
+The four-package go test -list inventories count package/name pairs:
+
+| Tags | Before | After |
+|---|---:|---:|
+| default | 4472 | 4465 |
+| heavy | 4522 | 4515 |
+| timing | n/a | 4479 |
+| heavy,timing | n/a | 4530 |
+
+All 4,472 original default and 4,522 original heavy names are reachable with
+their combined timing constraints. Default/heavy lose only the nine mapped
+measurements and gain two WebSocket correctness tests. Neither shard lane
+enables timing; discovery and execution both use the same lane_tag (full:
+heavy; lite: untagged). Shard verification passes for full/lite: 60 packages,
+58 default plus two long, zero gaps or duplicates. Explicit timing overrides
+are rejected by both selectors as before. No workflow YAML changed.
+
+Verification on macOS arm64, from agents-plugin-tool with WS_MCP_NAMESPACE unset:
+
+- Asset generation and frontend build pass; frontend verify: 165/165.
+- go test -count=1 ./internal/wstestutil/... with CI unset: pass. CI=1
+  helper/guard runs, short -race helpers, timing-build implication cases,
+  manual registration/summary and checkout-manual discovery: pass.
+- CI=1 targeted heavy,timing tests cover all 15 timing measurements plus
+  changed correctness companions: pass normally and with -race -count=1.
+  Final cancellation/collection/teardown/WebSocket correctness fixtures with
+  -race -count=5: pass.
+- CI=1 full default, heavy, timing and heavy,timing commands, each -count=1
+  -timeout 15m across all four packages: wsagent, ws-mcp and execjob pass in all four modes; dashboard fails only
+  the same 12 reproduced baseline frontend fixture tests in each mode.
+- CI=1 -short -count=1 -timeout 15m across all four packages: pass in all four packages.
+- GOOS=windows go vet ./... and targeted -tags heavy,timing vet: pass.
+- gofmt, LF, git diff --check, non-exempt files below 40,960 bytes,
+  no growth in pre-existing oversized files and zero CSS :has additions: pass.
+
+The broad dashboard failures match exactly the 12 frontend fixture failures
+listed in Phase 2. Replaying those tests with all changed dashboard test
+sources restored to initial HEAD 62da5a1cc through a Go overlay reproduces all
+12. This is not a green full-package dashboard gate; the unrelated fixture
+repairs remain for the lead's next merge point.
+
+Independent code-review-lite by id:yelpsuitcasehalvesgranny found zero
+Critical/Important issues. Its two minor import/prose notes were fixed.
+The classification audit also checked additional pure timing candidates.
+Caller test runs supply execution evidence; reviewers performed read-only
+source inspection. No loaded Ubuntu/Windows execution or release gate pass
+is claimed. CI evidence is unavailable here. The CI hook remains deferred
+under (2032); automatic timing compilation is absent under (2034). The two
+manual timing commands remain the verification path.
+
 ## Verification
 
 - Each phase leaves the AST guardrail green, with exact exceptions shrinking
@@ -392,3 +617,8 @@ limitation in (2034); the manual command is the verification path for this phase
 - Record each phase's `### Result` with commands/outcomes, residual baseline
   counts, extracted test mapping and remaining limitations. No Result is
   written during ticket authoring.
+
+
+## Resolution (2026-12-02)
+
+Completed Phase 3: 15 opt-in timing measurements, retained correctness coverage and 454 AST exceptions. Required verification and independent review completed; broad dashboard suites retain only the 12 reproduced baseline frontend fixture failures.

@@ -41,7 +41,7 @@ function harness(t, options = {}) {
   const make = (extra = {}) => {
     const up = new ShellUpdater({
       paths: identity.paths(root), shellVersion: '1.2.0', platform: 'win32', arch: 'x64',
-      execPath: 'C:\\Werkschaft\\werkschaft-desktop.exe', bundleType: 'nsis', env: {}, tmpdir: root,
+      execPath: 'C:\\Werkschaft\\werkschaft-desktop.exe', bundleType: 'nsis', env: { WS_CACHE_HOME: root }, tmpdir: root,
       fetch: fakeFetch(routes, record.fetches), pubkey: key.pubkey, timers: fakeTimers(), now: () => clock.now,
       spawn: (file, args, opts) => {
         record.spawns.push({ file, args, opts });
@@ -294,7 +294,7 @@ test('menu: up to date, download then restart, and busy', async (t) => {
   assert.equal(later.record.spawns.length, 0);
 });
 
-test('macOS restart swaps the bundle and relaunches through the injected hook', async (t) => {
+test('macOS restart swaps the bundle and relaunches through the injected hook', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const bundle = path.join(root, 'Apps', 'Werkschaft.app');
   fs.mkdirSync(path.join(bundle, 'Contents/MacOS'), { recursive: true });
@@ -461,4 +461,22 @@ test('matching portable/AppImage revisions use runtime route with zero shell pay
     assert.equal(h.record.fetches.length, 2);
     assert.equal(h.record.spawns.length, 0);
   }
+});
+
+test('restart drains the discovered daemon before installing the verified package', async t => {
+  const events = [];
+  const h = harness(t, { extra: { discoverDaemon: async () => {
+    events.push('discover');
+    return { version: '1.2.0', shutdown: async () => events.push('shutdown'),
+      waitStopped: async ms => { assert.equal(ms, 45000); events.push('stopped'); return true; } };
+  } } });
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  assert.equal((await up.command('download')).state, 'ready');
+  up.installPackage = async () => { events.push('install'); return () => events.push('relaunch'); };
+  await up.command('restart');
+  assert.deepEqual(events, ['discover', 'shutdown', 'stopped', 'install', 'relaunch']);
+  assert.equal(h.record.quits, 1);
 });

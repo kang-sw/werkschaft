@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeBackend records each start and hands out fakeProcs a test drives.
@@ -504,13 +505,10 @@ func (h *harness) state(id string) State {
 // bound keeps coordination tests from timing out under a loaded CI runner.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	// Preserve the recovery fixture's local budget; loaded CI gets 45s.
+	wstestutil.WaitFor(t, 15*time.Second, what, func() (bool, string) {
+		return cond(), what + " not yet observed"
+	})
 }
 
 // readEventually returns read's first success within a few seconds and
@@ -519,17 +517,16 @@ func eventually(t *testing.T, what string, cond func() bool) {
 // violation); the next attempt does not meet it.
 func readEventually[T any](t *testing.T, what string, read func() (T, error)) T {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var result T
+	wstestutil.Wait(t, what, func() (bool, string) {
 		v, err := read()
-		if err == nil {
-			return v
+		if err != nil {
+			return false, err.Error()
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v", what, err)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		result = v
+		return true, "read succeeded"
+	})
+	return result
 }
 
 // nopReplies drops a mapper's answers and lines.

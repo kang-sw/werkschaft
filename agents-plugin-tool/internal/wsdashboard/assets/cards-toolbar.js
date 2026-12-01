@@ -727,46 +727,12 @@
     return col && typeof y === "number" ? y - col.scrollTop : undefined;
   }
   function restoreFreeNode(el, freeOffset) {
+    if (window.WsBoardScroll) return window.WsBoardScroll.restoreNode(el, freeOffset);
     var anchor = window.WsBoardAnchor;
-    if (!anchor || !anchor.settle) return false;
-    if (!el || !el.isConnected || !board || !board.contains(el) || !anchor.free || !anchor.free()) {
-      anchor.settle();
-      return false;
-    }
-    var hasOffset = typeof freeOffset === "number" && isFinite(freeOffset);
-    var info = anchor.windowInfo && anchor.windowInfo();
-    var idx = info && info.indexOf ? info.indexOf(el) : -1;
-    var inWindow = !!(info && idx >= info.start && idx <= info.end);
-    if (!inWindow && anchor.select) {
-      var jumpOpt = { keep: true, fullVirtual: true };
-      if (hasOffset) jumpOpt.jumpOffset = freeOffset;
-      if (anchor.select(el, jumpOpt)) return true;
-    }
-    anchor.settle();
-    var col = doc.getElementById("bcol");
-    info = anchor.windowInfo && anchor.windowInfo();
-    var y = info && info.posOf ? info.posOf(el) : undefined;
-    if (typeof y === "number" && col) {
-      if (hasOffset) {
-        var curH = info && info.heightOf ? info.heightOf(el) : 0;
-        var effOffset = freeOffset;
-        if (curH > 0 && effOffset < 0 && -effOffset >= curH - 1) {
-          effOffset = -Math.max(0, curH - 120);
-        }
-        var maxScroll = Math.max(0, col.scrollHeight - col.clientHeight);
-        var target = Math.max(0, Math.min(maxScroll, Math.round(y - effOffset)));
-        if (Math.abs(col.scrollTop - target) > 0.5) col.scrollTop = target;
-        return true;
-      }
-      if (!anchor.visibleCards || anchor.visibleCards().indexOf(el) >= 0) return true;
-    }
-    if (anchor.select) {
-      var selOpt = { keep: true, fullVirtual: true };
-      if (hasOffset) selOpt.jumpOffset = freeOffset;
-      return !!anchor.select(el, selOpt);
-    }
-    return false;
+    if (anchor && anchor.settle) anchor.settle();
+    return !!(anchor && anchor.select && anchor.select(el, { keep: true, fullVirtual: true, jumpOffset: freeOffset }));
   }
+
   function arrange(moved) {
     if (!board) return;
     relayout();

@@ -413,6 +413,11 @@ type QueuedInput struct {
 	User bool `json:"user,omitempty"`
 	// After is the send coverage before this input's drain.
 	After uint64 `json:"after,omitempty"`
+	// InboxClaims names the wsinbox runner-claims entries staged for a
+	// confirmed steer that was requeued before acceptance. They move to
+	// drained/ only once the next idle turn sends this input. An older binary
+	// ignores it (T0).
+	InboxClaims []string `json:"inbox_claims,omitempty"`
 }
 
 // workDir is the directory the conversation's process runs in.

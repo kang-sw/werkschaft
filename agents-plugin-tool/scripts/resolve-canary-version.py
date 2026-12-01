@@ -88,7 +88,7 @@ def next_canary_counter(claimed: set[int]) -> int:
     return max(claimed, default=0) + 1
 
 
-def fetch_remote_canary_tags(repo: Path, core: str) -> list[str]:
+def fetch_remote_canary_tags(repo: Path, core: Optional[str]) -> list[str]:
     proc = subprocess.run(
         [
             "git",
@@ -97,8 +97,7 @@ def fetch_remote_canary_tags(repo: Path, core: str) -> list[str]:
             "ls-remote",
             "--tags",
             "origin",
-            f"refs/tags/v{core}",
-            f"refs/tags/v{core}-canary.*",
+            *([f"refs/tags/v{core}", f"refs/tags/v{core}-canary.*"] if core else ["refs/tags/v*"]),
         ],
         capture_output=True,
         text=True,
@@ -160,6 +159,7 @@ def resolve_canary_plan(
     mode: str,
     ref: str,
     signing: str = "eval",
+    bump: str = "patch",
     github_repository: str = "",
     remote_tags: Optional[Iterable[str]] = None,
     release_tags: Optional[Iterable[str]] = None,
@@ -169,6 +169,9 @@ def resolve_canary_plan(
         raise ValueError(f"unsupported mode {mode!r}; expected 'artifact' or 'prerelease'")
     if signing not in ("eval", "production"):
         raise ValueError(f"unsupported signing {signing!r}; expected 'eval' or 'production'")
+
+    if bump not in ("patch", "minor"):
+        raise ValueError(f"unsupported bump {bump!r}; expected patch or minor")
 
     current_core = read_runtime_core(repo)
 
@@ -198,12 +201,23 @@ def resolve_canary_plan(
     if remote_tags is not None:
         all_tags.extend(remote_tags)
     elif not skip_remote:
-        all_tags.extend(fetch_remote_canary_tags(repo, target_core))
+        all_tags.extend(fetch_remote_canary_tags(repo, None if bump == "minor" else target_core))
 
     if release_tags is not None:
         all_tags.extend(release_tags)
     elif not skip_remote:
         all_tags.extend(fetch_github_release_tags(repo, github_repository))
+
+    if bump == "minor":
+        # Only shipped stable versions advance the baseline; future canary
+        # lines claim counters but must not advance the minor on every run.
+        baselines = [parse_core_version(current_core)[:2]]
+        for raw in all_tags:
+            name = raw.strip().removeprefix("refs/tags/").removesuffix("^{}")
+            if name.startswith("v") and CORE_RE.fullmatch(name[1:]):
+                baselines.append(parse_core_version(name[1:])[:2])
+        major, minor = max(baselines)
+        target_core = f"{major}.{minor + 1}.0"
 
     if has_stable_tag(all_tags, target_core):
         raise ValueError(
@@ -325,6 +339,7 @@ def main() -> int:
     res = subparsers.add_parser("resolve", help="Resolve canary build plan")
     res.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     res.add_argument("--mode", required=True, choices=("artifact", "prerelease"))
+    res.add_argument("--bump", default="patch", choices=("patch", "minor"))
     res.add_argument("--ref", required=True)
     res.add_argument("--signing", default="eval", choices=("eval", "production"))
     res.add_argument("--github-repository", default="")
@@ -369,6 +384,7 @@ def main() -> int:
             mode=args.mode,
             ref=args.ref,
             signing=args.signing,
+            bump=args.bump,
             github_repository=args.github_repository,
             release_tags=(
                 parse_release_tag_list(args.release_tags)

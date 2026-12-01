@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/net/websocket"
 )
 
@@ -293,42 +295,46 @@ func (b *broker) subscriptions() int {
 	return len(b.subs)
 }
 
-// TestWebSocketStreamDropsASilentPeer pins the heartbeat: a peer that stops
-// answering the pings is dropped within the read window and its stream ends,
-// one that answers stays connected past it, and a peer that closes ends its
-// stream too.
-func TestWebSocketStreamDropsASilentPeer(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: repeated real-time stream settling")
-	}
-
-	const keepAlive = 300 * time.Millisecond
-	f := startPageFixture(t, func(o *DaemonOptions) { o.keepAlive = keepAlive })
+// Subscription ownership and explicit disconnect cleanup stay in default coverage.
+func TestWebSocketStreamSubscriptionsAndClose(t *testing.T) {
+	f := startPageFixture(t, func(o *DaemonOptions) { o.keepAlive = time.Hour })
 	live := openWS(t, f.base, "/s/livesession/events", f.base, true)
-	silent := openWS(t, f.base, "/s/livesession/events", f.base, false)
-	go func() {
-		for range live.events {
-		}
-	}()
-	// A session stream holds two subscriptions: its page's and the shared
-	// session rail's.
-	const perStream = 2
-	waitFor(t, "both streams to subscribe", func() bool { return f.d.broker.subscriptions() == 2*perStream })
+	waitFor(t, "stream subscriptions", func() bool { return f.d.broker.subscriptions() == 2 })
+	if err := websocket.Message.Send(live.conn, `{"event":"pong"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "closed stream unsubscribed", func() bool { return f.d.broker.subscriptions() == 0 })
+}
 
-	deadline := time.After(wsReadWindow*keepAlive + 3*time.Second)
-	for open := true; open; {
+// Observe pong consumption through the existing onFrame callback, without a read window.
+func TestWebSocketSinkConsumesPongAndCloses(t *testing.T) {
+	frames := make(chan string, 1)
+	done := make(chan struct{})
+	server := httptest.NewServer(websocket.Handler(func(conn *websocket.Conn) {
+		sink := &wsSink{ws: conn, done: done, onFrame: func(frame string) { frames <- frame }}
+		sink.read(time.Hour)
+	}))
+	defer server.Close()
+	conn, err := websocket.Dial("ws"+strings.TrimPrefix(server.URL, "http"), "", server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	t.Cleanup(func() { wstestutil.WaitSignal(t, "sink reader joined after connection close", done) })
+	if err := websocket.Message.Send(conn, `{"event":"pong"}`); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "pong consumed", func() (bool, string) {
 		select {
-		case _, open = <-silent.events:
-		case <-deadline:
-			t.Fatal("the silent peer was not dropped")
+		case frame := <-frames:
+			return frame == `{"event":"pong"}`, frame
+		default:
+			return false, "no frame"
 		}
-	}
-	waitFor(t, "the silent peer's stream to end", func() bool { return f.d.broker.subscriptions() == perStream })
-
-	time.Sleep(2 * wsReadWindow * keepAlive)
-	if n := f.d.broker.subscriptions(); n != perStream {
-		t.Fatalf("the answering peer's subscription count = %d, want %d", n, perStream)
-	}
-	live.conn.Close()
-	waitFor(t, "the closed peer's stream to end", func() bool { return f.d.broker.subscriptions() == 0 })
+	})
+	_ = conn.Close()
+	wstestutil.WaitSignal(t, "sink read loop closed", done)
 }

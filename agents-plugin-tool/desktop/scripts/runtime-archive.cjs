@@ -223,7 +223,27 @@ function tarHeader(name, size, mode, type) {
   return block;
 }
 
-function packTarGz(items) {
+// Canonical gzip with stored DEFLATE blocks for byte-pinned fixtures. Native
+// zlib builds choose different compression streams (even at the same level).
+// Write the blocks and OS-neutral header ourselves; release packs still use
+// native compression by default.
+function storedGzip(data) {
+  const parts = [Buffer.from('1f8b08000000000000ff', 'hex')];
+  for (let at = 0; at < data.length || at === 0; at += 65535) {
+    const size = Math.min(65535, data.length - at);
+    const block = Buffer.alloc(5);
+    block[0] = at + size === data.length ? 1 : 0;
+    block.writeUInt16LE(size, 1);
+    block.writeUInt16LE(size ^ 0xffff, 3);
+    parts.push(block, data.subarray(at, at + size));
+  }
+  const trailer = Buffer.alloc(8);
+  trailer.writeUInt32LE(zlib.crc32(data), 0);
+  trailer.writeUInt32LE(data.length >>> 0, 4);
+  return Buffer.concat([...parts, trailer]);
+}
+
+function packTarGz(items, compress) {
   const parts = [];
   for (const item of items) {
     if (item.dir) { parts.push(tarHeader(`${item.rel}/`, 0, 0o755, '5')); continue; }
@@ -231,18 +251,19 @@ function packTarGz(items) {
     parts.push(tarHeader(item.rel, data.length, item.executable ? 0o755 : 0o644, '0'), data, Buffer.alloc((512 - data.length % 512) % 512));
   }
   parts.push(Buffer.alloc(1024));
-  return zlib.gzipSync(Buffer.concat(parts), { level: 9 });
+  const data = Buffer.concat(parts);
+  return compress ? zlib.gzipSync(data, { level: 9 }) : storedGzip(data);
 }
 
-function packZip(items) {
+function packZip(items, compress) {
   const locals = [], central = [];
   let offset = 0;
   for (const item of items) {
     const name = Buffer.from(item.dir ? `${item.rel}/` : item.rel, 'utf8');
     const data = item.dir ? Buffer.alloc(0) : fs.readFileSync(item.file);
-    const body = item.dir ? data : zlib.deflateRawSync(data, { level: 9 });
+    const body = item.dir || !compress ? data : zlib.deflateRawSync(data, { level: 9 });
     const mode = item.dir ? 0o040755 : (item.executable ? 0o100755 : 0o100644);
-    const crc = zlib.crc32(data), method = item.dir ? 0 : 8;
+    const crc = zlib.crc32(data), method = item.dir || !compress ? 0 : 8;
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x800, 6);
     local.writeUInt16LE(method, 8); local.writeUInt16LE(0x21, 12); // 1980-01-01 00:00
@@ -268,11 +289,12 @@ function packZip(items) {
 
 // Writes the package directory `root` (its contents at the archive root) to
 // `output` in the format its extension names. Refuses links and overwrites;
-// the platform's daemon binary is always stored executable.
-function packArchive(root, output, { platform } = {}) {
+// the platform's daemon binary is always stored executable. `compress: false`
+// gives byte-pinned fixtures canonical STORE encoding independent of zlib.
+function packArchive(root, output, { platform, compress = true } = {}) {
   const items = walk(root);
   if (platform) for (const item of items) if (item.rel === binaryName(platform)) item.executable = true;
-  const bytes = formatOf(output) === 'zip' ? packZip(items) : packTarGz(items);
+  const bytes = formatOf(output) === 'zip' ? packZip(items, compress) : packTarGz(items, compress);
   fs.writeFileSync(output, bytes, { flag: 'wx' });
   return { entries: items.length, size: bytes.length };
 }

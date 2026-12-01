@@ -2,7 +2,7 @@
 // daemon.rs connect_with / fall_back / attach_winner / replacement, over an
 // injected Lifecycle (daemon-lifecycle.cjs is the native one; tests use a
 // fixture). Every lifecycle method may return a value or a Promise.
-const { versionCore, versionText, compareCore, sameCore, comparePrecedence } = require('./daemon-version.cjs');
+const { versionCore, versionText, sameCore, comparePrecedence } = require('./daemon-version.cjs');
 const { LkgState, starter } = require('./diagnostics.cjs');
 const { Floor, eligible } = require('./lkg.cjs');
 
@@ -62,12 +62,14 @@ const answer = (daemon, extra = {}) => ({ daemon, refusal: null, refusalCode: nu
 const refuse = (daemon, reason, extra = {}) => answer(daemon, { refusal: reason, refusalCode: REFUSAL_CODES.get(reason) || 'refused', ...extra });
 
 function attachWinner(daemon, running, candidate) {
-  if (!running) return answer(daemon);
-  const core = versionCore(daemon.version);
-  if (core) {
-    if (comparePrecedence(daemon.version, candidateVersion(candidate)) >= 0) return answer(daemon);
-    const previous = versionCore(running.version);
-    if (previous && compareCore(core, previous) >= 0) return refuse(daemon, OLDER_ATTACHED);
+  const decision = replacement(candidate, daemon, 'connect');
+  if (!decision.refuse && !decision.replace) return answer(daemon);
+  if (!decision.refuse && running) {
+    const order = comparePrecedence(daemon.version, running.version);
+    if (order > 0 || (order === 0 && (running.buildTime <= 0 ||
+        daemon.buildTime <= 0 || daemon.buildTime >= running.buildTime))) {
+      return refuse(daemon, OLDER_ATTACHED);
+    }
   }
   throw new ConnectionError(OLDER_WON, { code: 'handoff-lost' });
 }

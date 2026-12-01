@@ -890,12 +890,14 @@ func updateConfigFileBeforeReplace(path string, mutate func(*Config) error, befo
 }
 
 func acquireConfigLock(lockPath string) (func(), error) {
+	wsstate.CountFileIO("mkdir_all")
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return nil, fmt.Errorf("create config lock dir: %w", err)
 	}
 	fl := flock.New(lockPath)
 	ctx, cancel := context.WithTimeout(context.Background(), lockTimeout)
 	defer cancel()
+	wsstate.CountFileIO("config_lock")
 	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
 	if err != nil {
 		return nil, fmt.Errorf("acquire config lock: %w", err)
@@ -903,7 +905,7 @@ func acquireConfigLock(lockPath string) (func(), error) {
 	if !locked {
 		return nil, fmt.Errorf("timed out waiting for config file lock: %s", lockPath)
 	}
-	return func() { _ = fl.Unlock() }, nil
+	return func() { wsstate.CountFileIO("config_unlock"); _ = fl.Unlock() }, nil
 
 }
 
@@ -914,6 +916,7 @@ func acquireConfigLock(lockPath string) (func(), error) {
 // exists=false. A transform error (errConfigUnchanged included) skips the write
 // and is returned unchanged. beforeReplace runs after staging and before publication.
 func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool) ([]byte, error), beforeReplace func() error) error {
+	wsstate.CountFileIO("mkdir_all")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
@@ -923,7 +926,7 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 	}
 	defer unlock()
 
-	raw, err := os.ReadFile(path)
+	raw, err := wsstate.ReadFileOnce(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read config for update: %w", err)
 	}
@@ -931,7 +934,7 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
+	tmp, err := wsstate.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp config: %w", err)
 	}
@@ -944,15 +947,18 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 	// CreateTemp opens 0600: keep an existing file's mode, and give a new file
 	// the 0644 the config file has always been created with.
 	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
+	if info, err := wsstate.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
+	wsstate.CountFileIO("chmod")
 	if err := tmp.Chmod(mode); err != nil {
 		return fail("chmod temp config: %w", err)
 	}
+	wsstate.CountFileIO("write")
 	if _, err := tmp.Write(payload); err != nil {
 		return fail("write temp config: %w", err)
 	}
+	wsstate.CountFileIO("close")
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("close temp config: %w", err)
@@ -963,6 +969,7 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 			return err
 		}
 	}
+	wsstate.CountFileIO("atomic_replace")
 	if err := replaceConfigFile(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("atomic rename config: %w", err)

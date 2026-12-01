@@ -171,7 +171,7 @@ test('auto-fetch: 10 min after start, then 6 h +-10%; a newer runtime becomes pe
   assert.deepEqual(args, ['runtime', 'fetch', '--json', '--channel', 'stable', '--into', s.paths.runtimeUpdates, '--shell-api', '1',
     '--current-version', '0.50.1-dev', '--mcp-protocol', '2025-03-26']);
   assert.equal(path.basename(s.world.fetches[0].binary), path.basename(s.fx.bundled.binary));
-  assert.ok(s.world.fetches[0].binary.startsWith(fs.realpathSync(s.paths.daemonStages)), 'the fetch runs the selected stage');
+  assert.ok(s.world.fetches[0].binary.startsWith(fs.realpathSync.native(s.paths.daemonStages) + path.sep), 'the fetch runs the selected stage');
   assert.equal(timers[1].ms, 6 * 60 * 60 * 1000);
   assert.deepEqual(s.manager.runtimeUpdateState(), { pending: { version: '0.51.2', current: '0.50.1-dev', channel: 'stable', minorChange: true }, applying: false, error: null });
   assert.equal(s.states.length, 1);
@@ -322,7 +322,7 @@ test('applyPending health mismatch: an unanswering replacement rolls back to LKG
   assert.equal(s.manager.pinned().version, '0.50.1-dev');
   assert.equal(s.manager.pinned().source, 'lkg');
   const lastStart = s.world.starts[s.world.starts.length - 1];
-  assert.ok(lastStart.env.WS_MCP_RUNTIME_DIR.startsWith(fs.realpathSync(s.paths.daemonStages)));
+  assert.ok(lastStart.env.WS_MCP_RUNTIME_DIR.startsWith(fs.realpathSync.native(s.paths.daemonStages) + path.sep));
 });
 
 test('applyPending quarantines and rolls back a launch lost during the final identity check', async (t) => {

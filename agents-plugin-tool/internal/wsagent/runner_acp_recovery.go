@@ -193,7 +193,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		// The replacement accepted the steers carried in dead.prompt. Cover their
 		// sends now so they cannot later be requeued as duplicate turns.
 		for _, text := range dead.acceptedInput() {
-			c.steerTaken(text)
+			c.steerTaken(text, false)
 		}
 		c.requeueSteered()
 		c.reply = ""

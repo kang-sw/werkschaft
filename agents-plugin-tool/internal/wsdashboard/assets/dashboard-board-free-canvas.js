@@ -116,6 +116,7 @@
     } catch (_) {}
   }
   function freeSuspend() {
+    if (typeof BoardScroll !== "undefined") BoardScroll.suspend();
     freeReleasePin();
     freeJump = null;
     freeStagePending = false;
@@ -305,8 +306,10 @@
     freeStageWant = stageH;
     var priorH = parseFloat(board.style.minHeight) || 0;
     // Keep the browser from clamping scrollTop while a wheel gesture is active.
+    keepRunway = keepRunway || (typeof BoardScroll !== "undefined" && BoardScroll.blocked());
     freeStagePending = keepRunway && stageH < priorH;
     if (freeStagePending) return priorH;
+    if (typeof BoardScroll !== "undefined") BoardScroll.bounds(stageH - anchorSized.h);
     if (board.style.minHeight !== stageH + "px") {
       board.style.minHeight = stageH + "px";
     }
@@ -316,7 +319,11 @@
     var top = typeof knownTop === "number" ? knownTop : typeof anchorPhased !== "undefined" && anchorPhased ? anchorBootScrollTop : col.scrollTop;
     var atJump = freeJump && !freeJump.moving && Math.abs(top - freeJump.top) <= 1;
     var next = Math.max(0, top + delta);
-    col.scrollTop = next;
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) {
+      BoardScroll.set(next, "runway-shift", { knownTop: top, max: Math.max(0, (parseFloat(region("board").style.minHeight) || FREE_RUNWAY_HEIGHT) - anchorSized.h) });
+      next = BoardScroll.sampledTop;
+    }
+    else col.scrollTop = next;
     freeLastShift += next - top;
     freeLastScrollTop = next;
     if (atJump) freeJump.top = next;
@@ -355,7 +362,8 @@
       var top = p.recheck();
       p.recheck = null;
       if (top !== undefined) {
-        p.col.scrollTo({ top: top, behavior: "instant" });
+        if (typeof BoardScroll !== "undefined" && BoardScroll.owns(p.col)) BoardScroll.set(top, "landing-recheck", { knownTop: p.col.scrollTop, max: Math.max(0, freeStageWant - anchorSized.h) });
+        else p.col.scrollTo({ top: top, behavior: "instant" });
         freeJump.top = p.col.scrollTop;
         p.offset = freeOffset(p.node, p.col);
       }
@@ -374,7 +382,9 @@
     var moving = !!(smooth && col.scrollTo && Math.abs(from - top) > 1);
     if (pin && pin.offset === undefined) pin.offset = typeof anchorPhased !== "undefined" && anchorPhased && pin.node === pin.card && freePos.has(pin.card)
       ? freePos.get(pin.card) + anchorBootBoardOffset - from : freeOffset(pin.node, col);
-    if (moving) col.scrollTo({ top: top, behavior: "smooth" });
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) {
+      BoardScroll.jump(top, { behavior: moving ? "smooth" : "instant", knownTop: from, max: Math.max(0, freeStageWant - anchorSized.h), pin: !!pin, freeLanding: true, force: !!(freeJump && freeJump.moving) });
+    } else if (moving) col.scrollTo({ top: top, behavior: "smooth" });
     else {
       if (freeJump && freeJump.moving && col.scrollTo) col.scrollTo({ top: top, behavior: "instant" });
       else if (top !== from) col.scrollTop = top;
@@ -410,6 +420,7 @@
     // Coalesce the height reports, observer callbacks and layout writes.
     freePinRaf = requestAnimationFrame(function () {
       freePinRaf = 0;
+      if (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) { BoardScroll.applyGeometryDelta(); return; }
       if (!freePinned()) return;
       p.dirty = false;
       var top = p.col.scrollTop;
@@ -418,7 +429,8 @@
       if (!freeJump || Math.abs(top - freeJump.top) > 1) { freeReleasePin(); return; }
       var delta = freeOffset(p.node, p.col) - p.offset;
       if (Math.abs(delta) < FREE_RESIZE_EPS) return;
-      p.col.scrollTop = top + delta;
+      if (typeof BoardScroll !== "undefined" && BoardScroll.owns(p.col)) BoardScroll.set(top + delta, "geometry", { knownTop: top, max: Math.max(0, freeStageWant - anchorSized.h) });
+      else p.col.scrollTop = top + delta;
       if (freeJump) freeJump.top = p.col.scrollTop;
     });
   }
@@ -432,7 +444,8 @@
     if (Math.abs(top - freeJump.top) > 1) return;
     var delta = freeOffset(p.node, p.col) - p.offset;
     if (Math.abs(delta) < FREE_RESIZE_EPS) return;
-    p.col.scrollTop = top + delta;
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(p.col)) BoardScroll.set(top + delta, "geometry", { knownTop: top, max: Math.max(0, freeStageWant - anchorSized.h) });
+    else p.col.scrollTop = top + delta;
     freeJump.top = p.col.scrollTop;
   }
   function freeLayout(opts) {
@@ -444,8 +457,14 @@
       if (freeActive || (col && col.hasAttribute && col.hasAttribute("data-board-free"))) freeSuspend();
       return false;
     }
+    if (typeof BoardScroll !== "undefined" && BoardScroll.state() === "IDLE" && anchorSized.h > 0 && !anchorPhased) {
+      BoardScroll.measure(col.scrollTop, Math.max(0, col.scrollHeight - col.clientHeight));
+    }
     var wasActive = freeActive;
     var prevStart = freeWinStart, prevEnd = freeWinEnd;
+    // Restore the runway before making flow cards absolute on Overview exit.
+    // Otherwise the transient zero-height board clamps the reader's offset.
+    if (!wasActive && typeof BoardScroll !== "undefined" && BoardScroll.sampledTop > 0) board.style.minHeight = Math.max(FREE_RUNWAY_HEIGHT, freeStageWant) + "px";
     if (!col.hasAttribute || !col.hasAttribute("data-board-free")) col.setAttribute("data-board-free", "");
     freeActive = true;
     var scrollTick = !!opts.scrollTick;
@@ -574,7 +593,7 @@
           if (curTop > ys[0]) deferTopRebase = true;
         }
         // Either sign: a live gesture owns scrollTop; the idle flush completes the rebase.
-        if (scrollTick && typeof boardGestureActive === "function" && boardGestureActive()) deferTopRebase = true;
+        if (typeof BoardScroll !== "undefined" ? BoardScroll.blocked() : typeof boardGestureActive === "function" && boardGestureActive()) deferTopRebase = true;
         if (deferTopRebase) {
           freeTopRebasePending = true;
           if (!freeIdleTimer) freeScheduleIdle();
