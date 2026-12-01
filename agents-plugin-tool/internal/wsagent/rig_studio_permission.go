@@ -47,7 +47,7 @@ func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
 	if isWSMCPTool(a.Tool) {
 		return false
 	}
-	known, _ := rigStudioTool(a.Tool)
+	known, write := rigStudioTool(a.Tool)
 	if !known || isShellRequest(a) || !filepath.IsAbs(rec.Root) {
 		return false
 	}
@@ -62,7 +62,7 @@ func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
 		}
 	}
 	paths, ok := rigStudioPaths(obj)
-	if !ok || len(paths) == 0 {
+	if !ok || len(paths) == 0 || !rigStudioPatternsConfined(a.Tool, obj) {
 		return false
 	}
 	root, err := filepath.EvalSymlinks(rec.Root)
@@ -71,10 +71,65 @@ func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
 	}
 	for _, target := range paths {
 		if !filepath.IsAbs(target) {
+			// Root-relative, UNC and drive-relative forms are not pack-relative on
+			// Windows (and not valid anywhere): joining would falsely confine them.
+			if rigStudioRootedOrVolume(target) {
+				return false
+			}
 			target = filepath.Join(rec.Root, target)
 		}
 		resolved, err := resolvePathWithMissingLeaf(target)
-		if err != nil || !pathWithinRootOS(root, resolved, runtime.GOOS == "windows") || filepath.Clean(root) == filepath.Clean(resolved) {
+		if err != nil || !pathWithinRootOS(root, resolved, runtime.GOOS == "windows") {
+			return false
+		}
+		// Reads may list or search the pack root; writes need a file inside it.
+		if write && filepath.Clean(root) == filepath.Clean(resolved) {
+			return false
+		}
+	}
+	return true
+}
+
+// rigStudioRootedOrVolume reports a non-absolute path that is root-relative
+// (`/x`, `\x`, UNC) or carries a volume or drive-letter prefix (`C:x`).
+func rigStudioRootedOrVolume(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || filepath.VolumeName(p) != "" {
+		return true
+	}
+	return len(p) >= 2 && p[1] == ':' && (p[0]|0x20) >= 'a' && (p[0]|0x20) <= 'z'
+}
+
+// Glob-style tools resolve their pattern below the inspected directory. A
+// rooted, home-relative or parent-relative pattern could enumerate names
+// outside the pack, so such patterns, or a missing one, fail closed.
+func rigStudioPatternsConfined(tool string, obj map[string]json.RawMessage) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "glob", "find_by_name":
+	default:
+		return true
+	}
+	var patterns []string
+	for key, raw := range obj {
+		switch strings.ToLower(key) {
+		case "pattern", "includes":
+			var one string
+			var list []string
+			switch {
+			case json.Unmarshal(raw, &one) == nil:
+				patterns = append(patterns, one)
+			case json.Unmarshal(raw, &list) == nil:
+				patterns = append(patterns, list...)
+			default:
+				return false
+			}
+		}
+	}
+	if len(patterns) == 0 {
+		return false
+	}
+	for _, p := range patterns {
+		if strings.TrimSpace(p) == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || strings.HasPrefix(p, "~") ||
+			filepath.IsAbs(p) || filepath.VolumeName(p) != "" || strings.Contains(p, "..") || strings.Contains(p, ":") {
 			return false
 		}
 	}

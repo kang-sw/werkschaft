@@ -138,12 +138,13 @@ func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
 	closeRelease := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(rt.Close)
 	t.Cleanup(closeRelease)
-	var calls atomic.Int32
+	var calls, finished atomic.Int32
 	rt.studioNotify = func(string) error {
 		if calls.Add(1) == 1 {
 			close(entered)
 			<-release
 		}
+		finished.Add(1)
 		return nil
 	}
 	rt.OnCompanionActivity(mcp.CompanionRoleRigStudio, "studio", "key")
@@ -161,10 +162,19 @@ func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
 	}
 	rt.OnCompanionTurnEnd(mcp.CompanionRoleRigStudio, "studio", "key", "idle", "")
 	closed := make(chan struct{})
-	go func() { rt.Close(); close(closed) }()
+	var finishedAtClose int32
+	go func() { rt.Close(); finishedAtClose = finished.Load(); close(closed) }()
+	// Close marks the runtime closed before it drains. Seeing that mark while
+	// the first scan is provably parked on release puts Close at its drain
+	// boundary, so an early return here is a real failure to wait.
+	wstestutil.Wait(t, "Close to reach its drain", func() (bool, string) {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return rt.closedRuntime, "runtime not marked closed"
+	})
 	select {
 	case <-closed:
-		t.Fatal("Close did not drain")
+		t.Fatal("Close returned while a scan was parked")
 	default:
 	}
 	closeRelease()
@@ -172,6 +182,9 @@ func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
 	case <-closed:
 	case <-ctx.Done():
 		t.Fatal("Close failed to drain")
+	}
+	if finishedAtClose != 2 {
+		t.Fatalf("Close returned after %d of 2 scans finished", finishedAtClose)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("burst ran %d scans", calls.Load())

@@ -14,10 +14,22 @@ import (
 
 const companionStudioFilesMax = 256
 
+// companionStudioMtimeSlack covers the coarsest common mtime granularity
+// (FAT/exFAT: 2s). A same-size rewrite inside it can keep the old mtime.
+const companionStudioMtimeSlack = 2 * time.Second
+
 type companionStudioFile struct {
 	size     int64
 	modified time.Time
 	data     []byte
+	read     time.Time // wall clock just before data was read
+}
+
+// reusable reports whether a cached read still stands for an unchanged stat.
+// Like Git's racily-clean rule, a file whose mtime was not safely older than
+// the read could be rewritten with the same size and mtime, so it is reread.
+func (f companionStudioFile) reusable(info os.FileInfo) bool {
+	return f.size == info.Size() && f.modified.Equal(info.ModTime()) && f.modified.Before(f.read.Add(-companionStudioMtimeSlack))
 }
 
 // NotifyCompanionStudioFiles synchronously validates a bounded active-pack scan.
@@ -66,7 +78,7 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	}
 	defer dir.Close()
 	s.fsop("read")
-	manifest, mode, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionManifestName, companionManifestCap)
+	diskManifest, mode, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionManifestName, companionManifestCap)
 	if err != nil {
 		return err
 	}
@@ -125,7 +137,7 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		cat.v2.files[key+companionClipV2Ext] = true
 		changed[key] = true
 	}
-	obj, err := parseCompanionOrderedObject(manifest)
+	obj, err := parseCompanionOrderedObject(diskManifest)
 	if err != nil {
 		return fmt.Errorf("pack.json: %w", err)
 	}
@@ -174,9 +186,12 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			v2, _ = companionClipV2Object(obj)
 		}
 	}
-	manifest = companionEncodeManifest(obj)
-	if companionSameJSON(manifest, old.manifest) {
-		manifest = old.manifest
+	// The snapshot adopts the disk bytes unless auto-cataloging changed the
+	// JSON: editPack drift-checks exact bytes, so a reformatted pack.json
+	// must not leave the snapshot holding the previous spelling.
+	manifest := diskManifest
+	if encoded := companionEncodeManifest(obj); !companionSameJSON(encoded, diskManifest) {
+		manifest = encoded
 	}
 	budget := companionCacheCap
 	for otherID, pack := range snapshot.byID {
@@ -188,7 +203,14 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(manifest, old.manifest) {
+	if !bytes.Equal(manifest, diskManifest) {
+		// Re-check right before the replace so an agent write since the scan
+		// is rescanned on its own write hook instead of being overwritten.
+		s.fsop("read")
+		current, _, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionManifestName, companionManifestCap)
+		if err != nil || !bytes.Equal(current, diskManifest) {
+			return errors.New("pack.json changed during the Studio scan; it is rescanned after the next write")
+		}
 		if err := s.writeFileAt(dir, companionManifestName, manifest, mode|0600, false); err != nil {
 			return err
 		}
@@ -202,10 +224,12 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		d.clearCompanionStudioValidation(id, companionClipV2File(key))
 	}
 	var validation error
+	published := false
 	for _, key := range sortedCompanionKeys(changed) {
 		if !changed[key] {
 			continue
 		}
+		published = true
 		errText := readErrors[key]
 		clip := next.clips[companionClipV2File(key)]
 		if errText == "" && clip == nil {
@@ -219,6 +243,12 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			validation = errors.Join(validation, fmt.Errorf("%s: %s", key, errText))
 		}
 		d.publishCompanionStudio(event)
+	}
+	// The browser advances its If-Match only from events. A pack.json-only edit
+	// or an uncatalogued draft deletion changes the revision without a keyed
+	// clip event, and a catalog edit beside clip events is otherwise unseen.
+	if next.info.Rev != old.info.Rev && (!published || !bytes.Equal(diskManifest, old.manifest)) {
+		d.publishCompanionStudio(companionStudioEvent{PackID: id, Path: companionManifestName, ETag: next.info.Rev, Source: "agent"})
 	}
 	return validation
 }
@@ -269,11 +299,12 @@ func (s *CompanionPackStore) readCompanionStudioFiles(dir *os.File, previous map
 			file.Close()
 			return nil, nil, errors.New("Studio clips exceed the pack byte cap")
 		}
-		if old, ok := previous[key]; ok && old.size == info.Size() && old.modified.Equal(info.ModTime()) {
+		if old, ok := previous[key]; ok && old.reusable(info) {
 			files[key] = old
 			file.Close()
 			continue
 		}
+		readAt := time.Now()
 		s.fsop("read")
 		data, err := io.ReadAll(io.LimitReader(file, companionClipFileCap+1))
 		file.Close()
@@ -281,7 +312,7 @@ func (s *CompanionPackStore) readCompanionStudioFiles(dir *os.File, previous map
 			rejected[key] = "clip cannot be read within the 256 KiB cap"
 			continue
 		}
-		files[key] = companionStudioFile{info.Size(), info.ModTime(), data}
+		files[key] = companionStudioFile{info.Size(), info.ModTime(), data, readAt}
 	}
 	return files, rejected, nil
 }

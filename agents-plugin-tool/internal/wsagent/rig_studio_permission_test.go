@@ -29,6 +29,17 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 		{"outside", "Edit", `{"file_path":` + quoteStudio(outside) + `}`, false},
 		{"sibling", "Write", `{"file_path":` + quoteStudio(root+"-other/a") + `}`, false},
 		{"root-itself", "Write", `{"path":"."}`, false},
+		{"root-grep", "Grep", `{"path":".","pattern":"dur"}`, true},
+		{"root-list", "list_dir", `{"DirectoryPath":` + quoteStudio(root) + `}`, true},
+		{"root-glob", "Glob", `{"path":` + quoteStudio(root) + `,"pattern":"clips-v2/*.clip2.json"}`, true},
+		{"agy-find", "find_by_name", `{"SearchDirectory":".","Pattern":"*.json"}`, true},
+		{"glob-parent", "Glob", `{"path":".","pattern":"../**/*"}`, false},
+		{"glob-nested-parent", "Glob", `{"path":"clips-v2","pattern":"x/../../../*"}`, false},
+		{"glob-absolute", "Glob", `{"path":".","pattern":` + quoteStudio(filepath.Join(outside, "*")) + `}`, false},
+		{"glob-home", "Glob", `{"path":".","pattern":"~/*"}`, false},
+		{"glob-missing-pattern", "Glob", `{"path":"."}`, false},
+		{"agy-find-includes", "find_by_name", `{"SearchDirectory":".","Pattern":"*","Includes":["../*"]}`, false},
+		{"agy-find-bad-pattern", "find_by_name", `{"SearchDirectory":".","Pattern":3}`, false},
 		{"missing", "Write", `{}`, false},
 		{"tilde", "Write", `{"path":"~/outside"}`, false},
 		{"cwd", "Write", `{"path":"pack.json","cwd":"/outside"}`, false},
@@ -68,6 +79,18 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 	}
 	if companionApprovalAllows(rec, ApprovalRequest{Tool: "Write", Kind: "execute", Input: json.RawMessage(`{"path":"pack.json"}`)}) {
 		t.Fatal("execute kind allowed")
+	}
+}
+
+func TestRigStudioRejectsRootedAndVolumePaths(t *testing.T) {
+	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
+	for _, p := range []string{"/work/gemini/SKILL.md", `\work\gemini\SKILL.md`, `\\server\share\file`, "C:outside", `C:\outside`} {
+		for _, tool := range []string{"Read", "Write"} {
+			raw := json.RawMessage(`{"file_path":` + quoteStudio(p) + `}`)
+			if companionApprovalAllows(rec, ApprovalRequest{Tool: tool, Input: raw}) {
+				t.Fatalf("%s %q allowed", tool, p)
+			}
+		}
 	}
 }
 
