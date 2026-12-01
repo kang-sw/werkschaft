@@ -41,7 +41,7 @@ test('developer tools: development runs and evaluation builds only', () => {
 
 test('main.cjs gates every devtools path on devToolsAllowed(app.isPackaged, evaluation)', () => {
   const source = require('node:fs').readFileSync(require.resolve('../electron/main.cjs'), 'utf8');
-  assert.match(source, /devTools = policy\.devToolsAllowed\(\{ isPackaged: app\.isPackaged, evaluation: packageUpdater\(\)\.evaluation \}\)/);
+  assert.match(source, /devTools = policy\.devToolsAllowed\(\{ isPackaged: app\.isPackaged, evaluation: updaterSettings\.evaluation \}\)/);
   const windows = source.match(/policy\.windowOptions\(\{[^}]*\}\)/g);
   assert.equal(windows.length, 2);
   for (const call of windows) assert.match(call, /\bdevTools\b/);

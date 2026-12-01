@@ -274,3 +274,50 @@ test('real fetch against a 127.0.0.1 server (evaluation mode, streamed body)', a
   assert.equal(sha256(downloaded), sha256(bytes));
   offer.verify(downloaded);
 });
+
+test('revision equality routes only eligible targets to runtime with zero shell requests', async () => {
+  const revision = '0123456789abcdef';
+  for (const [action, current, target] of [
+    ['stable', '1.2.0', '1.3.0'], ['stable', '1.2.0', '1.4.0'],
+    ['canary', '1.2.0', '1.4.0-canary.2'], ['stable-return', '1.4.0-canary.2', '1.3.0'],
+  ]) {
+    const calls = [];
+    const data = { ...manifest(target, Buffer.from('test'), TAURI_SIGNATURE), shellRevision: revision };
+    // No shell integrity is needed to take the runtime-only route.
+    data.platforms = {};
+    const releaseURL = action === 'canary' ? API + '?per_page=30&page=1' : API + '/latest';
+    const targetRelease = release('v' + target);
+    const routes = { [releaseURL]: { json: action === 'canary' ? [targetRelease] : targetRelease },
+      [f.assetUrl(f.GITHUB, 'v' + target, f.MANIFEST)]: { json: data } };
+    const result = await newFeed(fakeFetch(routes, calls), { shellRevision: revision }).check(action, current);
+    assert.equal(result.offer, null);
+    assert.deepEqual(result.runtime, { action, version: target });
+    assert.equal(calls.length, 2);
+    assert.equal(calls.some(call => call.url.endsWith(MAC.asset)), false);
+    assert.equal(newFeed(fakeFetch({}), { shellRevision: revision }).restore({ action, manifest: data }, current), null);
+  }
+  const calls = [];
+  const routes = { [API + '/latest']: { json: release('v1.2.0') } };
+  assert.equal((await newFeed(fakeFetch(routes, calls), { shellRevision: revision }).check('stable', '1.3.0')).offer, null);
+  assert.equal(calls.length, 1, 'ineligible releases never reach revision comparison');
+});
+
+test('different or missing revisions retain signed shell offers, including stable-return and old installed shells', async () => {
+  for (const platform of [MAC, f.PLATFORMS.nsis, f.PLATFORMS.msi]) {
+    for (const installed of [undefined, '0123456789abcdef']) {
+      for (const published of [undefined, 'fedcba9876543210']) {
+        const data = manifest('1.2.0', Buffer.from('test'), TAURI_SIGNATURE, platform);
+        if (published !== undefined) data.shellRevision = published;
+        const feed = newFeed(fakeFetch({}), { platform, shellRevision: installed });
+        const offer = feed.restore({ action: 'stable-return', manifest: data }, '1.4.0-canary.2');
+        assert.equal(offer.version, '1.2.0');
+        assert.equal(offer.integrity.url.endsWith(platform.asset), true);
+        assert.throws(() => offer.verify(Buffer.from('test')), /signature/, 'legacy version-bound signature still checked');
+      }
+    }
+  }
+  const feed = newFeed(fakeFetch({}), { shellRevision: '0123456789abcdef' });
+  assert.throws(() => feed.restore({ action: 'stable', manifest: {
+    ...manifest('2.0.0', Buffer.from('test'), TAURI_SIGNATURE), shellRevision: 'invalid',
+  } }, '1.2.0'), /revision is invalid/);
+});

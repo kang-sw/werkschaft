@@ -74,7 +74,8 @@ test('assembleWinApp: werkschaft-desktop.exe with resources\\app and resources\\
   assert.ok(!fs.existsSync(path.join(tree, 'resources', 'bundle-type')));
   assert.equal(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe'), 'utf8'), 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'resources', 'app', 'package.json'), 'utf8'));
-  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: true });
+  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: true,
+    shellRevision: require('../scripts/shell-revision.cjs').shellRevision() });
   assert.equal(manifest.version, '0.55.0-canary.3');
   assert.ok(fs.existsSync(path.join(tree, 'resources', 'app', 'icons', 'icon.ico')));
 });

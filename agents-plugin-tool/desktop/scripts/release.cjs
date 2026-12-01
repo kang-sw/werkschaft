@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { parseArgs } = require('node:util');
 const { publicKey, verifySignature } = require('./release-signature.cjs');
+const { shellRevision, validShellRevision } = require('./shell-revision.cjs');
 
 const FEED = 'werkschaft-tauri-update.json';
 const MAX_PAYLOAD = 256 * 1024 * 1024; // Matches the native updater download limit.
@@ -77,11 +78,12 @@ function assetFiles(platform) {
   return Object.values(PLATFORMS[platform].assets).flatMap(name => [name, `${name}.sig`]);
 }
 
-async function writePlatformManifest(dir, platform, version, key) {
+async function writePlatformManifest(dir, platform, version, key, revision = shellRevision()) {
   releaseVersion(version);
+  if (!validShellRevision(revision)) throw new Error('Invalid shellRevision');
   checkNames(dir, assetFiles(platform));
   const { assets } = await inspectAssets(dir, platform, version, key);
-  writeJSON(path.join(dir, 'platform.json'), { version, assets });
+  writeJSON(path.join(dir, 'platform.json'), { version, shellRevision: revision, assets });
 }
 
 async function combine(input, output, version, key) {
@@ -102,13 +104,18 @@ async function combine(input, output, version, key) {
   }
 }
 
-async function describeRelease(dir, version, key, input) {
-  const feed = { version, platforms: {} };
+async function describeRelease(dir, version, key, input, revision) {
+  const feed = { version, shellRevision: revision, platforms: {} };
   for (const [platform, { arch }] of Object.entries(PLATFORMS)) {
     const { assets, entries } = await inspectAssets(dir, platform, version, key);
     if (input) {
       const manifest = path.join(input, `tauri-${platform}-${arch}`, 'platform.json');
-      if (fs.readFileSync(manifest, 'utf8') !== JSON.stringify({ version, assets }, null, 2) + '\n') {
+      const recordedBytes = fs.readFileSync(manifest, 'utf8');
+      const recorded = JSON.parse(recordedBytes);
+      if (!validShellRevision(recorded.shellRevision)) throw new Error('Invalid platform shellRevision');
+      if (feed.shellRevision === undefined) feed.shellRevision = recorded.shellRevision;
+      if (recorded.shellRevision !== feed.shellRevision) throw new Error('Platform shell revisions differ');
+      if (recordedBytes !== JSON.stringify({ version, shellRevision: feed.shellRevision, assets }, null, 2) + '\n') {
         throw new Error(`Version, asset names or digests differ from ${manifest}`);
       }
     }
@@ -121,8 +128,11 @@ async function verifyRelease(dir, version, key) {
   const files = [FEED, ...Object.keys(PLATFORMS).flatMap(platform => assetFiles(platform))];
   releaseVersion(version);
   checkNames(dir, files);
-  const { feed } = await describeRelease(dir, version, key);
-  if (fs.readFileSync(path.join(dir, FEED), 'utf8') !== JSON.stringify(feed, null, 2) + '\n') {
+  const publishedBytes = fs.readFileSync(path.join(dir, FEED), 'utf8');
+  const published = JSON.parse(publishedBytes);
+  if (!validShellRevision(published.shellRevision)) throw new Error('Invalid feed shellRevision');
+  const { feed } = await describeRelease(dir, version, key, null, published.shellRevision);
+  if (publishedBytes !== JSON.stringify(feed, null, 2) + '\n') {
     throw new Error('Combined release feed differs from the payload');
   }
 }

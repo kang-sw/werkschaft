@@ -23,6 +23,8 @@ const READ_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const USER_AGENT = 'werkschaft-desktop';
 
+const validShellRevision = value => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value);
+
 const ACTIONS = Object.freeze({ STABLE: 'stable', CANARY: 'canary', STABLE_RETURN: 'stable-return' });
 
 // Platform::installed: the bundle the running shell was installed from.
@@ -195,8 +197,9 @@ function timeoutError() {
 }
 
 class Feed {
-  constructor({ platform, fetch, pubkey, evaluation = false, timers = { setTimeout, clearTimeout } }) {
+  constructor({ platform, fetch, pubkey, shellRevision, evaluation = false, timers = { setTimeout, clearTimeout } }) {
     this.platform = platform;
+    this.shellRevision = validShellRevision(shellRevision) ? shellRevision : null;
     this.fetch = fetch;
     this.timers = timers;
     this.evaluation = !!evaluation;
@@ -327,7 +330,17 @@ class Feed {
     if (!manifest || typeof manifest !== 'object' || manifest.version !== target) {
       throw new Error('The release and update versions differ.');
     }
+    if (this.sameShell(manifest)) {
+      return { offer: null, runtime: { action, version: target }, limited: false };
+    }
     return { offer: this.restore({ action, manifest }, currentText), limited: false };
+  }
+
+  sameShell(manifest) {
+    if (manifest.shellRevision !== undefined && !validShellRevision(manifest.shellRevision)) {
+      throw new Error('The shell revision is invalid.');
+    }
+    return !!this.shellRevision && this.shellRevision === manifest.shellRevision;
   }
 
   // A validated offer from staged metadata, or null when it no longer applies.
@@ -338,6 +351,7 @@ class Feed {
     if (!target || !current) throw new Error('The update version is invalid.');
     if (!Object.values(ACTIONS).includes(metadata.action)) throw new Error('The signed update metadata is invalid.');
     if (!matches(metadata.action, target, current)) return null;
+    if (this.sameShell(manifest)) return null;
     const integrity = manifestEntry(manifest, target, this.platform);
     return new Offer({ action: metadata.action, version: format(target),
       metadata: { action: metadata.action, manifest }, integrity, key: this.key });

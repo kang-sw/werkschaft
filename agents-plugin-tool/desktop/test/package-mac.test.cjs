@@ -157,7 +157,8 @@ test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon
   assert.equal(fs.readFileSync(path.join(resources, 'native', 'werkschaft-speech.node'), 'utf8'), 'addon');
   assert.equal(fs.readFileSync(path.join(resources, 'daemon', 'bin', 'ws-mcp'), 'utf8'), 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'app', 'package.json'), 'utf8'));
-  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: false });
+  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: false,
+    shellRevision: require('../scripts/shell-revision.cjs').shellRevision() });
   assert.equal(manifest.version, '0.55.0');
   assert.ok(fs.existsSync(path.join(resources, 'app', 'electron', 'main.cjs')));
   assert.ok(fs.existsSync(path.join(resources, 'app', 'scripts', 'release-signature.cjs')));

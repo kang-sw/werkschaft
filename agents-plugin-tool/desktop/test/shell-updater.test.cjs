@@ -338,3 +338,69 @@ test('the feed needs Node fetch redirect semantics; ShellUpdater defaults to Nod
     bundleType: 'nsis', env: {}, pubkey: key.pubkey });
   assert.equal(up.feed.fetch, globalThis.fetch);
 });
+
+test('equal revision checks delegate exact stable/canary/return targets and never stage a shell', async t => {
+  const revision = '0123456789abcdef';
+  const targets = [];
+  const h = harness(t, { extra: { shellRevision: revision,
+    runtimeUpdate: async target => { targets.push(target); return { status: 'installed', version: target.version }; },
+  } });
+  const up = h.make({ shellVersion: '1.4.0-canary.1' });
+  await up.start(); t.after(() => up.stop());
+  for (const [command, target] of [['check', '1.5.0'], ['canary', '1.6.0-canary.2'], ['stable-return', '1.3.0']]) {
+    publish(h.routes, h.key, target);
+    h.routes[f.assetUrl(f.GITHUB, 'v' + target, f.MANIFEST)].json.shellRevision = revision;
+    h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+    const event = await up.command(command);
+    assert.equal(event.state, 'runtime');
+    assert.equal(event.version, target);
+    assert.equal(up.readyVersion(), null);
+    assert.equal(up.state.selected, null);
+    assert.equal(await up.command('download'), null);
+    assert.equal(await up.command('restart'), null);
+  }
+  assert.deepEqual(targets, [{ action: 'stable', version: '1.5.0' }, { action: 'canary', version: '1.6.0-canary.2' },
+    { action: 'stable-return', version: '1.3.0' }]);
+  assert.equal(h.record.fetches.some(call => call.url.endsWith(NSIS.asset)), false);
+  assert.equal(h.record.spawns.length, 0);
+});
+
+test('restore and fresh equal-revision checks discard a cached ready shell without restart bypass', async t => {
+  const revision = '0123456789abcdef';
+  const h = harness(t);
+  publish(h.routes, h.key, '1.3.0');
+  h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+  const legacy = h.make();
+  await legacy.start();
+  await legacy.command('check');
+  await legacy.command('download');
+  assert.equal(legacy.readyVersion(), '1.3.0');
+  legacy.stop();
+  const up = h.make({ shellRevision: revision, runtimeUpdate: async () => ({ status: 'present' }) });
+  await up.start(); t.after(() => up.stop());
+  assert.equal(up.readyVersion(), null);
+  assert.equal(await up.command('restart'), null);
+  assert.equal(fs.existsSync(up.cache.stage), false);
+  assert.equal(h.record.spawns.length, 0);
+  // Simulate a ready stage from a previous feed response in this same process.
+  up.state.selected = { offer: legacy.state.selected.offer, ready: true };
+  await up.command('check');
+  assert.equal(up.state.selected, null);
+});
+
+test('failed runtime-only checks stay visible and never fall back to shell download', async t => {
+  const revision = '0123456789abcdef';
+  const h = harness(t, { extra: { shellRevision: revision,
+    runtimeUpdate: async () => ({ status: 'incompatible', error: 'runtime needs shell API 2' }),
+  } });
+  publish(h.routes, h.key, '1.3.0');
+  h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+  const up = h.make();
+  await up.start(); t.after(() => up.stop());
+  const result = await up.command('check');
+  assert.equal(result.state, 'error');
+  assert.match(result.message, /shell API 2/);
+  assert.equal(up.readyVersion(), null);
+  assert.equal(await up.command('download'), null);
+  assert.equal(h.record.fetches.length, 2);
+});

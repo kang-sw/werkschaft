@@ -6,6 +6,7 @@
 // Electron runtime comes from.
 const fs = require('node:fs');
 const path = require('node:path');
+const { shellRevision, validShellRevision } = require('./shell-revision.cjs');
 
 const desktop = path.resolve(__dirname, '..');
 
@@ -68,16 +69,17 @@ function releaseVersionOk(version) {
 
 // The package.json the packaged app reads: app.getVersion() takes `version`;
 // packageUpdater() takes werkschaft.updatePubkey and werkschaft.evaluation.
-function packagedManifest(source, { version, pubkey = '', evaluation = false }) {
+function packagedManifest(source, { version, pubkey = '', evaluation = false, shellRevision: revision = shellRevision() }) {
   if (!releaseVersionOk(version) && version !== source.version) throw new Error(`Invalid app version: ${version}`);
   if (typeof pubkey !== 'string') throw new Error('updatePubkey must be a string');
+  if (!validShellRevision(revision)) throw new Error('Invalid shellRevision');
   return {
     name: source.name,
     productName: source.productName,
     version,
     private: true,
     main: source.main,
-    werkschaft: { updatePubkey: pubkey, evaluation: evaluation === true },
+    werkschaft: { updatePubkey: pubkey, evaluation: evaluation === true, shellRevision: revision },
   };
 }
 
@@ -93,7 +95,7 @@ function stageApp(destination, options, root = desktop) {
   const source = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const files = appSourceFiles(root);
   for (const name of files) copyFile(path.join(root, ...name.split('/')), path.join(destination, ...name.split('/')));
-  const manifest = packagedManifest(source, options);
+  const manifest = packagedManifest(source, { shellRevision: shellRevision(root), ...options });
   fs.writeFileSync(path.join(destination, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   return { files: [...files, 'package.json'].sort(), manifest };
 }

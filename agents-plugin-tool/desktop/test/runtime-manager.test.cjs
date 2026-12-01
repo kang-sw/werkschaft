@@ -535,3 +535,68 @@ test('recover is bounded to two automatic recoveries per 30 s', async (t) => {
   s.clock.advance(30 * 1000);
   assert.equal((await s.manager.recover()).version, '0.50.1-dev');
 });
+
+test('explicit runtime targets use the selected signed manifest and requested channel', async t => {
+  const s = setup(t, { env: { WERKSCHAFT_RUNTIME_CHANNEL: 'canary' } });
+  await s.manager.connect();
+  const arg = (args, name) => args[args.indexOf(name) + 1];
+  for (const [action, version, channel] of [['stable', '0.50.4', 'stable'], ['canary', '0.50.5-canary.1', 'canary']]) {
+    const runtime = s.stage(version);
+    s.offer(runtime);
+    await s.manager.checkForUpdate({ action, version });
+    const args = s.world.fetches.at(-1).args;
+    assert.equal(arg(args, '--channel'), channel);
+    assert.equal(arg(args, '--manifest-url'),
+      'https://github.com/kang-sw/werkschaft/releases/download/v' + version + '/ws-mcp-runtime.json');
+    assert.equal(arg(args, '--shell-api'), '1');
+    assert.equal(arg(args, '--mcp-protocol'), '2025-03-26');
+    assert.equal(s.manager.runtimeUpdateState().pending.version, version);
+  }
+  s.offer(s.stage('0.50.6'));
+  const result = await s.manager.checkForUpdate({ action: 'stable', version: '0.50.7' });
+  assert.equal(result.status, 'error');
+  assert.match(result.error, /differs from the selected release/);
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.50.5-canary.1');
+});
+
+test('equal-shell stable-return targets the stable manifest, exposes apply, and retains newer-incumbent refusal', async t => {
+  const s = await runningAt(t, '0.56.0-canary.1');
+  const stable = s.stage('0.55.2');
+  s.offer(stable);
+  await s.manager.checkForUpdate({ action: 'stable-return', version: stable.version });
+  const args = s.world.fetches.at(-1).args;
+  assert.equal(args.includes('--current-version'), false);
+  assert.equal(args[args.indexOf('--manifest-url') + 1],
+    'https://github.com/kang-sw/werkschaft/releases/download/v0.55.2/ws-mcp-runtime.json');
+  assert.equal(args[args.indexOf('--channel') + 1], 'stable');
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.55.2');
+  const starts = s.world.starts.length;
+  const result = await s.manager.applyPending();
+  assert.equal(result.ok, false);
+  assert.equal(s.world.starts.length, starts, 'the newer daemon is never replaced');
+  assert.equal(s.manager.pinned().version, '0.56.0-canary.1');
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.55.2', 'refused update stays retryable');
+  assert.equal(typeof s.manager.runtimeUpdateState().error, 'string');
+});
+
+test('an explicit target resurfaces dismissed runtime apply and reports shell API refusal before launch', async t => {
+  const s = setup(t);
+  await s.manager.connect();
+  const target = { action: 'stable', version: '0.55.1' };
+  s.offer(s.stage(target.version));
+  await s.manager.checkForUpdate(target);
+  s.manager.dismissPending();
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  await s.manager.checkForUpdate(target);
+  assert.equal(s.manager.runtimeUpdateState().pending.version, target.version);
+  const refusing = setup(t);
+  await refusing.manager.connect();
+  const starts = refusing.world.starts.length;
+  const incompatible = refusing.stage(target.version, { minShellApi: 2 });
+  refusing.offer(incompatible);
+  const result = await refusing.manager.checkForUpdate(target);
+  assert.equal(result.status, 'error');
+  assert.match(result.error, /min_shell_api/);
+  assert.equal(refusing.manager.runtimeUpdateState().pending, null);
+  assert.equal(refusing.world.starts.length, starts);
+});

@@ -47,10 +47,11 @@ test('requireClosure follows relative requires and refuses escapes and missing f
 
 test('packaged package.json: version, main, werkschaft.updatePubkey and boolean werkschaft.evaluation', () => {
   const source = JSON.parse(fs.readFileSync(path.join(desktop, 'package.json'), 'utf8'));
+  const revision = require('../scripts/shell-revision.cjs').shellRevision();
   const manifest = app.packagedManifest(source, { version: '0.55.0-canary.4', pubkey: 'PUB', evaluation: true });
   assert.deepEqual(manifest, { name: 'werkschaft-desktop', productName: 'Werkschaft', version: '0.55.0-canary.4', private: true,
-    main: 'electron/main.cjs', werkschaft: { updatePubkey: 'PUB', evaluation: true } });
-  assert.deepEqual(app.packagedManifest(source, { version: '1.0.0' }).werkschaft, { updatePubkey: '', evaluation: false });
+    main: 'electron/main.cjs', werkschaft: { updatePubkey: 'PUB', evaluation: true, shellRevision: revision } });
+  assert.deepEqual(app.packagedManifest(source, { version: '1.0.0' }).werkschaft, { updatePubkey: '', evaluation: false, shellRevision: revision });
   assert.equal(app.packagedManifest(source, { version: '1.0.0', evaluation: 'yes' }).werkschaft.evaluation, false);
   assert.ok(!('devDependencies' in manifest) && !('scripts' in manifest));
   assert.throws(() => app.packagedManifest(source, { version: '1.0' }), /Invalid app version/);
@@ -64,6 +65,9 @@ test('stageApp writes the app directory the way electron/main.cjs reads it', (t)
   // packageUpdater() reads <app>/electron/../package.json.
   const read = JSON.parse(fs.readFileSync(path.join(dest, 'electron', '..', 'package.json'), 'utf8'));
   assert.deepEqual(read, manifest);
+  assert.match(read.werkschaft.shellRevision, /^[0-9a-f]{16}$/);
+  assert.equal(read.werkschaft.shellRevision, require('../scripts/shell-revision.cjs').shellRevision());
+  assert.equal('shellVersion' in read.werkschaft, false);
   assert.equal(read.main, 'electron/main.cjs');
   assert.ok(fs.existsSync(path.join(dest, read.main)));
   assert.match(fs.readFileSync(path.join(desktop, 'electron', 'main.cjs'), 'utf8'),
