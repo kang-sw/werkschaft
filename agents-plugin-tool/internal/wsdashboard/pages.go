@@ -698,8 +698,9 @@ type pageAssetsData struct {
 	CompanionCSS    template.CSS
 	// CompanionVrmFile is the content-hashed filename of the lazy-loaded pure-VRM
 	// runtime ES module (/s/<CompanionVrmFile>); never inlined into dashboard.tmpl.
-	CompanionVrmFile string
-	StageWindowFile  string
+	CompanionVrmFile   string
+	StageWindowFile    string
+	TextFileFile       string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -809,6 +810,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	mermaidName, _ := wswhiteboard.MermaidAsset()
 	companionVrmName, _ := CompanionVrmAsset()
 	companionStageWindowName, _ := companionStageWindowAsset()
+	textFileName, _ := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
 	lucide, lerr := lucideSprite()
 	if lerr != nil {
@@ -874,49 +876,50 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		filesParts:    filesParts,
 		webParts:      webParts,
 		data: pageAssetsData{
-			CSS:               template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
-			Script:            template.JS(script),
-			InlineScript:      template.JS(normalizeInlineScript(script)),
-			InlineScriptFile:  sourceMap.InlineScriptFile,
-			ScriptSourceMap:   template.JS(sourceMapJSON),
-			Sprite:            template.HTML(strings.TrimSpace(get("sprite.svg"))),
-			TrackerCSS:        template.CSS(get("tracker.css")),
-			TrackerScript:     template.JS(trackerJoined),
-			MentionScript:     template.JS(mentionJoined),
-			CaptureScript:     template.JS(get("dashboard-frontend-capture.js")),
-			ToastScript:       template.JS(get("toast.js")),
-			ConfirmScript:     template.JS(get("confirm.js")),
-			HoldConfirmScript: template.JS(get("hold-confirm.js")),
-			RailScript:        template.JS(get("rail.js")),
-			MemoScript:        template.JS(get("memo.js")),
-			UsageScript:       template.JS(usageJoined),
-			ShellScript:       template.JS(get("shell.js")),
-			CompanionScript:   template.JS(get("dashboard-companion.js")),
-			CompanionCSS:      template.CSS(get("dashboard-companion.css")),
+			CSS:                template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
+			Script:             template.JS(script),
+			InlineScript:       template.JS(normalizeInlineScript(script)),
+			InlineScriptFile:   sourceMap.InlineScriptFile,
+			ScriptSourceMap:    template.JS(sourceMapJSON),
+			Sprite:             template.HTML(strings.TrimSpace(get("sprite.svg"))),
+			TrackerCSS:         template.CSS(get("tracker.css")),
+			TrackerScript:      template.JS(trackerJoined),
+			MentionScript:      template.JS(mentionJoined),
+			CaptureScript:      template.JS(get("dashboard-frontend-capture.js")),
+			ToastScript:        template.JS(get("toast.js")),
+			ConfirmScript:      template.JS(get("confirm.js")),
+			HoldConfirmScript:  template.JS(get("hold-confirm.js")),
+			RailScript:         template.JS(get("rail.js")),
+			MemoScript:         template.JS(get("memo.js")),
+			UsageScript:        template.JS(usageJoined),
+			ShellScript:        template.JS(get("shell.js")),
+			CompanionScript:    template.JS(get("dashboard-companion.js")),
+			CompanionCSS:       template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:   companionVrmName,
 			StageWindowFile:    companionStageWindowName,
+			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
-			SettingsCSS:       template.CSS(get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
-			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
-			SettingsCatalog:   template.JS(get("dashboard-settings-catalog.json")),
-			OverviewScript:    template.JS(get("overview.js")),
-			CardsScript:       template.JS(cardsJoined),
-			PreviewScript:     template.JS(get("preview.js")),
-			PanelScript:       template.JS(get("panelcard.js")),
-			FilesScript:       template.JS(filesJoined),
-			TerminalScript:    template.JS(get("terminal.js")),
-			WebScript:         template.JS(webJoined),
-			XtermCSS:          xtermStyle(),
-			LucideSprite:      lucide,
-			Logo:              template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
-			WhiteboardCSS:     wb.CSS,
-			WhiteboardSprite:  wb.Sprite,
-			FormScript:        wb.FormScript,
-			AnswersScript:     wb.AnswersScript,
-			MermaidInit:       wb.MermaidInit,
-			MermaidFile:       mermaidName,
-			ViewerScript:      wb.ViewerScript,
-			SelectAllScript:   wb.SelectAllScript,
+			SettingsCSS:        template.CSS(get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
+			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsCatalog:    template.JS(get("dashboard-settings-catalog.json")),
+			OverviewScript:     template.JS(get("overview.js")),
+			CardsScript:        template.JS(cardsJoined),
+			PreviewScript:      template.JS(get("preview.js")),
+			PanelScript:        template.JS(get("panelcard.js")),
+			FilesScript:        template.JS(filesJoined),
+			TerminalScript:     template.JS(get("terminal.js")),
+			WebScript:          template.JS(webJoined),
+			XtermCSS:           xtermStyle(),
+			LucideSprite:       lucide,
+			Logo:               template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
+			WhiteboardCSS:      wb.CSS,
+			WhiteboardSprite:   wb.Sprite,
+			FormScript:         wb.FormScript,
+			AnswersScript:      wb.AnswersScript,
+			MermaidInit:        wb.MermaidInit,
+			MermaidFile:        mermaidName,
+			ViewerScript:       wb.ViewerScript,
+			SelectAllScript:    wb.SelectAllScript,
 		}}
 	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl")
 	if err != nil {

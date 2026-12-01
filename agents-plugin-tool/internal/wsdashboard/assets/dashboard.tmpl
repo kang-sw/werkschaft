@@ -66,7 +66,8 @@ window.wbMermaidFile = {{.Assets.MermaidFile}};</script>
 <script>{{.Assets.WebScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
-{{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
+{{if .Frame}}<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile; await import("/s/{{.Assets.ScriptFile}}");</script>{{else}}<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile;
+{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 </body></html>
 {{end}}
 
@@ -129,7 +130,8 @@ window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}</scr
 <script>{{.Assets.FilesScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
-<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile;
+{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 </body></html>
 {{end}}
 
@@ -501,7 +503,8 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
-<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+<script type="module">import * as textFile from "/s/{{.Assets.TextFileFile}}"; window.WsTextFile = textFile;
+{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 </body></html>
 {{end}}
 
@@ -605,15 +608,12 @@ live phase (a stale snapshot reads as waiting, never as working). */}}
 
 {{define "agent-model-hover"}}<template class="shp-source"{{if not .IsRunning}} data-stale="1"{{end}}><div class="shp-hd"><b class="shp-nm">{{or .Label .ID}}</b>{{if .IsRunning}}{{template "tphase" .Phase}}{{else}}<span class="chip">{{template "aended" .EndedStatus}}</span>{{end}}</div><div class="shp-sub"><span>{{or .ReplyID .ID}}</span></div>{{template "observed-model" .Observed}}{{with .Model}}<div class="shp-last">{{t "hover.reported"}} · {{.}}{{if not $.Observed}} · {{t "hover.unverified"}}{{end}}</div>{{end}}{{with .Effort}}<div class="shp-last">{{t "hover.effort" .}}</div>{{end}}{{with .ContextText}}<div class="shp-last">{{t "agent.context" $.ContextTokens}} · {{.}}</div>{{end}}</template>{{end}}
 
-{{/* Evidence time and source survive idle/stopped states. The popup shows only
-its latest transition; the expanded session/agent detail owns full history. */}}
+
 {{define "observed-model"}}<div class="shp-model"><div class="shp-mtx"><span class="shp-last">{{t "hover.observed"}}</span>{{if .}}<span class="shp-mid">{{.Current.Model}}</span><span class="shp-last">{{t "hover.lastobserved"}} · {{template "clock" .Current.At}} · {{.Current.Source}}</span>{{with .Current.Effort}}<span class="shp-last">{{t "hover.effort" .}} · {{$.Current.EffortSource}}</span>{{end}}{{with .Change}}<span class="shp-last">{{.Previous}} → {{.Model}} · {{template "clock" .At}}</span>{{end}}{{else}}<span class="shp-unk">{{t "hover.unknown"}}</span>{{end}}</div>{{if .}}{{with .Current.Effort}}<span class="shp-eff">{{.}}</span>{{end}}{{end}}</div>{{end}}
 
 {{define "observed-history"}}{{if .}}{{range .History}}<li class="brow"><span class="bp">{{with .Previous}}{{.}} → {{end}}{{.Model}} · {{.Source}}</span><span class="bm">{{template "clock" .At}}</span></li>{{end}}{{end}}{{end}}
 
-{{/* The file view's pages (file_route.go): a rendered markdown file, and the
-"not viewable" page that offers the path copies only. Neither is a region;
-both inline the board's stylesheet for its colours and markdown rules. */}}
+
 {{define "filecss"}}.fileview .fwrap { max-width: 920px; margin: 0 auto; padding: 18px 20px 48px; }
 .fileview .fhead { margin-bottom: 12px; }
 .fileview code.fpath { font-size: 12.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
@@ -671,10 +671,7 @@ both inline the board's stylesheet for its colours and markdown rules. */}}
 })();</script></body></html>
 {{end}}
 
-{{/* The re-mint page (fs_outside.go): what a tab on an outside HTML file
-shows when its capability no longer verifies. Its script posts the mint for
-the path the URL named and replaces the page with the fresh URL, at most
-once in a few seconds per tab; a refused mint shows the note. */}}
+
 {{define "file-remint"}}<!DOCTYPE html>
 <html{{with .Theme}} data-theme="{{.}}"{{end}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}
 <title>{{.Abs}}</title>

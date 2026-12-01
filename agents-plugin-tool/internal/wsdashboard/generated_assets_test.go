@@ -133,3 +133,29 @@ func TestEphemeralAuditAssetRoute(t *testing.T) {
 		t.Fatalf("unexpected module headers: %v", got.Header())
 	}
 }
+
+func TestTextFileAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := textFileAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^textfile-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected a content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+}

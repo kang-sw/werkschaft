@@ -228,7 +228,8 @@ test('framed main script uses one shared content-addressed static request', () =
   const root = path.join(__dirname, '..');
   const pageRoutes = fs.readFileSync(path.join(root, 'page_routes.go'), 'utf8');
   const template = read('wsdashboard', 'dashboard.tmpl');
-  assert.match(template, /\{\{if \.Frame\}\}<script src="\/s\/\{\{\.Assets.ScriptFile\}\}"><\/script>\{\{else\}\}<script>\{\{\.Assets.InlineScript\}\}\{\{\.Assets.InlineSourceURL\}\}/);
+  assert(template.includes('await import("/s/{{.Assets.ScriptFile}}")'), 'frame loads the shared script after its textfile module');
+  assert(template.includes('import * as textFile from "/s/{{.Assets.TextFileFile}}"'), 'bootstrap consumes generated helpers');
   const assets = fs.readFileSync(path.join(root, 'frame_assets.go'), 'utf8');
   assert(assets.includes('d.ScriptFile = add(string(d.Script), "js")'));
   assert(pageRoutes.includes('file, ok := a.files[rest]'));

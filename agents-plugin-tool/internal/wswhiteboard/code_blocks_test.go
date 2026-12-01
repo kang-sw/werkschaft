@@ -34,12 +34,16 @@ func TestCodeBlocksScriptReachesEveryPageAndFrame(t *testing.T) {
 	if !strings.Contains(assets.docFrame, string(code)) {
 		t.Errorf("a topic-body frame does not run code.js")
 	}
+	topicClose, err := embeddedAsset("topic-close.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	shared, err := PageAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(shared.FormScript), string(form)+"\n"+string(code)) {
-		t.Errorf("the dashboard's shared form script does not run code.js right after form.js")
+	if !strings.Contains(string(shared.FormScript), string(form)+"\n"+string(topicClose)+"\n"+string(code)) {
+		t.Errorf("the dashboard's shared form script does not run code.js after form.js and topic-close.js")
 	}
 }
 
