@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 		}
 		bootstrap := BootstrapFromEnvironment()
 		err := ServeCoreHolder(context.Background(), ServeOptions{CacheDir: root, Bootstrap: bootstrap, Hooks: Hooks{Ready: func(ctx context.Context, _ Endpoint) error {
-			conn, err := net.Dial("tcp4", os.Getenv("HOLDER_STARTUP_BARRIER"))
+			conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", os.Getenv("HOLDER_STARTUP_BARRIER"))
 			if err != nil {
 				return err
 			}
@@ -81,7 +81,7 @@ func holderBinary(t *testing.T) ExecutableIdentity {
 			args = append(args, "-race")
 		}
 		args = append(args, "./cmd/ws-mcp")
-		cmd := exec.Command("go", args...)
+		cmd := exec.CommandContext(integrationContext(t), "go", args...)
 		cmd.Dir = filepath.Join("..", "..")
 		var output []byte
 		output, holderBuild.err = cmd.CombinedOutput()
@@ -134,6 +134,10 @@ func cleanupCore(t *testing.T, root string) {
 			t.Error(err)
 		} else {
 			owner.Close()
+			wstestutil.Wait(t, "holder process exited after owner release", func() (bool, string) {
+				gone, err := processDeadOrReused(entry.Record, nil)
+				return gone, fmt.Sprintf("pid=%d gone=%t err=%v", entry.Record.PID, gone, err)
+			})
 		}
 	}
 }
@@ -205,7 +209,7 @@ func TestEnsureCoreHolderConcurrent(t *testing.T) {
 			for i := range launchers {
 				p := &launcher{ended: make(chan struct{})}
 				launchers[i] = p
-				p.cmd = exec.Command(exe, "-test.run=^TestHolderEnsureLauncher$")
+				p.cmd = exec.CommandContext(ctx, exe, "-test.run=^TestHolderEnsureLauncher$")
 				p.cmd.Env = append(os.Environ(), "HOLDER_ENSURE_HELPER=1", "HOLDER_ENSURE_CACHE="+root, "HOLDER_ENSURE_BINARY="+identity.Path, "HOLDER_ENSURE_HASH="+identity.Hash)
 				var err error
 				p.in, err = p.cmd.StdinPipe()
@@ -221,23 +225,29 @@ func TestEnsureCoreHolderConcurrent(t *testing.T) {
 				if err = p.cmd.Start(); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { p.in.Close(); wstestutil.WaitSignal(t, "launcher reaped", p.ended) })
-				line, err := p.reader.ReadString('\n')
-				if err != nil || line != "ready\n" {
+				ready := make(chan struct{})
+				var line string
+				var readyErr error
+				t.Cleanup(func() {
 					p.in.Close()
-					p.err = p.cmd.Wait()
-					close(p.ended)
-					t.Fatalf("launcher barrier: %q %v", line, err)
-				}
+					_ = p.cmd.Process.Kill()
+					wstestutil.WaitSignal(t, "launcher reader and process reaped", p.ended)
+				})
 				go func(p *launcher) {
+					defer close(p.ended)
+					line, readyErr = p.reader.ReadString('\n')
+					close(ready)
 					var v ensureAnswer
 					if err := json.NewDecoder(p.reader).Decode(&v); err != nil {
 						v.Error = err.Error()
 					}
 					p.err = p.cmd.Wait()
-					close(p.ended)
 					answers <- v
 				}(p)
+				wstestutil.WaitSignal(t, "launcher startup barrier", ready)
+				if readyErr != nil || line != "ready\n" {
+					t.Fatalf("launcher barrier: %q %v", line, readyErr)
+				}
 			}
 			barrier := make(chan struct{})
 			var goroutinesReady sync.WaitGroup
@@ -313,7 +323,7 @@ func TestEnsureCoreHolderConcurrent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			contender := exec.Command(identity.Path, "holder", "serve", "--kind=core", "--cache-dir="+root)
+			contender := exec.CommandContext(integrationContext(t), identity.Path, "holder", "serve", "--kind=core", "--cache-dir="+root)
 			if output, err := contender.CombinedOutput(); err == nil {
 				t.Fatalf("direct contender served: %s", output)
 			}
@@ -528,7 +538,13 @@ func TestHolderDaemonHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.Spawn(ctx, SpawnSpec{ChildID: id, Kind: "exec", Cwd: root, Argv: []string{exe, "-test.run=^TestHolderOfflineChild$", "--", os.Getenv("HOLDER_OFFLINE_BARRIER")}, Env: []string{}})
+	// Winsock needs SystemRoot to load its provider DLL in an explicit
+	// environment. Empty-environment behavior is covered separately.
+	env := []string{}
+	if runtimeWindows() {
+		env = append(env, "SystemRoot="+os.Getenv("SystemRoot"))
+	}
+	_, err = c.Spawn(ctx, SpawnSpec{ChildID: id, Kind: "exec", Cwd: root, Argv: []string{exe, "-test.run=^TestHolderOfflineChild$", "--", os.Getenv("HOLDER_OFFLINE_BARRIER")}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,9 +557,14 @@ func TestHolderOfflineChild(t *testing.T) {
 	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "--" {
 		return
 	}
-	conn, err := net.Dial("tcp4", os.Args[len(os.Args)-1])
+	conn, err := (&net.Dialer{}).DialContext(testContext(t), "tcp4", os.Args[len(os.Args)-1])
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "offline barrier dial: %v\n", err)
 		os.Exit(3)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(wstestutil.Deadline(t, 30*time.Second)); err != nil {
+		t.Fatal(err)
 	}
 	var b [1]byte
 	_, err = io.ReadFull(conn, b[:])
@@ -564,7 +585,7 @@ func TestReconnectSurvivesDaemonExit(t *testing.T) {
 	}
 	defer barrier.Close()
 	exe, _ := os.Executable()
-	helper := exec.Command(exe, "-test.run=^TestHolderDaemonHelper$")
+	helper := exec.CommandContext(integrationContext(t), exe, "-test.run=^TestHolderDaemonHelper$")
 	helper.Env = append(os.Environ(), "HOLDER_DAEMON_HELPER=1", "HOLDER_ENSURE_CACHE="+root, "HOLDER_ENSURE_BINARY="+identity.Path, "HOLDER_ENSURE_HASH="+identity.Hash, "HOLDER_OFFLINE_BARRIER="+barrier.Addr().String())
 	var stderr bytes.Buffer
 	helper.Stderr = &stderr
@@ -576,8 +597,28 @@ func TestReconnectSurvivesDaemonExit(t *testing.T) {
 	if err = json.Unmarshal(output, &answer); err != nil {
 		t.Fatal(err)
 	}
+	if err := barrier.(*net.TCPListener).SetDeadline(wstestutil.Deadline(t, 0)); err != nil {
+		t.Fatal(err)
+	}
 	conn, err := barrier.Accept()
 	if err != nil {
+		entries, discoveryErr := Discover(integrationContext(t), DiscoveryOptions{CacheDir: root})
+		for _, entry := range entries {
+			c, attachErr := Attach(integrationContext(t), entry.Record)
+			if attachErr != nil {
+				t.Logf("diagnostic attach: %v", attachErr)
+				continue
+			}
+			log := collect(t, c)
+			_, attachErr = c.Attach(integrationContext(t), answer.Offline, 0)
+			for _, event := range log.waitExit(t, answer.Offline) {
+				t.Logf("offline attach=%v op=%s stream=%s data=%q exit=%+v", attachErr, event.Op, event.Stream, event.Data, event.Exit)
+			}
+		}
+		t.Fatalf("offline barrier accept after daemon exit: %v; discovery: %v; answer: %+v", err, discoveryErr, answer)
+	}
+	defer conn.Close()
+	if err := conn.SetWriteDeadline(wstestutil.Deadline(t, 0)); err != nil {
 		t.Fatal(err)
 	}
 	// The client helper has exited and been reaped before offline output/exit.
@@ -678,7 +719,7 @@ func TestEnsureBinaryGenerationsAndReplacement(t *testing.T) {
 		args = append(args, "-race")
 	}
 	args = append(args, "./cmd/ws-mcp")
-	build := exec.Command("go", args...)
+	build := exec.CommandContext(integrationContext(t), "go", args...)
 	build.Dir = filepath.Join("..", "..")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("second real build: %v\n%s", err, output)
@@ -885,7 +926,7 @@ func TestEnsureStaleRecordReclamation(t *testing.T) {
 	root := t.TempDir()
 	t.Cleanup(func() { cleanupCore(t, root) })
 	exe, _ := os.Executable()
-	dead := exec.Command(exe, "-test.run=^$")
+	dead := exec.CommandContext(integrationContext(t), exe, "-test.run=^$")
 	if output, err := dead.CombinedOutput(); err != nil {
 		t.Fatalf("dead PID fixture: %v %s", err, output)
 	}
@@ -968,7 +1009,7 @@ func TestHolderEnvironmentScrubHelper(t *testing.T) {
 }
 func TestServiceEnvironmentScrubsDaemonBindings(t *testing.T) {
 	exe, _ := os.Executable()
-	cmd := exec.Command(exe, "-test.run=^TestHolderEnvironmentScrubHelper$")
+	cmd := exec.CommandContext(testContext(t), exe, "-test.run=^TestHolderEnvironmentScrubHelper$")
 	cmd.Env = append(os.Environ(), "HOLDER_SCRUB_HELPER=1", "WS_MCP_NAMESPACE=stale", "WS_MCP_PROJECT_ROOT=stale", "WS_DAEMON_ENDPOINT_TOKEN=stale", "WS_HOLDER_GO_BOOTSTRAP=stdio-v1", bootstrapExpectedHash+"=stale", "WS_CACHE_HOME=keep-cache-root")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("environment scrub: %v %s", err, output)
@@ -980,12 +1021,13 @@ func TestExitedProcessIdentityBeforeWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "-test.run=^$")
+	cmd := exec.CommandContext(testContext(t), exe, "-test.run=^$")
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := cmd.Wait(); err != nil {
+		_ = cmd.Process.Kill() // Also reap if the identity assertion fails.
+		if err := cmd.Wait(); err != nil && !t.Failed() {
 			t.Error(err)
 		}
 	})

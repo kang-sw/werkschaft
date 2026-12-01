@@ -194,7 +194,13 @@ func nativeSpec(t *testing.T, id, kind, mode string) SpawnSpec {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return SpawnSpec{ChildID: id, Kind: kind, Cwd: t.TempDir(), Argv: []string{exe, "-test.run=^TestHolderChild$", "--", "--wsholder-child", mode}, Env: []string{}}
+	// Pipe fixtures never write to cwd. Use the package directory so a live
+	// sibling cannot pin a per-child TempDir before service cleanup runs.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return SpawnSpec{ChildID: id, Kind: kind, Cwd: cwd, Argv: []string{exe, "-test.run=^TestHolderChild$", "--", "--wsholder-child", mode}, Env: []string{}}
 }
 func nativeContext(t *testing.T) context.Context {
 	t.Helper()

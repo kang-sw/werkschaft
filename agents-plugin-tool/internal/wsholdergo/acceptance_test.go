@@ -2,7 +2,6 @@ package wsholdergo
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -81,7 +80,7 @@ func observedCore(t *testing.T, root string, identity ExecutableIdentity, counts
 	}()
 	var r Record
 	// Decode is joined through the fixture cleanup even if startup fails.
-	if err := json.NewDecoder(readyR).Decode(&r); err != nil {
+	if err := decodeTestBootstrap(t, readyR, &r); err != nil {
 		t.Fatal(err)
 	}
 	controlW.Close()

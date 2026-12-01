@@ -38,7 +38,7 @@ func externalLock(t *testing.T, path string) (release func(), done <-chan struct
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "-test.run=^TestHolderLockProcess$")
+	cmd := exec.CommandContext(integrationContext(t), exe, "-test.run=^TestHolderLockProcess$")
 	cmd.Env = append(os.Environ(), "HOLDER_LOCK_HELPER_PATH="+path)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -54,19 +54,26 @@ func externalLock(t *testing.T, path string) (release func(), done <-chan struct
 	}
 	ended := make(chan struct{})
 	var waitErr error
-	go func() { waitErr = cmd.Wait(); close(ended) }()
 	var once sync.Once
 	finish := func() { once.Do(func() { in.Close() }) }
 	t.Cleanup(func() {
 		finish()
+		if t.Failed() {
+			_ = cmd.Process.Kill()
+		}
 		wstestutil.WaitSignal(t, "external lock owner reaped", ended)
-		if waitErr != nil {
+		if waitErr != nil && !t.Failed() {
 			t.Error(waitErr)
 		}
 	})
 	ready := make(chan struct{})
 	var line string
-	go func() { line, _ = bufio.NewReader(out).ReadString('\n'); close(ready) }()
+	go func() {
+		line, _ = bufio.NewReader(out).ReadString('\n')
+		close(ready)
+		waitErr = cmd.Wait()
+		close(ended)
+	}()
 	wstestutil.WaitSignal(t, "external lock owned", ready)
 	if line != "owned\n" {
 		t.Fatalf("lock helper: %q", line)

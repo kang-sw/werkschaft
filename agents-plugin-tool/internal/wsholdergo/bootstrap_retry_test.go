@@ -187,7 +187,9 @@ func TestWindowsServiceRetryKeepsBootstrapPipes(t *testing.T) {
 				closeAll()
 			}
 			for _, f := range []*os.File{readyR, readyW, controlR, controlW} {
-				if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+				// A second Close must report Go's closed state on both platforms.
+				// Windows Stat bypasses that state and returns ERROR_INVALID_HANDLE.
+				if err := f.Close(); !errors.Is(err, os.ErrClosed) {
 					t.Fatalf("bootstrap handle leaked: %v", err)
 				}
 			}
