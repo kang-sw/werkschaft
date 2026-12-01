@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 46af309c269125ce
 sage-review-completeness-reviewed: 46af309c269125ce
+completed: 2026-12-01
 ---
 
 # Drop the ws distribution and consolidate on wsflow
@@ -443,3 +444,121 @@ Assert the T0 invariants in Decisions:
 Search active consumers for the retired directory and explain remaining
 historical/compatibility references. Record final source-backed T0 evidence and
 the removed mirror inventory in the Result.
+
+### Result (1fc2bfc34) - 2026-12-01
+
+Consolidated on `agents-plugin-wsflow/` and removed all 149 tracked files from
+`agents-plugin/`. The pre-removal survey counted 108 identical common files,
+22 differing common files, 19 ws-only files, and 9 wsflow-only files; the
+Background's 109-identical count had drifted. Shared resources, Claude mod,
+effort agents, and bootstrap WORKFLOW were unchanged. Required unique tests
+and fixtures moved to the retained tree, including all six launcher families;
+Claude manifest coverage merged into the retained package tests. The Codex
+Stop hook, ws-cli shims, tracked skills manifest, and lead-discuss agent
+metadata retired as planned. The 16 curated skills, hook set, manifests, and
+conservative defaults remain.
+
+Package generation/index, dev resolution, metadata, version bumping, desktop
+assembly, and Go fixture reads now use the retained source alone. Desktop
+`--package ws` remains an alias producing wsflow inputs. Runtime development
+prefers the retained cache and still accepts the legacy cache. Removed the six
+two-tree guards (resources, hooks, compact nudge, launcher, skills, and Claude
+manifest parity), their mirror generators, and the empty composed-skills drift/
+regeneration loop. Generic composition tests remain. Canonical resource and
+effort generation/drift checks remain; the skills check validates the actual
+desktop stager's in-memory manifest instead of recreating a tracked manifest.
+The mirroring manual keeps its filename with a single-package contract;
+AGENTS, active manuals, repository layout, and shipping guidance now agree.
+
+T0 evidence, in both directions:
+
+- The old selector at `2f648d866:agents-plugin-tool/internal/wsagent/hosted_plugins.go:20-30`
+  accepts both stored strings; the new selector at
+  `agents-plugin-tool/internal/wsagent/hosted_plugins.go:20-32` reads them
+  without writing and resolves both to wsflow. Config-key type/enum and store
+  shape are unchanged. Old binaries still read the existing values; reopening
+  with the new binary needs no recovery. Hosted selector/catalog tests cover
+  unset/ws/wsflow, conservative defaults, overrides, and unchanged config bytes.
+- `internal/wspackage/package.go:32-36,67-110` normalizes both the directory
+  lookup and embedded prefix. `internal/wsrsrc/package.go:9-32` resolves unset,
+  ws, wsflow, and custom display namespaces to the retained resources. Dev and
+  embedded reads and alias tests pass with the old tree absent.
+- Caller policy remains in `internal/mcp/process_env.go:534-535` and
+  `server_inventory.go:495-507`; caller manifests remain scoped by
+  `config_manifest.go:18-27`. These implementations are unchanged. A legacy
+  caller without NO_AGENT still calls agent/exec services under the existing
+  connection rules; exec remains excluded from ordinary runtime discovery.
+  `package_compat_test.go` renders a runnable ws-cli mailbox command, and
+  `playbook_vars.go:156-161` still accepts ws-cli. Standalone exact runtime
+  contract and hosted explicit NO_AGENT=0 tests pass.
+- `internal/wspackage/hosted.go:32-99` publishes new content-addressed wsflow
+  stages without deleting old ws stages. Retention tests read the old stage
+  after new staging; warm embedded staging performs zero file I/O, and dev
+  staging reads its six inputs per launch. Race/concurrent publication checks
+  pass. Installed ws disabling/skipping identities and dashboard row mapping
+  remain, including a pinned enabled ws installation regression test.
+- Same-minor protocol fixtures cover an older launcher contract against a
+  newer daemon with extra tools and a new launcher against compatible older
+  daemon/hello behavior. The retained 203-test Python run enables launcher
+  process tests; real launcher/staged-daemon Go tests also pass. No wire/hello,
+  MCP call, tracker event, or store format changed. Earlier assets remain
+  downloadable by release_tag (`agents-plugin-wsflow/bin/ws-mcp-launcher.py:376-383`);
+  release workflows retain existing asset/publish identities.
+
+Verification ran only on w5090 through the required wrapper, with PATH set to
+the remote Node/Go SDKs. The synced checkout
+`/storage/sys-lock/src/9b13401c56decda6d3f7d47e` excludes .git; provenance is
+committed checkpoints 23a328e07, 9c478af87, c824f2aa5, 897d3eae6 plus the exact
+working diff now committed as f87a03f24. Full output was read.
+
+- Retained Python: `PYTHONDONTWRITEBYTECODE=1 WS_LAUNCHER_PROCESS_TESTS=1 python3 -m unittest discover agents-plugin-wsflow/tests`:
+  203 run, 2 Windows-only skips, 26.459s, job f7906ea045c148088deb64ea5ca33b54.
+  A separate cleaned Git inventory fixture supplies tracked-file discovery;
+  it exports no Git variables into nested test repositories.
+- Focused Go across wspackage/wsrsrc/claudeagents/mcp/cmd/wsdashboard passed,
+  job c545637501c64221ab5ed279bbc01136. Canonical resource/effort regeneration
+  plus generator generation/check passed, job d4e484d19b2e431b8afd9e6ffa88edf1.
+  Resource/effort bodies and wording goldens had no drift.
+- Inputs suites: 48 dev/frontend, 12 generator/metadata, 20 version/workflow,
+  and 13 desktop assembly/selection/staging tests passed; generation,
+  --check/--inventory, and shell syntax passed, job dc02577f0010453bb284e5702e01e349.
+- Linux and Windows amd64 ws-mcp builds passed; version reported 0.54.2-dev.
+  Generator check/inventory passed with only PLACEHOLDER and wsflow assets,
+  job d6f83b9797d744d39622358436635696.
+- Selected wspackage/wsrsrc/wsagent/mcp contracts under `go test -short -race`
+  passed, job c448bd0756094143bce17ccfd4928f71.
+- `WS_TEST_EMBEDDED_PACKAGES=1 bash scripts/ci-test-shard.sh all -skip '<five known baseline groups>'`
+  ran all non-long heavy packages, job cd5b574ab68e4371a271d99302a00b23.
+  It exposed stale migrated full-policy/runtime and companion-default fixtures;
+  these were corrected after checking caller discovery policy and retained
+  manifests. The retry `go test -tags=heavy ./cmd/ws-mcp ./internal/mcp -run "Test(Launcher|RuntimeCapabilities|Companion|LegacyLauncher)" -count=1 -timeout 15m`
+  passed (75.848s/0.972s), job 311faa2bf6894a28babc94b7d0bf1092.
+  Remaining full-suite failures are unrelated dashboard CSS collisions
+  (`.bot-btn`, `.btn`, `.gear`, `.rfoot`, `.shell-bottom`) and the composer
+  badge-order fixture. Their assets/tests have zero diff against 2f648d866;
+  the lead confirmed baseline treatment. The five supplied baseline groups
+  were TestAgyStallCutoffWorkerUsesItsOwnLog,
+  TestCompactCutSpawnedWorkerSettlement, TestCommonCodeHasNoHarnessNameBranch,
+  TestCodeBlocksScriptReachesEveryPageAndFrame, and
+  TestCompactCutDurableWorkerSettlesAfterContinuation.
+- Independent fresh lite review of the full `2f648d866..f87a03f24` range:
+  `7daf2d11-01-findings.md`, no Critical/Important findings; the two earlier
+  installer Important findings were confirmed closed. Both minor runbook
+  inaccuracies were fixed in 1fc2bfc34: namespace/manifests now describe
+  canonical inputs and caller policy, and local-mode disablement removes
+  source plus preserved installed markers. Static source checks, stale-text
+  search, and `git diff --check` passed. No executable inputs changed after
+  their passing evidence; no repeat suites or re-review under lite policy.
+
+Remaining old directory literals are compatibility/cache fallbacks, negative
+fixtures, synthetic Git rename cases, historical archive/version citations,
+and historical tickets/plans. Active consumers use wsflow. No local suites,
+merge, push, or unrelated baseline repairs. Remote scratch fixtures/tooling and
+the two subordinate local inventory files were cleaned. Omitted: the separate
+long-suite group, live publishing, native Windows execution/GUI checks, and a
+visual comparison (no linked visual reference).
+
+
+## Resolution (2026-12-01)
+
+Both sequential phases are complete with verified Results. Distribution, installer migration, canonical source consolidation, compatibility aliases, required checks and independent lite review are recorded above. Retain impl/track/0.55/tag-clay-finch for the lead; no merge or push.
