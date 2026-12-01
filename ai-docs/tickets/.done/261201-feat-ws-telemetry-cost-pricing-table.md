@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b7c4794ba752e5d5
 sage-review-design-reviewed: b7c4794ba752e5d5
+completed: 2026-12-01
 ---
 
 # Telemetry model pricing and estimated API-equivalent cost
@@ -119,3 +120,19 @@ Verification boundary (remote Node and affected Go asset tests on w5090):
 - Verify window changes show matching totals/coverage and existing token columns remain correct. Handle older payloads lacking additive cost fields without rendering failure or invented zero estimates.
 - Check LF assets, CSS collision rules, tabular numerals and muted tonal indicators. Capture Telemetry for visual inspection, including partial coverage and fallback; confirm no chart dollar toggle is introduced.
 - Run focused View D Node fixtures and affected dashboard/wsmeta Go suites through the mandated remote runner; record commands, results and interactive I/O measurements in the phase Result.
+
+
+### Result (65cf116fc) - 2026-12-01
+
+- Added per-model, harness, footer and KPI estimated API-equivalent USD and token-weighted price coverage. Unmatched counts say rows, unknown/legacy prices remain unavailable, explicit free prices show $0, and tiny positives show `<$0.01` with a precise tooltip. Source/asOf and the subscription/OAuth invoice explanation are localized in all 11 tables. Existing token columns and rolling controls remain available; no chart dollar toggle was added.
+- Local controls retain keyed harness/model rows and footer/KPI nodes. Node operation counts: sorting creates zero cells and patches two headers; zero filtering removes one row; expansion creates/moves zero nodes; fixture layout reads and idle frames are zero. Browser sorting takes 0.9-1.5ms with zero usage requests/animations. These are Linux fixture/browser observations, with zero local-control file I/O by source inspection; physical Windows syscall tracing was not performed.
+- `w5090` verification: `node frontend/build.mjs --install` passed; `node --test internal/wsdashboard/usage-token-matrix.test.js` passed 11/11, including en/ko known, partial, unmatched, empty, fallback, legacy, free, tiny and all-range cases, mixed legacy token mass and DOM budgets. `go test ./internal/wsi18n -count=1` passed (7.100s). Asset assembly, asset-ID and required source-fragment checks passed. With Playwright enabled, `go test ./internal/wsdashboard -run TestUsageTokenMatrixBrowser -count=1 -v` passed (12.865s), covering en/ko known, partial and fallback at 1080/720/420 pixels. All changed JS/CSS/CJS/JSON retain LF; all six new `d-price` classes are unique.
+- Visual inspection: captured and read `C:/Users/user/AppData/Local/Temp/telemetry-pricing-captures/pricing-en-partial-1080.png`, `pricing-ko-fallback-720.png`, and `pricing-en-partial-420-cost.png`. Numeric columns, muted coverage/unmatched indicators and narrow horizontal scrolling are readable. This feature has no linked approved cost-layout reference, so no cost-reference comparison applies. Predecessor A/C reference captures remain supported.
+- Verification limitation / existing follow-up: `TestCSSClassesDoNotCollideAcrossModules` reports five legacy memo overlaps (`.bot-btn`, `.btn`, `.gear`, `.rfoot`, `.shell-bottom`). An expected baseline reproduction with the appended pricing CSS removed produced exactly the same five failures; no pricing class is implicated. Kept those unrelated surfaces unchanged. Full output and baseline proof are retained in `C:/Users/user/AppData/Local/Temp/telemetry-pricing-verification.txt` and the captures directory's `baseline-css.txt`.
+- Independent fresh lite review of `ed1f9ec05..65cf116fc` found no actionable correctness or test-integrity defects. It covered the pure package, cache/lifecycle, T0 storage and wire behavior, projections, UI states and test contracts. It used static review plus recorded remote verification; no independent test rerun or physical Windows trace was claimed. Review artifact: `a4941596-01-findings.md` in the generated review cache. Remaining candidate findings: none.
+- Initial en/ko fixture assertions used an incorrect explanation key; corrected the test key after diagnosis, then the unchanged product contract passed. All requested phases are complete.
+
+
+## Resolution (2026-12-01)
+
+Delivered pure first-party pricing, resilient SQLite/background catalog refresh, additive server cost/coverage projections and localized Telemetry estimates. Remote pricing/cache/metadata, projection, Node, i18n, asset and Chromium checks passed; independent lite review clean. Five unrelated baseline CSS collisions remain documented with identical pre-pricing reproduction. Implementation branch retained for lead merge approval.
