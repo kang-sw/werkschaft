@@ -269,10 +269,15 @@ func leadIdle(lead wslive.Lead) bool {
 }
 
 // holdsMessages reports whether the inbox holds a message (not an interrupt
-// entry); an unreadable inbox reads as holding one, so the check waits.
+// entry) or a staged runner claim whose delivery has not yet been acknowledged
+// to drained/; an unreadable inbox reads as holding one, so the check waits.
 func holdsMessages(inbox string) bool {
 	names, err := wsinbox.MessageNames(inbox)
-	return err != nil || len(names) > 0
+	if err != nil || len(names) > 0 {
+		return true
+	}
+	claims, err := wsinbox.ClaimNamesWithin(inbox, fileCacheValidationInterval)
+	return err != nil || len(claims) > 0
 }
 
 // checkAnswers runs the answer check of session replyID once.

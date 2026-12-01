@@ -187,9 +187,10 @@ type pageInputs struct {
 	// Snapshot is the session's live snapshot; nil when it has none.
 	Snapshot *wslive.Snapshot
 	Ring     []wslive.RingRecord
-	// Held and Drained are the session's board-answer inbox: the messages
-	// sent from the page and not yet received, and the newest received ones.
-	Held, Drained []wsinbox.Record
+	// Held, Claimed, and Drained are the session's board-answer inbox: the
+	// messages sent from the page and not yet received, staged runner claims
+	// awaiting confirmed delivery, and the newest received ones.
+	Held, Claimed, Drained []wsinbox.Record
 	// AttachDir is the session's absolute inbox attachments directory: an
 	// image path inside it shows as a thumbnail.
 	AttachDir string
@@ -397,7 +398,13 @@ func buildSessionView(in pageInputs) SessionView {
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
 	v.Conversation.Held = heldViews(in.Held, in.AttachDir, reg.ReplyID)
 	attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
-	v.Conversation.Sent = sentMarks(in.Drained, in.Held, in.Page.Reasked, settledTurnStart(in.Ring))
+	heldForMarks := in.Held
+	if len(in.Claimed) > 0 {
+		heldForMarks = make([]wsinbox.Record, 0, len(in.Claimed)+len(in.Held))
+		heldForMarks = append(heldForMarks, in.Claimed...)
+		heldForMarks = append(heldForMarks, in.Held...)
+	}
+	v.Conversation.Sent = sentMarks(in.Drained, heldForMarks, in.Page.Reasked, settledTurnStart(in.Ring))
 	v.Tree.Subagents, v.Tree.CompactAgents = subagentProjection(reg.ReplyID, in.Snapshot.Agents, lookup, in.Now)
 	v.Tree.HUD = hudProjection(reg.ReplyID, v.Label, v.Harness, reg.Project, selfBranch, in.Snapshot.Agents, len(v.Tree.Peers.Live), lookup, in.Now)
 	v.Conversation.Subagents = v.Tree.Subagents

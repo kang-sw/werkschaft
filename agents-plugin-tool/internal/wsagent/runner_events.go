@@ -281,13 +281,17 @@ func (c *conv) handle(ev Event) {
 			c.changed(quiet)
 		}
 	case ev.HarnessState != "":
+		prev := c.harnessState
 		c.harnessState = ev.HarnessState
 		c.checkAction(quiet)
+		if !quiet && !c.replaying && c.turn && prev == HarnessWaiting && c.harnessState != HarnessWaiting && len(c.approvals) == 0 && c.actionNeeded == "" {
+			c.signalInbox()
+		}
 	case ev.SteerAnswer != nil:
 		if ev.Seq > 0 && ev.Seq <= c.rec.SteerAnswerSeq {
 			return
 		}
-		c.steerAnswered(ev.SteerAnswer.Refusal)
+		c.steerAnswered(*ev.SteerAnswer)
 		c.update(func(rec *Record) { rec.SteerAnswers, rec.SteerAnswerSeq = c.steerAnswers, ev.Seq })
 	case ev.compactSteerReply != nil:
 		if !quiet {
@@ -296,7 +300,7 @@ func (c *conv) handle(ev Event) {
 	case ev.durableSteerID != "":
 		c.acceptDurableSteer(ev.durableSteerID)
 	case ev.UserTaken != "":
-		c.steerTaken(ev.UserTaken)
+		c.steerTaken(ev.UserTaken, quiet)
 	case ev.CommandError != "":
 		settledCompact := false
 		if !quiet && c.compactCommand && c.summaryPending == nil {
@@ -810,6 +814,10 @@ func (c *conv) dropApproval(id string, quiet bool) bool {
 			}
 			c.checkAction(quiet)
 			c.showApprovals(quiet)
+			if !quiet && !c.replaying && c.turn && len(c.approvals) == 0 && c.actionNeeded == "" && c.harnessState != HarnessWaiting {
+				// Steers held while this permission prompt waited (holdsSteer) can go now.
+				c.signalInbox()
+			}
 			return true
 		}
 	}

@@ -198,10 +198,10 @@ func (r pageReader) readSession(replyID string) (SessionView, refreshInputs, boo
 // panels, the contacts), the saved ring, and (only with an adapter) the
 // board-answer inbox's held and drained entries.
 type sessionReads struct {
-	page          PageContent
-	conversation  bool
-	ring          []wslive.RingRecord
-	held, drained []wsinbox.Record
+	page                   PageContent
+	conversation           bool
+	ring                   []wslive.RingRecord
+	held, claimed, drained []wsinbox.Record
 }
 
 // readSessionWith is readSession for a render that may reuse prev, the
@@ -330,13 +330,14 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		if present {
 			reads.conversation = true
 			if prev != nil && prev.conversation && !inboxChanged {
-				reads.held, reads.drained = prev.held, prev.drained
+				reads.held, reads.claimed, reads.drained = prev.held, prev.claimed, prev.drained
 			} else {
 				reads.held, _ = r.entries.readHeld(inbox)
+				reads.claimed, _ = r.entries.readClaimed(inbox)
 				reads.drained, _ = r.entries.readDrained(replyID, inbox)
 			}
 		}
-		in.Ring, in.Held, in.Drained = reads.ring, reads.held, reads.drained
+		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
 		in.AttachDir = wsinbox.AttachmentsDir(inbox)
 		lookup := r.lookup()
 		in.Lookup = sessionLookup{

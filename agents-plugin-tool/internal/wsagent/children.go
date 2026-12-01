@@ -543,13 +543,32 @@ type steeredReport struct {
 	Seq  int    `json:"seq"`
 	Mail string `json:"mail,omitempty"`
 	Mark uint64 `json:"-"`
+	// Clean is the steered text without transient model-only directives (such
+	// as whiteboard-only or ambient directives), so a requeued steer never
+	// leaks stale directives into a later turn. Empty when Text has none.
+	Clean string `json:"clean,omitempty"`
+	// InboxClaims names the wsinbox runner-claims entries staged for this
+	// steer; they move to drained/ only once acceptance is confirmed or a
+	// requeued idle turn sends them. Additive optional field (T0).
+	InboxClaims []string `json:"inbox_claims,omitempty"`
+	// Queued preserves the exact original dashboard inputs for a lead steer so
+	// rejection or process exit requeues them verbatim into Record.Queued.
+	// Additive optional field (T0).
+	Queued []QueuedInput `json:"queued,omitempty"`
+	// AmbientID links an unconfirmed steer to its pending compactionAmbient
+	// delta (in-memory only).
+	AmbientID string `json:"-"`
 }
 
 // requeued is the text a steer no run took goes to the next turn as: a
-// steered mail without the legend its steer carried, else Text.
+// steered mail without the legend its steer carried, else Clean (without
+// transient directives), else Text.
 func (s steeredReport) requeued() string {
 	if s.Mail != "" {
 		return s.Mail
+	}
+	if s.Clean != "" {
+		return s.Clean
 	}
 	return s.Text
 }
@@ -566,9 +585,9 @@ func (c *conv) steerWorker() {
 		return
 	}
 	// A worker's drain covers every send so far (Drained), so it cannot
-	// leave a held notice behind: while notices wait (holdsNotices) the
-	// worker's steered messages all wait for the call or the turn to end.
-	if c.holdsNotices(ctl) || len(c.rec.Reports) > 0 || len(c.rec.Mail) > 0 {
+	// leave a held notice behind: while notices wait (holdsNotices) or a
+	// permission/question prompt is pending (holdsSteer), steered messages wait.
+	if c.holdsNotices(ctl) || c.holdsSteer(ctl) || len(c.rec.Reports) > 0 || len(c.rec.Mail) > 0 {
 		return
 	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
@@ -669,22 +688,38 @@ func (c *conv) takeSteerLive(text string, mark uint64, live []wslive.Event) {
 	c.changed(false)
 }
 
-// steerAnswered takes the harness's answer to its next unanswered steer
-// command: a refused report goes as a turn instead. With no turn running,
-// the steered reports no run took go as the next turn once every one is
-// answered (unsteer). It runs in the loop.
-func (c *conv) steerAnswered(refusal string) {
+// steerAnswered takes the harness's answer to a steer command: a refused
+// message goes as a turn instead. Harnesses that correlate answers by prompt
+// identity (ans.Text) match by exact text; strict-FIFO harnesses match by Seq.
+// With no turn running, the steered messages no run took go as the next turn
+// once every one is answered (unsteer). It runs in the loop.
+func (c *conv) steerAnswered(ans SteerAnswer) {
 	c.steerAnswers++
-	if refusal != "" {
-		for i, s := range c.steered {
-			if s.Seq == c.steerAnswers {
-				fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused a steered report (%s); it goes as a turn\n", c.rec.ReplyID, refusal)
-				c.steered = slices.Delete(c.steered, i, i+1)
-				c.saveSteered()
-				c.parkedReports = 0
-				c.update(func(rec *Record) { rec.Reports = append(rec.Reports, splitReportTexts(s.requeued())...) })
-				break
+	if ans.Refusal != "" {
+		idx := -1
+		if ans.Text != "" {
+			for i, s := range c.steered {
+				if s.Text == ans.Text {
+					idx = i
+					break
+				}
 			}
+		}
+		if idx < 0 {
+			for i, s := range c.steered {
+				if s.Seq == c.steerAnswers {
+					idx = i
+					break
+				}
+			}
+		}
+		if idx >= 0 {
+			s := c.steered[idx]
+			fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused a steered message (%s); it goes as a turn\n", c.rec.ReplyID, ans.Refusal)
+			c.steered = slices.Delete(c.steered, idx, idx+1)
+			delete(c.steerLive, s.Seq)
+			c.dropAmbientSteer(s.AmbientID)
+			c.requeueSteerEntries([]steeredReport{s})
 		}
 	}
 	if !c.turn && !c.replaying {
@@ -693,35 +728,82 @@ func (c *conv) steerAnswered(refusal string) {
 	}
 }
 
-// steerTaken drops a steered message the running turn took and advances
-// that turn's Send coverage. It runs in the loop.
-func (c *conv) steerTaken(text string) {
+// steerTaken drops a steered message the running turn took, advances that
+// turn's Send coverage, acknowledges any staged inbox claims, and publishes
+// its deferred live events once acceptance is confirmed. It runs in the loop.
+func (c *conv) steerTaken(text string, quiet bool) {
 	for i, s := range c.steered {
 		if s.Text == text {
 			c.turnMark = max(c.turnMark, s.Mark)
 			c.steered = slices.Delete(c.steered, i, i+1)
+			live := c.steerLive[s.Seq]
+			delete(c.steerLive, s.Seq)
 			c.saveSteered()
+			if s.AmbientID != "" {
+				c.compactionAmbientSteerAccepted(s.AmbientID)
+			}
+			if len(s.InboxClaims) > 0 {
+				if err := wsinbox.AcknowledgeClaims(c.inbox, s.InboxClaims); err != nil {
+					fmt.Fprintf(c.r.opts.Log, "agent %s: acknowledge steered claims: %v\n", c.rec.ReplyID, err)
+				} else {
+					c.inboxMutated(len(s.InboxClaims))
+				}
+			}
+			// A confirmed lead steer deferred its user/wake bubble until
+			// acceptance; because saveSteered above already removed s from
+			// Record.Steered, publishing here runs once even when acceptance
+			// arrives during replay (quiet == true) without duplicating on a
+			// later replay.
+			if len(live) == 0 {
+				live = c.liveFromSteered(s)
+			}
+			if len(live) > 0 {
+				c.applyLive(live)
+			}
+			if len(live) > 0 || len(s.InboxClaims) > 0 {
+				c.changed(quiet)
+			}
 			return
 		}
 	}
 }
 
-// unsteer moves the steered reports no run took to Record.Reports, for the
-// next turn, once the turn ended and the harness answered each steer: it
-// drops them from the harness's own queue first (ClearSteered), so each
-// is sent once. A harness that cannot drop them is stopped, which drops
-// them with it. Unanswered ones wait for their answer (steerAnswered). It
-// runs in the loop.
+func (c *conv) liveFromSteered(s steeredReport) []wslive.Event {
+	if len(s.Queued) > 0 {
+		shown := make([]livePart, 0, len(s.Queued))
+		for _, input := range s.Queued {
+			if input.Text != "" {
+				shown = append(shown, livePart{Text: input.Text, Exec: input.Exec})
+			}
+		}
+		return liveEvents(shown)
+	}
+	if c.rec.Lead && s.Mail != "" {
+		return []wslive.Event{*wakeEvent("mail", "mailbox", "", s.Text).Live}
+	}
+	return nil
+}
+
+// unsteer moves the steered messages no run took to the next turn's queue once
+// the turn ended and the harness answered each steer: it drops them from the
+// harness's own queue first (ClearSteered), so each is sent once. A harness
+// that cannot drop them is stopped, which drops them with it. For non-turn-
+// replacing harnesses (Pi), unanswered ones wait for their answer
+// (steerAnswered); for turn-replacing harnesses (ACP), TurnEnd already proves
+// no prompt remains outstanding. It runs in the loop.
 func (c *conv) unsteer() {
 	if len(c.steered) == 0 || c.turn {
 		return
 	}
-	for _, s := range c.steered {
-		if s.Seq > c.steerAnswers {
-			return
+	ctl := controlsFor(c.proc)
+	if !ctl.replacesTurn {
+		for _, s := range c.steered {
+			if s.Seq > c.steerAnswers {
+				return
+			}
 		}
 	}
-	if st := controlsFor(c.proc).reports; st != nil {
+	if st := ctl.reports; st != nil {
 		if err := st.ClearSteered(); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: drop the steered reports the run did not take: %v\n", c.rec.ReplyID, err)
 			c.stopProcess("")
@@ -730,40 +812,89 @@ func (c *conv) unsteer() {
 	c.requeueSteered()
 }
 
-// requeueSteered moves every steered report to Record.Reports, for the
-// next turn: the process ended, or the run ended without them. It reports
-// whether there were any. It runs in the loop.
+// requeueSteered moves every unconfirmed steer to its appropriate next-turn
+// queue (Record.Queued for lead dashboard steers, Record.Mail for lead mail
+// steers, Record.Reports for worker steers): the process ended, or the run
+// ended without them. It reports whether there were any. It runs in the loop.
 func (c *conv) requeueSteered() bool {
 	if len(c.steered) == 0 {
 		return false
 	}
-	texts := make([]string, 0, len(c.steered))
-	for _, s := range c.steered {
-		texts = append(texts, splitReportTexts(s.requeued())...)
-	}
+	entries := c.steered
 	c.steered = nil
-	c.saveSteered()
-	c.parkedReports = 0
-	c.update(func(rec *Record) { rec.Reports = append(rec.Reports, texts...) })
+	for _, s := range entries {
+		delete(c.steerLive, s.Seq)
+		c.dropAmbientSteer(s.AmbientID)
+	}
+	c.requeueSteerEntries(entries)
 	return true
 }
 
+func (c *conv) requeueSteerEntries(entries []steeredReport) {
+	if len(entries) == 0 {
+		return
+	}
+	var queued []QueuedInput
+	var mail []string
+	var reports []string
+	for _, s := range entries {
+		switch {
+		case len(s.Queued) > 0:
+			queued = append(queued, s.Queued...)
+		case c.rec.Lead && s.Mail != "":
+			mail = append(mail, s.Mail)
+		default:
+			reports = append(reports, splitReportTexts(s.requeued())...)
+		}
+	}
+	if len(reports) > 0 {
+		c.parkedReports = 0
+	}
+	c.update(func(rec *Record) {
+		c.applySteeredRecord(rec)
+		if len(queued) > 0 {
+			rec.Queued = append(rec.Queued, queued...)
+		}
+		if len(mail) > 0 {
+			rec.Mail = append(rec.Mail, mail...)
+		}
+		if len(reports) > 0 {
+			rec.Reports = append(rec.Reports, reports...)
+		}
+	})
+}
+
+func (c *conv) applySteeredRecord(rec *Record) {
+	rec.Steered = slices.Clone(c.steered)
+	rec.SteerSeq, rec.TurnMark = c.steerSeq, c.turnMark
+	rec.SteerMarks = nil
+	for _, s := range c.steered {
+		if s.Mark != 0 {
+			if rec.SteerMarks == nil {
+				rec.SteerMarks = map[int]uint64{}
+			}
+			rec.SteerMarks[s.Seq] = s.Mark
+		}
+	}
+}
+
+func (c *conv) committedClaims() []string {
+	var out []string
+	for _, q := range c.rec.Queued {
+		out = append(out, q.InboxClaims...)
+	}
+	for _, s := range c.steered {
+		out = append(out, s.InboxClaims...)
+	}
+	return out
+}
+
 func (c *conv) saveSteered() {
-	if c.rec.HolderID == "" && len(c.rec.Steered) == 0 && c.rec.TurnMark == c.turnMark {
+	if c.rec.HolderID == "" && len(c.rec.Steered) == 0 && c.rec.TurnMark == c.turnMark && !(c.rec.Lead && len(c.steered) > 0) {
 		return
 	}
 	c.update(func(rec *Record) {
-		rec.Steered = slices.Clone(c.steered)
-		rec.SteerSeq, rec.TurnMark = c.steerSeq, c.turnMark
-		rec.SteerMarks = nil
-		for _, s := range c.steered {
-			if s.Mark != 0 {
-				if rec.SteerMarks == nil {
-					rec.SteerMarks = map[int]uint64{}
-				}
-				rec.SteerMarks[s.Seq] = s.Mark
-			}
-		}
+		c.applySteeredRecord(rec)
 	})
 }
 
