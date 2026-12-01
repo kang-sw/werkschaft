@@ -473,6 +473,13 @@
         item.append(el("i"), el("span", "", tr(p[1])));
         legend.append(item);
       });
+      if (ctx.openTransfer) {
+        const transfer = btn("btn ghost tr-transfer", tr("js.settings.transfer.shortcut"), function () {
+          ctx.openTransfer("export", ["tier_routing", "fixed_tiers"], transfer);
+        });
+        transfer.dataset.tierTransfer = "1";
+        toolBar.append(transfer);
+      }
       toolBar.append(legend);
     }
     function note(text, cls, role) {
@@ -576,6 +583,21 @@
       toastTimer = setTimeout(function () { toastBox.className = "toast"; }, kind === "bad" ? 5200 : 3200);
     }
 
+    // Keep each dirty graph paired with the revision it was edited from.
+    card.wsRefreshAfterTransfer = async function (preserveInputs) {
+      let conflict = false;
+      await Promise.all(["global", "project"].map(async function (scope) {
+        const preserve = preserveInputs || dirty(scope);
+        await loadScope(scope, !preserve);
+        if (preserve) {
+          conflict = true;
+          S.scopes[scope].notice = tr("js.settings.transfer.draft_conflict");
+        }
+      }));
+      if (!preserveInputs) await refresh();
+      return conflict;
+    };
+
     // ---- input
     function focusTarget(target) {
       const n = target.closest("[data-node]"), r = target.closest("[data-bare]");
@@ -608,6 +630,7 @@
     });
     function onKey(e) {
       if (!card.isConnected) { dispose(); return; }
+      if (document.querySelector("dialog.settings-transfer[open]")) return;
       if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !S.drag && S.selected) {
         e.preventDefault();
         e.stopPropagation();

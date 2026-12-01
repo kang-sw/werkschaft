@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 018b09d478283d2f
 sage-review-design-reviewed: 018b09d478283d2f
+completed: 2026-12-02
 ---
 
 # Selective Settings Export/Import and Tier Routing Toolbar Sugar
@@ -227,6 +228,27 @@ Verification boundary:
 - Compatibility fixtures show unchanged schema, existing MCP config operations and old-format config reads/writes; confirm reopening through the same Config reader requires no migration. Record final source citations for the T0 verdict.
 - Run focused tests in internal/wsconfig, internal/wsconfigservice and internal/wsdashboard from agents-plugin-tool, including race-enabled mutation tests where supported. Record exact commands/results and export/preview/apply file-operation counts; distinguish bundle I/O from existing Type 5 config persistence.
 
+### Result (de8edcfb9) - 2026-12-01
+
+Landed the server contract in de8edcfb9 with codec/audit b00a5a2f4, safety/measurement eff741f04, endpoint/production-catalog contracts 08f7e7ad7, stricter legacy Project reference checks 71a19dc33 and review corrections 74ec39e50. Raw source extraction bypasses effective defaults and companion reconciliation; legacy tiers and model aliases remain independent selector records. One locked batch preserves unchecked values and unknown config members, validates the complete target revision under the writer lock, and skips replacement for no-ops.
+
+The pinned ZIP contains manifest.json ({format: "ws-settings-bundle/v1", scopes}), diagnostics.json and declared records/global.json / records/project.json arrays. Record IDs identify source scope, key and selectors, independently of value. The bounded in-memory decoder enforces actual expanded bytes and structural/path/member constraints. Uploaded diagnostics are validated then discarded; preview regenerates safe codes and redacts unsafe values. Catalog inventory audits cover concrete registrations, generated prompts, adapter manifests and raw model aliases.
+
+HTTP catalog/export/preview/apply routes reuse local same-origin settings authorization and target identity resolution. Apply resubmits the ZIP, checked IDs and revision. Project bundle/global-only constraints are non-applicable preview rows and locked apply checks; Project-to-Global strips only routing bare. Missing local providers warn without stripping provider IDs. Ordinary settings mutation semantics remain intact.
+
+Verification:
+- go test -short -race ./internal/wsconfig ./internal/wsconfigservice ./internal/wsdashboard ./internal/mcp -run 'Transfer|Config|Settings|GeneratedAsset' -count=1 -timeout 5m: PASS (4.786s / 6.565s / 10.204s / 61.348s).
+- go test -short -race ./internal/wsconfig ./internal/wsconfigservice -count=1 -timeout 5m: PASS before the final reference/review corrections; focused TestTransfer race rerun after review corrections: PASS (1.870s / 2.237s).
+- Production HTTP/catalog TestConfigTransfer verbose race suite: PASS; includes graph/scalar writer races, global deletion references, unchanged legacy Project bundle references, raw scopes/tiers/aliases, exclusions and authorization.
+- GOOS=windows go vet ./...: PASS, no output. This is cross-compilation validation, not Windows runtime measurement.
+- Independent lite review artifact: /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/84189949-01-findings.md. One Important nested credential-name exclusion gap and two Minor consistency findings fixed in 74ec39e50; no Critical findings. Added normalized access/private-key and compound-token tests, diagnostics array assertion and empty-file transaction regression. Lite policy calls for no re-review.
+
+Storage/I/O evidence (macOS fixture, wsstate operation counters, single samples): export 4 operations / 211.167 us; preview Global 4 / 125.417 us and Project 4 / 49.625 us; changed apply Global 11 / 353.75 us and Project 14 / 297.25 us; no-op Global 5 / 50.083 us and Project 8 / 57.166 us. Counts include config reads/stat, lock/unlock/mkdir attempts and one existing Type 5 replacement on changed apply. Underlying flock implementation syscalls are outside this counter convention. Bundle processing creates zero temp files; no-op creates no replacement temp. A Windows antivirus host was unavailable, so Windows latency and syscall totals remain unmeasured.
+
+T0 final evidence: Config fields and schemaVersion=1 remain at agents-plugin-tool/internal/wsconfig/config.go:17,34-52; unchanged normal loader at :112 and MCP registry resolver at internal/mcp/config_registry.go:919 consume the same format. New batch writes retain schemaVersion at internal/wsconfig/transfer.go:105 and unknown members through preserve.go:14. Reopen regression uses the existing loader without migration. No MCP tool/argument or hello change was introduced.
+
+Only @caller/@lead fixtures defer: the active ParseTierRouting grammar does not support them yet. Raw supported relative targets are covered. No Phase 2 UI work is included in this Result.
+
 ### Phase 2: Shared TypeScript checkbox-tree dialog and both entry points
 
 Depends on Phase 1's landed Result and tested wire contract. Implement the selective export/import dialog as a new TypeScript ESM entry under frontend/src/. Connect only minimal mount/loader hooks to existing settings scripts, Settings .shd-top buttons and the tier-routing toolbar shortcut.
@@ -242,3 +264,35 @@ Verification boundary:
 - Browser exercise both header buttons and toolbar sugar (both Export and in-dialog Import switch) for global and project: selective download/upload round trip, preview/diff, deselected preservation, bare-stripping warning, excluded/unknown/non-applicable records, stale revision and successful refresh of both general/routing scopes. Exercise fixed tier/model alias records and raw relative routing targets (including `@caller`/`@lead` if `261127-feat-ws-tier-routing-caller-target` has landed; otherwise defer only those fixtures until it lands).
 - Verify all locale keys (11 tables), keyboard/focus behavior, dark/light appearance, narrow header layout and guarded module loading. Capture the resulting dialog/header/toolbar for review against the ticket's Visual Studio tree contract. No separate owner-approved mockup exists.
 - Count DOM mutations/layout reads for checkbox changes and confirm idle dialog schedules no recurring frames. Record browser/unit/Go checks and material limitations in the Result.
+
+### Result (2b45e480c) - 2026-12-02
+
+Landed the shared strict TypeScript ESM dialog/model in 2b45e480c with guarded lazy module delivery and minimal settings hooks in a5a2cd316. Both header actions open the requested mode; the routing toolbar opens the same dialog with tier_routing/fixed_tiers selected and retains that initial filter when switching to Import. The checkbox tree includes individual source-scope/selector records, mixed parent state, keyboard navigation, disabled skip rows, current/incoming values, warnings and explicit Apply. Imported content is rendered as text. No generated bundles are tracked.
+
+Selection and target changes invalidate the preview revision. Stale responses retain the in-memory ZIP and checked IDs for an explicit new preview; Apply never blindly retries. The model captures the submitted intent, locks editing during the request and clears its revision before invoking the parent's both-scope refresh once. A failed refresh reports that settings were applied without resubmitting the mutation. Global and Project general/routing views refresh after success, including inheritance and shadowing. Outstanding graph edits and unfinished inspector inputs remain connected and retain their original revision with a visible conflict notice.
+
+Integration corrections aa2d67638, ca554d5ba, dee037e7d and e85747a9c preserve unfinished inputs across transfer entry clicks, restore focus after toolbar remounts, and let native Escape close the transfer dialog even when Chromium moves focus to the document body after Apply. Literal translation IDs are discoverable by the existing inventory test; all 66 new labels are translated in all 11 locale tables. The fallback category ID uses category.misc to avoid the existing plural suffix convention; its displayed “Other” label is unchanged.
+
+Verification (integrated run at 947fa5820, followed by the affected checks below on review correction 4ea13da85):
+
+- WS_REQUIRE_FRONTEND_BUILD=1 go test -short -race ./internal/wsconfig ./internal/wsconfigservice ./internal/wsdashboard ./internal/wsi18n -count=1 -timeout 5m: PASS (21.797s / 2.587s / 131.295s / 58.276s).
+- WS_REQUIRE_FRONTEND_BUILD=1 go test -short -race ./internal/mcp -run 'Transfer|Config|Settings|GeneratedAsset' -count=1 -timeout 5m: PASS (24.351s), exercising the production config catalog.
+- GOOS=windows go vet ./...: PASS, no output; the final post-review rerun also passed (15.6s). This validates Windows compilation, not Windows runtime or antivirus latency.
+- npm run verify in frontend: PASS, both TypeScript configurations and 177 node:test cases. node build.mjs --check and node build.mjs: PASS, seven bundles; generated output remains ignored.
+- node --test internal/wsdashboard/testdata/tier-routing-ui.test.cjs internal/wsdashboard/testdata/settings-transfer-hooks.test.cjs: PASS, 46 cases covering mount/refresh and draft/inspector guards.
+- WS_PLAYWRIGHT_MODULE=/private/tmp/ice-pw/node_modules/playwright go test -v ./internal/wsdashboard -run '^TestSettingsTransferUIBrowser$' -count=1 -timeout 6m: PASS after review corrections, ten browser scenarios (9.39s; package 11.111s). Coverage includes both header modes and toolbar sugar, selective real ZIP round trips, raw tiers/model aliases/relative targets, preserved unchecked values, current/incoming diff, policy skips and local-provider warnings, bare-only stripping, real stale scalar write/409/fresh preview/single apply, both scope refreshes, inherited/shadowed routing, dirty graph and unfinished inspector preservation, rejected replacement ZIP tree clearing, unsaved toggle/segmented-choice preservation, keyboard/Escape/focus, themes and narrow layout.
+- The actual hashed module /s/settings-transfer-a48f00207f6549a64dbd21d6.mjs returned JavaScript with HTTP 200; Go asset tests cover unauthorized delivery and fresh/missing modules from a temporary dev root.
+- Post-review reruns on unchanged 4ea13da85 inputs: WS_REQUIRE_FRONTEND_BUILD=1 go test -short -race ./internal/wsdashboard ./internal/wsi18n -count=1 -timeout 5m: PASS (155.244s / 62.914s); the production MCP Transfer|Config|Settings|GeneratedAsset race command above also passed again (32.343s). npm verify (177 cases), node integration tests (46), build/check, the ten-case Chromium acceptance run and Windows vet all passed after the corrections.
+- Independent Phase 2 lite review: /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/9c761504-01-findings.md. No Critical or Important findings. Both Minor UI-state findings were corrected in 4ea13da85: installing a replacement ZIP clears the previous tree before preview (including rejection), and synthetic input from toggle buttons/segmented choices is included in draft detection. Added two unit cases and three production browser scenarios. Lite policy requires no re-review.
+
+Actual captures are tracked in ai-docs/tickets/assets/261201-feat-ws-selective-settings-export-import/: dialog-light.png (760x718), dialog-dark.png (760x718), dialog-narrow.png (362x820) and header-toolbar.png (1214x946). The implementer and browser leaf inspected them against the ticket's category/key checkbox-tree contract: mixed checkboxes, scope labels, bounded scrolling, tonal surfaces and visible actions match. No owner-approved mockup exists, so no separate reference comparison applies.
+
+Browser measurement on darwin/arm64, Node 25.9.0 and Chromium 148.0.7778.96: one checkbox change caused two tree attribute mutations, zero added/removed tree nodes and retained all tree node identities. Across the dialog there were seven mutations, with two status-text nodes added/removed; zero explicit layout reads. The settled dialog scheduled zero target-frame requestAnimationFrame calls over 650ms after a 1200ms startup settle. Bundle processing remains transient memory with zero bundle temp files; Phase 1's existing Type 5 persistence counts still apply.
+
+An additional broad WS_REQUIRE_FRONTEND_BUILD=1 go test -short ./... -timeout 10m run did not pass. Introduced translation-inventory findings were fixed in e85747a9c and the full affected wsi18n suite passed afterward. Per the lead's instruction, unrelated failures were left untouched after verifying no diff in internal/wsawake, internal/wsdoc, internal/mcp/live_snapshot_test.go or internal/mcp/ticket_index_test.go:
+
+- internal/mcp TestIntakeStopsWithinRecheckOfARemovedKey: TempDir cleanup reported “directory not empty”. The package also exhausted its overall 600s timeout while TestInitOnUnpushedOriginRegistersNothing had been running for one second; this is not evidence that the individual test hung. The lead identified the broad MCP duration as a known baseline limitation.
+- internal/wsawake TestCaffeinateReleaseAfterHelperLost: helper PID not written within five seconds.
+- internal/wsdoc TestTicketsMoveUpwardToReadyWarnsOnUnresolvedSageReviewPosture (legacy-pending-ask, legacy-pending-auto, design-recommended, design-required, design-blocked, design-terminal-completeness-recommended, design-terminal-completeness-blocked, design-recommended-completeness-completed and absent-auto), TestTicketsMoveUpwardToReadyFromIdeaWarnsOnUnresolvedSageReviewPosture and TestTicketsMoveUpwardToReadyLegacyBlockedWarnsDistinctly: expected ws/tickets.sage_gate or sage_stamp while output used wsflow/*.
+
+Only @caller/@lead fixtures defer because the active parser still rejects that syntax, as allowed by the ticket. Supported raw relative targets are covered. Windows runtime/antivirus measurements remain unavailable. The additive dashboard-only T0 boundary recorded in Phase 1 is unchanged.
