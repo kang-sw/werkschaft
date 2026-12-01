@@ -244,7 +244,7 @@ func TestAgentMCPHostedWorkerKeepsTokenForwarding(t *testing.T) {
 	defer holders.Close()
 	runner := newAgentRunner(t.TempDir(), io.Discard, nil, nil, nil, holders, nil, nil, nil)
 	defer runner.Close()
-	host := &proxyHost{agents: runner, logw: io.Discard}
+	host := runnerProxyHost(t, runner)
 	session, err := host.Accept(wsdashboard.ProxyHello{
 		Mode: wsdashboard.ProxyModeMCP, Version: "0.50.1", Cwd: root, ProjectRoot: root, OwnerPID: os.Getpid(),
 		Env: map[string]string{
@@ -331,7 +331,7 @@ func TestAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T) {
 			runner := newAgentRunner(dashDir, io.Discard, nil, nil, nil, holders, nil, nil, nil)
 			runner.Start(nil)
 			defer runner.Close()
-			host := &proxyHost{agents: runner, logw: io.Discard}
+			host := runnerProxyHost(t, runner)
 			session, err := host.Accept(wsdashboard.ProxyHello{
 				Mode:        wsdashboard.ProxyModeMCP,
 				Version:     "0.50.8",

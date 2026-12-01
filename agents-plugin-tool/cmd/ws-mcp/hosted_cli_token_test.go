@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -91,7 +90,7 @@ func TestHostedCLIWorkerTokenRouting(t *testing.T) {
 	hello.Env[wsagent.EnvPiEndpoint] = daemon.URL
 	hello.Env[wsagent.EnvPiToken] = tokenA
 	hello.Env["WS_MCP_ALLOWED_TOOLS"] = "agent.spawn,agent.list,agent.interrupt,pi.wait"
-	host := &proxyHost{agents: runner, logw: io.Discard}
+	host := runnerProxyHost(t, runner)
 	// Legacy Pi calls remain hidden for worker and lead sessions.
 	for _, token := range []string{tokenA, "  "} {
 		hello.Env[wsagent.EnvPiToken] = token

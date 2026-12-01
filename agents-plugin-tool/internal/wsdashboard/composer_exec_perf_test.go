@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fileOpLog records the composer's file operations between start and stop.
@@ -56,13 +58,27 @@ func TestComposerInteractivePathsTouchNoFiles(t *testing.T) {
 	}
 	f.svc.mu.Unlock()
 	var log fileOpLog
+	t.Cleanup(func() { log.stop() })
+	waitPhase := func(id, phase string) composerCard {
+		t.Helper()
+		var card composerCard
+		wstestutil.Wait(t, "card "+id+" phase "+phase, func() (bool, string) {
+			res := composerGet(f.d, "/s/livesession/composer-exec/"+id)
+			if res.Code != http.StatusOK {
+				return false, res.Body.String()
+			}
+			card = decodeCard(t, res)
+			return card.Phase == phase, fmt.Sprintf("card = %+v", card)
+		})
+		return card
+	}
 
 	// Acknowledgement of a short send and its finalization (no file for 3 bytes).
 	log.start()
 	if res := composerPost(f.d, "perf-files-001", "!echo hi"); res.Code != http.StatusAccepted {
 		t.Fatal(res.Body)
 	}
-	waitCard(t, f.d, "perf-files-001", "done")
+	waitPhase("perf-files-001", "done")
 	if ops := log.stop(); len(ops) != 0 {
 		t.Fatalf("a short send made file operations: %v", ops)
 	}
@@ -73,19 +89,19 @@ func TestComposerInteractivePathsTouchNoFiles(t *testing.T) {
 	if res := composerPost(f.d, "perf-files-002", "!big"); res.Code != http.StatusAccepted {
 		t.Fatal(res.Body)
 	}
-	waitCard(t, f.d, "perf-files-002", "done")
+	waitPhase("perf-files-002", "done")
 	// The loop's sweep, asked by the write, adds its listing and then one
 	// stat for the file; "readdir" alone is observable mid-sweep, so wait for
 	// the sweep's last operation.
-	waitFor(t, "the write's sweep", func() bool {
+	wstestutil.Wait(t, "the write's sweep", func() (bool, string) {
 		log.mu.Lock()
 		defer log.mu.Unlock()
 		for _, op := range log.ops {
 			if op == "stat" {
-				return true
+				return true, fmt.Sprint(log.ops)
 			}
 		}
-		return false
+		return false, fmt.Sprint(log.ops)
 	})
 	ops := log.stop()
 	want := []string{"mkdir", "createtemp", "write", "close", "chmod", "rename", "readdir", "stat"}
@@ -107,8 +123,16 @@ func TestComposerInteractivePathsTouchNoFiles(t *testing.T) {
 	// Conversion and the settle tick: memory only too.
 	log.start()
 	composerPost(f.d, "perf-files-003", "!async")
-	waitCard(t, f.d, "perf-files-003", "async")
-	time.Sleep(120 * time.Millisecond) // several settle ticks
+	waitPhase("perf-files-003", "async")
+	// Only the background settle loop can propagate this terminal job to
+	// the card. Observing done proves settling ran, independent of tick speed.
+	f.svc.mu.Lock()
+	f.svc.jobs["exec_async_p"] = ComposerJob{ExecID: "exec_async_p", Gen: 4, State: "exited", ExitCode: &zero, Async: true, Written: 3, Output: []byte("hi\n")}
+	f.svc.mu.Unlock()
+	card := waitPhase("perf-files-003", "done")
+	if card.Error != "" || card.State != "exited" || card.Output != "hi\n" || card.ExitCode == nil || *card.ExitCode != 0 {
+		t.Fatalf("settled async card = %+v", card)
+	}
 	if ops := log.stop(); len(ops) != 0 {
 		t.Fatalf("a converted run's acknowledgement and settling made file operations: %v", ops)
 	}

@@ -394,7 +394,8 @@ func TestSharedDaemonExposesAgyTuneRegardlessOfStarterHarness(t *testing.T) {
 // daemon-hosted server still receives the runner's WorktreeChildrenReader seam.
 func TestProxyHostWiresWorktreeChildrenForTokenBearingWorker(t *testing.T) {
 	runner := wsagent.NewRunner(wsagent.Options{Dir: t.TempDir()})
-	host := &proxyHost{dir: t.TempDir(), logw: io.Discard, agents: runner}
+	host := runnerProxyHost(t, runner)
+	host.dir = t.TempDir()
 	repo := t.TempDir()
 	session, err := host.Accept(wsdashboard.ProxyHello{
 		Mode: wsdashboard.ProxyModeMCP, Version: "0.50.8", Cwd: repo, ProjectRoot: repo,
