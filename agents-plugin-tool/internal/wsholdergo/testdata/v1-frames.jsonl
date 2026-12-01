@@ -1,0 +1,7 @@
+{"hello":"ws-holder-go","protocol_version":1,"kind":"core","id":"0123456789abcdef0123456789abcdef","binary_hash":"0000000000000000000000000000000000000000000000000000000000000001"}
+{"authorization":"Bearer 0000000000000000000000000000000000000000000000000000000000000002","op":"auth","protocol_version":1,"request_id":1}
+{"argv":["/bin/tool"],"child_id":"0123456789abcdef0123456789abcdef:1","cwd":"/work","env":[],"kind":"exec","op":"spawn","request_id":3}
+{"request_id":3,"ok":true,"result":{"child_id":"0123456789abcdef0123456789abcdef:1","kind":"","state":"running","pid":0,"attachment_epoch":1,"input_closed":false,"first_seq":1,"next_seq":1,"totals":{"stdout":0,"stderr":0,"combined":0}}}
+{"op":"output","child_id":"0123456789abcdef0123456789abcdef:1","attachment_epoch":1,"seq":1,"stream":"stdout","data":"AP8K"}
+{"op":"exit","child_id":"0123456789abcdef0123456789abcdef:1","attachment_epoch":1,"seq":2,"totals":{"stdout":3,"stderr":0,"combined":3},"exit":{"code":0}}
+{"request_id":4,"ok":false,"error":{"code":"result_expired","message":"allocated result is no longer retained","uncertain":true,"child_id":"0123456789abcdef0123456789abcdef:1"}}

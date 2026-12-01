@@ -1,0 +1,275 @@
+// Package wsholdergo implements the independent v1 multiplexed pipe holder.
+// All child state is volatile. A client disconnect never stops a child.
+package wsholdergo
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"time"
+)
+
+const (
+	ProtocolVersion        = 1
+	MaxFrameBytes          = 1 << 20
+	MaxInputBytes          = 256 << 10
+	DefaultIdleGrace       = 10 * time.Minute
+	DefaultUnconsumedGrace = 24 * time.Hour
+)
+
+// Endpoint is an authenticated runtime identity. Discovery owns publication,
+// process-creation identity and advisory locks; the runtime never reads files.
+// Address must be a numeric IPv4 loopback endpoint. Never log Token.
+type Endpoint struct {
+	Address         string `json:"-"`
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	ProtocolVersion int    `json:"protocol_version"`
+	BinaryHash      string `json:"binary_hash"`
+	Token           string `json:"-"`
+}
+
+func validHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	b, err := hex.DecodeString(s)
+	return err == nil && hex.EncodeToString(b) == s
+}
+
+func (e Endpoint) validate(address bool) error {
+	if !validHex(e.ID, 32) || !validHex(e.BinaryHash, 64) || !validHex(e.Token, 64) || e.Kind != "core" || e.ProtocolVersion != ProtocolVersion {
+		return refusal("identity", "invalid holder identity")
+	}
+	if address {
+		host, port, err := net.SplitHostPort(e.Address)
+		if err != nil || host != "127.0.0.1" || port == "0" {
+			return refusal("identity", "invalid loopback endpoint")
+		}
+		for _, c := range port {
+			if c < '0' || c > '9' {
+				return refusal("identity", "endpoint port must be numeric")
+			}
+		}
+		p, err := strconv.Atoi(port)
+		if err != nil || p <= 0 || p > 65535 {
+			return refusal("identity", "invalid loopback endpoint")
+		}
+	}
+	return nil
+}
+
+// Error separates definite pre-admission refusals from uncertain mutation
+// outcomes. After Uncertain, query the same holder/child; never replay against
+// another incarnation. Only a pre-admission draining refusal permits that retry.
+type Error struct {
+	Code         string `json:"code"`
+	Message      string `json:"message"`
+	Uncertain    bool   `json:"uncertain,omitempty"`
+	PreAdmission bool   `json:"pre_admission,omitempty"`
+	ChildID      string `json:"child_id,omitempty"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+func refusal(code, message string) *Error {
+	return &Error{Code: code, Message: message, PreAdmission: true}
+}
+func uncertain(code, message, child string) *Error {
+	return &Error{Code: code, Message: message, Uncertain: true, ChildID: child}
+}
+
+// Limits bound both payload bytes and object counts. Zero fields select defaults.
+type Limits struct {
+	LiveEntries     int
+	TerminalEntries int
+	MetadataBytes   int
+	OutputBytes     int64
+	StdinBytes      int
+	ChildStdinBytes int
+	ConnectionBytes int
+	PendingCalls    int
+	Connections     int
+}
+
+func (l Limits) normalized() (Limits, error) {
+	defaults := Limits{4096, 4096, 64 << 20, 256 << 20, 16 << 20, 1 << 20, 4 << 20, 128, 128}
+	p := []*int{&l.LiveEntries, &l.TerminalEntries, &l.MetadataBytes, &l.StdinBytes, &l.ChildStdinBytes, &l.ConnectionBytes, &l.PendingCalls, &l.Connections}
+	d := []int{defaults.LiveEntries, defaults.TerminalEntries, defaults.MetadataBytes, defaults.StdinBytes, defaults.ChildStdinBytes, defaults.ConnectionBytes, defaults.PendingCalls, defaults.Connections}
+	for i := range p {
+		if *p[i] == 0 {
+			*p[i] = d[i]
+		}
+		if *p[i] < 1 {
+			return l, refusal("invalid_limits", "limits must be positive")
+		}
+	}
+	if l.OutputBytes == 0 {
+		l.OutputBytes = defaults.OutputBytes
+	}
+	if l.OutputBytes < 1 || l.PendingCalls > 128 || l.ConnectionBytes > 4<<20 || l.ChildStdinBytes > 1<<20 || l.StdinBytes > 16<<20 || l.LiveEntries > 4096 || l.TerminalEntries > 4096 || l.MetadataBytes > 64<<20 {
+		return l, refusal("invalid_limits", "limits exceed protocol bounds")
+	}
+	return l, nil
+}
+
+// Clock callbacks may run concurrently, but must never run inline in AfterFunc.
+// Stop need not join an already executing callback. Lifecycle generation fences
+// make those callbacks harmless after a reset.
+type Clock interface {
+	Now() time.Time
+	AfterFunc(time.Duration, func()) Timer
+}
+type Timer interface{ Stop() bool }
+type wallClock struct{}
+
+func (wallClock) Now() time.Time                            { return time.Now() }
+func (wallClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
+
+// Process represents one independently owned tree. Exactly one runtime goroutine
+// calls Wait. SignalTree must continue to cover descendants after root exit.
+// Close joins/reaps remaining owned descendants and closes OS ownership handles.
+// An error retains ownership and permits retry; it MUST NOT mean cleanup done.
+// Start failures must unwind and wait any partially created process themselves.
+type Process interface {
+	PID() int
+	Stdin() io.WriteCloser
+	Stdout() io.ReadCloser
+	Stderr() io.ReadCloser
+	Wait() ExitStatus
+	SignalTree(string) error
+	Close() error
+}
+type Starter interface {
+	Start(context.Context, SpawnSpec) (Process, error)
+}
+
+// CleanupNotifier optionally signals when a failed Close can be retried without
+// polling. Each call returns the next event (or nil). Stop/Shutdown also wake a
+// failed cleanup. The child remains active until Close succeeds.
+type CleanupNotifier interface{ CleanupReady() <-chan struct{} }
+type StartFunc func(context.Context, SpawnSpec) (Process, error)
+
+func (f StartFunc) Start(ctx context.Context, s SpawnSpec) (Process, error) { return f(ctx, s) }
+
+type Hooks struct {
+	// Ready runs after listener/state readiness and before accepting clients.
+	// Publish the immutable record here, then signal private bootstrap readiness.
+	Ready func(context.Context, Endpoint) error
+	// Cleanup runs with no lifecycle lock, only after all owned children finish
+	// Guarded-unlink here before successful shutdown replies and Serve return;
+	// the caller then releases its owner lock. Failure leaves the holder draining.
+	Cleanup              func(context.Context, Endpoint) error
+	BeforeIdleFence      func()
+	BeforeSpawnAdmission func()
+	// WrapConn permits deterministic transport-stall tests. It must not block.
+	WrapConn func(net.Conn) net.Conn
+}
+
+type Options struct {
+	Endpoint        Endpoint
+	IdleGrace       time.Duration
+	UnconsumedGrace time.Duration
+	Limits          Limits
+	Clock           Clock
+	Starter         Starter
+	Hooks           Hooks
+}
+
+// SpawnSpec.Env MUST be non-nil. []string{} deliberately requests an empty
+// environment and encodes as []; nil encodes as null and is rejected. Env is a
+// complete KEY=value block, never inherited from the shared holder process.
+type SpawnSpec struct {
+	ChildID   string          `json:"child_id"`
+	Kind      string          `json:"kind"`
+	Session   json.RawMessage `json:"session,omitempty"`
+	Argv      []string        `json:"argv"`
+	Cwd       string          `json:"cwd"`
+	Env       []string        `json:"env"`
+	Mode      string          `json:"mode,omitempty"`
+	Input     []byte          `json:"input,omitempty"`
+	InputEOF  bool            `json:"input_eof,omitempty"`
+	RingBytes int64           `json:"ring_bytes,omitempty"`
+}
+
+type ExitStatus struct {
+	Code   int    `json:"code"`
+	Signal string `json:"signal,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+type Totals struct {
+	Stdout   uint64 `json:"stdout"`
+	Stderr   uint64 `json:"stderr"`
+	Combined uint64 `json:"combined"`
+}
+type Status struct {
+	ChildID         string          `json:"child_id"`
+	Kind            string          `json:"kind"`
+	Session         json.RawMessage `json:"session,omitempty"`
+	State           string          `json:"state"`
+	PID             int             `json:"pid"`
+	AttachmentEpoch uint64          `json:"attachment_epoch"`
+	InputClosed     bool            `json:"input_closed"`
+	FirstSeq        uint64          `json:"first_seq"`
+	NextSeq         uint64          `json:"next_seq"`
+	Totals          Totals          `json:"totals"`
+	Exit            *ExitStatus     `json:"exit,omitempty"`
+}
+type Fence struct {
+	Status          Status `json:"status"`
+	FirstSeq        uint64 `json:"first_seq"`
+	NextSeq         uint64 `json:"next_seq"`
+	AttachmentEpoch uint64 `json:"attachment_epoch"`
+}
+type Event struct {
+	Op              string      `json:"op"`
+	ChildID         string      `json:"child_id"`
+	AttachmentEpoch uint64      `json:"attachment_epoch"`
+	Seq             uint64      `json:"seq,omitempty"`
+	Stream          string      `json:"stream,omitempty"`
+	Data            []byte      `json:"data,omitempty"`
+	StreamOffset    uint64      `json:"stream_offset,omitempty"`
+	CombinedOffset  uint64      `json:"combined_offset,omitempty"`
+	Partial         bool        `json:"partial,omitempty"`
+	FromSeq         uint64      `json:"from_seq,omitempty"`
+	ToSeq           uint64      `json:"to_seq,omitempty"`
+	Totals          *Totals     `json:"totals,omitempty"`
+	Exit            *ExitStatus `json:"exit,omitempty"`
+}
+type ListOptions struct {
+	After string `json:"after,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}
+type Inventory struct {
+	Children []Status `json:"children"`
+	Next     string   `json:"next,omitempty"`
+	State    string   `json:"state"`
+}
+type ShutdownOptions struct {
+	GraceMS *int64 `json:"grace_ms,omitempty"`
+}
+type Remaining struct {
+	ChildID string `json:"child_id"`
+	Error   string `json:"error"`
+}
+type ShutdownResult struct {
+	ShuttingDown bool        `json:"shutting_down"`
+	Stopped      []string    `json:"stopped"`
+	Remaining    []Remaining `json:"remaining"`
+}
+
+func shutdownGrace(o ShutdownOptions) (time.Duration, error) {
+	if o.GraceMS == nil {
+		return 5 * time.Second, nil
+	}
+	if *o.GraceMS < 0 || *o.GraceMS > 30000 {
+		return 0, refusal("validation", "grace_ms must be between 0 and 30000")
+	}
+	return time.Duration(*o.GraceMS) * time.Millisecond, nil
+}
+func bad(format string, args ...any) error {
+	return refusal("validation", fmt.Sprintf(format, args...))
+}
