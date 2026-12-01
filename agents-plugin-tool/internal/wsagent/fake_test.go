@@ -91,11 +91,7 @@ func (g *gate) wait() {
 // awaitEntered waits until a held call began.
 func (g *gate) awaitEntered(t *testing.T) {
 	t.Helper()
-	select {
-	case <-g.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("no held call began")
-	}
+	wstestutil.WaitSignal(t, "held call began", g.entered)
 }
 
 func (g *gate) release() {
@@ -327,10 +323,12 @@ func (p *fakeProc) reply(text string) {
 
 func (p *fakeProc) nextSent(t *testing.T) string {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
 	select {
 	case s := <-p.sent:
 		return s
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatalf("no turn was sent")
 		return ""
 	}
