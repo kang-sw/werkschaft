@@ -69,4 +69,5 @@ func TestDashboardGlobalShortcuts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "testdata/global-shortcuts.test.cjs")
+	runNodeTestSuite(t, "testdata/companion-shortcut.test.cjs")
 }

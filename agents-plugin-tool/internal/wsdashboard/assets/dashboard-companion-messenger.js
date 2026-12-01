@@ -591,10 +591,12 @@
       open: F.open,
       close: F.close,
       toggle: F.toggle,
+      keyboardToggle: F.keyboardToggle,
       reposition,
       applySnapshot: F.applySnapshot,
       syncTheme: F.syncTheme,
       onBrainChanged: F.onBrainChanged,
+      isMounted() { return S.mounted; },
       isOpen() { return S.openState; },
       isPinned() { return S.pinned; },
       // True once the daemon refused this viewer the Brain (401/403): a remote
