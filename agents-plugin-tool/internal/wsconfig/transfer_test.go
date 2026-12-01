@@ -140,3 +140,33 @@ func TestTransferPublicationFailureKeepsBytes(t *testing.T) {
 		t.Fatalf("temporary files leaked: %v", files)
 	}
 }
+
+func TestTransferEmptyStoredFile(t *testing.T) {
+	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	for _, scope := range []Scope{ScopeGlobal, ScopeProject} {
+		t.Run(string(scope), func(t *testing.T) {
+			path, _ := storedScopePath(opts, scope)
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+			_, revision, err := ReadStoredConfig(opts, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := UpdateStoredConfigIf(opts, scope, revision, func(cfg *Config) error {
+				SetStoredOverride(cfg, "workflow.lang", "ko")
+				return nil
+			})
+			if err != nil || next == revision {
+				t.Fatalf("empty file apply: %s %v", next, err)
+			}
+			cfg, got, err := ReadStoredConfig(opts, scope)
+			if err != nil || got != next || cfg.Overrides["workflow.lang"] != "ko" {
+				t.Fatalf("empty file reopen: %+v %s %v", cfg, got, err)
+			}
+		})
+	}
+}

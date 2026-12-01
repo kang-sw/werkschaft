@@ -164,6 +164,10 @@ func TestTransferPreviewSecurityAndAtomicFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			encodedPreview, _ := json.Marshal(preview)
+			if bytes.Contains(encodedPreview, []byte("diagnostics\":null")) {
+				t.Fatal("diagnostics must serialize as an array")
+			}
 			row := preview.Rows[0]
 			if row.Status != test.status {
 				t.Fatalf("row=%+v", row)
@@ -241,6 +245,15 @@ func TestTransferConflictsAndBareStrip(t *testing.T) {
 }
 
 func TestTransferNestedRedactionScansDuplicateMembers(t *testing.T) {
+	for _, key := range []string{"accesskey", "access_key", "privatekey", "private_key", "bearer_token", "auth_token", "id_token", "oauth_token", "api-key", "source_dir", "source.list"} {
+		nested, _ := json.Marshal(map[string]string{key: "SECRET"})
+		encoded, _ := json.Marshal(string(nested))
+		for _, raw := range []json.RawMessage{nested, encoded} {
+			if portableJSON(raw) {
+				t.Errorf("unsafe credential member accepted: %s", key)
+			}
+		}
+	}
 	for _, raw := range []string{
 		`{"safe":{"api_key":"hidden"},"safe":"visible"}`,
 		`{"token":"hidden"}`,

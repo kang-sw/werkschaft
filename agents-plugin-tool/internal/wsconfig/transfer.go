@@ -77,13 +77,13 @@ func updateStoredConfigIf(opts Options, scope Scope, revision string, mutate fun
 		defer unlock()
 	}
 	var nextRevision string
-	err = rewriteLocked(path, path+".lock", func(raw []byte, exists bool) ([]byte, error) {
+	err = rewriteLocked(path, path+".lock", func(raw []byte, _ bool) ([]byte, error) {
 		nextRevision = configBytesRevision(raw)
 		if revision == "" || revision != nextRevision {
 			return nil, ErrConfigStale
 		}
 		var cfg Config
-		if exists {
+		if len(raw) != 0 {
 			if err := json.Unmarshal(raw, &cfg); err != nil {
 				return nil, err
 			}

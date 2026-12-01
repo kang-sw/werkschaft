@@ -28,7 +28,16 @@ type TransferPreview struct {
 	Diagnostics []TransferDiagnostic `json:"diagnostics"`
 }
 
-var sensitiveMember = regexp.MustCompile(`(?i)(api.?key|password|secret|credential|access.?token|refresh.?token|authorization|endpoint|source.?dir|source.?list)`)
+func sensitiveTransferMember(key string) bool {
+	name := normalizeCredentialKey(key)
+	for _, marker := range []string{"apikey", "accesskey", "privatekey", "token", "secret", "password", "authorization", "credential", "endpoint", "sourcedir", "sourcelist"} {
+		if strings.Contains(name, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 var absoluteMachinePath = regexp.MustCompile(`(?i)(^|[\s"'=])(?:[a-z]:[\\/]|\\\\|/(?:Users|home|private|var|etc|tmp|opt|mnt|Volumes)/)`)
 
 // portableJSON rejects nested credential-shaped data and machine paths, including
@@ -63,7 +72,7 @@ func portableJSONDepth(raw json.RawMessage, depth int) bool {
 						return false
 					}
 					key, ok := field.(string)
-					if !ok || seen[key] || sensitiveMember.MatchString(key) || strings.EqualFold(key, "token") {
+					if !ok || seen[key] || sensitiveTransferMember(key) {
 						return false
 					}
 					seen[key] = true
@@ -388,6 +397,9 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 	}
 	endpoints, _ := wsconfig.ParseWerkEndpoints(global.Overrides[wsconfig.ItemWerkEndpoints])
 	preview := TransferPreview{Rows: []TransferRow{}, Revision: revision, Diagnostics: bundle.Diagnostics}
+	if preview.Diagnostics == nil {
+		preview.Diagnostics = []TransferDiagnostic{}
+	}
 	for _, original := range bundle.Records {
 		r, stripped := transferCandidate(original, scope)
 		category, disposition := TransferClassification(r.Key)
