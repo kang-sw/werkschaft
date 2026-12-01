@@ -554,26 +554,13 @@
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
     },
-    "261201-feat-ws-compact-pooled-summarizer-and-restore-dedup": {
-      "registered_at": "2026-12-01T07:49:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T08:45:44Z",
-        "impl": {
-          "branch": "impl/develop/tutu-prong-canon"
-        }
-      }
-    },
     "261201-feat-ws-ephemeral-pool-audit-ui": {
       "registered_at": "2026-12-01T08:46:01Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-01T09:49:29Z",
         "impl": {
           "branch": "impl/develop/rigor-perm-robe"
