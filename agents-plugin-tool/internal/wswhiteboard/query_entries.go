@@ -262,7 +262,7 @@ func queryDiscovery(state *State, obj map[string]any) (QueryResult, []string) {
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Mode: "discovery", Last: f.last}
+	r := QueryResult{Mode: "discovery", Last: f.last, references: NewReferenceLookup(state)}
 	if f.entries != "" {
 		r.Mode = "stream"
 	}
@@ -414,13 +414,13 @@ func queryAt(at string) string {
 	return at
 }
 
-func writeQueryCurrent(sb *strings.Builder, e *Entry) {
+func writeQueryCurrent(sb *strings.Builder, e *Entry, refs ReferenceLookup) {
 	if e != nil {
 		provenance := ""
 		if e.Imported {
 			provenance = " [imported]"
 		}
-		line := fmt.Sprintf("current %s%s %s: %s", e.ID, provenance, queryAt(e.At), e.Summary())
+		line := fmt.Sprintf("current %s%s %s: %s", e.ID, provenance, queryAt(e.At), PrepareReferenceText(e.Summary(), refs).Plain())
 		sb.WriteString(strings.ReplaceAll(line, "\n", "\n  ") + "\n")
 	}
 }
@@ -442,13 +442,13 @@ func formatEntryQuery(r QueryResult) string {
 		sb.WriteString("no matching topics\n")
 	}
 	for _, topic := range r.Topics {
-		sb.WriteString(topicLine(topic) + "\n")
+		sb.WriteString(topicLine(topic, r.references) + "\n")
 		writeQueryState(&sb, topic)
-		writeQueryCurrent(&sb, topic.LatestSummary)
+		writeQueryCurrent(&sb, topic.LatestSummary, r.references)
 		for _, e := range topic.Entries {
-			kind, text := e.Kind, e.Text
+			kind, text := e.Kind, PrepareReferenceText(EntryReferenceSource(e), r.references).Plain()
 			if e.Kind == EntryPanel {
-				kind, text = "panel "+e.PanelID, e.Recap
+				kind, text = "panel "+e.PanelID, PrepareReferenceText(e.Recap, r.references).Plain()
 			}
 			provenance := ""
 			if e.Imported {
@@ -457,7 +457,7 @@ func formatEntryQuery(r QueryResult) string {
 			writeIndented(&sb, "  ", fmt.Sprintf("%s [%s]%s %s: %s", e.ID, kind, provenance, queryAt(e.At), text))
 		}
 		for _, panel := range topic.Panels {
-			writeIndented(&sb, "  ", fmt.Sprintf("panel %s (%s) %s: %s", panel.PanelID, panel.ID, queryAt(panel.At), panel.Recap))
+			writeIndented(&sb, "  ", fmt.Sprintf("panel %s (%s) %s: %s", panel.PanelID, panel.ID, queryAt(panel.At), PrepareReferenceText(panel.Recap, r.references).Plain()))
 		}
 		var omitted []string
 		if topic.OmittedEntries > 0 {

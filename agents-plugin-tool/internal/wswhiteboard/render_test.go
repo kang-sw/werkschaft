@@ -34,7 +34,7 @@ func sampleState() *State {
 		Options:        []string{"rewrite in place", "atomic replace", "append every render"},
 		Recommendation: "b: readers never observe a partial page",
 		Rationale:      "The page and stamp are derived output; durable board state commits first.",
-		Links:          []string{"follows {{69}}", "see {{999}} in the archive"},
+		Links:          []string{`follows <ws:wref q="69"/>`, "see {{999}} in the archive"},
 		Status:         StatusOpen, Changed: 12})
 	add(Item{ID: 78, Class: ClassTechnical, Topic: "page storage", Title: "The stamp follows the page publication",
 		Rationale: "readers reload only after the replacement page is ready", Status: StatusOpen, Changed: 11})
@@ -52,7 +52,7 @@ func sampleState() *State {
 	add(Item{ID: 71, Class: ClassAnnounced, Topic: "page layout", Title: "The page has two columns, panels in the sidebar",
 		Status: StatusAnswered, Answer: "ok", AnswerQuote: "71-76 look good", Settled: 18, Changed: 11})
 	add(Item{ID: 72, Class: ClassAnnounced, Topic: "page layout", Title: "Small screens collapse to one column",
-		Status: StatusAnswered, Answer: "ok", AnswerQuote: "71-76 look good", Settled: 19, Changed: 11, Links: []string{"pairs with {{71}}"}})
+		Status: StatusAnswered, Answer: "ok", AnswerQuote: "71-76 look good", Settled: 19, Changed: 11, Links: []string{`pairs with <ws:wref q="71"/>`}})
 
 	add(Item{ID: 80, Class: ClassTechnical, Topic: "Now 입력", Title: "now_path로 HTML 파일을 받아 update 시점에 저장",
 		Rationale: "render마다 다시 읽는 방식 대신 - 파일이 지워지거나 바뀌어도 보드가 조용히 달라지지 않음", Status: StatusOpen, Changed: 12})
@@ -224,8 +224,8 @@ func TestTopicBodyHTMLCaveats(t *testing.T) {
 		t.Errorf("inline-tag fragment = %q", body)
 	}
 
-	body, _ = docBody(t, "See {{90}}\n\n<div title=\"{{90}}\">{{90}}</div>", ViewInput{Layout: LayoutFull})
-	wantAll(t, body, `See <a href="#item-90">(90)</a>`, `<div title="{{90}}">{{90}}</div>`)
+	body, _ = docBody(t, "See <ws:wref q=\"90\"/>\n\n<div title=\"{{90}}\">{{90}}</div>", ViewInput{Layout: LayoutFull})
+	wantAll(t, body, `See `+wrefQ(90, "t"), `<div title="{{90}}">{{90}}</div>`)
 
 	// The body a lead writes in the command string reaches the page as written.
 	st := &State{}
@@ -334,7 +334,7 @@ func TestRenderRegionsAssumedItemIsASettledRow(t *testing.T) {
 func TestRenderRegionsSettledRowExpands(t *testing.T) {
 	st := &State{Counter: 9, Seq: 3, SettleSeq: 5, Items: []Item{
 		{ID: 1, Class: ClassPolicy, Topic: "t", Title: "where", Options: []string{"here", "there", "nowhere"},
-			Recommendation: "b: closer", Rationale: "context **why**", Links: []string{"see {{2}}"},
+			Recommendation: "b: closer", Rationale: "context **why**", Links: []string{`see <ws:wref q="2"/>`},
 			Status: StatusAnswered, Answer: "b", AnswerQuote: "fine", Settled: 1, Changed: 2},
 		{ID: 2, Class: ClassPolicy, Topic: "t", Title: "gone", Options: []string{"x", "y"}, Status: StatusWithdrawn, Settled: 2, Changed: 2},
 		{ID: 3, Class: ClassTechnical, Topic: "t", Title: "tech", Rationale: "because `x`", Status: StatusAnswered, Answer: "ok", Settled: 3, Changed: 2},
@@ -352,7 +352,7 @@ func TestRenderRegionsSettledRowExpands(t *testing.T) {
 
 		policy := row(1)
 		wantAll(t, policy, `<div class="srow wb-hitem policy" data-item="1" data-class="policy" data-state="settled" id="item-1"><details class="sx" data-key="item:1"><summary><span class="stext wb-htext">`,
-			`<span class="link"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>see <a href="#item-2">(02)</a></span>`)
+			`<span class="link"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>see `+wrefQ(2, "t")+`</span>`)
 		wantAll(t, policy,
 			`<div class="sbody"><div class="ctx md">context <strong>why</strong></div><div class="opts">`,
 			`<span class="opt static"><span class="k">a</span><span>here</span></span>`,
@@ -384,11 +384,11 @@ func TestRenderRegionsSettledRowExpands(t *testing.T) {
 func TestRenderRegionsPickedChipKeepsInlineMarkupInOneTextItem(t *testing.T) {
 	st := &State{Counter: 9, Seq: 3, SettleSeq: 5, Items: []Item{
 		{ID: 1, Class: ClassTechnical, Topic: "t", Title: "rules", Status: StatusAnswered, Answer: "ok", Settled: 1, Changed: 2},
-		{ID: 2, Class: ClassPolicy, Topic: "t", Title: "tools", Options: []string{"two `tracker.query` tools per {{1}} rule", "b"},
+		{ID: 2, Class: ClassPolicy, Topic: "t", Title: "tools", Options: []string{"two `tracker.query` tools per <ws:wref q=\"1\"/> rule", "b"},
 			Status: StatusAnswered, Answer: "a", Settled: 2, Changed: 2},
 	}}
 	out := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
-	want := `<span class="pick" title="picked"><span class="k">a</span><span class="pt">two <code>tracker.query</code> tools per <a href="#item-1">`
+	want := `<span class="pick" title="picked"><span class="k">a</span><span class="pt">two <code>tracker.query</code> tools per ` + wrefQ(1, "t")
 	if !strings.Contains(out, want) {
 		t.Errorf("picked chip lacks one text container around inline markup, want %q", want)
 	}
@@ -458,13 +458,13 @@ func TestRenderRegionsPanels(t *testing.T) {
 
 func TestRenderRegionsLinkAnchors(t *testing.T) {
 	out := render(t, sampleView(LayoutFull))
-	if !strings.Contains(out, `follows <a href="#item-69">(69)</a>`) {
+	if !strings.Contains(out, `follows `+wrefQ(69, "page storage")) {
 		t.Errorf("link to an item on the page is not an anchor")
 	}
 	if !strings.Contains(out, `see {{999}} in the archive`) || strings.Contains(out, `href="#item-999"`) {
 		t.Errorf("link to an ID the store does not hold should stay verbatim")
 	}
-	if !strings.Contains(out, `pairs with <a href="#item-71">(71)</a>`) {
+	if !strings.Contains(out, `pairs with `+wrefQ(71, "page layout")) {
 		t.Errorf("settled row link is not an anchor")
 	}
 	if regexp.MustCompile(`id="i-\d`).MatchString(out) {
@@ -472,11 +472,7 @@ func TestRenderRegionsLinkAnchors(t *testing.T) {
 	}
 }
 
-// TestRenderRegionsItemReferences checks the {{nn}} resolution in every
-// lead-authored field: an item on the page anchors as (nn), an item the store
-// holds but the page omits renders as plain (nn), an ID the store does not
-// hold stays verbatim, and prose parentheses and non-digit brace tokens are
-// literal. The user's answer quote is never resolved.
+// TestRenderRegionsItemReferences keeps retained authored braces literal in every field.
 func TestRenderRegionsItemReferences(t *testing.T) {
 	st := &State{Seq: 3, SettleSeq: 2}
 	st.Items = []Item{
@@ -497,7 +493,7 @@ func TestRenderRegionsItemReferences(t *testing.T) {
 	view.Stored[40] = true
 	out := render(t, view)
 
-	anchor := `<a href="#item-1">(01)</a>`
+	anchor := "{{01}}"
 	for _, want := range []string{
 		"title " + anchor + " step (2)", // title, with literal prose parentheses
 		"option " + anchor,              // option text
@@ -514,7 +510,7 @@ func TestRenderRegionsItemReferences(t *testing.T) {
 		"settled " + anchor,             // settled title
 		"free reading " + anchor,        // settled answer reading
 		"ack why " + anchor,             // ack rationale
-		"option (40)",                   // archived item: plain (nn)
+		"option {{40}}",                 // retained authored text
 		"quote {{01}}",                  // answer quote stays literal
 		"said {{01}}",
 	} {
@@ -535,9 +531,9 @@ func TestRenderRegionsItemReferenceKeepsEscaping(t *testing.T) {
 	}
 	out := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
 	for _, want := range []string{
-		`&lt;u&gt;x&lt;/u&gt;<a href="#item-1">(01)</a>&lt;script&gt;s()&lt;/script&gt;`,
-		`&lt;s&gt;r&lt;/s&gt; <a href="#item-1">(01)</a>`,
-		`&lt;em&gt;l&lt;/em&gt;<a href="#item-1">(01)</a>`,
+		`&lt;u&gt;x&lt;/u&gt;{{01}}&lt;script&gt;s()&lt;/script&gt;`,
+		`&lt;s&gt;r&lt;/s&gt; {{01}}`,
+		`&lt;em&gt;l&lt;/em&gt;{{01}}`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered page lacks %q", want)
@@ -746,7 +742,7 @@ func TestRenderRegionsLinkFieldsAndReadingsKeepEmphasisLiteral(t *testing.T) {
 	const glob, ident = "rsrc/*.md and internal/*.go", "snake_case_name"
 	st := &State{Counter: 4, Seq: 3, SettleSeq: 4, Items: []Item{
 		{ID: 1, Class: ClassTechnical, Topic: "t", Title: "open", Status: StatusOpen,
-			Links: []string{glob, ident, "see {{2}}", "`code_span`", "https://example.com/a_b", "docs/guide.md"}},
+			Links: []string{glob, ident, `see <ws:wref q="2"/>`, "`code_span`", "https://example.com/a_b", "docs/guide.md"}},
 		{ID: 2, Class: ClassTechnical, Topic: "t", Title: "read", Status: StatusAnswered, Answer: glob + " " + ident, Settled: 2, Changed: 2},
 		{ID: 3, Class: ClassCheck, Topic: "t", Title: "check", Status: StatusAnswered, Answer: "no, " + glob + " " + ident, Settled: 3, Changed: 2},
 	}}
@@ -761,7 +757,7 @@ func TestRenderRegionsLinkFieldsAndReadingsKeepEmphasisLiteral(t *testing.T) {
 	}
 	wantNone(t, body, "<em>", "<strong>")
 	wantAll(t, body,
-		`see <a href="#item-2">(02)</a>`,
+		`see `+wrefQ(2, "t"),
 		`<code>code_span</code>`,
 		`href="https://example.com/a_b"`,
 		`docs/guide.md</a>`)

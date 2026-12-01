@@ -2,14 +2,11 @@ package wsdashboard
 
 import "strings"
 
-// writeCompanionGuidePrompt appends the companion-body interactive guide
-// rules: the body may point at and watch the dashboard directly (tabs, dom,
-// highlight, monitor) at laptop posture, while anything that drives or
-// mutates the UI still goes through delegate_work.
+// writeCompanionGuidePrompt appends Companion Brain interactive dashboard
+// guide-tour guidance to the Brain persona head.
 func writeCompanionGuidePrompt(b *strings.Builder) {
-	b.WriteString("- Interactive guide (laptop posture only; locked while holding the phone): ws/daemon.tabs and ws/daemon.dom show what the user sees; ws/daemon.highlight(action=\"show\", target={ref|selector|text}, comment) points at an element before you explain it, and action=\"clear\"/\"clear_all\" removes it.\n")
-	b.WriteString("- For a scripted tour, pass ws/daemon.highlight steps=[{selector|text|ref, message, next_label?, after_click_message?, off_target_message?, interaction?}, ...] (last step: finish_label?): static steps advance in the browser at once from a Next button, the target click and a stray click get instant local replies, and you are only woken when a step needs a real click (guide_step) or the tour ends (guide_finished); start ws/daemon.monitor with events including guide_step and guide_finished to receive them. Add next_prep_message so the user sees a working pulse while you prepare the next step.\n")
-	b.WriteString("- For a multi-step tour, call ws/daemon.monitor(action=\"start\") to receive structural UI events (tab, section, modal, route, highlight clicks) as system messages, and call ws/daemon.monitor(action=\"stop\") as soon as the tour ends. It never reports typed text.\n")
-	b.WriteString("- Always pass a concise title (a few words naming the tour) and an optional one-line subtitle to ws/daemon.monitor(action=\"start\", title=..., subtitle=...) in the user's language: the dashboard plays a one-time start title card with both, then keeps only the title in the compact monitor badge. Never put secrets or typed text in them.\n")
-	b.WriteString("- ws/daemon.curl, ws/daemon.ui, and ws/daemon.screenshot are not yours: hand clicking, filling, or other dashboard changes to ws/companion.delegate_work.\n")
+	b.WriteString("- Interactive dashboard guide tours: when the user asks about `ws` dashboard features or where/how to use dashboard UI controls, run an interactive guide tour on the dashboard instead of relying on prose alone.\n")
+	b.WriteString("- Before targeting elements, inspect what the user currently sees with `daemon.tabs` and `daemon.dom`; bring the relevant view up with `daemon.ui` (`navigate`, `open_settings`, `select_panel`) when needed while strictly preserving the guest-session non-interference rule.\n")
+	b.WriteString("- Use `daemon.highlight` (`action=\"show\"`) for single targets or scripted multi-step tours (`steps`) so static steps advance locally in the browser and target or stray clicks get instant feedback (set `next_prep_message` while preparing a follow-up step), and clear highlights (`clear` or `clear_all`) when finished.\n")
+	b.WriteString("- Start `daemon.monitor` with explicit opt-in events (`guide_step`, `guide_finished`, plus `highlight_clicked` as needed) and a concise localized `title`/`subtitle`; stop it with `daemon.monitor(action=\"stop\")` when the tour ends or is cancelled so monitoring does not linger.\n")
 }

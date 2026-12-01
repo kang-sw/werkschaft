@@ -72,8 +72,9 @@ const svgIDPrefix = "wbr-"
 // resolved while a finished reply rendered opened with (linkAttrs,
 // actionAttrs, or imageAttrs), its URL already URL-escaped.
 type trustedTarget struct {
-	attrs [][2]string
-	image bool
+	attrs     [][2]string
+	image     bool
+	reference bool
 }
 
 func setOf(names ...string) map[string]bool {
@@ -237,12 +238,18 @@ func (p *pageData) keepHTMLAttrs(n *xhtml.Node, name string, allowed map[string]
 	var kept []xhtml.Attribute
 	urls := map[string]string{}
 	ref := -1
+	generatedRef := -1
 	for _, a := range n.Attr {
 		key := strings.ToLower(a.Key)
 		switch {
 		case a.Namespace != "":
 			continue
 		case key == trustAttr:
+			if value, ok := strings.CutPrefix(a.Val, p.refTrustPrefix); ok && p.refTrustPrefix != "" {
+				if i, err := strconv.Atoi(value); err == nil {
+					generatedRef = i
+				}
+			}
 			if i, err := strconv.Atoi(a.Val); err == nil {
 				ref = i
 			}
@@ -264,6 +271,13 @@ func (p *pageData) keepHTMLAttrs(n *xhtml.Node, name string, allowed map[string]
 		kept = append(kept, xhtml.Attribute{Key: key, Val: a.Val})
 	}
 	n.Attr = kept
+	if p.trusted != nil && generatedRef >= 0 && generatedRef < len(*p.trusted) {
+		t := (*p.trusted)[generatedRef]
+		if t.reference && (name == "a" || name == "span") {
+			n.Attr = nodeAttrs(t.attrs)
+			return
+		}
+	}
 	switch name {
 	case "input":
 		keepCheckbox(n)
@@ -303,7 +317,7 @@ func (p *pageData) trustedRef(i int, image bool) ([][2]string, bool) {
 		return nil, false
 	}
 	t := (*p.trusted)[i]
-	return t.attrs, t.image == image
+	return t.attrs, !t.reference && t.image == image
 }
 
 // keepAnchorHref gives a link the attributes the markdown link writer would
@@ -499,9 +513,13 @@ func filterStyle(style string) string {
 // Markdown code spans and code blocks, which the page shows as literal
 // text, keep their tags and entities as written (protectCode). Text with no
 // tag and no entity is returned as stored.
-func PlainHTML(s string) string {
+func PlainHTML(s string) string { return plainHTMLReferences(s, nil) }
+
+func plainHTMLReferences(s string, lookup ReferenceLookup) string {
+	refs := PrepareReferenceText(s, lookup)
+	s = refs.Source
 	if !strings.ContainsAny(s, "<&") {
-		return s
+		return refs.Plain()
 	}
 	context := &xhtml.Node{Type: xhtml.ElementNode, Data: "div", DataAtom: atom.Div}
 	nodes, err := xhtml.ParseFragment(strings.NewReader(protectCode(s)), context)
@@ -512,7 +530,7 @@ func PlainHTML(s string) string {
 	for _, n := range nodes {
 		writePlain(&sb, n)
 	}
-	return strings.TrimRight(sb.String(), " ")
+	return refs.replaceMarkers(strings.TrimRight(sb.String(), " "), func(ref Reference) string { return ref.Label })
 }
 
 // writePlain writes n's text as PlainHTML prints it. A table cell, row, or

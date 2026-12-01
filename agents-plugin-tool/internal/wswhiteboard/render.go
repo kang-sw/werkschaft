@@ -10,7 +10,6 @@ import (
 	"html/template"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,11 +123,6 @@ var (
 	assetsErr    error
 
 	spriteSymbolPattern = regexp.MustCompile(`<symbol id="i-([a-z0-9-]+)"`)
-	// itemRefPattern finds the {{nn}} item references inside lead-authored
-	// text. Only digits between the braces make a reference; any other
-	// {{...}} text renders verbatim.
-	itemRefPattern     = regexp.MustCompile(`\{\{([0-9]+)\}\}`)
-	authoredRefPattern = regexp.MustCompile(`\{\{(p[1-9][0-9]*|[0-9]+)\}\}`)
 )
 
 // fallbackIcon is the sprite symbol a panel gets when it names an unknown one.
@@ -535,7 +529,8 @@ type pageData struct {
 	// trusted, set only while a finished reply renders, records the opening
 	// attributes of each link and image the markdown renderer resolved
 	// (writeTrustRef) for the sanitizer.
-	trusted *[]trustedTarget
+	trusted        *[]trustedTarget
+	refTrustPrefix string
 	// svgIDs is the id prefix of the finished reply being sanitized.
 	svgIDs string
 	// footnotePrefix is the footnote id prefix of the text being rendered
@@ -1006,7 +1001,8 @@ func (d itemData) RecHTML() template.HTML {
 // markdown, with the HTML an option may hold dropped to its text (PlainHTML),
 // since the chip sits in one line of the settled row's summary.
 func (d itemData) PickedChip(o OptionView) template.HTML {
-	return d.Page.FirstLine(PlainHTML(o.Text))
+	refs := PrepareReferenceText(o.Text, d.Page.References)
+	return refs.HTML(string(d.Page.FirstLine(PlainHTML(refs.Source))))
 }
 
 // Stacked reports whether the item's options render as stacked cards: any
@@ -1083,43 +1079,34 @@ func (d itemData) Reading() string {
 // textPart is a run of lead-authored text; Ref is the item it anchors to,
 // zero for plain text.
 type textPart struct {
+	HTML   template.HTML
 	Text   string
 	Ref    int
 	Target string
 }
 
-// Parts splits lead-authored text at its {{nn}} item references. A reference
-// to an item this page renders becomes an in-page anchor labelled (nn); one
-// to an item the store holds but the page omits becomes plain (nn); one to an
-// ID the store does not hold stays verbatim. References are display only:
-// the store never refuses an update over one.
+// Parts projects authored references for the plain text template.
 func (p *pageData) Parts(s string) []textPart {
+	refs := PrepareReferenceText(s, p.References)
 	var parts []textPart
-	last := 0
-	for _, m := range authoredRefPattern.FindAllStringSubmatchIndex(s, -1) {
-		ref := s[m[2]:m[3]]
-		id, err := strconv.Atoi(ref)
-		panel := strings.HasPrefix(ref, "p") && p.StoredPanels[ref]
-		if !panel && (err != nil || !p.Stored[id]) {
+	rest := refs.Source
+	for i, ref := range refs.refs {
+		before, after, ok := strings.Cut(rest, refs.marker(i))
+		if !ok {
 			continue
 		}
-		if m[0] > last {
-			parts = append(parts, textPart{Text: s[last:m[0]]})
+		if before != "" {
+			parts = append(parts, textPart{Text: before})
 		}
-		part := textPart{Text: FormatID(id)}
-		if panel {
-			part.Text = ref
-			if p.panelOnPage[ref] {
-				part.Target = ref
-			}
-		} else if p.onPage[id] {
-			part.Ref = id
+		part := textPart{Text: ref.Label, HTML: RenderReference(ref)}
+		if ref.Resolved {
+			part.Target = ref.Anchor
 		}
 		parts = append(parts, part)
-		last = m[1]
+		rest = after
 	}
-	if last < len(s) {
-		parts = append(parts, textPart{Text: s[last:]})
+	if rest != "" {
+		parts = append(parts, textPart{Text: rest})
 	}
 	return parts
 }
@@ -1191,3 +1178,6 @@ type clockView struct {
 	Clock string
 	Class string
 }
+
+// ReferenceHTML renders an attributed entry without changing its stored text.
+func (e entryData) ReferenceHTML() template.HTML { return e.Page.Inline(EntryReferenceSource(e.Entry)) }

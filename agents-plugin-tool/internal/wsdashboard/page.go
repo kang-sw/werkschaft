@@ -129,7 +129,9 @@ type PageContent struct {
 	// marks drop answers sent before it. Nil when no item was re-asked.
 	Reasked map[int]int64
 	// BoardTargets maps item/entry/panel anchors to topics from loaded state.
-	BoardTargets map[string]string `json:"-"`
+	BoardTargets  map[string]string             `json:"-"`
+	References    wswhiteboard.ReferenceLookup  `json:"-"`
+	SystemEntries map[string]wswhiteboard.Entry `json:"-"`
 	// Contacts are the session's mail correspondents, newest exchange first.
 	Contacts []Contact
 	// MailBodies maps a mailbox history entry name (a conversation ring mail

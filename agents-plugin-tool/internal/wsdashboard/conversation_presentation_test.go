@@ -62,22 +62,11 @@ func TestConversationBoardNavigationAttribution(t *testing.T) {
 	}
 }
 
-func TestConversationBoardReferenceTokenizer(t *testing.T) {
-	targets := map[string]string{"item-58": boardTopicTarget("plan"), "p2": boardTopicTarget("other")}
-	parts := conversationBoardTextParts(`<script>x</script> {{58}} {{0058}} {{p2}} {{p0}} {{e8}} {{x}} {{0}} {{9999999999999999999999}}`, targets)
-	var links []string
-	var text strings.Builder
-	for _, p := range parts {
-		text.WriteString(p.Text)
-		if p.Target != "" {
-			links = append(links, p.Target)
-			if p.TopicTarget != targets[p.Target] {
-				t.Fatalf("part: %+v", p)
-			}
-		}
-	}
-	if !reflect.DeepEqual(links, []string{"item-58", "item-58", "p2"}) || !strings.Contains(text.String(), "{{e8}} {{x}} {{0}}") {
-		t.Fatalf("parts: %+v", parts)
+func TestConversationBoardBracesStayLiteral(t *testing.T) {
+	e := effectPresentation(t, wswhiteboard.Effect{Kind: "panel", Topic: "plan", EntryID: "e8", PanelID: "p2", Field: "recap", After: `<script>x</script> {{58}} {{p2}}`})
+	out := renderNamed(t, "whiteboardentry", e)
+	if !strings.Contains(out, "{{58}} {{p2}}") || strings.Contains(out, "data-wb-nav") || strings.Contains(out, "<script>") {
+		t.Fatal(out)
 	}
 }
 
@@ -92,8 +81,9 @@ func TestConversationBadgeNavigationNode(t *testing.T) {
 	}
 	targets := map[string]string{"item-44": boardTopicTarget("plan"), "item-45": boardTopicTarget("other"), "item-46": boardTopicTarget("plan"), "item-51": boardTopicTarget("other"), "item-58": boardTopicTarget("plan"), "e8": boardTopicTarget("other")}
 	e := ConvEntry{Answers: []wsinbox.AnswerLine{{IDs: "44..46,51", Value: "ok"}}, Mentions: []wsinbox.Mention{{Topic: "plan", ID: "44", Entry: "e8", Text: "selected board text"}}, BoardTargets: targets}
-	card := effectPresentation(t, wswhiteboard.Effect{Kind: "log", Topic: "plan", EntryID: "e7", Field: "text", After: `<script>x</script> {{58}} {{999}} {{x}}`})
+	card := effectPresentation(t, wswhiteboard.Effect{Kind: "log", Topic: "plan", EntryID: "e7", Field: "text", After: `<script>x</script> <ws:wref q="58"/> <ws:wref q="999"/> {{x}}`})
 	card.BoardTargets = targets
+	card.References = wswhiteboard.NewReferenceLookup(&wswhiteboard.State{Items: []wswhiteboard.Item{{ID: 58, Topic: "plan"}}})
 	fixture, err := json.Marshal(map[string]string{"chips": renderNamed(t, "achips", e), "card": renderNamed(t, "whiteboardentry", card)})
 	if err != nil {
 		t.Fatal(err)

@@ -89,7 +89,7 @@ func TestLegacyRecapReferencesAndSandbox(t *testing.T) {
 	for _, layout := range []Layout{LayoutFull} {
 		view := BuildView(st, ViewInput{Layout: layout, ReplyID: "r"})
 		view.Stored[40] = true
-		wantAll(t, recapBlock(t, render(t, view), "t"), `waiting on <a href="#item-1">(01)</a>, see (40) and {{99}}; <code>{{1}}</code>`)
+		wantAll(t, recapBlock(t, render(t, view), "t"), `waiting on {{1}}, see {{40}} and {{99}}; <code>{{1}}</code>`)
 	}
 	regions, err := RenderRegions(BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
 	if err != nil {
@@ -104,7 +104,7 @@ func TestLegacyRecapReferencesAndSandbox(t *testing.T) {
 	// return as an executable image/event attribute in the rendered recap.
 	wantAll(t, board[:frame], `&lt;img src=x onerror=alert(1)&gt;`)
 	wantNone(t, board[:frame], `<img src=x onerror=alert(1)>`, ` onerror="`, ` onerror='`)
-	if got := st.TextRefs("on {{1}} and {{01}}, not {{99}} or {{x}}"); got != "on (01) and (01), not {{99}} or {{x}}" {
+	if got := st.TextRefs("on {{1}} and {{01}}, not {{99}} or {{x}}"); got != "on {{1}} and {{01}}, not {{99}} or {{x}}" {
 		t.Errorf("TextRefs = %q", got)
 	}
 	if got := (*State)(nil).TextRefs("{{1}}"); got != "{{1}}" {
