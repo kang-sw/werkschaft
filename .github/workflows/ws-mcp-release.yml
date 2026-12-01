@@ -225,6 +225,10 @@ jobs:
           }
           go build -trimpath -ldflags $ldflags -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node desktop/scripts/windows-version-info.cjs dist/ws-mcp-windows-amd64.exe "$buildVersion" daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/write-runtime-metadata.py dist/ws-mcp-windows-amd64.exe --version "$buildVersion" --source-commit "$sourceCommit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

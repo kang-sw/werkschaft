@@ -150,16 +150,18 @@ async function mainPage(port) {
 
 function processTable() {
   if (process.platform === 'win32') return [];
-  const out = execFileSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' });
-  return out.split('\n').map((line) => line.match(/^\s*(\d+)\s+(.*)$/)).filter(Boolean)
-    .map(([, pid, command]) => ({ pid: Number(pid), command }));
+  const out = execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' });
+  return out.split('\n').map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
+    .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
 }
 
 const aliveP = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
 async function stopPid(pid, label, report, graceMs = 10000) {
   if (!aliveP(pid)) return;
-  try { process.kill(pid, 'SIGTERM'); } catch {}
+  if (process.platform === 'win32') {
+    try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+  } else { try { process.kill(pid, 'SIGTERM'); } catch {} }
   const deadline = Date.now() + graceMs;
   while (Date.now() < deadline && aliveP(pid)) await pause(100);
   if (aliveP(pid)) {
@@ -171,15 +173,26 @@ async function stopPid(pid, label, report, graceMs = 10000) {
   report.stopped.push({ label, pid, gone: !aliveP(pid) });
 }
 
-async function run(options) {
+async function runApp(options) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-smoke-')));
   const report = { base, ok: false, mode: null, checks: {}, notes: [], stopped: [], leftovers: [] };
   const { exe, args, packaged } = launchCommand(options.app);
   const expectDashboard = packaged || !!options.daemonRoot;
   report.mode = `${packaged ? 'packaged' : 'dev'}${expectDashboard ? '+daemon' : '+no-daemon'}`;
   const env = isolatedEnv(base, options);
-  const verify = updateVerify.runInElectron(exe, updateVerify.appRootFor(exe, packaged), env);
+  const appImage = packaged && exe.endsWith('.AppImage');
+  if (appImage) env.APPIMAGE_EXTRACT_AND_RUN = '1';
+  const verify = updateVerify.runInElectron(exe, appImage ? null : updateVerify.appRootFor(exe, packaged), env);
   report.checks.updateVerify = verify.ok === true;
+  if (packaged) {
+    report.checks.packagedLayout = (!options.bundleType || verify.bundleType === options.bundleType) && verify.appRoot !== desktop;
+    if (appImage) report.checks.appImagePath = verify.appImage === exe && verify.executable !== exe &&
+      verify.appRoot === path.join(path.dirname(verify.executable), 'resources', 'app');
+    else report.checks.packagedLayout = report.checks.packagedLayout &&
+      verify.appRoot === fs.realpathSync(updateVerify.appRootFor(exe, true)) &&
+      !!verify.executable && fs.realpathSync(verify.executable) === fs.realpathSync(exe);
+    report.packaged = { appRoot: verify.appRoot, executable: verify.executable, bundleType: verify.bundleType, appImage: verify.appImage };
+  }
   report.updateVerify = verify.ok === true ? { electron: verify.electron, nativeBlake2b: verify.nativeBlake2b, checks: verify.checks } : verify;
   const userData = userDataOf(env);
   // Exercise cutover over existing profiles, with rollback/data sentinels.
@@ -193,7 +206,7 @@ async function run(options) {
   }
   const logFile = path.join(userData, 'logs', 'shell.log');
   const port = await freePort();
-  const child = spawn(exe, [...args, `--remote-debugging-port=${port}`], { cwd: base, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(exe, [...args, ...(options.noSandbox ? ['--no-sandbox'] : []), `--remote-debugging-port=${port}`], { cwd: base, env, stdio: ['ignore', 'pipe', 'pipe'] });
   report.pid = child.pid;
   let stdout = '', stderr = '', exited = null;
   child.stdout.on('data', (chunk) => { stdout += chunk; });
@@ -244,10 +257,19 @@ async function run(options) {
     const endpoint = path.join(env.WS_CACHE_HOME, 'dashboard', 'endpoint.json');
     let daemonPid = null;
     try { daemonPid = JSON.parse(fs.readFileSync(endpoint, 'utf8')).pid; } catch {}
+    // AppImage extract-and-run may put its child images outside `base`.
+    // Capture descendants while the launcher is alive so cleanup owns them.
+    const rows = processTable(), owned = new Set([child.pid]);
+    let size;
+    do {
+      size = owned.size;
+      for (const row of rows) if (owned.has(row.ppid)) owned.add(row.pid);
+    } while (owned.size !== size);
     await stopPid(child.pid, 'electron', report);
+    for (const pid of [...owned].reverse()) if (pid !== child.pid) await stopPid(pid, 'electron-child', report, 3000);
     if (Number.isInteger(daemonPid) && daemonPid > 0) {
       const row = processTable().find((p) => p.pid === daemonPid);
-      if (row && row.command.includes(base) || row && options.daemonRoot && row.command.includes(path.resolve(options.daemonRoot))) {
+      if (process.platform === 'win32' || row && row.command.includes(base) || row && options.daemonRoot && row.command.includes(path.resolve(options.daemonRoot))) {
         report.daemonPid = daemonPid;
         await stopPid(daemonPid, 'daemon', report, 15000);
       } else if (row) report.notes.push(`endpoint PID ${daemonPid} is not this run's daemon; left alone`);
@@ -271,15 +293,39 @@ async function run(options) {
   return report;
 }
 
+// Exercise published containers, including mounted/extracted resource paths.
+async function run(options, { launch = runApp, command = execFileSync } = {}) {
+  const file = options.app && path.resolve(options.app);
+  if (!file || !/\.(dmg|zip)$/.test(file)) return launch({ ...options,
+    bundleType: options.bundleType || (file && file.endsWith('.AppImage') ? 'appimage' : file && file.includes('.app') ? 'app' : undefined) });
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-artifact-smoke-'));
+  let mounted = false;
+  try {
+    if (file.endsWith('.dmg')) {
+      command('hdiutil', ['verify', file], { stdio: 'inherit' });
+      command('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', work, file], { stdio: 'inherit' });
+      mounted = true;
+      return await launch({ ...options, app: path.join(work, 'Werkschaft.app'), bundleType: 'app' });
+    }
+    await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(file), work, { topLevel: 'Werkschaft' });
+    return await launch({ ...options, app: path.join(work, 'Werkschaft', 'werkschaft-desktop.exe'), bundleType: 'portable' });
+  } finally {
+    if (mounted) command('hdiutil', ['detach', work], { stdio: 'inherit' });
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 if (require.main === module) {
   const { values } = parseArgs({ options: {
     app: { type: 'string' }, 'daemon-root': { type: 'string' }, 'speech-addon': { type: 'string' },
     'expect-feature': { type: 'string', multiple: true }, 'timeout-ms': { type: 'string' }, 'hold-ms': { type: 'string' }, 'keep-temp': { type: 'boolean' },
+    'bundle-type': { type: 'string' }, 'no-sandbox': { type: 'boolean' },
   } });
   run({
     app: values.app, daemonRoot: values['daemon-root'], speechAddon: values['speech-addon'],
     expectFeature: values['expect-feature'] || [], timeoutMs: Number(values['timeout-ms'] || 60000),
     holdMs: Number(values['hold-ms'] || 1500), keepTemp: !!values['keep-temp'],
+    bundleType: values['bundle-type'], noSandbox: !!values['no-sandbox'],
   }).then((report) => {
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;

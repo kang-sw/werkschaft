@@ -287,8 +287,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The Electron shell ships only for macOS and Windows.
-        os: [macos-latest, windows-latest]
+        # Shell contracts run on every shipped desktop OS.
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -330,8 +330,10 @@ jobs:
         run: |
           python -m unittest discover -s scripts -p test_build_slot.py -v
           python scripts/test-evaluation-feed.py -v
+          python ../scripts/test_windows_version_info.py -v
 
       - name: Set up pinned Rust toolchain
+        if: runner.os != 'Linux'
         run: |
           rustup toolchain install 1.95.0 --profile minimal --component clippy
           rustup default 1.95.0
@@ -339,6 +341,7 @@ jobs:
       # The native speech addon (napi-rs): its pure core, the macOS or
       # Windows backend, and the napi layer, compiled and tested per OS.
       - name: Test the native speech addon
+        if: runner.os != 'Linux'
         working-directory: agents-plugin-tool/desktop/native/speech
         run: |
           cargo test --locked

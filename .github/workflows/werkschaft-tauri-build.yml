@@ -1,7 +1,7 @@
 name: Werkschaft Tauri packages
 
 # Packages the Werkschaft Electron shell (macOS arm64 updater archive, Windows
-# x64 NSIS + MSI) and the signed ws-mcp runtime feed. The file, job, artifact
+# x64 NSIS + MSI + portable ZIP, Linux x64 AppImage) and the signed ws-mcp runtime feed. The file, job, artifact
 # and asset names keep their Tauri-era spelling: callers, the release gate, the
 # pages generator, and shipped updaters (werkschaft-tauri-update.json) name them.
 #
@@ -9,7 +9,7 @@ name: Werkschaft Tauri packages
 # leg packs the same assembled wsflow daemon input it bundles into
 # ws-mcp-runtime-<goos>-<goarch>.tar.gz|.zip; combine signs ws-mcp-runtime.json
 # (+ .sig) with the updater key pair, its archive URLs pointing at the v<version>
-# tag release. Publish attaches all four to that release. Stable readers resolve
+# tag release. Publish attaches all three archives and the signed feed. Stable readers resolve
 # releases/latest/download/ws-mcp-runtime.json, which is this stable release.
 # Canary readers resolve the moving `runtime-canary` prerelease, whose manifest
 # and signature every canary publish replaces (never with a lower version).
@@ -62,6 +62,13 @@ jobs:
             runtime: windows-amd64
             runtime_format: zip
             shell: pwsh
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            binary: ws-mcp-linux-amd64
+            runtime: linux-amd64
+            runtime_format: tar.gz
+            shell: bash
     defaults:
       run:
         working-directory: agents-plugin-tool/desktop
@@ -88,6 +95,7 @@ jobs:
         run: sh agents-plugin-tool/scripts/bump-ws-version.sh "$BUMP_CORE"
 
       - name: Set up pinned Rust toolchain
+        if: runner.os != 'Linux'
         run: |
           rustup toolchain install 1.95.0 --profile minimal --target ${{ matrix.target }}
           rustup default 1.95.0
@@ -118,6 +126,23 @@ jobs:
           "WERKSCHAFT_MAKENSIS=$makensis" >> $env:GITHUB_ENV
           "WERKSCHAFT_WIX_BIN=$($candle.DirectoryName)" >> $env:GITHUB_ENV
 
+      # Tool and embedded runtime are independently pinned and checksum-verified.
+      # Primary API evidence: AppImage/appimagetool 1.9.1 README --runtime-file.
+      - name: Provide AppImage tooling and headless launch dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1
+          tool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          runtime="$RUNNER_TEMP/appimage-runtime-x86_64"
+          curl -fL --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$tool"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum -c -
+          curl -fL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$runtime"
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $runtime" | sha256sum -c -
+          chmod +x "$tool" "$runtime"
+          echo "WERKSCHAFT_APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+          echo "WERKSCHAFT_APPIMAGE_RUNTIME=$runtime" >> "$GITHUB_ENV"
+
       - name: Download the native release build's binaries and metadata
         uses: actions/download-artifact@v5
         with:
@@ -136,6 +161,7 @@ jobs:
         run: npm test
 
       - name: Build the native speech addon
+        if: runner.os != 'Linux'
         run: node native/speech/build.cjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
 
       - name: Assemble and validate the wsflow daemon input without executing it
@@ -154,6 +180,7 @@ jobs:
           --output "${{ runner.temp }}/ws-mcp-runtime-${{ matrix.runtime }}.${{ matrix.runtime_format }}"
 
       - name: Build and sign updater artifacts without launching the app
+        if: runner.os != 'Linux'
         env:
           WERKSCHAFT_DAEMON_INPUT: ${{ runner.temp }}/tauri-daemon-input
           WERKSCHAFT_RELEASE_OUTPUT: ${{ runner.temp }}/tauri-output
@@ -166,6 +193,18 @@ jobs:
           node scripts/package.cjs --release
           --speech-addon "native/speech/dist/${{ matrix.platform }}-${{ matrix.arch }}/werkschaft-speech.node"
 
+      - name: Build and sign the AppImage
+        if: runner.os == 'Linux'
+        env:
+          WERKSCHAFT_DAEMON_INPUT: ${{ runner.temp }}/tauri-daemon-input
+          WERKSCHAFT_RELEASE_OUTPUT: ${{ runner.temp }}/tauri-output
+          WERKSCHAFT_EXPECTED_VERSION: ${{ inputs.version }}
+          WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ inputs.updater_public_key }}
+          WERKSCHAFT_EVALUATION: ${{ inputs.dry_run && '1' || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.signing_key }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.signing_password }}
+        run: node scripts/package.cjs --release
+
       - name: Verify the macOS updater archive
         if: runner.os == 'macOS'
         env:
@@ -174,6 +213,41 @@ jobs:
           node scripts/verify-mac-archive.cjs
           "${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.app.tar.gz"
           --version "${{ inputs.version }}" --evaluation ${{ inputs.dry_run && 'true' || 'false' }}
+
+      - name: Launch the mounted DMG app with its bundled daemon
+        if: runner.os == 'macOS'
+        run: >-
+          node scripts/smoke-electron.cjs
+          --app "${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.dmg"
+          --expect-feature speech.v1
+
+      - name: Inspect both Windows VERSIONINFO resources
+        if: runner.os == 'Windows'
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $unpacked = Join-Path $env:RUNNER_TEMP "portable-inspect"
+          Expand-Archive -Path "${{ runner.temp }}/tauri-output/Werkschaft-win32-x64-portable.zip" -DestinationPath $unpacked
+          $files = @((Join-Path $unpacked "Werkschaft/werkschaft-desktop.exe"), (Join-Path $unpacked "Werkschaft/resources/daemon/ws-mcp.exe"))
+          foreach ($file in $files) {
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
+            if ($info.FileVersion -ne $env:RELEASE_VERSION -or $info.ProductVersion -ne $env:RELEASE_VERSION -or $info.ProductName -ne "Werkschaft") { throw "VERSIONINFO mismatch: $file" }
+            $info | Format-List FileName,FileVersion,ProductVersion,ProductName,OriginalFilename
+          }
+
+      - name: Launch the extracted portable app with its bundled daemon
+        if: runner.os == 'Windows'
+        run: >-
+          node scripts/smoke-electron.cjs
+          --app "${{ runner.temp }}/tauri-output/Werkschaft-win32-x64-portable.zip"
+          --expect-feature speech.v1
+
+      - name: Launch the AppImage headlessly with its bundled daemon
+        if: runner.os == 'Linux'
+        run: >-
+          xvfb-run -a node scripts/smoke-electron.cjs
+          --app "${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage" --no-sandbox
 
       - name: Upload verified platform assets
         uses: actions/upload-artifact@v7
@@ -210,13 +284,21 @@ jobs:
           pattern: tauri-*
           path: ${{ runner.temp }}/tauri-platforms
 
-      - name: Verify both platforms and generate the updater feed
+      - name: Verify all three platforms and generate the updater feed
         env:
           RELEASE_VERSION: ${{ inputs.version }}
           WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ inputs.updater_public_key }}
         run: >-
           node agents-plugin-tool/desktop/scripts/release.cjs
           --input "$RUNNER_TEMP/tauri-platforms" --output "$RUNNER_TEMP/tauri-release" --version "$RELEASE_VERSION"
+
+      - name: Independently verify signatures and download checksums
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ inputs.updater_public_key }}
+        run: |
+          node agents-plugin-tool/desktop/scripts/release.cjs --verify --input "$RUNNER_TEMP/tauri-release" --version "$RELEASE_VERSION"
+          (cd "$RUNNER_TEMP/tauri-release" && sha256sum -c Werkschaft-SHA256SUMS)
 
       - name: Upload the combined Electron payload
         uses: actions/upload-artifact@v7
@@ -247,17 +329,20 @@ jobs:
           out="$RUNNER_TEMP/runtime-release"
           channel=stable
           if [[ "$RELEASE_VERSION" == *-canary.* ]]; then channel=canary; fi
-          # The package contract's protocol; generate re-checks both archives against it.
+          # The package contract's protocol; generate re-checks all three archives against it.
           protocol=$(tar -xzOf "$archives/ws-mcp-runtime-darwin-arm64.tar.gz" runtime.json | jq -er '.mcp_protocol')
           set -- --archive "darwin-arm64=$archives/ws-mcp-runtime-darwin-arm64.tar.gz" \
-            --archive "windows-amd64=$archives/ws-mcp-runtime-windows-amd64.zip"
+            --archive "windows-amd64=$archives/ws-mcp-runtime-windows-amd64.zip" \
+            --archive "linux-amd64=$archives/ws-mcp-runtime-linux-amd64.tar.gz"
           manifest=agents-plugin-tool/desktop/scripts/runtime-manifest.cjs
           node "$manifest" generate --version "$RELEASE_VERSION" --channel "$channel" \
             --mcp-protocol "$protocol" --min-shell-api 1 \
             --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/v$RELEASE_VERSION/" \
             --output "$out" "$@"
           node "$manifest" verify --dir "$out" --version "$RELEASE_VERSION" --channel "$channel" "$@"
-          cp "$archives/ws-mcp-runtime-darwin-arm64.tar.gz" "$archives/ws-mcp-runtime-windows-amd64.zip" "$out/"
+          cp "$archives/ws-mcp-runtime-darwin-arm64.tar.gz" "$archives/ws-mcp-runtime-windows-amd64.zip" "$archives/ws-mcp-runtime-linux-amd64.tar.gz" "$out/"
+          (cd "$out" && sha256sum ws-mcp-runtime-*.tar.gz ws-mcp-runtime-*.zip ws-mcp-runtime.json ws-mcp-runtime.json.sig > ws-mcp-runtime-SHA256SUMS)
+          (cd "$out" && sha256sum -c ws-mcp-runtime-SHA256SUMS)
 
       - name: Upload the signed ws-mcp runtime feed
         uses: actions/upload-artifact@v7

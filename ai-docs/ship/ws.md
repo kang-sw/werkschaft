@@ -4,7 +4,7 @@ Ships the `wsflow` plugin package as a cut-point release: a
 `release/<version>` branch cut at the review frontier head carries the version
 bump, `main` fast-forwards to it, and a `v<version>` tag on it triggers the
 `ws-mcp release` GitHub Actions workflow (`.github/workflows/ws-mcp-release.yml`)
-to build cross-platform `ws-mcp` assets plus signed macOS/Windows Tauri packages and
+to build cross-platform `ws-mcp` assets plus signed macOS/Windows/Linux Electron packages and
 publish them to the same GitHub release. `develop` keeps taking merges for the whole release; the release branch is merged back
 into it afterwards, which keeps `main` an ancestor of `develop`.
 
@@ -199,27 +199,38 @@ fetched state.
   validates the plugin release contract, builds release assets
   (`agents-plugin-tool/scripts/build-release-assets.sh`), and runs the Windows
   executable smoke.
-- The `Tauri desktop` jobs reuse `ws-mcp-assets` for macOS arm64 and Windows
-  x64. They assemble wsflow with
-  `agents-plugin-tool/desktop/scripts/assemble-daemon-input.cjs` and run
-  `desktop/scripts/package.cjs --release` without launching the app. The
-  validated daemon metadata sets the app version.
-- The combined `werkschaft-tauri-assets` artifact contains
-  `Werkschaft-darwin-arm64.app.tar.gz`, `Werkschaft-win32-x64-setup.exe`,
-  `Werkschaft-win32-x64.msi`, their three `.sig` files, and
-  `werkschaft-tauri-update.json` for both channels. The combine job verifies
-  hashes, sizes, and signatures before writing the updater feed. Stable tags
-  publish native and Tauri assets together. Exact `vX.Y.Z-canary.N` tags add
-  Tauri assets to the native prerelease. Other tags publish native assets.
+- The `Electron desktop` jobs reuse fresh `ws-mcp-assets` on native macOS
+  arm64, Windows x64 and Linux x64 runners. They assemble wsflow with
+  `agents-plugin-tool/desktop/scripts/assemble-daemon-input.cjs`, validate
+  daemon identity and run `desktop/scripts/package.cjs --release`. Every tag
+  rebuilds the shell with its current daemon, including equal shell revisions.
+- The combined `werkschaft-tauri-assets` artifact contains six payloads:
+  `Werkschaft-darwin-arm64.app.tar.gz`, `Werkschaft-darwin-arm64.dmg`,
+  `Werkschaft-win32-x64-setup.exe`, `Werkschaft-win32-x64.msi`,
+  `Werkschaft-win32-x64-portable.zip`, and `Werkschaft-linux-x64.AppImage`.
+  Their six `.sig` files, `werkschaft-tauri-update.json`, and
+  `Werkschaft-SHA256SUMS` complete the strict 14-file inventory. The checksum
+  file covers the DMG and every other payload, signature and feed.
+- The feed keeps the legacy release version, platform keys and signatures,
+  adding portable/AppImage keys and `shellRevision`. DMG serves first installs;
+  macOS updates retain the `darwin-aarch64` app archive. Matching shell
+  revisions fetch only the independent signed runtime. The companion
+  `ws-mcp-runtime-assets` holds darwin-arm64/windows-amd64/linux-amd64 archives,
+  `ws-mcp-runtime.json`, its signature, and `ws-mcp-runtime-SHA256SUMS`.
+- Native CI launches the published portable ZIP, mounted DMG app and AppImage
+  (xvfb/extract-and-run on Linux), checking bundled daemon startup and retained
+  legacy profiles. It inspects VERSIONINFO in both Windows executables and
+  verifies signatures and checksums before upload/publication.
 - Updater signing uses the configured Tauri keys. Apple Developer ID signing
   and notarization and Windows Authenticode signing remain deferred.
   Gatekeeper or SmartScreen may prompt during native acceptance.
-- Wait for all `Tauri desktop` package, combine and publish jobs. Existing
-  Electron users reinstall Tauri manually from the release page.
+- Wait for all `Electron desktop` package, combine and publish jobs. Existing
+  Tauri and Electron installs update through the retained feed and installer
+  identities; follow the native acceptance checks in the desktop release guide.
 
 ### Desktop dry run before shipping
 
-After the workflow changes are on `develop`, the lead can build both platforms
+After the workflow changes are on `develop`, the lead can build all three platforms
 without publishing. From a checkout of that candidate, use its explicit
 numeric version (or that version with `-canary.N`):
 
@@ -235,7 +246,7 @@ node agents-plugin-tool/desktop/scripts/release.cjs --verify --input tauri-dry-r
 
 Confirm the selected run's head SHA is the intended `develop` commit. The
 native build and Windows executable smoke also run. `tauri_dry_run=true`
-vetoes native and Tauri publication even on a tag. The default development
+vetoes native and Electron publication even on a tag. The default development
 version is rejected. For a canary dry run, pass `version="$core-canary.1"`
 and verify with that same version. Configure the evaluation keys and follow
 [desktop release packaging](../../agents-plugin-tool/desktop/RELEASE.md)
@@ -315,8 +326,9 @@ independent of the release.
 ## Post-ship
 
 - **Automatically** watch the `ws-mcp release` workflow run for `v<version>` to
-  green (native build/publish, windows-smoke, both Tauri desktop builds, and combined
-  Tauri asset verification/publish). This is an
+  green (native build/publish, windows-smoke, all three Electron desktop
+  builds and launch checks, and combined desktop/runtime asset
+  verification/publish). This is an
   unprompted post-ship step: attach to the run without asking the user for
   approval, and report only the terminal result — green, or the failure with
   its failing job/step. Monitoring is read-only and pushes nothing, so it never
@@ -346,9 +358,9 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
 - **`artifact` mode** (`mode=artifact`, default):
   - Runs on `develop` (or any dispatched branch) and builds `ws-mcp-assets`
     (all 6 native binaries, `.metadata.json`, and `SHA256SUMS`) plus
-    `werkschaft-tauri-assets` (macOS arm64 + Windows x64 installers, `.sig`
-    files, and `werkschaft-tauri-update.json`) as GitHub Actions workflow
-    artifacts without creating a GitHub Release or mutating `develop`/`main`.
+    `werkschaft-tauri-assets` (the 14-file desktop inventory above) and
+    `ws-mcp-runtime-assets` (three runtime archives, signed feed and checksums)
+    as GitHub Actions workflow artifacts without creating a GitHub Release or mutating `develop`/`main`.
   - Skips `ws-mcp-ci.yml` and review-watermark gates by default (pass
     `-f run_ci=true` and optionally `-f long_tests=true` to include CI).
   - Uses `<current-core>-canary.0` from `agents-plugin-wsflow/runtime.json` without
@@ -391,12 +403,13 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
     and `werkschaft-tauri-update.json` all agree on `<next-patch-core>-canary.<N>`.
   - Signs with production `TAURI_SIGNING_PRIVATE_KEY` and
     `WERKSCHAFT_UPDATER_PUBLIC_KEY` (`WERKSCHAFT_EVALUATION` unset), verifies
-    `SHA256SUMS` and `release.cjs --verify`, and publishes an **atomic
+    `SHA256SUMS`, `Werkschaft-SHA256SUMS`, the signed three-platform runtime
+    feed, and `release.cjs --verify`, and publishes an **atomic
     draft-then-undraft** prerelease targeting `GITHUB_SHA` (`gh release create
-    --draft --prerelease --latest=false` with all native + Tauri assets ->
+    --draft --prerelease --latest=false` with all native, desktop and runtime assets ->
     verify every asset is `uploaded` -> `gh release edit --draft=false
     --prerelease --latest=false`, cleaning up the draft on failure), so the
-    in-app canary updater (`feed.rs`) never observes a half-uploaded release.
+    in-app canary updater (`electron/update-feed.cjs`) never observes a half-uploaded release.
 
 Before dispatching `prerelease` mode, grade the payload under
 `ai-docs/manuals/release-compatibility.md` (T4 cannot ship; a T3 change must not
@@ -415,7 +428,8 @@ gh run watch <run-id> --exit-status
 Verify a downloaded `prerelease` payload locally with the production public key:
 
 ```sh
-mkdir -p tauri-canary && gh release download "v<core>-canary.<N>" -D tauri-canary
+mkdir -p tauri-canary
+gh release download "v<core>-canary.<N>" -p 'Werkschaft-*' -p werkschaft-tauri-update.json -D tauri-canary
 export WERKSCHAFT_UPDATER_PUBLIC_KEY="$(gh variable get WERKSCHAFT_UPDATER_PUBLIC_KEY --repo kang-sw/werkschaft --json value --jq .value)"
 node agents-plugin-tool/desktop/scripts/release.cjs --verify --input tauri-canary --version "<core>-canary.<N>"
 ```
@@ -453,6 +467,6 @@ tag-driven path remains intact:
    for green Linux and Windows legs.
 4. Refresh remote tags, pick the lowest unclaimed `v<core>-canary.N` tag, and
    push only the tag (`ws-mcp-release.yml` creates the `--prerelease
-   --latest=false` release and uploads native + Tauri assets).
+   --latest=false` release and uploads native, desktop and runtime assets).
 5. Clean up the ephemeral worktree and branch after verification; never merge
    the canary-only bump into `develop` and never promote `main`.

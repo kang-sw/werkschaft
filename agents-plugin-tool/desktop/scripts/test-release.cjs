@@ -68,6 +68,18 @@ test('combines and independently verifies the complete stable release with Tauri
     signature, sha256: createHash('sha256').update('test').digest('hex'), size: 4,
   });
   assert.equal(fs.readdirSync(output).length, 14);
+  assert.equal(Object.values(feed.platforms).some(entry => entry.url.endsWith('.dmg')), false);
+  const checksums = path.join(output, 'Werkschaft-SHA256SUMS');
+  const recordedChecksums = fs.readFileSync(checksums, 'utf8');
+  assert.match(recordedChecksums, /  Werkschaft-darwin-arm64\.dmg\n/);
+  assert.match(recordedChecksums, /  Werkschaft-darwin-arm64\.dmg\.sig\n/);
+  fs.appendFileSync(checksums, 'tampered\n');
+  await assert.rejects(verifyRelease(output, version, key), /checksums differ/);
+  fs.writeFileSync(checksums, recordedChecksums);
+  const dmg = path.join(output, 'Werkschaft-darwin-arm64.dmg');
+  fs.writeFileSync(dmg, 'tampered');
+  await assert.rejects(verifyRelease(output, version, key), /verify/);
+  fs.writeFileSync(dmg, 'test');
   const platformFile = path.join(root, 'tauri-win32-x64', 'platform.json');
   const platformBytes = fs.readFileSync(platformFile);
   const different = JSON.parse(platformBytes);
@@ -92,7 +104,7 @@ test('combines and independently verifies the complete stable release with Tauri
   assert.equal(fs.existsSync(invalid), false);
 });
 
-test('combines signed canary payloads with the same Tauri-only artifact contract', async t => {
+test('combines signed canary payloads with the legacy-compatible artifact contract', async t => {
   const { generateKeyPairSync, sign } = require('node:crypto');
   const { publicKey: pub, privateKey } = generateKeyPairSync('ed25519');
   const key = { id: Buffer.alloc(8, 1), key: pub };

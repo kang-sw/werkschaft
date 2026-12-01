@@ -14,7 +14,7 @@ const desktop = path.resolve(__dirname, '..');
 // the scripts it loads (release-signature, daemon-stage, daemon-selection).
 const APP_DIRS = ['electron', 'ui', 'icons'];
 
-// What detectBundleType accepts: macOS `.app` -> `app`, Windows -> `nsis`/`msi`.
+// Bundle markers shared with detectBundleType and format-specific updaters.
 const BUNDLE_TYPES = Object.freeze({ app: 'app', nsis: 'nsis', msi: 'msi', portable: 'portable', appimage: 'appimage' });
 const BUNDLE_TYPE_FILE = 'bundle-type';
 const SPEECH_ADDON_FILE = 'werkschaft-speech.node';
@@ -116,7 +116,7 @@ function stageSpeechAddon(resources, addon) {
   return target;
 }
 
-// darwin: a thin arm64 Mach-O; win32: an x64 PE image.
+// Native release architectures: arm64 Mach-O, x64 PE32+, x64 ELF64.
 function checkArchitecture(binary, platform) {
   const bytes = fs.readFileSync(binary);
   if (platform === 'darwin') {

@@ -1,7 +1,7 @@
 'use strict';
 // Werkschaft Electron packages and signed release bundles.
 //
-//   node scripts/package.cjs [--electron-dist DIR] [--speech-addon FILE] [--bundles nsis,msi]
+//   node scripts/package.cjs [--electron-dist DIR] [--speech-addon FILE] [--bundles nsis,msi,portable]
 //     Local package for this host under target/electron-<platform>-<arch>/.
 //   node scripts/package.cjs --release [--electron-dist DIR] [--speech-addon FILE]
 //     Signed updater assets plus platform.json in WERKSCHAFT_RELEASE_OUTPUT,

@@ -28,7 +28,15 @@ test('DMG builds from signed app, verifies mounted bundle and always detaches on
   const volume = path.join(work, 'volume');
   fs.mkdirSync(bundle); fs.mkdirSync(volume);
   fs.mkdirSync(path.join(volume, 'Werkschaft.app'));
-  fs.symlinkSync('/Applications', path.join(volume, 'Applications'));
+  fs.writeFileSync(path.join(volume, 'Applications'), 'fixture link');
+  t.mock.method(fs, 'symlinkSync', (target, link) => {
+    assert.equal(target, '/Applications');
+    fs.writeFileSync(link, 'fixture link');
+  });
+  t.mock.method(fs, 'readlinkSync', link => {
+    assert.equal(link, path.join(volume, 'Applications'));
+    return '/Applications';
+  });
   const calls = [], output = path.join(work, 'Werkschaft-darwin-arm64.dmg');
   const run = (exe, args) => {
     calls.push([exe, ...args]);

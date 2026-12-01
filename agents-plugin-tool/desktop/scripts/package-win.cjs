@@ -6,8 +6,8 @@
 // built from that one tree:
 //   NSIS  installer/bridge.nsi   -> Werkschaft-win32-x64-setup.exe (bundle-type nsis)
 //   MSI   installer/werkschaft.wxs -> Werkschaft-win32-x64.msi     (bundle-type msi)
-// makensis (NSIS 3) and WiX 3 candle/light come from the runner; nothing here
-// needs an npm dependency.
+// makensis (NSIS 3) and WiX 3 candle/light come from the runner. The pinned
+// build-only resedit dependency updates VERSIONINFO before packaging.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');

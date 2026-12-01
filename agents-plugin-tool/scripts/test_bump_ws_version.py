@@ -54,7 +54,7 @@ class BumpVersionTest(unittest.TestCase):
             # version bumps change the authority, not those script literals.
             build = fixture / "agents-plugin-tool/scripts/build-release-assets.sh"
             prefix = build.read_text().split("source_commit=", 1)[0]
-            build.write_text(prefix + "printf '%s\\n' \"$version\"\n")
+            build.write_text(prefix + "printf '%s\\n' \"$version\"\n", encoding="utf-8", newline="\n")
             selected = subprocess.run(["sh", build], capture_output=True, text=True, check=True)
             self.assertEqual(selected.stdout.strip(), "9.8.7-dev")
             workflow = (fixture / ".github/workflows/ws-mcp-release.yml").read_text()

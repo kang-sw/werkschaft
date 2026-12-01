@@ -4,7 +4,7 @@ name: ws canary
 # ephemeral release branch, or pushing tags manually).
 #
 # - artifact mode: builds ws-mcp-assets (all 6 targets) + werkschaft-tauri-assets
-#   (macOS arm64 + Windows x64) as GitHub Actions workflow artifacts using the
+#   (macOS arm64 + Windows x64 + Linux x64) as GitHub Actions workflow artifacts using the
 #   checkout's runtime core (<core>-canary.0). Defaults to evaluation signing
 #   (WERKSCHAFT_EVALUATION=1) and skips ws-mcp-ci.yml unless run_ci=true.
 #   Production signing in artifact mode is allowed only on refs/heads/develop.
@@ -17,7 +17,7 @@ name: ws canary
 #   production signing, then points the moving runtime-canary prerelease (the
 #   `ws-mcp runtime fetch --channel canary` feed) at it.
 # Both modes also build ws-mcp-runtime-assets: the signed ws-mcp-runtime.json
-# (+ .sig) and its darwin-arm64/windows-amd64 runtime archives.
+# (+ .sig) and its darwin-arm64/windows-amd64/linux-amd64 runtime archives.
 on:
   workflow_dispatch:
     inputs:
@@ -298,6 +298,10 @@ jobs:
           }
           go build -trimpath -ldflags $ldflags -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node desktop/scripts/windows-version-info.cjs dist/ws-mcp-windows-amd64.exe "$($env:BUILD_VERSION)" daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/write-runtime-metadata.py dist/ws-mcp-windows-amd64.exe --version "$($env:BUILD_VERSION)" --source-commit "$sourceCommit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -375,7 +379,9 @@ jobs:
           node agents-plugin-tool/desktop/scripts/runtime-manifest.cjs verify \
             --dir "$runtime" --version "$CANARY_VERSION" --channel canary \
             --archive "darwin-arm64=$runtime/ws-mcp-runtime-darwin-arm64.tar.gz" \
-            --archive "windows-amd64=$runtime/ws-mcp-runtime-windows-amd64.zip"
+            --archive "windows-amd64=$runtime/ws-mcp-runtime-windows-amd64.zip" \
+            --archive "linux-amd64=$runtime/ws-mcp-runtime-linux-amd64.tar.gz"
+          (cd "$runtime" && sha256sum -c ws-mcp-runtime-SHA256SUMS)
 
       - name: Publish atomic draft-then-undraft prerelease
         env:
@@ -394,8 +400,8 @@ jobs:
           fi
           shopt -s nullglob
           files=( "$RUNNER_TEMP/ws-mcp-assets/"* "$RUNNER_TEMP/tauri-release/"* "$RUNNER_TEMP/runtime-release/"* )
-          if [ "${#files[@]}" -lt 24 ]; then
-            echo "::error::Expected at least 24 release assets, found ${#files[@]}."
+          if [ "${#files[@]}" -ne 33 ]; then
+            echo "::error::Expected exactly 33 release assets, found ${#files[@]}."
             exit 1
           fi
           published=0
