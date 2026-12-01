@@ -329,7 +329,9 @@ async function until(fn, what, ms = 10000) {
     const restored = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await restored.locator('#ctabs [data-ctab-add-term]').waitFor();
     await until(() => restored.evaluate(() => !localStorage.getItem('ws.dashboard.cterm.livesession')), 'stale storage pruned');
-    assert.equal(await restored.locator('.d-ctab-term, .bcard[data-kind="terminal"]').count(), 0);
+    // Card restoration can finish after the first list request began; its
+    // birth guard leaves pruning to the next reconciliation. Await the UI too.
+    await until(async () => await restored.locator('.d-ctab-term, .bcard[data-kind="terminal"]').count() === 0, 'stale terminal views pruned');
     assert.equal(errors.length, 0, 'unexpected pageerrors: ' + errors.join('; '));
   } finally {
     await browser.close();
