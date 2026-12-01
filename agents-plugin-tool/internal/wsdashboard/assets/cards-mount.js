@@ -204,7 +204,7 @@
     }
     maxed = null;
     if (scrim) scrim.hidden = true;
-    ["data-board-max", "data-bdrag", "data-gal-away", "data-pincol", "data-gal"].forEach(function (k) { doc.documentElement.removeAttribute(k); });
+    ["data-board-max", "data-bdrag", "data-gal-away"].forEach(function (k) { doc.documentElement.removeAttribute(k); });
     ["data-fpane-max", "data-files-docked", "data-explorer-max"].forEach(function (k) { doc.body.removeAttribute(k); });
     var old = cards; cards = [];
     old.forEach(function (c) {
@@ -232,9 +232,16 @@
     stateFilter = "all"; toolbarFitSeq++;
     toolbarFit.probing = toolbarFit.pending = toolbarFit.pendingForce = false;
     toolbarFit.width = 0; toolbarFit.actsWidth = 0; toolbarFit.contentSig = "";
-    board.inert = true; galEl.inert = true; galEl.hidden = true;
+    board.inert = true; galEl.inert = true;
+    galEl.setAttribute("data-session-hold", "");
     // The next mount applies its saved width before measuring. Keep the old
     // layout during the fragment read rather than resizing it twice.
+  }
+
+  function releaseSessionHold() {
+    if (!galEl || !galEl.hasAttribute("data-session-hold")) return;
+    galEl.removeAttribute("data-session-hold");
+    galEl.inert = false;
   }
 
   window.WsCards = {
@@ -268,7 +275,6 @@
         buildGalleryEl(o.host || doc.body);
         if (o.split) splitHandle(o.split);
       } else {
-        galEl.inert = false;
         stateFilter = o.load(o.key + ".state-filter");
         if (filterValues.indexOf(stateFilter) < 0) stateFilter = "all";
       }
@@ -289,6 +295,7 @@
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
       persist();
+      releaseSessionHold();
       if (!first) { fetchMissing(); return; }
       [board, galEl].forEach(function (box) {
         box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
@@ -339,6 +346,7 @@
       fetchMissing();
     },
     unmount: unmount,
+    releaseSessionHold: releaseSessionHold,
     bound: function () { return !!opt; },
     // open adds a card of a registered kind at the head of the unpinned
     // flow; data is the kind's record. at, when given, is the card's open

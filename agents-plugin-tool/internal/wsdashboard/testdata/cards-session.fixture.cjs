@@ -12,7 +12,12 @@ function mount(key) {
     host: page.dbody, key: key,
     load: function (k) { return store[k] || null; },
     save: function (k, v) { if (v === null) delete store[k]; else store[k] = v; },
-    mode: function () { return { width: page.width, tabs: false }; }, split: page.split,
+    mode: function () { return { width: page.width, tabs: page.tabs }; }, split: page.split,
+    layout: function (s) {
+      page.doc.documentElement.setAttribute("data-gal", s.column ? "col" : "narrow");
+      if (s.column) page.doc.documentElement.setAttribute("data-pincol", "");
+      else page.doc.documentElement.removeAttribute("data-pincol");
+    },
     closed: function (from, done) { oldDone = done; }
   });
 }
@@ -32,7 +37,13 @@ splitEdge.releasePointerCapture = function (id) { released.push(id); };
 page.gridCols = "840px 1036px";
 splitEdge.fire("pointerdown", pointer(1000));
 check("splitter is held before swap", splitEdge.classList.contains("drag"), true);
+var root = page.doc.documentElement;
+var slot = [gallery.hidden, root.getAttribute("data-gal"), root.hasAttribute("data-pincol"), root.style.getPropertyValue("--bgal-eff-w")];
 W.unmount();
+check("unmount holds the visible outer slot and width", [gallery.hidden, root.getAttribute("data-gal"), root.hasAttribute("data-pincol"), root.style.getPropertyValue("--bgal-eff-w")], slot);
+check("retained shell conceals chrome and is inert", [gallery.hasAttribute("data-session-hold"), gallery.inert], [true, true]);
+W.unmount();
+check("repeated unmount keeps the hold", gallery.hasAttribute("data-session-hold"), true);
 check("unmount cancels capture and active splitter", [released, splitEdge.classList.contains("drag")], [[7], false]);
 splitEdge.fire("pointerdown", pointer(1000));
 check("unbound splitter cannot start", splitEdge.classList.contains("drag"), false);
@@ -44,6 +55,7 @@ a.save(); a.pin(true); a.bump(); a.close();
 check("late old card actions cannot save", store.A, aRecord);
 page.board.innerHTML = ""; mount("B");
 check("empty B restores no cards", W.list().length, 0);
+check("empty B releases hold and keeps always-open column", [gallery.hasAttribute("data-session-hold"), gallery.inert, gallery.hidden, root.getAttribute("data-gal"), root.hasAttribute("data-pincol")], [false, false, false, "col", true]);
 var emptyB = store.B;
 splitEdge.fire("pointermove", pointer(1100)); splitEdge.fire("pointerup", pointer(1100));
 check("old splitter cannot change B width or storage", [page.doc.documentElement.style.getPropertyValue("--convow"), store.B], ["", emptyB]);
@@ -57,6 +69,16 @@ for (var key of ["A", "B", "A"]) {
   check("persistent toolbar/gallery after " + key, [W.toolbar() === toolbar, W.gallery() === gallery], [true, true]);
 }
 check("both exact records survive round trips", [store.A, store.B], [aRecord, bRecord]);
+// Viewport/mode changes reconcile on mount, including a tabs layout at wide width.
+for (var mode of [{ width: 1000, tabs: false }, { width: 2560, tabs: true }, { width: 2560, tabs: false }]) {
+  W.unmount(); page.width = mode.width; page.tabs = mode.tabs;
+  page.win.listeners.resize.forEach(function (f) { f(); });
+  check("unbound resize keeps old layout", gallery.hasAttribute("data-session-hold"), true);
+  page.board.innerHTML = ""; mount("A");
+  check("incoming mode reconciles and releases", [root.getAttribute("data-gal"), root.hasAttribute("data-pincol"), gallery.hidden, gallery.inert, gallery.hasAttribute("data-session-hold")], [mode.width < 1600 || mode.tabs ? "narrow" : "col", mode.width >= 1600 && !mode.tabs, false, false, false]);
+}
+W.unmount(); W.releaseSessionHold(); W.releaseSessionHold();
+check("fallback release is idempotent without remounting or saving", [gallery.hasAttribute("data-session-hold"), gallery.inert, W.bound(), store.A, store.B], [false, false, false, aRecord, bRecord]);
 // An old closed-topic read must never adopt into a new session's topic map.
 W.unmount(); page.board.innerHTML = "";
 store.C = JSON.stringify({ cards: [], topics: [{ n: "late", p: 1 }], gallery: { pages: [] } });

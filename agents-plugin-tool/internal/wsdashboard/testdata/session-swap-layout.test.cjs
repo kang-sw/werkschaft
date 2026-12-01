@@ -327,10 +327,11 @@ function swapWorld() {
     WsShell: { src: m => m.path }, history: { state: {}, replaceState() {} },
     location: { replace: src => fallbacks.push(src), reload: () => fallbacks.push('reload') },
     fetch(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
-    saveDraft: () => null, resetSession() { epoch++; events.push('spinner', 'companion-reset'); },
+    saveDraft: () => null, resetSession() { epoch++; c.held = true; events.push('spinner', 'companion-reset'); },
+    WsCards: { releaseSessionHold() { c.held = false; events.push('gallery-release'); } },
     sessionCurrent() { const current = epoch; return () => current === epoch; }, sessionAbort: () => null,
     agClearLoading() { events.push('unlock'); }, shPost: (type, msg) => messages.push({ type, ...msg }),
-    applySwap(a) { events.push('apply:' + a.boot.rid); }, swapShown() { events.push('shown'); },
+    applySwap(a) { c.WsCards.releaseSessionHold(); events.push('apply:' + a.boot.rid); }, swapShown() { events.push('shown'); },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8'), c);
   for (const name of ['swapCapable', 'prepareCancelLeave', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
@@ -348,23 +349,27 @@ test('superseded responses never apply or unlock the current swap; loading and c
   w.reply(0, 'first'); await w.settle();
   assert.deepEqual(w.messages, []);
   assert.equal(w.c.swapping, true);
+  assert.equal(w.c.held, true, 'a superseded response cannot release the newer hold');
   assert.ok(!w.events.includes('unlock'));
   w.reply(1, 'second'); await w.settle();
   assert.deepEqual(w.messages.map(m => [m.ok, m.rid]), [[true, 'second']]);
   assert.ok(w.events.includes('apply:second'));
   assert.ok(!w.events.includes('apply:first'));
   assert.equal(w.c.swapping, false);
+  assert.equal(w.c.held, false, 'incoming mount releases the hold');
 });
 
 test('HTTP/invalid-fragment/apply errors unlock and fall back; cancellation reloads and ignores a late response', async () => {
-  for (const failure of ['HTTP', 'fragment', 'apply']) {
+  for (const failure of ['HTTP', 'fragment', 'apply', 'abort']) {
     const w = swapWorld();
     if (failure === 'apply') w.c.applySwap = () => { throw new Error('boot'); };
     w.swap('next'); await w.settle();
-    if (failure === 'HTTP') w.requests[0].resolve({ ok: false, status: 500 });
+    if (failure === 'abort') w.requests[0].reject(new Error('AbortError'));
+    else if (failure === 'HTTP') w.requests[0].resolve({ ok: false, status: 500 });
     else w.reply(0, failure === 'fragment' ? 'wrong' : 'next');
     await w.settle();
     assert.equal(w.c.swapping, false, failure);
+    assert.equal(w.c.held, false, failure + ' releases gallery hold before fallback');
     assert.ok(w.events.includes('unlock'), failure);
     assert.deepEqual(w.fallbacks, ['/s/next']);
     assert.deepEqual(w.messages.map(m => m.ok), [false]);
@@ -373,8 +378,31 @@ test('HTTP/invalid-fragment/apply errors unlock and fall back; cancellation relo
   w.c.swapSession({ rid: '' });
   w.reply(0, 'next'); await w.settle();
   assert.deepEqual(w.fallbacks, ['reload']);
+  assert.equal(w.c.held, false, 'empty-RID cancellation releases gallery hold');
   assert.deepEqual(w.messages, []);
   assert.ok(w.events.includes('unlock'));
+});
+
+test('an invalidated session releases the hold; a stale pending leave retains the newer hold', async () => {
+  const w = swapWorld();
+  w.swap('next'); await w.settle();
+  w.c.resetSession(); // Invalidate the session without superseding swapGen.
+  w.reply(0, 'next'); await w.settle();
+  assert.equal(w.c.held, false);
+  assert.equal(w.c.swapping, false);
+  assert.deepEqual(w.fallbacks, []);
+
+  const next = swapWorld();
+  next.swap('first'); await next.settle();
+  let done;
+  next.c.waitForCancelLeave = () => new Promise(resolve => { done = resolve; });
+  next.c.swapSession({ rid: '' });
+  next.swap('second'); await next.settle();
+  done(); await next.settle();
+  assert.equal(next.c.held, true, 'the older cancellation cannot reveal the current shell');
+  assert.deepEqual(next.fallbacks, []);
+  next.reply(1, 'second'); await next.settle();
+  assert.equal(next.c.held, false);
 });
 
 test('boot exceptions release both the pane write guard and swap mode', () => {

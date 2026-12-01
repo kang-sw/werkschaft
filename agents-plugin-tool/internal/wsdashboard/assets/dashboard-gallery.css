@@ -44,6 +44,8 @@
 .dash.board { --pbw: 900px; }
 .bgal { display: none; }
 :root[data-gal] .bgal:not([hidden]) { display: flex; gap: 6px; min-width: 0; min-height: 0; }
+/* A warm reset disposes session content while retaining the outer grid slot. */
+#bgal[data-session-hold] > * { visibility: hidden; pointer-events: none; }
 .bgal > .bp-edge { display: none; }
 .gal-rail { flex: none; width: 34px; display: flex; flex-direction: column; align-items: center; border-radius: var(--wb-radius); background: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card)); box-shadow: var(--wb-shadow); cursor: ns-resize; touch-action: none; -webkit-user-select: none; user-select: none; }
 .gal-rail[hidden] { display: none; }
