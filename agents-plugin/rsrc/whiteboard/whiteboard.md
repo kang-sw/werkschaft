@@ -98,7 +98,7 @@ it.
     <wb:option>Parser first</wb:option>
     <wb:option>Both at once</wb:option>
     <wb:recommend>a: smaller review</wb:recommend>
-    <wb:link>supersedes {{12}}</wb:link>
+    <wb:link>supersedes <ws:wref q="12"/></wb:link>
   </wb:add>
 </wb:topic>
 <wb:answer ids="14 15" value="ok">14,15=ok</wb:answer>
@@ -176,7 +176,20 @@ it.
 - Titles take inline Markdown; options, `wb:why`, and `wb:recommend` take
   block Markdown, including a `mermaid` fence. Text like `Vec<T>` outside
   backticks vanishes as an unknown HTML tag.
-- `{{12}}` cites item `(12)`; `{{p3}}` cites panel `p3`.
+- In board content and lead replies, use `<ws:wref>` to cite an item, panel,
+  topic, or entry. Self-closing references show canonical labels:
+  `<ws:wref q="12"/>` → `(12)`, `<ws:wref p="3"/>` → `p3`,
+  `<ws:wref topic="rollout"/>` → the topic's current title, and
+  `<ws:wref e="12"/>` → `e12`. `p="p3"` and `e="e12"` also work;
+  `q` takes decimal digits only. Target values trim surrounding whitespace.
+  Paired references use a custom text label:
+  `<ws:wref p="3">the rollout plan</ws:wref>`.
+- Use exactly one nonempty target attribute. Invalid attributes and unknown
+  or deleted targets render muted text without navigation and do not reject
+  the write: the paired label, otherwise the textual target label, or
+  `reference` when no target is supplied.
+- References inside code spans, fenced or indented code, escaped examples,
+  and literal HTML `code`/`pre` elements stay literal.
 - `wb:log`: inline Markdown only, one line, written when the work's state
   changes.
 

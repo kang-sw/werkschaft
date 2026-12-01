@@ -146,3 +146,24 @@ test("an unknown or unavailable section falls back to workflow and fixes the URL
   assert.equal(bare.win.testSelection.section, "workflow");
   assert.deepEqual(bare.messages, []);
 });
+
+test("supervisor shortcut opens Tier Routing with search and filters cleared", () => {
+  const source = read("dashboard-settings.js");
+  const action = source.match(/  function showTierRouting\(\) \{([\s\S]*?)\n  \}/);
+  assert.ok(action);
+  const pressed = [], sections = [];
+  const state = {
+    search: {value: "supervisor"}, filter: "overridden",
+    view: {querySelector: () => ({querySelectorAll: () => [0, 1, 2].map(i => ({
+      setAttribute: (key, value) => pressed.push([i, key, value])
+    }))})},
+    selectSection: section => sections.push(section)
+  };
+  vm.runInNewContext(action[1], state);
+  assert.equal(state.search.value, "");
+  assert.equal(state.filter, "all");
+  assert.deepEqual(sections, ["tier_routing"]);
+  assert.deepEqual(pressed.map(item => item[2]), ["true", "false", "false"]);
+  assert.match(source, /key === "agent.worker_supervisor"/);
+  assert.match(source, /accountLink\("js.settings.supervisor.tier_routing", showTierRouting\)/);
+});

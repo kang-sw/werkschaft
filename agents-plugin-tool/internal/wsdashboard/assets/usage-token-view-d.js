@@ -252,6 +252,11 @@
           if (!row.cells) {
             addValues(row.node);
             row.share = row.node.appendChild(el("td"));
+            row.shareText = row.share.appendChild(el("span"));
+            if (harness) {
+              var meter = row.share.appendChild(el("div", "up-tv-d-share"));
+              row.shareFill = meter.appendChild(el("i"));
+            }
             row.hit = row.node.appendChild(el("td"));
             row.cells = Array.from(row.node.children).slice(1, columns.length + 2);
           }
@@ -262,13 +267,10 @@
           });
           patchCoverage(row.cells[columns.length], subtotal);
           var share = shareOf(subtotal);
-          patchText(row.share, tmPercent(share, 1));
+          patchText(row.shareText, tmPercent(share, 1));
           if (harness) {
-            var meter = el("div", "up-tv-d-share");
-            var fill = meter.appendChild(el("i"));
-            fill.style.width = share + "%";
-            fill.style.background = def.color;
-            row.share.appendChild(meter);
+            if (row.shareFill.style.width !== share + "%") row.shareFill.style.width = share + "%";
+            if (row.shareFill.style.background !== def.color) row.shareFill.style.background = def.color;
           }
           patchText(row.hit, tmPercent(tmCacheHitPercent(subtotal), 1));
         }

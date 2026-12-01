@@ -90,3 +90,125 @@ func mustRegions(t *testing.T, v SessionView) regionSet {
 	}
 	return set
 }
+
+func TestWhiteboardFoldLiveRepliesAndSilentWake(t *testing.T) {
+	for _, wake := range []bool{false, true} {
+		t.Run(map[bool]string{false: "tools", true: "wake-mail"}[wake], func(t *testing.T) {
+			ring := []wslive.RingRecord{
+				ringRecord(1, wslive.RingEntry{Kind: wslive.RingReply, Text: "Previous final"}),
+				ringRecord(2, wslive.RingEntry{Kind: wslive.RingTurn, Reason: "completed"}),
+			}
+			if wake {
+				ring = append(ring, ringRecord(3, wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Text: "background wake"}))
+			} else {
+				ring = append(ring, ringRecord(3, wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Calls: 1}}))
+			}
+			render := func() regionSet {
+				v := buildSessionView(pageInputs{
+					Session: liveSession("self", "/proj", testNow),
+					Snapshot: liveSnap(testNow, wslive.Lead{
+						Activity: wslive.Activity{Phase: wslive.PhaseTool}, TurnStartedAt: testNow.UnixMilli(),
+					}),
+					Ring: ring, Now: testNow,
+				})
+				return mustRegions(t, v)
+			}
+			silent := render()
+			entries, live := string(silent[regionEntries].HTML), string(silent[regionConvLive].HTML)
+			if !strings.Contains(entries, `data-entry="`+ring[2].Name+`" data-turn-live-absorbed="1"`) {
+				t.Fatalf("silent wake/tools must be absorbed:\n%s", entries)
+			}
+			if !strings.Contains(live, "d-turn-live") || strings.Contains(live, "streaming") || strings.Contains(live, "permwait") {
+				t.Fatalf("silent live result must have only its tools/mail header:\n%s", live)
+			}
+			ring = append(ring,
+				ringRecord(4, wslive.RingEntry{Kind: wslive.RingReply, Text: `Intermediate
+<ws:split/>
+More prose`}),
+				ringRecord(5, dashboardEffect("mid-turn update")),
+			)
+			active := render()
+			live = string(active[regionConvLive].HTML)
+			if !strings.Contains(live, `data-replies="`+ring[3].Name+`"`) {
+				t.Fatalf("live summary must name persisted intermediate replies only:\n%s", live)
+			}
+			if !strings.Contains(string(active[regionEntries].HTML), `class="reply-batch" data-entry="`+ring[3].Name+`"`) {
+				t.Fatal("split reply must retain its atomic keyed batch outside the live region")
+			}
+			ring = append(ring,
+				ringRecord(6, wslive.RingEntry{Kind: wslive.RingReply, Text: "Final answer"}),
+				ringRecord(7, wslive.RingEntry{Kind: wslive.RingTurn, Done: 1, Reason: "completed"}),
+			)
+			closed := renderIdleHistory(t, ring, "en")
+			entries = string(closed[regionEntries].HTML)
+			if !strings.Contains(entries, `data-replies="`+ring[3].Name+` `+ring[5].Name+`"`) {
+				t.Fatalf("completed owner must acquire both replies in stream order:\n%s", entries)
+			}
+			if strings.Contains(string(closed[regionConvLive].HTML), "d-turn-live") {
+				t.Fatal("completed turn retained a live summary")
+			}
+		})
+	}
+}
+
+func TestWhiteboardFoldCompletedReplyOrderingAroundBoardUpdates(t *testing.T) {
+	for _, trailingReply := range []bool{false, true} {
+		t.Run(map[bool]string{false: "board-is-tail", true: "reply-after-board"}[trailingReply], func(t *testing.T) {
+			ring := []wslive.RingRecord{
+				ringRecord(1, wslive.RingEntry{Kind: wslive.RingReply, Text: "Intermediate"}),
+				ringRecord(2, wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Calls: 1}}),
+				ringRecord(3, dashboardEffect("board update")),
+			}
+			keys := ring[0].Name
+			if trailingReply {
+				ring = append(ring, ringRecord(4, wslive.RingEntry{Kind: wslive.RingReply, Text: "Final"}))
+				keys += " " + ring[3].Name
+			}
+			ring = append(ring, ringRecord(5, wslive.RingEntry{Kind: wslive.RingTurn, Done: 1}))
+			entries := string(renderIdleHistory(t, ring, "en")[regionEntries].HTML)
+			if !strings.Contains(entries, `data-replies="`+keys+`"`) {
+				t.Fatalf("completed summary reply ownership is incomplete:\n%s", entries)
+			}
+			if !strings.Contains(entries, "data-conv-turn-folded-count") {
+				t.Fatal("missing client-populated count for actually folded replies")
+			}
+			first, board := strings.Index(entries, ">Intermediate<"), strings.Index(entries, `class="wbeffects wbupdate"`)
+			if first < 0 || board <= first {
+				t.Fatal("board update must remain after intermediate prose")
+			}
+			if trailingReply && strings.Index(entries, ">Final<") <= board {
+				t.Fatal("final reply must remain after its board update")
+			}
+		})
+	}
+}
+
+func TestWhiteboardFoldOwnReasoningClosingHostIdentity(t *testing.T) {
+	ring := []wslive.RingRecord{
+		ringRecord(1, wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Calls: 1}}),
+		ringRecord(2, wslive.RingEntry{Kind: wslive.RingReply, Text: "Final answer"}),
+		ringRecord(3, wslive.RingEntry{
+			Kind: wslive.RingTurn, Done: 1,
+			SummaryHistory: &wslive.SummaryHistory{
+				V: 1, Commit: strings.Repeat("b", 64),
+				Requests: []wslive.SummaryAttempt{{
+					Request: 1, Attempt: 1, Provider: "openai", API: "openai-responses", Model: "gpt-5", Status: wslive.SummaryComplete,
+					Parts: []wslive.SummaryPart{{Output: 0, Part: 0, Status: wslive.SummaryComplete, Text: "Reasoned.", ObservedBytes: 9, RetainedBytes: 9}},
+				}},
+			},
+		}),
+	}
+	entries := string(renderIdleHistory(t, ring, "en")[regionEntries].HTML)
+	for _, want := range []string{
+		`data-turn-key="` + ring[2].Name + `"`,
+		`data-replies="` + ring[1].Name + `"`,
+		`class="turn-with-summary" data-entry="` + ring[2].Name + `"`,
+	} {
+		if !strings.Contains(entries, want) {
+			t.Fatalf("own reasoning closing row cannot be matched without %s:\n%s", want, entries)
+		}
+	}
+	if strings.Index(entries, `class="turn-with-summary"`) <= strings.Index(entries, `>Final answer<`) {
+		t.Fatal("own reasoning host must close after the final reply")
+	}
+}

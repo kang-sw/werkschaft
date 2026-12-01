@@ -381,7 +381,7 @@ func TestStreamRenderMetadataChronologyAndSandbox(t *testing.T) {
 }
 
 func TestPanelTargetsBeyondClosedTopicCapStayNavigable(t *testing.T) {
-	st := &State{Topics: []TopicDoc{{Name: "open", Body: "See {{p1}}"}}}
+	st := &State{Topics: []TopicDoc{{Name: "open", Body: `<ws:wref p="1"/>`}}}
 	for i := 1; i <= ClosedCap+2; i++ {
 		name := fmt.Sprintf("closed-%d", i)
 		doc := TopicDoc{Name: name, Entries: []Entry{{ID: fmt.Sprintf("e%d", i), Kind: EntryPanel, PanelID: fmt.Sprintf("p%d", i), Recap: "closed panel", Text: "closed payload"}}}
@@ -402,7 +402,7 @@ func TestPanelTargetsBeyondClosedTopicCapStayNavigable(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := string(regions.Board) + frameDocs(t, string(regions.Board))["open"]
-	wantAll(t, out, `See <a href="#p1">p1</a>`, `<template data-history-topic="closed-1">`, `id="p1"`)
+	wantAll(t, out, wrefPanel("p1", "closed-1"), `<template data-history-topic="closed-1">`, `id="p1"`)
 	if strings.Index(out, `id="p1"`) < strings.Index(out, `<template data-history-topic="closed-1">`) {
 		t.Fatal("capped topic panel is live before explicit navigation")
 	}
@@ -411,11 +411,11 @@ func TestPanelTargetsBeyondClosedTopicCapStayNavigable(t *testing.T) {
 
 func TestPanelAuthoredReferencesAcrossAllSurfaces(t *testing.T) {
 	st := streamFixture()
-	st.Items = []Item{{ID: 1, Class: ClassPolicy, Topic: "t", Title: "title {{p1}} and `{{p1}}`", Status: StatusOpen,
-		Options: []string{"option {{p1}}", "other"}, Recommendation: "a: rec {{p1}}", Rationale: "why {{p1}}", Links: []string{"link {{p1}} and `{{p1}}`"}}}
-	st.Topics[0].Body = "content {{p1}} {{1}} {{p99}}\n\n`{{p1}}`\n\n```txt\n{{p1}}\n```\n\n<div data-ref=\"{{p1}}\">{{p1}}</div>"
-	st.Topics[0].Entries[4].Text = "log {{p1}} {{1}} {{p99}} and `{{p1}}`"
-	st.Topics[0].Entries[8].Text = "panel {{p1}} {{1}} {{p99}} and `{{p1}}`"
+	st.Items = []Item{{ID: 1, Class: ClassPolicy, Topic: "t", Title: "title <ws:wref p=\"1\"/> and `{{p1}}`", Status: StatusOpen,
+		Options: []string{"option <ws:wref p=\"1\"/>", "other"}, Recommendation: "a: rec <ws:wref p=\"1\"/>", Rationale: "why <ws:wref p=\"1\"/>", Links: []string{"link <ws:wref p=\"1\"/> and `{{p1}}`"}}}
+	st.Topics[0].Body = "content <ws:wref p=\"1\"/> <ws:wref q=\"1\"/> {{p99}}\n\n`{{p1}}`\n\n```txt\n{{p1}}\n```\n\n<div data-ref=\"{{p1}}\">{{p1}}</div>"
+	st.Topics[0].Entries[4].Text = "log <ws:wref p=\"1\"/> <ws:wref q=\"1\"/> {{p99}} and `{{p1}}`"
+	st.Topics[0].Entries[8].Text = "panel <ws:wref p=\"1\"/> <ws:wref q=\"1\"/> {{p99}} and `{{p1}}`"
 	view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})
 	regions, err := RenderRegions(view)
 	if err != nil {
@@ -427,20 +427,20 @@ func TestPanelAuthoredReferencesAcrossAllSurfaces(t *testing.T) {
 		out += doc
 	}
 	for _, field := range []string{"title", "option", "rec", "why", "link", "content", "log", "panel"} {
-		wantAll(t, out, field+` <a href="#p1">p1</a>`)
+		wantAll(t, out, field+` `+wrefPanel("p1", "t", field == "option" || field == "rec" || field == "why"))
 	}
-	wantAll(t, out, `<code>{{p1}}</code>`, `<div data-ref="{{p1}}">{{p1}}</div>`, "{{p99}}", `<a href="#item-1">(01)</a>`)
+	wantAll(t, out, `<code>{{p1}}</code>`, `<div data-ref="{{p1}}">{{p1}}</div>`, "{{p99}}", wrefQ(1, "t"))
 	wantNone(t, out, `href="#p99"`, `<code><a href="#p1"`)
-	wantAll(t, docs["t"], `content <a href="#p1">p1</a>`, `<div data-ref="{{p1}}">{{p1}}</div>`)
-	wantAll(t, docs["entry:e9"], `panel <a href="#p1">p1</a>`)
+	wantAll(t, docs["t"], `content `+wrefPanel("p1", "t"), `<div data-ref="{{p1}}">{{p1}}</div>`)
+	wantAll(t, docs["entry:e9"], `panel `+wrefPanel("p1", "t"))
 	// A known target outside this topic window is still linked: older
 	// templates contain it and wbHistory materializes it before navigation.
 	st.Topics[0].Entries = append(st.Topics[0].Entries, make([]Entry, 60)...)
 	for i := 10; i < len(st.Topics[0].Entries); i++ {
-		st.Topics[0].Entries[i] = Entry{ID: fmt.Sprintf("e%d", i+1), Kind: EntryAgent, Text: "tail {{p1}}", At: time.Now().UTC().Format(time.RFC3339)}
+		st.Topics[0].Entries[i] = Entry{ID: fmt.Sprintf("e%d", i+1), Kind: EntryAgent, Text: "tail <ws:wref p=\"1\"/>", At: time.Now().UTC().Format(time.RFC3339)}
 	}
 	out = markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
-	wantAll(t, out, `tail <a href="#p1">p1</a>`)
+	wantAll(t, out, `tail `+wrefPanel("p1", "t"))
 	// A template cannot accidentally become raw host HTML on the served page.
 	if strings.Contains(html.UnescapeString(regexp.MustCompile(`srcdoc="[^"]*"`).ReplaceAllString(out, "")), "allow-same-origin") {
 		t.Fatal("unexpected privileged panel sandbox")

@@ -278,6 +278,7 @@
     var clive = src.querySelector ? src.querySelector(".clive") : null;
     var newTurn = src.querySelector ? src.querySelector("details.d-turn-live") : null;
     if (newTurn) {
+      if (typeof wbFoldCarryLive === "function") wbFoldCarryLive(oldTurn, newTurn);
       graftLiveCalls(el, newTurn, updated);
       var collapse = wbUpdateCollapse(newTurn, store, !!clive && clive.getAttribute("data-phase") === "tool");
       if (oldTurn && oldTurn.open && !collapse) preserveTurnOpen(newTurn, true);

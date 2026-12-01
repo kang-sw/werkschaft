@@ -326,6 +326,11 @@ ko
 			t.Fatalf("launch prompt missing %q:\n%s", want, launchPrompt)
 		}
 	}
+	for _, absent := range []string{"daemon.highlight", "daemon.monitor", "guide_step", "guide_finished"} {
+		if strings.Contains(launchPrompt, absent) {
+			t.Fatalf("legacy launch prompt unexpectedly contains %q:\n%s", absent, launchPrompt)
+		}
+	}
 }
 
 func TestBuildCompanionWakeEnvelopeNonASCIITimestampUTF8Safe(t *testing.T) {

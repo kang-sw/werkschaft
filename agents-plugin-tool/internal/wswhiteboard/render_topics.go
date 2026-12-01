@@ -10,17 +10,15 @@ import (
 )
 
 // topicRevision hashes the complete projected topic, including derived
-// reverse waiters and the private full-history selector. Page-wide reference
-// membership changes affect markdown links even when a topic itself did not
-// change. Function-backed external inputs are covered by the source's key.
+// reverse waiters and the private full-history selector. Reference dependencies
+// include historical item snapshots and folded system rows; unrelated lookup
+// changes leave this topic reusable. Function-backed inputs use their source key.
 func (p *pageData) topicRevision(t TopicView) string {
 	if p.topicContext == "" {
 		raw, _ := json.Marshal(struct {
-			Lang, ReplyID             string
-			Stored, OnPage            map[int]bool
-			StoredPanels, PanelOnPage map[string]bool
-			LazyHistory               bool
-		}{p.Lang, p.ReplyID, p.Stored, p.onPage, p.StoredPanels, p.panelOnPage, p.LazyHistory})
+			Lang, ReplyID string
+			LazyHistory   bool
+		}{p.Lang, p.ReplyID, p.LazyHistory})
 		sum := sha256.Sum256(raw)
 		p.topicContext = hex.EncodeToString(sum[:])
 	}
@@ -28,6 +26,41 @@ func (p *pageData) topicRevision(t TopicView) string {
 	h := sha256.New()
 	h.Write([]byte(p.topicContext))
 	h.Write(raw)
+	referenceKey := func(source string) { h.Write([]byte(PrepareReferenceText(source, p.References).Key())) }
+	referenceKey(t.Doc)
+	referenceKey(t.Recap)
+	itemReferences := func(item ItemView) {
+		referenceKey(item.Title)
+		referenceKey(item.Answer)
+		referenceKey(item.RecText)
+		referenceKey(item.Rationale)
+		for _, option := range item.Options {
+			referenceKey(option.Text)
+		}
+		for _, source := range item.Links {
+			referenceKey(source)
+		}
+	}
+	for _, list := range [][]ItemView{t.Policy, t.Acks, t.Checks, t.Expanded, t.Collapsed} {
+		for _, item := range list {
+			itemReferences(item)
+		}
+	}
+	entryReferences := func(e EntryView) {
+		referenceKey(EntryReferenceSource(e.Entry))
+		referenceKey(e.Recap)
+		if e.Item != nil {
+			itemReferences(*e.Item)
+		}
+	}
+	for _, page := range append([]EntryPage{t.Stream}, t.Older...) {
+		for _, run := range page.Runs {
+			entryReferences(run.Entry)
+			for _, e := range run.Systems {
+				entryReferences(e)
+			}
+		}
+	}
 	if p.MockupSrc != nil {
 		for _, page := range append([]EntryPage{t.Stream}, t.Older...) {
 			for _, run := range page.Runs {

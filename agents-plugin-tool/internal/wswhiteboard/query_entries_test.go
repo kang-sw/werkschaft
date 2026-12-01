@@ -312,3 +312,39 @@ func TestQueryDurableLocatorsAcrossRestartAndRepost(t *testing.T) {
 		t.Fatalf("since boundary changed after restart: %+v", got)
 	}
 }
+
+func TestWrefQuerySummaryProjection(t *testing.T) {
+	st := wrefState()
+	st.Topics[0].Entries = append(st.Topics[0].Entries,
+		Entry{ID: "e20", Kind: EntrySystem, ItemID: 123, Text: `Item {{123}} patched [technical]: authored {{5}} <ws:wref topic="plan"/>`},
+		Entry{ID: "e21", Kind: EntrySystem, Text: `Items added: technical {{123}}, policy {{999}}.`},
+		Entry{ID: "e22", Kind: EntryAgent, Text: `Current <ws:wref q="123"/> <ws:wref p="3"/> <ws:wref topic="plan"/> <ws:wref e="12">custom</ws:wref> {{123}}`})
+	st.Items[0].Title = `<ws:wref topic="plan"/>`
+	st.Items[0].Options = []string{`<ws:wref topic="plan"/>`}
+	st.Items[0].Status = StatusOpen
+	for _, raw := range []string{`{}`, `{"entries":"all"}`, `{"id":123,"depth":"full"}`} {
+		got := queryText(t, st, raw)
+		wantAll(t, got, "Current (123) p3 Current plan custom {{123}}")
+		if raw != `{"id":123,"depth":"full"}` {
+			wantAll(t, got, "Item (123) patched [technical]: authored {{5}} Current plan", "Items added: technical (123), policy (999).")
+		} else {
+			wantAll(t, got, "a) Current plan")
+		}
+		if strings.Contains(got, "<ws:wref") {
+			t.Fatalf("raw reference in %s: %s", raw, got)
+		}
+	}
+	for _, id := range []string{"e20", "e22"} {
+		original := st.Topics[0].Entries[len(st.Topics[0].Entries)-3].Text
+		if id == "e22" {
+			original = st.Topics[0].Entries[len(st.Topics[0].Entries)-1].Text
+		}
+		got := queryText(t, st, `{"entry":"`+id+`"}`)
+		if !strings.HasSuffix(got, "\n"+original) {
+			t.Fatalf("direct payload changed: %s", got)
+		}
+	}
+	if !strings.Contains(st.Topics[0].Entries[len(st.Topics[0].Entries)-3].Text, "{{123}}") {
+		t.Fatal("stored producer text changed")
+	}
+}

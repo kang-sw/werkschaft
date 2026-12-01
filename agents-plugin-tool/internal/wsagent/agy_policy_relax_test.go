@@ -117,8 +117,8 @@ func TestAgyAutomaticCompanionSelectionStaysConservative(t *testing.T) {
 	if got := h.runner.ResolveCompanionTier(h.config.Config, "agy.small", "small"); !got.Available || got.Harness != BackendAgy {
 		t.Fatalf("manual: %+v", got)
 	}
-	if !h.runner.opts.Backends[BackendAgy].Lifecycle.SupervisorIneligible {
-		t.Fatal("automatic supervisor selection admitted agy")
+	if h.runner.opts.Backends[BackendAgy].Lifecycle.SupervisorIneligible {
+		t.Fatal("supervisor selection excluded agy")
 	}
 }
 

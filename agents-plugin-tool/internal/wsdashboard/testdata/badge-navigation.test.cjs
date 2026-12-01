@@ -8,7 +8,7 @@ const template = fs.readFileSync(path.join(__dirname, '../assets/dashboard.tmpl'
 assert(template.includes('{{range .AnswerChips}}'));
 assert(template.includes('{{range .MentionChips}}'));
 assert(template.includes('role="link" tabindex="0" data-wb-nav="{{.Target}}" data-wb-topic="{{.TopicTarget}}"'));
-assert(template.includes('{{range .Parts}}{{if .Target}}<span class="wbref"'));
+assert(template.includes('{{.TextHTML}}'));
 if (process.argv[2]) {
   const { chips, card } = JSON.parse(process.argv[2]);
   for (const [id, topic] of [[44,'706c616e'],[45,'6f74686572'],[46,'706c616e'],[51,'6f74686572']]) {
@@ -17,8 +17,10 @@ if (process.argv[2]) {
   }
   assert(!chips.includes('44..46'));
   assert(chips.includes('data-wb-nav="e8" data-wb-topic="topic-6f74686572"'));
-  assert(card.includes('data-wb-nav="item-58" data-wb-topic="topic-706c616e">(58)</span>'));
-  assert(card.includes('data-wb-nav="item-999" data-wb-topic="">(999)</span>'));
+  assert(card.includes('data-wb-nav="item-58" data-wb-topic="topic-706c616e"'));
+  assert(card.includes('>(58)</span>'));
+  assert(!card.includes('data-wb-nav="item-999"'));
+  assert(card.includes('data-missing="true"'));
   assert(card.includes('&lt;script&gt;x&lt;/script&gt;'));
   assert(!card.includes('<script>'));
   assert(card.includes('{{x}}'));
@@ -30,6 +32,7 @@ const calls = [], notices = [], handlers = {};
 let found = true, exact = true, owned = true, held = false, selected = false;
 const ctx = vm.createContext({
   doc: { addEventListener(k, f) { handlers[k] = f; } },
+  inBoard() { return false; },
   entriesBox() { return { contains() { return owned; } }; },
   region() { return { contains() { return held; } }; },
   window: { getSelection() { return { isCollapsed: !selected }; } },
@@ -45,6 +48,8 @@ let e = event(); handlers.click(e);
 assert(e.prevented); assert.deepEqual(calls.pop(), ['topic-706c616e', 'item-58']);
 e = event('e8','topic-6f74686572',{type:'keydown', key:'Enter'}); handlers.keydown(e);
 assert(e.prevented); assert.deepEqual(calls.pop(), ['topic-6f74686572','e8']);
+e = event('p2','topic-706c616e',{type:'keydown', key:' '}); handlers.keydown(e);
+assert(e.prevented); assert.deepEqual(calls.pop(), ['topic-706c616e','p2']);
 owned = false; held = true; handlers.click(event('item-44')); assert.equal(calls.pop()[1], 'item-44');
 held = false; handlers.click(event()); assert.equal(calls.length, 0);
 owned = true; handlers.click(event('item-999','')); assert.equal(calls.length, 0);

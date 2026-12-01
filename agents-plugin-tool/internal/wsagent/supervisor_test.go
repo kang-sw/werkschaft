@@ -631,11 +631,13 @@ func TestSupervisorDropsVerdictAfterTurnSettled(t *testing.T) {
 // A stage routed to a harness whose registration rules out automated
 // supervisor calls is refused before any pool call.
 func TestSupervisorIneligibleTargetRefused(t *testing.T) {
-	if !supervisorIneligible(nil, BackendAgy) || supervisorIneligible(nil, BackendClaude) {
-		t.Fatal("built-in registrations: agy must be ineligible and claude eligible")
+	if supervisorIneligible(nil, BackendAgy) || supervisorIneligible(nil, BackendClaude) {
+		t.Fatal("built-in registrations: agy and claude must be eligible")
 	}
 	env := newSupervisorEnv(t, supEnabled, func(o *Options) {
-		o.Backends[BackendAgy] = BackendRegistration{Backend: o.Backends[BackendClaude].Backend, Lifecycle: builtinLifecycle(BackendAgy),
+		blocked := builtinLifecycle(BackendAgy)
+		blocked.SupervisorIneligible = true
+		o.Backends[BackendAgy] = BackendRegistration{Backend: o.Backends[BackendClaude].Backend, Lifecycle: blocked,
 			WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendAgy)}
 		if _, err := wsconfig.SetGlobalAgentsTierForHarness(o.Config, "small", "", "agy-small", BackendAgy, "low"); err != nil {
 			t.Fatal(err)

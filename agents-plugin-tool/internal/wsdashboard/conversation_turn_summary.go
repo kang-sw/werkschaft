@@ -550,6 +550,7 @@ func collapseOpenTurnSpan(lead wslive.Lead, entries []ConvEntry, spanStart int) 
 		}
 		live := &TurnSummaryView{
 			Key:         "turn-live",
+			Replies:     replyKeys(entries, replyIdxs),
 			At:          at,
 			Live:        true,
 			Calls:       calls,

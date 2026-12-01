@@ -130,6 +130,10 @@ test("whiteboard-only keeps one hidden replay source and one reversible batch cl
   assert.equal(h.api.wbNeedsFoldForMutations(mutation(batch)), true);
 
   h.api.wbFoldSync();
+  assert.equal(batch.hasAttribute("data-wb-folded"), false, "the atomic tail reply stays visible");
+  assert.equal(turn.querySelector("[data-conv-turn-drawer]").children.length, 0);
+  h.box.appendChild(parse('<div class="wbupdate" data-entry="003"></div>')[0]);
+  h.api.wbFoldSync();
   const drawer = turn.querySelector("[data-conv-turn-drawer]");
   const clone = drawer.firstElementChild;
   assert.equal(clone.getAttribute("data-wb-clone-entry"), "001");

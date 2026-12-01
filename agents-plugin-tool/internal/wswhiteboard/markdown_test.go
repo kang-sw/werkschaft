@@ -92,7 +92,7 @@ func TestMarkdownItemFieldHTML(t *testing.T) {
 		`<svg viewBox="0 0 10 10"><defs><marker id="m"><path d="M0 0"/></marker></defs><path d="M0 0L9 9" marker-end="url(#m)"/></svg>`
 	dropped := `<script>s1()</script><style>.x{}</style><iframe src="https://e.example/"></iframe>` +
 		`<b onmouseover="z()">bold</b> <a href="javascript:alert(1)">js</a>`
-	refs := "see {{90}} and ![md](shots/m.png)\n\n```mermaid\ngraph TD\nA-->B\n```"
+	refs := "see <ws:wref q=\"90\"/> and ![md](shots/m.png)\n\n```mermaid\ngraph TD\nA-->B\n```"
 	for name, layout := range layouts() {
 		t.Run(name, func(t *testing.T) {
 			out := mdBoard(t, layout,
@@ -124,7 +124,7 @@ func TestMarkdownItemFieldHTML(t *testing.T) {
 				})
 			}
 			wantAll(t, optionHTML(t, out, 1, "c"), `a<b>open</b>`)
-			wantAll(t, optionHTML(t, out, 1, "d"), `see <a href="#item-90">(90)</a> and <img src="shots/m.png" alt="md"/>`, "<pre class=\"mermaid\">graph TD\nA--&gt;B\n</pre>")
+			wantAll(t, optionHTML(t, out, 1, "d"), `see `+wrefQ(90, "t", true)+` and <img src="shots/m.png" alt="md"/>`, "<pre class=\"mermaid\">graph TD\nA--&gt;B\n</pre>")
 			// The stray closing tags close nothing outside option c: option d
 			// follows it inside the same stack.
 			wantAll(t, out, `a<b>open</b></div></div><div class="opt" role="button" tabindex="0" data-opt="d"`)
@@ -223,14 +223,14 @@ func TestMarkdownInlineTagAllowlist(t *testing.T) {
 				Item{ID: 2, Class: ClassTechnical, Topic: "t", Title: "<b>x *y*</b> <code>*lit* {{90}} <b></code> <STRONG>s</strong> <i>i</i> <Em>e</EM> <kbd>Ctrl</kbd>", Status: StatusOpen},
 				Item{ID: 3, Class: ClassTechnical, Topic: "t", Title: "one<BR/>two<br>three<br />four", Status: StatusOpen},
 				Item{ID: 4, Class: ClassTechnical, Topic: "t", Title: "<code class=x>c</code> <b style=\"x\">s</b> <i>m</b> </kbd> <b>open <code>never closed", Status: StatusOpen},
-				Item{ID: 5, Class: ClassTechnical, Topic: "t", Title: "<b>see {{90}}</b> <kbd onclick=x>k</kbd> <u>u</u>", Status: StatusOpen},
+				Item{ID: 5, Class: ClassTechnical, Topic: "t", Title: "<b>see <ws:wref q=\"90\"/></b> <kbd onclick=x>k</kbd> <u>u</u>", Status: StatusOpen},
 			)
 			wantAll(t, out,
 				`<span class="title">use <code>x</code> and &lt;a href=&quot;https://e.example/&quot;&gt;y&lt;/a&gt;</span>`,
 				`<span class="title"><strong>x <em>y</em></strong> <code>*lit* {{90}} &lt;b&gt;</code> <strong>s</strong> <em>i</em> <em>e</em> <kbd>Ctrl</kbd></span>`,
 				`<span class="title">one<br>`+"\n"+`two<br>`+"\n"+`three<br>`+"\n"+`four</span>`,
 				`<span class="title">&lt;code class=x&gt;c&lt;/code&gt; &lt;b style=&quot;x&quot;&gt;s&lt;/b&gt; &lt;i&gt;m&lt;/b&gt; &lt;/kbd&gt; &lt;b&gt;open &lt;code&gt;never closed</span>`,
-				`<span class="title"><strong>see <a href="#item-90">(90)</a></strong> &lt;kbd onclick=x&gt;k&lt;/kbd&gt; &lt;u&gt;u&lt;/u&gt;</span>`,
+				`<span class="title"><strong>see `+wrefQ(90, "t")+`</strong> &lt;kbd onclick=x&gt;k&lt;/kbd&gt; &lt;u&gt;u&lt;/u&gt;</span>`,
 			)
 			wantNone(t, out, `<a href="https://e.example`, "<b>", "<b ", "<u>", "onclick=x>", "class=x>", "<kbd onclick")
 		})
@@ -259,18 +259,18 @@ func TestMarkdownInlineTagAllowlist(t *testing.T) {
 	)
 }
 
-// TestMarkdownItemReferences pins {{nn}} inside markdown: it resolves in
+// TestMarkdownItemReferences pins references inside markdown: it resolves in
 // emphasis and list items, stays literal in a code span and a code block,
 // and is plain (nn) inside a link, since anchors do not nest.
 func TestMarkdownItemReferences(t *testing.T) {
-	out := mdBoard(t, LayoutFull, Item{ID: 1, Class: ClassPolicy, Topic: "t", Title: "**see {{90}}** `{{90}}`",
-		Options:   []string{"- item {{90}}", "[link {{90}}](docs/x.md)"},
+	out := mdBoard(t, LayoutFull, Item{ID: 1, Class: ClassPolicy, Topic: "t", Title: "**see <ws:wref q=\"90\"/>** `{{90}}`",
+		Options:   []string{`- item <ws:wref q="90"/>`, `[link <ws:wref q="90"/>](docs/x.md)`},
 		Rationale: "code `{{90}}`\n\n```\nblock {{90}}\n```\n\n{{99}} stays",
 		Status:    StatusOpen})
-	anchor := `<a href="#item-90">(90)</a>`
+	anchor := wrefQ(90, "t")
 	wantAll(t, out,
 		"<strong>see "+anchor+"</strong> <code>{{90}}</code>",
-		"<li>item "+anchor+"</li>",
+		"<li>item "+wrefQ(90, "t", true)+"</li>",
 		`<a href="docs/x.md">link (90)</a>`,
 		"code <code>{{90}}</code>",
 		"<pre><code>block {{90}}\n</code></pre>",

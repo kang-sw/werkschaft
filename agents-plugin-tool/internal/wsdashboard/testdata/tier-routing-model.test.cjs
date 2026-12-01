@@ -162,3 +162,13 @@ test('hover walks terminate on cycles and keep disconnected nodes dark', () => {
   assert.deepEqual(Object.keys(lit.ids).sort(), ['n:a', 'n:b']);
   assert.deepEqual(Object.keys(lit.keys).sort(), ['a>n:b', 'b>n:a']);
 });
+
+test('either supervisor role can be dragged back to Caller after a stage override', () => {
+  for (const [name, size] of [['worker-supervisor-triage', 'small'], ['worker-supervisor-alert', 'medium']]) {
+    const v = view();
+    v.nodes.push(node(name, [edge('agy', 'harness')], {kind: 'role', size, overrides: {'*': 'agy.*'}}));
+    const result = M.evalDrop(v, {type: 'node', name}, 'caller', 'codex');
+    assert.equal(result.ok, true);
+    assert.equal(result.ptr, '');
+  }
+});

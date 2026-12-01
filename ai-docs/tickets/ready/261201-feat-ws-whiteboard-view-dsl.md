@@ -5,6 +5,7 @@ related:
   261201-feat-ws-unified-wref-syntax: prerequisite (shared <ws:wref> resolver, panel chips, doc-frame topic/eN forwarding; Phases 1-2 land together per its (1919)); sibling <ws:...> content namespace convention
   261127-feat-ws-whiteboard-selected-topics-html-export: future static HTML export alignment
   261130-refactor-drop-ws-plugin-unify-wsflow: may retire the dual-tree rsrc mirror this ticket edits
+  261201-feat-ws-chat-view-dsl: follow-up extending <ws:view> rendering to normal dashboard chat and Companion Brain Messenger
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f055ade2f93219c7

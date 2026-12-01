@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // SystemMail reports a received mail the ws runtime posted itself (the hourly
@@ -133,7 +134,6 @@ func (e ConvEntry) MailPreview() string {
 
 type conversationEffectRow struct {
 	Kind, Target, ID, Text string
-	Parts                  []conversationBoardText
 	TextHTML               template.HTML
 	PreviewHTML            template.HTML
 }
@@ -213,7 +213,7 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			if conversationEntryID.MatchString(effect.EntryID) {
 				target = effect.EntryID
 			}
-			topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "log", Target: target, Text: effect.After})
+			topic.Rows = append(topic.Rows, conversationEffectRow{Kind: "log", Target: target, Text: e.effectReferenceSource(effect)})
 		case "panel":
 			// A payload and its recap describe one immutable panel revision.
 			key := effect.EntryID + "/" + effect.PanelID
@@ -225,7 +225,7 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			case "recap":
 				row.Text = firstEffectLine(effect.After)
 			case "payload":
-				row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang)
+				row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.References)
 			}
 		case "item":
 			row := effectRow(topic, "item", strconv.Itoa(effect.ID))
@@ -253,9 +253,11 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 	for i := range card.Topics {
 		for j := range card.Topics[i].Rows {
 			row := &card.Topics[i].Rows[j]
-			row.Parts = conversationBoardTextParts(row.Text, e.BoardTargets)
 			if row.Kind == "log" {
-				row.TextHTML = renderConversationLogMarkdown(row.Text, e.BoardTargets)
+				row.TextHTML = renderConversationLogMarkdown(row.Text, e.References)
+			} else {
+				refs := wswhiteboard.PrepareReferenceText(row.Text, e.References)
+				row.TextHTML = refs.HTML(template.HTMLEscapeString(refs.Source))
 			}
 		}
 	}
