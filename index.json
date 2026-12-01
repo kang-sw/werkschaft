@@ -523,17 +523,7 @@
       }
     },
     "261201-feat-ws-chat-view-dsl": {
-      "registered_at": "2026-12-01T07:14:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T12:51:53Z",
-        "impl": {
-          "branch": "impl/develop/plug-stack-down"
-        }
-      }
+      "registered_at": "2026-12-01T07:14:26Z"
     },
     "261201-feat-ws-cross-platform-packaging-and-launch-surface": {
       "registered_at": "2026-12-01T13:24:44Z"
