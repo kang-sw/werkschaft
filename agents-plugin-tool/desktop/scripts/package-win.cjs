@@ -50,6 +50,7 @@ function assembleWinApp({ dist, work, daemon, version, pubkey, evaluation, speec
   fs.cpSync(dist, target, { recursive: true, errorOnExist: true, force: false });
   fs.renameSync(path.join(target, ELECTRON_EXE), path.join(target, EXE));
   app.checkArchitecture(path.join(target, EXE), 'win32');
+  require('./windows-version-info.cjs').stamp(path.join(target, EXE), version, 'desktop');
   const resources = path.join(target, 'resources');
   fs.rmSync(path.join(resources, 'default_app.asar'), { force: true });
   fs.rmSync(path.join(resources, app.BUNDLE_TYPE_FILE), { force: true });
@@ -209,7 +210,36 @@ function buildMsi({ source, work, outFile, version, root = app.desktop, env = pr
   return outFile;
 }
 
+// A separate copy keeps the installer source markerless. The updater reads
+// this ZIP with its own ordinary stored/deflate, non-ZIP64 reader.
+async function buildPortable({ source, work, outFile }) {
+  const parent = path.join(work, 'portable');
+  const tree = path.join(parent, 'Werkschaft');
+  fs.mkdirSync(parent);
+  fs.cpSync(source, tree, { recursive: true, errorOnExist: true, force: false });
+  if (fs.existsSync(path.join(tree, 'portable-data'))) throw new Error('Portable release must not contain portable-data');
+  app.writeBundleType(path.join(tree, 'resources'), app.BUNDLE_TYPES.portable);
+  const { walk, packZip } = require('./runtime-archive.cjs');
+  const items = [{ rel: 'Werkschaft', dir: true }, ...walk(tree).map(item => ({ ...item, rel: `Werkschaft/${item.rel}` }))];
+  const bytes = packZip(items);
+  const extracted = path.join(work, 'portable-check');
+  fs.mkdirSync(extracted);
+  try {
+    await require('../electron/zip-reader.cjs').extractZip(bytes, extracted, { topLevel: 'Werkschaft' });
+    const unpacked = path.join(extracted, 'Werkschaft');
+    require('../electron/update-portable.cjs').validatePortableExe(fs.readFileSync(path.join(unpacked, EXE)));
+    if (fs.readFileSync(path.join(unpacked, 'resources', 'bundle-type'), 'utf8') !== 'portable')
+      throw new Error('Portable ZIP has no portable marker');
+    // Validate the round trip rather than trusting the ZIP writer.
+    for (const item of walk(tree).filter(item => !item.dir))
+      if (!fs.readFileSync(item.file).equals(fs.readFileSync(path.join(unpacked, item.rel))))
+        throw new Error(`Portable ZIP differs: ${item.rel}`);
+    fs.writeFileSync(outFile, bytes, { flag: 'wx' });
+  } finally { fs.rmSync(extracted, { recursive: true, force: true }); }
+  return outFile;
+}
+
 module.exports = {
   EXE, NSIS_SCRIPT, WIX_SOURCE, numericCore, wixVersion, nsisVersion, assembleWinApp, uninstallListNsh, wixFragment,
-  findMakensis, findWix, nsisArgs, candleArgs, lightArgs, verifyInstaller, buildNsis, buildMsi,
+  findMakensis, findWix, nsisArgs, candleArgs, lightArgs, verifyInstaller, buildNsis, buildMsi, buildPortable,
 };

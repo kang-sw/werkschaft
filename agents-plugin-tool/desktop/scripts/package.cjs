@@ -17,7 +17,7 @@ const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { execFileSync } = require('node:child_process');
 const { copyPackage } = require('./daemon-stage.cjs');
-const { PLATFORMS, releaseVersion, writePlatformManifest } = require('./release.cjs');
+const { PLATFORMS, payloadNames, releaseVersion, writePlatformManifest } = require('./release.cjs');
 const { publicKey } = require('./release-signature.cjs');
 const app = require('./package-app.cjs');
 const plist = require('./plist.cjs');
@@ -60,10 +60,10 @@ function comparePackage(source, target, platform) {
 }
 
 function stageDaemonPackage({ input = process.env.WERKSCHAFT_DAEMON_INPUT, platform = process.platform, arch = process.arch } = {}) {
-  if (!['darwin', 'win32'].includes(platform)) throw new Error('Packaging requires macOS or Windows');
+  if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error('Packaging requires macOS, Windows or Linux');
   if (!input || !path.isAbsolute(input)) throw new Error('WERKSCHAFT_DAEMON_INPUT must name an absolute assembled package');
-  if ((platform === 'darwin' && arch !== 'arm64') || (platform === 'win32' && arch !== 'x64'))
-    throw new Error('Packaging requires darwin-arm64 or win32-x64');
+  if ((platform === 'darwin' && arch !== 'arm64') || (platform !== 'darwin' && arch !== 'x64'))
+    throw new Error('Packaging requires darwin-arm64, win32-x64 or linux-x64');
   // The runner's TEMP and checkout can be on different Windows drives.
   const target = path.join(desktop, 'target');
   fs.mkdirSync(target, { recursive: true });
@@ -119,6 +119,9 @@ function verifyMacBundle(bundle, daemon, version) {
 
 function verifyWinTree(tree, daemon, version) {
   checkArchitecture(path.join(tree, 'werkschaft-desktop.exe'), 'win32');
+  const { verify } = require('./windows-version-info.cjs');
+  verify(fs.readFileSync(path.join(tree, 'werkschaft-desktop.exe')), version, 'desktop');
+  verify(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe')), version, 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'resources', 'app', 'package.json'), 'utf8'));
   if (manifest.version !== version) throw new Error(`Windows app version ${manifest.version} is not ${version}`);
   comparePackage(daemon, path.join(tree, 'resources', 'daemon'), 'win32');
@@ -127,12 +130,14 @@ function verifyWinTree(tree, daemon, version) {
 // --- per-platform builds ------------------------------------------------
 
 // options: { dist, work, daemon, version, pubkey, evaluation, speechAddon, identity }
-async function buildMac(options, { archive, run = execFileSync } = {}) {
+async function buildMac(options, { archive, dmg, run = execFileSync } = {}) {
   const mac = require('./package-mac.cjs');
   const bundle = mac.assembleMacApp({ ...options, run });
   verifyMacBundle(bundle, options.daemon, options.version);
   mac.signMacApp(bundle, { identity: options.identity || '-', work: options.work, run });
-  if (!archive) return { bundle };
+  if (dmg) mac.packMacDmg(bundle, dmg, { work: options.work, run,
+    verify: mounted => verifyMacBundle(mounted, options.daemon, options.version) });
+  if (!archive) return { bundle, dmg };
   mac.packMacArchive(bundle, archive, run);
   const { verifyMacArchive } = require('./verify-mac-archive.cjs');
   await verifyMacArchive(archive, { version: options.version, pubkey: options.pubkey, evaluation: options.evaluation });
@@ -144,18 +149,27 @@ async function buildMac(options, { archive, run = execFileSync } = {}) {
   await require('../electron/update-install.cjs').validateMacApp(unpacked);
   verifyMacBundle(unpacked, options.daemon, options.version);
   run('codesign', ['--verify', '--deep', '--strict', unpacked], { stdio: 'inherit' });
-  return { bundle, archive };
+  return { bundle, archive, dmg };
 }
 
 // installers: { nsis?: <setup.exe path>, msi?: <.msi path> }
-function buildWin(options, installers = {}, { run = execFileSync, env = process.env } = {}) {
+async function buildWin(options, installers = {}, { run = execFileSync, env = process.env } = {}) {
   const win = require('./package-win.cjs');
   const tree = win.assembleWinApp(options);
   verifyWinTree(tree, options.daemon, options.version);
   const common = { source: tree, work: options.work, version: options.version, env, run };
   if (installers.nsis) win.buildNsis({ ...common, outFile: installers.nsis });
   if (installers.msi) win.buildMsi({ ...common, outFile: installers.msi });
+  if (installers.portable) await win.buildPortable({ ...common, outFile: installers.portable });
   return { tree, ...installers };
+}
+
+function buildLinux(options, output) {
+  const linux = require('./package-linux.cjs');
+  const tree = linux.assembleLinuxApp(options);
+  linux.verifyLinuxTree(tree, options.daemon, options.version);
+  const image = linux.buildAppImage(tree, output);
+  return { tree, image };
 }
 
 function devVersion(metadata) {
@@ -173,8 +187,8 @@ function parseCli(argv) {
   } });
   if (positionals.length) throw new Error(`Unexpected argument: ${positionals[0]}`);
   const bundles = values.bundles === undefined ? null : values.bundles.split(',').map(name => name.trim()).filter(Boolean);
-  if (bundles && bundles.some(name => !['nsis', 'msi'].includes(name))) throw new Error('--bundles takes nsis and/or msi');
-  if (values.release && bundles) throw new Error('--release always builds both Windows installers');
+  if (bundles && bundles.some(name => !['nsis', 'msi', 'portable'].includes(name))) throw new Error('--bundles takes nsis, msi and/or portable');
+  if (values.release && bundles) throw new Error('--release always builds all platform formats');
   const speechAddon = values['speech-addon'] ? path.resolve(values['speech-addon']) : undefined;
   return { release: values.release, electronDist: values['electron-dist'], speechAddon, bundles: bundles || [] };
 }
@@ -192,13 +206,17 @@ async function build(options = {}) {
       evaluation: process.env.WERKSCHAFT_EVALUATION === '1', speechAddon: options.speechAddon };
     if (platform === 'darwin') {
       const result = await buildMac({ ...common, identity: process.env.WERKSCHAFT_MAC_SIGN_IDENTITY },
-        { archive: path.join(output, PLATFORMS.darwin.assets['darwin-aarch64']) });
+        { archive: path.join(output, PLATFORMS.darwin.assets['darwin-aarch64']),
+          dmg: path.join(output, PLATFORMS.darwin.downloads[0]) });
       console.log(`Packaged app: ${result.bundle}\nUpdater archive: ${result.archive}`);
+    } else if (platform === 'linux') {
+      const result = buildLinux(common, path.join(output, PLATFORMS.linux.assets['linux-x86_64-appimage']));
+      console.log(`AppImage: ${result.image}`);
     } else {
       const names = PLATFORMS.win32.assets;
       const installers = {};
       for (const kind of options.bundles || []) installers[kind] = path.join(output, names[`windows-x86_64-${kind}`]);
-      const result = buildWin(common, installers);
+      const result = await buildWin(common, installers);
       console.log(`Windows app: ${result.tree}${Object.values(installers).map(file => `\nInstaller: ${file}`).join('')}`);
     }
   } finally { fs.rmSync(stage, { recursive: true, force: true, maxRetries: 5 }); }
@@ -216,7 +234,7 @@ function releaseKeys(env = process.env) {
 }
 
 async function signRelease(output, platform, version, keys) {
-  for (const name of Object.values(PLATFORMS[platform].assets)) {
+  for (const name of payloadNames(platform)) {
     await minisign.signFile(path.join(output, name), keys.secret, { version });
   }
   await writePlatformManifest(output, platform, version, keys.key);
@@ -242,9 +260,13 @@ async function buildRelease(options = {}) {
         speechAddon: options.speechAddon };
       const names = PLATFORMS[platform].assets;
       if (platform === 'darwin') {
-        await buildMac({ ...common, identity: env.WERKSCHAFT_MAC_SIGN_IDENTITY }, { archive: path.join(output, names['darwin-aarch64']) });
+        await buildMac({ ...common, identity: env.WERKSCHAFT_MAC_SIGN_IDENTITY }, { archive: path.join(output, names['darwin-aarch64']),
+          dmg: path.join(output, PLATFORMS.darwin.downloads[0]) });
+      } else if (platform === 'linux') {
+        buildLinux(common, path.join(output, names['linux-x86_64-appimage']));
       } else {
-        buildWin(common, { nsis: path.join(output, names['windows-x86_64-nsis']), msi: path.join(output, names['windows-x86_64-msi']) });
+        await buildWin(common, { nsis: path.join(output, names['windows-x86_64-nsis']),
+          msi: path.join(output, names['windows-x86_64-msi']), portable: path.join(output, names['windows-x86_64-portable']) });
       }
       await signRelease(output, platform, version, keys);
     } catch (error) {
@@ -266,6 +288,7 @@ module.exports = {
   buildRelease,
   buildMac,
   buildWin,
+  buildLinux,
   parseCli,
   releaseKeys,
   signRelease,

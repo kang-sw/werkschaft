@@ -15,7 +15,7 @@ const desktop = path.resolve(__dirname, '..');
 const APP_DIRS = ['electron', 'ui', 'icons'];
 
 // What detectBundleType accepts: macOS `.app` -> `app`, Windows -> `nsis`/`msi`.
-const BUNDLE_TYPES = Object.freeze({ app: 'app', nsis: 'nsis', msi: 'msi' });
+const BUNDLE_TYPES = Object.freeze({ app: 'app', nsis: 'nsis', msi: 'msi', portable: 'portable', appimage: 'appimage' });
 const BUNDLE_TYPE_FILE = 'bundle-type';
 const SPEECH_ADDON_FILE = 'werkschaft-speech.node';
 
@@ -123,12 +123,17 @@ function checkArchitecture(binary, platform) {
     // 64-bit little-endian Mach-O, arm64 (the supported macOS package).
     if (bytes.length < 8 || bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== 0x0100000c)
       throw new Error(`Expected a darwin-arm64 Mach-O binary: ${binary}`);
-  } else {
+  } else if (platform === 'linux') {
+    if (bytes.length < 64 || bytes.toString('hex', 0, 4) !== '7f454c46' ||
+        bytes[4] !== 2 || bytes[5] !== 1 || bytes.readUInt16LE(18) !== 62)
+      throw new Error(`Expected a linux-x64 ELF64 binary: ${binary}`);
+  } else if (platform === 'win32') {
     const offset = bytes.length >= 64 ? bytes.readUInt32LE(0x3c) : bytes.length;
-    if (bytes.length < offset + 6 || bytes.toString('ascii', 0, 2) !== 'MZ' ||
-        bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664)
+    if (bytes.length < offset + 26 || bytes.toString('ascii', 0, 2) !== 'MZ' ||
+        bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664 || bytes.readUInt16LE(offset + 24) !== 0x20b)
       throw new Error(`Expected a win32-x64 PE binary: ${binary}`);
   }
+  if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error(`Unsupported platform: ${platform}`);
   return bytes;
 }
 

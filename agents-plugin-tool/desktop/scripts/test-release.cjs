@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { PLATFORMS, releaseVersion, writePlatformManifest, combine, verifyRelease } = require('./release.cjs');
+const { PLATFORMS, payloadNames, releaseVersion, writePlatformManifest, combine, verifyRelease } = require('./release.cjs');
 const { publicKey, verifySignature } = require('./release-signature.cjs');
 
 // Offline test vector from tauri-plugin-updater 2.14.1's updater.rs. Its
@@ -50,7 +50,7 @@ test('combines and independently verifies the complete stable release with Tauri
   for (const [platform, { arch, assets }] of Object.entries(PLATFORMS)) {
     const dir = path.join(root, `tauri-${platform}-${arch}`);
     fs.mkdirSync(dir);
-    for (const name of Object.values(assets)) {
+    for (const name of payloadNames(platform)) {
       fs.writeFileSync(path.join(dir, name), 'test');
       fs.writeFileSync(path.join(dir, `${name}.sig`), signature);
     }
@@ -62,12 +62,12 @@ test('combines and independently verifies the complete stable release with Tauri
   assert.equal(feed.version, version);
   assert.equal(feed.shellRevision, require('./shell-revision.cjs').shellRevision());
   assert.equal('shellVersion' in feed, false);
-  assert.deepEqual(Object.keys(feed.platforms), ['darwin-aarch64', 'windows-x86_64-nsis', 'windows-x86_64-msi']);
+  assert.deepEqual(Object.keys(feed.platforms), ['darwin-aarch64', 'windows-x86_64-nsis', 'windows-x86_64-msi', 'windows-x86_64-portable', 'linux-x86_64-appimage']);
   assert.deepEqual(feed.platforms['windows-x86_64-nsis'], {
     url: 'https://github.com/kang-sw/werkschaft/releases/download/v2.0.0/Werkschaft-win32-x64-setup.exe',
     signature, sha256: createHash('sha256').update('test').digest('hex'), size: 4,
   });
-  assert.equal(fs.readdirSync(output).length, 7);
+  assert.equal(fs.readdirSync(output).length, 14);
   const platformFile = path.join(root, 'tauri-win32-x64', 'platform.json');
   const platformBytes = fs.readFileSync(platformFile);
   const different = JSON.parse(platformBytes);
@@ -110,7 +110,7 @@ test('combines signed canary payloads with the same Tauri-only artifact contract
   for (const [platform, { arch, assets }] of Object.entries(PLATFORMS)) {
     const dir = path.join(root, 'tauri-' + platform + '-' + arch);
     fs.mkdirSync(dir);
-    for (const name of Object.values(assets)) {
+    for (const name of payloadNames(platform)) {
       fs.writeFileSync(path.join(dir, name), 'test');
       fs.writeFileSync(path.join(dir, name + '.sig'), signature);
     }
@@ -119,12 +119,12 @@ test('combines signed canary payloads with the same Tauri-only artifact contract
   const output = path.join(root, 'combined');
   await combine(root, output, version, key);
   await verifyRelease(output, version, key);
-  assert.equal(fs.readdirSync(output).length, 7);
+  assert.equal(fs.readdirSync(output).length, 14);
   const feed = JSON.parse(fs.readFileSync(path.join(output, 'werkschaft-tauri-update.json')));
   assert.equal(feed.version, version);
   assert.equal(feed.shellRevision, require('./shell-revision.cjs').shellRevision());
   assert.equal('shellVersion' in feed, false);
-  assert.equal(Object.keys(feed.platforms).length, 3);
+  assert.equal(Object.keys(feed.platforms).length, 5);
   for (const entry of Object.values(feed.platforms)) {
     assert(entry.url.includes('/v' + version + '/'));
     assert.equal(entry.signature, signature);

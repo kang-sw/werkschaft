@@ -43,6 +43,9 @@ dist_dir=$tool_dir/dist
 rm -rf "$dist_dir"
 mkdir -p "$dist_dir"
 
+# Build-only PE editor; Electron is downloaded by native packaging jobs.
+npm ci --prefix "$tool_dir/desktop" --ignore-scripts --no-audit --no-fund
+
 build_one() {
   goos=$1
   goarch=$2
@@ -57,6 +60,9 @@ build_one() {
       -o "$dist_dir/$asset" \
       ./cmd/ws-mcp
   )
+  if [ "$goos" = windows ]; then
+    node "$tool_dir/desktop/scripts/windows-version-info.cjs" "$dist_dir/$asset" "$version" daemon
+  fi
   python3 "$script_dir/write-runtime-metadata.py" "$dist_dir/$asset" \
     --version "$version" --source-commit "$source_commit"
 }

@@ -277,4 +277,4 @@ function packArchive(root, output, { platform } = {}) {
   return { entries: items.length, size: bytes.length };
 }
 
-module.exports = { MAX_ARCHIVE, formatOf, binaryName, entryPath, inspectArchive, packArchive, tarHeader };
+module.exports = { MAX_ARCHIVE, formatOf, binaryName, entryPath, inspectArchive, packArchive, tarHeader, walk, packZip };
