@@ -365,6 +365,14 @@ func TestDynamicTierRouterSelectsAllowedTierAndUsesConfiguredClassifier(t *testi
 	if len(f.codexPool.specs) != 1 || !f.codexPool.specs[0].Ephemeral || f.codexPool.specs[0].Model != "codex-mini-test" {
 		t.Fatalf("classifier StartSpec = %+v, want Ephemeral codex-mini-test", f.codexPool.specs)
 	}
+	logged := f.pool.CallLog().List("")
+	if len(logged.Calls) != 1 {
+		t.Fatalf("call log entries = %d, want 1", len(logged.Calls))
+	}
+	wantSession := wsmailbox.ReplyID(f.key)
+	if c := logged.Calls[0]; c.Role != "tier-router" || c.Tier != "classifier" || c.Session != wantSession {
+		t.Fatalf("classifier attribution = (role=%q tier=%q session=%q), want (tier-router, classifier, %q)", c.Role, c.Tier, c.Session, wantSession)
+	}
 	prompt := f.codexPool.lastPrompt()
 	for _, want := range []string{
 		"Requested tier/role: medium",

@@ -741,6 +741,25 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if src.key.kind == regionRail && !sendBrainUnread(true) {
 			return
 		}
+		var ephemeralWake <-chan struct{}
+		var ephemeralSent bool
+		var ephemeralRev uint64
+		sendEphemeral := func() bool {
+			if !localStream || src.key.kind != regionRail || d.ephemeralCalls == nil {
+				return true
+			}
+			rev, on, errCount, wake := d.ephemeralCalls.Status()
+			ephemeralWake = wake
+			if ephemeralSent && rev == ephemeralRev {
+				return true
+			}
+			ephemeralSent = true
+			ephemeralRev = rev
+			return sink.event(ephemeralCallsEvent, fmt.Appendf(nil, `{"rev":%d,"on":%d,"err":%d}`, rev, on, errCount)) == nil && sink.flush() == nil
+		}
+		if !sendEphemeral() {
+			return
+		}
 		send := func(pr pageRender, at uint64) bool {
 			d.broker.follow(sub, pr.deps, at)
 			if pr.err != nil {
@@ -877,6 +896,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-brainUnreadWake:
 				if !sendBrainUnread(false) {
+					return
+				}
+				continue
+			case <-ephemeralWake:
+				if !sendEphemeral() {
 					return
 				}
 				continue

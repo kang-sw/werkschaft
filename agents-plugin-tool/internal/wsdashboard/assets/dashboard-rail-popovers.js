@@ -389,6 +389,7 @@
     var r = region("rail"), found = null;
     if (rp.kind === "settings") found = (botBarEl && botBarEl.querySelector(".settings-toggle")) || (railEl && railEl.querySelector(".settings-toggle"));
     else if (rp.kind === "usage") found = (botBarEl && botBarEl.querySelector(".usage-toggle")) || (topEl && topEl.querySelector(".usage-toggle"));
+    else if (rp.kind === "ephemeral") found = botBarEl && botBarEl.querySelector(".ep-trigger");
     else if (rp.kind === "holders") found = botBarEl && botBarEl.querySelector(".hd-trigger");
     else if (rp.kind === "row" || rp.kind === "confirm") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
@@ -430,6 +431,7 @@
     var a = b.getBoundingClientRect();
     var vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
     if (botBarEl && botBarEl.contains(b)) {
+      if (rp.kind === "ephemeral") { epPlace(el, a, vw, vh); return; }
       if (rp.kind === "holders") { hdPlace(el, a, vw, vh); return; }
       var m = 8, gap = 6;
       var maxH = Math.max(120, Math.floor(a.top - gap - m));
@@ -485,7 +487,7 @@
     if (rp.kind !== "row" && rp.kind !== "confirm" && b.getAttribute("aria-expanded") !== "true") {
       b.setAttribute("aria-expanded", "true");
     }
-    if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "holders" || rp.kind === "lead")) return;
+    if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "ephemeral" || rp.kind === "holders" || rp.kind === "lead")) return;
     railPopPlace();
     rp.placeClean = true;
   }
@@ -729,7 +731,7 @@
       open: function () { root.setAttribute("data-settings-open", ""); setLayout(layoutMode); setInput(inputMode); markTheme(); markLang(); },
       close: function () { root.removeAttribute("data-settings-open"); },
       focus: function () { gmenu.focus(); }
-    } : kind === "holders" ? hdPop() : kind === "fold" ? rpFold || (rpFold = rpFoldMake()) : kind === "usage" ? rpUsage || (rpUsage = usageGutter.makePopover(railPopPlace, function () { railPopClose(true); })) : kind === "wt" ? rpWt || (rpWt = rpWtMake()) : kind === "lead" ? rpLead || (rpLead = rpLeadMake()) : kind === "sess" ? rpSess || (rpSess = rpSessMake()) : rpWs || (rpWs = rpWsMake());
+    } : kind === "ephemeral" ? epPop() : kind === "holders" ? hdPop() : kind === "fold" ? rpFold || (rpFold = rpFoldMake()) : kind === "usage" ? rpUsage || (rpUsage = usageGutter.makePopover(railPopPlace, function () { railPopClose(true); })) : kind === "wt" ? rpWt || (rpWt = rpWtMake()) : kind === "lead" ? rpLead || (rpLead = rpLeadMake()) : kind === "sess" ? rpSess || (rpSess = rpSessMake()) : rpWs || (rpWs = rpWsMake());
     if (kind === "lead") railPopScrim(true);
     // The fold popup lives in the rail (outside its swapped region), so the
     // rail's row styles and click handling reach its rows.
@@ -1548,7 +1550,7 @@
       var t = e.target;
       if (rdrag || rdragged || !rp.P || !t || !t.closest) return;
       if (window.WsHoldConfirm && (window.WsHoldConfirm.isHolding() || window.WsHoldConfirm.wasJustCancelled())) return;
-      if (rp.P.el.contains(t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .hd-trigger, .pmdlg")) return;
+      if (rp.P.el.contains(t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, #ep-au-win")) return;
       railPopClose(false);
     }, true);
     // A press inside an iframe never reaches the listener above (the shell's

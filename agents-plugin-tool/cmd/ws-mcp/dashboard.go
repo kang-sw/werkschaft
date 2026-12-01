@@ -331,6 +331,7 @@ func dashboardCommand(args []string) {
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
+		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
 			hiredFn := d.RecordHired
@@ -565,7 +566,101 @@ func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.Compa
 		},
 		Prompt:  req.Prompt,
 		Timeout: req.Timeout,
+		Attribution: wsagent.EphemeralAttribution{
+			Role:    req.Role,
+			Tier:    req.Tier,
+			Session: req.Session,
+		},
 	})
+}
+
+// ephemeralCallLogAdapter bridges *wsagent.EphemeralCallLog to wsdashboard's
+// EphemeralCallLogSource interface (wsdashboard cannot import wsagent).
+type ephemeralCallLogAdapter struct {
+	log *wsagent.EphemeralCallLog
+}
+
+func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallList {
+	src := a.log.List(session)
+	calls := make([]wsdashboard.EphemeralCallSummary, len(src.Calls))
+	for i, c := range src.Calls {
+		calls[i] = adaptEphemeralSummary(c)
+	}
+	return wsdashboard.EphemeralCallList{
+		Rev:           src.Rev,
+		Capacity:      src.Capacity,
+		OnCount:       src.OnCount,
+		ErrCount:      src.ErrCount,
+		TotalRecorded: src.TotalRecorded,
+		EvictedCount:  src.EvictedCount,
+		Calls:         calls,
+	}
+}
+
+func (a ephemeralCallLogAdapter) Get(id string) (wsdashboard.EphemeralCallDetail, bool) {
+	src, ok := a.log.Get(id)
+	if !ok {
+		return wsdashboard.EphemeralCallDetail{}, false
+	}
+	return wsdashboard.EphemeralCallDetail{
+		EphemeralCallSummary: adaptEphemeralSummary(src.EphemeralCallSummary),
+		SystemPrompt:         adaptEphemeralBody(src.SystemPrompt),
+		Prompt:               adaptEphemeralBody(src.Prompt),
+		Output:               adaptEphemeralBody(src.Output),
+		Error:                adaptEphemeralBody(src.Error),
+	}, true
+}
+
+func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wake <-chan struct{}) {
+	return a.log.Status()
+}
+
+func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {
+	var usage *wsdashboard.EphemeralCallUsage
+	if c.Usage != nil {
+		u := wsdashboard.EphemeralCallUsage{
+			Input:      c.Usage.Input,
+			Output:     c.Usage.Output,
+			CacheRead:  c.Usage.CacheRead,
+			CacheWrite: c.Usage.CacheWrite,
+		}
+		usage = &u
+	}
+	return wsdashboard.EphemeralCallSummary{
+		ID:        c.ID,
+		Seq:       c.Seq,
+		Status:    string(c.Status),
+		Role:      c.Role,
+		Tier:      c.Tier,
+		Session:   c.Session,
+		Harness:   c.Harness,
+		Model:     c.Model,
+		Effort:    c.Effort,
+		Mode:      c.Mode,
+		CreatedAt: c.CreatedAt,
+		StartedAt: c.StartedAt,
+		EndedAt:   c.EndedAt,
+		Usage:     usage,
+		ErrorCode: c.ErrorCode,
+		Flags: wsdashboard.EphemeralCallFlags{
+			Redacted:  c.Flags.Redacted,
+			Truncated: c.Flags.Truncated,
+			Rejected:  c.Flags.Rejected,
+		},
+	}
+}
+
+func adaptEphemeralBody(b *wsagent.EphemeralCallBody) *wsdashboard.EphemeralCallBody {
+	if b == nil {
+		return nil
+	}
+	cp := wsdashboard.EphemeralCallBody{
+		Text:          b.Text,
+		OriginalBytes: b.OriginalBytes,
+		Truncated:     b.Truncated,
+		Redactions:    b.Redactions,
+	}
+	return &cp
 }
 
 // lateFunc is a callback bound after the code that calls it is built; a

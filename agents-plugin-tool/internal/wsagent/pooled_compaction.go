@@ -28,6 +28,7 @@ type compactionSummaryCache struct {
 	gen     uint64
 	mode    map[string]bool
 	targets map[summaryTargetKey]AcquireSpec
+	tiers   map[summaryTargetKey]string
 }
 
 // Resolve routes at startup/config refresh, never during the summary call.
@@ -41,7 +42,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	if c.summaryCache.loaded && c.summaryCache.gen == gen {
 		return
 	}
-	cache := compactionSummaryCache{loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}}
+	cache := compactionSummaryCache{loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}}
 	resolver := c.compactionResolver(c.record())
 	harnesses := TierHarnesses(c.r.opts.Backends)
 	anyPooled := false
@@ -70,6 +71,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 						Harness: TierRuntimeHarness(capped.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider,
 						Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt,
 					}
+					cache.tiers[summaryTargetKey{h, ceiling}] = capped.Rank()
 				}
 			}
 		}
@@ -276,7 +278,8 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	if req.target != nil {
 		harness = req.target.backend
 	}
-	spec, ok := c.summaryCache.targets[summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}]
+	targetKey := summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}
+	spec, ok := c.summaryCache.targets[targetKey]
 	if !ok {
 		return nil
 	}
@@ -284,6 +287,10 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	w := c.r.compactionSummaryWiring()
 	if w.Pool == nil || !w.Pool.SupportsHarness(spec.Harness) {
 		return nil
+	}
+	summaryTier := c.summaryCache.tiers[targetKey]
+	if summaryTier == "" {
+		summaryTier = summaryStageSize(w.Stage)
 	}
 	prompt := c.summaryPrompt(in)
 	reqCopy := *req
@@ -313,7 +320,17 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			case <-ctx.Done():
 			}
 		}()
-		raw, callErr := w.Pool.Execute(ctx, EphemeralRequest{Acquire: spec, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...), Timeout: compactionSummaryTimeout})
+		raw, callErr := w.Pool.Execute(ctx, EphemeralRequest{
+			Acquire:        spec,
+			Prompt:         prompt,
+			ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
+			Timeout:        compactionSummaryTimeout,
+			Attribution: EphemeralAttribution{
+				Role:    "compaction",
+				Tier:    summaryTier,
+				Session: in.rec.ReplyID,
+			},
+		})
 		var summary *wscompact.LeadSummary
 		if callErr == nil && ctx.Err() == nil {
 			summary = parsePooledSummary(raw, in.summary.Paths)

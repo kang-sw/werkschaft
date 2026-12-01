@@ -65,6 +65,7 @@ type fakeEphemeralProcess struct {
 	closed       bool
 	onSend       func(p *fakeEphemeralProcess, text string)
 	onReset      func(p *fakeEphemeralProcess) error
+	onClose      func(p *fakeEphemeralProcess)
 	closeOnce    sync.Once
 }
 
@@ -140,8 +141,12 @@ func (p *fakeEphemeralProcess) Close() error {
 	p.closeOnce.Do(func() {
 		p.mu.Lock()
 		p.closed = true
+		fn := p.onClose
 		p.mu.Unlock()
 		close(p.events)
+		if fn != nil {
+			fn(p)
+		}
 	})
 	return nil
 }
