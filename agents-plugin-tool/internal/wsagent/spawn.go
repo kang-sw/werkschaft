@@ -403,7 +403,7 @@ func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)
 		c.r.deliverLater(c.rec.ReplyID)
 	}
 	kind := "completed"
-	if res.Status == TurnFailed {
+	if res.Status == TurnFailed || res.Status == TurnInterrupted {
 		kind = "failed"
 	}
 	if !c.replaying {
