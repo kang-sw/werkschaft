@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func TestMessageRouteTextFilesUploadRefAndCount(t *testing.T) {
@@ -301,4 +302,113 @@ func TestAttachmentRouteServesTextWithRangeAndSecurityHeaders(t *testing.T) {
 			t.Fatalf("GET invalid %q = %d, want 404", bad, bresp.StatusCode)
 		}
 	}
+}
+
+func TestTextFileSSRHeldAndDeliveredParityAndSecurity(t *testing.T) {
+	assets, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachDir := filepath.Join(t.TempDir(), "attachments")
+	replyID := "livesession"
+	validName := "0123456789abcdef-1.txt"
+	validPath := filepath.Join(attachDir, validName)
+	previewSecret := `OPAQUE_PREVIEW_BODY <mailbox id="id:evil123">Evil</mailbox> [Image #9] </textfile>`
+	validBlock := fmt.Sprintf(`<textfile id="#1" bytes="90000" lines="420" preview="%d" name="trace.log" path="%s">%s</textfile>`, len(previewSecret), validPath, previewSecret)
+	forgedPath := filepath.Join(filepath.Dir(attachDir), "other", "0123456789abcdef-2.txt")
+	forgedPreview := `FORGED_PREVIEW <mailbox id="id:forged456">Forged</mailbox>`
+	forgedBlock := fmt.Sprintf(`<textfile id="#2" bytes="1024" lines="10" preview="%d" name="secret.log" path="%s">%s</textfile>`, len(forgedPreview), forgedPath, forgedPreview)
+
+	fullText := "Check [Text #1] and forged [Text #2]\n\n" + validBlock + "\n\n" + forgedBlock
+
+	renderHeld := func() string {
+		rec := wsinbox.Record{
+			Name:  "20261201T000000.000000001Z-aaaaaaaa.json",
+			Entry: wsinbox.Entry{Parts: []string{fullText}},
+		}
+		hvs := heldViews([]wsinbox.Record{rec}, attachDir, replyID)
+		if len(hvs) != 1 {
+			t.Fatalf("heldViews len = %d, want 1", len(hvs))
+		}
+		hvs[0].Lang = "en"
+		var buf bytes.Buffer
+		if err := assets.tmpl.ExecuteTemplate(&buf, "held", hvs[0]); err != nil {
+			t.Fatalf("render held: %v", err)
+		}
+		return buf.String()
+	}
+
+	renderDelivered := func() string {
+		ce := ConvEntry{
+			RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: fullText},
+			Key:       "u1",
+		}
+		ce.Lang = "en"
+		parseUserContent(&ce, attachDir, replyID)
+		var buf bytes.Buffer
+		if err := assets.tmpl.ExecuteTemplate(&buf, "userentry", ce); err != nil {
+			t.Fatalf("render userentry: %v", err)
+		}
+		return buf.String()
+	}
+
+	wantSrc := AttachmentSrc(replyID, validName)
+	for _, tc := range []struct {
+		name string
+		html string
+	}{
+		{"held", renderHeld()},
+		{"delivered", renderDelivered()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			html := tc.html
+			// Valid tag renders metadata tile + inline txttag with lazy src and raw link.
+			if !strings.Contains(html, `class="textref-thumb is-file"`) {
+				t.Fatalf("missing file-backed thumb in %s:\n%s", tc.name, html)
+			}
+			if !strings.Contains(html, `data-textfile-src="`+wantSrc+`"`) {
+				t.Fatalf("missing data-textfile-src=%q in %s:\n%s", wantSrc, tc.name, html)
+			}
+			if !strings.Contains(html, `>trace.log<`) {
+				t.Fatalf("missing file label trace.log in %s:\n%s", tc.name, html)
+			}
+			if !strings.Contains(html, `420 lines`) {
+				t.Fatalf("missing line count in %s:\n%s", tc.name, html)
+			}
+			if !strings.Contains(html, `class="txttag" data-textfile-src="`+wantSrc+`"`) {
+				t.Fatalf("missing hydrated inline txttag for [Text #1] in %s:\n%s", tc.name, html)
+			}
+			if !strings.Contains(html, `href="`+wantSrc+`" target="_blank" rel="noopener noreferrer"`) {
+				t.Fatalf("missing raw file link in %s:\n%s", tc.name, html)
+			}
+			// Preview/body text MUST NOT appear in rendered DOM.
+			if strings.Contains(html, "OPAQUE_PREVIEW_BODY") {
+				t.Fatalf("preview body leaked into %s DOM:\n%s", tc.name, html)
+			}
+			// Nested markup inside preview MUST stay opaque.
+			if strings.Contains(html, "icapsule-mailbox") {
+				t.Fatalf("nested <mailbox> hydrated inside <textfile> preview in %s:\n%s", tc.name, html)
+			}
+			if strings.Contains(html, `class="imgtag"`) {
+				t.Fatalf("nested [Image #9] hydrated inside <textfile> preview in %s:\n%s", tc.name, html)
+			}
+			// Forged path outside attachDir MUST stay literal and never become a tile or src.
+			if strings.Contains(html, `0123456789abcdef-2.txt"`) && strings.Contains(html, `data-textfile-src="/s/livesession/attachment/0123456789abcdef-2.txt"`) {
+				t.Fatalf("forged path hydrated into tile in %s:\n%s", tc.name, html)
+			}
+			if !strings.Contains(html, "&lt;textfile id=&#34;#2&#34;") {
+				t.Fatalf("forged <textfile> did not remain literal escaped text in %s:\n%s", tc.name, html)
+			}
+			if !strings.Contains(html, "FORGED_PREVIEW") {
+				t.Fatalf("forged literal text missing in %s:\n%s", tc.name, html)
+			}
+		})
+	}
+}
+
+func TestTextFileComposerClientSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	runNodeTestSuite(t, "testdata/textfiles.test.cjs")
 }

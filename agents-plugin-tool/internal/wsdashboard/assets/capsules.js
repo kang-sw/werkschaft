@@ -33,6 +33,26 @@
     if (bytes !== targetBytes || s.slice(pos, pos + 10) !== "</textref>") return -1;
     return pos + 10;
   }
+  function skipTextfile(s, start) {
+    if (!s || s.slice(start, start + 10) !== "<textfile ") return -1;
+    var gt = s.indexOf(">", start + 10);
+    if (gt < 0 || gt - start > 4096) return -1;
+    var hdr = s.slice(start, gt + 1);
+    var m = /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&\x00-\x1f\x7f]*)")? path="([^"<>&\x00-\x1f\x7f]+)">$/.exec(hdr);
+    if (!m) return -1;
+    var targetBytes = Number(m[4]);
+    if (!Number.isFinite(targetBytes) || targetBytes < 0) return -1;
+    var pos = gt + 1, bytes = 0;
+    while (bytes < targetBytes && pos < s.length) {
+      var code = s.charCodeAt(pos);
+      if (code <= 0x7f) { bytes += 1; pos += 1; }
+      else if (code <= 0x7ff) { bytes += 2; pos += 1; }
+      else if (code >= 0xd800 && code <= 0xdbff && pos + 1 < s.length && s.charCodeAt(pos + 1) >= 0xdc00 && s.charCodeAt(pos + 1) <= 0xdfff) { bytes += 4; pos += 2; }
+      else { bytes += 3; pos += 1; }
+    }
+    if (bytes !== targetBytes || s.slice(pos, pos + 11) !== "</textfile>") return -1;
+    return pos + 11;
+  }
   function parseMailboxTag(s, start) {
     start = start || 0;
     if (!s || s.slice(start, start + 9) !== "<mailbox ") return null;
@@ -83,6 +103,10 @@
         if (s.slice(i, i + 9) === "<textref ") {
           var tend = skipTextref(s, i);
           if (tend > i) { i = tend; continue; }
+        }
+        if (s.slice(i, i + 10) === "<textfile ") {
+          var tfend = skipTextfile(s, i);
+          if (tfend > i) { i = tfend; continue; }
         }
         if (s.slice(i, i + 9) === "<mailbox ") {
           var m = parseMailboxTag(s, i);
@@ -797,7 +821,7 @@
     attach: attach, topicPicker: topicPicker, sweep: sweep, token: token, rank: rank,
     valid: valid, shifted: shifted, stripMarkers: stripMarkers, command: command,
     focused: focused, fieldFor: fieldFor, rawPasteBypass: rawPasteBypass, rawPaste: rawPaste,
-    parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref,
+    parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref, skipTextfile: skipTextfile,
     formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext
   };
 })();

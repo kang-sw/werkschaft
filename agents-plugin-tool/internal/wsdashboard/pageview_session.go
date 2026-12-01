@@ -100,6 +100,8 @@ type ConvEntry struct {
 	Images []AttachmentView
 	// TextRefs are a user message's inline <textref> blocks, taken out of its text.
 	TextRefs []TextRefView
+	// TextFiles are a user message's file-backed <textfile> blocks, taken out of its text.
+	TextFiles []TextFileView
 	// Content keeps grouped source/memo/image display in message order;
 	// nil retains the legacy Text rendering path.
 	Content []SelectionContentPart

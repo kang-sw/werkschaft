@@ -64,6 +64,7 @@
     }
     icapsulePop.hidden = false;
     icapsulePlace();
+    if (typeof loadTextFilePopover === "function") loadTextFilePopover(el, icapsulePop);
   }
   function icapsuleClose(refocus) {
     clearTimeout(icapsuleLeaveTimer);
