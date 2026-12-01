@@ -139,3 +139,27 @@ func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
 		t.Fatal("removed modules emitted URLs")
 	}
 }
+
+// Built modules are optional for Go-only checkouts. The URL inventory must omit
+// an absent embedded module instead of advertising a route that cannot load.
+func TestCompanionSceneOptionalEmbeddedNames(t *testing.T) {
+	SetDevAssets(nil)
+	t.Cleanup(func() { SetDevAssets(nil) })
+	files := companionSceneFiles()
+	for _, id := range []string{"engine", "colosseum", "moraine"} {
+		stem := "companion-scene-" + id
+		raw, err := generatedAssetFrom(nil, stem+".mjs")
+		expected, body := hashFrontendModule(stem, raw, err)
+		name, data := companionSceneAsset(id)
+		if name != expected || !bytes.Equal(data, body) {
+			t.Fatalf("%s embedded name = %q, want %q", id, name, expected)
+		}
+		if expected == "" {
+			if _, present := files[id]; present {
+				t.Fatalf("absent %s advertised a module URL", id)
+			}
+		} else if files[id] != expected {
+			t.Fatalf("built %s omitted its module URL", id)
+		}
+	}
+}

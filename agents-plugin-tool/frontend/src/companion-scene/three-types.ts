@@ -13,7 +13,7 @@ export interface Vector3 {
   applyQuaternion(q: Quaternion): this; project(c: Camera): this; transformDirection(m: Matrix4): this;
 }
 export interface Vector4 { x: number; y: number; z: number; w: number; set(x: number,y: number,z: number,w: number): this; copy(v: Vector4): this }
-export interface Quaternion { setFromEuler(e: Euler): this; setFromUnitVectors(a: Vector3,b: Vector3): this; setFromAxisAngle(a: Vector3,n: number): this; copy(q: Quaternion): this; clone(): Quaternion }
+export interface Quaternion { setFromEuler(e: Euler): this; setFromUnitVectors(a: Vector3,b: Vector3): this; setFromAxisAngle(a: Vector3,n: number): this; multiply(q: Quaternion): this; copy(q: Quaternion): this; clone(): Quaternion }
 export interface Euler { x: number; y: number; z: number; set(x: number,y: number,z: number,order?: string): this }
 export interface Matrix4 {
   elements: number[]; set(...n: number[]): this; copy(m: Matrix4): this; clone(): Matrix4;
@@ -23,9 +23,9 @@ export interface Matrix4 {
   makeScale(x: number,y: number,z: number): this; makeBasis(x: Vector3,y: Vector3,z: Vector3): this; scale(v: Vector3): this; setPosition(x: number,y: number,z: number): this; compose(p: Vector3,q: Quaternion,s: Vector3): this;
 }
 export interface Color { r: number; g: number; b: number; setHex(n: number): this; setRGB(r: number,g: number,b: number): this }
-export interface Texture extends Disposable { isTexture: true; isRenderTargetTexture?: boolean; type: number; minFilter: number; magFilter: number; needsUpdate: boolean; colorSpace: string; wrapS: number; wrapT: number }
+export interface Texture extends Disposable { isTexture: true; isRenderTargetTexture?: boolean; type: number; minFilter: number; magFilter: number; needsUpdate: boolean; colorSpace: string; wrapS: number; wrapT: number; generateMipmaps: boolean; anisotropy: number }
 export interface BufferAttribute {
-  array: Float32Array; count: number; itemSize: number; needsUpdate: boolean;
+  array: Float32Array | Uint32Array; count: number; itemSize: number; needsUpdate: boolean;
   setUsage(n: number): this; setX(i: number,x: number): this; setXYZ(i: number,x: number,y: number,z: number): this;
   getX(i: number): number; getY(i: number): number; getZ(i: number): number;
 }
@@ -68,7 +68,7 @@ export interface Mesh extends Object3D { geometry: BufferGeometry; material: Mat
 export interface InstancedMesh extends Mesh, Disposable { instanceMatrix: BufferAttribute; count: number; setMatrixAt(i: number,m: Matrix4): void }
 export interface Scene extends Object3D { background: Color | Texture | null; overrideMaterial: Material | null }
 export interface Camera extends Object3D {
-  near: number; far: number; projectionMatrix: Matrix4; matrixWorldInverse: Matrix4;
+  near: number; far: number; projectionMatrix: Matrix4; projectionMatrixInverse: Matrix4; matrixWorldInverse: Matrix4;
   updateProjectionMatrix(): void; getWorldDirection(out: Vector3): Vector3;
 }
 export interface PerspectiveCamera extends Camera { fov: number; aspect: number }
@@ -83,7 +83,8 @@ export interface Renderer extends Disposable {
   info: { autoReset: boolean; reset(): void; memory: { geometries: number; textures: number }; programs?: unknown[]; render: { calls: number } };
   capabilities: { isWebGL2?: boolean };
   getContext(): WebGL2RenderingContext; getRenderTarget(): RenderTarget | null;
-  setRenderTarget(t: RenderTarget | null): void; setClearColor(c: number,a?: number): void;
+  getClearColor(out: Color): Color; getClearAlpha(): number;
+  setRenderTarget(t: RenderTarget | null): void; setClearColor(c: number | Color,a?: number): void;
   clear(color?: boolean,depth?: boolean,stencil?: boolean): void;
   setPixelRatio(n: number): void; setSize(w: number,h: number,updateStyle?: boolean): void;
   render(s: Scene,c: Camera): void; resetState(): void;
@@ -100,8 +101,8 @@ export interface Three {
   PerspectiveCamera: new(fov?: number,aspect?: number,near?: number,far?: number) => PerspectiveCamera;
   OrthographicCamera: new(l: number,r: number,t: number,b: number,near?: number,far?: number) => OrthographicCamera;
   BufferGeometry: new() => BufferGeometry; InstancedBufferGeometry: new() => BufferGeometry;
-  BufferAttribute: new(a: Float32Array,n: number) => BufferAttribute;
-  InstancedBufferAttribute: new(a: Float32Array,n: number) => BufferAttribute;
+  BufferAttribute: new(a: Float32Array | Uint32Array,n: number) => BufferAttribute;
+  InstancedBufferAttribute: new(a: Float32Array | Uint32Array,n: number) => BufferAttribute;
   BoxGeometry: new(w?: number,h?: number,d?: number) => BufferGeometry;
   PlaneGeometry: new(w?: number,h?: number,ws?: number,hs?: number) => BufferGeometry;
   SphereGeometry: new(r?: number,ws?: number,hs?: number,ps?: number,pl?: number,ts?: number,tl?: number) => BufferGeometry;
@@ -121,6 +122,7 @@ export interface Three {
   FrontSide: number; BackSide: number; DoubleSide: number; DynamicDrawUsage: number;
   CustomBlending: number; AddEquation: number; OneFactor: number; ZeroFactor: number; OneMinusSrcAlphaFactor: number;
   HalfFloatType: number; FloatType: number; UnsignedByteType: number; RGBAFormat: number; RedFormat: number;
+  LinearMipmapLinearFilter: number; ClampToEdgeWrapping: number;
   LinearFilter: number; NearestFilter: number; NoToneMapping: number; AgXToneMapping: number;
   LinearSRGBColorSpace: string; SRGBColorSpace: string;
 }

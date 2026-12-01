@@ -9,7 +9,7 @@ catch (error) {
   console.log('Playwright is absent');
   process.exit(77);
 }
-const [base, captures] = process.argv.slice(2);
+const [base, captures, scene = "colosseum"] = process.argv.slice(2);
 if (!fs.existsSync(chromium.executablePath())) {
   console.log('Cached Chromium is absent');
   process.exit(77);
@@ -69,16 +69,16 @@ if (!fs.existsSync(chromium.executablePath())) {
     const bounds = await bay.boundingBox();
     assert.equal(bounds.width, 240); assert.equal(bounds.height, 280);
     for (const tod of ['day', 'golden', 'blue']) {
-      await page.evaluate(tod => {
+      await page.evaluate(({ tod, scene }) => {
         document.dispatchEvent(new CustomEvent('ws-companion-config', { detail: {
-          level: 'avatar', director: 'rules', pack: 'scene-vrm1', stageScene: 'colosseum',
+          level: 'avatar', director: 'rules', pack: 'scene-vrm1', stageScene: scene,
           stageSceneTod: tod, stageSceneQuality: 'balanced',
         } }));
         sceneSmoke.previousDraws = sceneSmoke.draws;
-      }, tod);
+      }, { tod, scene });
       await page.waitForFunction(() => sceneSmoke.draws > sceneSmoke.previousDraws + 10);
       // screenshot() composites both canvases; a background canvas export omits VRM.
-      const file = path.join(captures, 'colosseum-vrm1-' + tod + '.png');
+      const file = path.join(captures, scene + '-vrm1-' + tod + '.png');
       await page.screenshot({ path: file, clip: bounds, animations: 'disabled' });
       console.log('capture=' + file);
     }
@@ -88,8 +88,8 @@ if (!fs.existsSync(chromium.executablePath())) {
     }));
     assert.ok(gpu.draws > 0 && gpu.vrm); assert.equal(gpu.error, 0); assert.equal(gpu.lost, false);
     assert.ok(modules.some(url => /companion-scene-engine-/.test(url)));
-    assert.ok(modules.some(url => /companion-scene-colosseum-/.test(url)));
-    assert.ok(modules.every(url => !url.includes('companion-scene-moraine')));
+    assert.ok(modules.some(url => url.includes('companion-scene-' + scene + '-')));
+    assert.ok(modules.every(url => !url.includes('companion-scene-' + (scene === 'moraine' ? 'colosseum' : 'moraine'))));
     assert.deepEqual(failed, []); assert.deepEqual(errors, []);
     console.log(JSON.stringify({ gpu, modules, failed, errors }, null, 2));
   } finally {

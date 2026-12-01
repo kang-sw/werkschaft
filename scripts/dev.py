@@ -155,7 +155,8 @@ def build_remote(launcher, scratch: Path) -> Path:
     remote_cmd = (
         "export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; "
         "cd agents-plugin-tool && node frontend/build.mjs --install && "
-        "for module in companion-stage-window companion-clip-v2; do "
+        "for module in companion-stage-window companion-clip-v2 "
+        "companion-scene-engine companion-scene-colosseum companion-scene-moraine; do "
         'bundle="internal/wsdashboard/assets/generated/$module.mjs"; '
         '[ -s "$bundle" ] || { echo "error: missing or empty frontend bundle: $bundle" >&2; exit 1; }; '
         "done && python3 scripts/generate-package-assets.py && mkdir -p dist-x && "

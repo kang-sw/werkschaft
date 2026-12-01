@@ -26,7 +26,9 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount"} {
+	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount",
+		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
+	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := generatedAssetFrom(nil, name)
 			if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {

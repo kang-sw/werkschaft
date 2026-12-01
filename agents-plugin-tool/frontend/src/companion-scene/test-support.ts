@@ -48,6 +48,7 @@ export function fakeThree(float = true) {
     dot(v: Vec) { return this.x*v.x+this.y*v.y+this.z*v.z; }
     crossVectors(a: Vec,b: Vec) { return this.set(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x); }
     subVectors(a: Vec,b: Vec) { return this.copy(a).sub(b); }
+    applyQuaternion() { return this; }
     project() { return this; }
     transformDirection() { return this.normalize(); }
   }
@@ -58,7 +59,7 @@ export function fakeThree(float = true) {
     compose() { return this; }
   }
   class Quaternion {
-    setFromEuler() { return this; } setFromUnitVectors() { return this; } setFromAxisAngle() { return this; }
+    setFromEuler() { return this; } setFromUnitVectors() { return this; } setFromAxisAngle() { return this; } multiply() { return this; }
   }
   class Shape {
     holes: Shape[] = [];
@@ -80,8 +81,8 @@ export function fakeThree(float = true) {
   }
   class Attribute {
     needsUpdate=false;
-    array: Float32Array; itemSize: number;
-    constructor(array: Float32Array,itemSize: number) { this.array=array; this.itemSize=itemSize; }
+    array: Float32Array | Uint32Array; itemSize: number;
+    constructor(array: Float32Array | Uint32Array,itemSize: number) { this.array=array; this.itemSize=itemSize; }
     get count() { return this.array.length/this.itemSize; }
     setUsage() { return this; }
     getX(i: number) { return this.array[i*this.itemSize]!; }
@@ -93,8 +94,9 @@ export function fakeThree(float = true) {
   class Geometry extends Resource {
     attributes: Record<string,Attribute> = {}; index: Attribute | null=null; instanceCount=0;
     constructor() { super("geometry"); this.setAttribute("position",new Attribute(new Float32Array(12),3)); }
+    getAttribute(key: string) { return this.attributes[key]!; }
     setAttribute(key: string,a: Attribute) { this.attributes[key]=a; return this; }
-    setIndex(a: number[]) { this.index=new Attribute(new Float32Array(a),1); return this; }
+    setIndex(a: number[] | Attribute) { this.index=a instanceof Attribute ? a : new Attribute(new Float32Array(a),1); return this; }
     clone() {
       const g = new Geometry();
       for (const [key,a] of globalThis.Object.entries(this.attributes)) g.setAttribute(key,new Attribute(a.array.slice(),a.itemSize));
@@ -123,7 +125,7 @@ export function fakeThree(float = true) {
     setMatrixAt() {} dispose() { this.resource.dispose(); }
   }
   class Camera extends Object {
-    matrixWorldInverse=new Matrix(); projectionMatrix=new Matrix();
+    matrixWorldInverse=new Matrix(); projectionMatrix=new Matrix(); projectionMatrixInverse=new Matrix();
     near=0.05; far=14000; aspect=1; fov=26; left=-1; right=1; top=1; bottom=-1;
     updateProjectionMatrix() {}
     getWorldDirection(out: Vec) { return out.set(0,0,-1); }
@@ -138,7 +140,9 @@ export function fakeThree(float = true) {
     constructor(width: number,height: number,options: {depthTexture?: Texture} = {}) {
       super("target"); this.width=width; this.height=height; this.depthTexture=options.depthTexture ?? null; this.texture.isRenderTargetTexture=true;
     }
-    setSize(w: number,h: number) { this.width=w; this.height=h; }
+    setSize(w: number,h: number) {
+      if (this.width !== w || this.height !== h) { this.width=w; this.height=h; this.dispose(); }
+    }
   }
   const gl = {
     MAX_SAMPLES: 123,
@@ -150,7 +154,8 @@ export function fakeThree(float = true) {
     },
   };
   class Renderer extends Resource {
-    target: Target | null=null; toneMapping=0; outputColorSpace="";
+    target: Target | null=null; toneMapping=0; toneMappingExposure=1; outputColorSpace="";
+    clearColor = { r: 0, g: 0, b: 0 }; clearAlpha = 0;
     shadowMap={enabled:false}; autoClear=true;
     info={
       autoReset:true, reset:() => { this.info.render.calls=0; },
@@ -159,7 +164,13 @@ export function fakeThree(float = true) {
     constructor() { super("renderer"); }
     getContext() { return gl; } getRenderTarget() { return this.target; }
     setRenderTarget(t: Target | null) { this.target=t; }
-    setClearColor() {} clear() {} setPixelRatio() {} setSize() {} resetState() {}
+    getClearColor(out: { r: number; g: number; b: number }) { return globalThis.Object.assign(out, this.clearColor); }
+    getClearAlpha() { return this.clearAlpha; }
+    setClearColor(c: number | { r: number; g: number; b: number }, a = 1) {
+      this.clearColor = typeof c === "number" ? { r: c >> 16 & 255, g: c >> 8 & 255, b: c & 255 } : { r: c.r, g: c.g, b: c.b };
+      this.clearAlpha = a;
+    }
+    clear() {} setPixelRatio() {} setSize() {} resetState() {}
     render() {
       renders++; this.info.render.calls++;
       this.info.memory.geometries=created.filter(r => r.kind==="geometry" && !r.disposed).length;
