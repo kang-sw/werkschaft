@@ -48,12 +48,57 @@ every consumer, provided daemon updates stay safe for active sessions.
 - **(494)=a, owner 2026-11-13** (`261112-research-ws-ade-desktop-shell-and-rename`):
   port the holder from Python to Go. (1960)=a applies this direction to the
   multiplexed holder.
+- **Connection direction: the holder is the TCP server, the daemon is the
+  client (owner, 2026-12-01, relayed by the lead; no item ID).** The daemon
+  launches the Go holder, or makes sure one is running, and connects to it as
+  a client, on an endpoint/namespace separate from the daemon's own. The
+  holder therefore does not depend on any particular daemon process. A daemon
+  restart or upgrade drops only the client connection and reconnects, so live
+  sessions and workers keep running.
+- **Active discovery (owner, 2026-12-01, relayed; no item ID).** On reload or
+  restart the daemon actively finds the holders that are already running and
+  connects to them. Holders never phone home, and the daemon never waits for
+  them to call in.
+- **Multi-version holder coexistence (owner, 2026-12-01, relayed; no item
+  ID).** When the holder protocol or binary changes incompatibly, the new
+  daemon attaches to the older running holders over their older protocol. It
+  keeps their existing sessions alive and lets them drain. New sessions and
+  exec jobs go to a newly launched Go multiplexed holder that speaks the new
+  protocol. Coexistence follows from server-holder plus active discovery: an
+  old holder is just one more endpoint the daemon finds and dials with the
+  protocol that holder reports.
+
+**How this compares with today and with `261117` (verified 2026-12-01).**
+The owner's model keeps today's direction and discovery style and changes
+only the fan-out:
+- *Direction: same as today.* `holder.py` already listens on loopback
+  (`socket.create_server(("127.0.0.1", 0))`, `wsholder/holder.py:1319-1322`;
+  accept loop at `:1451`) and records its port and token in
+  `holders/<id>/descriptor.json`. The daemon dials it
+  (`net.Dialer{Timeout: attachDialTimeout}`, `wsholder/client.go:241`).
+- *Discovery: same as today.* After a restart, `Manager.Scan` reads the
+  holders directory and attaches to every holder this daemon is not yet
+  attached to (`wsholder/manager_scan.go:28-99`, per-entry `scanOne` at
+  `:101-146`). This is active discovery, done per process.
+- *Coexistence: today it is per process; the owner's model makes it per
+  holder.* The daemon accepts protocol N and N-1 (`wsholder/holder.go:55-64`),
+  so an older holder keeps being served. `261117` Decision 4 already set the
+  same rule for a single holder: a new-version holder takes new children, the
+  old-version holder serves its existing children over N-1 and exits at zero
+  children, and the holder listens while the daemon dials. The owner's model
+  matches Decision 4. It only replaces "Python" with Go and adds the separated
+  namespace, so v1 Python holders and Go holders are discovered as different
+  kinds.
+- *What changes:* one Go holder per protocol version, instead of one Python
+  holder per child, and a separate endpoint namespace for Go holders that old
+  daemons' `Scan` never enumerates.
 
 Consequence for existing work: `261117-feat-ws-single-session-holder`
 Decision 1 ("one PC-wide **Python** holder process") conflicts with (1960)=a.
-Its other decisions (in-memory exec output ring, version coexistence with N-1
-drain, holder listens / daemon dials) are not contradicted and are candidate
-inputs here. How that ticket is reconciled is an Open Topic.
+Its other decisions are not contradicted: in-memory exec output ring, version
+coexistence with N-1 drain, holder listens / daemon dials. Decision 4 is
+confirmed again by the owner's coexistence point above. All of these are
+candidate inputs here. How that ticket is reconciled is an Open Topic.
 
 ## Current Holder Audit Summary
 
@@ -142,9 +187,16 @@ is an Open Topic):
   separated so daemon updates never interrupt active children.
 - (1960)=a / (494)=a: the multiplexed holder is Go and is launched once per
   daemon lifetime, never per command.
-- Existing v1 Python holders keep working until drained: a new daemon still
-  attaches to them over the N/N-1 protocol (`wsholder/holder.go:55-64`), and no
-  child forcibly replaces a live old holder.
+- The holder is the TCP server and the daemon is the client. The daemon
+  launches or ensures the holder and dials it on a separated endpoint
+  namespace. The holder never dials the daemon.
+- On reload or restart the daemon actively discovers running holders and
+  reconnects to them. The holder lifetime is not tied to the daemon process.
+- Multi-version coexistence: the daemon attaches to each running holder with
+  the protocol that holder speaks and lets older holders drain. New sessions
+  and exec jobs go only to the newest Go holder. Existing v1 Python holders
+  are drained the same way, over the N/N-1 protocol
+  (`wsholder/holder.go:55-64`). No child forcibly replaces a live old holder.
 
 ## Completion Criteria
 
@@ -160,12 +212,18 @@ is an Open Topic):
 
 Not decisions; to be settled with the owner (new IDs only, above `(1979)`).
 
-- **Endpoint separation and daemon-update handoff.** Who launches the Go
-  holder and who owns its lifetime ("once per daemon launch" vs surviving the
-  daemon that launched it); how a successor daemon discovers and re-attaches
-  to it; whether a holder of an older Go-holder protocol version drains like
-  `261117` Decision 4 or is upgraded in place; how an old daemon is kept from
-  ending its holders (cf. `261127-bug-ws-cutover-floor-downgrade-startup-guard`).
+- **Endpoint separation and daemon-update handoff: remaining details.** The
+  direction (holder serves, daemon dials), active discovery, and drain-style
+  multi-version coexistence are settled above. Still open:
+  - the discovery record for Go holders: a descriptor file in a separate
+    directory, or a well-known endpoint;
+  - the exact meaning of "ensure": a race-free single launch when two
+    daemons start at once;
+  - when an idle Go holder with no children exits;
+  - how deep the coexistence window goes. Today's daemon accepts only N and
+    N-1, so a holder two versions old would be unattachable;
+  - how an old daemon is kept from ending holders it does not understand
+    (cf. `261127-bug-ws-cutover-floor-downgrade-startup-guard`).
 - **Fault isolation and restart recovery.** One process now owns every child:
   a holder crash kills all leads, workers, exec jobs and terminals. Options to
   weigh: per-kind holder processes (e.g. lead/worker vs exec vs PTY), a
