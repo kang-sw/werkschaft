@@ -448,17 +448,7 @@
       "registered_at": "2026-11-27T04:44:53Z"
     },
     "261127-feat-ws-plugin-marketplace-python-ipc": {
-      "registered_at": "2026-11-27T04:44:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "track/ws-ext",
-        "phase": "closed",
-        "touched_at": "2026-12-01T13:09:19Z",
-        "impl": {
-          "branch": "impl/track/ws-ext/sleet-hula-mold"
-        }
-      }
+      "registered_at": "2026-11-27T04:44:46Z"
     },
     "261127-feat-ws-tier-routing-caller-target": {
       "registered_at": "2026-11-27T04:44:39Z",
