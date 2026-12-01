@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsruntimeupdate"
 )
 
 // Exercise selection with a fake Go command so these guards never run suites.
@@ -625,15 +627,105 @@ func TestCIReleasePublication(t *testing.T) {
 	}
 	for _, required := range []string{
 		"node scripts/assemble-daemon-input.cjs",
+		"node scripts/package.cjs --release",
+		"node scripts/verify-mac-archive.cjs",
+		"node native/speech/build.cjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}",
+		"--speech-addon \"native/speech/dist/${{ matrix.platform }}-${{ matrix.arch }}/werkschaft-speech.node\"",
 		"name: werkschaft-tauri-assets",
 		"if: ${{ !inputs.dry_run && github.ref == format('refs/tags/v{0}', inputs.version) }}",
 		"feed=\"$RUNNER_TEMP/tauri-release/werkschaft-tauri-update.json\"",
-		"files=( \"$RUNNER_TEMP/ws-mcp-assets/\"* \"${desktop[@]}\" \"$feed\" )",
+		"files=( \"$RUNNER_TEMP/ws-mcp-assets/\"* \"${desktop[@]}\" \"$feed\" \"${runtime[@]}\" )",
 		"gh release upload \"$GITHUB_REF_NAME\" \"${desktop[@]}\" --repo \"$GITHUB_REPOSITORY\" --clobber",
 		"gh release upload \"$GITHUB_REF_NAME\" \"$feed\" --repo \"$GITHUB_REPOSITORY\" --clobber",
+		"gh release upload \"$GITHUB_REF_NAME\" \"${runtime[@]}\" --repo \"$GITHUB_REPOSITORY\" --clobber",
 	} {
 		if !strings.Contains(string(tauri), required) {
 			t.Fatalf("Tauri workflow contract missing %q", required)
+		}
+	}
+	// Packaging copies the Electron runtime the electron package's installer
+	// downloads; the package has no install script, so npm ci alone leaves none.
+	if !strings.Contains(string(tauri), "npm ci --no-audit --no-fund\n          node node_modules/electron/install.js\n") {
+		t.Fatal("Electron packaging must install the pinned Electron runtime")
+	}
+	for _, retired := range []string{"cargo test", "tauri-cli", "--features custom-protocol"} {
+		if strings.Contains(string(tauri), retired) {
+			t.Fatalf("Electron packaging workflow still contains %q", retired)
+		}
+	}
+}
+
+// The runtime feed the release workflows sign and publish must be the one
+// `ws-mcp runtime fetch` reads, verified by the key every release build embeds.
+func TestCIRuntimeFeedContract(t *testing.T) {
+	read := func(parts ...string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(parts...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	workflows := filepath.Join("..", "..", "..", ".github", "workflows")
+	tauri := read(workflows, "werkschaft-tauri-build.yml")
+	release := read(workflows, "ws-mcp-release.yml")
+	canary := read(workflows, "ws-canary.yml")
+	build := read("..", "..", "scripts", "build-release-assets.sh")
+
+	// Feed URLs: stable is the latest release's asset, canary the moving
+	// runtime-canary release's asset, both in the repository that publishes.
+	const releases = "https://github.com/kang-sw/werkschaft/releases/"
+	if got := wsruntimeupdate.DefaultManifestURL("stable"); got != releases+"latest/download/ws-mcp-runtime.json" {
+		t.Fatalf("stable feed URL = %q", got)
+	}
+	if got := wsruntimeupdate.DefaultManifestURL("canary"); got != releases+"download/runtime-canary/ws-mcp-runtime.json" {
+		t.Fatalf("canary feed URL = %q", got)
+	}
+	upload := "gh release upload runtime-canary \"$RUNNER_TEMP/runtime-release/ws-mcp-runtime.json\" \\\n" +
+		"                \"$RUNNER_TEMP/runtime-release/ws-mcp-runtime.json.sig\""
+	if !strings.Contains(tauri, upload) {
+		t.Fatal("canary tag publish must refresh the runtime-canary feed")
+	}
+	if !strings.Contains(canary, "gh release upload runtime-canary \"$runtime/ws-mcp-runtime.json\" \"$runtime/ws-mcp-runtime.json.sig\"") {
+		t.Fatal("ws-canary prerelease publish must refresh the runtime-canary feed")
+	}
+	for _, flags := range []string{"--prerelease --latest=false", "sort -V"} {
+		_, tail, _ := strings.Cut(tauri, "# The canary runtime feed: the moving runtime-canary prerelease.")
+		_, canaryTail, _ := strings.Cut(canary, "name: Point the runtime-canary feed")
+		if !strings.Contains(tail, flags) || !strings.Contains(canaryTail, flags) {
+			t.Fatalf("runtime-canary publishers must use %q", flags)
+		}
+	}
+	for _, required := range []string{
+		"node scripts/runtime-manifest.cjs pack",
+		"--platform \"${{ matrix.runtime }}\"",
+		"runtime: darwin-arm64",
+		"runtime: windows-amd64",
+		"node \"$manifest\" generate --version \"$RELEASE_VERSION\" --channel \"$channel\"",
+		"--url-base \"https://github.com/$GITHUB_REPOSITORY/releases/download/v$RELEASE_VERSION/\"",
+		"node \"$manifest\" verify --dir \"$out\"",
+		"name: ws-mcp-runtime-assets",
+		"TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.signing_key }}",
+	} {
+		if !strings.Contains(tauri, required) {
+			t.Fatalf("runtime feed contract missing %q", required)
+		}
+	}
+	if !strings.Contains(canary, "name: ws-mcp-runtime-assets") || !strings.Contains(canary, "\"$RUNNER_TEMP/runtime-release/\"* )") {
+		t.Fatal("ws-canary publish must attach the runtime feed assets")
+	}
+
+	// Every ws-mcp build embeds the runtime update key through the same ldflag.
+	if !strings.Contains(build, "-X "+wsruntimeupdate.DefaultPubkeyLDFlag+"=$runtime_pubkey") ||
+		!strings.Contains(build, "-ldflags \"$ldflags\"") {
+		t.Fatal("build-release-assets.sh must merge the DefaultPubkey ldflag into its ldflags")
+	}
+	for name, text := range map[string]string{"ws-mcp-release.yml": release, "ws-canary.yml": canary} {
+		if n := strings.Count(text, "WS_RUNTIME_DEFAULT_PUBKEY: ${{"); n != 2 {
+			t.Fatalf("%s sets WS_RUNTIME_DEFAULT_PUBKEY on %d builds, want 2 (assets, Windows smoke)", name, n)
+		}
+		if !strings.Contains(text, "-X "+wsruntimeupdate.DefaultPubkeyLDFlag+"=$($env:WS_RUNTIME_DEFAULT_PUBKEY)") {
+			t.Fatalf("%s Windows smoke build does not embed DefaultPubkey", name)
 		}
 	}
 }

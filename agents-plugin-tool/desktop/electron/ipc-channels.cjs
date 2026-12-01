@@ -1,0 +1,26 @@
+'use strict';
+// IPC channel names between the dashboard preload and the main process. The
+// sandboxed preload cannot require this file, so preload.cjs repeats the
+// names; test/preload.test.cjs asserts the two lists stay equal.
+const DASHBOARD = Object.freeze({
+  INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
+  BROWSER: 'ws:browser', // send { op, ...fields }
+  BROWSER_STATE: 'ws:browser-state', // main -> page: state
+  NOTIFY: 'ws:notify', // invoke { title, body, tag } -> boolean
+  CAPTURE: 'ws:capture', // invoke request -> result
+  DRAG: 'ws:drag', // invoke request -> result
+  THEME: 'ws:theme', // send theme payload
+  SPEECH: 'ws:speech', // invoke { op, ...fields } -> result
+  SPEECH_EVENT: 'ws:speech-event', // main -> page: event
+  UPDATE: 'ws:update', // send command
+  UPDATE_STATUS: 'ws:update-status', // main -> page: status
+  RUNTIME_STATE: 'ws:runtime-update:state', // invoke -> RuntimeUpdateState
+  RUNTIME_APPLY: 'ws:runtime-update:apply', // invoke -> { ok, error? }
+  RUNTIME_DISMISS: 'ws:runtime-update:dismiss', // send
+  RUNTIME_CHANGED: 'ws:runtime-update:changed', // main -> page: RuntimeUpdateState
+  LOGIN_COPY: 'ws:login:copy', // invoke -> boolean
+  DAEMON_INFO: 'ws:daemon:info', // invoke -> { version, source }
+  DAEMON_REPLACE: 'ws:daemon:replace', // invoke -> { ok, error? }
+});
+
+module.exports = { DASHBOARD };

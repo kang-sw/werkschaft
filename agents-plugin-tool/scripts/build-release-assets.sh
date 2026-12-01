@@ -14,6 +14,20 @@ if [ -z "$version" ]; then
 fi
 version=${version#v}
 source_commit=$(git -C "$tool_dir" rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')
+ldflags="-s -w -X main.version=$version -X main.sourceCommit=$source_commit"
+
+# WS_RUNTIME_DEFAULT_PUBKEY: the runtime update public key (base64 minisign
+# public key) to embed as wsruntimeupdate.DefaultPubkey; unset embeds none.
+runtime_pubkey=${WS_RUNTIME_DEFAULT_PUBKEY:-}
+if [ -n "$runtime_pubkey" ]; then
+  case $runtime_pubkey in
+    *[!A-Za-z0-9+/=]*)
+      printf 'WS_RUNTIME_DEFAULT_PUBKEY must be a base64 minisign public key\n' >&2
+      exit 1
+      ;;
+  esac
+  ldflags="$ldflags -X github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey=$runtime_pubkey"
+fi
 
 # The TypeScript frontend compiles into the git-ignored assets/generated/,
 # which every go build below embeds; Node is a build-time dependency only.
@@ -39,7 +53,7 @@ build_one() {
     cd "$tool_dir"
     CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build \
       -trimpath \
-      -ldflags "-s -w -X main.version=$version -X main.sourceCommit=$source_commit" \
+      -ldflags "$ldflags" \
       -o "$dist_dir/$asset" \
       ./cmd/ws-mcp
   )

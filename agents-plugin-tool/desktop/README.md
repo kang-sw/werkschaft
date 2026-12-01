@@ -1,4 +1,15 @@
-# Werkschaft Tauri shell
+# Werkschaft desktop shell
+
+> **Electron cutover (Stage E1, `track/electron`).** The shell is now a thin
+> Electron app: `electron/main.cjs` (main process), `electron/preload.cjs`
+> (sandboxed bridge globals + frozen `window.__wsDesktopCaps`), and focused
+> modules for the daemon runtime (`runtime-manager.cjs`), self-update
+> (`shell-updater.cjs`), in-card browser (`browser-cards.cjs`) and native
+> bridges. Tests: `npm test` (`node --test "test/*.test.cjs" …`; Node 25
+> rejects a bare directory argument). Packaging is Electron as of Stage E2
+> ([Build and run](#build-and-run), [RELEASE.md](RELEASE.md)). CI and the
+> native speech addon follow in the rest of E2. Other sections below may
+> still describe the 0.54.0 Tauri shell.
 
 Werkschaft opens the dashboard at its verified `http://127.0.0.1:<port>/`
 origin. It discovers the endpoint under `WS_CACHE_HOME` or the default ws
@@ -48,61 +59,76 @@ to the Tauri launch environment.
 
 ## Build and run
 
-Use Rust 1.95 and the native toolchain (Xcode Command Line Tools on macOS,
-MSVC on Windows). Windows runs on Microsoft Edge WebView2 Evergreen, version
-122 or later (`ICoreWebView2_22`, which the page boundary requires); with an
-older runtime the app says to update it and does not open the dashboard.
+Use Node 24 or later. `npm ci` installs the pinned `electron` package; it has
+no install script, so download its binary once with
+`node node_modules/electron/install.js` (`npm start` would also fetch it on
+first run; packaging does not). `npm start` runs the shell from the checkout.
+`npm test` runs every desktop test offline, with no Electron binary.
+`node scripts/smoke-electron.cjs [--daemon-root DIR | --app Werkschaft.app]`
+launches the real app under a temporary HOME and `WS_CACHE_HOME` and checks
+that it reaches the recovery page (no daemon package) or the dashboard.
 
-```sh
-cargo test --locked --features custom-protocol
-cargo build --release --locked --features custom-protocol
-```
-
-For a Phase 2 packaged build, first build a daemon for the target platform
+For a packaged build, first build a daemon for the target platform
 with the current generated inventory embedded and matching version metadata.
+Its version core must equal `plugin_version` in
+`agents-plugin-wsflow/runtime.json` (0.53.2 below).
 For example, from the repository root on macOS arm64:
 
 ```sh
 cd agents-plugin-tool
 python3 scripts/generate-package-assets.py
-go build -trimpath -ldflags '-s -w -X main.version=0.51.0-dev' -o /tmp/ws-mcp-darwin-arm64 ./cmd/ws-mcp
-python3 scripts/write-runtime-metadata.py /tmp/ws-mcp-darwin-arm64 --version 0.51.0-dev
+go build -trimpath -ldflags '-s -w -X main.version=0.53.2-dev' -o /tmp/ws-mcp-darwin-arm64 ./cmd/ws-mcp
+python3 scripts/write-runtime-metadata.py /tmp/ws-mcp-darwin-arm64 --version 0.53.2-dev
 node desktop/scripts/assemble-daemon-input.cjs --binary /tmp/ws-mcp-darwin-arm64 --out /tmp/werkschaft-daemon-input --platform darwin
 cd desktop
-npm ci --ignore-scripts --no-audit --no-fund
+npm ci --no-audit --no-fund
+node node_modules/electron/install.js
 WERKSCHAFT_DAEMON_INPUT=/tmp/werkschaft-daemon-input npm run build:package
 ```
 
 Use the checkout's current plugin version in both build and metadata, with
 the same suffix. The assembler requires a fresh output path. The packaging
 entry point validates the full package, binary architecture and embedded
-inventory, then maps every file to `resource_dir/daemon`. It validates the
-resulting app at `target/release/bundle/macos/Werkschaft.app`.
+inventory. It then assembles the app from the Electron runtime and verifies
+it in `target/electron-darwin-arm64/`:
+
+- `Werkschaft.app` (ad-hoc signed);
+- the updater archive `Werkschaft-darwin-arm64.app.tar.gz`, checked by
+  `scripts/verify-mac-archive.cjs`.
+
+Remove that directory before rebuilding. Options:
+
+- `--electron-dist <dir>` (or `WERKSCHAFT_ELECTRON_DIST`): an extracted
+  Electron release of the pinned version, instead of
+  `node_modules/electron/dist`;
+- `--speech-addon <file>`: bundles the native speech addon as
+  `resources/native/werkschaft-speech.node`.
+
+A local build has no updater key, so it never offers updates.
 
 On Windows x64, from `agents-plugin-tool` in PowerShell:
 
 ```powershell
 python scripts/generate-package-assets.py
-go build -trimpath -ldflags '-s -w -X main.version=0.51.0-dev' -o "$env:TEMP\ws-mcp-windows-amd64.exe" ./cmd/ws-mcp
-python scripts/write-runtime-metadata.py "$env:TEMP\ws-mcp-windows-amd64.exe" --version 0.51.0-dev
+go build -trimpath -ldflags '-s -w -X main.version=0.53.2-dev' -o "$env:TEMP\ws-mcp-windows-amd64.exe" ./cmd/ws-mcp
+python scripts/write-runtime-metadata.py "$env:TEMP\ws-mcp-windows-amd64.exe" --version 0.53.2-dev
 node desktop/scripts/assemble-daemon-input.cjs --binary "$env:TEMP\ws-mcp-windows-amd64.exe" --out "$env:TEMP\werkschaft-daemon-input" --platform win32
 cd desktop
-npm ci --ignore-scripts --no-audit --no-fund
+npm ci --no-audit --no-fund
+node node_modules/electron/install.js
 $env:WERKSCHAFT_DAEMON_INPUT = "$env:TEMP\werkschaft-daemon-input"
-npm run build:package
+npm run build:package -- --bundles nsis,msi
 ```
 
-The Windows smoke payload is `target/release/phase2-smoke/`, with the
-executable and `daemon/` together. Remove an earlier smoke output before
-rebuilding. Use `build:package` to prepare the validated resource layout
-for smoke tests. See [Release packaging](RELEASE.md) for signed installers,
-updates, and workflow artifacts.
+The Windows app is `target/electron-win32-x64/win-unpacked/`, with
+`werkschaft-desktop.exe` and `resources\app` and `resources\daemon`. Run it
+from there for smoke tests. Add `--bundles nsis` and/or `--bundles msi` to
+also build the installers, which need NSIS 3 and WiX Toolset 3. See
+[Release packaging](RELEASE.md) for signed installers, the update contract,
+and workflow artifacts.
 
-Run the packaging checks with `node --test scripts/test-package.cjs`.
-Run the notice browser test with `WS_PLAYWRIGHT_MODULE` pointing to
-Playwright and `node --test scripts/test-daemon-notice.cjs`.
-Run the theme bridge test with `node --test scripts/test-theme-bridge.cjs`.
-Run the title strip test with `node --test scripts/test-strip.cjs`.
+The packaging checks are `node --test scripts/test-package.cjs` plus
+`test/package-*.test.cjs` and `test/bridge-nsh.test.cjs`.
 
 `scripts/build-slot.py` remains the bounded debug build runner from the
 attach-only research. Its process-group regressions can run without Cargo:

@@ -236,8 +236,17 @@
     var setT = opts.setTimeout || function (fn, ms) { return win.setTimeout ? win.setTimeout(fn, ms) : setTimeout(fn, ms); };
     var clearT = opts.clearTimeout || function (id) { if (win.clearTimeout) win.clearTimeout(id); else clearTimeout(id); };
 
+    // A shell that declares its capabilities without speech.v1 has no native
+    // speech backend: its bridge is ignored and the native option reads as
+    // unavailable (not desktop-only). Without a declaration nothing changes.
+    function speechGated() {
+      var caps = win.WsDesktopCaps;
+      return !!(isTop && caps && typeof caps.present === "function" && caps.present() && !caps.has("speech.v1"));
+    }
+    var GATED_READY = { type: "ready", available: false, on_device: false, locale: "", reason: "" };
+
     function getBridge() {
-      if (!isTop) return null;
+      if (!isTop || speechGated()) return null;
       var b = win.werkschaftSpeech;
       if (b && typeof b.status === "function" && typeof b.start === "function" &&
           typeof b.stop === "function" && typeof b.cancel === "function") {
@@ -317,6 +326,11 @@
       status.ready = true;
       syncBackendRegistration();
       notifyStatusChange();
+    }
+
+    function applyNoBridge() {
+      var gated = speechGated();
+      applyReady(gated ? GATED_READY : null, gated);
     }
 
     function handleClientSpeechEvent(detail) {
@@ -466,7 +480,7 @@
 
     function handleTopNativeSpeech(ev) {
       var detail = ev && ev.detail;
-      if (!detail || typeof detail !== "object") return;
+      if (!detail || typeof detail !== "object" || speechGated()) return;
       var t = detail.type;
       if (t === "ready") {
         applyReady(detail, true);
@@ -504,7 +518,8 @@
       var bridge = getBridge();
       if (op === "status") {
         if (!bridge) {
-          postToFrame(ev.source, { wsVoiceRelay: true, type: "status", desktop: false, detail: null });
+          var gated = speechGated();
+          postToFrame(ev.source, { wsVoiceRelay: true, type: "status", desktop: gated, detail: gated ? GATED_READY : null });
           return;
         }
         if (lastReadyDetail) {
@@ -586,7 +601,7 @@
       if (isTop) {
         var bridge = getBridge();
         if (!bridge) {
-          applyReady(null, false);
+          applyNoBridge();
           return false;
         }
         status.desktop = true;
@@ -718,7 +733,7 @@
       if (getBridge()) {
         refreshStatus();
       } else {
-        applyReady(null, false);
+        applyNoBridge();
       }
     } else {
       if (win.addEventListener) {

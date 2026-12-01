@@ -1,0 +1,276 @@
+'use strict';
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const test = require('node:test');
+const f = require('../electron/update-feed.cjs');
+const { TAURI_KEY, TAURI_SIGNATURE, makeKey, MAC, release, manifest, fakeFetch, fakeTimers, sha256 } = require('./update-fixtures.cjs');
+
+const API = `${f.GITHUB_API}/repos/${f.REPO}/releases`;
+const v = (text) => f.parseSemver(text);
+const newFeed = (fetch, extra = {}) => new f.Feed({ platform: MAC, fetch, pubkey: TAURI_KEY, ...extra });
+
+test('constants match updates/feed.rs', () => {
+  assert.equal(f.REPO, 'kang-sw/werkschaft');
+  assert.equal(f.EVALUATION, 'http://127.0.0.1:43137');
+  assert.equal(f.MANIFEST, 'werkschaft-tauri-update.json');
+  assert.equal(f.MAX_JSON, 1 << 20);
+  assert.equal(f.MAX_PAYLOAD, 256 << 20);
+  assert.equal(f.PAGES, 10);
+  assert.equal(f.PAGE_SIZE, 30);
+  assert.equal(f.DOWNLOAD_TIMEOUT_MS, 300_000);
+  assert.equal(f.releasePage('1.2.3'), 'https://github.com/kang-sw/werkschaft/releases/tag/v1.2.3');
+});
+
+test('platform keys follow the installed bundle type', () => {
+  assert.equal(f.platformFor('app', 'darwin', 'arm64').target, 'darwin-aarch64');
+  assert.equal(f.platformFor('app', 'darwin', 'x64'), null);
+  assert.equal(f.platformFor('nsis', 'win32', 'x64').target, 'windows-x86_64-nsis');
+  assert.equal(f.platformFor('msi', 'win32', 'x64').asset, 'Werkschaft-win32-x64.msi');
+  assert.equal(f.platformFor('msi', 'win32', 'arm64'), null);
+  assert.equal(f.platformFor(null, 'darwin', 'arm64'), null);
+  assert.equal(f.platformFor('nsis', 'darwin', 'arm64'), null);
+});
+
+test('only stable and canary.N release versions, no build metadata or leading zeros', () => {
+  assert.ok(f.releaseVersion('1.2.0'));
+  assert.ok(f.releaseVersion('1.2.0-canary.10'));
+  for (const bad of ['1.2.0-canary.01', '1.2.0-canary.1+build', '1.2.1-beta.1', '01.2.0', '1.2', 'v1.2.0', '1.2.0-canary.x']) {
+    assert.equal(f.releaseVersion(bad), null, bad);
+  }
+  assert.ok(f.compareSemver(v('1.2.0-canary.10'), v('1.2.0-canary.9')) > 0);
+  assert.ok(f.compareSemver(v('1.2.0'), v('1.2.0-canary.99')) > 0);
+  assert.equal(f.isCanary(v('0.55.0-canary.3')), true);
+  assert.equal(f.isCanary(v('0.55.0')), false);
+});
+
+test('only an explicit return allows an older stable', () => {
+  const stable = v('1.2.0'), newer = v('1.2.1-canary.1'), same = v('1.2.0-canary.99');
+  assert.equal(f.matches('stable', stable, newer), false);
+  assert.equal(f.matches('stable', stable, same), true);
+  assert.equal(f.matches('stable-return', stable, newer), true);
+  assert.equal(f.matches('stable-return', newer, same), false);
+  assert.equal(f.matches('stable-return', stable, stable), false);
+  assert.equal(f.matches('stable', newer, stable), false);
+  assert.equal(f.matches('canary', newer, stable), true);
+  assert.equal(f.actionLabel('stable'), null);
+  assert.equal(f.actionLabel('stable-return'), 'stable-return');
+});
+
+test('strict channels and page-local canary order', () => {
+  const draft = { ...release('v1.3.0-canary.1'), draft: true };
+  const page = [
+    release('v1.5.0-canary.1', { prerelease: false }),
+    release('v1.4.0-canary.1', { complete: false }),
+    draft,
+    release('v1.2.0-canary.9'),
+    release('v1.2.0-canary.10'),
+    release('v1.2.1-beta.1', { prerelease: true }),
+  ].map(f.parseRelease);
+  assert.equal(f.format(f.bestCanary(page, MAC)), '1.2.0-canary.10');
+  assert.ok(page.every(r => f.eligible(r, MAC, false) === null));
+  assert.ok(f.eligible(f.parseRelease(release('v1.2.0')), MAC, false));
+  // Assets of another platform do not make a release eligible.
+  assert.equal(f.eligible(f.parseRelease(release('v1.2.0', { platform: f.PLATFORMS.nsis })), MAC, false), null);
+  assert.ok(f.eligible(f.parseRelease(release('v1.2.0', { platform: f.PLATFORMS.nsis })), f.PLATFORMS.nsis, false));
+  assert.throws(() => f.parseRelease({ tag_name: 'v1', prerelease: 'no', draft: false }), /metadata is invalid/);
+});
+
+test('the manifest needs the exact platform url, checksum, size and signature', () => {
+  const target = v('1.2.0');
+  const data = { url: f.assetUrl(f.GITHUB, 'v1.2.0', MAC.asset), sha256: 'a'.repeat(64), signature: 'sig', size: 100 };
+  const wrap = (entry) => ({ platforms: { [MAC.target]: entry } });
+  assert.ok(f.manifestEntry(wrap(data), target, MAC));
+  for (const field of ['url', 'sha256', 'size', 'signature']) {
+    const missing = { ...data };
+    delete missing[field];
+    assert.throws(() => f.manifestEntry(wrap(missing), target, MAC), /integrity/, field);
+  }
+  for (const wrong of [{ url: 'https://example.com/app.tar.gz' }, { sha256: 'A'.repeat(64) }, { size: 0 },
+    { size: f.MAX_PAYLOAD + 1 }, { size: 1.5 }, { signature: ' ' }, { signature: 'x'.repeat(4097) }]) {
+    assert.throws(() => f.manifestEntry(wrap({ ...data, ...wrong }), target, MAC), /integrity/, JSON.stringify(wrong).slice(0, 40));
+  }
+  assert.ok(f.manifestEntry(wrap({ ...data, size: f.MAX_PAYLOAD }), target, MAC));
+  assert.throws(() => f.manifestEntry(wrap(data), target, f.PLATFORMS.nsis), /integrity/);
+});
+
+test('stable check selects the latest release and its manifest', async () => {
+  const bytes = Buffer.from('payload');
+  const calls = [];
+  const feed = newFeed(fakeFetch({
+    [`${API}/latest`]: { json: release('v1.3.0') },
+    [f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)]: { json: manifest('1.3.0', bytes, 'sig') },
+  }, calls));
+  const { offer, limited } = await feed.check('stable', '1.2.0');
+  assert.equal(limited, false);
+  assert.equal(offer.version, '1.3.0');
+  assert.equal(offer.action, 'stable');
+  assert.equal(offer.size(), bytes.length);
+  assert.equal(calls[0].init.headers['User-Agent'], 'werkschaft-desktop');
+  assert.equal(calls[0].init.headers.Accept, 'application/json');
+  assert.equal(calls[0].init.redirect, 'manual');
+  assert.equal((await feed.check('stable', '1.3.0')).offer, null);
+  // A newer canary never takes a stable offer; 404 means no release.
+  assert.equal((await feed.check('stable', '1.3.1-canary.1')).offer, null);
+  assert.deepEqual(await newFeed(fakeFetch({})).check('stable', '1.0.0'), { offer: null, limited: false });
+});
+
+test('stable check refuses a release with a manifest but broken assets or mismatched versions', async () => {
+  const broken = { ...release('v1.3.0'), assets: release('v1.3.0').assets.slice(0, 1) };
+  await assert.rejects(newFeed(fakeFetch({ [`${API}/latest`]: { json: broken } })).check('stable', '1.2.0'),
+    /missing valid update assets/);
+  const feed = newFeed(fakeFetch({
+    [`${API}/latest`]: { json: release('v1.3.0') },
+    [f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)]: { json: manifest('1.3.1', Buffer.from('x'), 'sig') },
+  }));
+  await assert.rejects(feed.check('stable', '1.2.0'), /versions differ/);
+  await assert.rejects(newFeed(fakeFetch({ [`${API}/latest`]: new Response('{', { status: 200 }) })).check('stable', '1.2.0'),
+    /metadata is invalid/);
+  await assert.rejects(newFeed(fakeFetch({ [`${API}/latest`]: new Response('no', { status: 500 }) })).check('stable', '1.2.0'),
+    /refused the request/);
+});
+
+test('canary check pages through at most 10 full pages', async () => {
+  const filler = (page) => Array.from({ length: f.PAGE_SIZE }, (_, i) => release(`v0.${page}.${i}`));
+  const routes = {};
+  for (let page = 1; page <= 10; page++) routes[`${API}?per_page=30&page=${page}`] = { json: filler(page) };
+  const calls = [];
+  assert.deepEqual(await newFeed(fakeFetch(routes, calls)).check('canary', '1.0.0'), { offer: null, limited: true });
+  assert.equal(calls.length, 10);
+  // A short page ends the search without the limit.
+  routes[`${API}?per_page=30&page=3`] = { json: filler(3).slice(0, 5) };
+  assert.deepEqual(await newFeed(fakeFetch(routes)).check('canary', '1.0.0'), { offer: null, limited: false });
+  // The first page holding an eligible canary decides.
+  const bytes = Buffer.from('canary');
+  routes[`${API}?per_page=30&page=2`] = { json: [...filler(2).slice(1), release('v1.1.0-canary.2')] };
+  routes[f.assetUrl(f.GITHUB, 'v1.1.0-canary.2', f.MANIFEST)] = { json: manifest('1.1.0-canary.2', bytes, 'sig') };
+  const found = await newFeed(fakeFetch(routes)).check('canary', '1.0.0');
+  assert.equal(found.offer.version, '1.1.0-canary.2');
+  assert.equal(found.offer.action, 'canary');
+  // An older canary than the running one is no offer.
+  assert.equal((await newFeed(fakeFetch(routes)).check('canary', '1.1.0')).offer, null);
+  await assert.rejects(newFeed(fakeFetch({})).check('canary', '1.0.0'), /release list is missing/);
+});
+
+test('stable-return offers the lower stable only to a canary build', async () => {
+  const routes = {
+    [`${API}/latest`]: { json: release('v1.2.0') },
+    [f.assetUrl(f.GITHUB, 'v1.2.0', f.MANIFEST)]: { json: manifest('1.2.0', Buffer.from('x'), 'sig') },
+  };
+  assert.equal((await newFeed(fakeFetch(routes)).check('stable-return', '1.3.0-canary.1')).offer.action, 'stable-return');
+  assert.equal((await newFeed(fakeFetch(routes)).check('stable-return', '1.2.0')).offer, null);
+});
+
+test('redirects: https-only and at most 5 hops; the evaluation feed follows none', async () => {
+  const url = `${API}/latest`;
+  const hop = (n) => `https://objects.example/${n}`;
+  const routes = { [url]: new Response(null, { status: 302, headers: { location: hop(1) } }) };
+  for (let n = 1; n <= 5; n++) routes[hop(n)] = () => new Response(null, { status: 302, headers: { location: hop(n + 1) } });
+  routes[hop(5)] = () => ({ json: release('v1.0.0') });
+  assert.equal((await newFeed(fakeFetch(routes)).check('stable', '1.0.0')).offer, null);
+  routes[hop(5)] = () => new Response(null, { status: 302, headers: { location: hop(6) } });
+  routes[hop(6)] = () => ({ json: release('v1.0.0') });
+  await assert.rejects(newFeed(fakeFetch(routes)).check('stable', '1.0.0'), /Could not reach/);
+  const insecure = { [url]: new Response(null, { status: 301, headers: { location: 'http://plain.example/x' } }) };
+  await assert.rejects(newFeed(fakeFetch(insecure)).check('stable', '1.0.0'), /Could not reach/);
+  const evalUrl = `${f.EVALUATION}/repos/${f.REPO}/releases/latest`;
+  const evaluation = newFeed(fakeFetch({ [evalUrl]: new Response(null, { status: 302, headers: { location: `${f.EVALUATION}/x` } }) }),
+    { evaluation: true });
+  await assert.rejects(evaluation.check('stable', '1.0.0'), /Could not reach/);
+});
+
+test('download is capped by the offer size, by header and by stream (abort)', async () => {
+  const feed = newFeed(null);
+  const offer = { version: '1.3.0', size: () => f.MAX_PAYLOAD };
+  const url = f.assetUrl(f.GITHUB, 'v1.3.0', MAC.asset);
+  feed.fetch = fakeFetch({ [url]: new Response('x', { status: 200, headers: { 'content-length': String(f.MAX_PAYLOAD + 1) } }) });
+  await assert.rejects(feed.download(offer), /exceeded its expected size/);
+  // A body that never ends: 1 MiB chunks of one shared buffer, no real allocation.
+  const chunk = Buffer.alloc(1 << 20);
+  let yielded = 0, closed = false;
+  const body = { async *[Symbol.asyncIterator]() {
+    try { for (;;) { yielded++; yield chunk; } } finally { closed = true; }
+  } };
+  let signal;
+  feed.fetch = async (_url, init) => { signal = init.signal; return { status: 200, headers: new Headers(), body }; };
+  await assert.rejects(feed.download(offer), /exceeded its expected size/);
+  assert.equal(yielded, 257);
+  assert.equal(closed, true);
+  assert.equal(signal.aborted, true);
+  feed.fetch = fakeFetch({});
+  await assert.rejects(feed.download(offer), /update file is missing/);
+});
+
+test('timeouts: 15 s for metadata, 300 s for the download, and a stalled body', async () => {
+  const timers = fakeTimers();
+  const feed = newFeed(async (_url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))),
+    { timers });
+  const checking = feed.check('stable', '1.0.0');
+  await new Promise(setImmediate);
+  assert.deepEqual(timers.delays(), [15_000, 15_000]);
+  await timers.fire(15_000);
+  await assert.rejects(checking, /Could not reach the update feed/);
+  assert.equal(timers.pending.size, 0);
+  // Headers arrive, then the body stalls until the 300 s limit.
+  const offer = { version: '1.3.0', size: () => 10 };
+  const never = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}), return: async () => ({ done: true }) }) };
+  feed.fetch = async () => ({ status: 200, headers: new Headers(), body: never });
+  const downloading = feed.download(offer);
+  await new Promise(setImmediate);
+  assert.ok(timers.delays().includes(300_000));
+  await timers.fire(300_000);
+  await assert.rejects(downloading, /download was interrupted/);
+});
+
+test('Offer.verify: checksum, the Tauri vector, a generated key, and the bound version', () => {
+  const restore = (version, signature, bytes, pubkey = TAURI_KEY) => new f.Feed({ platform: MAC, fetch: null, pubkey })
+    .restore({ action: 'stable-return', manifest: manifest(version, bytes, signature) }, '2.0.1-canary.1');
+  const test = Buffer.from('test');
+  restore('2.0.0', TAURI_SIGNATURE, test).verify(test);
+  assert.throws(() => restore('2.0.0', TAURI_SIGNATURE, test).verify(Buffer.from('tes')), /checksum/);
+  assert.throws(() => restore('2.0.0', TAURI_SIGNATURE, test).verify(Buffer.from('tAst')), /checksum/);
+  assert.throws(() => restore('2.0.0', 'invalid-signature', test).verify(test), /signature could not be verified/);
+  // Matching checksum, but the payload is not what the key signed.
+  const tampered = Buffer.from('tesT');
+  assert.throws(() => restore('2.0.0', TAURI_SIGNATURE, tampered).verify(tampered), /signature could not be verified/);
+  const key = makeKey();
+  const bytes = Buffer.from('generated payload');
+  restore('2.0.0', key.sign(bytes, '2.0.0'), bytes, key.pubkey).verify(bytes);
+  // Signed for another version, by another key, or with a mismatched key id.
+  assert.throws(() => restore('2.0.0', key.sign(bytes, '2.0.2'), bytes, key.pubkey).verify(bytes), /signature/);
+  assert.throws(() => restore('2.0.0', makeKey().sign(bytes, '2.0.0'), bytes, key.pubkey).verify(bytes), /signature/);
+  assert.throws(() => restore('2.0.0', key.sign(bytes, '2.0.0', Buffer.alloc(8)), bytes, key.pubkey).verify(bytes), /signature/);
+  assert.throws(() => restore('2.0.0', TAURI_SIGNATURE, test, key.pubkey).verify(test), /signature/);
+});
+
+test('restore drops an offer the running version no longer wants', () => {
+  const feed = newFeed(null);
+  const metadata = { action: 'stable', manifest: manifest('1.3.0', Buffer.from('x'), 'sig') };
+  assert.equal(feed.restore(metadata, '1.2.0').version, '1.3.0');
+  assert.equal(feed.restore(metadata, '1.3.0'), null);
+  assert.throws(() => feed.restore({ action: 'stable', manifest: { version: '1.3.0+x' } }, '1.2.0'), /version is invalid/);
+  assert.throws(() => feed.restore({ action: 'bogus', manifest: metadata.manifest }, '1.2.0'), /metadata is invalid/);
+});
+
+test('real fetch against a 127.0.0.1 server (evaluation mode, streamed body)', async (t) => {
+  const key = makeKey();
+  const bytes = Buffer.alloc(200_000, 7);
+  const body = Buffer.from(JSON.stringify(manifest('1.3.0', bytes, key.sign(bytes, '1.3.0'))));
+  const server = http.createServer((req, res) => {
+    if (req.url === `/repos/${f.REPO}/releases/latest`) return res.end(JSON.stringify(release('v1.3.0')));
+    if (req.url === `/${f.REPO}/releases/download/v1.3.0/${f.MANIFEST}`) return res.end(body);
+    if (req.url === `/${f.REPO}/releases/download/v1.3.0/${MAC.asset}`) {
+      res.write(bytes.subarray(0, 100_000));
+      return setImmediate(() => res.end(bytes.subarray(100_000)));
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const feed = new f.Feed({ platform: MAC, fetch: globalThis.fetch, pubkey: key.pubkey, evaluation: true });
+  feed.api = feed.assets = `http://127.0.0.1:${server.address().port}`;
+  const { offer } = await feed.check('stable', '1.2.0');
+  const downloaded = await feed.download(offer);
+  assert.equal(sha256(downloaded), sha256(bytes));
+  offer.verify(downloaded);
+});
