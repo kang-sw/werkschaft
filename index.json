@@ -555,6 +555,9 @@
         }
       }
     },
+    "261201-feat-ws-ephemeral-pool-audit-ui": {
+      "registered_at": "2026-12-01T08:46:01Z"
+    },
     "261201-feat-ws-ext-chat-mcp-integration": {
       "registered_at": "2026-12-01T08:03:11Z"
     },
