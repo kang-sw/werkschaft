@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const textFile = require('../../../frontend/src/textfile.ts');
 
 function readAssetFile(pkg, rel) {
   return fs.readFileSync(path.join(__dirname, '..', '..', pkg, rel), 'utf8');
@@ -478,6 +479,7 @@ function buildFullFixture(opts) {
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-icapsule-pop.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-images.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textrefs.js'), ctx);
+  ctx.window.WsTextFile = textFile;
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textfiles.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-delivery.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-restore.js'), ctx);
@@ -762,8 +764,12 @@ test('cancel round-trip restores <textfile> to ref tile and re-sends via textFil
   assert.equal(fAmp.ctext.value, 'Check [Text #1] ' + badNameTag);
   // Also verify capsules.js skipTextfile skips the &-path tag so inner <mailbox> stays opaque.
   const caps = fAmp.ctx.WsCapsules || (fAmp.ctx.window && fAmp.ctx.window.WsCapsules);
-  if (caps && typeof caps.scanMailboxTags === 'function') {
+  assert.equal(typeof caps.scanMailboxTags, 'function');
+  {
+    let calls = 0;
+    fAmp.ctx.window.WsTextFile = {...textFile, skipTextFile(...args) { calls++; return textFile.skipTextFile(...args); }};
     assert.equal(caps.scanMailboxTags('pre ' + ampTag + ' <mailbox id="id:outer"/>').length, 1);
+    assert.equal(calls, 1);
   }
 });
 
@@ -866,4 +872,113 @@ test('new textfile CSS rules add zero :has() selectors', () => {
   const newTraceLines = traceCss.split('\n').filter(l => /icapsule-pop-tf|txtfile/.test(l));
   assert.ok(newTraceLines.length > 0);
   newTraceLines.forEach(l => assert.ok(!l.includes(':has('), 'new textfile CSS line must not use :has(): ' + l));
+});
+
+test('two renderers preserve foreign text and image blobs, tombstones and numbering', async () => {
+  for (const mixed of [false, true]) {
+    const a = buildFullFixture(), b = buildFullFixture();
+    b.ctx.draftDB = a.ctx.draftDB;
+    a.pastePlain('a'.repeat(70 * 1024), false);
+    await a.ctx.saveDraft();
+    if (mixed) {
+      b.ctx.imgs.push({n: 1, name: 'image.png', blob: new Blob(['image']), ref: '', url: 'blob:test'});
+      b.ctext.value = '[Image #1]';
+    } else b.pastePlain('b'.repeat(71 * 1024), false);
+    await b.ctx.saveDraft();
+    const row = await a.ctx.draftTransaction(false);
+    assert.equal(row.active.textFiles.length, mixed ? 1 : 2);
+    assert.equal(row.active.images.length, mixed ? 1 : 0);
+    assert.equal(await row.active.textFiles[0].blob.text(), mixed ? 'a'.repeat(70 * 1024) : 'b'.repeat(71 * 1024));
+    const restored = buildFullFixture();
+    const active = row.active;
+    restored.ctx.restoreDraft(active.draft, active.images, new Set(active.mine), active.textFiles, new Set(active.textMine));
+    assert.equal(restored.ctx.textFiles.length, mixed ? 1 : 2);
+    assert.equal(new Set(restored.ctx.textFiles.map(f => f.n)).size, restored.ctx.textFiles.length);
+    assert.equal(await restored.ctx.textFiles[0].blob.text(), mixed ? 'a'.repeat(70 * 1024) : 'b'.repeat(71 * 1024));
+    if (!mixed) {
+      a.ctx.unattachTextFile(1);
+      await a.ctx.saveDraft();
+      const removed = await a.ctx.draftTransaction(false);
+      assert.equal(removed.active.textFiles.length, 1);
+      assert.equal(await removed.active.textFiles[0].blob.text(), 'b'.repeat(71 * 1024));
+    }
+  }
+});
+
+for (const failure of ['409', 'network']) {
+  test('skew cancellation ' + failure + ' retains uncertainty and pauses concurrent sends', async () => {
+    let cancel;
+    const f = buildFullFixture({onPost(url, body, cb) {
+      if (url === 'message') cb(true, {id: '20261201T000000.000000002Z-12345678'});
+      else cancel = cb;
+    }});
+    f.pastePlain('x'.repeat(70 * 1024), false);
+    f.ctx.sendMessage();
+    await f.flush();
+    const entry = f.ctx.outbox[0];
+    assert.equal(entry.paused, true);
+    assert.equal(entry.id, '20261201T000000.000000002Z-12345678');
+    f.ctext.value = 'new message';
+    f.ctx.sendMessage();
+    await f.flush();
+    assert.equal(f.posts.filter(p => p.url === 'message').length, 2);
+    assert.equal(f.ctx.outbox.filter(m => m === entry).length, 1);
+    cancel(false, failure);
+    await f.flush();
+    const row = await f.ctx.draftTransaction(false);
+    assert.equal(row.deliveries[entry.recoveryID].entryID, entry.id);
+    assert.equal(entry.recoveryState, 'unknown');
+    assert.equal(entry.paused, true);
+    assert.equal(f.ctx.textFiles.length, 0);
+    assert.ok(f.ctx.outbox.includes(entry));
+    let writes = 0;
+    const db = f.ctx.draftDB, transaction = db.transaction.bind(db);
+    db.transaction = (store, mode) => { if (mode === 'readwrite') writes++; return transaction(store, mode); };
+    await f.ctx.saveDraft();
+    await f.ctx.saveDraft();
+    assert.equal(writes, 0, 'unchanged unknown delivery does not rewrite recovery');
+    entry.id += '-changed';
+    await f.ctx.saveDraft();
+    assert.equal(writes, 1, 'entryID-only change persists');
+    await f.ctx.saveDraft();
+    assert.equal(writes, 1);
+  });
+}
+
+test('shared attachment overflow preserves saved bytes and reports the other draft unsaved', async () => {
+  const a = buildFullFixture(), b = buildFullFixture();
+  b.ctx.draftDB = a.ctx.draftDB;
+  a.pastePlain('saved'.repeat(15000), false);
+  await a.ctx.saveDraft();
+  for (let n = 1; n <= 8; n++) {
+    b.ctx.imgs.push({n, name: 'image.png', blob: new Blob(['image' + n]), ref: '', url: 'blob:' + n});
+  }
+  assert.equal(await b.ctx.saveDraft(), false);
+  assert.equal(b.ctx.imgs.length, 8);
+  const row = await a.ctx.draftTransaction(false);
+  assert.equal(row.active.textFiles.length, 1);
+  assert.equal(await row.active.textFiles[0].blob.text(), 'saved'.repeat(15000));
+});
+
+test('failed skew cancellation reveals recovery actions and pumps a queued message', async () => {
+  let reply;
+  const f = buildFullFixture({onPost(url, body, cb) {
+    if (url !== 'message') return cb(false, '409');
+    if (!reply) reply = cb;
+    else cb(true, {id: '20261201T000000.000000003Z-12345678'});
+  }});
+  f.pastePlain('x'.repeat(70000), false);
+  f.ctx.sendMessage();
+  await f.flush();
+  const entry = f.ctx.outbox[0];
+  f.ctext.value = 'queued behind';
+  f.ctx.sendMessage();
+  await f.flush();
+  assert.equal(f.posts.length, 1);
+  reply(true, {id: '20261201T000000.000000002Z-12345678'});
+  await f.flush();
+  assert.equal(f.posts.filter(p => p.url === 'message').length, 2);
+  assert.equal(entry.row.parentNode, null);
+  assert.equal(f.ctx.recoveredRows.hidden, false);
+  assert.equal(f.ctx.recoveredRows.querySelectorAll('button').length, 2);
 });

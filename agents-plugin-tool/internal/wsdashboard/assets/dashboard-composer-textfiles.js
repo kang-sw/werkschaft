@@ -7,79 +7,15 @@
   // most the first 64 KiB lazily via a Range request on click.
   var textFiles = [], txtFileTrash = {};
   var TEXTFILE_MAX_BYTES = 10 * 1024 * 1024;
-  var TEXTFILE_BLOCK_RESERVE = 4096;
   var TEXTFILE_PREVIEW_SLICE = 64 * 1024;
-  var TEXTFILE_NAME_MAX_BYTES = 120;
-  var TEXT_ATTACH_NAME_RE = /^[0-9a-f]{16}-[1-9][0-9]?\.txt$/;
-  var TEXTFILE_HDR_RE = /^<textfile id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})" lines="(0|[1-9][0-9]{0,8})" preview="(0|[1-9][0-9]{0,8})"(?: name="([^"<>&/\\\x00-\x1f\x7f]+)")? path="([^"<>\x00\r\n]+)">$/;
-  var _utf8FatalDec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: true }) : null;
   var tfPreviewSeq = 0;
 
-  function isValidTextAttachmentName(name) {
-    return typeof name === "string" && TEXT_ATTACH_NAME_RE.test(name);
-  }
-  function textAttachmentBaseName(filePath) {
-    if (typeof filePath !== "string" || !filePath) return null;
-    var slash = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
-    var base = slash >= 0 ? filePath.slice(slash + 1) : filePath;
-    return isValidTextAttachmentName(base) ? base : null;
-  }
-  function cleanTextFileName(raw) {
-    if (typeof raw !== "string" || !raw) return "";
-    var slash = Math.max(raw.lastIndexOf("/"), raw.lastIndexOf("\\"));
-    var base = slash >= 0 ? raw.slice(slash + 1) : raw;
-    var cleaned = "";
-    Array.from(base).forEach(function (ch) {
-      var cp = ch.codePointAt(0);
-      if (cp === undefined || cp < 0x20 || cp === 0x7f) return;
-      if (ch === '"' || ch === "<" || ch === ">" || ch === "&" || ch === "/" || ch === "\\") return;
-      cleaned += ch;
-    });
-    cleaned = cleaned.trim();
-    if (!cleaned) return "";
-    if (utf8ByteLen(cleaned) <= TEXTFILE_NAME_MAX_BYTES) return cleaned;
-    var out = "", used = 0;
-    var chars = Array.from(cleaned);
-    for (var i = 0; i < chars.length; i++) {
-      var cb = utf8ByteLen(chars[i]);
-      if (used + cb > TEXTFILE_NAME_MAX_BYTES) break;
-      out += chars[i];
-      used += cb;
-    }
-    return out.trim();
-  }
-  function countTextFileLines(input) {
-    if (!input || !input.length) return 0;
-    var lines = 0, i;
-    if (typeof input === "string") {
-      for (i = 0; i < input.length; i++) if (input.charCodeAt(i) === 10) lines++;
-      if (input.charCodeAt(input.length - 1) !== 10) lines++;
-      return lines;
-    }
-    for (i = 0; i < input.length; i++) if (input[i] === 10) lines++;
-    if (input[input.length - 1] !== 10) lines++;
-    return lines;
-  }
-  function decodeUtf8PrefixTrimmed(bytes) {
-    if (!bytes || !bytes.length) return "";
-    var len = bytes.length, end = len, i = len - 1;
-    while (i >= 0 && len - 1 - i < 3 && (bytes[i] & 0xc0) === 0x80) i--;
-    if (i >= 0) {
-      var lead = bytes[i], expected = 0;
-      if ((lead & 0x80) === 0) expected = 1;
-      else if (lead >= 0xc2 && lead <= 0xdf) expected = 2;
-      else if (lead >= 0xe0 && lead <= 0xef) expected = 3;
-      else if (lead >= 0xf0 && lead <= 0xf4) expected = 4;
-      if (expected > 1 && len - i < expected) end = i;
-    }
-    return decodeUTF8(bytes, 0, end);
-  }
-  function decodeUtf8Fatal(bytes) {
-    if (_utf8FatalDec) {
-      try { return _utf8FatalDec.decode(bytes); } catch (e) { return null; }
-    }
-    return decodeUTF8(bytes, 0, bytes.length);
-  }
+  var isValidTextAttachmentName = window.WsTextFile.isValidTextAttachmentName;
+  var textAttachmentBaseName = window.WsTextFile.textAttachmentBaseName;
+  var cleanTextFileName = window.WsTextFile.cleanTextFileName;
+  var countTextFileLines = window.WsTextFile.countTextFileLines;
+  var decodeUtf8PrefixTrimmed = window.WsTextFile.decodeUtf8PrefixTrimmed;
+  var decodeUtf8Fatal = window.WsTextFile.decodeUtf8Fatal;
   function readBlobBytes(blob) {
     if (!blob) return Promise.resolve(new Uint8Array(0));
     if (typeof blob.arrayBuffer === "function") {
@@ -107,133 +43,17 @@
   function textFileBase64(blob) {
     return readBlobBytes(blob).then(bytesToBase64);
   }
-  function parseTextBlocks(text) {
-    text = String(text || "");
-    if (!text) return [];
-    if (text.indexOf("<textref ") < 0 && text.indexOf("<textfile ") < 0) return [{ text: text }];
-    var raw = encodeUTF8(text);
-    var openRef = encodeUTF8("<textref "), closeRef = encodeUTF8("</textref>");
-    var openFile = encodeUTF8("<textfile "), closeFile = encodeUTF8("</textfile>");
-    var parts = [], plainStart = 0, pos = 0;
-    function matchAt(at, sig) {
-      if (at + sig.length > raw.length) return false;
-      for (var k = 0; k < sig.length; k++) if (raw[at + k] !== sig[k]) return false;
-      return true;
-    }
-    while (pos < raw.length) {
-      if (raw[pos] !== 60) { pos++; continue; }
-      if (matchAt(pos, openRef)) {
-        var gt = -1, lim = Math.min(raw.length, pos + 64);
-        for (var j = pos + openRef.length; j < lim; j++) if (raw[j] === 62) { gt = j; break; }
-        if (gt >= 0) {
-          var hdr = decodeUTF8(raw, pos, gt + 1);
-          var rm = /^<textref id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})">$/.exec(hdr);
-          if (rm) {
-            var rNum = +rm[1], rBytes = +rm[2], rStart = gt + 1, rEnd = rStart + rBytes;
-            if (rEnd + closeRef.length <= raw.length && matchAt(rEnd, closeRef)) {
-              if (pos > plainStart) parts.push({ text: decodeUTF8(raw, plainStart, pos) });
-              var body = decodeUTF8(raw, rStart, rEnd);
-              parts.push({ ref: { n: rNum, body: body, bytes: rBytes, lines: countTextRefLines(body) } });
-              pos = rEnd + closeRef.length;
-              plainStart = pos;
-              continue;
-            }
-          }
-        }
-      } else if (matchAt(pos, openFile)) {
-        var fgt = -1, flim = Math.min(raw.length, pos + 4096);
-        for (var fj = pos + openFile.length; fj < flim; fj++) if (raw[fj] === 62) { fgt = fj; break; }
-        if (fgt >= 0) {
-          var fhdr = decodeUTF8(raw, pos, fgt + 1);
-          var fm = TEXTFILE_HDR_RE.exec(fhdr);
-          if (fm) {
-            var fNum = +fm[1], fBytes = +fm[2], fLines = +fm[3], fPrev = +fm[4];
-            var fName = fm[5] || "", fPath = fm[6] || "";
-            var fStart = fgt + 1, fEnd = fStart + fPrev;
-            if ((!fName || utf8ByteLen(fName) <= TEXTFILE_NAME_MAX_BYTES) && fEnd + closeFile.length <= raw.length && matchAt(fEnd, closeFile)) {
-              if (pos > plainStart) parts.push({ text: decodeUTF8(raw, plainStart, pos) });
-              var preview = decodeUTF8(raw, fStart, fEnd);
-              var rawBlock = decodeUTF8(raw, pos, fEnd + closeFile.length);
-              parts.push({
-                file: {
-                  n: fNum, bytes: fBytes, lines: fLines, previewBytes: fPrev,
-                  preview: preview, name: fName, path: fPath,
-                  attachmentName: textAttachmentBaseName(fPath) || "",
-                  raw: rawBlock
-                }
-              });
-              pos = fEnd + closeFile.length;
-              plainStart = pos;
-              continue;
-            }
-          }
-        }
-      }
-      pos++;
-    }
-    if (plainStart < raw.length) parts.push({ text: decodeUTF8(raw, plainStart, raw.length) });
-    return parts;
-  }
-  function stripTextBlocks(text, acceptFile) {
-    text = String(text || "");
-    if (!text || (text.indexOf("<textref ") < 0 && text.indexOf("<textfile ") < 0)) {
-      return { text: text, refs: [], files: [] };
-    }
-    var accept = typeof acceptFile === "function" ? acceptFile : function (tf) { return !!tf.attachmentName; };
-    var parts = parseTextBlocks(text), refs = [], files = [], kept = "";
-    parts.forEach(function (p) {
-      if (p.ref) { refs.push(p.ref); return; }
-      if (p.file) {
-        if (accept(p.file)) { files.push(p.file); return; }
-        kept += p.file.raw;
-        return;
-      }
-      var seg = p.text;
-      if (kept && kept.charAt(kept.length - 1) === "\n") seg = seg.replace(/^\r?\n+/, "");
-      kept += seg;
-    });
-    if (!refs.length && !files.length) return { text: text, refs: [], files: [] };
-    return { text: kept.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, ""), refs: refs, files: files };
-  }
+  var parseTextBlocks = window.WsTextFile.parseTextBlocks;
+  var stripTextBlocks = window.WsTextFile.stripTextBlocks;
   function sharedAttachmentCount() {
     return (typeof imgs !== "undefined" ? imgs.length : 0) + textFiles.length;
   }
   function planSendTextBudget(proseText, mentionList, closeList, inlineList, existingFileCount, imageCount) {
-    var extraBytes = 0;
-    (mentionList || []).forEach(function (m) { extraBytes += utf8ByteLen(String(m && m.text || "").trim()); });
-    (closeList || []).forEach(function (r) { extraBytes += utf8ByteLen(String(r && r.reason || "").trim()); });
-    function measure(kept, filesCount) {
-      var serialized = kept.length ? serializeTextRefs(proseText, kept) : (proseText || "");
-      return utf8ByteLen(serialized.trim()) + extraBytes + filesCount * TEXTFILE_BLOCK_RESERVE;
-    }
-    var kept = (inlineList || []).slice(), promoted = [];
-    var total = measure(kept, existingFileCount);
-    if (imageCount + existingFileCount > IMG_MAX) {
-      return { ok: false, reason: "slots", bytes: total };
-    }
-    while (total > TEXTREF_MAX_BYTES && kept.length) {
-      var bestIdx = 0, bestBytes = utf8ByteLen(textRefBlock(kept[0].n, kept[0].body));
-      for (var i = 1; i < kept.length; i++) {
-        var cb = utf8ByteLen(textRefBlock(kept[i].n, kept[i].body));
-        if (cb > bestBytes || (cb === bestBytes && kept[i].n < kept[bestIdx].n)) {
-          bestIdx = i; bestBytes = cb;
-        }
-      }
-      var cand = kept[bestIdx];
-      var trialKept = kept.filter(function (_, idx) { return idx !== bestIdx; });
-      var trialTotal = measure(trialKept, existingFileCount + promoted.length + 1);
-      if (trialTotal >= total) break;
-      if (imageCount + existingFileCount + promoted.length + 1 > IMG_MAX) {
-        return { ok: false, reason: "slots", bytes: total };
-      }
-      kept.splice(bestIdx, 1);
-      promoted.push(cand);
-      total = trialTotal;
-    }
-    if (total > TEXTREF_MAX_BYTES) return { ok: false, reason: "overcap", bytes: total };
-    kept.sort(function (a, b) { return a.n - b.n; });
-    promoted.sort(function (a, b) { return a.n - b.n; });
-    return { ok: true, keptInline: kept, promoted: promoted, bytes: total };
+    return window.WsTextFile.planSendTextBudget({
+      proseText: proseText, mentions: (mentionList || []).map(function (m) { return m.text; }),
+      closeReasons: (closeList || []).map(function (r) { return r.reason; }),
+      inlineRefs: inlineList || [], existingFileCount: existingFileCount, imageCount: imageCount
+    });
   }
   function dropTextFile(it) {
     var i = textFiles.indexOf(it);
