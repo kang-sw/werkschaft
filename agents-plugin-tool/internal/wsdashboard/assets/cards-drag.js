@@ -155,7 +155,9 @@
     var d = dg;
     if (!d || !d.on || !d.edge || !d.scr) return;
     var was = d.scr.scrollTop;
-    d.scr.scrollTop += d.edge * 8;
+    var owner = window.WsBoardScroll;
+    if (owner && owner.owns(d.scr)) owner.drag(d, d.edge * 8);
+    else d.scr.scrollTop += d.edge * 8;
     if (d.scr.scrollTop !== was) over(d.x, d.y);
   }
   function dragStart(e) {
@@ -203,6 +205,7 @@
   // dragEnd ends the press or drag; only a release drops (a cancel leaves
   // everything where it stood). A drag's click is swallowed.
   function dragEnd(e) {
+    if (window.WsBoardScroll) window.WsBoardScroll.release(e);
     var d = dg;
     if (!d || (e && e.pointerId !== d.id)) return;
     dg = null;

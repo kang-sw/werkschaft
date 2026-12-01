@@ -760,6 +760,7 @@
   // swapped-in board starts from its own stored card (ANCHOR_STORE, named
   // by the page's new address).
   if (typeof onSessionReset === "function") onSessionReset(function () {
+    if (typeof boardGestureDispose === "function") boardGestureDispose();
     if (typeof freeCancelTimers === "function") freeCancelTimers();
     [freeStageRaf, freePinRaf].forEach(function (id) { if (id && typeof cancelAnimationFrame === "function") cancelAnimationFrame(id); });
     clearTimeout(freePinTimer);

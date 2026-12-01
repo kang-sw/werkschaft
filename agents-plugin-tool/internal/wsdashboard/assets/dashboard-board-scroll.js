@@ -47,7 +47,7 @@
       if (y0 !== undefined) {
         var shift = freeTopPad(board) - y0;
         if (Math.abs(shift) >= FREE_RESIZE_EPS) {
-          if ((shift < 0 && freeIdleTimer) || (typeof boardGestureActive === "function" && boardGestureActive())) {
+          if (typeof BoardScroll !== "undefined" ? BoardScroll.blocked() : (shift < 0 && freeIdleTimer) || (typeof boardGestureActive === "function" && boardGestureActive())) {
             // A live gesture owns scrollTop; the idle flush completes the rebase.
             freeTopRebasePending = true;
             if (!freeIdleTimer) freeScheduleIdle();
@@ -113,6 +113,10 @@
     var col = $("bcol"), list = anchorCards();
     if (!col || !list.length || freeWinEnd < freeWinStart) return;
     var top = col.scrollTop;
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) {
+      BoardScroll.sample(top);
+      top = BoardScroll.sampledTop;
+    }
     freeLastScrollTop = top;
     if (freePendingScrollEnd) {
       freePendingScrollEnd = false;
@@ -365,6 +369,7 @@
         if (!(bw > 0 && bh > 0)) return;
         var cs = getComputedStyle(col);
         anchorSized.bounded = /auto|scroll/.test(cs.overflowY);
+        if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col) && BoardScroll.state() === "IDLE" && !freeSuspended) BoardScroll.measure(col.scrollTop, Math.max(0, col.scrollHeight - col.clientHeight));
         anchorSized.w = bw;
         anchorSized.h = anchorSized.bounded ? bh : 0;
         anchorSized.padTop = parseFloat(cs.paddingTop) || 0;
@@ -384,8 +389,7 @@
     }
     if (insetChanged && anchorProg) anchorRealign(false);
   }
-  function anchorCancelProg(e) {
-    if (e && e.defaultPrevented && !(e.target && e.target.closest && e.target.closest(".bc-grip"))) return;
+  function anchorCancelNavigation() {
     anchorUserScroll++;
     freeReleasePin();
     var col = $("bcol"), sc = null;
@@ -393,8 +397,15 @@
     else if (anchorProg && anchorProg.smooth && !anchorProg.scrollDone) sc = anchorProg.scroller;
     anchorProg = null;
     freeJump = null;
-    if (sc && sc.scrollTo) sc.scrollTo({ top: sc.scrollTop, behavior: "instant" });
+    if (sc && sc.scrollTo) {
+      if (typeof BoardScroll !== "undefined" && BoardScroll.owns(sc)) BoardScroll.adoptCancel();
+      else sc.scrollTo({ top: sc.scrollTop, behavior: "instant" });
+    }
     if (freeActive && !freeSuspended) freeScheduleIdle(col);
+  }
+  function anchorCancelProg(e) {
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns($("bcol"))) return BoardScroll.input(e);
+    anchorCancelNavigation();
   }
   function anchorOnWheel(e) {
     if (!e.ctrlKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) anchorCancelProg(e);
@@ -404,6 +415,10 @@
     if (k === "ArrowUp" || k === "ArrowDown" || k === "PageUp" || k === "PageDown" || k === "Home" || k === "End" || k === " ") anchorCancelProg(e);
   }
   function anchorScrollEnd(e) {
+    if (typeof BoardScroll !== "undefined" && !freeActive && !e.boardFrame) {
+      requestAnimationFrame(function () { anchorScrollEnd({ target: e.target, boardFrame: true }); });
+      return;
+    }
     var col = $("bcol");
     if (!col) return;
     if (freeActive) {

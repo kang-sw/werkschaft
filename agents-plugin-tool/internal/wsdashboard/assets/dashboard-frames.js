@@ -412,7 +412,10 @@
       if (!target.closest(".wb-history")) {
         if (!loaded && (!w || !w.navigate)) {
           if (card) anchor.select(card);
-          target.scrollIntoView({ block: "start" });
+          if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
+            var navCol = $("bcol");
+            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { knownTop: navCol.scrollTop });
+          } else target.scrollIntoView({ block: "start" });
           if (card && anchor.land) anchor.land(target);
         }
         if (w && w.bands && w.keep) w.keep(target);
@@ -691,7 +694,7 @@
       var wdy = num(m.dy), wdx = num(m.dx), wmode = num(m.mode);
       if (Math.abs(wdy) > Math.abs(wdx) && typeof anchorCancelProg === "function") {
         var wheelCol = $("bcol");
-        if (wheelCol && wheelCol.contains(f)) anchorCancelProg();
+        if (wheelCol && wheelCol.contains(f)) anchorCancelProg({ type: "wheel", target: f, deltaY: wdy, deltaX: wdx });
       }
       var gal = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
       if (gal && gal.contains(f)) {

@@ -147,7 +147,8 @@
     }
     if (anchorProg && anchorProg.key === anchorId(n)) anchorProg.target = target;
     if (Math.abs(delta) <= 0.5) return false;
-    if (sc.scrollTo) sc.scrollTo({ top: target, behavior: smooth ? "smooth" : "auto" });
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(sc)) BoardScroll.jump(target, { anchorAlign: true, behavior: smooth ? "smooth" : "instant", knownTop: anchorPhased ? anchorBootScrollTop : sc.scrollTop, max: anchorPhased ? anchorBootMax : sc.scrollHeight - sc.clientHeight });
+    else if (sc.scrollTo) sc.scrollTo({ top: target, behavior: smooth ? "smooth" : "auto" });
     else sc.scrollTop = target;
     if (anchorProg && !smooth) anchorProg.top = anchorPhased ? target : sc.scrollTop;
     return true;
@@ -244,7 +245,8 @@
           var target = Math.max(0, height - col.clientHeight);
           if (Math.abs(col.scrollTop - target) > 1) freeJump = { top: target, moving: true };
         }
-        col.scrollTo({ top: height, behavior: smooth ? "smooth" : "auto" });
+        if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) BoardScroll.jump(height, { behavior: smooth ? "smooth" : "instant", knownTop: col.scrollTop, max: height - col.clientHeight, pin: false });
+        else col.scrollTo({ top: height, behavior: smooth ? "smooth" : "auto" });
       }
     }
     return false;
@@ -309,7 +311,7 @@
   // the write phase after sizing applies (dashboard-layout-phase.js): the
   // boot's settles coalesce, and the settle's reads find the layout the
   // read phase left, its heights the cached ones (freeLaidHeight).
-  var anchorPhaseQueued = false, anchorBootReady = false, anchorPhased = false, anchorBootTopPad = 0, anchorBootMoreHeight = 36, anchorBootBoardOffset = 0, anchorBootScrollTop = 0, anchorBootAlign = null;
+  var anchorPhaseQueued = false, anchorBootReady = false, anchorPhased = false, anchorBootTopPad = 0, anchorBootMoreHeight = 36, anchorBootBoardOffset = 0, anchorBootScrollTop = 0, anchorBootMax = 0, anchorBootAlign = null;
   function anchorSettle(before) {
     if (typeof swapBoot !== "undefined" && swapBoot && typeof wsWritePhase === "function") {
       // An old toolbar may request a settle before this board's anchorInit.
@@ -318,6 +320,8 @@
         wsReadPhase(function () {
           var board = region("board"), col = $("bcol");
           anchorBootScrollTop = col ? col.scrollTop : 0;
+          anchorBootMax = col ? Math.max(0, col.scrollHeight - col.clientHeight) : 0;
+          if (col && anchorSized.h > 0 && typeof BoardScroll !== "undefined" && BoardScroll.state() === "IDLE" && !freeSuspended) BoardScroll.measure(anchorBootScrollTop, anchorBootMax);
           anchorBootTopPad = freeTopPad(board);
           var more = board && board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
           anchorBootMoreHeight = more ? more.offsetHeight || 36 : 36;
@@ -349,6 +353,7 @@
       freeSuspended = false;
     }
     var list = anchorCards(true), n = anchorNode(anchorKey), col = $("bcol");
+    if (col && anchorSized.h > 0 && !anchorPhased && !freeSuspended && list.length && typeof BoardScroll !== "undefined" && BoardScroll.state() === "IDLE") BoardScroll.measure(col.scrollTop, Math.max(0, col.scrollHeight - col.clientHeight));
     anchorSlotCaps(list);
     if (!list.length) {
       if (freeActive || (col && col.hasAttribute && col.hasAttribute("data-board-free"))) freeSuspend();
@@ -453,8 +458,16 @@
       var colCs = getComputedStyle(col);
       anchorSized.padTop = parseFloat(colCs.paddingTop) || 0;
       anchorSized.bounded = /auto|scroll/.test(colCs.overflowY);
-      anchorSized.h = anchorSized.bounded ? (col.clientHeight || window.innerHeight || 0) : 0;
+      anchorSized.h = anchorSized.bounded ? col.clientHeight : 0;
       anchorSized.inset = anchorRailInset(col);
+      if (typeof BoardScroll !== "undefined") {
+        if (anchorSized.bounded && !anchorSized.h) BoardScroll.suspend();
+        else BoardScroll.measure(col.scrollTop, Math.max(0, col.scrollHeight - anchorSized.h));
+      }
+    }
+    if (typeof BoardScroll === "undefined") {
+      col.addEventListener("scroll", freeOnScroll, { passive: true });
+      col.addEventListener("wheel", anchorOnWheel, { passive: true });
     }
     var phased = typeof swapBoot !== "undefined" && swapBoot;
     if (phased) {
@@ -462,12 +475,6 @@
       wsReadPhase(measureSizes);
       wsWritePhase(function () { anchorApplySizes(col); });
     } else measureSizes();
-    col.addEventListener("scroll", freeOnScroll, { passive: true });
-    col.addEventListener("wheel", anchorOnWheel, { passive: true });
-    col.addEventListener("pointerdown", anchorCancelProg, { passive: true });
-    col.addEventListener("touchstart", anchorCancelProg, { passive: true });
-    col.addEventListener("touchmove", anchorCancelProg, { passive: true });
-    col.addEventListener("keydown", anchorOnKey, { passive: true });
     col.addEventListener("scrollend", anchorScrollEnd, { passive: true });
     var pinLoad = function () { if (freePin) freePinLayout(); };
     col.addEventListener("load", pinLoad, true);
@@ -529,6 +536,7 @@
       select: anchorSelect,
       land: freeLandTarget,
       pinning: function () { return !!freePinned(); },
+      disposePin: freeReleasePin,
       step: anchorStep,
       owner: anchorOwner,
       key: function () { return anchorKey; },
