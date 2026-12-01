@@ -109,10 +109,14 @@ func piMCPOnlyTerminology(namespace string) map[string]string {
 	return map[string]string{
 		// No tier here: each site states the tier it wants (the manual's
 		// "at the tier the question needs").
-		"ExploreAgent":  "a read-only `" + namespace + "/agent.spawn` subagent",
+		"ExploreAgent":  hostedExploreIdiom(namespace),
 		"SpawnIdiom":    "`" + namespace + "/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)",
-		"ContinueIdiom": namespace + "/mailbox.send to the address agent.spawn returned",
+		"ContinueIdiom": namespace + "/mailbox.send to the returned agent address",
 	}
+}
+
+func hostedExploreIdiom(namespace string) string {
+	return "a read-only subagent via `" + namespace + "/agent.spawn_playbook(playbook: \"explore[:<size>]\", authority: \"read-only\", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`)"
 }
 
 // nativeFirstTerminology is the terminology of text a PreferNativeSubagent
@@ -190,10 +194,10 @@ func spawnOnlyTerminology(namespace, nativeTool string, avoidSameHarness bool) m
 		exploreQuals = append(exploreQuals, prohibitClause)
 	}
 	if avoidSameHarness {
-		exploreQuals = append(exploreQuals, "when another harness fits, choose an external fixed tier")
+		exploreQuals = append(exploreQuals, "when another harness fits, choose an external fixed tier via `"+namespace+"/agent.spawn`")
 	}
 	if len(exploreQuals) > 0 {
-		terms["ExploreAgent"] = "a read-only `" + namespace + "/agent.spawn` subagent (" + strings.Join(exploreQuals, "; ") + ")"
+		terms["ExploreAgent"] += " (" + strings.Join(exploreQuals, "; ") + ")"
 	}
 	tierRule := spawnOnlyTierRule(avoidSameHarness)
 	if nativeTool != "" {

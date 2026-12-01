@@ -69,7 +69,10 @@ func TestBuildOwnedResourceLoader(t *testing.T) {
 	}
 	t.Setenv(wspackage.EnvDevCheckout, "")
 	t.Setenv(EnvRsrcRoot, t.TempDir())
-	for _, name := range []string{"ws", "wsflow"} {
+	for _, name := range []string{"", "ws", "wsflow", "custom-display"} {
+		if got := PackageName(name); got != "wsflow" {
+			t.Fatalf("namespace %q selects %q", name, got)
+		}
 		root, err := PackageResources(name)
 		if err != nil {
 			t.Fatal(err)
@@ -81,7 +84,7 @@ func TestBuildOwnedResourceLoader(t *testing.T) {
 		if _, err := LoadPartFS(root, "lead-workflow-manual", "command-syntax"); err != nil {
 			t.Fatal(err)
 		}
-		pkg, err := wspackage.Embedded(name)
+		pkg, err := wspackage.Embedded(PackageName(name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +99,7 @@ func TestBuildOwnedResourceLoader(t *testing.T) {
 
 func TestDevCheckoutResourceContentIsLive(t *testing.T) {
 	checkout := t.TempDir()
-	root := filepath.Join(checkout, "agents-plugin", "rsrc")
+	root := filepath.Join(checkout, "agents-plugin-wsflow", "rsrc")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}

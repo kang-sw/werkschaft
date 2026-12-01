@@ -5,11 +5,6 @@
   },
   "plugins": [
     {
-      "name": "ws",
-      "source": "./agents-plugin",
-      "description": "Structured AI-assisted development workflow: ticket-driven, contract-first, multi-agent."
-    },
-    {
       "name": "wsflow",
       "source": "./agents-plugin-wsflow",
       "description": "Workflow plugin for project context, tickets, docs, and Git tools, shipped with conservative defaults: its optional Claude Code features stay off until a config tune turns them on."

@@ -12,7 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
-// Both shipped trees carry the two internal stage roles: the body is the
+// The canonical package carries the two internal stage roles: the body is the
 // system prompt, the fenced block the reply schema, and only Stage 2 may
 // answer INTERVENE.
 func TestSupervisorStagesLoadFromShippedResources(t *testing.T) {
@@ -30,29 +30,28 @@ func TestSupervisorStagesLoadFromShippedResources(t *testing.T) {
 		}
 		return s.Properties.Verdict.Enum
 	}
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
-		root := os.DirFS(filepath.Join("..", "..", "..", dir, "rsrc"))
-		stages, err := supervisorStagesFrom(root)
-		if err != nil {
-			t.Fatalf("%s: %v", dir, err)
-		}
-		if stages.Triage.Role != wsagent.SupervisorTriageRole || stages.Triage.Size != "small" ||
-			stages.Alert.Role != wsagent.SupervisorAlertRole || stages.Alert.Size != "medium" {
-			t.Fatalf("%s: stages = %+v", dir, stages)
-		}
-		for _, st := range []wsagent.SupervisorStage{stages.Triage, stages.Alert} {
-			if st.SystemPrompt == "" || strings.HasPrefix(st.SystemPrompt, "---") || strings.Contains(st.SystemPrompt, "tier-role:") {
-				t.Fatalf("%s: %s system prompt = %q", dir, st.Role, st.SystemPrompt)
-			}
-		}
-		if got := verdicts(t, stages.Triage.Schema); !reflect.DeepEqual(got, []string{"OK", "WATCH"}) {
-			t.Fatalf("%s: triage verdicts = %v", dir, got)
-		}
-		if got := verdicts(t, stages.Alert.Schema); !reflect.DeepEqual(got, []string{"OK", "INTERVENE"}) {
-			t.Fatalf("%s: alert verdicts = %v", dir, got)
+	dir := "agents-plugin-wsflow"
+	root := os.DirFS(filepath.Join("..", "..", "..", dir, "rsrc"))
+	stages, err := supervisorStagesFrom(root)
+	if err != nil {
+		t.Fatalf("%s: %v", dir, err)
+	}
+	if stages.Triage.Role != wsagent.SupervisorTriageRole || stages.Triage.Size != "small" ||
+		stages.Alert.Role != wsagent.SupervisorAlertRole || stages.Alert.Size != "medium" {
+		t.Fatalf("%s: stages = %+v", dir, stages)
+	}
+	for _, st := range []wsagent.SupervisorStage{stages.Triage, stages.Alert} {
+		if st.SystemPrompt == "" || strings.HasPrefix(st.SystemPrompt, "---") || strings.Contains(st.SystemPrompt, "tier-role:") {
+			t.Fatalf("%s: %s system prompt = %q", dir, st.Role, st.SystemPrompt)
 		}
 	}
-	shipped := os.DirFS(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	if got := verdicts(t, stages.Triage.Schema); !reflect.DeepEqual(got, []string{"OK", "WATCH"}) {
+		t.Fatalf("%s: triage verdicts = %v", dir, got)
+	}
+	if got := verdicts(t, stages.Alert.Schema); !reflect.DeepEqual(got, []string{"OK", "INTERVENE"}) {
+		t.Fatalf("%s: alert verdicts = %v", dir, got)
+	}
+	shipped := os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	if _, err := supervisorStageFrom(shipped, "code-review-lite"); err == nil || !strings.Contains(err.Error(), "is not kind") {
 		t.Fatalf("a rendered playbook loaded as a stage: %v", err)
 	}
@@ -68,7 +67,7 @@ func TestSupervisorStagesLoadFromShippedResources(t *testing.T) {
 func TestSupervisorStageResourcesAreNoPlaybooks(t *testing.T) {
 	useLeadProfile(t)
 	t.Setenv(envNamespace, "ws")
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	s := newTestServerWithHarness(t, "codex")

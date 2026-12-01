@@ -14,12 +14,9 @@ import (
 // new project's AGENTS.md "stripping template-internal migration blocks".
 var htmlCommentRE = regexp.MustCompile(`(?s)<!--.*?-->`)
 
-// bootstrapTemplatePaths are the shipped AGENTS.template.md copies of both
-// packages, relative to this package dir.
+// bootstrapTemplatePaths names the canonical shipped AGENTS.template.md.
 func bootstrapTemplatePaths() map[string]string {
 	return map[string]string{
-		"ws": filepath.Join("..", "..", "..", "agents-plugin",
-			"skills", "lead-bootstrap", "AGENTS.template.md"),
 		"wsflow": filepath.Join("..", "..", "..", "agents-plugin-wsflow",
 			"skills", "lead-bootstrap", "AGENTS.template.md"),
 	}

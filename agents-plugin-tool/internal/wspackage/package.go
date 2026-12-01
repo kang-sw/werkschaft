@@ -27,11 +27,21 @@ var assets embed.FS
 
 var logged sync.Map
 
+// Legacy package names select retained inputs; they never create a second
+// directory, embedded prefix, or hosted staging identity.
+func canonicalName(name string) string {
+	if name == "ws" {
+		return "wsflow"
+	}
+	return name
+}
+
 func packageDir(name string) (string, error) {
 	return packageDirIn(assets, name)
 }
 
 func packageDirIn(source fs.FS, name string) (string, error) {
+	name = canonicalName(name)
 	// The generator owns this small index as well as the full asset set. Its
 	// retained placeholder lets a bare build resolve the explicit dev override.
 	data, err := fs.ReadFile(source, "generated/PLACEHOLDER")
@@ -55,6 +65,7 @@ func packageDirIn(source fs.FS, name string) (string, error) {
 // Open returns a package-root FS, using only the explicit process dev override
 // when set. No executable-relative or caller resource-root fallback is used.
 func Open(name string) (fs.FS, error) {
+	name = canonicalName(name)
 	dir, err := packageDir(name)
 	if err != nil {
 		return nil, err
@@ -82,6 +93,7 @@ func Embedded(name string) (fs.FS, error) {
 }
 
 func embedded(source fs.FS, name string) (fs.FS, error) {
+	name = canonicalName(name)
 	if _, err := packageDirIn(source, name); err != nil {
 		return nil, err
 	}

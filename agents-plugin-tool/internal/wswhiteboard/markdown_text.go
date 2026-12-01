@@ -45,6 +45,8 @@ type TextTargets struct {
 	HTML bool
 	// Salt distinguishes IDs in identical Markdown documents on one page.
 	Salt string
+	// ViewKey opts finished replies into sandboxed views; Lang selects frame i18n.
+	ViewKey, Lang string
 }
 
 // RenderText renders s as block markdown outside a whiteboard page: a tag
@@ -58,10 +60,15 @@ func RenderText(s string, t TextTargets) template.HTML {
 	if fileText == nil {
 		fileText = func(string) string { return "" }
 	}
-	p := &pageData{View: View{References: t.References, FileText: fileText, ImageSrc: t.ImageSrc, FileActions: t.FileActions, OutsideImage: t.OutsideImage}, noMermaid: !t.Mermaid, noInlineTags: true, attachmentSrc: t.AttachmentSrc, wikiLink: t.WikiLink}
+	p := &pageData{View: View{Lang: t.Lang, References: t.References, FileText: fileText, ImageSrc: t.ImageSrc, FileActions: t.FileActions, OutsideImage: t.OutsideImage}, noMermaid: !t.Mermaid, noInlineTags: true, attachmentSrc: t.AttachmentSrc, wikiLink: t.WikiLink}
 	if !t.HTML {
 		return p.convertWith(p.markdown().block, s, t.Salt, nil)
 	}
 	p.trusted = &[]trustedTarget{}
-	return p.sanitizeReply(string(p.convertWith(p.rawMarkdown(), s, t.Salt, nil)), t.Salt)
+	md := p.rawMarkdown()
+	if t.ViewKey != "" {
+		p.replyViewKey = t.ViewKey
+		md = p.replyMarkdown()
+	}
+	return p.expandReplyViews(p.sanitizeReply(string(p.convertWith(md, s, t.Salt, nil)), t.Salt))
 }

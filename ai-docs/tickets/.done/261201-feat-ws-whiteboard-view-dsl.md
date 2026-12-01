@@ -4,7 +4,7 @@ blocked-by: 261201-feat-ws-unified-wref-syntax#2
 related:
   261201-feat-ws-unified-wref-syntax: prerequisite (shared <ws:wref> resolver, panel chips, doc-frame topic/eN forwarding; Phases 1-2 land together per its (1919)); sibling <ws:...> content namespace convention
   261127-feat-ws-whiteboard-selected-topics-html-export: future static HTML export alignment
-  261130-refactor-drop-ws-plugin-unify-wsflow: may retire the dual-tree rsrc mirror this ticket edits
+  261130-refactor-drop-ws-plugin-unify-wsflow: completed; resources now live only in agents-plugin-wsflow/rsrc/
   261201-feat-ws-chat-view-dsl: follow-up extending <ws:view> rendering to normal dashboard chat and Companion Brain Messenger
 sage-review-design: completed
 sage-review-completeness: completed
@@ -42,7 +42,7 @@ The visual, CSS, and interaction contract has already been prototyped and approv
   - Adaptive **narrow ↔ wide layout** via `@container wsv (min-width: 860px)` and `ResizeObserver`: narrow panes use 100%-width canvas + floating frosted-glass detail popover (with active tile unobstructed above it and zero overlap against the bottom dock or minimap) / bottom beat deck; wide panes unfold a docked right detail sheet / right beat rail.
   - Soften non-active Mermaid node/tile dimming to **`opacity: 0.60–0.62`** (lifting on hover).
 - **2-tier agent prompt budget & `workflow.prefer_diagram` integration (confirmed `(85)=b`)**:
-  - Keep always-on playbook overhead minimal by adding a **~30-word pointer** in `agents-plugin/rsrc/whiteboard/whiteboard.md` (and regenerating the byte-identical `agents-plugin-wsflow/rsrc/` mirror) pointing to `ws/convention.read(name: "ws-view")`.
+  - Keep always-on playbook overhead minimal by adding a **~30-word pointer** in `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md` pointing to `ws/convention.read(name: "ws-view")`.
   - Ship the concise ~250-word DSL grammar reference and minimal example as bundled convention `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md` (registered in `conventions.go`).
   - Integrate with the existing `workflow.prefer_diagram` runtime injection (`internal/mcp/whiteboard_text.go`) so that when `workflow.prefer_diagram` is `on`, guidance also steers complex multi-step architecture/flow panels toward `<ws:view>` + `<v:mermaid>` via `ws/convention.read(name: "ws-view")`.
   - *Rejected*: Inlining the full ~110–250-word DSL grammar into every session's always-on `whiteboard` playbook prompt.
@@ -135,9 +135,9 @@ Expression grammar supported by `<v:when>` / active state predicates (pure evalu
 ## Constraints
 
 - **Implementation manuals to read before editing**:
-  - `ai-docs/manuals/shipped-surface-boundary.md` (all shipped text under `agents-plugin/`, `agents-plugin-wsflow/`, `agents-plugin-tool/` must be downstream-first)
-  - `ai-docs/manuals/skill-authoring.md` (editing `agents-plugin/rsrc/whiteboard/whiteboard.md` and `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md`)
-  - `ai-docs/manuals/wsflow-mirroring.md` (regenerate canonical manifest + byte-identical `agents-plugin-wsflow/rsrc/` mirror; `TestWsflowRsrcMirrorUpToDate` must pass)
+  - `ai-docs/manuals/shipped-surface-boundary.md` (all shipped text under `agents-plugin-wsflow/`, `agents-plugin-tool/` must be downstream-first)
+  - `ai-docs/manuals/skill-authoring.md` (editing `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md` and `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md`)
+  - `ai-docs/manuals/wsflow-mirroring.md` (maintain the canonical wsflow resources and regenerate their manifest; `TestShippedManifestUpToDate` must pass)
   - `ai-docs/manuals/dashboard-style.md` (whiteboard asset styling & dark/light tokens)
   - `ai-docs/manuals/performance.md` (zero extra file I/O per panel render; embedded assets served from memory with content hashes)
   - `ai-docs/manuals/release-compatibility.md` (T1 verdict and old/new payload round-trip test)
@@ -149,9 +149,9 @@ Expression grammar supported by `<v:when>` / active state predicates (pure evalu
 - **Panel-only scope**: Inline whiteboard item fields (`wb:title`, `wb:why`, `wb:option`) remain sanitized inline Markdown and do not execute `<ws:view>`; topic bodies, item block fields, lead replies, panel previews and panel-diff snapshots also keep showing source text (decision (87)).
 - **Out of scope**: Implementing the standalone offline HTML export inlining pipeline itself (tracked in `261127-feat-ws-whiteboard-selected-topics-html-export`); this ticket only ensures `<ws:view>` remains 100% self-contained inside `framedDoc` with local assets so future export can inline it cleanly.
 - **Routine `go test` runs on `w5090`** (do not run routine `go test` locally on Windows due to AhnLab V3).
-- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin/rsrc/whiteboard/whiteboard.md, agents-plugin-wsflow/rsrc/, agents-plugin-tool/internal/wsdoc/conventions/)
-- Convention: ai-docs/manuals/skill-authoring.md (declared for agents-plugin/rsrc/whiteboard/whiteboard.md, agents-plugin-wsflow/rsrc/, agents-plugin-tool/internal/wsdoc/conventions/ws-view.md)
-- Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin/rsrc/whiteboard/whiteboard.md, agents-plugin-wsflow/rsrc/)
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md, agents-plugin-wsflow/rsrc/, agents-plugin-tool/internal/wsdoc/conventions/)
+- Convention: ai-docs/manuals/skill-authoring.md (declared for agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md, agents-plugin-wsflow/rsrc/, agents-plugin-tool/internal/wsdoc/conventions/ws-view.md)
+- Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md, agents-plugin-wsflow/rsrc/)
 - Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/whiteboard_text.go)
 - Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
 - Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
@@ -172,11 +172,11 @@ Expression grammar supported by `<v:when>` / active state predicates (pure evalu
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | wswhiteboard/render.go, wswhiteboard/assets/{ws-view.css,ws-view.js,doc-frame.js,mermaid-init.js}, wsdashboard/{page_routes.go,access.go}, mcp/whiteboard_text.go, wsdoc/{conventions.go,conventions/ws-view.md}, agents-plugin/rsrc/whiteboard/whiteboard.md and its wsflow mirror |
+| scope.span | multi-file | wswhiteboard/render.go, wswhiteboard/assets/{ws-view.css,ws-view.js,doc-frame.js,mermaid-init.js}, wsdashboard/{page_routes.go,access.go}, mcp/whiteboard_text.go, wsdoc/{conventions.go,conventions/ws-view.md}, agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md |
 | scope.surface | cross-module | spans wswhiteboard, wsdashboard, mcp, wsdoc and shipped agents-plugin text; the public asset route in access.go serves unauthenticated assets |
 | scope.new_public_symbol | unknown | ticket names no Go symbol; wsdashboard access.go reaches wswhiteboard only through exported MermaidAsset and FrameAsset (render.go#L690, markdown.go#L62), so serving ws-view assets may need a new export or a FrameAsset extension, unsettled |
 | scope.new_type_contract | no | the DSL is a markup contract; no new Go type or signature is named |
-| scope.test_surface | new-files | existing render_test.go, workflow_prefer_diagram_test.go, wsxmlcmd_test.go, wsrsrc/wsflow_mirror_test.go cover neighbors; Phase 1 item 4 needs new JS unit tests, injection tests and browser E2E |
+| scope.test_surface | new-files | existing render_test.go, workflow_prefer_diagram_test.go, wsxmlcmd_test.go, wsrsrc/manifest_shipped_test.go cover neighbors; Phase 1 item 4 needs new JS unit tests, injection tests and browser E2E |
 | complexity.reuse_points | confirmed | framedDoc and frame asset serving (render.go#L690-L777), MermaidAsset, mermaid-init.js, injectDiagramRule (whiteboard_text.go#L204); approved mockup ws-view.js (on*-only attribute copy at `ws-view.js#L759`) and ws-view.css; prototype inert `<script type="text/ws-view">` + DOMParser source path; `window.__wbMermaid` pass queue (mermaid-init.js); the shared `<ws:wref>` resolver and `.wbref` chip path delivered by prerequisite `261201-feat-ws-unified-wref-syntax` Phases 1-2. Not reusable: goldmark's HTML block parser and `htmlblock.go` `newRawTextHTMLBlockParser` (tag names exclude `:`), so `<ws:view>` capture needs a new block parser |
 | complexity.side_effect_risk | moderate | framedDoc and the public asset allowlist (access.go#L274-L292) are shared by every panel and topic frame |
 | risk.correctness | high | native-target adapter selectors depend on Mermaid 11.17.2's emitted DOM per diagram type; new line-start block parser must claim `<ws:view>` spans verbatim ahead of the raw pipeline (markdown.go#L139-L141, hard wraps at #L131) and only for panels; Mermaid geometry in hidden iframes; global `mermaid.initialize` shared with mermaid-init.js |
@@ -206,18 +206,18 @@ Implement end-to-end `<ws:view>` support across the whiteboard renderer, embedde
    - Harden `ws-view.js` DOM cloning/rendering with strict tag/attribute/URL allowlisting (blocking scripts, embeds, iframes, styles, forms, `on*` handlers, `javascript:`/`data:`/`vbscript:` URLs, and arbitrary inline style injection), with the remove/unwrap semantics of decision (89), admitting the generated `.wbref` chip shape and letting chip activation reach `doc-frame.js` (decision (95)).
    - Carry the 13 `--wb-*` Light/Dark token values from the prototype `index.html` inline `<style>` into `ws-view.css` (or frame CSS).
 
-3. **2-Tier Agent Guidance, `workflow.prefer_diagram` Integration & Mirroring**:
+3. **2-Tier Agent Guidance, `workflow.prefer_diagram` Integration & Package Assets**:
    - Create `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md` (~250 words, approximate; prefer compact tables over prose to fit: tag catalog, minimal `<v:mermaid>` + `<v:node>`/`<v:scene>`/`<v:beat>` example, which diagram types get tiles, native-target highlighting, or overview only, that `<ws:wref>` works in node/card/beat bodies, expression syntax, and narrow/wide authoring tips) and register `"ws-view"` in `internal/wsdoc/conventions.go`.
-   - Add a ~30-word pointer in `agents-plugin/rsrc/whiteboard/whiteboard.md` directing agents to `ws/convention.read(name: "ws-view")` when authoring interactive diagrams or structured panels.
+   - Add a ~30-word pointer in `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md` directing agents to `ws/convention.read(name: "ws-view")` when authoring interactive diagrams or structured panels.
    - Update `internal/mcp/whiteboard_text.go` so `workflow.prefer_diagram=on` also recommends `<ws:view>` + `<v:mermaid>` (`ws/convention.read(name: "ws-view")`) for complex architecture/flow explanations.
-   - Regenerate the canonical manifest and byte-identical `agents-plugin-wsflow/rsrc/` mirror per `ai-docs/manuals/wsflow-mirroring.md`. If `261130-refactor-drop-ws-plugin-unify-wsflow` has retired the dual tree by implementation time, edit the canonical `whiteboard.md` under whichever mirroring manual is then current, and the mirror-regeneration and `TestWsflowRsrcMirrorUpToDate` steps follow that manual.
+   - Regenerate the canonical resource manifest and embedded package assets per `ai-docs/manuals/wsflow-mirroring.md`; verify `TestShippedManifestUpToDate` and the package-assets generator’s `--check`.
 
 4. **Verification**:
    - **Go unit & integration tests (on `w5090`)**:
      - `wsxmlcmd` + `wswhiteboard` round-trip tests proving `<ws:view>` panels survive XML command parsing and SQLite `panels.body` persistence/import, plus T1 compatibility check that raw `panels.body` is preserved untouched (render-side preservation is the capture test below).
      - Capture tests: a `<ws:view>` panel body reaches the frame byte-identical inside the inert container (blank lines, `-->`, nested `<v:...>`, an embedded `</script` sequence escaped), and a `<ws:view>` inside a code fence stays code. A panel-diff render of a changed `<ws:view>` panel (`panel_diff.go`, `renderPanel`) places any change mark outside the inert container, never inside it (decision (87)).
      - Conditional asset injection tests: ordinary Markdown panels omit `ws-view.css`/`ws-view.js`; `<ws:view>` panels inject hashed `ws-view.css`/`ws-view.js`; `<v:mermaid>` panels additionally inject `mermaid.min.js` and `mermaid-init.js` (decision (94)); topic bodies, item block fields and lead replies holding `<ws:view>` inject nothing and keep showing source text.
-     - `wsdoc` test verifying `ReadConvention("ws-view")` returns the bundled convention, `mcp` test verifying `workflow.prefer_diagram=on` mentions `<ws:view>`/`ws-view`, and `TestWsflowRsrcMirrorUpToDate` passing.
+     - `wsdoc` test verifying `ReadConvention("ws-view")` returns the bundled convention, `mcp` test verifying `workflow.prefer_diagram=on` mentions `<ws:view>`/`ws-view`, and `TestShippedManifestUpToDate` passing.
    - **Security & JS unit tests** (follow the existing harness convention: Node `*.test.cjs` and real-browser `*.browser.cjs` files under `agents-plugin-tool/internal/wswhiteboard/testdata/`, e.g. `mermaid-init.test.cjs`):
      - Verify `ws-view.js` strips/neutralizes `<script>`, `<img onerror=...>`, `<a href="javascript:...">`, `data:` URLs, `<iframe>`, `<style>`, and unsafe attributes (dangerous elements removed with content, other non-allowlisted elements unwrapped) while preserving legitimate `<ws:view>` markup and allowlisted HTML formatting inside node/card/beat bodies.
      - Frame-level test: an `<img src=x onerror=...>` inside `<ws:view>` in a real panel frame never fires (proves the source reaches `ws-view.js` inert).
@@ -232,7 +232,7 @@ Implement end-to-end `<ws:view>` support across the whiteboard renderer, embedde
      - Verify collapsed/hidden initial iframe reveal (`display: none -> 620px` and `0×0 -> 620px`): Mermaid render defers while hidden and recovers on reveal with distinct non-overlapping node tiles (`stackedCenters = 0`), flowing edges, and visible conditional minimap; repeat once with a non-flowchart `<v:mermaid>` (e.g. `classDiagram`) beside a ```` ```mermaid ```` fence, which must render with the `mermaid-init.js` config and serialize through the shared lock.
      - Verify interactive E2E: node click opens on-demand detail without triggering parent static image viewer, `ArrowLeft`/`ArrowRight`/`Escape`/`F` keyboard stepping, bottom-center `< [Fit/100%] >` toggle (minimap auto-hides in `Fit` and restores in `100%`), theme-switch redraw rebinds interactive nodes/edges cleanly, a panel holding both a ```` ```mermaid ```` fence and a `<v:mermaid>` renders each with its own config, clicking and keyboard-activating a resolved `<ws:wref>` chip inside a node popover/side sheet, a card and a beat narrative jumps to its q/p/topic/e target in the host board (no image viewer, no node step) while an unresolved one does nothing, and zero bounding-box overlap between dock, minimap, and narrow popover.
 
-Phase 1 is complete when every item 4 check passes. Suggested commit order: Go capture and injection, then `ws-view.css`/`ws-view.js` (flowchart first, then the native-target adapters), then agent guidance and mirroring, then the browser E2E and parity evidence.
+Phase 1 is complete when every item 4 check passes. Suggested commit order: Go capture and injection, then `ws-view.css`/`ws-view.js` (flowchart first, then the native-target adapters), then agent guidance and package assets, then the browser E2E and parity evidence.
 
 ### Result (9c87fd75f) - 2026-12-01
 
@@ -336,4 +336,3 @@ Limitations and operational observations:
   mismatch recovered after freezing writes during synchronization. The parent
   explicitly classified the authoring-tool issue as proceed.
 - Standalone offline export remains outside this ticket.
-

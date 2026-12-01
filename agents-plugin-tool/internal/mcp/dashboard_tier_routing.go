@@ -58,6 +58,9 @@ type dashboardTierView struct {
 	AvailabilityUnknown map[string]string     `json:"availability_unknown,omitempty"`
 	Collisions          []string              `json:"collisions"`
 	Nodes               []dashboardTierNode   `json:"nodes"`
+	GlobalBundles       []dashboardTierBundle `json:"global_bundles"`
+	BundlesReadOnly     bool                  `json:"bundles_read_only"`
+	GlobalError         string                `json:"global_error,omitempty"`
 	Bundles             []dashboardTierBundle `json:"bundles"`
 }
 
@@ -65,13 +68,14 @@ type dashboardTierView struct {
 // default overlaid with Overrides); Defaults are the packaged pointers;
 // Overrides are the user's own selectors (nil: none stored for the node).
 type dashboardTierNode struct {
-	Name      string                `json:"name"`
-	Kind      wsconfig.TierNodeKind `json:"kind"`
-	Size      string                `json:"size,omitempty"`
-	Pointers  map[string]string     `json:"pointers"`
-	Defaults  map[string]string     `json:"defaults"`
-	Overrides map[string]string     `json:"overrides,omitempty"`
-	Edges     []dashboardTierEdge   `json:"edges"`
+	ShadowsGlobalBundle bool                  `json:"shadows_global_bundle,omitempty"`
+	Name                string                `json:"name"`
+	Kind                wsconfig.TierNodeKind `json:"kind"`
+	Size                string                `json:"size,omitempty"`
+	Pointers            map[string]string     `json:"pointers"`
+	Defaults            map[string]string     `json:"defaults"`
+	Overrides           map[string]string     `json:"overrides,omitempty"`
+	Edges               []dashboardTierEdge   `json:"edges"`
 	// Depth is the longest edge path to a terminal: 1 for a node whose
 	// every edge ends at a harness slot, a bundle, or the caller fallthrough.
 	Depth int `json:"depth"`
@@ -84,6 +88,7 @@ type dashboardTierNode struct {
 // fallthrough a node without a "*" pointer takes: its requested size, as the
 // bare size, on the caller's harness (To).
 type dashboardTierEdge struct {
+	Dangling bool   `json:"dangling,omitempty"`
 	Selector string `json:"selector"`
 	Target   string `json:"target,omitempty"`
 	Kind     string `json:"kind"`
@@ -108,6 +113,7 @@ type dashboardTierRoute struct {
 	Bundle              string             `json:"bundle,omitempty"`
 	Model               string             `json:"model,omitempty"`
 	Effort              string             `json:"effort,omitempty"`
+	CallerSink          bool               `json:"caller_sink,omitempty"`
 	CallerFallthrough   bool               `json:"caller_fallthrough,omitempty"`
 	BindingError        string             `json:"binding_error,omitempty"`
 	Unavailable         string             `json:"unavailable,omitempty"`
@@ -119,6 +125,7 @@ type dashboardTierRoute struct {
 // ("" when only a "*" entry or nothing re-points it), Effective the pointer
 // that applies, and Route where the bare size resolves for the view's caller.
 type dashboardTierBare struct {
+	Dangling  bool               `json:"dangling,omitempty"`
 	Size      string             `json:"size"`
 	Pointer   string             `json:"pointer"`
 	Effective string             `json:"effective"`
@@ -128,8 +135,15 @@ type dashboardTierBare struct {
 type dashboardTierBundle struct {
 	Name string `json:"name"`
 	wsconfig.TierBundle
-	Inbound []string           `json:"inbound"`
-	Route   dashboardTierRoute `json:"route"`
+	Mode                string                         `json:"mode"`
+	LegacyProject       bool                           `json:"legacy_project,omitempty"`
+	ShadowsGlobalBundle bool                           `json:"shadows_global_bundle,omitempty"`
+	ReadOnly            bool                           `json:"read_only,omitempty"`
+	Refs                int                            `json:"refs"`
+	References          []wsconfig.TierBundleReference `json:"references"`
+	Routes              []dashboardTierRoute           `json:"routes"`
+	Inbound             []string                       `json:"inbound"`
+	Route               dashboardTierRoute             `json:"route"`
 }
 
 // dashboardTierRoutingView builds the view for draft (nil: the stored value)
@@ -207,14 +221,19 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 	unknown := func(h string) string { return view.AvailabilityUnknown[h] }
 	var routing wsconfig.TierRouting
 	var parseErr error
-	// A stored project value that fails to parse still overrides the global one.
-	_, effective, _, _ := wsconfig.LoadTierRoutingScoped(opts)
-	view.ProjectOverride = effective == wsconfig.ScopeProject
+	project, projectErr := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+	global, globalErr := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeGlobal)
+	view.ProjectOverride = project.Stored
+	view.BundlesReadOnly = scope == wsconfig.ScopeProject
+	view.GlobalBundles = []dashboardTierBundle{}
 	null := draft != nil && string(bytes.TrimSpace(draft)) == "null"
 	switch {
 	case draft == nil:
-		var stored wsconfig.TierRoutingStored
-		stored, parseErr = wsconfig.LoadTierRoutingStored(opts, scope)
+		stored := global
+		parseErr = globalErr
+		if scope == wsconfig.ScopeProject {
+			stored, parseErr = project, projectErr
+		}
 		routing, view.Revision = stored.Routing, stored.Revision
 		if stored.Stored {
 			copied := routing
@@ -231,7 +250,7 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 	if scope == wsconfig.ScopeProject && parseErr == nil && ((draft == nil && view.Stored == nil) || null) {
 		// No project value: agent.spawn routes by the global graph.
 		view.Inherits = true
-		routing, _, parseErr = wsconfig.LoadTierRoutingRevision(opts)
+		routing, parseErr = global.Routing, globalErr
 	}
 	if parseErr != nil {
 		view.Error = parseErr.Error()
@@ -240,6 +259,17 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 	view.Routing = routing
 	aliases, _ := wsconfig.LoadTierAliases(opts)
 	graph := wsconfig.NewTierGraph(roles, routing, aliases, harnesses)
+	globalGraph := graph
+	if scope == wsconfig.ScopeProject && !view.Inherits {
+		globalGraph = wsconfig.NewTierGraph(roles, global.Routing, aliases, harnesses)
+		if globalErr == nil {
+			globalErr = globalGraph.Err()
+		}
+		if globalErr != nil {
+			view.GlobalError = globalErr.Error()
+		}
+		graph = wsconfig.NewProjectTierGraph(roles, routing, global.Routing, aliases, harnesses, globalErr)
+	}
 	if view.Error == "" && graph.Err() != nil {
 		view.Error = graph.Err().Error()
 	}
@@ -254,11 +284,17 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 	}
 	bundles := graph.Bundles()
 	nodes := graph.Nodes()
+	knownNodes := map[string]bool{}
+	for _, info := range nodes {
+		knownNodes[info.Name] = true
+	}
 	inbound := map[string][]string{}
 	index := map[string]int{}
 	for i, info := range nodes {
 		index[info.Name] = i
 		node := dashboardTierNode{Name: info.Name, Kind: info.Kind, Size: info.Size, Pointers: info.Pointers, Defaults: defaults[info.Name], Overrides: routing.Nodes[info.Name], Edges: []dashboardTierEdge{}, Inbound: []string{}, Routes: []dashboardTierRoute{}}
+		_, node.ShadowsGlobalBundle = global.Routing.Bundles[info.Name]
+		node.ShadowsGlobalBundle = node.ShadowsGlobalBundle && scope == wsconfig.ScopeProject && !view.Inherits
 		if node.Pointers == nil {
 			node.Pointers = map[string]string{}
 		}
@@ -275,6 +311,12 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 			}
 			edge := dashboardTierEdge{Selector: selector, Target: target}
 			edge.Kind, edge.To, edge.Size = tierTargetShape(target)
+			_, bundle := bundles[edge.To]
+			if edge.Kind != "harness" && bundle {
+				edge.Kind = "bundle"
+			}
+			edge.Dangling = scope == wsconfig.ScopeProject && !view.Inherits && globalErr == nil &&
+				edge.Kind != "harness" && !knownNodes[edge.To] && !bundle
 			if edge.Kind == "node" || edge.Kind == "bundle" {
 				inbound[edge.To] = append(inbound[edge.To], info.Name+" "+selector)
 			}
@@ -293,8 +335,56 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 			view.Nodes[i].Routes = append(view.Nodes[i].Routes, dashboardTierResolve(graph, resolver, view.Nodes[i].Name+":"+size, size, harness, check, unknown))
 		}
 	}
+	makeBundle := func(g *wsconfig.TierGraph, name string, bundle wsconfig.TierBundle, legacyProject bool) dashboardTierBundle {
+		b := dashboardTierBundle{Name: name, TierBundle: bundle, Mode: "legacy", LegacyProject: legacyProject,
+			ReadOnly: view.BundlesReadOnly, Inbound: []string{}, References: []wsconfig.TierBundleReference{}}
+		if bundle.Slots != nil {
+			b.Mode = "multi"
+		} else {
+			b.Route = dashboardTierResolve(g, resolver, name, "", harness, check, unknown)
+		}
+		for _, size := range wsconfig.TierSizes {
+			b.Routes = append(b.Routes, dashboardTierResolve(g, resolver, name+":"+size, size, harness, check, unknown))
+		}
+		return b
+	}
+	globalValue, projectValue := global.Routing, project.Routing
+	if scope == wsconfig.ScopeGlobal {
+		globalValue = routing
+	}
+	if scope == wsconfig.ScopeProject && !view.Inherits {
+		projectValue = routing
+	}
+	globalBundlesByName := make(map[string]dashboardTierBundle, len(globalValue.Bundles))
+	for _, name := range sortedKeys(globalValue.Bundles) {
+		b := makeBundle(globalGraph, name, globalValue.Bundles[name], false)
+		b.References = append(b.References, globalValue.BundleReferences(wsconfig.ScopeGlobal, name)...)
+		if !projectValue.ShadowsBundle(name) {
+			b.References = append(b.References, projectValue.BundleReferences(wsconfig.ScopeProject, name)...)
+		}
+		b.Refs = len(b.References)
+		for _, ref := range b.References {
+			source := ref.Node
+			if source == "" {
+				source = "bare"
+			}
+			b.Inbound = append(b.Inbound, source+" "+ref.Selector)
+		}
+		view.GlobalBundles = append(view.GlobalBundles, b)
+		globalBundlesByName[name] = b
+	}
 	for _, name := range sortedKeys(bundles) {
-		b := dashboardTierBundle{Name: name, TierBundle: bundles[name], Inbound: []string{}, Route: dashboardTierResolve(graph, resolver, name, "", harness, check, unknown)}
+		_, legacyProject := projectValue.Bundles[name]
+		if scope != wsconfig.ScopeProject || view.Inherits || !legacyProject {
+			if b, ok := globalBundlesByName[name]; ok {
+				view.Bundles = append(view.Bundles, b)
+			}
+			continue
+		}
+		b := makeBundle(graph, name, bundles[name], true)
+		_, b.ShadowsGlobalBundle = globalValue.Bundles[name]
+		b.References = append(b.References, projectValue.BundleReferences(wsconfig.ScopeProject, name)...)
+		b.Refs = len(b.References)
 		if refs := inbound[name]; refs != nil {
 			b.Inbound = refs
 		}
@@ -305,6 +395,11 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 			row := dashboardTierBare{Size: size, Pointer: routing.Bare[size]}
 			if row.Effective = row.Pointer; row.Effective == "" {
 				row.Effective = routing.Bare["*"]
+			}
+			if row.Effective != "" && globalErr == nil {
+				kind, name, _ := tierTargetShape(row.Effective)
+				_, bundle := bundles[name]
+				row.Dangling = kind != "harness" && !bundle && !knownNodes[name]
 			}
 			row.Route = dashboardTierResolve(graph, resolver, size, size, harness, check, unknown)
 			view.Bare = append(view.Bare, row)
@@ -373,7 +468,7 @@ func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindi
 		return route
 	}
 	route.Trace, route.Hops, route.Harness, route.Resolved, route.Bundle = res.Trace(), res.Hops, wsagent.TierRuntimeHarness(res.Harness), res.Size, res.Bundle
-	route.CallerFallthrough = res.CallerFallthrough
+	route.CallerFallthrough, route.CallerSink = res.CallerFallthrough, res.CallerSink
 	why, known := check(route.Harness)
 	if why != "" {
 		route.Unavailable, route.BindingError = why, why

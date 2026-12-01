@@ -25,7 +25,7 @@ func TestConfigTuneWorkflowLangRefreshAmbient(t *testing.T) {
 	for _, wiring := range []string{"backend source", "pi agents", "both"} {
 		t.Run(wiring, func(t *testing.T) {
 			useLeadProfile(t)
-			useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+			useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 			root := t.TempDir()
 			mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -75,7 +75,7 @@ func TestConfigTuneWorkflowLangRefreshAmbient(t *testing.T) {
 // unset.
 func TestConfigTuneWorkflowLangKeepsCaseAndResets(t *testing.T) {
 	useLeadProfile(t)
-	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -160,7 +160,7 @@ func TestConfigTuningCatalogNoAgentListsWorkflowLang(t *testing.T) {
 func TestPlaybookPrintLeadTuneRoutesResponseLanguageToWorkflowLang(t *testing.T) {
 	t.Setenv(envNoAgent, "")
 	t.Setenv(envNamespace, "")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "codex")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-tune", nil, isolatedPlaybookConfigOptions(t), "", mustOverrideLookup(t, s, ""))

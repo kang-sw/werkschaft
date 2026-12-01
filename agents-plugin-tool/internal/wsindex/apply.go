@@ -44,9 +44,8 @@ func Relate(holder, caller Owner) Relation {
 }
 
 // NeedsOverride reports whether op by caller against holder is refused
-// without the override flag: acquire in the different-email and
-// same-clone-different-track rows, move and close only in the different-email
-// row.
+// without the override flag: acquire for every other owner triple,
+// move and close only in the different-email row.
 func NeedsOverride(op string, holder, caller Owner) bool {
 	if SameOwner(holder, caller) {
 		return false
@@ -54,7 +53,7 @@ func NeedsOverride(op string, holder, caller Owner) bool {
 	switch Relate(holder, caller) {
 	case RelDifferentEmail:
 		return true
-	case RelSameCloneDifferentTrack:
+	case RelSameCloneDifferentTrack, RelSameEmailDifferentClone:
 		return op == OpAcquire
 	}
 	return false
@@ -141,8 +140,7 @@ func (a *Applier) Live(idx *Index, e PendingEntry) Outcome {
 
 // Replay applies one pending entry during a flush. The remote wins: a
 // conflicting entry is dropped (idx unchanged) and reported. An applied entry
-// whose live outcome carries a warning (a takeover from the same email on
-// another clone) reports that warning.
+// whose live outcome carries a warning reports that warning.
 func (a *Applier) Replay(idx *Index, e PendingEntry) ([]string, string) {
 	out := a.apply(idx, e, true)
 	if out.Refusal != nil {
@@ -261,32 +259,23 @@ func (a *Applier) acquire(idx *Index, e PendingEntry, at time.Time, replay bool)
 		if e.Override != nil {
 			audit += fmt.Sprintf(", reason: %s", e.Override.Reason)
 		}
-		out := Outcome{Effect: EffectTakeover, Audit: []string{audit}}
-		if kind == "same email, different clone" {
-			out.Warning = fmt.Sprintf("%s was held by your identity on another clone (%s); the lease moved to this track", e.Stem, holderString(&prev))
-		}
-		return out
+		return Outcome{Effect: EffectTakeover, Audit: []string{audit}}
 	}
 	if replay && e.Override != nil {
-		if SameOwner(holder, e.Override.Holder) {
+		if strings.TrimSpace(e.Override.Reason) != "" && SameOwner(holder, e.Override.Holder) {
 			return takeover("override")
 		}
 		return Outcome{Refusal: a.conflict(e, lease)}
 	}
-	switch Relate(holder, caller) {
-	case RelSameEmailDifferentClone:
-		return takeover("same email, different clone")
-	default:
-		if !replay && e.Override != nil {
-			return takeover("override")
-		}
-		if replay {
-			return Outcome{Refusal: a.conflict(e, lease)}
-		}
-		return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: fmt.Sprintf(
-			"%s is held by %s since %s; acquiring it needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction",
-			e.Stem, holderString(lease), stamp(lease.TouchedAt))}}
+	if !replay && e.Override != nil && strings.TrimSpace(e.Override.Reason) != "" {
+		return takeover("override")
 	}
+	if replay {
+		return Outcome{Refusal: a.conflict(e, lease)}
+	}
+	return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: fmt.Sprintf(
+		"%s is held by %s since %s; acquiring it needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction",
+		e.Stem, holderString(lease), stamp(lease.TouchedAt))}}
 }
 
 func (a *Applier) release(idx *Index, e PendingEntry, replay bool) Outcome {

@@ -100,10 +100,15 @@ func mayHoldToken(rec Record, def Profile) bool {
 	return false
 }
 
+type workerToken struct {
+	id           string
+	allowedTools string
+}
+
 // issueToken draws conversation id's token for a process start, voiding
 // the one its last process had, and returns it with the endpoint; both are
 // empty when the runner has no endpoint.
-func (r *Runner) issueToken(id string) (token, endpoint string) {
+func (r *Runner) issueToken(id, allowedTools string) (token, endpoint string) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", ""
@@ -118,9 +123,9 @@ func (r *Runner) issueToken(id string) (token, endpoint string) {
 		delete(r.tokens, old)
 	}
 	if r.tokens == nil {
-		r.tokens, r.tokenOf = map[string]string{}, map[string]string{}
+		r.tokens, r.tokenOf = map[string]workerToken{}, map[string]string{}
 	}
-	r.tokens[token], r.tokenOf[id] = id, token
+	r.tokens[token], r.tokenOf[id] = workerToken{id, allowedTools}, token
 	return token, r.endpoint
 }
 
@@ -142,9 +147,10 @@ func (r *Runner) restoreToken(rec Record) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.tokens == nil {
-		r.tokens, r.tokenOf = map[string]string{}, map[string]string{}
+		r.tokens, r.tokenOf = map[string]workerToken{}, map[string]string{}
 	}
-	r.tokens[rec.Capability], r.tokenOf[rec.ReplyID] = rec.ReplyID, rec.Capability
+	r.tokens[rec.Capability] = workerToken{rec.ReplyID, rec.MCPEnv[EnvAllowedTools]}
+	r.tokenOf[rec.ReplyID] = rec.Capability
 }
 
 func (r *Runner) revokeToken(id string) {
@@ -159,24 +165,24 @@ func (r *Runner) revokeToken(id string) {
 }
 
 // tokenHolder is the open conversation token was issued to.
-func (r *Runner) tokenHolder(token string) (*conv, error) {
+func (r *Runner) tokenHolder(token string) (*conv, string, error) {
 	if token == "" {
-		return nil, errBadToken
+		return nil, "", errBadToken
 	}
 	r.mu.Lock()
-	id, ok := r.tokens[token]
-	c := r.convs[id]
+	binding, ok := r.tokens[token]
+	c := r.convs[binding.id]
 	r.mu.Unlock()
 	if !ok || c == nil {
-		return nil, errBadToken
+		return nil, "", errBadToken
 	}
 	c.mu.Lock()
 	closed := c.closed
 	c.mu.Unlock()
 	if closed {
-		return nil, errBadToken
+		return nil, "", errBadToken
 	}
-	return c, nil
+	return c, binding.allowedTools, nil
 }
 
 // recordOf is conversation id's record, open or closed.
@@ -290,7 +296,7 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 		return
 	}
 	token, _ := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	caller, err := r.tokenHolder(strings.TrimSpace(token))
+	caller, allowedTools, err := r.tokenHolder(strings.TrimSpace(token))
 	if err != nil {
 		writeAnswer(w, 0, nil, err)
 		return
@@ -379,7 +385,7 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 	}
 	if strings.HasPrefix(op, "agent.") {
 		// agent.* checks each harness it spawns on itself (spawnableHarness).
-		r.serveAgentToken(w, req, caller, op)
+		r.serveAgentToken(w, req, caller, op, allowedTools)
 		return
 	}
 	parent := ParentRef{Kind: ParentConversation, ReplyID: caller.record().ReplyID}
@@ -464,6 +470,10 @@ func (r *Runner) deliver(id string) {
 	if len(rec.PendingReports) == 0 || rec.Parent == nil || rec.Parent.Kind != ParentConversation {
 		return
 	}
+	ready := func(p PendingReport) bool { return r.collectionReportReady(id, p.ID) }
+	if !slices.ContainsFunc(rec.PendingReports, ready) {
+		return
+	}
 	parent := r.conv(rec.Parent.ReplyID)
 	if parent == nil {
 		return
@@ -476,28 +486,16 @@ func (r *Runner) deliver(id string) {
 			return
 		}
 		texts := child.routeExhausted(parent)
-		var taken []PendingReport
+		child.prepareCollectionReports(texts)
+		if !slices.ContainsFunc(child.rec.PendingReports, ready) {
+			return
+		}
 		parent.do(func() {
 			if parent.closed {
 				return
 			}
-			child.update(func(rec *Record) {
-				if !child.closed {
-					taken, rec.PendingReports = rec.PendingReports, nil
-				}
-			})
-			if len(taken) == 0 {
-				return
-			}
-			st := child.state()
-			for i, rep := range taken {
-				text, ok := texts[rep.ID]
-				if !ok {
-					text = ReportText(TurnReport{Parent: *rec.Parent, Child: st, Result: rep.Result})
-				}
-				if i == len(taken)-1 {
-					text += nudge
-				}
+			taken := child.takePendingReports(ready)
+			for _, text := range child.reportTexts(taken, nudge, func(id string) string { return texts[id] }) {
 				parent.takeReport(text)
 			}
 		})
@@ -570,7 +568,7 @@ func (c *conv) steerWorker() {
 	// A worker's drain covers every send so far (Drained), so it cannot
 	// leave a held notice behind: while notices wait (holdsNotices) the
 	// worker's steered messages all wait for the call or the turn to end.
-	if c.holdsNotices(ctl) {
+	if c.holdsNotices(ctl) || len(c.rec.Reports) > 0 || len(c.rec.Mail) > 0 {
 		return
 	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
@@ -1009,6 +1007,10 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asP
 					rec.PendingReports = slices.DeleteFunc(rec.PendingReports, func(p PendingReport) bool { return p.ID == report })
 					handed = len(rec.PendingReports) == n
 				})
+				if !handed {
+					c.forgetCollectionReport(report)
+					last.collectionMember.noReport()
+				}
 			}
 			if !c.do(take) {
 				take()

@@ -68,6 +68,14 @@ func customTierList(graph *wsconfig.TierGraph) string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if bundle := bundles[name]; bundle.Slots != nil {
+			for _, size := range wsconfig.TierSizes {
+				if slot, ok := bundle.Slots[size]; ok {
+					lines = append(lines, "- `"+name+":"+size+"` (bundle) → "+describeTierBundle(wsconfig.TierBundle{Harness: slot.Harness, Provider: slot.Provider, Model: slot.Model, Effort: slot.Effort}))
+				}
+			}
+			continue
+		}
 		lines = append(lines, "- `"+name+"` (bundle) → "+describeTierBundle(bundles[name]))
 	}
 	if len(lines) == 0 {

@@ -2,7 +2,9 @@ package wswhiteboard
 
 import (
 	"bytes"
+	"html/template"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
@@ -18,8 +20,8 @@ var viewOpen = regexp.MustCompile(`(?i)^<ws:view(?:\s|>)`)
 var viewClose = regexp.MustCompile(`(?i)</ws:view\s*>`)
 var scriptClose = regexp.MustCompile(`(?i)</script`)
 
-// wsViewBlock owns its original line segments, including blank lines. Only the
-// panel pipeline registers it; Markdown never interprets its HTML fragments.
+// wsViewBlock owns its original line segments, including blank lines. The panel and opted-in reply
+// pipelines register it; Markdown never interprets its HTML fragments.
 type wsViewBlock struct {
 	ast.BaseBlock
 	closed bool
@@ -80,15 +82,25 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 	resolved, mermaid := resolveViewReferences(raw, r.page.References)
 	r.page.hasView = true
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
-	// A collision-free escape preserves even authored backslash-escaped close
-	// tags. Only actual script-closing sequences change in the inert payload.
+	if r.page.replyViewKey != "" {
+		i := len(r.page.replyViews)
+		r.page.replyViews = append(r.page.replyViews, replyView{resolved, mermaid})
+		_, err := w.WriteString(`<div data-wbref="` + r.page.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>
+`)
+		return ast.WalkSkipChildren, err
+	}
+	_, err := w.WriteString(string(viewPayload(resolved)) + "\n")
+	return ast.WalkSkipChildren, err
+}
+
+// viewPayload preserves authored script-closing sequences inside inert data.
+func viewPayload(resolved string) template.HTML {
 	escape := "WSVEND"
 	for strings.Contains(resolved, escape) {
 		escape += "X"
 	}
 	safe := scriptClose.ReplaceAllStringFunc(resolved, func(s string) string { return escape + s[1:] })
-	_, err := w.WriteString(`<script type="text/ws-view" data-wsv-escape="` + escape + `">` + safe + `</script>` + "\n")
-	return ast.WalkSkipChildren, err
+	return template.HTML(`<script type="text/ws-view" data-wsv-escape="` + escape + `">` + safe + `</script>`)
 }
 
 // resolveViewReferences scans markup without serializing it. Diagram source is

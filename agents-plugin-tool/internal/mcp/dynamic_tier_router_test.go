@@ -144,7 +144,7 @@ type dynamicRouterSpawnFixture struct {
 	codexPool  *dynamicRouterFakeBackend
 }
 
-func newDynamicRouterSpawnFixture(t *testing.T) *dynamicRouterSpawnFixture {
+func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Options)) *dynamicRouterSpawnFixture {
 	t.Helper()
 	setupMailboxTestEnv(t)
 	t.Setenv(envConfigManifests, wsManifests())
@@ -221,7 +221,7 @@ func newDynamicRouterSpawnFixture(t *testing.T) *dynamicRouterSpawnFixture {
 	if err := wsagent.WriteRecordForTest(dir, rec); err != nil {
 		t.Fatal(err)
 	}
-	runner := wsagent.NewRunner(wsagent.Options{
+	opts := wsagent.Options{
 		Dir:       dir,
 		Backends:  regs,
 		Keys:      &routeKeys{},
@@ -230,7 +230,11 @@ func newDynamicRouterSpawnFixture(t *testing.T) *dynamicRouterSpawnFixture {
 		WSMCP: func(root string) (wsagent.MCPCommand, error) {
 			return wsagent.MCPCommand{Command: "/bin/ws-mcp", Args: []string{"serve", "--stdio", "--root", root}}, nil
 		},
-	})
+	}
+	for _, apply := range configure {
+		apply(&opts)
+	}
+	runner := wsagent.NewRunner(opts)
 	daemon := httptest.NewServer(runner.Handler())
 	t.Cleanup(daemon.Close)
 	runner.SetEndpoint(daemon.URL)
@@ -640,5 +644,16 @@ func TestDynamicTierRouterForwardingWorkerPath(t *testing.T) {
 	}
 	if fmt.Sprint(claudePool.callCount()) != "1" {
 		t.Fatalf("pool calls = %d, want 1", claudePool.callCount())
+	}
+}
+
+func TestDynamicTierCandidatesAdmitPinnedBundle(t *testing.T) {
+	tiers := wsagent.AgentTiers{Routing: &wsagent.AgentRouting{Bundles: []wsagent.AgentRouteEntry{
+		{Tier: "budget:small", Model: "fast", Effort: "low"},
+		{Tier: "budget:large", Error: "unavailable"},
+	}}}
+	got := allowedDynamicTierCandidates(tiers)
+	if len(got) != 1 || got[0].Tier != "budget:small" || got[0].Label != "fast effort=low" {
+		t.Fatalf("dynamic candidates = %+v", got)
 	}
 }

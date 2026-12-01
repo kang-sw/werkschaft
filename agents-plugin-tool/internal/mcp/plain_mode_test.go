@@ -152,7 +152,7 @@ var plainGitOnlyPhrases = []string{"review-watermark:", "gitignored", "(gitignor
 // root carries no project_mode line.
 func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
 	root, server, _ := plainFolderServer(t, 903104)
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	fresh := callToolWithKey(t, server, 1, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 2, root, nil))

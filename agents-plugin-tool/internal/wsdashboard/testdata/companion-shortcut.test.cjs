@@ -73,7 +73,7 @@ test('doc relay admits visible current frames and rejects hidden/pending frames'
   let listener, calls = 0;
   const f = {getAttribute:()=> 'key', getClientRects:()=>[{}]};
   const ctx = vm.createContext({ window:{addEventListener:(_,fn)=>listener=fn},
-    docFrame:()=>f, shHidden:false, companionShortcut:()=>calls++ });
+    convoFrame:()=>false, docFrame:()=>f, shHidden:false, companionShortcut:()=>calls++ });
   const src = read('dashboard-frames.js');
   vm.runInContext(block(src, '  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)', '  // A swap re-creates a changed topic'), ctx);
   const msg = {data:{docKey:'key', wbDoc:'companion'}};

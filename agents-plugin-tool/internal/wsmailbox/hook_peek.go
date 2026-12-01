@@ -125,7 +125,7 @@ func (p Paths) ShouldNotifyNamedInboxUnread(slug, root string) (bool, int, error
 	if err != nil {
 		return false, 0, err
 	}
-	_, _, queue, err := p.Store().NamedQueue(path, name)
+	_, _, queue, err := p.Store().namedQueue(path, name, true)
 	if err != nil {
 		return false, 0, err
 	}

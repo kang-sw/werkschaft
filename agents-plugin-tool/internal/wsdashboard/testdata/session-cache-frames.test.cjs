@@ -22,7 +22,7 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
   }
   const old=new Element('iframe','OLD'), next=new Element('iframe','NEW');
   old.style.height=next.style.height='400px'; root.children=[old,next]; old.parentNode=next.parentNode=root;
-  const timers=[], posts=[], cancelled=[], context={ shHidden:false, frameSizes:new Map([[old,400]]), frameSizeFrame:7, mountTimer:1, mountGen:0, mountList:[old,next], mountTask:true, frameRevealMs:2000,
+  const timers=[], posts=[], cancelled=[], context={ convoFrame:()=>false, convoFrameSwap(){}, shHidden:false, frameSizes:new Map([[old,400]]), frameSizeFrame:7, mountTimer:1, mountGen:0, mountList:[old,next], mountTask:true, frameRevealMs:2000,
     window:{wbHistory:{keep(){return {apply(){}};}}}, doc:{createElement:tag=>new Element(tag)},
     q:()=>root.children.filter(n=>n.tagName==='IFRAME'), postDoc(f,m){posts.push([f.getAttribute('data-srcdoc'),m.wbDoc,m.paused]);},
     setTimeout(fn){timers.push(fn);return timers.length;}, clearTimeout(){}, cancelAnimationFrame(id){cancelled.push(id);}, requestAnimationFrame(fn){return 1;}

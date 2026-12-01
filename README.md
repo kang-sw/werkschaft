@@ -64,7 +64,7 @@ reviewers** check the result, and the lead carries it to merge and release.
 
 ## Supported Harnesses & Platforms
 
-| Harness | Desktop App | CLI Plugin (`ws` / `wsflow`) |
+| Harness | Desktop App | CLI Plugin (`wsflow`) |
 |---|:---:|:---:|
 | **Claude Code** | ✅ | ✅ marketplace / install script |
 | **Codex CLI** | ✅ | ✅ `.agents/plugins/` |
@@ -124,16 +124,18 @@ See [Verifying downloads](SECURITY.md#verifying-downloads).
 </details>
 
 <details>
-<summary><strong>CLI Plugin (<code>ws</code> / <code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
+<summary><strong>CLI Plugin (<code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
 
-`ws` is the full plugin; `wsflow` is the same product with conservative
-defaults (optional Claude Code features off until you turn them on).
+`wsflow` provides workflow skills with conservative defaults. Standalone CLI
+installs are agentless; agent spawning and exec are available in hosted
+Werkschaft sessions. Optional Claude Code features can be enabled through
+lead-tune or `~/.ws/config.json`.
 
 **Claude Code** — via the GitHub marketplace:
 
 ```sh
 claude plugin marketplace add kang-sw/werkschaft
-claude plugin install ws@kang-sw-devenv
+claude plugin install wsflow@kang-sw-devenv
 ```
 
 Or from a local clone:
@@ -143,12 +145,11 @@ Or from a local clone:
 pwsh -NoProfile -File scripts\install-claude-plugin.ps1    # Windows
 ```
 
-[`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) also
-lists `wsflow` for manual installation.
+The installers migrate their previous ws registration to wsflow. For marketplace
+installs, see the migration steps in [the changelog](CHANGELOG.md#unreleased).
 
 **Codex** — install from the repository marketplace entries under
-[`.agents/plugins/`](.agents/plugins/marketplace.json), which expose both
-`ws` and `wsflow`.
+[`.agents/plugins/`](.agents/plugins/marketplace.json), which expose `wsflow`.
 
 </details>
 
@@ -194,8 +195,7 @@ Full concepts and architecture diagrams:
 ## Repository Layout
 
 ```
-agents-plugin/         ws plugin package
-agents-plugin-wsflow/  wsflow plugin package (conservative defaults)
+agents-plugin-wsflow/   canonical wsflow plugin package (conservative defaults)
 agents-plugin-tool/    Go ws-mcp runtime and tooling, Tauri desktop app (desktop/),
                        and TypeScript dashboard frontend (frontend/)
 ai-docs/               tickets, manuals, references, and repo notes
@@ -213,8 +213,7 @@ directory, `manuals/` for procedures, `ref/` for static references,
 
 | Path | Package |
 |---|---|
-| [`agents-plugin/`](agents-plugin/) | `ws` plugin: workflow skills, hooks, and MCP wiring |
-| [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: the same product with conservative defaults |
+| [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: workflow skills, hooks, shared resources, and MCP wiring with conservative defaults |
 | [`agents-plugin-tool/`](agents-plugin-tool/) | Go source of the native `ws-mcp` runtime and tooling, plus the Tauri desktop app ([`desktop/`](agents-plugin-tool/desktop/)) and TypeScript dashboard frontend ([`frontend/`](agents-plugin-tool/frontend/)) |
 
 ## Contributing

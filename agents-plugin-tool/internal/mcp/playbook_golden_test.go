@@ -13,7 +13,7 @@ import (
 )
 
 func TestLeadTuneRenderGatesAdapterSettingOnConfigCatalog(t *testing.T) {
-	for _, product := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, product := range []string{"agents-plugin-wsflow"} {
 		t.Run(product, func(t *testing.T) {
 			rsrcRoot := filepath.Join("..", "..", "..", product, "rsrc")
 			s := newTestServerWithHarness(t, "claude")
@@ -38,11 +38,11 @@ func TestLeadTuneRenderGatesAdapterSettingOnConfigCatalog(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Golden render: real agents-plugin/rsrc tree
+// Golden render: real agents-plugin-wsflow/rsrc tree
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintGoldenDelegateSampleClaudeHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "delegate-sample", nil, wsconfig.Options{}, "", nil)
@@ -71,7 +71,7 @@ func TestPlaybookPrintGoldenDelegateSampleClaudeHarness(t *testing.T) {
 }
 
 func TestPlaybookPrintGoldenDelegateSampleCodexHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "codex")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "delegate-sample", nil, wsconfig.Options{}, "", nil)
@@ -99,7 +99,7 @@ func TestPlaybookPrintGoldenDelegateSampleCodexHarness(t *testing.T) {
 }
 
 func TestPlaybookPrintGoldenDelegateSampleUnknownHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "") // host-neutral
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "delegate-sample", nil, wsconfig.Options{}, "", nil)
@@ -116,7 +116,7 @@ func TestPlaybookPrintGoldenDelegateSampleUnknownHarness(t *testing.T) {
 }
 
 func TestPlaybookPrintGoldenSamplePlaybookNoDelegation(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "sample-playbook",
@@ -139,14 +139,12 @@ func TestPlaybookPrintGoldenSamplePlaybookNoDelegation(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintGoldenExploreWorker(t *testing.T) {
-	for _, pkg := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, namespace := range []string{"ws", "wsflow"} {
 		for _, harness := range []string{"claude", "codex", "pi", "", "junk-harness-xyz"} {
-			t.Run(pkg+"/"+harness, func(t *testing.T) {
-				if pkg == "agents-plugin-wsflow" {
-					t.Setenv(envNoAgent, "1")
-					t.Setenv(envNamespace, "wsflow")
-				}
-				rsrcRoot := filepath.Join("..", "..", "..", pkg, "rsrc")
+			t.Run(namespace+"/"+harness, func(t *testing.T) {
+				t.Setenv(envNamespace, namespace)
+				t.Setenv(envNoAgent, map[string]string{"ws": "0", "wsflow": "1"}[namespace])
+				rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 				s := newTestServerWithHarness(t, harness)
 				body, tier, err := printPlaybook(s, os.DirFS(rsrcRoot), "explore", nil, isolatedPlaybookConfigOptions(t), "", nil)
 				if err != nil {
@@ -230,7 +228,7 @@ func TestReservedToolVarNamesContainsRequiredNames(t *testing.T) {
 // TestPlaybookPrintGoldenLeadCheckBlockers verifies lead-check-blockers
 // resolves from the real rsrc tree and contains procedure body text.
 func TestPlaybookPrintGoldenLeadCheckBlockers(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-check-blockers", nil, wsconfig.Options{}, "", nil)
@@ -250,7 +248,7 @@ func TestPlaybookPrintGoldenLeadCheckBlockers(t *testing.T) {
 // mental-model playbooks: printPlaybook must fail to resolve each stem rather
 // than serve a stale body left behind in the rsrc tree.
 func TestPlaybookPrintRetiredSpecStemsGone(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	for _, name := range []string{
@@ -267,7 +265,7 @@ func TestPlaybookPrintRetiredSpecStemsGone(t *testing.T) {
 // TestPlaybookPrintGoldenLeadWorkflowManual verifies lead-workflow-manual resolves
 // and points compaction recovery at the state-restoring lead-revive entry.
 func TestPlaybookPrintGoldenLeadWorkflowManual(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-workflow-manual", nil, isolatedPlaybookConfigOptions(t), "", nil)
@@ -293,7 +291,7 @@ func TestPlaybookPrintGoldenLeadWorkflowManual(t *testing.T) {
 // real rsrc tree under both harness variants without naming a retired entry
 // point. delegates:false — no tip.
 func TestPlaybookPrintGoldenLeadTicket(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	for _, harness := range []string{"claude", "codex"} {
 		t.Run(harness, func(t *testing.T) {
 			s := newTestServerWithHarness(t, harness)
@@ -332,7 +330,7 @@ func TestPlaybookPrintGoldenLeadTicket(t *testing.T) {
 // exactly what this change removes; the replacements are asserted here too so
 // the retirement cannot pass while leaving no path.
 func TestRetiredLeadPlaybooksNoLongerResolve(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	for _, retired := range []string{"lead-proceed", "lead-implement", "lead-write-ticket", "lead-verify-discussion"} {
@@ -350,7 +348,7 @@ func TestRetiredLeadPlaybooksNoLongerResolve(t *testing.T) {
 // TestPlaybookPrintGoldenLeadShip verifies lead-ship resolves from the real
 // rsrc tree with no unresolved marker. delegates:false — no tip.
 func TestPlaybookPrintGoldenLeadShip(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-ship", nil, wsconfig.Options{}, "", nil)
@@ -371,7 +369,7 @@ func TestPlaybookDocumentAuditProducts(t *testing.T) {
 		t.Run(product, func(t *testing.T) {
 			t.Setenv(envNoAgent, map[string]string{"ws": "", "wsflow": "1"}[product])
 			t.Setenv(envNamespace, product)
-			packageDir := map[string]string{"ws": "agents-plugin", "wsflow": "agents-plugin-wsflow"}[product]
+			packageDir := "agents-plugin-wsflow"
 			rsrcRoot := filepath.Join("..", "..", "..", packageDir, "rsrc")
 			s := newTestServerWithHarness(t, "codex")
 			opts := isolatedPlaybookConfigOptions(t)
@@ -422,7 +420,7 @@ func TestPlaybookDocumentAuditProducts(t *testing.T) {
 // execution at the collapsed names. delegates:true (exploration spawn) — tip
 // must appear, and the ExploreAgent variable must be substituted.
 func TestPlaybookPrintGoldenLeadDiscuss(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-discuss", nil, wsconfig.Options{}, "", nil)
@@ -446,7 +444,7 @@ func TestPlaybookPrintGoldenLeadDiscuss(t *testing.T) {
 // TestPlaybookPrintGoldenLeadReview verifies lead-review resolves from the
 // real rsrc tree. delegates:false — no tip.
 func TestPlaybookPrintGoldenLeadReview(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-review", nil, wsconfig.Options{}, "", nil)
@@ -475,7 +473,7 @@ func TestPlaybookPrintGoldenLeadReview(t *testing.T) {
 // destination carries the doctrine text the old golden checked, and that the
 // playbook name stays unresolvable so a reintroduction fails loudly.
 func TestSkillAuthoringRelocatedOutOfRsrc(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	if _, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-skill-authoring", nil, wsconfig.Options{}, "", nil); err == nil {
@@ -514,7 +512,7 @@ func TestSkillAuthoringRelocatedOutOfRsrc(t *testing.T) {
 // inserted call, and target/policy are argument-level signals that cannot
 // appear from surrounding prose alone.
 func TestSkillsCallEnterTools(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	cases := []struct {
@@ -545,8 +543,7 @@ func TestSkillsCallEnterTools(t *testing.T) {
 // A playbook body that self-loads the manual re-adds the recursion this
 // repoint removed, so no rsrc body may carry that call.
 func TestPhase3bSkillRepoint(t *testing.T) {
-	skillsRoot := filepath.Join("..", "..", "..", "agents-plugin", "skills")
-	wsflowSkillsRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "skills")
+	skillsRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "skills")
 
 	for _, skill := range []string{"lead-discuss", "lead-run", "lead-ticket"} {
 		t.Run(skill, func(t *testing.T) {
@@ -560,19 +557,13 @@ func TestPhase3bSkillRepoint(t *testing.T) {
 		})
 	}
 
-	// lead-revive SKILL.md must exist in agents-plugin/skills/.
+	// lead-revive SKILL.md must exist in agents-plugin-wsflow/skills/.
 	reviveSkillPath := filepath.Join(skillsRoot, "lead-revive", "SKILL.md")
 	if _, err := os.Stat(reviveSkillPath); err != nil {
-		t.Errorf("lead-revive SKILL.md missing from agents-plugin/skills/: %v", err)
-	}
-
-	// lead-revive SKILL.md must exist in agents-plugin-wsflow/skills/.
-	wsflowReviveSkillPath := filepath.Join(wsflowSkillsRoot, "lead-revive", "SKILL.md")
-	if _, err := os.Stat(wsflowReviveSkillPath); err != nil {
 		t.Errorf("lead-revive SKILL.md missing from agents-plugin-wsflow/skills/: %v", err)
 	}
 
-	// lead-load-workflow-manual must NOT exist in agents-plugin/skills/.
+	// lead-load-workflow-manual must NOT exist in agents-plugin-wsflow/skills/.
 	removedSkillPath := filepath.Join(skillsRoot, "lead-load-workflow-manual", "SKILL.md")
 	if _, err := os.Stat(removedSkillPath); !os.IsNotExist(err) {
 		t.Errorf("lead-load-workflow-manual SKILL.md should be removed but still present (stat: %v)", err)
@@ -582,7 +573,7 @@ func TestPhase3bSkillRepoint(t *testing.T) {
 // TestPlaybookPrintGoldenLeadBootstrap verifies lead-bootstrap resolves from the
 // real rsrc tree and contains procedure body text. delegates:false — no tip.
 func TestPlaybookPrintGoldenLeadBootstrap(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-bootstrap", nil, wsconfig.Options{}, "", nil)
@@ -658,7 +649,7 @@ func TestPlaybookRenderGoldenTicketWorker(t *testing.T) {
 				{"ticket-worker-elevated", "large"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					rsrcRoot := filepath.Join("..", "..", "..", map[string]string{"ws": "agents-plugin", "wsflow": "agents-plugin-wsflow"}[product], "rsrc")
+					rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 					s := newTestServerWithHarness(t, "claude")
 					mintRoot := "/work/tree-a"
 
@@ -704,7 +695,7 @@ func TestPlaybookPrintLeadRunWorkerTierPolicy(t *testing.T) {
 		t.Run(product, func(t *testing.T) {
 			t.Setenv(envNoAgent, map[string]string{"ws": "", "wsflow": "1"}[product])
 			t.Setenv(envNamespace, product)
-			packageDir := map[string]string{"ws": "agents-plugin", "wsflow": "agents-plugin-wsflow"}[product]
+			packageDir := "agents-plugin-wsflow"
 			root := filepath.Join("..", "..", "..", packageDir, "rsrc")
 			s := newTestServerWithHarness(t, "codex")
 			body, _, err := printPlaybook(s, os.DirFS(root), "lead-run", nil, isolatedPlaybookConfigOptions(t), "", nil)
@@ -773,7 +764,7 @@ title: Risk fixture
 // ---------------------------------------------------------------------------
 
 // spawnIdiomSites are the real playbooks that substitute {{.SpawnIdiom}}.
-var spawnIdiomSites = []string{"lead-run", "lead-ticket", "lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "explore", "delegate-sample", "mockup-writer"}
+var spawnIdiomSites = []string{"lead-run", "lead-ticket", "lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample", "mockup-writer"}
 
 // wantClaudeSpawnIdiom is the hardcoded Claude SpawnIdiom per namespace, so a
 // wrong claudeSpawnIdiom cannot agree with itself in a derived assertion.
@@ -787,7 +778,7 @@ func wantClaudeSpawnIdiom(namespace string) string {
 // carries the effort-agent mapping rule and its general-purpose fallback, and
 // the namespace comes from the runtime, never a hard-coded ws: prefix.
 func TestClaudeSpawnIdiomRendersAtEverySite(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	for _, namespace := range []string{"ws", "wsflow"} {
 		t.Run(namespace, func(t *testing.T) {
 			t.Setenv(envNamespace, namespace)
@@ -817,7 +808,7 @@ func TestClaudeSpawnIdiomRendersAtEverySite(t *testing.T) {
 // lead-workflow-manual uses it only through its Claude overlay, which
 // TestLeadWorkflowManualClaudeSpawnBindingOverlay pins.
 func TestSpawnIdiomSitesListIsComplete(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	found := map[string]bool{}
 	err := filepath.WalkDir(rsrcRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
@@ -859,7 +850,7 @@ func TestClaudeSpawnIdiomLevelsMatchGeneratedAgents(t *testing.T) {
 // SpawnIdiom rule, keeps ExploreAgent on the built-in Explore agent, and uses
 // its own heading rather than Codex wording.
 func TestLeadWorkflowManualClaudeSpawnBindingOverlay(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	for _, namespace := range []string{"ws", "wsflow"} {
 		t.Run(namespace, func(t *testing.T) {
 			t.Setenv(envNamespace, namespace)
@@ -885,7 +876,7 @@ func TestLeadWorkflowManualClaudeSpawnBindingOverlay(t *testing.T) {
 // TestNonClaudeRendersOmitEffortAgents asserts the effort agents are a
 // Claude-only surface: Codex, Pi, and host-neutral renders never mention them.
 func TestNonClaudeRendersOmitEffortAgents(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	names := append([]string{"lead-workflow-manual"}, spawnIdiomSites...)
 	for _, harness := range []string{"codex", "pi", ""} {
 		s := newTestServerWithHarness(t, harness)

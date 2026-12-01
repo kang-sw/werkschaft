@@ -862,6 +862,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		AgyModelWaitRetries:        &modelWaitRetries,
 		Backends:                   backends,
 		Keys:                       keys,
+		RenderAgentPlaybook: func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+			return renderWorkerPlaybook(hostedRender(backends[caller.Harness], boards, runner), caller, ref, resolve)
+		},
 		// A lead session's process runs under a session holder with a lead
 		// key of its own.
 		Holders:  wsagent.ManagerHost{Manager: holders},

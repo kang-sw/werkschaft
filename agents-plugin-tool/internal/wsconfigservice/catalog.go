@@ -51,6 +51,7 @@ type Rule struct {
 	FixedHarnessValue func(harness string) string
 	Decode            func(string) (any, error)
 	ValidateName      func(string) error
+	CheckObject       func(wsconfig.Options, wsconfig.Scope, json.RawMessage, wsconfig.Config) error
 	NormalizeObject   func(any, wsconfig.Scope) (json.RawMessage, error)
 	LegacyKey         func(harness string) string
 }

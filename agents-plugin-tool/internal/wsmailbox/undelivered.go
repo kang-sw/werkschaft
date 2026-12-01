@@ -104,16 +104,10 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 	}
 	record(s.store.Update("sweep", func(tx *Tx) error {
 		postNamed := func(path, name, content string) error {
-			store, err := tx.Named(path)
-			if err != nil {
-				return err
-			}
-			store.Queues = postSystem(store.Queues, name, content, now)
-			return nil
+			return tx.Enqueue(path, name, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
 		}
 		postReply := func(replyID, content string) {
-			reply := tx.Reply()
-			reply.Queues = postSystem(reply.Queues, replyID, content, now)
+			_ = tx.Enqueue("", replyID, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
 		}
 		if target.Scope == "" {
 			reply := tx.Reply()
@@ -141,7 +135,9 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 			if sender.Kind == AddressReplyID {
 				postReply(sender.ReplyID, content)
 			} else if sender.Scope == target.Scope {
-				store.Queues = postSystem(store.Queues, sender.Name, content, now)
+				if err := postNamed(target.Path, sender.Name, content); err != nil {
+					return err
+				}
 			} else if sender.Scope == ScopeMachine {
 				if err := postNamed(s.machine, sender.Name, content); err != nil {
 					return err

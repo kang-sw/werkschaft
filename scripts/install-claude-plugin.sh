@@ -22,9 +22,9 @@ usage() {
   cat <<'EOF'
 Usage: scripts/install-claude-plugin.sh [update]
 
-Syncs agents-plugin/ to ~/.claude/plugins/ws-plugin/ws (preserving any
+Syncs agents-plugin-wsflow/ to ~/.claude/plugins/ws-plugin/wsflow (preserving any
 .local-devenv-runtime marker), updates ~/.claude/settings.json, ~/.claude.json,
-and ~/.claude/plugins/known_marketplaces.json, and installs ws@kang-sw-devenv.
+and ~/.claude/plugins/known_marketplaces.json, and installs wsflow@kang-sw-devenv.
 EOF
 }
 
@@ -47,8 +47,8 @@ case "${1:-}" in
 esac
 
 has python3 || die "python3 is required on PATH"
-[[ -d "$REPO_DIR/agents-plugin" ]] || die "agents-plugin not found under $REPO_DIR"
-[[ -f "$REPO_DIR/agents-plugin/.claude-plugin/plugin.json" ]] || die "plugin.json not found under $REPO_DIR/agents-plugin"
+[[ -d "$REPO_DIR/agents-plugin-wsflow" ]] || die "agents-plugin-wsflow not found under $REPO_DIR"
+[[ -f "$REPO_DIR/agents-plugin-wsflow/.claude-plugin/plugin.json" ]] || die "plugin.json not found under $REPO_DIR/agents-plugin-wsflow"
 
 # Claude Code legacy cleanup — remove old per-file symlinks created by prior setups.
 # Only removes symlinks whose target is inside REPO_DIR — never touches foreign symlinks.
@@ -81,38 +81,54 @@ if [ -d "$HOME/.claude/hooks" ]; then
   done
 fi
 
-# ── ws plugin snapshot copy ───────────────────────────────────────────────────
+# ── wsflow plugin snapshot copy ───────────────────────────────────────────────────
 # Defined early so settings.json and known_marketplaces.json can reference it.
 PLUGIN_CACHE="$HOME/.claude/plugins/ws-plugin"
 
 # Stage the complete snapshot before replacing the installed copy.
-info "Syncing ws plugin snapshot to $PLUGIN_CACHE/ws/..."
+info "Syncing wsflow plugin snapshot to $PLUGIN_CACHE/wsflow/..."
 python3 - "$REPO_DIR" "$PLUGIN_CACHE" <<'SNAPSHOTEOF'
 import json, shutil, sys, tempfile
 from pathlib import Path
 
 repo, cache = map(Path, sys.argv[1:])
-source = repo / "agents-plugin"
+source = repo / "agents-plugin-wsflow"
 cache.parent.mkdir(parents=True, exist_ok=True)
 stage = Path(tempfile.mkdtemp(prefix=".ws-snapshot-", dir=cache.parent))
 backup = stage / "previous"
 try:
-    shutil.copytree(source, stage / "ws")
-    plugin = json.loads((stage / "ws/.claude-plugin/plugin.json").read_text())
+    shutil.copytree(source, stage / "wsflow")
+    # Existing local configuration wins over checkout defaults during refresh
+    # and migration. Keep bytes, including custom source roots, unchanged.
+    for old in (cache / "wsflow/.local-devenv-runtime", cache / "ws/.local-devenv-runtime"):
+        if old.is_file():
+            shutil.copyfile(old, stage / "wsflow/.local-devenv-runtime")
+            break
+    plugin = json.loads((stage / "wsflow/.claude-plugin/plugin.json").read_text())
     marketplace = {
         "name": "kang-sw-devenv",
         "description": "kang-sw personal devenv plugin marketplace",
         "owner": {"name": "kang-sw"},
         "plugins": [{"name": plugin["name"], "version": plugin.get("version"),
                      "description": plugin.get("description", ""),
-                     "author": plugin.get("author", {"name": "kang-sw"}), "source": "./ws"}],
+                     "author": plugin.get("author", {"name": "kang-sw"}), "source": "./wsflow"}],
     }
     (stage / ".claude-plugin").mkdir()
     (stage / ".claude-plugin/marketplace.json").write_text(json.dumps(marketplace, indent=2) + "\n")
     # Keep the previous tree until the complete new snapshot is in place.
     ready = stage / "ready"
-    ready.mkdir()
-    for name in ("ws", ".claude-plugin"):
+    if cache.exists():
+        shutil.copytree(cache, ready)
+        # Keep legacy inputs usable until every registration write succeeds.
+        for name in ("wsflow", ".claude-plugin"):
+            target = ready / name
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            elif target.exists() or target.is_symlink():
+                target.unlink()
+    else:
+        ready.mkdir()
+    for name in ("wsflow", ".claude-plugin"):
         (stage / name).rename(ready / name)
     if cache.exists():
         cache.rename(backup)
@@ -128,9 +144,9 @@ finally:
     else:
         shutil.rmtree(stage)
 SNAPSHOTEOF
-success "ws plugin snapshot synced"
-if [[ -f "$PLUGIN_CACHE/ws/.local-devenv-runtime" ]]; then
-  muted ".local-devenv-runtime marker preserved in ws snapshot"
+success "wsflow plugin snapshot synced"
+if [[ -f "$PLUGIN_CACHE/wsflow/.local-devenv-runtime" ]]; then
+  muted ".local-devenv-runtime marker preserved in wsflow snapshot"
 fi
 
 # Claude Code settings — ensure required config is set
@@ -194,10 +210,10 @@ required_marketplaces = {
         "source": {"source": "directory", "path": plugin_cache}
     }
 }
-required_plugins = {"ws@kang-sw-devenv": True}
+required_plugins = {"wsflow@kang-sw-devenv": True}
 
 obsolete_marketplaces = {"ws"}
-obsolete_plugins = {"ws@ws", "wsflow@kang-sw-devenv"}
+obsolete_plugins = {"ws@ws", "ws@kang-sw-devenv"}
 
 marketplaces = settings.setdefault("extraKnownMarketplaces", {})
 for name in obsolete_marketplaces:
@@ -278,57 +294,57 @@ else:
     print("  \033[1;32m  ✔ kang-sw-devenv marketplace registered\033[0m")
 PYEOF
 
-install_claude_plugin() {
-  local plugin_name="$1"
-  local plugin_ref="${plugin_name}@kang-sw-devenv"
-
-  if [[ -f "$INSTALLED_PLUGINS" ]] && python3 -c "
-import json, sys
-d = json.load(open(sys.argv[1]))
-p = d.get('plugins', {}).get(sys.argv[3], {})
-sys.exit(0 if p and p.get('installLocation') == sys.argv[2] else 1)
-" "$INSTALLED_PLUGINS" "$PLUGIN_CACHE" "$plugin_ref" 2>/dev/null; then
-    muted "$plugin_name plugin already installed at snapshot path"
-  else
-    info "Installing $plugin_name plugin..."
-    # Remove stale entry so claude plugin install writes a fresh installLocation.
-    # Version equality would otherwise cause the install to no-op without updating the path.
-    if [[ -f "$INSTALLED_PLUGINS" ]]; then
-      python3 - "$INSTALLED_PLUGINS" "$plugin_ref" <<'PYEOF'
-import json, sys
-path, plugin_ref = sys.argv[1], sys.argv[2]
-d = json.load(open(path))
-if plugin_ref in d.get('plugins', {}):
-    del d['plugins'][plugin_ref]
-    with open(path, 'w') as f:
-        json.dump(d, f, indent=2)
-        f.write('\n')
-PYEOF
-    fi
-    claude plugin install "$plugin_ref" && success "$plugin_name plugin installed" || warn "$plugin_name plugin install failed — run manually: claude plugin install $plugin_ref"
-  fi
-}
-
+INSTALLED_PLUGINS="$HOME/.claude/plugins/installed_plugins.json"
 if has claude; then
-  INSTALLED_PLUGINS="$HOME/.claude/plugins/installed_plugins.json"
-  if [[ -f "$INSTALLED_PLUGINS" ]]; then
-    python3 - "$INSTALLED_PLUGINS" <<'PYEOF'
-import json, sys
-path = sys.argv[1]
-d = json.load(open(path))
-plugins = d.get("plugins", {})
-if "wsflow@kang-sw-devenv" in plugins:
-    del plugins["wsflow@kang-sw-devenv"]
-    with open(path, "w") as f:
-        json.dump(d, f, indent=2)
-        f.write("\n")
-    print("  \033[1;32m  ✔ removed wsflow Claude plugin install record\033[0m")
-PYEOF
-  fi
-  install_claude_plugin ws
+  claude plugin install wsflow@kang-sw-devenv && success "wsflow installed" || warn "Install failed — run manually: claude plugin install wsflow@kang-sw-devenv"
 else
-  warn "claude not found — run manually after install: claude plugin install ws@kang-sw-devenv"
+  warn "claude not found — run manually after install: claude plugin install wsflow@kang-sw-devenv"
 fi
+# Normalize after the CLI runs: it may otherwise no-op on the record we wrote
+# or replace the local snapshot path with its own versioned cache path.
+python3 - "$INSTALLED_PLUGINS" "$PLUGIN_CACHE/wsflow" <<'RECORDSEOF'
+import json, os, shutil, sys
+from pathlib import Path
+from datetime import datetime, timezone
+path, snapshot = sys.argv[1:3]
+d = json.load(open(path)) if os.path.isfile(path) else {"version": 2}
+plugins = d.setdefault("plugins", {})
+legacy = plugins.pop("ws@kang-sw-devenv", None)
+plugins.pop("ws@ws", None)
+current = plugins.get("wsflow@kang-sw-devenv")
+def rows(value):
+    return value if isinstance(value, list) else ([value] if value else [])
+def identity(row):
+    return row.get("scope", "user"), row.get("projectPath", "")
+current_rows, legacy_rows = rows(current), rows(legacy)
+# Installation records are scoped. Preserve project/local registrations and
+# select the user row by scope, even when the CLI appends it after other rows.
+retained = [dict(row) for row in current_rows if row.get("scope", "user") != "user"]
+for row in legacy_rows:
+    if row.get("scope", "user") != "user" and not any(identity(row) == identity(old) for old in retained):
+        migrated = dict(row, installPath=snapshot, installLocation=snapshot)
+        retained.append(migrated)
+record = dict(next((row for row in legacy_rows if row.get("scope", "user") == "user"), {}))
+record.update(next((row for row in current_rows if row.get("scope", "user") == "user"), {}))
+record["installPath"] = snapshot
+record["installLocation"] = snapshot
+record["version"] = json.load(open(os.path.join(snapshot, ".claude-plugin/plugin.json")))["version"]
+record["scope"] = "user"
+record.pop("projectPath", None)
+record.setdefault("installedAt", datetime.now(timezone.utc).isoformat())
+retained.append(record)
+plugins["wsflow@kang-sw-devenv"] = retained if isinstance(current, list) or isinstance(legacy, list) or d.get("version") == 2 or len(retained) > 1 else record
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as f:
+    json.dump(d, f, indent=2)
+    f.write("\n")
+# No active legacy reference remains after successful registration persistence.
+old = Path(snapshot).parent / "ws"
+if old.is_dir() and not old.is_symlink():
+    shutil.rmtree(old)
+elif old.exists() or old.is_symlink():
+    old.unlink()
+RECORDSEOF
 
 # Clean up dead symlinks (skills and agents)
 cleanup_dead_links() {
@@ -345,4 +361,4 @@ cleanup_dead_links "$HOME/.claude/skills"
 cleanup_dead_links "$HOME/.claude/agents"
 
 echo ""
-success "Done! Restart Claude Code to load the updated ws plugin."
+success "Done! Restart Claude Code to load the updated wsflow plugin."

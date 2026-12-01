@@ -44,11 +44,10 @@ type Record struct {
 	Model     string `json:"model,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 	Effort    string `json:"effort,omitempty"`
-	// WSKey is the conversation's ws session key; it never leaves this file,
-	// the composed instruction file, and the child processes.
-	WSKey string `json:"ws_session_key"`
-	// Listed lists the conversation in the dashboard session index (the
-	// profile's list_in_index when the conversation last started).
+	// WSKey stays in private records, instructions, and child processes.
+	WSKey              string              `json:"ws_session_key"`
+	PlaybookCredential *PlaybookCredential `json:"playbook_credential,omitempty"`
+	// Listed is the launch profile's list_in_index.
 	Listed    bool   `json:"listed,omitempty"`
 	CreatedAt string `json:"created_at"`
 	// CreatedUnixNano is the creation instant at nanosecond precision, which

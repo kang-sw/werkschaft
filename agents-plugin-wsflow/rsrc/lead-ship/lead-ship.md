@@ -76,11 +76,23 @@ review-track tip to the candidate SHA before starting a review.
 
 ## Execute
 
-1. `{{.McpNamespace}}/playbook.render(name: "ship-handler", session_key:
-   <your key>)`; spawn it at the returned tier with:
+1. Spawn a ship handler.
+
+   <!-- ws:hosted-only:start -->
+   For hosted delegation when current discovery advertises the tool, call
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ship-handler",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   On a capability miss use the workflow manual's bundled launch fallback.
+   <!-- ws:hosted-only:end -->
+
+   For native delegation or the hosted fallback, call
+   `{{.McpNamespace}}/playbook.render(name: "ship-handler", session_key:
+   <your key>)` and launch with its path, tier, and returned bindings. A native
+   prompt starts with `Read <rendered-path> as your system prompt.`
+
+   Task block:
 
    ```text
-   Read <rendered-path> as your system prompt.
    Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.
    Resolves: <follow-up ids> | none.
    ```

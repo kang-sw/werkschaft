@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 // mailbox_tools.go implements the host-neutral MCP tools
@@ -67,9 +67,8 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 	// The send is enqueued: wake the mailbox waits. One this process hosts
 	// (a daemon-hosted server) sees the in-process signal; on the direct
 	// path the daemon's waits learn of it only from the nudge.
-	wswake.Mailbox.Wake()
-	if s.live.host == nil {
-		s.dashboardMailNudge(sessionKey, entry.root)
+	if !d.held {
+		s.wakeMailbox(sessionKey, entry.root)
 	}
 	s.recordLiveMail(sessionKey, d.history, d.historyNames)
 
@@ -111,6 +110,7 @@ func (s *Server) mailboxSendIdentity(sessionKey string, entry sessionEntry) mail
 // mailboxDelivery is one enqueued copy: the stamps it carried and the
 // sender's history entry recorded with it.
 type mailboxDelivery struct {
+	held          bool
 	from, replyTo string
 	history       []mailboxHistoryEntry
 	historyNames  []string
@@ -178,6 +178,7 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	sent := []mailboxHistoryEntry{{Direction: mailboxHistorySent, Counterparty: counterparty, Body: envelope.Content}}
 
 	var historyNames []string
+	var hold *wsagent.CollectionMailHold
 	werr := s.mailboxPaths().Store().Update("send", func(tx *wsmailbox.Tx) error {
 		reply := tx.Reply()
 		s.publishReplyEntry(reply, sessionKey, entry.root, sender.ownNamed, contact)
@@ -187,9 +188,17 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 			if err != nil {
 				return err
 			}
-			store.Queues = wsmailbox.AppendQueue(store.Queues, addr.Name, envelope)
+			if owner := store.Presence[addr.Name].Owner; owner != "" {
+				hold = s.collectionMail(sessionKey, s.mailboxReplyID(owner))
+			}
+			if err := tx.Enqueue(targetPath, addr.Name, envelope, mailQueueHold(hold)); err != nil {
+				return err
+			}
 		case wsmailbox.AddressReplyID:
-			reply.Queues = wsmailbox.AppendQueue(reply.Queues, addr.ReplyID, envelope)
+			hold = s.collectionMail(sessionKey, addr.ReplyID)
+			if err := tx.Enqueue("", addr.ReplyID, envelope, mailQueueHold(hold)); err != nil {
+				return err
+			}
 		}
 		// A failed history stamp is logged, never surfaced: the mail goes.
 		names, herr := appendMailboxHistoryTx(tx, sessionKey, sent)
@@ -209,7 +218,7 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 			runner.DrainDeadBindingMail(addr.ReplyID)
 		}
 	}
-	return mailboxDelivery{from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames}, nil
+	return mailboxDelivery{from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: hold.Captured()}, nil
 }
 
 func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) response {
@@ -223,7 +232,7 @@ func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) resp
 		return toolTextResponse(id, "", mailboxUnknownSessionError(tool))
 	}
 
-	drained, history, keys, err := s.claimMail(sessionKey, entry)
+	drained, history, keys, err := s.claimMail(sessionKey, entry, false)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
@@ -255,7 +264,7 @@ func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) resp
 // the caller's mail lines in the conversation ring. mailbox.recv and the
 // dashboard daemon's delivery to a session it hosts (LeadMailbox) both
 // claim through it, so a message one of them took is gone for the other.
-func (s *Server) claimMail(sessionKey string, entry sessionEntry) (drained []wsmailbox.Envelope, history []mailboxHistoryEntry, keys []string, err error) {
+func (s *Server) claimMail(sessionKey string, entry sessionEntry, automatic bool) (drained []wsmailbox.Envelope, history []mailboxHistoryEntry, keys []string, err error) {
 	var readErrs []error
 
 	// Named-inbox drain: only when this session currently holds the owner
@@ -282,11 +291,11 @@ func (s *Server) claimMail(sessionKey string, entry sessionEntry) (drained []wsm
 	werr := paths.Store().Update("recv", func(tx *wsmailbox.Tx) error {
 		drained, history, keys = nil, nil, nil
 		if namedPath != "" {
-			if store, nerr := tx.Named(namedPath); nerr != nil {
+			if named, nerr := tx.ClaimQueue(namedPath, identity.Name, automatic); nerr != nil {
 				readErrs = append(readErrs, fmt.Errorf("named-inbox drain: %w", nerr))
 			} else {
-				drained = append(drained, store.Queues[identity.Name]...)
-				delete(store.Queues, identity.Name)
+				drained = append(drained, named...)
+				store, _ := tx.Named(namedPath)
 				if p, ok := store.Presence[identity.Name]; ok {
 					p.LastSeen = mailboxNowString()
 					store.Presence[identity.Name] = p
@@ -294,8 +303,8 @@ func (s *Server) claimMail(sessionKey string, entry sessionEntry) (drained []wsm
 			}
 		}
 		reply := tx.Reply()
-		drained = append(drained, reply.Queues[replyID]...)
-		delete(reply.Queues, replyID)
+		queued, _ := tx.ClaimQueue("", replyID, automatic)
+		drained = append(drained, queued...)
 		if len(drained) == 0 {
 			return nil
 		}

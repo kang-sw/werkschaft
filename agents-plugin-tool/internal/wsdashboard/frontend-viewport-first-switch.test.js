@@ -117,6 +117,7 @@ function framesCtx(opts = {}) {
       WsBoardVirtual: { isNear: (t, slots) => !!(opts.isNear && opts.isNear(t, slots)) },
     },
     bandTopic: t => { bands.push(t.name); },
+    convoFrame: () => false,
     mountFramesPaced: t => { mounted.push(t.name); },
     unmountFrames: () => {},
     frameReveal: () => {},

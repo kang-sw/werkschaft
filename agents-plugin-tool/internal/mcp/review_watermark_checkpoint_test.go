@@ -160,7 +160,7 @@ func TestServeStdioWorkflowManualReviewWatermarkNudgeSurfacesAndQuiets(t *testin
 	reviewNudgeTestRepo(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	reviewNudgeSeedStaleMarker(t, root, wsreview.SizeThresholdCommits+2)
 
@@ -244,7 +244,7 @@ func TestServeStdioWorkflowManualReviewWatermarkNudgeFailsOpenOnUnresolvableTrac
 	runGit(t, root, "checkout", "--detach", head)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	s := NewServer(root, "test")
 	freshResp := callToolWithKey(t, s, 1, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
@@ -528,7 +528,7 @@ func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
 	reviewNudgeTestRepo(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	frontierHead := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	if err := wsreview.Append(root, wsreview.Entry{Base: frontierHead, Head: frontierHead, Verdict: wsreview.VerdictPass}); err != nil {

@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,7 +44,8 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 		return got.Code, got.Body.String()
 	}
 	global := `{"bundles":{"g":{"harness":"codex","model":"m-g"}}}`
-	project := `{"bundles":{"p":{"harness":"claude","model":"m-p"}},"bare":{"large":"claude.*"}}`
+	project := `{"bare":{"large":"g:*"}}`
+	legacy := `{"bundles":{"p":{"harness":"claude","model":"m-p"}},"bare":{"large":"g:*"}}`
 
 	if code, body := save("global", "set", global, stored(wsconfig.ScopeGlobal).Revision); code != 200 {
 		t.Fatalf("global save = %d %s", code, body)
@@ -52,11 +54,29 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 	if opened.Stored {
 		t.Fatalf("project stores %+v before any save", opened)
 	}
-	if code, body := save("project", "set", project, opened.Revision); code != 200 {
+	if code, body := save("project", "set", legacy, opened.Revision); code != 400 || !strings.Contains(body, "only be added or changed in Global scope") {
+		t.Fatalf("project bundle addition = %d %s", code, body)
+	}
+	path, err := wsconfig.Path(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+legacy+`}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	seeded := stored(wsconfig.ScopeProject)
+	changed := strings.Replace(legacy, "m-p", "different-model", 1)
+	if code, body := save("project", "set", changed, seeded.Revision); code != 400 || !strings.Contains(body, "only be added or changed in Global scope") {
+		t.Fatalf("project bundle mutation = %d %s", code, body)
+	}
+	if code, body := save("project", "set", project, seeded.Revision); code != 200 {
 		t.Fatalf("project save = %d %s", code, body)
 	}
 	got := stored(wsconfig.ScopeProject)
-	if !got.Stored || got.Routing.Bare["large"] != "claude.*" || got.Routing.Bundles["p"].Model != "m-p" || got.Revision == opened.Revision {
+	if !got.Stored || got.Routing.Bare["large"] != "g:*" || len(got.Routing.Bundles) != 0 || got.Revision == opened.Revision {
 		t.Fatalf("project store = %+v", got)
 	}
 	if g := stored(wsconfig.ScopeGlobal); len(g.Routing.Bundles) != 1 || g.Routing.Bundles["g"].Model != "m-g" || len(g.Routing.Bare) != 0 {
@@ -90,6 +110,88 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 	for _, scope := range []string{"repo", "session", "builtin"} {
 		if code, _ := save(scope, "set", global, after.Revision); code == 200 {
 			t.Errorf("scope %s save accepted", scope)
+		}
+	}
+}
+
+func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
+	d := authFixture(t)
+	d.config = settingsTestBackend(t)
+	opts := d.config.Options
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	own := "http://127.0.0.1:43210"
+	rename := func(global, project, from, to string) (int, string) {
+		t.Helper()
+		if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(global), wsconfig.ScopeGlobal); err != nil {
+			t.Fatal(err)
+		}
+		path, err := wsconfig.Path(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+project+`}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, revision, err := wsconfig.LoadTierRoutingRevision(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := `{"scope":"global","key":"agent.tier_routing","value":` + global + `,"revision":"` + revision + `"`
+		if from != "" {
+			body += `,"bundle_rename":{"from":"` + from + `","to":"` + to + `"}`
+		}
+		got := settingsRequest(t, d, http.MethodPost, "/api/config/set", body+`}`, own)
+		unchanged, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+		if err != nil || !unchanged.Stored {
+			t.Fatalf("Project was changed by rename: %v %+v", err, unchanged)
+		}
+		return got.Code, got.Body.String()
+	}
+	global := `{"nodes":{"implement":{"*":"budget:*","small":"budget:small","medium":"budget"}},"bundles":{"budget":{"slots":{"small":{"harness":"codex","model":"fast"}}}}}`
+	project := `{"nodes":{"review":{"*":"budget:*"}},"bare":{"small":"budget:small"}}`
+	if code, body := rename(global, project, "budget", "economy"); code != http.StatusOK || !strings.Contains(body, `"project_references_left":[`) ||
+		!strings.Contains(body, `"target":"budget:small"`) || !strings.Contains(body, `"target":"budget:*"`) {
+		t.Fatalf("rename response = %d %s", code, body)
+	}
+	now, _, err := wsconfig.LoadTierRoutingRevision(opts)
+	if err != nil || now.Bundles["economy"].Slots["small"].Model != "fast" || len(now.Bundles) != 1 ||
+		now.Nodes["implement"]["*"] != "economy:*" || now.Nodes["implement"]["small"] != "economy:small" || now.Nodes["implement"]["medium"] != "economy" {
+		t.Fatalf("stored Global rewrite = %+v, %v", now, err)
+	}
+	for _, scope := range []string{
+		`{"nodes":{"economy":{}}}`,
+		`{"bundles":{"economy":{"harness":"claude","model":"project"}}}`,
+	} {
+		if code, body := rename(global, scope, "budget", "economy"); code != http.StatusBadRequest || !strings.Contains(body, "shadows") {
+			t.Errorf("shadowed rename = %d %s", code, body)
+		}
+	}
+	for _, shadow := range []string{
+		`{"nodes":{"budget":{},"review":{"*":"budget:*"}}}`,
+		`{"nodes":{"review":{"*":"budget:*"}},"bundles":{"budget":{"harness":"claude","model":"project"}}}`,
+	} {
+		if code, body := rename(global, shadow, "budget", "economy"); code != http.StatusOK || strings.Contains(body, "project_references_left") {
+			t.Errorf("rename of shadowed Global bundle = %d %s", code, body)
+		}
+	}
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(global), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(project), wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	_, revision, err := wsconfig.LoadTierRoutingRevision(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for action, value := range map[string]string{"set": `,"value":{}`, "reset": ""} {
+		body := `{"scope":"global","key":"agent.tier_routing","revision":"` + revision + `"` + value + `}`
+		got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, body, own)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "still references") {
+			t.Fatalf("referenced %s = %d %s", action, got.Code, got.Body)
 		}
 	}
 }

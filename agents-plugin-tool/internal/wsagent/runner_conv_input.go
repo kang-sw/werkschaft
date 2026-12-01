@@ -921,6 +921,7 @@ func (c *conv) kickInput() {
 			c.hold(nil)
 			c.publish(res, heldAgy)
 		} else {
+			c.discardCollectionTurn()
 			c.hold(nil)
 		}
 	}

@@ -152,7 +152,10 @@ func TestHostedStageConcurrentPublicationValidatesWinner(t *testing.T) {
 func TestHostedStageWarmCacheDoesNotTouchFilesystem(t *testing.T) {
 	dir, source := t.TempDir(), hostedFixture()
 	opens := 0
-	open := func(string) (fs.FS, error) {
+	open := func(name string) (fs.FS, error) {
+		if name != "wsflow" {
+			t.Fatalf("legacy name selected a second source: %s", name)
+		}
 		opens++
 		if opens != 1 {
 			t.Fatal("warm production launch reopened source assets")
@@ -169,7 +172,7 @@ func TestHostedStageWarmCacheDoesNotTouchFilesystem(t *testing.T) {
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatal(err)
 	}
-	again, err := stageHostedPackage("ws", dir, "", open)
+	again, err := stageHostedPackage("wsflow", dir, "", open)
 	if err != nil || again != root {
 		t.Fatalf("warm stage %q %v", again, err)
 	}
@@ -181,7 +184,7 @@ func TestHostedStageWarmCacheDoesNotTouchFilesystem(t *testing.T) {
 func TestHostedDevCheckoutEditsTakeEffectAtNextLaunch(t *testing.T) {
 	checkout, dir := t.TempDir(), t.TempDir()
 	for path, file := range hostedFixture() {
-		dest := filepath.Join(checkout, "agents-plugin", filepath.FromSlash(path))
+		dest := filepath.Join(checkout, "agents-plugin-wsflow", filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +197,7 @@ func TestHostedDevCheckoutEditsTakeEffectAtNextLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "agents-plugin", "runtime.json"), []byte("live edit"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(checkout, "agents-plugin-wsflow", "runtime.json"), []byte("live edit"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	next, err := StageHosted("ws", dir)
@@ -206,7 +209,7 @@ func TestHostedDevCheckoutEditsTakeEffectAtNextLaunch(t *testing.T) {
 	}
 }
 
-func TestHostedEmbeddedStageBothPackages(t *testing.T) {
+func TestHostedEmbeddedStageAliases(t *testing.T) {
 	t.Setenv(EnvDevCheckout, "")
 	if _, err := fs.Stat(assets, "generated/inventory.json"); err != nil {
 		if os.Getenv("WS_TEST_EMBEDDED_PACKAGES") == "1" {
@@ -217,15 +220,65 @@ func TestHostedEmbeddedStageBothPackages(t *testing.T) {
 		}
 		return
 	}
+	dir, previous := t.TempDir(), ""
 	for _, name := range []string{"ws", "wsflow"} {
 		source, err := Embedded(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		root, err := StageHosted(name, t.TempDir())
+		root, err := StageHosted(name, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		checkHostedFiles(t, root, source)
+		if previous != "" && root != previous {
+			t.Fatalf("alias created a second stage: %s != %s", root, previous)
+		}
+		previous = root
+	}
+}
+
+func TestHostedLegacyStagesRemainReadable(t *testing.T) {
+	dir, legacy := t.TempDir(), hostedFixture()
+	old, err := stageHosted("ws", dir, legacy, os.Rename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := hostedFixture()
+	retained["runtime.json"].Data = []byte("retained build")
+	next, err := stageHostedPackage("ws", dir, "", func(name string) (fs.FS, error) {
+		if name != "wsflow" {
+			t.Fatalf("source = %s", name)
+		}
+		return retained, nil
+	})
+	if err != nil || next == old {
+		t.Fatalf("new stage = %q, %v", next, err)
+	}
+	checkHostedFiles(t, old, legacy)
+	checkHostedFiles(t, next, retained)
+}
+
+type hostedReadCounter struct {
+	fs.FS
+	reads int
+}
+
+func (f *hostedReadCounter) ReadFile(name string) ([]byte, error) {
+	f.reads++
+	return fs.ReadFile(f.FS, name)
+}
+
+func TestHostedDevRehashReadsSixInputsEachLaunch(t *testing.T) {
+	dir := t.TempDir()
+	source := &hostedReadCounter{FS: hostedFixture()}
+	open := func(string) (fs.FS, error) { return source, nil }
+	for i, name := range []string{"ws", "wsflow"} {
+		if _, err := stageHostedPackage(name, dir, "explicit-checkout", open); err != nil {
+			t.Fatal(err)
+		}
+		if source.reads != (i+1)*6 {
+			t.Fatalf("launch %d: %d source reads, want %d", i, source.reads, (i+1)*6)
+		}
 	}
 }

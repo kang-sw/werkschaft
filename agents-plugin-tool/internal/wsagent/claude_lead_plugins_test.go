@@ -111,6 +111,24 @@ func TestClaudeLeadPluginArgsModes(t *testing.T) {
 	}
 }
 
+func TestClaudeLeadDisablesPinnedWsMarketplaceInstall(t *testing.T) {
+	spec := claudePluginLeadSpec(t)
+	settings := filepath.Join(strings.TrimPrefix(spec.Env[0], "CLAUDE_CONFIG_DIR="), "settings.json")
+	const original = `{"enabledPlugins":{"ws@kang-sw-devenv":true,"wsflow@kang-sw-devenv":true,"other@market":true}}`
+	writeLeadPluginFixture(t, settings, original)
+	args, err := claudeArgs(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"ws@kang-sw-devenv": false, "wsflow@kang-sw-devenv": false}
+	if got := claudePluginOverrides(t, args); !reflect.DeepEqual(got, want) {
+		t.Fatalf("pinned plugin overrides = %v, want %v", got, want)
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != original {
+		t.Fatalf("hosted start rewrote installed plugin settings: %q, %v", data, err)
+	}
+}
+
 // TestClaudeLeadMCPArgs: a hosted Claude lead's ws server is the daemon's
 // HTTP route when the start has a session (over the stdio command it also
 // carries), the daemon's stdio ws-mcp without one; with neither, its

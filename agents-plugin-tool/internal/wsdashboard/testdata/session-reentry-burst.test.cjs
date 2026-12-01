@@ -619,6 +619,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     doc,
     shHidden: false,
     shStaged: false,
+    convoFrameSwap() {}, convoFrameHeights() {},
     boardReturnTimer: 1,
     frameSizes: new Map(),
     frameSizeFrame: 0,

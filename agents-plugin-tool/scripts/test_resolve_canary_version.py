@@ -15,22 +15,21 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(MOD)
 
 
-def write_runtime_pair(root: Path, version: str, release_tag: str | None = None) -> None:
+def write_runtime(root: Path, version: str, release_tag: str | None = None) -> None:
     tag = release_tag or f"v{version}"
-    for pkg in ("agents-plugin", "agents-plugin-wsflow"):
-        pkg_dir = root / pkg
-        pkg_dir.mkdir(parents=True, exist_ok=True)
-        (pkg_dir / "runtime.json").write_text(
-            json.dumps({"plugin_version": version, "release_tag": tag}),
-            encoding="utf-8",
-        )
+    pkg_dir = root / "agents-plugin-wsflow"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "runtime.json").write_text(
+        json.dumps({"plugin_version": version, "release_tag": tag}),
+        encoding="utf-8",
+    )
 
 
 class ResolveCanaryVersionTest(unittest.TestCase):
     def test_artifact_mode_uses_current_core_canary_zero_and_eval_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             plan = MOD.resolve_canary_plan(
                 repo=repo,
                 mode="artifact",
@@ -53,7 +52,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_artifact_mode_refuses_production_signing_off_develop(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             with self.assertRaises(PermissionError):
                 MOD.resolve_canary_plan(
                     repo=repo,
@@ -75,7 +74,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_prerelease_mode_requires_develop_and_picks_monotonic_patch_canary(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             with self.assertRaises(PermissionError):
                 MOD.resolve_canary_plan(
                     repo=repo,
@@ -117,7 +116,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_prerelease_mode_is_strictly_monotonic_across_deleted_gaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             plan = MOD.resolve_canary_plan(
                 repo=repo,
                 mode="prerelease",
@@ -134,7 +133,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_prerelease_mode_refuses_when_next_patch_stable_tag_already_exists(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             for existing in (
                 {"remote_tags": ["refs/tags/v0.53.3"], "release_tags": []},
                 {"remote_tags": ["refs/tags/v0.53.3^{}"], "release_tags": []},
@@ -151,7 +150,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_prerelease_mode_starts_at_counter_one_when_unclaimed(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             plan = MOD.resolve_canary_plan(
                 repo=repo,
                 mode="prerelease",
@@ -176,7 +175,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
         # token cannot list it, so the write-scoped scan hands it to the planner.
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             draft_tags = MOD.parse_release_tag_list("v0.53.3-canary.1 v0.53.3-canary.2")
             plan = MOD.resolve_canary_plan(
                 repo=repo,
@@ -200,7 +199,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_cli_release_tags_flag_skips_gh_and_avoids_draft_collision(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             out_file = repo / "gh_output.txt"
             argv = [
                 "resolve-canary-version.py",
@@ -248,15 +247,47 @@ class ResolveCanaryVersionTest(unittest.TestCase):
         self.assertIn("needs: release-scan", plan_block)
         self.assertIn("--release-tags=", plan_block)
 
-    def test_runtime_contract_mismatch_fails(self):
+    def test_runtime_contract_invalid_version_or_tag_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
-            (repo / "agents-plugin-wsflow" / "runtime.json").write_text(
-                json.dumps({"plugin_version": "0.53.3", "release_tag": "v0.53.3"}),
+            for version, tag in (("0.53.2", "v0.53.1"), ("0.53.2-dev", "v0.53.2-dev")):
+                with self.subTest(version=version, tag=tag):
+                    write_runtime(repo, version, tag)
+                    with self.assertRaises(ValueError):
+                        MOD.read_runtime_core(repo)
+
+    def test_stale_or_malformed_legacy_metadata_does_not_select_canary_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write_runtime(repo, "0.53.2")
+            legacy = repo / "agents-plugin" / "runtime.json"
+            legacy.parent.mkdir()
+            for content in (
+                json.dumps({"plugin_version": "0.52.9", "release_tag": "v0.52.9"}),
+                "obsolete metadata",
+            ):
+                with self.subTest(content=content):
+                    legacy.write_text(content, encoding="utf-8")
+                    plan = MOD.resolve_canary_plan(
+                        repo=repo,
+                        mode="prerelease",
+                        ref="refs/heads/develop",
+                        remote_tags=[],
+                        release_tags=[],
+                    )
+                    self.assertEqual(plan["version"], "0.53.3-canary.1")
+                    self.assertEqual(legacy.read_text(encoding="utf-8"), content)
+
+    def test_legacy_runtime_does_not_replace_missing_wsflow_authority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            legacy = repo / "agents-plugin" / "runtime.json"
+            legacy.parent.mkdir()
+            legacy.write_text(
+                json.dumps({"plugin_version": "0.53.2", "release_tag": "v0.53.2"}),
                 encoding="utf-8",
             )
-            with self.assertRaises(ValueError):
+            with self.assertRaises(FileNotFoundError):
                 MOD.read_runtime_core(repo)
 
     def test_watermark_advisory_detects_ahead_and_clean_states(self):
@@ -298,7 +329,7 @@ class ResolveCanaryVersionTest(unittest.TestCase):
     def test_cli_offline_smoke_and_github_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            write_runtime_pair(repo, "0.53.2")
+            write_runtime(repo, "0.53.2")
             out_file = repo / "gh_output.txt"
             with mock.patch.object(MOD, "fetch_remote_canary_tags", return_value=[]), \
                  mock.patch.object(MOD, "fetch_github_release_tags", return_value=["v0.53.3-canary.1"]):

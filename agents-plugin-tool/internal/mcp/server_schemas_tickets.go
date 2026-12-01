@@ -157,7 +157,7 @@ func ticketReviewPathTools() []map[string]any {
 		},
 		{
 			"name":        "tickets.acquire",
-			"description": "Lease a ticket to your track in the origin ticket ownership index; the track is the current branch's merge root (a rootless impl branch needs track; a detached HEAD is refused). Refused for a ticket already in .done/ or .dropped/ on origin's review track (pull first), and for a lease held by another email or another track of this clone, unless the user explicitly asked for dangerously_override_lease_status. A same-email lease on another clone moves to you with a warning. Offline, the cached index decides and the success is pending. Without the index this is a plain ok. Text by default.",
+			"description": "Lease a ticket to your track in the origin ticket ownership index; the track is the current branch's merge root (a rootless impl branch needs track; a detached HEAD is refused). Refused for a ticket already in .done/ or .dropped/ on origin's review track (pull first), and for a lease held by another email, clone, or track, unless the user explicitly asked for dangerously_override_lease_status with a non-empty reason. Offline, the cached index decides and the success is pending. Without the index this is a plain ok. Text by default.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{

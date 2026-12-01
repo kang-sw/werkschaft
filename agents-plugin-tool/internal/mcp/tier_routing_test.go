@@ -336,7 +336,7 @@ func TestFormatAgentTiersRoutingSection(t *testing.T) {
 // the binding follows the group mapping, and a native caller keeps the bare
 // size and caller-harness binding with or without it.
 func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
-	useResourceFixture(t, "../../../agents-plugin/rsrc")
+	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
 	f := daemonRenderFixture(t)
 	resp := callToolOnce(t, f.s, 9, "config.tune", map[string]any{"key": "agents.tier", "scope": "global", "harness": "codex",
 		"value": map[string]any{"tier": "large", "model": "codex-large", "effort": "high"}})
@@ -540,5 +540,29 @@ func TestLegacyWerkTierResolutionRequiresItsProvider(t *testing.T) {
 	route := tierViewRoute(t, tierViewNode(t, view, "legacy-role"), "small")
 	if !strings.Contains(route.BindingError, reason) || route.Model != "" {
 		t.Fatalf("config preview = %+v", route)
+	}
+}
+
+func TestConfigResolveAgentMultiBundleCallerSink(t *testing.T) {
+	f := roleRenderFixture(t)
+	setRouting(t, f.s, `{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast"}}}}}`)
+	resolve := func(token string) resolveAgentTierResult {
+		t.Helper()
+		resp := callToolOnce(t, f.s, 4, "config.resolve_agent", map[string]any{"tier": token, "harness": "claude", "format": "json"})
+		if toolIsError(t, resp) {
+			t.Fatal(toolText(t, resp))
+		}
+		var got resolveAgentTierResult
+		if err := json.Unmarshal([]byte(toolText(t, resp)), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := resolve("budget:small"); got.Backend != "claude" || got.Model != "fast" || got.ResolvedFrom != "bundle" {
+		t.Fatalf("assigned slot = %+v", got)
+	}
+	if got := resolve("budget:large"); got.Backend != "claude" || got.Model != "sonnet" ||
+		!strings.Contains(got.Trace, "claude.large [caller_sink]") {
+		t.Fatalf("caller sink = %+v", got)
 	}
 }

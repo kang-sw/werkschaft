@@ -160,10 +160,6 @@ func emptyReplyStore() ReplyStore {
 const SystemLabel = "system"
 
 // postSystem appends within an existing store transaction.
-func postSystem(queues map[string][]Envelope, name, content string, sentAt time.Time) map[string][]Envelope {
-	return AppendQueue(queues, name, Envelope{Label: SystemLabel, Content: content, SentAt: sentAt.UTC().Format(time.RFC3339)})
-}
-
 // WithReplyFileLock performs an flock-serialized read-modify-write on the
 // legacy reply-id registry file at path, mirroring WithFileLock. Live writes
 // go through Store; this serves the import, the export, and fixtures.

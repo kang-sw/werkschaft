@@ -63,7 +63,7 @@ func processEnvFixture(t *testing.T) (cacheHome string) {
 
 func absRsrcRoot(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	if err != nil {
 		t.Fatal(err)
 	}

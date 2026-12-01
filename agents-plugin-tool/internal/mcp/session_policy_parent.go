@@ -10,9 +10,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// A daemon-spawned worker's key is a root of its own (no Parent: it is never
-// a top-level lead, and Ensure accepts only parentless records), yet the lead
-// that spawned it set review_phase and the sage knobs for it. The key names
+// An ordinary daemon-spawned worker's key has no Parent, while an inline
+// playbook child can carry a parent and a playbook-derived scope. Both inherit
+// the spawner's review_phase and sage knobs through this link. The key names
 // that lead as its policy parent, and only the override lineage (walkLineage)
 // follows the link; scope and adjacency never do. The one authority use is
 // worktree.release's ancestor test (sessionStore.isAncestor), which lets the
@@ -40,7 +40,7 @@ type policyParentMarker struct {
 type policyParentEntry struct{ key string }
 
 // writePolicyParent records that key inherits session-scope overrides from
-// parentKey. It runs right after the mint, before the key is handed out.
+// parentKey. A claim writes it before publishing the key record.
 func (s *sessionStore) writePolicyParent(d sessionDirs, key, parentKey string) error {
 	payload, err := json.Marshal(policyParentMarker{Key: parentKey})
 	if err != nil {

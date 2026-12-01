@@ -1,33 +1,8 @@
   // --- the board's topic-body frames -------------------------------------------
-  // The server renders each topic body on the board in its own sandboxed
-  // frame with an opaque origin (wswhiteboard framedDoc), so its scripts
-  // cannot reach this page or the daemon's routes. The frame's script
-  // (doc-frame.js) posts its content height, its marked-link clicks, its
-  // item-reference clicks, and its requests for an image outside the
-  // session root (relayImage). A message counts only when its source is a body
-  // frame on this page, and its
-  // fields are data, checked as such: a link opens the same menu a board
-  // link does, with an href kept only in the shapes the renderer gives one
-  // (an http(s) URL for a url link, a scheme-less daemon path for a file
-  // link), so a forged message can at most offer a menu the user must pick
-  // from.
-  // Lazy frames: the server writes each frame as an inert placeholder, a
-  // div.doc-frame carrying the frame's attributes, its document as
-  // data-srcdoc and its sandbox tokens as data-sandbox (wswhiteboard
-  // framedDoc). It becomes the iframe (mountFrame) only while every
-  // <details> around it is open (frameShown): on page load, on a toggle open
-  // (frameToggle, a capture listener, as toggle does not bubble; a
-  // programmatic open such as restoreOpen's or boardJump's fires toggle
-  // too), and for what a board swap, an adopted closed page, or a history
-  // load inserts; where the browser has scroll margins, only near the view
-  // as well (frameNear, the viewport bands below), and a frame far from the
-  // view unmounts again. A closed fold keeps its frames.
-  // Readers that need a live window (docFrame, postTheme, the size request,
-  // wbGrow, wbKeep) select iframe.doc-frame and skip placeholders; the
-  // height memory and the palette read .doc-frame, either kind.
+  // Board and conversation frames use the same sandbox bridge and paced mounts.
   function frameShown(f) {
     if (!f.isConnected) return false;
-    for (var p = f.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p.tagName === "DETAILS" && !p.open) return false;
+    for (var p = f.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p.getAttribute("data-wb-folded") === "1" || p.hidden || p.tagName === "DETAILS" && !p.open) return false;
     return true;
   }
   // mountFrame replaces placeholder p with its iframe and returns the
@@ -63,6 +38,7 @@
       if (p.wbKeep) f.wbKeep = true;
       if (p.wbGrow) f.wbGrow = true;
       if (p.parentNode) p.parentNode.replaceChild(f, p);
+      convoFrameSwap(p, f);
       if (isMockup && window.WsCards && window.WsCards.syncMockupElement) window.WsCards.syncMockupElement(f);
       if (f.contentWindow) {
         frameWins.set(f.contentWindow, f);
@@ -87,6 +63,7 @@
   // board performance harness). A placeholder a swap or a toggle open took
   // meanwhile is skipped (frameShown checks it is still connected).
   function mountFramesPaced(el) {
+    convoFramesSync();
     if (shHidden || (typeof shStaged !== "undefined" && shStaged)) return;
     mountList = mountList.concat(q("div.doc-frame[data-srcdoc], div.doc-frame[data-mockup-src]", el));
     if (!mountTask) mountSlice();
@@ -143,6 +120,7 @@
   // where the browser lacks scroll margins, mounts as before.
   function boardBands() { return !!(window.wbHistory && window.wbHistory.bands && window.wbHistory.watch); }
   function frameNear(f) {
+    if (convoFrame(f)) return convoFrameNear(f);
     if (!boardBands()) return true;
     if (frameInOverviewPreview(f)) return true;
     var t = f.parentNode ? f.parentNode.closest("section.topic[data-topic]") : null;
@@ -300,7 +278,8 @@
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
   function unmountFrame(f) {
-    var w = window.wbHistory, kept = frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
+    var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
+    var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
     var p = doc.createElement("div");
     p.wbUnmounted = true;
     if (f.wbKeep) p.wbKeep = true;
@@ -310,6 +289,8 @@
     if (frameSizes.has(f)) { p.style.height = Math.ceil(frameSizes.get(f)) + "px"; frameSizes.delete(f); }
     if (f.contentWindow) frameWins.delete(f.contentWindow);
     if (f.parentNode) f.parentNode.replaceChild(p, f);
+    convoFrameSwap(f, p);
+    if (tok) ConvoScroll.restoreAnchor(tok, true);
     if (kept) kept.apply();
     return p;
   }
@@ -373,15 +354,8 @@
   // message from a window that is no board frame finds none either way.
   var frameWins = new WeakMap();
   function indexFrames(scope) {
-    if (scope && scope.nodeType === 1) {
-      q("iframe.doc-frame", scope).forEach(function (f) {
-        if (typeof virtualStats !== "undefined") virtualStats.frameIndexes++;
-        if (f.contentWindow) frameWins.set(f.contentWindow, f);
-      });
-      return;
-    }
-    frameWins = new WeakMap();
-    boardQ("iframe.doc-frame").forEach(function (f) {
+    if (!scope || scope.nodeType !== 1) { frameWins = new WeakMap(); scope = doc; }
+    q("iframe.doc-frame", scope).forEach(function (f) {
       if (typeof virtualStats !== "undefined") virtualStats.frameIndexes++;
       if (f.contentWindow) frameWins.set(f.contentWindow, f);
     });
@@ -389,10 +363,10 @@
   function docFrame(win) {
     if (!win || typeof win !== "object") return undefined;
     var f = frameWins.get(win);
-    if (f && f.contentWindow === win && inBoard(f)) return f;
+    if (f && f.contentWindow === win && (inBoard(f) || convoFrame(f))) return f;
     indexFrames();
     f = frameWins.get(win);
-    return f && inBoard(f) ? f : undefined;
+    return f && (inBoard(f) || convoFrame(f)) ? f : undefined;
   }
   // Only existing board items, stream entries, stable panels and topic anchors
   // may be navigated. Topic chips never materialize unloaded closed topics.
@@ -612,6 +586,7 @@
       if (f.isConnected === false) { batch.delete(f); return; }
       if (Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) >= 1) f.wbKeep = false;
     });
+    convoFrameHeights(batch);
     var kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
     var pinLayout = false;
     batch.forEach(function (h, f) {
@@ -653,6 +628,7 @@
     if (!f || !m || typeof m !== "object") return;
     var key = f.getAttribute("data-doc-key");
     if (!key || m.docKey !== key || f.getAttribute("data-doc") !== key) return;
+    if (convoFrame(f) && !convoFrameAllowed(m)) return;
     if (m.wbDoc === "height") {
       var h = num(m.height);
       // A pending frame (frameGraft) keeps the old frame's height: once
