@@ -293,13 +293,17 @@ func (c *conv) handle(ev Event) {
 			c.changed(quiet)
 		}
 	case ev.HarnessState != "":
+		prev := c.harnessState
 		c.harnessState = ev.HarnessState
 		c.checkAction(quiet)
+		if !quiet && !c.replaying && c.turn && prev == HarnessWaiting && c.harnessState != HarnessWaiting && len(c.approvals) == 0 && c.actionNeeded == "" {
+			c.signalInbox()
+		}
 	case ev.SteerAnswer != nil:
 		if ev.Seq > 0 && ev.Seq <= c.rec.SteerAnswerSeq {
 			return
 		}
-		c.steerAnswered(ev.SteerAnswer.Refusal)
+		c.steerAnswered(*ev.SteerAnswer)
 		c.update(func(rec *Record) { rec.SteerAnswers, rec.SteerAnswerSeq = c.steerAnswers, ev.Seq })
 	case ev.compactSteerReply != nil:
 		if !quiet {
@@ -308,7 +312,7 @@ func (c *conv) handle(ev Event) {
 	case ev.durableSteerID != "":
 		c.acceptDurableSteer(ev.durableSteerID)
 	case ev.UserTaken != "":
-		c.steerTaken(ev.UserTaken)
+		c.steerTaken(ev.UserTaken, quiet)
 	case ev.CommandError != "":
 		settledCompact := false
 		if !quiet && c.compactCommand && c.summaryPending == nil {
@@ -476,7 +480,7 @@ func (c *conv) beginTurn(quiet bool) {
 				})
 			}
 		}
-		c.watched()
+		c.started()
 	}
 }
 
@@ -586,7 +590,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// settling TurnFailed so a successful continuation on a healthy alternate
 	// slot avoids sending a premature exhaustion report to the parent.
 	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
-		c.unsteer()
+		c.unsteer(false)
 		wasTurnOpen := c.rec.TurnOpen
 		if c.executeQuotaSlotFailover(false) {
 			if pending := c.summaryPending; pending != nil {
@@ -665,7 +669,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.wrapHold = false
 	// A child's report steered into the turn that the turn did not take
 	// goes as the next one (children.go).
-	c.unsteer()
+	c.unsteer(false)
 	c.applySettings()
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)

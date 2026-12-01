@@ -81,6 +81,7 @@ type Server struct {
 	convHistoryListed       bool
 	ephemeralPool           *wsagent.EphemeralPool
 	stopWorkerWatch         func()
+	whiteboardAgentQueue    *whiteboardAgentQueue
 	workerRowKeys           struct {
 		mu   sync.Mutex
 		keys map[string]string

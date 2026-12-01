@@ -412,7 +412,10 @@
       if (!target.closest(".wb-history")) {
         if (!loaded && (!w || !w.navigate)) {
           if (card) anchor.select(card);
-          target.scrollIntoView({ block: "start" });
+          if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
+            var navCol = $("bcol");
+            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { knownTop: navCol.scrollTop });
+          } else target.scrollIntoView({ block: "start" });
           if (card && anchor.land) anchor.land(target);
         }
         if (w && w.bands && w.keep) w.keep(target);
@@ -545,7 +548,7 @@
   function applyFrameHeights() {
     if (shHidden) { frameSizes.clear(); frameSizeFrame = 0; return; }
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "applyFrameHeights") : null;
-    var jCount = 0;
+    var jCount = 0, update = null, kept = null;
     try {
     // While overview is active or transitioning, off-preview board frames are
     // inside display:none containers and report collapsed heights; defer them
@@ -586,8 +589,9 @@
       if (f.isConnected === false) { batch.delete(f); return; }
       if (Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) >= 1) f.wbKeep = false;
     });
+    if (batch.size && typeof BoardScroll !== "undefined") update = BoardScroll.beginUpdate("frames");
     convoFrameHeights(batch);
-    var kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
+    kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
     var pinLayout = false;
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
@@ -616,9 +620,12 @@
       postTheme(f);
     });
     if (kept) kept.h.apply();
-    if (pinLayout) freePinLayout();
+    if (update) BoardScroll.applyGeometryDelta("frames", { layout: true });
+    else if (pinLayout) freePinLayout();
     jCount = batch.size;
     } finally {
+      if (kept && kept.h.end) kept.h.end();
+      if (update) BoardScroll.commitUpdate(update);
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
   }
@@ -636,6 +643,13 @@
       if (f.wbNext) { postTheme(f); return; }
       if (h >= 0 && h < 100000) queueFrameHeight(f, h);
       else postTheme(f);
+    } else if (m.wbDoc === "mermaid-error") {
+      var panel = f.closest("details.entry-panel"), entry = f.getAttribute("data-entry");
+      if (!panel || !/^p[1-9][0-9]*$/.test(panel.id) || !/^e[1-9][0-9]*$/.test(entry || "") || typeof m.error !== "string") return;
+      fetch("/s/" + encodeURIComponent(rid) + "/board/mermaid-error", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ panel: panel.id, entry: entry, error: m.error.split("\n")[0].slice(0, 240) })
+      }).catch(function () {});
     } else if (m.wbDoc === "jump") {
       if (typeof m.topic === "string") effectJump(m.topic, str(m.id));
       else boardJump(str(m.id));
@@ -684,7 +698,7 @@
       var wdy = num(m.dy), wdx = num(m.dx), wmode = num(m.mode);
       if (Math.abs(wdy) > Math.abs(wdx) && typeof anchorCancelProg === "function") {
         var wheelCol = $("bcol");
-        if (wheelCol && wheelCol.contains(f)) anchorCancelProg();
+        if (wheelCol && wheelCol.contains(f)) anchorCancelProg({ type: "wheel", target: f, deltaY: wdy, deltaX: wdx });
       }
       var gal = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
       if (gal && gal.contains(f)) {

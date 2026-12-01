@@ -116,6 +116,8 @@ type SpawnSpec struct {
 	// it (admitWorker), and the record keeps it (Record.SpawnerBackend).
 	// Empty is none.
 	spawnerBackend string
+	// rootLeadHarness is the caller's resolved tree root, copied to every child.
+	rootLeadHarness string
 	// policyKey is the spawning caller's ws key (AgentCaller.PolicyKey): the
 	// child's key inherits that session's config. Empty is none.
 	policyKey      string
@@ -143,6 +145,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	if spec.provider != "" {
 		rec.Provider = spec.provider
 	}
+	rec.RootLeadHarness = spec.rootLeadHarness
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
 	rec.SystemPrompt = spec.SystemPrompt != ""
@@ -275,7 +278,7 @@ func (c *conv) settleTurn(status, errText string, mark uint64) error {
 		res.collectionMember.terminalTurn()
 		c.reply = ""
 		c.refreshShellHold()
-		c.watched()
+		c.lifecycle("completed")
 		return nil
 	}
 	c.discardCollectionTurn()
@@ -398,6 +401,13 @@ func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)
 	st := c.state()
 	if toConv && !waited {
 		c.r.deliverLater(c.rec.ReplyID)
+	}
+	kind := "completed"
+	if res.Status == TurnFailed || res.Status == TurnInterrupted {
+		kind = "failed"
+	}
+	if !c.replaying {
+		st.Transition = c.transition(kind)
 	}
 	c.r.emit(st)
 	return nil

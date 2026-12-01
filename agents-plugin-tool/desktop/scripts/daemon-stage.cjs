@@ -40,4 +40,5 @@ function copyPackage(root, destination, source, platform) {
   }
   return validateDaemonRoot(destination, source, platform);
 }
-module.exports = { copyPackage };
+// `files` is also the Electron shell's link-refusing package inventory.
+module.exports = { copyPackage, files };

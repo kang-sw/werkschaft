@@ -1,0 +1,49 @@
+[package]
+name = "werkschaft-speech"
+version = "0.1.0"
+description = "Native speech-to-text addon (napi-rs) for the Werkschaft Electron shell"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+
+# Standalone: never folded into another Cargo workspace.
+[workspace]
+
+[lib]
+# cdylib is the Node addon (renamed to werkschaft-speech.node by build.cjs);
+# rlib lets `cargo test` link the pure-Rust core.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["napi"]
+# The napi exports (src/addon.rs). Without it the crate is the pure-Rust
+# core plus the OS backends: `cargo test --no-default-features`.
+napi = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
+
+[dependencies]
+# dyn-symbols (default): Node-API symbols resolve at load time from the host
+# (node or Electron), so there is no node.lib / libnode link step.
+napi = { version = "=3.16.3", optional = true, default-features = false, features = ["napi4", "dyn-symbols", "serde-json"] }
+napi-derive = { version = "=3.7.2", optional = true }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+
+# Same versions the Tauri shell used for its speech backends (dceacb0ed~1).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+dispatch2 = "=0.3.1"
+objc2 = "=0.6.5"
+objc2-avf-audio = "=0.3.2"
+objc2-foundation = "=0.3.2"
+objc2-speech = "=0.3.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.62.2", features = ["Foundation", "Foundation_Collections", "Globalization", "Media_SpeechRecognition"] }
+
+[build-dependencies]
+napi-build = { version = "=2.7.0", optional = true }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

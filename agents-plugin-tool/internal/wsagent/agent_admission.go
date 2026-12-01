@@ -169,6 +169,9 @@ func (c *conv) awakeNoExecLocked() bool {
 // fields so lock-free readers (OwnsLive, awakeChildrenLocked) never take c.mu.
 // Caller holds c.mu (or owns c before publication).
 func (c *conv) syncStateLocked() {
+	if c.rec.HolderID != "" {
+		c.lifecycleHolderID = c.rec.HolderID
+	}
 	c.closedOrParked.Store(c.closed || c.parkedOut)
 	c.awakeMirror.Store(c.awakeNoExecLocked())
 }

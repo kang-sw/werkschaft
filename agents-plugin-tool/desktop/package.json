@@ -1,13 +1,21 @@
 {
   "name": "werkschaft-desktop",
+  "productName": "Werkschaft",
   "version": "0.1.0",
   "private": true,
+  "main": "electron/main.cjs",
   "scripts": {
-    "tauri": "tauri",
-    "build:debug": "tauri build --debug --bundles app",
-    "build:package": "node scripts/package.cjs"
+    "start": "electron .",
+    "test": "node --test \"test/*.test.cjs\" \"scripts/*.test.js\" \"scripts/*.test.cjs\" \"scripts/test-*.cjs\"",
+    "build:package": "node scripts/package.cjs",
+    "build:release": "node scripts/package.cjs --release",
+    "verify:mac-archive": "node scripts/verify-mac-archive.cjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4"
+    "electron": "45.3.2",
+    "resedit": "3.1.1"
+  },
+  "werkschaft": {
+    "updatePubkey": ""
   }
 }

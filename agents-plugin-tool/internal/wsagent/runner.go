@@ -138,6 +138,10 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// ParentHarness reads an external CLI lead's harness from the daemon's
+	// in-memory session index. It must not read session files.
+	ParentHarness func(replyID string) string
+
 	// LoadProviderConfig refreshes the daemon's in-memory provider settings.
 	// It runs before session recovery and after a global configuration change.
 	LoadProviderConfig func(wsconfig.Options) error

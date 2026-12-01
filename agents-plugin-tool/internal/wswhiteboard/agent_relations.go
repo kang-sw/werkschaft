@@ -1,0 +1,263 @@
+package wswhiteboard
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// AgentEvent is immutable relation or lifecycle evidence on a system entry.
+// Turn identity includes the holder because its sequence restarts on revive.
+type AgentEvent struct {
+	V            int    `json:"v"`
+	ReplyID      string `json:"reply_id"`
+	Kind         string `json:"kind"`
+	Role         string `json:"role,omitempty"`
+	HolderID     string `json:"holder_id,omitempty"`
+	TurnStartSeq uint64 `json:"turn_start_seq,omitempty"`
+	OpenGen      uint64 `json:"open_gen,omitempty"`
+}
+
+var relatedAgentID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
+
+func validAgentRole(role string) bool {
+	return utf8.ValidString(role) && utf8.RuneCountInString(role) <= 64 &&
+		!strings.ContainsFunc(role, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
+}
+
+func parseAgentEvent(e Entry) (AgentEvent, bool) {
+	var a AgentEvent
+	if e.Kind != EntrySystem || json.Unmarshal(e.AgentEvent, &a) != nil || a.V != 1 ||
+		!relatedAgentID.MatchString(a.ReplyID) || !validAgentRole(a.Role) {
+		return a, false
+	}
+	return a, slices.Contains([]string{"add", "remove", "started", "completed", "failed", "closed"}, a.Kind)
+}
+
+func orderedAgentEntries(doc TopicDoc) []Entry {
+	entries := slices.Clone(doc.Entries)
+	slices.SortStableFunc(entries, func(a, b Entry) int { return folderNumber(a.ID, "e") - folderNumber(b.ID, "e") })
+	return entries
+}
+
+func topicAgentRelations(doc TopicDoc) map[string]string {
+	out := map[string]string{}
+	for _, e := range orderedAgentEntries(doc) {
+		if a, ok := parseAgentEvent(e); ok {
+			switch a.Kind {
+			case "add":
+				out[a.ReplyID] = a.Role
+			case "remove":
+				delete(out, a.ReplyID)
+			}
+		}
+	}
+	return out
+}
+
+func (s *State) appendAgentEvent(topic string, a AgentEvent, text string, now time.Time) {
+	a.V = 1
+	raw, _ := json.Marshal(a)
+	s.appendEntry(topic, Entry{Kind: EntrySystem, Text: text, AgentEvent: raw}, now)
+}
+
+func applyRelate(p *problems, work *State, cmd command, topicOf topicResolver, env Env) {
+	topic, ok := topicOf(cmd)
+	if !ok {
+		return
+	}
+	agent, _ := cmd.Attr("agent")
+	reply, prefixed := strings.CutPrefix(agent, "id:")
+	role, _ := cmd.Attr("role")
+	action, _ := cmd.Attr("action")
+	if action == "" {
+		action = "add"
+	}
+	if !prefixed || !relatedAgentID.MatchString(reply) {
+		p.Add("%s: agent must be id:<reply-id>; got %q", cmd.Label(), agent)
+		return
+	}
+	if !validAgentRole(role) {
+		p.Add("%s: role must be a single-line label of at most 64 characters", cmd.Label())
+		return
+	}
+	if action != "add" && action != "remove" {
+		p.Add("%s: action must be add or remove", cmd.Label())
+		return
+	}
+	if action == "add" && (env.RelatableAgent == nil || !env.RelatableAgent(reply)) {
+		p.Add("%s: agent %s is not a descendant of this board's lead", cmd.Label(), agent)
+		return
+	}
+	relations := map[string]string{}
+	if i := work.topicDocIndex(topic); i >= 0 {
+		relations = topicAgentRelations(work.Topics[i])
+	}
+	old, exists := relations[reply]
+	if action == "remove" && !exists {
+		p.Add("%s: agent %s is not related to this topic", cmd.Label(), agent)
+		return
+	}
+	if action == "add" && exists && old == role {
+		return
+	}
+	if action == "remove" {
+		role = old
+	}
+	label := agent
+	if role != "" {
+		label += " (" + role + ")"
+	}
+	work.appendAgentEvent(topic, AgentEvent{ReplyID: reply, Kind: action, Role: role}, "Related agent "+label+": "+action+".", env.Now)
+}
+
+// AgentResolver reads live agent state supplied by the host, without store I/O.
+type AgentResolver interface {
+	AgentStatus(replyID string) (AgentBadge, bool)
+}
+
+// AgentBadge is a related hosted conversation's render-time state.
+type AgentBadge struct {
+	ReplyID, Role, Status, Label, Model, Tier string
+	Holding, Alive                            bool
+}
+
+func agentBadges(doc TopicDoc, resolver AgentResolver) []AgentBadge {
+	relations := topicAgentRelations(doc)
+	ids := make([]string, 0, len(relations))
+	for id := range relations {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var out []AgentBadge
+	for _, id := range ids {
+		badge := AgentBadge{Status: "unknown"}
+		if resolver != nil {
+			if found, ok := resolver.AgentStatus(id); ok {
+				badge = found
+			}
+		}
+		if !slices.Contains([]string{"running", "done", "failed", "closed"}, badge.Status) {
+			badge.Status = "unknown"
+		}
+		badge.ReplyID, badge.Role = id, relations[id]
+		out = append(out, badge)
+	}
+	return out
+}
+
+func (a AgentBadge) StateLabel() string {
+	if a.Status == "done" {
+		if a.Holding && a.Alive {
+			return "idle"
+		}
+		if a.Alive {
+			return "done · alive"
+		}
+	}
+	if a.Status == "unknown" {
+		return "unavailable"
+	}
+	return a.Status
+}
+
+type agentRelationIndex struct {
+	topics map[string]map[string]string // reply -> topic -> role
+	seen   map[string]map[string]bool   // topic -> transition key
+}
+
+func agentEventKey(a AgentEvent) string {
+	if a.Kind == "closed" {
+		return fmt.Sprintf("%s/close/%d", a.ReplyID, a.OpenGen)
+	}
+	return fmt.Sprintf("%s/%s/%d/%s", a.ReplyID, a.HolderID, a.TurnStartSeq, a.Kind)
+}
+
+func (b *BoardDB) agentRelationsLocked() *agentRelationIndex {
+	if b.agentIndex != nil && b.agentIndexRevision == b.generation {
+		return b.agentIndex
+	}
+	index := &agentRelationIndex{topics: map[string]map[string]string{}, seen: map[string]map[string]bool{}}
+	for _, doc := range b.state.Topics {
+		for id, role := range topicAgentRelations(doc) {
+			if index.topics[id] == nil {
+				index.topics[id] = map[string]string{}
+			}
+			index.topics[id][doc.Name] = role
+		}
+		index.seen[doc.Name] = map[string]bool{}
+		for _, e := range doc.Entries {
+			if a, ok := parseAgentEvent(e); ok && a.Kind != "add" && a.Kind != "remove" {
+				index.seen[doc.Name][agentEventKey(a)] = true
+			}
+		}
+	}
+	b.agentIndex, b.agentIndexRevision = index, b.generation
+	return index
+}
+
+// HasRelatedAgent checks only resident state, including after import/reload.
+func (b *BoardDB) HasRelatedAgent(reply string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.closed && len(b.agentRelationsLocked().topics[reply]) > 0
+}
+
+// RecordAgentLifecycle appends once per related open topic. No relation,
+// duplicate, and closed-topic paths perform zero filesystem operations.
+func (b *BoardDB) RecordAgentLifecycle(a AgentEvent, now time.Time) error {
+	if !slices.Contains([]string{"started", "completed", "failed", "closed"}, a.Kind) {
+		return fmt.Errorf("unknown agent lifecycle %q", a.Kind)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return fmt.Errorf("whiteboard board DB is closed")
+	}
+	index := b.agentRelationsLocked()
+	key := agentEventKey(a)
+	var topics []string
+	for topic := range index.topics[a.ReplyID] {
+		if !b.state.topicClosed(topic) && !index.seen[topic][key] {
+			topics = append(topics, topic)
+		}
+	}
+	if len(topics) == 0 {
+		return nil
+	}
+	slices.Sort(topics)
+	return b.updateLocked(func(work *State) error {
+		for _, topic := range topics {
+			event := a
+			event.Role = index.topics[a.ReplyID][topic]
+			label := "id:" + a.ReplyID
+			if event.Role != "" {
+				label += " (" + event.Role + ")"
+			}
+			text := map[string]string{"started": "run started", "completed": "turn completed", "failed": "turn failed", "closed": "session closed"}[a.Kind]
+			work.appendAgentEvent(topic, event, "Related agent "+label+": "+text+".", now)
+		}
+		work.Seq++
+		return nil
+	})
+}
+
+// RelatedAgents returns the resident relation index's IDs without copying board history.
+func (b *BoardDB) RelatedAgents() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil
+	}
+	var ids []string
+	for id := range b.agentRelationsLocked().topics {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}

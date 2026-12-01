@@ -1,4 +1,3 @@
-// Deadline/budget helpers copied from develop 74cef9e3fbfd57804a3fc98a8244677db43681a2; polling/ratchet stays separate.
 package wstestutil
 
 import (
@@ -12,6 +11,7 @@ import (
 
 const (
 	defaultWaitBudget  = 5 * time.Second
+	waitPollInterval   = 10 * time.Millisecond
 	waitCleanupReserve = 100 * time.Millisecond
 )
 
@@ -73,4 +73,92 @@ func Deadline(t testing.TB, budget time.Duration) time.Time {
 		t.Fatal(b.failure("usable test deadline", "no budget remains after cleanup reserve"))
 	}
 	return b.deadline
+}
+
+// Wait waits for a synchronized, nonblocking predicate with the default budget.
+// The returned string describes the last state or error for timeout diagnostics.
+// Prefer a fixture event when one exists; never hold a lock its producer needs.
+func Wait(t testing.TB, condition string, predicate func() (bool, string)) {
+	t.Helper()
+	WaitFor(t, 0, condition, predicate)
+}
+
+// WaitFor evaluates predicate immediately, then every 10ms until success or the
+// CI-scaled budget expires. It starts no goroutines and stops its polling timer.
+// Scaling affects only the maximum budget, never the successful-path cadence.
+func WaitFor(t testing.TB, budget time.Duration, condition string, predicate func() (bool, string)) {
+	t.Helper()
+	b := testWaitBudget(t, budget)
+	if err := pollWait(b, condition, predicate, realWaitClock{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WaitSignal receives one signal (or closure) directly, without polling or a
+// forwarding goroutine. It does not make a negative assertion about later work.
+func WaitSignal(t testing.TB, condition string, signal <-chan struct{}) {
+	t.Helper()
+	b := testWaitBudget(t, 0)
+	if b.duration <= 0 {
+		t.Fatal(b.failure(condition, "no budget remains after cleanup reserve"))
+		return
+	}
+	timer := time.NewTimer(time.Until(b.deadline))
+	defer timer.Stop()
+	select {
+	case <-signal:
+	case <-timer.C:
+		t.Fatal(b.failure(condition, "signal not received"))
+	}
+}
+
+type waitTimer interface {
+	channel() <-chan time.Time
+	reset(time.Duration)
+	stop()
+}
+
+type waitClock interface {
+	now() time.Time
+	newTimer(time.Duration) waitTimer
+}
+
+type realWaitClock struct{}
+type realWaitTimer struct{ *time.Timer }
+
+func (realWaitClock) now() time.Time                     { return time.Now() }
+func (realWaitClock) newTimer(d time.Duration) waitTimer { return realWaitTimer{time.NewTimer(d)} }
+func (t realWaitTimer) channel() <-chan time.Time        { return t.C }
+func (t realWaitTimer) reset(d time.Duration)            { t.Reset(d) }
+func (t realWaitTimer) stop()                            { t.Stop() }
+
+func pollWait(b waitBudget, condition string, predicate func() (bool, string), clock waitClock) error {
+	if b.duration <= 0 {
+		return fmt.Errorf("%s", b.failure(condition, "no budget remains after cleanup reserve"))
+	}
+	var timer waitTimer
+	defer func() {
+		if timer != nil {
+			timer.stop()
+		}
+	}()
+	last := "predicate not evaluated"
+	for {
+		ready, state := predicate()
+		last = state
+		if ready {
+			return nil
+		}
+		remaining := b.deadline.Sub(clock.now())
+		if remaining <= 0 {
+			return fmt.Errorf("%s", b.failure(condition, last))
+		}
+		interval := min(waitPollInterval, remaining)
+		if timer == nil {
+			timer = clock.newTimer(interval)
+		} else {
+			timer.reset(interval)
+		}
+		<-timer.channel()
+	}
 }

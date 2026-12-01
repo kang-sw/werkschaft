@@ -1,0 +1,718 @@
+'use strict';
+// The Electron shell's main process: the port of desktop/src/main.rs and the
+// connection flow of shell.rs. It only wires injected modules together; every
+// decision lives in a module node --test covers (main-policy, navigation,
+// tray-menu, zoom, speech-loader, runtime-manager, shell-updater, ...).
+//
+// Lifetimes (close.rs): the window's close button hides to the tray (or
+// minimizes when no tray integration is available); the
+// tray's Close ends the app and keeps the background; Quit… stops the
+// background first. A quit from the OS or the app menu runs Close.
+const nodePath = require('node:path');
+const nodeFs = require('node:fs');
+const os = require('node:os');
+const { pathToFileURL } = require('node:url');
+const electron = require('electron');
+
+const {
+  app, BrowserWindow, WebContentsView, ipcMain, Menu, Tray, Notification, nativeImage,
+  nativeTheme, shell, clipboard, dialog, session,
+} = electron;
+
+const identity = require('./identity.cjs');
+const { DASHBOARD } = require('./ipc-channels.cjs');
+const navigation = require('./navigation.cjs');
+const policy = require('./main-policy.cjs');
+const trayMenu = require('./tray-menu.cjs');
+const zoomStore = require('./zoom.cjs');
+const { createShellLog } = require('./shell-log.cjs');
+const { loadSpeech } = require('./speech-loader.cjs');
+
+const UI_DIR = nodePath.join(__dirname, '..', 'ui');
+const PRELOAD = nodePath.join(__dirname, 'preload.cjs');
+const LOCAL_PRELOAD = nodePath.join(__dirname, 'local-preload.cjs');
+const PLATFORM = process.platform;
+const ICON = nodePath.join(__dirname, '..', 'icons', PLATFORM === 'win32' ? 'icon.ico' : 'icon.png');
+const { Destination, Popup } = navigation;
+
+const paths = identity.applyAppIdentity(app);
+let log = (...parts) => { try { process.stderr.write(`Werkschaft: ${parts.join(' ')}\n`); } catch {} };
+
+// Sibling modules other stages own; a missing one degrades its feature only.
+function optional(name) {
+  try {
+    return require(`./${name}.cjs`);
+  } catch (error) {
+    if (error && error.code === 'MODULE_NOT_FOUND' && String(error.message).includes(`${name}.cjs`)) {
+      log(`Shell module ${name}.cjs is missing; its feature is off`);
+    } else {
+      log(`Shell module ${name}.cjs failed to load: ${error && error.message ? error.message : error}`);
+    }
+    return null;
+  }
+}
+
+const state = {
+  pin: null, // pinned dashboard origin (navigation.rs `dashboard`)
+  main: null, // { window, contents, view, strip, cards }
+  secondaries: new Set(),
+  connecting: null,
+  ownConnect: false,
+  pendingNotice: null,
+  quitting: false,
+  hidePending: false,
+  finalized: false,
+};
+let runtime = null;
+let updater = null;
+let exitCtl = null;
+let bridges = null;
+let menus = null;
+let zoom = null;
+let speech = null;
+let caps = null;
+let showDaemonNotice = null;
+let localPages = null;
+// Developer tools: development runs and evaluation builds only (set in start()).
+let devTools = false;
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  log = createShellLog({ directory: paths.logs });
+  app.on('second-instance', () => restoreMain());
+  app.whenReady().then(start).catch((error) => {
+    log(`Startup failed: ${error && error.stack ? error.stack : error}`);
+    app.exit(1);
+  });
+}
+
+// ---- windows ---------------------------------------------------------------
+
+const alive = (thing) => !!thing && !(typeof thing.isDestroyed === 'function' && thing.isDestroyed());
+const mainContents = () => (state.main && alive(state.main.contents) ? state.main.contents : null);
+const urlOf = (contents) => { try { return alive(contents) ? contents.getURL() : ''; } catch { return ''; } };
+
+// What other modules see as "the main window": the BrowserWindow itself, or,
+// when the Windows title strip moved the dashboard into a WebContentsView, a
+// facade whose webContents is that view's.
+function handleFor(host) {
+  if (!host || !alive(host.window)) return null;
+  if (host.contents === host.window.webContents) return host.window;
+  if (!host.facade) {
+    const { window } = host;
+    const facade = {
+      get webContents() { return host.contents; },
+      get contentView() { return window.contentView; },
+      isDestroyed: () => !alive(window) || !alive(host.contents),
+    };
+    for (const name of ['show', 'hide', 'focus', 'restore', 'minimize', 'close', 'isMinimized', 'isVisible',
+      'isFocused', 'isFullScreen', 'setFullScreen', 'getTitle']) {
+      facade[name] = (...args) => window[name](...args);
+    }
+    facade.setTitle = (text) => setTitle(text);
+    host.facade = facade;
+  }
+  return host.facade;
+}
+const mainHandle = () => handleFor(state.main);
+const allHandles = () => [mainHandle(), ...state.secondaries].filter(alive);
+const shellContents = () => [mainContents(), ...[...state.secondaries].map((w) => (alive(w) ? w.webContents : null))].filter(alive);
+
+function setTitle(text) {
+  const host = state.main;
+  if (!host || !alive(host.window)) return;
+  try { host.window.setTitle(text); } catch {}
+  if (host.strip) { try { host.strip.setTitle(text); } catch {} }
+}
+
+function sendDashboard(channel, payload) {
+  const contents = mainContents();
+  if (!contents || navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard) return false;
+  try { contents.send(channel, payload); return true; } catch { return false; }
+}
+
+function createMainWindow() {
+  const chrome = PLATFORM === 'win32' ? optional('window-chrome') : null;
+  const ownTitleStrip = !!(chrome && WebContentsView);
+  const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools });
+  let view = null;
+  if (ownTitleStrip) {
+    // The window's own webContents stays blank under the strip and the
+    // dashboard view; it gets no preload.
+    options.webPreferences = { ...options.webPreferences, preload: undefined };
+    view = new WebContentsView({ webPreferences: policy.webPreferences({ preload: PRELOAD, devTools }) });
+  }
+  const window = new BrowserWindow(options);
+  const host = { window, view, contents: view ? view.webContents : window.webContents, strip: null, cards: null };
+  state.main = host;
+  if (view) {
+    window.contentView.addChildView(view);
+    const fill = () => {
+      try {
+        const { width, height } = window.getContentBounds();
+        view.setBounds({ x: 0, y: 0, width, height });
+      } catch {}
+    };
+    try {
+      host.strip = chrome.attachTitleStrip({
+        // The window's own 'minimize' event tears speech down (below).
+        window, dashboard: view, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
+      });
+    } catch (error) {
+      log(`Could not attach the title strip: ${error && error.message ? error.message : error}`);
+    }
+    if (!host.strip) {
+      fill();
+      window.on('resize', fill);
+    }
+  }
+
+  const cardsModule = optional('browser-cards');
+  if (cardsModule) {
+    try {
+      host.cards = new cardsModule.BrowserCards({
+        window, WebContentsView, session, log,
+        dashboard: host.contents,
+        emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
+        openExternal: (url) => openExternal(url),
+        contentOffset: host.strip ? () => host.strip.contentOffset() : undefined,
+      });
+      host.cards.setZoom(zoom.current());
+    } catch (error) {
+      log(`Could not start the browser cards: ${error && error.message ? error.message : error}`);
+      host.cards = null;
+    }
+  }
+
+  wireContents(host.contents, true);
+  window.on('page-title-updated', (event) => event.preventDefault());
+  window.on('close', (event) => {
+    if (state.quitting) return;
+    event.preventDefault();
+    hideToTray(host);
+  });
+  window.on('leave-full-screen', () => {
+    if (!state.hidePending) return;
+    state.hidePending = false;
+    try { window.hide(); } catch {}
+  });
+  window.on('minimize', () => speechTeardown('minimized'));
+  window.on('closed', () => {
+    if (host.cards) { try { host.cards.closeAll(); } catch {} }
+    if (host.strip) { try { host.strip.dispose(); } catch {} }
+    if (view) { try { view.webContents.close(); } catch {} }
+    if (state.main === host) state.main = null;
+  });
+
+  loadLocal(navigation.CONNECT_VIEW);
+  return host;
+}
+
+// main.rs hide_main / macos::tray_hide.
+function hideToTray(host) {
+  speechTeardown('tray');
+  const { window } = host;
+  let fullScreen = false;
+  try { fullScreen = window.isFullScreen(); } catch {}
+  switch (policy.closeStep({ platform: PLATFORM, fullScreen, pending: state.hidePending, tray: !!menus?.tray })) {
+    case 'minimize':
+      try { window.minimize(); } catch {}
+      break;
+    case 'exit-full-screen':
+      state.hidePending = true;
+      try { window.setFullScreen(false); } catch {}
+      break;
+    case 'hide':
+      try { window.hide(); } catch {}
+      break;
+    default:
+      break;
+  }
+}
+
+function restoreMain() {
+  if (!state.main || !alive(state.main.window)) {
+    if (app.isReady() && !state.quitting) {
+      createMainWindow();
+      if (localPages) { try { localPages.watch(); } catch {} }
+      connect('connect');
+    }
+    return;
+  }
+  const { window, contents } = state.main;
+  try {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    contents.focus();
+  } catch {}
+}
+
+function openSecondary(url) {
+  const window = new BrowserWindow(policy.windowOptions({ main: false, platform: PLATFORM, preload: PRELOAD, icon: ICON, devTools }));
+  state.secondaries.add(window);
+  wireContents(window.webContents, false);
+  window.on('page-title-updated', (event) => event.preventDefault());
+  window.on('closed', () => state.secondaries.delete(window));
+  window.loadURL(url).catch(() => {}).finally(() => {
+    if (!alive(window)) return;
+    window.show();
+    window.focus();
+  });
+}
+
+function openExternal(url) {
+  // Only what navigation classifies as Browser (http(s), no credentials).
+  if (navigation.destination(url, state.pin) !== Destination.Browser) return;
+  shell.openExternal(String(url)).catch((error) => log(`Could not open ${url}: ${error && error.message ? error.message : error}`));
+}
+
+function applyZoom(contents) {
+  try { contents.setZoomFactor(zoom.current()); } catch {}
+}
+
+// navigation.rs on_navigation / on_new_window plus main.rs page events.
+function wireContents(contents, isMainWindow) {
+  const guardMain = (event, url) => {
+    const target = event && typeof event.url === 'string' ? event.url : url;
+    const verdict = policy.navigationVerdict({ url: target, pin: state.pin, isMainWindow });
+    if (verdict === 'allow') return;
+    event.preventDefault();
+    if (verdict === 'external') openExternal(target);
+  };
+  contents.on('will-navigate', (event, url) => {
+    if (event && event.isMainFrame === false) return;
+    guardMain(event, url);
+  });
+  contents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) return;
+    if (!navigation.frameAllowed(event.url, state.pin)) event.preventDefault();
+  });
+  contents.on('will-redirect', (event, url, _inPlace, isMainFrame) => {
+    const main = typeof event.isMainFrame === 'boolean' ? event.isMainFrame : isMainFrame;
+    const target = typeof event.url === 'string' ? event.url : url;
+    if (main) guardMain(event, target);
+    else if (!navigation.frameAllowed(target, state.pin)) event.preventDefault();
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    switch (navigation.popup(url, state.pin)) {
+      case Popup.Secondary: openSecondary(url); break;
+      case Popup.Browser: openExternal(url); break;
+      default: break;
+    }
+    return { action: 'deny' };
+  });
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  contents.on('did-finish-load', () => applyZoom(contents));
+  if (!isMainWindow) return;
+
+  contents.on('did-start-navigation', (details, _url, inPlace, mainFrame) => {
+    const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : mainFrame;
+    const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : inPlace;
+    if (!isMain || same) return;
+    speechTeardown('navigation');
+    if (state.main && state.main.cards) { try { state.main.cards.closeAll(); } catch {} }
+  });
+  contents.on('did-finish-load', () => {
+    if (!state.pendingNotice) return;
+    const url = urlOf(contents);
+    if (navigation.destination(url, state.pin) !== Destination.Dashboard) return;
+    const notice = state.pendingNotice;
+    state.pendingNotice = null;
+    presentNotice(contents, notice);
+  });
+  contents.on('did-fail-load', (_event, errorCode, _description, validatedURL, isMainFrame) => {
+    if (policy.loadFailureRecovers({ errorCode, isMainFrame, url: validatedURL, pin: state.pin })) {
+      log(`Dashboard failed to load (${errorCode})`);
+      recover();
+    }
+  });
+  contents.on('render-process-gone', (_event, details) => {
+    log(`Dashboard renderer gone: ${details && details.reason}`);
+    if (state.quitting) return;
+    if (navigation.destination(urlOf(contents), state.pin) === Destination.Dashboard) recover();
+    else { try { contents.reload(); } catch {} }
+  });
+}
+
+function presentNotice(contents, notice) {
+  setTitle(notice.title);
+  if (typeof showDaemonNotice !== 'function') return;
+  try {
+    showDaemonNotice(contents, state.pin, notice.reason, notice.fallback);
+  } catch (error) {
+    log(`Could not show the daemon notice: ${error && error.message ? error.message : error}`);
+  }
+}
+
+function speechTeardown(reason) {
+  if (bridges && typeof bridges.speechTeardown === 'function') return bridges.speechTeardown(reason);
+  if (speech) speech.teardown(reason);
+  return undefined;
+}
+
+// ---- connection (shell.rs) -------------------------------------------------
+
+function loadLocal(page) {
+  const contents = mainContents();
+  if (!contents) return;
+  contents.loadURL(navigation.localView(page)).catch(() => {});
+}
+
+function connect(intent) {
+  if (state.connecting) return state.connecting;
+  if (!runtime) return Promise.resolve({ ok: false, error: 'unavailable' });
+  setTitle(policy.MAIN_TITLE_CONNECTING);
+  // An attempt in progress clears the recovery card to its idle state.
+  if (localPages) { try { localPages.showRecovery(null); } catch {} }
+  state.ownConnect = true;
+  const attempt = (async () => {
+    let result;
+    try {
+      result = intent === 'recover' ? await runtime.recover() : await runtime.connect(intent);
+    } catch (error) {
+      showFailure(error);
+      return { ok: false, error: error && error.message ? error.message : String(error) };
+    }
+    attach(result);
+    return { ok: true };
+  })();
+  state.connecting = attempt;
+  const clear = () => {
+    if (state.connecting !== attempt) return;
+    state.connecting = null;
+    state.ownConnect = false;
+  };
+  attempt.then(clear, clear);
+  return attempt;
+}
+
+function recover() {
+  if (state.connecting || state.quitting) return state.connecting;
+  return connect('recover');
+}
+
+function attach(result) {
+  state.pin = result.origin || navigation.originOf(result.url);
+  const notice = policy.connectNotice(result);
+  const contents = mainContents();
+  if (!contents) return;
+  const current = urlOf(contents);
+  const onDashboard = navigation.destination(current, state.pin) === Destination.Dashboard;
+  const target = result.keepDocument && onDashboard ? current : policy.attachTarget(current, result.url);
+  if (target === current && onDashboard) {
+    state.pendingNotice = null;
+    if (notice) presentNotice(contents, notice);
+    else setTitle(policy.TITLE);
+    return;
+  }
+  state.pendingNotice = notice;
+  setTitle(notice ? notice.title : policy.TITLE);
+  contents.loadURL(target).catch((error) => {
+    // A superseded load (ERR_ABORTED) is not a failure; did-fail-load
+    // decides about the rest.
+    if (error && error.code !== 'ERR_ABORTED') log(`Could not load the dashboard: ${error.message}`);
+  });
+}
+
+function showFailure(error) {
+  const page = policy.failurePage(error);
+  const payload = (error && error.payload) || {};
+  setTitle(policy.localTitle(page, { ...payload, reason: error && error.reason }));
+  // The connect view shows the recorded failure on load (local-pages.cjs).
+  if (localPages) { try { localPages.showRecovery(error); } catch {} }
+  loadLocal(page);
+}
+
+async function copyLoginLink() {
+  let link = null;
+  try { link = await runtime.loginLink(urlOf(mainContents())); } catch {}
+  if (typeof link === 'string' && link) {
+    clipboard.writeText(link);
+    setTitle('Werkschaft — Browser login link copied');
+    return true;
+  }
+  setTitle('Werkschaft — Could not copy browser login link');
+  return false;
+}
+
+// ---- menus (main.rs on_menu_event / menu_action) ---------------------------
+
+function menuAction(id, focused) {
+  const tray = trayMenu.action(id);
+  if (tray) {
+    if (tray.kind === 'show') restoreMain();
+    else if (tray.kind === 'check-updates') menuCheck();
+    else if (exitCtl) exitCtl.exit(tray.exit);
+    else quitNow();
+    return;
+  }
+  const { MENU } = trayMenu;
+  switch (id) {
+    case MENU.CHECK_UPDATES: menuCheck(); break;
+    case MENU.RETRY: connect('connect'); break;
+    case MENU.REPLACE_DAEMON: connect('replace'); break;
+    case MENU.COPY_LOGIN: copyLoginLink(); break;
+    case MENU.DEVTOOLS:
+    case MENU.DEVTOOLS_F12: {
+      if (!devTools) break; // the items are not even built then
+      const contents = focused && alive(focused) && focused !== state.main?.window ? focused.webContents : mainContents();
+      if (!contents) break;
+      if (PLATFORM === 'darwin') contents.toggleDevTools();
+      else contents.openDevTools();
+      break;
+    }
+    default: {
+      const step = zoomStore.stepFromMenuId(id);
+      if (step === null || step === undefined) break;
+      zoom.change(step, (level) => {
+        for (const contents of shellContents()) { try { contents.setZoomFactor(level); } catch {} }
+        if (state.main && state.main.cards) { try { state.main.cards.setZoom(level); } catch {} }
+        return true;
+      });
+    }
+  }
+}
+
+function menuCheck() {
+  if (!updater) return;
+  Promise.resolve(updater.menuCheck()).catch((error) => log(`Update check failed: ${error && error.message ? error.message : error}`));
+}
+
+// ---- dialogs the updater asks ----------------------------------------------
+
+async function ask(title, message, proceed) {
+  const options = { type: 'question', title, message, buttons: ['Cancel', proceed || 'OK'], defaultId: 1, cancelId: 0, noLink: true };
+  try {
+    const answer = state.main && alive(state.main.window)
+      ? await dialog.showMessageBox(state.main.window, options)
+      : await dialog.showMessageBox(options);
+    return answer.response === 1;
+  } catch {
+    return false;
+  }
+}
+
+async function tell(type, title, message) {
+  const options = { type: type === 'warning' ? 'warning' : 'info', title, message, buttons: ['OK'], noLink: true };
+  try {
+    if (state.main && alive(state.main.window)) await dialog.showMessageBox(state.main.window, options);
+    else await dialog.showMessageBox(options);
+  } catch {}
+}
+
+// ---- startup ---------------------------------------------------------------
+
+// package.json `werkschaft`: the build-time updater settings (Tauri baked
+// them into the binary; E2 packaging writes them here).
+function packageUpdater() {
+  try {
+    const pkg = JSON.parse(nodeFs.readFileSync(nodePath.join(__dirname, '..', 'package.json'), 'utf8'));
+    const meta = pkg.werkschaft || {};
+    return { pubkey: typeof meta.updatePubkey === 'string' ? meta.updatePubkey : '', evaluation: meta.evaluation === true, shellRevision: meta.shellRevision };
+  } catch {
+    return { pubkey: '', evaluation: false };
+  }
+}
+
+// The dashboard top frame of the main window at the pinned origin.
+function isDashboardSender(event) {
+  const frame = event && event.senderFrame;
+  if (!frame || !mainContents() || event.sender !== mainContents()) return false;
+  return policy.isDashboardFrame({ isMainWindow: true, isMainFrame: !frame.parent, frameUrl: frame.url, pin: state.pin });
+}
+
+function registerLocalPreload(ses) {
+  if (!nodeFs.existsSync(LOCAL_PRELOAD)) return;
+  try {
+    if (typeof ses.registerPreloadScript === 'function') {
+      ses.registerPreloadScript({ type: 'frame', id: 'werkschaft-local-pages', filePath: LOCAL_PRELOAD });
+    } else {
+      ses.setPreloads([...ses.getPreloads(), LOCAL_PRELOAD]);
+    }
+  } catch (error) {
+    log(`Could not register the local page preload: ${error && error.message ? error.message : error}`);
+  }
+}
+
+function installPermissions(ses) {
+  ses.setPermissionRequestHandler((contents, permission, callback, details = {}) => {
+    const requestingUrl = details.requestingUrl || urlOf(contents);
+    callback(shellContents().includes(contents)
+      && policy.permissionAllowed({ permission, mediaTypes: details.mediaTypes, requestingUrl, pin: state.pin }));
+  });
+  ses.setPermissionCheckHandler((contents, permission, requestingOrigin, details = {}) => {
+    if (contents && !shellContents().includes(contents)) return false;
+    return policy.permissionCheckAllowed({
+      permission, mediaType: details.mediaType, requestingOrigin: requestingOrigin || details.requestingUrl, pin: state.pin,
+    });
+  });
+  if (typeof ses.setDevicePermissionHandler === 'function') ses.setDevicePermissionHandler(() => false);
+}
+
+async function start() {
+  const ses = session.defaultSession;
+  const updaterSettings = packageUpdater();
+  devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: updaterSettings.evaluation });
+  navigation.setLocalBase(pathToFileURL(UI_DIR).href);
+  zoom = zoomStore.openZoom({ file: paths.zoom, log });
+  speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });
+  const resourcesDir = app.isPackaged ? process.resourcesPath : nodePath.join(__dirname, '..');
+
+  const runtimeModule = optional('runtime-manager');
+  if (runtimeModule) {
+    runtime = new runtimeModule.RuntimeManager({
+      paths, resourcesDir, apiVersion: identity.SHELL_API_VERSION, shellVersion: app.getVersion(),
+      homedir: os.homedir(), log, logPath: log.path,
+      setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
+    });
+  }
+  const closeModule = optional('close');
+  if (closeModule) {
+    exitCtl = closeModule.createExitController({
+      app, dialog, getWindows: allHandles, getMainWindow: mainHandle, runtime, log, quit: quitNow, setTitle,
+    });
+  }
+  const updaterModule = optional('shell-updater');
+  if (updaterModule) {
+    // Node's fetch on purpose, not Electron's net.fetch: the feed follows
+    // GitHub's asset redirects itself with redirect: 'manual' (https-only, at
+    // most 5 hops), and net.fetch rejects an unfollowed 3xx ("Redirect was
+    // cancelled") instead of returning it. RuntimeManager's loopback /health
+    // calls stay on Node's fetch too.
+    updater = new updaterModule.ShellUpdater({
+      paths, shellVersion: app.getVersion(), log, ...updaterSettings, ask, tell, quit: quitNow,
+      runtimeUpdate: (target) => runtime ? runtime.checkForUpdate(target) : Promise.resolve(null),
+      // app.relaunch queues the new copy for after quit, so it never meets
+      // the old instance's single-instance lock (open -n can).
+      relaunch: () => app.relaunch(),
+      draftReady: (options) => (exitCtl ? exitCtl.draftReady(options) : Promise.resolve(true)),
+      releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
+    });
+  }
+
+  const cards = { handle: (op, fields) => (state.main && state.main.cards ? state.main.cards.handle(op, fields) : false) };
+  const native = optional('native-bridges');
+  if (native) {
+    bridges = native.installNativeBridges({
+      ipcMain, isDashboardSender, getMainWindow: mainHandle, runtime, updater, cards, speech,
+      Notification, clipboard, shell, dialog, nativeImage, app, platform: PLATFORM, aumid: identity.AUMID, paths, log,
+      timers: { setTimeout, clearTimeout }, iconPath: ICON,
+      onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },
+      replaceDaemon: () => connect('replace'),
+    });
+  }
+  const downloads = optional('downloads');
+  if (downloads) {
+    downloads.installDownloads({
+      session: ses, getPinnedUrl: () => state.pin, app, shell, Notification, platform: PLATFORM,
+      aumid: identity.AUMID, paths, log, notifier: bridges && bridges.notifier,
+    });
+  }
+  const local = optional('local-pages');
+  if (local) {
+    showDaemonNotice = typeof local.showDaemonNotice === 'function' ? local.showDaemonNotice : null;
+    localPages = local.installLocalPages({
+      ipcMain, getMainWindow: mainHandle, runtime, updater, clipboard, shell, paths, log,
+      onRetry: (intent) => connect(intent === 'replace' ? 'replace' : 'connect'),
+    });
+  }
+  registerLocalPreload(ses);
+  installPermissions(ses);
+
+  // preload.cjs's synchronous handshake (the Tauri init scripts' gates).
+  ipcMain.on(DASHBOARD.INIT, (event) => {
+    const frame = event.senderFrame;
+    const sender = event.sender;
+    let answer = null;
+    try {
+      answer = policy.initAnswer({
+        isMainWindow: sender === mainContents(),
+        isSecondaryWindow: [...state.secondaries].some((w) => alive(w) && w.webContents === sender),
+        isMainFrame: !!frame && !frame.parent,
+        frameUrl: frame ? frame.url : '',
+        pin: state.pin,
+        caps,
+        update: updater && updater.available() ? { channel: updater.channel(), phase: policy.updatePhase(updater) } : null,
+      });
+    } catch (error) {
+      log(`ws:init failed: ${error && error.message ? error.message : error}`);
+    }
+    event.returnValue = answer;
+  });
+
+  menus = trayMenu.installMenus({
+    Menu, Tray, nativeImage, platform: PLATFORM, iconPath: nodePath.join(__dirname, '..', 'icons', 'icon.png'),
+    initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
+  });
+  caps = policy.buildCaps({
+    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
+    update: !!(updater && updater.available()), tray: !!menus.tray,
+  });
+
+  if (runtime) {
+    runtime.on('lost', (reason) => {
+      log(`Connection lost: ${reason}`);
+      recover();
+    });
+    // A pin this window did not ask for (runtime apply, rollback): follow it
+    // when the origin moved; the page reconnects on its own otherwise.
+    runtime.on('connected', (pin) => {
+      if (state.ownConnect || !pin) return;
+      const origin = pin.origin || navigation.originOf(pin.url);
+      const moved = origin !== state.pin;
+      state.pin = origin;
+      const contents = mainContents();
+      if (moved && contents) contents.loadURL(policy.attachTarget(urlOf(contents), pin.url)).catch(() => {});
+    });
+  }
+  if (updater) updater.on('menu-label', (label) => menus.relabelUpdate(label));
+
+  createMainWindow();
+  if (localPages) { try { localPages.watch(); } catch {} }
+  connect('connect').then(() => {
+    if (runtime) {
+      runtime.startWatch();
+      runtime.startAutoFetch();
+    }
+  });
+  if (updater) updater.start();
+}
+
+// ---- exit ------------------------------------------------------------------
+
+function finalize() {
+  if (state.finalized) return;
+  state.finalized = true;
+  try { if (speech) speech.shutdown(); } catch {}
+  try { if (zoom) zoom.finish(); } catch {}
+  try { if (updater) updater.stop(); } catch {}
+  try { if (runtime) { runtime.stopAutoFetch(); runtime.stopWatch(); } } catch {}
+  try { if (bridges) bridges.dispose(); } catch {}
+  try { if (menus) menus.destroy(); } catch {}
+  try { if (typeof log.close === 'function') log.close(); } catch {}
+}
+
+// The exit controller's and the updater's "end the app now".
+function quitNow() {
+  state.quitting = true;
+  if (exitCtl) exitCtl.allowQuit();
+  finalize();
+  app.exit(0);
+}
+
+app.on('before-quit', (event) => {
+  if (state.quitting) return;
+  if (!exitCtl) {
+    state.quitting = true;
+    return;
+  }
+  let prevented = false;
+  exitCtl.onBeforeQuit({ preventDefault: () => { prevented = true; event.preventDefault(); } });
+  if (!prevented) state.quitting = true;
+});
+app.on('will-quit', () => finalize());
+app.on('activate', () => restoreMain());
+// The app lives in the tray; closing its windows never ends it.
+app.on('window-all-closed', () => {});

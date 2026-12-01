@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsruntimeupdate"
 )
 
 // Exercise selection with a fake Go command so these guards never run suites.
@@ -460,7 +462,7 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 	}
 }
 
-func TestCIReleaseTauriVersion(t *testing.T) {
+func TestCIReleaseElectronVersion(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash unavailable")
@@ -469,7 +471,7 @@ func TestCIReleaseTauriVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, step, ok := strings.Cut(string(workflow), "      - name: Select the Tauri build version\n")
+	_, step, ok := strings.Cut(string(workflow), "      - name: Select the Electron build version\n")
 	if !ok {
 		t.Fatal("desktop version selector missing")
 	}
@@ -541,7 +543,7 @@ func TestCIReleasePublication(t *testing.T) {
 	}
 	publication, _, ok = strings.Cut(publication, "\n  windows-smoke:")
 	if !ok || !strings.Contains(publication, "if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (steps.route.outputs.tauri_version == '' || contains(steps.route.outputs.tauri_version, '-canary.'))") {
-		t.Fatal("native publication must handle non-Tauri and canary tags outside dry runs")
+		t.Fatal("native publication must handle other prerelease and canary tags outside dry runs")
 	}
 	_, body, ok := strings.Cut(publication, "        run: |\n")
 	if !ok {
@@ -589,7 +591,7 @@ func TestCIReleasePublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "<release>\n<create>\n<" + tt.tag + ">\n<--title>\n<" + tt.tag + ">\n<--notes>\n<Automated ws-mcp release assets for " + tt.tag + ".>\n"
+			want := "<release>\n<create>\n<" + tt.tag + ">\n<--title>\n<" + tt.tag + ">\n<--notes>\n<Automated ws-mcp release assets for " + tt.tag + ". " + electronCutoverWarning + ">\n"
 			if tt.canary {
 				want += "<--prerelease>\n<--latest=false>\n"
 			}
@@ -606,7 +608,7 @@ func TestCIReleasePublication(t *testing.T) {
 	}
 	_, desktop, ok := strings.Cut(text, "\n  tauri-desktop:")
 	if !ok {
-		t.Fatal("Tauri desktop release job missing")
+		t.Fatal("legacy desktop release job ID missing")
 	}
 	for _, required := range []string{
 		"needs: build",
@@ -625,16 +627,214 @@ func TestCIReleasePublication(t *testing.T) {
 	}
 	for _, required := range []string{
 		"node scripts/assemble-daemon-input.cjs",
+		"node scripts/package.cjs --release",
+		"node scripts/verify-mac-archive.cjs",
+		"node native/speech/build.cjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}",
+		"--speech-addon \"native/speech/dist/${{ matrix.platform }}-${{ matrix.arch }}/werkschaft-speech.node\"",
 		"name: werkschaft-tauri-assets",
 		"if: ${{ !inputs.dry_run && github.ref == format('refs/tags/v{0}', inputs.version) }}",
 		"feed=\"$RUNNER_TEMP/tauri-release/werkschaft-tauri-update.json\"",
-		"files=( \"$RUNNER_TEMP/ws-mcp-assets/\"* \"${desktop[@]}\" \"$feed\" )",
+		"files=( \"$RUNNER_TEMP/ws-mcp-assets/\"* \"${desktop[@]}\" \"$feed\" \"${runtime[@]}\" )",
 		"gh release upload \"$GITHUB_REF_NAME\" \"${desktop[@]}\" --repo \"$GITHUB_REPOSITORY\" --clobber",
 		"gh release upload \"$GITHUB_REF_NAME\" \"$feed\" --repo \"$GITHUB_REPOSITORY\" --clobber",
+		"gh release upload \"$GITHUB_REF_NAME\" \"${runtime[@]}\" --repo \"$GITHUB_REPOSITORY\" --clobber",
 	} {
 		if !strings.Contains(string(tauri), required) {
-			t.Fatalf("Tauri workflow contract missing %q", required)
+			t.Fatalf("Electron workflow contract missing %q", required)
 		}
+	}
+	// Packaging copies the Electron runtime the electron package's installer
+	// downloads; the package has no install script, so npm ci alone leaves none.
+	if !strings.Contains(string(tauri), "npm ci --no-audit --no-fund\n          node node_modules/electron/install.js\n") {
+		t.Fatal("Electron packaging must install the pinned Electron runtime")
+	}
+	for _, retired := range []string{"cargo test", "tauri-cli", "--features custom-protocol"} {
+		if strings.Contains(string(tauri), retired) {
+			t.Fatalf("Electron packaging workflow still contains %q", retired)
+		}
+	}
+}
+
+// The runtime feed the release workflows sign and publish must be the one
+// `ws-mcp runtime fetch` reads, verified by the key every release build embeds.
+func TestCIRuntimeFeedContract(t *testing.T) {
+	read := func(parts ...string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(parts...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	workflows := filepath.Join("..", "..", "..", ".github", "workflows")
+	tauri := read(workflows, "werkschaft-tauri-build.yml")
+	release := read(workflows, "ws-mcp-release.yml")
+	canary := read(workflows, "ws-canary.yml")
+	build := read("..", "..", "scripts", "build-release-assets.sh")
+
+	// Feed URLs: stable is the latest release's asset, canary the moving
+	// runtime-canary release's asset, both in the repository that publishes.
+	const releases = "https://github.com/kang-sw/werkschaft/releases/"
+	if got := wsruntimeupdate.DefaultManifestURL("stable"); got != releases+"latest/download/ws-mcp-runtime.json" {
+		t.Fatalf("stable feed URL = %q", got)
+	}
+	if got := wsruntimeupdate.DefaultManifestURL("canary"); got != releases+"download/runtime-canary/ws-mcp-runtime.json" {
+		t.Fatalf("canary feed URL = %q", got)
+	}
+	upload := "gh release upload runtime-canary \"$RUNNER_TEMP/runtime-release/ws-mcp-runtime.json\" \\\n" +
+		"                \"$RUNNER_TEMP/runtime-release/ws-mcp-runtime.json.sig\""
+	if !strings.Contains(tauri, upload) {
+		t.Fatal("canary tag publish must refresh the runtime-canary feed")
+	}
+	if !strings.Contains(canary, "gh release upload runtime-canary \"$runtime/ws-mcp-runtime.json\" \"$runtime/ws-mcp-runtime.json.sig\"") {
+		t.Fatal("ws-canary prerelease publish must refresh the runtime-canary feed")
+	}
+	for _, flags := range []string{"--prerelease --latest=false", "sort -V"} {
+		_, tail, _ := strings.Cut(tauri, "# The canary runtime feed: the moving runtime-canary prerelease.")
+		_, canaryTail, _ := strings.Cut(canary, "name: Point the runtime-canary feed")
+		if !strings.Contains(tail, flags) || !strings.Contains(canaryTail, flags) {
+			t.Fatalf("runtime-canary publishers must use %q", flags)
+		}
+	}
+	for _, required := range []string{
+		"node scripts/runtime-manifest.cjs pack",
+		"--platform \"${{ matrix.runtime }}\"",
+		"runtime: darwin-arm64",
+		"runtime: windows-amd64",
+		"runtime: linux-amd64",
+		"node \"$manifest\" generate --version \"$RELEASE_VERSION\" --channel \"$channel\"",
+		"--url-base \"https://github.com/$GITHUB_REPOSITORY/releases/download/v$RELEASE_VERSION/\"",
+		"node \"$manifest\" verify --dir \"$out\"",
+		"name: ws-mcp-runtime-assets",
+		"TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.signing_key }}",
+	} {
+		if !strings.Contains(tauri, required) {
+			t.Fatalf("runtime feed contract missing %q", required)
+		}
+	}
+	if !strings.Contains(canary, "name: ws-mcp-runtime-assets") || !strings.Contains(canary, "\"$RUNNER_TEMP/runtime-release/\"* )") {
+		t.Fatal("ws-canary publish must attach the runtime feed assets")
+	}
+
+	// Every ws-mcp build embeds the runtime update key through the same ldflag.
+	if !strings.Contains(build, "-X "+wsruntimeupdate.DefaultPubkeyLDFlag+"=$runtime_pubkey") ||
+		!strings.Contains(build, "-ldflags \"$ldflags\"") {
+		t.Fatal("build-release-assets.sh must merge the DefaultPubkey ldflag into its ldflags")
+	}
+	for name, text := range map[string]string{"ws-mcp-release.yml": release, "ws-canary.yml": canary} {
+		if n := strings.Count(text, "WS_RUNTIME_DEFAULT_PUBKEY: ${{"); n != 2 {
+			t.Fatalf("%s sets WS_RUNTIME_DEFAULT_PUBKEY on %d builds, want 2 (assets, Windows smoke)", name, n)
+		}
+		if !strings.Contains(text, "-X "+wsruntimeupdate.DefaultPubkeyLDFlag+"=$($env:WS_RUNTIME_DEFAULT_PUBKEY)") {
+			t.Fatalf("%s Windows smoke build does not embed DefaultPubkey", name)
+		}
+	}
+}
+
+const electronCutoverWarning = "Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+
+func TestCIElectronCutoverContracts(t *testing.T) {
+	workflows := filepath.Join("..", "..", "..", ".github", "workflows")
+	for _, name := range []string{"ws-mcp-release.yml", "ws-canary.yml", "werkschaft-tauri-build.yml"} {
+		raw, err := os.ReadFile(filepath.Join(workflows, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, electronCutoverWarning) {
+			t.Errorf("%s must warn release users before the shell switch", name)
+		}
+		if strings.Contains(text, "agents-plugin-ws/") || strings.Contains(text, "0.54.2-dev") {
+			t.Errorf("%s must use the unified checkout version authority", name)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(workflows, "werkschaft-tauri-build.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "--platform \"${{ matrix.platform }}\" --package wsflow") {
+		t.Fatal("Electron releases must assemble the canonical wsflow package")
+	}
+	ci, err := os.ReadFile(filepath.Join(workflows, "ws-mcp-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, desktop, ok := strings.Cut(string(ci), "\n  desktop:\n")
+	if !ok {
+		t.Fatal("desktop test job missing")
+	}
+	desktop, _, _ = strings.Cut(desktop, "\n  # Explicit job names")
+	for _, required := range []string{
+		"run: npm test",
+		"working-directory: agents-plugin-tool/desktop/native/speech",
+		"cargo test --locked",
+		"cargo clippy --locked --all-targets -- -D warnings",
+	} {
+		if !strings.Contains(desktop, required) {
+			t.Errorf("desktop CI contract missing %q", required)
+		}
+	}
+	for _, retired := range []string{"custom-protocol", "tauri-cli", "cargo test --locked --features"} {
+		if strings.Contains(desktop, retired) {
+			t.Errorf("desktop CI still builds the retired shell: %q", retired)
+		}
+	}
+}
+
+func TestReleaseAssetsDefaultVersionUsesWSFlow(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "build-release-assets.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, _, ok := strings.Cut(string(raw), "source_commit=")
+	if !ok {
+		t.Fatal("release version selection boundary missing")
+	}
+	root := t.TempDir()
+	scriptDir := filepath.Join(root, "agents-plugin-tool", "scripts")
+	if err := os.MkdirAll(scriptDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, version := range map[string]string{"agents-plugin-wsflow": "0.55.7", "agents-plugin-ws": "0.53.0"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "runtime.json"), []byte(`{"plugin_version":"`+version+`"}`), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := filepath.Join(scriptDir, "build-release-assets.sh")
+	if err := os.WriteFile(script, []byte(prefix+"printf '%s\\n' \"$version\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fakeGit := "#!/bin/sh\n[ -n \"$EXACT_TAG\" ] || exit 1\nprintf '%s\\n' \"$EXACT_TAG\"\n"
+	if err := os.WriteFile(filepath.Join(root, "git"), []byte(fakeGit), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, argument, tag, want string
+	}{
+		{"untagged checkout", "", "", "0.55.7-dev"},
+		{"stable tag", "", "v0.55.7", "0.55.7"},
+		{"canary tag", "", "v0.55.7-canary.1", "0.55.7-canary.1"},
+		{"explicit dispatch", "v0.55.8-dev", "v0.55.7", "0.55.8-dev"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(bash, script, tt.argument)
+			cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"), "EXACT_TAG="+tt.tag)
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != tt.want {
+				t.Fatalf("version = %q (%v), want %q", out, err, tt.want)
+			}
+		})
 	}
 }
 

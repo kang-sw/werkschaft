@@ -31,6 +31,7 @@
       // A body frame that posted its height before the listener above existed
       // posts it again.
       q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
+      if (typeof boardGestureInit === "function") boardGestureInit($("bcol"));
       if (window.wbForm) window.wbForm();
       bindCapsuleNotes();
       // The served board's frames mount once the cards have moved the pinned

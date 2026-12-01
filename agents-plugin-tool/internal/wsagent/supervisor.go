@@ -418,7 +418,7 @@ type supervisorReply struct {
 // whose registration rules out automated supervisor calls, and runs one
 // schema-checked one-shot call.
 func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg wsconfig.Options, stage SupervisorStage, role, sessionReplyID, caller, prompt string, timeout time.Duration) (supervisorReply, error) {
-	spec, routedTier, err := r.supervisorTarget(cfg, pool, stage, caller)
+	spec, routedTier, err := r.supervisorTarget(cfg, pool, stage, caller, r.RootLeadHarness(AgentCaller{Parent: ParentRef{ReplyID: sessionReplyID}, Harness: caller}))
 	if err != nil {
 		return supervisorReply{}, err
 	}
@@ -445,7 +445,7 @@ func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg w
 
 // supervisorTarget is a stage's acquire spec and routed tier label through the
 // runner's routing graph, as companion tiers resolve.
-func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, stage SupervisorStage, caller string) (AcquireSpec, string, error) {
+func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, stage SupervisorStage, caller string, leadHarness ...string) (AcquireSpec, string, error) {
 	if stage.Role == "" {
 		return AcquireSpec{}, "", errors.New("stage role is not declared")
 	}
@@ -457,7 +457,7 @@ func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, sta
 	if err != nil {
 		return AcquireSpec{}, "", err
 	}
-	routed, err := graph.Resolve(stage.Role+":"+size, caller)
+	routed, err := graph.Resolve(stage.Role+":"+size, caller, leadHarness...)
 	if err != nil {
 		return AcquireSpec{}, "", err
 	}

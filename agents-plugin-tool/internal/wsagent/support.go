@@ -660,7 +660,7 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 	resolver := NewTierBindingResolver(caller.Config, s.opts.Runner.opts.Backends)
 	for _, name := range graph.BundleTokens() {
 		tier := SupportTier{Name: name}
-		res, err := graph.Resolve(name, "")
+		res, err := graph.Resolve(name, "<caller>")
 		if err != nil {
 			tier.Error = err.Error()
 			out = append(out, tier)

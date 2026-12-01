@@ -461,6 +461,7 @@ type termClient struct {
 	out    bytes.Buffer
 	exit   *termFrame
 	closed bool
+	reaped bool
 	ended  bool
 }
 
@@ -506,6 +507,7 @@ func (f *termFixture) open(t *testing.T, id string, from uint64) *termClient {
 				c.gaps = append(c.gaps, frame)
 			case "closed":
 				c.closed = true
+				c.reaped = frame.Reaped
 			case "ping":
 				_ = websocket.Message.Send(conn, `{"t":"pong"}`)
 			}
@@ -596,8 +598,8 @@ func head(seqs []uint64, n int) []uint64 {
 // TestTerminalRoundTripsInputOutputResizeAndExit runs a shell through the
 // routes: create starts it in the asked folder at the asked size, the
 // WebSocket carries keystrokes in and output out in sequence, a size frame
-// reaches the PTY, the shell's exit arrives with its status, the list
-// reports all of it, and close ends the holder and tells the viewer.
+// reaches the PTY, the shell's exit arrives with its status, the holder
+// is reaped, and the viewer is told to retain the exited view.
 func TestTerminalRoundTripsInputOutputResizeAndExit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -663,23 +665,14 @@ func TestTerminalRoundTripsInputOutputResizeAndExit(t *testing.T) {
 		t.Errorf("exit frame = %+v, want exit code 3", exit)
 	}
 	c.assertContiguous(t, "the viewer", 1)
-	if list := f.list(t, "livesession"); len(list.Terminals) != 1 || list.Terminals[0].State != "exited" || list.Terminals[0].ExitCode == nil || *list.Terminals[0].ExitCode != 3 {
-		t.Errorf("list after the exit = %+v, want the terminal exited with 3", list.Terminals)
-	}
-	late := f.open(t, info.ID, 0)
-	termWait(t, "a late viewer to learn of the exit", func() bool {
-		late.mu.Lock()
-		defer late.mu.Unlock()
-		return late.hello != nil && late.hello.State == "exited" && late.exit != nil
+	termWait(t, "the exited holder to be reaped", func() bool {
+		return len(f.list(t, "livesession").Terminals) == 0
 	})
-
-	if code, answer := f.do(t, http.MethodPost, "/s/livesession/terminals/"+info.ID+"/close", ""); code != http.StatusNoContent {
-		t.Fatalf("close = %d (%s), want 204", code, strings.TrimSpace(answer))
-	}
-	termWait(t, "the viewer to be told the terminal closed", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.closed && c.ended })
-	if list := f.list(t, "livesession"); len(list.Terminals) != 0 {
-		t.Errorf("list after close = %+v, want none", list.Terminals)
-	}
+	termWait(t, "the viewer to finish after the exit", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.closed && c.reaped && c.ended
+	})
 	if _, err := os.Stat(filepath.Join(holdersDir, info.ID)); !os.IsNotExist(err) {
 		t.Errorf("the terminal's holder directory still exists after close: %v", err)
 	}

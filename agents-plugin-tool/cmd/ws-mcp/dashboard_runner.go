@@ -45,7 +45,7 @@ func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
 	}
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -64,9 +64,14 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	if onWerkUsage != nil {
 		backends = wsagent.WithWerkUsageReporter(backends, onWerkUsage)
 	}
+	var lookupParentHarness func(string) string
+	if len(parentHarness) > 0 {
+		lookupParentHarness = parentHarness[0]
+	}
 	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
 	var runner *wsagent.Runner
 	runner = wsagent.NewRunner(wsagent.Options{
+		ParentHarness:              lookupParentHarness,
 		LoadProviderConfig:         loadProviderConfig,
 		AccountSlots:               accountSlots,
 		PiRuntime:                  piRuntime,

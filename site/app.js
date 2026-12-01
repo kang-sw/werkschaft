@@ -4,9 +4,9 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var I18N = window.WS_I18N;
-  // release-data.js (generated) sets WS_RELEASE; fall back to the last known release.
+  // release-data.js supplies the single Latest snapshot; absent data has no version claim.
   var REL = window.WS_RELEASE;
-  var VERSION = REL && /^v\d+\.\d+\.\d+$/.test(REL.version || '') ? REL.version : 'v0.53.2';
+  var VERSION = REL && /^v\d+\.\d+\.\d+$/.test(REL.version || '') ? REL.version : '';
 
   var store = {
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -47,8 +47,8 @@
     var ctaT = $('#hero-cta-t');
     var ver = $('#hero-ver');
     if (ctaT) ctaT.textContent = t('cta.dl', { os: t('os.' + S.platform) });
-    if (ver) ver.textContent = VERSION;
-    $$('.dl-meta-ver').forEach(function (n) { n.textContent = VERSION; });
+    if (ver) ver.textContent = VERSION || t('dl.latest');
+    $$('.dl-meta-ver').forEach(function (n) { n.textContent = VERSION || t('dl.latest'); });
   }
 
   function applyI18n() {

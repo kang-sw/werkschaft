@@ -213,7 +213,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			rec.Whiteboard = &wswhiteboard.State{}
 		}
 		env := wswhiteboard.Env{
-			Now: time.Now(),
+			Now:            time.Now(),
+			RelatableAgent: s.relatableAgent(key),
 			// wb:panel src reads inside the session's project root, the root
 			// board images resolve against.
 			SourceRoot: rec.Root,
@@ -270,6 +271,9 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		return s.subleadWhiteboardResult(id, outcome, problems)
 	}
 	var sb strings.Builder
+	for _, warning := range append(outcome.Warnings, wswhiteboard.TakeMermaidErrors(wsmailbox.ReplyID(key))...) {
+		sb.WriteString("warning: " + warning + "\n")
+	}
 	if len(problems) > 0 {
 		fmt.Fprintf(&sb, "applied: %d accepted commands committed; failed commands were not applied.\n", outcome.Accepted)
 	}

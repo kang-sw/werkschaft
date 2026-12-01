@@ -395,6 +395,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil {
 		spawn.apply(&rec)
+		if rec.RootLeadHarness == "" && rec.Parent != nil {
+			rec.RootLeadHarness = r.RootLeadHarness(AgentCaller{Parent: *rec.Parent, Harness: rec.Backend})
+		}
 	}
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {
 		return State{}, fmt.Errorf("minted key gives an invalid reply-id %q", rec.ReplyID)

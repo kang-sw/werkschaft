@@ -4,28 +4,39 @@ name: ws canary
 # ephemeral release branch, or pushing tags manually).
 #
 # - artifact mode: builds ws-mcp-assets (all 6 targets) + werkschaft-tauri-assets
-#   (macOS arm64 + Windows x64) as GitHub Actions workflow artifacts using the
+#   (macOS arm64 + Windows x64 + Linux x64) as GitHub Actions workflow artifacts using the
 #   checkout's runtime core (<core>-canary.0). Defaults to evaluation signing
 #   (WERKSCHAFT_EVALUATION=1) and skips ws-mcp-ci.yml unless run_ci=true.
 #   Production signing in artifact mode is allowed only on refs/heads/develop.
 # - prerelease mode: requires refs/heads/develop, emits a non-blocking
 #   ::warning:: if develop is ahead of the review-watermark frontier, runs
-#   ws-mcp-ci.yml via workflow_call, derives the next patch core X.Y.(Z+1) and
-#   next monotonic vX.Y.(Z+1)-canary.N (N >= 1), applies bump-ws-version.sh
+#   ws-mcp-ci.yml via workflow_call, derives the next patch (default) or minor core and
+#   next monotonic v<core>-canary.N (N >= 1), applies bump-ws-version.sh
 #   ephemerally in build/windows-smoke/package checkouts, and publishes an
 #   atomic draft-then-undraft GitHub prerelease targeting GITHUB_SHA with
-#   production signing.
+#   production signing, then points the moving runtime-canary prerelease (the
+#   `ws-mcp runtime fetch --channel canary` feed) at it.
+# Both modes also build ws-mcp-runtime-assets: the signed ws-mcp-runtime.json
+# (+ .sig) and its darwin-arm64/windows-amd64/linux-amd64 runtime archives.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "artifact: build workflow artifacts only; prerelease: run CI and publish vX.Y.(Z+1)-canary.N from develop"
+        description: "artifact: build workflow artifacts only; prerelease: run CI and publish v<core>-canary.N from develop"
         type: choice
         required: true
         default: "artifact"
         options:
           - "artifact"
           - "prerelease"
+      bump:
+        description: "prerelease core bump: minor builds ephemeral next-minor (0.54.x -> 0.55.0-canary.N), without changing develop/main manifests"
+        type: choice
+        required: false
+        default: "patch"
+        options:
+          - "patch"
+          - "minor"
       run_ci:
         description: "Run ws-mcp CI in artifact mode (prerelease mode always runs CI)"
         type: boolean
@@ -124,6 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANARY_MODE: ${{ inputs.mode }}
+          CANARY_BUMP: ${{ inputs.bump || 'patch' }}
           CANARY_SIGNING: ${{ inputs.signing }}
           CANARY_REF: ${{ github.ref }}
           CANARY_REPO: ${{ github.repository }}
@@ -134,6 +146,7 @@ jobs:
         run: |
           python3 agents-plugin-tool/scripts/resolve-canary-version.py resolve \
             --mode "$CANARY_MODE" \
+            --bump "$CANARY_BUMP" \
             --ref "$CANARY_REF" \
             --signing "$CANARY_SIGNING" \
             --github-repository "$CANARY_REPO" \
@@ -210,9 +223,12 @@ jobs:
       - name: Generate embedded workflow packages
         run: python3 scripts/generate-package-assets.py
 
+      # Embeds the runtime update public key matching the key that signs this
+      # run's ws-mcp-runtime.json (werkschaft-tauri-build.yml).
       - name: Build release assets
         env:
           BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (needs.plan.outputs.eval_signing == 'true' && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (needs.plan.outputs.eval_signing == 'false' && github.ref == 'refs/heads/develop' && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: scripts/build-release-assets.sh "$BUILD_VERSION"
 
       - name: Verify release asset checksums
@@ -270,6 +286,7 @@ jobs:
         shell: pwsh
         env:
           BUILD_VERSION: ${{ needs.plan.outputs.version }}
+          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (needs.plan.outputs.eval_signing == 'true' && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (needs.plan.outputs.eval_signing == 'false' && github.ref == 'refs/heads/develop' && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
           $ErrorActionPreference = "Stop"
           if ($env:BUILD_VERSION -notmatch '^[0-9A-Za-z._+-]+$') {
@@ -284,7 +301,16 @@ jobs:
           if (-not (Test-Path internal/wsdashboard/assets/generated/companion-stage-window.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-stage-window.mjs).Length -eq 0) { throw "frontend build produced no companion-stage-window.mjs" }
           python scripts/generate-package-assets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build -trimpath -ldflags "-s -w -X main.version=$($env:BUILD_VERSION) -X main.sourceCommit=$sourceCommit" -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
+          $ldflags = "-s -w -X main.version=$($env:BUILD_VERSION) -X main.sourceCommit=$sourceCommit"
+          if ($env:WS_RUNTIME_DEFAULT_PUBKEY) {
+            if ($env:WS_RUNTIME_DEFAULT_PUBKEY -notmatch '^[A-Za-z0-9+/=]+$') { throw "WS_RUNTIME_DEFAULT_PUBKEY must be a base64 minisign public key" }
+            $ldflags += " -X github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey=$($env:WS_RUNTIME_DEFAULT_PUBKEY)"
+          }
+          go build -trimpath -ldflags $ldflags -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node desktop/scripts/windows-version-info.cjs dist/ws-mcp-windows-amd64.exe "$($env:BUILD_VERSION)" daemon
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/write-runtime-metadata.py dist/ws-mcp-windows-amd64.exe --version "$($env:BUILD_VERSION)" --source-commit "$sourceCommit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -299,7 +325,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   tauri-desktop:
-    name: Tauri desktop
+    name: Electron desktop
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' }}
     # Required by werkschaft-tauri-build.yml's publish job declaration (skipped on branch refs).
@@ -338,13 +364,19 @@ jobs:
           name: ws-mcp-assets
           path: ${{ runner.temp }}/ws-mcp-assets
 
-      - name: Download Tauri release assets
+      - name: Download Electron release assets
         uses: actions/download-artifact@v5
         with:
           name: werkschaft-tauri-assets
           path: ${{ runner.temp }}/tauri-release
 
-      - name: Verify native checksums and Tauri release feed
+      - name: Download the signed ws-mcp runtime feed
+        uses: actions/download-artifact@v5
+        with:
+          name: ws-mcp-runtime-assets
+          path: ${{ runner.temp }}/runtime-release
+
+      - name: Verify native checksums, legacy shell feed and runtime feed
         env:
           CANARY_VERSION: ${{ needs.plan.outputs.version }}
           WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ vars.WERKSCHAFT_UPDATER_PUBLIC_KEY }}
@@ -353,6 +385,13 @@ jobs:
           node agents-plugin-tool/desktop/scripts/release.cjs --verify \
             --input "$RUNNER_TEMP/tauri-release" \
             --version "$CANARY_VERSION"
+          runtime="$RUNNER_TEMP/runtime-release"
+          node agents-plugin-tool/desktop/scripts/runtime-manifest.cjs verify \
+            --dir "$runtime" --version "$CANARY_VERSION" --channel canary \
+            --archive "darwin-arm64=$runtime/ws-mcp-runtime-darwin-arm64.tar.gz" \
+            --archive "windows-amd64=$runtime/ws-mcp-runtime-windows-amd64.zip" \
+            --archive "linux-amd64=$runtime/ws-mcp-runtime-linux-amd64.tar.gz"
+          (cd "$runtime" && sha256sum -c ws-mcp-runtime-SHA256SUMS)
 
       - name: Publish atomic draft-then-undraft prerelease
         env:
@@ -370,9 +409,9 @@ jobs:
             exit 1
           fi
           shopt -s nullglob
-          files=( "$RUNNER_TEMP/ws-mcp-assets/"* "$RUNNER_TEMP/tauri-release/"* )
-          if [ "${#files[@]}" -lt 20 ]; then
-            echo "::error::Expected at least 20 release assets, found ${#files[@]}."
+          files=( "$RUNNER_TEMP/ws-mcp-assets/"* "$RUNNER_TEMP/tauri-release/"* "$RUNNER_TEMP/runtime-release/"* )
+          if [ "${#files[@]}" -ne 33 ]; then
+            echo "::error::Expected exactly 33 release assets, found ${#files[@]}."
             exit 1
           fi
           published=0
@@ -386,7 +425,7 @@ jobs:
             fi
           }
           trap cleanup EXIT
-          notes="Automated develop canary prerelease ${CANARY_TAG} from ${GITHUB_SHA}."
+          notes="Automated develop canary prerelease ${CANARY_TAG} from ${GITHUB_SHA}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           gh release create "$CANARY_TAG" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
@@ -408,3 +447,24 @@ jobs:
             --prerelease \
             --latest=false
           published=1
+
+      # The canary runtime feed (internal/wsruntimeupdate defaultManifestURLs)
+      # is the moving runtime-canary prerelease; its manifest's archive URLs
+      # point at the canary tag just published. A newer feed is never replaced.
+      - name: Point the runtime-canary feed at this canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANARY_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/runtime-release"
+          current=$(gh release download runtime-canary --repo "$GITHUB_REPOSITORY" --pattern ws-mcp-runtime.json --output - 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)
+          if [[ -n "$current" && "$(printf '%s\n%s\n' "$current" "$CANARY_VERSION" | sort -V | tail -n 1)" != "$CANARY_VERSION" ]]; then
+            echo "::notice::runtime-canary already serves $current, newer than $CANARY_VERSION; left unchanged."
+            exit 0
+          fi
+          gh release view runtime-canary --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create runtime-canary --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --target "$GITHUB_SHA" --title runtime-canary --notes "Moving ws-mcp runtime canary feed; each canary publish replaces its manifest."
+          gh release upload runtime-canary "$runtime/ws-mcp-runtime.json" "$runtime/ws-mcp-runtime.json.sig" \
+            --repo "$GITHUB_REPOSITORY" --clobber

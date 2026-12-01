@@ -1,0 +1,266 @@
+'use strict';
+// main.cjs's decisions as pure functions, so node --test covers them without
+// Electron: window options, web preferences, the ws:init answer, the
+// capability list, who counts as the dashboard, and permissions.rs.
+const navigation = require('./navigation.cjs');
+
+const { Destination } = navigation;
+
+const MAIN_TITLE_CONNECTING = 'Werkschaft — Connecting…';
+const TITLE = 'Werkschaft';
+
+const BASE_FEATURES = Object.freeze([
+  'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
+  'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
+]);
+
+// Developer tools only in development runs (`app.isPackaged === false`) and
+// evaluation builds (`werkschaft.evaluation: true` in the packaged
+// package.json); a packaged production build gets none: no webPreferences
+// devTools, no View menu items, no F12. Anything unclear is production.
+function devToolsAllowed({ isPackaged, evaluation } = {}) {
+  return isPackaged === false || evaluation === true;
+}
+
+// Every shell window renders remote dashboard pages: isolated, sandboxed, no
+// Node, same-origin policy on. The preload is the only bridge. `devTools`
+// comes from devToolsAllowed and defaults off.
+function webPreferences({ preload, spellcheck = true, devTools = false } = {}) {
+  return {
+    preload,
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    nodeIntegrationInSubFrames: false,
+    nodeIntegrationInWorker: false,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    webviewTag: false,
+    navigateOnDragDrop: false,
+    safeDialogs: true,
+    spellcheck: spellcheck !== false,
+    devTools: devTools === true,
+  };
+}
+
+// main.rs build_webview: the main window shows at once with the connecting
+// title; a secondary stays hidden until its page is set (open_secondary).
+// On Windows the main window draws its own title strip (strip.rs) when the
+// window-chrome module is there.
+function windowOptions({ main, platform = process.platform, preload, icon, ownTitleStrip = false, spellcheck, devTools = false } = {}) {
+  const options = {
+    width: 1280,
+    height: 860,
+    minWidth: 760,
+    minHeight: 520,
+    title: main ? MAIN_TITLE_CONNECTING : TITLE,
+    show: Boolean(main),
+    autoHideMenuBar: false,
+    webPreferences: webPreferences({ preload, spellcheck, devTools }),
+  };
+  if (icon && platform !== 'darwin') options.icon = icon;
+  if (main && platform === 'win32' && ownTitleStrip) options.frame = false;
+  return options;
+}
+
+function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false }) {
+  // No configured updater (empty pubkey / unknown bundle): omit update.v1.
+  const features = BASE_FEATURES.filter((f) => update || f !== 'update.v1');
+  if (speech) features.push('speech.v1');
+  if (tray) features.push('tray.v1');
+  return Object.freeze({
+    shell: 'electron',
+    apiVersion,
+    shellVersion: String(shellVersion),
+    features: Object.freeze(features),
+  });
+}
+
+// The pinned dashboard's top frame in the main window: the one page every
+// bridge serves (close::checks_draft + destination == Dashboard).
+function isDashboardFrame({ isMainWindow, isMainFrame, frameUrl, pin }) {
+  if (!isMainWindow || !isMainFrame || !pin) return false;
+  return navigation.destination(frameUrl, pin) === Destination.Dashboard;
+}
+
+/**
+ * The ws:init sendSync answer. The main window's pinned dashboard top frame
+ * gets { origin, caps, update }; a secondary window's dashboard top frame
+ * gets { origin, secondary: true } (notify.rs mark_secondary parity: the page
+ * only learns it is a secondary); everything else gets null.
+ */
+function initAnswer({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pin, caps, update }) {
+  if (!pin || !isMainFrame) return null;
+  if (navigation.destination(frameUrl, pin) !== Destination.Dashboard) return null;
+  const origin = navigation.originOf(pin);
+  if (!origin) return null;
+  if (isMainWindow) {
+    return {
+      origin,
+      caps,
+      update: update ? { channel: update.channel ?? null, phase: update.phase ?? { phase: 'unchecked' } } : null,
+    };
+  }
+  if (isSecondaryWindow) return { origin, secondary: true };
+  return null;
+}
+
+// The update bridge's initial `phase` (updates.rs State::phase): the
+// ShellUpdater's phase() when it has one, else the phase its status carries.
+function updatePhase(updater) {
+  try {
+    if (typeof updater?.phase === 'function') return updater.phase();
+    const status = typeof updater?.status === 'function' ? updater.status() : null;
+    if (status && typeof status.phase === 'object' && status.phase) return status.phase;
+  } catch {}
+  return { phase: 'unchecked' };
+}
+
+// permissions.rs: microphone capture (macOS) and clipboard-read / microphone
+// (Windows) only for the pinned dashboard origin; everything else denied.
+// Electron gives no user-gesture flag on a permission request, so Chromium's
+// own activation requirements stand in for WebView2's `user_initiated`.
+function permissionAllowed({ permission, mediaTypes, requestingUrl, pin }) {
+  if (!pin || navigation.destination(requestingUrl, pin) !== Destination.Dashboard) return false;
+  switch (permission) {
+    case 'media': {
+      const types = Array.isArray(mediaTypes) ? mediaTypes : [];
+      return types.length > 0 && types.every((type) => type === 'audio');
+    }
+    case 'clipboard-read':
+    case 'clipboard-sanitized-write':
+    case 'fullscreen':
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Synchronous permission checks (navigator.permissions.query, clipboard
+// write checks) follow the same table; a media check names one type.
+function permissionCheckAllowed({ permission, mediaType, requestingOrigin, pin }) {
+  if (permission === 'media') {
+    return mediaType === 'audio' && permissionAllowed({ permission, mediaTypes: ['audio'], requestingUrl: requestingOrigin, pin });
+  }
+  return permissionAllowed({ permission, requestingUrl: requestingOrigin, pin });
+}
+
+// shell.rs Notice titles.
+function fallbackTitle(version) {
+  return `Werkschaft — Safe Fallback v${version}`;
+}
+
+function noticeTitle(notice) {
+  if (!notice) return TITLE;
+  if (notice.fallback) return fallbackTitle(notice.fallback.version ?? '');
+  return `Werkschaft — ${notice.reason}`;
+}
+
+function fallbackText(version) {
+  return `Running on Safe Fallback v${version}. The bundled runtime failed to start, so Werkschaft recovered with the last known good version and is checking for a hotfix in the background.`;
+}
+
+// shell.rs local_title.
+function localTitle(page, diagnostics = {}) {
+  if (page === navigation.PYTHON_VIEW) return `Werkschaft — ${diagnostics.reason || 'Python 3 is required'} — Connection → Retry`;
+  if (diagnostics.floor_blocked || diagnostics.floorBlocked) return 'Werkschaft — Recovery (Fallback Blocked)';
+  return 'Werkschaft — Recovery';
+}
+
+const notice = (reason, version) => {
+  const fallback = version == null ? null : { version: String(version) };
+  return { reason, fallback, title: fallback ? fallbackTitle(fallback.version) : `Werkschaft — ${reason}` };
+};
+
+/**
+ * The notice a connect answer carries for the dashboard (shell.rs Notice),
+ * as { reason, fallback: { version } | null, title }; a fallback wins over a
+ * refusal. Reads RuntimeManager's `result.notice` ({ kind, version, text })
+ * or, without one, `result.fallback` ({ lkgVersion }) / `result.refusal`.
+ */
+function connectNotice(result) {
+  if (!result || typeof result !== 'object') return null;
+  const given = result.notice;
+  if (given && typeof given === 'object') {
+    if (given.kind === 'fallback' || given.fallback) {
+      const version = given.version ?? given.fallback?.version ?? '';
+      return notice(given.text || given.reason || fallbackText(version), version);
+    }
+    const reason = given.text || given.reason;
+    return typeof reason === 'string' && reason ? notice(reason, null) : null;
+  }
+  if (result.fallback) {
+    const version = typeof result.fallback === 'object'
+      ? result.fallback.lkgVersion ?? result.fallback.version ?? ''
+      : String(result.fallback);
+    return notice(fallbackText(version), version);
+  }
+  if (typeof result.refusal === 'string' && result.refusal) return notice(result.refusal, null);
+  return null;
+}
+
+// shell.rs show_local: which local page a connect failure shows. Python is
+// required (macOS) => the Python view; everything else => recovery.
+function failurePage(error) {
+  return error && (error.code === 'python-missing' || error.pythonRequired === true)
+    ? navigation.PYTHON_VIEW
+    : navigation.CONNECT_VIEW;
+}
+
+// shell.rs attach: stay on the current page when it is already at the newly
+// pinned origin (a reconnect keeps the session view), else load the URL the
+// runtime returned. A returned URL carrying more than the bare root (a login
+// hand-off) is always loaded, so the login is never skipped.
+function attachTarget(currentUrl, resultUrl) {
+  const result = navigation.parse(resultUrl);
+  if (!result) return String(resultUrl);
+  const bare = result.pathname === '/' && result.search === '' && result.hash === '';
+  if (bare && navigation.destination(currentUrl, result) === Destination.Dashboard) return String(currentUrl);
+  return result.href;
+}
+
+// macos/tray_hide.rs close_step: leave full screen before hiding (hiding a
+// full-screen window leaves its Space black); a repeated close while leaving
+// changes nothing. With a tray, other platforms hide; without one, minimize
+// to the taskbar so the app can always be restored.
+function closeStep({ platform = process.platform, fullScreen = false, pending = false, tray = true } = {}) {
+  if (!tray) return 'minimize';
+  if (platform !== 'darwin') return 'hide';
+  if (pending) return 'wait';
+  if (fullScreen) return 'exit-full-screen';
+  return 'hide';
+}
+
+// Where a main-frame navigation in a shell window may go (navigation.rs
+// on_navigation): 'allow', 'external' (the system browser) or 'block'. The
+// main window may show local pages; a secondary only the dashboard.
+function navigationVerdict({ url, pin, isMainWindow }) {
+  switch (navigation.destination(url, pin)) {
+    case Destination.Dashboard: return 'allow';
+    case Destination.Local: return isMainWindow ? 'allow' : 'block';
+    case Destination.Browser: return 'external';
+    default: return 'block';
+  }
+}
+
+// Whether a failed main-frame load is the dashboard going away (recover)
+// rather than an aborted or superseded navigation (ERR_ABORTED is -3).
+function loadFailureRecovers({ errorCode, isMainFrame, url, pin }) {
+  if (!isMainFrame || errorCode === -3 || errorCode === 0) return false;
+  return navigation.destination(url, pin) === Destination.Dashboard;
+}
+
+// The cookie RuntimeManager asks to set ({ url, name, value, maxAge }) as an
+// Electron cookies.set() detail: host-only, HttpOnly, SameSite=Strict.
+function cookieDetails({ url, name, value, maxAge }, now = Date.now()) {
+  const details = { url, name, value, httpOnly: true, secure: false, sameSite: 'strict', path: '/' };
+  if (Number.isFinite(maxAge) && maxAge > 0) details.expirationDate = Math.floor(now / 1000) + Math.floor(maxAge);
+  return details;
+}
+
+module.exports = {
+  MAIN_TITLE_CONNECTING, TITLE, BASE_FEATURES,
+  devToolsAllowed, webPreferences, windowOptions, buildCaps, isDashboardFrame, initAnswer, updatePhase,
+  permissionAllowed, permissionCheckAllowed, fallbackTitle, noticeTitle, fallbackText, localTitle,
+  connectNotice, failurePage, attachTarget, closeStep, navigationVerdict, loadFailureRecovers, cookieDetails,
+};

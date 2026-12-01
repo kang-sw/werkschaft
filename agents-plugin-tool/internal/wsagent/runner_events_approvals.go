@@ -150,6 +150,10 @@ func (c *conv) dropApproval(id string, quiet bool) bool {
 			}
 			c.checkAction(quiet)
 			c.showApprovals(quiet)
+			if !quiet && !c.replaying && c.turn && len(c.approvals) == 0 && c.actionNeeded == "" && c.harnessState != HarnessWaiting {
+				// Steers held while this permission prompt waited (holdsSteer) can go now.
+				c.signalInbox()
+			}
 			return true
 		}
 	}

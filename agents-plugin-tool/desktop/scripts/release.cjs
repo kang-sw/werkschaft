@@ -4,14 +4,22 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { parseArgs } = require('node:util');
 const { publicKey, verifySignature } = require('./release-signature.cjs');
+const { shellRevision, validShellRevision } = require('./shell-revision.cjs');
 
 const FEED = 'werkschaft-tauri-update.json';
+const CHECKSUMS = 'Werkschaft-SHA256SUMS';
 const MAX_PAYLOAD = 256 * 1024 * 1024; // Matches the native updater download limit.
 const PLATFORMS = {
-  darwin: { arch: 'arm64', assets: { 'darwin-aarch64': 'Werkschaft-darwin-arm64.app.tar.gz' } },
+  darwin: { arch: 'arm64', assets: { 'darwin-aarch64': 'Werkschaft-darwin-arm64.app.tar.gz' },
+    downloads: ['Werkschaft-darwin-arm64.dmg'] },
   win32: { arch: 'x64', assets: { 'windows-x86_64-nsis': 'Werkschaft-win32-x64-setup.exe',
-    'windows-x86_64-msi': 'Werkschaft-win32-x64.msi' } },
+    'windows-x86_64-msi': 'Werkschaft-win32-x64.msi', 'windows-x86_64-portable': 'Werkschaft-win32-x64-portable.zip' } },
+  linux: { arch: 'x64', assets: { 'linux-x86_64-appimage': 'Werkschaft-linux-x64.AppImage' } },
 };
+
+function payloadNames(platform) {
+  return [...Object.values(PLATFORMS[platform].assets), ...(PLATFORMS[platform].downloads || [])];
+}
 
 function parseVersion(value) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-canary\.(\d+))?$/.exec(String(value ?? '').trim());
@@ -53,13 +61,14 @@ function writeJSON(file, value) {
 async function inspectAssets(dir, platform, version, key) {
   const assets = {};
   const entries = {};
-  for (const [target, name] of Object.entries(PLATFORMS[platform].assets)) {
+  for (const name of payloadNames(platform)) {
     const { digest, ...data } = await measure(path.join(dir, name));
     const signature = fs.readFileSync(path.join(dir, `${name}.sig`), 'utf8');
     if (signature.length > 4096) throw new Error(`Updater signature exceeds the feed limit: ${name}`);
     verifySignature(key, signature, digest, version);
     assets[name] = data;
-    entries[target] = { url: `https://github.com/kang-sw/werkschaft/releases/download/v${version}/${name}`,
+    const target = Object.keys(PLATFORMS[platform].assets).find(target => PLATFORMS[platform].assets[target] === name);
+    if (target) entries[target] = { url: `https://github.com/kang-sw/werkschaft/releases/download/v${version}/${name}`,
       signature, ...data };
   }
   return { assets, entries };
@@ -74,14 +83,25 @@ function checkNames(dir, expected) {
 }
 
 function assetFiles(platform) {
-  return Object.values(PLATFORMS[platform].assets).flatMap(name => [name, `${name}.sig`]);
+  return payloadNames(platform).flatMap(name => [name, `${name}.sig`]);
 }
 
-async function writePlatformManifest(dir, platform, version, key) {
+async function checksumText(dir) {
+  const names = Object.keys(PLATFORMS).flatMap(assetFiles).concat(FEED).sort();
+  const lines = [];
+  for (const name of names) {
+    const { sha256 } = await measure(path.join(dir, name));
+    lines.push(`${sha256}  ${name}\n`);
+  }
+  return lines.join('');
+}
+
+async function writePlatformManifest(dir, platform, version, key, revision = shellRevision()) {
   releaseVersion(version);
+  if (!validShellRevision(revision)) throw new Error('Invalid shellRevision');
   checkNames(dir, assetFiles(platform));
   const { assets } = await inspectAssets(dir, platform, version, key);
-  writeJSON(path.join(dir, 'platform.json'), { version, assets });
+  writeJSON(path.join(dir, 'platform.json'), { version, shellRevision: revision, assets });
 }
 
 async function combine(input, output, version, key) {
@@ -96,19 +116,25 @@ async function combine(input, output, version, key) {
     }
     const { feed } = await describeRelease(output, version, key, input);
     writeJSON(path.join(output, FEED), feed);
+    fs.writeFileSync(path.join(output, CHECKSUMS), await checksumText(output), { flag: 'wx' });
   } catch (error) {
     fs.rmSync(output, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function describeRelease(dir, version, key, input) {
-  const feed = { version, platforms: {} };
+async function describeRelease(dir, version, key, input, revision) {
+  const feed = { version, shellRevision: revision, platforms: {} };
   for (const [platform, { arch }] of Object.entries(PLATFORMS)) {
     const { assets, entries } = await inspectAssets(dir, platform, version, key);
     if (input) {
       const manifest = path.join(input, `tauri-${platform}-${arch}`, 'platform.json');
-      if (fs.readFileSync(manifest, 'utf8') !== JSON.stringify({ version, assets }, null, 2) + '\n') {
+      const recordedBytes = fs.readFileSync(manifest, 'utf8');
+      const recorded = JSON.parse(recordedBytes);
+      if (!validShellRevision(recorded.shellRevision)) throw new Error('Invalid platform shellRevision');
+      if (feed.shellRevision === undefined) feed.shellRevision = recorded.shellRevision;
+      if (recorded.shellRevision !== feed.shellRevision) throw new Error('Platform shell revisions differ');
+      if (recordedBytes !== JSON.stringify({ version, shellRevision: feed.shellRevision, assets }, null, 2) + '\n') {
         throw new Error(`Version, asset names or digests differ from ${manifest}`);
       }
     }
@@ -118,13 +144,17 @@ async function describeRelease(dir, version, key, input) {
 }
 
 async function verifyRelease(dir, version, key) {
-  const files = [FEED, ...Object.keys(PLATFORMS).flatMap(platform => assetFiles(platform))];
+  const files = [FEED, CHECKSUMS, ...Object.keys(PLATFORMS).flatMap(platform => assetFiles(platform))];
   releaseVersion(version);
   checkNames(dir, files);
-  const { feed } = await describeRelease(dir, version, key);
-  if (fs.readFileSync(path.join(dir, FEED), 'utf8') !== JSON.stringify(feed, null, 2) + '\n') {
+  const publishedBytes = fs.readFileSync(path.join(dir, FEED), 'utf8');
+  const published = JSON.parse(publishedBytes);
+  if (!validShellRevision(published.shellRevision)) throw new Error('Invalid feed shellRevision');
+  const { feed } = await describeRelease(dir, version, key, null, published.shellRevision);
+  if (publishedBytes !== JSON.stringify(feed, null, 2) + '\n') {
     throw new Error('Combined release feed differs from the payload');
   }
+  if (fs.readFileSync(path.join(dir, CHECKSUMS), 'utf8') !== await checksumText(dir)) throw new Error('Release checksums differ');
 }
 
 async function main() {
@@ -143,4 +173,4 @@ async function main() {
 if (require.main === module) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
-module.exports = { PLATFORMS, releaseVersion, writePlatformManifest, combine, verifyRelease };
+module.exports = { PLATFORMS, CHECKSUMS, payloadNames, releaseVersion, writePlatformManifest, combine, verifyRelease };

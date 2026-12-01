@@ -147,7 +147,8 @@ def build_remote(launcher, scratch: Path) -> Path:
 
     The remote is Linux, so GOOS/GOARCH are this host's. The flags match the
     launcher's own source build (no ldflags): the daemon then reports the
-    same version string a launcher-built daemon does, "0.49.0-dev".
+    same source version as a launcher-built daemon. This command builds only
+    the daemon; Electron app packages use desktop's build:package script.
     """
     name = binary_name(launcher)
     goos, goarch = launcher.host_os(), launcher.host_arch()

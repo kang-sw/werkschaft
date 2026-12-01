@@ -210,8 +210,19 @@ func dashboardCommand(args []string) {
 	} else {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
+	var host *proxyHost
+	parentHarness := func(replyID string) string {
+		if host != nil {
+			if d := host.live.Load(); d != nil && d.Index() != nil {
+				if parent, ok := d.Index().Session(replyID); ok {
+					return parent.Harness
+				}
+			}
+		}
+		return ""
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -243,20 +254,13 @@ func dashboardCommand(args []string) {
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host := &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
-		Pool:   ephemeralPool,
-		Policy: wsagent.ConfigSupervisorPolicy,
-		Stages: mcp.PackagedSupervisorStages,
-		ParentHarness: func(replyID string) string {
-			if d := host.live.Load(); d != nil && d.Index() != nil {
-				if parent, ok := d.Index().Session(replyID); ok {
-					return parent.Harness
-				}
-			}
-			return ""
-		},
+		Pool:          ephemeralPool,
+		Policy:        wsagent.ConfigSupervisorPolicy,
+		Stages:        mcp.PackagedSupervisorStages,
+		ParentHarness: parentHarness,
 	})
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)

@@ -18,6 +18,16 @@ async function until(fn, what, ms = 10000) {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+    await context.addInitScript(() => {
+      const Native = window.WebSocket;
+      window.__terminalSockets = [];
+      window.WebSocket = class extends Native {
+        constructor(url, protocols) {
+          super(url, protocols);
+          if (String(url).includes('/terminals/')) window.__terminalSockets.push(this);
+        }
+      };
+    });
     await context.addCookies([
       { name: 'ws_dashboard_theme', value: 'dark', url: base },
       { name: 'ws_dashboard_lang', value: 'ko', url: base }
@@ -33,7 +43,9 @@ async function until(fn, what, ms = 10000) {
       await until(() => tab.evaluate(theme => document.documentElement.getAttribute('data-theme') === theme, theme), theme + ' shell theme');
       await until(() => page.evaluate(theme => document.documentElement.getAttribute('data-theme') === theme, theme), theme + ' session theme');
     }
-    tab.on('pageerror', e => { errors.push(e.message); console.error('pageerror:', e.message); });
+    function recordError(e) { errors.push(e.message); console.error('pageerror:', e.stack); }
+    tab.on('pageerror', recordError);
+    context.on('page', p => p.on('pageerror', recordError));
     tab.on('request', r => {
       const u = new URL(r.url());
       if (u.pathname === '/s/livesession/terminals' && r.method() === 'POST') termPosts.push(r.postDataJSON());
@@ -192,6 +204,134 @@ async function until(fn, what, ms = 10000) {
     await until(() => page2.evaluate(() => document.querySelectorAll('.bcard[data-kind="terminal"]').length === 0), 'board terminal card closed');
     assert.equal(await page2.evaluate(() => window.wsCanCacheSession()), true);
     assert.equal(termCloses.length, 3);
+
+
+    // Explicit close removes a running terminal from every browser viewer.
+    for (const kind of ['tab', 'card']) {
+      if (kind === 'tab') await page2.locator('#ctabs [data-ctab-add-term]').click();
+      else {
+        await page2.locator('#board-term-slot .tnew').click();
+        await page2.locator('#board-term-slot .tpop .topt').first().click();
+      }
+      const selector = kind === 'tab' ? '#cterm-panes .d-tpane' : '.bcard[data-kind="terminal"]';
+      await page2.locator(selector + ' textarea').waitFor();
+      const peer = await context.newPage();
+      await peer.goto(base + '/s/livesession');
+      const other = await (await peer.locator('iframe.sframe.on').elementHandle()).contentFrame();
+      await other.locator(selector).waitFor({ state: 'attached' });
+      if (kind === 'tab') await other.locator('#ctabs [data-ctab-term]').click();
+      await other.locator(selector + ' textarea').waitFor();
+      await page2.locator(kind === 'tab' ? '#ctabs .d-ctab-close' : selector + ' .bc-close').click();
+      await acceptClose.click();
+      await until(async () => await other.locator(selector).count() === 0 && await page2.locator(selector).count() === 0, kind + ' explicit close removes both viewers');
+      await peer.close();
+    }
+
+    // A disconnected view that misses exit must reconcile away.
+    for (const kind of ['tab', 'card']) {
+      if (kind === 'tab') await page2.locator('#ctabs [data-ctab-add-term]').click();
+      else {
+        await page2.locator('#board-term-slot .tnew').click();
+        await page2.locator('#board-term-slot .tpop .topt').first().click();
+      }
+      const selector = kind === 'tab' ? '#cterm-panes .d-tpane' : '.bcard[data-kind="terminal"]';
+      await page2.locator(selector + ' textarea').waitFor();
+      await page2.evaluate(async () => {
+        const viewer = window.__terminalSockets.at(-1);
+        const controller = new WebSocket(viewer.url);
+        await new Promise((resolve, reject) => { controller.onopen = resolve; controller.onerror = reject; });
+        viewer.close();
+        controller.send(JSON.stringify({ t: 'in', data: 'exit\r' }));
+        await new Promise(resolve => { controller.onclose = resolve; });
+      });
+      await page2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await until(async () => await page2.locator(selector).count() === 0, kind + ' missed exit drops');
+      const opens = wsOpens.length;
+      await new Promise(r => setTimeout(r, 1800));
+      assert.equal(wsOpens.length, opens, kind + ' missing view stops retrying');
+    }
+    // Reaped terminals remain readable until Close, for both placements.
+    for (const kind of ['tab', 'card']) {
+      if (kind === 'tab') await page2.locator('#ctabs [data-ctab-add-term]').click();
+      else {
+        await page2.locator('#board-term-slot .tnew').click();
+        await page2.locator('#board-term-slot .tpop .topt').first().click();
+      }
+      const selector = kind === 'tab' ? '#cterm-panes .d-tpane' : '.bcard[data-kind="terminal"]';
+      const view = page2.locator(selector);
+      const input = view.locator('textarea.xterm-helper-textarea');
+      await input.waitFor(); await input.focus();
+      await input.pressSequentially('echo FINAL-REAP; exit 7', { delay: 5 });
+      await input.press('Enter');
+      await view.locator('.tm-end').waitFor({ state: 'visible' });
+      await until(() => page2.evaluate(async () => (await (await fetch('/s/livesession/terminals')).json()).terminals.length === 0), kind + ' reaped');
+      const opens = wsOpens.length;
+      await page2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await new Promise(r => setTimeout(r, 1800));
+      assert.equal(wsOpens.length, opens, kind + ' does not reconnect after exit');
+      assert.ok((await view.textContent()).includes('FINAL-REAP'));
+      await view.locator('.tm-end button').click();
+      await until(async () => await view.count() === 0, kind + ' closes without confirmation');
+      assert.equal(await page2.locator('dialog.ws-confirm').count(), 0);
+    }
+    // Close synchronously with xterm viewport work still queued. The
+    // constructor timeout and reset frame in 5.5 both call syncScrollArea
+    // after dispose unless the viewer guards them.
+    await page2.evaluate(() => {
+      const Native = window.Terminal;
+      window.Terminal = class extends Native {
+        constructor(options) { super(options); window.__disposalTerm = this; }
+      };
+    });
+    for (const kind of ['tab', 'card']) {
+      if (kind === 'tab') await page2.locator('#ctabs [data-ctab-add-term]').click();
+      else {
+        await page2.locator('#board-term-slot .tnew').click();
+        await page2.locator('#board-term-slot .tpop .topt').first().click();
+      }
+      const selector = kind === 'tab' ? '#cterm-panes .d-tpane' : '.bcard[data-kind="terminal"]';
+      await page2.locator(selector + ' textarea').waitFor();
+      const closePath = await page2.evaluate(() => {
+        const term = window.__disposalTerm, viewport = term._core.viewport;
+        const ws = window.__terminalSockets.at(-1);
+        viewport.syncScrollArea(true);
+        setTimeout(() => viewport.syncScrollArea(), 0);
+        viewport.reset();
+        viewport._refresh();
+        if (viewport._refreshAnimationFrame == null) throw new Error('viewport refresh was not queued');
+        // Use the ordinary server-close handler for both card and tab.
+        ws.onmessage({ data: JSON.stringify({ t: 'closed' }) });
+        if (!term._core._isDisposed) throw new Error('terminal was not disposed');
+        if (viewport._refreshAnimationFrame != null) throw new Error('viewport refresh was not cancelled');
+        return new URL(ws.url).pathname.replace(/\/ws$/, '/close');
+      });
+      await until(async () => await page2.locator(selector).count() === 0, kind + ' disposed with pending callbacks');
+      await page2.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 100)));
+      assert.equal(errors.length, 0, kind + ' pending callbacks produce zero page errors');
+      assert.equal(await page2.evaluate(async path => (await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).ok, closePath), true);
+    }
+    // Reload prunes a retained tab's placement instead of resurrecting it.
+    await page2.locator('#ctabs [data-ctab-add-term]').click();
+    const lastInput = page2.locator('#cterm-panes .d-tpane textarea');
+    await lastInput.waitFor(); await lastInput.focus();
+    await lastInput.pressSequentially('exit'); await lastInput.press('Enter');
+    await page2.locator('#cterm-panes .tm-end').waitFor({ state: 'visible' });
+    await until(() => page2.evaluate(async () => (await (await fetch('/s/livesession/terminals')).json()).terminals.length === 0), 'reload tab reaped');
+    await page2.locator('#board-term-slot .tnew').click();
+    await page2.locator('#board-term-slot .tpop .topt').first().click();
+    const reloadCard = page2.locator('.bcard[data-kind="terminal"]');
+    const cardInput = reloadCard.locator('textarea');
+    await cardInput.waitFor(); await cardInput.focus();
+    await cardInput.pressSequentially('exit'); await cardInput.press('Enter');
+    await reloadCard.locator('.tm-end').waitFor({ state: 'visible' });
+    await until(() => page2.evaluate(async () => (await (await fetch('/s/livesession/terminals')).json()).terminals.length === 0), 'reload card reaped');
+    await tab.reload();
+    const restored = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await restored.locator('#ctabs [data-ctab-add-term]').waitFor();
+    await until(() => restored.evaluate(() => !localStorage.getItem('ws.dashboard.cterm.livesession')), 'stale storage pruned');
+    // Card restoration can finish after the first list request began; its
+    // birth guard leaves pruning to the next reconciliation. Await the UI too.
+    await until(async () => await restored.locator('.d-ctab-term, .bcard[data-kind="terminal"]').count() === 0, 'stale terminal views pruned');
     assert.equal(errors.length, 0, 'unexpected pageerrors: ' + errors.join('; '));
   } finally {
     await browser.close();

@@ -118,6 +118,7 @@
   }
 
   function normalizeAvatar(THREE, vrm, renderer) {
+    normalizeDockedVrmMaterials(THREE, vrm.scene, renderer);
     const { scene } = vrm;
     scene.scale?.setScalar?.(1);
     scene.updateMatrixWorld(true);
@@ -657,14 +658,34 @@
     "roughnessMap", "metalnessMap"
   ]);
 
-  // One-time load normalization for the docked rail companion stage:
-  // 1. Hide MToon back-face outline sub-materials (isOutline) so Three.js
-  //    projectObject skips their draw calls cleanly (avoids sub-pixel dot/speckle
-  //    collapse in the ~200-240px rail slot while preserving deepDispose).
-  // 2. Enable hardware MSAA alphaToCoverage on alpha-cutout (MASK) materials.
-  // 3. Normalize 2D textures once (anisotropy <= 4, WebGL2 linear mipmap minFilter).
+  // MToon screen extrusion is factor * viewportHeight / 2 at a silhouette.
+  // Size against the docked 280 CSS px height, retaining authored ratios until
+  // the 1.1..1.5 device-pixel safety clamp. Studio scales proportionally.
+  const normalizedOutlines = new WeakSet();
+  function normalizeOutline(mat) {
+    if (!mat.isOutline || mat.outlineWidthMode === "none" || normalizedOutlines.has(mat)) return false;
+    normalizedOutlines.add(mat);
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const ratio = Number.isFinite(mat.outlineWidthFactor) ? mat.outlineWidthFactor / 0.0008 : 1;
+    mat.outlineWidthFactor = clamp(1.5 * ratio, 1.1, 1.5) / (140 * dpr);
+    // The MToon setter itself increments material.version (needsUpdate).
+    if (mat.outlineWidthMode !== "screenCoordinates") mat.outlineWidthMode = "screenCoordinates";
+    mat.outlineLightingMixFactor = Math.max(0.8, mat.outlineLightingMixFactor || 0);
+    // Shader multiplies outlineColor by mix(white, lit surface, lightingMix):
+    // black remains black at every mix value. Lift only near-black channels.
+    const color = mat.outlineColorFactor;
+    if (color) {
+      color.r = Math.max(color.r, 0.04);
+      color.g = Math.max(color.g, 0.03);
+      color.b = Math.max(color.b, 0.025);
+    }
+    mat.visible = true;
+    return true;
+  }
+
+  // One-time material/texture normalization; no per-frame allocations or I/O.
   function normalizeDockedVrmMaterials(THREE, root, renderer) {
-    const stats = { outlinesHidden: 0, alphaToCoverageEnabled: 0, texturesNormalized: 0 };
+    const stats = { outlinesNormalized: 0, alphaToCoverageEnabled: 0, texturesNormalized: 0 };
     if (!root || typeof root.traverse !== "function") return stats;
     const caps = renderer?.capabilities || null;
     const isWebGL2 = !!caps?.isWebGL2;
@@ -678,10 +699,7 @@
       if (!mat || seenMats.has(mat)) return;
       seenMats.add(mat);
       if (mat.isOutline) {
-        if (mat.visible !== false) {
-          mat.visible = false;
-          stats.outlinesHidden++;
-        }
+        if (normalizeOutline(mat)) stats.outlinesNormalized++;
         return;
       }
       if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {

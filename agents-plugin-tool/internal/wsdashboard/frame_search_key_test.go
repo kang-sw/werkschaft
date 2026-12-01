@@ -26,7 +26,7 @@ func TestSearchKeyFromDocFrame(t *testing.T) {
 	if search == "" {
 		t.Fatal("dashboard.js holds no tkSearch")
 	}
-	runNode(t, "search key from a doc frame", `(function () {
+	runNode(t, "search key from a doc frame", boardFrameClientDependencies+`(function () {
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 var opens = 0, tkApi = { openSearch: function () { opens++; } };

@@ -1,0 +1,148 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const path = require('node:path');
+const launch = require('../electron/daemon-launch.cjs');
+const { autoClock, fakeChild } = require('./runtime-harness.cjs');
+
+const realTimers = { setTimeout, clearTimeout };
+
+// Real child processes (the node binary) and real timers: stdin, stderr and
+// exit handling as the native starter would see them.
+test('runStarter writes the identity to stdin and keeps the stderr tail', async () => {
+  let spawned = 0;
+  const result = await launch.runStarter({
+    spawn: childProcess.spawn, binary: process.execPath, cwd: process.cwd(), env: process.env, timers: realTimers,
+    args: ['-e', 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stderr.write("got:"+s);process.exit(0)})'],
+    input: JSON.stringify({ pid: 1 }), onSpawned: () => { spawned++; },
+  });
+  assert.equal(spawned, 1);
+  assert.deepEqual({ ...result, stderr: result.stderr.toString() }, { spawned: true, started: true, exitCode: 0, stderr: 'got:{"pid":1}' });
+});
+
+test('runStarter reports a failing starter as spawned but not started', async () => {
+  const result = await launch.runStarter({
+    spawn: childProcess.spawn, binary: process.execPath, cwd: process.cwd(), env: process.env, timers: realTimers,
+    args: ['-e', 'process.stderr.write("x".repeat(40000)+"END");process.exit(3)'], input: 'null',
+  });
+  assert.equal(result.spawned, true);
+  assert.equal(result.started, false);
+  assert.equal(result.exitCode, 3);
+  assert.equal(result.stderr.length, 16 * 1024);
+  assert.ok(result.stderr.toString().endsWith('END'));
+});
+
+test('runStarter kills a starter that outlives its timeout', async () => {
+  const result = await launch.runStarter({
+    spawn: childProcess.spawn, binary: process.execPath, cwd: process.cwd(), env: process.env, timers: realTimers,
+    args: ['-e', 'setInterval(()=>{},1000)'], input: 'null', timeoutMs: 150,
+  });
+  assert.equal(result.spawned, true);
+  assert.equal(result.started, false);
+  assert.equal(result.exitCode, null);
+});
+
+test('runStarter: a refused spawn is an empty launch', async () => {
+  const clock = autoClock();
+  let spawned = false;
+  const thrown = await launch.runStarter({ spawn: () => { throw new Error('EACCES'); }, binary: 'x', args: [], timers: clock.timers, onSpawned: () => { spawned = true; } });
+  assert.deepEqual(thrown, launch.emptyLaunch());
+  const missing = await launch.runStarter({ spawn: childProcess.spawn, binary: '/nonexistent/ws-mcp', args: [], cwd: process.cwd(), env: {}, timers: clock.timers, onSpawned: () => { spawned = true; } });
+  assert.equal(missing.spawned, false);
+  assert.equal(spawned, false);
+});
+
+function recorder(behaviours) {
+  const calls = [];
+  const spawn = (binary, args, options) => {
+    const behave = behaviours[Math.min(calls.length, behaviours.length - 1)];
+    calls.push({ binary, args, options });
+    return fakeChild(binary, args, options, ctx => { calls[calls.length - 1].input = ctx.input; return behave(ctx); }, 100 + calls.length);
+  };
+  return { spawn, calls };
+}
+
+const candidate = {
+  root: '/stage/daemon-AbC123', binary: '/stage/daemon-AbC123/ws-mcp',
+  configManifests: ['/stage/daemon-AbC123/config-manifest.json', '/stage/daemon-AbC123/dashboard-config-manifest.json'],
+};
+
+test('launchCandidate: the daemon-start command line and environment', async () => {
+  const clock = autoClock();
+  const { spawn, calls } = recorder([() => ({ code: 0 })]);
+  const env = { PATH: '/bin', WS_HOSTED_SESSION: '1', WS_HOSTED_SESSION_KEY: 'k', WS_HOSTED_SESSION_ROW: 'r', WS_MCP_HARNESS_PID: '9',
+    WS_MCP_PROJECT_ROOT: '/p', WS_MCP_DASHBOARD_DEV_SOURCE: 'x', WS_RSRC_DEV_CHECKOUT: 'y' };
+  let spawnedCount = 0;
+  const identity = { pid: 1, port: 2, started_at: 's', token_sha256: 't', version: '0.50.0' };
+  const result = await launch.launchCandidate({ candidate, cache: '/cache', identity, replace: true, platform: 'darwin', env, spawn,
+    timers: clock.timers, now: clock.now, onSpawned: () => spawnedCount++ });
+  assert.equal(result.started, true);
+  assert.equal(spawnedCount, 1);
+  const call = calls[0];
+  assert.equal(call.binary, candidate.binary);
+  assert.deepEqual(call.args, ['daemon-start', '--desktop-start', '--start-wait', '45s', '--replace']);
+  assert.equal(call.options.cwd, candidate.root);
+  assert.equal(call.options.windowsHide, true);
+  assert.deepEqual(call.options.stdio, ['pipe', 'ignore', 'pipe']);
+  assert.deepEqual(call.options.env, {
+    PATH: '/bin', WS_CACHE_HOME: '/cache', WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'), WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
+    WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'), WS_MCP_RUNTIME_BINARY: candidate.binary,
+    WS_MCP_RUNTIME_DIR: candidate.root, CLAUDE_PLUGIN_ROOT: candidate.root, WS_MCP_DAEMON_JOB_LIFETIME: '0',
+  });
+  assert.equal(call.input, JSON.stringify(identity));
+});
+
+test('launchCandidate: a plain start sends null and no --replace', async () => {
+  const clock = autoClock();
+  const { spawn, calls } = recorder([() => ({ code: 0 })]);
+  await launch.launchCandidate({ candidate, cache: '/c', identity: null, replace: true, platform: 'darwin', env: {}, spawn, timers: clock.timers });
+  assert.deepEqual(calls[0].args, ['daemon-start', '--desktop-start', '--start-wait', '45s']);
+  assert.equal(calls[0].input, 'null');
+});
+
+test('launchCandidate on Windows: independent lifetime, then the breakaway retry', async () => {
+  const clock = autoClock();
+  const logs = [];
+  const { spawn, calls } = recorder([
+    () => ({ code: 5, stderr: 'starting\r\nWS_DAEMON_BREAKAWAY_DENIED=5\r\n' }),
+    () => ({ code: 0 }),
+  ]);
+  const env = { Path: 'C:\\bin', ws_hosted_session_key: 'scrubbed case-insensitively' };
+  const result = await launch.launchCandidate({ candidate, cache: 'C:\\c', platform: 'win32', env, spawn, timers: clock.timers, log: m => logs.push(m) });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].args.slice(-1), ['--require-independent-lifetime']);
+  assert.equal(calls[0].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '0');
+  assert.equal(calls[1].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '1');
+  assert.equal('ws_hosted_session_key' in calls[0].options.env, false);
+  assert.equal(result.started, true);
+  assert.equal(result.spawned, true);
+  assert.match(logs[0], /WS_DAEMON_BREAKAWAY_DENIED=5/);
+});
+
+test('breakawayDenied matches only the exact line', () => {
+  assert.equal(launch.breakawayDenied(Buffer.from('a\nWS_DAEMON_BREAKAWAY_DENIED=5\n')), true);
+  assert.equal(launch.breakawayDenied(Buffer.from('WS_DAEMON_BREAKAWAY_DENIED=5\r\n')), true);
+  assert.equal(launch.breakawayDenied(Buffer.from('x WS_DAEMON_BREAKAWAY_DENIED=5')), false);
+  assert.equal(launch.breakawayDenied(Buffer.from('WS_DAEMON_BREAKAWAY_DENIED=50')), false);
+  assert.equal(launch.breakawayDenied(null), false);
+});
+
+test('a non-Windows breakaway line is not retried', async () => {
+  const clock = autoClock();
+  const { spawn, calls } = recorder([() => ({ code: 5, stderr: 'WS_DAEMON_BREAKAWAY_DENIED=5\n' })]);
+  const result = await launch.launchCandidate({ candidate, cache: '/c', platform: 'darwin', env: {}, spawn, timers: clock.timers });
+  assert.equal(calls.length, 1);
+  assert.equal(result.started, false);
+  assert.equal(result.exitCode, 5);
+});
+
+test('tailCollector keeps the last bytes only', () => {
+  const tail = launch.tailCollector(4);
+  for (const chunk of ['ab', 'cdef', 'gh', 'ijklmnop']) tail.push(chunk);
+  assert.equal(tail.value().toString(), 'mnop');
+});
+
+test('starter timeout covers Go handoff and child start budgets', () => {
+  assert.equal(require('../electron/daemon-launch.cjs').STARTER_TIMEOUT_MS, 140000);
+});

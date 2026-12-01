@@ -207,6 +207,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if !durable {
 		spec.Env = environ()
 	}
+	if attach {
+		for _, steer := range rec.Steered {
+			spec.RecoveredSteers = append(spec.RecoveredSteers, steer.Text)
+		}
+	}
 	c.mcpStale = false
 	dashboardControlEffective := rec.DashboardControlAccess
 	if attach {
@@ -371,10 +376,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.compactNote = leadStartStateMarker + c.compactNote
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
+	c.steerSeq, c.steerAnswers = 0, 0
 	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
+		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {
 			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective

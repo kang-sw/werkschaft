@@ -28,6 +28,10 @@ const recordSchemaVersion = 1
 // needs after a daemon restart. Field names are an on-disk format. The file
 // is private to the user (it holds the ws session key).
 type Record struct {
+	// RootLeadHarness preserves the session tree's root harness even after
+	// an intermediate parent expires. Additive top-level recovery state (T0).
+	RootLeadHarness string `json:"root_lead_harness,omitempty"`
+
 	SchemaVersion int    `json:"schema_version"`
 	ReplyID       string `json:"reply_id"`
 	Profile       string `json:"profile"`
@@ -409,6 +413,11 @@ type QueuedInput struct {
 	User bool `json:"user,omitempty"`
 	// After is the send coverage before this input's drain.
 	After uint64 `json:"after,omitempty"`
+	// InboxClaims names the wsinbox runner-claims entries staged for a
+	// confirmed steer that was requeued before acceptance. They move to
+	// drained/ only once the next idle turn sends this input. An older binary
+	// ignores it (T0).
+	InboxClaims []string `json:"inbox_claims,omitempty"`
 }
 
 // workDir is the directory the conversation's process runs in.

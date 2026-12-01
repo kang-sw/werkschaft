@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -59,7 +60,8 @@ import (
 //	{"t":"exit","seq":n,"exit_code":n,"signal":n} the shell ended
 //	{"t":"gap","from":a,"to":b}   the records a..b-1 left the holder's ring
 //	                              before this page read them
-//	{"t":"closed"}                the terminal is gone; the daemon closes
+//	{"t":"closed","reaped":true}  holder reaped after exit; retain the open view
+//	{"t":"closed"}                explicit close or lost terminal; dismiss the view
 //	{"t":"ping"}                  idle frame; the page answers {"t":"pong"}
 //
 // Records arrive in sequence order without holes, except across a gap. The
@@ -492,6 +494,9 @@ func (d *Daemon) serveTerminal(w http.ResponseWriter, r *http.Request, t *termin
 				for _, frame := range frames {
 					if send(string(frame)) != nil {
 						break write
+					}
+					if bytes.HasPrefix(frame, []byte(`{"t":"exit"`)) {
+						t.wroteExit(v)
 					}
 				}
 				if last {

@@ -293,12 +293,23 @@
       return nodes.find(function (n) { var r = read(n); return r.top <= line && r.bottom > line; }) ||
         nodes.find(function (n) { return read(n).top > line; }) || null;
     }
+    function boardOwner(scroller) {
+      var b = win.WsBoardScroll;
+      return b && b.owns(scroller) ? b : null;
+    }
     function owner(scroller) {
+      var b = boardOwner(scroller);
+      if (b) {
+        var previous = owners.get(scroller);
+        if (previous && previous.adopt) previous.adopt();
+        return b;
+      }
       var o = owners.get(scroller);
       if (o) return o;
       var main = scroller === docScroller(), target = main ? win : scroller;
       o = { state: 'idle', until: 0, wrote: scroller.scrollTop, transaction: null };
       owners.set(scroller, o);
+      scroller.wbViewOwner = o;
       scroller.wbScrollOwner = true;
       var anchorStyle = (main ? doc.documentElement : scroller).style, oldAnchor = anchorStyle.overflowAnchor;
       anchorStyle.overflowAnchor = 'none';
@@ -329,19 +340,30 @@
       target.addEventListener('scroll', scrolled, { passive: true });
       // Card/topic bodies are transient scrollers. Retiring their viewport
       // subscriptions must also release the window handler that retains them.
-      o.off = function () {
+      o.off = function (adopting) {
+        if (o.dead) return;
+        o.dead = true;
         owners.delete(scroller);
         var s = sessions.get(scroller);
-        if (s && s.cancel) s.cancel();
+        if (s) { if (adopting && s.retire) s.retire(); else if (s.cancel) s.cancel(); }
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
         ['wheel', 'touchstart', 'touchmove', 'pointerdown'].forEach(function (type) { target.removeEventListener(type, intent, true); });
         target.removeEventListener('scroll', scrolled);
         win.removeEventListener('keydown', keyIntent, true);
-        delete scroller.wbScrollOwner;
-        anchorStyle.overflowAnchor = oldAnchor;
+        if (scroller.wbViewOwner === o) delete scroller.wbViewOwner;
+        if (!adopting) {
+          delete scroller.wbScrollOwner;
+          anchorStyle.overflowAnchor = oldAnchor;
+        }
+      };
+      o.adopt = function () {
+        var s = sessions.get(scroller);
+        if (s && s.follow && boardOwner(scroller)) boardOwner(scroller).adoptCancel();
+        o.off(true);
       };
       o.ready = function () {
+        if (o.dead) return false;
         if (o.state === 'user-scrolling' && clock() >= o.until) o.state = 'idle';
         return o.state === 'idle';
       };
@@ -360,13 +382,15 @@
       return scroller.id === 'bcol' && anchor && anchor.pinning && anchor.pinning();
     }
     function pin(ref) {
-      var scroller = scrollerOf(ref), o = owner(scroller), top = layoutTop(ref, scroller);
+      var scroller = scrollerOf(ref), b = boardOwner(scroller);
+      if (b) return b.pin(ref);
+      var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
       if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
       p.apply = function () {
         if (p.done) return;
         if (!ref.isConnected || boardPinning(scroller)) { p.end(); return; }
-        var delta = layoutTop(ref, scroller) - top;
+        var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - top;
         if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
         o.wrote = scroller.scrollTop;
       };
@@ -395,6 +419,9 @@
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);
       var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, end: function () {} };
+      if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect,
+        typeof opt.offset === "number" ? node : null,
+        typeof opt.offset === "number" ? opt.offset + scrollerTop(scroller) : undefined);
       if (opt.capture === false) return inspect;
       if (boardPinning(scroller)) return inspect;
       // The free canvas lays every card out from the anchor card's own place,
@@ -421,7 +448,7 @@
         var ref = typeof opt.offset === 'number' ? node : !free ? reading(scroller) : scope && reading(scroller, scope);
         var id = ref && ref.id, topic = ref && ref.closest('.topic'), name = topic && topic.getAttribute('data-topic');
         var key = ref && ref.getAttribute('data-doc-key');
-        var offset = ref && (typeof opt.offset === 'number' ? opt.offset + scrollerTop(scroller) : layoutTop(ref, scroller));
+        var offset = ref && (typeof opt.offset === 'number' ? opt.offset : layoutTop(ref, scroller) - scrollerTop(scroller));
         t = o.transaction = { depth: 0, done: false };
         t.cancel = function () { t.done = true; o.transaction = null; sessions.delete(scroller); };
         t.apply = function () {
@@ -435,7 +462,7 @@
             });
           }
           if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return;
-          var delta = layoutTop(ref, scroller) - offset;
+          var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - offset;
           if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
           o.wrote = scroller.scrollTop;
           if (opt.onEnd) opt.onEnd('settled');
@@ -465,7 +492,7 @@
       return Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + r.top - desired));
     }
     function jump(node, opt) {
-      var scroller = scrollerOf(node), s = sessions.get(scroller);
+      var scroller = opt && opt.scroller || scrollerOf(node), s = sessions.get(scroller);
       var anchor = win.WsBoardAnchor;
       if (opt && opt.centerVisible && scroller.id === 'bcol' && anchor && anchor.land && anchor.free()) {
         var clearance = typeof opt.clearance === 'function' ? opt.clearance() : opt.clearance || 0;
@@ -481,6 +508,19 @@
           if (s && s.cancel) s.cancel();
           return keep(node, { scroller: scroller, capture: false });
         }
+      }
+      var b = boardOwner(scroller);
+      if (b) {
+        opt = opt || {};
+        if (opt.prepare) opt.prepare();
+        var r = node.getBoundingClientRect(), edge = scrollerTop(scroller);
+        var offset = typeof opt.readingOffset === "number" ? viewport(scroller).top + 1 - edge + opt.readingOffset :
+          typeof opt.offset === "number" ? opt.offset : opt.block === "start" ? 0 : (scroller.clientHeight - r.height) / 2;
+        var destination = typeof opt.top === "number" ? opt.top : opt.centerVisible ?
+          centeredTop(scroller, r, scroller.getBoundingClientRect(), typeof opt.clearance === "function" ? opt.clearance() : opt.clearance || 0) :
+          scroller.scrollTop + r.top - edge - offset;
+        b.jump(destination, { behavior: opt.behavior === 'smooth' && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : opt.behavior, knownTop: scroller.scrollTop, max: scroller.scrollHeight - scroller.clientHeight, onEnd: opt.onEnd });
+        return keep(node, { scroller: scroller, capture: false });
       }
       if (opt && opt.prepare && s) {
         if (s.cancel) s.cancel(); else s.handle.end();
@@ -514,6 +554,13 @@
         o.wrote = scroller.scrollTop;
         s.ends.forEach(function (fn) { fn(reason); });
       }
+      s.retire = function () {
+        if (s.done) return;
+        s.done = true;
+        if (s.follow) s.follow.off();
+        if (s.ro) s.ro.disconnect();
+        sessions.delete(scroller);
+      };
       s.cancel = function () { end('user'); };
       s.jump = function (node, opt) {
         if (s.follow) s.follow.off();
@@ -584,7 +631,7 @@
         }
         function land(behavior) {
           if (opt.centerVisible || typeof opt.top === 'number' || typeof opt.offset === 'number' || typeof opt.readingOffset === 'number') scroller.scrollTo({ top: measure(), behavior: behavior });
-          else node.scrollIntoView({ block: block, behavior: behavior });
+          else scroller.scrollTo({ top: measure(), behavior: behavior });
           o.wrote = scroller.scrollTop;
         }
         s.follow = { align: align, off: off };
@@ -607,7 +654,7 @@
     // own(scrollers) creates the scroll owners together (each one writes
     // overflow-anchor), so a capture's reads that follow share one layout.
     function own(list) { list.forEach(owner); }
-    function keeping(scroller) { var s = sessions.get(scroller); return s ? s.handle : null; }
+    function keeping(scroller) { var b = boardOwner(scroller); if (b) return b.keeping(); var s = sessions.get(scroller); return s ? s.handle : null; }
     // snapshot() is a read-only exposure view for one synchronous pass with
     // no DOM write inside it: each scroller's viewport and each ancestor's
     // scroller are measured once. Per-node keep(capture:false).visible
@@ -648,5 +695,5 @@
       }
       return { scroller: scroller, visible: visible, rendered: cachedRendered };
     }
-    return { watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own };
+    return { watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
   }

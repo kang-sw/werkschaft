@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "channel": "stable",
+  "version": "0.55.1",
+  "mcp_protocol": "2025-03-26",
+  "min_shell_api": 1,
+  "published_at": "2026-11-29T00:00:00Z",
+  "platforms": {
+    "darwin-arm64": {
+      "url": "http://127.0.0.1/feed/ws-mcp-runtime-darwin-arm64.tar.gz",
+      "sha256": "55541359e013b02b4588e2895590422c24a801e70f9403f23d78156932c832eb",
+      "size": 16919,
+      "format": "tar.gz"
+    },
+    "windows-amd64": {
+      "url": "http://127.0.0.1/feed/ws-mcp-runtime-windows-amd64.zip",
+      "sha256": "a9ec998556aaa8c2f99e0a0b5987054a5991517a436347e195c57e3cbf451345",
+      "size": 3093,
+      "format": "zip"
+    }
+  }
+}

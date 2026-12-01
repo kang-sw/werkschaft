@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -29,10 +30,11 @@ type dashboardTierView struct {
 	Bare []dashboardTierBare `json:"bare,omitempty"`
 	// Harness is the caller harness the traces resolve for: the slot a node
 	// with no pointer of its own falls through to.
-	Harness   string   `json:"harness"`
-	Harnesses []string `json:"harnesses"`
-	Sizes     []string `json:"sizes"`
-	MaxHops   int      `json:"max_hops"`
+	LeadHarness string   `json:"lead_harness"`
+	Harness     string   `json:"harness"`
+	Harnesses   []string `json:"harnesses"`
+	Sizes       []string `json:"sizes"`
+	MaxHops     int      `json:"max_hops"`
 	// Routing is the value the view describes: the stored overrides, or the
 	// draft as parsed (canonical) when it parses.
 	Routing wsconfig.TierRouting `json:"routing"`
@@ -169,6 +171,11 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 // in global scope. A project view also carries Bare, the four bare sizes'
 // pointers and resolutions.
 func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
+	return dashboardTierRoutingScopedViewForLead(rsrc, opts, scope, draft, harness, "", available, registries...)
+}
+
+// dashboardTierRoutingScopedViewForLead also simulates a distinct root harness.
+func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
 	if scope != wsconfig.ScopeProject {
 		scope = wsconfig.ScopeGlobal
 	}
@@ -189,7 +196,10 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 			harness = shown[0]
 		}
 	}
-	view := dashboardTierView{Scope: scope, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	if leadHarness == "" {
+		leadHarness = harness
+	}
+	view := dashboardTierView{LeadHarness: leadHarness, Scope: scope, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
 	type availability struct {
 		why   string
 		known bool
@@ -311,12 +321,18 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 			}
 			edge := dashboardTierEdge{Selector: selector, Target: target}
 			edge.Kind, edge.To, edge.Size = tierTargetShape(target)
+			if edge.Kind == "@caller" {
+				edge.To = harness
+			}
+			if edge.Kind == "@lead" {
+				edge.To = leadHarness
+			}
 			_, bundle := bundles[edge.To]
-			if edge.Kind != "harness" && bundle {
+			if (edge.Kind == "node" || edge.Kind == "bundle") && bundle {
 				edge.Kind = "bundle"
 			}
 			edge.Dangling = scope == wsconfig.ScopeProject && !view.Inherits && globalErr == nil &&
-				edge.Kind != "harness" && !knownNodes[edge.To] && !bundle
+				(edge.Kind == "node" || edge.Kind == "bundle") && !knownNodes[edge.To] && !bundle
 			if edge.Kind == "node" || edge.Kind == "bundle" {
 				inbound[edge.To] = append(inbound[edge.To], info.Name+" "+selector)
 			}
@@ -332,7 +348,7 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 		}
 		view.Nodes[i].Depth = tierNodeDepth(view.Nodes, index, i, map[int]bool{}, depths)
 		for _, size := range wsconfig.TierSizes {
-			view.Nodes[i].Routes = append(view.Nodes[i].Routes, dashboardTierResolve(graph, resolver, view.Nodes[i].Name+":"+size, size, harness, check, unknown))
+			view.Nodes[i].Routes = append(view.Nodes[i].Routes, dashboardTierResolve(graph, resolver, view.Nodes[i].Name+":"+size, size, harness, check, unknown, leadHarness))
 		}
 	}
 	makeBundle := func(g *wsconfig.TierGraph, name string, bundle wsconfig.TierBundle, legacyProject bool) dashboardTierBundle {
@@ -341,10 +357,10 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 		if bundle.Slots != nil {
 			b.Mode = "multi"
 		} else {
-			b.Route = dashboardTierResolve(g, resolver, name, "", harness, check, unknown)
+			b.Route = dashboardTierResolve(g, resolver, name, "", harness, check, unknown, leadHarness)
 		}
 		for _, size := range wsconfig.TierSizes {
-			b.Routes = append(b.Routes, dashboardTierResolve(g, resolver, name+":"+size, size, harness, check, unknown))
+			b.Routes = append(b.Routes, dashboardTierResolve(g, resolver, name+":"+size, size, harness, check, unknown, leadHarness))
 		}
 		return b
 	}
@@ -399,9 +415,9 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 			if row.Effective != "" && globalErr == nil {
 				kind, name, _ := tierTargetShape(row.Effective)
 				_, bundle := bundles[name]
-				row.Dangling = kind != "harness" && !bundle && !knownNodes[name]
+				row.Dangling = (kind == "node" || kind == "bundle") && !bundle && !knownNodes[name]
 			}
-			row.Route = dashboardTierResolve(graph, resolver, size, size, harness, check, unknown)
+			row.Route = dashboardTierResolve(graph, resolver, size, size, harness, check, unknown, leadHarness)
 			view.Bare = append(view.Bare, row)
 		}
 	}
@@ -411,6 +427,10 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 // tierTargetShape classifies a pointer target the way wsconfig parses it:
 // <node>:<size|*>, <harness>.<size|*>, or a bundle name.
 func tierTargetShape(target string) (kind, to, size string) {
+	if len(target) > 0 && target[0] == '@' {
+		name, size, _ := strings.Cut(target, ".")
+		return name, name, size
+	}
 	for i := 0; i < len(target); i++ {
 		switch target[i] {
 		case ':':
@@ -460,9 +480,9 @@ func tierNodeDepth(nodes []dashboardTierNode, index map[string]int, i int, seen 
 // the terminal harness cannot launch now, which agent.spawn checks before
 // the harness's tier slot. A harness check cannot answer yet keeps its
 // binding and carries unknown's note.
-func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, token, size, harness string, check func(string) (string, bool), unknown func(string) string) dashboardTierRoute {
+func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, token, size, harness string, check func(string) (string, bool), unknown func(string) string, leadHarnesses ...string) dashboardTierRoute {
 	route := dashboardTierRoute{Token: token, Size: size}
-	res, err := graph.Resolve(token, harness)
+	res, err := graph.Resolve(token, harness, leadHarnesses...)
 	if err != nil {
 		route.Error = err.Error()
 		return route
