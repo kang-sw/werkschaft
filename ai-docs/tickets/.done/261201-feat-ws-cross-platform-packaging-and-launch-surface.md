@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1f8838e994131482
 sage-review-completeness-reviewed: 1f8838e994131482
+completed: 2026-12-02
 ---
 
 # Cross-Platform Desktop Packaging, Runtime Updater Split and GUI App OSS Launch
@@ -235,6 +236,45 @@ runtime/daemon/session/ticket data per `(48)=a`. Run desktop npm test,
 relevant Go runtime-update tests and GOOS=windows go vet ./... from
 agents-plugin-tool.
 
+### Result (8d3831ec9) - 2026-12-02
+
+- Implemented in 3e813fd8a, integrated through 8d3831ec9: deterministic
+  16-character shellRevision over sorted shell inputs, including pinned
+  Electron/lock/native speech and optional salt, with release-version stamps
+  normalized and bundled runtime/build outputs excluded. Packaged metadata and
+  feeds carry the additive revision; legacy version/platform/signature fields
+  remain intact and shellVersion is omitted.
+- Eligible equal-revision updates discard cached shell stages and select the
+  exact signed runtime tag/channel through RuntimeManager. Missing revisions
+  retain legacy shell selection; differing revisions retain bundle dispatch.
+  Stable-return preserves incumbent lifecycle refusal and retryable pending
+  state. API/target refusal cannot report a false successful apply.
+- Compatibility reconfirmed by independent source/history review: T0 against
+  v0.54.2:agents-plugin-tool/desktop/src/updates/feed.rs:64-87,323 and current
+  desktop/electron/update-feed.cjs:31-37,333-335. The authorized existing T3
+  min_shell_api boundary remains in internal/wsruntimeupdate/manifest.go:55-76,
+  fetch.go:194-203 and desktop/electron/runtime-manager.cjs:391-443. No shared
+  store schema changed; canonical manifest authority remains 0.54.1, with
+  release stamping reserved for /lead-ship.
+- Verification: focused updater suite 154/154; final integrated desktop npm
+  test 555 passed, zero failures, two expected skips (557 total). Signed
+  ShellUpdater/RuntimeManager integration exercised two successive tags, two
+  runtime archive downloads, zero shell payload GETs and both applies, using
+  real signed generators/verifiers with the native subprocess boundary
+  injected. Signature/checksum, legacy selection, LKG/quarantine/rollback,
+  dismissed pending and shell-API refusal regressions passed.
+- Native Go verification from agents-plugin-tool passed with WS_MCP_NAMESPACE
+  unset: go test -count=1 ./internal/wsruntimeupdate; go test -count=1
+  ./cmd/ws-mcp -run 'Test(RuntimeFetch|HostedRuntimeUsageListsFetch)'; and
+  GOOS=windows go vet ./... (no diagnostics). Full command outputs were read
+  by the verification delegate.
+- Performance: equality checks perform zero filesystem operations; startup
+  package-config reads decreased from two to one. The Phase 1 source-hash
+  measurement fixture at 3e813fd8a performed 86 source reads, 12 existence
+  checks and seven directory reads, without writes. Native Windows/Linux
+  runtime execution was unavailable; Phase 2 records the authorized host
+  substitution and acceptance limits.
+
 ### Phase 2: Package and update all supported desktop formats
 
 Depends on Phase 1. Extend desktop/scripts/package.cjs, package-app.cjs,
@@ -266,6 +306,63 @@ all three OSes (Windows x64, macOS arm64, Linux x64) through the CI workflow
 matrix plus workflow syntax and artifact-name/matrix checks before closing
 Phase 2.
 
+### Result (8d3831ec9) - 2026-12-02
+
+- Landed portable/AppImage update handoffs and state/capability handling in
+  4824484f7; packagers, PE metadata, CI, smoke and release contracts in
+  ed28a1569 and 186d4c2aa. The shared NSIS/MSI source tree stays markerless;
+  portable ZIP has one Werkschaft/ tree and its own portable marker. Detached
+  bounded helpers preserve selected data, retain recovery copies and roll
+  back failed swaps. AppImage updates use the actual APPIMAGE path.
+- Existing adjacent portable-data activates self-contained state only for
+  portable installs; explicit WS_CACHE_HOME retains precedence. Linux XDG
+  state is supported, unavailable speech/tray capabilities degrade cleanly,
+  and closing without a tray minimizes the accessible window. ZIP extraction
+  validates bounds/CRC, file types, traversal and Windows path collisions.
+- Every tag builds six desktop payloads (legacy app.tar.gz/setup.exe/MSI plus
+  DMG/portable ZIP/AppImage), six signatures, legacy feed and
+  Werkschaft-SHA256SUMS: 14 files. DMG is download-only; five updater platform
+  keys preserve the three legacy identities. Three independent runtime
+  archives plus manifest/signature/checksums total six runtime files; canary
+  inventory is 33 assets. Three native OS CI legs perform package, integrity
+  and launch checks. resolve-canary-version.py remains untouched.
+- Windows VERSIONINFO is stamped before daemon metadata hashing and on the
+  Electron build copy; all non-version resources are retained. resedit 3.1.1
+  is pinned as a build dependency. Generic runtime metadata writing remains
+  unchanged. Authorized on-contact test corrections were isolated in
+  6ddc711d4 (inherited dynamic wsflow version assertion) and 2d9f4d42f
+  (signing fixture omitted the newly required DMG).
+- Verification: helper/state/capability suites 205 passed with one native
+  Windows skip; packaging/revision/runtime suite 60/60, affected release/smoke
+  7/7 and Mac fixtures 10/10. Python version tests 22/22, desktop Python
+  checks 5/5 and 3/3, go test -count=1 ./internal/wsrsrc, four packaging
+  workflow YAML parses, bash syntax and diff checks passed. Final full npm
+  and Go/vet results are recorded in Phase 1; all outputs were fully read.
+- Actual macOS ARM64 evaluation build used fresh bundled ws-mcp, native speech
+  and Electron 45.3.2. Signed app.tar.gz and DMG built successfully; DMG
+  checksum, mount, bundle/codesign checks and detach passed. Real mounted-DMG
+  smoke passed all nine checks, including speech.v1, frozen capabilities,
+  legacy profile/cache sentinels, genuine/tampered signatures, process cleanup
+  and volume detachment. Standalone archive verification covered 863 entries
+  and both payload signatures/digests. Source and actual Mac/Windows manifests
+  agreed on shellRevision eca4901ee5fff87a.
+- Actual Windows Go/Electron PE copies were stamped and inspected on macOS,
+  with metadata generated after stamping. All 50 non-version Electron
+  resources were byte-identical, original inputs stayed unchanged, and the
+  181,767,161-byte portable ZIP passed production extraction, layout, marker,
+  VERSIONINFO and bundled-daemon checks. Supporting helper fixtures measured
+  13 portable filesystem calls and four AppImage calls; these are type-5
+  staging artifacts, with no interactive polling or Windows AV timing claim.
+- Evidence: /tmp/ws-packaging-261201/leaf2b-integration-186d4c2aa contains
+  complete logs, verification scripts and native artifacts. Office Windows
+  was offline and this host was macOS ARM64: live Windows installer/locked-file
+  handoffs and historical-version manual upgrades, Linux AppImage build/launch,
+  native CI execution and trusted platform signing were not performed. Real
+  PE inputs had no certificate table, so stripping a real Authenticode
+  certificate was not exercised. Authorized macOS cross-checks and tested CI
+  contracts substitute for those native-only steps; no live acceptance is
+  claimed.
+
 ### Phase 3: Publish the GUI desktop onboarding and OSS hygiene
 
 Depends on Phase 2's artifact contract. Refresh repository-root README.md,
@@ -283,3 +380,50 @@ release data and confirm no stale version is reintroduced. Review README
 onboarding, policy links and OSS templates; inspect the rendered page on
 desktop/mobile widths and all supported OS selections. Validate no primary
 onboarding routes to Claude plugin, install.sh or manual CLI installation.
+
+### Result (8d3831ec9) - 2026-12-02
+
+- Implemented in 8d3831ec9: GUI-only primary onboarding across the three OS
+  selectors, Windows setup primary with portable/MSI secondary, macOS DMG and
+  Linux AppImage. README retains plugin/CLI functionality below desktop
+  onboarding. Generator and frontend consume one Latest snapshot, without
+  per-asset older-release fallback or stale v0.53.2 hardcoding; static no-JS
+  content points to GitHub Latest instead of duplicating versioned URLs.
+- Regenerated observed Latest v0.54.2, published 2026-12-01T13:11:31Z, using
+  real asset names/sizes/API digests. That release has setup/MSI but no DMG,
+  portable ZIP, AppImage or Werkschaft-SHA256SUMS. Missing choices are disabled
+  until published; no future URLs/hashes or CLI/updater primary substitutes
+  were fabricated. Native SHA256SUMS is never presented as desktop coverage.
+- Added explicit Code Signing Policy and SignPath Foundation requirements
+  links, truthful pending/unsigned Windows and unnotarized macOS disclosures,
+  checksum guidance, CONTRIBUTING.md, issue forms and a PR template. Platform
+  signing and Minisign updater integrity are distinct. Documentation received
+  the ws:lead-audit-doc prose audit without changing established policy.
+- Verification: node --test scripts/test-werkschaft-release-data.mjs passed
+  9/9; regeneration from the observed release and --offline preservation
+  passed. PLAYWRIGHT_MODULE=/tmp/ice-pw/node_modules/playwright/index.mjs
+  node scripts/verify-werkschaft-site.mjs passed 26 rendered states: actual
+  partial and future-complete release fixtures, 1440/390 widths, English and
+  Korean, all OS selections, plus missing-data/no-JS. No console errors or
+  page overflow occurred. Thirteen JS syntax checks, four YAML parses,
+  HTML nesting/unique IDs, added CSS parsing, document links and diff checks
+  passed. Live setup/MSI links returned HTTP 200; official SignPath terms
+  were inspected. Full outputs were read by the implementation delegate.
+- Visual inspection: parent inspected actual-desktop-en-win.png,
+  actual-mobile-en-mac.png, actual-mobile-ko-lin.png, complete-fixture desktop
+  and mobile Windows captures, and both full front pages under
+  /tmp/ws-packaging-261201/site-verification. Labels, hierarchy, disabled
+  choices and mobile wrapping were readable. results.json and 28 PNGs retain
+  evidence. No approved visual reference was linked, so comparison is n/a.
+- Independent code-review-lite by a fresh read-only reviewer covered
+  a57c865d5..8d3831ec9 (seven commits, 83 files): clean, no Critical,
+  Important or Minor findings. The complete artifact was read at
+  /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/590fce3a-01-findings.md.
+  The reviewer independently checked source/tests/history; its read-only
+  execution policy prevented rerunning suites. Existing passing verification
+  was reused only while covered inputs remained unchanged.
+- Remaining release-time limits: new GUI formats/checksum asset are absent
+  from the currently published Latest release, native Windows/Linux and
+  Actions/Pages execution remain unperformed as recorded above, and platform
+  signing approval is unconfirmed. No release stamping, deployment, merge or
+  push was performed; the implementation branch is retained for the lead.
