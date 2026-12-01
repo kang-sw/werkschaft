@@ -403,6 +403,9 @@ type Daemon struct {
 	companionPuppeteerTier atomic.Pointer[func() (CompanionPuppeteerTier, error)]
 	// companionBrainStates broadcasts companion-brain-state transitions to rail streams.
 	companionBrainStates companionBrainStateHub
+	// companionBrainUnread counts the Brain's unread normal replies in RAM
+	// and broadcasts companion-brain-unread (companion_brain_unread.go).
+	companionBrainUnread companionBrainUnreadHub
 	// director is the companion agent director (companion_director.go).
 	director      companionDirector
 	agents        AgentHost

@@ -318,6 +318,7 @@ func (d *Daemon) directorActive() bool {
 // whether anything beyond updatedAt moved.
 func (d *Daemon) directorObserveSnapshot(replyID string, snap *wslive.Snapshot, changed bool) {
 	if brainID := d.CompanionBrainReplyID(); brainID != "" && replyID == brainID {
+		d.seedBrainUnread(replyID)
 		d.directorObserveBrainSnapshot(replyID, snap, changed)
 		return
 	}
@@ -368,6 +369,7 @@ func (d *Daemon) directorObserveSnapshot(replyID string, snap *wslive.Snapshot, 
 // directorObserveRing runs on a hosted session's ring append.
 func (d *Daemon) directorObserveRing(replyID string) {
 	if brainID := d.CompanionBrainReplyID(); brainID != "" && replyID == brainID {
+		d.observeBrainUnread(replyID, false)
 		d.directorObserveBrainRing(replyID)
 		return
 	}

@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "スマホが振動中…",
   "js.companion.messenger.typing.phone": "スマホを確認中…",
   "js.companion.messenger.typing.work": "ノートPCで作業中…",
+  "js.companion.messenger.unread_pop": "未読のコンパニオンメッセージ {0}件",
   "js.companion.pack_failed": "パックを読み込めませんでした。",
   "js.companion.persona": "ペルソナ",
   "js.companion.persona_none": "このパックにはペルソナがありません。",

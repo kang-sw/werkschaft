@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "手機震動中…",
   "js.companion.messenger.typing.phone": "正在查看手機…",
   "js.companion.messenger.typing.work": "正在筆電上處理…",
+  "js.companion.messenger.unread_pop": "{0} 則未讀夥伴訊息",
   "js.companion.pack_failed": "資源包載入失敗。",
   "js.companion.persona": "人設",
   "js.companion.persona_none": "此套件沒有人設。",

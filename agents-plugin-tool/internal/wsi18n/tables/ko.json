@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "스마트폰 알림 울리는 중…",
   "js.companion.messenger.typing.phone": "한 손으로 폰 확인 중…",
   "js.companion.messenger.typing.work": "노트북으로 작업 처리 중…",
+  "js.companion.messenger.unread_pop": "안 읽은 컴패니언 메시지 {0}건",
   "js.companion.pack_failed": "팩을 불러오지 못했습니다.",
   "js.companion.persona": "페르소나",
   "js.companion.persona_none": "이 팩에는 페르소나가 없습니다.",

@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "Smartphone buzzing…",
   "js.companion.messenger.typing.phone": "Checking smartphone…",
   "js.companion.messenger.typing.work": "Working on laptop…",
+  "js.companion.messenger.unread_pop": "{0} unread companion messages",
   "js.companion.pack_failed": "Pack failed to load.",
   "js.companion.persona": "Persona",
   "js.companion.persona_none": "This pack has no persona.",

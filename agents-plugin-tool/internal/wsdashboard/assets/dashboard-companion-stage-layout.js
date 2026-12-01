@@ -7,6 +7,11 @@
 
   const { clamp } = C;
   const { RAIL_MIN_WIDTH, VRM_SPLITTER_TRIM_PX, tOr } = C.stageInternals;
+  // Unread pop footprint (Option C: 26px tall pill, wider for "9+").
+  const UNREAD_POP_W = 40, UNREAD_POP_WIDE_W = 46, UNREAD_POP_H = 26;
+  const UNREAD_POP_GAP = 9, UNREAD_POP_INSET = 4;
+  // Bottom band holding the 22px gear and resize grip at 4px insets.
+  const UNREAD_POP_FOOTER = 30;
 
   function resizeControl(grip, options, currentSize, changed, limits = {}) {
     const key = limits.key || "ws.companion.vrmHeight";
@@ -212,12 +217,51 @@
     }
 
     function syncLaptopHit(boundsOverride) {
+      syncLaptopHitBox(boundsOverride);
+      syncUnreadPop();
+    }
+
+    // The unread pop rides right of the laptop hit-zone (Option C mockup: 9px
+    // gap, tail aimed at the lid's upper half). It never overlaps that zone:
+    // when the right side is too narrow it lifts above the laptop instead, and
+    // its top stays clear of the bottom gear/grip band.
+    function syncUnreadPop() {
+      const pop = S.unreadPop;
+      if (!pop) return;
+      const box = S.lastLaptopHitBox;
+      const st = S.lastUnreadPopStyle;
+      const hide = () => { if (!st.hidden) { pop.hidden = true; st.hidden = true; } };
+      if (!box || !(S.unreadCount > 0) || S.hit.hidden) return hide();
+      const hitW = S.laptopHitArea.w, hitH = S.laptopHitArea.h;
+      const w = S.unreadCount > 9 ? UNREAD_POP_WIDE_W : UNREAD_POP_W;
+      const maxTop = Math.max(UNREAD_POP_INSET, hitH - UNREAD_POP_H - UNREAD_POP_FOOTER);
+      let side = "right";
+      let left = box.x + box.width + UNREAD_POP_GAP;
+      let top = clamp(box.y + Math.round(box.height * 0.42) - Math.round(UNREAD_POP_H / 2), UNREAD_POP_INSET, maxTop);
+      if (left + w > hitW - UNREAD_POP_INSET) {
+        side = "top";
+        left = clamp(box.x + box.width - w, UNREAD_POP_INSET, Math.max(UNREAD_POP_INSET, hitW - w - UNREAD_POP_INSET));
+        top = box.y - UNREAD_POP_H - 6;
+        // No room above either: hide rather than cover the laptop trigger;
+        // the next layout pass re-places it once the slot grows.
+        if (top < UNREAD_POP_INSET) return hide();
+      }
+      const lStr = Math.round(left) + "px", tStr = Math.round(top) + "px";
+      if (st.left !== lStr) { pop.style.left = lStr; st.left = lStr; }
+      if (st.top !== tStr) { pop.style.top = tStr; st.top = tStr; }
+      if (st.side !== side) { pop.dataset.side = side; st.side = side; }
+      if (st.hidden) { pop.hidden = false; st.hidden = false; }
+    }
+
+    function syncLaptopHitBox(boundsOverride) {
       if (S.hit.hidden || !deps.isVrm() || !S.vrmRailVisible || activeVrmRenderMode() === "roam") {
         applyLaptopHitStyle(true, 0, 0, 0, 0, "");
         return;
       }
       const hitW = Math.max(0, Math.round(S.bodyBox.width > 0 ? S.bodyBox.width : Math.max(0, Math.round(S.size) - VRM_SPLITTER_TRIM_PX)));
       const hitH = Math.max(0, Math.round(S.bodyBox.height > 0 ? S.bodyBox.height : S.vrmHeight));
+      S.laptopHitArea.w = hitW;
+      S.laptopHitArea.h = hitH;
       if (hitW < 24 || hitH < 24) {
         applyLaptopHitStyle(true, 0, 0, 0, 0, "");
         return;
@@ -803,7 +847,7 @@
           getChatButton() { return isDockedVrm() ? S.character : S.narrowBtn; },
           isToggleTarget(target, event) {
             // Each trigger toggles on its own click; pointerdown must not close first.
-            if (target && [S.character, S.laptopHit, S.narrowBtn].some(el => el && (el === target || el.contains?.(target)))) return true;
+            if (target && [S.character, S.laptopHit, S.unreadPop, S.narrowBtn].some(el => el && (el === target || el.contains?.(target)))) return true;
             const x = event?.clientX, y = event?.clientY;
             if (!isDockedVrm() || !isRailBehind(target) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
             // A silhouette press still targeting a rail row (stale hover, touch).
@@ -818,6 +862,9 @@
             S.entry?.setOpen?.(isOpen);
             S.laptopHit?.setAttribute("aria-expanded", flag);
             S.laptopHit?.setAttribute("aria-pressed", flag);
+            S.unreadPop?.setAttribute("aria-expanded", flag);
+            // Any open path (laptop, body, Shift+Space, pop) reads the Brain replies.
+            if (isOpen) deps.signals.markBrainRead?.();
             if (deps.isVrm() && S.vrmRailVisible) {
               deps.markVrmActivity();
               deps.schedule();
@@ -841,6 +888,7 @@
       setOverlayVisible,
       activeVrmRenderMode,
       syncLaptopHit,
+      syncUnreadPop,
       abortVrmBreakout,
       resetSize,
       setHitArea,

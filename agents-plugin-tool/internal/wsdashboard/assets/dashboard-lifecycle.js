@@ -90,6 +90,9 @@
       if (shCompanion) window.WsCompanion?.reflex?.onBrainState?.(detail);
       if (detail.kind === "handoff") window.WsCompanionMessenger?.onBrainChanged?.(detail);
     });
+    doc.addEventListener("ws-companion-brain-unread", function (event) {
+      if (shCompanion && typeof shCompanion.brainUnread === "function") shCompanion.brainUnread(event.detail);
+    });
     shCompanionConfigure(window.wsCompanionConfig);
     if (window.wsCompanionPhoneState) {
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(window.wsCompanionPhoneState);

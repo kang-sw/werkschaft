@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "Смартфон вибрирует…",
   "js.companion.messenger.typing.phone": "Проверка смартфона…",
   "js.companion.messenger.typing.work": "Работа за ноутбуком…",
+  "js.companion.messenger.unread_pop": "Непрочитанных сообщений компаньона: {0}",
   "js.companion.pack_failed": "Не удалось загрузить пакет.",
   "js.companion.persona": "Персона",
   "js.companion.persona_none": "У этого пакета нет персоны.",

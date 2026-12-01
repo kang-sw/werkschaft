@@ -157,7 +157,14 @@
     };
   }
 
+  // The unread pop's count text (1..9, then 9+) and its arrival-pulse span:
+  // two 1.5s ring cycles.
+  function unreadText(n) { return n > 9 ? "9+" : (n > 0 ? String(n) : ""); }
+  const UNREAD_ARRIVE_MS = 3100;
+
   function create(S, deps) {
+    let unreadKnown = false, arriveTimer = 0, readInFlight = false, readAgain = false;
+
     function setMood(mood) {
       if (!C.record(mood)) return null;
       S.latestMood = mood;
@@ -252,19 +259,111 @@
       S.knockTimers.add(tid);
     }
 
-    function updateUnreadBadge(count) {
-      const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-      const text = n > 9 ? "9+" : (n > 0 ? String(n) : "");
+    // syncUnread shows one count on the laptop-side pop (docked body) and the
+    // fallback narrow entry. A daemon whose rail stream sends
+    // companion-brain-unread owns the count; an older daemon never sends it,
+    // so its legacy phone unreadClient stands in.
+    function syncUnread() {
+      const raw = S.brainUnread ? S.brainUnread.unread : (S.latestPhoneSnap?.unreadClient || 0);
+      const n = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
+      const prev = S.unreadCount;
+      S.unreadCount = n;
+      const text = unreadText(n);
       const flag = n > 0 ? "1" : "0";
-      // The docked stage-corner pill and the fallback narrow entry share one count.
-      S.unreadBadge.hidden = n <= 0;
-      S.unreadBadge.textContent = text;
       S.character.dataset.unread = flag;
       if (S.narrowBadge) {
         S.narrowBadge.hidden = n <= 0;
         S.narrowBadge.textContent = text;
       }
       if (S.narrowBtn) S.narrowBtn.dataset.unread = flag;
+      if (n > 0 && n !== prev && S.unreadPop) {
+        const tip = tOr("js.companion.messenger.unread_pop", "{0} unread companion messages").replace("{0}", String(n));
+        S.unreadPopNum.textContent = text;
+        S.unreadPopTip.textContent = tip;
+        S.unreadPop.setAttribute("aria-label", tip + " (" + tOr("js.companion.messenger.body_open", "Open messenger") + ")");
+        if (n > prev && unreadKnown) unreadArrive();
+      }
+      unreadKnown = true;
+      deps.syncUnreadPop?.();
+    }
+
+    // A rise in the count replays the two-cycle arrival pulse (CSS skips it
+    // under prefers-reduced-motion). The class drops once the ring is done, so
+    // the pop re-showing after a hide (roam, a resize) does not pulse again.
+    function unreadArrive() {
+      const pop = S.unreadPop;
+      pop.classList.remove("is-arriving");
+      void pop.offsetWidth;
+      pop.classList.add("is-arriving");
+      if (arriveTimer) { clearTimeout(arriveTimer); S.knockTimers.delete(arriveTimer); }
+      const tid = setTimeout(() => {
+        S.knockTimers.delete(tid);
+        if (arriveTimer === tid) arriveTimer = 0;
+        pop.classList.remove("is-arriving");
+      }, UNREAD_ARRIVE_MS);
+      arriveTimer = tid;
+      S.knockTimers.add(tid);
+    }
+
+    function readingNow() {
+      return !!window.WsCompanionMessenger?.isOpen?.() && (S.doc?.visibilityState || "visible") === "visible";
+    }
+
+    // brainUnread applies a companion-brain-unread payload (rail event or
+    // mark-read answer). Within one daemon epoch a lower seq is stale. A reply
+    // landing while the owner has the messenger open on a visible page is read
+    // at once, so the pop never flashes over the conversation being read.
+    function brainUnread(payload) {
+      if (!C.record(payload)) return;
+      const prev = S.brainUnread, epoch = typeof payload.epoch === "string" ? payload.epoch : "";
+      const seq = Number(payload.seq) || 0;
+      if (prev && prev.epoch === epoch && seq < prev.seq) return;
+      const unread = Number(payload.unread);
+      S.brainUnread = {
+        epoch,
+        seq,
+        replyId: typeof payload.replyId === "string" ? payload.replyId : "",
+        unread: Number.isFinite(unread) ? Math.max(0, Math.floor(unread)) : 0
+      };
+      syncUnread();
+      if (S.brainUnread.unread > 0 && readingNow()) markBrainRead();
+    }
+
+    // markBrainRead zeroes the daemon's in-RAM Brain count. The pop hides at
+    // once; the answer (and the rail event every tab gets) carries the truth.
+    // A refused, missing (older daemon) or failed route changes nothing more.
+    function markBrainRead() {
+      const st = S.brainUnread;
+      if (!st || st.unread <= 0) return;
+      if (readInFlight) { readAgain = true; return; }
+      const f = typeof fetch === "function" ? fetch : null;
+      if (!f) return;
+      readInFlight = true;
+      S.brainUnread = { ...st, unread: 0 };
+      syncUnread();
+      Promise.resolve()
+        .then(() => f("/api/companion/brain/read", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ replyId: st.replyId })
+        }))
+        .then(res => (res && res.ok ? res.json() : null))
+        .then(data => { if (data) brainUnread(data); })
+        .catch(() => { /* best effort */ })
+        .finally(() => {
+          readInFlight = false;
+          if (readAgain) {
+            readAgain = false;
+            if (readingNow()) markBrainRead();
+          }
+        });
+    }
+
+    if (typeof S.doc?.addEventListener === "function") {
+      S.doc.addEventListener("visibilitychange", () => {
+        if (readingNow()) markBrainRead();
+      }, S.options);
     }
 
     function phoneState(snap) {
@@ -275,7 +374,7 @@
       S.latestPhoneSnap = snap;
       if (snap.state === "phone_active") phoneWake();
       if (C.record(snap.mood)) S.latestMood = snap.mood;
-      updateUnreadBadge(snap.unreadClient || 0);
+      syncUnread();
       if (S.rig?.setPhoneState && !C.reflex?.suppressPhoneSnapshot?.(snap)) {
         S.rig.setPhoneState(snap);
       } else if (!S.rig && S.pendingPhoneGesture) {
@@ -628,7 +727,9 @@
       replayPhoneToRig,
       knockBody,
       phoneWake,
-      updateUnreadBadge,
+      syncUnread,
+      brainUnread,
+      markBrainRead,
       phoneState,
       command,
       reset,

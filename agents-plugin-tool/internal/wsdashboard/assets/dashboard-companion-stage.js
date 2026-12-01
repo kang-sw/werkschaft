@@ -30,6 +30,47 @@
     return svg;
   }
 
+  // The unread pop: a tonal speech bubble whose left tail points at the laptop
+  // lid, a chat-bubble glyph, and the count. Hidden until unread > 0; layout
+  // places it right of the projected laptop and signals fills the count.
+  function unreadPopButton(doc) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svgEl = (viewBox, cls) => {
+      const svg = doc.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", viewBox);
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("class", cls);
+      return svg;
+    };
+    const el = (tag, attrs) => {
+      const node = doc.createElementNS(ns, tag);
+      for (const [name, value] of attrs) node.setAttribute(name, value);
+      return node;
+    };
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "ws-companion-unread-pop";
+    button.hidden = true;
+    button.setAttribute("aria-controls", "companion-messenger");
+    const tail = svgEl("0 0 7 9", "ws-companion-unread-pop-tail");
+    tail.append(el("path", [["d", "M7 0 L1.2 4.1 C0.4 4.7 0.6 5.8 1.6 6.1 L7 8.5 Z"]]));
+    const icon = svgEl("0 0 24 24", "ws-companion-unread-pop-icon");
+    icon.append(el("path", [["d", "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"],
+      ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]));
+    for (const cx of ["9.5", "12.5", "15.5"]) icon.append(el("circle", [["cx", cx], ["cy", "11.5"], ["r", "1"], ["fill", "currentColor"]]));
+    const num = doc.createElement("span");
+    num.className = "ws-companion-unread-pop-num";
+    const tip = doc.createElement("span");
+    tip.className = "ws-companion-unread-pop-tip";
+    tip.setAttribute("aria-hidden", "true");
+    const tipText = doc.createElement("span");
+    const kbd = doc.createElement("kbd");
+    kbd.textContent = "Shift+Space";
+    tip.append(tipText, kbd);
+    button.append(tail, icon, num, tip);
+    return { button, num, tipText };
+  }
+
   function createStageDom(doc, options, handlers) {
     const node = doc.createElement("div");
     node.className = "ws-companion";
@@ -78,12 +119,11 @@
       gear.hidden = true;
     }
     const openLabel = tOr("js.companion.messenger.open", "Open companion messenger");
-    // The docked body is the messenger trigger, so its unread count rides the
-    // stage's bottom-left corner as a passive pill (clicks pass through).
-    const unreadBadge = doc.createElement("span");
-    unreadBadge.className = "ws-companion-unread";
-    unreadBadge.hidden = true;
-    unreadBadge.setAttribute("aria-live", "polite");
+    const { button: unreadPop, num: unreadPopNum, tipText: unreadPopTip } = unreadPopButton(doc);
+    unreadPop.addEventListener("click", event => {
+      event.stopPropagation();
+      handlers.onUnreadPopClick(unreadPop);
+    }, options);
     const laptopHit = doc.createElement("button");
     laptopHit.type = "button";
     laptopHit.className = "ws-companion-laptop-hit";
@@ -100,14 +140,14 @@
     const knockFxLayer = doc.createElement("div");
     knockFxLayer.className = "ws-companion-knock-fx";
     knockFxLayer.setAttribute("aria-hidden", "true");
-    hit.append(character, laptopHit, knockFxLayer);
+    hit.append(character, laptopHit, unreadPop, knockFxLayer);
     hit.hidden = true;
     const dock = doc.createElement("div");
     dock.className = "ws-companion-dock";
     dock.hidden = true;
-    // The gear holds the slot's bottom-left corner; the badge rides beside it,
-    // so an unread count never shifts the gear.
-    dock.append(gear, unreadBadge);
+    // The gear holds the slot's bottom-left corner. The unread count is the
+    // laptop-side pop (unreadPop), not a second pill here.
+    dock.append(gear);
     grip.hidden = true;
     const menu = doc.createElement("div");
     menu.className = "ws-companion-menu";
@@ -115,7 +155,7 @@
     menu.hidden = true;
     node.append(stageOverlay, hit, dock, grip, menu);
     doc.body.append(node);
-    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadBadge, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
   }
 
   function mount(config, mute, openSettings, onEntryPlace) {
@@ -136,6 +176,16 @@
         controls.close();
         markVrmActivity();
         window.WsCompanionMessenger?.toggle?.(laptopHit);
+        schedule();
+      },
+      // The pop only opens (never closes) the messenger; opening marks the
+      // Brain read through onOpenChange, and an already open one reads here.
+      onUnreadPopClick() {
+        controls.close();
+        markVrmActivity();
+        const messenger = window.WsCompanionMessenger;
+        if (!messenger?.isOpen?.()) messenger?.open?.();
+        signals.markBrainRead();
         schedule();
       }
     });
@@ -237,6 +287,12 @@
       companionHover: false,
       lastLaptopHitBox: null,
       lastLaptopHitStyle: { hidden: true, left: "", top: "", width: "", height: "", source: "" },
+      laptopHitArea: { w: 0, h: 0 },
+      lastUnreadPopStyle: { hidden: true, left: "", top: "", side: "" },
+      // The pop's count: the daemon's Brain unread once its rail stream sent
+      // companion-brain-unread (brainUnread), else the legacy unreadClient.
+      unreadCount: 0,
+      brainUnread: null,
       latestPhoneSnap: null,
       latestMood: null,
       // Phone gesture received while no rig was mounted; replayed after the
@@ -329,7 +385,8 @@
       requestPack,
       schedule,
       abortVrmBreakout(reason) { return layoutCtrl.abortVrmBreakout(reason); },
-      invalidated() { layoutCtrl.invalidated(); }
+      invalidated() { layoutCtrl.invalidated(); },
+      syncUnreadPop() { layoutCtrl?.syncUnreadPop(); }
     });
     S.quipCtrl = C.quip?.create?.(dom.node, doc, signals.clearDialogue) || null;
     layoutCtrl = C.stageLayout.create(S, {
@@ -689,6 +746,7 @@
       trackFrame: layoutCtrl.trackFrame,
       command: signals.command,
       phoneState: signals.phoneState,
+      brainUnread: signals.brainUnread,
       setMood: signals.setMood,
       closeMenu: controls.close,
       packsChanged,
@@ -747,6 +805,8 @@
           hitBox: { x: S.bodyBox.x, y: S.bodyBox.y, width: S.bodyBox.width, height: S.bodyBox.height },
           laptopHitBox: S.lastLaptopHitBox ? { ...S.lastLaptopHitBox } : null,
           unreadClient: S.latestPhoneSnap?.unreadClient || 0,
+          unread: S.unreadCount,
+          unreadPopBox: S.lastUnreadPopStyle.hidden ? null : { left: S.lastUnreadPopStyle.left, top: S.lastUnreadPopStyle.top, side: S.lastUnreadPopStyle.side },
           messengerOpen: !!window.WsCompanionMessenger?.isOpen?.(),
           vrm: S.rig?.debugState?.() || null,
           projectedBounds: isVrm() ? (S.rig?.getCharacterBounds?.() || null) : null,
@@ -781,6 +841,8 @@
         C.focus?.show("", "");
       }
     };
+    // The rail stream's opening companion-brain-unread may predate this mount.
+    if (window.wsCompanionBrainUnread) signals.brainUnread(window.wsCompanionBrainUnread);
     mountedStage = api;
     return api;
   }

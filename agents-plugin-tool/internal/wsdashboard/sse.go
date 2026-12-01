@@ -727,6 +727,20 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			}
 		}
+		var brainUnreadWake <-chan struct{}
+		var brainUnreadSeq uint64
+		sendBrainUnread := func(initial bool) bool {
+			seq, payload, wake := d.companionBrainUnread.current()
+			brainUnreadWake = wake
+			if !initial && seq == brainUnreadSeq {
+				return true
+			}
+			brainUnreadSeq = seq
+			return sink.event(companionBrainUnreadEvent, payload) == nil && sink.flush() == nil
+		}
+		if src.key.kind == regionRail && !sendBrainUnread(true) {
+			return
+		}
 		send := func(pr pageRender, at uint64) bool {
 			d.broker.follow(sub, pr.deps, at)
 			if pr.err != nil {
@@ -858,6 +872,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-brainStateWake:
 				if !sendBrainState() {
+					return
+				}
+				continue
+			case <-brainUnreadWake:
+				if !sendBrainUnread(false) {
 					return
 				}
 				continue
