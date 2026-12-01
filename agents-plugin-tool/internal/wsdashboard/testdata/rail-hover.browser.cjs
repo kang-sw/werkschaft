@@ -46,12 +46,12 @@ const [base, updates] = process.argv.slice(2);
       const { at } = await (await fetch(updates + query)).json();
       await page.waitForFunction(at => {
         const src = document.querySelector('#r-rail .rs[data-rid="livesession"] template');
-        return src && src.innerHTML.includes('data-ms="' + at + '"');
+        return src && src.innerHTML.includes(at);
       }, at);
       return at;
     }
     const at = await update();
-    await page.waitForFunction(at => document.querySelector('.shp').innerHTML.includes('data-ms="' + at + '"'), at);
+    await page.waitForFunction(at => document.querySelector('.shp').innerHTML.includes(at), at);
     assert.deepEqual(await page.evaluate(() => {
       const r = document.querySelector('#r-rail'), b = window.railBefore;
       return [r.querySelector('.rs[data-rid="livesession"]') === b.row,
@@ -64,7 +64,7 @@ const [base, updates] = process.argv.slice(2);
     await page.locator('body').click({ position: { x: 1000, y: 800 } });
     const reopenedAt = await update();
     await row.locator('.rl').focus();
-    await page.waitForFunction(at => !document.querySelector('.shp').hidden && document.querySelector('.shp').innerHTML.includes('data-ms="' + at + '"'), reopenedAt);
+    await page.waitForFunction(at => !document.querySelector('.shp').hidden && document.querySelector('.shp').innerHTML.includes(at), reopenedAt);
     // A genuine status change still lands, and becomes the next comparison baseline.
     await update('?idle=1');
     assert.equal(await page.evaluate(() => document.querySelector('#r-rail .rs[data-rid="boardsession"]') === window.railBefore.other), true, 'unchanged row survives a visible status delta');
@@ -89,11 +89,11 @@ const [base, updates] = process.argv.slice(2);
     let finalAt;
     for (const query of ['?idle=1', '', '?idle=1']) {
       const { at } = await (await fetch(updates + query)).json(); finalAt = at;
-      await page.waitForFunction(at => window.railWire.some(m => m.event === 'rail-rows' && m.data.rows.some(r => r.html.includes('data-ms="' + at + '"'))), at);
+      await page.waitForFunction(at => window.railWire.some(m => m.event === 'rail-rows' && m.data.rows.some(r => r.html.includes(at))), at);
     }
     assert.equal(await row.locator('.hbr').count(), 1, 'hidden deltas did not touch live DOM');
     await page.evaluate(() => { window.testHidden = false; document.dispatchEvent(new Event('visibilitychange')); });
-    await page.waitForFunction(at => document.querySelector('#r-rail .rs[data-rid="livesession"] template').innerHTML.includes('data-ms="' + at + '"'), finalAt);
+    await page.waitForFunction(at => document.querySelector('#r-rail .rs[data-rid="livesession"] template').innerHTML.includes(at), finalAt);
     assert.equal(await row.locator('.hbr').count(), 0, 'newest hidden status applied');
     assert.equal(await page.evaluate(() => document.querySelector('#r-rail .rs[data-rid="boardsession"]') === window.railBefore.other), true, 'hidden accumulation keeps unchanged rows');
 

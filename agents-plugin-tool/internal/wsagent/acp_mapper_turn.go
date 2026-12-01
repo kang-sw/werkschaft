@@ -262,6 +262,7 @@ func (m *acpMapper) update(params json.RawMessage, replies lineReplies, now int6
 		return []Event{{PermissionMode: u.CurrentModeID}}
 	case "config_option_update":
 		m.configOptions(params2configOptions(params))
+		return m.reportModel()
 	}
 	return nil
 }

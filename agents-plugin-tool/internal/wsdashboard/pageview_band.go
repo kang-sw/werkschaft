@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"fmt"
 	"math"
 	"strconv"
 	"time"
@@ -32,8 +31,6 @@ type BandView struct {
 	// Limits are retained on BandView for snapshot callers, though r-sline no
 	// longer renders footer quota chips.
 	Limits []LimitChip
-	// Cost is the cost text (used by the rail row hover card).
-	Cost string
 }
 
 // Empty reports a band with nothing to show below the composer.
@@ -121,9 +118,6 @@ func bandView(snap *wslive.Snapshot) BandView {
 			hi = 1
 		}
 		b.Limits[hi].Hi = true
-	}
-	if u.Cost != nil {
-		b.Cost = costText(*u.Cost)
 	}
 	return b
 }
@@ -280,20 +274,6 @@ func limitChip(l wslive.UsageLimit) LimitChip {
 		chip.ResetText = ""
 	}
 	return chip
-}
-
-// costText is the cost chip: "$1.23" for the host's own figure, "~$1.23" for
-// an estimate, "~$1.23+" for an estimate that left out calls of unknown
-// price.
-func costText(c wslive.UsageCost) string {
-	text := fmt.Sprintf("$%.2f", c.USD)
-	if c.Estimate {
-		text = "~" + text
-		if c.Incomplete {
-			text += "+"
-		}
-	}
-	return text
 }
 
 // commafy is n with thousands separators.

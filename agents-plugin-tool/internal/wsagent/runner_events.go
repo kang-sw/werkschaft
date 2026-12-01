@@ -217,6 +217,11 @@ func (c *conv) handle(ev Event) {
 	case ev.ApprovalDone != "":
 		c.dropApproval(ev.ApprovalDone, quiet)
 		c.forgetAnswered(ev.ApprovalDone)
+	case ev.ReportedModel != "":
+		if ev.ReportedModel != c.reportedModel {
+			c.reportedModel = ev.ReportedModel
+			c.syncHost(quiet)
+		}
 	case ev.PermissionMode != "":
 		if ev.PermissionMode != c.activeMode {
 			c.setStatus(func() { c.activeMode = ev.PermissionMode })

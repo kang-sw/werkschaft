@@ -90,20 +90,43 @@ func (c *railMessages) lastResult(replyID string, rev uint64, dir string) (railM
 						break
 					}
 				}
-				for i := len(page.Records) - 1; i >= 0; i-- {
+				// The newest message sets the row's line; the newest user
+				// message and the newest reply set the hover's exchange.
+				// A side the window lacks keeps what it last showed.
+				var last, user, agent bool
+				for i := len(page.Records) - 1; i >= 0 && !(user && agent); i-- {
 					rec := page.Records[i]
 					if rec.Kind != wslive.RingUser && rec.Kind != wslive.RingReply {
 						continue
 					}
+					isUser := rec.Kind == wslive.RingUser
+					if (isUser && user) || (!isUser && agent) {
+						continue
+					}
 					text := rec.Text
-					if rec.Kind == wslive.RingUser {
+					if isUser {
 						text = formatUserCommandPreview(text)
 					} else {
 						text = wswhiteboard.StripReplySplitTags(text)
 					}
-					msg.Text = oneLine(text, railMessageRunes)
-					msg.User = rec.Kind == wslive.RingUser
-					break
+					if !last {
+						msg.Text = oneLine(text, railMessageRunes)
+						msg.User = isUser
+						last = true
+					}
+					if isUser {
+						msg.UserText = oneLine(text, hoverMessageRunes)
+						// A reply found after this (older) answers an
+						// earlier message; none found keeps an older one.
+						msg.AgentBeforeUser = !agent
+						user = true
+					} else {
+						msg.AgentText = oneLine(text, hoverMessageRunes)
+						agent = true
+					}
+				}
+				if agent && !user {
+					msg.AgentBeforeUser = false
 				}
 			}
 		}
