@@ -6,6 +6,7 @@
 // Electron runtime comes from.
 const fs = require('node:fs');
 const path = require('node:path');
+const { shellRevision, validShellRevision } = require('./shell-revision.cjs');
 
 const desktop = path.resolve(__dirname, '..');
 
@@ -13,8 +14,8 @@ const desktop = path.resolve(__dirname, '..');
 // the scripts it loads (release-signature, daemon-stage, daemon-selection).
 const APP_DIRS = ['electron', 'ui', 'icons'];
 
-// What detectBundleType accepts: macOS `.app` -> `app`, Windows -> `nsis`/`msi`.
-const BUNDLE_TYPES = Object.freeze({ app: 'app', nsis: 'nsis', msi: 'msi' });
+// Bundle markers shared with detectBundleType and format-specific updaters.
+const BUNDLE_TYPES = Object.freeze({ app: 'app', nsis: 'nsis', msi: 'msi', portable: 'portable', appimage: 'appimage' });
 const BUNDLE_TYPE_FILE = 'bundle-type';
 const SPEECH_ADDON_FILE = 'werkschaft-speech.node';
 
@@ -68,16 +69,17 @@ function releaseVersionOk(version) {
 
 // The package.json the packaged app reads: app.getVersion() takes `version`;
 // packageUpdater() takes werkschaft.updatePubkey and werkschaft.evaluation.
-function packagedManifest(source, { version, pubkey = '', evaluation = false }) {
+function packagedManifest(source, { version, pubkey = '', evaluation = false, shellRevision: revision = shellRevision() }) {
   if (!releaseVersionOk(version) && version !== source.version) throw new Error(`Invalid app version: ${version}`);
   if (typeof pubkey !== 'string') throw new Error('updatePubkey must be a string');
+  if (!validShellRevision(revision)) throw new Error('Invalid shellRevision');
   return {
     name: source.name,
     productName: source.productName,
     version,
     private: true,
     main: source.main,
-    werkschaft: { updatePubkey: pubkey, evaluation: evaluation === true },
+    werkschaft: { updatePubkey: pubkey, evaluation: evaluation === true, shellRevision: revision },
   };
 }
 
@@ -93,7 +95,7 @@ function stageApp(destination, options, root = desktop) {
   const source = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const files = appSourceFiles(root);
   for (const name of files) copyFile(path.join(root, ...name.split('/')), path.join(destination, ...name.split('/')));
-  const manifest = packagedManifest(source, options);
+  const manifest = packagedManifest(source, { shellRevision: shellRevision(root), ...options });
   fs.writeFileSync(path.join(destination, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   return { files: [...files, 'package.json'].sort(), manifest };
 }
@@ -114,19 +116,24 @@ function stageSpeechAddon(resources, addon) {
   return target;
 }
 
-// darwin: a thin arm64 Mach-O; win32: an x64 PE image.
+// Native release architectures: arm64 Mach-O, x64 PE32+, x64 ELF64.
 function checkArchitecture(binary, platform) {
   const bytes = fs.readFileSync(binary);
   if (platform === 'darwin') {
     // 64-bit little-endian Mach-O, arm64 (the supported macOS package).
     if (bytes.length < 8 || bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== 0x0100000c)
       throw new Error(`Expected a darwin-arm64 Mach-O binary: ${binary}`);
-  } else {
+  } else if (platform === 'linux') {
+    if (bytes.length < 64 || bytes.toString('hex', 0, 4) !== '7f454c46' ||
+        bytes[4] !== 2 || bytes[5] !== 1 || bytes.readUInt16LE(18) !== 62)
+      throw new Error(`Expected a linux-x64 ELF64 binary: ${binary}`);
+  } else if (platform === 'win32') {
     const offset = bytes.length >= 64 ? bytes.readUInt32LE(0x3c) : bytes.length;
-    if (bytes.length < offset + 6 || bytes.toString('ascii', 0, 2) !== 'MZ' ||
-        bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664)
+    if (bytes.length < offset + 26 || bytes.toString('ascii', 0, 2) !== 'MZ' ||
+        bytes.readUInt32LE(offset) !== 0x4550 || bytes.readUInt16LE(offset + 4) !== 0x8664 || bytes.readUInt16LE(offset + 24) !== 0x20b)
       throw new Error(`Expected a win32-x64 PE binary: ${binary}`);
   }
+  if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error(`Unsupported platform: ${platform}`);
   return bytes;
 }
 

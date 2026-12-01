@@ -35,17 +35,18 @@ function failure(state, version, message) {
 
 class ShellUpdater extends EventEmitter {
   constructor({
-    paths, shellVersion, platform = process.platform, arch = process.arch, execPath = process.execPath,
+    paths, shellVersion, shellRevision, runtimeUpdate = async () => null, platform = process.platform, arch = process.arch, execPath = process.execPath,
     env = process.env, fetch = globalThis.fetch, spawn = childProcess.spawn, log = () => {},
     timers = { setTimeout, clearTimeout }, now = Date.now, pubkey = '', draftReady = async () => true,
     quit = () => {}, relaunch, releaseDrafts, ask = async () => false, tell = async () => {},
-    bundleType, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
+    bundleType, resourcesDir = process.resourcesPath, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
     discoverDaemon = () => endpoint.discoverAt(endpoint.activeCacheRoot({ env, platform }), { fetch, timers, now }),
   } = {}) {
     super();
     this.paths = paths;
     this.discoverDaemon = discoverDaemon;
     this.version = shellVersion;
+    this.runtimeUpdate = runtimeUpdate;
     this.platformName = platform;
     this.execPath = execPath;
     this.env = env;
@@ -62,11 +63,11 @@ class ShellUpdater extends EventEmitter {
     this.args = args;
     this.fs = fs;
     this.tmpdir = tmpdir;
-    this.bundleType = bundleType === undefined ? install.detectBundleType({ platform, execPath, fs }) : bundleType;
+    this.bundleType = bundleType === undefined ? install.detectBundleType({ platform, execPath, resourcesDir, env, fs }) : bundleType;
     this.platform = platformFor(this.bundleType, platform, arch);
     // updates.rs: an empty updater pubkey means no updater at all.
     this.configured = String(pubkey || '').trim() !== '';
-    this.feed = this.available() ? new Feed({ platform: this.platform, fetch, pubkey, evaluation, timers }) : null;
+    this.feed = this.available() ? new Feed({ platform: this.platform, fetch, pubkey, shellRevision, evaluation, timers }) : null;
     this.state = { checked: false, busy: true, lastCheck: null, skipped: null, selected: null };
     this.cache = null;
     this.closing = false;
@@ -201,8 +202,14 @@ class ShellUpdater extends EventEmitter {
   async check(action, manual) {
     let result;
     try {
-      const { offer, limited } = await this.feed.check(action, this.version);
-      result = { ok: true, limited, offer: offer ? { version: offer.version, same: await this.acceptOffer(offer) } : null };
+      const { offer, limited, runtime } = await this.feed.check(action, this.version);
+      if (runtime) {
+        // A previously staged shell must never bypass the revision decision.
+        if (this.state.selected?.ready && this.cache) await this.cache.discardStage();
+        this.state.selected = null;
+        const outcome = await this.runtimeUpdate(runtime);
+        result = { ok: true, limited, runtime, outcome };
+      } else result = { ok: true, limited, offer: offer ? { version: offer.version, same: await this.acceptOffer(offer) } : null };
     } catch (error) {
       result = { ok: false, message: error.message };
     }
@@ -210,7 +217,13 @@ class ShellUpdater extends EventEmitter {
     state.busy = false;
     const label = actionLabel(action);
     let event;
-    if (result.ok && result.offer) {
+    if (result.ok && result.runtime) {
+      state.checked = true;
+      const outcome = result.outcome;
+      const failed = !outcome || ['error', 'incompatible', 'quarantined'].includes(outcome.status);
+      event = { state: failed ? 'error' : 'runtime', runtimeStatus: outcome?.status, version: result.runtime.version, action: label,
+        message: failed ? outcome?.error || 'The runtime update could not be downloaded. Retry from Check for Updates.' : undefined };
+    } else if (result.ok && result.offer) {
       state.checked = true;
       const { version, same } = result.offer;
       const skipped = state.skipped === version && action !== ACTIONS.STABLE_RETURN;
@@ -307,6 +320,15 @@ class ShellUpdater extends EventEmitter {
       const { bundle } = await install.installMac({ ...common, bundle: install.macBundlePath(this.execPath) });
       return () => (this.relaunch ? this.relaunch() : install.relaunchMac({ bundle, spawn: this.spawn }));
     }
+    if (this.bundleType === 'portable') {
+      await install.installPortable({ ...common, execPath: this.execPath, env: this.env, args: this.args,
+        selectedData: [this.paths.userData, endpoint.activeCacheRoot({ env: this.env, platform: this.platformName })] });
+      return () => {};
+    }
+    if (this.bundleType === 'appimage') {
+      await install.installAppImage({ ...common, env: this.env, args: this.args });
+      return () => {};
+    }
     await install.installWindows({ ...common, bundleType: this.bundleType, version: offer.version,
       args: this.args, env: this.env });
     // The installer relaunches the app after it replaces it (/R, AUTOLAUNCHAPP).
@@ -391,11 +413,15 @@ class ShellUpdater extends EventEmitter {
         if (result.state === 'ready') return this.offerRestart();
         return this.tell('warning', 'Update not downloaded', result.message || 'Could not download the shell update.');
       }
+      case 'runtime':
+        return this.tell('info', 'Runtime update checked',
+          event.runtimeStatus === 'up-to-date' ? 'The shell and runtime are up to date.' :
+            'The shell is current. Runtime updates appear in the dashboard; apply the downloaded update there.');
       case 'current':
         return this.tell('info', 'Werkschaft is up to date', `Werkschaft v${version} is the newest version.`);
       default:
         return this.tell('warning', 'Update check failed',
-          'Could not check for updates. Check the network connection and try again.');
+          event.message || 'Could not check for updates. Check the network connection and try again.');
     }
   }
 

@@ -23,6 +23,8 @@ const READ_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const USER_AGENT = 'werkschaft-desktop';
 
+const validShellRevision = value => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value);
+
 const ACTIONS = Object.freeze({ STABLE: 'stable', CANARY: 'canary', STABLE_RETURN: 'stable-return' });
 
 // Platform::installed: the bundle the running shell was installed from.
@@ -30,11 +32,14 @@ const PLATFORMS = Object.freeze({
   app: Object.freeze({ bundle: 'app', target: 'darwin-aarch64', asset: 'Werkschaft-darwin-arm64.app.tar.gz' }),
   nsis: Object.freeze({ bundle: 'nsis', target: 'windows-x86_64-nsis', asset: 'Werkschaft-win32-x64-setup.exe' }),
   msi: Object.freeze({ bundle: 'msi', target: 'windows-x86_64-msi', asset: 'Werkschaft-win32-x64.msi' }),
+  portable: Object.freeze({ bundle: 'portable', target: 'windows-x86_64-portable', asset: 'Werkschaft-win32-x64-portable.zip' }),
+  appimage: Object.freeze({ bundle: 'appimage', target: 'linux-x86_64-appimage', asset: 'Werkschaft-linux-x64.AppImage' }),
 });
 
 function platformFor(bundle, platform, arch) {
   if (bundle === 'app' && platform === 'darwin' && arch === 'arm64') return PLATFORMS.app;
-  if ((bundle === 'nsis' || bundle === 'msi') && platform === 'win32' && arch === 'x64') return PLATFORMS[bundle];
+  if (['nsis', 'msi', 'portable'].includes(bundle) && platform === 'win32' && arch === 'x64') return PLATFORMS[bundle];
+  if (bundle === 'appimage' && platform === 'linux' && arch === 'x64') return PLATFORMS.appimage;
   return null;
 }
 
@@ -195,8 +200,9 @@ function timeoutError() {
 }
 
 class Feed {
-  constructor({ platform, fetch, pubkey, evaluation = false, timers = { setTimeout, clearTimeout } }) {
+  constructor({ platform, fetch, pubkey, shellRevision, evaluation = false, timers = { setTimeout, clearTimeout } }) {
     this.platform = platform;
+    this.shellRevision = validShellRevision(shellRevision) ? shellRevision : null;
     this.fetch = fetch;
     this.timers = timers;
     this.evaluation = !!evaluation;
@@ -327,7 +333,17 @@ class Feed {
     if (!manifest || typeof manifest !== 'object' || manifest.version !== target) {
       throw new Error('The release and update versions differ.');
     }
+    if (this.sameShell(manifest)) {
+      return { offer: null, runtime: { action, version: target }, limited: false };
+    }
     return { offer: this.restore({ action, manifest }, currentText), limited: false };
+  }
+
+  sameShell(manifest) {
+    if (manifest.shellRevision !== undefined && !validShellRevision(manifest.shellRevision)) {
+      throw new Error('The shell revision is invalid.');
+    }
+    return !!this.shellRevision && this.shellRevision === manifest.shellRevision;
   }
 
   // A validated offer from staged metadata, or null when it no longer applies.
@@ -338,6 +354,7 @@ class Feed {
     if (!target || !current) throw new Error('The update version is invalid.');
     if (!Object.values(ACTIONS).includes(metadata.action)) throw new Error('The signed update metadata is invalid.');
     if (!matches(metadata.action, target, current)) return null;
+    if (this.sameShell(manifest)) return null;
     const integrity = manifestEntry(manifest, target, this.platform);
     return new Offer({ action: metadata.action, version: format(target),
       metadata: { action: metadata.action, manifest }, integrity, key: this.key });

@@ -16,6 +16,7 @@ const { NativeLifecycle } = require('./daemon-lifecycle.cjs');
 const { createDiagnostics, report, redact } = require('./diagnostics.cjs');
 const { versionCore, sameCore, comparePrecedence } = require('./daemon-version.cjs');
 const fetcher = require('./runtime-fetch.cjs');
+const { ACTIONS, GITHUB, assetUrl, releaseVersion, matches, parseSemver } = require('./update-feed.cjs');
 const pruner = require('./runtime-prune.cjs');
 
 const WATCH_MS = 8000;
@@ -352,14 +353,14 @@ class RuntimeManager extends EventEmitter {
   // is staged. Returns the parsed answer (or null).
   // A fetch never overlaps a prune (which stops at its next removal), and the
   // fetch's own completion is a safe point to prune at.
-  async checkForUpdate() {
+  async checkForUpdate(target = null) {
     if (this._fetchDisabled || this.development || !this._pinned) return null;
     const binary = this._fetchBinaryPath();
     if (!binary) return null;
     this._fetching++;
     try {
       if (this._pruning) await this._pruning;
-      return await this._fetchUpdate(binary);
+      return await this._fetchUpdate(binary, target);
     } finally {
       this._fetching--;
       this.pruneRuntimeUpdates();
@@ -387,17 +388,26 @@ class RuntimeManager extends EventEmitter {
     return run;
   }
 
-  async _fetchUpdate(binary) {
+  async _fetchUpdate(binary, target = null) {
     if (!this._pinned) return null;
     const current = this._pinned.version;
-    const channel = this.channel();
+    if (target && (!releaseVersion(target.version) || !Object.values(ACTIONS).includes(target.action))) {
+      throw new Error('The runtime update target is invalid.');
+    }
+    const channel = target ? target.action === ACTIONS.CANARY ? 'canary' : 'stable' : this.channel();
+    const returning = target?.action === ACTIONS.STABLE_RETURN;
     const args = fetcher.fetchArgs({ channel, into: this.paths.runtimeUpdates, shellApi: this.apiVersion,
-      currentVersion: current, mcpProtocol: this.bundledProtocol() });
+      currentVersion: returning ? null : current, mcpProtocol: this.bundledProtocol() });
+    if (target) args.push('--manifest-url', assetUrl(GITHUB, 'v' + target.version, 'ws-mcp-runtime.json'));
     const { result, exitCode, stderr } = await fetcher.runFetch({ spawn: this.spawn, binary, args, cwd: path.dirname(binary),
       env: this.env, platform: this.platform, timers: this.timers });
     if (!result) {
       this.log(`Runtime update check gave no answer (exit code ${exitCode}): ${redact(stderr.trim().slice(-400), { env: this.env, platform: this.platform })}`);
       return null;
+    }
+    if (target && result.version && result.version !== target.version) {
+      this.log('The signed runtime version differs from the selected release.');
+      return { status: 'error', error: 'The runtime version differs from the selected release.' };
     }
     if (result.status !== 'installed' && result.status !== 'present') {
       if (result.status !== 'up-to-date') this.log(`Runtime update check: ${result.status}${result.error ? ` (${result.error})` : ''}`);
@@ -407,15 +417,24 @@ class RuntimeManager extends EventEmitter {
     // canary.N -> the release of the same core are updates.
     const offered = versionCore(result.version), running = versionCore(current);
     const order = comparePrecedence(result.version, current);
-    if (!offered || !running || order === null || order <= 0 || typeof result.dir !== 'string') return result;
-    if (this._pending && this._pending.version === result.version && this._pending.dir === result.dir) return result;
+    if (!offered || !running || order === null ||
+        (returning ? !matches(ACTIONS.STABLE_RETURN, releaseVersion(result.version), parseSemver(current)) : order <= 0) ||
+        typeof result.dir !== 'string') return result;
+    if (this._pending && this._pending.version === result.version && this._pending.dir === result.dir) {
+      if (target && this._dismissed === result.version) {
+        this._dismissed = null;
+        this._emitState();
+      }
+      return result;
+    }
     try {
       candidates.stagedCandidate({ dir: result.dir, quarantine: this.quarantine(), apiVersion: this.apiVersion,
         mcpProtocol: this.bundledProtocol(), platform: this.platform });
     } catch (error) {
       this.log(`The fetched runtime ${result.version} cannot be used: ${error.message}`);
-      return result;
+      return target ? { status: 'error', error: 'The downloaded runtime cannot be used: ' + error.message } : result;
     }
+    this._dismissed = null;
     this._pending = { version: result.version, current, channel: result.channel || channel, dir: result.dir,
       minorChange: minorChanged(offered, running) };
     this._error = null;

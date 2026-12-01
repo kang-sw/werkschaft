@@ -701,6 +701,7 @@ func TestCIRuntimeFeedContract(t *testing.T) {
 		"--platform \"${{ matrix.runtime }}\"",
 		"runtime: darwin-arm64",
 		"runtime: windows-amd64",
+		"runtime: linux-amd64",
 		"node \"$manifest\" generate --version \"$RELEASE_VERSION\" --channel \"$channel\"",
 		"--url-base \"https://github.com/$GITHUB_REPOSITORY/releases/download/v$RELEASE_VERSION/\"",
 		"node \"$manifest\" verify --dir \"$out\"",

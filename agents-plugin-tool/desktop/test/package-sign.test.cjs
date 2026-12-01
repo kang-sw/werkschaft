@@ -11,7 +11,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const minisign = require('../scripts/minisign.cjs');
 const { publicKey, verifySignature } = require('../scripts/release-signature.cjs');
-const { PLATFORMS, writePlatformManifest } = require('../scripts/release.cjs');
+const { PLATFORMS, payloadNames, writePlatformManifest } = require('../scripts/release.cjs');
 const { releaseKeys, signRelease } = require('../scripts/package.cjs');
 
 // Small scrypt limits keep the tests fast; production keys use Tauri's.
@@ -85,12 +85,12 @@ test('signRelease writes the exact tauri-<platform>-<arch> asset set release.cjs
   const pair = keyPair({ password: 'p' });
   const keys = releaseKeys({ WERKSCHAFT_UPDATER_PUBLIC_KEY: pair.publicKey, TAURI_SIGNING_PRIVATE_KEY: pair.secret,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'p' });
-  for (const platform of ['darwin', 'win32']) {
+  for (const platform of ['darwin', 'win32', 'linux']) {
     const dir = path.join(tmp(t), `tauri-${platform}-${PLATFORMS[platform].arch}`);
     fs.mkdirSync(dir);
-    for (const name of Object.values(PLATFORMS[platform].assets)) fs.writeFileSync(path.join(dir, name), crypto.randomBytes(512));
+    for (const name of payloadNames(platform)) fs.writeFileSync(path.join(dir, name), crypto.randomBytes(512));
     await signRelease(dir, platform, '0.55.0', keys);
-    const names = Object.values(PLATFORMS[platform].assets);
+    const names = payloadNames(platform);
     assert.deepEqual(fs.readdirSync(dir).sort(), [...names, ...names.map(name => `${name}.sig`), 'platform.json'].sort());
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'platform.json'), 'utf8'));
     assert.equal(manifest.version, '0.55.0');
@@ -98,7 +98,11 @@ test('signRelease writes the exact tauri-<platform>-<arch> asset set release.cjs
     await assert.rejects(writePlatformManifest(dir, platform, '0.55.0', keys.key));
   }
   assert.deepEqual(PLATFORMS.darwin.assets, { 'darwin-aarch64': 'Werkschaft-darwin-arm64.app.tar.gz' });
+  assert.deepEqual(PLATFORMS.darwin.downloads, ['Werkschaft-darwin-arm64.dmg']);
+  assert.equal(Object.values(PLATFORMS.darwin.assets).includes('Werkschaft-darwin-arm64.dmg'), false);
+  assert.deepEqual(PLATFORMS.linux.assets, { 'linux-x86_64-appimage': 'Werkschaft-linux-x64.AppImage' });
   assert.deepEqual(PLATFORMS.win32.assets, {
     'windows-x86_64-nsis': 'Werkschaft-win32-x64-setup.exe', 'windows-x86_64-msi': 'Werkschaft-win32-x64.msi',
+    'windows-x86_64-portable': 'Werkschaft-win32-x64-portable.zip',
   });
 });

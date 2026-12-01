@@ -163,7 +163,36 @@ function packMacArchive(target, archive, run = execFileSync) {
   return archive;
 }
 
+function withMountedDmg(file, visit, run = execFileSync) {
+  run('hdiutil', ['verify', file], { stdio: 'inherit' });
+  const mounted = plist.parse(run('hdiutil', ['attach', '-readonly', '-nobrowse', '-plist', file], { encoding: 'utf8' }));
+  const volumes = (mounted['system-entities'] || []).filter(item => item['mount-point']);
+  if (volumes.length !== 1) throw new Error('DMG must mount exactly one volume');
+  const volume = volumes[0]['mount-point'];
+  try { return visit(path.join(volume, IDENTITY.bundle), volume); }
+  finally { run('hdiutil', ['detach', volume], { stdio: 'inherit' }); }
+}
+
+function packMacDmg(target, output, { work, verify, run = execFileSync }) {
+  if (fs.existsSync(output)) throw new Error(`Archive already exists: ${output}`);
+  const source = path.join(work, 'dmg-source');
+  fs.mkdirSync(source);
+  try {
+    run('ditto', ['--norsrc', '--noextattr', '--noacl', target, path.join(source, IDENTITY.bundle)], { stdio: 'inherit' });
+    fs.symlinkSync('/Applications', path.join(source, 'Applications'));
+    run('hdiutil', ['create', '-volname', IDENTITY.name, '-srcfolder', source, '-format', 'UDZO', output], { stdio: 'inherit' });
+    withMountedDmg(output, (bundle, volume) => {
+      if (JSON.stringify(fs.readdirSync(volume).filter(name => !name.startsWith('.')).sort()) !==
+          JSON.stringify(['Applications', IDENTITY.bundle])) throw new Error('Unexpected DMG contents');
+      if (fs.readlinkSync(path.join(volume, 'Applications')) !== '/Applications') throw new Error('DMG Applications link differs');
+      run('codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'inherit' });
+      verify(bundle);
+    }, run);
+  } finally { fs.rmSync(source, { recursive: true, force: true }); }
+  return output;
+}
+
 module.exports = {
   IDENTITY, HELPER, DROPPED_KEYS, macInfoPlist, helperNames, helperInfoPlist, macEntitlements, codesignArgs, tarArgs,
-  makeIcns, renameHelpers, assembleMacApp, signMacApp, packMacArchive,
+  makeIcns, renameHelpers, assembleMacApp, signMacApp, packMacArchive, withMountedDmg, packMacDmg,
 };

@@ -3,6 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const speech = require('../electron/speech-loader.cjs');
+// Exercise supported native backends independently of the CI host OS.
+const loadSpeech = options => speech.loadSpeech({ platform: 'darwin', ...options });
 
 function fakeAddon(extra = {}) {
   const calls = [];
@@ -62,7 +64,7 @@ test('normalizeEvent keeps known shapes only', () => {
 test('no addon anywhere => null; candidates in order', () => {
   const l = loader({});
   const logs = [];
-  assert.equal(speech.loadSpeech({ resourcesDir: '/res', env: { WERKSCHAFT_SPEECH_ADDON: '/env.node' },
+  assert.equal(loadSpeech({ resourcesDir: '/res', env: { WERKSCHAFT_SPEECH_ADDON: '/env.node' },
     modulePath: '/explicit.node', require: l.require, log: (m) => logs.push(m) }), null);
   assert.deepEqual(l.tried, ['/explicit.node', '/env.node', path.join('/res', 'native', speech.ADDON_FILE), speech.PACKAGE_NAME]);
   assert.deepEqual(logs, [], 'a missing addon is not an error');
@@ -70,7 +72,7 @@ test('no addon anywhere => null; candidates in order', () => {
 
 test('WERKSCHAFT_DISABLE_NATIVE_SPEECH=1 turns it off', () => {
   const l = loader({ [speech.PACKAGE_NAME]: fakeAddon().addon });
-  assert.equal(speech.loadSpeech({ env: { WERKSCHAFT_DISABLE_NATIVE_SPEECH: '1' }, require: l.require }), null);
+  assert.equal(loadSpeech({ env: { WERKSCHAFT_DISABLE_NATIVE_SPEECH: '1' }, require: l.require }), null);
   assert.deepEqual(l.tried, []);
 });
 
@@ -82,18 +84,18 @@ test('broken candidates are skipped and logged; available() false => null', () =
     '/env.node': { start() {} },
     [speech.PACKAGE_NAME]: good.addon,
   });
-  const facade = speech.loadSpeech({ modulePath: '/a.node', env: { WERKSCHAFT_SPEECH_ADDON: '/env.node' }, require: l.require, log: (m) => logs.push(m) });
+  const facade = loadSpeech({ modulePath: '/a.node', env: { WERKSCHAFT_SPEECH_ADDON: '/env.node' }, require: l.require, log: (m) => logs.push(m) });
   assert.ok(facade);
   assert.match(logs[0], /failed to load: dlopen failed/);
   assert.match(logs[1], /lacks the expected interface/);
   const off = loader({ '/x.node': fakeAddon({ available: () => false }).addon });
-  assert.equal(speech.loadSpeech({ modulePath: '/x.node', env: {}, require: off.require }), null);
+  assert.equal(loadSpeech({ modulePath: '/x.node', env: {}, require: off.require }), null);
 });
 
 test('create() factories are used', () => {
   const inner = fakeAddon();
   const l = loader({ '/x.node': { create: () => inner.addon } });
-  const facade = speech.loadSpeech({ modulePath: '/x.node', env: {}, require: l.require });
+  const facade = loadSpeech({ modulePath: '/x.node', env: {}, require: l.require });
   facade.start();
   assert.deepEqual(inner.calls, [['start']]);
 });
@@ -101,7 +103,7 @@ test('create() factories are used', () => {
 test('the facade sanitizes locales, forwards events and emulates teardown', () => {
   const f = fakeAddon();
   const l = loader({ '/x.node': f.addon });
-  const facade = speech.loadSpeech({ modulePath: '/x.node', env: {}, require: l.require });
+  const facade = loadSpeech({ modulePath: '/x.node', env: {}, require: l.require });
   assert.ok(Object.isFrozen(facade));
   assert.equal(facade.start(' de_DE '), true);
   assert.equal(facade.status(), true);
@@ -128,11 +130,18 @@ test('native teardown / shutdown are used when present; addon throws become fals
   });
   const logs = [];
   const l = loader({ '/x.node': f.addon });
-  const facade = speech.loadSpeech({ modulePath: '/x.node', env: {}, require: l.require, log: (m) => logs.push(m) });
+  const facade = loadSpeech({ modulePath: '/x.node', env: {}, require: l.require, log: (m) => logs.push(m) });
   facade.teardown('navigation');
   facade.shutdown();
   assert.equal(facade.stop(), false);
   assert.deepEqual(f.calls, [['teardown', 'navigation'], ['shutdown']]);
   assert.match(logs[0], /Speech stop failed: not recording/);
   assert.equal(typeof facade.onEvent('nope'), 'function');
+});
+
+
+test('Linux omits native speech without probing or loading any addon', () => {
+  const l = loader({ [speech.PACKAGE_NAME]: fakeAddon().addon });
+  assert.equal(speech.loadSpeech({ platform: 'linux', require: l.require }), null);
+  assert.deepEqual(l.tried, []);
 });

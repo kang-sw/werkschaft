@@ -10,7 +10,7 @@ const { packArchive } = require('./runtime-archive.cjs');
 const { MANIFEST, generate, verify } = require('./runtime-manifest.cjs');
 const minisign = require('./minisign.cjs');
 
-for (const channel of ['stable', 'canary']) test(`signed ${channel} runtime feed preserves both existing platform archives`, async t => {
+for (const channel of ['stable', 'canary']) test(`signed ${channel} runtime feed preserves legacy archives and adds Linux`, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-runtime-release-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../agents-plugin-wsflow/runtime.json')));
@@ -19,6 +19,7 @@ for (const channel of ['stable', 'canary']) test(`signed ${channel} runtime feed
   for (const [platform, format, binary] of [
     ['darwin-arm64', 'tar.gz', 'ws-mcp'],
     ['windows-amd64', 'zip', 'ws-mcp.exe'],
+    ['linux-amd64', 'tar.gz', 'ws-mcp'],
   ]) {
     const input = path.join(root, platform);
     fs.mkdirSync(input);
@@ -45,7 +46,7 @@ for (const channel of ['stable', 'canary']) test(`signed ${channel} runtime feed
   assert.deepEqual(fs.readdirSync(output).sort(), [MANIFEST, MANIFEST + '.sig']);
   const verified = await verify({ dir: output, version, channel, pubkey: pair.publicKey, archives });
   assert.deepEqual(verified, result.manifest);
-  assert.deepEqual(Object.keys(verified.platforms), ['darwin-arm64', 'windows-amd64']);
+  assert.deepEqual(Object.keys(verified.platforms), ['darwin-arm64', 'linux-amd64', 'windows-amd64']);
   for (const { platform, file, format } of archives) {
     const entry = verified.platforms[platform];
     assert.equal(entry.url, options.urlBase + path.basename(file));

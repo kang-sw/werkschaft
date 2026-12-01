@@ -45,6 +45,14 @@ function fsWith(overrides) {
 const bundleFiles = (bundle) => fs.readFileSync(path.join(bundle, 'Contents/MacOS/Werkschaft'), 'utf8');
 const leftovers = (root) => fs.readdirSync(root).filter(name => name !== 'Werkschaft.app');
 
+test('portable marker is distinct from legacy Windows installer detection', () => {
+  const reads = [];
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: 'E:\\Apps\\werkschaft-desktop.exe',
+    fs: { readFileSync: file => { reads.push(file); return 'portable\n'; } },
+    registryKey() { assert.fail('marker avoids registry process'); } }), 'portable');
+  assert.deepEqual(reads, ['E:\\Apps\\resources\\bundle-type']);
+});
+
 test('bundle path and bundle type come from execPath', (t) => {
   assert.equal(inst.macBundlePath('/Applications/Werkschaft.app/Contents/MacOS/Werkschaft'), '/Applications/Werkschaft.app');
   assert.equal(inst.macBundlePath('/Applications/My Werkschaft.app/Contents/MacOS/Werkschaft'), '/Applications/My Werkschaft.app');

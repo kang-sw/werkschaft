@@ -1,0 +1,54 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { run } = require('../scripts/smoke-electron.cjs');
+const { runInElectron, check } = require('../scripts/smoke-update-verify.cjs');
+const { packZip } = require('../scripts/runtime-archive.cjs');
+
+test('DMG smoke keeps volume mounted through async launch and detaches on failure', async () => {
+  const calls = [];
+  let mount;
+  await assert.rejects(run({ app: '/release/Werkschaft-darwin-arm64.dmg' }, {
+    command: (exe, args) => { calls.push([exe, ...args]); if (args[0] === 'attach') mount = args[args.indexOf('-mountpoint') + 1]; },
+    launch: async options => {
+      await Promise.resolve();
+      assert.equal(options.app, path.join(mount, 'Werkschaft.app'));
+      assert.equal(options.bundleType, 'app');
+      assert.equal(calls.some(c => c[1] === 'detach'), false);
+      throw new Error('fixture launch failed');
+    },
+  }), /fixture launch failed/);
+  assert.deepEqual(calls.at(-1), ['hdiutil', 'detach', mount]);
+  assert.equal(fs.existsSync(mount), false);
+});
+
+test('portable smoke launches only the updater-extracted Werkschaft tree', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-smoke-zip-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const file = path.join(base, 'app.zip'), input = path.join(base, 'source');
+  fs.writeFileSync(input, 'fake exe');
+  fs.writeFileSync(file, packZip([{ rel: 'Werkschaft/werkschaft-desktop.exe', file: input }]));
+  let extracted;
+  await run({ app: file }, { launch: async options => {
+    assert.equal(options.bundleType, 'portable');
+    assert.equal(fs.readFileSync(options.app, 'utf8'), 'fake exe');
+    extracted = options.app;
+    return { ok: true };
+  } });
+  assert.equal(fs.existsSync(extracted), false);
+});
+
+test('AppImage verification resolves its own mounted app instead of a checkout or adjacent path', () => {
+  const report = runInElectron('/release/Werkschaft-linux-x64.AppImage', null, { FIXTURE: 'yes' }, (exe, args, options) => {
+    assert.equal(exe, '/release/Werkschaft-linux-x64.AppImage');
+    assert.deepEqual(args.slice(1), ['--packaged']);
+    assert.equal(options.env.ELECTRON_RUN_AS_NODE, '1');
+    return { stdout: JSON.stringify({ ok: true, appRoot: '/tmp/mount/resources/app' }) };
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.appRoot, '/tmp/mount/resources/app');
+  assert.equal(check(path.resolve(__dirname, '..')).ok, true);
+});

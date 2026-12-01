@@ -1,0 +1,27 @@
+name: Feature request
+description: Describe a problem and the outcome you want.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Who encounters this problem, and when?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Describe what you would be able to do with this feature.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include workarounds you have tried.
+  - type: input
+    id: platform
+    attributes:
+      label: Platform or harness constraints
+      description: Include OS, architecture, installation format, or AI harness when relevant.

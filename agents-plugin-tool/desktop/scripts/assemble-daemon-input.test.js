@@ -13,7 +13,7 @@ const repo = path.resolve(__dirname, '../../..');
 const inventory = execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
   [path.join(repo, 'agents-plugin-tool/scripts/generate-package-assets.py'), '--inventory']);
 
-for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32']) {
+for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32', 'linux']) {
   test(`assemble real ${product} package for ${platform} from non-executable bytes`, t => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop assembly test '));
     t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -43,7 +43,7 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
     assert.equal(assembled.binary, selected.binary);
     assert.equal(path.basename(selected.binary), platform === 'win32' ? 'ws-mcp.exe' : 'ws-mcp');
     assert.deepEqual(fs.readFileSync(selected.binary), bytes);
-    if (platform === 'darwin' && process.platform !== 'win32') assert(fs.statSync(selected.binary).mode & 0o111);
+    if (platform !== 'win32' && process.platform !== 'win32') assert(fs.statSync(selected.binary).mode & 0o111);
     const plugin = JSON.parse(fs.readFileSync(path.join(out, '.claude-plugin', 'plugin.json'), 'utf8'));
     assert.equal(plugin.version, contract.plugin_version);
     assert.equal(plugin.name, 'wsflow');
@@ -82,6 +82,6 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
 
 test('assembly rejects unsupported packages and targets before writing output', () => {
   assert.throws(() => assemble({ package: 'pi' }), /Package must be wsflow or ws/);
-  assert.throws(() => assemble({ platform: 'linux' }), /Target platform/);
+  assert.throws(() => assemble({ platform: 'freebsd' }), /Target platform/);
   assert.throws(() => assemble({ platform: 'win32' }), /--binary and --out/);
 });

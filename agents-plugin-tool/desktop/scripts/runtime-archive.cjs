@@ -255,7 +255,7 @@ function packTarGz(items, compress) {
   return compress ? zlib.gzipSync(data, { level: 9 }) : storedGzip(data);
 }
 
-function packZip(items, compress) {
+function packZip(items, compress = true) {
   const locals = [], central = [];
   let offset = 0;
   for (const item of items) {
@@ -299,4 +299,4 @@ function packArchive(root, output, { platform, compress = true } = {}) {
   return { entries: items.length, size: bytes.length };
 }
 
-module.exports = { MAX_ARCHIVE, formatOf, binaryName, entryPath, inspectArchive, packArchive, tarHeader };
+module.exports = { MAX_ARCHIVE, formatOf, binaryName, entryPath, inspectArchive, packArchive, tarHeader, walk, packZip };

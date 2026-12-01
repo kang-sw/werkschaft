@@ -12,7 +12,8 @@
     "verify:mac-archive": "node scripts/verify-mac-archive.cjs"
   },
   "devDependencies": {
-    "electron": "45.3.2"
+    "electron": "45.3.2",
+    "resedit": "3.1.1"
   },
   "werkschaft": {
     "updatePubkey": ""

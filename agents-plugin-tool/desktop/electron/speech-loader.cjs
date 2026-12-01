@@ -137,9 +137,10 @@ function wrap(addon, log) {
 const REQUIRED = ['start', 'stop', 'cancel', 'status', 'onEvent'];
 
 /**
- * loadSpeech({ resourcesDir, env, modulePath, require, log }) -> facade | null
+ * loadSpeech({ resourcesDir, env, platform, modulePath, require, log }) -> facade | null
  */
-function loadSpeech({ resourcesDir, env = process.env, modulePath, require: load = require, log = () => {} } = {}) {
+function loadSpeech({ resourcesDir, env = process.env, platform = process.platform, modulePath, require: load = require, log = () => {} } = {}) {
+  if (platform !== 'darwin' && platform !== 'win32') return null;
   if (env.WERKSCHAFT_DISABLE_NATIVE_SPEECH === '1') return null;
   for (const candidate of candidates({ resourcesDir, env, modulePath })) {
     let loaded;

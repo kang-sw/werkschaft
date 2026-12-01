@@ -177,6 +177,14 @@ test('werkschaftSpeech only with speech.v1', () => {
   assert.ok(h.window.dispatched.includes('ws-native-speech'));
 });
 
+test('degraded Linux caps reach the page with no tray feature or speech bridge', () => {
+  const caps = require('../electron/main-policy.cjs').buildCaps({ shellVersion: '1.0.0', apiVersion: 1, tray: false, speech: false });
+  const h = load({ init: { origin: ORIGIN, caps, update: null } });
+  assert.equal(h.exposed.__wsDesktopCaps.features.includes('tray.v1'), false);
+  assert.equal(h.exposed.__wsDesktopCaps.features.includes('speech.v1'), false);
+  assert.equal(h.exposed.werkschaftSpeech, undefined);
+});
+
 test('a secondary window learns only that it is a secondary', () => {
   const h = load({ init: { origin: ORIGIN, secondary: true } });
   assert.deepEqual(keys(h), ['werkschaftSecondary']);

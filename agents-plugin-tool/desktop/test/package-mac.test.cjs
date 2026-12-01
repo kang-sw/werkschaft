@@ -23,6 +23,35 @@ const tmp = (t) => {
   return dir;
 };
 
+test('DMG builds from signed app, verifies mounted bundle and always detaches on verification failure', t => {
+  const work = tmp(t), bundle = path.join(work, 'Werkschaft.app');
+  const volume = path.join(work, 'volume');
+  fs.mkdirSync(bundle); fs.mkdirSync(volume);
+  fs.mkdirSync(path.join(volume, 'Werkschaft.app'));
+  fs.writeFileSync(path.join(volume, 'Applications'), 'fixture link');
+  t.mock.method(fs, 'symlinkSync', (target, link) => {
+    assert.equal(target, '/Applications');
+    fs.writeFileSync(link, 'fixture link');
+  });
+  t.mock.method(fs, 'readlinkSync', link => {
+    assert.equal(link, path.join(volume, 'Applications'));
+    return '/Applications';
+  });
+  const calls = [], output = path.join(work, 'Werkschaft-darwin-arm64.dmg');
+  const run = (exe, args) => {
+    calls.push([exe, ...args]);
+    if (exe === 'hdiutil' && args[0] === 'create') fs.writeFileSync(output, 'fixture DMG');
+    if (exe === 'hdiutil' && args[0] === 'attach') return plist.serialize({ 'system-entities': [{ 'mount-point': volume }] });
+  };
+  assert.throws(() => mac.packMacDmg(bundle, output, { work, run, verify: mounted => {
+    assert.equal(mounted, path.join(volume, 'Werkschaft.app'));
+    throw new Error('mounted validation failed');
+  } }), /mounted validation failed/);
+  assert.ok(calls.some(c => c[0] === 'hdiutil' && c[1] === 'create' && c.includes('UDZO')));
+  assert.deepEqual(calls.at(-1), ['hdiutil', 'detach', volume]);
+  assert.equal(fs.existsSync(path.join(work, 'dmg-source')), false);
+});
+
 test('plist: parses Apple XML plists and round-trips through serialize', () => {
   const source = fs.readFileSync(path.join(desktop, 'Info.plist'));
   const info = plist.parse(source);
@@ -157,7 +186,8 @@ test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon
   assert.equal(fs.readFileSync(path.join(resources, 'native', 'werkschaft-speech.node'), 'utf8'), 'addon');
   assert.equal(fs.readFileSync(path.join(resources, 'daemon', 'bin', 'ws-mcp'), 'utf8'), 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'app', 'package.json'), 'utf8'));
-  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: false });
+  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: false,
+    shellRevision: require('../scripts/shell-revision.cjs').shellRevision() });
   assert.equal(manifest.version, '0.55.0');
   assert.ok(fs.existsSync(path.join(resources, 'app', 'electron', 'main.cjs')));
   assert.ok(fs.existsSync(path.join(resources, 'app', 'scripts', 'release-signature.cjs')));

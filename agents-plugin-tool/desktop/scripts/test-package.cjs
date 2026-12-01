@@ -42,8 +42,8 @@ test('maps dotfiles and nested files to their exact daemon resource paths', () =
 
 test('rejects missing input and wrong architecture before building', async () => {
   await assert.rejects(build({ input: 'relative', platform: 'darwin' }), /absolute assembled package/);
-  await assert.rejects(build({ input: '/abs', platform: 'linux' }), /macOS or Windows/);
-  await assert.rejects(build({ input: '/abs', platform: 'darwin', arch: 'x64' }), /darwin-arm64 or win32-x64/);
+  await assert.rejects(build({ input: '/abs', platform: 'freebsd' }), /macOS, Windows or Linux/);
+  await assert.rejects(build({ input: '/abs', platform: 'darwin', arch: 'x64' }), /darwin-arm64, win32-x64 or linux-x64/);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-binary-test-'));
   try {
     const file = path.join(root, 'binary');
@@ -69,8 +69,8 @@ test('CLI: dev builds take --bundles, releases always build every installer', ()
   assert.deepEqual(parseCli(['--release', '--electron-dist', '/e']), { release: true, electronDist: '/e', speechAddon: undefined, bundles: [] });
   assert.deepEqual(parseCli(['--bundles', 'nsis, msi']).bundles, ['nsis', 'msi']);
   assert.equal(parseCli(['--speech-addon', 'x.node']).speechAddon, path.resolve('x.node'));
-  assert.throws(() => parseCli(['--bundles', 'dmg']), /nsis and\/or msi/);
-  assert.throws(() => parseCli(['--release', '--bundles', 'nsis']), /always builds both/);
+  assert.throws(() => parseCli(['--bundles', 'dmg']), /nsis, msi and\/or portable/);
+  assert.throws(() => parseCli(['--release', '--bundles', 'nsis']), /always builds all/);
   assert.throws(() => parseCli(['extra']), /Unexpected argument/);
   assert.throws(() => parseCli(['--unknown']));
 });

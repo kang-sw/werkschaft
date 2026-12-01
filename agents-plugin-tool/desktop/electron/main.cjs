@@ -4,7 +4,8 @@
 // decision lives in a module node --test covers (main-policy, navigation,
 // tray-menu, zoom, speech-loader, runtime-manager, shell-updater, ...).
 //
-// Lifetimes (close.rs): the window's close button hides to the tray; the
+// Lifetimes (close.rs): the window's close button hides to the tray (or
+// minimizes when no tray integration is available); the
 // tray's Close ends the app and keeps the background; Quit… stops the
 // background first. A quit from the OS or the app menu runs Close.
 const nodePath = require('node:path');
@@ -214,7 +215,10 @@ function hideToTray(host) {
   const { window } = host;
   let fullScreen = false;
   try { fullScreen = window.isFullScreen(); } catch {}
-  switch (policy.closeStep({ platform: PLATFORM, fullScreen, pending: state.hidePending })) {
+  switch (policy.closeStep({ platform: PLATFORM, fullScreen, pending: state.hidePending, tray: !!menus?.tray })) {
+    case 'minimize':
+      try { window.minimize(); } catch {}
+      break;
     case 'exit-full-screen':
       state.hidePending = true;
       try { window.setFullScreen(false); } catch {}
@@ -506,7 +510,7 @@ function packageUpdater() {
   try {
     const pkg = JSON.parse(nodeFs.readFileSync(nodePath.join(__dirname, '..', 'package.json'), 'utf8'));
     const meta = pkg.werkschaft || {};
-    return { pubkey: typeof meta.updatePubkey === 'string' ? meta.updatePubkey : '', evaluation: meta.evaluation === true };
+    return { pubkey: typeof meta.updatePubkey === 'string' ? meta.updatePubkey : '', evaluation: meta.evaluation === true, shellRevision: meta.shellRevision };
   } catch {
     return { pubkey: '', evaluation: false };
   }
@@ -549,10 +553,11 @@ function installPermissions(ses) {
 
 async function start() {
   const ses = session.defaultSession;
-  devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: packageUpdater().evaluation });
+  const updaterSettings = packageUpdater();
+  devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: updaterSettings.evaluation });
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
-  speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, log });
+  speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });
   const resourcesDir = app.isPackaged ? process.resourcesPath : nodePath.join(__dirname, '..');
 
   const runtimeModule = optional('runtime-manager');
@@ -577,7 +582,8 @@ async function start() {
     // cancelled") instead of returning it. RuntimeManager's loopback /health
     // calls stay on Node's fetch too.
     updater = new updaterModule.ShellUpdater({
-      paths, shellVersion: app.getVersion(), log, ...packageUpdater(), ask, tell, quit: quitNow,
+      paths, shellVersion: app.getVersion(), log, ...updaterSettings, ask, tell, quit: quitNow,
+      runtimeUpdate: (target) => runtime ? runtime.checkForUpdate(target) : Promise.resolve(null),
       // app.relaunch queues the new copy for after quit, so it never meets
       // the old instance's single-instance lock (open -n can).
       relaunch: () => app.relaunch(),
@@ -585,10 +591,6 @@ async function start() {
       releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
     });
   }
-  caps = policy.buildCaps({
-    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
-    update: !!(updater && updater.available()),
-  });
 
   const cards = { handle: (op, fields) => (state.main && state.main.cards ? state.main.cards.handle(op, fields) : false) };
   const native = optional('native-bridges');
@@ -643,6 +645,10 @@ async function start() {
   menus = trayMenu.installMenus({
     Menu, Tray, nativeImage, platform: PLATFORM, iconPath: nodePath.join(__dirname, '..', 'icons', 'icon.png'),
     initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
+  });
+  caps = policy.buildCaps({
+    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
+    update: !!(updater && updater.available()), tray: !!menus.tray,
   });
 
   if (runtime) {

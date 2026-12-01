@@ -23,12 +23,7 @@ const tmp = (t) => {
 };
 
 function pe() {
-  const bytes = Buffer.alloc(128);
-  bytes.write('MZ', 0, 'ascii');
-  bytes.writeUInt32LE(64, 0x3c);
-  bytes.writeUInt32LE(0x4550, 64);
-  bytes.writeUInt16LE(0x8664, 68);
-  return bytes;
+  return Buffer.from(require('resedit').NtExecutable.createEmpty(false).generate());
 }
 
 function fakeDist(root) {
@@ -74,7 +69,8 @@ test('assembleWinApp: werkschaft-desktop.exe with resources\\app and resources\\
   assert.ok(!fs.existsSync(path.join(tree, 'resources', 'bundle-type')));
   assert.equal(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe'), 'utf8'), 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'resources', 'app', 'package.json'), 'utf8'));
-  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: true });
+  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: true,
+    shellRevision: require('../scripts/shell-revision.cjs').shellRevision() });
   assert.equal(manifest.version, '0.55.0-canary.3');
   assert.ok(fs.existsSync(path.join(tree, 'resources', 'app', 'icons', 'icon.ico')));
 });
@@ -84,6 +80,23 @@ test('assembleWinApp: refuses a non-x64 runtime', (t) => {
   const dist = fakeDist(path.join(root, 'dist'));
   fs.writeFileSync(path.join(dist, 'electron.exe'), 'not a PE');
   assert.throws(() => win.assembleWinApp({ dist, work: root, daemon: root, version: '1.0.0' }), /win32-x64 PE/);
+});
+
+test('portable ZIP round-trips through updater reader and keeps shared installer tree markerless', async t => {
+  const { tree, work } = assemble(t);
+  const outFile = path.join(work, 'Werkschaft-win32-x64-portable.zip');
+  await win.buildPortable({ source: tree, work, outFile });
+  assert.equal(fs.existsSync(path.join(tree, 'resources', 'bundle-type')), false);
+  const entries = require('../electron/zip-reader.cjs').zipEntries(fs.readFileSync(outFile));
+  assert.ok(entries.some(entry => !entry.directory));
+  for (const entry of entries) assert.equal(entry.method, entry.directory ? 0 : 8, entry.parts.join("/"));
+  const extracted = path.join(work, 'extract'); fs.mkdirSync(extracted);
+  await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(outFile), extracted, { topLevel: 'Werkschaft' });
+  assert.deepEqual(fs.readdirSync(extracted), ['Werkschaft']);
+  const unpacked = path.join(extracted, 'Werkschaft');
+  assert.equal(fs.readFileSync(path.join(unpacked, 'resources', 'bundle-type'), 'utf8'), 'portable');
+  assert.equal(fs.existsSync(path.join(unpacked, 'portable-data')), false);
+  require('../scripts/windows-version-info.cjs').verify(fs.readFileSync(path.join(unpacked, win.EXE)), '0.55.0-canary.3', 'desktop');
 });
 
 test('uninstall list: every top-level entry of the shipped tree, nothing else', (t) => {

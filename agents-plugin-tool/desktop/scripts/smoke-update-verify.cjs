@@ -74,12 +74,15 @@ function check(appRoot) {
   return {
     ok: Object.values(checks).every(Boolean), electron: process.versions.electron || null,
     node: process.versions.node, nativeBlake2b, appRoot: fs.realpathSync(appRoot), checks, results,
+    bundleType: fs.existsSync(path.join(appRoot, '..', 'bundle-type')) ? fs.readFileSync(path.join(appRoot, '..', 'bundle-type'), 'utf8') : null,
+    appImage: process.env.APPIMAGE || null,
+    executable: process.execPath,
   };
 }
 
 // Runs this script inside `exe` as Node (ELECTRON_RUN_AS_NODE) and parses its report.
-function runInElectron(exe, appRoot, env = process.env) {
-  const result = spawnSync(exe, [__filename, '--app-root', appRoot], {
+function runInElectron(exe, appRoot, env = process.env, spawn = spawnSync) {
+  const result = spawn(exe, [__filename, ...(appRoot ? ['--app-root', appRoot] : ['--packaged'])], {
     env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 60_000,
   });
   try {
@@ -91,8 +94,8 @@ function runInElectron(exe, appRoot, env = process.env) {
 }
 
 if (require.main === module) {
-  const { values } = parseArgs({ options: { 'app-root': { type: 'string' }, exe: { type: 'string' } } });
-  const appRoot = path.resolve(values['app-root'] || desktop);
+  const { values } = parseArgs({ options: { 'app-root': { type: 'string' }, exe: { type: 'string' }, packaged: { type: 'boolean' } } });
+  const appRoot = values.packaged ? appRootFor(process.execPath, true) : path.resolve(values['app-root'] || desktop);
   let report;
   try {
     report = values.exe ? runInElectron(path.resolve(values.exe), appRoot) : check(appRoot);

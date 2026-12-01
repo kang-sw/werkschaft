@@ -14,20 +14,21 @@ const CHANGED = 'Dashboard identity or credential changed; retry';
 
 function fail(message) { return Object.assign(new Error(message), { code: 'endpoint' }); }
 
-function cacheRoot(overrideHome, home, cwd) {
+function cacheRoot(overrideHome, home, cwd, platform = process.platform) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
   let root;
   if (overrideHome) root = overrideHome;
   else {
     if (!home) throw fail('Home directory is unavailable');
-    root = path.join(home, '.cache', 'ws@kang-sw-devenv');
+    root = paths.join(home, '.cache', 'ws@kang-sw-devenv');
   }
-  const absolute = path.isAbsolute(root) ? root : path.join(cwd, root);
+  const absolute = paths.isAbsolute(root) ? root : paths.resolve(cwd, root);
   try { return fs.realpathSync.native(absolute); } catch { return absolute; }
 }
 
 function activeCacheRoot({ env = process.env, platform = process.platform, cwd = process.cwd() } = {}) {
-  const home = env.HOME || (platform === 'win32' ? env.USERPROFILE : '') || '';
-  return cacheRoot(env.WS_CACHE_HOME || '', home, cwd);
+  const home = (platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME) || '';
+  return cacheRoot(env.WS_CACHE_HOME || '', home, cwd, platform);
 }
 
 const isPort = value => Number.isInteger(value) && value > 0 && value <= 65535;

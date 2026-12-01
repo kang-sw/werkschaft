@@ -38,7 +38,7 @@ function assemble({ binary, out, package: product = 'wsflow', metadata, platform
   if (!['ws', 'wsflow'].includes(product)) throw new Error('Package must be wsflow or ws');
   // ws is a legacy selection alias; new outputs always carry wsflow identities.
   product = 'wsflow';
-  if (!['darwin', 'win32'].includes(platform)) throw new Error('Target platform must be darwin or win32');
+  if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error('Target platform must be darwin, win32 or linux');
   if (!binary || !out) throw new Error('--binary and --out are required');
   binary = path.resolve(binary); out = path.resolve(out);
   metadata = path.resolve(metadata || binary + '.metadata.json');
@@ -68,7 +68,7 @@ function assemble({ binary, out, package: product = 'wsflow', metadata, platform
     execFileSync(python, [path.join(__dirname, 'stage-workflow-package.py'), source, out], { stdio: 'pipe' });
     const target = path.join(out, platform === 'win32' ? 'ws-mcp.exe' : 'ws-mcp');
     fs.copyFileSync(binary, target);
-    fs.chmodSync(target, platform === 'darwin' ? 0o755 : 0o644);
+    fs.chmodSync(target, platform === 'win32' ? 0o644 : 0o755);
     fs.copyFileSync(metadata, target + '.metadata.json');
     return validateDaemonRoot(out, 'bundled', platform);
   } catch (error) {

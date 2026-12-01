@@ -221,3 +221,47 @@ module.exports = {
   FakeIpcMain, FakeWebContents, FakeWindow, FakeClock, FakeNotification,
   senderEvent, tick, drive, fakeDialog, loadPreload,
 };
+
+// Ordinary ZIP/PE/AppImage fixture contracts shared by focused updater tests.
+function zipArchive(entries) {
+  const { crc32 } = require('../electron/zip-reader.cjs');
+  const chunks = [], directory = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name), body = Buffer.from(entry.body || '');
+    const method = entry.method || 0;
+    const data = method === 8 ? require('node:zlib').deflateRawSync(body) : body;
+    const local = Buffer.alloc(30), central = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x800, 6);
+    local.writeUInt16LE(method, 8); local.writeUInt32LE(crc32(body), 14);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(body.length, 22); local.writeUInt16LE(name.length, 26);
+    central.writeUInt32LE(0x02014b50); central.writeUInt16LE(0x314, 4); central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x800, 8); central.writeUInt16LE(method, 10); central.writeUInt32LE(crc32(body), 16);
+    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(body.length, 24); central.writeUInt16LE(name.length, 28);
+    const mode = entry.mode ?? (entry.name.endsWith('/') ? 0o40755 : 0o100644);
+    central.writeUInt32LE((mode << 16) >>> 0, 38); central.writeUInt32LE(offset, 42);
+    chunks.push(local, name, data); directory.push(central, name); offset += local.length + name.length + data.length;
+  }
+  const central = Buffer.concat(directory), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(central.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, central, end]);
+}
+
+function peExecutable() {
+  const bytes = Buffer.alloc(256);
+  bytes.write('MZ'); bytes.writeUInt32LE(128, 60); bytes.write('PE\0\0', 128);
+  bytes.writeUInt16LE(0x8664, 132); bytes.writeUInt16LE(0x20b, 152);
+  return bytes;
+}
+
+function appImageBytes() {
+  const bytes = Buffer.alloc(256);
+  Buffer.from([127, 69, 76, 70, 2, 1, 1, 0, 65, 73, 2]).copy(bytes);
+  bytes.writeUInt16LE(3, 16); bytes.writeUInt16LE(62, 18);
+  return bytes;
+}
+
+module.exports.zipArchive = zipArchive;
+module.exports.peExecutable = peExecutable;
+module.exports.appImageBytes = appImageBytes;

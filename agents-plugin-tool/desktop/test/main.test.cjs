@@ -41,7 +41,7 @@ test('developer tools: development runs and evaluation builds only', () => {
 
 test('main.cjs gates every devtools path on devToolsAllowed(app.isPackaged, evaluation)', () => {
   const source = require('node:fs').readFileSync(require.resolve('../electron/main.cjs'), 'utf8');
-  assert.match(source, /devTools = policy\.devToolsAllowed\(\{ isPackaged: app\.isPackaged, evaluation: packageUpdater\(\)\.evaluation \}\)/);
+  assert.match(source, /devTools = policy\.devToolsAllowed\(\{ isPackaged: app\.isPackaged, evaluation: updaterSettings\.evaluation \}\)/);
   const windows = source.match(/policy\.windowOptions\(\{[^}]*\}\)/g);
   assert.equal(windows.length, 2);
   for (const call of windows) assert.match(call, /\bdevTools\b/);
@@ -77,6 +77,16 @@ test('caps: base features, speech only when loaded, frozen', () => {
   assert.ok(!caps.features.includes('speech.v1'));
   assert.ok(policy.buildCaps({ shellVersion: 1, apiVersion: 1, speech: true }).features.includes('speech.v1'));
   assert.ok(!policy.buildCaps({ shellVersion: 1, apiVersion: 1, update: false }).features.includes('update.v1'));
+  assert.ok(policy.buildCaps({ shellVersion: 1, apiVersion: 1, tray: true }).features.includes('tray.v1'));
+  assert.ok(!policy.buildCaps({ shellVersion: 1, apiVersion: 1, tray: false }).features.includes('tray.v1'));
+});
+
+test('without a tray, close minimizes to a reachable taskbar window on every platform', () => {
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    assert.equal(policy.closeStep({ platform, tray: false, fullScreen: true }), 'minimize');
+    assert.equal(policy.closeStep({ platform, tray: false }), 'minimize');
+  }
+  assert.equal(policy.closeStep({ platform: 'linux', tray: true }), 'hide');
 });
 
 test('initAnswer: only the pinned dashboard top frame, secondaries get the marker', () => {
@@ -256,4 +266,72 @@ test('main.cjs: a second instance quits at once and creates nothing', () => {
   const events = calls.filter(([c]) => c === 'on').map(([, n]) => n);
   assert.ok(!events.includes('second-instance'));
   for (const name of ['before-quit', 'will-quit', 'activate', 'window-all-closed']) assert.ok(events.includes(name), name);
+});
+
+test('Linux main startup publishes actual tray/speech caps and keeps a no-tray window reachable', async () => {
+  const { EventEmitter } = require('node:events');
+  const { FakeWindow, FakeWebContents, FakeIpcMain } = require('./e1-fakes.cjs');
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
+  const source = require('node:fs').readFileSync(file, 'utf8');
+  for (const trayPresent of [false, true]) {
+    const windows = [], exits = [], logs = [];
+    let started;
+    const app = new EventEmitter();
+    Object.assign(app, { setName() {}, setPath() {}, requestSingleInstanceLock: () => true,
+      whenReady: () => ({ then(fn) { started = Promise.resolve().then(fn); return started; } }),
+      isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
+    class Window extends FakeWindow {
+      constructor() {
+        const contents = new FakeWebContents(); super(contents); windows.push(this);
+        contents.loadURL = async url => contents.navigate(url);
+        contents.setWindowOpenHandler = () => {};
+      }
+      isFullScreen() { return false; }
+      hide() { this.calls.push(['hide']); }
+    }
+    class Runtime extends EventEmitter {
+      async connect() { return { url: PIN + '/', origin: PIN }; }
+      startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
+    }
+    class Tray {
+      constructor() { if (!trayPresent) throw new Error('no tray host'); }
+      setToolTip() {} setContextMenu() {} on() {} destroy() {}
+    }
+    const ipcMain = new FakeIpcMain();
+    const electron = { app, BrowserWindow: Window, ipcMain, Tray,
+      Menu: { buildFromTemplate: template => template, setApplicationMenu() {} },
+      nativeImage: { createEmpty: () => ({}) },
+      session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
+    const identity = requireFromMain('./identity.cjs');
+    const stubs = {
+      electron,
+      './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths('/test-data') },
+      './runtime-manager.cjs': { RuntimeManager: Runtime },
+      './zoom.cjs': { openZoom: () => ({ current: () => 1, finish() {} }) },
+      './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
+    };
+    const core = new Set(['./ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs']);
+    require('node:vm').runInNewContext(source, {
+      require(name) {
+        if (Object.hasOwn(stubs, name)) return stubs[name];
+        if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
+        throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
+      },
+      __dirname: path.dirname(file), process: { platform: 'linux', resourcesPath: '/tmp/.mount/app/resources', stderr: { write() {} } },
+      setTimeout, clearTimeout,
+    }, { filename: file });
+    await started;
+    assert.deepEqual(exits, [], logs.join('\n'));
+    assert.equal(windows.length, 1);
+    const window = windows[0], event = { sender: window.webContents, senderFrame: { url: PIN + '/', parent: null } };
+    const answer = ipcMain.sendSync(DASHBOARD.INIT, event);
+    assert.equal(answer.caps.features.includes('tray.v1'), trayPresent);
+    assert.equal(answer.caps.features.includes('speech.v1'), false);
+    let prevented = false;
+    window.emit('close', { preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(window.calls.at(-1)[0], trayPresent ? 'hide' : 'minimize');
+    app.emit('will-quit');
+  }
 });
