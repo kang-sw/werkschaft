@@ -215,8 +215,10 @@ var inlineTagAny = regexp.MustCompile(`(?i)<(/?)(code|b|strong|i|em|kbd|br)[ \t]
 // a space, and the other tags are dropped keeping their text. A tag with an
 // attribute, and every other tag, stays as written, since a title shows it
 // as text; the block fields, which render HTML, print through PlainHTML.
-func Plain(s string) string {
-	refs := PrepareReferenceText(s, nil)
+func Plain(s string) string { return plainReferences(s, nil) }
+
+func plainReferences(s string, lookup ReferenceLookup) string {
+	refs := PrepareReferenceText(s, lookup)
 	s = refs.Source
 	if !strings.Contains(s, "<") {
 		return refs.Plain()

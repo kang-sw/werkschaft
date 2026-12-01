@@ -354,10 +354,11 @@ func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
 			continue
 		}
 		rawLen := len(z.Raw())
-		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
+		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken || tt == xhtml.SelfClosingTagToken {
 			name, _ := z.TagName()
 			s := string(name)
-			if tt == xhtml.StartTagToken && (s == "code" || s == "pre" || s == "script" || s == "style" || s == "textarea") {
+			// HTML ignores self-closing syntax on these nonvoid literal elements.
+			if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && (s == "code" || s == "pre" || s == "script" || s == "style" || s == "textarea") {
 				literals = append(literals, s)
 			} else if tt == xhtml.EndTagToken {
 				for j := len(literals) - 1; j >= 0; j-- {
@@ -385,6 +386,24 @@ func (r ReferenceText) Plain() string {
 // Replacement scans only original text: decoded custom labels may themselves
 // contain marker-shaped text and must never be interpreted a second time.
 func (r ReferenceText) replaceMarkers(source string, render func(Reference) string) string {
+	return r.replaceMarkersIndexed(source, func(_ int, ref Reference) string { return render(ref) })
+}
+
+// RetainMarkers keeps references when a preview collapses enclosing HTML.
+// Literal code and opaque-element contents never escape their boundary.
+func (r ReferenceText) RetainMarkers(fragment string) string {
+	var b strings.Builder
+	r.replaceMarkersIndexed(fragment, func(i int, ref Reference) string {
+		if !ref.literal {
+			b.WriteString(r.marker(i))
+			b.WriteByte(' ')
+		}
+		return ""
+	})
+	return strings.TrimSpace(b.String())
+}
+
+func (r ReferenceText) replaceMarkersIndexed(source string, render func(int, Reference) string) string {
 	if len(r.refs) == 0 {
 		return source
 	}
@@ -402,7 +421,7 @@ func (r ReferenceText) replaceMarkers(source string, render func(Reference) stri
 			stop := len(r.prefix) + end
 			index, err := strconv.Atoi(source[len(r.prefix):stop])
 			if err == nil && index >= 0 && index < len(r.refs) {
-				b.WriteString(render(r.refs[index]))
+				b.WriteString(render(index, r.refs[index]))
 				source = source[stop+3:]
 				continue
 			}

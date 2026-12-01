@@ -8,8 +8,8 @@ import (
 
 // TestDocFrameJumpsToInPageAnchor runs the framed panel's in-page anchor click
 // under node. A settled check renders as check-N (page.tmpl "check"), so a
-// link to it in a framed panel must post {wbDoc: "jump"} the same way item-N
-// and pN do; the host's router (wsdashboard boardJump) takes the same ids.
+// link to it in a framed panel must post {wbDoc: "jump"} the same way
+// item-N, pN, eN, and encoded topic anchors do. The host router takes the same ids.
 // Anchors the frame does not name stay inert.
 func TestDocFrameJumpsToInPageAnchor(t *testing.T) {
 	if testing.Short() {
@@ -43,9 +43,10 @@ var desktop = false;
 function post(m) { posted.push(m); }
 function link(a, e) { post({ wbDoc: "link" }); }
 ` + block + `
-function fire(href) {
-  var a = { getAttribute: function (n) { return n === "href" ? href : null; }, hasAttribute: function () { return false; } };
+function fire(href, attrs, modifiers) {
+  var a = { getAttribute: function (n) { return n === "href" ? href : attrs && attrs[n]; }, hasAttribute: function (n) { return !!attrs && n in attrs; } };
   var e = { button: 0, target: { closest: function (s) { return s === "a" ? a : null; } }, preventDefault: function () { this.defaultPrevented = true; } };
+  Object.assign(e, modifiers || {});
   posted = []; handler(e);
   return [!!e.defaultPrevented, JSON.stringify(posted)];
 }
@@ -58,7 +59,14 @@ check("#item-7", fire("#item-7"), jump("item-7"));
 check("#item-1234567", fire("#item-1234567"), jump("item-1234567"));
 check("#p1", fire("#p1"), jump("p1"));
 check("#p12", fire("#p12"), jump("p12"));
-["#check-", "#check-x", "#checkmark-3", "#item-", "#p0", "#topic-ab"].forEach(function (href) {
+check("#e12", fire("#e12"), jump("e12"));
+check("#topic-ab", fire("#topic-ab"), jump("topic-ab"));
+check("owned topic", fire("#topic-706c616e", {"data-wb-nav":"topic-706c616e", "data-wb-topic":"topic-706c616e"}), [true, JSON.stringify([{wbDoc:"jump", id:"topic-706c616e", topic:"topic-706c616e"}])]);
+["ctrlKey", "metaKey", "shiftKey", "altKey"].forEach(function (key) {
+  var mods = {}; mods[key] = true;
+  check("modified " + key, fire("#item-7", null, mods), inert);
+});
+["#check-", "#check-x", "#checkmark-3", "#item-", "#p0", "#e0", "#topic-a", "#topic-zz"].forEach(function (href) {
   check("unnamed " + href, fire(href), [true, "[]"]);
 });
 check("external link", fire("https://example.com/"), inert);

@@ -513,8 +513,10 @@ func filterStyle(style string) string {
 // Markdown code spans and code blocks, which the page shows as literal
 // text, keep their tags and entities as written (protectCode). Text with no
 // tag and no entity is returned as stored.
-func PlainHTML(s string) string {
-	refs := PrepareReferenceText(s, nil)
+func PlainHTML(s string) string { return plainHTMLReferences(s, nil) }
+
+func plainHTMLReferences(s string, lookup ReferenceLookup) string {
+	refs := PrepareReferenceText(s, lookup)
 	s = refs.Source
 	if !strings.ContainsAny(s, "<&") {
 		return refs.Plain()

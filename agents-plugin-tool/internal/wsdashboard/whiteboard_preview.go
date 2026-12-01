@@ -162,7 +162,7 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		lookup = lookups[0]
 	}
 	refs := wswhiteboard.PrepareReferenceText(sliced, lookup)
-	prepared := collapseAdjacentSentinels(replacePreviewFragments(refs.Source))
+	prepared := collapseAdjacentSentinels(replacePreviewFragments(refs.Source, refs.RetainMarkers))
 
 	var rawBuf bytes.Buffer
 	if err := getPreviewMarkdown().Convert([]byte(prepared), &rawBuf); err != nil {
@@ -294,7 +294,7 @@ func sentinelToken(kind string) string {
 // replacePreviewFragments preserves non-mermaid fenced code blocks and inline
 // backtick spans while replacing mermaid fences and HTML/SVG/script/canvas/<wb:raw>
 // fragments with sentinel markers.
-func replacePreviewFragments(s string) string {
+func replacePreviewFragments(s string, retain ...func(string) string) string {
 	var out strings.Builder
 	atLineStart := true
 	var backticks wswhiteboard.BacktickClosers
@@ -379,7 +379,15 @@ func replacePreviewFragments(s string) string {
 		if b == '<' {
 			if kind, endIdx, isComment, ok := consumeHTMLFragment(s, i); ok {
 				if !isComment {
-					out.WriteString(sentinelToken(kind))
+					kept := ""
+					if len(retain) > 0 {
+						kept = retain[0](s[i:endIdx])
+					}
+					if kept != "" {
+						out.WriteString(kept)
+					} else {
+						out.WriteString(sentinelToken(kind))
+					}
 				}
 				atLineStart = endIdx > 0 && s[endIdx-1] == '\n'
 				i = endIdx

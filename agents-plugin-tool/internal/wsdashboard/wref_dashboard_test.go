@@ -235,3 +235,25 @@ func TestWrefDashboardFileOperations(t *testing.T) {
 	// Counters omit raw os/third-party syscalls; a source audit supplements them.
 	// This Linux measurement makes no Windows antivirus latency claim.
 }
+
+func TestWrefNestedHTMLPreview(t *testing.T) {
+	lookup := dashboardWrefPage(dashboardWrefState()).References
+	source := `<div onclick="attack()">before <section>` + dashboardWrefs + ` <ws:wref q="42">the question</ws:wref> <ws:wref q="999">unknown label</ws:wref></section> after</div>`
+	out := string(whiteboardPanelPreview(source, "en", lookup))
+	checkDashboardWrefs(t, out)
+	for _, want := range []string{"the question", "unknown label", `data-missing="true"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s: %s", want, out)
+		}
+	}
+	for _, bad := range []string{"onclick", "<section", "<div", "WSWREFTOKEN", "wbupdate-preview-badge"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("leaked %s: %s", bad, out)
+		}
+	}
+	for _, source := range []string{`<script>` + dashboardWrefs + `</script>`, `<pre/>` + dashboardWrefs + `</pre>`, `<code>` + dashboardWrefs + `</code>`} {
+		if got := string(whiteboardPanelPreview(source, "en", lookup)); strings.Contains(got, "data-wb-nav") {
+			t.Fatalf("literal/opaque preview navigates: %s", got)
+		}
+	}
+}

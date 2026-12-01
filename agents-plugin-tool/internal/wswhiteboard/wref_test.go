@@ -99,13 +99,16 @@ func TestWrefNestedLiteralMarkup(t *testing.T) {
 	lookup := NewReferenceLookup(wrefState())
 	const token = `<ws:wref q="123"/>`
 	for name, literal := range map[string]string{
-		"nested code":     `<code><code>inner</code>` + token + `</code>`,
-		"nested pre":      `<pre><pre>inner</pre>` + token + `</pre>`,
-		"mixed":           `<pre><code>inner</code>` + token + `</pre>`,
-		"comment close":   `<code><!-- </code> -->` + token + `</code>`,
-		"quoted close":    `<pre><span title="</pre>">inner</span>` + token + `</pre>`,
-		"escaped literal": `<code>\` + token + `</code>`,
-		"raw child":       `<code><script>"</code>"</script>` + token + `</code>`,
+		"selfclosing pre":       `<pre/>` + token + `</pre>`,
+		"selfclosing code":      `<code/>` + token + `</code>`,
+		"selfclosing raw child": `<code><script/>"</code>"</script>` + token + `</code>`,
+		"nested code":           `<code><code>inner</code>` + token + `</code>`,
+		"nested pre":            `<pre><pre>inner</pre>` + token + `</pre>`,
+		"mixed":                 `<pre><code>inner</code>` + token + `</pre>`,
+		"comment close":         `<code><!-- </code> -->` + token + `</code>`,
+		"quoted close":          `<pre><span title="</pre>">inner</span>` + token + `</pre>`,
+		"escaped literal":       `<code>\` + token + `</code>`,
+		"raw child":             `<code><script>"</code>"</script>` + token + `</code>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := literal + "\n\nOutside " + token
