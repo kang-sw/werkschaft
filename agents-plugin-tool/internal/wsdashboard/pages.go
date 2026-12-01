@@ -29,7 +29,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -174,6 +174,9 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
+	"dashboard-companion-clip-v2.js",
+	"dashboard-companion-vrm-clip-solvers.js",
+	"dashboard-companion-vrm-clip-rig.js",
 	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-vrm-colead.js",
 	"dashboard-companion-vrm-speech.js",
@@ -278,12 +281,21 @@ var trackerScriptFiles = []string{
 	"tracker-mount.js",
 }
 
+var usageStyleFiles = []string{
+	"usage.css",
+	"usage-werk.css",
+	"usage-token-views.css",
+}
+
 var usageScriptFiles = []string{
 	"usage.js",
 	"usage-charts.js",
 	"usage-werk.js",
 	"usage-popover-slots.js",
 	"usage-token-matrix.js",
+	"usage-token-view-a.js",
+	"usage-token-view-c.js",
+	"usage-token-view-d.js",
 	"usage-popover.js",
 }
 
@@ -319,6 +331,8 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 		files = trackerStyleFiles
 	case "tracker.js":
 		files = trackerScriptFiles
+	case "usage.css":
+		files = usageStyleFiles
 	case "usage.js":
 		files = usageScriptFiles
 	case "cards.js":

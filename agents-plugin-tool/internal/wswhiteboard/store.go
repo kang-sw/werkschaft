@@ -345,6 +345,18 @@ type Env struct {
 	StatusAuthor string
 }
 
+// OpenAsk is the pre-batch identity and title of an open item.
+type OpenAsk struct {
+	ID    int
+	Title string
+}
+
+// TopicOpenAsks groups untouched pre-existing asks for an edited topic.
+type TopicOpenAsks struct {
+	Topic string
+	Items []OpenAsk
+}
+
 // Outcome reports accepted work and rejected payloads from an update.
 type Outcome struct {
 	// Accepted counts accepted commands, including semantic no-ops. Failed
@@ -361,6 +373,11 @@ type Outcome struct {
 	Summaries []string
 	// IDs holds the ID of every accepted wb:add command, in command order.
 	IDs []int
+	// SeenIDs includes accepted adds, patches (even no-ops), and answers.
+	SeenIDs []int
+	// PreExistingOpenAsks is sorted by topic and item ID, excluding explicit
+	// accepted touches and items no longer open. Info stays independent.
+	PreExistingOpenAsks []TopicOpenAsks
 	// Withdrawn holds the ID of every item a wb:close withdrew, in command
 	// order.
 	Withdrawn []int
@@ -681,6 +698,14 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	mark := work.Seq
 	var out Outcome
 	var pendingBundles []MockupBundle
+	preOpen := map[int]OpenAsk{}
+	for _, item := range work.Items {
+		if item.Status == StatusOpen {
+			preOpen[item.ID] = OpenAsk{ID: item.ID, Title: item.Title}
+		}
+	}
+	triggered := map[string]bool{}
+	touched := map[int]bool{}
 	created := map[string]Item{} // only this Apply knows these entries' batch membership
 	previous := effectSnapshot(work)
 	embedDir := false
@@ -745,7 +770,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			case "wb:answer":
 				applyAnswer(p, work, cmd, mark, env.Now, closedBy)
 			case "wb:patch":
-				applyPatch(p, work, cmd, mark, env.Now)
+				id = applyPatch(p, work, cmd, mark, env.Now)
 			case "wb:body":
 				applyBody(p, work, origins, cmd, topicOf, mark, env.Now)
 			case "wb:edit":
@@ -791,15 +816,45 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			continue
 		}
 		if cmd.IsGroup() {
-			// Adoption moves the guard with the topic identity, not its label.
-			if label, ok := cmd.Scope.Extra("label"); ok && failedTopics[label] && before.topicKnown(label) && !work.topicKnown(label) {
-				failedTopics[key] = true
+			// Adoption moves guards and edit participation with the topic identity.
+			if label, ok := cmd.Scope.Extra("label"); ok && before.topicKnown(label) && !work.topicKnown(label) {
+				if failedTopics[label] {
+					failedTopics[key] = true
+				}
+				if triggered[label] {
+					triggered[key] = true
+					delete(triggered, label)
+				}
 			}
 			if !cmd.Scope.HasExtra() {
 				continue
 			}
 		}
 		out.Accepted++
+		switch cmd.Tag {
+		case "wb:panel", "wb:add":
+			for _, topic := range topics {
+				triggered[topic] = true
+			}
+		case "wb:close":
+			for _, topic := range topics {
+				for _, item := range before.Items {
+					if item.Topic == topic {
+						touched[item.ID] = true
+					}
+				}
+			}
+		}
+		switch cmd.Tag {
+		case "wb:add", "wb:patch":
+			touched[id] = true
+			out.SeenIDs = append(out.SeenIDs, id)
+		case "wb:answer":
+			for _, answerID := range answerIDs(&problems{}, cmd) {
+				touched[answerID] = true
+				out.SeenIDs = append(out.SeenIDs, answerID)
+			}
+		}
 		if cmd.Tag == "wb:add" {
 			out.IDs = append(out.IDs, id)
 			item := work.Items[len(work.Items)-1]
@@ -835,6 +890,23 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	work.stampChanges(mark, env.Now)
 	work.stampBodyTimeProofs(origins)
 	work.markMetadataRevision(out.Effects)
+	byTopic := map[string][]OpenAsk{}
+	for _, item := range work.Items {
+		old, existed := preOpen[item.ID]
+		if existed && triggered[item.Topic] && !touched[item.ID] && item.Status == StatusOpen {
+			byTopic[item.Topic] = append(byTopic[item.Topic], old)
+		}
+	}
+	topics := make([]string, 0, len(byTopic))
+	for topic := range byTopic {
+		topics = append(topics, topic)
+	}
+	sort.Strings(topics)
+	for _, topic := range topics {
+		items := byTopic[topic]
+		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+		out.PreExistingOpenAsks = append(out.PreExistingOpenAsks, TopicOpenAsks{Topic: topic, Items: items})
+	}
 	out.MockupBundles = pendingBundles
 	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), work.structuralWarnings())
 	return work, out, updates
@@ -856,8 +928,12 @@ func applyClose(p *problems, work *State, cmd command, topicOf topicResolver, ma
 		p.Add("%s: no items, content, or entries for topic %q", cmd.Label(), topic)
 		return nil
 	}
+	return work.closeTopic(topic, strings.TrimSpace(result), "Topic closed.", mark, now)
+}
+
+// closeTopic applies the shared agent/user close semantics to a known topic.
+func (work *State) closeTopic(topic, result, text string, mark int, now time.Time) []int {
 	closed := work.topicClosed(topic)
-	result = strings.TrimSpace(result)
 	if !closed {
 		work.ClosedTopics = append(work.ClosedTopics, topic)
 	}
@@ -881,7 +957,7 @@ func applyClose(p *problems, work *State, cmd command, topicOf topicResolver, ma
 		work.appendEntry(topic, Entry{Kind: EntryAgent, Text: result}, now)
 	}
 	if !closed {
-		work.closeStateEvent(topic, now)
+		work.closeStateEvent(topic, text, now)
 	}
 	return withdrawn
 }

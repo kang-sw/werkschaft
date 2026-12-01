@@ -1,0 +1,660 @@
+{
+  "standalone": [
+    {
+      "name": "standalone valid header with implicit time zero",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]}"
+    },
+    {
+      "name": "known pack key matches",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"leftThumbMetacarpal\",0,0,0]]}",
+      "key": "walk"
+    },
+    {
+      "name": "all header forms and options",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0],[\"hips\",[0,[\"osc\",0.02,1,0.5],0],[\"vec\",0,0,0],{\"dur\":0.1,\"ease\":\"ease_out_back\",\"arc\":[0,0.02,0],\"offset\":[\"local\",\"desk#spot\",0,0.02,0]}],[\"ik\",\"hand_l\",[\"pin\"],{\"w\":[\"sig\",\"working.weight\"],\"rot\":[0,0,1],\"rot_of\":\"palm_l\",\"pole\":[\"pos_of\",\"desk#spot\"],\"tip\":\"index\",\"solver\":\"phone_tap\",\"avoid\":true,\"via\":[\"pos_of\",\"desk#spot\"]}],[\"ik\",\"head\",[\"pos_of\",\"desk#spot\"],{\"aim\":[\"pos_of\",\"desk#spot\"],\"split\":0.4}],[\"ik_off\",\"hand_l\",{\"dur\":0.001,\"ease\":\"step\"}],[\"prop\",\"phone\",[\"attach\",\"palm_l\"],{\"show\":true,\"pos\":[0,0,0],\"w\":1}],[\"look\",\"camera\",{\"w\":1}],[\"reflex\",\"spring\",\"on\",{\"w\":0.75}],[\"expr\",\"curious\",[\"remap\",[\"sig\",\"mood.energy\"],0,1,0,1]],[\"at\",0.2],[\"mark\",\"release\"],[\"look\",[\"dir\",[\"x\",[\"local\",\"desk#spot\",0,0.02,0]],0]],[\"prop\",\"phone\",[\"world\",[\"pos_of\",\"desk#spot\"]],{\"rot_of\":\"desk#spot\"}],[\"prop\",\"phone\",[\"detach\"]],[\"blend\",\"std:hand/phone-grip\",{\"id\":\"grip\",\"mode\":\"add\",\"mirror\":false,\"side\":\"left\",\"speed\":1.2,\"loop\":[0,0.55]}],[\"blend_off\",\"grip\",{\"id\":\"grip\",\"side\":\"left\",\"dur\":0.1}],[\"blend\",\"layer\",{\"loop\":true}],[\"blend_off\",\"std:hand/point\"],[\"blend\",\"layer\"],[\"blend\",\"std:hand/point\",{\"mirror\":true}]],\"mask\":[\"leftIndexDistal\",\"face\",\"look\"],\"blend\":\"override\",\"dur\":1,\"fade\":[0.22,\"hold\"],\"loop\":[0.1,0.4]}",
+      "refs": [
+        "std:hand/phone-grip",
+        "layer",
+        "layer",
+        "std:hand/point"
+      ]
+    },
+    {
+      "name": "time comparison uses integer milliseconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.1],[\"bone\",\"head\",0,0,0,{\"dur\":0.2}],[\"at\",0.30000000000000004],[\"mark\",\"outro\"],[\"bone\",\"head\",0,0,0,{\"dur\":0.001}]],\"loop\":[0.1,0.3]}"
+    },
+    {
+      "name": "cue before loop may cross its end",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.024],[\"bone\",\"neck\",0,0,0,{\"dur\":0.3}]],\"loop\":[0.025,0.3]}"
+    },
+    {
+      "name": "600 seconds is inclusive",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",599.999],[\"bone\",\"head\",0,0,0,{\"dur\":0.001}],[\"at\",600],[\"mark\",\"end\"]],\"dur\":600,\"fade\":[0,600],\"loop\":true}"
+    },
+    {
+      "name": "positive cue duration permits inferred duration",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",[\"osc\",1,2],0,0,{\"dur\":0.1}],[\"blend\",\"layer\"]],\"loop\":false}",
+      "refs": [
+        "layer"
+      ]
+    },
+    {
+      "name": "explicit loop permits zero-duration waveform",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",[\"pulse\",1,2,0.4,1],0,0]],\"loop\":[0,1]}"
+    },
+    {
+      "name": "true loop with positive dur",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",[\"clock\",\"idle\",2,0.5],0,0]],\"dur\":1,\"loop\":true}"
+    },
+    {
+      "name": "additive bone poses with points and vectors",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"pose\",{\"rightLittleDistal\":[[\"x\",[\"sub\",[\"pos_of\",\"desk#spot\"],[\"pos_of\",\"desk#spot\"]]],[\"min\",1,2],[\"abs\",-1]],\"upperChest\":[0,1,2]}],[\"hips\",[\"add\",[\"lerp\",[\"pos_of\",\"desk#spot\"],[\"uv_of\",\"screen\",0.2,0.6,[\"mul\",0.4,0.02]],0.5],[\"mul\",2,[\"local\",\"desk#spot\",0,0.02,0]]],[\"sub\",[\"vec\",0,0,0],[\"mul\",[\"local\",\"desk#spot\",0,0.02,0],2]]],[\"expr\",\"cheer\",[\"clamp\",[\"max\",[\"y\",[\"pos_of\",\"desk#spot\"]],[\"z\",[0,0,1]]],0,1]],[\"at\",0.001],[\"bone\",\"upperChest\",0,0,0]],\"mask\":\"arms\",\"blend\":\"add\"}"
+    },
+    {
+      "name": "local Vec3 offsets a Point in either order",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"prop\",\"phone\",[\"world\",[\"add\",[\"pos_of\",\"desk#spot\"],[\"local\",\"desk#spot\",0,0.02,0]]]],[\"look\",[\"add\",[\"local\",\"desk#spot\",0,0.02,0],[\"pos_of\",\"desk#spot\"]]]]}"
+    },
+    {
+      "name": "singular branch with host value cannot be constant folded",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",[\"mul\",[\"sig\",\"mood.energy\"],1e+300],0,0]]}"
+    },
+    {
+      "name": "literal numeric underflow rounds to zero",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",1e-1000,0,0]]}"
+    },
+    {
+      "name": "64 node expression accepted",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+    },
+    {
+      "name": "256 KiB clip accepted",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]}",
+      "padToBytes": 262144
+    },
+    {
+      "name": "byte cap",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]}",
+      "error": "256 KiB",
+      "padToBytes": 262145
+    },
+    {
+      "name": "too many expression nodes",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",[\"abs\",1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "error": "64 nodes"
+    },
+    {
+      "name": "header key does not match file name",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]}",
+      "error": "key must match",
+      "key": "other"
+    },
+    {
+      "name": "standalone key still must be safe",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"../walk\",\"steps\":[[\"mark\",\"ready\"]]}",
+      "error": "invalid clip key"
+    },
+    {
+      "name": "Windows device name rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"con\",\"steps\":[[\"mark\",\"ready\"]]}",
+      "error": "invalid clip key"
+    },
+    {
+      "name": "wrong schema",
+      "json": "{\"schema\":\"ws-companion-clip/v1\",\"key\":\"walk\",\"steps\":[]}",
+      "error": "schema must be"
+    },
+    {
+      "name": "unknown header",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"duration_s\":1}",
+      "error": "unknown header field"
+    },
+    {
+      "name": "null steps",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":null}",
+      "error": "steps must be an array"
+    },
+    {
+      "name": "mask member must be known",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"mask\":[\"wing_root\"]}",
+      "error": "unknown mask member"
+    },
+    {
+      "name": "array masks must be strings",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"mask\":[42]}",
+      "error": "unknown mask member"
+    },
+    {
+      "name": "additive spelling rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"blend\":\"additive\"}",
+      "error": "override or add"
+    },
+    {
+      "name": "duplicate bone after pose lowering",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"neck\",0,0,0],[\"at\",0],[\"pose\",{\"neck\":[0,0,0]}]]}",
+      "error": "duplicate bone write"
+    },
+    {
+      "name": "same integer tick duplicate bone",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.3],[\"bone\",\"neck\",0,0,0],[\"at\",0.30000000000000004],[\"bone\",\"neck\",0,0,0]]}",
+      "error": "duplicate bone write"
+    },
+    {
+      "name": "non-VRM bone",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"leftWing\",0,0,0]]}",
+      "error": "unknown humanoid bone"
+    },
+    {
+      "name": "mistyped pose angle",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"pose\",{\"rightHand\":[[0,0,0],0,0]}]]}",
+      "error": "expected Scalar"
+    },
+    {
+      "name": "bad opcode arity",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",1,2]]}",
+      "error": "invalid arity"
+    },
+    {
+      "name": "null is not an option object",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",0,null]]}",
+      "error": "invalid arity"
+    },
+    {
+      "name": "relative at rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"+\",0.2]]}",
+      "error": "unknown opcode"
+    },
+    {
+      "name": "at must be non-decreasing",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.3],[\"at\",0.2]]}",
+      "error": "non-decreasing"
+    },
+    {
+      "name": "at requires integer milliseconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.0001]]}",
+      "error": "sub-millisecond"
+    },
+    {
+      "name": "at literal exceeds 600 seconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",600.0000000001]]}",
+      "error": "600 seconds"
+    },
+    {
+      "name": "at literal cannot be an expression",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",[\"add\",0,1]]]}",
+      "error": "literal time"
+    },
+    {
+      "name": "duration literal cannot be an expression",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"dur\":[\"add\",0,1]}",
+      "error": "literal time"
+    },
+    {
+      "name": "zero duration header",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"dur\":0}",
+      "error": "dur must be positive"
+    },
+    {
+      "name": "fade in requires integer milliseconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"fade\":[0.0002,0]}",
+      "error": "sub-millisecond"
+    },
+    {
+      "name": "fade out requires integer milliseconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"fade\":[0,0.0002]}",
+      "error": "sub-millisecond"
+    },
+    {
+      "name": "fade out literal time cap",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"fade\":[0,601]}",
+      "error": "600 seconds"
+    },
+    {
+      "name": "fade requires exactly two slots",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"fade\":[0]}",
+      "error": "two-element array"
+    },
+    {
+      "name": "loop start must be before end",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"loop\":[0.3,0.30000000000000004]}",
+      "error": "loop start must precede"
+    },
+    {
+      "name": "loop true requires explicit dur",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",0,0,0,{\"dur\":0.1}]],\"loop\":true}",
+      "error": "positive dur"
+    },
+    {
+      "name": "loop bound cannot be an expression",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"loop\":[0,[\"add\",0,1]]}",
+      "error": "literal time"
+    },
+    {
+      "name": "loop end literal time cap",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"loop\":[0,601]}",
+      "error": "600 seconds"
+    },
+    {
+      "name": "child loop requires integer milliseconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"blend\",\"layer\",{\"loop\":[0,0.0001]}]],\"dur\":1}",
+      "error": "sub-millisecond"
+    },
+    {
+      "name": "cue dur literal cannot be an expression",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",0,0,0,{\"dur\":[\"add\",0,1]}]]}",
+      "error": "literal time"
+    },
+    {
+      "name": "cue duration requires integer milliseconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",0,0,0,{\"dur\":0.0001}]]}",
+      "error": "sub-millisecond"
+    },
+    {
+      "name": "cue end exceeds 600 seconds",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",599.9],[\"bone\",\"head\",0,0,0,{\"dur\":0.101}]]}",
+      "error": "cue end exceeds"
+    },
+    {
+      "name": "cue starts in explicit loop and crosses loop end",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.1],[\"bone\",\"head\",0,0,0,{\"dur\":0.201}]],\"loop\":[0.1,0.3]}",
+      "error": "crosses loop end"
+    },
+    {
+      "name": "cue crosses true loop end",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.1],[\"bone\",\"head\",0,0,0,{\"dur\":0.201}]],\"loop\":true,\"dur\":0.3}",
+      "error": "crosses loop end"
+    },
+    {
+      "name": "zero-dur waveform requires dur even at nonzero time",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"at\",0.1],[\"bone\",\"head\",[\"noise\",1,1,42],0,0]],\"loop\":false}",
+      "error": "dur is required"
+    },
+    {
+      "name": "zero-dur blend requires dur",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"blend\",\"layer\"]]}",
+      "error": "dur is required"
+    },
+    {
+      "name": "zero-dur clock requires dur",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"talk\",[\"clock\",\"typing\"]]]}",
+      "error": "dur is required"
+    },
+    {
+      "name": "unknown signal",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"sig\",\"missing\"]]]}",
+      "error": "unknown signal"
+    },
+    {
+      "name": "unknown clock",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"clock\",\"missing\"]]],\"dur\":1}",
+      "error": "unknown clock"
+    },
+    {
+      "name": "phase outside 0 to 1 cycles",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"osc\",1,1,[\"add\",1,0.1]]]],\"dur\":1}",
+      "error": "phase must be"
+    },
+    {
+      "name": "pulse duty outside open interval",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"pulse\",1,1,1]]],\"dur\":1}",
+      "error": "duty must be"
+    },
+    {
+      "name": "vector component requires Scalar",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"hips\",[0,[\"pos_of\",\"desk#spot\"],0]]]}",
+      "error": "expected Scalar"
+    },
+    {
+      "name": "bare triple is not a Point",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"hand_l\",[1,2,3]]]}",
+      "error": "expected Point"
+    },
+    {
+      "name": "local result is not a Point",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",[\"local\",\"desk#spot\",0,0.02,0]]]}",
+      "error": "expected Point"
+    },
+    {
+      "name": "Point plus Point rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",[\"add\",[\"pos_of\",\"desk#spot\"],[\"pos_of\",\"desk#spot\"]]]]}",
+      "error": "operand types Point and Point"
+    },
+    {
+      "name": "Vec3 minus Point rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"hips\",[\"sub\",[\"local\",\"desk#spot\",0,0.02,0],[\"pos_of\",\"desk#spot\"]]]]}",
+      "error": "operand types Vec3 and Point"
+    },
+    {
+      "name": "lerp needs matching operands",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",[\"lerp\",[\"pos_of\",\"desk#spot\"],[\"local\",\"desk#spot\",0,0.02,0],0.5]]]}",
+      "error": "operand types Point and Vec3"
+    },
+    {
+      "name": "names are literals",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",[\"pos_of\",[\"sig\",\"mood.energy\"]]]]}",
+      "error": "literal name"
+    },
+    {
+      "name": "expression arity",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",[\"uv_of\",\"screen\",0]]]}",
+      "error": "expression arity"
+    },
+    {
+      "name": "unknown value operator",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"mod\",1,2]]]}",
+      "error": "unknown ValueExpr operator"
+    },
+    {
+      "name": "point-only prop world placement",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"prop\",\"phone\",[\"world\",[1,2,3]]]]}",
+      "error": "expected Point"
+    },
+    {
+      "name": "detach takes no args",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"prop\",\"phone\",[\"detach\",\"palm_l\"]]]}",
+      "error": "detach takes no operands"
+    },
+    {
+      "name": "dir takes two angles",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",[\"dir\",1]]]}",
+      "error": "invalid arity"
+    },
+    {
+      "name": "IK foot effector reserved",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"foot_l\",[\"pos_of\",\"desk#spot\"]]]}",
+      "error": "reserved"
+    },
+    {
+      "name": "rot_of and aim exclusive",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"hand_l\",[\"pos_of\",\"desk#spot\"],{\"rot_of\":\"hand_l\",\"aim\":[\"pos_of\",\"desk#spot\"]}]]}",
+      "error": "mutually exclusive"
+    },
+    {
+      "name": "arc and via exclusive",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"hips\",[0,0,0],{\"arc\":[\"local\",\"desk#spot\",0,0.02,0],\"via\":[\"pos_of\",\"desk#spot\"]}]]}",
+      "error": "mutually exclusive"
+    },
+    {
+      "name": "side and mirror true exclusive",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"blend\",\"layer\",{\"side\":\"right\",\"mirror\":true}]],\"dur\":1}",
+      "error": "mutually exclusive"
+    },
+    {
+      "name": "unknown option",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",0,0,0,{\"w\":1}]]}",
+      "error": "unknown option"
+    },
+    {
+      "name": "prototype property is an unknown own option",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"smile\",1,{\"__proto__\":{}}]]}",
+      "error": "unknown option"
+    },
+    {
+      "name": "speed must be literal",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"blend\",\"layer\",{\"speed\":[\"add\",1,2]}]],\"dur\":1}",
+      "error": "invalid literal value"
+    },
+    {
+      "name": "avoid must be boolean",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"hand_l\",[\"pos_of\",\"desk#spot\"],{\"avoid\":1}]]}",
+      "error": "invalid literal value"
+    },
+    {
+      "name": "rot requires Vec3",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"hand_l\",[\"pos_of\",\"desk#spot\"],{\"rot\":[\"pos_of\",\"desk#spot\"]}]]}",
+      "error": "expected Vec3"
+    },
+    {
+      "name": "aim requires Point",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"prop\",\"phone\",[\"attach\",\"palm_l\"],{\"aim\":[\"local\",\"desk#spot\",0,0.02,0]}]]}",
+      "error": "expected Point"
+    },
+    {
+      "name": "reflex channel must be known",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"reflex\",\"wind\",\"on\"]]}",
+      "error": "unknown reflex channel"
+    },
+    {
+      "name": "traversal in blend ref",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"blend\",\"../layer\"]],\"dur\":1}",
+      "error": "invalid blend reference"
+    },
+    {
+      "name": "traversal in std ref",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"blend\",\"std:hand/../layer\"]],\"dur\":1}",
+      "error": "invalid blend reference"
+    },
+    {
+      "name": "add header forbids ik",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"hand_l\",[\"pos_of\",\"desk#spot\"]]],\"blend\":\"add\"}",
+      "error": "forbidden with blend add"
+    },
+    {
+      "name": "add header forbids prop",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"prop\",\"phone\",[\"detach\"]]],\"blend\":\"add\"}",
+      "error": "forbidden with blend add"
+    },
+    {
+      "name": "add header forbids look",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"look\",\"camera\"]],\"blend\":\"add\"}",
+      "error": "forbidden with blend add"
+    },
+    {
+      "name": "add header forbids reflex",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"reflex\",\"blink\",\"auto\"]],\"blend\":\"add\"}",
+      "error": "forbidden with blend add"
+    },
+    {
+      "name": "duplicate header key",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"bad\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]}",
+      "error": "duplicate key"
+    },
+    {
+      "name": "duplicate nested option with escaped key",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",1,{\"dur\":0,\"\\u0064ur\":1}]]}",
+      "error": "duplicate key"
+    },
+    {
+      "name": "duplicate pose key",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"pose\",{\"head\":[4,5,6],\"head\":[1,2,3]}]]}",
+      "error": "duplicate key"
+    },
+    {
+      "name": "NaN literal rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",NaN]]}",
+      "error": "invalid JSON"
+    },
+    {
+      "name": "Infinity literal rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",Infinity]]}",
+      "error": "invalid JSON"
+    },
+    {
+      "name": "negative Infinity literal rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",-Infinity]]}",
+      "error": "invalid JSON"
+    },
+    {
+      "name": "overflowing JSON number rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",1e999]]}",
+      "error": "finite"
+    },
+    {
+      "name": "trailing JSON rejected",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]} {}",
+      "error": "unexpected data"
+    },
+    {
+      "name": "missing object terminator",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"ready\"]]",
+      "error": "invalid JSON"
+    },
+    {
+      "name": "non-finite literal subexpression under dynamic parent",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"add\",[\"sig\",\"mood.energy\"],[\"mul\",1e+200,1e+200]]]]}",
+      "error": "non-finite constant expression"
+    },
+    {
+      "name": "vector multiplication overflow",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"hips\",[\"mul\",[1,1e+300,3],1e+100]]]}",
+      "error": "non-finite constant expression"
+    },
+    {
+      "name": "constant lerp infinity",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"lerp\",-1e+308,1e+308,0.5]]]}",
+      "error": "non-finite constant expression"
+    },
+    {
+      "name": "constant remap NaN",
+      "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"wow\",[\"remap\",0,0,0,0,1]]]}",
+      "error": "non-finite constant expression"
+    }
+  ],
+  "closure": [
+    {
+      "name": "v2 wins over v1 and walks its dependencies",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"same\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "same": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"same\",\"steps\":[[\"blend\",\"next\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "next": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"next\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "v1": {
+        "same": "{\"schema\":\"ws-companion-clip/v1\",\"key\":\"same\",\"duration_s\":1.5,\"loop\":false,\"keyframes\":[{\"t\":0},{\"t\":1.5,\"head\":{\"yaw_deg\":10}}]}"
+      },
+      "wantSources": {
+        "same": "v2",
+        "next": "v2"
+      }
+    },
+    {
+      "name": "pack reference falls back to v1",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"legacy\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "v1": {
+        "legacy": "{\"schema\":\"ws-companion-clip/v1\",\"key\":\"legacy\",\"duration_s\":1.5,\"loop\":false,\"keyframes\":[{\"t\":0},{\"t\":1.5,\"head\":{\"yaw_deg\":10}}]}"
+      },
+      "wantSources": {
+        "legacy": "v1"
+      }
+    },
+    {
+      "name": "broken v2 never falls through to v1",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"same\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "same": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"same\",\"steps\":[[\"bogus\"]]}"
+      },
+      "v1": {
+        "same": "{\"schema\":\"ws-companion-clip/v1\",\"key\":\"same\",\"duration_s\":1.5,\"loop\":false,\"keyframes\":[{\"t\":0},{\"t\":1.5,\"head\":{\"yaw_deg\":10}}]}"
+      },
+      "error": "unknown opcode"
+    },
+    {
+      "name": "unresolved std reference",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"std:hand/typo\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "error": "std:hand/typo"
+    },
+    {
+      "name": "unresolved pack reference does not fall back to std",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"point\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "std": {
+        "std:hand/point": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"point\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "error": "point"
+    },
+    {
+      "name": "std and pack dependencies are walked together",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"std:hand/point\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "next": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"next\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "std": {
+        "std:hand/point": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"point\",\"steps\":[[\"blend\",\"next\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "wantSources": {
+        "std:hand/point": "std",
+        "next": "v2"
+      }
+    },
+    {
+      "name": "self-cycle",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"root\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "error": "cycle"
+    },
+    {
+      "name": "cycle through embedded std asset",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"std:hand/point\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "std": {
+        "std:hand/point": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"point\",\"steps\":[[\"blend\",\"root\",{\"id\":\"layer_0\"}]],\"dur\":1}"
+      },
+      "error": "cycle"
+    },
+    {
+      "name": "four blend edges accepted",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"layer_1\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_1": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_1\",\"steps\":[[\"blend\",\"layer_2\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_2": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_2\",\"steps\":[[\"blend\",\"layer_3\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_3": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_3\",\"steps\":[[\"blend\",\"layer_4\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_4": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_4\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "wantSources": {
+        "layer_1": "v2",
+        "layer_2": "v2",
+        "layer_3": "v2",
+        "layer_4": "v2"
+      }
+    },
+    {
+      "name": "fifth blend edge exceeds depth limit",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"layer_1\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_1": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_1\",\"steps\":[[\"blend\",\"layer_2\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_2": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_2\",\"steps\":[[\"blend\",\"layer_3\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_3": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_3\",\"steps\":[[\"blend\",\"layer_4\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_4": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_4\",\"steps\":[[\"blend\",\"layer_5\",{\"id\":\"layer_0\"}]],\"dur\":1}",
+        "layer_5": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer_5\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "error": "depth"
+    },
+    {
+      "name": "32 repeated references count as 32 instances",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"layer\",{\"id\":\"layer_0\"}],[\"blend\",\"layer\",{\"id\":\"layer_1\"}],[\"blend\",\"layer\",{\"id\":\"layer_2\"}],[\"blend\",\"layer\",{\"id\":\"layer_3\"}],[\"blend\",\"layer\",{\"id\":\"layer_4\"}],[\"blend\",\"layer\",{\"id\":\"layer_5\"}],[\"blend\",\"layer\",{\"id\":\"layer_6\"}],[\"blend\",\"layer\",{\"id\":\"layer_7\"}],[\"blend\",\"layer\",{\"id\":\"layer_8\"}],[\"blend\",\"layer\",{\"id\":\"layer_9\"}],[\"blend\",\"layer\",{\"id\":\"layer_10\"}],[\"blend\",\"layer\",{\"id\":\"layer_11\"}],[\"blend\",\"layer\",{\"id\":\"layer_12\"}],[\"blend\",\"layer\",{\"id\":\"layer_13\"}],[\"blend\",\"layer\",{\"id\":\"layer_14\"}],[\"blend\",\"layer\",{\"id\":\"layer_15\"}],[\"blend\",\"layer\",{\"id\":\"layer_16\"}],[\"blend\",\"layer\",{\"id\":\"layer_17\"}],[\"blend\",\"layer\",{\"id\":\"layer_18\"}],[\"blend\",\"layer\",{\"id\":\"layer_19\"}],[\"blend\",\"layer\",{\"id\":\"layer_20\"}],[\"blend\",\"layer\",{\"id\":\"layer_21\"}],[\"blend\",\"layer\",{\"id\":\"layer_22\"}],[\"blend\",\"layer\",{\"id\":\"layer_23\"}],[\"blend\",\"layer\",{\"id\":\"layer_24\"}],[\"blend\",\"layer\",{\"id\":\"layer_25\"}],[\"blend\",\"layer\",{\"id\":\"layer_26\"}],[\"blend\",\"layer\",{\"id\":\"layer_27\"}],[\"blend\",\"layer\",{\"id\":\"layer_28\"}],[\"blend\",\"layer\",{\"id\":\"layer_29\"}],[\"blend\",\"layer\",{\"id\":\"layer_30\"}],[\"blend\",\"layer\",{\"id\":\"layer_31\"}]],\"dur\":1}",
+        "layer": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "wantSources": {
+        "layer": "v2"
+      }
+    },
+    {
+      "name": "33 expanded instances exceeds fan-out limit",
+      "root": "root",
+      "v2": {
+        "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"layer\",{\"id\":\"layer_0\"}],[\"blend\",\"layer\",{\"id\":\"layer_1\"}],[\"blend\",\"layer\",{\"id\":\"layer_2\"}],[\"blend\",\"layer\",{\"id\":\"layer_3\"}],[\"blend\",\"layer\",{\"id\":\"layer_4\"}],[\"blend\",\"layer\",{\"id\":\"layer_5\"}],[\"blend\",\"layer\",{\"id\":\"layer_6\"}],[\"blend\",\"layer\",{\"id\":\"layer_7\"}],[\"blend\",\"layer\",{\"id\":\"layer_8\"}],[\"blend\",\"layer\",{\"id\":\"layer_9\"}],[\"blend\",\"layer\",{\"id\":\"layer_10\"}]],\"dur\":1}",
+        "layer": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"layer\",\"steps\":[[\"blend\",\"leaf_a\",{\"id\":\"layer_0\"}],[\"blend\",\"leaf_b\",{\"id\":\"layer_1\"}]],\"dur\":1}",
+        "leaf_a": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"leaf_a\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}",
+        "leaf_b": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"leaf_b\",\"steps\":[[\"mark\",\"valid\"]],\"dur\":1}"
+      },
+      "error": "32"
+    }
+  ]
+}

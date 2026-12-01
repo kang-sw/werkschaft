@@ -17,9 +17,8 @@ import (
 )
 
 // gitRepo drives the user's git over one bare repository through the wsgit
-// runner. The runner has no stdin or environment hook and merges stderr into
-// stdout, so content goes through files and settings through -c options,
-// and every parser skips lines it does not recognize.
+// runner. Runner injection has no stdin or environment hook, so content goes
+// through files and settings through -c options.
 type gitRepo struct {
 	runner wsgit.Runner
 	dir    string // the bare repository
@@ -27,7 +26,11 @@ type gitRepo struct {
 }
 
 func (g *gitRepo) run(ctx context.Context, args ...string) ([]byte, error) {
-	return g.runner.RunGit(ctx, g.dir, args...)
+	out, err := g.runner.RunGit(ctx, g.dir, args...)
+	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		err = fmt.Errorf("%w (%w)", err, ctx.Err())
+	}
+	return out, err
 }
 
 // minGit is the oldest git with SSH commit signing.
@@ -453,12 +456,8 @@ type rawCommit struct {
 	PatchBad string
 }
 
-// logCommits lists the first-parent commits of tip not reachable from
-// exclude (all when exclude is ""), oldest first; max limits to the newest
-// max commits when positive.
-func (g *gitRepo) logCommits(ctx context.Context, tip, exclude string, max int) ([]rawCommit, error) {
-	n := nonce()
-	args := []string{
+func historyLogArgs(n string) []string {
+	return []string{
 		"-c", "log.showRoot=true",
 		"-c", "i18n.logOutputEncoding=UTF-8",
 		"-c", "core.quotePath=true",
@@ -470,18 +469,9 @@ func (g *gitRepo) logCommits(ctx context.Context, tip, exclude string, max int) 
 		"--no-renames", "--no-relative", "--diff-algorithm=myers",
 		"--src-prefix=a/", "--dst-prefix=b/",
 	}
-	if max > 0 {
-		args = append(args, "--max-count="+strconv.Itoa(max))
-	}
-	args = append(args, tip)
-	if exclude != "" {
-		args = append(args, "^"+exclude)
-	}
-	args = append(args, "--")
-	out, err := g.run(ctx, args...)
-	if err != nil {
-		return nil, err
-	}
+}
+
+func parseHistoryLog(out []byte, n string) []rawCommit {
 	var commits []rawCommit
 	for _, rec := range strings.Split(string(out), "\x00"+n+" ")[1:] {
 		head, rest, ok := strings.Cut(rec, "\n")
@@ -500,11 +490,7 @@ func (g *gitRepo) logCommits(ctx context.Context, tip, exclude string, max int) 
 		parsePatch(&c, patch)
 		commits = append(commits, c)
 	}
-	// log lists newest first; reverse after any --max-count cut.
-	for i, j := 0, len(commits)-1; i < j; i, j = i+1, j-1 {
-		commits[i], commits[j] = commits[j], commits[i]
-	}
-	return commits, nil
+	return commits
 }
 
 var hunkRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)

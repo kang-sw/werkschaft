@@ -17,11 +17,7 @@ import (
 
 func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 	h, _ := agentHarness(t, nil)
-	playbook, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"), "explore", "codex", "", map[string]string{
-		"ExploreAgent":  "an explorer subagent",
-		"SpawnIdiom":    "creating a new Codex task",
-		"ContinueIdiom": "resuming the agent using its task id",
-	})
+	playbook, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"), "explore", "codex", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

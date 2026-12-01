@@ -40,6 +40,7 @@
 :root[data-shell][data-fdim] .ws-companion-hit,
 :root[data-shell][data-fdim] .ws-companion-character,
 :root[data-shell][data-fdim] .ws-companion-laptop-hit,
+:root[data-shell][data-fdim] .ws-companion-unread-pop,
 :root[data-shell][data-fdim] .ws-companion-dock,
 :root[data-shell][data-fdim] .ws-companion-resize,
 :root[data-shell][data-fdim] .ws-companion-menu {
@@ -143,19 +144,6 @@
   color: var(--wb-fg);
 }
 .ws-companion-gear:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-/* Docked-rail unread count: a static pill right of the corner gear in the
-   slot's bottom-left, visible at rest while the gear stays hover-revealed. */
-.ws-companion-dock .ws-companion-unread {
-  position: static;
-  align-self: center;
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  font-size: 11px;
-  line-height: 18px;
-  box-shadow: 0 0 0 2px var(--wb-card), var(--wb-shadow);
-}
 /* The messenger entry (.ws-companion-narrow-entry) wherever no docked VRM body
    is the trigger is styled in dashboard-companion-messenger-host.css. */
 .ws-companion-unread {
@@ -287,6 +275,120 @@
   outline: 2px solid var(--wb-primary);
   outline-offset: 2px;
   background: color-mix(in srgb, var(--wb-primary) 12%, transparent);
+}
+
+/* Unread pop (owner-approved Option C, tail speech bubble): the docked body's
+   only unread count. Layout seats it right of the projected laptop box; its
+   tail points left at the lid. Borderless tonal surface, transform/opacity
+   motion only. --unread-pop-bg feeds the surface and the tail alike, so the
+   seam holds on hover. */
+.ws-companion-unread-pop {
+  --unread-pop-bg: color-mix(in srgb, var(--wb-primary) 18%, color-mix(in srgb, var(--wb-card) 45%, var(--wb-muted)));
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 8px 0 7px;
+  gap: 4px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--unread-pop-bg);
+  color: var(--wb-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 32%, transparent), var(--wb-shadow-hi, var(--wb-shadow));
+  font-family: var(--wb-sans, system-ui, sans-serif);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: transform .16s cubic-bezier(.22, 1, .36, 1), background .15s ease, box-shadow .15s ease;
+}
+.ws-companion-unread-pop:hover {
+  --unread-pop-bg: color-mix(in srgb, var(--wb-primary) 26%, color-mix(in srgb, var(--wb-card) 25%, var(--wb-muted)));
+  transform: translate(1px, -2px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 50%, transparent), 0 4px 14px rgb(0 0 0 / .5);
+}
+.ws-companion-unread-pop:active { transform: translateY(0) scale(.95); }
+.ws-companion-unread-pop:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.ws-companion-unread-pop-tail {
+  position: absolute;
+  left: -5px;
+  bottom: 6px;
+  width: 7px;
+  height: 9px;
+  fill: var(--unread-pop-bg);
+  pointer-events: none;
+}
+.ws-companion-unread-pop[data-side="top"] .ws-companion-unread-pop-tail { display: none; }
+.ws-companion-unread-pop-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--wb-primary);
+  pointer-events: none;
+}
+.ws-companion-unread-pop-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.ws-companion-unread-pop::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.ws-companion-unread-pop.is-arriving { animation: ws-unread-pop-arrive .38s cubic-bezier(.22, 1, .36, 1); }
+.ws-companion-unread-pop.is-arriving::after { animation: ws-unread-pop-ring 1.5s cubic-bezier(.16, 1, .3, 1) 2; }
+@keyframes ws-unread-pop-arrive {
+  0% { transform: scale(.84) translateY(3px); }
+  45% { transform: scale(1.08) translateY(-2px); }
+  100% { transform: scale(1) translateY(0); }
+}
+@keyframes ws-unread-pop-ring {
+  0% { opacity: .65; transform: scale(.95); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+.ws-companion-unread-pop-tip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow-hi, var(--wb-shadow));
+  font: 600 11px/1.45 var(--wb-sans, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  transition: opacity .13s ease, transform .13s ease;
+}
+.ws-companion-unread-pop-tip kbd {
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--wb-bg);
+  color: var(--wb-muted-fg);
+  font: 700 10px var(--wb-mono, ui-monospace, monospace);
+}
+.ws-companion-unread-pop:is(:hover, :focus-visible) .ws-companion-unread-pop-tip {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-companion-unread-pop.is-arriving,
+  .ws-companion-unread-pop.is-arriving::after { animation: none; }
 }
 
 /* Pure-VRM left-rail foreground overlay (>= 1600px): true pointer & wheel

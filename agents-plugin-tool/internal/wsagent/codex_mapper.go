@@ -364,6 +364,8 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		return nil
 	}
 	switch msg.Method {
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		return []Event{{ModelContent: true}}
 	case "item/agentMessage/delta":
 		if p.ItemID == "" || m.finished[p.ItemID] {
 			return nil

@@ -89,9 +89,10 @@ type proxyHost struct {
 	// commands (bound, or unavailable): a hosted lead that connects while the
 	// daemon is still starting waits for it (bounded), so its first tool list
 	// already names the user command tools. nil never waits.
-	userCmdsReady <-chan struct{}
-	boards        *mcp.WhiteboardStores
-	notes         *wsnote.Cache
+	userCmdsReady  <-chan struct{}
+	whiteboardSeen *mcp.WhiteboardSeen
+	boards         *mcp.WhiteboardStores
+	notes          *wsnote.Cache
 	// mailLabels resolves mail sender labels for every hosted server
 	// (mcp.ServerOptions.MailLabels). The servers share the process's group
 	// store, so a recipient on one connection expands a group mail another
@@ -229,17 +230,18 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			root = hello.Cwd
 		}
 		opts := mcp.ServerOptions{
-			BoardOwner:   true,
-			Boards:       h.boards,
-			Root:         root,
-			Notes:        h.notes,
-			Version:      version,
-			SourceCommit: sourceCommit,
-			Env:          env,
-			OwnerPID:     hello.OwnerPID,
-			Harness:      hello.Harness,
-			Diag:         prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
-			MailLabels:   h.mailLabels,
+			BoardOwner:     true,
+			Boards:         h.boards,
+			WhiteboardSeen: h.whiteboardSeen,
+			Root:           root,
+			Notes:          h.notes,
+			Version:        version,
+			SourceCommit:   sourceCommit,
+			Env:            env,
+			OwnerPID:       hello.OwnerPID,
+			Harness:        hello.Harness,
+			Diag:           prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
+			MailLabels:     h.mailLabels,
 		}
 		if d := h.live.Load(); d != nil {
 			opts.Live = d

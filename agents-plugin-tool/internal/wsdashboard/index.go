@@ -167,12 +167,21 @@ type IndexOptions struct {
 	// registration.json heartbeat is never rewritten, so the index treats it
 	// as beating now (effective). Nil keeps every session heartbeat-read.
 	OwnedLive func(replyID string) bool
+	// ClosedAt returns authoritative runner closure from memory. It is applied
+	// before heartbeat ownership and every lifecycle/liveness projection.
+	ClosedAt func(replyID string) string
+	// ReconcileRegistration repairs a stale closed row during the initial
+	// registry load, using the registration this read already obtained.
+	ReconcileRegistration func(Registration) Registration
 }
 
 // effective returns reg with the heartbeat the daemon's own runner holds in
 // memory: an owned, un-ended session beats now. It calls OwnedLive, so the
 // caller must not hold x.mu (the runner's lock is above the index's).
 func (x *Index) effective(reg Registration, now time.Time) Registration {
+	if x.opts.ClosedAt != nil {
+		reg = registrationClosedAt(reg, x.opts.ClosedAt(reg.ReplyID))
+	}
 	if x.opts.OwnedLive != nil && reg.EndedAt == "" && x.opts.OwnedLive(reg.ReplyID) {
 		reg.HeartbeatAt = now.UTC().Format(time.RFC3339)
 	}
@@ -679,6 +688,9 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 	reg, err := ReadRegistration(x.opts.Dir, replyID)
 	switch {
 	case err == nil:
+		if !x.loaded.Load() && x.opts.ReconcileRegistration != nil {
+			reg = x.opts.ReconcileRegistration(reg)
+		}
 		return x.applyRead(replyID, &reg, full, stores, sweep)
 	case errors.Is(err, os.ErrNotExist) || errors.Is(err, errRegistrationMismatch):
 		return x.apply(replyID, nil)
@@ -843,8 +855,6 @@ func (x *Index) Sessions() []Session {
 	out := make([]Session, 0, len(x.sessions))
 	for _, entry := range x.sessions {
 		s := entry.session
-		s.Live = s.Registration.Live(now)
-		s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, now)
 		out = append(out, s)
 	}
 	x.mu.Unlock()
@@ -880,9 +890,14 @@ func (x *Index) Session(replyID string) (Session, bool) {
 	return s, ok
 }
 
+func (d *Daemon) closedAt(replyID string) string {
+	return agentClosedAt(d.agents, replyID)
+}
+
 // regOwned reports whether reg is a session this daemon's runner serves, so
 // its liveness is the runner's memory and not its on-disk heartbeat.
 func (d *Daemon) regOwned(reg Registration) bool {
+	reg = registrationClosedAt(reg, d.closedAt(reg.ReplyID))
 	return d.index != nil && d.index.opts.OwnedLive != nil && reg.EndedAt == "" && d.index.opts.OwnedLive(reg.ReplyID)
 }
 
@@ -890,5 +905,6 @@ func (d *Daemon) regOwned(reg Registration) bool {
 // the daemon's runner serves is live while it is, whatever its row's
 // heartbeat says (the runner never rewrites it).
 func (d *Daemon) regLive(reg Registration, now time.Time) bool {
+	reg = registrationClosedAt(reg, d.closedAt(reg.ReplyID))
 	return reg.Live(now) || d.regOwned(reg)
 }

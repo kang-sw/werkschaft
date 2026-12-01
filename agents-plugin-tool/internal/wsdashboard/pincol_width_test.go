@@ -124,7 +124,7 @@ func TestGalleryLayoutModes(t *testing.T) {
 	js := mustAsset(t, "dashboard.js")
 	cardsJS := mustAsset(t, "cards.js")
 	mode := regexp.MustCompile(`(?s)\n  function galMode\(\) \{.*?\n  \}\n`).FindString(js)
-	hook := regexp.MustCompile(`(?s)\n      layout: function \(s\) \{.*?\n      \},\n`).FindString(js)
+	hook := regexp.MustCompile(`(?s)\n        layout: function \(s\) \{.*?\n        \},\n`).FindString(js)
 	canFit := regexp.MustCompile(`(?s)\n  function canFitFourCol\(vw, tabs\) \{.*?\n  \}\n`).FindString(cardsJS)
 	if mode == "" || hook == "" || canFit == "" {
 		t.Fatal("dashboard.js/cards.js holds no galMode / layout / canFitFourCol")
@@ -164,8 +164,8 @@ function railOpen() { rails++; }
 function placeGallery() { placed++; }
 function queueGallery() { placeGallery(); }
 function readRailReserve() { return attrs["data-rail-collapsed"] === "true" ? 0 : (parseFloat(props["--rail-w"]) || 280) + 8; }
-` + canFit + mode + `
-var optLayout = { ` + hook + ` };
+`+canFit+mode+`
+var optLayout = { `+hook+` };
 function at(px, pages, dragging, tabs) {
   width = px; layoutKey = tabs ? "tabs" : "auto";
   var m = galMode(), s = G.layout({ width: m.width, tabs: m.tabs, fourCol: canFitFourCol(m.width, m.tabs), pages: pages, dragging: dragging });

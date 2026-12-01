@@ -122,8 +122,8 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				out := append([]Event{{HarnessState: l.State}}, m.closeTurn(now)...)
 				status := m.status()
 				status.FinalUsage = true
-				out = append(out, status, Event{TurnEnd: true, TurnError: m.turnErr, CompactRequested: m.leverEnd})
-				m.turnErr, m.leverEnd = "", false
+				out = append(out, status, Event{TurnEnd: true, TurnError: m.turnErr, TurnReason: m.turnReason, CompactRequested: m.leverEnd})
+				m.turnErr, m.turnReason, m.leverEnd = "", "", false
 				return out
 			}
 		case "status":
@@ -187,8 +187,11 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return out
 		}
 	case "stream_event":
-		if l.ParentToolUseID != "" || !m.lead() {
+		if l.ParentToolUseID != "" {
 			return nil
+		}
+		if !m.lead() {
+			return []Event{{ModelContent: true}}
 		}
 		return m.streamEvent(l.Event, now)
 	case "assistant":
@@ -288,16 +291,20 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		out = append(out, status)
 		// An interrupted turn's lever call does not hold: the person is
 		// taking over, and the mod parks the request without compacting.
-		lever := m.lever && !strings.HasPrefix(l.TerminalState, "aborted")
+		var reason string
+		if strings.HasPrefix(l.TerminalState, "aborted") {
+			reason = wslive.TurnAborted
+		}
+		lever := m.lever && reason == ""
 		m.lever = false
 		clear(m.levers)
 		if m.states && m.background == 0 {
 			// The idle state that follows ends the turn.
-			m.turnErr, m.leverEnd = claudeResultError(l), lever
-			return out
+			m.turnErr, m.turnReason, m.leverEnd = claudeResultError(l), reason, lever
+			return append(out, Event{turnEnding: true})
 		}
-		m.ended, m.turnErr, m.leverEnd = m.states, "", false
-		return append(out, Event{TurnEnd: true, TurnError: claudeResultError(l), CompactRequested: lever})
+		m.ended, m.turnErr, m.turnReason, m.leverEnd = m.states, "", "", false
+		return append(out, Event{TurnEnd: true, TurnError: claudeResultError(l), TurnReason: reason, CompactRequested: lever})
 	}
 	return nil
 }

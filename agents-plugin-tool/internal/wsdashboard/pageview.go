@@ -52,7 +52,7 @@ type SessionView struct {
 	// Live is the served-session liveness rule (Registration.Live).
 	Live      bool
 	Lifecycle SessionLifecycle
-	// ProcessRunning is the harness process state shown in the header.
+	// ProcessRunning is harness process metadata carried by the head region.
 	ProcessRunning bool
 	// Adapter reports a live host adapter (a fresh snapshot naming one):
 	// the page shows live activity, the subagent tree, the composer, and

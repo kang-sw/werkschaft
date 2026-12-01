@@ -1,0 +1,17 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "nod",
+  "mask": "head",
+  "blend": "add",
+  "dur": 0.62,
+  "steps": [
+    ["at", 0],
+    ["bone", "head", 0, 0, 0],
+    ["at", 0.08],
+    ["bone", "head", 13, 0, 0, {"dur": 0.18, "ease": "ease_in"}],
+    ["at", 0.26],
+    ["bone", "head", -3, 0, 0, {"dur": 0.2, "ease": "ease_out"}],
+    ["at", 0.46],
+    ["bone", "head", 0, 0, 0, {"dur": 0.16}]
+  ]
+}

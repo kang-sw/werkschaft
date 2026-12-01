@@ -240,7 +240,7 @@ func bootstrapRepoKey(reg Registration, top string) string {
 // process). Not a child, companion, closed, archived, stopped, or ended
 // session, and not an external (non-hosted) one.
 func bootstrapLeadSession(s Session, agents AgentHost, cardBound func(string) bool, now time.Time) bool {
-	reg := s.Registration
+	reg := registrationClosedAt(s.Registration, agentClosedAt(agents, s.ReplyID))
 	if !reg.Hosted || reg.Project == "" {
 		return false
 	}

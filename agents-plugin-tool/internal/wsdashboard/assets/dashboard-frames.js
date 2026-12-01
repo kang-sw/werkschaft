@@ -674,6 +674,8 @@
       relayImage(f, m);
     } else if (m.wbDoc === "sel") {
       if (cchips) frameMention(f, str(m.text), num(m.x), num(m.y));
+    } else if (m.wbDoc === "companion") {
+      if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) companionShortcut();
     } else if (m.wbDoc === "rail") {
       railKey();
     } else if (m.wbDoc === "search") {

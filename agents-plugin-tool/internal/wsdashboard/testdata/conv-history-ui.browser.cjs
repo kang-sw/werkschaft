@@ -45,12 +45,13 @@ async function getJSON(url) {
       await page.goto(base + '/s/leadsess');
       const sessFrame = page.frameLocator('iframe.sframe.on');
       await sessFrame.locator('#convo .centries [data-entry]').first().waitFor({ timeout: 10000 });
-      // Open the hosted session popover via the shell header chip (.host.hbtn)
-      const hostChip = page.locator('.host.hbtn').first();
-      await hostChip.waitFor({ timeout: 10000 });
-      await hostChip.click();
+      // Hosted session controls live in the rail right-click menu.
+      if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+        await page.locator('#railbtn').click();
+      }
+      await page.locator('.rail .rs[data-rid="leadsess"] .rl').click({ button: 'right' });
 
-      const pop = sessFrame.locator('.rpop:not([hidden])');
+      const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
       const convSw = pop.locator('[data-conv-history-toggle="1"]');
       const banner = pop.locator('[data-conv-restart-banner="1"]');
       const stopNow = pop.locator('[data-conv-stop-now="1"]');

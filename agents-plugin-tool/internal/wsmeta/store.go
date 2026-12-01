@@ -539,6 +539,15 @@ var schema = []string{
 		PRIMARY KEY (bucket_start, harness, account_key, model)
 	)`,
 
+	// Type 2 pricing cache, additive to schema 1. Older writers leave this
+	// independent table untouched.
+	`CREATE TABLE IF NOT EXISTS pricing_catalog (
+		id INTEGER PRIMARY KEY CHECK(id = 1),
+		payload BLOB NOT NULL,
+		etag TEXT NOT NULL,
+		as_of TEXT NOT NULL
+	)`,
+
 	// Machine-global dashboard memos and their 1-time idempotent migration
 	// marker from legacy per-workspace memos. T0 additive tables: SchemaVersion
 	// stays 1 and memo_docs/memos remain untouched for v0.54.x downgrades.

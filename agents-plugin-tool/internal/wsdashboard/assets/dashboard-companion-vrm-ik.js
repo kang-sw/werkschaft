@@ -1,6 +1,6 @@
 (function (C) {
   "use strict";
-  // Analytical 2-bone arm IK, finger curl resolution, and D7 Target Attach (VRM 1.0 +X left, +Y up, +Z forward, Euler XYZ).
+  // VRM 1.0 basis: +X left, +Y up, +Z forward, Euler XYZ.
   const DEG = Math.PI / 180, DEF_L = 0.24, warnedAttachSpaces = new Set();
   const FINGER_SPREAD = Object.freeze({ index: -1, middle: 0, ring: 0.5, little: 1 });
   const FINGER_SEGS = Object.freeze({
@@ -59,7 +59,14 @@
     if (chest) chest.getWorldPosition(cP);
     upper.getWorldPosition(uP); lower.getWorldPosition(lP); hand.getWorldPosition(hP);
     const upperLen = Math.max(0.08, uP.distanceTo(lP)), lowerLen = Math.max(0.08, lP.distanceTo(hP));
-    return { side: p, upperLen, lowerLen, chainLen: upperLen + lowerLen, chestPos: [cP.x, cP.y, cP.z], shoulderOffset: [uP.x - cP.x, uP.y - cP.y, uP.z - cP.z] };
+    return {
+      side: p, upperLen, lowerLen, chainLen: upperLen + lowerLen,
+      get chestPos() {
+        chest?.getWorldPosition(cP);
+        return [cP.x, cP.y, cP.z];
+      },
+      shoulderOffset: [uP.x - cP.x, uP.y - cP.y, uP.z - cP.z]
+    };
   }
 
   const chainScale = ch => (Number.isFinite(ch?.chainLen) && ch.chainLen > 0.05 ? ch.chainLen : DEF_L * 2);

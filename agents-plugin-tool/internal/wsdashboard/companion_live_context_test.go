@@ -375,3 +375,18 @@ func TestConvEntryCompanionBrainNote(t *testing.T) {
 		t.Fatal("an entry without a body matched")
 	}
 }
+
+func TestCompanionLiveClosedMetadataOmitted(t *testing.T) {
+	f, sessions := closedLifecycleFixture(t)
+	snap := f.d.CompanionLiveSnapshot()
+	if len(snap.Roster) == 0 {
+		t.Fatal("open control sessions disappeared")
+	}
+	for _, closed := range sessions {
+		for _, row := range snap.Roster {
+			if row.ReplyID == closed.ReplyID {
+				t.Fatalf("closed session in ambient roster: %+v", row)
+			}
+		}
+	}
+}

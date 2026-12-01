@@ -1,0 +1,274 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const generated = path.join(__dirname, "assets/generated/companion-clip-v2.mjs");
+const engineReady = fs.existsSync(generated) ? {} : { skip: process.env.WS_REQUIRE_FRONTEND_BUILD !== "1" };
+const schema = "ws-companion-clip/v2";
+const raw = (key, steps) => JSON.stringify({ schema, key, dur: 1, steps });
+const response = (status, body = "") => ({ status, ok: status === 200, text: async () => body });
+
+function loadModules(fetch) {
+  const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
+  const context = vm.createContext({ window: { WsCompanion: C }, fetch });
+  for (const name of ["vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "rig-studio-preview"]) {
+    const file = path.join(__dirname, "assets", "dashboard-companion-" + name + ".js");
+    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+  }
+  return C;
+}
+
+test("runtime fetches a single pinned clip dependency closure and never falls back from declared v2", engineReady, async () => {
+  const engine = await import(generated);
+  const root = raw("root", [["blend", "other"]]);
+  const child = raw("other", [["bone", "head", 10, 0, 0]]);
+  const seen = [];
+  const pack = {
+    id: "test pack", rev: "first",
+    manifest: { clips_v2: { actions: [{ key: "root" }, { key: "broken" }] } }
+  };
+  const C = loadModules(async url => {
+    seen.push(url);
+    pack.rev = "second";
+    if (url.includes("root.clip2.json")) return response(200, root);
+    if (url.includes("other.clip2.json")) return response(200, child);
+    return response(404);
+  });
+  const loaded = await C.clipV2.open(pack, "root", undefined, engine);
+  assert.equal(loaded.raw, root);
+  assert.equal(loaded.duration, 1);
+  assert.equal(loaded.program.closure.clips.size, 2);
+  assert.deepEqual(seen, [
+    "/api/companion/packs/test%20pack/clips-v2/root.clip2.json?rev=first",
+    "/api/companion/packs/test%20pack/clips-v2/other.clip2.json?rev=first"
+  ]);
+  seen.length = 0;
+  await assert.rejects(C.clipV2.open(pack, "broken", undefined, engine), /broken:.*Clip request failed/);
+  assert.deepEqual(seen, ["/api/companion/packs/test%20pack/clips-v2/broken.clip2.json?rev=second"]);
+});
+
+test("built-in action is fully loaded before activation on the shared player", engineReady, async () => {
+  const engine = await import(generated);
+  let finish;
+  const calls = [];
+  const C = loadModules(url => {
+    calls.push(url);
+    return new Promise(resolve => { finish = resolve; });
+  });
+  C.loadClipEngine = async () => engine;
+  C.clipV2.allowStockArmClips = true; // explicit opt-in; live default gates stock arm clips
+  const runtime = C.clipV2.createRuntime(null);
+  await runtime.warm();
+  assert.equal(runtime.sync("wave", null).clipEntry.ref, "std:motion/wave");
+  assert.deepEqual(calls, ["/api/companion/clips-v2/std/motion/wave.clip2.json"]);
+  assert.equal(runtime.getState(), null);
+  assert.equal(runtime.isOneShotActive(), true);
+  finish(response(200, raw("wave", [["bone", "rightHand", 0, 10, 5]])));
+  await new Promise(resolve => setImmediate(resolve));
+  runtime.sync("wave", null);
+  const sources = runtime.frame(0.1, { anchor() {} });
+  assert.equal(sources.length, 1);
+  assert.equal(runtime.getState().schema, schema);
+});
+
+test("live default never selects stock arm clips; non-arm stock and pack clips still play", () => {
+  const C = loadModules(async () => response(404));
+  const V2 = C.clipV2;
+  assert.equal(V2.allowStockArmClips, false);
+  const arms = ["coffee", "headrub", "point", "wave", "cheer", "phone_check"];
+  assert.deepEqual([...V2.armMotionKeys].sort(), [...arms].sort());
+  const entries = V2.catalog({});
+  const gestures = C.vrmVocabulary({}).gestures;
+  for (const key of arms) {
+    assert.equal(V2.selection({}, entries, key, ""), null, key);
+    assert.equal(Object.hasOwn(gestures, key), false, key);
+    assert.ok(V2.motionKeys.includes(key), key); // asset list stays intact
+  }
+  for (const key of ["nod", "shake", "dangle", "laptop_work"]) {
+    assert.equal(V2.selection({}, entries, key, "").ref, "std:motion/" + key);
+    assert.equal(Object.hasOwn(gestures, key), true, key);
+  }
+  const pack = { manifest: { clips_v2: { actions: [{ key: "wave" }] } } };
+  assert.equal(V2.selection(pack, V2.catalog(pack.manifest), "wave", "").source, "actions");
+  V2.allowStockArmClips = true;
+  assert.equal(V2.selection({}, entries, "wave", "").ref, "std:motion/wave");
+  assert.equal(Object.hasOwn(C.vrmVocabulary({}).gestures, "wave"), true);
+});
+
+test("world rig evaluates a published IK target and follows a moving chest on both rig versions", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(generated);
+  const { THREE } = await import(path.join(__dirname, "assets/companion-vrm-runtime.mjs"));
+  const data = raw("root", [["ik", "hand_r", ["rel", "chest", -0.25, -0.15, 0.3], { avoid: false }]]);
+  const asset = await engine.loadClipClosure("root", source => source === "v2" ? data : undefined);
+  const playback = engine.createPlayback(engine.compileClosure(asset));
+  for (const metaVersion of ["0", "1"]) {
+    const scene = new THREE.Scene(), root = new THREE.Group();
+    scene.add(root);
+    if (metaVersion === "0") root.rotation.y = Math.PI;
+    const nodes = {};
+    function bone(name, parent, position) {
+      const node = new THREE.Bone();
+      const [x, y, z] = position;
+      const flip = metaVersion === "0" ? -1 : 1;
+      node.position.set(x * flip, y, z * flip);
+      parent.add(node);
+      nodes[name] = node;
+      return node;
+    }
+    const hips = bone("hips", root, [0, 1, 0]);
+    const chest = bone("chest", hips, [0, 0.25, 0]);
+    const shoulder = bone("rightShoulder", chest, [-0.12, 0.08, 0]);
+    const upper = bone("rightUpperArm", shoulder, [-0.06, 0, 0]);
+    const lower = bone("rightLowerArm", upper, [-0.2, 0, 0]);
+    const hand = bone("rightHand", lower, [-0.2, 0, 0]);
+    bone("head", chest, [0, 0.23, 0]);
+    const vrm = { scene: root, meta: { metaVersion }, humanoid: {
+      humanBones: nodes, getNormalizedBoneNode: key => nodes[key]
+    } };
+    const rig = C.createClipRig(engine, { THREE, scene, vrm });
+    const world = new THREE.Vector3();
+    const sample = (x, total) => {
+      root.position.x = x;
+      rig.frame(inputs => playback.eval(total, inputs, { scrub: true }).sources, { total, dt: 0, scrub: true });
+      hand.getWorldPosition(world);
+      assert.ok(world.distanceTo(new THREE.Vector3(x - 0.25, 1.25 - 0.15, 0.3)) < 1e-5);
+    };
+    sample(0, 0);
+    sample(0.12, 0.8);
+    // The legacy world-space conversion uses the same live chest after load.
+    const chain = C.vrmIk.measureArmChain(vrm, "right", THREE);
+    const local = [0.12, 0.1, 0.07];
+    const before = C.vrmIk.chestLocalToWorld(local, chain);
+    root.position.x += 0.25;
+    const after = C.vrmIk.chestLocalToWorld(local, chain);
+    assert.ok(Math.abs(after[0] - before[0] - 0.25) < 1e-8);
+    rig.dispose();
+  }
+});
+
+test("pose-selected VRMA takes precedence over the built-in laptop_work overlay", engineReady, async () => {
+  const engine = await import(generated);
+  const requests = [];
+  const C = loadModules(async url => {
+    requests.push(url);
+    return response(200, raw("laptop_work", [["bone", "chest", 1, 0, 0]]));
+  });
+  C.loadClipEngine = async () => engine;
+  const runtime = C.clipV2.createRuntime({ animations: { seated: "seated.vrma" } });
+  await runtime.warm();
+  assert.equal(runtime.sync("", "laptop_work", undefined, 1, true), null);
+  assert.deepEqual(requests, []);
+  assert.equal(runtime.sync("", "laptop_work", undefined, 2, false).clipEntry.ref, "std:motion/laptop_work");
+  assert.equal(requests.length, 1);
+  runtime.dispose();
+});
+
+async function makeThreeRig() {
+  const { THREE } = await import(path.join(__dirname, "assets/companion-vrm-runtime.mjs"));
+  const scene = new THREE.Scene(), root = new THREE.Group(), nodes = {};
+  scene.add(root);
+  function bone(name, parent, position) {
+    const b = new THREE.Bone();
+    b.position.set(...position);
+    parent.add(b);
+    nodes[name] = b;
+    return b;
+  }
+  const hips = bone("hips", root, [0, 1, 0]);
+  const chest = bone("chest", hips, [0, 0.25, 0]);
+  bone("head", chest, [0, 0.25, 0]);
+  const upper = bone("rightUpperArm", chest, [-0.18, 0, 0]);
+  const lower = bone("rightLowerArm", upper, [0, -0.17, 0.1]);
+  bone("rightHand", lower, [0, -0.02, 0.2]);
+  const vrm = { scene: root, update() {}, meta: { metaVersion: "1" }, humanoid: {
+    humanBones: nodes, getNormalizedBoneNode: key => nodes[key]
+  } };
+  return { THREE, scene, root, nodes, vrm };
+}
+
+test("clip host uses live phase carriers and distinct deterministic scrub clocks", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(generated);
+  const { THREE, scene, vrm } = await makeThreeRig();
+  const rig = C.createClipRig(engine, { THREE, scene, vrm });
+  const wanted = ["typing", "breath", "idle"];
+  const phases = { typing: 9, breath: 4, idleRoll: 2 };
+  const targets = C.vrmCoLeadPose.computeCoLeadTargets({ elapsed: 1, phases });
+  const sample = config => {
+    let values;
+    rig.frame(host => { values = wanted.map(key => host.clock(key)); return []; }, config);
+    return values;
+  };
+  assert.deepEqual(sample({ total: 1, dt: 0.01, targets }), [9, 4, 2]);
+  phases.breath = 5;
+  assert.deepEqual(sample({ total: 1.01, dt: 0.01, targets }), [9, 5, 2]);
+  assert.deepEqual(sample({ total: 0.5, dt: 0, scrub: true }), [3.1, 0.71, 0.24]);
+  rig.dispose();
+});
+
+test("Studio look scrubbing restores neutral gaze and applies a partial look once per sample", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(generated);
+  const { THREE, scene, vrm } = await makeThreeRig();
+  const lookTarget = new THREE.Object3D();
+  scene.add(lookTarget);
+  const steps = [["at", 0.4], ["look", ["dir", 35, 5], { w: 0.5 }]];
+  const closure = await engine.loadClipClosure("gaze", source => source === "v2" ? raw("gaze", steps) : undefined);
+  const asset = { engine, program: engine.compileClosure(closure), document: closure.clips.get("gaze").document };
+  const preview = C.rigStudioPreview.createClip({ THREE, scene, vrm, lookTarget });
+  preview.sample(asset, 0.1, 0);
+  const neutral = lookTarget.position.clone();
+  preview.sample(asset, 0.6, 0);
+  const authored = lookTarget.position.clone();
+  assert.ok(authored.distanceTo(neutral) > 0.1);
+  preview.sample(asset, 0.6, 0);
+  assert.ok(lookTarget.position.distanceTo(authored) < 1e-9);
+  preview.sample(asset, 0.1, 0);
+  assert.ok(lookTarget.position.distanceTo(neutral) < 1e-9);
+  preview.dispose();
+});
+
+test("native desk modes follow fingertip clearance and lock an authored world wrist as the pose moves", engineReady, async () => {
+  const C = loadModules();
+  const { THREE, root, nodes, vrm } = await makeThreeRig();
+  const solvers = C.createClipWorldSolvers(THREE, vrm, new THREE.Quaternion());
+  const effector = "hand_r";
+  const wrist = new THREE.Vector3();
+  for (const y of [0, 0.05]) {
+    root.position.y = y;
+    nodes.rightUpperArm.quaternion.identity();
+    nodes.rightLowerArm.quaternion.identity();
+    nodes.rightHand.quaternion.identity();
+    const target = [-0.1, 1.13, 0.18];
+    solvers.arm({ effector, solver: "desk_reach", point: target }, 1);
+    nodes.rightHand.getWorldPosition(wrist);
+    assert.ok(wrist.y >= target[1] && wrist.y - target[1] < 0.04);
+    assert.ok(Math.abs(wrist.x + 0.18) < 1e-8, "reach preserves FK strafe");
+    solvers.arm({ effector, solver: "desk_lock", point: target }, 1);
+    assert.ok(nodes.rightHand.getWorldPosition(wrist).distanceTo(new THREE.Vector3(...target)) < 1e-5);
+  }
+});
+
+test("a mixer's saccade-off state removes Co-Lead eye motion while keeping its gaze", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(generated);
+  const { THREE, scene, vrm } = await makeThreeRig();
+  const eye = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 };
+  let result;
+  const rig = C.createClipRig(engine, { THREE, scene, vrm, baseEyes(_look, saccade, time) {
+    result = C.vrmAvatar.followEyeAngles(eye, 0.3, 0.15, time.dt, { saccadeYaw: 0.08, saccadePitch: -0.04 }, saccade);
+  } });
+  const closure = await engine.loadClipClosure("still", source => source === "v2"
+    ? raw("still", [["reflex", "saccade", "off"]]) : undefined);
+  const playback = engine.createPlayback(engine.compileClosure(closure));
+  const frame = { total: 0.2, dt: 0.1 };
+  rig.frame(() => [], frame);
+  assert.ok(Math.abs(result[0] - 0.3 * (1 - Math.exp(-0.9))) < 1e-8);
+  rig.frame(host => playback.eval(frame.total, host).sources, frame);
+  assert.ok(Math.abs(result[0] - 0.22 * (1 - Math.exp(-1.8))) < 1e-8);
+  assert.ok(Math.abs(result[1] - 0.19 * (1 - Math.exp(-1.8))) < 1e-8);
+  rig.dispose();
+});

@@ -135,119 +135,43 @@ func TestPlaybookPrintGoldenSamplePlaybookNoDelegation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Golden render: fallback explore playbook (real rsrc tree)
+// Golden render: explore worker contract across external harnesses and packages.
 // ---------------------------------------------------------------------------
 
-func TestPlaybookPrintGoldenExploreClaudeHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
-	s := newTestServerWithHarness(t, "claude")
-
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "explore", nil, wsconfig.Options{}, "", nil)
-	if err != nil {
-		t.Fatalf("printPlaybook: %v", err)
-	}
-
-	// Derived checks (broad coverage).
-	claudeTerm := terminologyForHarness("claude", RuntimeNamespace())
-	for _, varName := range []string{"ExploreAgent", "SpawnIdiom", "ContinueIdiom"} {
-		if !strings.Contains(body, claudeTerm[varName]) {
-			t.Errorf("golden body %q: expected claude %s %q", body, varName, claudeTerm[varName])
+func TestPlaybookPrintGoldenExploreWorker(t *testing.T) {
+	for _, pkg := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+		for _, harness := range []string{"claude", "codex", "pi", "", "junk-harness-xyz"} {
+			t.Run(pkg+"/"+harness, func(t *testing.T) {
+				if pkg == "agents-plugin-wsflow" {
+					t.Setenv(envNoAgent, "1")
+					t.Setenv(envNamespace, "wsflow")
+				}
+				rsrcRoot := filepath.Join("..", "..", "..", pkg, "rsrc")
+				s := newTestServerWithHarness(t, harness)
+				body, tier, err := printPlaybook(s, os.DirFS(rsrcRoot), "explore", nil, isolatedPlaybookConfigOptions(t), "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tier != "small" {
+					t.Fatalf("explore tier = %q, want small", tier)
+				}
+				assertExploreWorkerContract(t, body)
+			})
 		}
-	}
-	// Hardcoded expected strings to guard against a wrong terminology table.
-	if !strings.Contains(body, "the Explore agent") {
-		t.Errorf("golden body %q: expected hardcoded claude ExploreAgent 'the Explore agent'", body)
-	}
-	if !strings.Contains(body, "SendMessage(to: <agentId>)") {
-		t.Errorf("golden body %q: expected hardcoded claude ContinueIdiom 'SendMessage(to: <agentId>)'", body)
-	}
-	if strings.Contains(body, "Continuity tip") {
-		t.Errorf("golden body %q: unexpected continuity tip (explore is agent-facing, no delegates:true)", body)
 	}
 }
 
-func TestPlaybookPrintGoldenExploreCodexHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
-	s := newTestServerWithHarness(t, "codex")
-
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "explore", nil, wsconfig.Options{}, "", nil)
-	if err != nil {
-		t.Fatalf("printPlaybook: %v", err)
-	}
-
-	// Derived checks.
-	codexTerm := terminologyForHarness("codex", RuntimeNamespace())
-	for _, varName := range []string{"ExploreAgent", "SpawnIdiom", "ContinueIdiom"} {
-		if !strings.Contains(body, codexTerm[varName]) {
-			t.Errorf("golden body %q: expected codex %s %q", body, varName, codexTerm[varName])
-		}
-	}
-	// Hardcoded expected strings for the same anti-tautology reason.
-	if !strings.Contains(body, "an explorer subagent") {
-		t.Errorf("golden body %q: expected hardcoded codex ExploreAgent 'an explorer subagent'", body)
-	}
-	if !strings.Contains(body, "resuming the agent using its task id") {
-		t.Errorf("golden body %q: expected hardcoded codex ContinueIdiom", body)
-	}
-	if strings.Contains(body, "Continuity tip") {
-		t.Errorf("golden body %q: unexpected continuity tip (explore is agent-facing, no delegates:true)", body)
-	}
-}
-
-func TestPlaybookPrintGoldenExploreUnknownHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
-	s := newTestServerWithHarness(t, "") // host-neutral
-
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "explore", nil, wsconfig.Options{}, "", nil)
-	if err != nil {
-		t.Fatalf("printPlaybook: %v", err)
-	}
-
-	neutralTerm := terminologyForHarness("", RuntimeNamespace())
-	for _, varName := range []string{"ExploreAgent", "SpawnIdiom", "ContinueIdiom"} {
-		if !strings.Contains(body, neutralTerm[varName]) {
-			t.Errorf("golden body %q: expected neutral %s %q", body, varName, neutralTerm[varName])
-		}
-	}
-	// Hardcoded expected strings.
-	if !strings.Contains(body, "an exploration agent") {
-		t.Errorf("golden body %q: expected hardcoded neutral ExploreAgent 'an exploration agent'", body)
-	}
-	if !strings.Contains(body, "resuming the agent using its returned id") {
-		t.Errorf("golden body %q: expected hardcoded neutral ContinueIdiom", body)
-	}
-	if strings.Contains(body, "Continuity tip") {
-		t.Errorf("golden body %q: unexpected continuity tip (explore is agent-facing, no delegates:true)", body)
-	}
-}
-
-func TestPlaybookPrintGoldenExploreJunkHarness(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
-	s := newTestServerWithHarness(t, "junk-harness-xyz") // unrecognized → neutral
-
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "explore", nil, wsconfig.Options{}, "", nil)
-	if err != nil {
-		t.Fatalf("printPlaybook: %v", err)
-	}
-
-	// Unrecognized harness falls back to host-neutral table.
-	neutralTerm := terminologyForHarness("", RuntimeNamespace())
-	for _, varName := range []string{"ExploreAgent", "SpawnIdiom", "ContinueIdiom"} {
-		if !strings.Contains(body, neutralTerm[varName]) {
-			t.Errorf("golden body %q: expected neutral %s %q for junk harness", body, varName, neutralTerm[varName])
-		}
-	}
-	// Hardcoded literals for anti-tautology: guards against a wrong neutral table
-	// producing a false-positive derived pass (same strings as Unknown harness test).
-	if !strings.Contains(body, "an exploration agent") {
-		t.Errorf("golden body %q: expected hardcoded neutral ExploreAgent 'an exploration agent'", body)
-	}
-	if !strings.Contains(body, "resuming the agent using its returned id") {
-		t.Errorf("golden body %q: expected hardcoded neutral ContinueIdiom", body)
-	}
-	if strings.Contains(body, "Continuity tip") {
-		t.Errorf("golden body %q: unexpected continuity tip (explore is agent-facing, no delegates:true)", body)
-	}
+func assertExploreWorkerContract(t *testing.T, body string) {
+	t.Helper()
+	assertContains(t, "explore worker", body,
+		"You are a read-only exploration worker",
+		"Stop immediately if the task requests a mutation",
+		"Use final output as the sole report",
+		"Do not call `mailbox.send`",
+		"checkout-relative `path:line`",
+		"## Answer\n## Evidence\n## Assumptions / Gaps\n## Omitted / Deferred\n## Follow-ups",
+	)
+	assertLacks(t, "explore worker", body, "{{", "Continuity tip", "session_key:")
 }
 
 // ---------------------------------------------------------------------------
@@ -849,7 +773,7 @@ title: Risk fixture
 // ---------------------------------------------------------------------------
 
 // spawnIdiomSites are the real playbooks that substitute {{.SpawnIdiom}}.
-var spawnIdiomSites = []string{"lead-run", "lead-ticket", "lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "explore", "delegate-sample", "mockup-writer"}
+var spawnIdiomSites = []string{"lead-run", "lead-ticket", "lead-mockup", "ticket-worker", "ticket-worker-elevated", "ticket-handler", "review-handler", "delegate-sample", "mockup-writer"}
 
 // wantClaudeSpawnIdiom is the hardcoded Claude SpawnIdiom per namespace, so a
 // wrong claudeSpawnIdiom cannot agree with itself in a derived assertion.

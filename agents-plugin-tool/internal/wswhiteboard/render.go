@@ -26,7 +26,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -75,8 +75,9 @@ type pageAssets struct {
 	css   template.CSS
 	// answers builds the answer block (window.wbAnswers), which form.js
 	// and the dashboard composer read.
-	answers string
-	form    string
+	answers    string
+	form       string
+	topicClose string
 	// selectAll scopes page selections; sandboxed body frames never load it.
 	selectAll string
 	// code adds line numbers and a copy button to code blocks, on every
@@ -201,6 +202,7 @@ func buildAssets(read func(name string) ([]byte, error)) (*pageAssets, error) {
 		css:         template.CSS(get("page.css")),
 		answers:     get("answers.js"),
 		form:        get("form.js"),
+		topicClose:  get("topic-close.js"),
 		selectAll:   get("select-all.js"),
 		code:        code,
 		stream:      streamBuf.String(),
@@ -225,6 +227,7 @@ func buildAssets(read func(name string) ([]byte, error)) (*pageAssets, error) {
 		a.formParts = append(a.formParts, ScriptFragment{File: file, Body: body})
 	}
 	appendFormPart("form.js", a.form)
+	appendFormPart("topic-close.js", a.topicClose)
 	appendFormPart("code.js", a.code)
 	appendFormPart("pill.js", a.pill)
 	appendFormPart("wb/rail.js", a.rail)
@@ -465,7 +468,7 @@ func PageAssets() (SharedAssets, error) {
 	if err != nil {
 		return SharedAssets{}, fmt.Errorf("whiteboard page assets: %w", err)
 	}
-	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, ViewerScript: template.JS(a.viewer)}, nil
+	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, ViewerScript: template.JS(a.viewer)}, nil
 }
 
 // PageScriptFragments returns the ordered source and separator fragments for

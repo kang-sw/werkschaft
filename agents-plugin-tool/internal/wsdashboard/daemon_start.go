@@ -267,6 +267,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.onAgyChange = d.accountChanged
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
+		d.planUsage.startPricing()
 	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
@@ -356,7 +357,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			delay = ackCheckDelay
 		}
 		d.acks = &ackChecker{delay: delay, run: d.checkAnswers}
-		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
+		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
 		}
@@ -364,6 +365,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			// The runner's sessions never rewrite their heartbeat on disk:
 			// their liveness is its memory.
 			idxOpts.OwnedLive = h.OwnsLive
+		}
+		if h, ok := opts.Agents.(interface {
+			ReconcileClosedRegistration(Registration) Registration
+		}); ok {
+			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
 		}
 		d.index = NewIndex(idxOpts)
 	}

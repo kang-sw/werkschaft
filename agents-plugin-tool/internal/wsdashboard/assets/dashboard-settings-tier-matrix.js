@@ -40,7 +40,7 @@
       if (!h) {
         try {
           var badge = window.parent.document.querySelector(".rail .rs.cur .hb[data-h]") ||
-            window.parent.document.querySelector(".tph-hs .hb[data-h]");
+            window.parent.document.querySelector(".tph-id[data-h]");
           if (badge) h = (badge.getAttribute("data-h") || "").trim().toLowerCase();
         } catch (error) { /* Ignore cross-origin or standalone frame reads. */ }
       }

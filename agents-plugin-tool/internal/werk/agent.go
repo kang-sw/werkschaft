@@ -99,6 +99,9 @@ type Config struct {
 	// Emit receives typed events for a daemon host. When provided it replaces
 	// the legacy writer; calls are serialized even during parallel tool reads.
 	Emit func(Line)
+	// AfterToolBatch observes all results of one model response. A true result
+	// ends the turn at that boundary before any further model or tool work.
+	AfterToolBatch func(context.Context) bool
 
 	// Now is the clock (nil is time.Now). Sleep waits for d or the context
 	// (nil is a timer). Backoff is the delay before retry n, one-based (nil is
@@ -139,7 +142,7 @@ var parallelMCP = map[string]bool{
 	"tickets_query": true, "tickets_template": true, "tickets_checklist": true, "tickets_verify": true,
 	"config_resolve_agent": true, "infra_read": true, "convention_read": true, "playbook_read": true,
 	"note_query": true, "rationale_query": true, "git_status": true, "git_diff": true, "git_log": true,
-	"git_merge_base": true, "api_list": true, "project_tree": true, "runtime_read": true,
+	"git_merge_base": true, "git_merge_plan": true, "api_list": true, "project_tree": true, "runtime_read": true,
 	"todo_list": true, "todo_read": true, "mailbox_recipients": true,
 	"fs_read": true, "fs_grep": true, "fs_list": true, "web_fetch": true,
 	"exec_list": true, "exec_tail": true, "exec_status": true, "exec_result": true,
@@ -772,6 +775,9 @@ func (a *Agent) loop(ctx, host context.Context, turn int, turnID string, budget 
 		}
 		if a.runCalls(ctx, host, turn, resp.ID, calls) {
 			return durableEnd{Reason: ReasonError, Error: "a werk tool failed unexpectedly"}, nil
+		}
+		if ctx.Err() == nil && a.cfg.AfterToolBatch != nil && a.cfg.AfterToolBatch(ctx) {
+			return durableEnd{Reason: ReasonAborted}, nil
 		}
 		if ctx.Err() != nil {
 			return durableEnd{Reason: ReasonAborted}, nil

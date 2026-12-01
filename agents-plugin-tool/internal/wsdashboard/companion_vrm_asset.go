@@ -71,11 +71,15 @@ func serveCompanionRigStudioRuntime(w http.ResponseWriter) {
 const companionStageModule = "companion-stage-window.mjs"
 
 func hashCompanionStageWindow(data []byte, err error) (string, []byte) {
+	return hashFrontendModule("companion-stage-window", data, err)
+}
+
+func hashFrontendModule(stem string, data []byte, err error) (string, []byte) {
 	if err != nil || len(data) == 0 {
 		return "", nil
 	}
 	sum := sha256.Sum256(data)
-	return "companion-stage-window-" + hex.EncodeToString(sum[:12]) + ".mjs", data
+	return stem + "-" + hex.EncodeToString(sum[:12]) + ".mjs", data
 }
 
 var companionStageWindowOnce = sync.OnceValues(func() (string, []byte) {
@@ -87,4 +91,34 @@ func companionStageWindowAsset() (string, []byte) {
 		return hashCompanionStageWindow(generatedAsset(companionStageModule))
 	}
 	return companionStageWindowOnce()
+}
+
+const companionClipV2Module = "companion-clip-v2.mjs"
+
+func hashCompanionClipV2(data []byte, err error) (string, []byte) {
+	return hashFrontendModule("companion-clip-v2", data, err)
+}
+
+var companionClipV2Once = sync.OnceValues(func() (string, []byte) {
+	return hashCompanionClipV2(generatedAssetFrom(nil, companionClipV2Module))
+})
+
+func companionClipV2Asset() (string, []byte) {
+	if devAssets.Load() != nil {
+		return hashCompanionClipV2(generatedAsset(companionClipV2Module))
+	}
+	return companionClipV2Once()
+}
+
+func serveCompanionClipV2Module(w http.ResponseWriter, r *http.Request, rest string) {
+	name, data := companionClipV2Asset()
+	switch {
+	case rest == name && name != "":
+		serveCompanionModule(w, data)
+	case rest == companionClipV2Module && name != "":
+		w.Header().Set("Cache-Control", "private, no-cache")
+		http.Redirect(w, r, "/s/"+name, http.StatusTemporaryRedirect)
+	default:
+		http.NotFound(w, r)
+	}
 }

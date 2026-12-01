@@ -123,7 +123,7 @@ func TestParentPillOmittedOnRootSession(t *testing.T) {
 	if parent != nil || strings.Contains(head, "tph-parent") {
 		t.Fatalf("a session nobody owns shows a parent: %+v\n%s", parent, head)
 	}
-	if !strings.HasPrefix(head, `<span class="tph tph-id">`) {
+	if !strings.HasPrefix(head, `<span class="tph tph-id"`) {
 		t.Fatalf("the identity does not lead the head:\n%s", head)
 	}
 }
@@ -135,7 +135,7 @@ func TestParentPillLinksSpawnedChild(t *testing.T) {
 	if parent == nil || !parent.Linked || parent.Path != "" || !strings.HasPrefix(head, want) {
 		t.Fatalf("parent = %+v; head lacks %q:\n%s", parent, want, head)
 	}
-	for _, frag := range []string{`<span class="meta tph-r1">Parent</span><b class="tph-pn">Root Label</b>`, `</a><span class="tph tph-id">`} {
+	for _, frag := range []string{`<span class="meta tph-r1">Parent</span><b class="tph-pn">Root Label</b>`, `</a><span class="tph tph-id"`} {
 		if !strings.Contains(head, frag) {
 			t.Errorf("head lacks %q:\n%s", frag, head)
 		}

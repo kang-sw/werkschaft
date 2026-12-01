@@ -676,7 +676,7 @@ func TestCompanionPackInstallFileOperations(t *testing.T) {
 	}
 	install, installOpens := reset()
 	t.Logf("one local import (1 pack, 1 raster): installer %v, scan opens %d", install, installOpens)
-	if install["rename"] != 1 || install["create"] != 3 || installOpens != 5 {
+	if install["rename"] != 1 || install["create"] != 3 || installOpens != 6 {
 		t.Fatalf("install ops: %v, scan opens %d", install, installOpens)
 	}
 	for i := 0; i < 3; i++ {

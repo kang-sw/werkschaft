@@ -202,11 +202,11 @@ type AgentRecordSnapshot struct {
 	Root               string             `json:"root,omitempty"`
 	Model              string             `json:"model,omitempty"`
 	Effort             string             `json:"effort,omitempty"`
-	Lead              bool               `json:"lead,omitempty"`
-	CompanionRole     string             `json:"companion_role,omitempty"`
-	WhiteboardOnly    bool               `json:"whiteboard_only,omitempty"`
-	ConvHistoryAccess bool               `json:"conv_history_access,omitempty"`
-	ClosedAt          string             `json:"closed_at,omitempty"`
+	Lead               bool               `json:"lead,omitempty"`
+	CompanionRole      string             `json:"companion_role,omitempty"`
+	WhiteboardOnly     bool               `json:"whiteboard_only,omitempty"`
+	ConvHistoryAccess  bool               `json:"conv_history_access,omitempty"`
+	ClosedAt           string             `json:"closed_at,omitempty"`
 	HandedOffAt        string             `json:"handed_off_at,omitempty"`
 	HolderID           string             `json:"holder_id,omitempty"`
 	HostPID            int                `json:"host_pid,omitempty"`
@@ -538,6 +538,14 @@ func (s agentSessions) SetBoardHold(reg Registration, itemID int, held bool) ([]
 		return hs.SetBoardHold(reg, itemID, held)
 	}
 	return nil, false, nil
+}
+
+// UserCloseBoardTopic forwards to the registered board source.
+func (s agentSessions) UserCloseBoardTopic(reg Registration, topic, incarnation string) (wswhiteboard.UserCloseResult, bool, error) {
+	if src, ok := s.inner.(BoardCloseSource); ok && !reg.Agent {
+		return src.UserCloseBoardTopic(reg, topic, incarnation)
+	}
+	return wswhiteboard.UserCloseResult{}, false, nil
 }
 
 // ReadTopicHistory forwards to the configured source; an agent conversation

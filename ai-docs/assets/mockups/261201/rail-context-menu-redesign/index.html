@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>세션 레일 우클릭 컨텍스트 메뉴 v3 시안 (통합 히어로 + 퍼지 모델/노력 트랙)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8l4.5 4.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+    <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
+    <symbol id="i-power" viewBox="0 0 16 16"><path d="M8 2.2v5.2"/><path d="M4.6 4.4a5 5 0 1 0 6.8 0"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7.2a1.3 1.3 0 0 0 1.3-1.3V6"/><path d="M6.4 8.9h3.2"/></symbol>
+    <symbol id="i-archive-restore" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h1.6M13 6v6.2a1.3 1.3 0 0 1-1.3 1.3H10"/><path d="M8 13.8V8.4M5.9 10.4 8 8.3l2.1 2.1"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16"><path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6z"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 16 16"><path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3L13.6 13.6"/></symbol>
+  </svg>
+
+  <main class="mk-wrap">
+    <header class="mk-header">
+      <div class="mk-title-row">
+        <h1 class="mk-title">
+          세션 레일 우클릭 컨텍스트 메뉴 v3
+          <span class="mk-badge">Unified Hero + Fuzzy / Effort Track</span>
+        </h1>
+        <p class="mk-sub">
+          v2 2컬럼 골격 유지 · 상단 <b>단일 히어로 카드</b>(<code>모델 · 추론 강도</code> ↔ <code>하네스 전환</code>) + <b>퍼지 모델 검색</b> + <b>수평 노력 수준 트랙</b>
+        </p>
+      </div>
+
+      <div class="mk-bar">
+        <div class="mk-grp">
+          <span class="mk-glbl">뷰</span>
+          <div class="mk-seg" role="tablist" aria-label="레이아웃 뷰 선택">
+            <button type="button" role="tab" data-view="wide" aria-selected="true">넓은 뷰 (2컬럼)</button>
+            <button type="button" role="tab" data-view="mobile" aria-selected="false">모바일 뷰 (1컬럼)</button>
+            <button type="button" role="tab" data-view="compare" aria-selected="false">Before ↔ After 비교</button>
+          </div>
+        </div>
+
+        <div class="mk-grp">
+          <span class="mk-glbl">상태</span>
+          <div class="mk-seg" role="tablist" aria-label="세션 상태 프리셋">
+            <button type="button" role="tab" data-state="active_lead" aria-selected="true">활성 리드 (기본)</button>
+            <button type="button" role="tab" data-state="harness_selected" aria-selected="false">하네스 전환 선택됨</button>
+            <button type="button" role="tab" data-state="warning_pending" aria-selected="false">전체 권한 · 재시작 대기 · MCP 오류</button>
+            <button type="button" role="tab" data-state="child_and_ended" aria-selected="false">하위 에이전트 / 보관됨</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section class="mk-stage" aria-label="미리보기 스테이지">
+      <div id="mk-stage-grid" class="mk-stage-grid">
+        <aside id="mk-rail-sim" class="mk-rail-sim" aria-label="시뮬레이션된 세션 레일"></aside>
+        <div id="mk-preview-col" class="mk-preview-col"></div>
+      </div>
+    </section>
+
+    <section class="mk-notes" aria-label="v3 설계 변경 요약">
+      <div class="mk-note-blk">
+        <h3>1. 단일 통합 히어로 카드</h3>
+        <ul>
+          <li>기존 <code>하네스 전환</code>과 <code>모델 · 추론 강도</code> 카드를 우측 상단 <strong>하나의 히어로 카드</strong>로 통합</li>
+          <li>현재 하네스 선택 시 타이틀 <code>모델 · 추론 강도</code>(즉시 반영 안내, 불필요한 CTA 숨김) / 다른 하네스 선택 시 <code>하네스 전환</code> + 전환 CTA 동적 노출</li>
+          <li>현재 하네스 필은 <code>"현재"</code> 텍스트 대신 <strong>부드러운 배경 틴트</strong>로 구분하고, 대상 하네스 선택 시 액티브 링으로 현재 위치와 전환 대상을 동시 식별</li>
+        </ul>
+      </div>
+
+      <div class="mk-note-blk">
+        <h3>2. 수직 풀폭 모델 퍼지 드롭다운 &amp; 노력 트랙</h3>
+        <ul>
+          <li><code>모델</code>과 <code>노력 수준</code>을 2단 수직 풀폭 행으로 배치해 긴 모델명·4단계 트랙의 가독성 확보</li>
+          <li><strong>모델 퍼지 드롭다운:</strong> <code>모델 검색…</code> 실시간 퍼지 필터링, 일치 글자 하이라이트, 키보드(<code>↑↓ Enter Esc</code>) 선택, 체크마크 표시</li>
+          <li><strong>노력 수준 트랙:</strong> 상단 <code>노력 수준 &lt;값&gt;</code> + 밑줄 <code>기본값</code> 리셋, <code>○───○───●───○</code> 수평 노드 트랙(하네스·모델별 3/4스톱 및 미지원 비활성 자동 반영)</li>
+        </ul>
+      </div>
+
+      <div class="mk-note-blk">
+        <h3>3. v2 레이아웃 &amp; 압축 규칙 유지</h3>
+        <ul>
+          <li>644px 2컬럼(좌측 232px 액션 / 우측 셋업) 및 <code>&lt;= 640px</code> 모바일 1컬럼 자동 적층 유지</li>
+          <li>압축 <code>권한</code> 드롭다운 + 접힌 <code>고급 ▾</code>, 1줄 <code>대시보드 제어 MCP</code> / <code>전체 대화 기록 접근</code> 스위치 + <code>[?]</code> 툴팁 유지</li>
+          <li>모든 프리셋에서 모델 퍼지 드롭다운과 노력 수준 트랙이 상호작용 가능</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <div id="mk-toast" class="mk-toast" role="status" aria-live="polite" hidden></div>
+  <script src="./app.js"></script>
+</body>
+</html>

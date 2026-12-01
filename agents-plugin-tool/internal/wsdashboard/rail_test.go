@@ -1759,7 +1759,7 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		`z-index: 4;`,
 		`pointer-events: none;`,
 		`background: transparent;`,
-		`.rlist[data-companion-window] { padding-bottom: 28px; }`,
+		`scroll-padding-bottom: 0;`,
 		`flex: none; height: var(--companion-slot, 0px); overflow: hidden; pointer-events: none;`,
 	} {
 		if !strings.Contains(railText, want) {
@@ -1800,6 +1800,47 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		}
 		if strings.Contains(wrapRule, `filter: var(--companion-drop)`) || strings.Contains(wrapRule, `filter:`) {
 			t.Errorf("%s rule must not apply filter (including filter: var(--companion-drop);) over the WebGL canvas: %s", wrapSelector, wrapRule)
+		}
+	}
+}
+
+func TestRailClosedMetadataLeavesActiveListAndMailboxTags(t *testing.T) {
+	f, sessions := closedLifecycleFixture(t)
+	view := f.d.railBaseView(f.d.pages())
+	rows := map[string]RailRow{}
+	var activeTags strings.Builder
+	add := func(active, ended []RailRow) {
+		for _, row := range active {
+			activeTags.WriteString(row.MailboxRef())
+		}
+		for _, row := range append(active, ended...) {
+			rows[row.ReplyID] = row
+		}
+	}
+	for _, ws := range view.Workspaces {
+		add(ws.Sessions, ws.Ended)
+		for _, wt := range ws.Worktrees {
+			add(wt.Sessions, wt.Ended)
+		}
+	}
+	rendered, err := renderRailRegion(view, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := splitRailRows(string(rendered.HTML))
+	if split == nil {
+		t.Fatal("rail rows did not render")
+	}
+	for _, s := range sessions {
+		row, found := rows[s.ReplyID]
+		if !found || row.Live || row.InSessionList() || row.Lifecycle != SessionPendingDeletion {
+			t.Fatalf("closed row %s = %+v, found=%v", s.ReplyID, row, found)
+		}
+		if strings.Contains(activeTags.String(), "id:"+s.ReplyID) {
+			t.Fatalf("closed session in active mailbox copy tags: %s", s.ReplyID)
+		}
+		if html := split.rows[s.ReplyID].HTML; !strings.Contains(html, `class="rs ended`) {
+			t.Fatalf("closed row lacks ended marker used by active lists: %s", html)
 		}
 	}
 }

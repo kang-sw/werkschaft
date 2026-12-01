@@ -281,11 +281,11 @@
     }
 
     // sessionInactive reads whether the viewed session is no longer live: a
-    // history page, or a head chip marking it ended, stopped or store-only.
+    // history page, a stopped process, or an ended/store-only head chip.
     // The companion then browses her phone instead of typing on the laptop.
     function sessionInactive() {
       return doc.documentElement?.dataset?.mode === "history" ||
-        !!doc.querySelector("#r-head .ended-chip, #r-head .nolive, #r-head .host.stopped");
+        !!doc.querySelector("#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running=\"0\"]");
     }
 
     function rect(el) {
@@ -324,7 +324,7 @@
         if (!baseline && kind && act !== lastActivity) pending.push({ kind, token: kind + ":" + rid + ":" + Math.round(performance.now()) });
         lastActivity = act;
         payload.sessionId = rid;
-        payload.harness = lead.st?.backend || doc.querySelector("#r-head .tph-hs [data-h]")?.dataset.h || "";
+        payload.harness = lead.st?.backend || doc.querySelector("#r-head .tph-id[data-h]")?.dataset.h || "";
         payload.model = lead.st?.model || doc.querySelector("#r-head [data-companion-model]")?.dataset.companionModel || "";
         payload.activity = act;
         payload.openAskCount = open.ids.size + permissions.size;

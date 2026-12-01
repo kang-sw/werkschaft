@@ -1,5 +1,5 @@
-// passive_input.go is the passive hand-off of a result the user started from
-// the dashboard (the composer's `!` exec): a bounded, one-shot, in-memory
+// passive_input.go is the passive hand-off of dashboard exec results and
+// direct user whiteboard closures: a bounded, one-shot, in-memory
 // source the turn input (turnInput) drains on the next accepted send, the
 // seam `<ws-ambient>` shares. It never touches the inbox, steering or the
 // send/held counters, so it neither starts nor steers a turn.
@@ -40,28 +40,33 @@ type passiveItem struct {
 	collapsed bool
 }
 
-// passiveTake names the receipts a send took, for its acknowledgement.
+// passiveTake names the input items a send took for exact acknowledgement.
+// board marks a board closure keyed separately from exec receipts.
 // advisory marks the one-shot advisory (putAdvisory), whose ver is its own
 // write number; execID is empty for it.
 type passiveTake struct {
 	execID   string
 	ver      uint64
 	advisory bool
+	board    bool
+	boardKey passiveBoardKey
 }
 
 // passiveInput is a conversation's pending receipts under one open
 // generation. Guarded by mu: arrivals come from the dashboard's goroutines,
 // the drain from the conversation's loop.
 //
+// Board notices have a separate bounded queue (passive_board.go).
 // Besides the receipts it holds at most one advisory: a runner-authored,
 // one-shot corrective note (the whiteboard-only nudge). It rides the next
 // accepted send like a receipt but is a single slot, so repeated stagings keep
 // one, and it is never an exec receipt.
 type passiveInput struct {
-	mu    sync.Mutex
-	gen   uint64
-	items []passiveItem
-	ver   uint64
+	mu           sync.Mutex
+	gen          uint64
+	items        []passiveItem
+	ver          uint64
+	boardNotices []passiveBoardNotice
 
 	advisory       string
 	advisoryVer    uint64
@@ -78,8 +83,8 @@ const passiveAdvisoryBlockName = "ws-advisory"
 func (p *passiveInput) putAdvisory(gen uint64, text string, rev uint64, hasRev bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.gen != gen {
-		p.gen, p.items = gen, nil
+	if !p.selectGenLocked(gen) {
+		return
 	}
 	p.ver++
 	p.advisory, p.advisoryVer = strings.TrimSpace(text), p.ver
@@ -135,8 +140,8 @@ func collapsedReceipt(execID string) string { return "job " + execID + ": see ex
 func (p *passiveInput) put(gen uint64, execID, text string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.gen != gen {
-		p.gen, p.items, p.advisory, p.advisoryRev, p.advisoryHasRev = gen, nil, "", 0, false
+	if !p.selectGenLocked(gen) {
+		return
 	}
 	p.ver++
 	text = passiveFit(strings.TrimSpace(text))
@@ -230,10 +235,10 @@ func (p *passiveInput) boundLocked() {
 func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.gen != gen {
-		p.gen, p.items, p.advisory, p.advisoryRev, p.advisoryHasRev = gen, nil, "", 0, false
+	if !p.selectGenLocked(gen) {
+		return "", nil
 	}
-	if len(p.items) == 0 && p.advisory == "" {
+	if len(p.items) == 0 && p.advisory == "" && len(p.boardNotices) == 0 {
 		return "", nil
 	}
 	var b strings.Builder
@@ -254,6 +259,17 @@ func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
 		fmt.Fprintf(&b, "<%s>\n%s\n</%s>", passiveAdvisoryBlockName, strings.ReplaceAll(p.advisory, "</"+passiveAdvisoryBlockName, "<\\/"+passiveAdvisoryBlockName), passiveAdvisoryBlockName)
 		takes = append(takes, passiveTake{ver: p.advisoryVer, advisory: true})
 	}
+	if len(p.boardNotices) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(passiveBoardHeader)
+		for _, notice := range p.boardNotices {
+			b.WriteString(notice.render())
+			takes = append(takes, passiveTake{board: true, boardKey: notice.key, ver: notice.ver})
+		}
+		b.WriteString(passiveBoardFooter)
+	}
 	return b.String(), takes
 }
 
@@ -267,6 +283,10 @@ func (p *passiveInput) ack(takes []passiveTake) {
 	defer p.mu.Unlock()
 	taken := make(map[string]uint64, len(takes))
 	for _, t := range takes {
+		if t.board {
+			p.ackBoardLocked(t)
+			continue
+		}
 		if t.advisory {
 			if p.advisory != "" && p.advisoryVer == t.ver {
 				p.advisory = ""
@@ -298,4 +318,17 @@ func (c *conv) openGen() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.rec.OpenGen
+}
+
+// selectGenLocked discards all channels on a new generation. Late arrivals or
+// renders from an older generation cannot clear or replace the current input.
+func (p *passiveInput) selectGenLocked(gen uint64) bool {
+	if gen < p.gen {
+		return false
+	}
+	if gen != p.gen {
+		p.gen, p.items, p.boardNotices = gen, nil, nil
+		p.advisory, p.advisoryRev, p.advisoryHasRev = "", 0, false
+	}
+	return true
 }

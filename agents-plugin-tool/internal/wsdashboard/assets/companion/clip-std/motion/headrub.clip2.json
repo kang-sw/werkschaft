@@ -1,0 +1,22 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "headrub",
+  "mask": "touched",
+  "dur": 1.88,
+  "fade": [
+    0.15,
+    0.22
+  ],
+  "steps": [
+    ["at", 0],
+    ["bone", "head", 9, -7, 8, {"dur": 0.29}],
+    ["expr", "half_lid", 0.55, {"dur": 0.29}],
+    ["ik", "hand_r", ["rel", "head#cheek", -0.105, 0.09, -0.055], {"rot_of": "head", "rot": [0, 12, -28], "arc": [-0.06, 0.06, 0], "dur": 0.34}],
+    ["blend", "std:hand/open", {"side": "right", "dur": 0.23}],
+    ["at", 0.34],
+    ["ik", "hand_r", ["rel", "head#cheek", -0.105, ["add", 0.085, ["osc", 0.025, 2.5]], -0.055], {"rot_of": "head", "rot": [0, 12, ["add", -28, ["osc", 8, 2.5, 0.12]]], "dur": 0.16}],
+    ["at", 1.47],
+    ["ik_off", "hand_r", {"dur": 0.36}],
+    ["blend_off", "std:hand/open", {"side": "right", "dur": 0.27}]
+  ]
+}

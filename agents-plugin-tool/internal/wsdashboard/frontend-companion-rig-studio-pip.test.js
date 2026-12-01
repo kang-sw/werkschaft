@@ -127,6 +127,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
     URLSearchParams, console
   });
 
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },

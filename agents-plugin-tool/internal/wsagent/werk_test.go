@@ -102,6 +102,7 @@ type werkFixture struct {
 	tools    []werk.MCPTool
 	calls    chan string
 	bindings chan wsdashboard.ProxyHello
+	onCall   func(wsdashboard.ProxyHello, string) string
 }
 
 func (f *werkFixture) serve(w http.ResponseWriter, req *http.Request) {
@@ -144,7 +145,11 @@ func (f *werkFixture) serve(w http.ResponseWriter, req *http.Request) {
 		case <-req.Context().Done():
 			return
 		}
-		result = map[string]any{"content": []map[string]string{{"type": "text", "text": "ran " + call.Params.Name}}}
+		text := "ran " + call.Params.Name
+		if f.onCall != nil {
+			text = f.onCall(hello, call.Params.Name)
+		}
+		result = map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 		return

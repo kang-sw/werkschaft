@@ -246,7 +246,7 @@ func TestOutsideLinkClickPath(t *testing.T) {
 		t.Errorf("the click path asks the outside-link route other than by its one post")
 	}
 	runNode(t, "outside link click path", outsideDOM+`
-var doc = document, rid = "rid1", cardBoard = {}, lmenu = null, lmenuFrom = null;
+var doc = document, rid = "rid1", cardBoard = {}, lmenu = null, lmenuFrom = null, linkEpoch = 0;
 var opened = [], posts = [], toasts = [], copied = [], tabs = [], answer = null;
 function Tab(url) { var t = this; this.url = url; this.opener = {}; this.closed = false; this.location = { replace: function (u) { t.url = u; } }; }
 Tab.prototype.close = function () { this.closed = true; };
@@ -392,7 +392,7 @@ func TestLinkMenuOpensWithSystem(t *testing.T) {
 		t.Fatalf("dashboard.js lacks the span from %q to %q", from, to)
 	}
 	runNode(t, "open with system", outsideDOM+`
-var doc = document, rid = "rid1", cardBoard = {}, lmenu = null, lmenuFrom = null;
+var doc = document, rid = "rid1", cardBoard = {}, lmenu = null, lmenuFrom = null, linkEpoch = 0;
 var posts = [], toasts = [];
 var window = { innerWidth: 800, innerHeight: 600, WsPreview: { takes: function () { return true; }, open: function () {} }, open: function () { return null; } };
 function post(route, body, done) { posts.push([route, body]); done(true); }

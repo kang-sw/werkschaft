@@ -8,6 +8,11 @@ to build cross-platform `ws-mcp` assets plus signed macOS/Windows Tauri packages
 publish them to the same GitHub release. `develop` keeps taking merges for the whole release; the release branch is merged back
 into it afterwards, which keeps `main` an ancestor of `develop`.
 
+Pending minor-bump/T3 work uses a dedicated `track/<minor>` branch so `develop`
+stays patch-releasable; it remains distinct from the frozen `release/<version>`
+shipping branch. Push `develop` and `track/*` immediately after landing commits
+or merges.
+
 ## Version Strategy
 
 For release `X.Y.Z`, source/build defaults and development examples advance
@@ -58,6 +63,11 @@ the rest of Pre-flight in the worktree the lead hands it.
   release-branch command below in the returned worktree. Once Version
   Strategy has the version, rename the branch there with
   `git branch -m release/<version>`.
+- Frozen branch: limit `release/pending-*` and its renamed release branch to
+  the reviewed cut, prescribed release-target integration, and mechanical
+  release edits. Route source fixes through `develop` and recut. Any new
+  persistence, replay, or merge subsystem on the frozen branch requires an
+  explicit owner decision on scope before implementation.
 - Merge release target: when `git merge-base --is-ancestor main <cut>` fails
   (the cut predates the previous release's merge back), run `git merge --no-ff
   main` on the release branch before Version Strategy reads the version,

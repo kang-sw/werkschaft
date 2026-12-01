@@ -47,6 +47,8 @@ user.
    Scenario: range | branch. Range: <base>..<head>. Config: <path> | none.
    Authority: <the ticket or inline contract the change names> | none.
    Block ticket: <stem the fix routes to> | none.
+   Release gate: yes | no. Accepted dispositions: <finding ID and disposition> | none.
+   Retry: <prior findings artifact and prior reviewed SHA> | none.
    ```
 
    A handler can spawn reviewers only at or below its own tier. If the review
@@ -61,7 +63,8 @@ user.
    reported `followups:` line at its level, and each Important you or the
    user accept without a fix at level `important`.
    `{{.McpNamespace}}/git.followups` reads them back at the next release
-   gate.
+   gate. For a release-gate `concern`, record the accepted finding IDs and
+   dispositions against the stamped range in the commit's AI Context.
 
 ## Outcome
 
@@ -73,12 +76,19 @@ user.
     the reviewed target, as a bounded repair. Its routing gate requires a
     ticket → `{{.SkillNamespace}}:lead-ticket` with those inputs, then
     `{{.SkillNamespace}}:lead-run` with the ready ticket.
-  - Either repair done → `{{.SkillNamespace}}:lead-review` again on the
-    repaired target. A range keeps its original base (the cut, when the
-    report stamped a cleared prefix) and its head includes the repair
-    commits.
+  - Repair done → re-review the repaired target with the prior findings
+    artifact and prior reviewed SHA on every retry. Keep the original range
+    base for the ledger and extend its head through the repair commits.
   - Contributor → the config's Comment Method, else hand over the path.
-- `judgment` → `{{.SkillNamespace}}:lead-discuss` with the findings path.
+- `judgment` → for a release gate, return the unresolved decision to ship.
+  Otherwise invoke `{{.SkillNamespace}}:lead-discuss` with the findings path.
+
+- Release gate → allow one bounded repair and re-review round by default.
+  A repeated root cause, second unsuccessful repair round, or scope growth
+  beyond the accepted repair contract stops another dispatch. Open blockers
+  stay open at the retry limit.
+- Return one terminal gate result to `{{.SkillNamespace}}:lead-ship` with
+  the reviewed SHA, eligible cut SHA or none, and open finding IDs.
 
 ## Stops
 

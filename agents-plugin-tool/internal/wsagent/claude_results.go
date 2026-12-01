@@ -61,6 +61,8 @@ func (m *claudeMapper) assistant(raw json.RawMessage, now int64, alerted bool) [
 	}
 	for _, b := range blocks {
 		switch b.Type {
+		case "thinking":
+			out = append(out, Event{ModelContent: true})
 		case "text":
 			if strings.TrimSpace(b.Text) != "" && !alerted {
 				out = append(out, Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: b.Text, Final: true}})

@@ -11,7 +11,8 @@ import (
 )
 
 // Opt in with WS_PLAYWRIGHT_MODULE pointing at an installed playwright module.
-// Uses only disposable fixture sessions with a synthetic 5-harness /rail/usage payload.
+// WS_USAGE_CAPTURE_DIR saves A/C reference pairs and independent Telemetry pricing captures.
+// The browser exercises the real asset bundle with a synthetic /rail/usage payload.
 func TestUsageTokenMatrixBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
@@ -30,7 +31,7 @@ func TestUsageTokenMatrixBrowser(t *testing.T) {
 	f.src.setPage("livesession", PageContent{HasBoard: true, Seq: 1})
 	f.d.Index().Refresh()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/usage-token-matrix.browser.cjs", f.base)
 	out, err := cmd.CombinedOutput()

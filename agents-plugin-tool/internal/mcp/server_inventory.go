@@ -60,7 +60,7 @@ func companionBodyBaseAllows(name string) bool {
 	}
 	switch name {
 	case "call", "workflow_manual", "workflow_state", "runtime.read",
-		"git.status", "git.diff", "git.log", "git.merge_base", "git.followups",
+		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.followups",
 		"tickets.query", "tickets.verify",
 		"agenda.list", "todo.list", "todo.read",
 		"api.list", "project.tree", "rationale.query", "review.marker",

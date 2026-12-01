@@ -1,0 +1,17 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "laptop_work",
+  "mask": "touched",
+  "dur": 2.4,
+  "fade": [
+    0.24,
+    0.28
+  ],
+  "loop": true,
+  "steps": [
+    ["at", 0],
+    ["blend", "std:fx/breath-calm", {"mode": "add", "w": 0.4}],
+    ["look", ["rel", "laptop#keyboard", 0, 0.07, 0.025], {"dur": 0.28, "w": 0.58}],
+    ["expr", "focused", 0.35, {"dur": 0.3}]
+  ]
+}

@@ -10,11 +10,6 @@ El.prototype.insertBefore = function (n, ref) {
   if (n.tagName === 'FRAGMENT') { n.children.forEach(k => this.insertBefore(k, ref)); return n; }
   return insert.call(this, n, ref);
 };
-Doc.prototype.createDocumentFragment = function () { return new El('fragment', this); };
-Doc.prototype.createTextNode = function (s) { var n = new El('text', this); n.textContent = s; return n; };
-Doc.prototype.removeEventListener = El.prototype.removeEventListener;
-Doc.prototype.fire = El.prototype.fire;
-Doc.prototype.querySelector = function (s) { return this.documentElement.querySelector(s); };
 El.prototype.click = function () { this.fire('click', { target: this, stopPropagation: function () {} }); };
 var requests = [], pendingTimers = new Map(), nextTimer = 0;
 function later(fn) { pendingTimers.set(++nextTimer, fn); return nextTimer; }
@@ -896,8 +891,10 @@ async function multiSelectChecks() {
     var card = previewCards[0], player = card.body.querySelector(kind === 'image' ? 'img' : kind);
     check(ext + ' opens native preview from preflight with no duplicate fetch', [!!player, requests.filter(r => !r.taken && r.url.pathname === '/s/media/fs/preview').length, !!doc.querySelector('.fmenu')], [true, 0, false]);
     if (kind !== 'image') {
+      var turn = card.turn;
       event(player, 'error');
-      check(ext + ' playback error closes preview and opens row menu', [previewCards.length, !!doc.querySelector('.fmenu'), card.turn], [0, true, -1]);
+      check(ext + ' playback error closes preview and opens row menu', [previewCards.length, !!doc.querySelector('.fmenu'), card.turn, card._previewClosed], [0, true, turn + 1, true]);
+      check(ext + ' closed player releases its source', [player.paused, player.hasAttribute('src')], [true, false]);
       key(doc.querySelector('.fmenu'), 'Escape');
     } else card.close();
   }

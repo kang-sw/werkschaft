@@ -2,7 +2,6 @@ package wstrackerhost
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -45,15 +44,10 @@ func (r batchRunner) RunGit(ctx context.Context, root string, args ...string) ([
 	if remote {
 		cmd.Env = append(cmd.Env, gitbatch.RemoteEnv(batchSSHCommand(ctx, env, root))...)
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return out, nil
+	return gitbatch.RunOutput(ctx, cmd, args)
 }
 
-// gitCommand is git in root, bounded by ctx (gitbatch.Bound), so a hung
-// transport cannot outlast the check's timeout and keep the store's lock.
+// gitCommand builds the command for git in root.
 // The executable is looked up on env's PATH; a caller environment without
 // git leaves the command unstartable (cmd.Err) rather than running the
 // daemon's git.
@@ -63,7 +57,6 @@ func gitCommand(ctx context.Context, env []string, root string, args ...string) 
 	if lookErr != nil {
 		cmd.Err = lookErr
 	}
-	gitbatch.Bound(cmd)
 	return cmd
 }
 
@@ -110,6 +103,7 @@ func batchSSHCommand(ctx context.Context, env []string, root string) string {
 	getenv := func(key string) string { return lookupEnv(env, key, runtime.GOOS == "windows") }
 	return gitbatch.SSHCommand(getenv, func() string {
 		probe := gitCommand(ctx, env, root, "config", "--get", "core.sshCommand")
+		gitbatch.Bound(probe)
 		probe.Env = env
 		out, err := probe.Output()
 		if err != nil {

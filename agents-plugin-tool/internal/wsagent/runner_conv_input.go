@@ -148,7 +148,7 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // through its steer handle, a spawned child through the acknowledged
 // report path (reportSteerer) that keeps its report covering the message.
 func (c *conv) steersMail() bool {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compacting || c.compactCommand || c.compactInternalTurn {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn {
 		return false
 	}
 	c.mu.Lock()
@@ -272,7 +272,7 @@ func (c *conv) inboxMutated(n int) {
 // a backend that takes no message mid-turn, or a rejoin that cannot tell
 // whether the turn runs (wrapHold), keeps it held.
 func (c *conv) steer() {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compacting || c.compactCommand || c.compactInternalTurn {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn {
 		return
 	}
 	if c.released() != "" {
@@ -359,7 +359,7 @@ func (c *conv) hasPendingKick() bool {
 	held := c.held
 	c.mu.Unlock()
 	return held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
-		c.rec.DurableTurn != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
+		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "")
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wspricingcache"
 )
 
 const planUsageCache = "plan-usage.json"
@@ -32,6 +33,7 @@ type planUsageWindow struct {
 	AsOf     int64   `json:"asOf"`
 	Disabled bool    `json:"disabled,omitempty"`
 }
+
 // Retained name check: the "werk" JSON member on planUsageEntry is part of the
 // /rail/usage wire contract
 // (TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe).
@@ -63,15 +65,17 @@ type planUsageSlotPreview struct {
 	Samples []planUsageSample `json:"samples"`
 }
 type planUsageStore struct {
-	mu          sync.Mutex
-	queryMu     sync.Mutex
+	mu           sync.Mutex
+	queryMu      sync.Mutex
 	dir, home    string
 	explicitHome string
 	accountSlots *wscred.AccountSlotRegistry
 	meta         *wsmeta.Store
+	pricing      *wspricingcache.Manager
+	pricingDone  chan struct{} // daily catalog service, separate from transient probes
 	getenv       func(string) string
-	claude, gpt planUsageEntry
-	lastQuery   time.Time
+	claude, gpt  planUsageEntry
+	lastQuery    time.Time
 	// lastSaved holds the last successfully written cache bytes (legacy JSON),
 	// and lastClaudeJSON/lastGPTJSON track per-key SQLite writes so only the
 	// changed entry is updated. Guarded by mu.
@@ -550,6 +554,9 @@ func (s *planUsageStore) waitClose(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
 		s.probes.Wait()
+		if s.pricingDone != nil {
+			<-s.pricingDone
+		}
 		close(done)
 	}()
 	select {

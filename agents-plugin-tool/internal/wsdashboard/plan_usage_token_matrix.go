@@ -9,11 +9,13 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wspricing"
 )
 
 const (
 	defaultTokenUsageFlushDebounce = 30 * time.Second
 	tokenMatrixWeeklyCount         = 5
+	tokenMatrixHourlyCount         = wsmeta.HarnessUsageRetentionDays * 24
 	tokenMatrixWeekMs              = 7 * 24 * wsmeta.HarnessUsageBucketMs
 	tokenMatrix3HBucketMs          = 3 * wsmeta.HarnessUsageBucketMs
 	tokenMatrix3HWindowDays        = 8
@@ -45,20 +47,28 @@ type HarnessTokenUsageDelta struct {
 }
 
 type tokenMatrixTotals struct {
-	Input      int64 `json:"input"`
-	Output     int64 `json:"output"`
-	CacheRead  int64 `json:"cacheRead"`
-	CacheWrite int64 `json:"cacheWrite"`
-	Turns      int64 `json:"turns"`
+	PricedUSD          float64 `json:"pricedUSD"`
+	PricedTokens       int64   `json:"pricedTokens"`
+	UnpricedTokens     int64   `json:"unpricedTokens"`
+	UnmatchedModelRows int64   `json:"unmatchedModelRows"`
+	Input              int64   `json:"input"`
+	Output             int64   `json:"output"`
+	CacheRead          int64   `json:"cacheRead"`
+	CacheWrite         int64   `json:"cacheWrite"`
+	Turns              int64   `json:"turns"`
 }
 
 type tokenMatrixModelTotals struct {
-	Model      string `json:"model"`
-	Input      int64  `json:"input"`
-	Output     int64  `json:"output"`
-	CacheRead  int64  `json:"cacheRead"`
-	CacheWrite int64  `json:"cacheWrite"`
-	Turns      int64  `json:"turns"`
+	PricedUSD          float64 `json:"pricedUSD"`
+	PricedTokens       int64   `json:"pricedTokens"`
+	UnpricedTokens     int64   `json:"unpricedTokens"`
+	UnmatchedModelRows int64   `json:"unmatchedModelRows"`
+	Model              string  `json:"model"`
+	Input              int64   `json:"input"`
+	Output             int64   `json:"output"`
+	CacheRead          int64   `json:"cacheRead"`
+	CacheWrite         int64   `json:"cacheWrite"`
+	Turns              int64   `json:"turns"`
 }
 
 type tokenMatrixWeeklyWindow struct {
@@ -75,21 +85,34 @@ type tokenMatrixBucket3h struct {
 	Models      []tokenMatrixModelTotals `json:"models"`
 }
 
+type tokenMatrixRollingWindow struct {
+	StartMs int64                    `json:"startMs"`
+	EndMs   int64                    `json:"endMs"`
+	Totals  tokenMatrixTotals        `json:"totals"`
+	Models  []tokenMatrixModelTotals `json:"models"`
+}
+
+// Offset, input, output, cache read, cache write, turns.
+type tokenMatrixHourlyRow [6]int64
+
 type tokenMatrixHarnessView struct {
-	Harness       string                    `json:"harness"`
-	ResetAnchor   string                    `json:"resetAnchor"`
-	ResetsAt      int64                     `json:"resetsAt"`
-	Totals7d      tokenMatrixTotals         `json:"totals7d"`
-	Totals35d     tokenMatrixTotals         `json:"totals35d"`
-	Models7d      []tokenMatrixModelTotals  `json:"models7d"`
-	Models35d     []tokenMatrixModelTotals  `json:"models35d"`
-	WeeklyWindows []tokenMatrixWeeklyWindow `json:"weeklyWindows"`
-	Buckets3h     []tokenMatrixBucket3h     `json:"buckets3h"`
+	Harness       string                              `json:"harness"`
+	ResetAnchor   string                              `json:"resetAnchor"`
+	ResetsAt      int64                               `json:"resetsAt"`
+	Totals7d      tokenMatrixTotals                   `json:"totals7d"`
+	Totals35d     tokenMatrixTotals                   `json:"totals35d"`
+	Models7d      []tokenMatrixModelTotals            `json:"models7d"`
+	Models35d     []tokenMatrixModelTotals            `json:"models35d"`
+	WeeklyWindows []tokenMatrixWeeklyWindow           `json:"weeklyWindows"`
+	Buckets3h     []tokenMatrixBucket3h               `json:"buckets3h"`
+	Rolling       map[string]tokenMatrixRollingWindow `json:"rolling"`
+	Hourly        []tokenMatrixHourlyRow              `json:"hourly"`
 }
 
 // tokenMatrixPayload is the additive /rail/usage?history=1 tokenMatrix response
 // backing per-harness 7D reset-window (~5 weeks) and 3H rotating (~8 days) views.
 type tokenMatrixPayload struct {
+	Pricing       wspricing.Metadata                `json:"pricing"`
 	SchemaVersion int                               `json:"schemaVersion"`
 	BucketMs      int64                             `json:"bucketMs"`
 	Bucket3hMs    int64                             `json:"bucket3hMs"`
@@ -97,6 +120,8 @@ type tokenMatrixPayload struct {
 	WeeklyCount   int                               `json:"weeklyCount"`
 	Window3hStart int64                             `json:"window3hStart"`
 	Window3hEnd   int64                             `json:"window3hEnd"`
+	HourlyStart   int64                             `json:"hourlyStart"`
+	HourlyCount   int                               `json:"hourlyCount"`
 	Harnesses     map[string]tokenMatrixHarnessView `json:"harnesses"`
 }
 
@@ -364,21 +389,29 @@ func alignWeeklyResetEndMs(observedResetMs, nowMs int64) (int64, string) {
 }
 
 type tokenMatrixModelAgg struct {
-	totals tokenMatrixTotals
-	models map[string]*tokenMatrixModelTotals
+	catalog wspricing.Catalog
+	totals  tokenMatrixTotals
+	models  map[string]*tokenMatrixModelTotals
 }
 
-func newTokenMatrixModelAgg() *tokenMatrixModelAgg {
-	return &tokenMatrixModelAgg{models: map[string]*tokenMatrixModelTotals{}}
+func newTokenMatrixModelAgg(catalogs ...wspricing.Catalog) *tokenMatrixModelAgg {
+	c := wspricing.Builtin()
+	if len(catalogs) > 0 {
+		c = catalogs[0]
+	}
+	return &tokenMatrixModelAgg{catalog: c, models: map[string]*tokenMatrixModelTotals{}}
+}
+
+func (t *tokenMatrixTotals) add(b wsmeta.HarnessTokenUsageBucket) {
+	t.Input += b.InputTokens
+	t.Output += b.OutputTokens
+	t.CacheRead += b.CacheReadTokens
+	t.CacheWrite += b.CacheWriteTokens
+	t.Turns += b.Turns
 }
 
 func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
-	a.totals.Input += b.InputTokens
-	a.totals.Output += b.OutputTokens
-	a.totals.CacheRead += b.CacheReadTokens
-	a.totals.CacheWrite += b.CacheWriteTokens
-	a.totals.Turns += b.Turns
-
+	a.totals.add(b)
 	model := b.Model
 	if model == "" {
 		model = "(unknown)"
@@ -387,7 +420,20 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 	if m == nil {
 		m = &tokenMatrixModelTotals{Model: model}
 		a.models[model] = m
+		// Count unmatched harness/model rows once, independently of bucket/account count.
+		if _, matched := a.catalog.Match(model); !matched {
+			m.UnmatchedModelRows = 1
+			a.totals.UnmatchedModelRows++
+		}
 	}
+	// Price each model's four independent dimensions before combining models.
+	e := a.catalog.Estimate(model, wspricing.Tokens{Input: b.InputTokens, Output: b.OutputTokens, CacheRead: b.CacheReadTokens, CacheWrite: b.CacheWriteTokens})
+	m.PricedUSD += e.PricedUSD
+	m.PricedTokens += e.PricedTokens
+	m.UnpricedTokens += e.UnpricedTokens
+	a.totals.PricedUSD += e.PricedUSD
+	a.totals.PricedTokens += e.PricedTokens
+	a.totals.UnpricedTokens += e.UnpricedTokens
 	m.Input += b.InputTokens
 	m.Output += b.OutputTokens
 	m.CacheRead += b.CacheReadTokens
@@ -459,8 +505,8 @@ func (s *planUsageStore) latestSevenDayResetsLocked(entries []planUsageEntry) ma
 	return out
 }
 
-// tokenMatrixView projects 5x7D reset-aligned windows and 8D 3-hour UTC
-// rotating buckets per harness and model strictly from RAM (zero disk I/O).
+// tokenMatrixView projects reset-aligned weeks, rolling windows and UTC
+// buckets strictly from RAM (zero disk I/O).
 func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) *tokenMatrixPayload {
 	if s == nil {
 		return nil
@@ -475,10 +521,17 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 	window3hEnd := bucket3hNow + tokenMatrix3HBucketMs
 	window3hStart := window3hEnd - tokenMatrix3HWindowMs
 	cutoff35d := harnessTokenRetentionCutoffMs(nowMs)
+	hourlyEnd := wsmeta.FloorHarnessBucketStart(nowMs) + wsmeta.HarnessUsageBucketMs
+	hourlyStart := hourlyEnd - tokenMatrixHourlyCount*wsmeta.HarnessUsageBucketMs
+	rollingWindows := [...]struct {
+		key   string
+		hours int64
+	}{{"3h", 3}, {"24h", 24}, {"7d", 7 * 24}, {"35d", tokenMatrixHourlyCount}}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	catalog := s.pricingCatalog()
 	resets := s.latestSevenDayResetsLocked(entries)
 
 	// Group active buckets by harness from RAM.
@@ -520,13 +573,27 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 				EndMs:   wEnd,
 				Current: i == tokenMatrixWeeklyCount-1,
 			}
-			weeklyAggs[i] = newTokenMatrixModelAgg()
+			weeklyAggs[i] = newTokenMatrixModelAgg(catalog)
 		}
-		agg35d := newTokenMatrixModelAgg()
+		agg35d := newTokenMatrixModelAgg(catalog)
 		buckets3hAgg := map[int64]*tokenMatrixModelAgg{}
+		var hourlyAgg [tokenMatrixHourlyCount]tokenMatrixTotals
+		var rollingAggs [len(rollingWindows)]*tokenMatrixModelAgg
+		for i := range rollingAggs {
+			rollingAggs[i] = newTokenMatrixModelAgg(catalog)
+		}
 
 		for _, b := range byHarness[h] {
 			agg35d.add(b)
+			if b.BucketStart >= hourlyStart && b.BucketStart < hourlyEnd {
+				offset := (b.BucketStart - hourlyStart) / wsmeta.HarnessUsageBucketMs
+				hourlyAgg[offset].add(b)
+				for i, window := range rollingWindows {
+					if offset >= tokenMatrixHourlyCount-window.hours {
+						rollingAggs[i].add(b)
+					}
+				}
+			}
 			if b.BucketStart >= weeklyWindows[0].StartMs && b.BucketStart < weeklyWindows[tokenMatrixWeeklyCount-1].EndMs {
 				for i := range weeklyWindows {
 					if b.BucketStart >= weeklyWindows[i].StartMs && b.BucketStart < weeklyWindows[i].EndMs {
@@ -539,7 +606,7 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 				b3 := floorTokenMatrix3HBucket(b.BucketStart)
 				ba := buckets3hAgg[b3]
 				if ba == nil {
-					ba = newTokenMatrixModelAgg()
+					ba = newTokenMatrixModelAgg(catalog)
 					buckets3hAgg[b3] = ba
 				}
 				ba.add(b)
@@ -562,6 +629,22 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 			return buckets3h[i].BucketStart < buckets3h[j].BucketStart
 		})
 
+		hourly := []tokenMatrixHourlyRow{}
+		for offset, t := range hourlyAgg {
+			if t != (tokenMatrixTotals{}) {
+				hourly = append(hourly, tokenMatrixHourlyRow{int64(offset), t.Input, t.Output, t.CacheRead, t.CacheWrite, t.Turns})
+			}
+		}
+		rolling := make(map[string]tokenMatrixRollingWindow, len(rollingWindows))
+		for i, window := range rollingWindows {
+			rolling[window.key] = tokenMatrixRollingWindow{
+				StartMs: hourlyEnd - window.hours*wsmeta.HarnessUsageBucketMs,
+				EndMs:   hourlyEnd,
+				Totals:  rollingAggs[i].totals,
+				Models:  rollingAggs[i].sortedModels(),
+			}
+		}
+
 		currentAgg := weeklyAggs[tokenMatrixWeeklyCount-1]
 		harnesses[h] = tokenMatrixHarnessView{
 			Harness:       h,
@@ -573,10 +656,13 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 			Models35d:     agg35d.sortedModels(),
 			WeeklyWindows: weeklyWindows,
 			Buckets3h:     buckets3h,
+			Rolling:       rolling,
+			Hourly:        hourly,
 		}
 	}
 
 	return &tokenMatrixPayload{
+		Pricing:       catalog.Metadata(),
 		SchemaVersion: 1,
 		BucketMs:      wsmeta.HarnessUsageBucketMs,
 		Bucket3hMs:    tokenMatrix3HBucketMs,
@@ -584,6 +670,8 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 		WeeklyCount:   tokenMatrixWeeklyCount,
 		Window3hStart: window3hStart,
 		Window3hEnd:   window3hEnd,
+		HourlyStart:   hourlyStart,
+		HourlyCount:   tokenMatrixHourlyCount,
 		Harnesses:     harnesses,
 	}
 }

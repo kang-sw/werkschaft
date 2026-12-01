@@ -1,0 +1,19 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "point",
+  "mask": "touched",
+  "dur": 1.15,
+  "fade": [
+    0.15,
+    0.22
+  ],
+  "steps": [
+    ["at", 0],
+    ["ik", "hand_r", ["rel", "shoulder_r", -0.6, -0.04, 0.69], {"rot": [0, 48, 4], "arc": [0, 0.04, 0], "dur": 0.24, "ease": "ease_out"}],
+    ["blend", "std:hand/point", {"side": "right", "dur": 0.19}],
+    ["look", ["rel", "shoulder_r", -0.9, -0.04, 1.25], {"w": 0.5, "dur": 0.24}],
+    ["at", 0.82],
+    ["ik_off", "hand_r", {"dur": 0.28}],
+    ["blend_off", "std:hand/point", {"side": "right", "dur": 0.24}]
+  ]
+}

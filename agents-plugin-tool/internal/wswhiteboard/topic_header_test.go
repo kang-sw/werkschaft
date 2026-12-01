@@ -57,7 +57,7 @@ func TestTopicBarShowsItsLatestChange(t *testing.T) {
 }
 
 // TestTopicBarCarriesANotePen pins the topic note's markup: every topic bar
-// on both layouts ends with a pen, the topic holds a hidden note box keyed by
+// on both layouts carries a pen, the topic holds a hidden note box keyed by
 // its name, the reply bar renders (hidden) even on a board with nothing to
 // answer, and the form script hands it to the answer block (answers.js,
 // inlined on both layouts) as a topic note.
@@ -66,7 +66,7 @@ func TestTopicBarCarriesANotePen(t *testing.T) {
 	mustApply(t, st, `<wb:topic name='say "hi"'><wb:body>body</wb:body></wb:topic>`+addXML(ClassTechnical, "asks", "x"))
 	for name, layout := range layouts() {
 		out := render(t, BuildView(st, ViewInput{Layout: layout, ReplyID: "r"}))
-		pen := `<button class="btn mini tnote-toggle" title="note on this topic"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg></button></div>`
+		pen := `<button class="btn mini tnote-toggle" title="note on this topic"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg></button>`
 		wantAll(t, out, pen,
 			`<textarea class="note tnote" data-topic="say &#34;hi&#34;" rows="1" placeholder="✎" title="note on this topic" hidden></textarea>`,
 			`<textarea class="note tnote" data-topic="asks"`)

@@ -248,7 +248,7 @@ test("entry CSS: Variant A places (rail footer, bottom-left float, top-right bel
     "the rail slot stays hidden below 1600px (outside Home), which is why the entry floats there");
 });
 
-test("docked rail CSS: only data-body-hit hands the silhouette the pointer; the dock keeps just the gear and a passive badge", () => {
+test("docked rail CSS: only data-body-hit hands the silhouette the pointer; the dock keeps just the gear", () => {
   const css = assets("dashboard-companion.css");
   const passthrough = css.indexOf('.ws-companion[data-dock="rail-slot"] .ws-companion-hit,\n.ws-companion[data-dock="rail-slot"] .ws-companion-character {');
   assert.ok(passthrough >= 0, "the docked hit shell and body stay pass-through by default");
@@ -259,10 +259,8 @@ test("docked rail CSS: only data-body-hit hands the silhouette the pointer; the 
   assert.match(bodyHit[1], /cursor:\s*pointer/);
   const gear = css.match(/\n\.ws-companion-gear \{([^}]*)\}/);
   assert.match(gear[1], /pointer-events:\s*auto/, "the gear stays clickable");
-  const badge = css.match(/\n\.ws-companion-dock \.ws-companion-unread \{([^}]*)\}/);
-  assert.ok(badge, "dock corner unread badge rule");
-  assert.match(badge[1], /position:\s*static/);
-  assert.match(css, /\n\.ws-companion-unread \{[^}]*pointer-events:\s*none/, "the badge is passive");
+  assert.doesNotMatch(css, /\.ws-companion-dock \.ws-companion-unread/, "the dock corner badge gave way to the laptop unread pop");
+  assert.match(css, /\n\.ws-companion-unread \{[^}]*pointer-events:\s*none/, "the narrow entry badge stays passive");
 });
 
 function mountMessenger(fetchImpl) {

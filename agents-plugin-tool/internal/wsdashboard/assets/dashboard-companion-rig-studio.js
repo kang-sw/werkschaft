@@ -16,6 +16,8 @@
     rescaleClipDuration,
     mergeManifestIntoItems,
     buildPutPayload,
+    isReadOnlyClip,
+    CLIP_V2_NOTICE,
     sanitizeKeyFromFilename
   } = C.rigStudio;
 
@@ -42,6 +44,9 @@
     applyProp,
     applyMode,
     evaluateCurrentPose,
+    clipDuration,
+    canPlay,
+    syncStageMode,
     renderPackMenu,
     renderRail,
     createSentinelOverride,
@@ -139,6 +144,7 @@
     const wantProp = inferItemPropId(item, state.selectedKfIdx);
     syncStageProp(wantProp || state.propId);
     if (item?.kind === "vrma") stage?.setVrmaLoop?.(!!item.loop);
+    syncStageMode();
     renderRail();
     renderTimeline();
     renderInspector();
@@ -168,10 +174,15 @@
     try { broadcast?.postMessage({ type: "companion-packs-changed", pack: packId, rev }); } catch (_) {}
   }
 
+  function isReadOnlyKey(key) {
+    return isReadOnlyClip(state.items.get(key)) || C.clipV2?.catalog(state.manifest).has(key);
+  }
+
   async function saveAllDirty() {
     if (state.saving || !state.packInfo) return;
     history.flushPendingTx();
-    const dirty = dirtyItems();
+    const dirty = dirtyItems().filter(it => !isReadOnlyKey(it.key));
+    if (!dirty.length && !state.calibrationDirty) return;
     for (const it of dirty) {
       if (!it.isSentinel) {
         const kc = validateActionKey(it.key);
@@ -185,6 +196,7 @@
     hideBanner();
     try {
       for (const it of dirty) {
+        if (isReadOnlyKey(it.key)) continue;
         const body = buildPutPayload(it);
         const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/clips/" + encodeURIComponent(it.key), {
           method: "PUT",
@@ -239,7 +251,7 @@
   }
 
   async function deleteClipFromPack(item) {
-    if (!state.packInfo || !item?.saved) return;
+    if (!state.packInfo || !item?.saved || isReadOnlyClip(item) || isReadOnlyKey(item.key)) return;
     hideBanner();
     try {
       const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/clips/" + encodeURIComponent(item.key), {
@@ -286,13 +298,24 @@
     ui.impReplaceRow.hidden = !existsSaved;
     ui.impReplaceSwt.classList.toggle("on", ui.impReplaceChk.checked);
     const keyOk = validateActionKey(key).ok;
-    const ok = !!state.pendingVrmaFile && keyOk && (!isSent || ui.impSentinelChk.checked) && (!existsSaved || ui.impReplaceChk.checked);
+    const readOnly = isReadOnlyKey(key);
+    if (readOnly) {
+      ui.impErr.textContent = CLIP_V2_NOTICE;
+      ui.impErr.hidden = false;
+    } else if (ui.impErr.textContent === CLIP_V2_NOTICE) {
+      ui.impErr.hidden = true;
+    }
+    const ok = !!state.pendingVrmaFile && keyOk && !readOnly && (!isSent || ui.impSentinelChk.checked) && (!existsSaved || ui.impReplaceChk.checked);
     ui.impSubmit.disabled = !ok;
   }
 
   async function submitVrmaImport() {
     if (!state.packInfo || !state.pendingVrmaFile) return;
     const key = ui.impKeyInp.value.trim();
+    if (isReadOnlyKey(key)) {
+      syncImportModalState();
+      return;
+    }
     const qs = new URLSearchParams({ key });
     if (ui.impReplaceChk.checked) qs.set("replace", "1");
     if (SENTINEL_KEYS.includes(key) && ui.impSentinelChk.checked) qs.set("sentinel", "1");
@@ -347,6 +370,7 @@
     } else {
       if (opts?.replaceKey) history.pruneKey(opts.replaceKey);
       for (const it of state.items.values()) {
+        if (isReadOnlyClip(it)) history.pruneKey(it.key);
         if (!it.dirty) history.recordSavedItem(it);
       }
       if (!state.calibrationDirty) history.recordSavedCalibration(state.calibration);
@@ -425,6 +449,7 @@
         pipViewEl: ui.pipView,
         getSpeed: () => currentSpeed(),
         onGizmoSelect: ({ mode, side }) => {
+          if (isReadOnlyClip(getSelectedItem())) return;
           state.mode = mode;
           if (side) state.handSide = side;
           applyMode(mode);
@@ -432,6 +457,7 @@
         },
         onGizmoDragState: dragging => {
           if (dragging) {
+            if (isReadOnlyClip(getSelectedItem())) return;
             if (state.mode === "prop") {
               history.beginTx({ kind: "calibration" });
             } else {
@@ -449,6 +475,7 @@
         },
         onGizmoDrag: ev => {
           const item = getSelectedItem();
+          if (isReadOnlyClip(item)) return;
           if (ev.kind === "prop") {
             if (!state.calibration.props) state.calibration.props = {};
             if (!state.calibration.props[ev.propId]) state.calibration.props[ev.propId] = { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
@@ -481,6 +508,23 @@
             state.playTime = Math.max(0, Math.min(dur, Number(dtOrTime) || 0));
             if (vrmaFinished) setPlaying(false);
             updateTimelineTimeReadout(dur);
+            return;
+          }
+          if (isReadOnlyClip(item)) {
+            const asset = item.v2Asset;
+            if (!asset) { setPlaying(false); return; }
+            const { duration, loop } = asset;
+            state.v2Total += dtOrTime * currentSpeed();
+            if (loop === null && state.v2Total >= duration) {
+              state.v2Total = duration;
+              setPlaying(false);
+            }
+            const totalMs = state.v2Total * 1000;
+            state.playTime = loop && totalMs >= loop[1]
+              ? (loop[0] + (totalMs - loop[0]) % (loop[1] - loop[0])) / 1000
+              : state.v2Total;
+            updateTimelineTimeReadout(duration);
+            evaluateCurrentPose(dtOrTime);
             return;
           }
           if (!item || item.kind !== "clip" || !item.clip) { setPlaying(false); return; }
@@ -558,17 +602,18 @@
 
     ui.btnPlay.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item) return;
-      const dur = Number(item.clip?.duration_s || item.duration_s || 1.4);
-      if (!state.playing && state.playTime >= dur - 0.01) {
+      if (!canPlay(item)) return;
+      const dur = clipDuration(item);
+      if (!state.playing && !item.v2Asset?.loop && state.playTime >= dur - 0.01) {
         state.playTime = 0;
+        state.v2Total = 0;
         if (item.kind === "vrma") stage?.seekVrma(0);
       }
       setPlaying(!state.playing);
     });
     ui.btnLoop.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item || item.kind === "builtin") return;
+      if (!item || isReadOnlyClip(item) || item.kind === "builtin") return;
       history.runTx({ kind: "item", key: item.key }, () => {
         item.loop = !item.loop;
         if (item.clip) item.clip.loop = item.loop;
@@ -583,7 +628,7 @@
     });
     ui.pDur.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item || item.kind !== "clip" || !item.clip) return;
+      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
       history.runTx({ kind: "item", key: item.key }, () => {
         const cur = Number(item.clip.duration_s) || 1.4;
         const idx = DURATION_PRESETS.findIndex(d => Math.abs(d - cur) < 0.05);
@@ -597,7 +642,7 @@
     });
     ui.pEase.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item || item.kind !== "clip" || !item.clip) return;
+      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
       history.runTx({ kind: "item", key: item.key }, () => {
         const idx = EASING_OPTIONS.indexOf(item.clip.easing || "ease_in_out");
         item.clip.easing = EASING_OPTIONS[(idx + 1) % EASING_OPTIONS.length];
@@ -607,7 +652,7 @@
     });
     ui.btnSnap.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item || item.kind !== "clip" || !item.clip) return;
+      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
       const sample = C.vrmClip.sampleClip(item.clip, state.playTime, { loop: !!item.loop });
       let res = null;
       history.beginTx({ kind: "item", key: item.key });
@@ -634,11 +679,11 @@
     let scrubLaneWidth = 0;
     const scrubAt = clientX => {
       const item = getSelectedItem();
-      if (!item || (item.kind !== "clip" && item.kind !== "vrma")) return;
-      if (!scrubLaneWidth) return;
-      const dur = Number(item.clip?.duration_s || item.duration_s || 1.4);
+      if (!canPlay(item) || !scrubLaneWidth) return;
+      const dur = clipDuration(item);
       const u = Math.max(0, Math.min(1, (clientX - scrubLaneLeft) / scrubLaneWidth));
-      state.playTime = Number((u * dur).toFixed(2));
+      state.playTime = isReadOnlyClip(item) ? u * dur : Number((u * dur).toFixed(2));
+      state.v2Total = state.playTime;
       updateTimelineTimeReadout(dur);
       if (item.kind === "vrma") stage?.seekVrma(state.playTime);
       else evaluateCurrentPose();
@@ -703,7 +748,7 @@
     // Export modal
     ui.btnExport.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item || item.kind !== "clip" || !item.clip) return;
+      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
       ui.mdTitle.textContent = item.key + ".clip.json";
       ui.mdPre.textContent = JSON.stringify(item.clip, null, 2);
       ui.exportScrim.hidden = false;
@@ -714,7 +759,7 @@
     });
     ui.mdDownload.addEventListener("click", () => {
       const item = getSelectedItem();
-      if (!item?.clip) return;
+      if (!item?.clip || isReadOnlyClip(item)) return;
       const blob = new Blob([JSON.stringify(item.clip, null, 2) + "\n"], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);

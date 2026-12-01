@@ -369,6 +369,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleGitFollowups(req.ID, params.Arguments, params.Meta)
 	case "rationale.query":
 		return s.handleRationaleQuery(req.ID, params.Arguments, params.Meta)
+	case "git.merge_plan":
+		return s.handleGitMergePlan(ctx, req.ID, params.Arguments, params.Meta)
 	case "git.merge_base":
 		return s.handleGitMergeBase(req.ID, params.Arguments, params.Meta)
 	case "git.merge":
@@ -418,7 +420,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	case "whiteboard.update":
 		return s.handleWhiteboardUpdate(req.ID, params.Arguments, sublead)
 	case "whiteboard.query":
-		return s.handleWhiteboardQuery(req.ID, params.Arguments)
+		return s.handleWhiteboardQuery(req.ID, params.Arguments, sublead)
 	case whiteboardLoadTool:
 		return s.handleWhiteboardLoad(req.ID, params.Arguments)
 	case "tracker.update":

@@ -590,15 +590,16 @@ func (c *conv) sessionConfigProvider() func() (wsconfig.Options, wsconfig.Sessio
 		return nil
 	}
 	return func() (wsconfig.Options, wsconfig.SessionReader, string) {
+		rec := c.record()
 		cfg := c.r.opts.Config
-		cfg.RepoRoot = c.rec.Root
+		cfg.RepoRoot = rec.Root
 		if roots, ok := c.r.opts.Keys.(interface{ Root(string) (string, bool) }); ok {
-			if root, found := roots.Root(c.rec.WSKey); found {
+			if root, found := roots.Root(rec.WSKey); found {
 				cfg.RepoRoot = root
 			}
 		}
 		reader, _ := c.r.opts.Keys.(wsconfig.SessionReader)
-		return cfg, reader, c.rec.WSKey
+		return cfg, reader, rec.WSKey
 	}
 }
 

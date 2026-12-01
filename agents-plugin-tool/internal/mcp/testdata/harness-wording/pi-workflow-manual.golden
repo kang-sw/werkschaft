@@ -88,11 +88,12 @@ IDs, unique within the conversation so the user can cite any item:
 
 ### Spawning helpers
 
-- Bounded evidence gathering that benefits from an independent read →
+- Direct search for a known target. For scoped questions that benefit from an
+  independent read, use
   an exploration agent at the tier the question needs (`### Choosing a tier`).
-  English prompt with the scoped question; require cited evidence, gaps, and
-  follow-ups. Run independent questions in parallel; synthesize once the
-  decision has enough evidence.
+  Give the worker an English question with the relevant checkout or search
+  boundaries. Request cited evidence, gaps, and follow-ups. Run independent
+  questions in parallel and synthesize once the decision has enough evidence.
 - Explicit render for native delegation, excluded playbooks, or the hosted
   fallback → `ws/playbook.render` with the lead
   `session_key`; give the subagent the returned path and spawn it with the
@@ -106,6 +107,12 @@ naming a model.
 
 - A rendered playbook → the tier its render recommends, passed as returned;
   a role tier such as `ticket-worker:large` is valid there.
+- If the exploration route calls for an external harness, explicitly select
+  an external fixed tier in either spawn form. Otherwise use the configured
+  exploration route at small. Pass the returned tier in the rendered-path
+  form or omit the tier in the inline form. For broader exploration, render
+  with `tier_override: "medium"` and pass the returned tier, or explicitly
+  select `explore:medium` at spawn.
 - small: well-specified work with no design calls — mechanical edits,
   running and reading commands, lookups, straightforward investigation.
 - medium: ordinary engineering with a clear target and approach — a scoped
@@ -217,15 +224,44 @@ Only when the user asks (the housekeeping worktree above excepted):
 - Order units only by a strict dependency: `blocked-by:`, a prerequisite
   `related:` or `parent:`, or a body-stated need-first. Overlapping files
   never defer a unit; the merge step below checks interactions.
-- Merge finished units one at a time.
-- Earlier merges moved the target → first diff the target against the tree
-  `git -c merge.directoryRenames=false merge-tree --write-tree <target>
-  <branch>` prints, looking for interactions. The option matches
-  `ws/git.merge`, so a status
-  directory the branch emptied raises no false conflict.
-- An interaction or a merge conflict → `ws:lead-delegate`,
-  which reruns the affected verification; the user sees it only when the
-  delegate cannot settle it.
+- For two or more finished, dependency-eligible branches with the same target,
+  call `ws/git.merge_plan` with `format: "json"`. If more than
+  32 qualify, take up to 32 in dependency order with branch-name tie breaks,
+  finish that batch, then plan the next against the advanced target. Keep the
+  target and source snapshot OIDs. Replan the affected remaining branches
+  when a tip moves outside the expected sequence or a conflict fix changes
+  a source. Surface planner errors for diagnosis.
+- Land the clean wave in order through `ws/git.merge` on
+  the planned target, applying the normal merge and release guards. Before
+  each landing on a target that earlier merges moved, inspect what the
+  branch adds on top of those merges, name interactions, and delegate their
+  resolution. Use applicable target and pairwise overlap hints to focus
+  semantic checks and tests. Resolve a conflicted target or checkout ownership
+  blocker before the next target write.
+- When a wave lands, replan the remaining branches against the real target.
+  Land each new clean wave and replan until the wave is empty. Delegate
+  conflict clusters through `ws:lead-delegate`. Run clusters
+  together only when every pair is mutually listed in `parallel_safe_with`.
+  Give each delegate its branches, the target branch and latest planned
+  target OID, conflict paths, and affected verification. Use the pooled
+  `full` worktree and its bound key for branch-side repairs. Work serially
+  within each cluster in the recommended order.
+- Delegates check the repaired branches with the planner against the named
+  target and run affected tests. Completion requires the assigned target OID,
+  every repaired branch in the clean wave, and passing tests. If the target
+  moved, report the observed OID and branch tips for the lead to replan.
+  Delegates report repaired tips and release their checkouts before integration.
+  The lead replans the repaired candidates against the current target and
+  lands them serially through `ws/git.merge`. Report landed
+  commits, resolved conflicts and tests, skips, and unresolved semantic
+  decisions with evidence.
+- For a single finished branch or a runtime without the planner, use the
+  serial procedure. When earlier merges moved the target, diff it against
+  the tree printed by
+  `git -c merge.directoryRenames=false merge-tree --write-tree <target> <branch>`.
+  The option matches `ws/git.merge` for emptied status
+  directories. An interaction or conflict goes to
+  `ws:lead-delegate` for resolution and affected verification.
 
 ## Session Key
 <key>

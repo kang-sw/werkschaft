@@ -122,6 +122,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "whiteboard-only" {
 		d.handleWhiteboardOnly(w, r, replyID)
 		return
+	} else if sub == "board/close" {
+		d.handleBoardClose(w, r, replyID)
+		return
 	} else if sub == "board/hold" {
 		d.handleBoardHold(w, r, replyID)
 		return
@@ -174,6 +177,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if data, ok := GuideAsset(rest); ok {
 		serveGuideAsset(w, data)
+		return
+	}
+	if rest == companionClipV2Module || strings.HasPrefix(rest, "companion-clip-v2-") {
+		serveCompanionClipV2Module(w, r, rest)
 		return
 	}
 	if strings.HasPrefix(rest, "companion-stage-window-") {

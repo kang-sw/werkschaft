@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d097a468a17bb7f4
 sage-review-completeness-reviewed: d097a468a17bb7f4
+completed: 2026-12-01
 ---
 
 # Add read-only Git merge planning to parallel mode
@@ -152,6 +153,13 @@ The current flow is in `agents-plugin/rsrc/lead-workflow-manual/lead-workflow-ma
    - a wave member whose committed `.gitattributes` introduces an external driver, refused before any probe that uses that simulated attribute source.
    Include a fixture where the caller checkout's `.gitattributes` names an external driver but the target tree does not, and the reverse. Only the target-side view decides the result. Also cover deterministic ordering, overlap suppression, invalid and over-limit requests, failed Git and detached HEAD. Compare supported simulations to serial real merges in disposable fixtures. Assert zero writes to the checkout, index, refs, reflogs and repository object store, including with dirty or staged files, and zero retained scratch state after errors. For a representative ten-branch case and the 32-branch cap, record preview calls, measured elapsed time, scratch/repository file operations and text line count. Set an elapsed-time budget only if `performance.md` requires one. Keep probe work bounded by the branch cap with quadratic growth. Run the affected `mcp`, `wsgit`, `wsagent` and Werk tests.
 
+### Result (b90552f8f) - 2026-12-01
+
+- Added the T0 read-only planner to both MCP inventories, runtime manifests, hosted worker projections, and Werk. JSON reports pinned branch OIDs, clean waves, conflict clusters, overlap hints, skips, and probe counts.
+- Fixed the independent lite review findings in `c50c9316a`. Git can refresh objects in writable alternates, so the planner imports pinned histories into a temporary Git object pack. The call also pins configuration and attribute inputs in that Git directory, uses an isolated index, disables fsmonitor, and refuses potentially external commands at synthesized conflict paths. Cluster independence uses post-wave merge-base diffs.
+- The macOS ARM64 planner and render fixtures passed under `go test -short -race`, as did the MCP schema and agent definition byte caps, the hosted child tool tests, and the wsgit, Werk, and wsrsrc package race tests. Native and Windows-targeted `go vet ./...` passed.
+- The ten- and 32-branch fixtures took 3,954 ms and 25,826 ms under the race run, using 64 and 559 merge-tree calls and two text lines each. File snapshots found zero changed repository files in each case. An instrumented run counted 80 and 597 scratch files, respectively, created and removed per call. This counts file mutations at the path level. The macOS syscall tracer requires root, so per-syscall read and write counts were unavailable.
+
 ### Phase 2: Use the planner in the existing parallel merge procedure
 
 1. Update `agents-plugin/rsrc/lead-workflow-manual/lead-workflow-manual.md`, `### Worktree-based work mode` → `#### Parallel mode` (`agents-plugin/rsrc/lead-workflow-manual/lead-workflow-manual.md#L189-L215`). When at least two finished, dependency-eligible branches share an integration target, the lead calls `{{.McpNamespace}}/git.merge_plan` with `format: "json"` before integrating them. More than 32 branches are planned in sequential batches per (1992). Single-branch work keeps its existing path. If 261116-feat-orchestration-profile-foundation has split the manual first, edit `#### Parallel mode` in its core include per (1994). If an older runtime lacks the new tool, use the existing serial preview and delegation procedure. Surface planner errors for diagnosis. Preserve the snapshot's target and source OIDs and replan affected remaining work when either moves outside the lead's expected sequence or a conflict fix updates a branch.
@@ -165,3 +173,20 @@ The current flow is in `agents-plugin/rsrc/lead-workflow-manual/lead-workflow-ma
    ```
 
    Verify the mirrored workflow manual and manifest, run the wsflow package tests and the affected `wsrsrc` and MCP render tests. Check rendered ws and wsflow output for the correct namespaces, the existing `lead-delegate` handoff, clean-wave order, mutual concurrency rule and older-runtime fallback. Exercise the procedure on a fixture with a clean wave, an overlap hint, independent conflict clusters, and a target moved by an earlier merge. Confirm parallel resolution and serial landings. Exercise a 33-branch fixture that plans 32 branches, lands that batch, and plans the remaining branch against the advanced target per (1992). Exercise a delegate completion check that reports a moved target instead of claiming completion per (1993).
+
+### Result (b01f5cc00) - 2026-12-01
+
+- The shared parallel procedure plans dependency-eligible batches, serializes landings, and delegates mutually independent repairs against a real post-wave target. Single branches and older runtimes without the tool use the serial preview.
+- Regenerated the canonical manifest and wsflow mirror. Both rendered namespaces passed the parallel manual test. The wsflow package suite passed with two Windows-only skips.
+- The serial integration fixture exercised overlap hints, independent repair clusters, ordered clean landings, a 32-plus-one batch against an advancing target, and delegate detection of a moved target.
+
+#### Edition (e49ed4384) - 2026-12-01
+
+- Regenerated the Claude, Codex, and Pi workflow-manual goldens after the full Go lane exposed the intended parallel-section update. The focused heavy race run passed the golden comparison, both namespace renders, the planner fixtures, and the schema caps.
+
+## Local Verification Notes
+
+- Existing Git MCP calls and merge compatibility fixtures passed in the final worktree after package asset generation.
+- The wider default-timeout suites reported unrelated failures and timeouts. A clean export of `f5a90979d6` reproduced the dashboard CSS collision and harness-name scan failures. The flagship package fingerprint test also failed with the launcher and test from the base commit.
+- The full Go lane reported a launcher contract mismatch involving four memo tools and a pinned-binary recovery timeout involving worker permissions. Both failures reproduced in a clean local checkout of the base commit.
+- The full local `bash scripts/ci-test-shard.sh all -p 4` exited 1. The MCP golden was the only reported MCP test failure and passed after regeneration. The base export reproduced the dashboard client and harness-name scan failures. Two worker account-slot tests failed during the full run and passed three consecutive isolated runs on the implementation branch. The full lane passed wsgit, Werk, wsrsrc, and wswhiteboard.

@@ -241,7 +241,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	reg := in.Session.Registration
 	lifecycle := DeriveSessionLifecycle(reg, in.Session.Hidden, now)
 	archived := lifecycle == SessionArchived
-	live = live && !archived
+	live = live && !archived && lifecycle != SessionPendingDeletion
 	row := RailRow{
 		ReplyID:     reg.ReplyID,
 		Label:       in.Session.Label,

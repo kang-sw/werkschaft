@@ -239,7 +239,7 @@ test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and 
 });
 
 test('Bundle A Item 3: usage.css isolates .usage-pop and eliminates SVG opacity transitions; open defers hidden draw so ResizeObserver renders once', async () => {
-  const usageCss = readAsset('usage.css');
+  const usageCss = readAssetSource('wsdashboard', 'usage.css');
   assert.match(usageCss, /\.rpop\.usage-pop,\s*\.usage-pop\s*\{[^}]*contain:\s*layout paint style;[^}]*isolation:\s*isolate;/);
   for (const sel of ['.usage-area', '.usage-excess', '.up-ser', '.up-ser .up-fxd', '.up-pin', '.up-leader', '.up-gl', '.up-hr']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -436,7 +436,7 @@ function collectNodes(root, pred) {
 const hasClass = (el, cls) => (el.className || '').split(/\s+/).includes(cls);
 
 test('Bundle A-2 CSS: zero .12s hover transitions, isolated chart panels/layers/callout, and zero display:none SVG hover rules', () => {
-  const usageCss = readAsset('usage.css');
+  const usageCss = readAssetSource('wsdashboard', 'usage.css');
   assert.doesNotMatch(usageCss, /\.12s\b/, 'usage.css must not contain .12s transitions');
   for (const sel of ['.up-as-opt', '.up-ibtn', '.up-sp', '.up-hr', '.up-cbtn']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -573,7 +573,7 @@ test('Bundle A-2 charts & popover: stacked compositor layers, conditional setPre
 });
 
 test('Bundle A-2 Werk v3 perf: zero hover transitions, .up-w-cpanel containment, deferred hidden SVG render, .up-cstage count=2, and rAF-coalesced translate3d pointermove', async () => {
-  const usageCss = readAsset('usage.css');
+  const usageCss = readAssetSource('wsdashboard', 'usage.css');
   assert.doesNotMatch(usageCss, /\.(12|15)s\b/, 'usage.css must not declare .12s/.15s hover transitions');
   for (const sel of ['.up-w-tab', '.up-w-as-opt', '.up-w-lr', '.up-w-dslice', '.up-w-fchip', '.up-w-bar', '.up-w-strata-band', '.up-w-strata-line', '.up-gtab']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

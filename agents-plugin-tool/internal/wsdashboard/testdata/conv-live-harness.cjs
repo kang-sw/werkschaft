@@ -234,10 +234,16 @@ function harness(bundles, opts = {}) {
     updatedEvents.push({ el, connected: !!(el && el.isConnected), completed: !!(e && e.detail && e.detail.completed) });
   });
 
+  const rid = opts.auRowsRid ?? "sess";
+  const root = new El("html");
+  root.setAttribute("data-rid", rid);
   const sandbox = {
-    doc, CustomEvent, fetch, window: { fetch }, rid: "sess", Map, Object, Array, Promise, WeakSet, Number, isFinite,
+    root, rid,
+    doc, CustomEvent, fetch, window: { fetch }, Map, Object, Array, Promise, WeakSet, Number, isFinite,
     encodeURIComponent, decodeURIComponent, String, JSON,
-    auRowsRid: opts.auRowsRid !== undefined ? opts.auRowsRid : "sess",
+    auInlinePending: new WeakSet(),
+    auFocusedAuditEl: null,
+    auRowsRid: rid,
     auEpoch: 0,
     auLatestAfter: "",
     auCoveredSince: "",
@@ -247,7 +253,6 @@ function harness(bundles, opts = {}) {
     auFailedJobs: [],
     auFetchQueue: Promise.resolve(),
     auEventsById: Object.create(null),
-    root: convo,
     auConvo: () => convo,
     auEntriesContainer: () => box,
     auFirstDataEntryAt: () => "",
@@ -274,6 +279,9 @@ function harness(bundles, opts = {}) {
     restoreOpen, fmtTimes() {},
   };
   vm.runInNewContext(
+    sliceBetween(auditSrc, "    function auConvo(", "\n    function ") + "\n" +
+    sliceBetween(auditSrc, "    var auReconcileQueued =", "\n    function auFlushScheduledReconcile(") + "\n" +
+    sliceBetween(auditSrc, "    function auSetCurrentRow(", "\n    function auOpenAuditRow(") + "\n" +
     sliceBetween(auditSrc, "    function auRenderedEntries(box) {", "\n    function auRenderedOwners(") + "\n" +
     sliceBetween(auditSrc, "    doc.addEventListener(\"ws-history-reset\", function () {", "\n    doc.addEventListener(\"ws-approval-rows-changed\"") + "\n" +
     sliceBetween(convSrc, "  function entryKeys(box) {", "\n  // gapped reports") + "\n" +

@@ -34,7 +34,7 @@ func TestDesktopPathClickOpensMenuAndModifiedClickPreviews(t *testing.T) {
 		t.Fatalf("dashboard.js lacks the span from %q to %q", from, to)
 	}
 	runNode(t, "desktop path click", outsideDOM+`
-var doc = document, rid = "rid1", cardBoard = {}, lmenu = null, lmenuFrom = null;
+var doc = document, rid = "rid1", cardBoard = {}, lmenu = null, lmenuFrom = null, linkEpoch = 0;
 var opened = [], tabs = [];
 var window = {
   innerWidth: 800, innerHeight: 600,

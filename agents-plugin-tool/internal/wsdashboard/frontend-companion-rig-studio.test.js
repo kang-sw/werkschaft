@@ -461,6 +461,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
     TextEncoder, TextDecoder, URLSearchParams, console
   });
 
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,
