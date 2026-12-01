@@ -266,9 +266,17 @@
       return -1;
     });
   }
+  var imgRenderSignature = "", imgRenderTargets = [];
   function renderImgs() {
     if (!cimgs) return;
     var notes = boardNotes(), homes = imgHomes(notes), rows = {};
+    var targets = [cimgs, mimgs].concat(notes, bselections.map(function (s) { return s.row; }), boardQ(".nimgs"));
+    var signature = JSON.stringify([imgs.map(function (it) { return [it.n, it.url, it.name]; }), homes,
+      typeof textRefs === "undefined" ? [] : textRefs,
+      typeof textFiles === "undefined" ? [] : textFiles]);
+    if (signature === imgRenderSignature && targets.length === imgRenderTargets.length &&
+        targets.every(function (el, i) { return el === imgRenderTargets[i]; })) return;
+    imgRenderSignature = signature;
     imgLayout = JSON.stringify(homes);
     cimgs.textContent = "";
     if (mimgs) mimgs.textContent = "";
@@ -311,6 +319,7 @@
       }
       rows[h].appendChild(el);
     });
+    imgRenderTargets = [cimgs, mimgs].concat(notes, bselections.map(function (s) { return s.row; }), boardQ(".nimgs"));
     var allTextChips = [];
     if (typeof textRefs !== "undefined" && typeof makeTextChip === "function") {
       textRefs.forEach(function (it) { allTextChips.push({ n: it.n, el: makeTextChip(it) }); });

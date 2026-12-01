@@ -230,37 +230,73 @@
     if (caret && !nextCaret) caret.remove();
     else if (!caret && nextCaret) body.appendChild(nextCaret);
   }
-  // Keep the reply nodes in the live tree when an SSE update changes only
-  // the tail. The body hash ignores the caret, which moves on its own.
+  // Held snapshots change metadata independently of their decoded images.
+  function patchHeldNode(cur, fresh) {
+    if (cur.isEqualNode(fresh)) return;
+    if (cur.nodeType !== fresh.nodeType || cur.nodeName !== fresh.nodeName) {
+      cur.parentNode.replaceChild(fresh, cur); return;
+    }
+    if (cur.nodeType !== 1) { cur.textContent = fresh.textContent; return; }
+    Array.from(cur.attributes).forEach(function (a) {
+      if (!fresh.hasAttribute(a.name)) cur.removeAttribute(a.name);
+    });
+    Array.from(fresh.attributes).forEach(function (a) {
+      if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
+    });
+    var old = Array.from(cur.childNodes), next = Array.from(fresh.childNodes);
+    var unused = new Set(old), cursor = cur.firstChild;
+    var reserved = new Set(old.filter(function (o) { return next.some(function (n) { return o.isEqualNode(n); }); }));
+    next.forEach(function (n, i) {
+      var match = old.find(function (o) { return unused.has(o) && o.isEqualNode(n); });
+      if (!match && unused.has(old[i]) && !reserved.has(old[i])) match = old[i];
+      if (!match) { cur.insertBefore(n, cursor); return; }
+      unused.delete(match);
+      if (match !== cursor) cur.insertBefore(match, cursor);
+      patchHeldNode(match, n);
+      cursor = (match.parentNode === cur ? match : n).nextSibling;
+    });
+    unused.forEach(function (n) { n.remove(); });
+  }
+  function liveReplyKey(node) {
+    var seg = node.getAttribute("data-live-seg");
+    if (seg !== null) return "seg:" + seg;
+    if (node.classList.contains("held") && node.hasAttribute("data-entry")) return "held:" + node.getAttribute("data-entry");
+    if (node.classList.contains("sentdata")) return "sent";
+    return null;
+  }
+  // The composer owns optimistic bubbles until a snapshot includes their ID.
+  function clientOutboxNode(node) {
+    return typeof outbox !== "undefined" && outbox.some(function (m) { return m.el === node; });
+  }
   function patchLiveReply(cur, fresh) {
     if (!cur || !fresh) return false;
     var incoming = Array.from(fresh.children), byKey = new Map();
     incoming.forEach(function (node) {
-      var key = node.getAttribute("data-live-seg");
+      var key = liveReplyKey(node);
       if (key !== null) byKey.set(key, node);
     });
-    if (!byKey.size || byKey.get("0")?.getAttribute("data-live-start") !==
-        cur.querySelector('[data-live-seg="0"]')?.getAttribute("data-live-start")) return false;
-
-    // The sent-answer carrier is read by the composer and relay on every
-    // tick. Keep it installed while its payload is the same.
-    var sent = childByClass(cur, "sentdata"), freshSent = childByClass(fresh, "sentdata");
-    if (!sent || !freshSent || !sent.isEqualNode(freshSent)) sent = null;
+    var sameReply = byKey.get("seg:0")?.getAttribute("data-live-start") ===
+      cur.querySelector('[data-live-seg="0"]')?.getAttribute("data-live-start");
     var kept = new Map();
     Array.from(cur.children).forEach(function (node) {
-      var key = node.getAttribute("data-live-seg");
-      if (byKey.has(key)) kept.set(key, node);
-      else if (node !== sent) node.remove();
+      var key = liveReplyKey(node);
+      if (byKey.has(key) && (sameReply || !node.hasAttribute("data-live-seg")) && (key !== "sent" || node.isEqualNode(byKey.get(key)))) kept.set(key, node);
+      else if (!clientOutboxNode(node) || byKey.has(key)) node.remove();
     });
     var cursor = cur.firstElementChild;
     incoming.forEach(function (node) {
-      if (sent && node === freshSent) return;
-      var live = kept.get(node.getAttribute("data-live-seg"));
-      if (!live) {
-        cur.insertBefore(node, cursor);
-        return;
+      var live = kept.get(liveReplyKey(node));
+      if (!live) { cur.insertBefore(node, cursor); return; }
+      if (node.hasAttribute("data-live-seg")) patchLiveBubble(live, node);
+      else {
+        patchHeldNode(live, node);
+        if (clientOutboxNode(live)) {
+          var pending = outbox.find(function (m) { return m.el === live; });
+          pending.el = null;
+          outboxDrop(pending);
+        }
       }
-      patchLiveBubble(live, node);
+      if (live !== cursor) cur.insertBefore(live, cursor);
       cursor = live.nextElementSibling;
     });
     Array.from(cur.attributes).forEach(function (attr) {
