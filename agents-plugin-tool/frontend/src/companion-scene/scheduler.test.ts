@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createScheduler } from "./scheduler.ts";
 
+import { dueSlot } from "../companion-stage/cadence.ts";
 import { fakeClock } from "./test-support.ts";
 
 test("scheduler paces 30 active / 6 idle, removes hidden work, and draws one reduced-motion frame", () => {
@@ -19,6 +20,26 @@ test("scheduler paces 30 active / 6 idle, removes hidden work, and draws one red
   clock.advance(60000); assert.equal(draws,hidden+1);
   scheduler.refresh(true,true,true); assert.equal(draws,hidden+2);
   scheduler.stop(); assert.equal(clock.pending,0);
+});
+
+test("scheduler shares the guarded slot math: bad intervals, non-finite and backward timestamps never draw", () => {
+  for (const interval of [0, -1, NaN, Infinity]) assert.equal(dueSlot(0, 100, interval), null, String(interval));
+  let draws = 0;
+  const captured: { tick?: (time: number) => void } = {};
+  const scheduler = createScheduler({
+    now: () => 0,
+    request(cb) { captured.tick = cb; return 1; },
+    cancel() {},
+    timeout(cb) { cb(); return 2; },
+    clear() {},
+  }, () => draws++, () => false);
+  scheduler.refresh(true, false);
+  assert.equal(draws, 1);
+  const tick = captured.tick;
+  assert.ok(tick, "tick captured");
+  for (const bad of [NaN, Infinity, -Infinity, -50, 0]) { tick(bad); assert.equal(draws, 1, String(bad)); }
+  tick(34); assert.equal(draws, 2, "a valid later timestamp still draws");
+  scheduler.stop();
 });
 
 test("rounded 60Hz animation timestamps retain the active and idle cadence without catch-up bursts", () => {
