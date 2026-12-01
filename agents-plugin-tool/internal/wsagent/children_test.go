@@ -269,7 +269,8 @@ func TestHostedLeadClaimedChildMailIsOneSteerOrLaterTurn(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newLeadHarness(t).start()
-			id := h.lead(BackendClaude, LeadOptions{}).ID
+			wbf := false
+			id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &wbf}).ID
 			key := h.record(id).WSKey
 			var holder string
 			var want []string

@@ -1065,7 +1065,7 @@
     } else if (f.mode) body.permission_mode = String(f.mode);
     if (f.dashboardControl === true) body.dashboard_control_access = true;
     if (typeof f.convHistoryAccess === "boolean") body.conv_history_access = f.convHistoryAccess;
-    if (f.whiteboardFirst === true) body.whiteboard_first = true;
+    if (typeof f.whiteboardFirst === "boolean") body.whiteboard_first = f.whiteboardFirst;
     return body;
   }
 

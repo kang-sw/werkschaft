@@ -402,7 +402,8 @@ func TestLeadFailedSendShowsTheMessageOnce(t *testing.T) {
 // waits for the next signal.
 func TestLeadFailedMailOnlySendRetriesOnce(t *testing.T) {
 	h := newLeadHarness(t).start()
-	id := h.lead(BackendClaude, LeadOptions{}).ID
+	wbf := false
+	id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &wbf}).ID
 	key := h.record(id).WSKey
 	eventually(t, "the mail watch", func() bool { return h.mail.watched(key) })
 	h.holders.failInputs("user", 1)

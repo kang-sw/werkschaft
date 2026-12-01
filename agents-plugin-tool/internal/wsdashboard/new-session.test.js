@@ -146,7 +146,7 @@ test('new session saves only successful starts and restores available per-harnes
   env.typeModel('opus'); env.pickMode('plan'); env.pickEffort('high');
   click(start); reply(500, {}, 'error'); assert.equal(writes, 0);
   click(start); reply(201, { id: '1' }); assert.equal(writes, 1);
-  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } } });
+  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true });
   p.open('root', 'name', btn);
   assert.equal(modelInput.value, 'opus');
   assert.equal(env.checkedMode(), 'plan');
@@ -232,8 +232,8 @@ test('a typed label is posted to the new session before it opens, trimmed and ne
   await new Promise(r => setImmediate(r));
   assert.deepEqual(env.log[2], ['go', '/s/abc%2F1']);
   assert.equal(env.log.length, 3);
-  assert.equal(env.storage.length, 1);
-  assert.ok(!env.storage[0].includes('라벨'), 'the label is not stored with the picks');
+  assert.equal(env.storage.length, 2);
+  assert.ok(env.storage.every(v => !v.includes('라벨')), 'the label is not stored with the picks');
   env.open();
   assert.equal(env.input.value, '', 'reopening starts with an empty label');
   assert.equal(env.input.disabled, false);
@@ -746,45 +746,50 @@ test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id
   const wbSw = env.find(env.p.el, e => e.attrs['data-wb-only-switch']);
   const convSw = env.find(env.p.el, e => e.attrs['data-conv-history-switch']);
   assert.ok(wbSw && convSw, 'both footer opt-in switches exist');
-  assert.equal(wbSw.attrs['aria-checked'], 'false');
+  assert.equal(wbSw.attrs['aria-checked'], 'true');
   assert.equal(convSw.attrs['aria-checked'], 'false');
 
   env.p.open('root', 'name', env.btn);
   pending(200, { harnesses: hs });
+  assert.equal(wbSw.attrs['aria-checked'], 'true', 'fresh localStorage starts whiteboardOnly ON');
   wbSw.events.click();
   convSw.events.click();
-  assert.equal(wbSw.attrs['aria-checked'], 'true');
+  assert.equal(wbSw.attrs['aria-checked'], 'false');
   assert.equal(convSw.attrs['aria-checked'], 'true');
 
   // Failed start writes neither storage key.
   env.start.events.click({ target: env.start });
   assert.equal(log[0][2].convHistoryAccess, true);
+  assert.equal(log[0][2].whiteboardFirst, false);
   reply(500, {}, 'fail');
   assert.equal(store.size, 0);
 
-  // Successful 201 saves wbOnly in newSession and seeds whiteboardFirst.<id>="1" before go().
+  // Successful 201 with wbOnly=false saves explicit whiteboardOnly=false and does not seed whiteboardFirst.<id>.
   log.length = 0;
   env.start.events.click({ target: env.start });
+  assert.equal(log[0][2].whiteboardFirst, false);
   reply(201, { id: 'sess9' });
-  const wbIdx = log.findIndex(e => e[0] === 'ls' && e[1] === 'ws.dashboard.whiteboardFirst.sess9');
-  const goIdx = log.findIndex(e => e[0] === 'go' && e[1] === '/s/sess9');
-  assert.ok(wbIdx >= 0 && goIdx > wbIdx, 'whiteboardFirst.<id> is seeded before go()');
-  assert.equal(store.get('ws.dashboard.whiteboardFirst.sess9'), '1');
-  assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardOnly, true);
+  assert.equal(store.has('ws.dashboard.whiteboardFirst.sess9'), false);
+  assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardOnly, false);
 
-  // Reopening restores whiteboardOnly=true while convHistory resets to false (never remembered).
+  // Reopening restores whiteboardOnly=false while convHistory resets to false (never remembered).
   env.p.open('root', 'name', env.btn);
   pending(200, { harnesses: hs });
-  assert.equal(wbSw.attrs['aria-checked'], 'true', 'whiteboardOnly restores from ws.dashboard.newSession');
+  assert.equal(wbSw.attrs['aria-checked'], 'false', 'whiteboardOnly=false restores from ws.dashboard.newSession');
   assert.equal(convSw.attrs['aria-checked'], 'false', 'convHistory resets to false on reopen');
 
-  // Turning whiteboardOnly back OFF does not seed whiteboardFirst for the next session.
+  // Turning whiteboardOnly back ON seeds whiteboardFirst.<id>="1" before go() and saves whiteboardOnly=true.
   wbSw.events.click();
-  assert.equal(wbSw.attrs['aria-checked'], 'false');
+  assert.equal(wbSw.attrs['aria-checked'], 'true');
+  log.length = 0;
   env.start.events.click({ target: env.start });
+  assert.equal(log[0][2].whiteboardFirst, true);
   reply(201, { id: 'sess10' });
-  assert.equal(store.has('ws.dashboard.whiteboardFirst.sess10'), false);
-  assert.equal('whiteboardOnly' in JSON.parse(store.get('ws.dashboard.newSession')), false);
+  const wbIdx = log.findIndex(e => e[0] === 'ls' && e[1] === 'ws.dashboard.whiteboardFirst.sess10');
+  const goIdx = log.findIndex(e => e[0] === 'go' && e[1] === '/s/sess10');
+  assert.ok(wbIdx >= 0 && goIdx > wbIdx, 'whiteboardFirst.<id> is seeded before go()');
+  assert.equal(store.get('ws.dashboard.whiteboardFirst.sess10'), '1');
+  assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardOnly, true);
 });
 
 test('creating a session never triggers post-navigation auto-rename (with label or blank), while manual rename remains intact', async () => {

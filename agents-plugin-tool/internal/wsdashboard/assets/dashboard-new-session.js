@@ -51,7 +51,7 @@
     send();
   }
   function rpLeadMake() {
-    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", wbOnly: false, convHistory: false, level: "", dropped: "", refused: 0, statusText: "", dashboardControl: false };
+    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", wbOnly: true, convHistory: false, level: "", dropped: "", refused: 0, statusText: "", dashboardControl: false };
     var settingsKey = "ws.dashboard.newSession", saved = {}, picks = Object.create(null);
     function readSettings() {
       try {
@@ -257,7 +257,7 @@
     wbSw.setAttribute("role", "switch");
     wbSw.setAttribute("data-wb-only-switch", "1");
     wbSw.setAttribute("aria-label", wsT("js.lead.wb_only"));
-    wbSw.setAttribute("aria-checked", "false");
+    wbSw.setAttribute("aria-checked", "true");
     wbSw.title = wsT("js.lead.wb_only.hint");
     wbSw.appendChild(mk("i"));
     wbSw.appendChild(mk("span", null, wsT("js.lead.wb_only")));
@@ -650,8 +650,7 @@
       var stored = readSettings(), byHarness = stored.harnesses;
       if (!byHarness || typeof byHarness !== "object" || Array.isArray(byHarness)) byHarness = {};
       byHarness[chosenHarness] = chosen;
-      var nextSettings = { harness: chosenHarness, harnesses: byHarness };
-      if (wbOnly) nextSettings.whiteboardOnly = true;
+      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: !!wbOnly };
       try { localStorage.setItem(settingsKey, JSON.stringify(nextSettings)); } catch (_) { /* storage may be unavailable */ }
       if (wbOnly) {
         try { localStorage.setItem("ws.dashboard.whiteboardFirst." + String(v.id), "1"); } catch (_) { /* storage may be unavailable */ }
@@ -707,7 +706,7 @@
       P.harness = "claude";
       P.iso = "default";
       P.dashboardControl = false;
-      P.wbOnly = saved.whiteboardOnly === true;
+      P.wbOnly = saved.whiteboardOnly !== false;
       P.convHistory = false;
       P.loading = true;
       loc.textContent = "";

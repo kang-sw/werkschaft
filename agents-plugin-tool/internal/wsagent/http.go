@@ -150,7 +150,7 @@ type leadRequest struct {
 	PluginIsolation        string `json:"plugin_isolation"`
 	ConvHistoryAccess      bool   `json:"conv_history_access"`
 	DashboardControlAccess bool   `json:"dashboard_control_access"`
-	WhiteboardFirst        bool   `json:"whiteboard_first"`
+	WhiteboardFirst        *bool  `json:"whiteboard_first,omitempty"`
 }
 
 type sleepIdleRequest struct {
