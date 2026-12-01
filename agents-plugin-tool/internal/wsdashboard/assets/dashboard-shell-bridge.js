@@ -486,8 +486,7 @@
         queue();
       } else if (m.wsShell === "companion-gate") {
         if (typeof compact !== "undefined" && compact) return;
-        if (m.active && !companionRelay) companionRelay = startCompanionRelay();
-        else if (!m.active && companionRelay) { companionRelay.dispose(); companionRelay = null; }
+        companionRelayGate(m.active);
       } else if (m.wsShell === "companion-entry") {
         // The shell's companion entry floats over the composer's lower-left
         // corner: the composer insets its left edge clear of it (CSS).

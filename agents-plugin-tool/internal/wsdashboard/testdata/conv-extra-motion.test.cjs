@@ -76,6 +76,7 @@ function makeFakeElement(tag, opts = {}) {
       if (!listeners[ev]) return;
       listeners[ev] = listeners[ev].filter(f => f !== fn);
     },
+    listenerCount() { return Object.values(listeners).reduce((n, a) => n + a.length, 0); },
     dispatchEvent(ev) {
       (listeners[ev.type] || []).slice().forEach(fn => fn(ev));
     },
@@ -142,7 +143,9 @@ function createHarness(opts = {}) {
     hidden: !!opts.hidden,
     documentElement: root,
     body: makeFakeElement("body"),
-    createElement(tag) { return makeFakeElement(tag); },
+    createElement(tag) {
+      return makeFakeElement(tag, tag === "canvas" ? { rect: { left: 0, top: 0, width: 520, height: 320 } } : {});
+    },
     getElementById(id) {
       if (id === "convo") return convo;
       if (id === "grid") return grid;
@@ -216,10 +219,21 @@ function createHarness(opts = {}) {
     doc.dispatchEvent(new CustomEventPolyfill("ws-extra-motion", { detail: { enabled: extraMotionState } }));
   }
 
+  const resetHooks = [], bootHooks = [], timers = new Map();
+  let timerSeq = 0, observed = 0;
+  if (opts.manualTimers) win.ResizeObserver = class {
+    observe() { observed++; }
+    disconnect() { observed--; }
+  };
+  const clearTimer = id => {
+    if (opts.manualTimers) timers.delete(id);
+    else clearTimeout(id);
+  };
   const timerStats = { arms: 0, delays: [] };
   const fakeSetTimeout = (fn, ms) => {
     timerStats.arms++;
     timerStats.delays.push(ms);
+    if (opts.manualTimers) { const id = ++timerSeq; timers.set(id, fn); return id; }
     return setTimeout(fn, ms);
   };
   class FakeDate extends Date {
@@ -239,8 +253,10 @@ function createHarness(opts = {}) {
     wsT: k => ({ "js.motion.off": "모션 끄기", "js.motion.off.title": "Extra Motion 끄기" }[k] || k),
     CustomEvent: CustomEventPolyfill,
     setTimeout: fakeSetTimeout,
-    clearTimeout,
-    Math,
+    clearTimeout: clearTimer,
+    onSessionReset: fn => resetHooks.push(fn),
+    onSessionBoot: fn => bootHooks.push(fn),
+    Math: opts.manualTimers ? Object.assign(Object.create(Math), { random: () => 0.5 }) : Math,
     Date: FakeDate,
     parseInt,
     String,
@@ -318,7 +334,13 @@ function createHarness(opts = {}) {
 
   return {
     WsConvMotion: sandbox.WsConvMotion,
-    engine: sandbox.WsConvMotion.getInstance(),
+    get engine() { return sandbox.WsConvMotion.getInstance(); },
+    reset() { resetHooks.forEach(fn => fn()); },
+    boot() { bootHooks.forEach(fn => fn()); },
+    timers,
+    flushTimers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); },
+    listenerCount() { return [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0) + convo.listenerCount(); },
+    observedCount: () => observed,
     doc,
     win,
     root,
@@ -725,4 +747,132 @@ test("unchanged DOM syncs after stale timeout do not re-arm the stale timer", as
   assert.equal(h.timerStats.arms, 2, "unchanged tool syncs must not re-arm stale timer");
   assert.equal(eng.getState().stale, true);
   assert.equal(eng.getState().rafActive, false);
+});
+
+// Exercise module hooks and singleton, including callbacks between reset and boot.
+for (const from of ["thinking", "tool", "idle"]) {
+  for (const to of ["idle", "thinking", "tool"]) {
+    test(`warm swap ${from} -> ${to} destroys A and boots a fresh B baseline`, t => {
+      const h = createHarness({ manualTimers: true });
+      t.after(() => h.WsConvMotion.unmount());
+      h.setLiveDOM({ phase: from, tool: "ws/exec.shell", done: 50, failed: 20,
+        turn: "A", turnTokens: 50000, hasActivity: from !== "idle" });
+      h.stepRaf(30, 34);
+      h.setLiveDOM({ phase: from, tool: "ws/git.diff", done: 51, failed: 21,
+        turn: "A", turnTokens: 51000, hasActivity: from !== "idle" });
+      const old = h.engine;
+      h.reset();
+      assert.equal(h.engine, null);
+      assert.equal(h.timers.size, 0, "stale and pulse timers cleared");
+      assert.equal(h.rafQueue.size, 0);
+      assert.equal(h.listenerCount(), 0, "scroll, resize, document and media listeners removed");
+      assert.equal(h.observedCount(), 0);
+      assert.equal(h.grid.children.filter(c => c.className === "d-conv-motion-overlay").length, 0);
+      h.convMotionSync();
+      h.doc.dispatchEvent({ type: "visibilitychange" });
+      h.setExtraMotion("on", false);
+      h.advanceNow(120000);
+      h.flushTimers();
+      assert.equal(h.engine, null, "no outgoing engine resurrected during delayed fetch");
+      const b = { phase: to, tool: "ws/exec.shell", done: 100, failed: 40,
+        turn: "", turnTokens: 100000, hasActivity: to !== "idle" };
+      h.setLiveDOM(b);
+      assert.equal(h.engine, null, "incoming DOM waits for boot");
+      h.boot();
+      assert.notEqual(h.engine, old);
+      const state = h.engine.getState();
+      assert.equal(state.runnerMode, to === "tool" ? "sway" : to);
+      assert.equal(state.flights, 0);
+      assert.equal(state.impacts, 0);
+      assert.equal(state.popups.length, 0);
+      assert.equal(h.rafQueue.size, to === "idle" ? 0 : 1);
+      assert.equal(h.grid.children.filter(c => c.className === "d-conv-motion-overlay").length, 1);
+      h.setLiveDOM(b);
+      assert.equal(h.engine.getState().flights, 0, "first SSE update has no cross-session deltas");
+      assert.equal(h.engine.getState().stale, false);
+      if (to === "idle") {
+        h.flushTimers();
+        assert.equal(h.engine.getState().canvasHidden, true);
+        assert.equal(h.rafQueue.size, 0);
+      }
+      // A cold engine must draw the same first frame: fresh clock, trails and particles.
+      const fresh = createHarness({ manualTimers: true });
+      t.after(() => fresh.WsConvMotion.unmount());
+      fresh.advanceNow(120000);
+      fresh.setLiveDOM(b);
+      const canvas = h.grid.children.find(c => c.className === "d-conv-motion-overlay").children[0];
+      canvas._ctxLog.arcs.length = fresh.canvas._ctxLog.arcs.length = 0;
+      canvas._ctxLog.texts.length = fresh.canvas._ctxLog.texts.length = 0;
+      h.stepRaf(1, 34);
+      fresh.stepRaf(1, 34);
+      assert.deepEqual(canvas._ctxLog.arcs, fresh.canvas._ctxLog.arcs);
+      assert.deepEqual(canvas._ctxLog.texts, fresh.canvas._ctxLog.texts);
+    });
+  }
+}
+
+test("companion relay resets typing, timers and observers across warm swaps and keeps gate preference", () => {
+  const resets = [], boots = [], timers = new Map(), frames = new Map(), signals = [], observers = [];
+  let seq = 0, phase = "thinking";
+  const listeners = new Map(), messages = [];
+  class Observer {
+    constructor() { this.active = false; observers.push(this); }
+    observe() { this.active = true; }
+    disconnect() { this.active = false; }
+  }
+  class Controller extends AbortController {
+    constructor() { super(); signals.push(this.signal); }
+  }
+  const doc = {
+    body: { classList: { contains: () => false } },
+    documentElement: { dataset: {}, addEventListener() {} },
+    querySelector(sel) {
+      return sel === "#r-convlive .clive[data-phase]" ? { dataset: { phase } } : null;
+    },
+    addEventListener(type, fn, opt) { listeners.set(type, { fn, signal: opt.signal }); }
+  };
+  const ctx = vm.createContext({
+    companionRelay: null, companionStreamReady: true, boardLatest: null, lead: { st: null },
+    rid: "A", TL_ASK: "", doc, window: { addEventListener() {},
+      WsShell: { companionContext: () => ({ landmarks: {} }) } },
+    MutationObserver: Observer, ResizeObserver: Observer, AbortController: Controller,
+    performance: { now: () => 100 }, pageHidden: () => false, showRegions() {},
+    q: () => [], boardQ: () => [], entriesBox: () => null, region: () => null, $: () => null,
+    onSessionReset: fn => resets.push(fn), onSessionBoot: fn => boots.push(fn),
+    setTimeout(fn) { const id = ++seq; timers.set(id, fn); return id; },
+    clearTimeout: id => timers.delete(id),
+    requestAnimationFrame(fn) { const id = ++seq; frames.set(id, fn); return id; },
+    cancelAnimationFrame: id => frames.delete(id),
+    shPost: (kind, payload) => messages.push({ kind, payload })
+  });
+  const flush = map => { const fns = [...map.values()]; map.clear(); fns.forEach(fn => fn()); };
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8"), ctx);
+  ctx.companionRelayGate(true);
+  flush(frames); flush(timers);
+  listeners.get("input").fn({ target: { matches: () => true } });
+  flush(timers);
+  assert.equal(messages.at(-1).payload.activity, "typing_user");
+  const old = ctx.companionRelay;
+  resets.forEach(fn => fn());
+  assert.equal(ctx.companionRelay, null);
+  assert.equal(timers.size, 0);
+  assert.equal(frames.size, 0);
+  assert.ok(signals.every(signal => signal.aborted));
+  assert.ok(observers.every(observer => !observer.active));
+  ctx.companionRelayGate(true); // shell gate arriving during fragment fetch
+  assert.equal(ctx.companionRelay, null);
+  ctx.rid = "B";
+  phase = "thinking";
+  boots.forEach(fn => fn());
+  assert.notEqual(ctx.companionRelay, old);
+  flush(frames); flush(timers);
+  assert.equal(messages.at(-1).payload.sessionId, "B");
+  assert.equal(messages.at(-1).payload.activity, "thinking");
+  assert.equal(messages.at(-1).payload.events.length, 0, "fresh baseline emits no A events");
+  resets.forEach(fn => fn());
+  ctx.companionRelayGate(false);
+  boots.forEach(fn => fn());
+  assert.equal(ctx.companionRelay, null, "disabled gate stays disabled on boot");
+  assert.equal(timers.size, 0);
+  assert.equal(frames.size, 0);
 });
