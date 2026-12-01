@@ -314,7 +314,10 @@
         var old = have[k], isTurn = n.tagName === "DETAILS" && n.hasAttribute("data-conv-turn");
         var isLiveHandoff = isTurn && !n.classList.contains("d-turn-live") && (!old || old.tagName !== "DETAILS" || !old.hasAttribute("data-conv-turn"));
         if (old) {
-          if (!(changed && changed[k]) &&
+          // Full refreshes may cross a renderer upgrade without a keyed baseline.
+          // Replace a literal reply once; preserve mounted/lazy frames thereafter.
+          var missingView = n.querySelector(".doc-frame") && !old.querySelector(".doc-frame");
+          if (!missingView && !(changed && changed[k]) &&
               old.getAttribute("data-mail-wake") === n.getAttribute("data-mail-wake") &&
               old.getAttribute("data-turn-absorbed") === n.getAttribute("data-turn-absorbed") &&
               old.getAttribute("data-turn-live-absorbed") === n.getAttribute("data-turn-live-absorbed") &&
@@ -340,6 +343,9 @@
           box.insertBefore(n, nextSib);
         }
         have[k] = n; added.push(n); restoreOpen(n); fmtTimes(n);
+        // Register finished reply frames at insertion, including an empty-band boot.
+        if (typeof convoFramesSync === "function") convoFramesSync();
+        if (typeof convoFrameScan === "function") convoFrameScan(n);
         if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(n);
       });
       flushCallDetailsUpdated(updated);

@@ -11,14 +11,22 @@ function harness() {
   const root = {getAttribute: () => 'dark'};
   const body = {appendChild: e => e, removeChild() {}};
   const doc = {documentElement: root, body, querySelectorAll: () => [],
-    createElement: () => ({style:{}}), getElementById: () => null};
+    createElement: tag => tag === 'textarea' ? {
+      set innerHTML(value) {
+        this.value = value.replace(/&(?:lt|gt|amp|quot|apos|#39|#\d+|#x[\da-f]+);/gi, entity => {
+          const key=entity.slice(1,-1);
+          return key[0] === '#' ? String.fromCodePoint(key[1].toLowerCase() === 'x' ? parseInt(key.slice(2),16) : parseInt(key.slice(1),10)) :
+            ({lt:'<',gt:'>',amp:'&',quot:'"',apos:"'"})[key];
+        });
+      }
+    } : ({style:{}}), getElementById: () => null};
   const context = {document:doc, console, Promise, Set, setTimeout, mermaid:{startOnLoad:true},
     MutationObserver:class {observe() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
     getComputedStyle:() => ({getPropertyValue:() => '',fontFamily:'system-ui'}),
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
   const ctx=vm.createContext(context);
-  const source=viewSource.replace('  global.WsView = {', '  global.helpers={declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid};\n  global.WsView = {');
+  const source=viewSource.replace('  global.WsView = {', '  global.helpers={parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid};\n  global.WsView = {');
   return {ctx,view:()=>vm.runInContext(source,ctx),static:()=>vm.runInContext(staticSource,ctx)};
 }
 
@@ -105,4 +113,12 @@ test('runtime keeps wheel propagation and calm focus styling',()=>{
   for(const token of ['bg','fg','card','muted','muted-fg','primary','primary-fg','ok','warn','warn-ink','fail','hot','ph-think']) {
     assert.ok((css.match(new RegExp('--wb-'+token+':','g'))||[]).length>=2,token);
   }
+});
+
+test('raw DSL attributes decode entities once and preserve inert literal markup', () => {
+  const h=harness(); h.view();
+  const attrs=h.ctx.helpers.parseTagAttrs('title="&lt;ws:view&gt; &amp; &quot;x&quot; &#39;y&#39; &#60; &#x3E;" summary="&amp;lt;script&amp;gt;" subtitle="<b>literal</b>"');
+  assert.equal(attrs.title, '<ws:view> & "x" \'y\' < >');
+  assert.equal(attrs.summary, '&lt;script&gt;');
+  assert.equal(attrs.subtitle, '<b>literal</b>');
 });

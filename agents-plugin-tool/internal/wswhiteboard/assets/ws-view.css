@@ -64,19 +64,8 @@
 
 
 
-/* ==========================================================================
-   ws-view.css — Production Visual Specification for <ws:view> Whiteboard DSL
-   Class prefix: .wsv-*
-   Architecture: 3-Plane Spatial Depth (Apple / Linear / Raycast / Werkschaft)
-     Plane 0 — Architectural 2D dot-grid canvas + frosted camera toolbar
-     Plane 1 — Machined tactile node tiles (top-edge specular bevel + depth)
-     Plane 2 — Frosted-glass on-demand detail popover / adaptive docked sheet
-   Token contract: consumes --wb-* from wswhiteboard/assets/page.css
-   Theme support: light default + dark via @media (prefers-color-scheme: dark)
-                  and :root[data-theme="dark"]. Zero neon bloom.
-   ========================================================================== */
 
-/* ---- 1. Scoped Semantic & 3-Plane Spatial Tokens ------------------------- */
+
 
 .wsv-view {
   --wsv-blue: var(--wb-primary, #2b62d9);
@@ -272,7 +261,6 @@
   color: var(--wb-muted-fg);
 }
 
-/* ---- 2. Tone Palette Helpers --------------------------------------------- */
 
 .wsv-tone-default { --wsv-accent: var(--wb-primary); }
 .wsv-tone-blue    { --wsv-accent: var(--wsv-blue); }
@@ -282,7 +270,6 @@
 .wsv-tone-red     { --wsv-accent: var(--wsv-red); }
 .wsv-tone-muted   { --wsv-accent: var(--wsv-muted-accent); }
 
-/* ---- 3. General Layout Primitives (<v:split>, <v:grid>, <v:stack>, <v:row>) */
 
 .wsv-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
 .wsv-split > * { min-width: 0; }
@@ -313,7 +300,6 @@
   .wsv-grid-2, .wsv-grid-3, .wsv-grid-4 { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ---- 4. Tabs, Cards, Callouts, Badges, KV, Triggers, Popover, Drawer ----- */
 
 .wsv-tabs-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .wsv-tabs {
@@ -488,7 +474,6 @@
 .wsv-drawer-inner { display: flex; flex-direction: column; gap: 8px; padding: 11px 13px; border-radius: 9px; background: var(--wsv-surface-recessed); box-shadow: inset 0 0 0 1px var(--wsv-hairline); font-size: 12.5px; line-height: 1.5; }
 .wsv-drawer-title { font-size: 11.5px; font-weight: 700; color: var(--wb-muted-fg); }
 
-/* ---- 5. PLANE 0: 3-Plane 2D Diagram Canvas & Adaptive Shell -------------- */
 
 .wsv-canvas-shell {
   position: relative;
@@ -729,7 +714,6 @@
 .wsv-mmd-svg .wsv-node-dim { opacity: 0.60 !important; }
 .wsv-mmd-svg .wsv-node-dim:hover { opacity: 0.92 !important; }
 
-/* ---- 6. PLANE 1: Machined Tactile Node Tiles (<v:node>) ------------------ */
 
 .wsv-slot-layer {
   position: absolute;
@@ -890,7 +874,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- 7. PLANE 2: Frosted-Glass Detail Overlay & Adaptive Wide Side Sheet - */
 
 .wsv-detail-card {
   display: flex;
@@ -999,7 +982,6 @@
   }
 }
 
-/* ---- 8. Integrated <v:beat> 2D Camera Scrollytelling Tour ---------------- */
 
 .wsv-canvas-shell.wsv-has-beats {
   grid-template-columns: minmax(0, 1fr);
@@ -1189,7 +1171,7 @@
 
 .wsv-beat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wsv-beat-title { margin: 0; font-size: 13px; font-weight: 700; color: var(--wb-fg); word-break: keep-all; }
-.wsv-beat-body { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.5; color: color-mix(in srgb, var(--wb-fg) 84%, transparent); }
+.wsv-beat-body { display: block; font-size: 12.5px; line-height: 1.5; color: color-mix(in srgb, var(--wb-fg) 84%, transparent); }
 
 /* Wide mode (>= 860px): Sticky 2D camera canvas left (~62%) + scrolling beat rail right (~38%) */
 @container wsv (min-width: 860px) {
@@ -1207,7 +1189,6 @@
   }
 }
 
-/* ---- 9. Tooltip, Error Fallback & Fullscreen Static Zoom Modal ----------- */
 
 .wsv-tip {
   position: absolute; top: 0; left: 0; z-index: 25; max-width: 240px;
@@ -1251,7 +1232,6 @@
 }
 .wsv-zoom-scaler { position: relative; transform-origin: center center; transition: transform 140ms var(--wsv-ease); }
 
-/* ---- 10. Reduced Motion -------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
   .wsv-mmd-svg .wsv-edge-active { animation: none; stroke-dasharray: none !important; }
@@ -1273,4 +1253,27 @@
 /* Content-sized frames must not feed viewport height back into their own size. */
 .doc-body .wsv-canvas-shell.wsv-has-beats {
   height: var(--wsv-canvas-h, 540px);
+}
+
+.wsv-beat-body > :is(p, ul, ol, pre) { margin: 6px 0; }
+.wsv-beat-body > :first-child { margin-top: 0; }
+.wsv-beat-body > :last-child { margin-bottom: 0; }
+
+/* Maximized frame geometry is supplied by the host's size message. */
+:root[data-wb-max], :root[data-wb-max] body { height: 100%; }
+:root[data-wb-max] .doc-body,
+[data-max] :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])),
+:root[data-wb-max] :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])) {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; max-height: none;
+}
+[data-max] :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell),
+:root[data-wb-max] :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) {
+  flex: 1; min-height: 0; height: 100%; max-height: none;
+}
+:root[data-wb-max] .wsv-canvas-shell:not(.wsv-has-beats) { display: flex; }
+:root[data-wb-max] .wsv-canvas-main { flex: 1; min-height: 0; height: 100%; }
+:root[data-wb-max] .wsv-side-sheet { max-height: none; }
+:root[data-wb-max] .wsv-has-beats { grid-template-rows: minmax(0, 58fr) minmax(0, 42fr); }
+@container wsv (min-width: 860px) {
+  :root[data-wb-max] .wsv-has-beats { grid-template-rows: minmax(0, 1fr); }
 }

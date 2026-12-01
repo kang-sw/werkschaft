@@ -59,6 +59,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return
+	} else if sub == "board/mermaid-error" {
+		d.handleMermaidError(w, r, replyID)
+		return
 	} else if sub == "composer-exec" || strings.HasPrefix(sub, "composer-exec/") {
 		d.handleComposerExec(w, r, replyID, strings.TrimPrefix(sub, "composer-exec"))
 		return
