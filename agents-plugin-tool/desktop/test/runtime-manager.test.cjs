@@ -57,6 +57,11 @@ test('a first connect stages and starts the bundled daemon and records it as LKG
   const recorded = lkg.load(paths.daemonStages);
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0].version, '0.50.1-dev');
+  assert.equal(result.attempted, true);
+  assert.equal(result.launched, recorded[0].stage);
+  const attached = await manager.connect();
+  assert.equal(attached.attempted, false, 'a later attach does not inherit the prior launch');
+  assert.equal(attached.launched, null);
   assert.ok(fs.existsSync(path.join(paths.daemonStages, recorded[0].stage)));
 });
 
@@ -83,9 +88,13 @@ test('connect attaches to a newer running daemon; replace refuses it (newer-runn
   const attached = await manager.connect('connect');
   assert.equal(attached.version, '0.52.0');
   assert.equal(attached.refusal, null);
+  assert.equal(attached.attempted, false);
+  assert.equal(attached.launched, null);
   assert.equal(world.starts.length, 0);
   const refused = await manager.connect('replace');
   assert.equal(refused.refusalCode, 'newer-running');
+  assert.equal(refused.attempted, false);
+  assert.equal(refused.launched, null);
   assert.equal(refused.keepDocument, true, 'the open document of the same daemon is kept');
   assert.equal(refused.notice.kind, 'refusal');
   assert.equal(manager.pinned().version, '0.52.0');

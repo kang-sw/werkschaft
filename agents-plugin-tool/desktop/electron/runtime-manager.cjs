@@ -187,7 +187,8 @@ class RuntimeManager extends EventEmitter {
     const pin = this.pinned();
     this.emit('connected', pin);
     return { ...pin, refusal: result.refusal, refusalCode: result.refusalCode, notice: notice(result),
-      fallback: result.fallback, keepDocument, cookie, cookieSet };
+      fallback: result.fallback, attempted: !!result.attempted, launched: result.launched || null,
+      keepDocument, cookie, cookieSet };
   }
 
   _sourceOf(result, lc) {
@@ -475,7 +476,8 @@ class RuntimeManager extends EventEmitter {
     } else if (result && result.refusal) {
       // A handoff that attached an older winner still attempted this runtime.
       // Preserve the live version diagnostic and quarantine that failed update.
-      const reason = result.attempted ? await this._verify(expected) || result.refusal : result.refusal;
+      const reason = result.attempted && result.refusalCode === 'older-attached'
+        ? await this._verify(expected) || result.refusal : result.refusal;
       failure = Object.assign(new Error(reason), { attempted: result.attempted ||
         result.refusalCode === 'replacement-failed' || result.refusalCode === 'staging-failed' });
     }
