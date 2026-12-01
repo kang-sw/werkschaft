@@ -24,6 +24,9 @@ func TestCredentialExtendedDriveNames(t *testing.T) {
 			if networkPath(name) {
 				t.Errorf("local credential name treated as network: %q", name)
 			}
+			if !p.DeniesName(name) {
+				t.Errorf("%q was not denied by DeniesName", name)
+			}
 			if err := p.CheckPath(name); !errors.Is(err, errProviderCredentialPath) {
 				t.Errorf("%q: %v", name, err)
 			}

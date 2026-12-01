@@ -22,3 +22,18 @@ func TestPresentPath(t *testing.T) {
 		}
 	}
 }
+
+func TestPresentPathBoundaryKeepsLongExtendedDrive(t *testing.T) {
+	short := `\\?\C:\safe\file.md`
+	if got := PresentPath(short); got != `C:\safe\file.md` {
+		t.Fatalf("short path = %q", got)
+	}
+	prefix := `\\?\C:\`
+	long := prefix + strings.Repeat("a", 240-len(prefix))
+	if len(long) != 240 {
+		t.Fatalf("test path length = %d, want 240", len(long))
+	}
+	if got := PresentPath(long); got != long {
+		t.Fatalf("long path = %q, want extended spelling preserved", got)
+	}
+}
