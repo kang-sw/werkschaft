@@ -236,8 +236,8 @@ func DecodeTransferBundle(data []byte) (TransferBundle, error) {
 			return fail()
 		}
 	}
-	// Upload diagnostics are validated for bundle structure, then discarded.
-	// Preview derives record statuses from the records and destination config.
+	// Upload diagnostics are validated for bundle structure and preserved for
+	// PreviewTransfer to surface on the returned preview.
 	return bundle, nil
 }
 

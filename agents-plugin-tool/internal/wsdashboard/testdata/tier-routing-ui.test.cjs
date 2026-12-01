@@ -1,12 +1,5 @@
 'use strict';
 
-// DOM-level checks for the Tier Routing editor (agent.tier_routing):
-// - Role per-size overrides show "Inherit default (*)" (never "Caller (no pointer)")
-// - Nodes whose * has no pointer show "Caller (no pointer)" and caller hints
-// - Builtin read-only view exposes "+ Group" + Global/Project jump affordances
-// - Creating custom Level 1 groups supports initial target ({} or <harness>.*)
-//   and keeps T0-compatible JSON while rejecting legacy tier spellings
-// - Level 2 roles attach to custom Level 1 groups cleanly via Inspector & DnD
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -88,6 +81,7 @@ function matchSelector(node, selector) {
 }
 
 function makeFakeDoc() {
+  let activeElement = null;
   function makeNode(tag) {
     const el = {
       tagName: tag.toUpperCase(),
@@ -227,11 +221,12 @@ function makeFakeDoc() {
         return out;
       },
       querySelector(selector) { return el.querySelectorAll(selector)[0] || null; },
-      focus() {}
+      focus() { activeElement = el; }
     };
     return el;
   }
   const doc = {
+    get activeElement() { return activeElement; },
     body: makeNode('body'),
     documentElement: makeNode('html'),
     querySelector(selector) { return this.body.querySelector(selector); },
@@ -492,7 +487,6 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
       table,
       storedGlobal: { nodes: { review: { '*': 'codex.*' }, 'my-group': {} } }
     });
-    // Select role ticket-impl (default * -> implement:*)
     selectNode(card, 'ticket-impl');
     const excSel = card.querySelector('[data-exception="small"] select');
     const opts = excSel.options.map(o => ({ value: o.value, text: o.textContent }));
@@ -501,13 +495,11 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
     assert.equal(opts[0].text, wantFollow, `${label}: inherit option reads as ${wantFollow}`);
     assert.ok(!opts.some(o => o.text.includes(wantCaller)), `${label}: role per-size options never advertise Caller (no pointer)`);
 
-    // Level 1 groups optgroup uses localized "Level 1 groups" label and marks custom group
     const optgroups = card.querySelector('[data-tier-inspector] .prow optgroup');
     assert.equal(optgroups.label, table['js.settings.tier_routing.group.nodes']);
     const myGroupOpt = opts.find(o => o.value === 'node:my-group');
     assert.ok(myGroupOpt && myGroupOpt.text.includes(table['js.settings.tier_routing.kind.user']));
 
-    // Select custom group my-group ({} with no * pointer): genuinely falls through to Caller
     selectNode(card, 'my-group');
     const primaryOpts = card.querySelector('[data-tier-inspector] .prow select').options.map(o => ({ value: o.value, text: o.textContent }));
     assert.ok(primaryOpts.some(o => o.value === 'none:' && o.text.includes(wantCaller)), `${label}: primary * slot keeps Caller (no pointer)`);
@@ -517,6 +509,24 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
     assert.equal(groupExcOpts[0].text, wantCaller, `${label}: unpointed node per-size slot shows Caller wording`);
     assert.ok(card.querySelector('.tr-caller-hint'), `${label}: caller hint renders when * has no pointer`);
   }
+});
+
+test('toolbar cache preserves unchanged buttons and restores focused replacements', async () => {
+  const { card, doc } = await mountEditor();
+  const caller = card.querySelector('[data-tier-caller="claude"]');
+  caller.focus();
+  caller.click();
+  await tick();
+  assert.equal(card.querySelector('[data-tier-caller="claude"]'), caller);
+
+  const old = card.querySelector('[data-tier-lead="codex"]');
+  old.focus();
+  old.isConnected = false;
+  old.click();
+  await tick();
+  const replacement = card.querySelector('[data-tier-lead="codex"]');
+  assert.notEqual(replacement, old);
+  assert.equal(doc.activeElement, replacement);
 });
 
 test('adding a * pointer to a custom Level 1 group switches its per-size label to Inherit default (*)', async () => {
