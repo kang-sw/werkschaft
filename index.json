@@ -541,7 +541,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T14:01:27Z"
+        "touched_at": "2026-12-01T14:02:31Z",
+        "impl": {
+          "branch": "impl/develop/oak-twins-cough"
+        }
       }
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
