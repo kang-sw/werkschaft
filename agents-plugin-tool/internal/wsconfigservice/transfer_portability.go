@@ -88,6 +88,8 @@ var transferPortableKeys = map[string]string{
 	"dashboard.companion_enabled":                "companion",
 	"dashboard.companion_mode":                   "companion",
 	"dashboard.companion_director":               "companion",
+	"dashboard.companion_stage_scene_tod":        "companion",
+	"dashboard.companion_stage_scene_quality":    "companion",
 	"dashboard.companion_stage_scene":            "companion",
 	"dashboard.companion_pack":                   "companion",
 	"dashboard.companion_preset":                 "companion",

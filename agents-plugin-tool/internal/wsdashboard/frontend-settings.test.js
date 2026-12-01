@@ -192,7 +192,7 @@ test("settings panel includes all active companion keys and skips deprecated row
     "dashboard.companion_body_tier", "dashboard.companion_director",
     "dashboard.companion_level", "dashboard.companion_pack",
     "dashboard.companion_soul", "dashboard.companion_soul_dir",
-    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_work_tier"
+    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_work_tier"
   ]);
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
@@ -2430,7 +2430,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
 
 // mountCompanionLevel boots the real settings bundle (rows, nav, agents,
 // companion sub-pages) on the fake DOM at a given dashboard.companion_level.
-async function mountCompanionLevel(level, section = "companion") {
+async function mountCompanionLevel(level, section = "companion", scene = "off") {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const { doc, win, FakeEvent } = createFakeDOM();
@@ -2466,6 +2466,9 @@ async function mountCompanionLevel(level, section = "companion") {
 
   const values = {
     "dashboard.companion_level": level,
+    "dashboard.companion_stage_scene": scene,
+    "dashboard.companion_stage_scene_tod": "auto",
+    "dashboard.companion_stage_scene_quality": "balanced",
     "dashboard.companion_body_tier": "",
     "dashboard.companion_work_tier": "",
     "dashboard.companion_director": "rules",
@@ -2664,4 +2667,21 @@ test("companion soul page dims only at the off level", async () => {
   assert.equal(messenger.content.querySelector("[data-companion-soul-callout]"), null);
   assert.ok(messenger.content.querySelector("[data-companion-soul-live]"), "Soul shows the live pill once the Brain runs");
   assert.ok(messenger.content.querySelectorAll("[data-companion-group]").every(g => g.dataset.dim === undefined));
+});
+
+test("3D scene controls couple to Colosseum and Moraine and expose translated choices", async () => {
+  for (const scene of ["off", "ocean", "midwater", "meadow", "city", "cloud", "forest", "earth", "colosseum", "moraine"]) {
+    const h = await mountCompanionLevel("avatar", "companion", scene);
+    for (const suffix of ["tod", "quality"]) {
+      const row = h.content.querySelector(`[data-config-key="dashboard.companion_stage_scene_${suffix}"]`);
+      assert.ok(row, suffix);
+      const enabled = scene === "colosseum" || scene === "moraine";
+      assert.equal(row.dataset.dim, enabled ? undefined : "1", scene + suffix);
+      assert.equal(row.getAttribute("aria-disabled"), enabled ? null : "true");
+    }
+    const mod = h.win.WsSettingsCompanion;
+    for (const [labels, values] of [[mod.stageSceneLabels, ["colosseum", "moraine"]], [mod.stageSceneTodLabels, ["auto", "day", "golden", "blue"]], [mod.stageSceneQualityLabels, ["low", "balanced", "high"]]]) {
+      for (const value of values) for (const locale of ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) assert.ok(readLocale(locale)[labels[value]], locale + value);
+    }
+  }
 });

@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createEngine } from "./engine.ts";
+import { createResources, disposeObject, yieldBuild } from "./resources.ts";
+import { createSky } from "./sky.ts";
+import { fakeThree } from "./test-support.ts";
+import type { Quality } from "./types.ts";
+
+for (const quality of ["low","balanced","high"] as Quality[]) test(quality + " owns and frees post/shadow targets across resize, tier change, and restore", () => {
+  const f=fakeThree(), T=f.THREE;
+  const engine=createEngine(T,{} as HTMLCanvasElement,quality);
+  engine.setSize(240,280,1);
+  engine.setShadows([
+    {center:new T.Vector3(),radius:10,range:100,bias:0.1},
+    {center:new T.Vector3(),radius:100,range:1000,bias:0.5},
+  ]);
+  const expected=quality==="low" ? 2 : quality==="balanced" ? 15 : 19;
+  assert.equal(engine.renderTargets,expected);
+  const scene=new T.Scene(), cam=new T.PerspectiveCamera();
+  engine.shared.uSunDir.value.set(0,1,0);
+  engine.updateShadows(scene);
+  const renders=engine.shadowRenders;
+  assert.equal(renders,quality==="low" ? 1 : 2);
+  for (let i=0;i<100;i++) engine.updateShadows(scene);
+  assert.equal(engine.shadowRenders,renders);
+  engine.render(scene,cam,0);
+  if (quality==="low") assert.equal(engine.renderer.toneMapping,T.AgXToneMapping);
+  engine.restore(); engine.updateShadows(scene);
+  assert.equal(engine.shadowRenders,renders*2);
+  engine.setSize(360,420,1); assert.equal(engine.renderTargets,expected);
+  engine.setQuality("high"); assert.equal(engine.renderTargets,19);
+  const reflection=engine.createRenderTarget(512,512);
+  assert.equal(engine.renderTargets,20); reflection.dispose(); reflection.dispose(); assert.equal(engine.renderTargets,19);
+  engine.dispose(); engine.dispose();
+  assert.equal(engine.renderTargets,0); assert.equal(f.loseContext,1);
+  for (const resource of f.created) assert.equal(resource.disposed,1,resource.kind);
+});
+test("no float extension uses direct tone mapping and UnsignedByte reflection targets", () => {
+  const f=fakeThree(false), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"high");
+  engine.setSize(240,280,2);
+  assert.equal(engine.hdr,false); assert.equal(engine.renderTargets,1,"only blank shadow target");
+  engine.render(new T.Scene(),new T.PerspectiveCamera(),0);
+  assert.equal(engine.renderer.toneMapping,T.AgXToneMapping);
+  engine.dispose();
+  assert.ok(f.created.every(r => r.disposed===1));
+});
+test("world disposal deduplicates geometry/material/texture ownership and leaves borrowed shadow maps alive", () => {
+  const f=fakeThree(), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"low");
+  const geo=new T.BufferGeometry(), tex=new T.CanvasTexture({} as HTMLCanvasElement);
+  const reflection=engine.createRenderTarget(16,16);
+  const mat=new T.ShaderMaterial({ uniforms: { ...engine.shared, ownTexture:{value:tex},reflection:{value:reflection.texture} } });
+  const depth=new T.ShaderMaterial({});
+  const group=new T.Group(), a=new T.Mesh(geo,mat), b=new T.Mesh(geo,mat);
+  a.userData.depthMat=depth; group.add(a,b);
+  disposeObject(group);
+  assert.equal(engine.renderTargets,2,"scene does not own borrowed shadow or reflection attachments");
+  engine.dispose();
+  assert.ok(f.created.every(r => r.disposed===1));
+});
+test("resource scopes release partial async builds on abort without a timer left behind", async () => {
+  const scope=createResources(), abort=new AbortController();
+  let disposed=0;
+  scope.track({dispose() { disposed++; }});
+  abort.signal.addEventListener("abort",() => scope.dispose(),{once:true});
+  const work=yieldBuild(abort.signal);
+  abort.abort();
+  await assert.rejects(work);
+  scope.dispose(); assert.equal(disposed,1);
+  scope.track({dispose() { disposed++; }}); assert.equal(disposed,2,"late allocation is immediately freed");
+});
+
+test("ported cumulus sky owns all geometry and materials without owning shared shadow samplers", () => {
+  const f=fakeThree(), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"balanced");
+  const sky=createSky(T,engine.shared,{clusters:[{x:0,y:100,z:-200,size:10}],seed:7});
+  assert.ok(sky.puffCount>0);
+  sky.update(new T.PerspectiveCamera());
+  sky.dispose(); engine.dispose();
+  for (const resource of f.created) assert.equal(resource.disposed,1,resource.kind);
+});

@@ -472,6 +472,8 @@ var wsSettingsChoiceLabels = {
   function shownValue(value, key) {
     var choiceKey = key && typeof value === "string" && wsSettingsChoiceLabels[key] && wsSettingsChoiceLabels[key][value];
     if (key === "dashboard.companion_stage_scene") choiceKey = window.WsSettingsCompanion?.stageSceneLabels?.[value];
+    if (key === "dashboard.companion_stage_scene_quality") choiceKey = window.WsSettingsCompanion?.stageSceneQualityLabels?.[value];
+    if (key === "dashboard.companion_stage_scene_tod") choiceKey = window.WsSettingsCompanion?.stageSceneTodLabels?.[value];
     if (choiceKey) return tr(choiceKey);
     if (value === null || value === undefined || value === "") return tr("js.settings.empty_value");
     if (typeof value === "object") {

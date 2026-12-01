@@ -704,6 +704,7 @@ type pageAssetsData struct {
 	// runtime ES module (/s/<CompanionVrmFile>); never inlined into dashboard.tmpl.
 	CompanionVrmFile   string
 	StageWindowFile    string
+	SceneFiles         map[string]string
 	TextFileScript     template.JS
 	TextFileFile       string
 	EphemeralAuditFile string
@@ -903,6 +904,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CompanionCSS:       template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:   companionVrmName,
 			StageWindowFile:    companionStageWindowName,
+			SceneFiles:         companionSceneFiles(),
 			TextFileScript:     template.JS(textFileScript),
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,

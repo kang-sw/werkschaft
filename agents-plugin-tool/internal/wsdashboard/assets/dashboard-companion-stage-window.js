@@ -5,15 +5,20 @@
     ocean: ["#507fa1", "#102d48"], midwater: ["#7399ac", "#0d3948"],
     meadow: ["#8eafaa", "#344d2a"], city: ["#8292ab", "#303649"],
     cloud: ["#6892be", "#babdcf"], forest: ["#758e60", "#233b30"],
-    earth: ["#121a32", "#294c68"]
+    earth: ["#121a32", "#294c68"],
+    colosseum: ["#c7b499", "#60778c"], moraine: ["#88b5d2", "#247b87"]
   };
 
-  C.stageWindow = function (rail, scene, isIdle, activity) {
+  C.stageWindow = function (rail, scene, isIdle, activity, extra = {}) {
     const moduleURL = window.wsCompanionStageWindow;
+    const urls = window.wsCompanionSceneModules || {};
+    const importModule = url => C.stageWindowImport ? C.stageWindowImport(url) : import(url);
     const doc = rail.ownerDocument;
     let bay, canvas, fallbackCanvas, list, stage, preset, pending;
     let fallbackSize = null;
-    let generation = 0;
+    let generation = 0, canvasSwaps = 0;
+    let backend = "off", tod, quality;
+    const is3d = id => id === "colosseum" || id === "moraine";
 
     function paintFallback() {
       if (!fallbackCanvas || !bay) return;
@@ -50,16 +55,29 @@
       paintFallback();
     }
 
-    function clear() {
+    function resetStage() {
       generation++;
       pending = null;
       stage?.dispose();
       stage = null;
+      extra.setLighting?.(null);
+      fallback(false);
+      // WebGL contexts (including a lost legacy context) cannot change owners.
+      if (canvas) {
+        const fresh = doc.createElement("canvas");
+        canvas.replaceWith(fresh);
+        canvas = fresh;
+        canvasSwaps++;
+      }
+    }
+
+    function clear() {
+      resetStage();
       if (list) delete list.dataset.companionWindow;
       list = null;
-      fallback(false);
       bay?.remove();
       bay = canvas = preset = null;
+      backend = "off";
     }
 
     function sync() {
@@ -70,8 +88,15 @@
         if (bay) clear();
         return;
       }
+      const nextBackend = is3d(next) ? "3d" : "legacy";
+      if (bay && (backend !== nextBackend || (nextBackend === "3d" && (stage || pending) && !urls[next]))) resetStage();
+      backend = nextBackend;
       const changed = preset !== next;
       preset = next;
+      const nextTod = extra.tod?.() || "auto", nextQuality = extra.quality?.() || "balanced";
+      const optionsChanged = tod !== nextTod || quality !== nextQuality;
+      tod = nextTod;
+      quality = nextQuality;
       if (!bay) {
         bay = doc.createElement("div");
         bay.className = "rail-companion-window";
@@ -90,27 +115,66 @@
         stage?.setPreset(preset);
         paintFallback();
       }
-      if (stage || pending || fallbackCanvas) return;
-      if (!moduleURL) {
-        fallback(true);
+      if (optionsChanged && backend === "3d") stage?.setOptions({ tod, quality });
+      if (stage || pending) return;
+      // Retry a fallback only when the selected scene changes.
+      if (fallbackCanvas && !changed) return;
+      if ((backend === "3d" && (!urls.engine || !urls[preset])) || (backend === "legacy" && !moduleURL)) {
+        if (!fallbackCanvas) fallback(true);
         return;
       }
-      const ticket = generation;
-      pending = import(moduleURL).then(module => {
-        if (ticket !== generation) return;
-        stage = module.mount({ bay, canvas, fallback, isIdle, activity }, preset);
-        stage.bind(list);
-      }).catch(() => {
-        if (ticket === generation) fallback(true);
-      }).finally(() => {
-        if (ticket === generation) pending = null;
-      });
+      fallback(false);
+      const ticket = generation, mountedBackend = backend;
+      let mountedPreset = preset, mountedTod, mountedQuality;
+      const mountBay = bay, mountCanvas = canvas;
+      const guardedFallback = enabled => { if (ticket === generation) fallback(enabled); };
+      const onLighting = snapshot => { if (ticket === generation) extra.setLighting?.(snapshot); };
+      pending = true;
+      (async () => {
+        let handle;
+        try {
+          if (mountedBackend === "3d") {
+            const [engine, runtime] = await Promise.all([
+              importModule(urls.engine), C.vrmExprInternals.loadVrmRuntime()
+            ]);
+            if (ticket !== generation) return;
+            mountedPreset = preset;
+            mountedTod = tod;
+            mountedQuality = quality;
+            handle = await engine.mount({
+              bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity,
+              THREE: runtime.THREE, loadScene: id => importModule(urls[id]), onLighting
+            }, { scene: mountedPreset, tod: mountedTod, quality: mountedQuality });
+          } else {
+            const module = await importModule(moduleURL);
+            if (ticket !== generation) return;
+            handle = await module.mount({
+              bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity
+            }, mountedPreset);
+          }
+          if (ticket !== generation) { handle?.dispose(); return; }
+          stage = handle;
+          if (preset !== mountedPreset) stage.setPreset(preset);
+          if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality)) stage.setOptions({ tod, quality });
+          stage.bind(list);
+        } catch (_) {
+          if (ticket === generation) {
+            resetStage();
+            fallback(true);
+          }
+        } finally {
+          if (ticket === generation) pending = null;
+        }
+      })();
     }
 
     const observer = new MutationObserver(sync);
     observer.observe(rail, { attributes: true, attributeFilter: ["data-companion-dock", "style"] });
     return {
       sync,
+      debugState() {
+        return { ...stage?.debugState?.(), backend, scene: preset, canvasSwaps, pending: !!pending };
+      },
       refresh() { stage?.refresh(); },
       wake() { stage?.wake(); },
       dispose() { observer.disconnect(); clear(); }
