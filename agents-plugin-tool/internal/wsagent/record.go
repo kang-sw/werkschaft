@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -391,33 +390,6 @@ const (
 type ParentRef struct {
 	Kind    string `json:"kind"`
 	ReplyID string `json:"reply_id"`
-}
-
-// QueuedInput is one drained dashboard input waiting for its turn: a
-// message's text, or a slash command.
-type QueuedInput struct {
-	Operator bool             `json:"operator,omitempty"`
-	Text     string           `json:"text,omitempty"`
-	Command  *wsinbox.Command `json:"command,omitempty"`
-	// Exec marks an exec job's completion notice (Entry.ExecNotice): Text is
-	// its <ws:exec> envelope, which the live ring shows as a background_exit
-	// wake, not as the user's text. An older binary ignores the field and
-	// shows the notice as it did before.
-	Exec bool `json:"exec,omitempty"`
-	// WhiteboardFirst carries Entry.WhiteboardFirst through the queue, so a
-	// retried turn composes the same directive. An older binary ignores it.
-	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
-	// User marks a message the user typed (userOriginEntry), the only kind
-	// that clears the lead's sticky WhiteboardOnly when it is sent without the
-	// toggle. An older binary ignores it.
-	User bool `json:"user,omitempty"`
-	// After is the send coverage before this input's drain.
-	After uint64 `json:"after,omitempty"`
-	// InboxClaims names the wsinbox runner-claims entries staged for a
-	// confirmed steer that was requeued before acceptance. They move to
-	// drained/ only once the next idle turn sends this input. An older binary
-	// ignores it (T0).
-	InboxClaims []string `json:"inbox_claims,omitempty"`
 }
 
 // workDir is the directory the conversation's process runs in.

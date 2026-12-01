@@ -94,9 +94,9 @@ func TestFailedAnswerSteerRemainsQueued(t *testing.T) {
 			return
 		}
 		c.steer()
-		texts := h.runner.QueuedInboxTexts(id)
-		if len(texts) != 1 || !strings.Contains(texts[0], "retained") {
-			t.Errorf("failed steer queue: %q", texts)
+		state := h.runner.QueuedInboxState(id)
+		if !state.HasQueued || len(state.IDs) != 1 {
+			t.Errorf("failed steer queue: %+v", state)
 		}
 	})
 }

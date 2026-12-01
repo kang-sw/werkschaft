@@ -41,6 +41,9 @@ type conv struct {
 	// under it before it drops the held messages.
 	mu  sync.Mutex
 	rec Record
+	// Process-local unsent inbox identity and drain transitions, guarded by mu.
+	queuedInboxIDs map[string]bool
+	drainingInbox  int
 	// wbOnlyRev is the monotonic in-memory revision of rec.WhiteboardOnly
 	// (whiteboard_only.go), seeded at conversation load and bumped on every
 	// WhiteboardOnly transition so dashboard tabs ignore stale SSE frames

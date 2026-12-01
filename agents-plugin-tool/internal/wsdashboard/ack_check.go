@@ -310,7 +310,7 @@ func (d *Daemon) checkAnswers(replyID string) {
 		return
 	}
 	inbox := sessionInbox(d.dir, replyID)
-	if len(queuedInboxTexts(d.agents, replyID)) > 0 || holdsMessages(inbox) {
+	if queuedInboxState(d.agents, replyID).Pending() || holdsMessages(inbox) {
 		return
 	}
 	rec := d.readAckCheck(replyID, sessionDir)
@@ -343,23 +343,23 @@ func (d *Daemon) checkAnswers(replyID string) {
 // changed since read (another check, or an interrupt, ran in between).
 func (d *Daemon) commitAnswerCheck(s Session, sessionDir, inbox string, read ackCheckRecord, start int64, ids []int) {
 	d.inboxMu.Lock()
-	if len(queuedInboxTexts(d.agents, s.ReplyID)) > 0 || holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
-		d.inboxMu.Unlock()
-		return
-	}
-	if err := d.writeAckCheckLocked(s.ReplyID, sessionDir, ackCheckRecord{Through: start, InterruptedAt: read.InterruptedAt}); err != nil {
-		d.inboxMu.Unlock()
-		fmt.Fprintf(d.log, "dashboard: answer check %s: %v\n", s.ReplyID, err)
-		return
-	}
 	sent := false
-	if len(ids) > 0 {
-		if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{ackNudgeText(ids)}}, time.Now()); err != nil {
-			fmt.Fprintf(d.log, "dashboard: answer check %s: hold the nudge: %v\n", s.ReplyID, err)
-		} else {
-			sent = true
+	withQueuedInboxIdle(d.agents, s.ReplyID, func() {
+		if holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
+			return
 		}
-	}
+		if err := d.writeAckCheckLocked(s.ReplyID, sessionDir, ackCheckRecord{Through: start, InterruptedAt: read.InterruptedAt}); err != nil {
+			fmt.Fprintf(d.log, "dashboard: answer check %s: %v\n", s.ReplyID, err)
+			return
+		}
+		if len(ids) > 0 {
+			if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{ackNudgeText(ids)}}, time.Now()); err != nil {
+				fmt.Fprintf(d.log, "dashboard: answer check %s: hold the nudge: %v\n", s.ReplyID, err)
+			} else {
+				sent = true
+			}
+		}
+	})
 	d.inboxMu.Unlock()
 	if sent {
 		d.inboxChanged(s)

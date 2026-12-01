@@ -7,23 +7,36 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type queuedAnswerHost struct {
 	fakeConvAgentHost
-	texts []string
+	state QueuedInboxState
 	mu    sync.Mutex
 }
 
-func (h *queuedAnswerHost) QueuedInboxTexts(string) []string {
+func (h *queuedAnswerHost) QueuedInboxState(string) QueuedInboxState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]string(nil), h.texts...)
+	s := h.state
+	s.IDs = append([]string(nil), s.IDs...)
+	return s
+}
+
+func (h *queuedAnswerHost) WithQueuedInboxIdle(_ string, commit func()) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state.Pending() {
+		return false
+	}
+	commit()
+	return true
 }
 
 func TestAckCompactionWaitsForQueuedAnswer(t *testing.T) {
 	f := newAckFixture(t)
-	host := &queuedAnswerHost{texts: []string{"<wb:answers>answer</wb:answers>"}}
+	host := &queuedAnswerHost{state: QueuedInboxState{HasQueued: true}}
 	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) { o.Agents = host; o.ackDelay = time.Hour })
 	f.waitIndexed(ackID)
 	f.seed(ackID, 1)
@@ -40,7 +53,7 @@ func TestAckCompactionWaitsForQueuedAnswer(t *testing.T) {
 		t.Fatalf("commit advanced through %d", got)
 	}
 	host.mu.Lock()
-	host.texts = nil
+	host.state = QueuedInboxState{}
 	host.mu.Unlock()
 	f.d.checkAnswers(ackID)
 	if got := f.record(ackID).Through; got != start {
@@ -50,13 +63,13 @@ func TestAckCompactionWaitsForQueuedAnswer(t *testing.T) {
 
 func TestSentMarkQueuedAnswerRemainsHeld(t *testing.T) {
 	rec := wsinbox.Record{Entry: wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "01", Answer: "yes", SentAt: 2}}}}
-	text := rec.Entry.Text()
-	drained, held := queuedInboxMarks([]wsinbox.Record{rec}, nil, []string{text})
+	rec.Name = "pending.json"
+	drained, held := queuedInboxMarks([]wsinbox.Record{rec}, nil, QueuedInboxState{IDs: []string{rec.ID()}, HasQueued: true})
 	got := sentMarks(drained, held, nil, 100)
 	if len(got) != 1 || !got[0].Held {
 		t.Fatalf("unsent mark: %+v", got)
 	}
-	drained, held = queuedInboxMarks([]wsinbox.Record{rec}, nil, nil)
+	drained, held = queuedInboxMarks([]wsinbox.Record{rec}, nil, QueuedInboxState{})
 	got = sentMarks(drained, held, nil, 100)
 	if len(got) != 1 || got[0].Held {
 		t.Fatalf("sent mark: %+v", got)
@@ -66,12 +79,97 @@ func TestSentMarkQueuedAnswerRemainsHeld(t *testing.T) {
 // The new projection and gate add no file operations to a warmed page/check.
 func TestQueuedInboxFileOperations(t *testing.T) {
 	rec := wsinbox.Record{Entry: wsinbox.Entry{Parts: []string{"<wb:answers>yes</wb:answers>"}}}
-	host := &queuedAnswerHost{texts: []string{rec.Entry.Text()}}
+	host := &queuedAnswerHost{state: QueuedInboxState{HasQueued: true, IDs: []string{rec.ID()}}}
 	before := wsstate.FileIOCounters()["file_io_total"]
-	texts := queuedInboxTexts(host, ackID)
-	queuedInboxMarks([]wsinbox.Record{rec}, nil, texts)
+	state := queuedInboxState(host, ackID)
+	queuedInboxMarks([]wsinbox.Record{rec}, nil, state)
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
 		t.Fatalf("queued gate/projection made %d file operations", delta)
 	}
 	t.Log("baseline gate/projection: 0 file operations; queued gate/projection: 0")
+}
+
+func TestQueuedInboxExactIDsAndRestartFallback(t *testing.T) {
+	old := wsinbox.Record{Name: "old.json", Entry: wsinbox.Entry{Parts: []string{"ok"}}}
+	newer := wsinbox.Record{Name: "new.json", Entry: old.Entry}
+	delivered, held := queuedInboxMarks([]wsinbox.Record{old, newer}, nil, QueuedInboxState{HasQueued: true, IDs: []string{newer.ID()}})
+	if len(delivered) != 1 || delivered[0].ID() != old.ID() || len(held) != 1 || held[0].ID() != newer.ID() {
+		t.Fatalf("duplicate entries: delivered=%+v held=%+v", delivered, held)
+	}
+	// A single concatenated queue item retains both source IDs, regardless
+	// of whether its combined text equals either original entry.
+	state := QueuedInboxState{HasQueued: true, IDs: []string{old.ID(), newer.ID()}}
+	delivered, held = queuedInboxMarks([]wsinbox.Record{old, newer}, nil, state)
+	if len(delivered) != 0 || len(held) != 2 || !state.Pending() {
+		t.Fatal("concatenated batch escaped holding")
+	}
+	for _, state := range []QueuedInboxState{{HasQueued: true}, {Draining: true}} {
+		delivered, held = queuedInboxMarks([]wsinbox.Record{old, newer}, nil, state)
+		if len(delivered) != 0 || len(held) != 0 {
+			t.Fatal("unknown identities guessed delivery status")
+		}
+	}
+}
+
+func TestAckQueuedDrainTransitionCannotAdvance(t *testing.T) {
+	f := newAckFixture(t)
+	host := &queuedAnswerHost{state: QueuedInboxState{Draining: true}}
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) { o.Agents = host; o.ackDelay = time.Hour })
+	f.waitIndexed(ackID)
+	f.seed(ackID, 1)
+	f.deliver(ackID, time.UnixMilli(2), wsinbox.Chip{ID: "01", Answer: "ok", SentAt: 2})
+	start := f.turn(ackID, 1, "completed")
+	s, _ := f.d.index.Session(ackID)
+	for _, state := range []QueuedInboxState{{Draining: true}, {HasQueued: true, IDs: []string{"a", "b"}}, {HasQueued: true}} {
+		host.mu.Lock()
+		host.state = state
+		host.mu.Unlock()
+		f.d.checkAnswers(ackID)
+		f.d.commitAnswerCheck(s, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil)
+		if f.record(ackID).Through != 1 {
+			t.Fatalf("advanced during transition: %+v", state)
+		}
+	}
+}
+
+func TestAckQueuedConcurrentDrainState(t *testing.T) {
+	f := newAckFixture(t)
+	host := &queuedAnswerHost{state: QueuedInboxState{Draining: true}}
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) { o.Agents = host; o.ackDelay = time.Hour })
+	f.waitIndexed(ackID)
+	f.seed(ackID, 1)
+	f.deliver(ackID, time.UnixMilli(2), wsinbox.Chip{ID: "01", Answer: "ok", SentAt: 2})
+	start := f.turn(ackID, 1, "completed")
+	session, _ := f.d.index.Session(ackID)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	go func() {
+		defer close(done)
+		close(entered)
+		<-release
+		for i := 0; i < 128; i++ {
+			host.mu.Lock()
+			if i%2 == 0 {
+				host.state = QueuedInboxState{Draining: true}
+			} else {
+				host.state = QueuedInboxState{HasQueued: true, IDs: []string{"one", "two"}}
+			}
+			host.mu.Unlock()
+		}
+	}()
+	defer func() { unblock(); wstestutil.WaitSignal(t, "drain state writer joined", done) }()
+	wstestutil.WaitSignal(t, "drain gap entered", entered)
+	f.d.checkAnswers(ackID)
+	if f.record(ackID).Through != 1 {
+		t.Fatal("drain gap advanced watermark")
+	}
+	unblock()
+	for i := 0; i < 128; i++ {
+		f.d.checkAnswers(ackID)
+		f.d.commitAnswerCheck(session, f.sessionDir(ackID), f.inbox(ackID), f.record(ackID), start, nil)
+	}
+	if f.record(ackID).Through != 1 {
+		t.Fatal("concurrent drain/queue advanced watermark")
+	}
 }

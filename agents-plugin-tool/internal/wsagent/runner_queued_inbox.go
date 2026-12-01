@@ -1,15 +1,153 @@
 package wsagent
 
-// QueuedInboxTexts reports input retained for a future harness send.
-// It reads the runner's existing record; no recovery files are opened.
-func (r *Runner) QueuedInboxTexts(replyID string) []string {
-	rec, ok := r.RecordByReplyID(replyID)
-	if !ok {
-		return nil
+import (
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"strings"
+)
+
+// QueuedInput is one drained dashboard input waiting for its turn.
+type QueuedInput struct {
+	// inboxIDs is process-local delivery identity; recovery uses the existing text.
+	inboxIDs []string
+	Operator bool             `json:"operator,omitempty"`
+	Text     string           `json:"text,omitempty"`
+	Command  *wsinbox.Command `json:"command,omitempty"`
+	// Exec marks an exec job's completion notice (Entry.ExecNotice): Text is
+	// its <ws:exec> envelope, which the live ring shows as a background_exit
+	// wake, not as the user's text. An older binary ignores the field and
+	// shows the notice as it did before.
+	Exec bool `json:"exec,omitempty"`
+	// WhiteboardFirst carries Entry.WhiteboardFirst through the queue, so a
+	// retried turn composes the same directive. An older binary ignores it.
+	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
+	// User marks a message the user typed (userOriginEntry), the only kind
+	// that clears the lead's sticky WhiteboardOnly when it is sent without the
+	// toggle. An older binary ignores it.
+	User bool `json:"user,omitempty"`
+	// After is the send coverage before this input's drain.
+	After uint64 `json:"after,omitempty"`
+	// InboxClaims names the wsinbox runner-claims entries staged for a
+	// confirmed steer that was requeued before acceptance. They move to
+	// drained/ only once the next idle turn sends this input. An older binary
+	// ignores it (T0).
+	InboxClaims []string `json:"inbox_claims,omitempty"`
+}
+
+// QueuedInboxState copies delivery state while holding the conversation lock.
+// It never returns the mutable Record.Queued slice or its backing storage.
+func (r *Runner) QueuedInboxState(id string) wsdashboard.QueuedInboxState {
+	r.mu.Lock()
+	c := r.convs[id]
+	rec := r.closed[id]
+	r.mu.Unlock()
+	if c == nil {
+		return wsdashboard.QueuedInboxState{HasQueued: len(rec.Queued) > 0}
 	}
-	var out []string
-	for _, input := range rec.Queued {
-		out = append(out, input.Text)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queuedInboxStateLocked()
+}
+
+func (c *conv) queuedInboxStateLocked() wsdashboard.QueuedInboxState {
+	state := wsdashboard.QueuedInboxState{HasQueued: len(c.rec.Queued) > 0, Draining: c.drainingInbox > 0}
+	// Queued batches carry their own identity after dispatch. During a drain,
+	// use the IDs already published before queue recording. Any unidentified
+	// recovered input makes the entire presentation uncertain.
+	if !state.Draining {
+		for _, input := range c.rec.Queued {
+			if len(input.inboxIDs) == 0 {
+				state.IDs = nil
+				return state
+			}
+			state.IDs = append(state.IDs, input.inboxIDs...)
+		}
+		return state
 	}
-	return out
+	for id := range c.queuedInboxIDs {
+		state.IDs = append(state.IDs, id)
+	}
+	return state
+}
+
+// WithQueuedInboxIdle serializes the existing watermark commit with Drain.
+// The callback must not call back into the runner while the lock is held.
+func (r *Runner) WithQueuedInboxIdle(id string, commit func()) bool {
+	r.mu.Lock()
+	c := r.convs[id]
+	rec := r.closed[id]
+	r.mu.Unlock()
+	if c == nil {
+		if len(rec.Queued) > 0 {
+			return false
+		}
+		commit()
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.turn || c.queuedInboxStateLocked().Pending() {
+		return false
+	}
+	commit()
+	return true
+}
+
+// Caller holds mu across the drain and publication of its exact entry IDs.
+func (c *conv) beginInboxDrainLocked() { c.drainingInbox++ }
+func (c *conv) trackInboxRecordsLocked(records []wsinbox.Record) {
+	if c.queuedInboxIDs == nil {
+		c.queuedInboxIDs = make(map[string]bool)
+	}
+	for _, rec := range records {
+		c.queuedInboxIDs[rec.ID()] = true
+	}
+}
+
+// Every return from dispatch, including a failed send, closes the transition.
+// Retain only IDs still associated with queued inputs; successful inputs have
+// already been removed from that queue. No recovery data is written here.
+func (c *conv) endInboxDrain() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.drainingInbox--
+	c.queuedInboxIDs = nil
+	for _, input := range c.rec.Queued {
+		if len(input.inboxIDs) > 0 && c.queuedInboxIDs == nil {
+			c.queuedInboxIDs = make(map[string]bool)
+		}
+		for _, id := range input.inboxIDs {
+			c.queuedInboxIDs[id] = true
+		}
+	}
+}
+
+func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool) []QueuedInput {
+	var queue []QueuedInput
+	var extraClaims []string
+	for _, rec := range recs {
+		if text := strings.TrimSpace(rec.Entry.Text()); text != "" {
+			_, exec := rec.Entry.ExecNotice()
+			var claims []string
+			if keepClaims {
+				claims = append(extraClaims, rec.Name)
+				extraClaims = nil
+			}
+			queue = append(queue, QueuedInput{
+				Text:            text,
+				inboxIDs:        []string{rec.ID()},
+				After:           from,
+				Exec:            exec,
+				WhiteboardFirst: rec.Entry.WhiteboardFirst,
+				User:            lead && userOriginEntry(rec.Entry),
+				InboxClaims:     claims,
+			})
+		} else if keepClaims {
+			extraClaims = append(extraClaims, rec.Name)
+		}
+	}
+	if len(extraClaims) > 0 && len(queue) > 0 {
+		queue[len(queue)-1].InboxClaims = append(queue[len(queue)-1].InboxClaims, extraClaims...)
+	}
+	return queue
 }
