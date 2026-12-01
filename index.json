@@ -494,7 +494,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T13:57:31Z"
+        "touched_at": "2026-12-01T13:58:59Z",
+        "impl": {
+          "branch": "impl/develop/theft-truce-cache"
+        }
       }
     },
     "261201-epic-ws-companion-clip-v2-animation-system": {
