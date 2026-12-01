@@ -41,6 +41,27 @@
       --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
       color-scheme: dark;
     }
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --wb-bg: #111317;
+      --wb-fg: #e7e7e4;
+      --wb-card: #1a1c22;
+      --wb-muted: #262930;
+      --wb-muted-fg: #9ea3ac;
+      --wb-primary: #7aa2ff;
+      --wb-primary-fg: #0c1424;
+      --wb-ok: #6cc39a;
+      --wb-warn: #e0a36c;
+      --wb-warn-ink: #e0a36c;
+      --wb-fail: #f0797e;
+      --wb-hot: #fb923c;
+      --wb-ph-think: #3d2f6b;
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .45), 0 3px 10px rgb(0 0 0 / .28);
+      --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
+      color-scheme: dark;
+    }
+}
+
 
 
 /* ==========================================================================
@@ -1246,3 +1267,10 @@
 .wsv-native-target { cursor: pointer; }
 .wsv-native-target:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 3px; }
 :root[data-animation-paused] .wsv-edge-active { animation-play-state: paused !important; }
+
+.wsv-canvas-shell[data-wsv-paused] .wsv-edge-active { animation-play-state: paused !important; }
+
+/* Content-sized frames must not feed viewport height back into their own size. */
+.doc-body .wsv-canvas-shell.wsv-has-beats {
+  height: var(--wsv-canvas-h, 540px);
+}

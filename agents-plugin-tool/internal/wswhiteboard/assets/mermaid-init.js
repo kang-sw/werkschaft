@@ -9,6 +9,9 @@
   // mixed into role colours: decisions warm, stores cool, notes paper, Gantt
   // done/active/crit status colours, a 6-colour XYChart palette.
   var m = window.mermaid;
+  // Suppress the library's load-event renderer before any hidden-frame defer.
+  // It bypasses both our layout gate and the shared initialize/render lock.
+  if (m) m.startOnLoad = false;
 
   // Mermaid initialize is global: static fences and interactive views share
   // one evaluation-time queue, including hidden frames and theme redraws.

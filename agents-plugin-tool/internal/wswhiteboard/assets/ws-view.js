@@ -141,6 +141,7 @@
 
   // Mermaid initialize is global: static fences and interactive views share
   // one evaluation-time queue, including hidden frames and theme redraws.
+  if (global.mermaid) global.mermaid.startOnLoad = false;
   var sharedMermaid = global.__wbMermaid || (global.__wbMermaid = {});
   if (!sharedMermaid.lock) sharedMermaid.lock = Promise.resolve();
   if (!sharedMermaid.enqueue) sharedMermaid.enqueue = function (fn) {
@@ -415,6 +416,9 @@
     var all = svg.querySelectorAll("[id], [data-id], rect[name]");
     for (var i = 0; i < all.length; i++) {
       var el = all[i], id = el.id || "", data = el.getAttribute("data-id"), name = el.getAttribute("name");
+      // The vendored build scopes IDs with the current render ID. Strip only
+      // that known prefix, so authored IDs cannot match unrelated suffixes.
+      if (svg.id && id.indexOf(svg.id + "-") === 0) id = id.slice(svg.id.length + 1);
       if (/^(?:flowchart|graph)$/.test(type) && el.matches("g.node, g.cluster") &&
           (data === nodeId || new RegExp("^flowchart-" + escapeRegExp(nodeId) + "-\\d+$").test(id) || id === nodeId)) return el;
       if (type === "statediagram-v2" && el.tagName.toLowerCase() === "g" &&
@@ -1364,33 +1368,35 @@
 
       function positionGlassPopover() {
         if (glassPop.hidden || !activeNodeId) return;
+        // Read one geometry snapshot, then write the final position.
         var b = nodeBoxMap[activeNodeId];
         var mw = main.clientWidth, mh = main.clientHeight;
+        var pw = glassPop.offsetWidth || 300, ph = glassPop.offsetHeight || 160;
+        var mmw = minimapEl.hidden ? 0 : minimapEl.offsetWidth;
+        var mmh = minimapEl.hidden ? 0 : minimapEl.offsetHeight;
         if (mw < 40 || mh < 40) return;
-        if (!b) {
-          glassPop.style.left = Math.max(12, (mw - (glassPop.offsetWidth || 300)) / 2) + "px";
-          glassPop.style.top = Math.max(52, mh - (glassPop.offsetHeight || 160) - 64) + "px";
-          return;
+        var gap = 10, pad = 12;
+        var nx = b ? cam.tx + b.x * cam.k : mw / 2;
+        var ny = b ? cam.ty + b.y * cam.k : 0;
+        var nw = b ? b.w * cam.k : 0, nh = b ? b.h * cam.k : 0;
+        var left = Math.max(pad, Math.min(mw - pw - pad, nx + (nw - pw) / 2));
+        // Prefer side clearance so the detail stays below its active tile.
+        var besideMinimap = mw - pad - mmw - gap - pw;
+        if (mmw && besideMinimap >= pad) left = Math.min(left, besideMinimap);
+        var bottom = mh - 56; // dock clearance
+        if (mmw && left + pw > mw - pad - mmw && left < mw - pad) {
+          bottom = Math.min(bottom, mh - 12 - mmh - gap);
         }
-        var nx = cam.tx + b.x * cam.k;
-        var ny = cam.ty + b.y * cam.k;
-        var nw = b.w * cam.k;
-        var nh = b.h * cam.k;
-        var pw = glassPop.offsetWidth || 300;
-        var ph = glassPop.offsetHeight || 160;
-        var gap = 10, pad = 12, botClear = 56;
-        // Place cleanly below node with guaranteed clearance above bottom dock & minimap
-        var top = ny + nh + gap;
-        if (top + ph > mh - botClear) {
+        var top = b ? ny + nh + gap : bottom - ph;
+        if (top + ph > bottom) {
           var above = ny - ph - gap;
-          top = above >= 52 ? above : Math.max(52, mh - ph - botClear);
+          top = b && above >= 52 ? above : bottom - ph;
         }
-        var left = nx + (nw - pw) / 2;
-        left = Math.max(pad, Math.min(mw - pw - pad, left));
         glassPop.style.left = Math.round(left) + "px";
-        glassPop.style.top = Math.round(top) + "px";
+        glassPop.style.top = Math.round(Math.max(52, top)) + "px";
       }
 
+      var detailCache = Object.create(null), mountedDetailId = "";
       function renderDetailViews() {
         if (hasBeats || !hasDetailNodes) return;
         var found = detailNodes.find(function (n) { return n.id === activeNodeId; });
@@ -1399,19 +1405,23 @@
           shell.setAttribute("data-detail-open", "false");
           glassPop.setAttribute("data-ws-open", "false");
           glassPop.hidden = true;
-          if (sideSheet) sideSheet.innerHTML = "";
+          if (sideSheet && mountedDetailId) sideSheet.replaceChildren();
+          mountedDetailId = "";
           if (wasOpen) requestAnimationFrame(function () { fitAll(true); });
           return;
         }
 
         shell.setAttribute("data-detail-open", "true");
-        glassPop.innerHTML = "";
-        glassPop.appendChild(buildDetailDom(found));
-        glassPop.hidden = false;
-        if (sideSheet) {
-          sideSheet.innerHTML = "";
-          sideSheet.appendChild(buildDetailDom(found));
+        // Keep one pair per authored node: local focus updates neither rebuild
+        // unaffected content nor accumulate watchers for detached fragments.
+        if (mountedDetailId !== found.id) {
+          var cached = detailCache[found.id];
+          if (!cached) cached = detailCache[found.id] = { pop: buildDetailDom(found), sheet: sideSheet ? buildDetailDom(found) : null };
+          glassPop.replaceChildren(cached.pop);
+          if (sideSheet) sideSheet.replaceChildren(cached.sheet);
+          mountedDetailId = found.id;
         }
+        glassPop.hidden = false;
         requestAnimationFrame(function () {
           positionGlassPopover();
           glassPop.setAttribute("data-ws-open", "true");
@@ -1630,9 +1640,10 @@
           entry.shapes.forEach(function (shape) {
             if (active) {
               shape.el.style.setProperty("stroke", "var(--wb-primary)", "important");
-              shape.el.style.setProperty("stroke-width", "2.2px", "important");
+              shape.el.style.setProperty("stroke-width", "1.5px", "important");
+              if (shape.fillable) shape.el.style.setProperty("fill", "color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card))", "important");
             } else {
-              ["stroke", "stroke-width"].forEach(function (key, i) {
+              ["stroke", "stroke-width", "fill"].forEach(function (key, i) {
                 if (shape.values[i]) shape.el.style.setProperty(key, shape.values[i], shape.priority[i]);
                 else shape.el.style.removeProperty(key);
               });
@@ -1814,7 +1825,9 @@
             hostG.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); activate(ev); } });
             var shapes = hostG.matches("rect, polygon, path, circle, ellipse") ? [hostG] : Array.from(hostG.querySelectorAll("rect, polygon, path, circle, ellipse"));
             nativeTargets[id] = { el: hostG, active: false, shapes: shapes.map(function (el) {
-              return { el: el, values: [el.style.getPropertyValue("stroke"), el.style.getPropertyValue("stroke-width")], priority: [el.style.getPropertyPriority("stroke"), el.style.getPropertyPriority("stroke-width")] };
+              return { el: el, fillable: getComputedStyle(el).fill !== "none",
+                values: ["stroke", "stroke-width", "fill"].map(function (key) { return el.style.getPropertyValue(key); }),
+                priority: ["stroke", "stroke-width", "fill"].map(function (key) { return el.style.getPropertyPriority(key); }) };
             }) };
           }
         });
@@ -1906,7 +1919,12 @@
         });
       }
 
+      var intersectsViewport = true;
+      function syncMotion() {
+        shell.toggleAttribute("data-wsv-paused", !intersectsViewport || !hasUsableLayout());
+      }
       function onLayoutRevealOrResize() {
+        syncMotion();
         var cw = viewport.clientWidth, ch = viewport.clientHeight;
         if (cw < 32 || ch < 32 || !hasUsableLayout()) return;
         if ((!hasValidRender || renderPending) && degenerateRetries < 3) {
@@ -1939,7 +1957,9 @@
       // IntersectionObserver & visibility/window resize safety nets for display:none / 0x0 iframe reveals
       if (typeof IntersectionObserver !== "undefined") {
         var ioVis = new IntersectionObserver(function (entries) {
-          if (entries.some(function (e) { return e.isIntersecting; })) onLayoutRevealOrResize();
+          intersectsViewport = entries.some(function (e) { return e.isIntersecting; });
+          syncMotion();
+          if (intersectsViewport) onLayoutRevealOrResize();
         }, { threshold: 0.01 });
         ioVis.observe(viewport);
         cleanups.push(function () { ioVis.disconnect(); });

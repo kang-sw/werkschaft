@@ -12,7 +12,7 @@ function harness() {
   const body = {appendChild: e => e, removeChild() {}};
   const doc = {documentElement: root, body, querySelectorAll: () => [],
     createElement: () => ({style:{}}), getElementById: () => null};
-  const context = {document:doc, console, Promise, Set, setTimeout,
+  const context = {document:doc, console, Promise, Set, setTimeout, mermaid:{startOnLoad:true},
     MutationObserver:class {observe() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
     getComputedStyle:() => ({getPropertyValue:() => '',fontFamily:'system-ui'}),
     wbDocMermaid:fn => { context.deferred = fn; }};
@@ -60,6 +60,7 @@ test('both script orders share one evaluation-time lock; re-evaluation retains p
     if(order==='view-first'){h.view();h.static();}else{h.static();h.view();}
     const shared=h.ctx.__wbMermaid, config=shared.config;
     assert.equal(typeof config,'function');
+    assert.equal(h.ctx.mermaid.startOnLoad,false,'library auto-loader must never bypass the hidden gate');
     const calls=[];
     let release;
     const gate=new Promise(r=>release=r);
