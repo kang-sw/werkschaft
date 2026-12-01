@@ -15,16 +15,24 @@ import (
 
 // Starting a holder: the interpreter, LaunchSpec, Launch, and pruning staged scripts.
 
-// python resolves the interpreter a holder runs under.
-func (m *Manager) python() (string, error) {
+// python resolves the interpreter executable and any launcher prefix args a
+// holder runs under. On Windows, when python3 is absent on PATH, it falls back
+// to the Python Launcher (`py -3`).
+func (m *Manager) python() (string, []string, error) {
 	if m.opts.Python != "" {
-		return m.opts.Python, nil
+		return m.opts.Python, nil, nil
 	}
 	path, err := m.opts.lookPath("python3")
-	if err != nil {
-		return "", fmt.Errorf("no interpreter for the session holder: %s is unset and python3 is not on PATH: %w", PythonEnv, err)
+	if err == nil {
+		return path, nil, nil
 	}
-	return path, nil
+	if m.opts.goos == "windows" {
+		if pyPath, pyErr := m.opts.lookPath("py"); pyErr == nil {
+			return pyPath, []string{"-3"}, nil
+		}
+		return "", nil, fmt.Errorf("no interpreter for the session holder: %s is unset and neither python3 nor py is on PATH: %w", PythonEnv, err)
+	}
+	return "", nil, fmt.Errorf("no interpreter for the session holder: %s is unset and python3 is not on PATH: %w", PythonEnv, err)
 }
 
 // LaunchSpec is one holder start.
@@ -93,7 +101,7 @@ func (m *Manager) launch(spec LaunchSpec) (string, error) {
 	if len(session) == 0 {
 		session = json.RawMessage("{}")
 	}
-	python, err := m.python()
+	python, pythonArgs, err := m.python()
 	if err != nil {
 		return "", err
 	}
@@ -110,7 +118,9 @@ func (m *Manager) launch(spec LaunchSpec) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	args := []string{scriptPath, "--dir", dir, "--id", id, "--session", string(session)}
+	args := make([]string, 0, len(pythonArgs)+7)
+	args = append(args, pythonArgs...)
+	args = append(args, scriptPath, "--dir", dir, "--id", id, "--session", string(session))
 	ring := spec.RingBytes
 	if ring <= 0 {
 		ring = m.opts.RingBytes
