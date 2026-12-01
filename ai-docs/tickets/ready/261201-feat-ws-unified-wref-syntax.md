@@ -415,3 +415,103 @@ pass on the populated body. All owner policy decisions above are settled. At imp
 completion every matrix row must have recorded evidence, all shipped
 authored-reference teaching must use only `<ws:wref>`, and the T1 source
 retention claim must hold in both version directions.
+
+## Implementation checkpoint - 2026-12-01
+
+This is an incomplete implementation checkpoint, not a phase Result. Retain
+`impl/develop/feast-dingo-dry`; Phases 1-2 must still land together. No merge,
+push, independent review, final acceptance, or ticket closure has occurred.
+
+- Base: `74725cc11ccea19610d40901fa9206dea55414d8`.
+- Board/shared-reference checkpoint: `5c86032ee5fb135f9bba1e83211dbadf2426c9a8`.
+- Dashboard/context/navigation checkpoint:
+  `33883b06d4bd80c76e602b1db1bc7a3b5386b53d`.
+- The worker stopped under the repeated-failure rule: the new production
+  browser gate failed twice at startup waiting for `.fromlead .wbref` on
+  `/s/wrefopen?frame=1`. The second run changed visible to attached and added
+  an HTTP preflight; the preflight found the lead bubble and generated item
+  navigation, but Chromium still found no chip. Browser page URL, shell/frame
+  context, and authentication need diagnosis before another acceptance run.
+
+### Verification to date
+
+Every runtime command below ran remotely on `w5090` through
+`bash D:/sys_lock.sh remote w5090 run wref-impl 25 --sync
+'D:\Workspace\Repos\.ws-worktrees\devenv\chowder-pectin-wince' -- '<command>'`.
+The remote PATH prepends `$HOME/.local/node/bin` and `$HOME/sdk/go/bin`.
+Playwright uses `WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright`
+and `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright`. Historical tests use
+`WS_WREF_COMPAT_SOURCE=/storage/sys-lock/src/bb2cab0bf0056efcfcbfcb52`, an actual
+archive of `aabd332e8`. These are checkpoint observations, not fresh final-tree
+acceptance evidence.
+
+- From `agents-plugin-tool/`,
+  `go test ./internal/wsxmlcmd ./internal/wswhiteboard -run '^TestWref' -bench '^BenchmarkWrefLiteralScanner$' -benchtime=1x -count=1 -v`
+  passed, including actual historical board round trips, literal boundaries,
+  command fields, system projections, sanitizers and both-theme computed-style
+  parity. `go vet ./internal/wsxmlcmd ./internal/wswhiteboard` passed.
+- `go test ./internal/wsxmlcmd ./internal/wswhiteboard -skip '^(TestCodeBlocksScriptReachesEveryPageAndFrame|TestPillGrowBrowser)$' -count=1`
+  passed (42.132s / 265.778s). Both exclusions were independently confirmed in
+  the base: the code-block test assumes adjacent form/code assets although
+  `topicClose` intervenes, and pill teardown removes the wrappers that the
+  browser fixture expects to retain.
+- Updated appearance-only
+  `go test ./internal/wswhiteboard -run '^TestWrefTonalAppearanceBrowser$' -count=1 -v`
+  passed in Chromium, dark and light (2.570s). No five-context production
+  screenshots or visual comparison were completed.
+- `go test ./internal/wsdashboard -run 'Test(WrefDashboard|ConversationLog|ConversationBoard|ConversationBadge|SplitReply)' -count=1 -v`
+  passed, including badge navigation, render modes, previews, system provenance,
+  cache refresh/isolation and file-operation counters.
+- `go test ./internal/wsdashboard -run 'TestWref(ConversationHistoricalCompatibility|Dashboard)' -count=1 -v`
+  passed. Actual old and new ring writers, old `ReadRingPage`/`RenderText`, an
+  unrelated old append, and new reopen retained exact source and restored all
+  four chips. The measured loaded-board/chat render/update wrapper counters
+  were 9 before and 9 after (delta zero; an earlier run measured 173/173).
+  Counters omit raw OS/third-party operations; source audit supplements them.
+  Windows antivirus latency was not measured.
+- `go test -short ./internal/wsdashboard -skip '^(TestCodeBlocksScriptReachesEveryPageAndFrame|TestPillGrowBrowser)$' -count=1`
+  failed `TestCSSClassesDoNotCollideAcrossModules`; chained dashboard/MCP vet
+  therefore did not run. Five generic overlaps (`bot-btn`, `btn`, `gear`,
+  `rfoot`, `shell-bottom`) exist in the base. A distinct **introduced** overlap
+  is `.wbref.is-active` in `wswhiteboard/assets/page.css`, conflicting with
+  dashboard composer `is-active`; fix that modifier rather than classifying
+  the whole failure as baseline.
+- `go test ./internal/wsdashboard -run '^TestWrefProductionBrowser$' -count=1 -v`
+  failed twice before navigation assertions: `exec_gimmick-faucet-cardigan`
+  (visible timeout) and `exec_schematic-rephrase-morse` (attached timeout),
+  both approximately 13.9s. No screenshots were produced.
+
+Phase 2 command transcripts and full outputs are retained locally at
+`D:/Temp/wref-phase2/verification.log` (45,319 bytes, read in full by the
+worker); the browser diagnostic is remote
+`/tmp/wref-phase2-acceptance/browser.log`. Phase 1 command records are in the
+checkpoint commit's AI Context and delegated execution logs
+`exec_lifter-islamist-bruising` and `exec_glutton-cosponsor-valid`.
+
+### Remaining work for retry
+
+1. Diagnose the repeated browser startup failure before rerunning the gate;
+   its activation cross product, lazy/closed destinations, guards and session
+   assertions have not executed.
+2. Fix the introduced CSS modifier collision. Complete the shared scanner's
+   nested raw `<code>`/`<pre>` protection: the current single literal-state
+   string can end outer protection at an inner closing tag, a comment, or a
+   closing-tag string inside quoted markup. Add regressions for raw/escaped
+   HTML and plain projections, with valid references outside the literal
+   region. Audit incomplete quoted openers for repeated EOF scanning.
+3. Complete Phase 3 canonical syntax guidance, generated resource manifest and
+   wsflow mirror, MCP summary/browser fixtures, and product-mode/package checks.
+   Authored brace teaching is still present in shipped resources; preserve
+   composer mention metadata and stored system-event producer forms.
+4. Complete the remaining Node/composer/outbox suites and MCP/dashboard vet,
+   obtain independent lite review, then run every matrix row fresh against
+   the final tree. Capture and inspect all five approved mockup contexts in
+   both themes against actual production, including hover/focus and `.cbar`.
+5. Record completed phase Results in order and close through `tickets.close`
+   only after the acceptance requirements are met.
+
+Dogfood follow-up reported to the lead: Windows `exec.shell` silently cut a
+long command near 8 KiB and returned exit zero with a missing-heredoc warning.
+Bounded chunks and explicit saved-file checks recovered the source; tooling
+changes were outside this ticket. Generated NULs, a missed log restoration,
+and an invalid test fixture were corrected before the passing focused runs.
