@@ -322,7 +322,10 @@ export async function openSettingsTransfer(options: SettingsTransferOptions): Pr
     lifetime.abort();
     dialog.close();
     dialog.remove();
-    if (returnFocus?.isConnected) returnFocus.focus();
+    const replacement = options.trigger?.hasAttribute("data-tier-transfer") ?
+      document.querySelector<HTMLElement>("[data-tier-transfer]") : null;
+    const headerAction = document.querySelector<HTMLElement>('[data-settings-transfer="' + options.mode + '"]');
+    (returnFocus?.isConnected ? returnFocus : replacement ?? headerAction)?.focus();
   }
   close.addEventListener("click", dismiss);
   dialog.addEventListener("cancel", event => { event.preventDefault(); dismiss(); });
