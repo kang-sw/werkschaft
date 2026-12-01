@@ -112,13 +112,14 @@ func waitDeadACPReplacement(t *testing.T, h *leadHarness, id, old string) string
 					state <- "conversation loop ended"
 				}
 			}()
-			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, time.Second)))
+			budget := time.Until(wstestutil.Deadline(t, time.Second))
+			timer := time.NewTimer(budget)
 			defer timer.Stop()
 			select {
 			case snapshot := <-state:
 				t.Logf("loop state: %s", snapshot)
 			case <-timer.C:
-				t.Log("loop state unavailable: conversation request did not finish within 1s")
+				t.Logf("loop state unavailable: conversation request did not finish within %s", budget)
 			}
 		} else {
 			t.Log("loop state unavailable: conversation missing")

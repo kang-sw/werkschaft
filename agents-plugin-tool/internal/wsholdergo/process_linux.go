@@ -3,36 +3,29 @@
 package wsholdergo
 
 import (
-	"sync"
 	"syscall"
-
-	"golang.org/x/sys/unix"
+	"time"
 )
 
-var subreaper struct {
-	once sync.Once
-	err  error
-}
+// Leave orphan adoption to the OS reaper. A process-wide subreaper also adopts
+// descendants that escape with setsid, outside every group we own and wait on.
+func prepareReaping() error { return nil }
 
-func prepareReaping() error {
-	subreaper.once.Do(func() { subreaper.err = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) })
-	return subreaper.err
-}
-
-// The direct child's sole cmd.Wait has already returned. Wait only in its
-// unique process group, never wait(-1), so no sibling's waiter can be stolen.
+// The direct child's sole cmd.Wait has returned and its group has been killed.
+// The OS reaper owns orphaned descendants; wait for their group to disappear
+// without consuming any other exec.Cmd's exit status. This exit-path kernel
+// query performs no file I/O and never runs on stdin/output/status paths.
 func reapGroup(pgid int) error {
 	for {
-		var status syscall.WaitStatus
-		_, err := syscall.Wait4(-pgid, &status, 0, nil)
-		if err == syscall.EINTR {
-			continue
-		}
-		if err == syscall.ECHILD {
+		err := syscall.Kill(-pgid, 0)
+		if err == syscall.ESRCH {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		t := time.NewTimer(100 * time.Millisecond)
+		<-t.C
+		t.Stop()
 	}
 }

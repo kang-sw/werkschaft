@@ -128,6 +128,9 @@ func (s *Service) detachLocked(ch *child, reason string) {
 	old.conn.enqueueLocked(Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, nil)
 }
 func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscription {
+	if conn.closed {
+		return nil
+	}
 	s.detachLocked(ch, "replaced")
 	ch.epoch++
 	s.ordinal++
@@ -155,6 +158,10 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if c.closed {
+		c.enqueueReplyLocked(id, nil, uncertain("disconnected", "connection closed", req.ChildID), nil)
+		return
+	}
 	ch, err := s.lookupLocked(req.ChildID)
 	if err != nil {
 		c.enqueueReplyLocked(id, nil, err, nil)
