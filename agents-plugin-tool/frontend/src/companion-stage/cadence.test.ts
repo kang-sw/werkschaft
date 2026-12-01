@@ -21,6 +21,16 @@ test("rounded 60Hz timestamps keep the 30 and 6 FPS cadence", () => {
   assert.ok(idle >= 59 && idle <= 60, String(idle));
 });
 
+test("invalid intervals, non-finite timestamps and backward clocks never draw or poison the slot", () => {
+  for (const interval of [0, -1, NaN, Infinity]) assert.equal(dueSlot(0, 100, interval), null, String(interval));
+  for (const now of [NaN, Infinity, -Infinity]) {
+    assert.equal(dueSlot(0, now, 1000 / 30), null, String(now));
+    assert.equal(dueSlot(-Infinity, now, 1000 / 30), null, String(now));
+  }
+  assert.equal(dueSlot(1000, 900, 1000 / 30), null, "backward timestamp");
+  assert.equal(dueSlot(1000, 1000, 1000 / 30), null, "same timestamp");
+});
+
 test("a stalled frame skips missed slots without a catch-up burst", () => {
   const stalled = simulate(30, 10, 60);
   assert.ok(stalled.slot > 5000 && stalled.slot <= stalled.rendered + 1);
