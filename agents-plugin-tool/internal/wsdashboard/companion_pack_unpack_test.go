@@ -200,17 +200,18 @@ func TestCompanionStudioUnpackUninstallAfterObservedOverwrite(t *testing.T) {
 	companionStudioWriteClip(t, f, "nod", "invalid")
 	_ = f.rev(t)
 	var published, renames int
-	f.d.companionPacks.trace = func(op string) {
-		if op != "publish" {
-			return
-		}
+	var traced []string
+	f.d.companionPacks.trace = func(op string) { traced = append(traced, op) }
+	f.d.companionPacks.afterPublish = func() {
 		published++
 		// The uninstall lands after the observation published its snapshot and
 		// before the handler reloads the pack; no other lock holder can race it.
 		f.d.companionPacks.active.Store(&companionSnapshot{byID: map[string]*companionPack{}})
 	}
 	f.d.companionPacks.fault = func(op, name string) error { renames++; return nil }
-	t.Cleanup(func() { f.d.companionPacks.trace, f.d.companionPacks.fault = nil, nil })
+	t.Cleanup(func() {
+		f.d.companionPacks.trace, f.d.companionPacks.fault, f.d.companionPacks.afterPublish = nil, nil, nil
+	})
 	// Without the guard the nil pack is dereferenced for its revision and panics.
 	w := f.author("POST", companionPacksRoute+"/studio/clips-v2/unpack", "", []byte(`{"refs":["std:motion/nod"],"overwrite":true}`))
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "disappeared") {
@@ -218,6 +219,11 @@ func TestCompanionStudioUnpackUninstallAfterObservedOverwrite(t *testing.T) {
 	}
 	if published != 1 || renames != 0 {
 		t.Fatalf("observation published %d times, transaction file operations %d", published, renames)
+	}
+	for _, op := range traced {
+		if op == "publish" {
+			t.Fatalf("the observation hook must not count as a file operation, traced %v", traced)
+		}
 	}
 }
 

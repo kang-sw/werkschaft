@@ -1,3 +1,5 @@
+import { dueSlot } from "../companion-stage/cadence.ts";
+
 // Injected clocks let tests prove pacing and the absence of hidden timers.
 export interface Clock {
   now(): number;
@@ -25,13 +27,8 @@ export function createScheduler(clock: Clock, draw: (now: number) => void, idle:
     frame = 0;
     if (!running) return;
     const interval = 1000 / (idle() ? 6 : 30);
-    if (now - last + 0.01 >= interval) {
-      // Keep the cadence phase: rounded rAF timestamps (33.3 vs 33.333ms)
-      // otherwise discard a fraction each draw and repeatedly skip a whole frame.
-      // Missed slots advance the clock without a catch-up rendering burst.
-      last += Math.max(1, Math.floor((now - last + 0.01) / interval)) * interval;
-      draw(now);
-    }
+    const due = dueSlot(last, now, interval);
+    if (due !== null) { last = due; draw(now); }
     schedule();
   }
   return {
