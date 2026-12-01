@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6e1c83e21a31cf9f
 sage-review-completeness-reviewed: 6e1c83e21a31cf9f
+completed: 2026-12-01
 ---
 
 # Opt-in expose_to_workers note flag injected into spawned worker instructions
@@ -293,3 +294,18 @@ note, never locally):
   `wsflow-mirroring.md`; the harness-wording goldens match the regenerated
   manual; `release-compatibility.md` carries the (1974)=a row with source
   lines.
+
+### Result (f9c1727) - 2026-12-01
+
+Implemented opt-in `expose_to_workers` note flag and daemon-side spawn-time `# Worker Notes` injection across all four note layers:
+
+- `internal/wsnote`: added `Record.ExposeToWorkers` (`json:"expose_to_workers"`, absent/`null` decodes `false`), `[workers]` tag in `Compute`/`ComputeIn` for body and key-only tiers, empty-root guard and independent error collection in `ReadPaths`, `Cache.SetLoaders`, option-fingerprinted `Cache.PathsFor`, and `WorkerNotesBlock` (reading `Cache` without `force`, machine first then worktree/clone/repo in `CompareRecords` order, degrading partial errors to surviving layers).
+- `internal/mcp`: documented `expose_to_workers` in `note.write`/`note.query` schemas, parsed optional boolean in `noteRecordsArg` (refusing non-boolean before any write; omitted writes `false` including on overwrite), and added `[workers]` tag in `formatNoteSearch`/`formatNoteSearchTagged`.
+- `internal/wsagent` & `cmd/ws-mcp`: added `Options.WorkerNotes` hook wired in `newAgentRunnerWithHooks` from `sessions.Notes`, appended `# Worker Notes` in `composeInstructions` after profile instructions and before the ws key line for every profile, and degraded hook errors via `c.r.opts.Log` without failing spawn.
+- Docs & compatibility: added `expose_to_workers` guidance to `lead-workflow-manual.md` in both `agents-plugin/` and `agents-plugin-wsflow/`, regenerated both `manifest.json` files and `harness-wording/*-workflow-manual.golden`, and added row 34 citing `(1974)=a` to `ai-docs/manuals/release-compatibility.md`.
+- Verification on `w5090`: `go build ./...`, `go test -race -count=1 ./internal/wsnote/...`, `go test -count=1 ./internal/wsrsrc/...`, targeted `-race` tests in `internal/wsagent` and `cmd/ws-mcp`, full `internal/mcp` and `cmd/ws-mcp` (only pre-existing baseline failures observed), and `python3 -m unittest discover agents-plugin-wsflow/tests` all passed; `code-review-lite` returned `clean`.
+
+
+## Resolution (2026-12-01)
+
+Phase 1 completed in f9c1727: opt-in expose_to_workers flag on wsnote.Record, note.write/note.query support, [workers] lead visibility tag, daemon-side # Worker Notes injection for spawned workers, updated manuals/goldens, and release-compatibility.md row 34 citing (1974)=a. Verified remotely on w5090 and passed code-review-lite cleanly.

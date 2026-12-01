@@ -234,7 +234,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			c.systemPrompt = string(raw)
 		}
 		var err error
-		instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.r.subagentSteer(rec))
+		instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec))
 		if err != nil {
 			return err
 		}

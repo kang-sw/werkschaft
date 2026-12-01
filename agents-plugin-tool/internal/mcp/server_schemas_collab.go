@@ -8,14 +8,14 @@ func noteTools() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "note.write",
-			"description": "Write notes to worktree (ephemeral), clone (project, untracked), machine, or repo (git-tracked) layer. Clone and machine require a reason. Notes persist until erased; session state belongs in agenda.set. Each key is overwritten including priority; higher priority surfaces first.",
+			"description": "Write notes to worktree (ephemeral), clone (project, untracked), machine, or repo (git-tracked) layer. Clone and machine require a reason. Notes persist until erased; session state belongs in agenda.set. Each key is overwritten including priority and expose_to_workers (omitted writes false); higher priority surfaces first.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"session_key": stringProperty(sessionKeyPropertyDescription),
 					"layer":       enumStringProperty(`Layer: worktree by default; clone or machine only for facts needed across worktrees or projects; repo is git-tracked under ai-docs/ws-notes/.`, []string{"worktree", "clone", "machine", "repo"}),
 					"reason":      stringProperty(`Required when layer is "clone" or "machine", rejected as missing when empty: why a session in another worktree (clone) or another project (machine) would fail without this note. Checked only; not stored.`),
-					"notes":       objectArrayProperty(`Notes to write, each {"key": string, "value": string, "priority": integer}. priority is an integer defaulting to 0; a larger number is surfaced earlier (5 before 1).`),
+					"notes":       objectArrayProperty(`Notes to write, each {"key": string, "value": string, "priority": integer, "expose_to_workers": boolean}. priority defaults to 0 (larger surfaces first); expose_to_workers defaults to false (omitted writes false, even on overwrite) and injects the visible note into spawned workers' instructions.`),
 					"format":      stringProperty(formatPropertyDescription),
 				},
 				"required": []string{"session_key", "layer", "notes"},
@@ -65,7 +65,7 @@ func noteTools() []map[string]any {
 		},
 		{
 			"name":        "note.query",
-			"description": "Query notes by key glob and written_at range, including bodies hidden by workflow_manual. A single layer returns untagged records; an array or omitted layer returns layer-tagged records. Ordered by descending priority, newest written_at, then key.",
+			"description": "Query notes by key glob and written_at range, including bodies hidden by workflow_manual and each note's expose_to_workers worker-exposure flag. A single layer returns untagged records; an array or omitted layer returns layer-tagged records. Ordered by descending priority, newest written_at, then key.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
