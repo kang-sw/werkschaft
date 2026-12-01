@@ -1,0 +1,5 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wstrackerhook/exec_test.go	TestHelperProcess	time.Sleep(time.Minute)	1	fixture	outside-scope legacy	Child process deliberately remains alive so cancellation/stream teardown must stop it.
+internal/wstrackerhook/exec_test.go	TestHelperProcess	time.Sleep(time.Minute)	2	fixture	outside-scope legacy	Child process deliberately remains alive so cancellation/stream teardown must stop it.
+internal/wstrackerhook/exec_unix_test.go	TestRunCommandTimeoutKillsTheProcessTree	time.Sleep(50 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wstrackerhook/runner_test.go	TestEventsArriveInOrderAndAFailureDoesNotStopTheQueue	time.Sleep(50 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.

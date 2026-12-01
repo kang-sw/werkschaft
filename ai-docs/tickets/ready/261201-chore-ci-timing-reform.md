@@ -251,6 +251,66 @@ passes, and `go test -short ./internal/wstestutil` runs the guard.
 
 Deferred to Phase 2: fixture migration. Deferred to Phase 3: timing extraction.
 
+### Result (097f4b55b) - 2026-12-01
+
+Phase 1 adds the testing manual and one package-wide Implementation Conventions
+row, CI-aware Deadline/Wait/WaitFor/WaitSignal support, fake-clock helper tests,
+and an untagged AST ratchet with alias, constant, platform, build-expression,
+marker and exact-occurrence fixtures. Production APIs, timers and storage are
+unchanged (T0). The manual-summary discovery mechanism remains unchanged.
+
+The scan reads/parses each of 1,850 on-disk test sources once per test process
+from its source location; baseline data is embedded source. Scanning writes
+nothing and shared waits add zero filesystem operations. Source/baseline data
+uses storage type 5. The compiled guard also passes when launched from the
+repository root outside the Go module.
+
+Exact legacy debt remains 480 sites (before/after equal in this establishment
+phase): wsagent 139, ws-mcp 42, wsdashboard 148, execjob 22, other packages 129.
+Rows carry path/function/call/occurrence/category/owner/rationale: 465 B, three
+C candidates and 12 deliberate fixture blockers. Twenty unresolved After
+sites are a separate review snapshot, not exemptions. Full current inventory:
+`env -u WS_MCP_NAMESPACE go test -count=1 -v -run '^TestTestwaitInventory$'
+./internal/wstestutil`. No helper implementation baseline entry is required.
+The manual carries the mandatory Phase 2 families and Phase 3 candidates;
+initial B debt keeps correctness in existing lanes pending deeper inspection.
+
+Verification from agents-plugin-tool (all Go invocations unset
+WS_MCP_NAMESPACE and use uncached test counts):
+
+- CI unset: go test -count=1 ./internal/wstestutil ./internal/wsdoc; pass.
+- CI unset and CI=1: go test -count=1 -short ./internal/wstestutil; pass.
+- CI=1: go test -tags heavy -count=1 ./internal/wstestutil; pass.
+- CI=1: go test -short -race -count=1 ./internal/wstestutil; pass.
+- GOOS=windows go vet ./...; pass (compilation/static analysis, not Windows execution).
+- go test -count=1 -run '^TestAgentChildManualsUseCheckout$' ./internal/wsagent; pass.
+- Existing frontend/package preparation and npm run --prefix frontend verify;
+  pass, 165 frontend tests.
+- Guard fixtures insert a new and duplicate violation and assert rejection;
+  unused/duplicate baseline entries and invalid markers also fail as expected.
+- LF, <40,960-byte file limits/no oversized growth, zero CSS :has additions,
+  and zero files under retired agents-plugin/; pass.
+
+Shard verification passed for both full and lite: 59 packages total, zero
+gaps/duplicates across package and test shard partitions. One-pass independent lite review by id:whyanvilbatboygiven found zero Critical
+or Important issues. Its complete report is
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/4266999e-01-findings.md`.
+Minor recorded per lite policy: WaitSignal has success/exhausted-budget coverage
+but no direct unit test of its timer-expiry branch. The reviewer performed
+source inspection; read-only execution policy prevented it rerunning Go tests.
+Caller verification above includes the subsequently completed shard check.
+
+Decisions: use a 100ms cleanup reserve; provide composable positive event and
+predicate waits; split the exact baseline into bounded TSV source files.
+Documentation remains checkout-local, with no shipped prompt or inventory
+changes. A daemon restart interrupted initial work; drafts were restored and
+recovery storage removed before verified implementation was committed.
+
+Omitted/deferred: Phases 2 and 3, timing extraction/mappings and new timing-lane
+CI hooks. No automatic timing-file compilation exists; manual Phase 3 commands
+are documented. No loaded Ubuntu/Windows execution or release gate is claimed.
+The ticket remains in ready/ for the later phases, without merge or push.
+
 ### Phase 2: Remove high-risk synchronization races and deadlock patterns
 
 Depends on Phase 1's completed helper and ratchet. Migrate Category B sites in
