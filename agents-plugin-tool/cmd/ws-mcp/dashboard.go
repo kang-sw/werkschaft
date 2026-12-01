@@ -199,8 +199,19 @@ func dashboardCommand(args []string) {
 	} else {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
+	var host *proxyHost
+	parentHarness := func(replyID string) string {
+		if host != nil {
+			if d := host.live.Load(); d != nil && d.Index() != nil {
+				if parent, ok := d.Index().Session(replyID); ok {
+					return parent.Harness
+				}
+			}
+		}
+		return ""
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -232,20 +243,13 @@ func dashboardCommand(args []string) {
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host := &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
-		Pool:   ephemeralPool,
-		Policy: wsagent.ConfigSupervisorPolicy,
-		Stages: mcp.PackagedSupervisorStages,
-		ParentHarness: func(replyID string) string {
-			if d := host.live.Load(); d != nil && d.Index() != nil {
-				if parent, ok := d.Index().Session(replyID); ok {
-					return parent.Harness
-				}
-			}
-			return ""
-		},
+		Pool:          ephemeralPool,
+		Policy:        wsagent.ConfigSupervisorPolicy,
+		Stages:        mcp.PackagedSupervisorStages,
+		ParentHarness: parentHarness,
 	})
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
@@ -831,7 +835,7 @@ func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
 	}
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -850,9 +854,14 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	if onWerkUsage != nil {
 		backends = wsagent.WithWerkUsageReporter(backends, onWerkUsage)
 	}
+	var lookupParentHarness func(string) string
+	if len(parentHarness) > 0 {
+		lookupParentHarness = parentHarness[0]
+	}
 	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
 	var runner *wsagent.Runner
 	runner = wsagent.NewRunner(wsagent.Options{
+		ParentHarness:              lookupParentHarness,
 		LoadProviderConfig:         loadProviderConfig,
 		AccountSlots:               accountSlots,
 		PiRuntime:                  piRuntime,

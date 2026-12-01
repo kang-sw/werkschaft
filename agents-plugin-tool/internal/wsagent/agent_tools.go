@@ -100,6 +100,7 @@ func (r *Runner) holderCaller(rec Record) AgentCaller {
 		Root:            rec.Root,
 		WorkDir:         rec.workDir(),
 		Harness:         rec.Backend,
+		RootLeadHarness: r.RootLeadHarness(AgentCaller{holder: &rec, Harness: rec.Backend}),
 		VerifiedBackend: rec.Backend,
 		Config:          cfg,
 		PolicyKey:       rec.WSKey,
@@ -481,6 +482,11 @@ func (r *Runner) agentTiers(caller AgentCaller, resolver *TierBindingResolver) (
 	for _, name := range names {
 		target := aliases[name]
 		entry := AgentAliasEntry{Alias: name, Target: target}
+		if err := wsconfig.RefuseDynamicTierToken(target); err != nil {
+			entry.Error = err.Error()
+			out.Aliases = append(out.Aliases, entry)
+			continue
+		}
 		h, t, _ := strings.Cut(target, ".")
 		h = TierRuntimeHarness(h)
 		if tiers, ok := usable[h]; !ok {
@@ -548,7 +554,7 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 		return out, nil
 	}
 	entry := func(token string) AgentRouteEntry {
-		res, err := graph.Resolve(token, caller.Harness)
+		res, err := graph.Resolve(token, caller.Harness, r.RootLeadHarness(caller))
 		if err != nil {
 			return AgentRouteEntry{Tier: token, Error: err.Error()}
 		}
@@ -610,6 +616,9 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 	if raw == "" {
 		return "", "", mapping, r.tierRefusal(caller, resolver, "tier is required")
 	}
+	if err := wsconfig.RefuseDynamicTierToken(raw); err != nil {
+		return "", "", mapping, r.tierRefusal(caller, resolver, err.Error())
+	}
 	switch h, t, dotted := strings.Cut(raw, "."); {
 	case dotted:
 		harness, bare = h, wsconfig.NormalizedTier(t)
@@ -644,7 +653,7 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 			if gerr != nil {
 				return "", "", mapping, gerr
 			}
-			res, rerr := graph.Resolve(raw, caller.Harness)
+			res, rerr := graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
 			if rerr != nil {
 				return "", "", mapping, r.tierRefusal(caller, resolver, rerr.Error())
 			}
@@ -653,6 +662,9 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 			}
 			harness, bare = res.Harness, res.Size
 			break
+		}
+		if err := wsconfig.RefuseDynamicTierToken(target); err != nil {
+			return "", "", mapping, r.tierRefusal(caller, resolver, err.Error())
 		}
 		h, t, _ := strings.Cut(target, ".")
 		harness, bare = h, t
@@ -692,7 +704,7 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 	if err != nil {
 		return res, false, err
 	}
-	res, err = graph.Resolve(raw, caller.Harness)
+	res, err = graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
 	if err != nil {
 		return res, false, err
 	}
@@ -815,6 +827,21 @@ func (r *Runner) CallerRefusal(callerBackend, harness string) string {
 // conversation is closed or unknown here. It is the verified caller backend
 // (AgentCaller.VerifiedBackend) of an MCP server's admission decisions.
 func (r *Runner) CallerBackend(conversation, capability string) string {
+	rec, _ := r.callerRecord(conversation, capability)
+	return rec.Backend
+}
+
+// CallerRootLeadHarness reads an authenticated caller's root harness from
+// memory, including legacy records whose ancestry has not been stamped.
+func (r *Runner) CallerRootLeadHarness(conversation, capability string) string {
+	rec, ok := r.callerRecord(conversation, capability)
+	if !ok {
+		return ""
+	}
+	return r.RootLeadHarness(AgentCaller{holder: &rec, Harness: rec.Backend})
+}
+
+func (r *Runner) callerRecord(conversation, capability string) (Record, bool) {
 	var c *conv
 	if conversation != "" {
 		r.mu.Lock()
@@ -824,14 +851,14 @@ func (r *Runner) CallerBackend(conversation, capability string) string {
 		c = holder
 	}
 	if c == nil {
-		return ""
+		return Record{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return ""
+		return Record{}, false
 	}
-	return c.rec.Backend
+	return c.rec, true
 }
 
 // HarnessAvailability serves interactive views without probing a subprocess.
