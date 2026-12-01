@@ -62,6 +62,8 @@ type AgentCaller struct {
 	// lead's comes from its connection's detection, so it selects tiers
 	// only and never admits a worker.
 	Harness string
+	// RootLeadHarness is the tree root harness; empty uses in-memory ancestry.
+	RootLeadHarness string
 	// VerifiedBackend is the backend the caller is verified to run on: a
 	// daemon-hosted lead's own record backend, or a token holder's record
 	// backend. Empty is no verified binding, which a backend registered
