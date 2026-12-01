@@ -12,7 +12,7 @@ const C = {
   vrmMath: {}
 };
 const ctx = vm.createContext({ window: { WsCompanion: C } });
-for (const name of ['studio', 'props-models', 'props', 'avatar']) {
+for (const name of ['studio', 'props-paint', 'props-stickers', 'props-models', 'props', 'avatar']) {
   const file = path.join(assets, 'dashboard-companion-vrm-' + name + '.js');
   vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
 }
@@ -235,16 +235,20 @@ test('a wide-haired VRM at aspect 0.9 keeps crown headroom and responds to alpha
 });
 
 function bottomGap(THREE, props, camera) {
-  // Lowest projected chassis AABB corner above the frame bottom, as a fraction of the frame height.
-  const box = new THREE.Box3();
+  // Lowest projected vertex of the visible laptop meshes (lid, active chassis, deck) above the
+  // frame bottom, as a fraction of the frame height. A world AABB of the tilted lid would
+  // overshoot the true corner by ~1.9%, so scan the real vertices instead.
   const laptop = props.getLaptopObject();
   laptop.updateMatrixWorld(true);
-  box.setFromObject(laptop);
+  camera.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
   let lowest = Infinity;
-  for (let i = 0; i < 8; i++) {
-    const y = new THREE.Vector3((i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y, (i & 4) ? box.max.z : box.min.z).project(camera).y;
-    lowest = Math.min(lowest, y);
-  }
+  laptop.traverse((o) => {
+    if (!o.isMesh) return;
+    for (let p = o; p && p !== laptop.parent; p = p.parent) if (p.visible === false) return;
+    const pos = o.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) lowest = Math.min(lowest, v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).project(camera).y);
+  });
   return (lowest + 1) / 2;
 }
 
@@ -272,6 +276,36 @@ test('the canonical 98% deck fit already reaches the slot bottom so the laptop i
   }
 });
 
+test('every laptop variant at canonical slot heights keeps its ~1px hinge residue and is not lowered', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  for (const slotH of [152, 200, 250, 300]) {
+    const { props, camera, framing } = propsFor(THREE, makeVrm(THREE, VRMUtils, 1.10, '1'), 280 / slotH);
+    const seen = new Set();
+    for (let seed = 0; seed < 40 && seen.size < 3; seed++) {
+      const look = props.applyLaptopVariant(seed);
+      if (!look || seen.has(look.variant)) continue;
+      seen.add(look.variant);
+      props.layoutProp(framing, camera);
+      assert.equal(props.getMetrics().laptopDropY, 0, `${look.variant} slot ${slotH}`);
+      const gap = bottomGap(THREE, props, camera);
+      assert.ok(gap < 0.012, `${look.variant} slot ${slotH} gap ${gap}`);
+    }
+    assert.equal(seen.size, 3);
+    props.dispose();
+  }
+});
+
+test('a width-limited fit that leaves the laptop floating seats the lid hinge on the slot bottom', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  const { props, camera, framing } = propsFor(THREE, makeVrm(THREE, VRMUtils, 1.10, '1'), 280 / 360);
+  props.layoutProp(framing, camera);
+  const m = props.getMetrics();
+  assert.ok(m.laptopDropY > 0, 'laptop is lowered');
+  const gap = bottomGap(THREE, props, camera);
+  assert.ok(gap >= -0.004 && gap <= 0.01, `lowest vertex within 1% of the bottom (gap ${gap})`);
+  props.dispose();
+});
+
 test('a laptop that stops short of the slot bottom is seated on it without leaving the hand/desk invariants', async () => {
   const { THREE, VRMUtils } = await runtime;
   const { props, camera, framing } = propsFor(THREE, makeVrm(THREE, VRMUtils, 1.10, '1'), 0.9);
@@ -286,7 +320,7 @@ test('a laptop that stops short of the slot bottom is seated on it without leavi
   assert.ok(m.laptopDropY > 0, 'laptop is lowered');
   assert.ok(m.laptopDropY <= m.baseVisH * 0.06 + 1e-9, 'bounded by the 6% frame-height cap');
   const gap = bottomGap(THREE, props, camera);
-  assert.ok(gap <= 0.004 + 1e-6, `chassis sits on the bottom edge (gap ${gap})`);
+  assert.ok(gap >= -0.004 && gap <= 0.004 + 1e-6, `lowest laptop vertex sits on the bottom edge (gap ${gap})`);
   assert.ok(m.deskPlaneY < keyboardY && m.phoneBasePos.y > m.deskPlaneY, 'phone still rests on the lowered desk plane');
   assert.ok(m.phoneRestPos.y < m.frameBottomY, 'phone rest park stays below the frame');
 
@@ -309,7 +343,7 @@ test('a wide-haired width-limited fit lowers the laptop within the cap and never
   const m = props.getMetrics();
   assert.ok(m.laptopDropY >= 0 && m.laptopDropY <= m.baseVisH * 0.06 + 1e-9, String(m.laptopDropY));
   const gap = bottomGap(THREE, props, camera);
-  assert.ok(gap <= 0.004 + 1e-6 || Math.abs(m.laptopDropY - m.baseVisH * 0.06) < 1e-9, `gap ${gap} drop ${m.laptopDropY}`);
+  assert.ok((gap >= -0.004 && gap <= 0.004 + 1e-6) || Math.abs(m.laptopDropY - m.baseVisH * 0.06) < 1e-9, `gap ${gap} drop ${m.laptopDropY}`);
   props.dispose();
 });
 

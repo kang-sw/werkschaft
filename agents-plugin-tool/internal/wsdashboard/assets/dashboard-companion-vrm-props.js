@@ -247,7 +247,6 @@
       smartphone: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 }
     };
     const scratchVec = THREE && typeof THREE.Vector3 === "function" ? new THREE.Vector3() : null;
-    const dropBox = THREE && typeof THREE.Box3 === "function" ? new THREE.Box3() : null;
     // Preallocated palm-grip scratch (zero allocation per frame).
     const hasQuat = !!(THREE && typeof THREE.Quaternion === "function" && typeof THREE.Euler === "function" && typeof THREE.Matrix4 === "function" && typeof THREE.Vector3 === "function");
     const palmFrame = { palmX: { x: 0, y: 0, z: 0 }, palmY: { x: 0, y: 0, z: 0 }, palmZ: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 } };
@@ -606,30 +605,48 @@
       );
     }
 
-    // World-space drop that seats the lowest projected chassis corner on the
+    // World-space drop that seats the lowest projected laptop vertex on the
     // frame bottom. Measured at the pure base pose (no live spring/calibration
-    // offsets) so repeated layouts are deterministic. Zero when the laptop
-    // already reaches the bottom (canonical 98% deck fit) or Box3/project is
-    // unavailable.
+    // offsets) so repeated layouts are deterministic. Each visible mesh's own
+    // geometry box is transformed by its world matrix: a world AABB of the
+    // 11deg-tilted lid slab overshoots the true lowest corner by ~1.9% of the
+    // slot, which would under-correct the gap. Gaps under LAPTOP_DROP_DEAD_FRAC
+    // are the canonical 98% deck fit's ~1px hinge residue and stay untouched so
+    // hand/keyboard alignment is unchanged there. Zero when project/boxes are
+    // unavailable (mocked THREE).
     const MAX_LAPTOP_DROP_FRAC = 0.06;
-    const LAPTOP_DROP_OVERSHOOT_FRAC = 0.004;
+    const LAPTOP_DROP_OVERSHOOT_FRAC = 0.002;
+    const LAPTOP_DROP_DEAD_FRAC = 0.012;
+    function lowestMeshNdc(root, cam, lowest) {
+      if (!root || typeof root.traverse !== "function") return lowest;
+      let out = lowest;
+      root.traverse((o) => {
+        const geo = o.isMesh ? o.geometry : null;
+        if (!geo) return;
+        if (!geo.boundingBox && typeof geo.computeBoundingBox === "function") geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        if (!bb || !bb.min || !bb.max) return;
+        for (let i = 0; i < 8; i++) {
+          scratchVec.set((i & 1) ? bb.max.x : bb.min.x, (i & 2) ? bb.max.y : bb.min.y, (i & 4) ? bb.max.z : bb.min.z)
+            .applyMatrix4(o.matrixWorld).project(cam);
+          if (Number.isFinite(scratchVec.y) && Number.isFinite(scratchVec.z) && scratchVec.z >= -1 && scratchVec.z <= 1 && scratchVec.y < out) out = scratchVec.y;
+        }
+      });
+      return out;
+    }
     function measureLaptopBottomDrop(cam, visH) {
-      if (!laptopGroup || !dropBox || !scratchVec || !cam || typeof scratchVec.project !== "function" ||
-          typeof dropBox.setFromObject !== "function" || typeof cam.updateMatrixWorld !== "function") return 0;
+      if (!laptopGroup || !lidMesh || !scratchVec || !cam || typeof scratchVec.project !== "function" ||
+          typeof scratchVec.applyMatrix4 !== "function" || typeof cam.updateMatrixWorld !== "function") return 0;
       laptopGroup.position.set(basePos.x, basePos.y, basePos.z);
       laptopGroup.rotation.set(LID_TILT_RAD, 0, 0, "XYZ");
       laptopGroup.updateMatrixWorld?.(true);
       cam.updateMatrixWorld(true);
-      if (!expandLaptopBox(dropBox)) return 0;
-      const min = dropBox.min, max = dropBox.max;
-      let lowestNdc = Infinity;
-      for (let i = 0; i < 8; i++) {
-        scratchVec.set((i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z).project(cam);
-        if (Number.isFinite(scratchVec.y) && Number.isFinite(scratchVec.z) && scratchVec.z >= -1 && scratchVec.z <= 1 && scratchVec.y < lowestNdc) lowestNdc = scratchVec.y;
-      }
+      let lowestNdc = lowestMeshNdc(lidMesh, cam, Infinity);
+      lowestNdc = lowestMeshNdc(laptopModel?.chassis?.[laptopModel.variant], cam, lowestNdc);
+      lowestNdc = lowestMeshNdc(laptopModel?.deck, cam, lowestNdc);
       if (!Number.isFinite(lowestNdc)) return 0;
       const gapFrac = (lowestNdc + 1) * 0.5;
-      if (!(gapFrac > 0.0005)) return 0;
+      if (!(gapFrac > LAPTOP_DROP_DEAD_FRAC)) return 0;
       return Math.min(visH * MAX_LAPTOP_DROP_FRAC, (gapFrac + LAPTOP_DROP_OVERSHOOT_FRAC) * visH);
     }
 
