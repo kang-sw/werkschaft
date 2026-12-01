@@ -541,6 +541,9 @@
           "branch": "impl/develop/feast-dingo-dry"
         }
       }
+    },
+    "261201-feat-ws-whiteboard-view-dsl": {
+      "registered_at": "2026-12-01T06:08:44Z"
     }
   }
 }
