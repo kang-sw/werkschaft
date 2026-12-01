@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>&lt;ws:wref&gt; 통합 참조 칩 시안 — Werkschaft UI</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg width="0" height="0" class="wref-svg-defs" aria-hidden="true">
+    <symbol id="i-wref-q" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6"/>
+      <path d="M6.2 6.1a1.9 1.9 0 0 1 3.6.7c0 1.1-1.3 1.3-1.8 2v.6"/>
+      <circle cx="8" cy="11.7" r=".55" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-wref-p" viewBox="0 0 16 16">
+      <rect x="2.3" y="2.5" width="11.4" height="11" rx="2"/>
+      <path d="M2.3 6.3h11.4M7.2 6.3v7.2"/>
+    </symbol>
+    <symbol id="i-wref-topic" viewBox="0 0 16 16">
+      <path d="M2.7 8.4V3.7a1 1 0 0 1 1-1h4.7l4.9 4.9-4.7 4.7-5.9-3.9z"/>
+      <circle cx="5.7" cy="5.7" r=".85" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-wref-e" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.8"/>
+      <path d="M8 4.6v3.6l2.3 1.4"/>
+    </symbol>
+    <symbol id="i-wref-closed" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.8"/>
+      <path d="M5.4 8.2l1.8 1.8 3.5-3.8"/>
+    </symbol>
+    <symbol id="i-wref-missing" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.8"/>
+      <path d="M4.6 11.4l6.8-6.8"/>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="3.1"/>
+      <path d="M8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/>
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16">
+      <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7z"/>
+    </symbol>
+    <symbol id="i-compare" viewBox="0 0 16 16">
+      <rect x="1.8" y="3" width="3.5" height="10" rx="1"/>
+      <rect x="6.25" y="3" width="3.5" height="10" rx="1"/>
+      <rect x="10.7" y="3" width="3.5" height="10" rx="1"/>
+    </symbol>
+    <symbol id="i-board" viewBox="0 0 16 16">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="2"/>
+      <path d="M5.1 5.8h5.8M5.1 8.6h4.1M5.1 11.2h2.5"/>
+    </symbol>
+    <symbol id="i-arrow-ne" viewBox="0 0 16 16">
+      <path d="M5 11L11 5M6.2 5H11v4.8"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 16 16">
+      <path d="M3.5 8.4l2.8 2.8 6.2-6.4"/>
+    </symbol>
+    <symbol id="i-bot" viewBox="0 0 16 16">
+      <rect x="3" y="4.8" width="10" height="8" rx="2"/>
+      <path d="M8 2.2v2.6M6 8.6h.01M10 8.6h.01M6.2 10.9h3.6"/>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 16 16">
+      <circle cx="8" cy="5.3" r="2.5"/>
+      <path d="M3.4 13.4a4.8 4.8 0 0 1 9.2 0"/>
+    </symbol>
+  </svg>
+
+  <div class="mk-shell">
+    <header class="mk-topbar" id="mk-topbar">
+      <div class="mk-topbar-inner">
+        <div class="mk-title-wrap">
+          <div class="mk-title-line">
+            <h1 class="mk-title">
+              <code>&lt;ws:wref&gt;</code> 통합 화이트보드 · 채팅 참조 칩 시안
+            </h1>
+            <span class="mk-badge">Unified Syntax · 5 Contexts</span>
+          </div>
+          <p class="mk-subtitle">
+            기존 레거시 <code>{{123}}</code> 치환을 대체하는 통합 <code>&lt;ws:wref&gt;</code> 칩의 3가지 비주얼 시안을 실제 Werkschaft UI 맥락 5곳에서 비교합니다.
+          </p>
+        </div>
+
+        <div class="mk-controls">
+          <div class="mk-seg" role="tablist" aria-label="칩 디자인 시안 선택">
+            <button type="button" class="mk-seg-btn" role="tab" data-style="tonal" aria-selected="true">
+              <span class="mk-seg-key">A</span> 토널 필
+            </button>
+            <button type="button" class="mk-seg-btn" role="tab" data-style="hairline" aria-selected="false">
+              <span class="mk-seg-key">B</span> 미니멀 헤어라인
+            </button>
+            <button type="button" class="mk-seg-btn" role="tab" data-style="accent" aria-selected="false">
+              <span class="mk-seg-key">C</span> 인라인 액센트 토큰
+            </button>
+            <button type="button" class="mk-seg-btn is-compare" role="tab" data-style="compare" aria-selected="false">
+              <svg class="i" aria-hidden="true"><use href="#i-compare"/></svg> 3종 나란히 비교
+            </button>
+          </div>
+
+          <button type="button" class="mk-theme-btn" id="theme-toggle" aria-pressed="true" title="다크 / 라이트 테마 전환">
+            <svg class="i icon-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+            <svg class="i icon-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+            <span id="theme-label">다크 테마</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="mk-meta-strip">
+        <div class="mk-syntax-pills" aria-label="문법 매핑 요약">
+          <span class="mk-syn-item"><code>&lt;ws:wref q="1907"/&gt;</code> → <b>(1907)</b></span>
+          <span class="mk-syn-item"><code>&lt;ws:wref p="p3"/&gt;</code> → <b>p3</b></span>
+          <span class="mk-syn-item"><code>&lt;ws:wref topic="rail-hover-card-rework"/&gt;</code> → <b>세션 레일 호버 카드 리워크</b></span>
+          <span class="mk-syn-item"><code>&lt;ws:wref e="e8311"/&gt;</code> → <b>e8311</b></span>
+          <span class="mk-syn-item is-muted"><code>{{123}}</code> → <b>리터럴 일반 텍스트</b></span>
+        </div>
+
+        <nav class="mk-jump-nav" aria-label="UI 맥락 바로가기">
+          <a href="#ctx-1">1. 토픽 로그·질문</a>
+          <a href="#ctx-2">2. 패널 마크다운·선택지</a>
+          <a href="#ctx-3">3. 리드 대화 말풍선</a>
+          <a href="#ctx-4">4. 화이트보드 업데이트 카드</a>
+          <a href="#ctx-5">5. 엣지 케이스·상태</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="mk-main" id="mk-main">
+      <!-- Populated dynamically by app.js -->
+    </main>
+  </div>
+
+  <!-- Interactive hover/click preview popover -->
+  <aside class="wref-pop" id="wref-popover" role="dialog" aria-label="참조 대상 미리보기" hidden>
+    <div class="wref-pop-head">
+      <span class="wref-pop-kind" id="pop-kind">질문</span>
+      <code class="wref-pop-id" id="pop-id">q="1907"</code>
+      <span class="wref-pop-status" id="pop-status">열림</span>
+    </div>
+    <div class="wref-pop-title" id="pop-title">대상 제목</div>
+    <div class="wref-pop-topic" id="pop-topic">
+      <span class="wref-pop-topic-lbl">소속 토픽</span>
+      <span id="pop-topic-name">-</span>
+    </div>
+    <p class="wref-pop-excerpt" id="pop-excerpt"></p>
+    <div class="wref-pop-foot">
+      <span class="wref-pop-hint">클릭하면 해당 위치로 스크롤/이동</span>
+      <button type="button" class="wref-pop-jump" id="pop-jump-btn">
+        화이트보드에서 보기
+        <svg class="i" aria-hidden="true"><use href="#i-arrow-ne"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- Click-to-jump feedback toast -->
+  <div class="wref-toast" id="wref-toast" role="status" aria-live="polite" hidden>
+    <span class="wref-toast-dot" aria-hidden="true"></span>
+    <span class="wref-toast-text" id="wref-toast-text"></span>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
