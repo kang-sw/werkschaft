@@ -74,7 +74,7 @@ test('handoff extracts beside install and launches detached PowerShell before an
   const io = windowsFs(), calls = [], env = { SYSTEMROOT: 'C:\\Windows', WS_CACHE_HOME: path.win32.normalize(shared) };
   const result = await portable.installPortable({ bytes: archive(), execPath, env, fs: io.fs, spawn: spawnFake(calls),
     selectedData: [path.join(root, 'Local', 'dev.werkschaft.desktop'), shared], args: ['a b'] });
-  assert.equal(path.dirname(result.plan.work), fs.realpathSync(root));
+  assert.equal(path.dirname(result.plan.work), fs.realpathSync.native(root));
   assert.deepEqual(result.plan.retain, ['portable-data']);
   assert.equal(result.plan.pid, process.pid); assert.equal(result.plan.waitSeconds, 120);
   assert.equal(calls[0].file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
@@ -177,10 +177,10 @@ test('junction install and canonical selected cache retain the custom root', asy
   fs.mkdirSync(path.join(target, 'custom'));
   const result = await portable.installPortable({ bytes: archive(),
     execPath: path.join(alias, 'werkschaft-desktop.exe'),
-    selectedData: [fs.realpathSync(path.join(target, 'custom'))],
+    selectedData: [fs.realpathSync.native(path.join(target, 'custom'))],
     env: { WS_CACHE_HOME: path.join(alias, 'custom') },
     fs: windowsFs().fs, spawn: spawnFake([]) });
-  assert.equal(result.plan.target, fs.realpathSync(target));
+  assert.equal(result.plan.target, fs.realpathSync.native(target));
   assert.deepEqual(result.plan.retain, ['portable-data', 'custom']);
 });
 
