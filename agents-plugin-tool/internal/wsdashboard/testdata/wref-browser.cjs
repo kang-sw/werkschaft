@@ -171,6 +171,8 @@ async function until(check, why) {
         { wsShell: 'theme', theme }, location.origin), theme);
       await until(() => page.evaluate(t => document.documentElement.getAttribute('data-theme') === t, theme), 'production theme applied');
       await design.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), theme);
+      // Both pages animate chip palette changes for 130 ms. Compare settled colors.
+      await page.waitForTimeout(180);
       const production = [
         ['1-topic-question', '#topic-736f75726365'],
         ['2-panel-options', '#e201'],
