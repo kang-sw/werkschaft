@@ -79,8 +79,6 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 	published := false
 	var controlDone chan struct{}
 	if o.Bootstrap != nil {
-		defer o.Bootstrap.Ready.Close()
-		defer o.Bootstrap.Control.Close()
 		controlDone = make(chan struct{})
 		go func() {
 			defer close(controlDone)
@@ -91,7 +89,13 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 				cancel()
 			}
 		}()
-		defer func() { o.Bootstrap.Control.Close(); <-controlDone }()
+		defer func() {
+			// EOF lets the launcher close its control writer. Closing an
+			// inherited blocking read handle alone need not interrupt io.Copy.
+			o.Bootstrap.Ready.Close()
+			o.Bootstrap.Control.Close()
+			<-controlDone
+		}()
 	}
 	if o.Executable.Hash == "" {
 		o.Executable, err = CurrentExecutableIdentity(o.Observe)

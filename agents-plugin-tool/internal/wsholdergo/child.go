@@ -202,7 +202,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 		s.stdinBytes += len(spec.Input)
 	}
 	c.inputClosed = spec.InputEOF
-	if conn != nil {
+	if conn != nil && !conn.closed {
 		s.attachLocked(conn, c, 0)
 	} else {
 		c.epoch++

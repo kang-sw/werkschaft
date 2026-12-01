@@ -6,6 +6,7 @@ import (
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 )
 
@@ -17,6 +18,9 @@ func startServiceCommand(cmd *exec.Cmd) error {
 // PrepareServiceProcess is for the executable entrypoint, never embedding
 // callers: detaching changes process-global session/console ownership.
 func PrepareServiceProcess() error {
+	// Private readiness uses stdout. A vanished launcher must yield EPIPE,
+	// even for fd 1, instead of killing a service that has already published.
+	signal.Ignore(syscall.SIGPIPE)
 	pid := os.Getpid()
 	sid, err := unix.Getsid(0)
 	if err != nil {

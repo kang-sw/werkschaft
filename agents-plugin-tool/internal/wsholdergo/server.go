@@ -40,6 +40,7 @@ type Service struct {
 	retired         bool
 	closeHolds      int
 	cleanupErr      error
+	idleRetirement  bool
 	closeAttempt    chan struct{}
 	shutdownDone    chan struct{}
 	shutdownResult  ShutdownResult
@@ -182,13 +183,18 @@ func (s *Service) resetIdleLocked() {
 	}
 }
 func (s *Service) scheduleLocked() {
+	// A final Ack can still arrive during retirement. It must not invalidate
+	// the cleanup retry sharing this timer after admission has been fenced.
+	if s.state != "accepting" {
+		return
+	}
 	s.timerGeneration++
 	gen := s.timerGeneration
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
 	}
-	if !s.running || s.state != "accepting" {
+	if !s.running {
 		return
 	}
 	deadline := s.idleAt
@@ -229,6 +235,7 @@ func (s *Service) onTimer(gen uint64) {
 	}
 	if s.active == 0 && s.pending == 0 && !s.idleAt.IsZero() && !now.Before(s.idleAt) {
 		s.state = "draining"
+		s.idleRetirement = true
 		s.maybeCloseLocked()
 		return
 	}
@@ -255,6 +262,22 @@ func (s *Service) maybeCloseLocked() {
 		if err != nil {
 			s.closing = false
 			s.cleanupErr = err
+			if s.idleRetirement {
+				// Transient record/lock failures must not strand an empty owner.
+				// Keep retries off the interactive path and on the injected clock.
+				s.timerGeneration++
+				gen := s.timerGeneration
+				if s.timer != nil {
+					s.timer.Stop()
+				}
+				s.timer = s.opts.Clock.AfterFunc(time.Second, func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if gen == s.timerGeneration {
+						s.maybeCloseLocked()
+					}
+				})
+			}
 			s.mu.Unlock()
 			return
 		}

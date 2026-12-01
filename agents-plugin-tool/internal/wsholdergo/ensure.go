@@ -105,6 +105,7 @@ func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, error) {
 	gen := o.Executable.Generation()
 	r, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe)
+	var attachErr error
 	if readErr == nil {
 		c, err := Attach(ctx, r)
 		if err == nil {
@@ -127,11 +128,17 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 		if errors.As(err, &wire) {
 			return nil, false, err
 		} // Authentication/identity uncertainty is never stale proof.
+		attachErr = err
 	} else if !errors.Is(readErr, os.ErrNotExist) {
 		return nil, false, readErr
 	}
 	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
 	if errors.Is(err, errLockBusy) {
+		if attachErr != nil {
+			// A live owner can reject a dial/hello transiently (e.g. capacity).
+			// Preserve that failure rather than waiting for its lifetime to end.
+			return nil, false, attachErr
+		}
 		return nil, true, nil
 	}
 	if err != nil {
@@ -199,6 +206,11 @@ func checkAccepting(ctx context.Context, c *Client) error {
 	return &ErrHolderDraining{HolderID: c.Endpoint().ID, RemainingChildIDs: remaining}
 }
 
+func emptyDraining(err error) bool {
+	var draining *ErrHolderDraining
+	return errors.As(err, &draining) && len(draining.RemainingChildIDs) == 0
+}
+
 // Manager lazily resolves identity/root and caches connected reuse. Construction
 // does no hashing, file access, socket work or process creation. Close detaches.
 type Manager struct {
@@ -235,9 +247,11 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 	if c != nil && c.Err() == nil {
 		if err := checkAccepting(ctx, c); err == nil {
 			return c, nil
-		} else {
+		} else if !emptyDraining(err) {
 			return nil, err
 		}
+		c.Close()
+		c = nil // Empty retirement follows the cold wait-and-relaunch path.
 	}
 	if c != nil {
 		// Lost transport does not imply lost endpoint. Redial the retained
@@ -246,18 +260,21 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 		if dialErr == nil {
 			if err := checkAccepting(ctx, redial); err != nil {
 				redial.Close()
-				return nil, err
-			}
-			m.mu.Lock()
-			if m.closed {
+				if !emptyDraining(err) {
+					return nil, err
+				}
+			} else {
+				m.mu.Lock()
+				if m.closed {
+					m.mu.Unlock()
+					redial.Close()
+					return nil, refusal("closed", "holder manager closed")
+				}
+				m.client = redial
 				m.mu.Unlock()
-				redial.Close()
-				return nil, refusal("closed", "holder manager closed")
+				c.Close()
+				return redial, nil
 			}
-			m.client = redial
-			m.mu.Unlock()
-			c.Close()
-			return redial, nil
 		}
 		c.Close()
 	}

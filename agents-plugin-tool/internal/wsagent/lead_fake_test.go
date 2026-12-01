@@ -138,8 +138,10 @@ type fakeHolders struct {
 	next int
 	// callTimeout bounds a call's wait for its answer; timeouts counts the
 	// calls that ran into it.
-	callTimeout time.Duration
-	timeouts    int
+	callTimeout  time.Duration
+	callScale    time.Duration
+	callDeadline time.Time
+	timeouts     int
 	// spawnErr fails Spawn and stopErr Stop (the holder stays); statusErr
 	// fails Status, so a rejoin's replay never learns where it ends.
 	spawnErr, stopErr, statusErr error
@@ -182,7 +184,20 @@ type fakeHolders struct {
 }
 
 func newFakeHolders(t testing.TB) *fakeHolders {
-	return &fakeHolders{t: t, holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
+	// Capture test metadata here: call runs on runner goroutines.
+	scale := time.Duration(1)
+	switch strings.ToLower(os.Getenv("CI")) {
+	case "", "false", "0":
+	default:
+		scale = 3
+	}
+	var deadline time.Time
+	if dt, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
+		if d, available := dt.Deadline(); available {
+			deadline = d.Add(-100 * time.Millisecond)
+		}
+	}
+	return &fakeHolders{callScale: scale, callDeadline: deadline, t: t, holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
 }
 
 // failInputs makes the next n inputs of type kind fail (failInput).
@@ -330,8 +345,15 @@ func (f *fakeHolders) call(id, name string) error {
 	done := make(chan struct{})
 	h.stream.push(func() { close(done) })
 	wait := f.callTimeout
+	if wait <= 0 {
+		wait = 5 * time.Second
+	}
+	wait *= f.callScale
+	if !f.callDeadline.IsZero() {
+		wait = min(wait, time.Until(f.callDeadline))
+	}
 	f.mu.Unlock()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(f.t, wait)))
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-done:
