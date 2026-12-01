@@ -13,14 +13,14 @@ interface Mesh {
 interface StageOptions {
   mesh: Mesh;
   transform: { attach(mesh: Mesh): void; detach(): void };
-  getFrame(): { host: ValueInputs & CaptureInputs; total: number } | undefined;
+  getFrame(): { host: ValueInputs & CaptureInputs & { base?(): { hips?: Vec3; hipsHeightRatio?: number } }; total: number } | undefined;
   asset(): StudioAsset | undefined;
   active(): void;
 }
 /** Uses the playback host and the engine's own cue sampler; no parallel coordinate model. */
 export function createStudioStageAuthoring(options: StageOptions) {
   let binding: GizmoBinding | null = null, start: Vec3 = [0, 0, 0], eye: Vec3 = [0, 0, 0];
-  let dragging = false;
+  let dragging = false, deltaScale = 1;
   function set(next: GizmoBinding | null, step?: unknown) {
     binding = next;
     if (dragging) return;
@@ -34,8 +34,16 @@ export function createStudioStageAuthoring(options: StageOptions) {
     const channel = sampleTrack({ cue, fraction: 1, totalAtCue: frame.total, blendWeight: 1, maskWeight: 1,
       frame: { inputs: frame.host, total: frame.total, scrub: true, phases: new Map() }, memory: {} }, frame.host);
     let point: Vec3 | undefined;
+    deltaScale = 1;
     if (channel?.kind === "ik") point = next.slot === "pole" ? channel.pole : channel.point;
-    else if (channel?.kind === "hips") point = channel.position;
+    else if (channel?.kind === "hips") {
+      point = channel.position;
+      if (channel.relative) {
+        const base = frame.host.base?.();
+        deltaScale = base?.hipsHeightRatio ?? 1;
+        point = point.map((value, i) => (base?.hips?.[i] ?? 0) + value * deltaScale) as unknown as Vec3;
+      }
+    }
     else if (channel?.kind === "prop") point = channel.transform.position;
     else if (channel?.kind === "look") {
       eye = frame.host.anchor("head")?.position ?? [0, 0, 0];
@@ -70,7 +78,7 @@ export function createStudioStageAuthoring(options: StageOptions) {
         const pitch = Math.asin(Math.max(-1, Math.min(1, dy / 1.6)));
         return { kind: "direction", yaw: Math.atan2(dx, dz / Math.max(.0001, Math.cos(pitch))) * 180 / Math.PI, pitch: pitch * 180 / Math.PI };
       }
-      return { kind: "world-delta", delta: position.map((value, index) => value - start[index]!) as unknown as Vec3 };
+      return { kind: "world-delta", delta: position.map((value, index) => (value - start[index]!) / deltaScale) as unknown as Vec3 };
     }
   };
 }

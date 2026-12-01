@@ -52,11 +52,12 @@ async function fixture() {
   const banners: string[] = [], contexts: Record<string, unknown>[] = [];
   const get = () => state.items.get(state.selectedKey)!;
   let catalog: () => Promise<unknown> = async () => ({ packs: [{ id: state.packInfo!.id, rev: state.rev }] });
+  let manifest: () => Promise<unknown> = async () => ({ clips_v2: { actions: [] } });
   Object.assign(globalThis, { fetch: async (url: string, options?: { body?: string }) => {
     if (url === "/api/companion/packs") return { ok: true, json: catalog };
     if (url.endsWith("/session")) return { ok: true, json: async () => ({ frame_url: "/s/session?studio=1" }) };
     if (url.endsWith("/context")) contexts.push(JSON.parse(options!.body!) as Record<string, unknown>);
-    return { ok: true, json: async () => ({ clips_v2: { actions: [] } }) };
+    return { ok: true, json: manifest };
   } });
   const S = { state, history, ui: { inspBody: new Element(), inspHead: new Element(), lane: new Element(), railScroll: new Element() },
     isPackAuthorable: () => ({ ok: true }), getSelectedItem: get, showBanner: (text: string) => banners.push(text), showToast() {},
@@ -70,8 +71,27 @@ async function fixture() {
   history.recordSavedItem(get());
   await workspace.pack(); workspace.selection();
   return { S, workspace, history, state, get, banners, contexts, nodes, messages,
-    event: () => Events.all.at(-1)!, catalog(fn: typeof catalog) { catalog = fn; }, open(fn: typeof open) { open = fn; } };
+    event: () => Events.all.at(-1)!, catalog(fn: typeof catalog) { catalog = fn; }, manifest(fn: typeof manifest) { manifest = fn; }, open(fn: typeof open) { open = fn; } };
 }
+
+test("initial stream reconciliation closes the catalog gap, preserves dirty AST, and cannot roll back a fresh SSE revision", async () => {
+  const f = await fixture();
+  f.manifest(async () => ({ clips_v2: { actions: [{ key: "hips" }, { key: "gap" }] } }));
+  const local = await asset("hips", .3); f.get().clip = local.document; f.history.syncItemDirty(f.get());
+  f.event().emit("open"); await tick();
+  assert.equal(f.state.items.has("gap"), true, "clip written before initial SSE open is reconciled");
+  assert.equal(JSON.stringify(f.get().clip), JSON.stringify(local.document), "reconcile preserves current user edits");
+  const catalog = deferred<unknown>(); f.catalog(() => catalog.promise);
+  f.event().emit("open"); await tick();
+  f.event().emit("clip-v2-error", { pack_id: "one", path: "clips-v2/", etag: "fresh", error: "invalid directory" });
+  catalog.resolve({ packs: [{ id: "one", rev: "stale" }] }); await f.workspace.flush();
+  assert.equal(f.state.rev, "fresh", "catalog snapshot cannot overwrite a later SSE ETag");
+  const ackCatalog = deferred<unknown>(); f.catalog(() => ackCatalog.promise);
+  f.event().emit("open"); await tick();
+  f.state.rev = "ack-fresh";
+  ackCatalog.resolve({ packs: [{ id: "one", rev: "before-ack" }] }); await f.workspace.flush();
+  assert.equal(f.state.rev, "ack-fresh", "catalog snapshot cannot overwrite a later PUT ACK either");
+});
 
 test("SSE owns deep AST snapshots with opaque compile contexts, fresh error ETag, and sibling path errors", async () => {
   const f = await fixture(), first = f.get().v2Asset!;
@@ -134,6 +154,9 @@ test("old ACK cannot drain a new active gesture; release resumes and before-send
   await tick();
   assert.ok(f.contexts.length);
   assert.equal(f.contexts.at(-1)!.playhead_s, .4);
+  const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { before: number; after: number }[];
+  assert.equal(tweaks.length, 1, "a completed gizmo gesture is one context tweak");
+  assert.equal(tweaks[0]!.before, .1); assert.equal(tweaks[0]!.after, .2);
   assert.deepEqual(frame.messages.at(-1), { wsCompanionCompact: "before-send-ack", reqId: "now", ok: true, error: undefined });
   assert.equal("root" in f.contexts.at(-1)!, false);
   assert.equal("last_validation_error" in f.contexts.at(-1)!, false);

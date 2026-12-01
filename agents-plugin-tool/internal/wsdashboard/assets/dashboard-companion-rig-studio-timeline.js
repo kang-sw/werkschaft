@@ -636,6 +636,7 @@
   function renderTimeline() {
     const item = getSelectedItem();
     const readOnly = item?.kind === "clip-v2" || isClipV2(item?.clip);
+    ui.pEase.hidden = ui.btnSnap.hidden = readOnly;
     const isEditableClip = !readOnly && item?.kind === "clip" && !!item.clip;
     const dur = clipDuration(item);
     ui.btnPlay.disabled = readOnly ? !canPlay(item) : !item || (item.kind !== "clip" && item.kind !== "vrma");
@@ -828,7 +829,7 @@
     ui.inspHead.replaceChildren();
     if (!item) return;
     ui.inspHead.appendChild(el("span", "rs-ck", item.key));
-    const kindLbl = isReadOnlyClip(item) ? "Clip v2" : item.isSentinel
+    const kindLbl = item.kind === "clip-v2" || isClipV2(item.clip) ? ".clip2.json" : item.isSentinel
       ? (item.kind === "builtin" ? tr("js.companion.rig_studio.badge.builtin") : tr("js.companion.rig_studio.badge.sentinel_override"))
       : (item.kind === "vrma" ? ".vrma" : ".clip.json");
     ui.inspHead.appendChild(el("span", "rs-badge " + (item.kind === "vrma" ? "info" : "ok"), kindLbl));

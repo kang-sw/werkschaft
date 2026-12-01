@@ -22,7 +22,7 @@ async function fixture(step: unknown[]) {
   const anchor = { position: [1, 2, 3] as Vec3, rotation, relativeRotation, relativeScale: 2, surface: [1, 1] as const };
   const author = createStudioStageAuthoring({ mesh, asset: () => asset, active() {},
     transform: { attach() { attached = true; }, detach() { attached = false; } },
-    getFrame: () => ({ total: 17, host: { anchor: () => anchor } }) });
+    getFrame: () => ({ total: 17, host: { anchor: () => anchor, base: () => ({ hips: [0, 1, 0], hipsHeightRatio: 2 }) } }) });
   return { author, asset, mesh, anchor, position: () => position, attached: () => attached };
 }
 
@@ -50,6 +50,15 @@ test("stage uses actual host first-anchor/socket/hips/relative frames and world 
     assert.equal(edit?.kind, "world-delta");
     if (edit?.kind === "world-delta") assert.ok(Math.abs(edit.delta[0] - .2) < 1e-10);
   }
+});
+
+test("literal hips markers and deltas use the playback host's rest position and height ratio", async () => {
+  const f = await fixture(["hips", [.1, .2, .3]]);
+  f.author.set(bindGizmo(f.asset.document, 1), f.asset.document.steps[1]);
+  assert.deepEqual(f.position(), [.2, 1.4, .6]);
+  f.author.drag(true); f.mesh.position.fromArray([.6, 1.4, .6]);
+  const edit = f.author.edit(); assert.equal(edit?.kind, "world-delta");
+  if (edit?.kind === "world-delta") assert.ok(Math.abs(edit.delta[0] - .2) < 1e-9);
 });
 
 test("stage dir helper round-trips absolute angles from the live eye origin; anchor markers detach", async () => {

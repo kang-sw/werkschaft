@@ -1,7 +1,7 @@
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
 import { createStudioSaveQueue } from "./save.ts";
-import { patchNumericLiteral, formatASTPath } from "./numbers.ts";
+import { extractNumericLiterals, patchNumericLiteral, formatASTPath } from "./numbers.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
@@ -35,6 +35,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
+  let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined;
   let eventWork: Promise<void> = Promise.resolve();
   const gestureWaiters: (() => void)[] = [];
   const editable = () => S.isPackAuthorable(state.packInfo).ok;
@@ -70,10 +71,20 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   function begin() {
     const item = current(); if (!item || item.readOnly) return;
     clearTimeout(saveTimer); gesture = true;
+    gestureItem = item; gestureBase = item.clip ?? undefined;
     history.beginTx({ kind: "item", key: item.key });
   }
   function end() {
     if (!gesture) return;
+    if (gestureBase && gestureItem?.clip) {
+      const before = new Map(extractNumericLiterals(gestureBase).map(chip => [formatASTPath(chip.path), chip.value]));
+      for (const chip of extractNumericLiterals(gestureItem.clip)) {
+        const path = formatASTPath(chip.path), previous = before.get(path);
+        if (previous !== undefined && previous !== chip.value) tweaks.push({ path, before: previous, after: chip.value, at: new Date().toISOString() });
+      }
+      if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
+    }
+    gestureItem = undefined; gestureBase = undefined;
     gesture = false; history.commitTx();
     gestureWaiters.splice(0).forEach(resolve => resolve()); S.syncTopBar();
     S.renderTimeline(); release();
@@ -113,8 +124,6 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
           if (!item.clip || item.readOnly) return;
           const next = patchNumericLiteral(item.clip, chip.path, value);
           install(item, next);
-          tweaks.push({ path: formatASTPath(chip.path), before: chip.value, after: value, at: new Date().toISOString() });
-          if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
         },
         metadata(description, expose) {
           history.runTx({ kind: "item", key: item.key }, () => {
@@ -132,9 +141,16 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const item = current(); if (!item?.clip) return;
     const groups = groupTimeline(item.clip), duration = item.v2Asset?.duration ?? 1;
     S.ui.lane.replaceChildren();
+    const ends: number[] = [], width = S.ui.lane.clientWidth || 400;
     for (const group of groups) {
       const button = studioButton(group.atS.toFixed(2) + "s" + (group.marks.length ? " · " + group.marks.map(mark => mark.name).join(" · ") : ""), () => seek(group.atS), "rs-kfc rsa-marker");
-      button.style.left = Math.min(95, group.atS / Math.max(.01, duration) * 100) + "%";
+      const x = group.atS / Math.max(.01, duration) * width, half = group.marks.length ? 42 : 26;
+      let row = ends.findIndex(end => end + 4 <= x - half);
+      if (row < 0) row = ends.length;
+      ends[row] = x + half;
+      button.style.left = group.atS / Math.max(.01, duration) * 100 + "%";
+      button.style.top = row * 21 + "px"; button.style.width = half * 2 + "px";
+      button.title = button.textContent || "";
       button.dataset.at = String(group.atS); S.ui.lane.append(button);
     }
   }
@@ -211,7 +227,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     }
     const document = data.clip as ClipV2Document | undefined;
     if (!document) return;
-    if (data.source === "put" && echoes.consume(key, document, String(data.etag || ""))) return;
+    if (data.source === "put" && await echoes.consume(key, document, String(data.etag || ""))) return;
+    if (gen !== packGeneration || state.packInfo?.id !== id) return;
     let asset;
     if (item?.v2Asset) {
       const checked = item.v2Asset.engine.validateClipV2(JSON.stringify(document), key);
@@ -235,12 +252,14 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   async function reconcile() {
     const gen = packGeneration, id = state.packInfo!.id;
-    const valid = () => gen === packGeneration && state.packInfo?.id === id;
+    let epoch = state.revEpoch ?? 0;
+    let revision = state.rev;
+    const valid = () => gen === packGeneration && state.packInfo?.id === id && state.rev === revision && (state.revEpoch ?? 0) === epoch;
     const catalog = await jsonRequest("/api/companion/packs");
     if (!valid()) return;
     const packs = catalog.packs as { id: string; rev: string }[];
     const pack = packs.find(pack => pack.id === state.packInfo?.id);
-    if (pack?.rev) { state.rev = pack.rev; state.revEpoch = (state.revEpoch ?? 0) + 1; }
+    if (pack?.rev) { state.rev = revision = pack.rev; state.revEpoch = ++epoch; }
     const manifest = await jsonRequest(packURL() + "/pack.json?rev=" + encodeURIComponent(state.rev));
     if (!valid()) return;
     state.manifest = manifest;
@@ -263,7 +282,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   async function pack() {
     const gen = ++packGeneration; events?.close(); events = undefined;
-    gesture = false; gestureWaiters.splice(0).forEach(resolve => resolve());
+    gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
     clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
     for (const item of state.items.values()) item.readOnly = !editable();
     byId("studioForkBanner").hidden = editable();

@@ -101,8 +101,36 @@ async function shot(page, name) {
     await page.locator("#btnRedo").click();
     assert.deepEqual(await doc(page), edited);
     await flush(page);
-    await page.frameLocator("#studioChat").locator("#msg").waitFor({ state: "attached", timeout: 30000 });
+    await page.frameLocator("#studioChat").locator("#ctext").waitFor({ state: "attached", timeout: 30000 });
     assert.match(await page.locator("#studioChat").getAttribute("src"), /studio=1/);
+    const chat = page.frames().find(frame => /studio=1/.test(frame.url()));
+    assert.ok(chat, "real Studio session frame");
+    await chat.evaluate(() => {
+      window.__studioAcks = [];
+      window.addEventListener("message", event => {
+        if (event.data?.wsCompanionCompact === "before-send-ack") window.__studioAcks.push(event.data);
+      });
+    });
+    const rejectSave = async route => route.fulfill({ status: rejectedStatus, contentType: "application/json", body: JSON.stringify({ error: "fixture conflict " + rejectedStatus }) });
+    let rejectedStatus = 409;
+    await page.route("**/clips-v2/phone_check", rejectSave);
+    for (const status of [409, 412]) {
+      rejectedStatus = status;
+      const draft = "Keep this Studio draft after " + status;
+      await chat.locator("#ctext + .wsc-editor").fill(draft);
+      const bubbles = await chat.locator(".msg.user[data-entry]").count();
+      await chip.focus(); await chip.press("ArrowRight");
+      await chat.locator("#csend").click();
+      await chat.waitForFunction(count => window.__studioAcks.length >= count, status === 409 ? 1 : 2);
+      assert.equal(await chat.locator("#ctext").inputValue(), draft, "failed save keeps composer draft");
+      assert.equal(await chat.evaluate(() => window.__studioAcks.at(-1).ok), false);
+      assert.equal(await chat.locator(".msg.user[data-entry]").count(), bubbles, "failed gate creates no outbox bubble");
+      assert.match(await page.locator("#studioBanner").textContent(), new RegExp("fixture conflict " + status));
+    }
+    await page.unroute("**/clips-v2/phone_check", rejectSave);
+    await flush(page);
+    await chat.locator("#ctext + .wsc-editor").fill("");
+    const savedEdit = await doc(page);
     await page.evaluate(() => {
       const s = window.WsCompanion._rigStudio;
       s.state.playTime = 1.25; s.state.v2Total = 17.25;
@@ -110,7 +138,7 @@ async function shot(page, name) {
     });
     const orbit = await page.evaluate(() => window.WsRigStudio.getState().stage.orbit);
     const avatarCount = avatar.length;
-    const agent = structuredClone(edited);
+    const agent = structuredClone(savedEdit);
     agent.steps.push(["at", agent.dur || 5], ["expr", "happy", 0.7]);
     const ack = await host({ op: "agent", pack, key: "phone_check", raw: JSON.stringify(agent) });
     assert.equal(ack.error, undefined);
@@ -122,7 +150,7 @@ async function shot(page, name) {
     assert.deepEqual(await page.evaluate(() => window.WsRigStudio.getState().stage.orbit), orbit);
     assert.equal(avatar.length, avatarCount);
     await page.locator("#btnUndo").click();
-    assert.deepEqual(await doc(page), edited);
+    assert.deepEqual(await doc(page), savedEdit);
     await page.locator("#btnRedo").click();
     assert.deepEqual(await doc(page), agent);
     await flush(page);
@@ -140,6 +168,9 @@ async function shot(page, name) {
     assert.equal((await host({ op: "agent", pack, key: "agent_new", raw: JSON.stringify(fresh) })).error, undefined);
     await page.waitForFunction(() => window.WsCompanion._rigStudio.state.items.has("agent_new"));
     assert.equal(avatar.length, avatarCount);
+    await page.locator('[data-at="0.42"]').click();
+    await page.mouse.move(300, 150);
+    await chat.waitForFunction(() => !document.querySelector(".wstoast"), null, { timeout: 10000 });
     await shot(page, "actual-1440");
     await page.setViewportSize({ width: 1280, height: 900 });
     await shot(page, "actual-1280-split");
@@ -151,10 +182,12 @@ async function shot(page, name) {
     await page.goto(base + "/companion/studio?pack=coauthor0");
     await ready(page, "coauthor0");
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().stage.isVrm0), true);
+    await page.frameLocator("#studioChat").locator("#ctext").waitFor({ state: "attached" });
+    assert.match(await page.locator("#studioChat").getAttribute("src"), /studiovrm0.*studio=1/);
     await shot(page, "actual-vrm0");
     assert.deepEqual(csp, [], "chat must be embeddable under real CSP");
     assert.deepEqual(errors, [], "browser page errors");
-    console.log("PASS fork/std inventory/unpack+all/expose:false/chip-drag/undo-redo/v2-save/real-SSE/clocks-orbit/error-ETag-repair/new-agent-clip/iframe-CSP/layouts/VRM0+1");
+    console.log("PASS fork/std inventory/unpack+all/expose:false/chip-drag/undo-redo/v2-save/409+412-retained-draft/real-SSE/clocks-orbit/error-ETag-repair/new-agent-clip/iframe-CSP/layouts/VRM0+1");
   } catch (error) {
     console.error("DIAG", JSON.stringify({ state: await page.evaluate(() => window.WsRigStudio?.getState()).catch(() => null), errors, csp, puts: puts.slice(-3) }));
     await shot(page, "failure");

@@ -30,6 +30,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   let rows = root.classList.contains("rsa-rows");
   header.append(studioNode("b", "", "at " + (group?.atS ?? 0).toFixed(2) + "s · " + (group?.marks.map(mark => mark.name).join(" · ") || "cues")), studioButton("Rows / Chips", () => {
     rows = !rows; root.classList.toggle("rsa-rows", rows);
+    renderStudioInspector(root, document, group, readOnly, baseline, description, expose, actions);
   }));
   const body = studioNode("div", "rsa-cues");
   const chips = extractNumericLiterals(document);
@@ -45,6 +46,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       cue.append(studioButton("Pole", () => actions.cue(index, "pole"), "rsa-cue-title"));
     }
     const content = studioNode("div", "rsa-chip-wrap");
+    const numbers = new Map<string, HTMLElement>();
     for (const chip of chips.filter(chip => chip.stepIndex === index)) {
       const key = formatASTPath(chip.path);
       const wrap = studioNode("span", "rsa-number");
@@ -107,7 +109,29 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       const minus = studioButton("−", () => adjust(-1), "rsa-step");
       const plus = studioButton("+", () => adjust(1), "rsa-step");
       minus.disabled = plus.disabled = readOnly;
-      wrap.append(label, minus, value, plus); content.append(wrap);
+      wrap.append(label, minus, value, plus);
+      numbers.set(key, wrap);
+      if (rows) content.append(wrap);
+    }
+    if (!rows) {
+      const tokens = studioNode("span", "rsa-expression");
+      const append = (value: unknown, path: (string | number)[]) => {
+        const number = numbers.get(formatASTPath(path));
+        if (number) { tokens.append(number); return; }
+        if (Array.isArray(value)) {
+          tokens.append(studioNode("span", "rsa-punctuation", "["));
+          value.forEach((child, index) => { if (index) tokens.append(studioNode("span", "rsa-punctuation", ", ")); append(child, [...path, index]); });
+          tokens.append(studioNode("span", "rsa-punctuation", "]"));
+        } else if (value && typeof value === "object") {
+          tokens.append(studioNode("span", "rsa-punctuation", " { "));
+          Object.entries(value).forEach(([key, child], index) => {
+            tokens.append(studioNode("span", "rsa-punctuation", (index ? ", " : "") + key + ": ")); append(child, [...path, key]);
+          });
+          tokens.append(studioNode("span", "rsa-punctuation", " }"));
+        } else tokens.append(studioNode("span", typeof value === "string" ? "rsa-string" : "rsa-punctuation", JSON.stringify(value)));
+      };
+      step.slice(1).forEach((value, at) => { if (at) tokens.append(studioNode("span", "rsa-punctuation", " ")); append(value, ["steps", index, at + 1]); });
+      content.append(tokens);
     }
     cue.append(content); body.append(cue);
   }

@@ -212,6 +212,7 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 	}
 	writeAsset("companion-rig-studio.tmpl", tmpl)
 	writeAsset("dashboard-companion-rig-studio.css", []byte("/* test */"))
+	writeAsset("dashboard-companion-rig-studio-author.css", []byte("/* author test */"))
 	for _, name := range companionRigStudioScriptFiles {
 		writeAsset(name, []byte("// test script"))
 	}
