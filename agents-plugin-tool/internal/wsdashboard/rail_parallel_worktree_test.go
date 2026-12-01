@@ -159,7 +159,7 @@ func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 	}
 
 	// Toggle root OFF and confirm RefreshAmbient & SSE update.
-	code, _, raw = postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"`+root+`","enabled":false}`)
+	code, _, raw = postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody(root, false))
 	if code != http.StatusOK {
 		t.Fatalf("toggle OFF = %d %s", code, raw)
 	}
