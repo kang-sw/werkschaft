@@ -310,7 +310,7 @@ func (d *Daemon) checkAnswers(replyID string) {
 		return
 	}
 	inbox := sessionInbox(d.dir, replyID)
-	if holdsMessages(inbox) {
+	if len(queuedInboxTexts(d.agents, replyID)) > 0 || holdsMessages(inbox) {
 		return
 	}
 	rec := d.readAckCheck(replyID, sessionDir)
@@ -343,7 +343,7 @@ func (d *Daemon) checkAnswers(replyID string) {
 // changed since read (another check, or an interrupt, ran in between).
 func (d *Daemon) commitAnswerCheck(s Session, sessionDir, inbox string, read ackCheckRecord, start int64, ids []int) {
 	d.inboxMu.Lock()
-	if holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
+	if len(queuedInboxTexts(d.agents, s.ReplyID)) > 0 || holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
 		d.inboxMu.Unlock()
 		return
 	}

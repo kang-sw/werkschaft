@@ -338,6 +338,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			}
 		}
 		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
+		in.Drained, in.Claimed = queuedInboxMarks(in.Drained, in.Claimed, queuedInboxTexts(r.agents, replyID))
 		in.AttachDir = wsinbox.AttachmentsDir(inbox)
 		lookup := r.lookup()
 		in.Lookup = sessionLookup{
