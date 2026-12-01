@@ -1,7 +1,9 @@
 ---
 title: "메인 화이트보드 단일 스크롤 컨트롤러(BoardScroll) 통합 및 업데이트 경계 안정화"
-sage-review-design: required
-sage-review-completeness: required
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 7f1a2071629aa6cd
+sage-review-completeness-reviewed: 7f1a2071629aa6cd
 ---
 
 # Main board single scroll controller and update-boundary stability
