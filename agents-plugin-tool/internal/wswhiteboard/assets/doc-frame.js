@@ -230,8 +230,14 @@
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.docKey !== docKey) return;
     if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
-    else if (e.data.wbDoc === "size") { last = -1; size(); askRelays(); }
-    else if (e.data.wbDoc === "theme") theme(e.data.theme);
+    else if (e.data.wbDoc === "size") {
+      if (typeof e.data.maximized === "boolean") d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+      last = -1; size(); askRelays();
+    }
+    else if (e.data.wbDoc === "theme") {
+      if (typeof e.data.maximized === "boolean") d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+      theme(e.data.theme);
+    }
     else if (e.data.wbDoc === "img") relayed(e.data);
     else if (e.data.wbDoc === "unsel" && window.getSelection) window.getSelection().removeAllRanges();
     else if (e.data.wbDoc === "find") post({ wbDoc: "find-res", seq: e.data.seq, count: runFind(e.data.query) });

@@ -236,10 +236,18 @@
       t.panelHosts = hosts;
     }
     n.setAttribute("data-max", "");
+    sizeSheetFrames(n, true);
+  }
+  function sizeSheetFrames(n, maximized) {
+    n.querySelectorAll("iframe.doc-frame").forEach(function (f) {
+      var key = f.getAttribute("data-doc-key");
+      if (key && f.contentWindow && typeof f.contentWindow.postMessage === "function") f.contentWindow.postMessage({ wbDoc: "size", docKey: key, maximized: maximized }, "*");
+    });
   }
   function shrinkNode(t) {
     t.el.style.removeProperty("--sheet-inset");
     t.el.removeAttribute("data-max");
+    sizeSheetFrames(t.el, false);
     if (t.panelHosts) {
       t.panelHosts.forEach(function (h) { if (h && h.removeAttribute) h.removeAttribute("data-has-panel-max"); });
       t.panelHosts = null;

@@ -371,6 +371,7 @@ type Outcome struct {
 	// Summaries are transient net-per-topic result lines, in first-touch order.
 	// Like Effects, they describe applied work only after the store commits.
 	Summaries []string
+	Warnings  []string
 	// IDs holds the ID of every accepted wb:add command, in command order.
 	IDs []int
 	// SeenIDs includes accepted adds, patches (even no-ops), and answers.
@@ -633,9 +634,7 @@ func (s *State) evictArchive() {
 	s.Items = kept
 }
 
-// Apply accepts soundly delimited commands independently, in input order.
-// Failed commands roll back completely. One accepted call shares one sequence
-// and one persistence boundary; an unpartitionable input never applies a prefix.
+// Apply commits delimited commands independently; uncertain boundaries refuse the batch.
 func Apply(state *State, commands string, env Env) (Outcome, []string) {
 	p := &problems{}
 	cmds, complete := wsxmlcmd.ParseOrdered(p, grammar, commands)
@@ -665,6 +664,7 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		return out, p.List
 	}
 	out.Summaries = updates.summaries(state, work)
+	out.Warnings = changedMermaidWarnings(state, work)
 	// work is already a deep private copy, including when state is a shared
 	// cache read. Commit only to this caller's header, never the cache's.
 	*state = *work
