@@ -573,6 +573,10 @@ type conv struct {
 	steered       []steeredReport
 	steerSeq      int
 	steerAnswers  int
+
+	// sup is the worker supervisor's clock-gate and alert bookkeeping
+	// (supervisor.go). Under mu; memory only.
+	sup supervisorState
 }
 
 // do runs fn in the loop and waits for it; false when the loop has ended. The

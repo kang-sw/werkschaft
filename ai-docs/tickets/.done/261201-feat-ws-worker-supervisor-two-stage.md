@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ce18389127422cdd
 sage-review-completeness-reviewed: ce18389127422cdd
+completed: 2026-12-01
 ---
 
 # Two-Stage Worker Supervisor (Small Triage to Medium Alert)
@@ -443,6 +444,67 @@ escalation pipeline inside `internal/wsagent`:
    satisfying or releasing the collection. Stage targets resolve through the
    packaged roles to `claude.small` / `claude.medium`.
 
+### Result (c7eb13289) - 2026-12-01
+
+- **Core:** `internal/wsagent/supervisor.go` holds the loop and the pipeline.
+  - The loop is a 5-minute ticker. It does a pure RAM clock check per
+    conversation: turn elapsed over 10m, 15m check spacing, cooldown and cap.
+  - The loop-owned `conv.sup` state carries the turn, last check, watch flag,
+    alert count, cooldown deadline and in-flight flag.
+  - Only a due, parented, non-lead conversation reaches the Policy predicate.
+  - Stage 1 and Stage 2 are `PureOneShot` `EphemeralPool.Execute` calls with
+    strict schemas and 60s / 120s timeouts. They are never children.
+  - Any `OK`, failure or timeout resets to `0 WATCH`. A verdict whose turn
+    already settled is dropped.
+- **Snapshot:** built from the brief, the latest instruction, the turn
+  start, the tool timeline and the latest mail line.
+  - It adds one bounded `git diff --stat`, run outside every lock.
+  - The live gap comes from the new `wslive.State.ToolGap` accessor.
+  - Ring records come from the new `wslive.ReadPinnedRingTail`, which reads
+    RAM only. An unpinned or unloaded ring is omitted, so no segment is read.
+- **Guard:** the agy registration sets the new `SupervisorIneligible`
+  backend policy field. A resolved stage target on such a runtime harness is
+  refused before `Execute`, with no harness literal in common code.
+- **Wiring:**
+  - `Runner.SetSupervisor(SupervisorWiring{Pool, Policy, Stages})` is a
+    pre-`Start` setter. An incomplete wiring runs nothing.
+  - `cmd/ws-mcp/dashboard.go` installs the dashboard pool, the stages from
+    packaged rsrc (`mcp.SupervisorStages`) and an always-off policy until
+    Phase 2.
+  - A hosted `ParentConversation` gets the alert as a steer through its own
+    loop.
+  - An external `ParentLead` gets it through the new
+    `Options.SupervisorAlert` callback, which `mcp.SupervisorAlertPoster`
+    posts as system mail to the lead's reply-id queue.
+  - Neither route goes through `Options.Report` or the report fields, and
+    neither touches the worker.
+- **Role resources (choice recorded):**
+  - `worker-supervisor-triage` (parent `claude.small`) and
+    `worker-supervisor-alert` (parent `claude.medium`) live in both rsrc
+    trees. The body is the system prompt and the fenced JSON block is the
+    reply schema.
+  - They carry the new `kind: internal` (`wsrsrc.KindInternal`). They still
+    feed `tier-role` routing, but `playbook.read` and `playbook.render`
+    refuse them, and the playbook declared-vars listing omits them.
+  - The alert footer says `agenda.set` without the `ws/` prefix, so the
+    shipped text stays neutral for downstream namespaces.
+- **N/A:** `261130-feat-ws-agent-spawn-batch-collect` has not landed, so the
+  collection-interaction test does not apply yet.
+- **Test fix:** with the two new roles, the shipped-playbook tier-routing
+  test spawned past the 99-child width cap. It now memoizes role-free tier
+  bindings; its assertions are unchanged.
+- **Verification (w5090):**
+  - `go test -race ./internal/wsagent -run "Supervisor|TestShippedPlaybook|TierRout|AgentSpawn"`
+    passes, and so do the full wslive, wsrsrc and wspackage suites. The
+    full wsagent suite failures are listed under Phase 2.
+  - `./internal/mcp -run Supervisor|Playbook|LeadDelegate` passes.
+  - `generate-package-assets.py --check` and the wsflow unittests pass
+    (local).
+  - `TestCommonCodeHasNoHarnessNameBranch` fails only on
+    `internal/wsdashboard/plan_usage_token_matrix.go`. That file comes from
+    develop, this branch does not touch it, and the scan has no allowlist
+    entry for it.
+
 ### Phase 2: Opt-in Config, Tier-Routing Surface, and Settings UI Parity
 
 Expose the opt-in configuration, role-tier routing, and dashboard settings UI
@@ -476,6 +538,89 @@ Depends on Phase 1 (the setter, predicate, role resources, and guard).
    accept a user override. Name every new test with a `Supervisor` prefix so the
    Verification `-run` filters select it. Verify `GOOS=windows go vet` across
    `agents-plugin-tool`.
+
+### Result (a50f946fe) - 2026-12-01
+
+- **Toggle key shape (deviation recorded):** the toggle is the
+  harness-bucketed key `agent.worker_supervisor`.
+  - It is stored as `agent.worker_supervisor.<bucket>` (claude, codex, pi,
+    pi-rpc, agy, werk, all) and read as `.<harness>`, then `.all`, then the
+    bare key. This is the same shape as `exec.native_tool_removal`.
+  - The literal `<harness>.<key>` shape was not used. The adapter manifests own
+    the `claude.` and `agy.` namespaces, so a builtin key there would collide
+    with the manifest's key ownership. `agent.` is a reserved builtin prefix,
+    so neither manifest changes.
+  - The registry entry is `HarnessApplicable`, `ResolverBacked` and
+    `RequiresLeadAuthority`, and agents can see it. The value is `on`/`off`,
+    builtin `off`.
+  - The key is not registered with a default scope, so a scope-less write lands
+    in the project. Repo and global writes work through an explicit scope.
+- **Guardrails:** `agent.worker_supervisor_cooldown_minutes` (builtin 15) and
+  `agent.worker_supervisor_alert_cap` (builtin 3).
+  - Both are declared integer keys with a minimum of 1 and default to global
+    scope. They live in `internal/mcp/worker_supervisor_config.go`.
+  - Each is wired into the same three sites as the other declared keys:
+    registry lookup, dashboard settings rules and the tuning catalog.
+  - The resolver ignores an out-of-range or unparsable stored value and falls
+    back to the builtin.
+- **Binding:**
+  - `wsconfig.ResolveWorkerSupervisor` reads all three keys with a single
+    `ListScalars` call over the session's scopes.
+  - `wsagent.ConfigSupervisorPolicy` maps the result to `SupervisorPolicy`.
+  - `SupervisorWiring.Policy` now takes the conversation's rollout resolver and
+    runtime harness. `cmd/ws-mcp/dashboard.go` installs
+    `ConfigSupervisorPolicy`, so no worker is watched until its harness is
+    opted in.
+  - `config.list` lists all three under the tuning kind `worker_supervisor`.
+- **Tier routing:**
+  - Both packaged roles list as role nodes of `agent.tier_routing`
+    (triage `small`, alert `medium`). By default they resolve to
+    `claude.small` and `claude.medium`.
+  - A `config.tune` node override moves only the role it names.
+  - An override to `agy.*` is accepted by routing and then refused at run time
+    by the Phase 1 guard (`TestSupervisorIneligibleTargetRefused`). No
+    routing-time agy rule was added.
+- **Settings UI:**
+  - The catalog has three rows in the `agents` section: a toggle with the
+    `harness` selector, a minutes number and a number.
+  - All 11 locale tables carry the label and description for each key.
+- **Tests:** all new tests use the `Supervisor` prefix.
+  - `wsconfig`: defaults off and default scopes; per-harness opt-in at project,
+    repo and global scope, `.all`, precedence and bare-key fallback;
+    guardrails; T0 unknown-key round trip.
+  - `mcp`: the knobs list and accept and refuse values through `config.tune`
+    with the stored scopes checked; tier-routing listing, trace and override.
+  - `wsagent`: the config policy binds the harness keys and guardrails
+    end-to-end through the runner.
+- **Verification (w5090 unless noted):**
+  - `GOOS=windows go vet ./...` is clean.
+  - `./internal/wsconfig ./internal/mcp ./internal/wsi18n ./internal/wspackage ./internal/wsdashboard -run "Settings|Manifest|TierRouting|Supervisor|Catalog|I18n|Tuning|Config"`
+    passes.
+  - `go test -race ./internal/wsagent -run "Supervisor|Ephemeral|TestShippedPlaybook|TierRout"`
+    passes.
+  - `generate-package-assets.py --check` and the wsflow unittests pass
+    (local).
+  - **Full wsagent suite:** `TestBuiltinBackendPolicyTable` needed the new agy
+    `SupervisorIneligible` field in its expected row, and it now passes.
+  - Four failures remain. Each fails the same way on base `ebbc6be53`
+    (checked from a clean export, `-count=3`):
+    - `TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps`: the shipped
+      `explore` playbook no longer declares the variables the test passes;
+    - `TestAgyStallCutoffWorkerUsesItsOwnLog`: times out;
+    - `TestCompactCutSpawnedWorkerSettlement`: missing "continued reply";
+    - `TestCommonCodeHasNoHarnessNameBranch`:
+      `wsdashboard/plan_usage_token_matrix.go`.
+- **Lite review (`ebbc6be53..c7eb13289`):** clean, with 4 Minor findings.
+  - **Fixed:** `TestSupervisorInterveneHostedParent` now also asserts that the
+    worker is not steered and that its report barriers do not move.
+  - **Left as recorded behavior:**
+    - The cooldown and alert count are charged before delivery, so an alert
+      the route drops still uses its slot. This is bounded and logged.
+    - A set but unparsable harness bucket stops the lookup and leaves the
+      supervisor off. This fails safe.
+    - Alert evidence is model output derived from worker content. It is
+      clipped to 1200 runes and reaches the parent as an advisory with no
+      authority over the worker.
 
 ## Verification
 

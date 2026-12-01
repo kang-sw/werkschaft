@@ -1218,6 +1218,24 @@ func readRingPage(dir, before string, n int) (RingPage, error) {
 	return readRingPageWindow(filepath.Clean(dir), before, n)
 }
 
+// ReadPinnedRingTail returns the newest n records of dir's ring from RAM
+// alone, oldest first: ok is false (and nothing is read) when the ring is not
+// pinned, already closed, or not yet loaded into memory. It never touches
+// disk, for readers that must omit the ring rather than fall back to its
+// segments.
+func ReadPinnedRingTail(dir string, n int) ([]RingRecord, bool) {
+	rm := pinnedRing(dir)
+	if rm == nil {
+		return nil, false
+	}
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.closed || !rm.loaded {
+		return nil, false
+	}
+	return sliceRingPage(rm.records, "", n).Records, true
+}
+
 // ReadRingRecords returns all retained ring records for dir in chronological
 // order (bounded by RingHistoryCap). Pinned rings are copied from RAM without
 // disk reads; unpinned rings load once from disk (used for one-time index

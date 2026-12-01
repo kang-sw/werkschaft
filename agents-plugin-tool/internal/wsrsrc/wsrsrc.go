@@ -10,9 +10,14 @@ import "fmt"
 // Production text changes require a rebuilt daemon, not a schema bump.
 const SupportedSchemaVersion = 1
 
+// KindInternal marks a resource the daemon reads for itself (such as a
+// worker supervisor stage's prompt and schema): it declares a tier-routing
+// role like a playbook, but playbook.read and playbook.render refuse it.
+const KindInternal = "internal"
+
 // PlaybookMeta holds the parsed frontmatter fields of a playbook file.
 type PlaybookMeta struct {
-	// Kind is "print" or "render".
+	// Kind is "print", "render", or KindInternal.
 	Kind string
 	// Delegates indicates whether this playbook delegates to a sub-agent.
 	Delegates bool
