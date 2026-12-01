@@ -97,6 +97,8 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			SingleHardCompactionSteer: true,
 			EphemeralIsolatedStateDir: true,
 			DefaultSlotUsesKeychain:   true,
+			// Its terms of service rule out automated supervisor calls.
+			SupervisorIneligible: true,
 		},
 		// Native default mode asks before each run_command, and the daemon
 		// refuses it (agy 1.5.14 live probe: native auto and

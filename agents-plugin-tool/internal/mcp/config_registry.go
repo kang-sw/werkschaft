@@ -435,6 +435,36 @@ var configRegistry = []configKeyEntry{
 		ResolverBacked:        true,
 	},
 	{
+		Key:        wsconfig.ItemAgentWorkerSupervisor,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{
+			{
+				Name:        "harness",
+				Description: "Harness bucket of the watched workers. When omitted, defaults to the current session's detected harness. Use * explicitly for every harness (all).",
+				Enum:        promptHarnessEnum,
+			},
+			{
+				Name:        "scope",
+				Description: "Storage scope. When omitted the write lands in the item's declared default scope (project).",
+				Enum:        wsconfig.ScopeSchemaEnum(),
+			},
+		},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "on lets the daemon check a dashboard-hosted worker of the harness whose turn runs past 10 minutes with a small triage model, escalating to a medium model that may alert the parent lead about over-verification or polling loops; off (the default) runs no check. Omit when reset is true.",
+			Enum:        onOffEnum,
+		}},
+		HarnessApplicable: true,
+		// Agentless ws-mcp hosts no workers, so the switch has nothing to
+		// act on there.
+		NoAgentVisible: false,
+		// A lead-only knob: it spends model calls on the lead's workers and
+		// sends the lead alerts, so a write needs a lead session_key.
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+	},
+	{
 		Key:        wsconfig.ItemWorkflowProfile,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",
@@ -903,7 +933,7 @@ func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	if strings.HasPrefix(key, wsagent.ProfilePrefix) {
 		return agentProfileKnobEntry(strings.TrimPrefix(key, wsagent.ProfilePrefix)), true
 	}
-	for _, k := range append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, gitMergeSizeKeys...), werkWebSearchKeys...) {
+	for _, k := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, gitMergeSizeKeys...), werkWebSearchKeys...), workerSupervisorKeys...) {
 		if k.Key == key {
 			return k.entry(), true
 		}
