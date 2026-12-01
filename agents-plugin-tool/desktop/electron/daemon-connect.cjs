@@ -1,0 +1,208 @@
+'use strict';
+// daemon.rs connect_with / fall_back / attach_winner / replacement, over an
+// injected Lifecycle (daemon-lifecycle.cjs is the native one; tests use a
+// fixture). Every lifecycle method may return a value or a Promise.
+const { versionCore, versionText, compareCore, sameCore, comparePrecedence } = require('./daemon-version.cjs');
+const { LkgState, starter } = require('./diagnostics.cjs');
+const { Floor, eligible } = require('./lkg.cjs');
+
+const PYTHON_REQUIRED = 'Python 3 is required';
+const STAGING_FAILED = 'Could not prepare the replacement daemon. Retry later.';
+const VERSION_UNKNOWN = 'Cannot determine the daemon version. Update the plugin before retrying.';
+const NEWER_RUNNING = 'The running daemon is newer than this app. Update Werkschaft before retrying.';
+const REPLACEMENT_FAILED = 'No healthy replacement was found. Keeping the current connection.';
+const HEALTH_UNCERTAIN = 'Could not recheck the daemon after staging. Retry later.';
+const PACKAGE_REJECTED = 'Werkschaft could not start the bundled daemon';
+const NOT_HEALTHY = 'Dashboard did not become healthy. Retry to reconnect.';
+const START_FAILED = 'Could not start the dashboard daemon. Retry to reconnect.';
+const CANNOT_SELECT = 'Cannot select the replacement daemon. Keeping the current connection.';
+const CANNOT_AUTHENTICATE = 'Cannot authenticate the replacement. Keeping the current connection.';
+const PYTHON_FOR_REPLACE = 'Python 3 is required to replace the daemon. Keeping the current connection.';
+const NONE_AFTER_REPLACEMENT = 'No healthy daemon was found after replacement. Retry to reconnect.';
+const OLDER_ATTACHED = 'Another daemon is serving an older core than this app. Attaching to it.';
+const OLDER_WON = 'An older or unidentified daemon won the handoff. Retry to reconnect.';
+
+// Stable codes for callers (recovery page, dashboard bridge).
+const REFUSAL_CODES = new Map([
+  [STAGING_FAILED, 'staging-failed'], [VERSION_UNKNOWN, 'version-unknown'], [NEWER_RUNNING, 'newer-running'],
+  [REPLACEMENT_FAILED, 'replacement-failed'], [HEALTH_UNCERTAIN, 'unhealthy'], [CANNOT_SELECT, 'no-package'],
+  [CANNOT_AUTHENTICATE, 'unauthenticated'], [PYTHON_FOR_REPLACE, 'python-missing'], [OLDER_ATTACHED, 'older-attached'],
+]);
+
+class ConnectionError extends Error {
+  constructor(reason, { pythonRequired = false, diagnostics = null, code = 'connect-failed' } = {}) {
+    super(reason);
+    this.reason = reason;
+    this.pythonRequired = pythonRequired;
+    this.diagnostics = diagnostics;
+    this.code = code;
+  }
+}
+
+const sameDaemon = (a, b) => a === b || (!!a && !!b && (typeof a.equals === 'function' ? a.equals(b) : false));
+
+// Whether a candidate of `candidate` core replaces a daemon running `running`.
+// -> { replace: boolean } | { refuse: reason }
+function candidateVersion(candidate) {
+  return candidate.versionText || candidate.metadata?.version || (Array.isArray(candidate) ? versionText(candidate) : versionText(candidate.version));
+}
+function replacement(candidate, running, intent) {
+  const daemon = typeof running === 'string' ? { version: running } : running;
+  const order = comparePrecedence(candidateVersion(candidate), daemon.version);
+  if (order === null) return { refuse: VERSION_UNKNOWN };
+  if (order > 0) return { replace: true };
+  if (order < 0) return intent === 'replace' ? { refuse: NEWER_RUNNING } : { replace: false };
+  const sameContent = candidate.binarySha256 && daemon.contentHash &&
+    candidate.binarySha256.toLowerCase() === daemon.contentHash.toLowerCase();
+  return { replace: !!(intent === 'replace' || (!sameContent && candidate.buildTime > 0 &&
+    daemon.buildTime > 0 && candidate.buildTime > daemon.buildTime)) };
+}
+
+const answer = (daemon, extra = {}) => ({ daemon, refusal: null, refusalCode: null, fallback: null, launched: null, attempted: false, candidate: null, ...extra });
+const refuse = (daemon, reason, extra = {}) => answer(daemon, { refusal: reason, refusalCode: REFUSAL_CODES.get(reason) || 'refused', ...extra });
+
+function attachWinner(daemon, running, candidate) {
+  if (!running) return answer(daemon);
+  const core = versionCore(daemon.version);
+  if (core) {
+    if (comparePrecedence(daemon.version, candidateVersion(candidate)) >= 0) return answer(daemon);
+    const previous = versionCore(running.version);
+    if (previous && compareCore(core, previous) >= 0) return refuse(daemon, OLDER_ATTACHED);
+  }
+  throw new ConnectionError(OLDER_WON, { code: 'handoff-lost' });
+}
+
+// `options.diagnostics` = { home, platform } for redaction in tests.
+async function connectWith(lc, intent, options = {}) {
+  const log = lc.log ? (msg) => lc.log(msg) : () => {};
+  const running = options.running || await lc.discover();
+  if (intent === 'recover' && running) return answer(running);
+  if (!running && !(await lc.pythonAvailable())) {
+    throw new ConnectionError(PYTHON_REQUIRED, { pythonRequired: true, code: 'python-missing' });
+  }
+  let selected;
+  try { selected = await lc.select(); } catch (error) {
+    if (running) return intent === 'replace' ? refuse(running, CANNOT_SELECT) : answer(running);
+    log(`The bundled daemon package was rejected: ${error.message}`);
+    const d = lc.diagnostics(PACKAGE_REJECTED);
+    d.variant = error.variant || 'Unavailable';
+    d.tree = error.tree || null;
+    d.path = error.path || null;
+    d.detail = error.message || null;
+    d.bundledVersion = (await lc.bundledVersion()) || null;
+    return fallBack(lc, PACKAGE_REJECTED, d, null, 'no-package', { selectFailed: true });
+  }
+  const core = selected.version;
+  let identity = null;
+  if (running) {
+    const decision = replacement(selected, running, intent);
+    if (decision.refuse) return refuse(running, decision.refuse, { candidate: selected });
+    if (!decision.replace) return answer(running, { candidate: selected });
+    try { identity = running.predecessor(); } catch { return refuse(running, CANNOT_AUTHENTICATE, { candidate: selected }); }
+    if (!(await lc.pythonAvailable())) return refuse(running, PYTHON_FOR_REPLACE, { candidate: selected });
+  }
+  let staged;
+  try { staged = await lc.stage(selected); } catch (error) {
+    if (running) return refuse(running, STAGING_FAILED, { candidate: selected, attempted: true });
+    const reason = error.message || 'Cannot stage daemon package';
+    log(`Could not stage the bundled daemon: ${reason}`);
+    const d = lc.diagnostics(reason);
+    d.bundledVersion = versionText(core);
+    return fallBack(lc, reason, d, null, 'launch-failed', { candidate: selected, attempted: true });
+  }
+  const current = await lc.discover();
+  if (!sameDaemon(current, running)) {
+    await lc.discard(staged);
+    if (current) {
+      if (!options.replacementRetried && replacement(selected, current, 'connect').replace) {
+        return connectWith(lc, intent, { ...options, running: current, replacementRetried: true });
+      }
+      return { ...attachWinner(current, running, selected), candidate: selected };
+    }
+    if (running && (await lc.stillHealthy(running))) return refuse(running, HEALTH_UNCERTAIN, { candidate: selected });
+    throw new ConnectionError(HEALTH_UNCERTAIN, { code: 'unhealthy' });
+  }
+  const stage = await lc.stageRef(staged);
+  const launch = await lc.launch(staged, identity, intent === 'replace');
+  const settled = await lc.settle();
+  if (settled && !sameDaemon(settled, running) && !options.replacementRetried &&
+      replacement(selected, settled, 'connect').replace) {
+    await lc.collect(stage ? stage.name : null, settled);
+    return connectWith(lc, intent, { ...options, running: settled, replacementRetried: true });
+  }
+  // Only the stage whose own process became the daemon is last known good.
+  let became = false;
+  if (settled && stage && launch.spawned && !sameDaemon(settled, running) && (await lc.became(settled, stage))) {
+    became = true;
+    await lc.record(stage, settled);
+  }
+  const launched = stage ? stage.name : null;
+  const extra = { launched, attempted: true, candidate: selected, became, launch };
+  let result, failure = null;
+  if (settled && sameDaemon(settled, running)) result = refuse(settled, REPLACEMENT_FAILED, extra);
+  else if (settled) {
+    try { result = { ...attachWinner(settled, running, selected), ...extra }; } catch (error) { failure = error; }
+  } else if (running) failure = new ConnectionError(NONE_AFTER_REPLACEMENT, { code: 'unhealthy' });
+  else {
+    const reason = launch.started ? NOT_HEALTHY : START_FAILED;
+    log(`The bundled daemon v${versionText(core)} did not start: ${reason} (exit code ${launch.exitCode})`);
+    const d = lc.diagnostics(reason);
+    d.bundledVersion = versionText(core);
+    starter(d, launch.exitCode, launch.stderr, options.diagnostics);
+    if (d.stderrTail) log(`daemon-start stderr (tail):\n${d.stderrTail}`);
+    return fallBack(lc, reason, d, launched, launch.started ? 'unhealthy' : 'launch-failed', extra);
+  }
+  await lc.collect(launched, result ? result.daemon : null);
+  if (failure) throw Object.assign(failure, { attempted: true, candidate: selected, launched });
+  return result;
+}
+
+// No daemon runs and the selected package could not start: start the newest
+// health-verified stage `daemon-minor-floor` admits, revalidated where it is.
+async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
+  const log = lc.log ? (msg) => lc.log(msg) : () => {};
+  const floor = await lc.floor();
+  diagnostics.minorFloor = Floor.label(floor);
+  const recorded = await lc.recorded();
+  const usable = eligible(recorded, floor);
+  if (!recorded.length) {
+    diagnostics.lkg = LkgState.NONE;
+    log('No last known good stage is recorded');
+  } else if (!usable.length) {
+    const newest = eligible(recorded, Floor.ABSENT)[0];
+    diagnostics.lkg = LkgState.BLOCKED;
+    diagnostics.floorBlocked = true;
+    log(`The fallback to v${newest ? newest.version : '?'} is blocked by daemon-minor-floor (${Floor.label(floor) || ''})`);
+    diagnostics.lkgVersion = newest ? newest.version : null;
+  } else {
+    diagnostics.lkg = LkgState.INVALID;
+    for (const entry of usable) {
+      diagnostics.lkgVersion = entry.version;
+      let pkg;
+      try { pkg = await lc.reopen(entry); } catch (error) {
+        log(`Last known good stage ${entry.stage} (v${entry.version}) failed revalidation: ${error.message}`);
+        continue;
+      }
+      log(`Starting last known good stage ${entry.stage} (v${entry.version})`);
+      const launch = await lc.launchKept(pkg);
+      const daemon = await lc.settle();
+      if (daemon) {
+        await lc.collect(launched, daemon);
+        diagnostics.lkg = LkgState.RUNNING;
+        const fallback = sameCore(versionCore(daemon.version), versionCore(entry.version));
+        return { ...answer(daemon), ...extra, launched, fallback: fallback ? diagnostics : null, lkgEntry: entry, lkgPackage: pkg };
+      }
+      diagnostics.lkg = LkgState.FAILED;
+      log(`Last known good v${entry.version} did not become healthy (exit code ${launch.exitCode})`);
+      break;
+    }
+  }
+  await lc.collect(launched, null);
+  throw Object.assign(new ConnectionError(reason, { diagnostics, code }), { attempted: !!extra.attempted, candidate: extra.candidate || null, launched });
+}
+
+module.exports = {
+  PYTHON_REQUIRED, STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
+  NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
+  ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
+};

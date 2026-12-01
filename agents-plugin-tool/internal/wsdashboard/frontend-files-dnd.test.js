@@ -542,7 +542,7 @@ test('while native paths are held a drop outside the composer is refused, not na
 });
 
 test('the shell bridge settles within a minute, and the shell answers a refused request', () => {
-  const bridge = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'src', 'drag-bridge.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(__dirname, 'testdata', 'tauri-0.54', 'drag-bridge.js'), 'utf8');
   assert.match(bridge, /error: 'timeout' \}\), 60000\);/);
   assert.doesNotMatch(bridge, /600000/);
   const dnd = fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8');

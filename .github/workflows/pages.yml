@@ -3,7 +3,7 @@ name: Werkschaft site (GitHub Pages)
 # Publishes the static site under site/ to https://kang-sw.github.io/werkschaft/.
 #
 # Release lifecycle: a stable vX.Y.Z tag push starts ws-mcp-release.yml, whose
-# Tauri publisher creates the GitHub release with every native and desktop
+# Electron publisher creates the GitHub release with every native and desktop
 # asset attached (a draft until all uploads finish). That release is created
 # with GITHUB_TOKEN, and GITHUB_TOKEN events never start other workflows, so
 # `release: published` does not fire for it. The post-release refresh comes

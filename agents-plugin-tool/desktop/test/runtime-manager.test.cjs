@@ -1,0 +1,537 @@
+'use strict';
+// RuntimeManager end to end over the real NativeLifecycle: real package
+// validation, staging and LKG files, with a fake dashboard world (endpoint
+// files, fetch, daemon-start and runtime-fetch children) and fake clocks.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { fixture } = require('../scripts/daemon-fixture.cjs');
+const identity = require('../electron/identity.cjs');
+const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.cjs');
+const lkg = require('../electron/lkg.cjs');
+const { PLATFORM, BINARY, World, autoClock, stageRuntime } = require('./runtime-harness.cjs');
+
+function setup(t, options = {}) {
+  const fx = fixture(t, PLATFORM);
+  const world = new World(t);
+  const clock = options.clock || autoClock();
+  const paths = identity.paths(fx.userData);
+  const env = { HOME: world.home, WS_CACHE_HOME: world.cache, PATH: '/usr/bin', ...(options.env || {}) };
+  const logs = [], cookies = [], states = [], events = [];
+  const manager = new RuntimeManager({
+    paths, resourcesDir: fx.appRoot, apiVersion: 1, shellVersion: '0.55.0', platform: PLATFORM, arch: 'arm64', env,
+    fetch: world.fetch, spawn: world.spawn, now: clock.now, timers: clock.timers, random: () => 0.5,
+    log: message => logs.push(message), python: async () => options.python ?? true,
+    setCookie: async cookie => { cookies.push(cookie); return true; }, ...(options.manager || {}),
+  });
+  manager.on('runtime-update', state => states.push(state));
+  manager.on('connected', pin => events.push(['connected', pin.version, pin.source]));
+  manager.on('lost', reason => events.push(['lost', reason]));
+  const stage = (version, opts) => stageRuntime(paths.runtimeUpdates, fx.bundled.root, version, opts);
+  // `ws-mcp runtime fetch` answers with the staged runtime (or a status).
+  const offer = (runtime, status = 'installed') => {
+    world.onFetch = () => ({ code: 0, stdout: `${JSON.stringify({ status, channel: 'stable', version: runtime && runtime.version,
+      dir: runtime && runtime.dir, archive_sha256: runtime && runtime.archive, min_shell_api: 1, mcp_protocol: '2025-03-26', error: null })}\n` });
+  };
+  return { fx, world, clock, paths, env, manager, logs, cookies, states, events, stage, offer };
+}
+
+const quarantined = paths => JSON.parse(fs.readFileSync(paths.quarantine, 'utf8'));
+
+test('a first connect stages and starts the bundled daemon and records it as LKG', async (t) => {
+  const { manager, world, cookies, events, paths } = setup(t);
+  const result = await manager.connect();
+  assert.equal(result.version, '0.50.1-dev');
+  assert.equal(result.source, 'bundled');
+  assert.equal(result.url, `http://127.0.0.1:${world.daemon.port}/`);
+  assert.equal(result.origin, `http://127.0.0.1:${world.daemon.port}`);
+  assert.equal(result.refusal, null);
+  assert.equal(result.notice, null);
+  assert.equal(result.cookieSet, true);
+  assert.deepEqual(cookies, [{ url: result.url, name: 'ws_session', value: `cookie-${world.daemon.pid}`, maxAge: 3600 }]);
+  assert.deepEqual(manager.pinned(), { url: result.url, origin: result.origin, version: '0.50.1-dev', source: 'bundled' });
+  assert.deepEqual(events, [['connected', '0.50.1-dev', 'bundled']]);
+  assert.equal(world.starts.length, 1);
+  assert.equal(world.starts[0].input, 'null');
+  const recorded = lkg.load(paths.daemonStages);
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].version, '0.50.1-dev');
+  assert.equal(result.attempted, true);
+  assert.equal(result.launched, recorded[0].stage);
+  const attached = await manager.connect();
+  assert.equal(attached.attempted, false, 'a later attach does not inherit the prior launch');
+  assert.equal(attached.launched, null);
+  assert.ok(fs.existsSync(path.join(paths.daemonStages, recorded[0].stage)));
+});
+
+test('a staged runtime newer than the bundled one is selected at startup; a tie stays bundled', async (t) => {
+  const tie = setup(t);
+  tie.stage('0.50.1-dev');
+  assert.equal((await tie.manager.connect()).source, 'bundled');
+
+  // SemVer: the release outranks the bundled 0.50.1-dev prerelease.
+  const release = setup(t);
+  release.stage('0.50.1');
+  assert.equal((await release.manager.connect()).version, '0.50.1');
+
+  const newer = setup(t);
+  newer.stage('0.51.0');
+  const result = await newer.manager.connect();
+  assert.equal(result.version, '0.51.0');
+  assert.equal(result.source, 'staged');
+});
+
+test('connect attaches to a newer running daemon; replace refuses it (newer-running)', async (t) => {
+  const { manager, world } = setup(t);
+  world.run({ version: '0.52.0' });
+  const attached = await manager.connect('connect');
+  assert.equal(attached.version, '0.52.0');
+  assert.equal(attached.refusal, null);
+  assert.equal(attached.attempted, false);
+  assert.equal(attached.launched, null);
+  assert.equal(world.starts.length, 0);
+  const refused = await manager.connect('replace');
+  assert.equal(refused.refusalCode, 'newer-running');
+  assert.equal(refused.attempted, false);
+  assert.equal(refused.launched, null);
+  assert.equal(refused.keepDocument, true, 'the open document of the same daemon is kept');
+  assert.equal(refused.notice.kind, 'refusal');
+  assert.equal(manager.pinned().version, '0.52.0');
+});
+
+test('connect replaces an older running daemon, handing over its identity', async (t) => {
+  const { manager, world } = setup(t);
+  const old = world.run({ version: '0.49.0' });
+  const result = await manager.connect();
+  assert.equal(result.version, '0.50.1-dev');
+  const identityLine = JSON.parse(world.starts[0].input);
+  assert.deepEqual(Object.keys(identityLine), ['pid', 'port', 'started_at', 'token_sha256', 'version']);
+  assert.equal(identityLine.pid, old.pid);
+});
+
+test('a failed start throws a code and redacted diagnostics', async (t) => {
+  const { manager, world } = setup(t);
+  world.onStart = () => ({ code: 3, stderr: `failed under ${world.home}/x token=${'ab'.repeat(32)}\n` });
+  await assert.rejects(manager.connect(), (error) => {
+    assert.equal(error.code, 'launch-failed');
+    assert.equal(error.payload.exitCode, 3);
+    assert.equal(error.payload.lkg, 'none');
+    assert.equal(error.diagnostics.includes(world.home), false);
+    assert.match(error.diagnostics, /failed under ~\/x token=\[REDACTED\]/);
+    assert.deepEqual(JSON.parse(error.diagnostics), error.payload);
+    return true;
+  });
+  assert.equal(manager.pinned(), null);
+  assert.equal(manager.failure().reason, 'Could not start the dashboard daemon. Retry to reconnect.');
+});
+
+test('python missing and an unusable package carry their codes', async (t) => {
+  const noPython = setup(t, { python: false });
+  await assert.rejects(noPython.manager.connect(), error => error.code === 'python-missing' && error.pythonRequired === true);
+  const broken = setup(t);
+  fs.writeFileSync(path.join(broken.fx.bundled.root, 'rsrc', 'hello', 'hello.md'), 'tampered');
+  await assert.rejects(broken.manager.connect(), error => error.code === 'no-package' && error.payload.variant === 'HashMismatch');
+});
+
+test('a failed bundled start falls back to the LKG stage', async (t) => {
+  const { manager, world } = setup(t);
+  await manager.connect();
+  world.stop();
+  // The bundled package now fails to start; the recorded stage still works.
+  let first = true;
+  world.onStart = (ctx) => {
+    if (first) { first = false; return { code: 1, stderr: 'bundled broke' }; }
+    return world.startPackage(ctx);
+  };
+  const result = await manager.connect();
+  assert.equal(result.source, 'lkg');
+  assert.equal(result.fallback.lkg, 'running');
+  assert.equal(result.notice.kind, 'fallback');
+  assert.match(result.notice.title, /Safe Fallback v0\.50\.1-dev/);
+});
+
+test('auto-fetch: 10 min after start, then 6 h +-10%; a newer runtime becomes pending', async (t) => {
+  const timers = [];
+  const clock = autoClock();
+  // Only the scheduler's own timers (10 min, ~6 h) are held back for the test.
+  const manual = { setTimeout: (fn, ms) => { if (ms === 10 * 60 * 1000 || ms >= 60 * 60 * 1000) { timers.push({ fn, ms }); return timers.length; } return clock.timers.setTimeout(fn, ms); },
+    clearTimeout: id => { if (typeof id === 'number' && id <= timers.length && timers[id - 1]) timers[id - 1].cleared = true; clock.timers.clearTimeout(id); } };
+  const s = setup(t, { clock: { now: clock.now, timers: manual } });
+  await s.manager.connect();
+  const runtime = s.stage('0.51.2');
+  s.offer(runtime);
+  assert.equal(s.manager.startAutoFetch(), true);
+  assert.equal(timers[0].ms, 10 * 60 * 1000);
+  timers[0].fn();
+  // The tick is fire-and-forget: let the event loop run until it re-arms.
+  for (let turn = 0; turn < 2000 && timers.length < 2; turn++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.world.fetches.length, 1);
+  const args = s.world.fetches[0].args;
+  assert.deepEqual(args, ['runtime', 'fetch', '--json', '--channel', 'stable', '--into', s.paths.runtimeUpdates, '--shell-api', '1',
+    '--current-version', '0.50.1-dev', '--mcp-protocol', '2025-03-26']);
+  assert.equal(path.basename(s.world.fetches[0].binary), path.basename(s.fx.bundled.binary));
+  assert.ok(s.world.fetches[0].binary.startsWith(fs.realpathSync(s.paths.daemonStages)), 'the fetch runs the selected stage');
+  assert.equal(timers[1].ms, 6 * 60 * 60 * 1000);
+  assert.deepEqual(s.manager.runtimeUpdateState(), { pending: { version: '0.51.2', current: '0.50.1-dev', channel: 'stable', minorChange: true }, applying: false, error: null });
+  assert.equal(s.states.length, 1);
+  assert.equal(s.world.starts.length, 1, 'a fetch never restarts the daemon');
+  s.manager.stopAutoFetch();
+  assert.equal(timers[1].cleared, true);
+});
+
+test('checkForUpdate: up-to-date, older and patch-only offers', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.offer(null, 'up-to-date');
+  assert.equal((await s.manager.checkForUpdate()).status, 'up-to-date');
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  s.offer(s.stage('0.50.0'), 'present');
+  await s.manager.checkForUpdate();
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  s.offer(s.stage('0.50.4'), 'present');
+  await s.manager.checkForUpdate();
+  assert.equal(s.manager.runtimeUpdateState().pending.minorChange, false);
+  s.manager.dismissPending();
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  assert.equal(s.states.length, 2);
+});
+
+// A manager connected to a staged runtime of `version`.
+async function runningAt(t, version) {
+  const s = setup(t);
+  s.stage(version);
+  assert.equal((await s.manager.connect()).version, version);
+  return s;
+}
+
+test('runtime update offers follow SemVer precedence within one core', async (t) => {
+  const s = await runningAt(t, '0.55.1-canary.1');
+  s.offer(s.stage('0.55.1-canary.2'), 'present');
+  await s.manager.checkForUpdate();
+  assert.deepEqual(s.manager.runtimeUpdateState().pending,
+    { version: '0.55.1-canary.2', current: '0.55.1-canary.1', channel: 'stable', minorChange: false });
+  // The apply verifies the exact prerelease, not just the core.
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.55.1-canary.2');
+  s.offer(s.stage('0.55.1-canary.10'), 'present');
+  await s.manager.checkForUpdate();
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.55.1-canary.10');
+
+  const canary = await runningAt(t, '0.55.1-canary.3');
+  canary.offer(canary.stage('0.55.1'), 'present');
+  await canary.manager.checkForUpdate();
+  assert.equal(canary.manager.runtimeUpdateState().pending.version, '0.55.1');
+
+  const stable = await runningAt(t, '0.55.1');
+  stable.offer(stable.stage('0.55.1-canary.4'), 'present');
+  await stable.manager.checkForUpdate();
+  assert.equal(stable.manager.runtimeUpdateState().pending, null);
+});
+
+test('an apply whose daemon still reports the old prerelease is quarantined', async (t) => {
+  const s = await runningAt(t, '0.55.1-canary.1');
+  const runtime = s.stage('0.55.1-canary.2');
+  s.offer(runtime, 'present');
+  await s.manager.checkForUpdate();
+  const start = s.world.onStart;
+  s.world.onStart = (ctx) => (ctx.args.includes('--replace')
+    ? s.world.startPackage(ctx, { healthVersion: '0.55.1-canary.1' }) : start(ctx));
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /reports version 0\.55\.1-canary\.1/);
+  assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
+});
+
+test('canary channel and the development override', async (t) => {
+  const canary = setup(t, { manager: { channel: 'canary' } });
+  await canary.manager.connect();
+  canary.offer(null, 'up-to-date');
+  await canary.manager.checkForUpdate();
+  assert.equal(canary.world.fetches[0].args[4], 'canary');
+  const dev = setup(t);
+  const devManager = new RuntimeManager({ ...devOptions(dev), env: { ...dev.env, WERKSCHAFT_DAEMON_ROOT: dev.fx.dev.root } });
+  assert.equal(devManager.startAutoFetch(), false);
+  const result = await devManager.connect();
+  assert.equal(result.source, 'development');
+  assert.equal(await devManager.checkForUpdate(), null);
+});
+
+function devOptions(s) {
+  return { paths: s.paths, resourcesDir: s.fx.appRoot, apiVersion: 1, platform: PLATFORM, fetch: s.world.fetch, spawn: s.world.spawn,
+    now: s.clock.now, timers: s.clock.timers, python: async () => true };
+}
+
+test('applyPending: replace onto the pending runtime and verify /health', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.51.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  const answer = await s.manager.applyPending();
+  assert.deepEqual(answer, { ok: true });
+  assert.equal(s.manager.pinned().version, '0.51.0');
+  assert.equal(s.manager.pinned().source, 'staged');
+  assert.ok(s.world.starts[1].args.includes('--replace'));
+  assert.deepEqual(s.manager.runtimeUpdateState(), { pending: null, applying: false, error: null });
+  assert.deepEqual(s.states.map(state => state.applying), [false, true, false]);
+  assert.equal(fs.existsSync(s.paths.quarantine), false);
+  assert.deepEqual(lkg.load(s.paths.daemonStages).map(e => e.version), ['0.51.0', '0.50.1-dev']);
+});
+
+test('applyPending failure: quarantine, keep the incumbent, report the error', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.51.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  s.world.onStart = () => ({ code: 1, stderr: 'the update crashed' });
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /No healthy replacement/);
+  const file = quarantined(s.paths);
+  assert.equal(file.schema_version, 1);
+  assert.deepEqual(file.entries.map(e => [e.dir, e.version]), [[runtime.name, '0.51.0']]);
+  assert.match(file.entries[0].at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.equal(s.manager.pinned().version, '0.50.1-dev');
+  const state = s.manager.runtimeUpdateState();
+  assert.equal(state.pending, null);
+  assert.equal(state.applying, false);
+  assert.match(state.error, /No healthy replacement/);
+  // The quarantined runtime is never selected again.
+  s.world.stop();
+  s.world.onStart = ctx => s.world.startPackage(ctx);
+  assert.equal((await s.manager.connect()).version, '0.50.1-dev');
+});
+
+test('applyPending health mismatch: an unanswering replacement rolls back to LKG', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.51.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  // The new runtime starts something that is not the dashboard service.
+  s.world.onStart = ctx => s.world.startPackage(ctx, { service: 'impostor' });
+  let calls = 0;
+  const original = s.world.onStart;
+  s.world.onStart = (ctx) => (++calls === 1 ? original(ctx) : s.world.startPackage(ctx));
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /No healthy daemon was found after replacement/);
+  assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
+  assert.equal(s.manager.pinned().version, '0.50.1-dev');
+  assert.equal(s.manager.pinned().source, 'lkg');
+  const lastStart = s.world.starts[s.world.starts.length - 1];
+  assert.ok(lastStart.env.WS_MCP_RUNTIME_DIR.startsWith(fs.realpathSync(s.paths.daemonStages)));
+});
+
+test('applyPending quarantines and rolls back a launch lost during the final identity check', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.51.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  let interrupted = false;
+  s.manager.fetch = async (url, options) => {
+    const response = await s.world.fetch(url, options);
+    // Cookie refresh follows settle but precedes _finish's identity recheck.
+    if (!interrupted && new URL(url).pathname === '/auth/cookie' && s.world.daemon.version === runtime.version) {
+      interrupted = true;
+      s.world.stop();
+    }
+    return response;
+  };
+  const starts = s.world.starts.length;
+  const answer = await s.manager.applyPending();
+  assert.equal(interrupted, true);
+  assert.deepEqual(answer, { ok: false, error: 'Dashboard changed during connection' });
+  assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  assert.equal(s.manager.runtimeUpdateState().applying, false);
+  assert.equal(s.manager.runtimeUpdateState().error, answer.error);
+  assert.equal(s.world.starts.length, starts + 2, 'replacement and rollback both launch');
+  assert.equal(s.manager.pinned().version, '0.50.1-dev');
+  assert.equal(s.manager.pinned().source, 'lkg');
+});
+
+test('an attach lost during the final identity check carries no launch provenance', async (t) => {
+  const s = setup(t);
+  s.world.run({ version: '0.52.0' });
+  s.manager.fetch = async (url, options) => {
+    const response = await s.world.fetch(url, options);
+    if (new URL(url).pathname === '/auth/cookie') s.world.stop();
+    return response;
+  };
+  await assert.rejects(s.manager.connect(), error => {
+    assert.equal(error.code, 'changed');
+    assert.equal(error.message, 'Dashboard changed during connection');
+    assert.equal(error.attempted, false);
+    assert.equal(error.launched, null);
+    return true;
+  });
+  assert.equal(s.world.starts.length, 0);
+});
+
+test('applyPending version mismatch in /health is quarantined', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.51.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  s.world.onStart = ctx => s.world.startPackage(ctx, { version: '0.51.7' });
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /reports version 0\.51\.7/);
+  assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
+});
+
+test('a refusal before staging keeps the update pending and quarantines nothing', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.offer(s.stage('0.51.0'));
+  await s.manager.checkForUpdate();
+  s.world.run({ version: '0.53.0' }); // another client moved the daemon ahead
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /newer than this app/);
+  assert.equal(fs.existsSync(s.paths.quarantine), false);
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.51.0');
+});
+
+test('two consecutive quarantines stop auto-fetch until the shell restarts', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  assert.equal(QUARANTINE_CAP, 2);
+  s.world.onStart = (ctx) => (ctx.args.includes('--replace') ? { code: 1 } : s.world.startPackage(ctx));
+  for (const version of ['0.51.0', '0.51.1']) {
+    s.offer(s.stage(version));
+    await s.manager.checkForUpdate();
+    assert.equal(s.manager.runtimeUpdateState().pending.version, version);
+    assert.equal((await s.manager.applyPending()).ok, false);
+  }
+  assert.equal(quarantined(s.paths).entries.length, 2);
+  assert.equal(s.manager.startAutoFetch(), false);
+  s.offer(s.stage('0.51.5'));
+  assert.equal(await s.manager.checkForUpdate(), null);
+  assert.ok(s.logs.some(line => /paused until Werkschaft restarts/.test(line)));
+  // A new shell (a new manager) reads the quarantine but starts fetching again.
+  const again = new RuntimeManager({ ...devOptions(s), env: s.env });
+  assert.equal(again.startAutoFetch(), true);
+  again.stopAutoFetch();
+  assert.equal(again.quarantine().length, 2);
+});
+
+test('a successful apply resets the quarantine streak', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.world.onStart = (ctx) => (ctx.env.WS_MCP_RUNTIME_DIR && /0\.51\.0/.test(fs.readFileSync(path.join(ctx.env.WS_MCP_RUNTIME_DIR, 'runtime.json'), 'utf8'))
+    ? { code: 1 } : s.world.startPackage(ctx));
+  s.offer(s.stage('0.51.0'));
+  await s.manager.checkForUpdate();
+  assert.equal((await s.manager.applyPending()).ok, false);
+  s.offer(s.stage('0.51.1'));
+  await s.manager.checkForUpdate();
+  assert.equal((await s.manager.applyPending()).ok, true);
+  s.offer(s.stage('0.51.2'));
+  await s.manager.checkForUpdate();
+  s.world.onStart = () => ({ code: 1 });
+  assert.equal((await s.manager.applyPending()).ok, false);
+  assert.equal(s.manager.startAutoFetch(), true, 'one failure after a success does not hit the cap');
+  s.manager.stopAutoFetch();
+});
+
+test('runtime-updates are pruned after a connect, a fetch and an apply, never during a fetch', async (t) => {
+  const s = setup(t);
+  const bundledBinary = fs.readFileSync(path.join(s.fx.bundled.root, BINARY), 'utf8');
+  const lkgSource = s.stage('0.48.0', { binaryText: bundledBinary }); // the bundled (LKG, running) binary
+  const old = s.stage('0.49.0'), mid = s.stage('0.49.1'), top = s.stage('0.49.2');
+  const partial = path.join(s.paths.runtimeUpdates, '0.47.0-0123456789abcdef.partial');
+  fs.mkdirSync(partial);
+  const past = (s.clock.now() - 2 * 3600 * 1000) / 1000;
+  fs.utimesSync(partial, past, past);
+  fs.writeFileSync(path.join(s.paths.runtimeUpdates, '.runtime-fetch.lock'), '');
+  fs.writeFileSync(s.paths.quarantine, JSON.stringify({ schema_version: 1, entries: [] }));
+  const left = () => fs.readdirSync(s.paths.runtimeUpdates).sort();
+  await s.manager.connect();
+  await s.manager._pruning;
+  assert.deepEqual(left(), ['.runtime-fetch.lock', lkgSource.name, mid.name, top.name, 'quarantine.json'].sort());
+  assert.ok(s.logs.includes(`Pruned runtime updates: 0.47.0-0123456789abcdef.partial, ${old.name}`), s.logs.join('\n'));
+  const next = s.stage('0.51.0');
+  let during;
+  s.world.onFetch = () => {
+    during = s.manager.pruneRuntimeUpdates();
+    return { code: 0, stdout: `${JSON.stringify({ status: 'installed', channel: 'stable', version: next.version, dir: next.dir,
+      archive_sha256: next.archive, min_shell_api: 1, mcp_protocol: '2025-03-26', error: null })}\n` };
+  };
+  await s.manager.checkForUpdate();
+  assert.equal(during, null, 'no prune while the fetch child runs');
+  await s.manager._pruning;
+  assert.deepEqual(left(), ['.runtime-fetch.lock', lkgSource.name, next.name, top.name, 'quarantine.json'].sort());
+  assert.equal((await s.manager.applyPending()).ok, true);
+  await s.manager._pruning;
+  assert.ok(fs.existsSync(next.dir), 'the launched origin stays');
+  assert.equal(fs.existsSync(path.join(s.paths.runtimeUpdates, '.runtime-fetch.lock')), true);
+});
+
+test('loginLink drops a consumed login parameter and keeps the path', async (t) => {
+  const s = setup(t);
+  assert.equal(await s.manager.loginLink(), null);
+  const pin = await s.manager.connect();
+  const link = await s.manager.loginLink(`${pin.origin}/s/host0/?login=old&tab=2#x`);
+  const url = new URL(link);
+  assert.equal(url.pathname, '/s/host0/');
+  assert.equal(url.searchParams.get('tab'), '2');
+  assert.deepEqual(url.searchParams.getAll('login'), ['once']);
+  const foreign = new URL(await s.manager.loginLink('https://example.com/a'));
+  assert.equal(foreign.pathname, '/');
+});
+
+test('redeemDrag and runningSessions use the pinned daemon', async (t) => {
+  const s = setup(t);
+  await assert.rejects(s.manager.redeemDrag('good'), /refused the drag ticket/);
+  await s.manager.connect();
+  assert.deepEqual(await s.manager.redeemDrag('good'), ['/tmp/dragged.txt']);
+  await assert.rejects(s.manager.redeemDrag('bad'), /refused the drag ticket/);
+  assert.equal(await s.manager.runningSessions(), 2);
+});
+
+test('fullStop: stopped and exited, incomplete, not connected', async (t) => {
+  const s = setup(t);
+  assert.equal((await s.manager.fullStop()).kind, 'not-connected');
+  await s.manager.connect();
+  s.world.shutdown = () => ({ status: 409, body: { remaining: ['a'] } });
+  const incomplete = await s.manager.fullStop();
+  assert.equal(incomplete.kind, 'incomplete');
+  assert.match(incomplete.message, /1 session or job could not be stopped/);
+  s.world.shutdown = null;
+  const stopped = await s.manager.fullStop();
+  assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.equal(s.manager.pinned(), null);
+});
+
+test('the watch reports a pinned daemon that stopped answering', async (t) => {
+  const timers = [];
+  const clock = autoClock();
+  const wrapped = { setTimeout: (fn, ms) => { if (ms === 8000) { timers.push(fn); return -timers.length; } return clock.timers.setTimeout(fn, ms); },
+    clearTimeout: id => clock.timers.clearTimeout(id) };
+  const s = setup(t, { clock: { now: clock.now, timers: wrapped } });
+  await s.manager.connect();
+  s.manager.startWatch();
+  await timers[0]();
+  assert.equal(s.events.some(e => e[0] === 'lost'), false);
+  s.world.stop();
+  await timers[1]();
+  assert.deepEqual(s.events[s.events.length - 1], ['lost', 'Dashboard stopped responding']);
+  assert.equal(s.manager.pinned(), null);
+  s.manager.stopWatch();
+});
+
+test('recover is bounded to two automatic recoveries per 30 s', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  await s.manager.recover();
+  await s.manager.recover();
+  await assert.rejects(s.manager.recover(), error => error.code === 'lost');
+  s.clock.advance(30 * 1000);
+  assert.equal((await s.manager.recover()).version, '0.50.1-dev');
+});

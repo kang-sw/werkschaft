@@ -1,0 +1,271 @@
+'use strict';
+// close.rs tests ported to electron/close.cjs, plus the exit flows the Rust
+// side drove through the tray and window events.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  EXIT, TITLE, STOPPING_TITLE, CLOSE_MESSAGE, NOT_CONNECTED, STOPPED_BUT_RUNNING, DRAFT_DEADLINE_MS, DRAFT_POLL_MS,
+  SUCCESSOR_DELAY_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady,
+  defaultIsLocalUrl, createExitController,
+} = require('../electron/close.cjs');
+const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive } = require('./e1-fakes.cjs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const ORIGIN = 'http://127.0.0.1:39417';
+const PIN = { url: ORIGIN + '/', origin: ORIGIN, version: '0.55.0', source: 'bundled' };
+const isStart = (script) => script.includes('wsNativeCloseReady');
+const isRelease = (script) => script.includes('wasInert;');
+
+// A dashboard window whose page answers the draft check with `start`
+// (1 ready, -1 refused, 0 pending) and then the polls in order.
+function dashboard(start = 1, polls = []) {
+  const contents = new FakeWebContents(ORIGIN + '/s/abc');
+  contents.evaluate = async (script) => {
+    if (isStart(script)) return start;
+    if (isRelease(script)) return undefined;
+    return polls.length ? polls.shift() : 0;
+  };
+  return new FakeWindow(contents);
+}
+const released = (window) => window.webContents.scripts.filter(isRelease).length;
+
+function controller({ windows = [dashboard()], responses = [], runtime = {}, pin = PIN, ...rest } = {}) {
+  const clock = new FakeClock();
+  const dialog = fakeDialog(responses);
+  const quits = [];
+  const rm = { pinned: () => pin, ...runtime };
+  const exit = createExitController({
+    dialog, getWindows: () => windows, getMainWindow: () => windows[0], runtime: rm,
+    timers: clock, now: clock.now, quit: () => quits.push('quit'), isLocalUrl: () => false, ...rest,
+  });
+  return { exit, clock, dialog, quits, windows, run: (promise) => drive(promise, clock) };
+}
+
+test('full quit asks only when something would be lost', () => {
+  assert.equal(fullQuitQuestion(0, true), null);
+  const one = fullQuitQuestion(1, true);
+  assert.ok(one.startsWith('1 running session or job (') && one.includes('exec job') && !one.includes('changes'));
+  assert.ok(fullQuitQuestion(3, true).startsWith('3 running sessions and jobs (agent sessions, subagents, terminals, and exec jobs)'));
+  assert.ok(fullQuitQuestion(null, true).includes('could not be counted'));
+  assert.ok(fullQuitQuestion(-1, true).includes('could not be counted'));
+  assert.equal(fullQuitQuestion(0, false), 'Some changes may not be saved.');
+  const both = fullQuitQuestion(2, false);
+  assert.ok(both.startsWith('2 running sessions and jobs') && both.endsWith('Some changes may not be saved.'));
+});
+
+test('an incomplete full stop never exits and says what happened', () => {
+  for (const [outcome, expected] of [
+    [{ kind: 'incomplete', remaining: 2 }, '2 sessions or jobs could not be stopped'],
+    [{ kind: 'incomplete', remaining: 1 }, '1 session or job could not be stopped'],
+    [{ kind: 'unsupported' }, 'older than this app'],
+    [{ kind: 'unauthorized' }, "refused this app's credential"],
+    [{ kind: 'already-stopping' }, 'already stopping'],
+    [{ kind: 'unknown' }, 'could not confirm'],
+    [{ kind: 'stopped' }, 'did not exit'],
+  ]) {
+    const report = fullStopReport(outcome);
+    assert.equal(report.exits, false);
+    assert.ok(report.message.includes(expected), report.message);
+  }
+  const thrown = fullStopReport(null, 'Dashboard changed before authenticated request; retry');
+  assert.ok(thrown.message.includes('Nothing was stopped: Dashboard changed'));
+  for (const outcome of [{ kind: 'unsupported' }, { kind: 'unauthorized' }]) assert.ok(fullStopReport(outcome).message.includes('Nothing was stopped'));
+});
+
+test('outcomes normalize from the shapes a runtime may answer', () => {
+  assert.deepEqual(normalizeOutcome(true), { kind: 'stopped' });
+  assert.deepEqual(normalizeOutcome('incomplete'), { kind: 'incomplete' });
+  assert.deepEqual(normalizeOutcome({ kind: 'incomplete', remaining: 3 }), { kind: 'incomplete', remaining: 3 });
+  assert.equal(normalizeOutcome({ outcome: 'stopped', exited: true }).kind, 'stopped');
+  assert.deepEqual(normalizeOutcome(undefined), { kind: 'unknown' });
+});
+
+test('every window is asked even after one is not ready', async () => {
+  const asked = [];
+  assert.equal(await every([1, 2, 3], async (w) => { asked.push(w); return w !== 1; }), false);
+  assert.deepEqual(asked, [1, 2, 3]);
+  assert.equal(await every([1, 2], () => true), true);
+  assert.equal(await every([], () => false), true);
+  assert.equal(await every([1], () => { throw new Error('x'); }), false);
+  assert.equal(await every([1], () => 'yes'), false, 'only true counts');
+});
+
+test('a successor background is reported, not hidden', () => {
+  assert.ok(successorMessage('0.50.9').includes('new, empty background (version 0.50.9)'));
+  assert.ok(successorMessage('').endsWith('new, empty background.'));
+});
+
+test('the draft check polls until the page answers, within the deadline', async () => {
+  const clock = new FakeClock();
+  const opts = { timers: clock, now: clock.now };
+  assert.equal(await drive(draftReady(dashboard(1), ORIGIN, opts), clock), true);
+  assert.equal(await drive(draftReady(dashboard(-1), ORIGIN, opts), clock), false);
+  const slow = dashboard(0, [0, 0, 1]);
+  const start = clock.time;
+  assert.equal(await drive(draftReady(slow, ORIGIN, opts), clock), true);
+  assert.equal(clock.time - start, 3 * DRAFT_POLL_MS);
+  assert.ok(slow.webContents.scripts[0].includes(JSON.stringify(ORIGIN)), 'the origin is checked in the page');
+  const never = dashboard(0, []);
+  const begun = clock.time;
+  assert.equal(await drive(draftReady(never, ORIGIN, opts), clock), false);
+  assert.ok(clock.time - begun >= DRAFT_DEADLINE_MS && clock.time - begun < DRAFT_DEADLINE_MS + 2 * DRAFT_POLL_MS);
+  // A renderer that never answers at all times out too.
+  const hung = dashboard();
+  hung.webContents.evaluate = () => new Promise(() => {});
+  assert.equal(await drive(draftReady(hung, ORIGIN, opts), clock), false);
+  const thrown = dashboard();
+  thrown.webContents.evaluate = async () => { throw new Error('gone'); };
+  assert.equal(await drive(draftReady(thrown, ORIGIN, opts), clock), false);
+  assert.equal(await draftReady(null, ORIGIN, opts), false);
+  assert.equal(await draftReady(dashboard(), '', opts), false);
+});
+
+test('close with saved drafts exits without asking', async () => {
+  const c = controller({ windows: [dashboard(1), dashboard(1)] });
+  assert.equal(await c.run(c.exit.exit(EXIT.CLOSE)), true);
+  assert.deepEqual(c.quits, ['quit']);
+  assert.equal(c.dialog.shown.length, 0);
+  assert.equal(c.exit.isClosing(), true);
+});
+
+test('close with an unsaved draft asks; only the Close button proceeds', async () => {
+  const windows = [dashboard(1), dashboard(-1)];
+  const c = controller({ windows, responses: [0, new Error('no dialog'), 1] });
+  assert.equal(await c.run(c.exit.exit()), false);
+  const asked = c.dialog.shown[0];
+  assert.deepEqual([asked.message, asked.buttons, asked.defaultId, asked.cancelId], [CLOSE_MESSAGE, ['Stay', 'Close'], 0, 0]);
+  assert.equal(c.quits.length, 0);
+  assert.deepEqual(windows.map(released), [1, 1], 'every document is released');
+  assert.equal(c.exit.isClosing(), false);
+  assert.ok(windows[0].calls.some(([name]) => name === 'show'), 'the dialog has a visible parent');
+  assert.equal(await c.run(c.exit.exit()), false, 'a failed dialog stays');
+  assert.equal(await c.run(c.exit.exit()), true);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+test('a second exit while one runs is ignored', async () => {
+  const c = controller({ windows: [dashboard(-1)], responses: [1] });
+  const first = c.exit.exit();
+  assert.equal(await c.exit.exit(EXIT.FULL_QUIT), false);
+  assert.equal(await c.run(first), true);
+});
+
+test('a bundled local page counts as saved; another origin does not', async () => {
+  const local = new FakeWindow(new FakeWebContents('file:///app/ui/index.html'));
+  const c = controller({ windows: [local], isLocalUrl: (url) => url.startsWith('file:') });
+  assert.equal(await c.run(c.exit.exit()), true);
+  const foreign = new FakeWindow(new FakeWebContents('https://example.com/'));
+  const d = controller({ windows: [foreign], responses: [0] });
+  assert.equal(await d.run(d.exit.exit()), false);
+  assert.equal(d.dialog.shown.length, 1);
+  assert.ok(defaultIsLocalUrl(pathToFileURL(path.join(__dirname, '..', 'ui', 'index.html')).href));
+  assert.ok(!defaultIsLocalUrl(pathToFileURL(path.join(__dirname, '..', 'ui-other', 'x.html')).href));
+  assert.ok(!defaultIsLocalUrl('http://127.0.0.1/ui/index.html'));
+});
+
+test('a full quit without a connection stops nothing and says so', async () => {
+  let stops = 0;
+  const c = controller({ pin: null, runtime: { fullStop: async () => { stops++; return { kind: 'stopped' }; } } });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(stops, 0);
+  assert.equal(c.dialog.shown[0].message, NOT_CONNECTED);
+});
+
+test('a full quit with nothing to lose stops, waits for the exit and quits', async () => {
+  const calls = [];
+  const runtime = {
+    runningSessions: async () => 0,
+    fullStop: async () => { calls.push('fullStop'); return { kind: 'stopped' }; },
+    waitStopped: async (ms) => { calls.push(['waitStopped', ms]); return true; },
+    successor: async () => { calls.push('successor'); return null; },
+  };
+  const c = controller({ runtime });
+  const begun = c.clock.time;
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(c.dialog.shown.length, 0);
+  assert.deepEqual(calls, ['fullStop', ['waitStopped', 20000], 'successor']);
+  assert.ok(c.clock.time - begun >= SUCCESSOR_DELAY_MS);
+  assert.deepEqual(c.windows[0].calls.filter(([n]) => n === 'setTitle'), [['setTitle', STOPPING_TITLE]]);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+test('a full quit with running sessions asks first; Cancel stops nothing', async () => {
+  let stops = 0;
+  const runtime = { runningSessions: async () => 2, fullStop: async () => { stops++; return { kind: 'stopped', exited: true, successor: null }; } };
+  const c = controller({ runtime, responses: [0, 1] });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['Cancel', 'Stop and Quit']);
+  assert.ok(c.dialog.shown[0].message.startsWith('2 running sessions'));
+  assert.equal(stops, 0);
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(stops, 1);
+  // An unreadable count asks too.
+  const d = controller({ runtime: { runningSessions: async () => { throw new Error('x'); }, fullStop: async () => true }, responses: [0] });
+  assert.equal(await d.run(d.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.ok(d.dialog.shown[0].message.includes('could not be counted'));
+});
+
+test('a full stop that does not complete keeps the app and restores the title', async () => {
+  for (const [fullStop, expected] of [
+    [async () => ({ kind: 'incomplete', remaining: 2 }), '2 sessions or jobs could not be stopped'],
+    [async () => { throw new Error('Dashboard changed before authenticated request; retry.'); }, 'Nothing was stopped: Dashboard changed before authenticated request; retry.'],
+    [async () => ({ kind: 'stopped', exited: false }), STOPPED_BUT_RUNNING],
+  ]) {
+    const c = controller({ runtime: { runningSessions: async () => 0, fullStop } });
+    assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+    assert.ok(c.dialog.shown.at(-1).message.includes(expected), c.dialog.shown.at(-1).message);
+    assert.deepEqual(c.windows[0].calls.filter(([n]) => n === 'setTitle').map(([, t]) => t), [STOPPING_TITLE, TITLE]);
+    assert.equal(c.quits.length, 0);
+    assert.equal(c.exit.isClosing(), false);
+  }
+  const d = controller({ runtime: { runningSessions: async () => 0, fullStop: async () => ({ kind: 'stopped' }), waitStopped: async () => false } });
+  assert.equal(await d.run(d.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(d.dialog.shown[0].message, STOPPED_BUT_RUNNING);
+});
+
+test('a successor background is reported and the app still quits', async () => {
+  const runtime = { runningSessions: async () => 0, fullStop: async () => ({ kind: 'stopped', exited: true }), successor: async () => ({ version: '0.50.9' }) };
+  const titles = [];
+  const c = controller({ runtime, setTitle: (t) => titles.push(t) });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(c.dialog.shown[0].type, 'info');
+  assert.ok(c.dialog.shown[0].message.includes('(version 0.50.9)'));
+  assert.deepEqual(titles, [STOPPING_TITLE], 'the setTitle hook replaces window.setTitle');
+});
+
+test('a user quit becomes Close; the app\'s own exit proceeds', async () => {
+  const c = controller({ windows: [dashboard(-1)], responses: [0] });
+  const event = { prevented: 0, preventDefault() { this.prevented++; } };
+  c.exit.onBeforeQuit(event);
+  assert.equal(event.prevented, 1);
+  assert.equal(c.exit.isClosing(), true);
+  await c.run(new Promise((resolve) => { const check = () => (c.exit.isClosing() ? setImmediate(check) : resolve()); check(); }));
+  assert.equal(c.dialog.shown[0].message, CLOSE_MESSAGE);
+  c.exit.allowQuit();
+  c.exit.onBeforeQuit(event);
+  assert.equal(event.prevented, 1);
+  // Without a quit hook the app exits directly.
+  const exits = [];
+  const d = createExitController({ app: { exit: (code) => exits.push(code) }, dialog: fakeDialog(), getWindows: () => [], runtime: { pinned: () => PIN } });
+  assert.equal(await d.exit(EXIT.CLOSE), true);
+  assert.deepEqual(exits, [0]);
+});
+
+test('the updater\'s draft hooks ask the page or every window and release on refusal', async () => {
+  const ready = controller({ windows: [dashboard(1)] });
+  assert.equal(await ready.run(ready.exit.draftReady({ requester: 'page' })), true);
+  assert.equal(released(ready.windows[0]), 0);
+  const refused = controller({ windows: [dashboard(-1), dashboard(1)] });
+  assert.equal(await refused.run(refused.exit.draftReady({ requester: 'page' })), false);
+  assert.deepEqual(refused.windows.map(released), [1, 0]);
+  assert.equal(await refused.run(refused.exit.draftReady({ requester: 'menu' })), false);
+  assert.deepEqual(refused.windows.map(released), [2, 1]);
+  refused.exit.releaseDrafts({ requester: 'page' });
+  assert.deepEqual(refused.windows.map(released), [3, 1]);
+  refused.exit.releaseDrafts({ requester: 'menu' });
+  assert.deepEqual(refused.windows.map(released), [4, 2]);
+  const unpinned = controller({ windows: [dashboard(-1)], pin: null });
+  assert.equal(await unpinned.run(unpinned.exit.draftReady({ requester: 'menu' })), true);
+  assert.equal(await unpinned.run(unpinned.exit.draftReady({ requester: 'page' })), false);
+});

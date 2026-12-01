@@ -15,11 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to embed in ws-mcp binaries, for example 0.54.2-dev"
+        description: "Version to embed in ws-mcp binaries; empty uses the checkout wsflow version with -dev"
         required: false
-        default: "0.54.2-dev"
+        default: ""
       tauri_dry_run:
-        description: "Build signed Tauri desktop artifacts without publishing; supply a stable or canary version"
+        description: "Build signed Electron desktop artifacts without publishing; supply a stable or canary version"
         type: boolean
         required: false
         default: false
@@ -64,7 +64,7 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Select the Tauri build version
+      - name: Select the Electron build version
         id: route
         env:
           TAURI_DRY_RUN: ${{ inputs.tauri_dry_run }}
@@ -124,16 +124,20 @@ jobs:
       - name: Generate embedded workflow packages
         run: python3 scripts/generate-package-assets.py
 
+      # Every build embeds the runtime update public key (the updater key pair's
+      # public half, the evaluation one for dry runs) that verifies the
+      # ws-mcp-runtime.json werkschaft-tauri-build.yml signs.
       - name: Build release assets
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
+          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             scripts/build-release-assets.sh "$DISPATCH_VERSION"
           elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
             scripts/build-release-assets.sh "${GITHUB_REF_NAME}"
           else
-            scripts/build-release-assets.sh 0.54.2-dev
+            scripts/build-release-assets.sh
           fi
 
       - name: Verify release asset checksums
@@ -149,12 +153,12 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub release assets
-        # The Tauri publisher handles exact stable tags and includes the native assets.
+        # The Electron publisher handles exact stable tags and includes the native assets.
         if: startsWith(github.ref, 'refs/tags/') && !inputs.tauri_dry_run && (steps.route.outputs.tauri_version == '' || contains(steps.route.outputs.tauri_version, '-canary.'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Automated ws-mcp release assets for ${GITHUB_REF_NAME}."
+          notes="Automated ws-mcp release assets for ${GITHUB_REF_NAME}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
           release_flags=()
           if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$ ]]; then
             release_flags=(--prerelease --latest=false)
@@ -192,6 +196,7 @@ jobs:
         shell: pwsh
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
+          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
           $ErrorActionPreference = "Stop"
           if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:DISPATCH_VERSION)) {
@@ -199,7 +204,7 @@ jobs:
           } elseif ($env:GITHUB_REF -like "refs/tags/*") {
             $buildVersion = $env:GITHUB_REF_NAME -replace '^v', ''
           } else {
-            $buildVersion = "0.54.2-dev"
+            $buildVersion = (Get-Content ../agents-plugin-wsflow/runtime.json -Raw | ConvertFrom-Json).plugin_version + "-dev"
           }
           if ($buildVersion -notmatch '^[0-9A-Za-z._+-]+$') {
             throw "Invalid build version: $buildVersion"
@@ -213,7 +218,12 @@ jobs:
           if (-not (Test-Path internal/wsdashboard/assets/generated/companion-stage-window.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-stage-window.mjs).Length -eq 0) { throw "frontend build produced no companion-stage-window.mjs" }
           python scripts/generate-package-assets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build -trimpath -ldflags "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit" -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
+          $ldflags = "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit"
+          if ($env:WS_RUNTIME_DEFAULT_PUBKEY) {
+            if ($env:WS_RUNTIME_DEFAULT_PUBKEY -notmatch '^[A-Za-z0-9+/=]+$') { throw "WS_RUNTIME_DEFAULT_PUBKEY must be a base64 minisign public key" }
+            $ldflags += " -X github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey=$($env:WS_RUNTIME_DEFAULT_PUBKEY)"
+          }
+          go build -trimpath -ldflags $ldflags -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/write-runtime-metadata.py dist/ws-mcp-windows-amd64.exe --version "$buildVersion" --source-commit "$sourceCommit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -227,7 +237,7 @@ jobs:
           & $exe smoke --root $root
 
   tauri-desktop:
-    name: Tauri desktop
+    name: Electron desktop
     needs: build
     if: needs.build.outputs.tauri_version != ''
     uses: ./.github/workflows/werkschaft-tauri-build.yml

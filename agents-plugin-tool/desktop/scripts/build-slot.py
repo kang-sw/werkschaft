@@ -54,6 +54,8 @@ def main():
     parser.add_argument("--allocated", action="store_true", required=True,
                         help="Run only after the coordinating lead grants the actual slot")
     parser.parse_args()
+    if not hasattr(os, "killpg"):
+        parser.error("This runner requires POSIX process groups; on Windows run npm test and npm run build:package directly")
     root = Path(__file__).resolve().parents[1]
     log_dir = Path(tempfile.mkdtemp(prefix="werkschaft-build-slot-"))
     started = time.monotonic()
@@ -61,24 +63,10 @@ def main():
     work_deadline = started + 1485
     final_deadline = started + 1500
     env = os.environ.copy()
-    env.update({
-        "PATH": str(Path.home() / ".cargo/bin") + ":" + env.get("PATH", ""),
-        "RUSTUP_TOOLCHAIN": "stable-aarch64-apple-darwin",
-        "RUSTUP_AUTO_INSTALL": "0",
-        "CARGO_TARGET_DIR": str(root / "target"),
-        "CARGO_BUILD_JOBS": "2",
-        "CARGO_INCREMENTAL": "0",
-        "CARGO_PROFILE_DEV_DEBUG": "1",
-        "CARGO_PROFILE_TEST_DEBUG": "1",
-        "CI": "true",
-    })
-    for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
-        env.pop(key, None)
+    env["CI"] = "true"
     steps = [
-        ("unit-tests", [str(Path.home() / ".cargo/bin/cargo"), "test", "--frozen",
-                        "--features", "custom-protocol", "-j", "2", "--", "--test-threads=1"]),
-        ("debug-app", [str(root / "node_modules/.bin/tauri"), "build", "--debug",
-                       "--bundles", "app", "--ci", "--no-sign", "--", "--frozen", "-j", "2"]),
+        ("unit-tests", ["npm", "test"]),
+        ("debug-app", ["npm", "run", "build:package"]),
     ]
     records = []
     groups = OwnedGroups()
@@ -150,7 +138,8 @@ def main():
             "cwd": str(root), "records": records, "owned_groups": groups.ids,
             "retired_groups": groups.retired, "lingering_groups": lingering, "exit": result,
             "elapsed_seconds": round(time.monotonic() - started, 2),
-            "artifact": str(root / "target/debug/bundle/macos/Werkschaft.app"),
+            "artifact": str(root / ("target/electron-darwin-arm64/Werkschaft.app"
+                                    if sys.platform == "darwin" else "target/electron-win32-x64/win-unpacked")),
         }
         (log_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         print(json.dumps(summary, indent=2), flush=True)

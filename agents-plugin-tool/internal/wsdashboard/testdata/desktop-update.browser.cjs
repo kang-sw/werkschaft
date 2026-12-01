@@ -12,7 +12,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
 const shots = process.env.SHOTS || '';
 const tauriShots = process.env.TAURI_SHOTS || '';
-const tauriBridge = fs.readFileSync(path.resolve(__dirname, '../../../desktop/src/update-bridge.js'), 'utf8');
+const tauriBridge = fs.readFileSync(path.resolve(__dirname, 'tauri-0.54/update-bridge.js'), 'utf8');
 
 // The stub mirrors an older shell's dashboard-preload.js: check/download/
 // skip/restart and onStatus only.

@@ -1,0 +1,100 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const identity = require('../electron/identity.cjs');
+
+test('identity constants match the Tauri shell', () => {
+  assert.equal(identity.PRODUCT_NAME, 'Werkschaft');
+  assert.equal(identity.APP_ID, 'dev.werkschaft.desktop');
+  assert.equal(identity.AUMID, identity.APP_ID);
+  assert.equal(identity.MAC_BUNDLE, 'Werkschaft.app');
+  assert.equal(identity.WINDOWS_EXE, 'werkschaft-desktop.exe');
+  assert.equal(identity.SHELL_API_VERSION, 1);
+});
+
+test('macOS user data is Application Support/<app id>', () => {
+  assert.equal(identity.userDataDir({ platform: 'darwin', env: { HOME: '/Users/a' } }),
+    '/Users/a/Library/Application Support/dev.werkschaft.desktop');
+  assert.equal(identity.userDataDir({ platform: 'darwin', env: {}, homedir: '/Users/b' }),
+    '/Users/b/Library/Application Support/dev.werkschaft.desktop');
+  assert.throws(() => identity.userDataDir({ platform: 'darwin', env: {} }));
+});
+
+test('Windows user data is %LOCALAPPDATA%, never Roaming %APPDATA%', () => {
+  const env = { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', APPDATA: 'C:\\Users\\a\\AppData\\Roaming', USERPROFILE: 'C:\\Users\\a' };
+  assert.equal(identity.userDataDir({ platform: 'win32', env }), 'C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop');
+  assert.equal(identity.userDataDir({ platform: 'win32', env: { APPDATA: env.APPDATA, USERPROFILE: env.USERPROFILE } }),
+    'C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop');
+  assert.throws(() => identity.userDataDir({ platform: 'win32', env: { APPDATA: env.APPDATA } }));
+});
+
+test('paths: sessionData, runtime updates, quarantine and stages', () => {
+  const mac = identity.paths('/Users/a/Library/Application Support/dev.werkschaft.desktop');
+  assert.equal(mac.sessionData, '/Users/a/Library/Application Support/dev.werkschaft.desktop/electron');
+  assert.equal(mac.runtimeUpdates, '/Users/a/Library/Application Support/dev.werkschaft.desktop/runtime-updates');
+  assert.equal(mac.quarantine, '/Users/a/Library/Application Support/dev.werkschaft.desktop/runtime-updates/quarantine.json');
+  assert.equal(mac.daemonStages, '/Users/a/Library/Application Support/dev.werkschaft.desktop/daemon-stages');
+  const win = identity.paths('C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop');
+  assert.equal(win.sessionData, 'C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop\\electron');
+  assert.equal(win.quarantine, 'C:\\Users\\a\\AppData\\Local\\dev.werkschaft.desktop\\runtime-updates\\quarantine.json');
+  assert.ok(Object.isFrozen(win));
+});
+
+test('applyAppIdentity sets name, userData, sessionData and the AUMID', () => {
+  const calls = [];
+  const app = {
+    setName: name => calls.push(['name', name]),
+    setPath: (key, value) => calls.push([key, value]),
+    setAppUserModelId: id => calls.push(['aumid', id]),
+  };
+  const resolved = identity.applyAppIdentity(app, { platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' } });
+  assert.deepEqual(calls, [
+    ['name', 'Werkschaft'], ['userData', 'C:\\L\\dev.werkschaft.desktop'],
+    ['sessionData', 'C:\\L\\dev.werkschaft.desktop\\electron'], ['aumid', 'dev.werkschaft.desktop'],
+  ]);
+  assert.equal(resolved.userData, 'C:\\L\\dev.werkschaft.desktop');
+  calls.length = 0;
+  identity.applyAppIdentity(app, { platform: 'darwin', env: { HOME: '/Users/a' } });
+  assert.equal(calls.some(([key]) => key === 'aumid'), false);
+});
+
+function fakeSpawn(behaviour) {
+  const calls = [];
+  const spawn = (command, args, options) => {
+    calls.push({ command, args, options });
+    if (behaviour === 'throw') throw new Error('spawn refused');
+    const child = new EventEmitter();
+    child.kill = () => { child.killed = true; };
+    setImmediate(() => {
+      if (behaviour === 'error') child.emit('error', new Error('ENOENT'));
+      else if (typeof behaviour === 'number') child.emit('exit', behaviour);
+    });
+    return child;
+  };
+  return { spawn, calls };
+}
+
+test('pythonAvailable: python3 -c "import sys" exit 0 means available', async () => {
+  const ok = fakeSpawn(0);
+  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: ok.spawn }), true);
+  assert.equal(ok.calls[0].command, 'python3');
+  assert.deepEqual(ok.calls[0].args, ['-c', 'import sys']);
+  const custom = fakeSpawn(0);
+  await identity.pythonAvailable({ platform: 'darwin', env: { WS_MCP_HOLDER_PYTHON: '/opt/py' }, spawn: custom.spawn });
+  assert.equal(custom.calls[0].command, '/opt/py');
+});
+
+test('pythonAvailable: a failing, missing or refused interpreter is unavailable', async () => {
+  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: fakeSpawn(1).spawn }), false);
+  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: fakeSpawn('error').spawn }), false);
+  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: fakeSpawn('throw').spawn }), false);
+  const hung = fakeSpawn('hang');
+  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: hung.spawn, timeoutMs: 5 }), false);
+});
+
+test('pythonAvailable: Windows never probes', async () => {
+  const probe = fakeSpawn(1);
+  assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn: probe.spawn }), true);
+  assert.equal(probe.calls.length, 0);
+});

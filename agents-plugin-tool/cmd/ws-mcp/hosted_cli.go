@@ -176,8 +176,8 @@ func (c *hostedCLI) run() int {
 	case "credential":
 		return c.credentialCommand(args[1:])
 	case "runtime":
-		if len(args) < 2 {
-			return c.usage()
+		if len(args) < 2 || (args[1] != "info" && args[1] != "capabilities") {
+			return c.runtimeUsage()
 		}
 		fs := c.flags("runtime " + args[1])
 		if err := fs.Parse(args[2:]); err != nil {
@@ -270,6 +270,16 @@ func (c *hostedCLI) run() int {
 
 func (c *hostedCLI) usage() int {
 	fmt.Fprintln(c.stderr, "usage: ws-mcp <version|doctor|runtime|serve|smoke|config|path|git|tickets|mailbox|credential|dashboard|daemon-start>")
+	return 2
+}
+
+// runtimeUsage lists the runtime subcommands. "fetch" is its own process
+// entry (main.go runs it before the hosted CLI), so it never reaches here
+// except through a host that forwards argv, which gets this usage instead.
+func (c *hostedCLI) runtimeUsage() int {
+	fmt.Fprintln(c.stderr, "usage: ws-mcp runtime <info|capabilities|fetch>")
+	fmt.Fprintln(c.stderr, "       ws-mcp runtime fetch --into <dir> [--channel stable|canary] [--manifest-url <url>] [--pubkey <b64>] [--json]")
+	fmt.Fprintln(c.stderr, "       (see ws-mcp runtime fetch -h)")
 	return 2
 }
 

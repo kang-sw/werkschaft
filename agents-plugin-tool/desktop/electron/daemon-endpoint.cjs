@@ -1,0 +1,336 @@
+'use strict';
+// endpoint.rs: the dashboard daemon's endpoint record, health identity, and the
+// bearer-authenticated routes the shell uses (browser cookie, login link, drag
+// redeem, full stop). Never log an endpoint or token: the record carries the
+// bearer, and browser credentials must not reach diagnostics.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const MAX_JSON = 64 * 1024;
+const FULL_STOP_ROUTE = '/shutdown/all';
+const FULL_STOP_TIMEOUT_MS = 150 * 1000;
+const CHANGED = 'Dashboard identity or credential changed; retry';
+
+function fail(message) { return Object.assign(new Error(message), { code: 'endpoint' }); }
+
+function cacheRoot(overrideHome, home, cwd) {
+  let root;
+  if (overrideHome) root = overrideHome;
+  else {
+    if (!home) throw fail('Home directory is unavailable');
+    root = path.join(home, '.cache', 'ws@kang-sw-devenv');
+  }
+  const absolute = path.isAbsolute(root) ? root : path.join(cwd, root);
+  try { return fs.realpathSync.native(absolute); } catch { return absolute; }
+}
+
+function activeCacheRoot({ env = process.env, platform = process.platform, cwd = process.cwd() } = {}) {
+  const home = env.HOME || (platform === 'win32' ? env.USERPROFILE : '') || '';
+  return cacheRoot(env.WS_CACHE_HOME || '', home, cwd);
+}
+
+const isPort = value => Number.isInteger(value) && value > 0 && value <= 65535;
+const isPid = value => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+const normalized = value => (value === undefined ? null : value);
+const sameJson = (a, b) => JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
+
+function readEndpoint(root) {
+  let raw;
+  try {
+    const fd = fs.openSync(path.join(root, 'dashboard', 'endpoint.json'), 'r');
+    try {
+      const buffer = Buffer.alloc(MAX_JSON + 1);
+      let length = 0, read;
+      while (length < buffer.length && (read = fs.readSync(fd, buffer, length, buffer.length - length, null)) > 0) length += read;
+      raw = buffer.subarray(0, length);
+    } finally { fs.closeSync(fd); }
+  } catch { throw fail('No readable dashboard endpoint; start the dashboard normally'); }
+  if (raw.length > MAX_JSON) throw fail('Dashboard endpoint is too large');
+  let value;
+  try { value = JSON.parse(raw.toString('utf8')); } catch { throw fail('Invalid dashboard endpoint'); }
+  if (!value || typeof value !== 'object' || !Number.isInteger(value.port) || !Number.isInteger(value.pid) ||
+      value.port < 0 || value.port > 65535 || value.pid < 0 || value.pid > 0xffffffff) throw fail('Invalid dashboard endpoint');
+  if (!isPort(value.port) || !isPid(value.pid)) throw fail('Invalid dashboard endpoint port or PID');
+  return { port: value.port, pid: value.pid, token: normalized(value.token) };
+}
+
+const sameEndpoint = (a, b) => !!a && !!b && a.port === b.port && a.pid === b.pid && sameJson(a.token, b.token);
+
+async function readLimited(response, limit) {
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > limit) {
+        try { await reader.cancel(); } catch {}
+        throw fail('response too large');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > limit) throw fail('response too large');
+  return bytes;
+}
+
+// One request with no redirects, a global timeout and a bounded body.
+async function request(fetchImpl, url, { method = 'GET', headers = {}, body, timeoutMs, limit = MAX_JSON } = {}) {
+  const options = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) };
+  if (body !== undefined) options.body = body;
+  const response = await fetchImpl(url, options);
+  return { status: response.status, bytes: await readLimited(response, limit) };
+}
+
+const parseJson = bytes => JSON.parse(Buffer.from(bytes).toString('utf8'));
+
+async function checkHealth(fetchImpl, endpoint) {
+  const root = `http://127.0.0.1:${endpoint.port}/`;
+  let answer;
+  try { answer = await request(fetchImpl, root + 'health', { timeoutMs: 2000 }); } catch {
+    throw fail('Dashboard health check failed; start the dashboard normally');
+  }
+  if (answer.status !== 200) throw fail('Dashboard health check did not return HTTP 200');
+  let health;
+  try { health = parseJson(answer.bytes); } catch { throw fail('Invalid dashboard health response'); }
+  if (!health || typeof health !== 'object' || typeof health.service !== 'string' || !isPid(health.pid) ||
+      (health.version != null && typeof health.version !== 'string') ||
+      (health.port != null && !(Number.isInteger(health.port) && health.port >= 0 && health.port <= 65535))) {
+    throw fail('Invalid dashboard health response');
+  }
+  if (health.service !== 'ws-dashboard' || health.pid !== endpoint.pid || (health.port != null && health.port !== endpoint.port)) {
+    throw fail('Health response is not from the recorded dashboard daemon');
+  }
+  return { url: root, health: { ...health, version: health.version || '', started_at: normalized(health.started_at) } };
+}
+
+const COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+// RFC 6265 cookie-octet: 0x21, 0x23-0x2B, 0x2D-0x3A, 0x3C-0x5B, 0x5D-0x7E.
+const COOKIE_VALUE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/;
+
+class Daemon {
+  constructor({ url, version, root, endpoint, startedAt, buildTime = 0, contentHash = '' }, io) {
+    this.url = url;
+    this.version = version;
+    this.buildTime = Number.isSafeInteger(buildTime) ? buildTime : 0;
+    this.contentHash = typeof contentHash === 'string' ? contentHash : '';
+    this.root = root;
+    this.endpoint = endpoint;
+    this.startedAt = normalized(startedAt);
+    Object.defineProperty(this, 'io', { value: io, enumerable: false });
+  }
+
+  get origin() { return new URL(this.url).origin; }
+
+  equals(other) {
+    return !!other && this.url === other.url && this.version === other.version && this.root === other.root &&
+      sameEndpoint(this.endpoint, other.endpoint) && sameJson(this.startedAt, other.startedAt);
+  }
+
+  async isHealthy() {
+    try {
+      const { health } = await checkHealth(this.io.fetch, this.endpoint);
+      return sameJson(health.started_at, this.startedAt) && health.version === this.version;
+    } catch { return false; }
+  }
+
+  async isCurrent() {
+    if (!(await this.isHealthy())) return false;
+    try { return sameEndpoint(readEndpoint(this.root), this.endpoint); } catch { return false; }
+  }
+
+  token() {
+    const token = this.endpoint.token;
+    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw fail(CHANGED);
+    return token;
+  }
+
+  // The replacement starter's identity of this daemon (keys in serde_json's
+  // sorted order); the bearer itself never leaves this process.
+  predecessor() {
+    const tokenSha = crypto.createHash('sha256').update(this.token()).digest('hex');
+    return {
+      pid: this.endpoint.pid,
+      port: this.endpoint.port,
+      started_at: typeof this.startedAt === 'string' ? this.startedAt : '',
+      token_sha256: tokenSha,
+      version: this.version,
+    };
+  }
+
+  // The bearer, once the recorded and answering daemon are still this one.
+  async verifiedToken() {
+    const initial = readEndpoint(this.root);
+    const token = this.token();
+    if (!sameEndpoint(initial, this.endpoint)) throw fail(CHANGED);
+    const current = await discoverAt(this.root, this.io);
+    if (!current.equals(this) || !sameEndpoint(readEndpoint(this.root), initial)) {
+      throw fail('Dashboard changed before authenticated request; retry');
+    }
+    return token;
+  }
+
+  async authJson(route, body) {
+    const token = await this.verifiedToken();
+    let answer;
+    try {
+      answer = await request(this.io.fetch, new URL(route, this.url).href, {
+        method: 'POST', timeoutMs: 3000, body: JSON.stringify(body),
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+    } catch { throw fail('Dashboard browser login request failed'); }
+    if (answer.status === 404) return null;
+    if (answer.status !== 200) throw fail('Dashboard browser login request failed');
+    try { return parseJson(answer.bytes); } catch { throw fail('Dashboard browser login request failed'); }
+  }
+
+  // { name, value, maxAge } | null (an older daemon without the route).
+  async browserCookie() {
+    const value = await this.authJson('/auth/cookie', {});
+    if (value === null) return null;
+    const invalid = 'Invalid dashboard browser cookie response';
+    if (!value || typeof value.name !== 'string' || !COOKIE_NAME.test(value.name) ||
+        typeof value.value !== 'string' || !COOKIE_VALUE.test(value.value) ||
+        !Number.isSafeInteger(value.maxAge) || value.maxAge <= 0 || value.maxAge > 34_560_000) throw fail(invalid);
+    return { name: value.name, value: value.value, maxAge: value.maxAge };
+  }
+
+  async browserLoginLink(pathname) {
+    const value = await this.authJson('/auth/link', { path: pathname });
+    if (value === null) return null;
+    const invalid = 'Invalid dashboard browser login link';
+    let url;
+    try { url = new URL(value.url); } catch { throw fail(invalid); }
+    const own = new URL(this.url);
+    if (url.protocol !== own.protocol || url.origin !== own.origin || url.username || url.password ||
+        ![...url.searchParams].some(([key, item]) => key === 'login' && item)) throw fail(invalid);
+    return url.href;
+  }
+
+  // Every holder the daemon lists (sessions, subagents, terminals, exec jobs).
+  async runningSessions() {
+    const unavailable = 'Could not count the running sessions';
+    const cookie = await this.browserCookie();
+    if (!cookie) throw fail(unavailable);
+    let answer;
+    try {
+      answer = await request(this.io.fetch, new URL('/holders', this.url).href, {
+        timeoutMs: 3000, limit: MAX_JSON * 16, headers: { Cookie: `${cookie.name}=${cookie.value}` },
+      });
+    } catch { throw fail(unavailable); }
+    if (answer.status !== 200) throw fail(unavailable);
+    try {
+      const listing = parseJson(answer.bytes);
+      if (!Array.isArray(listing?.holders)) throw new Error();
+      return listing.holders.length;
+    } catch { throw fail(unavailable); }
+  }
+
+  // drag.rs: redeem a drag ticket once, with the browser credential, the
+  // daemon's own Origin and the endpoint bearer only this process holds.
+  async dragPaths(ticket) {
+    const refused = 'The daemon refused the drag ticket';
+    let token;
+    try { token = await this.verifiedToken(); } catch { throw fail(refused); }
+    const cookie = await this.browserCookie();
+    if (!cookie) throw fail(refused);
+    let answer;
+    try {
+      answer = await request(this.io.fetch, new URL('/s/host0/fs/drag-redeem', this.url).href, {
+        method: 'POST', timeoutMs: 5000, limit: MAX_JSON * 16, body: JSON.stringify({ ticket }),
+        headers: { Cookie: `${cookie.name}=${cookie.value}`, Origin: this.origin,
+          Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+    } catch { throw fail(refused); }
+    if (answer.status !== 200) throw fail(refused);
+    try {
+      const redeemed = parseJson(answer.bytes);
+      if (!Array.isArray(redeemed?.paths) || redeemed.paths.some(item => typeof item !== 'string')) throw new Error();
+      return redeemed.paths;
+    } catch { throw fail(refused); }
+  }
+
+  // Drain only the daemon; live session holders survive app updates.
+  async shutdown() {
+    const token = await this.verifiedToken();
+    const answer = await request(this.io.fetch, new URL('/shutdown', this.url).href, {
+      method: 'POST', timeoutMs: 5000, headers: { Authorization: `Bearer ${token}` },
+    });
+    if (answer.status !== 202) throw fail('Dashboard shutdown was refused');
+  }
+
+  // POST /shutdown/all with the bearer. Throws only when nothing was sent.
+  async fullStop() {
+    const token = await this.verifiedToken();
+    let answer;
+    try {
+      answer = await request(this.io.fetch, new URL(FULL_STOP_ROUTE, this.url).href, {
+        method: 'POST', timeoutMs: FULL_STOP_TIMEOUT_MS, limit: MAX_JSON * 16,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch { return { kind: 'unknown' }; }
+    return classifyFullStop(answer.status, answer.bytes);
+  }
+
+  // Until this daemon no longer answers and its endpoint is gone or replaced.
+  async waitStopped(timeoutMs) {
+    const { timers, now } = this.io;
+    const deadline = now() + timeoutMs;
+    const gone = () => {
+      try { return !sameEndpoint(readEndpoint(this.root), this.endpoint); } catch { return true; }
+    };
+    for (;;) {
+      if (!(await this.isHealthy()) && gone()) return true;
+      if (now() >= deadline) return false;
+      await delay(timers, 200);
+    }
+  }
+
+  // Another daemon now recorded and answering under this one's cache root.
+  async successor() {
+    try {
+      const daemon = await discoverAt(this.root, this.io);
+      return daemon.equals(this) ? null : daemon;
+    } catch { return null; }
+  }
+}
+
+// { kind: 'stopped' | 'incomplete' (remaining) | 'unsupported' | 'unauthorized' | 'already-stopping' | 'unknown' }
+function classifyFullStop(status, body) {
+  let answer = null;
+  try {
+    const value = parseJson(body);
+    if (value && typeof value === 'object' && !Array.isArray(value)) answer = value;
+  } catch {}
+  const error = typeof answer?.error === 'string' ? answer.error : null;
+  const remaining = Array.isArray(answer?.remaining) ? answer.remaining : null;
+  switch (status) {
+    case 202: return answer && answer.shutting_down === true && remaining && remaining.length === 0 ? { kind: 'stopped' } : { kind: 'unknown' };
+    case 409: return remaining && remaining.length ? { kind: 'incomplete', remaining: remaining.length } : { kind: 'unknown' };
+    case 404: return { kind: 'unsupported' };
+    case 401: return error === 'login_required' ? { kind: 'unsupported' } : { kind: 'unauthorized' };
+    case 503: return error === 'shutting_down' ? { kind: 'already-stopping' } : { kind: 'unknown' };
+    default: return { kind: 'unknown' };
+  }
+}
+
+function delay(timers, ms) {
+  return new Promise(resolve => timers.setTimeout(resolve, ms));
+}
+
+async function discoverAt(root, io) {
+  const endpoint = readEndpoint(root);
+  const { url, health } = await checkHealth(io.fetch, endpoint);
+  if (!sameEndpoint(readEndpoint(root), endpoint)) throw fail('Dashboard endpoint changed; retry discovery');
+  return new Daemon({ url, version: health.version, root, endpoint, startedAt: health.started_at, buildTime: health.build_time, contentHash: health.content_hash }, io);
+}
+
+module.exports = {
+  MAX_JSON, FULL_STOP_TIMEOUT_MS, cacheRoot, activeCacheRoot, readEndpoint, sameEndpoint, checkHealth,
+  discoverAt, classifyFullStop, Daemon, delay, request,
+};
