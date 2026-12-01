@@ -170,6 +170,7 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 // ext-cache.sqlite cleanly before dashboard.lock is released.
 func (d *Daemon) closeExtensions() {
 	d.extSources.close()
+	d.extPanels.clear()
 	if d.extSupervisor != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownDeadline)
 		_ = d.extSupervisor.Close(ctx)

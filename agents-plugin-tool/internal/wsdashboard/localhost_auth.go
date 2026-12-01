@@ -123,7 +123,7 @@ func accessExempt(r *http.Request) bool {
 	if isExtensionIngressPath(r.URL.Path) {
 		return true
 	}
-	return publicAsset(r) || previewCapability(r)
+	return publicAsset(r) || previewCapability(r) || extensionPanelCapability(r)
 }
 
 // Machine/PWA exemptions require both a loopback peer and Host. A rebound
