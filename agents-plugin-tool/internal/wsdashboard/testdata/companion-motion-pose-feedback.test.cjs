@@ -46,7 +46,7 @@ function relayFixture({ mode = "", chip = "" } = {}) {
     documentElement: { dataset: {}, addEventListener() {} },
     querySelector(selector) {
       if (selector.includes(".clive")) return { dataset: { phase: "idle", subdeep: 0 } };
-      if (selector === "#r-head .ended-chip, #r-head .nolive, #r-head .host.stopped") return state.chip ? {} : null;
+      if (selector === "#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running=\"0\"]") return state.chip ? {} : null;
       return null;
     },
     addEventListener(name, fn) { (listeners[name] ||= []).push(fn); }

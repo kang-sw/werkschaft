@@ -262,15 +262,6 @@
       var t = e.target;
       if (!t || !t.closest) return;
       if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }
-      // The mirrored permission chip opens the same session menu.
-      if (t.closest(".host.hbtn, .pmhead[role=button]") && shOn) { e.preventDefault(); try { shOn.el.focus(); } catch (x) {} shSend(shOn, "menu"); }
-    });
-    if (shTop) shTop.addEventListener("keydown", function (e) {
-      var t = e.target;
-      if ((e.key !== "Enter" && e.key !== " ") || !t || !t.classList || !(t.classList.contains("hbtn") || (t.classList.contains("pmhead") && t.getAttribute("role") === "button")) || !shOn) return;
-      e.preventDefault();
-      try { shOn.el.focus(); } catch (x) {}
-      shSend(shOn, "menu");
     });
   }
   // shFrameInit wires a framed page to its shell: the header, the layout,
@@ -475,9 +466,6 @@
         tkSearch();
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
-      } else if (m.wsShell === "menu") {
-        var h = region("head"), chip = h && h.querySelector(".host.hbtn");
-        if (chip && WsRail) railPopOpen("sess", chip);
       } else if (m.wsShell === "settings") { setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);

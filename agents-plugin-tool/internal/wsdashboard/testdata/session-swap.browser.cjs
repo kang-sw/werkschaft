@@ -95,7 +95,17 @@ const probe = () => {
     assert.equal(ready && ready.swap, 1, 'a swap-capable page says swap in ready');
     assert.equal(await f.evaluate(() => typeof window.wsCanSwapSession === 'function' && window.wsCanSwapSession()), true);
     await wait(2000);
-    const snap = () => f.evaluate(() => Object.assign(window.__leak(), { state: window.WsSessionState(), path: location.pathname, title: document.title }));
+    const snap = async () => {
+      const state = await f.evaluate(() => Object.assign(window.__leak(), {
+        state: window.WsSessionState(), path: location.pathname, title: document.title,
+        harness: document.querySelector('#r-head .tph-id')?.getAttribute('data-h'),
+        harnessControls: document.querySelectorAll('#r-head .tph-hs, #r-head .host, #r-head .pmhead').length
+      }));
+      assert.equal(state.harnessControls, 0, 'no removed header controls after boot or warm swap');
+      assert.equal(state.harness, state.state.rid === 'livepeer' ? 'pi' : 'claude',
+        'session harness metadata follows A/B/A warm swaps');
+      return state;
+    };
     await f.evaluate(() => {
       window.__cardInfrastructure = [window.WsCards.toolbar(), window.WsCards.gallery(),
         document.querySelector('.dcv-edge'), ...document.querySelectorAll('#bgal .gal-page[data-page-panel]')].filter(Boolean);
@@ -264,10 +274,13 @@ const probe = () => {
     const keys = ['listeners', 'observed', 'intervals', 'elements', 'docFrames'];
     const pick = s => Object.fromEntries(keys.map(k => [k, s[k]]));
     console.log('A1 ' + JSON.stringify(pick(a1)) + '\nB1 ' + JSON.stringify(pick(b1)) + '\nA2 ' + JSON.stringify(pick(a2)) + '\nB2 ' + JSON.stringify(pick(b2)) + '\nA3 ' + JSON.stringify(pick(a3)));
-    assert.deepEqual(pick(b2), pick(b1), 'a second visit to B grows no listeners, observers, intervals, elements or frames');
+    // Transient controls can expire during the first cycle. Cleanup is
+    // allowed; resource growth is not, and subsequent A visits stay exact.
+    for (const k of ['listeners', 'elements']) assert.ok(b2[k] <= b1[k], 'a second visit to B grows no ' + k + ' (' + b1[k] + ' -> ' + b2[k] + ')');
+    for (const k of ['observed', 'intervals', 'docFrames']) assert.equal(b2[k], b1[k], 'a second visit to B keeps its ' + k);
     assert.deepEqual(pick(a3), pick(a2), 'a second A -> B -> A cycle leaks nothing');
     for (const k of ['listeners', 'observed', 'intervals', 'docFrames']) assert.ok(a2[k] <= a1[k], 'A -> B -> A leaks no ' + k + ' (' + a1[k] + ' -> ' + a2[k] + ')');
-    assert.equal(a2.elements, a1.elements, 'A -> B -> A leaves the element count as it was');
+    assert.ok(a2.elements <= a1.elements, 'A -> B -> A grows no elements (' + a1.elements + ' -> ' + a2.elements + ')');
     assert.deepEqual(a2.state.open.slice().sort(), aOpen.slice().sort(), 'A\'s open state, as A left it, is A\'s again');
     assert.deepEqual(a3.state.open.slice().sort(), aOpen.slice().sort(), 'and stays A\'s after another visit to B');
     // A session of another kind (409) loads in the same frame instead.

@@ -27,7 +27,7 @@ func endedSession(id, project string, now time.Time) Session {
 	return s
 }
 
-func TestHarnessProcessHead(t *testing.T) {
+func TestHarnessProcessHeadMetadata(t *testing.T) {
 	now := time.Now()
 	prev := processAlive
 	processAlive = func(pid int) bool { return pid == 123 }
@@ -37,12 +37,12 @@ func TestHarnessProcessHead(t *testing.T) {
 		reg  Registration
 		want string
 	}{
-		{"host running", Registration{Hosted: true, HostPID: 123}, `class="host sse" title="harness process running"`},
-		{"host exited", Registration{Hosted: true, HostPID: 456}, `class="host sse stopped" title="harness process stopped"`},
-		{"host stopped", Registration{Hosted: true, HostStopped: true}, `class="host sse stopped" title="harness process stopped"`},
-		{"host starting", Registration{Hosted: true}, `class="host sse stopped" title="harness process stopped"`},
-		{"terminal live", Registration{HeartbeatAt: stampFor(now)}, `class="host sse" title="harness process running"`},
-		{"terminal stale", Registration{HeartbeatAt: stampFor(now.Add(-time.Hour))}, `class="host sse stopped" title="harness process stopped"`},
+		{"host running", Registration{Hosted: true, HostPID: 123}, `data-process-running="1"`},
+		{"host exited", Registration{Hosted: true, HostPID: 456}, `data-process-running="0"`},
+		{"host stopped", Registration{Hosted: true, HostStopped: true}, `data-process-running="0"`},
+		{"host starting", Registration{Hosted: true}, `data-process-running="0"`},
+		{"terminal live", Registration{HeartbeatAt: stampFor(now)}, `data-process-running="1"`},
+		{"terminal stale", Registration{HeartbeatAt: stampFor(now.Add(-time.Hour))}, `data-process-running="0"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.reg.Harness = "claude"

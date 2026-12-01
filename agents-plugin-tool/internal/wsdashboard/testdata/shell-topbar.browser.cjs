@@ -42,7 +42,7 @@ function geometry(page) {
     return { vw: innerWidth, vh: innerHeight, top: box(top), left: box(left), center: box(center), padR: parseFloat(cs.paddingRight), cls: top.className,
       rail: box(rail), railZ: getComputedStyle(rail).zIndex, railbtn: box(document.querySelector('#railbtn')),
       search: box(document.querySelector('#qsslot #tkqs')),
-      usage: box(document.querySelector('.usage-toggle')), host: box(document.querySelector('.top .host.sse')),
+      usage: box(document.querySelector('.usage-toggle')), sse: box(document.querySelector('.top #sse')),
       items, handles, open: document.documentElement.classList.contains('rail-open') };
   });
 }
@@ -223,7 +223,7 @@ function checkStrip(label, g) {
             const clip = e => e.scrollWidth > e.clientWidth + 0.5;
             return { tch: top.classList.contains('tch'), clipped: clip(id) || [...id.querySelectorAll('.snm, .tph-r1')].some(clip) };
           });
-          for (const [name, b] of [['railbtn', g.railbtn], ['usage', g.usage], ['host', g.host]]) {
+          for (const [name, b] of [['railbtn', g.railbtn], ['usage', g.usage], ['sse', g.sse]]) {
             assert.ok(b && b.w > 0 && b.l >= 0 && b.r <= g.vw, `dark/760/step${step}: ${name} shows unclipped`);
           }
           await shot(page, `dark-760-step${step}-strip`, { clip: { x: 0, y: 0, width: 760, height: 60 } });

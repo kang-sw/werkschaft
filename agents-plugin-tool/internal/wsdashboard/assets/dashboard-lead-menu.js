@@ -1,5 +1,5 @@
-  // The session menu of the viewed hosted session, on the head's harness
-  // chip: model, permission mode, and effort (a pick is sent at once and
+  // The session menu of a hosted session, shared by the rail row and quota
+  // card: model, permission mode, and effort (a pick is sent at once and
   // applies from the next turn), stop (the process ends; the next message
   // or mail starts it again), restart (shown while an MCP server stays
   // broken: the process ends and a new one resumes the conversation), hand

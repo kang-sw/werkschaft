@@ -637,9 +637,9 @@ function adoptRig(opts) {
   };
   const meter = now => el("div", "sb-ctx", now === undefined ? {} : { "aria-valuenow": now });
   const region = now => { const r = el("div", "", { "data-region": "ctx" }); r.append(meter(now)); return r; };
-  // a stray .hb elsewhere in the document must lose against the header's own
+  // A stray rail badge must not replace the session identity metadata.
   const side = el("aside", "", {}); side.append(el("span", "hb", { "data-h": "pi" }));
-  const head = el("header", "", { id: "r-head" }); head.append(el("span", "hb", { "data-h": opts.harness || "claude" }));
+  const head = el("header", "", { id: "r-head" }); head.append(el("span", "tph tph-id", { "data-h": opts.harness || "claude" }));
   const composer = opts.noComposer ? null : el("div", "composer", { id: "composer" });
   let slot = null, foot = null, reg = null;
   if (composer) {
@@ -665,7 +665,7 @@ test("adoptReal: restyles once, mirrors the header emblem and the ring (idempote
   assert.ok(r.composer.classList.contains("ccomp-real"));
   assert.equal(r.composer.dataset.ccAdopted, "1");
   const emb = r.composer.querySelector(".cc-real-emblem");
-  assert.equal(emb.dataset.h, "claude", "the page header's emblem wins over a stray .hb");
+  assert.equal(emb.dataset.h, "claude", "session identity metadata wins over a stray .hb");
   assert.equal(emb.textContent, "Cl");
   assert.equal(r.foot.children.indexOf(emb), r.foot.children.indexOf(r.slot) + 1, "emblem sits right after the voice slot");
   assert.equal(r.pct().textContent, "42%");
