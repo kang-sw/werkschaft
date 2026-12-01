@@ -111,7 +111,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
       }
     }
     await page.route('**/support/choices', route => route.fulfill({ json: { harnesses: [
-      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' }], efforts: ['low', 'medium', 'high'] },
+      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' }], efforts: ['low', 'medium', 'high', 'max'] },
       { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
     ] } }));
     await openSettings();
@@ -434,11 +434,6 @@ const plain = value => JSON.parse(JSON.stringify(value));
         };
       }
     });
-    await page.route('**/support/choices', route => route.fulfill({ json: {
-      harnesses: [{ harness: 'claude', available: true,
-        models: [{id: 'claude-opus-4-6'}, {id: 'sonnet-4.6'}],
-        efforts: ['low', 'medium', 'high', 'max'] }]
-    }}));
     const surfaces = ['[data-node=implementer]', '[data-node=review]',
       '[data-node=lead-explore]', '.term[data-bundle=deep-design]', '.tr-add-group', '.addb'];
     async function metrics(selector) {
@@ -521,12 +516,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const menu = frame.locator('.scb-pop:not([hidden])');
     await menu.locator('.scb-opt').first().waitFor();
     assert.equal(await menu.evaluate(el => getComputedStyle(el).zIndex), '4000');
-    // Choices are cached from the first support/choices response. Assert
-    // against the visible option instead of a later fixture's unused spelling.
-    const selectedModel = await menu.locator('.scb-opt-id').first().textContent();
     await menu.locator('.scb-opt').first().click();
     assert.equal(await insp.count(), 1, 'model suggestion keeps bundle popover open');
-    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), selectedModel);
+    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), 'claude-sonnet-4-6');
     await insp.locator('.tr-bundle-effort').selectOption('high');
     assert.equal(await insp.count(), 1, 'effort selection keeps bundle popover open');
     await insp.locator('.tr-bundle-model').fill('sonnet');
