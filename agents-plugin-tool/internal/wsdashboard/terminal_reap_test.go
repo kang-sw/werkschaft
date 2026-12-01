@@ -147,7 +147,6 @@ func terminalReapStalledViewer(t *testing.T) time.Duration {
 	term.event(wsholder.Event{Event: "exit", Seq: 1})
 	reapEventually(t, func() bool { return len(ts.list()) == 0 })
 	elapsed := time.Since(start)
-
 	select {
 	case <-v.gone:
 	default:
@@ -157,6 +156,14 @@ func terminalReapStalledViewer(t *testing.T) time.Duration {
 		t.Fatalf("Stop calls: %d", host.count())
 	}
 	return elapsed
+}
+
+func testTerminalStalledViewer(t *testing.T, check func(time.Duration)) {
+	t.Helper()
+	elapsed := terminalReapStalledViewer(t)
+	if check != nil {
+		check(elapsed)
+	}
 }
 
 func TestTerminalReapLastViewerLeaveWakesDrain(t *testing.T) {

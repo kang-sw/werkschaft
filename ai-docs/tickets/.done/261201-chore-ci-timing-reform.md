@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b14f4d29eb508cf4
 sage-review-completeness-reviewed: b14f4d29eb508cf4
+completed: 2026-12-02
 ---
 
 # Three-Layer CI Timing Reform
@@ -517,6 +518,90 @@ must remain visible in the opt-in command rather than being skipped on CI.
 Record the absence of automatic timing-lane compilation as the explicit
 limitation in (2034); the manual command is the verification path for this phase.
 
+### Result (21166a4cf) - 2026-12-02
+
+Phase 3 completes the final extraction with 15 measurements in 13 timing
+files. The [testing manual](../../manuals/testing.md#extracted-timing-tests)
+records every original name, destination/build expression, real-time reason
+and default correctness companion. Nine standalone tests retain their names;
+six mixed tests gain separate measurement names. Named-mail latency requires
+heavy && timing; send evidence requires !windows && timing. The composer
+probes run directly with the tag, and send evidence defaults to a temporary
+output directory. Existing platform/short fixture limits remain; CI does not
+suppress measurements.
+
+Default coverage retains cancellation entry/return, collection deadline
+arithmetic and release, mailbox delivery/refusal, zero-I/O HUD operations,
+terminal disconnect/reaping, and WebSocket subscription/pong/close cleanup.
+Parallel daemon teardown now uses two entered gates instead of a wall-clock
+ratio. Count-only and mock-clock tests stay default. The external terminal
+lifecycle overlay instrumentation remains separate, as documented.
+Production code, APIs, locks, runtime timers and persistence are unchanged
+(T0; storage type 5 for these tracked test/doc sources).
+
+| Exact AST exceptions | Before | After |
+|---|---:|---:|
+| internal/wsagent | 135 | 134 |
+| cmd/ws-mcp | 36 | 36 |
+| internal/wsdashboard | 147 | 142 |
+| internal/execjob | 13 | 13 |
+| Other packages | 129 | 129 |
+| Total | 460 | 454 |
+
+Final ratchet parses 1,897 test files. Only migrated/eliminated rows were
+removed; no exceptions were added. Build expressions, rather than filenames,
+control timing eligibility.
+
+The four-package go test -list inventories count package/name pairs:
+
+| Tags | Before | After |
+|---|---:|---:|
+| default | 4472 | 4465 |
+| heavy | 4522 | 4515 |
+| timing | n/a | 4479 |
+| heavy,timing | n/a | 4530 |
+
+All 4,472 original default and 4,522 original heavy names are reachable with
+their combined timing constraints. Default/heavy lose only the nine mapped
+measurements and gain two WebSocket correctness tests. Neither shard lane
+enables timing; discovery and execution both use the same lane_tag (full:
+heavy; lite: untagged). Shard verification passes for full/lite: 60 packages,
+58 default plus two long, zero gaps or duplicates. Explicit timing overrides
+are rejected by both selectors as before. No workflow YAML changed.
+
+Verification on macOS arm64, from agents-plugin-tool with WS_MCP_NAMESPACE unset:
+
+- Asset generation and frontend build pass; frontend verify: 165/165.
+- go test -count=1 ./internal/wstestutil/... with CI unset: pass. CI=1
+  helper/guard runs, short -race helpers, timing-build implication cases,
+  manual registration/summary and checkout-manual discovery: pass.
+- CI=1 targeted heavy,timing tests cover all 15 timing measurements plus
+  changed correctness companions: pass normally and with -race -count=1.
+  Final cancellation/collection/teardown/WebSocket correctness fixtures with
+  -race -count=5: pass.
+- CI=1 full default, heavy, timing and heavy,timing commands, each -count=1
+  -timeout 15m across all four packages: wsagent, ws-mcp and execjob pass in all four modes; dashboard fails only
+  the same 12 reproduced baseline frontend fixture tests in each mode.
+- CI=1 -short -count=1 -timeout 15m across all four packages: pass in all four packages.
+- GOOS=windows go vet ./... and targeted -tags heavy,timing vet: pass.
+- gofmt, LF, git diff --check, non-exempt files below 40,960 bytes,
+  no growth in pre-existing oversized files and zero CSS :has additions: pass.
+
+The broad dashboard failures match exactly the 12 frontend fixture failures
+listed in Phase 2. Replaying those tests with all changed dashboard test
+sources restored to initial HEAD 62da5a1cc through a Go overlay reproduces all
+12. This is not a green full-package dashboard gate; the unrelated fixture
+repairs remain for the lead's next merge point.
+
+Independent code-review-lite by id:yelpsuitcasehalvesgranny found zero
+Critical/Important issues. Its two minor import/prose notes were fixed.
+The classification audit also checked additional pure timing candidates.
+Caller test runs supply execution evidence; reviewers performed read-only
+source inspection. No loaded Ubuntu/Windows execution or release gate pass
+is claimed. CI evidence is unavailable here. The CI hook remains deferred
+under (2032); automatic timing compilation is absent under (2034). The two
+manual timing commands remain the verification path.
+
 ## Verification
 
 - Each phase leaves the AST guardrail green, with exact exceptions shrinking
@@ -532,3 +617,8 @@ limitation in (2034); the manual command is the verification path for this phase
 - Record each phase's `### Result` with commands/outcomes, residual baseline
   counts, extracted test mapping and remaining limitations. No Result is
   written during ticket authoring.
+
+
+## Resolution (2026-12-02)
+
+Completed Phase 3: 15 opt-in timing measurements, retained correctness coverage and 454 AST exceptions. Required verification and independent review completed; broad dashboard suites retain only the 12 reproduced baseline frontend fixture failures.

@@ -5,11 +5,13 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type startupBurstAgentHost struct {
@@ -40,8 +42,8 @@ func (stubAgentHost) InboxChanged(string)                 {}
 func (stubAgentHost) Close()                              {}
 
 type slowCredStore struct {
-	delay  time.Duration
-	closed atomic.Bool
+	beforeClose func()
+	closed      atomic.Bool
 }
 
 func (s *slowCredStore) Credential(context.Context, wscred.Request) (wscred.Credential, error) {
@@ -53,7 +55,9 @@ func (s *slowCredStore) Apply(wscred.Change) (wscred.ChangeResult, error) {
 }
 
 func (s *slowCredStore) Close() {
-	time.Sleep(s.delay)
+	if s.beforeClose != nil {
+		s.beforeClose()
+	}
 	s.closed.Store(true)
 }
 
@@ -95,34 +99,28 @@ func TestSuccessorLockWaitAndDefaultStartWaitBudgets(t *testing.T) {
 // Close releases the singleton lock.
 func TestDaemonCloseRunsIndependentTeardownInParallelBeforeUnlock(t *testing.T) {
 	dir := t.TempDir()
-	const stepDelay = 200 * time.Millisecond
-	creds := &slowCredStore{delay: stepDelay}
-	var beforeUnlockDone atomic.Bool
 
+	credsEntered, unlockEntered, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	creds := &slowCredStore{beforeClose: func() { close(credsEntered); <-release }}
+	var beforeUnlockDone atomic.Bool
 	d, err := StartDaemon(DaemonOptions{
-		Dir:              dir,
-		Port:             0,
-		Version:          "1.0.0",
-		credentialSource: creds,
-		BeforeUnlock: func() {
-			time.Sleep(stepDelay)
-			beforeUnlockDone.Store(true)
-		},
+		Dir: dir, Port: 0, Version: "1.0.0", credentialSource: creds,
+		BeforeUnlock: func() { close(unlockEntered); <-release; beforeUnlockDone.Store(true) },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	started := time.Now()
-	d.Close()
-	elapsed := time.Since(started)
-
+	done := make(chan struct{})
+	t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "Close joined", done) })
+	go func() { defer close(done); d.Close() }()
+	wstestutil.WaitSignal(t, "credential close entered", credsEntered)
+	wstestutil.WaitSignal(t, "BeforeUnlock entered concurrently", unlockEntered)
+	unblock()
+	wstestutil.WaitSignal(t, "Close completed", done)
 	if !creds.closed.Load() || !beforeUnlockDone.Load() {
-		t.Fatalf("teardown did not complete before Close returned: creds=%v beforeUnlock=%v", creds.closed.Load(), beforeUnlockDone.Load())
-	}
-	// Serial execution would take >= 400ms; parallel should finish well under that.
-	if elapsed >= 2*stepDelay-30*time.Millisecond {
-		t.Fatalf("Close took %s, expected parallel teardown faster than %s", elapsed, 2*stepDelay)
+		t.Fatalf("teardown incomplete: creds=%v BeforeUnlock=%v", creds.closed.Load(), beforeUnlockDone.Load())
 	}
 }
 

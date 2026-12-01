@@ -99,6 +99,11 @@ func siteDeltas(before, after map[string]int64) (int64, map[string]int64) {
 // separate baseline of the wsdashboard measurement. It logs the table the
 // ticket records and pins the I/O-free reads.
 func TestExecHUDStopAndReadsThroughProductionPaths(t *testing.T) {
+	testExecHUDStopAndReads(t, nil)
+}
+
+func testExecHUDStopAndReads(t *testing.T, idleControl func(func(string, func()) int64)) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the jobs run /bin/sh; the Windows host verifies the stop separately")
 	}
@@ -106,7 +111,12 @@ func TestExecHUDStopAndReadsThroughProductionPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("python3: %v", err)
 	}
-	h := newLeadHarness(t).start()
+	h := newLeadHarness(t)
+	if idleControl == nil {
+		// Disable unrelated periodic I/O for deterministic operation counts.
+		h.opts.heartbeat = time.Hour
+	}
+	h.start()
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"), toolUseLine("u1", "toolu_1"))
 	h.sync(id, holder)
@@ -196,11 +206,11 @@ func TestExecHUDStopAndReadsThroughProductionPaths(t *testing.T) {
 	a, b, c := launch(""), launch(""), launch(execjob.OriginUser)
 	// Control: the same wait with no action, so the harness's own
 	// background file operations (its heartbeat) can be told apart.
-	if ops := measure("control: 2.2 s of nothing", func() { time.Sleep(2200 * time.Millisecond) }); ops == 0 {
-		t.Fatal("the control saw no background file operations; the harness heartbeat is not being counted")
-	}
-	for site := range measuredSites {
-		background[site] = true
+	if idleControl != nil {
+		idleControl(measure)
+		for site := range measuredSites {
+			background[site] = true
+		}
 	}
 	// Reads: memory only, at any job count (here 3 jobs and a read of the
 	// retained output).

@@ -119,8 +119,10 @@ wsdashboard 148, execjob 22 and other packages 129. There are 20 unresolved
 `After` sites. These counts describe the Phase 1 snapshot; the TSV entries and
 current inventory command carry the individual sites as migration progresses.
 
-## Priority migration worklist
+## Priority migration worklist (Phase 1 snapshot)
 
+These initial candidates identify the phase handoffs. Completed extractions and
+current filenames are recorded under Extracted timing tests below.
 Paths below are relative to `agents-plugin-tool/`.
 
 | Phase | Family | Classification and retained assertion |
@@ -152,7 +154,7 @@ env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 The default shard lanes exclude `timing`; bare selectors use `heavy`, while
 lite uses untagged discovery and `-short` execution. The shard script controls
 the same tags for discovery and execution and rejects caller `-tags` overrides.
-Use direct Go commands for the opt-in measurement lane after Phase 3 extraction:
+Use direct Go commands for the opt-in elapsed-time measurement lane:
 
 ```bash
 env -u WS_MCP_NAMESPACE go test -tags timing -count=1 -timeout 15m ./internal/wsagent ./cmd/ws-mcp ./internal/wsdashboard ./internal/execjob
@@ -170,3 +172,46 @@ are the verification path; a later API change may break a timing file until
 they run. Existing required jobs, heavy/lite/long selection and release skip
 rules remain the verification contract. Local repeated and race tests support
 correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
+
+## Extracted timing tests
+
+Paths are relative to agents-plugin-tool. Names stay unchanged unless the
+mapping gives a timing companion. Each listed build expression requires
+timing; the AST guard checks that implication independently of filenames.
+
+| Original test | Timing file / build expression | Real-time reason / retained correctness |
+|---|---|---|
+| TestSendLatencyEvidenceFixture | internal/wsdashboard/send_latency_timing_test.go / !windows && timing | Paced wall/CPU/render sampling; no standalone correctness contract. Render and file-operation contracts remain in default HUD/composer tests. The tag enables sampling; WS_SEND_LATENCY_EVIDENCE optionally retains profiles. |
+| TestWebSocketStreamDropsASilentPeer | internal/wsdashboard/stream_ws_timing_test.go / timing | Real ping/read deadlines; default TestWebSocketStreamSubscriptionsAndClose and TestWebSocketSinkConsumesPongAndCloses retain subscriptions, pong consumption and cleanup. |
+| TestExecHUDStopAndReadsThroughProductionPaths | internal/wsagent/exec_hud_timing_test.go / timing; TestExecHUDIdleControlThroughProductionPaths | Real 2.2s idle heartbeat control. Original name retains all operation-count and stopped-state assertions with unrelated harness heartbeats disabled. |
+| TestHostedMailboxWaitWakesOnNamedMail | cmd/ws-mcp/daemon_proxy_timing_test.go / heavy && timing; TestHostedMailboxNamedMailWakeLatency | Send-to-final-frame latency; original heavy test retains named delivery, outside-write refusal and nudge rejection. |
+| TestResultWithContextEndsAWaitWhenTheContextEnds | internal/execjob/result_timing_test.go / timing; TestResultWithContextCancellationLatency | Cancellation-to-return latency against measured I/O baseline; original test observes wait entry through Context.Done, cancels and joins, checking a running result. |
+| TestCollectionSealsBeforeStartingItsTimeout | internal/wsagent/collection_timing_test.go / timing; TestCollectionTimeoutUsesRealSealedWindow | Real unsealed/sealed timeout window. Original test uses Options.Now for exact deadline arithmetic and directly exercises expiry/release. Early-report enrollment correctness also stays default, using held-report and admission gates. |
+| TestEphemeralPoolWarmTurnFasterThanColdRunOneShot | internal/wsagent/ephemeral_pool_timing_test.go / timing | Cold/warm process-latency ratio; default TestEphemeralPoolModesPureOneShotAndBoundedRotation and TestEphemeralPool20ConsecutiveBoundedRotationNoNativeSessionFiles retain reuse, reset and isolation. |
+| TestComposerExecConversionProbe | cmd/ws-mcp/composer_exec_timing_test.go / timing | Conversion/launch percentile sampling; default TestComposerExecConvertsPastTheWindowAndMakesTheIDVisibleFirst retains conversion publication ordering. |
+| TestComposerExecPerfProbe | internal/wsdashboard/composer_exec_timing_test.go / timing | Launch/ack/settle/sweep latency samples; TestComposerInteractivePathsTouchNoFiles retains operation-count correctness. |
+| TestUserCommandPerfProbe | internal/wsdashboard/composer_usercmd_timing_test.go / timing | Registration/page/event latency samples; TestUserCommandInteractivePathsTouchNoStore retains store-operation correctness. |
+| TestAuditSpanScanWork; TestAuditSpanScanStopsAtResponseCap | internal/wsdashboard/audit_spans_timing_test.go / timing | Amortized scan-cost ratios; default TestAuditSpanScanAgreesWithRegexp, TestAuditEventSpanCapCountsVisibleSpans and TestAuditSpanScanScratchAllocation retain results, cap and allocation contracts. Shared auditScanTime moves with these measurements. |
+| TestCompanionLeadNudgeRealWindow | internal/wsdashboard/companion_lead_nudge_timing_test.go / timing | Production 350ms debounce window; injected-window/flush coalescing and cancellation tests remain default in companion_lead_nudge_test.go. |
+| TestTerminalReapBoundsAStalledViewer | internal/wsdashboard/terminal_drain_timing_test.go / timing; TestTerminalStalledViewerDrainWindow | Real stall-window lower/upper bounds; original test retains eventual disconnect and exactly one Stop. |
+| TestTerminalRealHolderLastViewerLeavesAfterExit | internal/wsdashboard/terminal_drain_timing_test.go / timing; TestTerminalLastViewerLeaveWakeLatency | Real holder departure-to-reap budget; original test retains holder alive before viewer departure and reaped afterward. |
+
+The timing tag enables the extracted composer probes directly; their former
+WS_COMPOSER_PERF gate is unnecessary. Existing short-mode and platform fixture
+limits still apply. Timing commands above run without -short and do not skip
+measurements because CI is set.
+
+Count-based HUD routes, stream authentication, burst coalescing and allocation
+tests remain ordinary tests even when they log durations. Mock-clock debounce,
+TTL, throttling and stall arithmetic remain ordinary tests. Fast-fail and
+cancellation watchdogs in independent historical fixtures remain Category B
+debt from the Phase 2 table, rather than being hidden behind a timing tag.
+The external overlay-driven terminal lifecycle instrumentation fixture remains
+owned by scripts/measure-terminal-lifecycle.py; its historical before/after
+source overlay and counters are separate from these extracted assertions.
+
+Default shard discovery and execution both use lane_tag: heavy for full
+selectors and no tag for lite. Neither enables timing; direct Go commands
+above add it. The scheduled/manual CI hook remains deferred under ticket
+decision (2032), and the absent automatic timing compilation under (2034)
+remains an accepted limitation.
