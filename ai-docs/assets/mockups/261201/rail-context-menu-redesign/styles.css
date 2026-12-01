@@ -1,7 +1,8 @@
-/* Rail Context Menu Redesign v2
+/* Rail Context Menu Redesign v3
    2-column wide popover (Left: Actions | Right: Setup) + responsive 1-column
-   mobile layout. Aligned with dashboard-new-session.css tonal grammar and
-   ai-docs/manuals/dashboard-style.md. */
+   mobile layout. Unified top hero card (Model/Effort <-> Harness Switch),
+   fuzzy-search model dropdown, and horizontal effort track aligned with
+   dashboard-new-session.css and ai-docs/manuals/dashboard-style.md. */
 
 :root {
   --wb-bg: #141518;
@@ -1050,12 +1051,12 @@ button, select, input {
   white-space: nowrap;
 }
 
-/* ---- 1. Hero Harness Switch Card (.rm-hs-card) ---- */
+/* ---- 1. Unified Top Hero Card (Model & Effort <-> Harness Switch) ---- */
 .rm-hs-card {
-  background: linear-gradient(165deg, color-mix(in srgb, var(--wb-primary) 9%, var(--ns-well)), var(--ns-well) 65%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 20%, transparent);
+  background: linear-gradient(165deg, color-mix(in srgb, var(--wb-primary) 7%, var(--ns-well)), var(--ns-well) 68%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 18%, transparent);
   padding: 11px 12px;
-  gap: 9px;
+  gap: 10px;
 }
 
 .rm-hs-card.has-target {
@@ -1073,6 +1074,7 @@ button, select, input {
   font-size: 11px;
   font-weight: 700;
   color: var(--wb-fg);
+  white-space: nowrap;
 }
 
 .rm-hs-cur::before {
@@ -1081,9 +1083,19 @@ button, select, input {
   height: 6px;
   border-radius: 50%;
   background: var(--wb-primary);
+  flex: none;
 }
 
-/* Segmented Harness Pill Bar (mirrors .ns-hs from dashboard-new-session.css) */
+.rm-hs-cur.is-switch {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--ns-s2));
+  color: var(--wb-primary);
+}
+
+.rm-hs-cur.is-switch::before {
+  display: none;
+}
+
+/* Segmented Harness Pill Bar (clean current tint, no "현재" text) */
 .rm-hs-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1106,7 +1118,7 @@ button, select, input {
 
 .rm-hs-pill {
   flex: 1 1 0;
-  min-width: 56px;
+  min-width: 54px;
   border: 0;
   cursor: pointer;
   background: transparent;
@@ -1116,7 +1128,6 @@ button, select, input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
@@ -1128,23 +1139,29 @@ button, select, input {
   color: var(--wb-fg);
 }
 
-.rm-hs-pill[aria-checked="true"] {
-  background: var(--ns-s3);
+/* Current harness pill: soft tonal accent fill (no text suffix) */
+.rm-hs-pill.is-current {
+  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+  color: var(--wb-primary);
+}
+
+.rm-hs-pill.is-current:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-primary) 20%, transparent);
+  color: var(--wb-primary);
+}
+
+/* Active selection when current harness is selected */
+.rm-hs-pill.is-current[aria-checked="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--ns-s3));
   color: var(--wb-fg);
   box-shadow: var(--ns-seg-shadow);
 }
 
-.rm-hs-pill.is-current {
-  background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
-  color: var(--wb-primary);
-  cursor: default;
-}
-
-.rm-hs-pill.is-current::after {
-  content: "현재";
-  font-size: 9.5px;
-  font-weight: 800;
-  opacity: 0.85;
+/* Active selection when a different target harness is selected */
+.rm-hs-pill:not(.is-current)[aria-checked="true"] {
+  background: var(--ns-s3);
+  color: var(--wb-fg);
+  box-shadow: var(--ns-seg-shadow);
 }
 
 .rm-hs-pill:focus-visible {
@@ -1152,11 +1169,416 @@ button, select, input {
   outline-offset: -1px;
 }
 
-.rm-hs-target-opts {
+/* Stacked 2 Vertical Full-Width Rows: Model (Fuzzy) + Effort (Knob Track) */
+.rm-hero-stack {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
+}
+
+.rm-field {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rm-flbl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  min-height: 18px;
+}
+
+.rm-flbl-l {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.rm-flbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--wb-muted-fg);
+}
+
+.rm-eff-val {
+  font: 700 11.5px var(--wb-mono);
+  color: var(--wb-primary);
+}
+
+.rm-eff-val.is-muted {
+  color: var(--wb-muted-fg);
+  font-weight: 600;
+}
+
+.rm-eff-rst {
+  border: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: 500 11px/1 var(--wb-sans);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rm-eff-rst:hover {
+  color: var(--wb-fg);
+  background: var(--wb-wash);
+}
+
+.rm-eff-rst:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+}
+
+.rm-model-tag {
+  font: 600 10.5px/1 var(--wb-sans);
+  color: var(--wb-muted-fg);
+  background: var(--ns-s2);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Fuzzy-Search Model Trigger & Popover */
+.rm-model-cb {
+  position: relative;
+  min-width: 0;
+}
+
+.rm-model-trig {
+  width: 100%;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ns-s2);
+  color: var(--wb-fg);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color .1s, box-shadow .1s;
+}
+
+.rm-model-trig:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-fg) 4%, var(--ns-s2));
+}
+
+.rm-model-trig:focus-visible,
+.rm-model-trig[aria-expanded="true"] {
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--wb-primary);
+}
+
+.rm-model-trig:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rm-model-trig-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 12.5px var(--wb-mono);
+  color: var(--wb-fg);
+}
+
+.rm-model-trig-name.is-default {
+  font-family: var(--wb-sans);
+  color: var(--wb-muted-fg);
+  font-style: italic;
+}
+
+.rm-model-trig-sub {
+  font: 500 11px var(--wb-sans);
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+  flex: none;
+}
+
+.rm-model-chev {
+  width: 12px;
+  height: 12px;
+  color: var(--wb-muted-fg);
+  flex: none;
+  transition: transform .12s;
+}
+
+.rm-model-trig[aria-expanded="true"] .rm-model-chev {
+  transform: rotate(180deg);
+  color: var(--wb-primary);
+}
+
+.rm-model-pop {
+  position: absolute;
+  z-index: 65;
+  left: 0;
+  right: 0;
+  top: calc(100% + 5px);
+  background: var(--wb-card);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  display: grid;
+  gap: 5px;
+}
+
+.rm-model-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: #16181c;
+  transition: box-shadow .1s;
+}
+
+.rm-model-search-wrap:focus-within {
+  box-shadow: 0 0 0 1.5px var(--wb-primary);
+}
+
+.rm-model-search-wrap .i {
+  width: 13px;
+  height: 13px;
+  color: var(--wb-muted-fg);
+}
+
+.rm-model-search {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 500 12px var(--wb-sans);
+  outline: none;
+}
+
+.rm-model-search::placeholder {
+  color: var(--wb-muted-fg);
+  opacity: 0.8;
+}
+
+.rm-model-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 204px;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+}
+
+.rm-model-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--wb-fg);
+  transition: background-color .08s;
+}
+
+.rm-model-opt:hover,
+.rm-model-opt.is-hi {
+  background: var(--wb-wash);
+}
+
+.rm-model-opt[aria-selected="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+  color: var(--wb-primary);
+}
+
+.rm-model-opt-name {
+  font: 600 12px var(--wb-mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rm-model-opt-name.is-default {
+  font-family: var(--wb-sans);
+  font-style: italic;
+  color: var(--wb-muted-fg);
+}
+
+.rm-fuzzy-hit {
+  background: color-mix(in srgb, var(--wb-primary) 24%, transparent);
+  color: var(--wb-primary);
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 800;
+}
+
+.rm-model-opt-sub {
+  margin-left: auto;
+  font: 500 10.5px var(--wb-sans);
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+
+.rm-model-chk {
+  width: 13px;
+  height: 13px;
+  color: var(--wb-primary);
+  flex: none;
+}
+
+.rm-model-empty {
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--wb-muted-fg);
+}
+
+/* Horizontal Effort Knob Track (mirrors .ns-knob in dashboard-new-session.css) */
+.rm-eff-wrap {
+  display: grid;
+  gap: 4px;
+}
+
+.rm-knob {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--ns-s2);
+  padding: 0 22px;
+  outline: none;
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color .1s, box-shadow .1s;
+}
+
+.rm-knob:hover:not([data-off="true"]) {
+  background: color-mix(in srgb, var(--wb-fg) 4%, var(--ns-s2));
+}
+
+.rm-knob:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--wb-primary);
+}
+
+.rm-knob[data-off="true"] {
+  opacity: 0.42;
+  pointer-events: none;
+  cursor: default;
+}
+
+.rm-ktrack {
+  position: relative;
+  width: 100%;
+  height: 18px;
+}
+
+.rm-ktrack::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--wb-line);
+}
+
+.rm-kdot {
+  position: absolute;
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: var(--ns-s2);
+  box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg);
+  transition: transform .1s, box-shadow .1s;
+}
+
+.rm-kdot:hover {
+  box-shadow: inset 0 0 0 1.5px var(--wb-fg);
+  transform: scale(1.15);
+}
+
+.rm-kdot.on {
+  box-shadow: inset 0 0 0 1.5px var(--wb-primary);
+}
+
+.rm-kthumb {
+  position: absolute;
+  top: 1px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: var(--wb-primary);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--wb-primary) 24%, transparent);
+  transition: left .1s ease-out;
+  pointer-events: none;
+}
+
+.rm-eff-stops {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 12px;
+  gap: 4px;
+}
+
+.rm-eff-stop {
+  border: 0;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font: 600 10.5px/1.2 var(--wb-mono);
+  color: var(--wb-muted-fg);
+  cursor: pointer;
+  transition: color .1s, background-color .1s;
+}
+
+.rm-eff-stop:hover:not(:disabled) {
+  color: var(--wb-fg);
+  background: var(--wb-wash);
+}
+
+.rm-eff-stop.is-active {
+  color: var(--wb-primary);
+  font-weight: 800;
+}
+
+.rm-eff-none {
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  padding: 0 4px;
+}
+
+/* Hero Card Footer: Auto-Apply Cue (current harness) OR Switch CTA (target selected) */
+.rm-hero-cue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-muted-fg);
+}
+
+.rm-hero-cue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wb-ok);
+  flex: none;
 }
 
 .rm-hs-foot {
@@ -1164,6 +1586,7 @@ button, select, input {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding-top: 2px;
 }
 
 .rm-hs-flow {
@@ -1210,27 +1633,7 @@ button, select, input {
   cursor: not-allowed;
 }
 
-/* ---- 2. Model & Effort Controls (5fr / 4fr) ---- */
-.rm-mod-eff {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
-  gap: 8px;
-  min-width: 0;
-}
-
-.rm-field {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.rm-flbl {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--wb-muted-fg);
-  padding: 0 2px;
-}
-
+/* ---- Select Controls (used by Permission Row) ---- */
 .rm-sel-wrap {
   position: relative;
   display: flex;

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>세션 레일 우클릭 컨텍스트 메뉴 v2 시안 (2컬럼 액션/셋업 분리)</title>
+  <title>세션 레일 우클릭 컨텍스트 메뉴 v3 시안 (통합 히어로 + 퍼지 모델/노력 트랙)</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -24,17 +24,18 @@
     <symbol id="i-reload" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></symbol>
     <symbol id="i-swap" viewBox="0 0 16 16"><path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13"/></symbol>
     <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3L13.6 13.6"/></symbol>
   </svg>
 
   <main class="mk-wrap">
     <header class="mk-header">
       <div class="mk-title-row">
         <h1 class="mk-title">
-          세션 레일 우클릭 컨텍스트 메뉴 v2
-          <span class="mk-badge">2-Column Actions / Setup</span>
+          세션 레일 우클릭 컨텍스트 메뉴 v3
+          <span class="mk-badge">Unified Hero + Fuzzy / Effort Track</span>
         </h1>
         <p class="mk-sub">
-          <code>dashboard-new-session.css</code> 토널 웰 규격 기반 · 좌측 <b>액션</b> / 우측 <b>셋업</b> 2컬럼 + 히어로 하네스 전환 + <code>[?]</code> 툴팁 행 압축
+          v2 2컬럼 골격 유지 · 상단 <b>단일 히어로 카드</b>(<code>모델 · 추론 강도</code> ↔ <code>하네스 전환</code>) + <b>퍼지 모델 검색</b> + <b>수평 노력 수준 트랙</b>
         </p>
       </div>
 
@@ -67,30 +68,31 @@
       </div>
     </section>
 
-    <section class="mk-notes" aria-label="v2 설계 변경 요약">
+    <section class="mk-notes" aria-label="v3 설계 변경 요약">
       <div class="mk-note-blk">
-        <h3>1. 2컬럼 분리 &amp; 시선 스캔성</h3>
+        <h3>1. 단일 통합 히어로 카드</h3>
         <ul>
-          <li><strong>좌측 액션 컬럼 (232px):</strong> 세션 식별 미니 헤더(이름·하네스·상태) + 일반 행 액션 + 하단 생명주기/위험 제어(<code>재시작</code>·<code>중지</code>·<code>보관</code>·<code>닫기</code>)</li>
-          <li><strong>우측 셋업 컬럼 (1fr, 전체 ~640px):</strong> 히어로 <code>하네스 전환</code> 카드 → <code>모델 · 추론 강도</code> → 압축된 <code>권한</code> 드롭다운 행 → <code>[?]</code> 툴팁 토글 행</li>
-          <li><strong>반응형 1컬럼:</strong> <code>&lt;= 640px</code> 또는 모바일 뷰 전환 시 <code>식별 헤더 → 일반 액션 → 셋업 → 생명주기/위험</code> 순서로 자연스럽게 적층</li>
+          <li>기존 <code>하네스 전환</code>과 <code>모델 · 추론 강도</code> 카드를 우측 상단 <strong>하나의 히어로 카드</strong>로 통합</li>
+          <li>현재 하네스 선택 시 타이틀 <code>모델 · 추론 강도</code>(즉시 반영 안내, 불필요한 CTA 숨김) / 다른 하네스 선택 시 <code>하네스 전환</code> + 전환 CTA 동적 노출</li>
+          <li>현재 하네스 필은 <code>"현재"</code> 텍스트 대신 <strong>부드러운 배경 틴트</strong>로 구분하고, 대상 하네스 선택 시 액티브 링으로 현재 위치와 전환 대상을 동시 식별</li>
         </ul>
       </div>
 
       <div class="mk-note-blk">
-        <h3>2. 하네스 전환 노출 &amp; 행 압축</h3>
+        <h3>2. 수직 풀폭 모델 퍼지 드롭다운 &amp; 노력 트랙</h3>
         <ul>
-          <li><code>하네스 전환</code>을 접힌 아코디언에서 꺼내 우측 상단 히어로 카드로 승격(<code>Claude / Codex / AgY / pi-rpc / Werk</code> 세그먼트 필)</li>
-          <li><code>권한</code>은 한 번 설정하면 건드리지 않는 빈도에 맞춰 <code>드롭다운 + 상태 필(바이패스/적용됨/파생) + 고급 ▾</code> 단일 행으로 압축</li>
-          <li><code>대시보드 제어 MCP</code>, <code>전체 대화 기록 접근</code>은 상시 문단을 제거해 1줄로 압축하고 <code>[?]</code> 호버/포커스 툴팁으로 설명 노출(재시작 대기 시에만 하단 앰버 배너 표시)</li>
+          <li><code>모델</code>과 <code>노력 수준</code>을 2단 수직 풀폭 행으로 배치해 긴 모델명·4단계 트랙의 가독성 확보</li>
+          <li><strong>모델 퍼지 드롭다운:</strong> <code>모델 검색…</code> 실시간 퍼지 필터링, 일치 글자 하이라이트, 키보드(<code>↑↓ Enter Esc</code>) 선택, 체크마크 표시</li>
+          <li><strong>노력 수준 트랙:</strong> 상단 <code>노력 수준 &lt;값&gt;</code> + 밑줄 <code>기본값</code> 리셋, <code>○───○───●───○</code> 수평 노드 트랙(하네스·모델별 3/4스톱 및 미지원 비활성 자동 반영)</li>
         </ul>
       </div>
 
       <div class="mk-note-blk">
-        <h3>3. 인터랙션 및 실제 기능 준수</h3>
+        <h3>3. v2 레이아웃 &amp; 압축 규칙 유지</h3>
         <ul>
-          <li><code>[?]</code> 툴팁 호버·포커스·클릭 고정, 하네스 필 전환 및 <code>전환 중…</code> 시뮬레이션, <code>고급 ▾</code> 토글, <code>하위로 이동</code> 인라인 서브메뉴, 1.5초 길게 누르기 진행 막대 모두 동작</li>
-          <li>미구현 기능 배제(계정 슬롯 선택, 히스토리 바로가기, 터미널로 넘기기 미포함)</li>
+          <li>644px 2컬럼(좌측 232px 액션 / 우측 셋업) 및 <code>&lt;= 640px</code> 모바일 1컬럼 자동 적층 유지</li>
+          <li>압축 <code>권한</code> 드롭다운 + 접힌 <code>고급 ▾</code>, 1줄 <code>대시보드 제어 MCP</code> / <code>전체 대화 기록 접근</code> 스위치 + <code>[?]</code> 툴팁 유지</li>
+          <li>모든 프리셋에서 모델 퍼지 드롭다운과 노력 수준 트랙이 상호작용 가능</li>
         </ul>
       </div>
     </section>

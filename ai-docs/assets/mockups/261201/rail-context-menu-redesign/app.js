@@ -20,31 +20,56 @@
     claude: {
       modes: ["auto", "default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"],
       map: { "read-only": "plan", "workdir-write": "acceptEdits", full: "bypassPermissions" },
-      models: ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"],
-      efforts: ["low", "medium", "high", "xhigh", "max"]
+      models: [
+        { id: "claude-opus-4-6", sub: "Opus 4.6 · 최상위 추론", efforts: ["low", "medium", "high", "max"] },
+        { id: "claude-sonnet-4-6", sub: "Sonnet 4.6 · 균형", efforts: ["low", "medium", "high", "max"] },
+        { id: "claude-haiku-4-5", sub: "Haiku 4.5 · 고속", efforts: ["low", "medium", "high"] },
+        { id: "claude-3-5-haiku", sub: "Legacy · 노력 없음", efforts: [] }
+      ],
+      efforts: ["low", "medium", "high", "max"]
     },
     codex: {
       modes: ["read-only", "workspace-write", "danger-full-access"],
       map: { "read-only": "read-only", "workdir-write": "workspace-write", full: "danger-full-access" },
-      models: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex"],
+      models: [
+        { id: "gpt-5.4", sub: "Flagship", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gpt-5.4-mini", sub: "Fast", efforts: ["low", "medium", "high"] },
+        { id: "o3", sub: "Reasoning", efforts: ["low", "medium", "high"] },
+        { id: "gpt-4.1", sub: "Non-reasoning · 노력 없음", efforts: [] }
+      ],
       efforts: ["low", "medium", "high", "xhigh"]
     },
     agy: {
       modes: ["default", "bypass"],
       map: {},
-      models: ["gemini-4-neon", "gemini-4-hydrogen", "claude-opus-4-6"],
+      models: [
+        { id: "gemini-4-neon", sub: "Neon", efforts: ["low", "medium", "high"] },
+        { id: "gemini-4-hydrogen", sub: "Hydrogen", efforts: ["low", "medium", "high"] },
+        { id: "gemini-3.5-pro", sub: "Pro", efforts: ["low", "medium", "high"] },
+        { id: "gemini-2.5-flash", sub: "Flash · 노력 없음", efforts: [] }
+      ],
       efforts: ["low", "medium", "high"]
     },
     "pi-rpc": {
       modes: [],
       map: {},
-      models: ["claude-opus-4-6", "gpt-5.4", "gemini-4-hydrogen"],
+      models: [
+        { id: "claude-opus-4-6", sub: "Anthropic", efforts: ["low", "medium", "high", "max"] },
+        { id: "gpt-5.4", sub: "OpenAI", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-4-hydrogen", sub: "Google", efforts: ["low", "medium", "high"] },
+        { id: "o3", sub: "OpenAI", efforts: ["low", "medium", "high"] }
+      ],
       efforts: ["low", "medium", "high"]
     },
     werk: {
       modes: [],
       map: {},
-      models: ["anthropic/claude-opus-4-6", "openai/gpt-5.4", "anthropic/claude-haiku-4.5"],
+      models: [
+        { id: "anthropic/claude-opus-4-6", sub: "Anthropic", efforts: ["low", "medium", "high", "max"] },
+        { id: "openai/gpt-5.4", sub: "OpenAI", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "google/gemini-3.5-pro", sub: "Google", efforts: ["low", "medium", "high"] },
+        { id: "anthropic/claude-haiku-4-5", sub: "Anthropic", efforts: ["low", "medium", "high"] }
+      ],
       efforts: ["low", "medium", "high"]
     }
   };
@@ -120,9 +145,9 @@
         { id: "plum-otter-kite", name: "ws-core-refactor" },
         { id: "amber-lynx-reef", name: "release-0.54-audit" }
       ],
-      moveOpen: true,
+      moveOpen: false,
       advOpen: false,
-      hsTarget: "codex",
+      hsTarget: "pi-rpc",
       hsModel: "gpt-5.4",
       hsEffort: "high",
       hsSwitching: false,
@@ -135,7 +160,7 @@
       replyId: "briskwalnutplummet",
       harness: "claude",
       model: "claude-opus-4-6",
-      effort: "xhigh",
+      effort: "max",
       permSupported: true,
       permLevel: "full",
       permSource: "explicit",
@@ -210,6 +235,9 @@
   var liveState = cloneState(STATE_PRESETS.active_lead);
   var renaming = false;
   var copiedFlash = false;
+  var modelDropOpen = false;
+  var modelSearchQuery = "";
+  var modelHiIdx = -1;
 
   function cloneState(src) {
     return JSON.parse(JSON.stringify(src));
@@ -334,24 +362,356 @@
     });
   }
 
-  function buildSelectField(labelText, value, options, disabled, compact, onChange) {
+  function modelMeta(harnessKey, modelId) {
+    var cfg = NATIVE_MAP[harnessKey] || NATIVE_MAP.claude;
+    for (var i = 0; i < cfg.models.length; i++) {
+      if (cfg.models[i].id === modelId) return cfg.models[i];
+    }
+    return null;
+  }
+
+  function effortsForSelection(harnessKey, modelId) {
+    var cfg = NATIVE_MAP[harnessKey] || NATIVE_MAP.claude;
+    var m = modelId ? modelMeta(harnessKey, modelId) : null;
+    if (m && Array.isArray(m.efforts)) return m.efforts.slice();
+    return (cfg.efforts || []).slice();
+  }
+
+  function fuzzyMatch(text, query) {
+    var q = String(query || "").toLowerCase().replace(/\s+/g, "");
+    if (!q) return { score: 0, indices: [] };
+    var s = String(text || "").toLowerCase();
+    var at = -1, score = 0, run = 0, indices = [];
+    for (var i = 0; i < q.length; i++) {
+      var j = s.indexOf(q[i], at + 1);
+      if (j < 0) return null;
+      run = j === at + 1 ? run + 1 : 0;
+      score += 1 + run * 2 + (j === 0 || /[^a-z0-9]/.test(s[j - 1]) ? 3 : 0);
+      indices.push(j);
+      at = j;
+    }
+    return { score: score - s.length / 100, indices: indices };
+  }
+
+  function appendHighlightedText(parent, text, indices) {
+    var str = String(text || "");
+    if (!indices || !indices.length) {
+      parent.appendChild(document.createTextNode(str));
+      return;
+    }
+    var markSet = Object.create(null);
+    indices.forEach(function (idx) { markSet[idx] = true; });
+    var buf = "", inMark = false;
+    function flush() {
+      if (!buf) return;
+      if (inMark) parent.appendChild(el("mark", "rm-fuzzy-hit", buf));
+      else parent.appendChild(document.createTextNode(buf));
+      buf = "";
+    }
+    for (var i = 0; i < str.length; i++) {
+      var m = !!markSet[i];
+      if (m !== inMark) {
+        flush();
+        inMark = m;
+      }
+      buf += str[i];
+    }
+    flush();
+  }
+
+  function buildFuzzyModelField(opts) {
     var field = el("div", "rm-field");
-    if (labelText) field.appendChild(el("div", "rm-flbl", labelText));
-    var wrap = field.appendChild(el("div", "rm-sel-wrap" + (compact ? " compact" : "")));
-    if (disabled) wrap.setAttribute("data-off", "true");
-    var sel = wrap.appendChild(el("select", "rm-sel"));
-    sel.disabled = !!disabled;
-    var defOpt = el("option", null, "기본값");
-    defOpt.value = "";
-    sel.appendChild(defOpt);
-    options.forEach(function (optVal) {
-      var o = el("option", null, optVal);
-      o.value = optVal;
-      sel.appendChild(o);
+    var lblRow = field.appendChild(el("div", "rm-flbl-row"));
+    var lblL = lblRow.appendChild(el("div", "rm-flbl-l"));
+    lblL.appendChild(el("span", "rm-flbl", "모델"));
+    if (opts.tagText) lblRow.appendChild(el("span", "rm-model-tag", opts.tagText));
+
+    var cb = field.appendChild(el("div", "rm-model-cb"));
+    var curMeta = opts.value ? modelMeta(opts.harness, opts.value) : null;
+
+    var trig = cb.appendChild(btn("rm-model-trig"));
+    trig.disabled = !!opts.disabled;
+    trig.setAttribute("aria-haspopup", "listbox");
+    trig.setAttribute("aria-expanded", String(!!modelDropOpen && !opts.disabled));
+    trig.setAttribute("aria-label", "모델 선택");
+    trig.appendChild(el("span", "rm-model-trig-name" + (!opts.value ? " is-default" : ""), opts.value || "기본값"));
+    if (curMeta && curMeta.sub) {
+      trig.appendChild(el("span", "rm-model-trig-sub", curMeta.sub));
+    } else if (!opts.value) {
+      trig.appendChild(el("span", "rm-model-trig-sub", "하네스 기본"));
+    }
+    trig.appendChild(icon("chev", "rm-model-chev"));
+
+    var pop = cb.appendChild(el("div", "rm-model-pop"));
+    pop.hidden = !modelDropOpen || !!opts.disabled;
+
+    var searchWrap = pop.appendChild(el("div", "rm-model-search-wrap"));
+    searchWrap.appendChild(icon("search"));
+    var searchIn = searchWrap.appendChild(el("input", "rm-model-search"));
+    searchIn.type = "text";
+    searchIn.autocomplete = "off";
+    searchIn.spellcheck = false;
+    searchIn.placeholder = "모델 검색…";
+    searchIn.setAttribute("aria-label", "모델 검색");
+    searchIn.value = modelSearchQuery;
+
+    var list = pop.appendChild(el("ul", "rm-model-list"));
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "모델 목록");
+
+    var cfg = NATIVE_MAP[opts.harness] || NATIVE_MAP.claude;
+    function getItems() {
+      var raw = [];
+      if (opts.harness !== "werk") {
+        raw.push({ id: "", label: "기본값", sub: "하네스 기본 모델", isDefault: true });
+      }
+      (cfg.models || []).forEach(function (m) {
+        raw.push({ id: m.id, label: m.id, sub: m.sub || "", isDefault: false });
+      });
+      var q = modelSearchQuery.trim();
+      if (!q) {
+        return raw.map(function (it) { return { item: it, indices: [] }; });
+      }
+      var scored = [];
+      raw.forEach(function (it, idx) {
+        var mId = fuzzyMatch(it.label, q);
+        if (mId) {
+          scored.push({ item: it, indices: mId.indices, score: mId.score + 10, idx: idx });
+        } else if (it.sub) {
+          var mSub = fuzzyMatch(it.sub, q);
+          if (mSub) scored.push({ item: it, indices: [], score: mSub.score, idx: idx });
+        }
+      });
+      scored.sort(function (a, b) { return b.score - a.score || a.idx - b.idx; });
+      return scored;
+    }
+
+    var renderedEntries = [];
+    function renderOptions() {
+      list.textContent = "";
+      renderedEntries = getItems();
+      if (!renderedEntries.length) {
+        list.appendChild(el("li", "rm-model-empty", "일치하는 모델이 없습니다."));
+        return;
+      }
+      if (modelHiIdx >= renderedEntries.length) modelHiIdx = renderedEntries.length - 1;
+      renderedEntries.forEach(function (entry, idx) {
+        var it = entry.item;
+        var selected = it.id === (opts.value || "");
+        var li = list.appendChild(el("li", "rm-model-opt" + (idx === modelHiIdx ? " is-hi" : "")));
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(selected));
+        li.setAttribute("data-model-id", it.id);
+        var nm = li.appendChild(el("span", "rm-model-opt-name" + (it.isDefault ? " is-default" : "")));
+        if (entry.indices.length) appendHighlightedText(nm, it.label, entry.indices);
+        else nm.textContent = it.label;
+        if (it.sub) li.appendChild(el("small", "rm-model-opt-sub", it.sub));
+        if (selected) li.appendChild(icon("check", "rm-model-chk"));
+        li.addEventListener("mousedown", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          pickEntry(it.id);
+        });
+      });
+    }
+
+    function pickEntry(modelId) {
+      modelDropOpen = false;
+      modelSearchQuery = "";
+      modelHiIdx = -1;
+      opts.onPick(modelId);
+    }
+
+    renderOptions();
+
+    cb.addEventListener("click", function (e) {
+      e.stopPropagation();
     });
-    sel.value = value || "";
-    wrap.appendChild(icon("chev", "rm-sel-chev"));
-    sel.addEventListener("change", function () { onChange(sel.value); });
+
+    trig.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (opts.disabled) return;
+      modelDropOpen = !modelDropOpen;
+      modelSearchQuery = "";
+      modelHiIdx = -1;
+      renderAll();
+      if (modelDropOpen) {
+        setTimeout(function () {
+          var inp = document.querySelector(".rm-model-pop:not([hidden]) .rm-model-search");
+          if (inp && inp.focus) inp.focus();
+        }, 0);
+      }
+    });
+
+    searchIn.addEventListener("input", function () {
+      modelSearchQuery = searchIn.value;
+      modelHiIdx = -1;
+      renderOptions();
+    });
+
+    searchIn.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (!renderedEntries.length) return;
+        modelHiIdx = modelHiIdx < 0 ? 0 : (modelHiIdx + 1) % renderedEntries.length;
+        renderOptions();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!renderedEntries.length) return;
+        modelHiIdx = modelHiIdx <= 0 ? renderedEntries.length - 1 : modelHiIdx - 1;
+        renderOptions();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (renderedEntries.length) {
+          var targetIdx = modelHiIdx >= 0 ? modelHiIdx : 0;
+          pickEntry(renderedEntries[targetIdx].item.id);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        modelDropOpen = false;
+        modelSearchQuery = "";
+        modelHiIdx = -1;
+        renderAll();
+      }
+    });
+
+    return field;
+  }
+
+  function buildEffortField(opts) {
+    var levels = effortsForSelection(opts.harness, opts.model);
+    var activeIdx = opts.value ? levels.indexOf(opts.value) : -1;
+    var hasLevels = levels.length > 0;
+    var isOff = !!opts.disabled || !hasLevels;
+
+    var field = el("div", "rm-field");
+    var lblRow = field.appendChild(el("div", "rm-flbl-row"));
+    var lblL = lblRow.appendChild(el("div", "rm-flbl-l"));
+    lblL.appendChild(el("span", "rm-flbl", "노력 수준"));
+    var valText = !hasLevels ? "지원 안 함" : (activeIdx >= 0 ? levels[activeIdx] : (opts.value || "기본값"));
+    lblL.appendChild(el("span", "rm-eff-val" + (activeIdx < 0 || !hasLevels ? " is-muted" : ""), valText));
+
+    if (hasLevels && opts.value && !opts.disabled) {
+      var rst = lblRow.appendChild(btn("rm-eff-rst", "기본값"));
+      rst.setAttribute("aria-label", "노력 수준 기본값으로 되돌리기");
+      rst.addEventListener("click", function () {
+        opts.onPick("");
+      });
+    }
+
+    var wrap = field.appendChild(el("div", "rm-eff-wrap"));
+    var knob = wrap.appendChild(el("div", "rm-knob"));
+    knob.setAttribute("role", "slider");
+    knob.setAttribute("aria-label", "노력 수준");
+    knob.setAttribute("aria-disabled", String(isOff));
+    knob.tabIndex = isOff ? -1 : 0;
+    knob.setAttribute("aria-valuemin", "0");
+    knob.setAttribute("aria-valuemax", String(Math.max(0, levels.length - 1)));
+    knob.setAttribute("aria-valuenow", String(Math.max(0, activeIdx)));
+    knob.setAttribute("aria-valuetext", activeIdx >= 0 ? levels[activeIdx] : "기본값");
+    if (isOff) knob.setAttribute("data-off", "true");
+
+    var track = knob.appendChild(el("div", "rm-ktrack"));
+    function pct(i, n) { return n < 2 ? 50 : (i / (n - 1)) * 100; }
+
+    var thumbEl = null;
+    if (hasLevels) {
+      levels.forEach(function (lv, i) {
+        var dot = track.appendChild(el("span", "rm-kdot" + (i === activeIdx ? " on" : "")));
+        dot.style.left = pct(i, levels.length) + "%";
+        dot.setAttribute("data-effort", lv);
+        dot.setAttribute("data-idx", String(i));
+        dot.title = lv;
+      });
+      if (activeIdx >= 0) {
+        thumbEl = track.appendChild(el("span", "rm-kthumb"));
+        thumbEl.style.left = pct(activeIdx, levels.length) + "%";
+      }
+
+      var stops = wrap.appendChild(el("div", "rm-eff-stops"));
+      levels.forEach(function (lv, i) {
+        var sb = stops.appendChild(btn("rm-eff-stop" + (i === activeIdx ? " is-active" : ""), lv));
+        sb.disabled = !!opts.disabled;
+        sb.setAttribute("data-effort-stop", lv);
+        sb.addEventListener("click", function () {
+          if (!opts.disabled) opts.onPick(lv);
+        });
+      });
+
+      var dragIdx = -1;
+      function idxFromPointer(e) {
+        var dotEl = e.target && e.target.closest ? e.target.closest(".rm-kdot") : null;
+        if (dotEl) {
+          var di = Number(dotEl.getAttribute("data-idx"));
+          if (!isNaN(di)) return di;
+        }
+        var r = track.getBoundingClientRect ? track.getBoundingClientRect() : { left: 0, width: 0 };
+        if (!r || !r.width) return activeIdx >= 0 ? activeIdx : 0;
+        return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (levels.length - 1));
+      }
+
+      function previewStop(i) {
+        var dots = track.querySelectorAll(".rm-kdot");
+        dots.forEach(function (d, j) { d.classList.toggle("on", j === i); });
+        if (!thumbEl) {
+          thumbEl = track.appendChild(el("span", "rm-kthumb"));
+        }
+        thumbEl.style.left = pct(i, levels.length) + "%";
+      }
+
+      knob.addEventListener("pointerdown", function (e) {
+        if (isOff || (e && e.button)) return;
+        dragIdx = idxFromPointer(e);
+        if (knob.setPointerCapture && e.pointerId != null) {
+          try { knob.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        previewStop(dragIdx);
+        if (e.preventDefault) e.preventDefault();
+        if (knob.focus) knob.focus({ preventScroll: true });
+      });
+
+      knob.addEventListener("pointermove", function (e) {
+        if (dragIdx < 0) return;
+        var next = idxFromPointer(e);
+        if (next !== dragIdx) {
+          dragIdx = next;
+          previewStop(next);
+        }
+      });
+
+      knob.addEventListener("pointerup", function () {
+        if (dragIdx < 0) return;
+        var picked = levels[dragIdx];
+        dragIdx = -1;
+        opts.onPick(picked);
+      });
+
+      knob.addEventListener("pointercancel", function () {
+        if (dragIdx < 0) return;
+        dragIdx = -1;
+        renderAll();
+      });
+
+      knob.addEventListener("keydown", function (e) {
+        if (isOff) return;
+        var n = levels.length, cur = activeIdx, next = cur;
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") next = cur < 0 ? 0 : Math.min(n - 1, cur + 1);
+        else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = cur < 0 ? 0 : Math.max(0, cur - 1);
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = n - 1;
+        else if (e.key === "Backspace" || e.key === "Delete") {
+          e.preventDefault();
+          if (opts.value) opts.onPick("");
+          return;
+        } else return;
+        e.preventDefault();
+        if (next !== cur) opts.onPick(levels[next]);
+      });
+    } else {
+      wrap.appendChild(el("span", "rm-eff-none", "이 모델은 노력 수준 설정을 지원하지 않습니다."));
+    }
+
     return field;
   }
 
@@ -580,77 +940,122 @@
     return col;
   }
 
-  /* ===== RIGHT COLUMN: Setup (Hero Harness Switch + Model/Effort + Perm + Toggles) ===== */
+  /* ===== RIGHT COLUMN: Unified Hero Card + Permission + Toggles ===== */
   function renderRightColumn(st) {
     var col = el("div", "rm-col-setup");
     var cfg = NATIVE_MAP[st.harness] || NATIVE_MAP.claude;
     var isLead = !st.isChild;
     var hm = harnessMeta(st.harness);
+    var hasTarget = isLead && !!st.hsTarget && st.hsTarget !== st.harness && !!NATIVE_MAP[st.hsTarget];
+    var activeHarness = hasTarget ? st.hsTarget : st.harness;
+    var activeModel = hasTarget ? st.hsModel : st.model;
+    var activeEffort = hasTarget ? st.hsEffort : st.effort;
+    var targetMeta = hasTarget ? harnessMeta(st.hsTarget) : null;
 
-    // 1. Hero Harness Switch Card (Lead only)
+    // 1. Unified Top Hero Card (Model & Effort <-> Harness Switch)
+    var hsCard = col.appendChild(el("div", "rm-card rm-hs-card" + (hasTarget ? " has-target" : "")));
+    var hsHd = hsCard.appendChild(el("div", "rm-card-hd"));
+    var hsTitle = hsHd.appendChild(el("div", "rm-card-title"));
+    hsTitle.appendChild(el("span", null, hasTarget ? "하네스 전환" : "모델 · 추론 강도"));
+    hsTitle.appendChild(createHelpTip(
+      hasTarget
+        ? "체크포인트 핸드오프로 다른 하네스에서 세션을 이어갑니다. 세션 ID, 대화 기록, 보드 상태가 유지됩니다."
+        : "현재 하네스의 모델과 노력 수준을 변경합니다. 변경 사항은 다음 턴부터 적용됩니다.",
+      true
+    ));
+    if (hasTarget && targetMeta) {
+      hsHd.appendChild(el("span", "rm-hs-cur is-switch", hm.label + " → " + targetMeta.label));
+    } else {
+      hsHd.appendChild(el("span", "rm-hs-cur", hm.label));
+    }
+
+    // 5-Pill Harness Bar (Lead only; current harness uses soft background tint, no "현재" text)
     if (isLead) {
-      var hsCard = col.appendChild(el("div", "rm-card rm-hs-card" + (st.hsTarget ? " has-target" : "")));
-      var hsHd = hsCard.appendChild(el("div", "rm-card-hd"));
-      var hsTitle = hsHd.appendChild(el("div", "rm-card-title"));
-      hsTitle.appendChild(el("span", null, "하네스 전환"));
-      hsTitle.appendChild(createHelpTip("체크포인트 핸드오프로 다른 하네스에서 세션을 이어갑니다. 세션 ID, 대화 기록, 보드 상태가 유지됩니다.", true));
-      hsHd.appendChild(el("span", "rm-hs-cur", "현재 · " + hm.label));
-
-      // Interactive Target Harness Pill Bar
       var hsBar = hsCard.appendChild(el("div", "rm-hs-bar"));
       hsBar.setAttribute("role", "radiogroup");
-      hsBar.setAttribute("aria-label", "대상 하네스 선택");
+      hsBar.setAttribute("aria-label", "하네스 선택");
       HARNESSES.forEach(function (h) {
         var isCur = h.key === st.harness;
-        var isPicked = !isCur && st.hsTarget === h.key;
+        var isSelected = activeHarness === h.key;
         var pill = hsBar.appendChild(btn("rm-hs-pill" + (isCur ? " is-current" : ""), h.label));
         pill.setAttribute("role", "radio");
-        pill.setAttribute("aria-checked", String(isPicked));
-        if (isCur) {
-          pill.disabled = true;
-          pill.title = "현재 실행 중인 하네스";
-        } else {
-          pill.addEventListener("click", function () {
-            if (st.hsSwitching) return;
-            if (st.hsTarget === h.key) {
-              st.hsTarget = "";
-              st.hsModel = "";
-              st.hsEffort = "";
-            } else {
-              st.hsTarget = h.key;
-              var tCfg = NATIVE_MAP[h.key];
-              st.hsModel = tCfg ? tCfg.models[0] : "";
-              st.hsEffort = tCfg ? tCfg.efforts[Math.min(2, tCfg.efforts.length - 1)] : "";
-            }
-            renderAll();
-          });
-        }
+        pill.setAttribute("aria-checked", String(isSelected));
+        pill.title = isCur ? "현재 실행 중인 하네스 (" + h.label + ")" : h.label + "(으)로 전환 선택";
+        pill.addEventListener("click", function () {
+          if (st.hsSwitching) return;
+          modelDropOpen = false;
+          modelSearchQuery = "";
+          modelHiIdx = -1;
+          if (isCur) {
+            if (!st.hsTarget) return;
+            st.hsTarget = "";
+            st.hsModel = "";
+            st.hsEffort = "";
+          } else {
+            st.hsTarget = h.key;
+            var tCfg = NATIVE_MAP[h.key];
+            var firstModel = tCfg && tCfg.models && tCfg.models[0] ? tCfg.models[0].id : "";
+            var tEfforts = effortsForSelection(h.key, firstModel);
+            st.hsModel = firstModel;
+            st.hsEffort = tEfforts.length ? tEfforts[Math.min(2, tEfforts.length - 1)] : "";
+          }
+          renderAll();
+        });
       });
+    }
 
-      // Target Model & Effort when target is selected
-      if (st.hsTarget && NATIVE_MAP[st.hsTarget]) {
-        var tCfg = NATIVE_MAP[st.hsTarget];
-        var tOpts = hsCard.appendChild(el("div", "rm-hs-target-opts"));
-        tOpts.appendChild(buildSelectField("대상 모델", st.hsModel, tCfg.models, st.hsSwitching, true, function (v) {
-          st.hsModel = v;
-        }));
-        tOpts.appendChild(buildSelectField("대상 추론 강도", st.hsEffort, tCfg.efforts, st.hsSwitching, true, function (v) {
-          st.hsEffort = v;
-        }));
+    // Stacked 2 Vertical Full-Width Rows: Model (Fuzzy Dropdown) + Effort (Knob Track)
+    var heroStack = hsCard.appendChild(el("div", "rm-hero-stack"));
+
+    heroStack.appendChild(buildFuzzyModelField({
+      harness: activeHarness,
+      value: activeModel,
+      disabled: st.hsSwitching,
+      tagText: hasTarget ? "대상 모델" : "",
+      onPick: function (nextModel) {
+        var nextEfforts = effortsForSelection(activeHarness, nextModel);
+        if (hasTarget) {
+          st.hsModel = nextModel;
+          if (!nextEfforts.length) st.hsEffort = "";
+          else if (st.hsEffort && nextEfforts.indexOf(st.hsEffort) < 0) st.hsEffort = nextEfforts[nextEfforts.length - 1];
+          showToast("대상 모델 선택: " + (nextModel || "기본값"));
+        } else {
+          st.model = nextModel;
+          if (!nextEfforts.length) st.effort = "";
+          else if (st.effort && nextEfforts.indexOf(st.effort) < 0) st.effort = nextEfforts[nextEfforts.length - 1];
+          showToast("모델 적용 (다음 턴): " + (nextModel || "기본값"));
+        }
+        renderAll();
       }
+    }));
 
+    heroStack.appendChild(buildEffortField({
+      harness: activeHarness,
+      model: activeModel,
+      value: activeEffort,
+      disabled: st.hsSwitching,
+      onPick: function (nextEffort) {
+        if (hasTarget) {
+          st.hsEffort = nextEffort;
+          showToast("대상 노력 수준: " + (nextEffort || "기본값"));
+        } else {
+          st.effort = nextEffort;
+          showToast("노력 수준 적용 (다음 턴): " + (nextEffort || "기본값"));
+        }
+        renderAll();
+      }
+    }));
+
+    // Dynamic Footer: Subtle auto-apply cue when current harness selected, OR Switch CTA when switching
+    if (hasTarget && targetMeta) {
       var hsFoot = hsCard.appendChild(el("div", "rm-hs-foot"));
-      var targetMeta = st.hsTarget ? harnessMeta(st.hsTarget) : null;
       var flowTxt = hsFoot.appendChild(el("span", "rm-hs-flow"));
-      if (targetMeta) {
-        flowTxt.appendChild(document.createTextNode(hm.label + " → "));
-        flowTxt.appendChild(el("b", null, targetMeta.label));
-      } else {
-        flowTxt.textContent = "전환할 하네스를 위에서 선택하세요";
-      }
+      flowTxt.appendChild(document.createTextNode(hm.label + " → "));
+      flowTxt.appendChild(el("b", null, targetMeta.label));
+      flowTxt.appendChild(document.createTextNode(" · " + (activeModel || "기본값") + (activeEffort ? " · " + activeEffort : "")));
 
       var hsGo = hsFoot.appendChild(btn("rm-hs-go", st.hsSwitching ? "전환 중…" : "하네스 전환"));
-      hsGo.disabled = !st.hsTarget || st.hsSwitching;
+      hsGo.disabled = st.hsSwitching;
       hsGo.addEventListener("click", function () {
         if (!st.hsTarget || st.hsSwitching) return;
         st.hsSwitching = true;
@@ -658,9 +1063,11 @@
         setTimeout(function () {
           var nextHarness = st.hsTarget;
           var nextCfg = NATIVE_MAP[nextHarness] || NATIVE_MAP.claude;
+          var fallbackModel = nextCfg.models && nextCfg.models[0] ? nextCfg.models[0].id : "";
+          var nextEfforts = effortsForSelection(nextHarness, st.hsModel || fallbackModel);
           st.harness = nextHarness;
-          st.model = st.hsModel || nextCfg.models[0] || "";
-          st.effort = st.hsEffort || nextCfg.efforts[0] || "";
+          st.model = st.hsModel || fallbackModel;
+          st.effort = nextEfforts.length ? (st.hsEffort || nextEfforts[0]) : "";
           st.nativeMode = nextCfg.map[st.permLevel] || nextCfg.modes[0] || "default";
           st.activeMode = st.processRunning ? st.nativeMode : "";
           st.hsTarget = "";
@@ -672,28 +1079,16 @@
         }, 550);
       });
     } else {
+      var cue = hsCard.appendChild(el("div", "rm-hero-cue"));
+      cue.appendChild(el("span", "rm-hero-cue-dot"));
+      cue.appendChild(el("span", null, "모델·노력 수준 변경 시 다음 턴부터 자동 적용됨"));
+    }
+
+    if (!isLead) {
       var ro = col.appendChild(el("div", "rm-readonly-note"));
       ro.appendChild(icon("lock"));
       ro.appendChild(el("span", null, "하위 에이전트는 하네스 전환, 권한, MCP 토글을 변경할 수 없습니다."));
     }
-
-    // 2. Current Session Model & Effort Card
-    var sessCard = col.appendChild(el("div", "rm-card"));
-    var sessHd = sessCard.appendChild(el("div", "rm-card-hd"));
-    sessHd.appendChild(el("span", "rm-card-title", "모델 · 추론 강도"));
-    sessHd.appendChild(el("span", "rm-card-note", st.isChild ? "읽기 전용" : "다음 턴부터 적용"));
-
-    var modEff = sessCard.appendChild(el("div", "rm-mod-eff"));
-    modEff.appendChild(buildSelectField("모델", st.model, cfg.models, st.isChild, false, function (v) {
-      st.model = v;
-      showToast("모델 변경: " + (v || "기본값"));
-      renderAll();
-    }));
-    modEff.appendChild(buildSelectField("추론 강도", st.effort, cfg.efforts, st.isChild, false, function (v) {
-      st.effort = v;
-      showToast("추론 강도 변경: " + (v || "기본값"));
-      renderAll();
-    }));
 
     // 3. Compressed Permission Row Card
     if (isLead) {
@@ -992,10 +1387,10 @@
     });
 
     var tip = box.appendChild(el("div", "mk-rail-tip"));
-    tip.appendChild(el("b", null, "v2 인터랙션 가이드"));
-    tip.appendChild(el("span", null, "• 우측 상단 하네스 필을 눌러 바로 전환 대상을 고를 수 있습니다."));
-    tip.appendChild(el("span", null, "• [?] 아이콘에 마우스를 올리거나 클릭하면 설명 툴팁이 뜹니다."));
-    tip.appendChild(el("span", null, "• 위험 중지·보관·닫기는 1.5초 길게 누르면 실행됩니다."));
+    tip.appendChild(el("b", null, "v3 인터랙션 가이드"));
+    tip.appendChild(el("span", null, "• 상단 필에서 현재 하네스(모델·노력 직접 변경)와 다른 하네스(전환 모드)를 오갑니다."));
+    tip.appendChild(el("span", null, "• 모델 버튼을 눌러 퍼지 검색·키보드 이동으로 모델을 고를 수 있습니다."));
+    tip.appendChild(el("span", null, "• 노력 수준 트랙의 스톱을 클릭하거나 방향키로 강도를 조절할 수 있습니다."));
 
     if (currentStateKey === "child_and_ended") {
       var subToggle = box.appendChild(btn("mk-rail-subbtn", subVariantChild ? "보관됨/종료 리드 상태로 전환" : "하위 에이전트 상태로 돌아가기"));
@@ -1007,6 +1402,9 @@
 
   function toggleChildOrArchived() {
     subVariantChild = !subVariantChild;
+    modelDropOpen = false;
+    modelSearchQuery = "";
+    modelHiIdx = -1;
     liveState = cloneState(STATE_PRESETS.child_and_ended);
     if (!subVariantChild) {
       liveState.isChild = false;
@@ -1051,8 +1449,8 @@
 
       var afterWideCard = previewCol.appendChild(el("div", "mk-col-card"));
       var afHd = afterWideCard.appendChild(el("div", "mk-col-hd"));
-      afHd.appendChild(el("span", "mk-pill new", "After · v2 넓은 뷰"));
-      afHd.appendChild(el("span", null, "2컬럼 액션/셋업 분리 (644px · 히어로 하네스 전환 + [?] 툴팁 압축)"));
+      afHd.appendChild(el("span", "mk-pill new", "After · v3 넓은 뷰"));
+      afHd.appendChild(el("span", null, "2컬럼 통합 히어로 (644px · 퍼지 모델 검색 + 노력 수준 트랙)"));
       afterWideCard.appendChild(renderRedesignPopover(liveState, "wide"));
       return;
     }
@@ -1073,6 +1471,9 @@
     subVariantChild = true;
     renaming = false;
     copiedFlash = false;
+    modelDropOpen = false;
+    modelSearchQuery = "";
+    modelHiIdx = -1;
     liveState = cloneState(STATE_PRESETS[key]);
     renderTabs();
     renderAll();
@@ -1096,12 +1497,21 @@
     document.querySelectorAll(".rm-tip-wrap.is-open").forEach(function (w) {
       w.classList.remove("is-open");
     });
+    if (modelDropOpen) {
+      modelDropOpen = false;
+      modelSearchQuery = "";
+      modelHiIdx = -1;
+      renderAll();
+    }
   });
 
   document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-view]").forEach(function (b) {
       b.addEventListener("click", function () {
         currentView = b.getAttribute("data-view");
+        modelDropOpen = false;
+        modelSearchQuery = "";
+        modelHiIdx = -1;
         renderTabs();
         renderAll();
       });
