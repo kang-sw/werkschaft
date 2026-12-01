@@ -176,16 +176,22 @@ this sheet.
    protocol or store schema where that enforces the boundary. Verify the old
    side actually refuses before damaging writes; merely adding a schema number
    to a reader that ignores it does not protect data.
-3. **T4 never ships.** Add migration in the new reader so old data remains
+3. **Minor-bump work uses a track branch.** Keep T3/minor-bump changes off
+   `develop` on `track/<minor>` while the current minor line still needs T0–T2
+   patch releases, so `develop` remains patch-releasable. Keep `track/<minor>`
+   separate from the frozen `release/<version>` shipping cut; integrate it into
+   `develop` only when the owner approves advancing to that minor release. Push
+   `track/*` and `develop` immediately after landing commits or merges.
+4. **T4 never ships.** Add migration in the new reader so old data remains
    readable, then grade its effect on the old side as T3 or below.
-4. **The daemon judges skew.** The planned mechanism records each session's
+5. **The daemon judges skew.** The planned mechanism records each session's
    hello version. A minor mismatch gets a strong update notice in tool results
    and the workflow manual, plus a dashboard badge; a patch difference gets a
    quiet badge. Sessions may continue only where calls and stores meet the
    chosen tier; a notice does not waive a T3 refusal. Inspection uses `/health`
    or existing hello information, with no direct-execution fallback or daemon
    startup just to obtain a version.
-5. **A daemon replacement refreshes the tool list.** The planned mechanism
+6. **A daemon replacement refreshes the tool list.** The planned mechanism
    sends `tools/list_changed` first, with forced reconnect where a host ignores
    it. The planned Claude mod watchdog also reacts to version and content
    changes. Legacy calls still need a compatible handler.
