@@ -34,17 +34,7 @@
     function setFocusedTierProvider(v) { if (ctx.setFocusedTierProvider) ctx.setFocusedTierProvider(v); }
 
     function currentSessionHarness() {
-      var snapshot = getSnapshot();
-      var h = snapshot && typeof snapshot.session_harness === "string"
-        ? snapshot.session_harness.trim().toLowerCase() : "";
-      if (!h) {
-        try {
-          var badge = window.parent.document.querySelector(".rail .rs.cur .hb[data-h]") ||
-            window.parent.document.querySelector(".tph-id[data-h]");
-          if (badge) h = (badge.getAttribute("data-h") || "").trim().toLowerCase();
-        } catch (error) { /* Ignore cross-origin or standalone frame reads. */ }
-      }
-      return tierHarnessOrder.includes(h) ? h : "";
+      return window.WsSettingsRows.sessionHarness(getSnapshot());
     }
 
     function tierHarnessChoices(entries) {
@@ -491,6 +481,7 @@
       var pageScope = getScope();
       var open = (entry.editable || entry.disabled_reason === "global_only") && pageScope !== "builtin" && ctx.enabledWhenMet(spec);
       return window.WsSettingsTierRouting.render({
+        sessionHarness: currentSessionHarness(), callerState: ctx.callerState,
         entry: entry, editable: open, scope: pageScope, label: tr(spec.label), description: tr(spec.description),
         lockText: rows.reasonLabel(entry, spec),
         canOpenScope: function (targetScope) {
