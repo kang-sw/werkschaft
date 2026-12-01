@@ -483,16 +483,6 @@
     "261201-epic-ws-ssh-remote-workspace": {
       "registered_at": "2026-12-01T10:16:03Z"
     },
-    "261201-feat-ws-board-single-scroll-controller": {
-      "registered_at": "2026-12-01T14:27:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T15:14:20Z"
-      }
-    },
     "261201-feat-ws-companion-3d-docked-background-scenes": {
       "registered_at": "2026-12-01T13:44:01Z"
     },
