@@ -13,13 +13,22 @@ type compactionAmbientState struct {
 func (c *conv) compactionAmbientSteerQueued(id string) {
 	s := &c.compactionAmbient
 	// A completed turn requeues unaccepted steers without a receipt. Retain
-	// only IDs still in its durable queue, keeping the RAM mirror bounded.
+	// only IDs still in its durable or confirmed-steer queues, keeping the
+	// RAM mirror bounded.
 	for old := range s.steers {
 		found := false
 		for _, steer := range c.rec.DurableSteers {
 			if steer.ID == old {
 				found = true
 				break
+			}
+		}
+		if !found {
+			for _, steer := range c.steered {
+				if steer.AmbientID == old {
+					found = true
+					break
+				}
 			}
 		}
 		if !found {
@@ -33,6 +42,13 @@ func (c *conv) compactionAmbientSteerQueued(id string) {
 		s.steers[id] = s.pending
 		s.pending = nil
 	}
+}
+
+func (c *conv) dropAmbientSteer(id string) {
+	if id == "" || c.compactionAmbient.steers == nil {
+		return
+	}
+	delete(c.compactionAmbient.steers, id)
 }
 
 func (c *conv) compactionAmbientSteerAccepted(id string) {

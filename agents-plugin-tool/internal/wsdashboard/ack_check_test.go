@@ -757,3 +757,87 @@ func TestAnswerCheckRunsOnTheDaemonsTriggers(t *testing.T) {
 	f.wantNudge(ackID, "(08)")
 	f.wantThrough(ackID, next)
 }
+
+// TestAnswerCheckWaitsForClaimedSteerAndSentMarksShowHeld pins the dashboard
+// half of ACP steer rejection recovery: a steered board answer staged in
+// runner-claims/ (in flight or rejected and awaiting idle requeue) keeps
+// holdsMessages true so checkAnswers never falsely fires "reached you" or
+// advances Through, while sentMarks shows it as held (not sent and not
+// dropped). Once AcknowledgeClaims moves it to drained/ after actual delivery,
+// checkAnswers evaluates it normally and sentMarks flips to sent.
+func TestAnswerCheckWaitsForClaimedSteerAndSentMarksShowHeld(t *testing.T) {
+	f := startAckFixture(t)
+	f.src.setOpen(ackID, 45)
+	through := time.Now().Add(-time.Minute).UnixMilli()
+	f.seed(ackID, through)
+
+	// Send chip (45)=b with Steer:true and stage it in runner-claims/ (as
+	// steerConfirmedLead does while awaiting ACP acceptance or idle requeue).
+	sentAt := time.Now().Add(-10 * time.Second)
+	f.sendHeld(ackID, sentAt, wsinbox.Entry{
+		Parts: []string{"answers"},
+		Chips: []wsinbox.Chip{{ID: "45", Answer: "b"}},
+		Steer: true,
+	})
+	held, err := wsinbox.Held(f.inbox(ackID))
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held before claim = %d (%v), want 1", len(held), err)
+	}
+	claimed, err := wsinbox.ClaimInputs(f.inbox(ackID), held)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("ClaimInputs = %d (%v), want 1", len(claimed), err)
+	}
+	if !holdsMessages(f.inbox(ackID)) {
+		t.Fatal("holdsMessages = false while runner-claims/ has a staged steer")
+	}
+
+	// An unrelated settled turn started after sentAt must NOT trigger a false
+	// "reached you" nudge or advance Through while the claim is still pending.
+	f.turn(ackID, 1_000, "")
+	f.d.checkAnswers(ackID)
+	f.wantNone(ackID)
+	f.wantThrough(ackID, through)
+	if n := f.src.boardReadCount(ackID); n != 0 {
+		t.Fatalf("board reads while claim is pending = %d, want 0", n)
+	}
+
+	// Session page sentMarks reports the staged claim as held (not sent and not
+	// dropped), and keeps it out of Conversation.Held (no Cancel/Steer actions).
+	_, page := get(t, f.base+"/s/"+ackID+"?frame=1")
+	_, rest, ok := strings.Cut(page, `<div class="sentdata" hidden>`)
+	if !ok {
+		t.Fatal("session page lacks sentdata")
+	}
+	data, _, _ := strings.Cut(rest, `</div>`)
+	const wantHeldMark = `<i data-id="45" data-answer="b" data-note="" data-state="held"></i>`
+	if data != wantHeldMark {
+		t.Fatalf("sentdata while claimed = %q, want %q", data, wantHeldMark)
+	}
+
+	// Once the requeued answer is actually delivered and its claim is
+	// acknowledged into drained/, the next settled turn evaluates normally and
+	// sentdata flips to data-state="sent".
+	if err := wsinbox.AcknowledgeClaims(f.inbox(ackID), []string{claimed[0].Name}); err != nil {
+		t.Fatal(err)
+	}
+	if holdsMessages(f.inbox(ackID)) {
+		t.Fatal("holdsMessages = true after AcknowledgeClaims")
+	}
+	deliveredTurnStart := f.turn(ackID, 1_000, "")
+	f.d.checkAnswers(ackID)
+	f.wantNudge(ackID, "(45)")
+	f.wantThrough(ackID, deliveredTurnStart)
+
+	// Drain the nudge so sentdata reflects only the delivered answer chip.
+	f.drain(ackID)
+	_, page = get(t, f.base+"/s/"+ackID+"?frame=1")
+	_, rest, ok = strings.Cut(page, `<div class="sentdata" hidden>`)
+	if !ok {
+		t.Fatal("session page lacks sentdata after acknowledgement")
+	}
+	data, _, _ = strings.Cut(rest, `</div>`)
+	const wantSentMark = `<i data-id="45" data-answer="b" data-note="" data-state="sent"></i>`
+	if data != wantSentMark {
+		t.Fatalf("sentdata after acknowledgement = %q, want %q", data, wantSentMark)
+	}
+}

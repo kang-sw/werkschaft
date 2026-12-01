@@ -96,6 +96,17 @@ func (c *entryFiles) readHeld(dir string) ([]wsinbox.Record, error) {
 	return wsinbox.Held(dir)
 }
 
+// readClaimed reads staged runner claims (runner-claims/) whose delivery is
+// still pending acceptance or requeued. When no claims are staged (the steady
+// state), ClaimNames returns empty from cache with zero entry file reads.
+func (c *entryFiles) readClaimed(dir string) ([]wsinbox.Record, error) {
+	names, err := wsinbox.ClaimNames(dir)
+	if err != nil || len(names) == 0 {
+		return nil, err
+	}
+	return wsinbox.PendingClaims(dir, nil)
+}
+
 // session returns replyID's entries, creating them; the caller holds mu.
 func (c *entryFiles) session(replyID string) *sessionFiles {
 	s := c.sessions[replyID]

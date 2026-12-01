@@ -54,8 +54,9 @@ type acpProcess struct {
 }
 
 func (p *acpProcess) processControls() processControls {
-	// A steer is a new session/prompt that ends the running one (Steer).
-	controls := processControls{Process: p, approval: p, mode: p, steer: p, replacesTurn: true}
+	// A steer is a new session/prompt that ends the running one (Steer) and
+	// confirms acceptance or refusal asynchronously via JSON-RPC response.
+	controls := processControls{Process: p, approval: p, mode: p, steer: p, replacesTurn: true, confirmSteer: true}
 	if p.worker {
 		controls.reports = p
 	}
@@ -271,10 +272,10 @@ func acpHTTPServer(s *MCPSession) map[string]any {
 // Send submits a user turn as a session/prompt; sent while a turn runs it
 // steers that turn.
 func (p *acpProcess) Send(text string) error {
-	return p.sendPrompt(text, text)
+	return p.sendPrompt(text, text, false)
 }
 
-func (p *acpProcess) sendPrompt(text, acknowledgedText string) error {
+func (p *acpProcess) sendPrompt(text, acknowledgedText string, steer bool) error {
 	// Register the input atomically with binding lookup. A send registered
 	// before invalidation is part of the recovered turn. Never hold mu during
 	// holder I/O: the reader that maps output also delivers Input's answer.
@@ -285,7 +286,7 @@ func (p *acpProcess) sendPrompt(text, acknowledgedText string) error {
 		return fmt.Errorf("the %s session is not open", p.m.d.label())
 	}
 	id := p.newID(acpKindPrompt)
-	p.m.promptSentTextLocked(id, acknowledgedText)
+	p.m.promptSentTextLocked(id, acknowledgedText, steer)
 	p.m.mu.Unlock()
 	err := p.writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": map[string]any{
 		"sessionId": sid,
@@ -298,8 +299,9 @@ func (p *acpProcess) sendPrompt(text, acknowledgedText string) error {
 }
 
 // Steer writes text as another prompt: the agent ends the running prompt
-// and carries its run on under this one.
-func (p *acpProcess) Steer(text string) error { return p.Send(text) }
+// and carries its run on under this one, or rejects it with a JSON-RPC error
+// when the running prompt cannot be replaced (e.g. pending permission/question).
+func (p *acpProcess) Steer(text string) error { return p.sendPrompt(text, text, true) }
 
 func (p *acpProcess) steerCompaction(text string) (string, error) {
 	p.m.mu.Lock()

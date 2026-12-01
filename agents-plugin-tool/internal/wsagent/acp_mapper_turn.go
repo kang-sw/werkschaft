@@ -101,12 +101,15 @@ func (m *acpMapper) endTurn(msg acpMessage, now int64) []Event {
 	m.modelFailure = ""
 	m.inTurn = false
 	m.unsolicitedTurn = false
+	m.untrackedTurn = false
 	m.wakeStepHadText = false
 	m.wakeSawUsage = false
 	m.stopWakeTimerLocked()
 	m.rate.dropUntracked()
 	m.recoveryText = nil
 	m.recoveryOrder = nil
+	clear(m.steerText)
+	m.steerOrder = nil
 	ev := Event{TurnEnd: true, ModelFailure: modelFailure}
 	switch {
 	case msg.Error != nil:

@@ -462,8 +462,14 @@ type conv struct {
 	sendRetried bool
 	// durableRetried is the turn already given an automatic recovery attempt
 	// after a submission, process or settlement failure in this daemon.
-	durableRetried   string
-	inboxClaimsAcked bool
+	durableRetried      string
+	inboxClaimsAcked    bool
+	checkedOrphanClaims bool
+	// steerLive holds deferred ring events for confirmed steers (keyed by
+	// steeredReport.Seq) until the harness confirms acceptance, avoiding
+	// premature or duplicate chat bubbles when a steer is rejected and requeued.
+	// Loop-owned, in memory only.
+	steerLive map[int][]wslive.Event
 	// systemPrompt is agent.spawn's system prompt (Record.SystemPrompt),
 	// read once from the session directory; loop-owned.
 	systemPrompt string
@@ -684,8 +690,10 @@ func (c *conv) loop() {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()
 		}
-	} else if c.rec.Parent != nil && c.rec.HolderID == "" {
-		c.interrupted()
+	} else if c.rec.HolderID == "" {
+		if c.rec.Parent != nil {
+			c.interrupted()
+		}
 		if c.requeueSteered() {
 			c.signalInbox()
 		}

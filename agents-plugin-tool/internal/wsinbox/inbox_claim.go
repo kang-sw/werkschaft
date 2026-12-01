@@ -43,9 +43,19 @@ func VisitTurnInputPaths(dir string, visit func(string) error) error {
 	return nil
 }
 
+// ClaimNames returns the staged entry names under runner-claims/, oldest first.
+// A missing staging directory holds none.
+func ClaimNames(dir string) ([]string, error) {
+	return Names(claimDir(dir))
+}
+
 // DiscardClaims drops staging for a closed conversation. The runner must
 // acknowledge committed claims first and stop admitting claims before this.
-func DiscardClaims(dir string) error { return os.RemoveAll(claimDir(dir)) }
+func DiscardClaims(dir string) error {
+	err := os.RemoveAll(claimDir(dir))
+	bumpNames()
+	return err
+}
 
 // PendingClaims reads inbox entries a durable runner took before it could
 // commit their input queue. The private queue record lists the names from
