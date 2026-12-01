@@ -48,6 +48,12 @@ func TestResolveAgentTierDynamicLeadContext(t *testing.T) {
 	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), `"backend":"codex"`) {
 		t.Fatalf("explicit precedence: %s", resp)
 	}
+	// Without a discovery key, the simulation follows its caller harness even
+	// when the server connection belongs to a different root harness.
+	resp = callToolOnce(t, f.s, 9, "config.resolve_agent", map[string]any{"tier": "implement:medium", "harness": "codex", "format": "json"})
+	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), `"backend":"codex"`) {
+		t.Fatalf("no-key caller fallback: %s", resp)
+	}
 	// Render metadata carries the actual root harness's binding.
 	lines := renderResponse(t, f.s, f.leadKey, "role-pb", codexInitDaemon, nil)
 	if got := metadata(lines); !strings.Contains(got, "recommended-tier: claude.medium") {
@@ -106,5 +112,31 @@ func TestResolveAgentTierRefusesDynamicAliasAtResolution(t *testing.T) {
 	}
 	if _, err := f.s.resolveAgentTier("good", "codex"); err != nil {
 		t.Fatalf("good alias: %v", err)
+	}
+}
+
+func TestResolveAgentTierDynamicSymbolicCaller(t *testing.T) {
+	f := roleRenderFixture(t)
+	for _, target := range []string{"@caller.*", "@lead.small"} {
+		setRouting(t, f.s, `{"nodes":{"implement":{"*":"`+target+`"}}}`)
+		wantSize := "medium"
+		if target == "@lead.small" {
+			wantSize = "small"
+		}
+		// The unknown-caller preview retains the existing default-bucket
+		// binding while its trace keeps the dynamic terminal symbolic.
+		backend, model, effort, from, err := wsconfig.ResolveAgentTierForHarness(f.s.configOptions(), wantSize, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := resolveAgentTierResult{Backend: backend, Model: model, Effort: effort, ResolvedFrom: from}
+		got, err := f.s.resolveAgentTier("implement:medium", "")
+		if err != nil || !strings.Contains(got.Trace, "["+strings.Split(target, ".")[0]+"]") {
+			t.Fatalf("%s: %+v %v", target, got, err)
+		}
+		got.Trace = ""
+		if got != want {
+			t.Fatalf("%s: got %+v want %+v", target, got, want)
+		}
 	}
 }

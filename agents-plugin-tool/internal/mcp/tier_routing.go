@@ -275,6 +275,13 @@ func (s *Server) resolveAgentTier(tier, harness string, leadHarnesses ...string)
 	if res.CallerSink && harness == "" && s.playbookHarness() != "" {
 		res, binding, err = s.routedBinding(tier, s.playbookHarness(), opts, resolver, leadHarnesses...)
 	}
+	if harness == "" && (res.Harness == "@caller" || res.Harness == "@lead") {
+		// An adapter without a detected harness is a symbolic preview. Keep
+		// the dynamic trace, and resolve its size through the default bucket
+		// as an unmapped role does, without re-entering project bare routing.
+		backend, model, effort, from, err := wsconfig.ResolveAgentTierForHarness(opts, res.Size, "")
+		return resolveAgentTierResult{Backend: backend, Model: model, Effort: effort, ResolvedFrom: from, Trace: res.Trace()}, err
+	}
 	if res.CallerFallthrough && !res.CallerSink && !resolver.RequiresOwnBinding(res.Harness) && !errors.Is(err, errCallerRefused) {
 		backend, model, effort, from, err := wsconfig.ResolveAgentTierForHarness(opts, res.Size, harness)
 		if err != nil {

@@ -336,7 +336,10 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 			return toolTextResponse(id, "", fmt.Errorf("config.resolve_agent: unknown_session: session key not found"))
 		}
 	}
-	lead := s.tierLeadHarnessForKey(harness, key)
+	lead := harness
+	if key != "" {
+		lead = s.tierLeadHarnessForKey(harness, key)
+	}
 	if explicit, ok := args["lead_harness"].(string); ok {
 		lead = strings.ToLower(strings.TrimSpace(explicit))
 	}
