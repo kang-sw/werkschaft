@@ -520,7 +520,14 @@
       "registered_at": "2026-11-30T15:28:49Z"
     },
     "261201-feat-ws-worker-supervisor-two-stage": {
-      "registered_at": "2026-11-30T22:23:19Z"
+      "registered_at": "2026-11-30T22:23:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T02:53:17Z"
+      }
     }
   }
 }
