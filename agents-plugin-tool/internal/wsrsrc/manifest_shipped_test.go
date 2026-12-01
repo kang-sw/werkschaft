@@ -10,9 +10,9 @@ import (
 )
 
 // shippedRsrcRoot is the real shipped rsrc tree relative to this package dir
-// (agents-plugin-tool/internal/wsrsrc → repo root → agents-plugin/rsrc).
+// (agents-plugin-tool/internal/wsrsrc → repo root → agents-plugin-wsflow/rsrc).
 func shippedRsrcRoot() string {
-	return filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	return filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 }
 
 // TestShippedManifestUpToDate guards against the "edited a shipped asset but

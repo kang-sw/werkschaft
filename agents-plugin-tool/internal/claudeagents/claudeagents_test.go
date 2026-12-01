@@ -11,12 +11,10 @@ import (
 const regenHint = "Regenerate with: WS_REGEN_CLAUDE_AGENTS=1 go test ./internal/claudeagents -count=1 -run TestRegenerateClaudeAgents"
 
 // agentDirs are the committed claude-agents/ directories, relative to this
-// package dir (agents-plugin-tool/internal/claudeagents -> repo root). Both
-// plugin packages ship the same five generated agents.
+// package dir (agents-plugin-tool/internal/claudeagents -> repo root).
 func agentDirs() []string {
 	root := filepath.Join("..", "..", "..")
 	return []string{
-		filepath.Join(root, "agents-plugin", "claude-agents"),
 		filepath.Join(root, "agents-plugin-wsflow", "claude-agents"),
 	}
 }
@@ -111,7 +109,7 @@ func TestRenderRejectsUnknownLevel(t *testing.T) {
 }
 
 // TestClaudeAgentsUpToDate is the drift guard for the committed generated
-// agents in both packages: every level's file exists and equals Render output,
+// agents in the retained package: every level's file exists and equals Render output,
 // and no other *.md file sits beside them.
 func TestClaudeAgentsUpToDate(t *testing.T) {
 	want := renderAll(t)
@@ -140,7 +138,7 @@ func TestClaudeAgentsUpToDate(t *testing.T) {
 	}
 }
 
-// TestRegenerateClaudeAgents rewrites the generated agents in both packages.
+// TestRegenerateClaudeAgents rewrites the generated agents in the retained package.
 // It is a no-op unless WS_REGEN_CLAUDE_AGENTS=1, so an ordinary test run never
 // mutates the source tree. Stale *.md files in the target dirs are removed;
 // plugin.json manifests are curated by hand and never touched here.

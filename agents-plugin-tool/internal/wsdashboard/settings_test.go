@@ -176,7 +176,6 @@ func TestSettingsGitHubLinkMatchesReleaseDestinations(t *testing.T) {
 	expectedURL := "https://github.com/" + expectedReleaseRepository
 
 	for _, path := range []string{
-		"agents-plugin/runtime.json",
 		"agents-plugin-wsflow/runtime.json",
 	} {
 		raw, err := os.ReadFile(filepath.Join(repoRoot, path))
@@ -195,8 +194,6 @@ func TestSettingsGitHubLinkMatchesReleaseDestinations(t *testing.T) {
 	}
 
 	for _, path := range []string{
-		"agents-plugin/.codex-plugin/plugin.json",
-		"agents-plugin/.claude-plugin/plugin.json",
 		"agents-plugin-wsflow/.codex-plugin/plugin.json",
 		"agents-plugin-wsflow/.claude-plugin/plugin.json",
 	} {

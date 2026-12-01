@@ -64,7 +64,7 @@ reviewers** check the result, and the lead carries it to merge and release.
 
 ## Supported Harnesses & Platforms
 
-| Harness | Desktop App | CLI Plugin (`ws` / `wsflow`) |
+| Harness | Desktop App | CLI Plugin (`wsflow`) |
 |---|:---:|:---:|
 | **Claude Code** | ✅ | ✅ marketplace / install script |
 | **Codex CLI** | ✅ | ✅ `.agents/plugins/` |

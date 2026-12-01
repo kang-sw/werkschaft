@@ -336,7 +336,7 @@ func TestFormatAgentTiersRoutingSection(t *testing.T) {
 // the binding follows the group mapping, and a native caller keeps the bare
 // size and caller-harness binding with or without it.
 func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
-	useResourceFixture(t, "../../../agents-plugin/rsrc")
+	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
 	f := daemonRenderFixture(t)
 	resp := callToolOnce(t, f.s, 9, "config.tune", map[string]any{"key": "agents.tier", "scope": "global", "harness": "codex",
 		"value": map[string]any{"tier": "large", "model": "codex-large", "effort": "high"}})

@@ -13,7 +13,7 @@ import (
 // lead-run is there with its description and the inline recovery skill
 // (lead-revive) and the retired alias (lead-proceed) are not.
 func TestPreloadCommandsFromShippedSkills(t *testing.T) {
-	for _, pkg := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, pkg := range []string{"agents-plugin-wsflow"} {
 		t.Run(pkg, func(t *testing.T) {
 			got, err := PreloadCommands(os.DirFS(filepath.Join("..", "..", "..", pkg, "skills")))
 			if err != nil {

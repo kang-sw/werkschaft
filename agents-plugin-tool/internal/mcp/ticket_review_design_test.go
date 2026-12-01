@@ -11,7 +11,7 @@ import (
 
 func TestTicketDesignReviewExplorationBindings(t *testing.T) {
 	for _, product := range []struct{ pkg, namespace string }{
-		{"agents-plugin", "ws"}, {"agents-plugin-wsflow", "wsflow"},
+		{"agents-plugin-wsflow", "ws"}, {"agents-plugin-wsflow", "wsflow"},
 	} {
 		for _, tc := range []struct {
 			harness, explorer string
@@ -82,7 +82,7 @@ func TestTicketDesignReviewExplorationBindings(t *testing.T) {
 
 func TestTicketReviewDocumentsLoad(t *testing.T) {
 	for _, product := range []struct{ pkg, namespace string }{
-		{"agents-plugin", "ws"}, {"agents-plugin-wsflow", "wsflow"},
+		{"agents-plugin-wsflow", "ws"}, {"agents-plugin-wsflow", "wsflow"},
 	} {
 		for _, name := range []string{"reference-discovery", "ticket-fact-populator"} {
 			t.Run(product.namespace+"/"+name, func(t *testing.T) {

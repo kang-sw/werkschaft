@@ -12,9 +12,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-// Each package (ws and wsflow) ships a "dashboard."-namespace manifest beside
-// its own manifest and lists both in WS_MCP_CONFIG_MANIFESTS. Both
-// declare the same keys and may differ only in explicitly package-specific defaults.
+// Legacy ws and wsflow caller fixtures share the retained package manifests.
+// Keep both labels for tests that exercise the two caller policies.
 
 var dashboardPackages = []struct {
 	name      string
@@ -22,22 +21,17 @@ var dashboardPackages = []struct {
 	dashboard string
 	enabled   bool
 }{
-	{"ws", claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin", "dashboard-config-manifest.json"), true},
-	{"wsflow", wsflowClaudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"), true},
+	{"ws", claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"), true},
+	{"wsflow", claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"), true},
 }
 
 // companionTierPattern is the companion tier keys' declared grammar: empty,
 // a bare tier, alias, bundle or <node>:<size>, optionally .<tier>.
 const companionTierPattern = `^([a-z0-9][a-z0-9_:-]{0,63}(\.[a-z0-9][a-z0-9_-]{0,15})?)?$`
 
-// perPackageDefault is a dashboard key whose default differs by package.
-func perPackageDefault(key any) bool {
-	return key == DashboardEnabledKey || key == wsdashboard.CompanionStageSceneKey
-}
-
-// dashboardOffManifest writes a copy of the ws dashboard manifest whose
+// dashboardOffManifest writes a copy of the retained dashboard manifest whose
 // dashboard.enabled defaults off, for fixtures that need the opt-out path
-// now that every shipped package defaults it on.
+// while the shipped manifest defaults it on.
 func dashboardOffManifest(t *testing.T) string {
 	t.Helper()
 	m := readManifestJSON(t, dashboardPackages[0].dashboard)
@@ -177,42 +171,6 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("DashboardSettings = %+v, want %+v", got, want)
 			}
 		})
-	}
-}
-
-func TestShippedDashboardManifestsDifferOnlyInPerPackageDefaults(t *testing.T) {
-	ws := readManifestJSON(t, dashboardPackages[0].dashboard)
-	wsKeys := manifestKeyObjects(t, dashboardPackages[0].dashboard, ws)
-	for _, pkg := range dashboardPackages[1:] {
-		other := readManifestJSON(t, pkg.dashboard)
-		for _, field := range []string{"schema_version", "namespace"} {
-			if !reflect.DeepEqual(ws[field], other[field]) {
-				t.Fatalf("%s: %s differs from ws: %v vs %v", pkg.name, field, other[field], ws[field])
-			}
-		}
-		otherKeys := manifestKeyObjects(t, pkg.dashboard, other)
-		if len(otherKeys) != len(wsKeys) {
-			t.Fatalf("%s declares %d keys, ws %d", pkg.name, len(otherKeys), len(wsKeys))
-		}
-		for i := range wsKeys {
-			a, b := wsKeys[i], otherKeys[i]
-			for field := range a {
-				if field == "default" && perPackageDefault(a["key"]) {
-					continue
-				}
-				if !reflect.DeepEqual(a[field], b[field]) {
-					t.Errorf("%s %v: %s differs from ws: %v vs %v", pkg.name, a["key"], field, b[field], a[field])
-				}
-			}
-			if len(a) != len(b) {
-				t.Errorf("%s %v: field sets differ", pkg.name, a["key"])
-			}
-		}
-	}
-	for _, k := range wsKeys {
-		if desc, _ := k["description"].(string); perPackageDefault(k["key"]) && strings.Contains(strings.ToLower(desc), "default") {
-			t.Errorf("%s's default differs between packages, so its shared description must not mention a default", k["key"])
-		}
 	}
 }
 

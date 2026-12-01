@@ -17,7 +17,7 @@ import (
 
 func TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps(t *testing.T) {
 	h, _ := agentHarness(t, nil)
-	playbook, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"), "explore", "codex", "", nil)
+	playbook, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"), "explore", "codex", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

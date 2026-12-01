@@ -292,7 +292,7 @@ func TestAgentMCPSelectedPackageNeedsNoInstalledCopy(t *testing.T) {
 // when the shared daemon process itself was started by another harness without
 // an agy manifest in its process environment, connecting ws and wsflow sessions
 // expose and validate agy.model_wait_retries and agy.model_wait_timeout_seconds
-// from their own package manifests.
+// from the retained manifests without changing their caller policy.
 func TestSharedDaemonExposesAgyTuneRegardlessOfStarterHarness(t *testing.T) {
 	// Simulate a daemon started with no adapter manifests in its environment.
 	t.Setenv("WS_MCP_CONFIG_MANIFESTS", "")
@@ -303,7 +303,7 @@ func TestSharedDaemonExposesAgyTuneRegardlessOfStarterHarness(t *testing.T) {
 		pluginDir      string
 		wantTimeoutDef float64
 	}{
-		{name: "ws", pluginDir: filepath.Join("..", "..", "..", "agents-plugin"), wantTimeoutDef: 120},
+		{name: "ws", pluginDir: filepath.Join("..", "..", "..", "agents-plugin-wsflow"), wantTimeoutDef: 0},
 		{name: "wsflow", pluginDir: filepath.Join("..", "..", "..", "agents-plugin-wsflow"), wantTimeoutDef: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -57,12 +57,12 @@ class SourceFingerprintDependencyDirsTest(unittest.TestCase):
             self.assertEqual(fingerprint(), baseline)
             dependency.unlink()
             self.assertEqual(fingerprint(), baseline)
-            # Frontend sources and generated output still count.
+            # Source edits count; regenerated outputs do not create source drift.
             touch(source, "export const changed = 1;\n")
             changed = fingerprint()
             self.assertNotEqual(changed, baseline)
             touch(tool_dir / "internal" / "wsdashboard" / "assets" / "generated" / "m.mjs", "export {};")
-            self.assertNotEqual(fingerprint(), changed)
+            self.assertEqual(fingerprint(), changed)
 
 
 if __name__ == "__main__":
