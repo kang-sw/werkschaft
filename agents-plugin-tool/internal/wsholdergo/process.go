@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type nativeStarter struct{}
@@ -91,4 +92,37 @@ func ownSuspended(t suspendedLaunch) error {
 	}
 	t.ReleaseThread()
 	return nil
+}
+
+// Job notifications are hints, not authoritative completion. In particular
+// ACTIVE_PROCESS_ZERO can be dropped. Reconcile the held Job's accounting after
+// each bounded kernel wait; these are exit-path handle queries, never files or
+// PID enumeration. A caller's stop budget can expire while this waiter retains
+// ownership, and eventual completion still wakes service cleanup.
+type jobCompletion interface {
+	ActiveProcesses() (uint32, error)
+	WaitHint(time.Duration) error
+}
+
+func waitJobEmpty(j jobCompletion) error {
+	for {
+		active, err := j.ActiveProcesses()
+		if err != nil {
+			return err
+		}
+		if active == 0 {
+			return nil
+		}
+		if err = j.WaitHint(100 * time.Millisecond); err != nil {
+			return err
+		}
+	}
+}
+
+func retryCleanupEvent() <-chan struct{} {
+	ready := make(chan struct{})
+	// Only failed OS cleanup uses this bounded retry event. No state files or
+	// periodic discovery scan is involved, and at most one timer exists per tree.
+	time.AfterFunc(100*time.Millisecond, func() { close(ready) })
+	return ready
 }

@@ -112,6 +112,44 @@ func TestAuthenticationAndIdentity(t *testing.T) {
 	}
 }
 
+func TestPositiveRequestIDsNeedNotIncrease(t *testing.T) {
+	s := testService(t, Options{})
+	conn, err := net.Dial("tcp4", s.Endpoint().Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(wstestutil.Deadline(t, 0))
+	r := bufio.NewReader(conn)
+	var h hello
+	if err = readFrame(r, &h); err != nil {
+		t.Fatal(err)
+	}
+	send := func(req request) reply {
+		t.Helper()
+		b, err := encodeFrame(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = writeFull(conn, b); err != nil {
+			t.Fatal(err)
+		}
+		var rep reply
+		if err = readFrame(r, &rep); err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	if rep := send(request{Op: "auth", RequestID: 100, ProtocolVersion: 1, Authorization: "Bearer " + s.Endpoint().Token}); !rep.OK {
+		t.Fatal(rep.Error)
+	}
+	for _, id := range []uint64{42, 7, 99, 1} {
+		if rep := send(request{Op: "list", RequestID: id}); !rep.OK || rep.RequestID != id {
+			t.Fatalf("id=%d reply=%+v", id, rep)
+		}
+	}
+}
+
 func TestReplayGapExitOnlyAndAck(t *testing.T) {
 	p := newProcess()
 	s := testService(t, Options{Limits: Limits{OutputBytes: 1}, Starter: StartFunc(func(context.Context, SpawnSpec) (Process, error) { return p, nil })})

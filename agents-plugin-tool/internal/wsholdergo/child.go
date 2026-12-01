@@ -58,6 +58,7 @@ func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
 	if spec.Env == nil {
 		return spec, zero, 0, bad("explicit complete env is required")
 	}
+	spec.Env = append([]string{}, spec.Env...)
 	if len(spec.Argv) == 0 || spec.Argv[0] == "" {
 		return spec, zero, 0, bad("argv must name an executable")
 	}
@@ -73,13 +74,14 @@ func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
 		launchBytes += len(arg) + 1
 	}
 	seen := make(map[string]bool, len(spec.Env))
-	for _, env := range spec.Env {
-		key, _, ok := strings.Cut(env, "=")
+	for i, env := range spec.Env {
+		key, value, ok := strings.Cut(env, "=")
 		if !ok || key == "" || strings.ContainsRune(env, 0) {
 			return spec, zero, 0, bad("env must contain KEY=value entries")
 		}
 		if runtime.GOOS == "windows" {
 			key = strings.ToUpper(key)
+			spec.Env[i] = key + "=" + value
 		}
 		if seen[key] {
 			return spec, zero, 0, bad("duplicate environment key")
@@ -119,7 +121,6 @@ func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
 		return spec, zero, 0, bad("ring_bytes must be 1..1073741824")
 	}
 	spec.Argv = append([]string(nil), spec.Argv...)
-	spec.Env = append([]string{}, spec.Env...)
 	sort.Strings(spec.Env)
 	spec.Input = append([]byte(nil), spec.Input...)
 	encoded, _ := json.Marshal(spec)
@@ -212,6 +213,8 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	// The admitted launch outlives the request connection. Cancellation must not
 	// make a lost spawn reply look like permission to start a second child.
 	go s.launch(c, spec)
+	spec = SpawnSpec{}
+	raw = SpawnSpec{}
 	select {
 	case <-ctx.Done():
 		return Status{}, uncertain("disconnected", ctx.Err().Error(), c.id)
@@ -221,6 +224,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 }
 func (s *Service) launch(c *child, spec SpawnSpec) {
 	p, err := s.opts.Starter.Start(context.Background(), spec)
+	spec = SpawnSpec{}
 	s.mu.Lock()
 	s.metadata -= c.launchBytes
 	c.launchBytes = 0

@@ -26,7 +26,9 @@ type serverConn struct {
 	closed       bool // guarded by Service.mu
 	control      []outbound
 	controlBytes int
+	writingBytes int
 	subs         map[string]*subscription
+	inflight     map[uint64]bool
 	order        []string
 	turn         int
 	wake         chan struct{}
@@ -38,7 +40,7 @@ type serverConn struct {
 }
 
 func newServerConn(s *Service, c net.Conn) *serverConn {
-	return &serverConn{s: s, conn: c, subs: make(map[string]*subscription), wake: make(chan struct{}, 1), done: make(chan struct{}), stop: make(chan struct{}), slots: make(chan struct{}, s.opts.Limits.PendingCalls)}
+	return &serverConn{s: s, conn: c, subs: make(map[string]*subscription), inflight: make(map[uint64]bool), wake: make(chan struct{}, 1), done: make(chan struct{}), stop: make(chan struct{}), slots: make(chan struct{}, s.opts.Limits.PendingCalls)}
 }
 func (c *serverConn) notifyLocked() {
 	select {
@@ -80,7 +82,7 @@ func (c *serverConn) close() {
 }
 func (c *serverConn) enqueueLocked(v any, after func()) bool {
 	b, err := encodeFrame(v)
-	if c.closed || err != nil || c.controlBytes+len(b) > c.s.opts.Limits.ConnectionBytes || len(c.control) >= c.s.opts.Limits.PendingCalls {
+	if c.closed || err != nil || c.controlBytes+c.writingBytes+len(b) > c.s.opts.Limits.ConnectionBytes || len(c.control) >= c.s.opts.Limits.PendingCalls {
 		// close must acquire the lifecycle lock, and release callbacks outside it.
 		go func() {
 			if after != nil {
@@ -97,8 +99,18 @@ func (c *serverConn) enqueueLocked(v any, after func()) bool {
 }
 func (c *serverConn) send(id uint64, v any, err error, after func()) {
 	c.s.mu.Lock()
-	c.enqueueLocked(response(id, v, err), after)
+	c.enqueueReplyLocked(id, v, err, after)
 	c.s.mu.Unlock()
+}
+func (c *serverConn) enqueueReplyLocked(id uint64, v any, err error, after func()) {
+	c.enqueueLocked(response(id, v, err), func() {
+		c.s.mu.Lock()
+		delete(c.inflight, id)
+		c.s.mu.Unlock()
+		if after != nil {
+			after()
+		}
+	})
 }
 func (s *Service) detachLocked(ch *child, reason string) {
 	old := ch.attachment
@@ -145,18 +157,18 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 	defer s.mu.Unlock()
 	ch, err := s.lookupLocked(req.ChildID)
 	if err != nil {
-		c.enqueueLocked(response(id, nil, err), nil)
+		c.enqueueReplyLocked(id, nil, err, nil)
 		return
 	}
 	if ch.state == "reserved" {
-		c.enqueueLocked(response(id, nil, refusal("not_started", "child is only reserved")), nil)
+		c.enqueueReplyLocked(id, nil, refusal("not_started", "child is only reserved"), nil)
 		return
 	}
 	var sub *subscription
 	if replay {
 		ch, err = s.writableLocked(c, req.ChildID, req.AttachmentEpoch)
 		if err != nil {
-			c.enqueueLocked(response(id, nil, err), nil)
+			c.enqueueReplyLocked(id, nil, err, nil)
 			return
 		}
 		sub = ch.attachment
@@ -171,7 +183,7 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 		sub = s.attachLocked(c, ch, req.FromSeq)
 	}
 	f := Fence{Status: s.statusLocked(ch), FirstSeq: ch.ring.first(), NextSeq: ch.ring.next, AttachmentEpoch: ch.epoch}
-	c.enqueueLocked(response(id, f, nil), c.activate(sub))
+	c.enqueueReplyLocked(id, f, nil, c.activate(sub))
 }
 
 // nextLocked copies at most one output record from a cursor. Control frames
@@ -232,6 +244,13 @@ func (c *serverConn) writer() {
 			return
 		}
 		v, ok := c.nextLocked()
+		if ok {
+			c.writingBytes = len(v.data)
+		}
+		if c.writingBytes > c.s.opts.Limits.ConnectionBytes {
+			c.s.mu.Unlock()
+			return
+		}
 		c.s.mu.Unlock()
 		if !ok {
 			select {
@@ -243,6 +262,9 @@ func (c *serverConn) writer() {
 		}
 		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		err := writeFull(c.conn, v.data)
+		c.s.mu.Lock()
+		c.writingBytes = 0
+		c.s.mu.Unlock()
 		if v.after != nil {
 			v.after()
 		}
@@ -284,17 +306,27 @@ func (c *serverConn) run() {
 	writerDone := make(chan struct{})
 	go func() { c.writer(); close(writerDone) }()
 	defer func() { c.close(); <-writerDone }()
-	last := auth.RequestID
 	for {
 		var req request
 		if readFrame(r, &req) != nil {
 			return
 		}
-		if req.RequestID == 0 || req.RequestID <= last {
-			c.send(req.RequestID, nil, refusal("request_id", "request IDs must increase"), nil)
+		c.s.mu.Lock()
+		var admissionErr error
+		if req.RequestID == 0 {
+			admissionErr = refusal("request_id", "request ID must be positive")
+		} else if c.inflight[req.RequestID] {
+			admissionErr = refusal("request_id", "request ID is already pending")
+		} else if len(c.inflight) >= c.s.opts.Limits.PendingCalls {
+			admissionErr = refusal("capacity", "pending call limit reached")
+		}
+		if admissionErr != nil {
+			c.enqueueLocked(response(req.RequestID, nil, admissionErr), nil)
+			c.s.mu.Unlock()
 			continue
 		}
-		last = req.RequestID
+		c.inflight[req.RequestID] = true
+		c.s.mu.Unlock()
 		switch req.Op {
 		case "spawn", "stop", "shutdown":
 			select {
@@ -342,7 +374,7 @@ func (c *serverConn) dispatch(r request) {
 		if ch := s.children[r.ChildID]; ch != nil && ch.attachment != nil && ch.attachment.conn == c {
 			after = c.activate(ch.attachment)
 		}
-		c.enqueueLocked(response(r.RequestID, v, err), after)
+		c.enqueueReplyLocked(r.RequestID, v, err, after)
 		s.mu.Unlock()
 	case "attach", "replay":
 		c.attach(r.RequestID, r, r.Op == "replay")

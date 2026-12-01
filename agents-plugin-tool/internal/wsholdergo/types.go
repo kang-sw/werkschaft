@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"time"
 )
 
@@ -49,8 +50,13 @@ func (e Endpoint) validate(address bool) error {
 		if err != nil || host != "127.0.0.1" || port == "0" {
 			return refusal("identity", "invalid loopback endpoint")
 		}
-		a, err := net.ResolveTCPAddr("tcp4", e.Address)
-		if err != nil || a.Port <= 0 || a.Port > 65535 {
+		for _, c := range port {
+			if c < '0' || c > '9' {
+				return refusal("identity", "endpoint port must be numeric")
+			}
+		}
+		p, err := strconv.Atoi(port)
+		if err != nil || p <= 0 || p > 65535 {
 			return refusal("identity", "invalid loopback endpoint")
 		}
 	}

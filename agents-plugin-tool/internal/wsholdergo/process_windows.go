@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -24,7 +25,6 @@ type windowsProcess struct {
 	inherited       []windows.Handle
 	assigned        bool
 	closeMu         sync.Mutex
-	closeErr        error
 	mu              sync.Mutex
 	closed          bool
 }
@@ -221,18 +221,28 @@ func (p *windowsProcess) Close() error {
 	if closed {
 		return nil
 	}
-	// Job completion is event-driven, including descendants after root exit.
-	for {
-		var message uint32
-		var key uintptr
-		var overlapped *windows.Overlapped
-		if err := windows.GetQueuedCompletionStatus(p.port, &message, &key, &overlapped, windows.INFINITE); err != nil {
-			return err
-		}
-		if key == 1 && message == 4 {
-			break
-		} // JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO
+	if err := waitJobEmpty(p); err != nil {
+		return err
 	}
 	p.closeHandles()
 	return nil
 }
+func (p *windowsProcess) ActiveProcesses() (uint32, error) {
+	accounting := struct {
+		User, Kernel, PeriodUser, PeriodKernel int64
+		PageFaults, Total, Active, Terminated  uint32
+	}{}
+	err := windows.QueryInformationJobObject(p.job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+	return accounting.Active, err
+}
+func (p *windowsProcess) WaitHint(d time.Duration) error {
+	var message uint32
+	var key uintptr
+	var overlapped *windows.Overlapped
+	err := windows.GetQueuedCompletionStatus(p.port, &message, &key, &overlapped, uint32(d/time.Millisecond))
+	if err == windows.WAIT_TIMEOUT {
+		return nil
+	}
+	return err
+}
+func (p *windowsProcess) CleanupReady() <-chan struct{} { return retryCleanupEvent() }

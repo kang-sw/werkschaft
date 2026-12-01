@@ -60,6 +60,8 @@ func (nativeStarter) Start(ctx context.Context, spec SpawnSpec) (Process, error)
 	cmd.Stderr = errWrite
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = cmd.Start()
+	cmd.Env = nil
+	cmd.Args = nil
 	inRead.Close()
 	outWrite.Close()
 	errWrite.Close()
@@ -129,7 +131,8 @@ func (p *unixProcess) Close() error {
 	p.mu.Unlock()
 	return nil
 }
-func platformSignal(string) error { return nil }
+func platformSignal(string) error                    { return nil }
+func (p *unixProcess) CleanupReady() <-chan struct{} { return retryCleanupEvent() }
 func unixSignal(name string) syscall.Signal {
 	switch name {
 	case "INT":
