@@ -1,3 +1,19 @@
+  var companionRelayEnabled = false, companionRelaySuspended = false;
+  function companionRelayGate(enabled) {
+    companionRelayEnabled = !!enabled;
+    if (companionRelayEnabled && !companionRelaySuspended && !companionRelay) companionRelay = startCompanionRelay();
+    else if (!companionRelayEnabled && companionRelay) { companionRelay.dispose(); companionRelay = null; }
+  }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    companionRelaySuspended = true;
+    if (companionRelay) companionRelay.dispose();
+    companionRelay = null;
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    companionRelaySuspended = false;
+    companionRelayGate(companionRelayEnabled);
+  });
+
   // A framed view creates its observer only while the outer shell opts in.
   function startCompanionRelay() {
     var timer = 0, typedTimer = 0, typedUntil = 0, revealRaf = 0, revealTimer = 0, last = -Infinity, serialized = "";
