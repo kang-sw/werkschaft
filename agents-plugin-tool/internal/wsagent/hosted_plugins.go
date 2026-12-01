@@ -27,7 +27,9 @@ func ResolveHostedPackage() (name, warning string, err error) {
 	if name != "ws" && name != "wsflow" {
 		return "wsflow", fmt.Sprintf("invalid %s %q; using wsflow.", wsconfig.HostedPluginPackageKey, name), nil
 	}
-	return name, "", nil
+	// Keep the stored legacy value intact: it is a compatibility alias, not
+	// another package source. Old processes retain their start-time inputs.
+	return "wsflow", "", nil
 }
 
 // HostedPluginEnvironment reads package policy from build-owned plugin.json.

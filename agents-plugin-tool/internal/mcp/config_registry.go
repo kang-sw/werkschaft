@@ -287,7 +287,7 @@ var configRegistry = []configKeyEntry{
 		ResetTool:  "config.tune",
 		ValueFields: []tuningField{{
 			Name:        "value",
-			Description: "Plugin package for daemon-launched processes: ws or wsflow. Omit when reset is true.",
+			Description: "Daemon-launched processes use wsflow; ws is a deprecated alias. Omit when reset is true.",
 			Enum:        []string{"ws", "wsflow"},
 		}},
 		NoAgentVisible:        true,

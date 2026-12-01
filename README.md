@@ -124,16 +124,18 @@ See [Verifying downloads](SECURITY.md#verifying-downloads).
 </details>
 
 <details>
-<summary><strong>CLI Plugin (<code>ws</code> / <code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
+<summary><strong>CLI Plugin (<code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
 
-`ws` is the full plugin; `wsflow` is the same product with conservative
-defaults (optional Claude Code features off until you turn them on).
+`wsflow` provides workflow skills with conservative defaults. Standalone CLI
+installs are agentless; agent spawning and exec are available in hosted
+Werkschaft sessions. Optional Claude Code features can be enabled through
+lead-tune or `~/.ws/config.json`.
 
 **Claude Code** — via the GitHub marketplace:
 
 ```sh
 claude plugin marketplace add kang-sw/werkschaft
-claude plugin install ws@kang-sw-devenv
+claude plugin install wsflow@kang-sw-devenv
 ```
 
 Or from a local clone:
@@ -143,12 +145,11 @@ Or from a local clone:
 pwsh -NoProfile -File scripts\install-claude-plugin.ps1    # Windows
 ```
 
-[`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) also
-lists `wsflow` for manual installation.
+The installers migrate their previous ws registration to wsflow. For marketplace
+installs, see the migration steps in [the changelog](CHANGELOG.md#unreleased).
 
 **Codex** — install from the repository marketplace entries under
-[`.agents/plugins/`](.agents/plugins/marketplace.json), which expose both
-`ws` and `wsflow`.
+[`.agents/plugins/`](.agents/plugins/marketplace.json), which expose `wsflow`.
 
 </details>
 
