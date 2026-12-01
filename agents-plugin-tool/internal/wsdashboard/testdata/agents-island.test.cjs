@@ -12,7 +12,12 @@ assert(code.includes('function hudProject(') && code.includes('function agProjec
 function suite(withRO) {
 const reads = { n: 0 }, watched = [];
 class FakeResizeObserver {
-  constructor(cb) { this.cb = cb; fakeRO.push(this); }
+  constructor(cb) {
+    this.cb = function agObserved(entries) {
+      if (entries.some(e => watched.includes(e.target))) cb(entries);
+    };
+    fakeRO.push(this);
+  }
   observe(el) { watched.push(el); }
 }
 const fakeRO = [];
@@ -27,6 +32,7 @@ function node(tag = 'div', cls = '', text = '') {
     setAttribute(k, v) { this.attrs[k] = String(v); },
     removeAttribute(k) { delete this.attrs[k]; },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : ''; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
     appendChild(x) { return this.insertBefore(x, null); },
     insertBefore(x, ref) {
       if (x.parentNode) x.remove();
@@ -179,7 +185,12 @@ hudPayload = {
   ]
 };
 const d1 = node('details'); d1.setAttribute('data-key', 'agent-a1');
-const s1 = node('summary', 'ahead'); s1.appendChild(node('span', 'acap', 'waiting on beta'));
+const s1 = node('summary', 'ahead');
+s1.setAttribute('data-task', 'Read foo.go');
+s1.setAttribute('data-done', '9');
+s1.setAttribute('data-failed', '1');
+s1.setAttribute('data-tps', '64');
+s1.appendChild(node('span', 'acap', 'waiting on beta'));
 const astat1 = node('span', 'astat'); astat1.appendChild(node('span', 'atps', '64 t/s')); s1.appendChild(astat1);
 const am1 = node('span', 'am'); am1.appendChild(node('span', 'ok', '\u2713 9')); am1.appendChild(node('span', 'f', '\u2717 1')); s1.appendChild(am1);
 d1.appendChild(s1);

@@ -108,7 +108,7 @@ func TestWorktreeParallelModeRouteAndRailRendering(t *testing.T) {
 
 	// Toggle root ON.
 	wakeBefore := brokerWakeCount(f.d)
-	code, _, raw := postJSON(t, f.base+worktreeParallelModeRoute, f.base, `{"path":"`+root+`","enabled":true}`)
+	code, _, raw := postJSON(t, f.base+worktreeParallelModeRoute, f.base, toggleBody(root, true))
 	if code != http.StatusOK {
 		t.Fatalf("toggle ON = %d %s", code, raw)
 	}

@@ -316,7 +316,7 @@ for line in sys.stdin:
                     break
                 gate += ch
             if gate:
-				deadline = time.time() + 180
+                deadline = time.time() + 180
                 while time.time() < deadline and not os.path.exists(gate):
                     time.sleep(0.05)
         print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "ack"}]}}), flush=True)
