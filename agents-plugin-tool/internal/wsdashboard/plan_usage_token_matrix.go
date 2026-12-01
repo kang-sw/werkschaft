@@ -23,6 +23,7 @@ const (
 	tokenMatrixResetSkewTolerance  = 5 * int64(time.Minute/time.Millisecond)
 )
 
+// Retained name check: canonical harness labels are retained in the token matrix response.
 var tokenMatrixCanonicalHarnesses = []string{
 	"claude",
 	"codex",
@@ -125,6 +126,7 @@ type tokenMatrixPayload struct {
 	Harnesses     map[string]tokenMatrixHarnessView `json:"harnesses"`
 }
 
+// Retained name check: normalize legacy token matrix harness labels on read.
 func normalizeTokenMatrixHarness(raw string) string {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	switch h {

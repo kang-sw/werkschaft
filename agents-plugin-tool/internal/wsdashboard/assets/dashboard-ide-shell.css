@@ -206,6 +206,7 @@
     width: 22px;
     padding: 0;
   }
+  .shell-bottom .bot-btn.memo-count { width: auto; padding: 0 5px; }
   .shell-bottom .bot-btn .bot-lbl {
     display: none;
   }

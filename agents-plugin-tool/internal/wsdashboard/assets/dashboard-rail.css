@@ -414,6 +414,7 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 .rail .rfoot > .btn.gear::after { content: attr(aria-label); overflow: hidden; text-overflow: ellipsis; }
 .rail .rfoot > .btn.gear .i { width: 14px; height: 14px; flex: none; }
 .rail .rfoot > .btn.gear:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.rail .rfoot > .btn.gear.memo-count .memo-badge { order: 2; }
 
 /* ===== Seamless Z-Layered Foreground Companion Slot (>= 1600px) =====
    Variant A unified --wb-card rail: .rlist runs the full height of the rail

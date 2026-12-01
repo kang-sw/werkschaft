@@ -64,10 +64,6 @@
 #memo-undo button { padding: 3px 10px; border-radius: 6px; font-weight: 600; color: var(--wb-primary); }
 .rail .memo-count { flex: none; white-space: nowrap; }
 .memo-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--memo-hue) 26%, var(--wb-muted)); color: var(--wb-fg); font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; box-sizing: border-box; }
-.rail .rfoot > .btn.gear.memo-count .memo-badge { order: 2; }
-@media (max-width: 600px) {
-  .shell-bottom .bot-btn.memo-count { width: auto; padding: 0 5px; }
-}
 @media (hover: none) { .memo-note .memo-delete { opacity: 1; } }
 @media (min-width: 1600px) {
   .rail-open .rail { position: relative; transform: translateY(-3px); box-shadow: var(--wb-shadow-hi); transition: transform .18s ease; }
