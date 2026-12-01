@@ -75,16 +75,17 @@ verdict line. The worker implements and verifies; you edit no source.
      For native delegation or the hosted fallback, render
      `ticket-classifier` and spawn with its returned path and tier.
 
-     Use its `tier:` to pick the worker row and its `brief:` for user-facing
+     Use its `tier:` and `scale:` to pick the worker row and its `brief:` for user-facing
      context without reading the ticket body yourself; if `flags:` names a
      current blocker or contradiction, report it and end the turn (if it
      reports missing Route Facts, run step 1's populator path).
 
-   | Tier | Worker playbook | Retry on `next: retry` |
+   | Tier · scale | Worker playbook | Retry on `next: retry` |
    |---|---|---|
-   | medium | `ticket-worker` | `ticket-worker-elevated` |
-   | large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
-   | xlarge | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
+   | medium · bounded | `ticket-worker` | `ticket-worker`, `tier_override: large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
+   | large · bounded | `ticket-worker`, `tier_override: large` | `ticket-worker-elevated`, `tier_override: xlarge` |
+   | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
+   | xlarge · any | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
 
 3. `{{.McpNamespace}}/tickets.acquire(ticket_stem: "<stem>")` from the base
    branch; refusal or error → report it, dispatch nothing, end the turn. Set
@@ -96,13 +97,13 @@ verdict line. The worker implements and verifies; you edit no source.
    For hosted delegation when current discovery advertises the tool, call
    `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<row's playbook>",
    session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
-   Append `:xlarge` to the playbook key when the row pairs it. On a capability
-   miss use the workflow manual's bundled launch fallback.
+   Append the row's `tier_override` as `:<size>` to the playbook key. On a
+   capability miss use the workflow manual's bundled launch fallback.
    <!-- ws:hosted-only:end -->
 
    For native delegation or the hosted fallback, call
    `{{.McpNamespace}}/playbook.render(name: <row's playbook>, session_key:
-   <your key>)`, with `tier_override: xlarge` when the row pairs it. Pass
+   <your key>)`, plus the row's `tier_override`. Pass
    the path and returned tier through {{.SpawnIdiom}}. A native prompt
    starts with `Read <rendered-path> as your system prompt.`
 
@@ -152,8 +153,8 @@ verdict line. The worker implements and verifies; you edit no source.
   approval).
 - `blocked` + `next: retry` → once per ticket run across all retries, repeat
   Spawn 4–6 with the row's retry cell on the same branch, adding
-  `retry_context:` to the task block; a second retry (or `xlarge`) goes to
-  the user.
+  `retry_context:` to the task block; a second retry or a failed `xlarge`
+  attempt goes to the user.
 - `blocked` + `next: revise` → `{{.SkillNamespace}}:lead-ticket` (`revise`)
   with `proposed_resolution:`, the worker's tier, and `branch`; `done` →
   resume worker, `blocked` → user.

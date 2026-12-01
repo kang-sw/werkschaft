@@ -59,11 +59,56 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertNotIn("lead-add-rule", path.read_text(encoding="utf-8"), str(path))
         self.assertFalse((SKILLS_DIR / "fresh-read-doc-auditor").exists())
 
-    def test_delegate_implementer_is_tier_unaware(self):
+    def test_delegate_implementer_routes_under_implement(self):
         body = (RSRC_DIR / "delegate-implementer" / "delegate-implementer.md").read_text(encoding="utf-8")
         head = body.split("---", 2)[1]
-        self.assertNotIn("tier:", head)
+        for field in ("tier: medium", "tier-role: delegate-implementer", "tier-parent: implement:*"):
+            self.assertIn(field, head.splitlines())
         self.assertFalse((SKILLS_DIR / "delegate-implementer").exists())
+
+    def test_worker_selection_and_retry_use_tier_and_scale(self):
+        classifier = (RSRC_DIR / "ticket-classifier" / "ticket-classifier.md").read_text(encoding="utf-8")
+        self.assertIn("tier: medium | large | xlarge\nscale: bounded | large", classifier)
+        lead = (RSRC_DIR / "lead-run" / "lead-run.md").read_text(encoding="utf-8")
+        rows = [line.strip().split("|")[1:-1] for line in lead.splitlines()
+                if line.strip().startswith("|")]
+        rows = [[cell.strip() for cell in row] for row in rows]
+        self.assertEqual(rows[0], ["Tier · scale", "Worker playbook", "Retry on `next: retry`"])
+        self.assertEqual(rows[2:], [
+            ["medium · bounded", "`ticket-worker`",
+             "`ticket-worker`, `tier_override: large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated`"],
+            ["large · bounded", "`ticket-worker`, `tier_override: large`",
+             "`ticket-worker-elevated`, `tier_override: xlarge`"],
+            ["medium/large · large", "`ticket-worker-elevated`",
+             "`ticket-worker-elevated`, `tier_override: xlarge`"],
+            ["xlarge · any", "`ticket-worker-elevated`, `tier_override: xlarge`",
+             "none (goes to user)"],
+        ])
+        self.assertIn("once per ticket run across all retries", lead)
+        self.assertIn("Append the row's `tier_override` as `:<size>`", lead)
+        self.assertIn("plus the row's `tier_override`", lead)
+        rubric = (RSRC_DIR / "risk-rubric.md").read_text(encoding="utf-8")
+        for anchor in ("Scale (independent of tier)", "2+ remaining phases",
+                       "without a `### Result`", "multiple independently verifiable seams",
+                       "one direct worker context"):
+            self.assertIn(anchor, rubric)
+
+    def test_elevated_worker_delegates_implementation_with_routed_render(self):
+        elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
+        for anchor in ("Direct code edits\n   are strictly limited", "small interface/contract/type",
+                       "tiny single-file / integration-glue fixes", "one at a time",
+                       "tier_override: <size>", "the tier and bindings the render returns",
+                       "`recommended-tier:` passed as returned",
+                       "Multi-file implementation, tests, and mechanical",
+                       "hard or non-decomposable part goes to a\n   `large` leaf"):
+            self.assertIn(anchor, elevated)
+        for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
+            self.assertNotIn(banned, elevated)
+        lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
+        mutation = lead.split("- Repository mutation", 1)[1].split("- Anything else", 1)[0]
+        for anchor in ("tier_override: <size>", "`recommended-tier:` passed as returned",
+                       "`recommended-model:` / `recommended-reasoning-effort:`"):
+            self.assertIn(anchor, mutation)
 
     def test_hosted_playbook_dispatch_is_discovery_guarded(self):
         stems = (
