@@ -2,12 +2,15 @@ package wsholdergo
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -141,6 +144,109 @@ func TestManagerEmptyDrainingRelaunches(t *testing.T) {
 			wstestutil.WaitSignal(t, "manager launched next incarnation", ended)
 			if ensureErr != nil || next == nil || next.Endpoint().ID == cached.Endpoint().ID {
 				t.Fatalf("relaunch client=%v err=%v", next != nil, ensureErr)
+			}
+		})
+	}
+}
+
+// The owner may outlive its listener/record during retirement, or be another
+// Ensure briefly waiting on the crashed holder. Neither is a permanent error.
+func TestEnsureBusyOwnerRetriesRetiringEndpoint(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing-record=%t", missing), func(t *testing.T) {
+			root := t.TempDir()
+			dir, err := initializeDir(filepath.Join(root, "holders-go"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exe, _ := os.Executable()
+			identity := ExecutableIdentity{Path: exe, Hash: endpoint().BinaryHash}
+			owner, err := acquireLock(testContext(t), filepath.Join(dir, identity.Generation()+".owner.lock"), false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+			if !missing {
+				var record Record
+				s := testService(t, Options{Hooks: Hooks{Ready: publishTestCore(t, dir, &record)}})
+				client := testClient(t, s)
+				// Closing the listener triggers retirement while the external
+				// owner lock remains held, matching the retiring-holder window.
+				s.mu.Lock()
+				ln := s.listener
+				s.mu.Unlock()
+				ln.Close()
+				client.Close()
+				wstestutil.WaitSignal(t, "retiring service closed", s.Done())
+			}
+			c, wait, err := ensureLocked(testContext(t), dir, EnsureOptions{CacheDir: root, Executable: identity})
+			if c != nil {
+				c.Close()
+			}
+			if c != nil || !wait || err != nil {
+				t.Fatalf("retirement must wait: client=%v wait=%t err=%v", c != nil, wait, err)
+			}
+		})
+	}
+}
+
+func TestOwnerAttachRetryClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		retry bool
+	}{
+		{"refused", &net.OpError{Op: "dial", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}, true},
+		{"missing", fmt.Errorf("dial: %w", os.ErrNotExist), true},
+		{"dial-timeout", &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}, true},
+		{"permission", &net.OpError{Op: "dial", Err: os.ErrPermission}, false},
+		{"auth", refusal("authentication", "token mismatch"), false},
+		{"malformed", errors.New("invalid holder record"), false},
+		{"capacity-eof", io.EOF, false},
+		{"hello-timeout", &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := retryOwnerAttach(tc.err); got != tc.retry {
+				t.Fatalf("retry=%t want %t: %v", got, tc.retry, tc.err)
+			}
+		})
+	}
+}
+
+func TestEnsureBusyOwnerRejectsAuthenticationAndMalformedRecord(t *testing.T) {
+	for _, malformed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("malformed=%t", malformed), func(t *testing.T) {
+			root := t.TempDir()
+			dir, err := initializeDir(filepath.Join(root, "holders-go"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exe, _ := os.Executable()
+			identity := ExecutableIdentity{Path: exe, Hash: endpoint().BinaryHash}
+			owner, err := acquireLock(testContext(t), filepath.Join(dir, identity.Generation()+".owner.lock"), false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+			var record Record
+			s := testService(t, Options{Hooks: Hooks{Ready: publishTestCore(t, dir, &record)}})
+			_ = testClient(t, s)
+			if malformed {
+				if err := os.WriteFile(filepath.Join(dir, identity.Generation()+".json"), []byte("{malformed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				record.Token = fmt.Sprintf("%064x", 99)
+				if err := publishRecord(dir, record, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, wait, err := ensureLocked(testContext(t), dir, EnsureOptions{CacheDir: root, Executable: identity})
+			if c != nil {
+				c.Close()
+			}
+			if c != nil || wait || err == nil {
+				t.Fatalf("permanent failure must return: client=%v wait=%t err=%v", c != nil, wait, err)
 			}
 		})
 	}

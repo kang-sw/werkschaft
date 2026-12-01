@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -134,9 +135,9 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 	}
 	owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
 	if errors.Is(err, errLockBusy) {
-		if attachErr != nil {
-			// A live owner can reject a dial/hello transiently (e.g. capacity).
-			// Preserve that failure rather than waiting for its lifetime to end.
+		if attachErr != nil && !retryOwnerAttach(attachErr) {
+			// Authentication, malformed replies and capacity EOFs are not
+			// evidence of retirement. Preserve them for the caller.
 			return nil, false, attachErr
 		}
 		return nil, true, nil
@@ -182,6 +183,17 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 	}
 	return c, false, err
 }
+
+// Retry only transport dial failures consistent with a disappearing listener.
+// In particular, a hello EOF from a live owner at capacity must still fail fast.
+func retryOwnerAttach(err error) bool {
+	if errors.Is(err, os.ErrNotExist) || connectionRefused(err) {
+		return true
+	}
+	var dial *net.OpError
+	return errors.As(err, &dial) && dial.Op == "dial" && (dial.Timeout() || dial.Temporary())
+}
+
 func checkAccepting(ctx context.Context, c *Client) error {
 	var remaining []string
 	after := ""
