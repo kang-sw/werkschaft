@@ -24,10 +24,10 @@ func TestRenderSessionStateLatestSummarySelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := wswhiteboard.TopicDoc{Name: "summary"}
 			if tc.agentID != "" {
-				doc.Entries = append(doc.Entries, wswhiteboard.Entry{ID: tc.agentID, Kind: wswhiteboard.EntryAgent, At: tc.agentAt, Text: "agent body {{313}}\ncontinuation"})
+				doc.Entries = append(doc.Entries, wswhiteboard.Entry{ID: tc.agentID, Kind: wswhiteboard.EntryAgent, At: tc.agentAt, Text: "agent body <ws:wref q=\"313\"/> {{313}}\ncontinuation"})
 			}
 			if tc.panelID != "" {
-				doc.Entries = append(doc.Entries, wswhiteboard.Entry{ID: tc.panelID, Kind: wswhiteboard.EntryPanel, PanelID: "p1", At: tc.panelAt, Recap: "panel recap {{313}}\ncontinuation", Text: "secret panel payload"})
+				doc.Entries = append(doc.Entries, wswhiteboard.Entry{ID: tc.panelID, Kind: wswhiteboard.EntryPanel, PanelID: "p1", At: tc.panelAt, Recap: "panel recap <ws:wref q=\"313\"/> {{313}}\ncontinuation", Text: "secret panel payload"})
 			}
 			doc.Entries = append(doc.Entries, wswhiteboard.Entry{ID: "e99", Kind: wswhiteboard.EntrySystem, At: later, Text: "system event"})
 			board := &wswhiteboard.State{
@@ -35,7 +35,7 @@ func TestRenderSessionStateLatestSummarySelection(t *testing.T) {
 				Items:  []wswhiteboard.Item{{ID: 313, Topic: "summary", Status: wswhiteboard.StatusOpen}},
 			}
 			got := renderSessionState(sessionRecord{Whiteboard: board})
-			want := "\n### Whiteboard topics\n- summary: " + tc.want + " (313)\n  continuation\n"
+			want := "\n### Whiteboard topics\n- summary: " + tc.want + " (313) {{313}}\n  continuation\n"
 			if !strings.Contains(got, want) || strings.Count(got, "\n- summary:") != 1 || strings.Contains(got, "secret panel payload") || strings.Contains(got, "system event") {
 				t.Fatalf("wrong session summary:\n%s", got)
 			}
@@ -84,14 +84,30 @@ func TestRenderSessionStateListsLatestSummaries(t *testing.T) {
 	}
 }
 
-func TestRenderSessionStateAgentLineResolvesItemReferences(t *testing.T) {
-	board := &wswhiteboard.State{
-		Items:  []wswhiteboard.Item{{ID: 313, Topic: "alpha", Class: wswhiteboard.ClassTechnical, Title: "x", Status: wswhiteboard.StatusOpen}},
-		Topics: []wswhiteboard.TopicDoc{{Name: "alpha", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntryAgent, Text: "waiting on {{313}}, not {{9}}"}}}},
-	}
-	got := renderSessionState(sessionRecord{Whiteboard: board})
-	if !strings.Contains(got, "- alpha: waiting on (313), not {{9}}\n") {
-		t.Fatalf("agent references not resolved:\n%s", got)
+func TestRenderSessionStateAuthoredReferences(t *testing.T) {
+	const source = `canonical: <ws:wref q="313"/> <ws:wref p="3"/> <ws:wref topic="alpha"/> <ws:wref e="12"/>; custom: <ws:wref q="313">the question</ws:wref> <ws:wref p="p3">the panel</ws:wref> <ws:wref topic="alpha">the topic</ws:wref> <ws:wref e="e12">the entry</ws:wref>; literal: {{313}} {{p3}} {{9}}; fallback: <ws:wref q="999"/> <ws:wref q="313" p="3">invalid</ws:wref>`
+	const want = "- alpha: canonical: (313) p3 Alpha plan e12; custom: the question the panel the topic the entry; literal: {{313}} {{p3}} {{9}}; fallback: (999) invalid\n"
+	for _, kind := range []string{wswhiteboard.EntryAgent, wswhiteboard.EntryPanel} {
+		t.Run(kind, func(t *testing.T) {
+			summary := wswhiteboard.Entry{ID: "e13", Kind: kind, At: "2026-11-13T13:00:00Z"}
+			if kind == wswhiteboard.EntryPanel {
+				summary.PanelID, summary.Recap, summary.Text = "p4", source, "hidden panel body"
+			} else {
+				summary.Text = source
+			}
+			board := &wswhiteboard.State{
+				Items:  []wswhiteboard.Item{{ID: 313, Topic: "alpha", Status: wswhiteboard.StatusOpen}},
+				Labels: map[string]string{"alpha": "Alpha plan"},
+				Topics: []wswhiteboard.TopicDoc{{Name: "alpha", Entries: []wswhiteboard.Entry{
+					{ID: "e12", Kind: wswhiteboard.EntryPanel, PanelID: "p3", At: "2026-11-13T12:00:00Z", Recap: "older recap"},
+					summary,
+				}}},
+			}
+			got := renderSessionState(sessionRecord{Whiteboard: board})
+			if !strings.Contains(got, want) || strings.Contains(got, "<ws:wref") || strings.Contains(got, "hidden panel body") {
+				t.Fatalf("wrong authored reference summary:\n%s", got)
+			}
+		})
 	}
 }
 
