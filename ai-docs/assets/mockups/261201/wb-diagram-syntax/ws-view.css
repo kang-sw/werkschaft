@@ -1,0 +1,1271 @@
+/* ==========================================================================
+   ws-view.css — Production Visual Specification for <ws:view> Whiteboard DSL
+   Class prefix: .wsv-*
+   Token contract: consumes --wb-* custom properties from wswhiteboard/assets/page.css
+   Theme support: light default + dark via @media (prefers-color-scheme: dark)
+                  and :root[data-theme="dark"] (matching page.css).
+   Visual grammar: Werkschaft borderless Material tonal surface system
+                  (ai-docs/manuals/dashboard-style.md).
+   ========================================================================== */
+
+/* ---- 1. Scoped Semantic Tokens ------------------------------------------- */
+
+.wsv-view {
+  --wsv-blue: var(--wb-primary, #2b62d9);
+  --wsv-amber: var(--wb-warn-ink, #a35f00);
+  --wsv-green: var(--wb-ok, #1d7348);
+  --wsv-purple: var(--wb-ph-think, #6a4fc4);
+  --wsv-red: var(--wb-fail, #c0262d);
+  --wsv-muted-accent: var(--wb-muted-fg, #5f646b);
+
+  /* Surface elevation helpers derived purely from --wb-* */
+  --wsv-surface: var(--wb-card, #ffffff);
+  --wsv-surface-recessed: color-mix(in srgb, var(--wb-muted, #e9e8e3) 60%, var(--wb-bg, #f3f3f0));
+  --wsv-stage-bg: color-mix(in srgb, var(--wb-bg, #f3f3f0) 68%, var(--wb-card, #ffffff));
+  --wsv-hairline: color-mix(in srgb, var(--wb-fg, #1b1d21) 10%, transparent);
+  --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #1b1d21) 18%, transparent);
+  --wsv-tint-strength: 9%;
+  --wsv-tint-hover: 14%;
+  --wsv-tint-active: 17%;
+  --wsv-ring-strength: 24%;
+
+  /* Motion timings */
+  --wsv-ease: cubic-bezier(0.2, 0, 0, 1);
+  --wsv-dur-fast: 140ms;
+  --wsv-dur: 180ms;
+
+  /* Typography & container context */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  color: var(--wb-fg, #1b1d21);
+  font: 13.5px/1.55 var(--wb-sans, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif);
+  container-type: inline-size;
+  container-name: wsv;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .wsv-view {
+    --wsv-blue: var(--wb-primary, #7aa2ff);
+    --wsv-amber: var(--wb-warn-ink, #e0a36c);
+    --wsv-green: var(--wb-ok, #6cc39a);
+    --wsv-purple: #b59eff;
+    --wsv-red: var(--wb-fail, #f0797e);
+    --wsv-muted-accent: var(--wb-muted-fg, #a2a6ad);
+
+    --wsv-surface: var(--wb-card, #1e2024);
+    --wsv-surface-recessed: color-mix(in srgb, var(--wb-bg, #141518) 65%, var(--wb-card, #1e2024));
+    --wsv-stage-bg: color-mix(in srgb, var(--wb-bg, #141518) 54%, var(--wb-card, #1e2024));
+    --wsv-hairline: color-mix(in srgb, var(--wb-fg, #e7e7e4) 9%, transparent);
+    --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #e7e7e4) 18%, transparent);
+    --wsv-tint-strength: 12%;
+    --wsv-tint-hover: 17%;
+    --wsv-tint-active: 21%;
+    --wsv-ring-strength: 28%;
+  }
+}
+
+:root[data-theme="dark"] .wsv-view {
+  --wsv-blue: var(--wb-primary, #7aa2ff);
+  --wsv-amber: var(--wb-warn-ink, #e0a36c);
+  --wsv-green: var(--wb-ok, #6cc39a);
+  --wsv-purple: #b59eff;
+  --wsv-red: var(--wb-fail, #f0797e);
+  --wsv-muted-accent: var(--wb-muted-fg, #a2a6ad);
+
+  --wsv-surface: var(--wb-card, #1e2024);
+  --wsv-surface-recessed: color-mix(in srgb, var(--wb-bg, #141518) 65%, var(--wb-card, #1e2024));
+  --wsv-stage-bg: color-mix(in srgb, var(--wb-bg, #141518) 54%, var(--wb-card, #1e2024));
+  --wsv-hairline: color-mix(in srgb, var(--wb-fg, #e7e7e4) 9%, transparent);
+  --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #e7e7e4) 18%, transparent);
+  --wsv-tint-strength: 12%;
+  --wsv-tint-hover: 17%;
+  --wsv-tint-active: 21%;
+  --wsv-ring-strength: 28%;
+}
+
+.wsv-view *,
+.wsv-view *::before,
+.wsv-view *::after {
+  box-sizing: border-box;
+}
+
+/* Base inline typography inside view prose */
+.wsv-view p {
+  margin: 0;
+  color: color-mix(in srgb, var(--wb-fg) 90%, transparent);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.wsv-view p + p {
+  margin-top: 6px;
+}
+
+.wsv-view code {
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--wb-muted) 82%, transparent);
+  color: var(--wb-fg);
+}
+
+.wsv-view pre.wsv-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--wsv-surface-recessed);
+  font: 12px/1.55 var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  color: var(--wb-fg);
+  overflow-x: auto;
+  tab-size: 2;
+}
+
+.wsv-view ul.wsv-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wsv-view ul.wsv-list li {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--wb-fg) 88%, transparent);
+}
+
+.wsv-section-label {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--wb-muted-fg);
+}
+
+/* ---- 2. Layout Primitives ------------------------------------------------ */
+
+.wsv-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.wsv-split > * {
+  min-width: 0;
+}
+
+.wsv-split-3-2 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.wsv-split-2-3 { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.wsv-split-1-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wsv-split-2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.wsv-split-1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+
+.wsv-grid {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wsv-grid > * {
+  min-width: 0;
+}
+
+.wsv-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wsv-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.wsv-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.wsv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wsv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wsv-row-between {
+  justify-content: space-between;
+}
+
+.wsv-row-end {
+  justify-content: flex-end;
+}
+
+/* Container-responsive stacking inside narrow whiteboard / docked panes */
+@container wsv (max-width: 660px) {
+  .wsv-split,
+  .wsv-split-3-2,
+  .wsv-split-2-3,
+  .wsv-split-1-1,
+  .wsv-split-2-1,
+  .wsv-split-1-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wsv-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wsv-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container wsv (max-width: 440px) {
+  .wsv-grid-2,
+  .wsv-grid-3,
+  .wsv-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- 3. Segmented Tabs (<v:tabs> / <v:tab>) ------------------------------ */
+
+.wsv-tabs-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wsv-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--wb-muted);
+  user-select: none;
+}
+
+.wsv-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 12px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: 600 12.5px/1.35 var(--wb-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--wsv-dur-fast) var(--wsv-ease),
+    color var(--wsv-dur-fast) var(--wsv-ease),
+    box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-tab:hover {
+  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-fg) 5%, transparent);
+}
+
+.wsv-tab[data-ws-active="true"] {
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow);
+}
+
+.wsv-tab:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+.wsv-tab-panel {
+  min-width: 0;
+}
+
+.wsv-tab-panel[hidden] {
+  display: none;
+}
+
+/* ---- 4. Stepper Bar (<v:stepper>) ---------------------------------------- */
+
+.wsv-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-muted) 56%, var(--wb-card));
+  user-select: none;
+}
+
+.wsv-stepper-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wsv-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 600 12px/1 var(--wb-sans);
+  cursor: pointer;
+  transition:
+    background var(--wsv-dur-fast) var(--wsv-ease),
+    color var(--wsv-dur-fast) var(--wsv-ease),
+    opacity var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-step-btn:hover:not(:disabled) {
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+}
+
+.wsv-step-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.wsv-step-btn:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+.wsv-step-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+}
+
+.wsv-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: 600 12px/1 var(--wb-sans);
+  cursor: pointer;
+  transition:
+    background var(--wsv-dur-fast) var(--wsv-ease),
+    color var(--wsv-dur-fast) var(--wsv-ease),
+    box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-step-pill:hover {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
+
+.wsv-step-pill-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--wb-fg) 10%, transparent);
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background var(--wsv-dur-fast) var(--wsv-ease),
+    color var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-step-pill[data-ws-done="true"] .wsv-step-pill-num {
+  background: color-mix(in srgb, var(--wsv-green) 22%, transparent);
+  color: var(--wsv-green);
+}
+
+.wsv-step-pill[data-ws-active="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+  color: var(--wb-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, transparent);
+}
+
+.wsv-step-pill[data-ws-active="true"] .wsv-step-pill-num {
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg);
+}
+
+.wsv-step-pill:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+.wsv-step-count {
+  padding: 0 6px;
+  font: 650 11.5px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+
+/* ---- 5. Semantic Tones & Cards (<v:card>) -------------------------------- */
+
+.wsv-tone-default { --wsv-accent: var(--wb-primary); }
+.wsv-tone-blue    { --wsv-accent: var(--wsv-blue); }
+.wsv-tone-amber   { --wsv-accent: var(--wsv-amber); }
+.wsv-tone-green   { --wsv-accent: var(--wsv-green); }
+.wsv-tone-purple  { --wsv-accent: var(--wsv-purple); }
+.wsv-tone-red     { --wsv-accent: var(--wsv-red); }
+.wsv-tone-muted   { --wsv-accent: var(--wsv-muted-accent); }
+
+.wsv-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--wsv-surface);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow);
+  transition:
+    background var(--wsv-dur) var(--wsv-ease),
+    box-shadow var(--wsv-dur) var(--wsv-ease),
+    transform var(--wsv-dur-fast) var(--wsv-ease),
+    opacity var(--wsv-dur) var(--wsv-ease);
+}
+
+/* Tinted semantic cards: quiet color-mix wash + whisper inset hairline, never neon */
+.wsv-card.wsv-tone-blue,
+.wsv-card.wsv-tone-amber,
+.wsv-card.wsv-tone-green,
+.wsv-card.wsv-tone-purple,
+.wsv-card.wsv-tone-red {
+  background: color-mix(in srgb, var(--wsv-accent) var(--wsv-tint-strength), var(--wsv-surface));
+  box-shadow:
+    var(--wb-shadow),
+    inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) var(--wsv-ring-strength), transparent);
+}
+
+.wsv-card.wsv-tone-muted {
+  background: var(--wsv-surface-recessed);
+  box-shadow: inset 0 0 0 1px var(--wsv-hairline);
+}
+
+/* Interactive cards (cards carrying ws-set / ws-toggle / ws-step) */
+.wsv-card.wsv-interactive {
+  cursor: pointer;
+  user-select: none;
+}
+
+.wsv-card.wsv-interactive:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--wsv-accent) var(--wsv-tint-hover), var(--wsv-surface));
+  box-shadow:
+    var(--wb-shadow-hi),
+    inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) 40%, transparent);
+}
+
+.wsv-card.wsv-interactive.wsv-tone-default:hover {
+  background: color-mix(in srgb, var(--wb-primary) 7%, var(--wsv-surface));
+}
+
+.wsv-card.wsv-interactive.wsv-tone-muted:hover {
+  background: color-mix(in srgb, var(--wb-fg) 6%, var(--wsv-surface-recessed));
+}
+
+.wsv-card.wsv-interactive:active {
+  transform: translateY(0);
+}
+
+.wsv-card.wsv-interactive[data-ws-active="true"] {
+  background: color-mix(in srgb, var(--wsv-accent) var(--wsv-tint-active), var(--wsv-surface));
+  box-shadow:
+    var(--wb-shadow-hi),
+    inset 0 0 0 1.5px var(--wsv-accent);
+}
+
+.wsv-card.wsv-interactive.wsv-tone-muted[data-ws-active="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wsv-surface));
+  box-shadow:
+    var(--wb-shadow-hi),
+    inset 0 0 0 1.5px var(--wb-primary);
+}
+
+.wsv-card.wsv-interactive:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+.wsv-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wsv-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wsv-card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--wb-fg);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.wsv-card.wsv-tone-blue .wsv-card-title,
+.wsv-card.wsv-tone-amber .wsv-card-title,
+.wsv-card.wsv-tone-green .wsv-card-title,
+.wsv-card.wsv-tone-purple .wsv-card-title,
+.wsv-card.wsv-tone-red .wsv-card-title {
+  color: color-mix(in srgb, var(--wsv-accent) 42%, var(--wb-fg));
+}
+
+.wsv-card-sub {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--wb-muted-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.wsv-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--wb-fg) 88%, transparent);
+}
+
+.wsv-card-body:empty {
+  display: none;
+}
+
+/* ---- 6. Callouts, Badges, Key-Value Rows --------------------------------- */
+
+.wsv-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-left: 3px solid var(--wsv-accent, var(--wb-primary));
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--wsv-accent, var(--wb-primary)) 9%, var(--wsv-surface));
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--wb-fg) 92%, transparent);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.wsv-callout.wsv-tone-muted {
+  background: var(--wb-wash);
+  border-left-color: var(--wb-muted-fg);
+}
+
+.wsv-callout-title {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--wsv-accent, var(--wb-fg));
+}
+
+.wsv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.wsv-badge.wsv-tone-blue,
+.wsv-badge.wsv-tone-amber,
+.wsv-badge.wsv-tone-green,
+.wsv-badge.wsv-tone-purple,
+.wsv-badge.wsv-tone-red {
+  background: color-mix(in srgb, var(--wsv-accent) 16%, transparent);
+  color: var(--wsv-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) 26%, transparent);
+}
+
+.wsv-badge.wsv-tone-default {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+
+.wsv-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.wsv-kv-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wsv-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.wsv-kv + .wsv-kv {
+  border-top: 1px solid var(--wsv-hairline);
+}
+
+.wsv-kv-k {
+  flex: 0 0 auto;
+  color: var(--wb-muted-fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wsv-kv-v {
+  min-width: 0;
+  text-align: right;
+  color: var(--wb-fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.wsv-kv-v.wsv-mono {
+  font-family: var(--wb-mono);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.wsv-kv-v.wsv-tone-blue,
+.wsv-kv-v.wsv-tone-amber,
+.wsv-kv-v.wsv-tone-green,
+.wsv-kv-v.wsv-tone-purple,
+.wsv-kv-v.wsv-tone-red {
+  color: var(--wsv-accent);
+}
+
+/* ---- 7. Triggers, Conditional <v:when>, Popover & Drawer ----------------- */
+
+.wsv-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font: 600 12px/1.35 var(--wb-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    background var(--wsv-dur-fast) var(--wsv-ease),
+    color var(--wsv-dur-fast) var(--wsv-ease),
+    box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-trigger:hover {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+
+.wsv-trigger[data-ws-active="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wsv-surface));
+  color: var(--wb-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 36%, transparent);
+}
+
+.wsv-trigger.wsv-var-primary {
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg);
+}
+
+.wsv-trigger.wsv-var-primary:hover {
+  filter: brightness(1.08);
+}
+
+.wsv-trigger.wsv-var-ghost {
+  background: transparent;
+  color: var(--wb-muted-fg);
+}
+
+.wsv-trigger.wsv-var-ghost:hover {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
+
+.wsv-trigger.wsv-var-pill {
+  border-radius: 999px;
+  padding: 4px 11px;
+}
+
+.wsv-trigger:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+/* Conditional block */
+.wsv-when {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wsv-when[hidden] {
+  display: none;
+}
+
+/* Auto-flipping, panel-clamped popover (<v:popover>) */
+.wsv-popover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  width: max-content;
+  min-width: 210px;
+  max-width: min(330px, calc(100% - 16px));
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  font-size: 12.5px;
+  line-height: 1.5;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity var(--wsv-dur-fast) var(--wsv-ease),
+    transform var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-popover[data-placement="top"] {
+  transform: translateY(-4px);
+}
+
+.wsv-popover[data-ws-open="true"] {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.wsv-popover[hidden] {
+  display: none;
+}
+
+.wsv-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--wsv-hairline);
+}
+
+.wsv-popover-title {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--wb-fg);
+}
+
+.wsv-popover-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wsv-popover-close:hover {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+
+.wsv-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Smooth in-flow drawer (<v:drawer>) — ResizeObserver compatible */
+.wsv-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 200ms var(--wsv-ease),
+    opacity 160ms var(--wsv-ease),
+    margin-top 180ms var(--wsv-ease);
+}
+
+.wsv-drawer[data-ws-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 4px;
+  pointer-events: auto;
+}
+
+.wsv-drawer-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.wsv-drawer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  background: var(--wsv-surface-recessed);
+  box-shadow: inset 0 0 0 1px var(--wsv-hairline);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.wsv-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wsv-drawer-title {
+  font-size: 11.5px;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  color: var(--wb-muted-fg);
+}
+
+/* ---- 8. Mermaid Bridge (<v:mermaid>, <v:bind>, <v:slot>) ----------------- */
+
+.wsv-mmd-wrap {
+  position: relative;
+  min-width: 0;
+  padding: 18px 14px 14px;
+  border-radius: 12px;
+  background: var(--wsv-stage-bg);
+  box-shadow: inset 0 0 0 1px var(--wsv-hairline);
+  overflow: hidden;
+}
+
+.wsv-mmd-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -6px 0 10px;
+  padding-right: 68px;
+  min-height: 22px;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
+
+.wsv-mmd-caption:empty {
+  display: none;
+}
+
+/* Corner zoom button — opts interactive diagrams out of node-click auto-zoom */
+.wsv-mmd-zoom-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--wb-muted-fg);
+  box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--wsv-hairline);
+  font: 600 11.5px/1 var(--wb-sans);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background var(--wsv-dur-fast) var(--wsv-ease),
+    color var(--wsv-dur-fast) var(--wsv-ease),
+    box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-mmd-zoom-btn:hover {
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wsv-hairline-strong);
+}
+
+.wsv-mmd-zoom-btn:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+.wsv-mmd-viewport {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 2px;
+}
+
+.wsv-mmd-stage {
+  position: relative;
+  display: block;
+  min-width: 100%;
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.wsv-mmd-svg {
+  display: flex;
+  justify-content: center;
+  width: fit-content;
+  min-width: 100%;
+}
+
+.wsv-mmd-svg > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* Slot host SVG node is hidden cleanly while keeping Dagre geometry intact */
+.wsv-mmd-svg .wsv-slot-host {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Interactive Mermaid SVG nodes (<v:bind>) */
+.wsv-mmd-svg .wsv-mmd-bound {
+  cursor: pointer;
+  transition:
+    opacity var(--wsv-dur) var(--wsv-ease),
+    filter var(--wsv-dur) var(--wsv-ease);
+}
+
+.wsv-mmd-svg .wsv-mmd-bound rect.label-container,
+.wsv-mmd-svg .wsv-mmd-bound rect.basic,
+.wsv-mmd-svg .wsv-mmd-bound rect.actor,
+.wsv-mmd-svg .wsv-mmd-bound polygon.label-container,
+.wsv-mmd-svg .wsv-mmd-bound circle.label-container,
+.wsv-mmd-svg .wsv-mmd-bound ellipse.label-container,
+.wsv-mmd-svg .wsv-mmd-bound path.label-container {
+  transition:
+    stroke var(--wsv-dur) var(--wsv-ease),
+    stroke-width var(--wsv-dur) var(--wsv-ease),
+    fill var(--wsv-dur) var(--wsv-ease);
+}
+
+.wsv-mmd-svg .wsv-mmd-bound:hover rect.label-container,
+.wsv-mmd-svg .wsv-mmd-bound:hover rect.basic,
+.wsv-mmd-svg .wsv-mmd-bound:hover rect.actor,
+.wsv-mmd-svg .wsv-mmd-bound:hover polygon.label-container,
+.wsv-mmd-svg .wsv-mmd-bound:hover circle.label-container,
+.wsv-mmd-svg .wsv-mmd-bound:hover ellipse.label-container,
+.wsv-mmd-svg .wsv-mmd-bound:hover path.label-container,
+.wsv-mmd-svg .wsv-mmd-bound:focus-visible rect.label-container,
+.wsv-mmd-svg .wsv-mmd-bound:focus-visible rect.basic {
+  stroke: var(--wb-primary) !important;
+  stroke-width: 1.6px !important;
+}
+
+/* Active highlight state (calm Werkschaft accent ring + soft depth, no neon) */
+.wsv-mmd-svg .wsv-node-active {
+  opacity: 1 !important;
+  filter: drop-shadow(0 2px 8px color-mix(in srgb, var(--wb-primary) 26%, transparent));
+}
+
+.wsv-mmd-svg .wsv-node-active rect.label-container,
+.wsv-mmd-svg .wsv-node-active rect.basic,
+.wsv-mmd-svg .wsv-node-active rect.actor,
+.wsv-mmd-svg .wsv-node-active polygon.label-container,
+.wsv-mmd-svg .wsv-node-active circle.label-container,
+.wsv-mmd-svg .wsv-node-active ellipse.label-container,
+.wsv-mmd-svg .wsv-node-active path.label-container {
+  fill: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)) !important;
+  stroke: var(--wb-primary) !important;
+  stroke-width: 2px !important;
+}
+
+.wsv-mmd-svg .wsv-node-dim {
+  opacity: 0.42 !important;
+}
+
+.wsv-mmd-svg .wsv-node-dim:hover {
+  opacity: 0.78 !important;
+}
+
+/* Slot overlay layer aligned 1:1 over Mermaid SVG node bounding boxes */
+.wsv-slot-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.wsv-slot-item {
+  position: absolute;
+  pointer-events: auto;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  transition: opacity var(--wsv-dur) var(--wsv-ease);
+}
+
+.wsv-slot-item.wsv-slot-dim {
+  opacity: 0.48;
+}
+
+.wsv-slot-item.wsv-slot-dim:hover {
+  opacity: 0.88;
+}
+
+.wsv-slot-item > .wsv-card {
+  width: 100%;
+  height: 100%;
+  padding: 7px 10px;
+  gap: 3px;
+  border-radius: 9px;
+  justify-content: center;
+}
+
+.wsv-slot-item > .wsv-card .wsv-card-title {
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.wsv-slot-item > .wsv-card .wsv-card-sub {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.wsv-slot-item > .wsv-card .wsv-card-body {
+  font-size: 11.5px;
+  line-height: 1.32;
+  gap: 3px;
+}
+
+.wsv-slot-item > .wsv-card .wsv-badge {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+/* Inline node hover tooltip (clamped inside .wsv-mmd-wrap) */
+.wsv-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 25;
+  max-width: 240px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  font-size: 11.5px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity 120ms var(--wsv-ease),
+    transform 120ms var(--wsv-ease);
+}
+
+.wsv-tip[data-ws-open="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.wsv-tip[hidden] {
+  display: none;
+}
+
+/* Mermaid syntax error fallback (aligned with mermaid-init.js .wb-mmd-err) */
+.wsv-mmd-err {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--wsv-red) 10%, var(--wsv-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wsv-red) 30%, transparent);
+  font-size: 12px;
+  color: var(--wb-fg);
+}
+
+.wsv-mmd-err-title {
+  font-weight: 700;
+  color: var(--wsv-red);
+  margin-bottom: 6px;
+}
+
+.wsv-mmd-err pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--wsv-surface-recessed);
+  font: 11.5px/1.45 var(--wb-mono);
+  overflow-x: auto;
+}
+
+/* Static SVG zoom preview overlay (self-contained inside panel/window) */
+.wsv-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: color-mix(in srgb, var(--wb-bg) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.wsv-zoom-overlay[hidden] {
+  display: none;
+}
+
+.wsv-zoom-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 12px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  overflow: hidden;
+}
+
+.wsv-zoom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--wb-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.wsv-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wsv-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 600 12px/1 var(--wb-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.wsv-zoom-btn:hover {
+  background: var(--wb-card);
+}
+
+.wsv-zoom-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--wsv-stage-bg);
+}
+
+.wsv-zoom-scaler {
+  position: relative;
+  transform-origin: center center;
+  transition: transform 140ms var(--wsv-ease);
+}
+
+/* ---- 9. Reduced Motion --------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .wsv-view *,
+  .wsv-view *::before,
+  .wsv-view *::after,
+  .wsv-zoom-overlay * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
