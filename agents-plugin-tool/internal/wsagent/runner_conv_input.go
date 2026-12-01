@@ -988,7 +988,7 @@ func (c *conv) kickInput() {
 		c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
 	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart, Origin: origin})
-	c.watched()
+	c.started()
 }
 
 // voidCancelled counts the sends no drain took as voided when kick finds

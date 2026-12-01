@@ -275,7 +275,7 @@ func (c *conv) settleTurn(status, errText string, mark uint64) error {
 		res.collectionMember.terminalTurn()
 		c.reply = ""
 		c.refreshShellHold()
-		c.watched()
+		c.lifecycle("completed")
 		return nil
 	}
 	c.discardCollectionTurn()
@@ -398,6 +398,13 @@ func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)
 	st := c.state()
 	if toConv && !waited {
 		c.r.deliverLater(c.rec.ReplyID)
+	}
+	kind := "completed"
+	if res.Status == TurnFailed {
+		kind = "failed"
+	}
+	if !c.replaying {
+		st.Transition = c.transition(kind)
 	}
 	c.r.emit(st)
 	return nil

@@ -69,6 +69,8 @@ type BoardDB struct {
 	revisionSlot       int
 	nextTopic          int
 	topicDirs          map[string]string
+	agentIndex         *agentRelationIndex
+	agentIndexRevision int
 	holds              map[int]boardItemHold
 	mockups            map[string]string
 	mockupRoots        map[string]string

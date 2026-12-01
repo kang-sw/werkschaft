@@ -213,7 +213,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			rec.Whiteboard = &wswhiteboard.State{}
 		}
 		env := wswhiteboard.Env{
-			Now: time.Now(),
+			Now:            time.Now(),
+			RelatableAgent: s.relatableAgent(key),
 			// wb:panel src reads inside the session's project root, the root
 			// board images resolve against.
 			SourceRoot: rec.Root,

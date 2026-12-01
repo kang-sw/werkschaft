@@ -174,7 +174,7 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	}
 	c.r.closedRows[rec.ReplyID] = st
 	c.r.mu.Unlock()
-	c.watched()
+	c.lifecycle("closed")
 	return nil
 }
 
