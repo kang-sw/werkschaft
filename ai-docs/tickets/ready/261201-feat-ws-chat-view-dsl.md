@@ -251,3 +251,34 @@ Because the active Companion Brain Messenger embeds the live session page in com
 - Follow-up: make composer reset safe for composer-less history pages,
   verify the complete warm-swap loop, rerun production-code checks if changed,
   and record Phase 1 Result only after end-to-end acceptance passes.
+
+## Composer-Less Reset Checkpoint - 2026-12-01
+
+- Resumed from `31252a78f` with authorization to guard composer reset.
+  `clearMentions` now clears state with no text field, `paintMentions`
+  skips absent fields, and `grow` skips measurement without a field.
+  Sibling image cleanup/render helpers already guard their optional DOM.
+- Added `composer-reset-no-input.test.cjs`: PASS (1/1), exercising the
+  real mention-clear/paint and grow functions with null ctext and stale
+  mention state, asserting no paint or animation scheduling.
+- Production browser acceptance ran twice. Compact geometry and all
+  preceding checks pass, but the empty-session stats assertion still sees
+  `band: false` where it requires true. A session-boot band hook was
+  attempted and did not resolve that result; it was removed. Original
+  acceptance assertions remain unchanged. Repeated failure invokes the
+  delegate stop rule; warm-swap completion is not claimed.
+  Evidence: `/tmp/chat-view-reset-success/browser.log`.
+- Production-code verification:
+  - Root Node suite: 825 pass, 10 fail, 10 skip.
+  - Testdata Node suite (before the new isolated regression): 1249 pass,
+    7 fail, 19 skip. Both failure-location lists exactly match the
+    previously recorded develop baseline logs, with zero new failures.
+    Evidence: `/tmp/chat-reset-node-{root,data}.log`.
+  - `GOOS=windows go vet ./...`: PASS, exit 0.
+  - Requested short Go package suites were started, then terminated at
+    the mandatory stop to leave no running jobs; no result is claimed
+    (`/tmp/chat-reset-go-short.log` had no output).
+- Follow-up: instrument swap completion/error before interpreting the band
+  assertion, determine whether another reset helper causes fallback, finish
+  full browser and short Go verification, then record Phase 1 Result.
+  Ticket stays ready; no phase completion is claimed.
