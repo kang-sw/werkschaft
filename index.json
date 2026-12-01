@@ -491,7 +491,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T14:02:54Z"
+        "touched_at": "2026-12-01T14:04:09Z",
+        "impl": {
+          "branch": "impl/develop/happy-kilt-other"
+        }
       }
     },
     "261201-chore-ci-timing-reform": {
