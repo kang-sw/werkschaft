@@ -29,6 +29,7 @@ type Mutation struct {
 	// write's locked read-modify-write; its error refuses the write and is
 	// returned by Apply unchanged.
 	Precondition wsconfig.StructuredPrecondition
+	checkObject  func(wsconfig.Options, wsconfig.Scope, json.RawMessage, wsconfig.Config) error
 }
 
 func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error) {
@@ -67,6 +68,7 @@ func (c *Catalog) Validate(scope wsconfig.Scope, op Operation) (Mutation, error)
 				return Mutation{}, InvalidValue{Reason: err}
 			}
 			m.Structured = value
+			m.checkObject = rule.CheckObject
 		}
 		return m, nil
 	}
@@ -158,7 +160,21 @@ func (m Mutation) Apply(scope wsconfig.Scope, opts wsconfig.Options, sessionKey 
 		return r.UnsetStructuredIf(m.StoredKey, scope, m.Precondition)
 	}
 	if m.Structured != nil {
-		return r.SetStructuredIf(m.StoredKey, m.Structured, scope, m.Precondition)
+		check := m.Precondition
+		if m.checkObject != nil {
+			check = func(current wsconfig.Config) error {
+				if m.Precondition != nil {
+					if err := m.Precondition(current); err != nil {
+						return err
+					}
+				}
+				if err := m.checkObject(opts, scope, m.Structured, current); err != nil {
+					return InvalidValue{Reason: err}
+				}
+				return nil
+			}
+		}
+		return r.SetStructuredIf(m.StoredKey, m.Structured, scope, check)
 	}
 	target := wsconfig.SetOptions{ExplicitScope: scope, SessionKey: sessionKey}
 	if m.Action == "reset" {

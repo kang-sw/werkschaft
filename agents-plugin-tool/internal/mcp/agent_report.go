@@ -27,12 +27,19 @@ func AgentTurnReporter(log io.Writer) func(wsagent.TurnReport) {
 			address := wsagent.AgentAddress(rep.Result.ID)
 			content = fmt.Sprintf("Reply with mailbox.send(to: %q).\n%s", address, content)
 		}
-		if err := (wsmailbox.Paths{}).Store().PostSystem(rep.Parent.ReplyID, "agent:"+rep.Result.ID, content, time.Now()); err != nil {
+		hold := rep.CollectionHold()
+		if !hold.BeginPost() {
+			return
+		}
+		if err := (wsmailbox.Paths{}).Store().PostSystemWithHold(rep.Parent.ReplyID, "agent:"+rep.Result.ID, content, time.Now(), mailQueueHold(hold)); err != nil {
+			hold.PostFailed()
 			if log != nil {
 				fmt.Fprintf(log, "agent %s: report to %s: %v\n", rep.Result.ID, rep.Parent.ReplyID, err)
 			}
 			return
 		}
-		wswake.Mailbox.Wake()
+		if !hold.Captured() {
+			wswake.Mailbox.Wake()
+		}
 	}
 }

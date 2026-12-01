@@ -19,7 +19,7 @@ func setupPlanRenderServer(t *testing.T, namespace string) (*Server, string, str
 	if namespace == "wsflow" {
 		t.Setenv(envNoAgent, "1")
 	}
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	root := initGitRepo(t)
@@ -198,7 +198,7 @@ func TestPlaybookRenderDelegateReportFloor(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read rendered implementer floor: %v", err)
 			}
-			src, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin", "rsrc", "delegate-report.md"))
+			src, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", "delegate-report.md"))
 			if err != nil {
 				t.Fatalf("read delegate-report source: %v", err)
 			}

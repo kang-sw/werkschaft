@@ -66,7 +66,11 @@ type configRequest struct {
 	// Revision is the agent.tier_routing revision the edited graph was read
 	// at (the graph view's revision); required for that key, ignored for
 	// every other key.
-	Revision *string `json:"revision,omitempty"`
+	Revision     *string `json:"revision,omitempty"`
+	BundleRename *struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	} `json:"bundle_rename,omitempty"`
 }
 
 type configWarning struct {
@@ -75,9 +79,10 @@ type configWarning struct {
 }
 
 type configResult struct {
-	Entry    wsconfigservice.Entry   `json:"entry"`
-	Affected []wsconfigservice.Entry `json:"affected_entries"`
-	Warnings []configWarning         `json:"warnings"`
+	Entry                 wsconfigservice.Entry          `json:"entry"`
+	Affected              []wsconfigservice.Entry        `json:"affected_entries"`
+	ProjectReferencesLeft []wsconfig.TierBundleReference `json:"project_references_left,omitempty"`
+	Warnings              []configWarning                `json:"warnings"`
 }
 
 type configError struct {
@@ -404,6 +409,33 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := strings.TrimPrefix(r.URL.Path, "/api/config/")
+	var projectReferencesLeft []wsconfig.TierBundleReference
+	var globalDraft wsconfig.TierRouting
+	globalEdit := request.Key == wsconfig.ItemAgentTierRouting && request.Scope == wsconfig.ScopeGlobal
+	if request.BundleRename != nil && (!globalEdit || action != "set") {
+		writeConfigError(w, badConfigRequest)
+		return
+	}
+	if globalEdit && action == "set" {
+		var err error
+		globalDraft, err = wsconfig.ParseTierRouting(request.Value)
+		if err != nil {
+			writeConfigError(w, configError{400, "invalid_request", err.Error()})
+			return
+		}
+		if rename := request.BundleRename; rename != nil {
+			err = wsconfig.RenameGlobalTierBundle(&globalDraft, rename.From, rename.To)
+			if err != nil {
+				writeConfigError(w, configError{400, "invalid_request", err.Error()})
+				return
+			}
+			request.Value, err = json.Marshal(globalDraft)
+			if err != nil {
+				writeConfigError(w, configUnavailable)
+				return
+			}
+		}
+	}
 	var value any
 	if request.Value != nil {
 		dec := json.NewDecoder(strings.NewReader(string(request.Value)))
@@ -436,7 +468,44 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		// The shared structured writer compares the revision with the file it
 		// read under the config file lock, so no other writer (another save,
 		// config.tune in any process) can land between compare and write.
-		mutation.Precondition = wsconfig.TierRoutingAt(*request.Revision)
+		atRevision := wsconfig.TierRoutingAt(*request.Revision)
+		mutation.Precondition = atRevision
+		if globalEdit {
+			mutation.Precondition = func(current wsconfig.Config) error {
+				if err := atRevision(current); err != nil {
+					return err
+				}
+				prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[request.Key])
+				if request.BundleRename == nil && !tierBundleRemoved(prior.Bundles, globalDraft.Bundles) {
+					return nil
+				}
+				project, err := wsconfig.LoadTierRoutingStored(resolved.opts, wsconfig.ScopeProject)
+				if err != nil && request.BundleRename != nil {
+					return err
+				}
+				if rename := request.BundleRename; rename != nil {
+					if _, exists := prior.Bundles[rename.From]; !exists {
+						return fmt.Errorf("%w: bundle %q is absent from the saved Global graph", wsconfig.ErrTierRoutingWrite, rename.From)
+					}
+					if project.Routing.ShadowsBundle(rename.To) {
+						return fmt.Errorf("%w: the loaded Project shadows %q", wsconfig.ErrTierRoutingWrite, rename.To)
+					}
+					projectReferencesLeft = nil
+					if !project.Routing.ShadowsBundle(rename.From) {
+						projectReferencesLeft = project.Routing.BundleReferences(wsconfig.ScopeProject, rename.From)
+					}
+				}
+				for name := range prior.Bundles {
+					if _, exists := globalDraft.Bundles[name]; exists || (request.BundleRename != nil && name == request.BundleRename.From) {
+						continue
+					}
+					if !project.Routing.ShadowsBundle(name) && len(project.Routing.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
+						return fmt.Errorf("%w: the loaded Project still references bundle %q", wsconfig.ErrTierRoutingWrite, name)
+					}
+				}
+				return nil
+			}
+		}
 	}
 	layers, writer, key, failure := d.configLayers(resolved)
 	if failure.status != 0 {
@@ -447,8 +516,11 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		d.beforeConfigWrite(mutation.Key)
 	}
 	if err := mutation.Apply(request.Scope, resolved.opts, key, writer); err != nil {
+		var invalid wsconfigservice.InvalidValue
 		if errors.Is(err, wsconfig.ErrTierRoutingStale) {
 			writeConfigError(w, tierRoutingStale)
+		} else if errors.As(err, &invalid) || errors.Is(err, wsconfig.ErrTierRoutingWrite) {
+			writeConfigError(w, configError{400, "invalid_request", err.Error()})
 		} else {
 			writeConfigError(w, configUnavailable)
 		}
@@ -485,7 +557,16 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 	}
 	entry := d.config.Catalog.Entry(mutation.Key, mutation.Selectors, request.Scope, layers)
 	affected := d.config.Catalog.AffectedEntries(mutation, request.Scope, layers)
-	writeJSON(w, http.StatusOK, configResult{Entry: entry, Affected: affected, Warnings: warnings})
+	writeJSON(w, http.StatusOK, configResult{Entry: entry, Affected: affected, Warnings: warnings, ProjectReferencesLeft: projectReferencesLeft})
+}
+
+func tierBundleRemoved(prior, next map[string]wsconfig.TierBundle) bool {
+	for name := range prior {
+		if _, ok := next[name]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // tierRoutingRequest is a draft preview: the candidate agent.tier_routing

@@ -37,6 +37,12 @@ type ChildKeyStore interface {
 	MintChild(root, parentKey string) (string, error)
 }
 
+// PlaybookChildKeyStore mints the launch credential with the eligible playbook role.
+type PlaybookChildKeyStore interface {
+	MintPlaybookChild(root, parentKey, role string) (string, PlaybookCredential, error)
+	EnsurePlaybookChild(root, key string, credential PlaybookCredential) error
+}
+
 // LeadKeyStore mints and keeps the lead ws session key of each hosted lead
 // session (Profile.Lead); ws-mcp's key store implements it.
 type LeadKeyStore interface {
@@ -142,6 +148,8 @@ type Options struct {
 	Dir      string
 	Backends map[string]BackendRegistration
 	Keys     KeyStore
+	// RenderAgentPlaybook handles token-forwarded requests in the daemon.
+	RenderAgentPlaybook AgentPlaybookRenderer
 	// Config is the base of each profile resolution; RepoRoot is replaced by
 	// the conversation's working root.
 	Config wsconfig.Options
@@ -430,6 +438,11 @@ type Runner struct {
 	closed        map[string]Record
 	childrenIndex map[ParentRef]map[string]bool // mu; parent identity is immutable
 	pendingSpawns map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+
+	collectionMu      sync.Mutex
+	collections       map[string]*spawnCollection
+	collectionMembers map[string]*collectionMember
+	collectionReports map[collectionReport]*spawnCollection
 	// liveOwners mirrors resident *conv entries and parked records
 	// (parkedOwnerSentinel) for lock-free OwnsLive lookups without r.mu or c.mu.
 	liveOwners sync.Map
@@ -556,7 +569,7 @@ type Runner struct {
 	// loopback base URL (SetEndpoint), tokens the capability tokens of
 	// the running processes by token, and tokenOf by conversation id.
 	endpoint string
-	tokens   map[string]string
+	tokens   map[string]workerToken
 	tokenOf  map[string]string
 	// mcpTokens are the hosted ws-mcp session tokens (mcp_session.go) by
 	// token, and mcpTokenOf by conversation id.

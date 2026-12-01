@@ -11,10 +11,9 @@ func TestLeadTicketResearchDerivationContract(t *testing.T) {
 		t.Run(namespace, func(t *testing.T) {
 			useLeadProfile(t)
 			t.Setenv(envNamespace, namespace)
-			pkg := "agents-plugin"
+			pkg := "agents-plugin-wsflow"
 			if namespace == "wsflow" {
 				t.Setenv(envNoAgent, "1")
-				pkg = "agents-plugin-wsflow"
 			}
 			t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", pkg, "rsrc"))
 			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))

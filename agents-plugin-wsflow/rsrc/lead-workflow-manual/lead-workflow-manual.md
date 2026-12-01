@@ -87,18 +87,45 @@ IDs, unique within the conversation so the user can cite any item:
   Give the worker an English question with the relevant checkout or search
   boundaries. Request cited evidence, gaps, and follow-ups. Run independent
   questions in parallel and synthesize once the decision has enough evidence.
-<!-- ws:full-only:start -->
+<!-- ws:hosted-only:start -->
 - When that route uses `{{.McpNamespace}}/agent.spawn`, use the packaged
-  `explore` prompt with read-only authority. If the spawn schema supports
-  inline playbook selection, select `explore` there. Otherwise render it with
-  `{{.McpNamespace}}/playbook.render` and use the returned prompt path.
+  `explore` prompt with read-only authority through the bundled launch below.
   Render against the worker's checkout when it differs from yours. Apply
   `### Choosing a tier` to either spawn form.
-- For independent hosted questions, use `{{.McpNamespace}}/agent.spawn_batch`
-  with collection when advertised, using the same spawn arguments per item.
-  Use individual spawns when batch is unavailable.
-<!-- ws:full-only:end -->
-- Bundled delegate prompt → `{{.McpNamespace}}/playbook.render` with the lead
+- For hosted bundled launches, use
+  `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<size>]",
+  session_key: <your key>, prompt: <task>)` when current discovery advertises
+  it (`tools/list` or `{{.McpNamespace}}/call` on your surface). Use `worktree`
+  for an acquired checkout and request write authority when the task needs it.
+  Choose a size explicitly for tier-less playbooks. Use the configured role
+  route to select a destination harness.
+- For a hosted launch, fall back to explicit render and plain spawn only
+  when current discovery omits the tool, MCP returns
+  `unknown tool: agent.spawn_playbook`, or the forwarder reports
+  `agent.spawn_playbook: unsupported operation on the current daemon; use playbook.render then agent.spawn`.
+  Pass the size suffix as `tier_override`, and use the returned tier and
+  `system_prompt_path` on `{{.McpNamespace}}/agent.spawn`. For a worktree,
+  pass the same path as render's `root_override` and spawn's `worktree`.
+  Pass an explicit `cwd` through to plain spawn. Keep the prompt, label, and
+  authority, passing `read-only` explicitly if omitted. Surface other launch
+  errors without retrying through plain spawn.
+- Use `{{.McpNamespace}}/agent.spawn_batch` when discovery advertises it and
+  several independent children can launch in one call. Use collection when
+  their output should arrive together. For children that need replies during
+  their first turn, use `any_mail` or set a timeout so questions can reach you
+  before the turn ends. Send collected mail with the child's spawn key.
+  An explicit worker-role render can mint a second key whose mail bypasses
+  collection.
+- If discovery omits batch, MCP returns `unknown tool: agent.spawn_batch`,
+  or the forwarder reports `agent.spawn_batch: unsupported operation on the current daemon`,
+  launch each plain item with `{{.McpNamespace}}/agent.spawn` and each playbook
+  item with the bundled launch or explicit render fallback above. This
+  delivers each child's output separately. Preserve successful siblings
+  from a partial result. If the call loses its response, reconcile launched
+  children before retrying an item to avoid duplicate launches.
+<!-- ws:hosted-only:end -->
+- Explicit render for native delegation, excluded playbooks, or the hosted
+  fallback → `{{.McpNamespace}}/playbook.render` with the lead
   `session_key`; give the subagent the returned path and spawn it with the
   tier and bindings the render returns. Delegate works in another worktree →
   select that worktree at render time.

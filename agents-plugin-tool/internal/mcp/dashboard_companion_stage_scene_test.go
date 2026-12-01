@@ -10,7 +10,7 @@ import (
 
 func TestCompanionStageSceneCompatibility(t *testing.T) {
 	for _, tc := range []struct{ product, defaultScene string }{
-		{"ws", "ocean"},
+		{"ws", "off"},
 		{"wsflow", "off"},
 	} {
 		t.Run(tc.product, func(t *testing.T) {

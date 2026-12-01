@@ -34,3 +34,51 @@ func TestSupportChoicesListNamedTiers(t *testing.T) {
 		t.Fatalf("invalid graph: tiers %#v, error %q", ans.Tiers, ans.TiersError)
 	}
 }
+
+func TestMultiBundleTierConsumers(t *testing.T) {
+	h := routingHarness(t)
+	cfg := h.config.Config
+	reg := h.runner.opts.Backends[BackendClaude]
+	reg.LeadProfile = "test-lead"
+	h.runner.opts.Backends[BackendClaude] = reg
+	setTierRouting(t, cfg, `{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"quick"},"medium":{"harness":"claude","model":"balanced"}}}}}`)
+	lead := h.leadCaller()
+	if got := h.spawnBinding(lead, "budget:small"); got.Model != "quick" || got.Tier != "small" {
+		t.Fatalf("pinned spawn = %+v", got)
+	}
+	if got := h.spawnBinding(lead, "budget:large"); got.Model != "claude-large" || got.Tier != "large" {
+		t.Fatalf("caller sink spawn = %+v", got)
+	}
+	for _, token := range []string{"budget", "budget:*"} {
+		_, err := h.runner.AgentSpawn(lead, AgentSpawnRequest{Prompt: "x", Tier: token, Authority: "read-only"})
+		if err == nil || !strings.Contains(err.Error(), "budget:small") {
+			t.Errorf("direct %q: %v", token, err)
+		}
+	}
+	tiers, err := h.runner.AgentTiers(lead)
+	if err != nil || tiers.Routing == nil {
+		t.Fatalf("agent.tiers = %+v, %v", tiers, err)
+	}
+	support := NewSupport(SupportOptions{Runner: h.runner, Dir: t.TempDir(), Config: cfg})
+	var listed, choices, companion []string
+	for _, entry := range tiers.Routing.Bundles {
+		listed = append(listed, entry.Tier)
+	}
+	for _, entry := range support.Choices(context.Background()).Tiers {
+		choices = append(choices, entry.Name)
+	}
+	for _, entry := range h.runner.CompanionTierOptions(cfg) {
+		if entry.Kind == CompanionTierKindBundle {
+			companion = append(companion, entry.Value)
+		}
+	}
+	want := []string{"budget:small", "budget:medium"}
+	for name, got := range map[string][]string{"agent.tiers": listed, "new-session": choices, "companion": companion} {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+	if res := h.runner.ResolveCompanionTier(cfg, "budget", "large"); !strings.Contains(res.FallbackReason, "budget:small") {
+		t.Fatalf("stored bare companion bundle = %+v", res)
+	}
+}

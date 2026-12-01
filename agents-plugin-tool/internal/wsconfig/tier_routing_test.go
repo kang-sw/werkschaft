@@ -294,7 +294,7 @@ func TestTierRoutingValidation(t *testing.T) {
 		`{"nodes":{"a":{"huge":"codex.*"}}}`:                                 "selector",
 		`{"nodes":{"a":{"opus":"codex.*"}}}`:                                 "selector",
 		`{"nodes":{"a":{"*":"codex.huge"}}}`:                                 "<harness>.<size|*>",
-		`{"nodes":{"a":{"*":"review:opus"}}}`:                                "<node>:<size|*>",
+		`{"nodes":{"a":{"*":"review:opus"}}}`:                                "<node-or-bundle>:<size|*>",
 		`{"nodes":{"a":{"*":"Not A Target"}}}`:                               "bundle name",
 		`{"bundles":{"b":{"model":"m"}}}`:                                    "needs a harness",
 		`{"bundles":{"b":{"harness":"agy"}}}`:                                "needs a model",
@@ -315,7 +315,7 @@ func TestTierRoutingValidation(t *testing.T) {
 		`{"bundles":{"review":{"harness":"agy","model":"m"}}}`:        `bundle "review" is a built-in node`,
 		`{"bundles":{"ticket-worker":{"harness":"agy","model":"m"}}}`: `bundle "ticket-worker" is a built-in node`,
 		`{"bundles":{"b":{"harness":"nosuch","model":"m"}}}`:          `unknown harness "nosuch"`,
-		`{"nodes":{"review":{"*":"nosuch:*"}}}`:                       `unknown node "nosuch"`,
+		`{"nodes":{"review":{"*":"nosuch:*"}}}`:                       `unknown node or bundle "nosuch"`,
 		`{"nodes":{"review":{"*":"nosuch"}}}`:                         `unknown bundle "nosuch"`,
 		`{"nodes":{"review":{"*":"nosuch.*"}}}`:                       `unknown harness "nosuch"`,
 	}

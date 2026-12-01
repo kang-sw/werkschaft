@@ -52,7 +52,7 @@ func startHostedDaemon(t *testing.T) *hostedDaemon {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rsrc, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	rsrc, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	if err != nil {
 		t.Fatal(err)
 	}

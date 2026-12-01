@@ -121,10 +121,10 @@ func testSupervisorStages() (SupervisorStages, error) {
 	}, nil
 }
 
-// shippedTierRoleNodes are the role nodes the shipped ws package declares.
+// shippedTierRoleNodes are the role nodes the canonical wsflow package declares.
 func shippedTierRoleNodes(t *testing.T) []wsconfig.TierRole {
 	t.Helper()
-	declared, err := wsrsrc.TierRoles(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin", "rsrc")))
+	declared, err := wsrsrc.TierRoles(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")))
 	if err != nil || len(declared) == 0 {
 		t.Fatalf("shipped tier roles = %v, %v", declared, err)
 	}

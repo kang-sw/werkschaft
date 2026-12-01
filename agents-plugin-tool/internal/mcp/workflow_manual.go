@@ -502,7 +502,7 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	//    Hosted leads already carry # Notes in their launch system prompt
 	//    (RenderLeadManual), so omitting the redundant # Notes block keeps
 	//    workflow_state compact and avoids host-side tool-result truncation.
-	state := withProjectMode(renderSessionState(rec), s.rootIsPlain(rec.Root))
+	state := s.withCollectionState(withProjectMode(renderSessionState(rec), s.rootIsPlain(rec.Root)), key)
 	if s.hostedSessionKey() != "" {
 		return toolTextResponse(id, state+"\n(Notes already in system prompt; use note.query if fresh notes are needed.)\n", nil)
 	}
@@ -731,7 +731,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 		// on its own line — and carries none of the Git-only banners below.
 		plain := s.rootIsPlain(rec.Root)
 		if includeSessionState {
-			body += "\n\n" + withProjectMode(renderSessionState(rec), plain)
+			body += "\n\n" + s.withCollectionState(withProjectMode(renderSessionState(rec), plain), key)
 		} else if plain {
 			body += "\n\n" + projectModePlainLine
 		}

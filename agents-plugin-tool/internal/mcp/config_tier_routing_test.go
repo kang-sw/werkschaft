@@ -204,7 +204,7 @@ func TestConfigTuneTierRoutingRefusesInvalidGraphs(t *testing.T) {
 			"a": map[string]any{"small": "b:*"},
 			"b": map[string]any{"large": "a:*"},
 		}}, "pointer cycle"},
-		{"unknown node", map[string]any{"nodes": map[string]any{"x": map[string]any{"*": "nosuch:*"}}}, `unknown node "nosuch"`},
+		{"unknown node", map[string]any{"nodes": map[string]any{"x": map[string]any{"*": "nosuch:*"}}}, `unknown node or bundle "nosuch"`},
 		{"unknown bundle", map[string]any{"nodes": map[string]any{"x": map[string]any{"*": "nosuch"}}}, `unknown bundle "nosuch"`},
 		{"reserved name", map[string]any{"nodes": map[string]any{"opus": map[string]any{}}}, "a tier spelling"},
 		{"nine-hop chain", map[string]any{"nodes": nineHops}, "hops"},

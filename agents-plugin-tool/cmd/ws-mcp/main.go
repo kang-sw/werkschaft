@@ -114,7 +114,7 @@ func runtimeCapabilityCommandNames() []string {
 	return commands
 }
 
-const toolsMappingRule = `mapping: ws/x.y(a: b) -> ws-cli call x.y '{"a":"b"}'`
+const toolsMappingRule = `mapping: wsflow/x.y(a: b) -> wsflow-cli call x.y '{"a":"b"}'`
 
 type mcpLineResponse struct {
 	JSONRPC string          `json:"jsonrpc"`

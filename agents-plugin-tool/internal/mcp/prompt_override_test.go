@@ -499,7 +499,7 @@ func TestOverridePrintProductionPath(t *testing.T) {
 // TestShippedWorkflowManualOmitsDelegationSection verifies that the shipped
 // workflow manual no longer carries the legacy posture override marker or seed.
 func TestShippedWorkflowManualOmitsDelegationSection(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-workflow-manual", nil, isolatedPlaybookConfigOptions(t), "", nil)
@@ -515,7 +515,7 @@ func TestShippedWorkflowManualOmitsDelegationSection(t *testing.T) {
 // default-preferences seed text (260702); an all-harness override appends
 // preference guidance without replacing delegation posture.
 func TestShippedUserPreferenceSectionEmptySlotAndOverride(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "codex")
 
 	const preferenceText = "User preferences:\n- Prefer conventional terminology when user wording is imprecise."
@@ -558,7 +558,7 @@ func TestResolveWorkflowLangVarWhitespace(t *testing.T) {
 // workflowLang generates a language-binding instruction in the ### User preferences
 // seed, and that an empty workflowLang leaves the section empty.
 func TestWorkflowLangInjectionIntoUserPreferenceSection(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	langInstruction := resolveWorkflowLangVar("Korean")
@@ -593,7 +593,7 @@ func TestWorkflowLangInjectionIntoUserPreferenceSection(t *testing.T) {
 // limits another call to an independent track, while User preferences remains
 // non-empty in the default render.
 func TestShippedManualSessionSetupAndUserPreferenceSectionsAreNotThin(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-workflow-manual", nil, isolatedPlaybookConfigOptions(t), "", nil)
@@ -634,7 +634,7 @@ func TestConfigPromptSetEndToEnd(t *testing.T) {
 
 	// Use the real shipped rsrc tree so lead-workflow-manual loads with its real
 	// UserPreferenceSection marker.
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 
 	// Separate git repo as the session-bound worktree root.
@@ -737,7 +737,7 @@ func TestConfigPromptSetEndToEnd(t *testing.T) {
 func TestConfigPromptSetForClaudeHarness(t *testing.T) {
 	useLeadProfile(t)
 
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 
 	root := t.TempDir()
@@ -782,7 +782,7 @@ func TestConfigPromptSetForClaudeHarness(t *testing.T) {
 func TestConfigPromptUnsetSessionScope(t *testing.T) {
 	useLeadProfile(t)
 
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 
 	root := t.TempDir()
@@ -1093,7 +1093,7 @@ func TestConfigPromptListShowsAgyHarnessOverride(t *testing.T) {
 func TestConfigPromptListIncludesShippedUserPreferenceSection(t *testing.T) {
 	useLeadProfile(t)
 
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 
 	root := t.TempDir()
@@ -1121,7 +1121,7 @@ func TestConfigPromptListIncludesShippedUserPreferenceSection(t *testing.T) {
 func TestConfigTuningShippedPromptKnobsOmitDelegationSection(t *testing.T) {
 	useLeadProfile(t)
 
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 

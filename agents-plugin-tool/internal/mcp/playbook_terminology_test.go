@@ -137,7 +137,7 @@ func TestPlaybookPrintPiHarnessUsesPiTerminology(t *testing.T) {
 // dogfood relies on: their Pi render must need terminology substitution only,
 // without a structural .pi.md overlay.
 func TestPlaybookPrintPiDelegationFlowPlaybooks(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "pi")
 	piTerm := terminologyForHarness("pi", RuntimeNamespace())
 

@@ -12,8 +12,8 @@ import (
 
 // templateVersionTag matches the downstream/template marker comment
 // `<!-- Template Version: vNNNN -->` used both by a downstream project's root
-// AGENTS.md and by each package's shipped agents-plugin-wsflow/agents-plugin
-// AGENTS.template.md. The same regex parses both sides of the staleness
+// AGENTS.md and by the shipped lead-bootstrap/AGENTS.template.md.
+// The same regex parses both sides of the staleness
 // comparison.
 var templateVersionTag = regexp.MustCompile(`<!--\s*Template Version:\s*v(\d+)\s*-->`)
 

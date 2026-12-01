@@ -93,8 +93,8 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, baseline) {
 		t.Fatalf("packaged = %+v %v", got, err)
 	}
-	// Source copies are part of the same generated manifest/mirror contract.
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	// Source copy is part of the same generated manifest contract (agents-plugin/ retired on track/0.55).
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		st, err := supervisorStageFrom(os.DirFS(filepath.Join("..", "..", "..", dir, "rsrc")), wsagent.CompactionSummaryRole)
 		if err != nil || !reflect.DeepEqual(st, baseline) {
 			t.Fatalf("%s source = %+v %v", dir, st, err)

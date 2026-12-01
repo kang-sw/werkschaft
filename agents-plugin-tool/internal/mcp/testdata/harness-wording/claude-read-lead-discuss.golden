@@ -15,7 +15,7 @@ mockups go through `/lead-mockup`.
 
 - A claim about code, history, or a ticket you have not read this session is
   verified before you state it as fact. One named file: read it. Anything
-  wider: spawn a read-only `ws/agent.spawn` subagent with the question and the paths, and cite
+  wider: spawn a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) with the question and the paths, and cite
   what it returns. Answering from memory of the project is how stale premises
   get endorsed.
 - Commit bodies' `## AI Context` are a memory tier; when a document and the
@@ -54,4 +54,4 @@ here; the skill ends when the user moves to capture or execution.
 Conversation.
 
 ---
-**Continuity tip:** This playbook delegates to a subagent. When the subagent returns an agent id, use `ws/mailbox.send to the address agent.spawn returned` to send follow-up messages to the same agent rather than spawning a new one. The playbook surface keeps no agent registry; record the agent id in your workflow state if you need it across turns.
+**Continuity tip:** This playbook delegates to a subagent. When the subagent returns an agent id, use `ws/mailbox.send to the returned agent address` to send follow-up messages to the same agent rather than spawning a new one. The playbook surface keeps no agent registry; record the agent id in your workflow state if you need it across turns.

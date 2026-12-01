@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,9 +17,8 @@ import (
 // (JSON-object) value in a config file's structured_overrides member. Its
 // "nodes" map re-points tier nodes; its "bundles" map defines named
 // {harness, model, effort} terminals. It is stored in the global file or in
-// the project file (TierRoutingScope); a project value replaces the global one
-// as a whole (no node or bundle merge, as every structured value resolves), so
-// each stored value is self-contained and validates and resets on its own.
+// the project file (TierRoutingScope). Project routes replace Global routes
+// and can use Global bundles unless a Project name shadows them.
 // Builtin default: no overrides.
 //
 // The key stays registered global-only (RegisterGlobalOnly): that governs the
@@ -68,13 +68,29 @@ var (
 	LaunchEffortPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
 )
 
-// TierBundle is a named terminal: a concrete harness, optional werk provider,
-// model, and effort.
-type TierBundle struct {
+// TierSlot selects a concrete model on a harness.
+type TierSlot struct {
 	Harness  string `json:"harness"`
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model"`
 	Effort   string `json:"effort,omitempty"`
+}
+
+// TierBundle is either a legacy single slot or a set of slots keyed by size.
+type TierBundle struct {
+	Harness  string              `json:"harness,omitempty"`
+	Provider string              `json:"provider,omitempty"`
+	Model    string              `json:"model,omitempty"`
+	Effort   string              `json:"effort,omitempty"`
+	Slots    map[string]TierSlot `json:"slots,omitempty"`
+}
+
+func (b TierBundle) slot(size string) (TierSlot, bool) {
+	if b.Slots != nil {
+		slot, ok := b.Slots[size]
+		return slot, ok
+	}
+	return TierSlot{Harness: b.Harness, Provider: b.Provider, Model: b.Model, Effort: b.Effort}, true
 }
 
 // TierRouting is agent.tier_routing's value. Nodes maps a node name to its
@@ -156,7 +172,13 @@ func ParseTierRouting(raw json.RawMessage) (TierRouting, error) {
 		}
 		normalized.Nodes[name] = out
 	}
+	var fields struct {
+		Bundles map[string]map[string]json.RawMessage `json:"bundles"`
+	}
 	if len(routing.Bundles) > 0 {
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return TierRouting{}, fmt.Errorf("%s: %w", ItemAgentTierRouting, err)
+		}
 		normalized.Bundles = map[string]TierBundle{}
 	}
 	for name, bundle := range routing.Bundles {
@@ -166,24 +188,27 @@ func ParseTierRouting(raw json.RawMessage) (TierRouting, error) {
 		if _, isNode := normalized.Nodes[name]; isNode {
 			return TierRouting{}, fmt.Errorf("%s: %q is both a node and a bundle", ItemAgentTierRouting, name)
 		}
-		bundle.Harness = strings.TrimSpace(bundle.Harness)
-		bundle.Provider = strings.TrimSpace(bundle.Provider)
-		bundle.Model = strings.TrimSpace(bundle.Model)
-		bundle.Effort = strings.TrimSpace(bundle.Effort)
-		if !tierSlugPattern.MatchString(bundle.Harness) {
-			return TierRouting{}, fmt.Errorf("%s: bundle %q needs a harness (a lowercase name such as claude or codex)", ItemAgentTierRouting, name)
+		for field := range fields.Bundles[name] {
+			if strings.EqualFold(field, "slots") && (len(fields.Bundles[name]) != 1 || len(bundle.Slots) == 0) {
+				return TierRouting{}, fmt.Errorf("%s: bundle %q slots must be non-empty and cannot be combined with legacy slot fields", ItemAgentTierRouting, name)
+			}
 		}
-		if err := ValidateTierProvider(bundle.Harness, bundle.Provider); err != nil {
-			return TierRouting{}, fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
+		if bundle.Slots == nil {
+			slot, _ := bundle.slot("")
+			if err := normalizeTierSlot(&slot); err != nil {
+				return TierRouting{}, fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
+			}
+			bundle.Harness, bundle.Provider, bundle.Model, bundle.Effort = slot.Harness, slot.Provider, slot.Model, slot.Effort
 		}
-		if bundle.Model == "" {
-			return TierRouting{}, fmt.Errorf("%s: bundle %q needs a model", ItemAgentTierRouting, name)
-		}
-		if !LaunchModelPattern.MatchString(bundle.Model) {
-			return TierRouting{}, fmt.Errorf("%s: bundle %q model %q must match %s", ItemAgentTierRouting, name, bundle.Model, LaunchModelPattern.String())
-		}
-		if bundle.Effort != "" && !LaunchEffortPattern.MatchString(bundle.Effort) {
-			return TierRouting{}, fmt.Errorf("%s: bundle %q effort %q must be a lowercase word", ItemAgentTierRouting, name, bundle.Effort)
+		for _, size := range sortedKeys(bundle.Slots) {
+			if !isTierSize(size) {
+				return TierRouting{}, fmt.Errorf("%s: bundle %q has unknown slot size %q", ItemAgentTierRouting, name, size)
+			}
+			slot := bundle.Slots[size]
+			if err := normalizeTierSlot(&slot); err != nil {
+				return TierRouting{}, fmt.Errorf("%s: bundle %q slot %s: %w", ItemAgentTierRouting, name, size, err)
+			}
+			bundle.Slots[size] = slot
 		}
 		normalized.Bundles[name] = bundle
 	}
@@ -195,16 +220,35 @@ func ParseTierRouting(raw json.RawMessage) (TierRouting, error) {
 			return TierRouting{}, fmt.Errorf("%s: bare selector %q must be * or one of %s", ItemAgentTierRouting, selector, strings.Join(TierSizes, ", "))
 		}
 		target = strings.TrimSpace(target)
-		parsed, err := parseTierTarget(target)
-		if err != nil {
+		if _, err := parseTierTarget(target); err != nil {
 			return TierRouting{}, fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
-		}
-		if parsed.kind == tierTargetNode {
-			return TierRouting{}, fmt.Errorf("%s: bare selector %q: target %q must be <harness>.<size|*> or a bundle name, not a node", ItemAgentTierRouting, selector, target)
 		}
 		normalized.Bare[selector] = target
 	}
 	return normalized, nil
+}
+
+func normalizeTierSlot(slot *TierSlot) error {
+	slot.Harness = strings.TrimSpace(slot.Harness)
+	slot.Provider = strings.TrimSpace(slot.Provider)
+	slot.Model = strings.TrimSpace(slot.Model)
+	slot.Effort = strings.TrimSpace(slot.Effort)
+	if !tierSlugPattern.MatchString(slot.Harness) {
+		return fmt.Errorf("needs a harness (a lowercase name such as claude or codex)")
+	}
+	if err := ValidateTierProvider(slot.Harness, slot.Provider); err != nil {
+		return err
+	}
+	if slot.Model == "" {
+		return fmt.Errorf("needs a model")
+	}
+	if !LaunchModelPattern.MatchString(slot.Model) {
+		return fmt.Errorf("model %q must match %s", slot.Model, LaunchModelPattern)
+	}
+	if slot.Effort != "" && !LaunchEffortPattern.MatchString(slot.Effort) {
+		return fmt.Errorf("effort %q must be a lowercase word", slot.Effort)
+	}
+	return nil
 }
 
 // tierTargetKind is the shape of a pointer target.
@@ -227,7 +271,7 @@ type tierTarget struct {
 func parseTierTarget(target string) (tierTarget, error) {
 	if name, size, ok := strings.Cut(target, ":"); ok {
 		if !tierSlugPattern.MatchString(name) || (size != tierSelectorAll && !isTierSize(size)) {
-			return tierTarget{}, fmt.Errorf("target %q must be <node>:<size|*> with size small, medium, large, or xlarge", target)
+			return tierTarget{}, fmt.Errorf("target %q must be <node-or-bundle>:<size|*> with size small, medium, large, or xlarge", target)
 		}
 		return tierTarget{kind: tierTargetNode, name: name, size: size}, nil
 	}
@@ -282,14 +326,16 @@ type TierNodeInfo struct {
 // user overrides overlaid per selector, user nodes, bundles, and the legacy
 // agent.tier_aliases entries, which keep exact-name precedence.
 type TierGraph struct {
-	nodes    map[string]*tierNode
-	bundles  map[string]TierBundle
-	aliases  map[string]string
-	harness  map[string]bool // known harness names; nil accepts any
-	routing  TierRouting
-	invalid  error
-	parseErr error
-	bareErr  error // routing.Bare failed validation; a re-pointed bare size refuses with it
+	nodes     map[string]*tierNode
+	bundles   map[string]TierBundle
+	aliases   map[string]string
+	harness   map[string]bool // known harness names; nil accepts any
+	routing   TierRouting
+	invalid   error
+	parseErr  error
+	project   bool
+	globalErr error
+	bareErr   error // routing.Bare failed validation; a re-pointed bare size refuses with it
 }
 
 type tierNode struct {
@@ -304,7 +350,11 @@ type tierNode struct {
 // stays valid here and reports at resolution. The graph is validated once;
 // Err reports the result.
 func NewTierGraph(roles []TierRole, routing TierRouting, aliases map[string]string, knownHarnesses []string) *TierGraph {
-	g := &TierGraph{nodes: map[string]*tierNode{}, bundles: map[string]TierBundle{}, aliases: aliases, routing: routing}
+	return newTierGraph(roles, routing, aliases, knownHarnesses, false, nil)
+}
+
+func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]string, knownHarnesses []string, project bool, globalErr error) *TierGraph {
+	g := &TierGraph{nodes: map[string]*tierNode{}, bundles: map[string]TierBundle{}, aliases: aliases, routing: routing, project: project, globalErr: globalErr}
 	if len(knownHarnesses) > 0 {
 		g.harness = map[string]bool{}
 		for _, h := range knownHarnesses {
@@ -337,6 +387,7 @@ func NewTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 		}
 	}
 	for name, bundle := range routing.Bundles {
+		bundle.Slots = maps.Clone(bundle.Slots)
 		g.bundles[name] = bundle
 	}
 	g.bareErr = g.validateBare()
@@ -410,11 +461,19 @@ func (g *TierGraph) validate() error {
 		if _, isNode := g.nodes[name]; isNode {
 			return fmt.Errorf("%s: bundle %q has a node's name", ItemAgentTierRouting, name)
 		}
-		if err := g.validateStoredHarness(g.bundles[name].Harness); err != nil {
-			return fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
+		bundle := g.bundles[name]
+		sizes := sortedKeys(bundle.Slots)
+		if bundle.Slots == nil {
+			sizes = []string{""}
 		}
-		if err := ValidateTierProvider(g.bundles[name].Harness, g.bundles[name].Provider); err != nil {
-			return fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
+		for _, size := range sizes {
+			slot, _ := bundle.slot(size)
+			if err := g.validateStoredHarness(slot.Harness); err != nil {
+				return fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
+			}
+			if err := ValidateTierProvider(slot.Harness, slot.Provider); err != nil {
+				return fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
+			}
 		}
 	}
 	if g.bareErr != nil {
@@ -428,19 +487,8 @@ func (g *TierGraph) validate() error {
 			if err != nil {
 				return fmt.Errorf("%s: node %q selector %q: %w", ItemAgentTierRouting, name, selector, err)
 			}
-			switch target.kind {
-			case tierTargetNode:
-				if _, ok := g.nodes[target.name]; !ok {
-					return fmt.Errorf("%s: node %q selector %q points to unknown node %q", ItemAgentTierRouting, name, selector, target.name)
-				}
-			case tierTargetHarness:
-				if err := g.validateStoredHarness(target.name); err != nil {
-					return fmt.Errorf("%s: node %q selector %q: %w", ItemAgentTierRouting, name, selector, err)
-				}
-			case tierTargetBundle:
-				if _, ok := g.bundles[target.name]; !ok {
-					return fmt.Errorf("%s: node %q selector %q points to unknown bundle %q", ItemAgentTierRouting, name, selector, target.name)
-				}
+			if err := g.validateTarget(target, false); err != nil {
+				return fmt.Errorf("%s: node %q selector %q: %w", ItemAgentTierRouting, name, selector, err)
 			}
 		}
 	}
@@ -449,7 +497,7 @@ func (g *TierGraph) validate() error {
 	}
 	for _, name := range names {
 		for _, size := range TierSizes {
-			if _, err := g.walk(name, size, "", false); err != nil {
+			if _, err := g.walk(name, size, "", false); err != nil && !errors.Is(err, errTierTargetMissing) {
 				return err
 			}
 		}
@@ -465,20 +513,46 @@ func (g *TierGraph) validateBare() error {
 		if err != nil {
 			return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
 		}
-		switch target.kind {
-		case tierTargetHarness:
-			if err := g.validateStoredHarness(target.name); err != nil {
-				return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
-			}
-		case tierTargetBundle:
-			if _, ok := g.bundles[target.name]; !ok {
-				return fmt.Errorf("%s: bare selector %q points to unknown bundle %q", ItemAgentTierRouting, selector, target.name)
-			}
-		default:
-			return fmt.Errorf("%s: bare selector %q may not point to a node", ItemAgentTierRouting, selector)
+		if err := g.validateTarget(target, true); err != nil {
+			return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
 		}
 	}
 	return nil
+}
+
+var errTierTargetMissing = errors.New("target missing")
+
+func (g *TierGraph) missingTarget(target tierTarget) error {
+	if g.globalErr != nil {
+		return fmt.Errorf("%w: %q: Global tier routing: %w", errTierTargetMissing, target.name, g.globalErr)
+	}
+	kind := "bundle"
+	if target.kind == tierTargetNode {
+		kind = "node or bundle"
+	}
+	return fmt.Errorf("%w: unknown %s %q", errTierTargetMissing, kind, target.name)
+}
+
+func (g *TierGraph) validateTarget(target tierTarget, bare bool) error {
+	if target.kind == tierTargetHarness {
+		return g.validateStoredHarness(target.name)
+	}
+	if _, ok := g.bundles[target.name]; ok {
+		return nil
+	}
+	if _, ok := g.nodes[target.name]; ok {
+		if bare {
+			return fmt.Errorf("target %q may not point to a node", target.name)
+		}
+		if target.kind == tierTargetBundle {
+			return fmt.Errorf("target %q needs a bundle or a node with a size selector", target.name)
+		}
+		return nil
+	}
+	if g.project {
+		return nil
+	}
+	return g.missingTarget(target)
 }
 
 // BareTokens lists the bare sizes Bare re-points, in size order: all four
@@ -497,7 +571,7 @@ func (g *TierGraph) BareTokens() []string {
 // resolveBare follows Bare for a bare size: ok is false when nothing
 // re-points it (the caller falls through to its own harness). A re-pointed size
 // on an invalid Bare refuses rather than launching on the wrong harness.
-func (g *TierGraph) resolveBare(raw, size string) (res TierResolution, ok bool, err error) {
+func (g *TierGraph) resolveBare(raw, size, callerHarness string) (res TierResolution, ok bool, err error) {
 	pointer, via := g.routing.Bare[size], "exact"
 	if pointer == "" {
 		pointer, via = g.routing.Bare[tierSelectorAll], "default"
@@ -517,11 +591,10 @@ func (g *TierGraph) resolveBare(raw, size string) (res TierResolution, ok bool, 
 	if target.size != "" && target.size != tierSelectorAll {
 		next = target.size
 	}
-	if target.kind == tierTargetBundle {
-		bundle := g.bundles[target.name]
-		res.Hops = []TierHop{{From: raw, To: target.name, Via: via}}
-		res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = target.name, bundle.Harness, bundle.Provider, bundle.Model, bundle.Effort, size
-		return res, true, nil
+	if target.kind != tierTargetHarness {
+		res.Hops = []TierHop{{From: raw, To: pointer, Via: via}}
+		err := g.resolveBundle(&res, target, next, callerHarness)
+		return res, true, err
 	}
 	res.Hops = []TierHop{{From: raw, To: target.name + "." + next, Via: via}}
 	res.Harness, res.Size = target.name, next
@@ -545,7 +618,7 @@ func (g *TierGraph) findCycle(names []string) []string {
 		node := g.nodes[name]
 		for _, selector := range sortedKeys(node.pointers) {
 			target, err := parseTierTarget(node.pointers[selector])
-			if err != nil || target.kind != tierTargetNode {
+			if err != nil || target.kind != tierTargetNode || g.nodes[target.name] == nil {
 				continue
 			}
 			switch state[target.name] {
@@ -599,6 +672,7 @@ type TierResolution struct {
 	Hops     []TierHop `json:"hops,omitempty"`
 	// CallerFallthrough is set when the terminal slot came from the bare
 	// size on the caller's harness.
+	CallerSink        bool `json:"caller_sink,omitempty"`
 	CallerFallthrough bool `json:"caller_fallthrough,omitempty"`
 }
 
@@ -624,8 +698,11 @@ func (r TierResolution) Trace() string {
 	parts := []string{r.Token}
 	for _, hop := range r.Hops {
 		step := hop.To
-		if hop.Via == "alias" {
+		switch hop.Via {
+		case "alias":
 			step += " [alias " + hop.From + "]"
+		case "caller_sink":
+			step += " [caller_sink]"
 		}
 		parts = append(parts, step)
 	}
@@ -664,7 +741,7 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 		return res, nil
 	}
 	if size := NormalizedTier(raw); size != "" {
-		if routed, ok, err := g.resolveBare(raw, size); ok || err != nil {
+		if routed, ok, err := g.resolveBare(raw, size, callerHarness); ok || err != nil {
 			return routed, err
 		}
 		res.Harness, res.Size, res.CallerFallthrough = callerHarness, size, true
@@ -680,9 +757,23 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 	if err := g.Err(); err != nil {
 		return res, err
 	}
+	name, requested, pinned := strings.Cut(raw, ":")
+	if bundle, ok := g.bundles[name]; ok {
+		if bundle.Slots != nil && !isTierSize(requested) {
+			return res, fmt.Errorf("tier %q requires a concrete bundle size: %s", token, strings.Join(bundleSizedTokens(name), ", "))
+		}
+		if pinned && requested != "*" && !isTierSize(requested) {
+			return res, fmt.Errorf("tier %q has unknown size %q", token, requested)
+		}
+		if requested == "*" {
+			requested = ""
+		}
+		err := g.resolveBundle(&res, tierTarget{name: name}, requested, callerHarness)
+		return res, err
+	}
 	if name, size, ok := strings.Cut(raw, ":"); ok {
 		if _, known := g.nodes[name]; !known {
-			return res, fmt.Errorf("tier %q: %q is not a tier node (built-in groups %s, playbook roles, or a node in %s)", token, name, strings.Join(TierGroups, ", "), ItemAgentTierRouting)
+			return res, fmt.Errorf("tier %q: %q is not a tier node or bundle: %w", token, name, g.missingTarget(tierTarget{kind: tierTargetNode, name: name}))
 		}
 		canonical := NormalizedTier(size)
 		if canonical == "" {
@@ -695,24 +786,70 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 		walked.Token = raw
 		return walked, nil
 	}
-	if bundle, ok := g.bundles[raw]; ok {
-		res.Bundle, res.Harness, res.Provider, res.Model, res.Effort = raw, bundle.Harness, bundle.Provider, bundle.Model, bundle.Effort
-		return res, nil
+	if g.globalErr != nil {
+		return res, g.missingTarget(tierTarget{kind: tierTargetBundle, name: raw})
 	}
 	return res, fmt.Errorf("tier %q is neither a tier, <harness>.<tier>, nor an alias in %s, and no bundle in %s", token, ItemAgentTierAliases, ItemAgentTierRouting)
+}
+
+func bundleSizedTokens(name string) []string {
+	tokens := make([]string, 0, len(TierSizes))
+	for _, size := range TierSizes {
+		tokens = append(tokens, name+":"+size)
+	}
+	return tokens
+}
+
+// BundleTokens gives the direct names available for explicit selection.
+func (g *TierGraph) BundleTokens() []string {
+	var tokens []string
+	for _, name := range sortedKeys(g.bundles) {
+		bundle := g.bundles[name]
+		if bundle.Slots == nil {
+			tokens = append(tokens, name)
+			continue
+		}
+		for _, size := range TierSizes {
+			if _, ok := bundle.Slots[size]; ok {
+				tokens = append(tokens, name+":"+size)
+			}
+		}
+	}
+	return tokens
+}
+
+func (g *TierGraph) resolveBundle(res *TierResolution, target tierTarget, size, callerHarness string) error {
+	bundle, known := g.bundles[target.name]
+	if !known {
+		return g.missingTarget(target)
+	}
+	res.Size = size
+	slot, defined := bundle.slot(size)
+	if defined {
+		res.Bundle, res.Harness, res.Provider, res.Model, res.Effort = target.name, slot.Harness, slot.Provider, slot.Model, slot.Effort
+		return nil
+	}
+	res.Harness, res.CallerFallthrough, res.CallerSink = callerHarness, true, true
+	from := res.Token
+	if len(res.Hops) != 0 {
+		from = res.Hops[len(res.Hops)-1].To
+	}
+	return res.addHop(from, callerHarness+"."+size, "caller_sink")
+}
+
+func (r *TierResolution) addHop(from, to, via string) error {
+	r.Hops = append(r.Hops, TierHop{From: from, To: to, Via: via})
+	if len(r.Hops) > TierRoutingMaxHops {
+		return fmt.Errorf("%s: %s needs more than %d hops (%s); shorten the pointer chain", ItemAgentTierRouting, r.Token, TierRoutingMaxHops, r.Trace())
+	}
+	return nil
 }
 
 // walk follows pointers from node at size. useAliases applies exact legacy
 // aliases at each node (resolution); validation walks without them.
 func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (TierResolution, error) {
 	res := TierResolution{Token: name + ":" + size}
-	hop := func(from, to, via string) error {
-		res.Hops = append(res.Hops, TierHop{From: from, To: to, Via: via})
-		if len(res.Hops) > TierRoutingMaxHops {
-			return fmt.Errorf("%s: %s needs more than %d hops (%s); shorten the pointer chain", ItemAgentTierRouting, res.Token, TierRoutingMaxHops, res.Trace())
-		}
-		return nil
-	}
+	hop := res.addHop
 	for {
 		here := name + ":" + size
 		if useAliases {
@@ -737,20 +874,19 @@ func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (Tie
 			// The fallthrough ends at the bare size, so a project's "bare"
 			// route for that size applies to role tiers as it does to the
 			// bare token itself.
-			if useAliases {
-				routed, ok, err := g.resolveBare(size, size)
-				if err != nil {
-					return res, err
-				}
-				if ok {
-					for _, h := range routed.Hops {
-						if err := hop(h.From, h.To, h.Via); err != nil {
-							return res, err
-						}
+			routed, ok, err := g.resolveBare(size, size, callerHarness)
+			if err != nil {
+				return res, err
+			}
+			if ok {
+				for _, h := range routed.Hops {
+					if err := hop(h.From, h.To, h.Via); err != nil {
+						return res, err
 					}
-					res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = routed.Bundle, routed.Harness, routed.Provider, routed.Model, routed.Effort, routed.Size
-					return res, nil
 				}
+				res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = routed.Bundle, routed.Harness, routed.Provider, routed.Model, routed.Effort, routed.Size
+				res.CallerFallthrough, res.CallerSink = routed.CallerFallthrough, routed.CallerSink
+				return res, nil
 			}
 			if err := hop(size, callerHarness+"."+size, "caller"); err != nil {
 				return res, err
@@ -766,6 +902,18 @@ func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (Tie
 		if target.size != "" && target.size != tierSelectorAll {
 			next = target.size
 		}
+		_, bundle := g.bundles[target.name]
+		if target.kind == tierTargetBundle || (target.kind == tierTargetNode && bundle) {
+			to := target.name
+			if target.size != "" {
+				to += ":" + next
+			}
+			if err := hop(here, to, via); err != nil {
+				return res, err
+			}
+			err := g.resolveBundle(&res, target, next, callerHarness)
+			return res, err
+		}
 		switch target.kind {
 		case tierTargetHarness:
 			if err := hop(here, target.name+"."+next, via); err != nil {
@@ -773,19 +921,12 @@ func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (Tie
 			}
 			res.Harness, res.Size = target.name, next
 			return res, nil
-		case tierTargetBundle:
-			if err := hop(here, target.name, via); err != nil {
-				return res, err
-			}
-			bundle := g.bundles[target.name]
-			res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = target.name, bundle.Harness, bundle.Provider, bundle.Model, bundle.Effort, size
-			return res, nil
 		default:
 			if err := hop(here, target.name+":"+next, via); err != nil {
 				return res, err
 			}
 			if _, ok := g.nodes[target.name]; !ok {
-				return res, fmt.Errorf("%s: node %q points to unknown node %q", ItemAgentTierRouting, name, target.name)
+				return res, fmt.Errorf("%s: node %q: %w", ItemAgentTierRouting, name, g.missingTarget(target))
 			}
 			name, size = target.name, next
 		}
@@ -819,6 +960,7 @@ func (g *TierGraph) Nodes() []TierNodeInfo {
 func (g *TierGraph) Bundles() map[string]TierBundle {
 	out := make(map[string]TierBundle, len(g.bundles))
 	for k, v := range g.bundles {
+		v.Slots = maps.Clone(v.Slots)
 		out[k] = v
 	}
 	return out
@@ -887,27 +1029,16 @@ func LoadTierRouting(opts Options) (TierRouting, error) {
 // also stores. A stored value that does not parse is returned as the error,
 // with the scope that stores it.
 func LoadTierRoutingScoped(opts Options) (routing TierRouting, scope Scope, shadowed bool, err error) {
-	global, err := loadGlobalConfig(opts)
-	if err != nil {
-		return TierRouting{}, "", false, err
+	project, projectErr := LoadTierRoutingStored(opts, ScopeProject)
+	global, globalErr := LoadTierRoutingStored(opts, ScopeGlobal)
+	if project.Stored {
+		return project.Routing, ScopeProject, global.Stored, projectErr
 	}
-	project, err := loadProjectConfig(opts)
-	if err != nil {
-		return TierRouting{}, "", false, err
+	if projectErr != nil {
+		return TierRouting{}, "", false, projectErr
 	}
-	_, globalStored := global.StructuredOverrides[ItemAgentTierRouting]
-	if raw, ok := project.StructuredOverrides[ItemAgentTierRouting]; ok {
-		routing, err = ParseTierRouting(raw)
-		return routing, ScopeProject, globalStored, err
-	}
-	if raw, ok := global.StructuredOverrides[ItemAgentTierRouting]; ok {
-		routing, err = ParseTierRouting(raw)
-		if err == nil {
-			// A hand-edited global "bare" is refused as the older binaries refuse
-			// the unknown member, not applied to every project.
-			err = ValidateTierRoutingScope(routing, ScopeGlobal)
-		}
-		return routing, ScopeGlobal, false, err
+	if global.Stored || globalErr != nil {
+		return global.Routing, ScopeGlobal, false, globalErr
 	}
 	return TierRouting{}, ScopeBuiltin, false, nil
 }
@@ -950,6 +1081,9 @@ func TierRoutingRevision(cfg Config) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// ErrTierRoutingWrite means the requested graph edit is forbidden.
+var ErrTierRoutingWrite = errors.New("invalid tier routing write")
+
 // ErrTierRoutingStale refuses a whole-graph write whose base revision no
 // longer names the stored agent.tier_routing value.
 var ErrTierRoutingStale = errors.New("agent.tier_routing changed since the edited copy was read")
@@ -985,9 +1119,78 @@ func LoadTierGraph(opts Options, roles []TierRole, knownHarnesses []string) (*Ti
 	if err != nil {
 		return nil, err
 	}
-	routing, err := LoadTierRouting(opts)
+	project, err := LoadTierRoutingStored(opts, ScopeProject)
 	if err != nil {
 		return newTierGraphParseError(roles, aliases, knownHarnesses, err), nil
 	}
-	return NewTierGraph(roles, routing, aliases, knownHarnesses), nil
+	global, err := LoadTierRoutingStored(opts, ScopeGlobal)
+	if project.Stored {
+		return NewProjectTierGraph(roles, project.Routing, global.Routing, aliases, knownHarnesses, err), nil
+	}
+	if err != nil {
+		return newTierGraphParseError(roles, aliases, knownHarnesses, err), nil
+	}
+	return NewTierGraph(roles, global.Routing, aliases, knownHarnesses), nil
+}
+
+// NewProjectTierGraph overlays Global bundles onto the Project routes and
+// isolates a bad Global value from routes that resolve within the Project.
+func NewProjectTierGraph(roles []TierRole, project, global TierRouting, aliases map[string]string, harnesses []string, globalErr error) *TierGraph {
+	if globalErr == nil {
+		globalErr = NewTierGraph(roles, global, nil, harnesses).Err()
+	}
+	if globalErr == nil && len(global.Bundles) != 0 {
+		bundles := make(map[string]TierBundle, len(global.Bundles)+len(project.Bundles))
+		for name, bundle := range global.Bundles {
+			if _, shadowed := project.Nodes[name]; !shadowed {
+				bundles[name] = bundle
+			}
+		}
+		maps.Copy(bundles, project.Bundles)
+		project.Bundles = bundles
+	}
+	return newTierGraph(roles, project, aliases, harnesses, true, globalErr)
+}
+
+// CheckProjectTierRoutingWrite validates a candidate against the exact Project value
+// read under the config lock. Existing dangling targets can survive a save,
+// while any pointer added or edited by the save must resolve by name.
+func CheckProjectTierRoutingWrite(opts Options, routing TierRouting, roles []TierRole, harnesses []string, current Config) error {
+	global, _, globalErr := LoadTierRoutingRevision(opts)
+	graph := NewProjectTierGraph(roles, routing, global, nil, harnesses, globalErr)
+	if err := graph.Err(); err != nil {
+		return err
+	}
+	prior, _ := ParseTierRouting(current.StructuredOverrides[ItemAgentTierRouting])
+	for _, name := range sortedKeys(routing.Nodes) {
+		if err := graph.checkChangedPointers(routing.Nodes[name], prior.Nodes[name]); err != nil {
+			return fmt.Errorf("%s: node %q: %w", ItemAgentTierRouting, name, err)
+		}
+	}
+	if err := graph.checkChangedPointers(routing.Bare, prior.Bare); err != nil {
+		return fmt.Errorf("%s: bare: %w", ItemAgentTierRouting, err)
+	}
+	return nil
+}
+
+func (g *TierGraph) checkChangedPointers(pointers, prior map[string]string) error {
+	for _, selector := range sortedKeys(pointers) {
+		pointer := pointers[selector]
+		if pointer == prior[selector] {
+			continue
+		}
+		target, err := parseTierTarget(pointer)
+		if err != nil {
+			return err
+		}
+		if target.kind == tierTargetHarness {
+			continue
+		}
+		_, node := g.nodes[target.name]
+		_, bundle := g.bundles[target.name]
+		if !node && !bundle {
+			return g.missingTarget(target)
+		}
+	}
+	return nil
 }

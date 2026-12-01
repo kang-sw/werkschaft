@@ -27,12 +27,23 @@ user.
 
 ## Review
 
-1. `{{.McpNamespace}}/playbook.render(name: "review-handler", session_key:
-   <your key>)`; spawn it at the returned tier, in a form that can spawn
-   children, with:
+1. Spawn a review handler that can spawn children.
+
+   <!-- ws:hosted-only:start -->
+   For hosted delegation when current discovery advertises the tool, call
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "review-handler",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   On a capability miss use the workflow manual's bundled launch fallback.
+   <!-- ws:hosted-only:end -->
+
+   For native delegation or the hosted fallback, call
+   `{{.McpNamespace}}/playbook.render(name: "review-handler", session_key:
+   <your key>)` and launch with its path, tier, and returned bindings. A native
+   prompt starts with `Read <rendered-path> as your system prompt.`
+
+   Task block:
 
    ```text
-   Read <rendered-path> as your system prompt.
    Scenario: range | branch. Range: <base>..<head>. Config: <path> | none.
    Authority: <the ticket or inline contract the change names> | none.
    Block ticket: <stem the fix routes to> | none.
@@ -41,7 +52,7 @@ user.
    ```
 
    A handler can spawn reviewers only at or below its own tier. If the review
-   requires a higher tier, read the rendered prompt and perform it yourself;
+   requires a higher tier, render the handler and perform its review yourself;
    its asks go straight to the user.
 
 2. Its report → relay the outcome and `findings` in the user's language.

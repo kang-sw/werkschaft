@@ -74,6 +74,8 @@ type AgentCaller struct {
 	// the caller's session-scope config through it (ChildKeyStore); empty
 	// mints an independent key.
 	PolicyKey string
+	// AllowedTools is the launched worker's MCP allowlist on the token path.
+	AllowedTools string
 	// holder is a token holder's own record (a nested spawn): its depth
 	// and tier cap the child's. Nil for a lead.
 	holder *Record
@@ -572,13 +574,7 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 		}
 		return e
 	}
-	bundles := graph.Bundles()
-	names := make([]string, 0, len(bundles))
-	for name := range bundles {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range graph.BundleTokens() {
 		out.Bundles = append(out.Bundles, entry(name))
 	}
 	for _, token := range graph.BareTokens() {
@@ -698,7 +694,7 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 	if err != nil {
 		return res, false, err
 	}
-	return res, !res.CallerFallthrough, nil
+	return res, true, nil
 }
 
 // routedBundle is resolveTier's result for a routing-graph bundle terminal:
@@ -822,7 +818,7 @@ func (r *Runner) CallerBackend(conversation, capability string) string {
 		r.mu.Lock()
 		c = r.convs[conversation]
 		r.mu.Unlock()
-	} else if holder, err := r.tokenHolder(capability); err == nil {
+	} else if holder, _, err := r.tokenHolder(capability); err == nil {
 		c = holder
 	}
 	if c == nil {

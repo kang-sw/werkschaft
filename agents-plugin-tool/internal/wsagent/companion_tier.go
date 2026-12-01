@@ -290,15 +290,10 @@ func (r *Runner) CompanionTierOptions(cfg wsconfig.Options) []CompanionTierOptio
 	if err != nil || graph.Err() != nil {
 		return out
 	}
-	bundles := graph.Bundles()
-	bundleNames := make([]string, 0, len(bundles))
-	for name := range bundles {
-		if _, shadowed := aliases[name]; !shadowed && companionTierValue.MatchString(name) {
-			bundleNames = append(bundleNames, name)
+	for _, name := range graph.BundleTokens() {
+		if _, shadowed := aliases[name]; shadowed || !companionTierValue.MatchString(name) {
+			continue
 		}
-	}
-	sort.Strings(bundleNames)
-	for _, name := range bundleNames {
 		if res, err := r.companionExplicitTier(cfg, name, first, resolver); err == nil {
 			out = append(out, CompanionTierOption{Value: name, Kind: CompanionTierKindBundle, Harness: res.Harness,
 				Tier: res.Tier, Model: res.Model, Effort: res.Effort})

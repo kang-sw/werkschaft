@@ -93,7 +93,7 @@ func (m *LeadMailbox) scanParked() {
 	m.pmu.Unlock()
 	for _, w := range watches {
 		if w.peek == nil {
-			peek, err := wsmailbox.NewPeeker(wsmailbox.WaitTarget{SessionKey: w.key, Root: w.root, Paths: m.server.mailboxPaths()})
+			peek, err := wsmailbox.NewPeeker(wsmailbox.WaitTarget{SessionKey: w.key, Root: w.root, Paths: m.server.mailboxPaths(), Automatic: true})
 			if err != nil {
 				continue
 			}

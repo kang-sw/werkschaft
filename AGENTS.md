@@ -60,9 +60,8 @@ for.
 
 Deliverables stay grouped by package:
 
-- `agents-plugin/` - the `ws` plugin.
-- `agents-plugin-wsflow/` - the `wsflow` package: the same product with
-  conservative per-package config defaults.
+- `agents-plugin-wsflow/` - the canonical `wsflow` plugin, with conservative
+  config defaults and shared resources for standalone and hosted use.
 - `agents-plugin-tool/` - native tooling and MCP source tree.
 
 Do not add loose root-level `cmd/`, `internal/`, `scripts/`, or language module
@@ -193,13 +192,13 @@ proceed fact normalizes to `n/a`.
 
 | paths | manual |
 |---|---|
-| `agents-plugin/`, `agents-plugin-wsflow/`, `agents-plugin-tool/` | `ai-docs/manuals/shipped-surface-boundary.md` |
-| `agents-plugin/rsrc/`, `agents-plugin/skills/`, `agents-plugin-wsflow/rsrc/`, `agents-plugin-wsflow/skills/`, `agents-plugin-tool/internal/wsdoc/conventions/` | `ai-docs/manuals/skill-authoring.md` |
-| `agents-plugin/rsrc/`, `agents-plugin/skills/`, `agents-plugin/hooks/`, `agents-plugin-wsflow/` | `ai-docs/manuals/wsflow-mirroring.md` |
+| `agents-plugin-wsflow/`, `agents-plugin-tool/` | `ai-docs/manuals/shipped-surface-boundary.md` |
+| `agents-plugin-wsflow/rsrc/`, `agents-plugin-wsflow/skills/`, `agents-plugin-tool/internal/wsdoc/conventions/` | `ai-docs/manuals/skill-authoring.md` |
+| `agents-plugin-wsflow/` | `ai-docs/manuals/wsflow-mirroring.md` |
 | `agents-plugin-tool/internal/mcp/` | `ai-docs/manuals/ws-mcp.md` |
 | `agents-plugin-tool/internal/` | `ai-docs/manuals/release-compatibility.md` |
 | `agents-plugin-tool/` | `ai-docs/manuals/performance.md` |
-| `agents-plugin-tool/internal/mcp/config_registry.go`, `agents-plugin/config-manifest.json`, `agents-plugin/agy-config-manifest.json`, `agents-plugin/dashboard-config-manifest.json`, `agents-plugin-tool/internal/wsdashboard/config_routes.go`, `agents-plugin-tool/internal/wsdashboard/config_proposals.go`, `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings*` | `ai-docs/manuals/config-settings-ui.md` |
+| `agents-plugin-tool/internal/mcp/config_registry.go`, `agents-plugin-wsflow/config-manifest.json`, `agents-plugin-wsflow/agy-config-manifest.json`, `agents-plugin-wsflow/dashboard-config-manifest.json`, `agents-plugin-tool/internal/wsdashboard/config_routes.go`, `agents-plugin-tool/internal/wsdashboard/config_proposals.go`, `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings*` | `ai-docs/manuals/config-settings-ui.md` |
 | `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `ai-docs/assets/mockups/` | `ai-docs/manuals/dashboard-style.md` |
 | `agents-plugin-tool/frontend/`, `agents-plugin-tool/internal/wsdashboard/assets/generated/`, `agents-plugin-tool/internal/wsdashboard/generated_assets.go` | `ai-docs/manuals/frontend-typescript.md` |
 
@@ -320,9 +319,10 @@ ai-docs/tickets/.dropped/
 - **Repo identity.** Meta-workflow repository for workflow documents, skills,
   agents, plugin packaging, helper commands, MCP tooling, and dev-environment
   templates. Tickets and manuals here describe the workflow system itself;
-  downstream application material belongs in downstream projects. Active plugin
-  package: `agents-plugin/` (`ws@0.54.1`). Conservative-default
-  distribution: `agents-plugin-wsflow/` (`wsflow@0.54.1`). Native
+  downstream application material belongs in downstream projects. Sole distributed
+  package: `agents-plugin-wsflow/` (`wsflow@0.54.1`), with conservative defaults
+  and an agentless standalone environment. Hosted Werkschaft explicitly enables
+  agent and exec capabilities. Native
   MCP/tooling source: `agents-plugin-tool/`. Retired Claude source material:
   `ai-docs/ref/claude-home-legacy.md` and git history.
 - **Project map / topology.**
@@ -331,21 +331,14 @@ ai-docs/tickets/.dropped/
     `scripts/install-claude-plugin.ps1`).
   - Root `CLAUDE.md` is the only live Claude compatibility shim and points at
     `AGENTS.md`.
-  - `scripts/install-claude-plugin.sh` snapshots only `agents-plugin/` for
-    Claude-compatible plugin installs when Claude Code is available; it
-    intentionally does not install wsflow into Claude.
-  - `agents-plugin/` is registered through `.agents/plugins/marketplace.json`.
-  - `agents-plugin-wsflow/` is a conservative-default distribution of the
-    same product: Codex/Claude manifests, package-local MCP env, its own
-    `config-manifest.json` and `dashboard-config-manifest.json` (the same
-    keys as ws's, only `default` differs),
-    shared launcher copies, its own `runtime.json`, thin wsflow skill shims
-    over shared playbooks, and package tests for runtime-contract plus
-    skill-shim drift.
-  - `.agents/plugins/marketplace.json` exposes both `ws` and `wsflow` as local
-    Codex plugin entries; `.claude-plugin/marketplace.json` exposes both
-    packages for manual Claude marketplace installation while
-    `scripts/install-claude-plugin.sh` still installs only `ws`.
+  - Both Claude installers snapshot `agents-plugin-wsflow/` and migrate their
+    managed ws registrations while preserving local configuration.
+  - `agents-plugin-wsflow/` owns Codex/Claude manifests, package-local MCP env,
+    config manifests, launcher, `runtime.json`, thin product-mode skill shims,
+    and runtime/skill package contracts.
+  - Both marketplace manifests expose only wsflow. Pinned ws installs retain
+    compatibility identities; `hosted.plugin_package="ws"` silently selects
+    wsflow without rewriting the stored setting.
   - Codex plugin refresh and plugin-managed MCP config behavior:
     `ai-docs/manuals/codex-integration.md`.
   - `ai-docs/.old/` is the Git-tracked project archive for inactive reference
@@ -353,7 +346,7 @@ ai-docs/tickets/.dropped/
   - MCP tool schemas and inventory are runtime-discoverable through
     `tools/list` and runtime capabilities; do not copy them into project
     memory or reference docs.
-  - Skill/prompt/agent inventory lives in the `agents-plugin/skills/` source
+  - Skill/prompt/agent inventory lives in the `agents-plugin-wsflow/skills/` source
     tree and plugin manifest/tests; not duplicated here.
 - **Canonical flows.**
   ```text

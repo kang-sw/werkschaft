@@ -135,8 +135,8 @@ func TestPersonaPresetsHaveReplyBubbleTraits(t *testing.T) {
 				t.Errorf("%s speech quirk has raw split syntax: %q", id, quirk)
 			}
 		}
-		if n := len(BuildCompanionBrainSystemPrompt(preset.sheet("en"), "English", "")); n >= CompanionLaunchSheetBudgetBytes {
-			t.Errorf("%s Brain launch prompt is %d bytes, budget is %d", id, n, CompanionLaunchSheetBudgetBytes)
+		if n := len(formatCompanionLaunchSheet(preset.sheet("en"))); n >= CompanionLaunchSheetBudgetBytes {
+			t.Errorf("%s persona sheet is %d bytes, budget is %d", id, n, CompanionLaunchSheetBudgetBytes)
 		}
 	}
 }

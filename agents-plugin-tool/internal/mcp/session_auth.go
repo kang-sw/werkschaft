@@ -298,20 +298,11 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimKey(d, candidate, payload)
+		claimed, err := s.claimKeyWithPolicyParent(d, candidate, payload, policyParent)
 		if err != nil {
 			return "", err
 		}
 		if claimed {
-			if policyParent != "" {
-				// Right after the claim, before the key is handed out. A
-				// failed write must not leave a key that silently resolves
-				// the lead's policy as the builtin.
-				if err := s.writePolicyParent(d, candidate, policyParent); err != nil {
-					_ = os.RemoveAll(d.keyDir(candidate))
-					return "", err
-				}
-			}
 			if companionRole != "" {
 				s.rememberCompanionRole(candidate, companionRole)
 			}

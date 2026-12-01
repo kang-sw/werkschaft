@@ -147,7 +147,7 @@ func runMailboxWait(ctx context.Context, args []string, stdout, stderr io.Writer
 		Config: wsconfig.Options{ConfigHome: getenv(wsconfig.EnvConfigHome), CacheHome: getenv(wsstate.EnvCacheHome)},
 		State:  wsstate.Options{CacheHome: getenv(wsstate.EnvCacheHome), Env: environ},
 	}
-	target := wsmailbox.WaitTarget{SessionKey: *sessionKey, Root: waitRoot, Slug: strings.TrimSpace(*slug), Paths: paths}
+	target := wsmailbox.WaitTarget{SessionKey: *sessionKey, Root: waitRoot, Slug: strings.TrimSpace(*slug), Paths: paths, Automatic: true}
 	if *boardInbox || *boardSteer || *boardInterrupt {
 		stateDir, err := wsdashboard.Dir(getenv(wsstate.EnvCacheHome))
 		if err != nil {

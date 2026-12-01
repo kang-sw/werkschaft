@@ -11,12 +11,74 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
+
+func TestHostedPackageAliasUsesConservativeCatalog(t *testing.T) {
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	for _, selected := range []string{"", "ws", "wsflow"} {
+		t.Run("selected="+selected, func(t *testing.T) {
+			r := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+			var err error
+			if selected == "" {
+				err = r.Unset(wsconfig.HostedPluginPackageKey, wsconfig.SetOptions{})
+			} else {
+				err = r.Set(wsconfig.HostedPluginPackageKey, selected, wsconfig.SetOptions{})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(os.Getenv("WS_CONFIG_HOME"), "config.json")
+			before, _ := os.ReadFile(path)
+			name, warning, err := wsagent.ResolveHostedPackage()
+			if err != nil || warning != "" || name != "wsflow" {
+				t.Fatalf("selection = %q %q %v", name, warning, err)
+			}
+			catalog, err := mcp.DashboardConfigCatalog(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defaults := map[string]any{
+				"agy.model_wait_timeout_seconds":     int64(0),
+				"claude.compaction_advisory_enabled": false,
+				"claude.mailbox_drain":               "notice",
+				"claude.status_band_enabled":         false,
+				"claude.mcp_watchdog_enabled":        false,
+			}
+			for key, want := range defaults {
+				entry := catalog.Entry(key, nil, wsconfig.ScopeGlobal, wsconfigservice.Layers{})
+				if entry.Value != want {
+					t.Errorf("%s default = %#v, want %#v", key, entry.Value, want)
+				}
+			}
+			layers := wsconfigservice.Layers{Files: map[wsconfig.Scope]wsconfig.Config{
+				wsconfig.ScopeGlobal: {Overrides: map[string]string{
+					"agy.model_wait_timeout_seconds":     "120",
+					"claude.compaction_advisory_enabled": "true",
+					"claude.mailbox_drain":               "direct",
+					"claude.status_band_enabled":         "true",
+					"claude.mcp_watchdog_enabled":        "true",
+				}},
+			}}
+			for key := range defaults {
+				entry := catalog.Entry(key, nil, wsconfig.ScopeGlobal, layers)
+				if entry.SourceScope != wsconfig.ScopeGlobal || entry.Value == defaults[key] {
+					t.Errorf("%s override ignored: %+v", key, entry)
+				}
+			}
+			after, _ := os.ReadFile(path)
+			if !bytes.Equal(before, after) {
+				t.Fatal("package resolution rewrote config")
+			}
+		})
+	}
+}
 
 func hostedPackageFixture(t *testing.T, name string) string {
 	t.Helper()
@@ -92,10 +154,7 @@ func TestHostedPackageHellosDoNotSelectHostedInputs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := selected
-			if want == "" {
-				want = "wsflow"
-			}
+			want := "wsflow"
 			cmd, err := agentMCPCommand(workerRoot, "0.50.1")
 			if err != nil {
 				t.Fatal(err)
@@ -127,11 +186,8 @@ func TestHostedPackageHellosDoNotSelectHostedInputs(t *testing.T) {
 			if err != nil || !strings.Contains(strings.Join(render, "\n"), "WS_MCP_NO_AGENT=0") {
 				t.Fatalf("render policy: %v %v", render, err)
 			}
-			if want == "wsflow" && cmd.Env["WS_MCP_NAMESPACE"] != want {
+			if cmd.Env["WS_MCP_NAMESPACE"] != want || cmd.Env["WS_MCP_SETUP_TOOL"] != "setup" {
 				t.Fatalf("missing wsflow policy: %v", cmd.Env)
-			}
-			if want == "ws" && cmd.Env["WS_MCP_NAMESPACE"] != "" {
-				t.Fatalf("starter policy leaked into ws: %v", cmd.Env)
 			}
 		}
 	}
@@ -236,7 +292,7 @@ func TestAgentMCPSelectedPackageNeedsNoInstalledCopy(t *testing.T) {
 // when the shared daemon process itself was started by another harness without
 // an agy manifest in its process environment, connecting ws and wsflow sessions
 // expose and validate agy.model_wait_retries and agy.model_wait_timeout_seconds
-// from their own package manifests.
+// from the retained manifests without changing their caller policy.
 func TestSharedDaemonExposesAgyTuneRegardlessOfStarterHarness(t *testing.T) {
 	// Simulate a daemon started with no adapter manifests in its environment.
 	t.Setenv("WS_MCP_CONFIG_MANIFESTS", "")
@@ -247,7 +303,7 @@ func TestSharedDaemonExposesAgyTuneRegardlessOfStarterHarness(t *testing.T) {
 		pluginDir      string
 		wantTimeoutDef float64
 	}{
-		{name: "ws", pluginDir: filepath.Join("..", "..", "..", "agents-plugin"), wantTimeoutDef: 120},
+		{name: "ws", pluginDir: filepath.Join("..", "..", "..", "agents-plugin-wsflow"), wantTimeoutDef: 0},
 		{name: "wsflow", pluginDir: filepath.Join("..", "..", "..", "agents-plugin-wsflow"), wantTimeoutDef: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

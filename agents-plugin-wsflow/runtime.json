@@ -84,7 +84,6 @@
     "rationale.query": ">=0.54.1-dev <0.55.0",
     "git.followups": ">=0.54.1-dev <0.55.0",
     "git.merge_base": ">=0.54.1-dev <0.55.0",
-    "git.merge_plan": ">=0.54.1-dev <0.55.0",
     "git.merge": ">=0.54.1-dev <0.55.0",
     "git.commit": ">=0.54.1-dev <0.55.0",
     "worktree.acquire": ">=0.54.1-dev <0.55.0",
@@ -95,6 +94,9 @@
     "pi.list": ">=0.54.1-dev <0.55.0",
     "pi.transcript": ">=0.54.1-dev <0.55.0",
     "agent.spawn": ">=0.54.1-dev <0.55.0",
+    "agent.spawn_playbook": ">=0.54.1-dev <0.55.0",
+    "agent.spawn_batch": ">=0.54.1-dev <0.55.0",
+    "agent.collection_release": ">=0.54.1-dev <0.55.0",
     "agent.interrupt": ">=0.54.1-dev <0.55.0",
     "agent.list": ">=0.54.1-dev <0.55.0",
     "agent.tiers": ">=0.54.1-dev <0.55.0",
@@ -124,7 +126,8 @@
     "conv.read": ">=0.54.1-dev <0.55.0",
     "conv.reveal": ">=0.54.1-dev <0.55.0",
     "conv.board": ">=0.54.1-dev <0.55.0",
-    "conv.workspace": ">=0.54.1-dev <0.55.0"
+    "conv.workspace": ">=0.54.1-dev <0.55.0",
+    "git.merge_plan": ">=0.54.1-dev <0.55.0"
   },
   "commands": {
     "runtime.info": ">=0.54.1-dev <0.55.0",

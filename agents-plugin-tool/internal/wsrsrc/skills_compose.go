@@ -10,11 +10,6 @@ import (
 // SKILL.md body is spliced into Target's committed SKILL.md, wrapped in the
 // same <playbook> boundary the serve-time concatenation hook emits, anchored
 // immediately before AnchorHeading.
-//
-// This is composition, not the namespace substitution GenerateWsflowSkillBody
-// performs, and the two run in a fixed order: compose the full-ws source
-// first, then mirror the composed result to wsflow. The reverse order would
-// leak ws-namespace text into the wsflow package.
 type SkillSplice struct {
 	// Target is the skill whose committed SKILL.md carries the region.
 	Target string
@@ -86,12 +81,5 @@ func ComposeSkillBody(target string, splice SkillSplice, sourceBody string) (str
 		composed = target[:at] + region + "\n\n" + target[at:]
 	}
 
-	// Every splice target is also a substitution-mirrored skill, so content the
-	// wsflow mirror would reject must fail here, at composition, rather than one
-	// generation step later where the error would name the composed artifact
-	// instead of the source that introduced the token.
-	if err := guardSubstitutionEligible(composed); err != nil {
-		return "", fmt.Errorf("compose %s: %w", splice.Target, err)
-	}
 	return composed, nil
 }

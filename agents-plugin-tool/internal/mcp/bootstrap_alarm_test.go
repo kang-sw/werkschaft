@@ -13,7 +13,7 @@ import (
 func writeTemplateVersionFixture(t *testing.T, latest int) string {
 	t.Helper()
 	useResourceFixture(t, shippedRsrcRootForTest())
-	skillsRoot := filepath.Join(os.Getenv("WS_RSRC_DEV_CHECKOUT"), "agents-plugin", "skills")
+	skillsRoot := filepath.Join(os.Getenv("WS_RSRC_DEV_CHECKOUT"), "agents-plugin-wsflow", "skills")
 	mustWrite(t, skillsRoot, filepath.Join("lead-bootstrap", "AGENTS.template.md"),
 		fmt.Sprintf("# Template\n\n<!-- Template Version: v%04d -->\n", latest))
 	return skillsRoot
@@ -58,7 +58,7 @@ func TestBootstrapStalenessWarningFiresOnWorkflowManual(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	writeTemplateVersionFixture(t, 2)
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	s := NewServer(root, "test")
 
