@@ -29,13 +29,14 @@ Provide a dedicated remote conversation interface for driving live Werkschaft le
 - Existing reference (`todo/`): `261112-research-ws-daemon-extension-protocol-chat-adapter` — Phase 2 `ws-ext/v1` external persistent WebSocket/HTTP adapter transport specification.
 - Planned: Network & relay architecture research/decision resolving `(132)` / `261118` `(1549)` and mobile Web Push gateway design.
 - Planned: Zero-Knowledge E2E pairing & cryptography specification (`QR` provisioning payload + master-password KDF / X25519 key agreement + encrypted file-push attachment envelope).
-- Planned: Mobile PWA client hosted on the official Werkschaft site (installable PWA manifest, Service Worker + Web Push receiver, conversation stream + explicit file-push UI, multi-PC / enrolled-lead switcher).
+- Planned: Mobile PWA client hosted on the official Werkschaft site (installable PWA manifest, Service Worker + Web Push receiver, conversation stream + explicit file-push UI, multi-PC / enrolled-lead switcher; evaluate mounting as a reusable component across mobile full-page and desktop top-right drawer).
 - Planned: Daemon outbound bridge (`261118` update) aligned with `261112` Phase 2 external `ws-ext/v1` transport.
 
 ## Cross-Child Decisions
 
 - **Separate track (`(134)=a`, 2026-12-01):** Companion Remote and SSH Remote (`261201-epic-ws-ssh-remote-workspace`) stay separate epics and independent implementation tracks.
 - **Mobile PWA first (owner confirmed 2026-12-01):** Build and distribute our own **Mobile PWA** from the official Werkschaft site, leveraging iOS 16.4+ and Android installed-PWA Web Push support without an App Store gate; keep native wrapping optional for a later phase if background push or OS UX constraints require it.
+- **Defer network/relay choice to next-session research (`(132)=d`, 2026-12-01):** Defer locking the network/relay topology until dedicated comparative research evaluates stateless E2E ciphertext relay vs personal tunnel vs Matrix vs Web Push gateway / NAT-traversal trade-offs.
 - **No Phase 1 commercialization:** Keep Phase 1 personal and self-hostable; leave billing or optional hosted relay tiers out of scope until core flows stabilize.
 - **Preserve `261118-feat-ws-remote-chat-bridge` security & runtime invariants:**
   - **Outbound-only daemon connection:** The daemon connects outward only; zero new daemon HTTP listeners and zero reuse of dashboard HTTP/auth privileges.
@@ -46,9 +47,18 @@ Provide a dedicated remote conversation interface for driving live Werkschaft le
   - **T0 compatibility (`ai-docs/manuals/release-compatibility.md` & `ai-docs/manuals/performance.md`):** Disabled-by-default capability backed by an isolated bridge-owned sidecar store; existing inbox, registry, tracker, and manifest schemas remain untouched.
 - **External transport alignment (`261112` Phase 2):** Align external persistent adapter connectivity with `ws-ext/v1` JSON-RPC 2.0 over external WebSocket/HTTP rather than inventing an incompatible side protocol.
 
+## Candidate Architecture Ideas (Next-Session Exploration, Non-Binding)
+
+Owner architectural direction captured during `(132)=d` triage (`2026-12-01`) for evaluation in next session's research/design pass (not yet finalized as cross-child invariants):
+
+1. **Reusable Mobile PWA component across PC and Mobile:**
+   - Build the Mobile PWA UI as a **reusable component** so that on **Mobile** it runs as the standalone full-page PWA (installed from the official Werkschaft website), while on **PC (`ws dashboard`)** the exact same component mounts inside a **top-right drawer panel**.
+2. **Local Companion ↔ Embedded PWA Remote-Session Mailbox Relay:**
+   - Because the PWA component is embedded inside the local PC dashboard, the **local Companion** can connect to it and **relay mailbox messages for remote sessions** as well, bridging local companion workflows with remote sessions through one shared surface (subject to `261118` admission, trust-boundary, and provenance constraints).
+
 ## Open Decision Queue
 
-- (132) architecture: Network and relay topology for Companion Remote (linked to `261118` `(1549)`): conduct a structured comparison before child implementation begins across stateless E2E ciphertext relay (Cloudflare Workers / self-hosted VPS), Cloudflare Tunnel direct, Matrix Olm/Megolm, and Tailscale / NAT-traversal or WebRTC-assisted transports, including mobile Web Push delivery gateway implications.
+- (132) architecture (deferred per `(132)=d` pending next-session research): Network and relay topology for Companion Remote (linked to `261118` `(1549)`): compare stateless E2E ciphertext relay (Cloudflare Workers / self-hosted VPS), Cloudflare Tunnel direct, Matrix Olm/Megolm, and Tailscale / NAT-traversal or WebRTC-assisted transports, alongside mobile Web Push delivery gateway implications and the reusable embedded-PWA + local Companion mailbox-relay topology above.
 
 ## Completion Criteria
 
