@@ -158,14 +158,6 @@ func terminalReapStalledViewer(t *testing.T) time.Duration {
 	return elapsed
 }
 
-func testTerminalStalledViewer(t *testing.T, check func(time.Duration)) {
-	t.Helper()
-	elapsed := terminalReapStalledViewer(t)
-	if check != nil {
-		check(elapsed)
-	}
-}
-
 func TestTerminalReapLastViewerLeaveWakesDrain(t *testing.T) {
 	ts, term, host := reapFixture(t)
 	v := term.join(0)

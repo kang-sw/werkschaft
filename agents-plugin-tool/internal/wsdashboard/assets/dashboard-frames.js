@@ -698,7 +698,8 @@
       var wdy = num(m.dy), wdx = num(m.dx), wmode = num(m.mode);
       if (Math.abs(wdy) > Math.abs(wdx) && typeof anchorCancelProg === "function") {
         var wheelCol = $("bcol");
-        if (wheelCol && wheelCol.contains(f)) anchorCancelProg({ type: "wheel", target: f, deltaY: wdy, deltaX: wdx });
+        // Forwarded board intent bypasses native inner-scroller filtering.
+        if (wheelCol && wheelCol.contains(f)) anchorCancelProg({ type: "wheel", target: wheelCol, deltaY: wdy, deltaX: wdx });
       }
       var gal = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
       if (gal && gal.contains(f)) {
