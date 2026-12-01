@@ -170,6 +170,7 @@ var harnessNameAllowlist = func() []nameSite {
 
 	// internal/mcp
 	add(
+		site("internal/mcp/dashboard_agent_relations.go", "pi:", 1, classPersisted, "the hosted row id prefix retained in snapshots from older daemons", "TestDashboardAgentBadgeProjection"),
 		site("internal/mcp/compaction.go", "claude.compaction_advisory_enabled", 1, classPersisted, "config keys a user's config may hold", compactKeys),
 		site("internal/mcp/compaction.go", "claude.compaction_advisory_percent", 1, classPersisted, "config keys a user's config may hold", compactKeys),
 		site("internal/mcp/compaction.go", "pi.compaction_advisory_percent", 1, classPersisted, "config keys a user's config may hold", compactKeys),

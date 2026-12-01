@@ -67,6 +67,8 @@ func (r *dashboardBoardAgents) AgentStatus(id string) (wswhiteboard.AgentBadge, 
 	if b.Status != "closed" && r.sources.snapshot != nil {
 		if snap := r.sources.snapshot(r.owner); snap != nil {
 			for _, a := range snap.Agents {
+				// Retained name check: older daemon snapshots identify hosted rows
+				// by this persisted prefix (TestDashboardAgentBadgeProjection).
 				if a.ReplyID != id && a.ID != "pi:"+id {
 					continue
 				}
