@@ -1765,10 +1765,10 @@ same-origin fetch metadata when present; it is rate-limited and returns no
 credential. Unavailable native writers hide the
 action, while runtime write failures allow retry. Nothing reads or writes the
 clipboard on page load. Settings and the desktop Connection menu provide
-additional explicit login-link paths. Tauri requests the browser cookie through
-the native endpoint bridge (`agents-plugin-tool/desktop/src/endpoint.rs`,
-`browser_cookie`) and sets it before navigation
-(`agents-plugin-tool/desktop/src/shell.rs`, `attach`).
+additional explicit login-link paths. Electron requests the browser cookie through
+the native endpoint bridge (`agents-plugin-tool/desktop/electron/daemon-endpoint.cjs`,
+`browserCookie`) and sets it before navigation
+(`agents-plugin-tool/desktop/electron/runtime-manager.cjs`, `setCookie`; `electron/main.cjs`, `attach`).
 A same-origin status probe recovers a Strict-cookie browser
 that followed a cross-site link, retaining the requested fragment.
 
@@ -2236,8 +2236,8 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    Direct `ws-mcp serve` and daemon-initiated LAN changes acquire the lock in
    Go. Desktop `daemon-start` joins when `--desktop-start` or
    `--require-independent-lifetime` is set and no ownership marker is present.
-   Tauri invokes `daemon-start --desktop-start` through its native starter
-   (`agents-plugin-tool/desktop/src/daemon.rs`, `launch`).
+   Electron invokes `daemon-start --desktop-start` through its native starter
+   (`agents-plugin-tool/desktop/electron/daemon-launch.cjs`, `launchCandidate`).
    On replacements through `Ensure`, the successor
    reports readiness before the starter requests an incumbent drain.
    Staging reuses matching hashes and failed copies clean only their own temp
