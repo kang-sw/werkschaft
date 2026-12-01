@@ -539,17 +539,7 @@
       "registered_at": "2026-12-01T08:03:11Z"
     },
     "261201-feat-ws-selective-settings-export-import": {
-      "registered_at": "2026-12-01T13:24:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T13:50:46Z",
-        "impl": {
-          "branch": "impl/develop/silly-cough-gear"
-        }
-      }
+      "registered_at": "2026-12-01T13:24:33Z"
     },
     "261201-research-companion-sandbox-state-machine-and-optimize-skill": {
       "registered_at": "2026-12-01T13:05:51Z"
