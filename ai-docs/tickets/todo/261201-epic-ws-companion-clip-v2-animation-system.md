@@ -23,8 +23,8 @@ This epic delivers:
 
 ## Child Tickets
 
-- `261201-feat-ws-companion-clip-v2-schema-evaluator-porting` - Child #1 (`todo/` -> `ready/`): `ws-companion-clip/v2` (v2.1) schema contract & shared golden conformance corpus, Go T0 `clips-v2/` storage/validator/transitive-closure loader, shared evaluator & L0..L4(`L3a`/`L3b`/`L3c`) 5-slot mixer + `v1 -> v2` adapter, `std` asset library & built-in motion porting, and Rig Studio non-destructive v2 AST guard.
-- Planned: `feat-ws-companion-rig-studio-v2-coauthoring-ui` - Child #2 (depends on Child #1): Interactive Rig Studio v2 co-authoring UI redesign (shared live preview stack, live SSE/BroadcastChannel hot reload preserving timeline/camera, gizmo `offset` patching, Expression Pills + explicit Bake to Literal, pinned-signal scrubbing controls, structured human-to-agent feedback loop). Deferred to interactive UI design sessions.
+- `261201-feat-ws-companion-clip-v2-schema-evaluator-porting` - Child #1 (`.done/`, `cd123b6e2`): `ws-companion-clip/v2` (v2.1) schema contract & shared golden conformance corpus, Go T0 `clips-v2/` storage/validator/transitive-closure loader, shared evaluator & L0..L4(`L3a`/`L3b`/`L3c`) 5-slot mixer + `v1 -> v2` adapter, `std` asset library & built-in motion porting, and Rig Studio non-destructive v2 AST guard.
+- `261201-feat-ws-companion-rig-studio-v2-coauthor` - Child #2 (depends on Child #1): File-first Rig Studio v2 agent co-authoring workspace (dedicated Studio hosted session with `Cwd` = active local pack dir, zero-polling agent-write/turn-end SSE hot reload preserving playhead/camera + Undo/Redo, official pack fork-to-local & `std:` unpack rail, responsive hybrid chat docking, AST-preserving per-parameter numeric fine-tuning chips, non-destructive gizmo `opts.offset` patching, and `ws-companion-anim-clip` convention).
 - Planned: `feat-ws-companion-vrma-to-clip-v2-importer` - Child #3 (depends on Child #1): Phase 2 `.vrma` -> `ws-companion-clip/v2` tolerance-based SLERP/position decimation converter with IK/prop overlay authoring and read-only dense-mocap fallback.
 
 ## Cross-Child Decisions
