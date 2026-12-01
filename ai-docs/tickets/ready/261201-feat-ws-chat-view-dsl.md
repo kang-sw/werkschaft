@@ -188,3 +188,22 @@ Because the active Companion Brain Messenger embeds the live session page in com
   SSH, sleep, or worktree release was performed.
 - omitted: compact geometry, warm swaps, and phase completion because of the
   non-convergence stop; independent review status follows in the next checkpoint.
+
+## Independent Review Checkpoint (ebd60a422) - 2026-12-01
+
+- Fresh allocated lite reviewer independently inspected merge-base
+  `40c40b5126904f52e0722db4e37a7f220b1bdb29` through
+  `ebd60a422fae887d5340be22c5ee5c2f27253f9a`: clean, no blocking
+  correctness, security, or test-integrity findings. Full artifact read:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/091f5d9b-01-findings.md`.
+  The review validates source and test integrity; it makes no runtime pass
+  claim for the unfinished compact/warm-swap acceptance.
+- Independently rechecked the baseline Node failure-location lists: root
+  10/10 and testdata 7/7 exactly equal the `develop` baseline.
+- The ticket verifier's sage-review-freshness advisory is accepted for these
+  checkpoint-only additions: Decisions, Constraints, Route Facts and Phase 1
+  plan remain unchanged. A new design review is unnecessary for recording
+  incomplete execution evidence.
+- omitted: reviewer runtime execution (parent owned); Phase Result and closure
+  (blocked by repeated compact harness failure). No further implementation or
+  browser retry occurred after the non-convergence stop.
