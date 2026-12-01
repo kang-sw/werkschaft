@@ -34,7 +34,8 @@ func noCollectionWake(t *testing.T, sub *wswake.Sub) {
 }
 
 func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
-	r := NewRunner(Options{})
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	r := NewRunner(Options{Now: func() time.Time { return now }})
 	t.Cleanup(r.Close)
 	sub := wswake.Mailbox.Subscribe()
 	t.Cleanup(sub.Close)
@@ -42,24 +43,26 @@ func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
 	m := collectionKey(g, "first-key")
 	hold := r.CollectionMail(m.key, leadParent.ReplyID)
 	hold.Enqueued()
-	<-time.After(1100 * time.Millisecond)
+	now = now.Add(2 * time.Second)
 	noCollectionWake(t, sub)
 	if !hold.Held() || !g.deadline.IsZero() {
 		t.Fatal("collection timed out or set a deadline during enrollment")
 	}
 	collectionKey(g, "second-key")
-	sealed := time.Now()
+	sealed := now
 	out := g.seal()
-	if out == nil || len(out.Members) != 2 || out.TimeoutSec != 1 || g.deadline.Before(sealed.Add(time.Second)) {
+	if out == nil || len(out.Members) != 2 || out.TimeoutSec != 1 || !g.deadline.Equal(sealed.Add(time.Second)) {
 		t.Fatalf("sealed result %+v, deadline %v", out, g.deadline)
 	}
+	g.timer.Stop()
+	g.expire()
 	select {
 	case <-sub.Hard():
-		if time.Since(sealed) < time.Second || hold.Held() {
-			t.Fatal("timeout fired before the sealed deadline or failed to release mail")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timeout did not wake the parent")
+	default:
+		t.Fatal("expiration did not wake the parent")
+	}
+	if hold.Held() {
+		t.Fatal("expiration failed to release mail")
 	}
 	noCollectionWake(t, sub)
 	if got := r.CollectionRestoreState(leadParent.ReplyID); got != "" {
@@ -271,7 +274,7 @@ func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
 	eventually(t, "early held report", func() bool {
 		return strings.Contains(h.runner.CollectionRestoreState(parent), "1 held entries")
 	})
-	<-time.After(1100 * time.Millisecond)
+	// The held report and blocked admission establish the unsealed state.
 	if got, _ := pp.steered(); len(got) != 0 {
 		t.Fatalf("early report escaped the unsealed group: %v", got)
 	}

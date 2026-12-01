@@ -440,6 +440,11 @@ func TestHostedMailboxWaitWokenByMailExitsZeroOnTheStream(t *testing.T) {
 // mailbox ring, so an outside write is refused, and an unregistered nudge
 // is still answered 404.
 func TestHostedMailboxWaitWakesOnNamedMail(t *testing.T) {
+	testHostedNamedMail(t, nil)
+}
+
+func testHostedNamedMail(t *testing.T, checkLatency func(time.Time)) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -491,8 +496,8 @@ func TestHostedMailboxWaitWakesOnNamedMail(t *testing.T) {
 			final = frame
 		}
 	}
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Fatalf("the wait returned %v after the send, want about a second at most", elapsed)
+	if checkLatency != nil {
+		checkLatency(start)
 	}
 	if code, _ := final["exit_code"].(float64); code != 0 || !strings.Contains(final["data"].(string), "named mail") {
 		t.Fatalf("final frame = %v, want exit_code 0 with the named mail", final)

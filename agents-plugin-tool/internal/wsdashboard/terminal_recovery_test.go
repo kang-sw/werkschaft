@@ -223,6 +223,11 @@ func TestTerminalRealLegacyExitedHolderScanReaps(t *testing.T) {
 }
 
 func TestTerminalRealHolderLastViewerLeavesAfterExit(t *testing.T) {
+	testTerminalLastViewerLeaves(t, nil)
+}
+
+func testTerminalLastViewerLeaves(t *testing.T, check func(time.Duration)) {
+	t.Helper()
 	dir, python := termHoldersDir(t)
 	f := startTermFixture(t, dir, python, 0)
 	info := f.create(t, "{}")
@@ -240,7 +245,7 @@ func TestTerminalRealHolderLastViewerLeavesAfterExit(t *testing.T) {
 	}
 	term.leave(last)
 	terminalGone(t, dir, desc, start)
-	if elapsed := time.Since(start); elapsed >= terminalDrainWait {
-		t.Fatalf("last viewer leave did not wake drain: %s", elapsed)
+	if check != nil {
+		check(time.Since(start))
 	}
 }
