@@ -490,7 +490,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T17:18:36Z"
+        "touched_at": "2026-12-01T17:19:49Z",
+        "impl": {
+          "branch": "impl/develop/sugar-rule-sauna"
+        }
       }
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
