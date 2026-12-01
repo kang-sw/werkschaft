@@ -352,13 +352,13 @@ func TestHUDProjectionNativeRows(t *testing.T) {
 		t.Fatalf("codex node = %+v", c)
 	}
 	html := renderTree(t, v)
-	tree := html[strings.Index(html, `<div class="thead">`):]
-	group := tree[strings.Index(tree, `<div class="tgroup ended">`):]
-	if !strings.Contains(group, `class="agent done native d-unknown" data-end-unknown="1"`) || !strings.Contains(group, "observation ended, completion unknown") {
+	tree := html[strings.Index(html, `<div class="agp-hd"`):]
+	group := tree[strings.Index(tree, `<section class="tgroup ended agp-sec">`):]
+	if !strings.Contains(group, ` done native d-unknown" data-end-unknown="1"`) || !strings.Contains(group, "observation ended, completion unknown") {
 		t.Fatalf("ended group lacks the end-unknown row: %s", group)
 	}
 	unknownRow := group[strings.Index(group, `data-end-unknown="1"`):]
-	if unknownRow = unknownRow[:strings.Index(unknownRow, "</summary>")]; !strings.Contains(unknownRow, `<span class="amk">?</span>`) || !strings.Contains(unknownRow, `class="nbadge"`) {
+	if unknownRow = unknownRow[:strings.Index(unknownRow, "</summary>")]; !strings.Contains(unknownRow, `<span class="agp-emk">?</span>`) || !strings.Contains(unknownRow, `class="nbadge"`) {
 		t.Fatalf("end-unknown row shows a completion mark: %s", unknownRow)
 	}
 	// Its EndedAt is when observation ended, never shown as an end.
@@ -367,7 +367,7 @@ func TestHUDProjectionNativeRows(t *testing.T) {
 	}
 	codexRow := group[strings.Index(group, `data-key="agent-`+codexDone.ID+`"`):]
 	codexRow = codexRow[:strings.Index(codexRow, "</summary>")]
-	for _, want := range []string{`class="nbadge"`, `data-ms="` + strconv.FormatInt(codexDone.StartedAt, 10) + `" data-f="clock"`, `data-ms="` + strconv.FormatInt(codexDone.EndedAt, 10) + `" data-f="clock"`, `<span class="amk">✓</span>`} {
+	for _, want := range []string{`class="nbadge"`, `data-ms="` + strconv.FormatInt(codexDone.StartedAt, 10) + `" data-f="clock"`, `data-ms="` + strconv.FormatInt(codexDone.EndedAt, 10) + `" data-f="clock"`, `<span class="agp-emk">✓</span>`} {
 		if !strings.Contains(codexRow, want) {
 			t.Fatalf("codex ended row lacks %q: %s", want, codexRow)
 		}

@@ -97,7 +97,10 @@
     }
     var messenger = window.WsCompanionMessenger;
     if (!messenger || !messenger.keyboardToggle || !messenger.isMounted()) return;
-    if (shSettingsEntry) shCloseSettings();
+    if (shSettingsEntry) {
+      if (messenger.settingsShortcut?.()) return;
+      shCloseSettings();
+    }
     messenger.keyboardToggle();
   }
   // Keyboard events do not cross the session iframe. The rail forwards to
@@ -136,10 +139,16 @@
     if (shSettingsDialog) {
       shSettingsDialog.addEventListener("cancel", function (e) {
         e.preventDefault();
+        // Escape in the dock belongs to chat; Settings keeps its own guards.
+        var chat = $("companion-messenger"), messenger = window.WsCompanionMessenger;
+        if (chat?.hasAttribute("data-settings-docked") && chat.contains(doc.activeElement)) {
+          messenger?.close();
+          return;
+        }
         shCloseSettings();
       });
       shSettingsDialog.addEventListener("click", function (e) {
-        if (e.target === shSettingsDialog) shCloseSettings();
+        if (e.target === shSettingsDialog || e.target === $("workflow-settings-stage")) shCloseSettings();
       });
     }
     window.addEventListener("message", function (e) {
@@ -150,6 +159,7 @@
         // The modal settings frame swallows its own input, so its presses and
         // keys still count as presence for the companion away detector.
         if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
+        if (m.wsShell === "press") window.WsCompanionMessenger?.settingsFocus?.();
         if (m.wsShell === "key" && m.key === "companion") companionShortcut();
         else if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);

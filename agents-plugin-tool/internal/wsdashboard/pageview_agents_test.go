@@ -4,13 +4,18 @@ package wsdashboard
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-func TestRunningAgentHasOneLiveSlot(t *testing.T) {
+// TestRunningCardHasOneActivityLine pins a running direct child's activity
+// line: exactly one, showing its permission wait over its running call over
+// a tool call streaming its arguments, else its caption, else the idle note.
+// No card keeps a live list, and an ended card has no activity line.
+func TestRunningCardHasOneActivityLine(t *testing.T) {
 	now := testNow
 	ms := now.UnixMilli()
 	fin := func(tool string) wslive.BatchView {
@@ -20,67 +25,76 @@ func TestRunningAgentHasOneLiveSlot(t *testing.T) {
 	generating := wslive.BatchView{Generating: &wslive.GeneratingView{Kind: wslive.PhaseTool, ToolName: "GenTool", Chars: 12, PhaseStartedAt: ms}}
 	thinking := wslive.BatchView{Generating: &wslive.GeneratingView{Kind: wslive.PhaseThinking, PhaseStartedAt: ms}}
 	perm := &wslive.Permission{ToolName: "PermTool", StartedAt: ms}
-	const ph = "placeholder"
+	const none, capt = "none", "caption"
 	cases := []struct {
 		name    string
 		batches []wslive.BatchView
 		perm    *wslive.Permission
-		want    [1]string // the tool name the row shows, or ph
+		caption string
+		want    string // the tool name the line shows, none, or capt
 	}{
-		{"no batches", nil, nil, [1]string{ph}},
-		{"thinking only", []wslive.BatchView{thinking}, nil, [1]string{ph}},
-		{"one finished", []wslive.BatchView{fin("F1")}, nil, [1]string{"F1"}},
-		{"three finished", []wslive.BatchView{fin("F1"), fin("F2"), fin("F3")}, nil, [1]string{"F3"}},
-		{"finished then thinking", []wslive.BatchView{fin("F1"), fin("F2"), thinking}, nil, [1]string{"F2"}},
-		{"running and finished", []wslive.BatchView{fin("F1"), fin("F2"), running}, nil, [1]string{"RunTool"}},
-		{"generating and running", []wslive.BatchView{fin("F1"), running, generating}, nil, [1]string{"GenTool"}},
-		{"permission, running, generating", []wslive.BatchView{fin("F1"), running, generating}, perm, [1]string{"PermTool"}},
-		{"permission, finished", []wslive.BatchView{fin("F1"), fin("F2")}, perm, [1]string{"PermTool"}},
-		{"permission alone", nil, perm, [1]string{"PermTool"}},
+		{"no batches", nil, nil, "", none},
+		{"thinking only", []wslive.BatchView{thinking}, nil, "", none},
+		{"finished only", []wslive.BatchView{fin("F1"), fin("F2")}, nil, "", none},
+		{"caption", []wslive.BatchView{fin("F1"), thinking}, nil, "Reading the spec", capt},
+		{"running and finished", []wslive.BatchView{fin("F1"), fin("F2"), running}, nil, "Reading the spec", "RunTool"},
+		{"generating", []wslive.BatchView{fin("F1"), generating}, nil, "", "GenTool"},
+		{"generating and running", []wslive.BatchView{fin("F1"), running, generating}, nil, "", "RunTool"},
+		{"permission, running, generating", []wslive.BatchView{fin("F1"), running, generating}, perm, "", "PermTool"},
+		{"permission alone", nil, perm, "", "PermTool"},
 	}
 	for _, c := range cases {
 		agent := wslive.Agent{ID: "a1", Status: wslive.StatusRunning, StartedAt: ms,
-			Activity: wslive.Activity{Phase: wslive.PhaseTool, Batches: c.batches, Permission: c.perm}}
+			Activity: wslive.Activity{Phase: wslive.PhaseTool, Batches: c.batches, Permission: c.perm, Caption: c.caption}}
 		v := buildSessionView(pageInputs{Session: liveSession("self", "/p", now), Snapshot: liveSnap(now, wslive.Lead{}, agent), Now: now})
-		if got := len(v.Tree.Agents[0].Slots); got != liveSlotCount {
-			t.Errorf("%s: Slots = %d, want %d", c.name, got, liveSlotCount)
+		html := renderTree(t, v)
+		if strings.Contains(html, "brows live") {
+			t.Errorf("%s: a card keeps a live list: %s", c.name, html)
 		}
-		_, rows := liveList(t, renderTree(t, v))
-		if len(rows) != 1 {
-			t.Errorf("%s: live rows = %d, want 1: %v", c.name, len(rows), rows)
+		if n := actLines(html); n != 1 {
+			t.Errorf("%s: activity lines = %d, want 1: %s", c.name, n, html)
 			continue
 		}
-		for i, want := range c.want {
-			row := rows[i]
-			switch {
-			case want == ph:
-				if row != `<li class="brow ph"><span class="mk">-</span></li>` {
-					t.Errorf("%s: row %d is no placeholder: %s", c.name, i, row)
-				}
-			case !strings.Contains(row, `title="`+want+`"`):
-				t.Errorf("%s: row %d lacks %s: %s", c.name, i, want, row)
-			case want == "PermTool" && !strings.HasPrefix(row, `<li class="brow live perm">`),
-				want == "RunTool" && !strings.Contains(row, `run args`),
-				want == "GenTool" && !strings.Contains(row, `writing arguments`),
-				strings.HasPrefix(want, "F") && !strings.HasPrefix(row, `<li class="brow done"><span class="mk">✓</span>`):
-				t.Errorf("%s: row %d has the wrong look for %s: %s", c.name, i, want, row)
+		line := html[strings.Index(html, `<span class="agp-act`):]
+		line = line[:strings.Index(line, `<span class="agp-acts">`)]
+		switch c.want {
+		case none:
+			if !strings.Contains(line, `<span class="agp-det agp-none">`) {
+				t.Errorf("%s: no idle note: %s", c.name, line)
 			}
-			if (want == "RunTool" || want == "GenTool") && !strings.Contains(row, `<span class="mk"><span class="spin"></span></span>`) {
-				t.Errorf("%s: live tool row %d lacks its spinner: %s", c.name, i, row)
+		case capt:
+			if !strings.Contains(line, `<span class="agp-det agp-cap" title="Reading the spec">Reading the spec</span>`) {
+				t.Errorf("%s: no caption: %s", c.name, line)
+			}
+		default:
+			if !strings.Contains(line, `title="`+c.want+`"`) {
+				t.Errorf("%s: line lacks %s: %s", c.name, c.want, line)
 			}
 		}
+		switch {
+		case c.want == "PermTool" && !strings.HasPrefix(line, `<span class="agp-act agp-perm">`),
+			c.want == "RunTool" && !strings.Contains(line, `run args`),
+			c.want == "GenTool" && !strings.Contains(line, `writing arguments`):
+			t.Errorf("%s: wrong look for %s: %s", c.name, c.want, line)
+		}
+		if spins := strings.Contains(line, `<span class="spin"></span>`); spins != (c.want == "RunTool" || c.want == "GenTool") {
+			t.Errorf("%s: spinner %v on %s: %s", c.name, spins, c.want, line)
+		}
 	}
-	// A finished or failed agent has no live list.
+	// A finished or failed agent has neither a live list nor an activity line.
 	for _, status := range []string{wslive.StatusDone, wslive.StatusFailed} {
 		agent := wslive.Agent{ID: "a1", Status: status, Activity: wslive.Activity{Batches: []wslive.BatchView{fin("F1")}}}
 		v := buildSessionView(pageInputs{Session: liveSession("self", "/p", now), Snapshot: liveSnap(now, wslive.Lead{}, agent), Now: now})
-		if v.Tree.Agents[0].Slots != nil {
-			t.Errorf("%s agent has slots: %+v", status, v.Tree.Agents[0].Slots)
-		}
-		if html := renderTree(t, v); strings.Contains(html, "brows live") {
-			t.Errorf("%s agent renders a live list: %s", status, html)
+		if html := renderTree(t, v); strings.Contains(html, "brows live") || actLines(html) != 0 {
+			t.Errorf("%s agent renders a live line: %s", status, html)
 		}
 	}
+}
+
+// actLines counts the activity lines (agp-act, not the agp-acts actions) in
+// html.
+func actLines(html string) int {
+	return strings.Count(html, `<span class="agp-act"`) + strings.Count(html, `<span class="agp-act `)
 }
 
 // TestAgentsPanelSpinsOnlyOnToolRows pins Decision "agent marks are a state
@@ -109,7 +123,7 @@ func TestAgentsPanelSpinsOnlyOnToolRows(t *testing.T) {
 	v := buildSessionView(pageInputs{Session: liveSession("self", "/p", now), Snapshot: liveSnap(now, busy(wslive.PhaseTool), agents...), Now: now,
 		Page: PageContent{Contacts: contacts}, Lookup: lookupOf(sessions, snaps)})
 	html := renderTree(t, v)
-	for _, want := range []string{`class="prun"`, `<span class="phase tool">`, `<span class="phase thinking">`, `<span class="phase replying">`, `<ol class="brows live bguide">`} {
+	for _, want := range []string{`class="prun"`, `<span class="phase tool">`, `<span class="phase thinking">`, `<span class="phase replying">`} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("tree lacks %q: %s", want, html)
 		}
@@ -118,9 +132,15 @@ func TestAgentsPanelSpinsOnlyOnToolRows(t *testing.T) {
 	if n := strings.Count(html, `<span class="pulse"></span>`); n < 6 {
 		t.Errorf("pulsing marks = %d, want at least 6: %s", n, html)
 	}
-	// Remove every live tool row; no spinner may remain.
+	// Remove every live tool row (a peer's, and a card's running call on its
+	// activity line); no spinner may remain.
 	rest := html
 	spinRows := 0
+	toolSpin := regexp.MustCompile(`<span class="agp-tn" title="[^"]*"><span class="spin"></span>`)
+	if n := len(toolSpin.FindAllString(rest, -1)); n != 1 {
+		t.Errorf("running card tool spinners = %d, want 1 (agent a's Edit): %s", n, html)
+	}
+	rest = toolSpin.ReplaceAllString(rest, "")
 	for {
 		i := strings.Index(rest, `<li class="brow live`)
 		if i < 0 {
@@ -165,7 +185,7 @@ func TestRetiredPiAgentRowEndsAndLinks(t *testing.T) {
 	v := buildSessionView(pageInputs{Session: liveSession("self", "/p", now), Snapshot: snap, Now: now, Lookup: lookupOf(map[string]Session{"childone": runner}, nil)})
 	html := renderTree(t, v)
 	// The compact source repeats presentation marks, not full-tree rows.
-	html = html[strings.Index(html, `<div class="thead">`):]
+	html = html[strings.Index(html, `<div class="agp-hd"`):]
 	if n := strings.Count(html, `<span class="pibadge"`); n != 0 {
 		t.Fatalf("Pi badge present in ended history: %s", html)
 	}
@@ -192,22 +212,23 @@ func TestAgentTreeCloseControl(t *testing.T) {
 		t.Fatal("tree rows did not split")
 	}
 	child := rows.rows["agent-child"].HTML
-	if !strings.Contains(child, `<summary class="ahead">`) || !strings.Contains(child, `class="aclose" hidden data-reply-id="child-session"`) {
+	if !strings.Contains(child, `<summary class="agp-sum"`) || !strings.Contains(child, `class="agp-qb agp-danger aclose" hidden data-reply-id="child-session"`) {
 		t.Fatalf("child close control must be hidden by default: %s", child)
 	}
-	if strings.Index(child, `class="aclose"`) > strings.Index(child, `</summary>`) {
+	if strings.Index(child, ` aclose"`) > strings.Index(child, `</summary>`) {
 		t.Fatalf("child close control must be inside its summary: %s", child)
 	}
 	for _, key := range []string{"agent-lead", "agent-native"} {
-		if strings.Contains(rows.rows[key].HTML, `class="aclose"`) {
+		if strings.Contains(rows.rows[key].HTML, ` aclose"`) {
 			t.Errorf("%s must not render a close control: %s", key, rows.rows[key].HTML)
 		}
 	}
 }
 
 // TestAgentRowRendersHarnessBadgeWhenPresent pins that a running agent.spawn
-// child with Harness renders the 2-letter harness badge (.hb.sm) in both the
-// compact roster and full tree. Retired rows carry no running badge.
+// child with Harness renders the 2-letter harness badge in both the compact
+// roster (.hb.sm) and the panel, where a running direct card's badge is full
+// size and an ended card's small. Retired rows carry no running badge.
 func TestAgentRowRendersHarnessBadgeWhenPresent(t *testing.T) {
 	now := testNow
 	snap := liveSnap(now, wslive.Lead{},
@@ -218,21 +239,29 @@ func TestAgentRowRendersHarnessBadgeWhenPresent(t *testing.T) {
 	)
 	v := buildSessionView(pageInputs{Session: liveSession("self", "/p", now), Snapshot: snap, Now: now})
 	fullHTML := renderTree(t, v)
-	split := strings.Index(fullHTML, `<div class="thead">`)
+	split := strings.Index(fullHTML, `<div class="agp-hd"`)
 	compactHTML, treeHTML := fullHTML[:split], fullHTML[split:]
 
-	for label, html := range map[string]string{"compact": compactHTML, "tree": treeHTML} {
-		if n := strings.Count(html, `<span class="hb sm" data-h="agy"></span>`); n != 1 {
-			t.Fatalf("%s: agy hb badges = %d, want 1: %s", label, n, html)
+	for label, c := range map[string]struct {
+		html            string
+		agy, claude, sm string
+	}{
+		"compact": {compactHTML, `<span class="hb sm" data-h="agy"></span>`, `<span class="hb sm" data-h="claude"></span>`, ""},
+		"tree":    {treeHTML, `<span class="hb" data-h="agy"></span>`, `<span class="hb" data-h="claude"></span>`, `<span class="hb sm" data-h="claude"></span>`},
+	} {
+		for _, badge := range []string{c.agy, c.claude, c.sm} {
+			if badge == "" {
+				continue
+			}
+			if n := strings.Count(c.html, badge); n != 1 {
+				t.Fatalf("%s: %s badges = %d, want 1: %s", label, badge, n, c.html)
+			}
 		}
-		if n := strings.Count(html, `<span class="hb sm" data-h="claude"></span>`); n != 1 {
-			t.Fatalf("%s: claude hb badges = %d, want 1 (running only): %s", label, n, html)
-		}
-		if n := strings.Count(html, `<span class="pibadge"`); n != 0 {
-			t.Fatalf("%s: legacy Pi badge present: %s", label, html)
+		if n := strings.Count(c.html, `<span class="pibadge"`); n != 0 {
+			t.Fatalf("%s: legacy Pi badge present: %s", label, c.html)
 		}
 	}
-	if !strings.Contains(treeHTML, `class="chip astatus">sleep</span>`) {
+	if !strings.Contains(treeHTML, `<span class="agp-epill">sleep</span>`) {
 		t.Fatalf("ended claude child should keep sleep presentation chip: %s", treeHTML)
 	}
 }
@@ -264,58 +293,54 @@ func TestSpawnTreeUsesOrdinaryNestingAndCountsWithoutDuplicateRows(t *testing.T)
 	}
 }
 
-// TestAgentRowStats pins a subagent row's telemetry: model and effort,
-// compact context size with the exact count in its title, and the rounded
-// output rate; a value the adapter did not send leaves its stat out (no
-// placeholder), a row with none has no stats box, and an ended agent keeps
-// its model, effort, and context but shows no rate. The leading items sit in
-// an aline wrapper, and the CSS moves the stats to a second line under the
-// name through a container query on the agents panel.
+// TestAgentRowStats pins a card's telemetry row (agp-r2): its id slug, model
+// with effort, context, and the rounded output rate; a value the adapter did
+// not send leaves its stat out (no placeholder), and an ended card keeps its
+// model, effort and context but shows no rate. A direct card with a known
+// context window draws the bar with used / window and percent; any other
+// card shows the token count alone.
 func TestAgentRowStats(t *testing.T) {
+	d1 := AgentPanel{Depth: 1}
 	full := wslive.Agent{ID: "a", Status: wslive.StatusRunning, Model: "claude-opus-5-5", Effort: "high", ContextTokens: 48_211, OutputTps: 61.6}
-	html := renderNamed(t, "agent", AgentNode{Agent: full})
-	// effort is its own stat after the model, outside the model's ellipsis
-	for _, want := range []string{`<span class="astat"><span class="amodel" title="model: claude-opus-5-5">claude-opus-5-5</span><span class="aeff" title="effort: high">high</span><span class="actx"`,
-		`<span class="actx" title="context: 48211 tokens">48.2k</span>`, `<span class="atps" title="output: 62 tokens/s">62 t/s</span>`} {
+	html := renderNamed(t, "agent", AgentNode{Agent: full, Panel: d1})
+	for _, want := range []string{`<span class="agp-r2"><span class="agp-slug" title="a">a</span>`,
+		`<span class="amodel agp-model" title="model: claude-opus-5-5">claude-opus-5-5 · <span class="aeff" title="effort: high">high</span></span>`,
+		`title="context: 48211 tokens"><span class="agp-ctxt">48.2k</span>`, `<span class="atps" title="output: 62 tokens/s">62 t/s</span>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("full row lacks %s: %s", want, html)
 		}
 	}
+	bar := d1
+	bar.CtxUsed, bar.CtxMax, bar.CtxLevel = 48_211, 200_000, "ok"
+	html = renderNamed(t, "agent", AgentNode{Agent: full, Panel: bar})
+	if want := `<span class="agp-bar"><i style="width:24%"></i></span><span class="agp-ctxt">48.2k / 200k · <b>24%</b></span>`; !strings.Contains(html, want) {
+		t.Errorf("direct card with a window lacks its bar %s: %s", want, html)
+	}
+	kid := bar
+	kid.Depth = 2
+	if html = renderNamed(t, "agent", AgentNode{Agent: full, Panel: kid}); strings.Contains(html, "agp-bar") || !strings.Contains(html, `<span class="agp-ctxt">48.2k</span>`) {
+		t.Errorf("a grandchild card draws a bar: %s", html)
+	}
 
 	partial := wslive.Agent{ID: "b", Status: wslive.StatusRunning, Effort: "low"}
-	html = renderNamed(t, "agent", AgentNode{Agent: partial})
-	if !strings.Contains(html, `<span class="astat"><span class="aeff" title="effort: low">low</span></span>`) || strings.Contains(html, "amodel") {
+	html = renderNamed(t, "agent", AgentNode{Agent: partial, Panel: d1})
+	if !strings.Contains(html, `<span class="amodel agp-model"><span class="aeff" title="effort: low">low</span></span>`) || strings.Contains(html, "agp-ctx") {
 		t.Errorf("effort-only row = %s", html)
 	}
 	noEffort := wslive.Agent{ID: "d", Status: wslive.StatusRunning, Model: "claude-sonnet-4-5", ContextTokens: 41_000}
-	html = renderNamed(t, "agent", AgentNode{Agent: noEffort})
-	if !strings.Contains(html, `<span class="amodel" title="model: claude-sonnet-4-5">claude-sonnet-4-5</span><span class="actx"`) || strings.Contains(html, "aeff") {
+	html = renderNamed(t, "agent", AgentNode{Agent: noEffort, Panel: d1})
+	if !strings.Contains(html, `<span class="amodel agp-model" title="model: claude-sonnet-4-5">claude-sonnet-4-5</span>`) || strings.Contains(html, "aeff") {
 		t.Errorf("a row without a recorded effort renders one: %s", html)
 	}
-	if html = renderNamed(t, "agent", AgentNode{Agent: wslive.Agent{ID: "c", Status: wslive.StatusRunning}}); strings.Contains(html, "astat") {
-		t.Errorf("a row without telemetry has a stats box: %s", html)
+	if html = renderNamed(t, "agent", AgentNode{Agent: wslive.Agent{ID: "c", Status: wslive.StatusRunning}, Panel: d1}); strings.Contains(html, "agp-model") || strings.Contains(html, "agp-ctx") || strings.Contains(html, "atps") {
+		t.Errorf("a row without telemetry renders a stat: %s", html)
 	}
 
 	ended := full
 	ended.Status, ended.EndedAt = wslive.StatusDone, testNow.UnixMilli()
-	html = renderNamed(t, "agent", AgentNode{Agent: ended})
-	if !strings.Contains(html, `class="amodel"`) || !strings.Contains(html, `class="aeff"`) || !strings.Contains(html, `class="actx"`) || strings.Contains(html, "atps") {
+	html = renderNamed(t, "agent", AgentNode{Agent: ended, Panel: d1})
+	if !strings.Contains(html, `class="amodel agp-model"`) || !strings.Contains(html, `class="aeff"`) || !strings.Contains(html, `class="agp-ctxt"`) || strings.Contains(html, "atps") {
 		t.Errorf("ended row = %s", html)
-	}
-
-	if !strings.Contains(html, `<summary class="ahead"><span class="aline">`) || !strings.Contains(html, `</span><span class="astat">`) {
-		t.Errorf("the stats are not a sibling after the aline wrapper: %s", html)
-	}
-
-	css := mustAsset(t, "dashboard.css")
-	for _, want := range []string{".r-tree { container: atree / inline-size; }", ".aline { display: contents; }", "@container atree (max-width: 439px) {",
-		".ahead:has(> .aline) { flex-wrap: wrap;", ".ahead > .astat { order: 1; flex: 0 0 100%;", ".ahead > .astat .aeff, .ahead > .astat .actx, .ahead > .astat .atps { flex: none; }"} {
-		if !strings.Contains(css, want) {
-			t.Errorf("dashboard.css lacks %q", want)
-		}
-	}
-	if strings.Contains(css, ".ahead .astat { display: none; }") {
-		t.Errorf("dashboard.css still hides the stats on a narrow panel")
 	}
 	if js := mustAsset(t, "dashboard.js"); strings.Contains(js, "agentTip") {
 		t.Errorf("dashboard.js still carries the stats hover card")
@@ -339,25 +364,25 @@ func TestAgentActiveTime(t *testing.T) {
 		t.Errorf("held idle active time = %s", html)
 	}
 
-	ended := AgentNode{Agent: wslive.Agent{ID: "done", Status: wslive.StatusDone, ActiveMs: 72_000, EndedAt: start, ContextTokens: 1000}}
+	// An ended card's elapsed slot reads the time since it ended; without an
+	// end it falls back to its active time, and without either it is empty.
+	ended := AgentNode{Agent: wslive.Agent{ID: "done", Status: wslive.StatusDone, ActiveMs: 72_000, EndedAt: start, ContextTokens: 1000}, Panel: AgentPanel{Depth: 1}}
 	html = renderNamed(t, "agent", ended)
-	stats := strings.Index(html, `<span class="astat">`)
-	ctx := strings.Index(html, `class="actx"`)
-	ago := strings.Index(html, `data-f="ago"`)
-	am := strings.Index(html, `<span class="am">`)
-	if stats < 0 || ctx < stats || ago < ctx || am < ago || !strings.Contains(html, `data-span="72000">1m 12s`) || strings.Contains(html, `data-f="since"`) {
-		t.Errorf("finished active time and stats = %s", html)
+	el := html[strings.Index(html, `<span class="agp-el">`):]
+	el = el[:strings.Index(el, "</span>")]
+	if !strings.Contains(el, `data-f="ago"`) || strings.Contains(html, `data-f="since"`) {
+		t.Errorf("finished elapsed slot = %s", el)
+	}
+
+	ended.EndedAt = 0
+	html = renderNamed(t, "agent", ended)
+	if !strings.Contains(html, `data-span="72000">1m 12s`) {
+		t.Errorf("finished row without an end lacks its active time: %s", html)
 	}
 
 	ended.ActiveMs = 0 // older snapshots have no accumulated timing
 	html = renderNamed(t, "agent", ended)
-	if strings.Contains(html, `data-span="0"`) {
+	if strings.Contains(html, `data-span="0"`) || !strings.Contains(html, `<span class="agp-el"></span>`) {
 		t.Errorf("finished row with unknown active time has a duration: %s", html)
-	}
-
-	ended.ContextTokens = 0
-	html = renderNamed(t, "agent", ended)
-	if !strings.Contains(html, `<span class="astat"><span><time class="t"`) || !strings.Contains(html, `data-f="ago"`) {
-		t.Errorf("ago-only stats missing: %s", html)
 	}
 }

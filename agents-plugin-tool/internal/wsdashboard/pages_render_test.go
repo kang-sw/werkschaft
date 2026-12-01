@@ -138,7 +138,7 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 			t.Errorf("live session page still carries %q", gone)
 		}
 	}
-	if i, j, k := strings.Index(live, `<div class="agpop" id="agpop" role="dialog" aria-label="Agents" hidden><div id="r-tree" class="region r-tree" data-region="tree"`), strings.Index(live, `<div id="composer" class="composer">`), strings.Index(live, `id="sbadge"`); i < 0 || j < i || k < j {
+	if i, j, k := strings.Index(live, `<div class="agpop" id="agpop" role="dialog" aria-label="Agents" hidden><div class="agp-grip" id="agpgrip" role="separator"`), strings.Index(live, `<div id="r-tree" class="region r-tree" data-region="tree"`), strings.Index(live, `<div id="composer" class="composer">`); i < 0 || j < i || k < j || strings.Index(live, `id="sbadge"`) < k {
 		t.Errorf("the agents tree is not in the island above the composer badge")
 	}
 	for _, want := range []string{

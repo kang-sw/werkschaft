@@ -6,7 +6,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
-const frameSelector = '#workflow-settings[open] > iframe';
+const frameSelector = '#workflow-settings[open] #workflow-settings-card > iframe';
 const demoEndpoints = () => ({
   'ollama-box': {base_url:'http://ollama.example/v1', kind:'ollama'},
   'lab-vllm': {base_url:'https://vllm.example/v1', kind:'vllm'},

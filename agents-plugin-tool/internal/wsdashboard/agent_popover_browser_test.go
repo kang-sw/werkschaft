@@ -19,10 +19,11 @@ import (
 // conversation grid cell, whose full view the running-agent badge on the
 // composer border (or a click on the compact island) opens. The script checks
 // the island's placement, open and collapse (badge, Esc, outside click, the
-// close button), the pin (an outside click keeps the island open, Esc still
-// collapses it) and its reload persistence, the group order (lead, running,
-// ended, background, peers), a row's recent output and its full output
-// action, the narrow fit, the board tab hiding the island with the
+// close button), the pin (an outside click and Esc keep the island open) and
+// its reload persistence, the panel's default width and its persisted
+// left-edge resize, the group order (lead, running, ended, background,
+// peers), a row's recent output and its full output action, expand-all, the
+// two-step stop, the reply-id copy, the narrow fit, the board tab hiding the island with the
 // conversation cell in the one-column layout, the muted zero-running badge
 // (including a non-live page retained for a draft), and that every row the
 // agents region renders is inside the full view. WS_AGPOP_SHOTS=<dir> saves
@@ -93,6 +94,9 @@ func TestAgentBadgePopoverBrowser(t *testing.T) {
 		}
 	}
 	snap.Agents[3].Harness = "claude"
+	// A running hosted worker without a session page: its card carries the
+	// copy and the two-step stop, and its summary toggles its batches.
+	snap.Agents[1].ReplyID = "csschild"
 	f.d.snapshots.SetLive(f.dir, "livesession", snap)
 	f.d.broker.wake(liveDep("livesession"))
 	// The zero-running fixture keeps a working lead and one ended agent;

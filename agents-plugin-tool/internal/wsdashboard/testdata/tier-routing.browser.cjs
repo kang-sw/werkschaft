@@ -27,7 +27,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
     const origin = new URL(page.url()).origin;
-    const frame = page.frameLocator('#workflow-settings[open] > iframe');
+    const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
     const view = async (scope, harness) => (await page.request.get(`${origin}/api/config/tier-routing?scope=${scope || 'global'}&harness=${harness || 'claude'}`)).json();
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);

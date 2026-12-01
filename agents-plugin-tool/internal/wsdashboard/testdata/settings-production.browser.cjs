@@ -9,7 +9,7 @@ const [login, selectedSession, siblingSession] = process.argv.slice(2);
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const frame = page.frameLocator('#workflow-settings[open] > iframe');
+    const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const row = key => frame.locator('[data-config-key=' + JSON.stringify(key) + ']');
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
@@ -51,7 +51,7 @@ const [login, selectedSession, siblingSession] = process.argv.slice(2);
       await page.locator('#railbtn').click();
     }
     await gear(selectedSession).click();
-    await (await (await page.locator('#workflow-settings > iframe').elementHandle()).contentFrame()).waitForURL(url => url.searchParams.get('target') === selectedSession);
+    await (await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame()).waitForURL(url => url.searchParams.get('target') === selectedSession);
     const worktree = new URL(page.frames().find(f => f.url().includes('modal=1')).url()).searchParams.get('worktree');
     assert(worktree);
     const contextFor = sid => ({worktree, target:sid, session:sid});

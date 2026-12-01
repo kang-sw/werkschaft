@@ -16,7 +16,7 @@ async function captureSettingsFull(page, frame, outPath) {
   if (!qaShots) return;
   fs.mkdirSync(qaShots, { recursive: true });
   const modal = page.locator('#workflow-settings[open]');
-  const iframeEl = page.locator('#workflow-settings[open] > iframe');
+  const iframeEl = page.locator('#workflow-settings[open] #workflow-settings-card > iframe');
   const prevHeight = await modal.evaluate(el => el.style.height);
   const prevViewport = page.viewportSize() || { width: 1680, height: 920 };
   const contentHeight = await frame.locator('.scontent').evaluate(el => {
@@ -106,7 +106,7 @@ async function captureSettingsFull(page, frame, outPath) {
       document.querySelector('[data-scope-entry="global"]')?.click();
     });
     await page.locator('#workflow-settings[open]').waitFor();
-    const sframe = page.frameLocator('#workflow-settings[open] > iframe');
+    const sframe = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await sframe.locator('[data-settings-section="companion_avatars"]').click();
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
@@ -137,7 +137,7 @@ async function captureSettingsFull(page, frame, outPath) {
 
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'light');
-      const frame = document.querySelector('#workflow-settings[open] > iframe');
+      const frame = document.querySelector('#workflow-settings[open] #workflow-settings-card > iframe');
       frame?.contentWindow?.postMessage({ wsShell: 'theme', theme: 'light' }, location.origin);
     });
     await sframe.locator('html[data-theme="light"]').waitFor();

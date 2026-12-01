@@ -252,7 +252,7 @@ func TestRenderedPermissionWaitAndEndedSessions(t *testing.T) {
 		t.Errorf("conversation region lacks the escaped permission wait: %s", conv)
 	}
 	tree := string(set[regionTree].HTML)
-	for _, want := range []string{`class="phase permission"`, `<span class="tn" title="Bash">Bash</span>`, "rm -rf &lt;build&gt;"} {
+	for _, want := range []string{`class="phase permission"`, `<span class="agp-tn" title="Bash">Bash</span>`, "rm -rf &lt;build&gt;"} {
 		if !strings.Contains(tree, want) {
 			t.Errorf("tree region lacks %q in the permission phase: %s", want, tree)
 		}
@@ -349,9 +349,8 @@ func TestToolNameAndShortID(t *testing.T) {
 
 // TestTreeRowsAreDense pins the compact tree: the lead's tool shows with its
 // MCP prefix stripped (full name in the title) on the one summary row, a
-// subagent's caption sits on its own row, a thinking agent with no calls yet
-// shows its two placeholder slots (no live row repeating its pill), and a
-// lone call reads "1 call".
+// thinking subagent's caption is its card's activity line (no live row
+// repeating its pill), and a lone call reads "1 call".
 func TestTreeRowsAreDense(t *testing.T) {
 	now := testNow
 	lead := wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool, Batches: []wslive.BatchView{
@@ -367,8 +366,8 @@ func TestTreeRowsAreDense(t *testing.T) {
 	}
 	tree := string(set[regionTree].HTML)
 	for _, want := range []string{
-		`<span class="tn" title="mcp__plugin_ws_ws__tickets_create_empty">tickets_create_empty</span>`,
-		`<span class="acap" title="ws:effort-high">ws:effort-high</span>`,
+		`<span class="agp-tn" title="mcp__plugin_ws_ws__tickets_create_empty">tickets_create_empty</span>`,
+		`<span class="agp-det agp-cap" title="ws:effort-high">ws:effort-high</span>`,
 		`>agent 012345</span>`, "1 call ",
 	} {
 		if !strings.Contains(tree, want) {
@@ -378,9 +377,9 @@ func TestTreeRowsAreDense(t *testing.T) {
 	if strings.Contains(tree, "1 calls") || strings.Contains(tree, "writing") {
 		t.Errorf("tree carries a plural or a live row repeating the phase: %s", tree)
 	}
-	// The thinking agent's live list holds only its one placeholder.
-	if ph := `<li class="brow ph"><span class="mk">-</span></li>`; !strings.Contains(tree, `<ol class="brows live bguide">`+ph+`</ol>`) {
-		t.Errorf("thinking agent has a live row: %s", tree)
+	// No card keeps a live list under it.
+	if strings.Contains(tree, "brows live") {
+		t.Errorf("a card has a live list: %s", tree)
 	}
 }
 

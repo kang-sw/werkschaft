@@ -104,7 +104,7 @@ func TestAgentModelHoverOwnEvidenceOverridesReportedModel(t *testing.T) {
 		t.Fatal("row still shows requested/state identity")
 	}
 	html := renderNamed(t, "agent", child)
-	contains(t, "observed agent row", html, `class="amodel" title="Observed output model">child-output`, `class="aeff" title="effort: high"`, "Last observed", "Adapter-reported model · state-only")
+	contains(t, "observed agent row", html, `class="amodel agp-model" title="Observed output model">child-output`, `class="aeff" title="effort: high"`, "Last observed", "Adapter-reported model · state-only")
 	if strings.Contains(html, "Unknown") || strings.Contains(html, "latest output identity unverified") {
 		t.Fatalf("own response left unverified: %s", html)
 	}
@@ -160,7 +160,7 @@ func TestAgentModelHoverProvenance(t *testing.T) {
 	}
 	// Original stats and effort remain separate; native titles are retained.
 	html = renderNamed(t, "agent", parent)
-	contains(t, "retained stats", html, `class="amodel" title="model:`, `class="aeff" title="effort: high"`, `class="shp-source"`)
+	contains(t, "retained stats", html, `class="amodel agp-model" title="model:`, `class="aeff" title="effort: high"`, `class="shp-source"`)
 }
 
 func TestSessionHoverScriptLifecycle(t *testing.T) {
@@ -266,7 +266,7 @@ func TestSessionHoverAgyOutputRateAndUnknownModel(t *testing.T) {
 	child := AgentNode{Agent: wslive.Agent{
 		ID: "pi:agychild", ReplyID: "agychild", AgentKind: wslive.AgentKindPi, Harness: "agy",
 		Label: "agy worker", Status: wslive.StatusRunning, Model: "gemini-3.8-flash", OutputTps: 69.6,
-	}}
+	}, Panel: AgentPanel{Depth: 1}}
 	rowHTML := renderNamed(t, "agent", child)
 	contains(t, "running agy subagent row", rowHTML, `class="atps" title="output: 70 tokens/s">70 t/s`, "Observed output model", "Unknown")
 	child.Status = wslive.StatusDone

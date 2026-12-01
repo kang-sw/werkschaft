@@ -154,6 +154,7 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 	t.Cleanup(func() { environ = restore })
 	h, got := agentHarness(t, nil)
 	h.runner.Close()
+	h.config.DaemonVersion = "0.54.1-test"
 	h.config.Backends[BackendAgy] = BackendRegistration{Backend: AgyBackend{Command: exe}, Permission: builtinPermission(BackendAgy), Lifecycle: builtinLifecycle(BackendAgy), WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendAgy), WorkerHTTPMCP: true, WorkerAutoApprove: true, Catalog: AgyCatalog()}
 	var mu sync.Mutex
 	var tokens []string
@@ -193,6 +194,25 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 		t.Fatalf("worker's MCP context: %+v", hello)
 	}
 	log := agyWorkerLog(t, path)
+	initializations := 0
+	for _, msg := range log {
+		if string(msg["method"]) != `"initialize"` {
+			continue
+		}
+		initializations++
+		var params struct {
+			ClientInfo struct{ Name, Version string } `json:"clientInfo"`
+		}
+		if err := json.Unmarshal(msg["params"], &params); err != nil {
+			t.Fatal(err)
+		}
+		if params.ClientInfo.Name != "ws" || params.ClientInfo.Version != h.config.DaemonVersion {
+			t.Fatalf("worker clientInfo = %+v", params.ClientInfo)
+		}
+	}
+	if initializations != 1 {
+		t.Fatalf("initialize count = %d", initializations)
+	}
 	var argv []string
 	_ = json.Unmarshal(log[0]["argv"], &argv)
 	if !slices.Equal(argv, []string{"acp", "--process-per-session"}) {

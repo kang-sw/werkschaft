@@ -16,7 +16,7 @@ import (
 )
 
 // shippedAgyRegistration is the daemon's own agy registration over backend:
-// worker-capable, with the cross-harness refusal.
+// worker-capable, with cross-harness ACP wrapping enabled.
 func shippedAgyRegistration(backend Backend) BackendRegistration {
 	reg := BuiltinBackendRegistrations()[BackendAgy]
 	reg.Backend = backend
@@ -31,12 +31,13 @@ func verifiedLeadCaller(replyID, root, backend string, cfg wsconfig.Options) Age
 	return caller
 }
 
-// The Decision 8 text of 261122-feat-ws-agy-same-harness-workers.
-const wantAgyCrossHarnessRefusal = `harness "agy" accepts workers only from an agy session: Antigravity's consumer terms do not support running agy under another agent`
+// Synthetic refusal exercises generic restricted-backend retirement; it is not
+// the shipped Antigravity policy.
+const wantAgyCrossHarnessRefusal = "fixture backend requires a same-harness caller"
 
-func TestShippedAgyRegistrationAdmitsSameHarnessWorkersOnly(t *testing.T) {
+func TestShippedAgyRegistrationAdmitsCrossHarnessWorkers(t *testing.T) {
 	reg := BuiltinBackendRegistrations()[BackendAgy]
-	if !reg.WorkerCapable || reg.WorkerProfile != AgentWorkerProfile(BackendAgy) || reg.crossHarnessRefusal != wantAgyCrossHarnessRefusal || reg.LeadProfile != LeadProfileAgy {
+	if !reg.WorkerCapable || reg.WorkerProfile != AgentWorkerProfile(BackendAgy) || reg.crossHarnessRefusal != "" || reg.LeadProfile != LeadProfileAgy {
 		t.Fatalf("agy registration: worker %v %q, refusal %q, lead %q", reg.WorkerCapable, reg.WorkerProfile, reg.crossHarnessRefusal, reg.LeadProfile)
 	}
 	for _, name := range []string{BackendClaude, BackendCodex} {
@@ -54,7 +55,7 @@ func agyRoutingHarness(t *testing.T) *harness {
 		o.TierRoles = func() ([]wsconfig.TierRole, error) { return testPackagedRoles, nil }
 		o.Backends[BackendAgy] = shippedAgyRegistration(o.Backends[BackendClaude].Backend)
 	})
-	// agy has slots, so a refusal is the cross-harness one, not a missing model.
+	// Configure every route with an available model.
 	for _, size := range []string{"small", "large"} {
 		if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.config.Config, size, "", "gemini-"+size, BackendAgy, "high"); err != nil {
 			t.Fatal(err)
@@ -65,85 +66,43 @@ func agyRoutingHarness(t *testing.T) *harness {
 	return h
 }
 
-// Every spawn route that ends on agy is refused with the cross-harness text
-// for a Claude, Codex, or Pi caller, for an unverified caller (a connection
-// that only declared agy), and for no verified binding at all; agent.tiers
-// names it under Unavailable and on each alias, route, and bundle that ends
-// there.
-func TestAgyCrossHarnessCallersAreRefusedOnEveryRoute(t *testing.T) {
-	h := agyRoutingHarness(t)
-	declaredAgy := LeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
-	for _, caller := range []struct {
-		name   string
-		caller AgentCaller
-	}{
-		{"claude lead", verifiedLeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.config.Config)},
-		{"codex lead", verifiedLeadCaller(leadParent.ReplyID, h.root, BackendCodex, h.config.Config)},
-		{"pi lead", verifiedLeadCaller(leadParent.ReplyID, h.root, BackendPi, h.config.Config)},
-		{"unverified lead", h.leadCaller()},
-		{"declared-agy lead without a verified binding", declaredAgy},
-	} {
-		tiers := []string{"agy.small", "far", "review:large", "agy-deep"}
-		if caller.caller.Harness == BackendAgy {
-			tiers = append(tiers, "small")
-		}
-		for _, tier := range tiers {
-			_, err := h.runner.AgentSpawn(caller.caller, AgentSpawnRequest{Prompt: "x", Tier: tier, Authority: "read-only"})
-			if err == nil {
-				t.Fatalf("%s: %q spawned", caller.name, tier)
+// Every route admits installed AgY workers regardless of caller harness or
+// whether the caller has a verified backend binding.
+func TestAgyCrossHarnessCallersSpawnOnEveryRoute(t *testing.T) {
+	for _, backend := range []string{"", BackendClaude, BackendCodex, BackendPi, BackendAgy} {
+		t.Run("caller-"+backend, func(t *testing.T) {
+			h := agyRoutingHarness(t)
+			caller := verifiedLeadCaller(leadParent.ReplyID, h.root, backend, h.config.Config)
+			for _, tc := range []struct{ tier, model string }{
+				{"agy.small", "gemini-small"}, {"far", "gemini-large"},
+				{"review:large", "gemini-large"}, {"agy-deep", "gemini-deep"},
+			} {
+				if got := h.spawnBinding(caller, tc.tier); got.Backend != BackendAgy || got.Model != tc.model {
+					t.Fatalf("%s = %+v", tc.tier, got)
+				}
 			}
-			agentRefused(t, err, http.StatusBadRequest, wantAgyCrossHarnessRefusal)
-		}
-		list, err := h.runner.AgentTiers(caller.caller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(list.Unavailable, "agy: "+wantAgyCrossHarnessRefusal) {
-			t.Fatalf("%s: unavailable = %v", caller.name, list.Unavailable)
-		}
-		if len(list.Native) != 0 && caller.caller.Harness == BackendAgy {
-			t.Fatalf("%s: native = %+v", caller.name, list.Native)
-		}
-		for _, e := range list.Ext {
-			if strings.HasPrefix(e.Tier, "agy.") {
-				t.Fatalf("%s: ext lists an agy tier: %+v", caller.name, list.Ext)
+			list, err := h.runner.AgentTiers(caller)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if len(list.Aliases) != 1 || list.Aliases[0].Error != wantAgyCrossHarnessRefusal || list.Aliases[0].Model != "" {
-			t.Fatalf("%s: aliases = %+v", caller.name, list.Aliases)
-		}
-		route := slices.IndexFunc(list.Routing.Routes, func(e AgentRouteEntry) bool { return e.Tier == "review:large" })
-		if route < 0 || list.Routing.Routes[route].Error != wantAgyCrossHarnessRefusal || list.Routing.Routes[route].Harness != BackendAgy {
-			t.Fatalf("%s: routes = %+v", caller.name, list.Routing.Routes)
-		}
-		bundle := slices.IndexFunc(list.Routing.Bundles, func(e AgentRouteEntry) bool { return e.Tier == "agy-deep" })
-		if bundle < 0 || list.Routing.Bundles[bundle].Error != wantAgyCrossHarnessRefusal {
-			t.Fatalf("%s: bundles = %+v", caller.name, list.Routing.Bundles)
-		}
-	}
-	if n := len(h.runner.AgentList(h.leadCaller())); n != 0 {
-		t.Fatalf("a refused agy route spawned %d children", n)
-	}
-	if h.backend.startCount() != 0 {
-		t.Fatal("a refused agy route started a process")
-	}
-	for _, caller := range []string{"", BackendClaude, BackendCodex, BackendPi} {
-		if why, known := h.runner.HarnessAvailability(caller, BackendAgy); why != wantAgyCrossHarnessRefusal || !known {
-			t.Fatalf("availability for %q = %q (known %v)", caller, why, known)
-		}
-		if why := h.runner.CallerRefusal(caller, BackendAgy); why != wantAgyCrossHarnessRefusal {
-			t.Fatalf("caller refusal for %q = %q", caller, why)
-		}
-	}
-	// A backend without the option is unaffected for every caller.
-	for _, caller := range []string{"", BackendClaude, BackendAgy, BackendCodex} {
-		if why := h.runner.SpawnableHarness(caller, BackendClaude); why != "" {
-			t.Fatalf("claude for %q = %q", caller, why)
-		}
-		c := verifiedLeadCaller(leadParent.ReplyID, h.root, caller, h.config.Config)
-		if got := h.spawnBinding(c, "claude.small"); got.Backend != BackendClaude || got.Model != "claude-small" {
-			t.Fatalf("claude worker of %q = %+v", caller, got)
-		}
+			if slices.ContainsFunc(list.Unavailable, func(s string) bool { return strings.HasPrefix(s, "agy:") }) {
+				t.Fatalf("unavailable: %v", list.Unavailable)
+			}
+			if len(list.Aliases) != 1 || list.Aliases[0].Error != "" || list.Aliases[0].Model != "gemini-large" {
+				t.Fatalf("aliases: %+v", list.Aliases)
+			}
+			for _, e := range append(list.Routing.Routes, list.Routing.Bundles...) {
+				if e.Harness == BackendAgy && e.Error != "" {
+					t.Fatalf("route: %+v", e)
+				}
+			}
+			if why := h.runner.CallerRefusal(backend, BackendAgy); why != "" {
+				t.Fatal(why)
+			}
+			if why, known := h.runner.HarnessAvailability(backend, BackendAgy); why != "" || !known {
+				t.Fatalf("availability: %s, %v", why, known)
+			}
+		})
 	}
 }
 
@@ -203,7 +162,7 @@ func TestAgyLeadSpawnsAgyWorkersOnEveryRoute(t *testing.T) {
 }
 
 // An agy worker spawns a nested agy child (its token route caller is its own
-// verified record); a Claude worker of the same agy lead does not.
+// verified record); a Claude worker of the same agy lead may too.
 func TestAgyWorkerSpawnsNestedAgyChild(t *testing.T) {
 	h := agyRoutingHarness(t)
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
@@ -213,8 +172,10 @@ func TestAgyWorkerSpawnsNestedAgyChild(t *testing.T) {
 		t.Fatalf("nested record = %+v", rec)
 	}
 	claudeWorker, _ := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "claude.small", Authority: "read-only"})
-	_, err := h.runner.AgentSpawn(h.holderOf(claudeWorker), AgentSpawnRequest{Prompt: "nested", Tier: "agy.small", Authority: "read-only"})
-	agentRefused(t, err, http.StatusBadRequest, wantAgyCrossHarnessRefusal)
+	id := h.agentSpawn(h.holderOf(claudeWorker), AgentSpawnRequest{Prompt: "nested", Tier: "agy.small", Authority: "read-only"})
+	if rec := h.record(id); rec.Backend != BackendAgy || rec.SpawnerBackend != BackendClaude {
+		t.Fatalf("cross-harness nested record: %+v", rec)
+	}
 }
 
 // resolveSpawnerBackends derives a legacy record's spawner from its parent's
@@ -254,10 +215,8 @@ func TestResolveSpawnerBackendsIgnoresLoadOrder(t *testing.T) {
 	}
 }
 
-// The profile-based creation route has no spawning session, so it refuses
-// the agy worker profile and any other non-lead agy profile with the
-// cross-harness text, before anything is made.
-func TestAgyCrossHarnessRefusesProfileCreation(t *testing.T) {
+// Profile-based creation needs no spawning harness binding for AgY.
+func TestAgyCrossHarnessAllowsProfileCreation(t *testing.T) {
 	h := newHarness(t, map[string]string{"agy-chat": `{"backend":"agy","model":"gemini","instructions":"agent.md"}`})
 	h.runner.Close()
 	h.config.Backends[BackendAgy] = shippedAgyRegistration(h.backend)
@@ -270,15 +229,15 @@ func TestAgyCrossHarnessRefusesProfileCreation(t *testing.T) {
 	dh := &daemonHarness{harness: h, base: fmt.Sprintf("http://127.0.0.1:%d", d.Endpoint().Port), cookie: daemonCookieForTest(t, d)}
 	for _, profile := range []string{AgentWorkerProfile(BackendAgy), "agy-chat"} {
 		r := dh.post("/agents", map[string]string{"profile": profile, "root": h.root})
-		if r.status != http.StatusForbidden || !strings.Contains(r.body, wantAgyCrossHarnessRefusal) {
+		if r.status != http.StatusCreated {
 			t.Fatalf("POST /agents %s = %d %s", profile, r.status, r.body)
 		}
 	}
 	var list struct {
 		Conversations []State `json:"conversations"`
 	}
-	if err := json.Unmarshal([]byte(dh.do(http.MethodGet, "/agents", "", "", nil).body), &list); err != nil || len(list.Conversations) != 0 {
-		t.Fatalf("a refused creation left %+v (%v)", list, err)
+	if err := json.Unmarshal([]byte(dh.do(http.MethodGet, "/agents", "", "", nil).body), &list); err != nil || len(list.Conversations) != 2 {
+		t.Fatalf("created conversations: %+v (%v)", list, err)
 	}
 }
 
@@ -297,7 +256,7 @@ func TestAgyWorkerRecordClosesAtStartup(t *testing.T) {
 	h.asleep(id)
 	h.runner.Close()
 	reg := h.config.Backends[BackendAgy]
-	reg.crossHarnessRefusal = agyCrossHarnessRefusal
+	reg.crossHarnessRefusal = wantAgyCrossHarnessRefusal
 	h.config.Backends[BackendAgy] = reg
 	h.start()
 	starts := h.backend.startCount()
@@ -315,9 +274,8 @@ func TestAgyWorkerRecordClosesAtStartup(t *testing.T) {
 	}
 }
 
-// A stamped agy-parented record wakes after a restart, and an unstamped one
-// wakes from its agy parent's record (resolveSpawnerBackends).
-func TestAgyParentedWorkerRecordWakesStampedOrFromItsParent(t *testing.T) {
+// Unrestricted AgY records wake after restart with or without a spawner stamp.
+func TestAgyParentedWorkerRecordWakesWithOrWithoutStamp(t *testing.T) {
 	h := agyRoutingHarness(t)
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
 	parent, pp := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
@@ -351,8 +309,8 @@ func TestAgyParentedWorkerRecordWakesStampedOrFromItsParent(t *testing.T) {
 			t.Fatalf("%s: state = %+v", id, st)
 		}
 	}
-	if got := h.record(child).SpawnerBackend; got != BackendAgy {
-		t.Fatalf("the legacy child's derived spawner = %q", got)
+	if got := h.record(child).SpawnerBackend; got != "" {
+		t.Fatalf("unrestricted legacy child changed spawner: %q", got)
 	}
 }
 
@@ -644,7 +602,7 @@ func TestAgyWorkerRejoinWaitsForCompleteHolderAbsence(t *testing.T) {
 // record now names a Claude spawner, as a Claude lead's spawn under an older
 // daemon would. That older daemon also detached a finished-idle worker at
 // shutdown rather than putting it to sleep. The registration keeps the
-// shipped cross-harness refusal.
+// synthetic restriction set here.
 func crossHarnessAgyNextDaemon(t *testing.T, h *leadHarness, id string) {
 	t.Helper()
 	detachFinishedAtShutdown(h)
@@ -652,17 +610,16 @@ func crossHarnessAgyNextDaemon(t *testing.T, h *leadHarness, id string) {
 	if h.holders.opCount("stop") != 0 {
 		t.Fatalf("runner shutdown stopped a worker: %v", h.holders.opList())
 	}
-	if reg := h.opts.Backends[BackendAgy]; reg.crossHarnessRefusal != agyCrossHarnessRefusal {
-		t.Fatalf("fixture: agy registration lost the cross-harness refusal: %+v", reg)
-	}
+	reg := h.opts.Backends[BackendAgy]
+	reg.crossHarnessRefusal = wantAgyCrossHarnessRefusal
+	h.opts.Backends[BackendAgy] = reg
 	rewriteRecord(t, h, id, func(rec *Record) { rec.SpawnerBackend = BackendClaude })
 	h.holders.restart()
 }
 
-// A held agy worker with no spawner stamp whose parent record is an agy
-// conversation is admitted from that parent at startup: it rejoins its
-// holder, which is never stopped.
-func TestAgyWorkerUnstampedRejoinsFromItsAgyParentRecord(t *testing.T) {
+// An unrestricted held AgY worker rejoins without a spawner stamp, retaining
+// its conversation parent and holder without deriving admission provenance.
+func TestAgyWorkerUnstampedRejoinsWithItsParentRecord(t *testing.T) {
 	h, _ := workerRecoveryHarness(t, BackendAgy)
 	parent, _ := idleHeldAgyWorker(t, h)
 	child, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
@@ -861,7 +818,9 @@ func TestAgyWorkerRecordRefusalIgnoresItsProfile(t *testing.T) {
 				values[ProfilePrefix+"agy-custom"] = tc.profile
 			}
 			writeStructured(t, filepath.Join(h.root, ".ws-workflow", "config.json"), values)
-			h.config.Backends[BackendAgy] = shippedAgyRegistration(h.backend)
+			reg := shippedAgyRegistration(h.backend)
+			reg.crossHarnessRefusal = wantAgyCrossHarnessRefusal
+			h.config.Backends[BackendAgy] = reg
 			h.start()
 			starts := h.backend.startCount()
 			if _, err := h.runner.Send(id, "hello"); err != errClosed {
