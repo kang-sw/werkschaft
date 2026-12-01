@@ -15,6 +15,88 @@
       resetComposer, buildDom, attachWsInput, isBrainActive, dispose
     } = c;
 
+    // One transient Settings session; no persisted state or polling.
+    let settingsSession = null;
+    function settingsCapable() {
+      return !!settingsSession && global.innerWidth >= 1280 &&
+        typeof settingsSession.slot.moveBefore === "function";
+    }
+    function isSettingsDocked() {
+      return !!S.popup?.hasAttribute?.("data-settings-docked");
+    }
+    function keepSettingsChat() {
+      return settingsSession && (settingsSession.wasOpen || settingsSession.engaged || S.pinned);
+    }
+    function restoreSettingsPopup(focusSettings) {
+      if (!settingsSession) return;
+      const wasDocked = isSettingsDocked();
+      const hadFocus = wasDocked && S.popup.contains(docRef().activeElement);
+      if (wasDocked) {
+        // appendChild would destroy the live iframe browsing context.
+        docRef().body.moveBefore(S.popup, null);
+        S.popup.removeAttribute("data-settings-docked");
+      }
+      settingsSession.dialog.removeAttribute("data-settings-chat");
+      settingsSession.slot.hidden = true;
+      if (wasDocked) reposition();
+      if (focusSettings && hadFocus) settingsSession.dialog.querySelector("iframe")?.focus?.();
+    }
+    function syncSettings() {
+      if (!settingsSession) return;
+      if (!S.mounted || !settingsCapable() || settingsSession.dismissed) {
+        if (isSettingsDocked()) {
+          const keep = keepSettingsChat();
+          restoreSettingsPopup(true);
+          if (!keep) close({ settings: true });
+        }
+        return;
+      }
+      if (isSettingsDocked()) return;
+      S.focusRequested = false;
+      settingsSession.slot.hidden = false;
+      settingsSession.dialog.setAttribute("data-settings-chat", "");
+      S.popup.setAttribute("data-settings-docked", "");
+      settingsSession.slot.moveBefore(S.popup, null);
+      reposition();
+      if (!S.openState) open({ focus: false });
+    }
+    function beginSettings(dialog, slot) {
+      if (settingsSession) return;
+      settingsSession = { dialog, slot, wasOpen: !!S.openState, engaged: false, dismissed: false };
+      S.focusRequested = false;
+      S.settingsFocusPending = false;
+      syncSettings();
+    }
+    function endSettings() {
+      if (!settingsSession) return;
+      const keep = keepSettingsChat();
+      S.settingsFocusPending = false;
+      restoreSettingsPopup();
+      settingsSession = null;
+      if (!keep) close({ settings: true });
+    }
+    function settingsShortcut() {
+      if (!settingsCapable() || !S.mounted) return false;
+      settingsSession.dismissed = false;
+      settingsSession.engaged = true;
+      syncSettings();
+      S.focusRequested = true;
+      S.settingsFocusPending = true;
+      if (!S.openState) open();
+      else focusComposer();
+      return true;
+    }
+    function settingsFocus() {
+      if (settingsSession) { S.focusRequested = false; S.settingsFocusPending = false; }
+    }
+    function settingsUserSend() {
+      if (settingsSession && isSettingsDocked()) settingsSession.engaged = true;
+    }
+    function releaseSettingsPopup() {
+      settingsFocus();
+      restoreSettingsPopup(true);
+    }
+
     async function fetchThread() {
       const f = fetchImpl();
       if (!f) return;
@@ -66,6 +148,7 @@
           return;
         }
         const data = await res.json();
+        settingsUserSend();
         resetComposer();
         // The server answers {message, thread}; `snapshot` is kept as a fallback.
         const next = data?.thread || data?.snapshot;
@@ -295,12 +378,24 @@
     }
 
     function focusComposer() {
-      if (!S.mounted || !S.openState) return;
-      if (S.brainMode) postToBrainFrame({ wsShell: "companion-focus" });
-      else if (!S.brainDenied && !S.brainError) S.inputEl?.focus?.();
+      if (!S.mounted || !S.openState || S.focusRequested === false) return;
+      if (S.brainMode) {
+        // A preserved iframe may already name its composer as active while
+        // Settings still owns the outer focus chain. Focus both levels.
+        if (S.settingsFocusPending && S.brainFrame) {
+          S.brainFrame.focus?.();
+          S.settingsFocusPending = false;
+        }
+        postToBrainFrame({ wsShell: "companion-focus" });
+      }
+      else if (!S.brainDenied && !S.brainError) {
+        S.inputEl?.focus?.();
+        if (S.brainLegacy) S.settingsFocusPending = false;
+      }
     }
 
     function keyboardToggle() {
+      S.focusRequested = true;
       if (!S.mounted || !S.popup) return false;
       if (S.openState && !S.pinned) return close();
       if (!S.openState) return open();
@@ -308,7 +403,11 @@
       return true;
     }
 
-    function open() {
+    function open(options) {
+      // Background nudges must not open an inert popup behind Settings or
+      // override this session's explicit dismissal.
+      if (settingsSession && !isSettingsDocked()) return false;
+      S.focusRequested = options?.focus !== false;
       if (!S.mounted || !S.popup) return false;
       S.openState = true;
       reposition();
@@ -336,8 +435,15 @@
       return true;
     }
 
-    function close() {
+    function close(options) {
       if (!S.mounted || !S.popup || !S.openState) return false;
+      if (settingsSession && isSettingsDocked() && !options?.settings) {
+        settingsSession.dismissed = true;
+        restoreSettingsPopup();
+        settingsSession.dialog.querySelector("iframe")?.focus?.();
+      }
+      S.focusRequested = false;
+      S.settingsFocusPending = false;
       S.openState = false;
       S.popup.classList.add("is-closed");
       S.popup.setAttribute("aria-hidden", "true");
@@ -384,8 +490,9 @@
       }, sig);
 
       S.settingsBtn.addEventListener("click", () => {
-        if (!S.pinned) close();
+        // Open first: the shell may move this same live popup into its modal.
         S.opts?.openSettings?.(S.settingsBtn);
+        if (!isSettingsDocked() && !S.pinned) close();
       }, sig);
 
       S.closeBtn.addEventListener("click", () => close(), sig);
@@ -407,19 +514,27 @@
         }, sig);
       }
 
+      S.popup.addEventListener("pointerdown", () => { S.focusRequested = true; }, sig);
       doc.addEventListener("keydown", event => {
         if (event.defaultPrevented) return;
-        if (event.key === "Escape" && S.openState && !S.pinned) {
+        if (event.key === "Escape" && S.openState && (!S.pinned || isSettingsDocked())) {
+          if (isSettingsDocked() && !S.popup.contains(event.target)) return;
           event.preventDefault();
+          const docked = isSettingsDocked();
           close();
-          S.opts?.getChatButton?.()?.focus?.();
+          if (!docked) S.opts?.getChatButton?.()?.focus?.();
         }
       }, sig);
 
       doc.addEventListener("pointerdown", event => {
-        if (!S.openState || S.pinned) return;
+        if (!S.openState) return;
         const target = event.target;
         if (S.popup?.contains(target)) return;
+        if (isSettingsDocked() && settingsSession.dialog.contains(target)) {
+          settingsFocus();
+          return;
+        }
+        if (S.pinned) return;
         const btn = S.opts?.getChatButton?.();
         if (btn && (btn === target || btn.contains(target))) return;
         if (S.opts?.isToggleTarget?.(target, event)) return;
@@ -431,7 +546,7 @@
       S.resizer = global.WsCompanionMessengerResize?.attach(S.popup, {
         doc, getSide: () => S.caret?.dataset.side, onResize: reposition
       }) || null;
-      global.addEventListener?.("resize", () => { S.resizer?.refit?.(); reposition(); }, sig);
+      global.addEventListener?.("resize", () => { S.resizer?.refit?.(); syncSettings(); reposition(); }, sig);
       global.addEventListener?.("message", event => {
         if (!event || !S.brainFrame || !S.brainFrame.contentWindow) return;
         const origin = currentOrigin();
@@ -445,8 +560,12 @@
             data.wsCompanionCompact === "user-send") {
           try { docRef()?.dispatchEvent(new CustomEvent("ws-shell-activity")); } catch (_) { /* no doc */ }
         }
-        if (data.wsShell === "key" && data.key === "companion" && S.openState) keyboardToggle();
+        if (data.wsShell === "key" && data.key === "companion" && S.openState) {
+          if (!settingsShortcut()) keyboardToggle();
+        }
+        if (data.wsShell === "key" && data.key === "esc" && isSettingsDocked()) close();
         if (data.wsCompanionCompact === "user-send") {
+          settingsUserSend();
           // A host without a body (the messenger level) opts out of the reflex.
           if (S.opts?.reflex !== false) global.WsCompanion?.reflex?.onUserSend?.(data);
           S.opts?.onUserSend?.(data);
@@ -460,10 +579,12 @@
       }
       applyBrainView();
       reposition();
+      syncSettings();
     }
 
     return {
-      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, onBrainChanged, sendMessage
+      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, onBrainChanged, sendMessage,
+      beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }
 

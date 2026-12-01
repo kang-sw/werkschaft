@@ -16,11 +16,11 @@ const flat = o => KEYS.map(k => k + '=' + (o[k] || '')).join('&');
     const errors = [];
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => errors.push(error.message));
-    const frame = () => page.frameLocator('#workflow-settings[open] > iframe');
+    const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const gear = (scope, target) => page.locator('[data-scope-entry=' + scope + ']' + (target ? '[data-settings-target=' + JSON.stringify(target) + ']' : '') + ':visible').first();
     const scopeButton = name => frame().locator('[data-settings-precedence] [data-settings-scope=' + name + ']');
     const modalParams = async () => {
-      const handle = await page.locator('#workflow-settings > iframe').elementHandle();
+      const handle = await page.locator('#workflow-settings-card > iframe').elementHandle();
       const url = new URL((await handle.contentFrame()).url());
       const got = { scope: url.searchParams.get('scope') || 'global' };
       for (const key of KEYS.slice(1)) got[key] = url.searchParams.get(key);

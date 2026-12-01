@@ -23,7 +23,7 @@ const snapshot = '/api/config/snapshot';
     const errors = [];
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => errors.push(error.message));
-    const frame = () => page.frameLocator('#workflow-settings[open] > iframe');
+    const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const row = key => frame().locator('[data-config-key=' + JSON.stringify(key) + ']');
     const gear = (scope, target) => page.locator('[data-scope-entry=' + scope + ']' + (target ? '[data-settings-target=' + JSON.stringify(target) + ']' : ''));
     const scopeButton = name => frame().locator('[data-settings-precedence] [data-settings-scope=' + name + ']');
@@ -37,7 +37,7 @@ const snapshot = '/api/config/snapshot';
     });
     const show = async (scope, target, worktree, sid) => {
       const wanted = new URL(endpoint(scope, target, worktree, sid));
-      await (await (await page.locator('#workflow-settings > iframe').elementHandle()).contentFrame()).waitForURL(url => url.pathname === '/settings' &&
+      await (await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame()).waitForURL(url => url.pathname === '/settings' &&
         (url.searchParams.get('scope') || 'global') === scope &&
         ['target','worktree','session'].every(key => url.searchParams.get(key) === wanted.searchParams.get(key)));
       await row('workflow.lang').waitFor();
@@ -313,7 +313,7 @@ const snapshot = '/api/config/snapshot';
           assert(Math.abs(docked.width - docked.railW) <= 1, 'expected docked rail at --rail-w (' + docked.railW + 'px) on 1680x1050, got ' + docked.width);
           assert.equal(docked.overflowX, false);
           const wideStage = await frame().locator('[data-settings-view]').boundingBox();
-          const modalBox = await page.locator('#workflow-settings > iframe').boundingBox();
+          const modalBox = await page.locator('#workflow-settings-card > iframe').boundingBox();
           assert(wideStage && modalBox && Math.abs(wideStage.width - (modalBox.width - 32)) <= 2, 'stage fills modal iframe');
           await page.screenshot({path: path.join(captures, 'wide-1680-dark-workflow.png')});
           await page.setViewportSize({ width: 1440, height: 960 });
@@ -540,7 +540,7 @@ const snapshot = '/api/config/snapshot';
     await proposal('send').click();
     assert.equal((await noLead).status(), 409);
     await frame().locator('[data-settings-proposal-status=no_active_lead]').waitFor();
-    const current = await (await page.locator('#workflow-settings[open] > iframe').elementHandle()).contentFrame();
+    const current = await (await page.locator('#workflow-settings[open] #workflow-settings-card > iframe').elementHandle()).contentFrame();
     await current.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
       configurable: true, value: {writeText: () => Promise.reject(Error('denied for test'))}
     }));

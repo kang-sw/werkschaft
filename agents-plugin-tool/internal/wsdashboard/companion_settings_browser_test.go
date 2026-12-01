@@ -158,6 +158,11 @@ func TestCompanionEmptyStateBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	// Settings now opens the mounted chat automatically. Supply the Brain that
+	// this empty-pack fixture previously never needed to request.
+	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+		return CompanionBrainInfo{ReplyID: "boardsession", PersonaName: "Aria", Ready: true}, nil
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-empty-state.browser.cjs", f.base, qaShots).CombinedOutput()
