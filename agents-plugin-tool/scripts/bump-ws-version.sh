@@ -86,17 +86,6 @@ update_json("agents-plugin-wsflow/.codex-plugin/plugin.json", update_plugin_mani
 update_json("agents-plugin-wsflow/.claude-plugin/plugin.json", update_plugin_manifest)
 update_json("agents-plugin-wsflow/runtime.json", update_runtime)
 
-# Temporary dual-tree guard support until the legacy source tree is retired.
-# The retained wsflow metadata above is the release authority.
-for path, mutator in (
-    ("agents-plugin/.codex-plugin/plugin.json", update_plugin_manifest),
-    ("agents-plugin/.claude-plugin/plugin.json", update_plugin_manifest),
-    ("agents-plugin/runtime.json", update_runtime),
-):
-    if rel(path).is_file():
-        update_json(path, mutator)
-
-
 main_go = read_text("agents-plugin-tool/cmd/ws-mcp/main.go")
 main_go = re.sub(
     r'var version = "[^"]+"',
@@ -120,7 +109,6 @@ workflow = re.sub(r"[0-9]+\.[0-9]+\.[0-9]+-dev", dev_version, workflow)
 write_text(".github/workflows/ws-mcp-release.yml", workflow)
 
 agents_md = read_text("AGENTS.md")
-agents_md = re.sub(r"agents-plugin/` \(`ws@[0-9]+\.[0-9]+\.[0-9]+`\)", f"agents-plugin/` (`ws@{version}`)", agents_md)
 agents_md = re.sub(r"agents-plugin-wsflow/` \(`wsflow@[0-9]+\.[0-9]+\.[0-9]+`\)", f"agents-plugin-wsflow/` (`wsflow@{version}`)", agents_md)
 write_text("AGENTS.md", agents_md)
 

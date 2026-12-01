@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -39,7 +40,52 @@ class GenerationTests(unittest.TestCase):
                 path = root / tree / 'asset.txt'
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((product + tree).encode())
-        self.source = self.repo / 'agents-plugin/rsrc/asset.txt'
+        self.source = self.repo / 'agents-plugin-wsflow/rsrc/asset.txt'
+
+    def test_legacy_source_is_ignored_and_old_generated_assets_are_pruned(self):
+        self.assertFalse((self.repo / 'agents-plugin').exists())
+        expected = generator.package_files(self.repo)
+        legacy = self.repo / 'agents-plugin/runtime.json'
+        legacy.parent.mkdir()
+        legacy.write_bytes(b'stale legacy source')
+        self.assertEqual(generator.package_files(self.repo), expected)
+        self.generate()
+        stale = self.output / 'ws/runtime.json'
+        stale.parent.mkdir()
+        stale.write_bytes(b'stale embedded ws package')
+        with self.assertRaisesRegex(ValueError, 'ws/runtime.json'):
+            self.generate(check=True)
+        self.generate()
+        self.assertFalse(stale.parent.exists())
+        self.assertEqual(legacy.read_bytes(), b'stale legacy source')
+        self.generate(check=True)
+
+    def test_metadata_writer_imports_retained_launcher_without_legacy_source(self):
+        tool = self.repo / 'agents-plugin-tool'
+        writer = tool / 'scripts/write-runtime-metadata.py'
+        writer.parent.mkdir(parents=True)
+        shutil.copyfile(SCRIPT.with_name(writer.name), writer)
+        shutil.copyfile(REPO / 'agents-plugin-wsflow/bin/ws-mcp-launcher.py',
+                        self.repo / 'agents-plugin-wsflow/bin/ws-mcp-launcher.py')
+        for name, text in (
+            ('cmd/ws-mcp/main.go', 'var version = "1.2.4-dev"\nvar sourceCommit = "dev"\n'),
+            ('internal/mcp/server.go', 'const ProtocolVersion = "2025-03-26"\n'),
+        ):
+            target = tool / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        binary = self.repo / 'binary'
+        binary.write_bytes(b'not executable')
+        for overrides, version, commit in (([], '1.2.4-dev', 'dev'),
+                (['--version', '1.2.3', '--source-commit', 'release'], '1.2.3', 'release')):
+            subprocess.run([sys.executable, str(writer), str(binary), *overrides], check=True)
+            metadata = json.loads(binary.with_name('binary.metadata.json').read_bytes())
+            self.assertEqual(metadata['version'], version)
+            self.assertEqual(metadata['source_commit'], commit)
+            self.assertEqual(metadata['binary_sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
+            self.assertEqual(metadata['mcp_protocol'], '2025-03-26')
+        self.assertFalse((self.repo / 'agents-plugin').exists())
+        self.assertFalse((self.repo / 'agents-plugin-wsflow/bin/__pycache__').exists())
 
     def test_manifest_assets_match_canonical_inputs(self):
         self.generate()
@@ -66,9 +112,9 @@ class GenerationTests(unittest.TestCase):
                 elif action == 'extra':
                     (self.output / 'extra').write_bytes(b'junk')
                 elif action == 'nested-placeholder':
-                    (self.output / 'ws/PLACEHOLDER').write_bytes(b'junk')
+                    (self.output / 'wsflow/PLACEHOLDER').write_bytes(b'junk')
                 else:
-                    (self.output / 'ws/runtime.json').unlink()
+                    (self.output / 'wsflow/runtime.json').unlink()
                 with self.assertRaises(ValueError):
                     self.generate(check=True)
                 self.generate()
@@ -82,13 +128,13 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(inventory['files'][generator.PLACEHOLDER], hashlib.sha256(index.read_bytes()).hexdigest())
         # Move canonical input without changing any package bytes: only the
         # generated directory mapping (and its inventory hash) should drift.
-        (self.repo / 'agents-plugin').rename(self.repo / 'relocated-workflow')
-        with mock.patch.dict(generator.PACKAGES, {'ws': 'relocated-workflow'}):
+        (self.repo / 'agents-plugin-wsflow').rename(self.repo / 'relocated-workflow')
+        with mock.patch.dict(generator.PACKAGES, {'wsflow': 'relocated-workflow'}):
             with self.assertRaisesRegex(ValueError, 'PLACEHOLDER'):
                 self.generate(check=True)
             self.generate()
             self.generate(check=True)
-            self.assertEqual(json.loads(index.read_bytes())['ws'], 'relocated-workflow')
+            self.assertEqual(json.loads(index.read_bytes())['wsflow'], 'relocated-workflow')
             index.write_bytes(b'{}')
             with self.assertRaisesRegex(ValueError, 'PLACEHOLDER'):
                 self.generate(check=True)
@@ -107,16 +153,17 @@ class GenerationTests(unittest.TestCase):
         self.generate()
         self.assertEqual(files, {p.relative_to(self.output).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
                                 for p in self.output.rglob('*') if p.is_file()})
-        self.assertIn('ws/.claude-plugin/plugin.json', files)
+        self.assertIn('wsflow/.claude-plugin/plugin.json', files)
         self.assertFalse(any('junk' in name or 'private' in name or name.endswith('/link') or '.DS_Store' in name for name in files))
-        self.assertNotEqual(files['ws/runtime.json'][0], files['wsflow/runtime.json'][0])
+        self.assertEqual(generator.PACKAGES, {'wsflow': 'agents-plugin-wsflow'})
+        self.assertFalse(any(name.startswith('ws/') for name in files))
 
     @unittest.skipIf(os.name == 'nt', 'symlink creation requires Windows privileges')
     def test_generated_symlink_is_not_followed(self):
         self.generate()
         victim = self.repo / 'victim'
         victim.write_bytes(b'untouched')
-        asset = self.output / 'ws/rsrc/asset.txt'
+        asset = self.output / 'wsflow/rsrc/asset.txt'
         asset.unlink()
         asset.symlink_to(victim)
         with self.assertRaises(ValueError):
@@ -134,7 +181,7 @@ class GenerationTests(unittest.TestCase):
         self.generate(check=True)
 
     def test_missing_canonical_file_fails(self):
-        (self.repo / 'agents-plugin/runtime.json').unlink()
+        (self.repo / 'agents-plugin-wsflow/runtime.json').unlink()
         with self.assertRaisesRegex(ValueError, 'missing regular input file'):
             self.generate()
 
@@ -147,7 +194,12 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(data, generator.inventory_bytes(generator.package_files(self.repo)))
         self.assertFalse(self.output.exists())
         subprocess.run(args, check=True)
+        before = {p.relative_to(self.output).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                  for p in self.output.rglob('*') if p.is_file()}
         subprocess.run(args + ['--check'], check=True)
+        self.assertEqual(subprocess.check_output(args + ['--inventory']), data)
+        self.assertEqual(before, {p.relative_to(self.output).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+                                 for p in self.output.rglob('*') if p.is_file()})
 
     def test_input_listing_is_stat_only_and_shared_with_package_files(self):
         with mock.patch.object(Path, 'open', side_effect=AssertionError('listing opened an input')):
@@ -156,8 +208,8 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(set(paths), set(files) - {generator.PLACEHOLDER})
         self.assertEqual({name: path.read_bytes() for name, path in paths.items()},
                          {name: data for name, data in files.items() if name != generator.PLACEHOLDER})
-        with mock.patch.object(generator, 'package_input_paths', return_value={'ws/selected': self.source}) as listing:
-            self.assertEqual(generator.package_files(self.repo)['ws/selected'], self.source.read_bytes())
+        with mock.patch.object(generator, 'package_input_paths', return_value={'wsflow/selected': self.source}) as listing:
+            self.assertEqual(generator.package_files(self.repo)['wsflow/selected'], self.source.read_bytes())
         listing.assert_called_once_with(self.repo)
 
     def test_fingerprint_canonical_stats_only_and_ignores_generated_output(self):
@@ -186,7 +238,7 @@ class GenerationTests(unittest.TestCase):
                     self.assertNotEqual(changed, ready, 'mtime-only changes count')
                     self.generate()
                     self.assertEqual(ready, fingerprint(), 'generation must not change the stamp')
-                    asset = self.output / 'ws/rsrc/asset.txt'
+                    asset = self.output / 'wsflow/rsrc/asset.txt'
                     os.utime(asset, ns=(1, 1))
                     asset.write_bytes(b'stale generated bytes')
                     extra = self.output / 'extra'
@@ -206,7 +258,7 @@ class GenerationTests(unittest.TestCase):
                     self.assertEqual(ready, fingerprint())
 
     def test_launcher_generates_before_build_without_running_go(self):
-        launcher = load(REPO / 'agents-plugin/bin/ws-mcp-launcher.py', 'launcher_build_assets')
+        launcher = load(REPO / 'agents-plugin-wsflow/bin/ws-mcp-launcher.py', 'launcher_build_assets')
         runtime = self.repo / 'runtime'
         frontend = self.repo / 'agents-plugin-tool/frontend/build.mjs'
         frontend.parent.mkdir(parents=True)

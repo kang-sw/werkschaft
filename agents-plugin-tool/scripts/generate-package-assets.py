@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import sys
 
-PACKAGES = {"ws": "agents-plugin", "wsflow": "agents-plugin-wsflow"}
+PACKAGES = {"wsflow": "agents-plugin-wsflow"}
 TREES = ("rsrc", "skills")
 FILES = ("runtime.json", "config-manifest.json", "agy-config-manifest.json", "dashboard-config-manifest.json",
          ".claude-plugin/plugin.json", "bin/ws-mcp-launcher.py")

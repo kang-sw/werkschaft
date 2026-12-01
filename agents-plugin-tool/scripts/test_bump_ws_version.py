@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 BUMP = "agents-plugin-tool/scripts/bump-ws-version.sh"
 
 
-def copy_fixture(fixture: Path, legacy: bool = True) -> None:
+def copy_fixture(fixture: Path) -> None:
     paths = [
         BUMP,
         "AGENTS.md",
@@ -20,8 +20,7 @@ def copy_fixture(fixture: Path, legacy: bool = True) -> None:
         "agents-plugin-tool/cmd/ws-mcp/main.go",
         "agents-plugin-tool/scripts/build-release-assets.sh",
     ]
-    packages = ("agents-plugin-wsflow", "agents-plugin") if legacy else ("agents-plugin-wsflow",)
-    for package in packages:
+    for package in ("agents-plugin-wsflow",):
         paths.extend(f"{package}/{path}" for path in (
             ".codex-plugin/plugin.json", ".claude-plugin/plugin.json", ".mcp.json", "runtime.json",
         ))
@@ -42,11 +41,6 @@ class BumpVersionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)
             copy_fixture(fixture)
-            # Legacy metadata can lag the retained release authority during Phase 1.
-            legacy = fixture / "agents-plugin/runtime.json"
-            data = json.loads(legacy.read_text(encoding="utf-8"))
-            data.update(plugin_version="0.1.0", release_tag="v0.1.0")
-            legacy.write_text(json.dumps(data), encoding="utf-8")
             manual = fixture / "ai-docs/manuals/ws-mcp.md"
             with manual.open("a", encoding="utf-8") as out:
                 out.write("\nHistorical range: v0.51.2, 0.51.2-dev and 0.51.x.\n")
@@ -58,7 +52,7 @@ class BumpVersionTest(unittest.TestCase):
                 ("AGENTS.md", "wsflow@9.8.7"),
             ):
                 self.assertIn(expected, (fixture / path).read_text(encoding="utf-8"))
-            for package in ("agents-plugin", "agents-plugin-wsflow"):
+            for package in ("agents-plugin-wsflow",):
                 for manifest in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):
                     self.assertEqual(json.loads((fixture / package / manifest).read_text())["version"], "9.8.7")
                 runtime = json.loads((fixture / package / "runtime.json").read_text())
@@ -73,15 +67,16 @@ class BumpVersionTest(unittest.TestCase):
             self.assertIn("Development binaries such as `9.8.8-dev`", text)
             self.assertIn("scripts/build-release-assets.sh 9.8.8-dev", text)
 
-    def test_bump_succeeds_without_legacy_metadata_or_with_partial_legacy_tree(self):
+    def test_bump_ignores_absent_or_stale_legacy_metadata(self):
         for partial in (False, True):
             with self.subTest(partial=partial), tempfile.TemporaryDirectory() as directory:
                 fixture = Path(directory)
-                copy_fixture(fixture, legacy=False)
+                copy_fixture(fixture)
                 legacy = fixture / "agents-plugin/runtime.json"
                 if partial:
                     legacy.parent.mkdir()
                     legacy.write_text('{"plugin_version":"0.1.0","release_tag":"v0.1.0"}', encoding="utf-8")
+                    original = (legacy.read_bytes(), legacy.stat().st_mtime_ns)
                 result = subprocess.run(
                     ["sh", fixture / BUMP, "v9.8.7"], capture_output=True, text=True,
                 )
@@ -95,7 +90,7 @@ class BumpVersionTest(unittest.TestCase):
                 self.assertEqual(runtime["release_tag"], "v9.8.7")
                 self.assertEqual(runtime["required_mcp"], ">=9.8.7-dev <9.9.0")
                 if partial:
-                    self.assertEqual(json.loads(legacy.read_text())["release_tag"], "v9.8.7")
+                    self.assertEqual((legacy.read_bytes(), legacy.stat().st_mtime_ns), original)
                     self.assertFalse((legacy.parent / ".codex-plugin").exists())
                 else:
                     self.assertFalse(legacy.parent.exists())
@@ -107,7 +102,7 @@ class WorkflowPackageTest(unittest.TestCase):
             for stale in (False, True):
                 with self.subTest(workflow=workflow, stale=stale), tempfile.TemporaryDirectory() as directory:
                     fixture = Path(directory)
-                    copy_fixture(fixture, legacy=False)
+                    copy_fixture(fixture)
                     for path in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
                         target = fixture / path
                         target.parent.mkdir(parents=True, exist_ok=True)

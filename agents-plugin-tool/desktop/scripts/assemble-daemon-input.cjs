@@ -36,6 +36,8 @@ const repo = path.resolve(__dirname, '../../..');
 function assemble({ binary, out, package: product = 'wsflow', metadata, platform = process.platform,
   python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3') } = {}) {
   if (!['ws', 'wsflow'].includes(product)) throw new Error('Package must be wsflow or ws');
+  // ws is a legacy selection alias; new outputs always carry wsflow identities.
+  product = 'wsflow';
   if (!['darwin', 'win32'].includes(platform)) throw new Error('Target platform must be darwin or win32');
   if (!binary || !out) throw new Error('--binary and --out are required');
   binary = path.resolve(binary); out = path.resolve(out);
@@ -50,7 +52,7 @@ function assemble({ binary, out, package: product = 'wsflow', metadata, platform
   if (!fs.readFileSync(binary).includes(inventory)) {
     throw new Error('Prebuilt binary lacks the current embedded package inventory; generate assets BEFORE rebuilding it');
   }
-  const source = path.join(repo, product === 'ws' ? 'agents-plugin' : 'agents-plugin-wsflow');
+  const source = path.join(repo, 'agents-plugin-wsflow');
   const relative = path.relative(source, out);
   if (relative === '' || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) {
     throw new Error('Output must be outside the source plugin package');

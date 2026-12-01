@@ -7,7 +7,7 @@ cd "$TOOL_DIR"
 
 ROOT="${1:-..}"
 export WS_CACHE_HOME="${WS_CACHE_HOME:-$(mktemp -d)}"
-export WS_RSRC_ROOT="${WS_RSRC_ROOT:-$TOOL_DIR/../agents-plugin/rsrc}"
+export WS_RSRC_ROOT="${WS_RSRC_ROOT:-$TOOL_DIR/../agents-plugin-wsflow/rsrc}"
 
 python3 - "$ROOT" <<'PY'
 import json

@@ -45,8 +45,8 @@ REPO = Path(__file__).resolve().parent.parent
 TOOL_DIR = REPO / "agents-plugin-tool"
 FRONTEND_DIR = TOOL_DIR / "frontend"
 GENERATED_DIR = TOOL_DIR / "internal" / "wsdashboard" / "assets" / "generated"
-LAUNCHER = REPO / "agents-plugin" / "bin" / "ws-mcp-launcher.py"
-RUNTIME_CONTRACT = REPO / "agents-plugin" / "runtime.json"
+LAUNCHER = REPO / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
+RUNTIME_CONTRACT = REPO / "agents-plugin-wsflow" / "runtime.json"
 
 # The machine-wide lock front end, and the named remote worker builds go to.
 SYS_LOCK = "D:/sys_lock.sh"
@@ -57,7 +57,7 @@ REMOTE_BUILD_MINUTES = 15
 REMOTE_DIST = "agents-plugin-tool/dist-x"
 
 # Package dirs of this checkout whose launcher runtime gets seeded.
-SEED_PACKAGES = ("agents-plugin", "agents-plugin-wsflow")
+SEED_PACKAGES = ("agents-plugin-wsflow",)
 
 # Package directory used for the daemon's launcher environment.
 DAEMON_PACKAGE = REPO / "agents-plugin-wsflow"
