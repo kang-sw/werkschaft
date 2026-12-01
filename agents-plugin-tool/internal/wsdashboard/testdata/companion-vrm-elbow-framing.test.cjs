@@ -234,6 +234,85 @@ test('a wide-haired VRM at aspect 0.9 keeps crown headroom and responds to alpha
   assert.ok(calibrated >= 10 && calibrated <= 14, String(calibrated));
 });
 
+function bottomGap(THREE, props, camera) {
+  // Lowest projected chassis AABB corner above the frame bottom, as a fraction of the frame height.
+  const box = new THREE.Box3();
+  const laptop = props.getLaptopObject();
+  laptop.updateMatrixWorld(true);
+  box.setFromObject(laptop);
+  let lowest = Infinity;
+  for (let i = 0; i < 8; i++) {
+    const y = new THREE.Vector3((i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y, (i & 4) ? box.max.z : box.min.z).project(camera).y;
+    lowest = Math.min(lowest, y);
+  }
+  return (lowest + 1) / 2;
+}
+
+function propsFor(THREE, vrm, aspect) {
+  const anchors = C.vrmStudio.normalizeAvatar(THREE, vrm);
+  const framed = C.vrmStudio.solveBustFraming({ ...anchors, aspect, fov: 26 });
+  const camera = new THREE.PerspectiveCamera(framed.fov, aspect, 0.01, 30);
+  camera.position.set(anchors.centerX, framed.targetY, anchors.headZ + framed.dist);
+  camera.lookAt(anchors.centerX, framed.targetY, anchors.headZ);
+  const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene: new THREE.Scene(), camera });
+  props.buildPropIfNeeded();
+  const framing = { ...anchors, targetY: framed.targetY, cameraZ: camera.position.z };
+  return { props, camera, framing };
+}
+
+test('the canonical 98% deck fit already reaches the slot bottom so the laptop is not lowered', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  for (const aspect of [0.9, 1.15, 1.47]) for (const height of [1.10, 1.87]) {
+    const { props, camera, framing } = propsFor(THREE, makeVrm(THREE, VRMUtils, height, '1'), aspect);
+    props.layoutProp(framing, camera);
+    const m = props.getMetrics();
+    assert.equal(m.laptopDropY, 0, `aspect ${aspect} height ${height}`);
+    assert.ok(Math.abs(m.keyboardBaseViewportPct - 98) < 1e-6);
+    props.dispose();
+  }
+});
+
+test('a laptop that stops short of the slot bottom is seated on it without leaving the hand/desk invariants', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  const { props, camera, framing } = propsFor(THREE, makeVrm(THREE, VRMUtils, 1.10, '1'), 0.9);
+  // Raise the deck so the unadjusted chassis would float above the bottom edge by ~3% of the frame.
+  const shift = 0.03 * 0.68;
+  const lifted = { ...framing, targetY: framing.targetY - shift };
+  camera.position.y = lifted.targetY;
+  camera.lookAt(framing.centerX, lifted.targetY, framing.headZ);
+  props.layoutProp(lifted, camera);
+  const m = props.getMetrics();
+  const keyboardY = props.getPropAnchorWorld(THREE, 'laptop', 'keyboard').y;
+  assert.ok(m.laptopDropY > 0, 'laptop is lowered');
+  assert.ok(m.laptopDropY <= m.baseVisH * 0.06 + 1e-9, 'bounded by the 6% frame-height cap');
+  const gap = bottomGap(THREE, props, camera);
+  assert.ok(gap <= 0.004 + 1e-6, `chassis sits on the bottom edge (gap ${gap})`);
+  assert.ok(m.deskPlaneY < keyboardY && m.phoneBasePos.y > m.deskPlaneY, 'phone still rests on the lowered desk plane');
+  assert.ok(m.phoneRestPos.y < m.frameBottomY, 'phone rest park stays below the frame');
+
+  // Deterministic: live spring/calibration offsets never feed back into the drop.
+  const first = { drop: m.laptopDropY, y: m.basePos.y, lid: m.lidTopWorldY };
+  props.getMetrics().liveLaptopOffset.dy = 0.05;
+  props.setCalibration?.({ laptop: { offset: [0, -0.02, 0], rotation_deg: [0, 0, 0], scale: 1 } });
+  props.layoutProp(lifted, camera);
+  const again = props.getMetrics();
+  assert.equal(again.laptopDropY, first.drop);
+  assert.equal(again.basePos.y, first.y);
+  assert.equal(again.lidTopWorldY, first.lid);
+  props.dispose();
+});
+
+test('a wide-haired width-limited fit lowers the laptop within the cap and never raises it', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  const { props, camera, framing } = propsFor(THREE, makeVrm(THREE, VRMUtils, 1.10, '1', { wideHair: true }), 0.9);
+  props.layoutProp(framing, camera);
+  const m = props.getMetrics();
+  assert.ok(m.laptopDropY >= 0 && m.laptopDropY <= m.baseVisH * 0.06 + 1e-9, String(m.laptopDropY));
+  const gap = bottomGap(THREE, props, camera);
+  assert.ok(gap <= 0.004 + 1e-6 || Math.abs(m.laptopDropY - m.baseVisH * 0.06) < 1e-9, `gap ${gap} drop ${m.laptopDropY}`);
+  props.dispose();
+});
+
 test('bust-only assets retain the fallback camera and phone desk position', async () => {
   const { THREE, VRMUtils } = await runtime;
   const vrm = makeVrm(THREE, VRMUtils, 1.10, '1', { bustOnly: true });

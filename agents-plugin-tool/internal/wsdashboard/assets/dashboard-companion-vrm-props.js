@@ -223,6 +223,8 @@
     let lidTopViewportPct = 0;
     let elbowViewportPct = null;
     let keyboardBaseViewportPct = null;
+    // World-space drop applied so the chassis reaches the slot bottom edge.
+    let laptopDropY = 0;
     let chinViewportPct = 0;
     let headViewportPct = 0;
     let screenGlow = 0.13;
@@ -245,6 +247,7 @@
       smartphone: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 }
     };
     const scratchVec = THREE && typeof THREE.Vector3 === "function" ? new THREE.Vector3() : null;
+    const dropBox = THREE && typeof THREE.Box3 === "function" ? new THREE.Box3() : null;
     // Preallocated palm-grip scratch (zero allocation per frame).
     const hasQuat = !!(THREE && typeof THREE.Quaternion === "function" && typeof THREE.Euler === "function" && typeof THREE.Matrix4 === "function" && typeof THREE.Vector3 === "function");
     const palmFrame = { palmX: { x: 0, y: 0, z: 0 }, palmY: { x: 0, y: 0, z: 0 }, palmZ: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 } };
@@ -603,6 +606,33 @@
       );
     }
 
+    // World-space drop that seats the lowest projected chassis corner on the
+    // frame bottom. Measured at the pure base pose (no live spring/calibration
+    // offsets) so repeated layouts are deterministic. Zero when the laptop
+    // already reaches the bottom (canonical 98% deck fit) or Box3/project is
+    // unavailable.
+    const MAX_LAPTOP_DROP_FRAC = 0.06;
+    const LAPTOP_DROP_OVERSHOOT_FRAC = 0.004;
+    function measureLaptopBottomDrop(cam, visH) {
+      if (!laptopGroup || !dropBox || !scratchVec || !cam || typeof scratchVec.project !== "function" ||
+          typeof dropBox.setFromObject !== "function" || typeof cam.updateMatrixWorld !== "function") return 0;
+      laptopGroup.position.set(basePos.x, basePos.y, basePos.z);
+      laptopGroup.rotation.set(LID_TILT_RAD, 0, 0, "XYZ");
+      laptopGroup.updateMatrixWorld?.(true);
+      cam.updateMatrixWorld(true);
+      if (!expandLaptopBox(dropBox)) return 0;
+      const min = dropBox.min, max = dropBox.max;
+      let lowestNdc = Infinity;
+      for (let i = 0; i < 8; i++) {
+        scratchVec.set((i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z).project(cam);
+        if (Number.isFinite(scratchVec.y) && Number.isFinite(scratchVec.z) && scratchVec.z >= -1 && scratchVec.z <= 1 && scratchVec.y < lowestNdc) lowestNdc = scratchVec.y;
+      }
+      if (!Number.isFinite(lowestNdc)) return 0;
+      const gapFrac = (lowestNdc + 1) * 0.5;
+      if (!(gapFrac > 0.0005)) return 0;
+      return Math.min(visH * MAX_LAPTOP_DROP_FRAC, (gapFrac + LAPTOP_DROP_OVERSHOOT_FRAC) * visH);
+    }
+
     // Position the sleek laptop lid strictly in the bottom ~16-18% of the bust slot,
     // always clearly below chin, neck, and upper chest on both VRM 0.x and VRM 1.0.
     function layoutProp(framing, camOverride, state = {}) {
@@ -662,9 +692,24 @@
       phoneRestPos = { x: phoneDeskX, y: screenBottomY - lidScale * 0.5, z: phoneDeskZ };
       recomputeDirDxMax();
 
+      let laptopDrop = 0;
+      laptopDropY = 0;
       if (laptopGroup) {
         const ls = lidScale * calibration.laptop.scale;
         laptopGroup.scale.set(ls, ls, ls);
+        // Seat the chassis on the slot's bottom edge: fits that cannot reach the
+        // canonical 98% deck line (wide hair, width-limited slots) would
+        // otherwise leave the torso visible under the laptop.
+        laptopDrop = measureLaptopBottomDrop(cam, visH);
+        if (laptopDrop > 0) {
+          laptopDropY = laptopDrop;
+          basePos.y -= laptopDrop;
+          lidTopWorldY -= laptopDrop;
+          if (deskPlaneY !== null) {
+            deskPlaneY -= laptopDrop;
+            phoneBasePos.y -= laptopDrop;
+          }
+        }
         applyLaptopTransform();
       }
       if (phoneGroup && palmGrip.mode !== "palm") {
@@ -701,14 +746,13 @@
         cam.updateMatrixWorld(true);
         const ndcToBottomPct = ndcY => clamp((ndcY + 1) * 50, -50, 150);
         scratchVec.set(centerX, lidTopWorldY, lidTopWorldZ).project(cam);
-        lidTopViewportPct = ndcToBottomPct(scratchVec.y);
-        if (hasElbow) {
+        lidTopViewportPct = ndcToBottomPct(scratchVec.y);        if (hasElbow) {
           scratchVec.set(centerX, elbowY, elbowZ).project(cam);
           elbowViewportPct = (1 - scratchVec.y) * 50;
         }
 
         if (typingProp) {
-          scratchVec.set(centerX, typingProp.deckY, typingProp.frontZ).project(cam);
+          scratchVec.set(centerX, typingProp.deckY - laptopDrop, typingProp.frontZ).project(cam);
           keyboardBaseViewportPct = (1 - scratchVec.y) * 50;
         }
 
@@ -821,17 +865,8 @@
       return laptopGroup?.visible && laptopModel?.deck ? laptopModel.deck.getWorldPosition(out) : null;
     }
 
-    function projectLaptopBounds(camOverride, scissorRect, anchorRect, overlayMode, scratchBox, scratchVec) {
-      const cam = camOverride || camera;
-      if (!laptopGroup || laptopGroup.visible === false || !cam) return null;
-      const R = scissorRect || anchorRect;
-      const w = Math.max(0, Math.round(R?.width || 0)), h = Math.max(0, Math.round(R?.height || 0));
-      if (w <= 0 || h <= 0) return null;
-      const box = scratchBox || (THREE && typeof THREE.Box3 === "function" ? new THREE.Box3() : null);
-      const vec = scratchVec || (THREE && typeof THREE.Vector3 === "function" ? new THREE.Vector3() : null);
-      if (!box || !vec || typeof vec.project !== "function") return null;
-      laptopGroup.updateMatrixWorld?.(true);
-      cam.updateMatrixWorld?.();
+    // Fills `box` with the visible laptop's world AABB; false when unavailable.
+    function expandLaptopBox(box) {
       let hasBox = false;
       if (typeof box.setFromObject === "function") {
         // Box3 ignores visibility: union only the active lid slab + chassis.
@@ -851,7 +886,21 @@
           hasBox = true;
         }
       }
-      if (!hasBox || !box.min || !box.max) return null;
+      return hasBox && !!box.min && !!box.max;
+    }
+
+    function projectLaptopBounds(camOverride, scissorRect, anchorRect, overlayMode, scratchBox, scratchVec) {
+      const cam = camOverride || camera;
+      if (!laptopGroup || laptopGroup.visible === false || !cam) return null;
+      const R = scissorRect || anchorRect;
+      const w = Math.max(0, Math.round(R?.width || 0)), h = Math.max(0, Math.round(R?.height || 0));
+      if (w <= 0 || h <= 0) return null;
+      const box = scratchBox || (THREE && typeof THREE.Box3 === "function" ? new THREE.Box3() : null);
+      const vec = scratchVec || (THREE && typeof THREE.Vector3 === "function" ? new THREE.Vector3() : null);
+      if (!box || !vec || typeof vec.project !== "function") return null;
+      laptopGroup.updateMatrixWorld?.(true);
+      cam.updateMatrixWorld?.();
+      if (!expandLaptopBox(box)) return null;
       const min = box.min, max = box.max;
       if (!Number.isFinite(min.x) || !Number.isFinite(min.y) || !Number.isFinite(min.z) ||
           !Number.isFinite(max.x) || !Number.isFinite(max.y) || !Number.isFinite(max.z)) return null;
@@ -900,6 +949,7 @@
       m.lidTopViewportPct = lidTopViewportPct;
       m.elbowViewportPct = elbowViewportPct;
       m.keyboardBaseViewportPct = keyboardBaseViewportPct;
+      m.laptopDropY = laptopDropY;
       m.chinViewportPct = chinViewportPct;
       m.headViewportPct = headViewportPct;
       m.screenGlow = screenGlow;
@@ -919,6 +969,7 @@
       if (phoneGroup && scene) scene.remove(phoneGroup);
       if (screenLight && scene) scene.remove(screenLight);
       deskPlaneY = null;
+      laptopDropY = 0;
       if (laptopGroup) delete laptopGroup.userData.onStudioTheme;
       if (phoneGroup) delete phoneGroup.userData.onStudioTheme;
       for (const g of geometries) { try { g.dispose?.(); } catch (_) { /* ignore */ } }
