@@ -210,6 +210,7 @@ var dashboardStyleFiles = []string{
 	"dashboard.css",
 	"dashboard-conversation.css",
 	"dashboard-composer.css",
+	"dashboard-agpanel.css",
 	"dashboard-composer-input.css",
 	"dashboard-conv-trace.css",
 	"dashboard-conv-turns.css",

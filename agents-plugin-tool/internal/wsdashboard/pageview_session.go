@@ -372,8 +372,22 @@ func buildSessionView(in pageInputs) SessionView {
 			v.Tree.Finished++
 		}
 	}
+	selfBranch := ""
+	if in.Snapshot != nil && in.Snapshot.Repo != nil {
+		selfBranch = in.Snapshot.Repo.Branch
+	}
+	decoratePanelTree(v.Tree.Agents, reg.ReplyID, reg.Project, selfBranch, lookup, in.Now)
+	v.Tree.DirectRunning, v.Tree.SubRunning = panelRunning(v.Tree.Agents)
+	if v.Lead.Permission != nil {
+		v.Tree.LeadArgs = shortenPaths(v.Lead.Permission.ArgsPreview, reg.Project)
+	} else if v.Lead.Running != nil {
+		v.Tree.LeadArgs = shortenPaths(v.Lead.Running.ArgsPreview, reg.Project)
+	}
 	contacts := resolvedContacts(in.Page.Contacts, reg.ReplyID)
-	v.Tree.Peers = peerGroup(contacts, reg.Project, lookup, in.Now)
+	// Peer leads never repeat the session's own agents, which the panel
+	// already lists as cards (RAM only: the snapshot and the session index).
+	peerContacts := excludeOwnedPeers(contacts, reg.ReplyID, panelReplyIDs(v.Tree.Agents, in.Snapshot.Agents), lookup)
+	v.Tree.Peers = peerGroup(peerContacts, reg.Project, lookup, in.Now)
 	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, replyMarkdown(reg.Project, reg.ReplyID), reg)
 	splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
@@ -381,10 +395,6 @@ func buildSessionView(in pageInputs) SessionView {
 	attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets)
 	v.Conversation.Sent = sentMarks(in.Drained, in.Held, in.Page.Reasked, settledTurnStart(in.Ring))
 	v.Tree.Subagents, v.Tree.CompactAgents = subagentProjection(reg.ReplyID, in.Snapshot.Agents, lookup, in.Now)
-	selfBranch := ""
-	if in.Snapshot != nil && in.Snapshot.Repo != nil {
-		selfBranch = in.Snapshot.Repo.Branch
-	}
 	v.Tree.HUD = hudProjection(reg.ReplyID, v.Label, v.Harness, reg.Project, selfBranch, in.Snapshot.Agents, len(v.Tree.Peers.Live), lookup, in.Now)
 	v.Conversation.Subagents = v.Tree.Subagents
 	return v
@@ -412,38 +422,6 @@ func splitBatches(batches []wslive.BatchView) (finished []wslive.BatchView, runn
 		}
 	}
 	return finished, running, generating
-}
-
-// liveSlots picks a running agent's liveSlotCount rows: the latest entries of
-// its finished batches, then the running call, then a tool call generating its
-// arguments, oldest first. A pending permission prompt takes the slot in place
-// of the newest entry. Thinking and replying add no entry, so the slot keeps
-// the latest call; a placeholder fills it when there is none.
-func liveSlots(perm *wslive.Permission, finished []wslive.BatchView, running *wslive.RunningView, generating *wslive.GeneratingView) []LiveSlot {
-	var entries []LiveSlot
-	for i := range finished {
-		entries = append(entries, LiveSlot{Finished: &finished[i]})
-	}
-	if running != nil {
-		entries = append(entries, LiveSlot{Running: running})
-	}
-	if generating != nil && generating.Kind == wslive.PhaseTool {
-		entries = append(entries, LiveSlot{Generating: generating})
-	}
-	keep := liveSlotCount
-	var slots []LiveSlot
-	if perm != nil {
-		slots = append(slots, LiveSlot{Permission: perm})
-		keep--
-	}
-	if len(entries) > keep {
-		entries = entries[len(entries)-keep:]
-	}
-	slots = append(slots, entries...)
-	for len(slots) < liveSlotCount {
-		slots = append(slots, LiveSlot{})
-	}
-	return slots
 }
 
 // agentTree nests the snapshot's flat agent list by parent id, keeping the
@@ -475,9 +453,6 @@ func agentTree(agents []wslive.Agent, lookup sessionLookup) []AgentNode {
 			a = endedPiRow(a)
 			node := AgentNode{Agent: a}
 			node.Finished, node.Running, node.Generating = splitBatches(a.Batches)
-			if node.IsRunning() {
-				node.Slots = liveSlots(node.Permission, node.Finished, node.Running, node.Generating)
-			}
 			if a.ReplyID != "" {
 				if s, ok := lookup.get(a.ReplyID); ok && (s.HasBoard || s.Agent) {
 					node.Linked = true

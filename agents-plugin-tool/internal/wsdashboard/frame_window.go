@@ -195,8 +195,8 @@ func frameLazyTree(out regionSet, view *SessionView) regionSet {
 // subagent badge and the companion read at once), marked data-lazy-tree
 // and, while a row waits on a permission, data-perm. own (hudOwnJSON) rides
 // inside it as .ag-own-data, the own rows' telemetry the HUD otherwise reads
-// from the rows this stub leaves out. The heavy agents list (.thead, .tree)
-// stays on the server until the popover first opens, when the page fetches
+// from the rows this stub leaves out. The heavy agents list (.agp-hd,
+// .agp-body) stays on the server until the popover first opens, when the page fetches
 // the canonical region (fragment_route.go ?regions=tree). The caller keeps
 // the canonical hash. A region whose markup does not open with .ag-source,
 // or whose .ag-source does not close, is served whole.
@@ -232,7 +232,9 @@ func lazyTree(r renderedRegion, own string) (string, bool) {
 	}
 	rest := s[end:]
 	mark := ` data-lazy-tree="1"`
-	if strings.Contains(rest, `class="brow live perm"`) || strings.Contains(rest, `class="agent root permission"`) {
+	// A waiting card or lead shows the permission phase pill; a peer's lead
+	// also its permission row.
+	if strings.Contains(rest, `class="phase permission"`) || strings.Contains(rest, `class="brow live perm"`) {
 		mark += ` data-perm="1"`
 	}
 	var b strings.Builder

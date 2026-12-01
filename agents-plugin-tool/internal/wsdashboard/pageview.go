@@ -229,10 +229,17 @@ type TreeView struct {
 	Agents []AgentNode
 	// Running, Finished, and Failed count the agents by status.
 	Running, Finished, Failed int
-	Peers                     PeerGroup
-	CompactAgents             []AgentNode
-	Subagents                 SubagentCount
-	HUD                       HUDView
+	// DirectRunning and SubRunning are the agents panel header's reconciled
+	// running counts: the running direct-child cards, and the running cards
+	// nested below them (own grandchildren and live linked delegates' agents).
+	DirectRunning, SubRunning int
+	// LeadArgs is the lead's live call arguments (its permission wait, else
+	// its running call) with worktree-relative paths, for the panel's lead bar.
+	LeadArgs      string
+	Peers         PeerGroup
+	CompactAgents []AgentNode
+	Subagents     SubagentCount
+	HUD           HUDView
 }
 
 // RunningAgents and EndedAgents split the top-level subagents into the
@@ -270,25 +277,50 @@ type AgentNode struct {
 	// Finished is the agent's finished batches, oldest first; the page shows
 	// them when the node is expanded.
 	Finished []wslive.BatchView
-	// Slots is a running agent's live rows, always liveSlotCount of them
-	// (liveSlots); nil for a finished or failed agent.
-	Slots    []LiveSlot
 	Children []AgentNode
+	// Panel is the agents panel's card projection (decoratePanelTree); the
+	// zero value for a row the panel never decorated, such as a peer's.
+	Panel AgentPanel
 }
 
-// liveSlotCount is the fixed number of live rows under a running agent, so
-// the panel's height changes only when an agent starts or ends.
-const liveSlotCount = 1
-
-// LiveSlot is one live row under a running agent. At most one field is set;
-// none set is a placeholder row.
-type LiveSlot struct {
-	Permission *wslive.Permission
-	Finished   *wslive.BatchView
-	Running    *wslive.RunningView
-	// Generating is a tool call whose arguments are streaming.
-	Generating *wslive.GeneratingView
+// AgentPanel is one agents-panel card's RAM-only projection: its depth in
+// the panel tree, the worktree chip, the context bar, and the activity line
+// with worktree-relative paths. Every figure comes from snapshots already in
+// hand (the session index and the linked snapshots the HUD reads too).
+type AgentPanel struct {
+	// Depth is 1 for a direct child, 2 and up for the agents below it.
+	Depth int
+	// Attached marks a row from a live linked delegate's own snapshot, which
+	// this session does not own: it shows no interrupt control.
+	Attached bool
+	// Wt is the worktree chip text and WtTitle its full-path tooltip; Wt is
+	// empty when the row shares the viewed session's worktree and branch.
+	Wt, WtTitle string
+	// CtxUsed and CtxMax are the context tokens and the bar's scale (0 while
+	// unknown); CtxLevel is contextBar's level class.
+	CtxUsed, CtxMax int64
+	CtxLevel        string
+	// ActKind is the activity line's kind: "perm", "run", "gen", "cap", or
+	// empty; ActTool and ActDetail its tool name and worktree-relative
+	// detail, ActSince when the shown call started (epoch ms, 0 unknown).
+	ActKind, ActTool, ActDetail string
+	ActSince                    int64
+	// Task is the unshortened activity text the strip's own-row meta reads
+	// (hudNodeTask).
+	Task string
 }
+
+// CtxPct is the context bar's fill percentage, 0..100.
+func (p AgentPanel) CtxPct() int64 {
+	if p.CtxMax <= 0 || p.CtxUsed <= 0 {
+		return 0
+	}
+	return min(p.CtxUsed*100/p.CtxMax, 100)
+}
+
+// CtxUsedText and CtxMaxText are the bar's figures in compact form.
+func (p AgentPanel) CtxUsedText() string { return compactTokens(p.CtxUsed) }
+func (p AgentPanel) CtxMaxText() string  { return compactTokens(p.CtxMax) }
 
 // IsRunning reports a running agent.
 func (a AgentNode) IsRunning() bool { return a.Status == wslive.StatusRunning }
@@ -318,7 +350,7 @@ func (a AgentNode) EndUnknown() bool { return hudEndUnknown(a.Agent, a.Native) }
 
 // ModelText is the agent's model and reasoning effort joined by a space
 // ("<model> <effort>"), either alone when only one is known; empty when
-// neither is. The row renders them as separate stats (template astat).
+// neither is. The card renders them as separate stats (its agp-r2 row).
 func (a AgentNode) ModelText() string { return strings.TrimSpace(a.DisplayModel() + " " + a.Effort) }
 
 // DisplayModel prefers this agent's response evidence. Legacy adapter telemetry

@@ -55,10 +55,8 @@ async function leftColumn(frame) {
       const session = sessionTab.frameLocator('iframe.sframe.on');
       await session.locator('#ctext').waitFor({ state: 'attached' });
       const worktreeHeader = await headerMetrics(wt.locator('#chead'));
-      // The agents header lives in the popover the badge opens.
-      await session.locator('#sbadge').click();
-      const sessionHeader = await headerMetrics(session.locator('#r-tree > .thead'));
-      assert.deepEqual(worktreeHeader, sessionHeader, 'Files uses the shared session panel header metrics');
+      // The agents panel (#agpop) has its own tonal header (.agp-hd), so the
+      // Files header no longer mirrors it; it keeps the shared 30px row.
       assert.equal(worktreeHeader.height, 30);
       assert.equal(await wt.locator('#chead').getAttribute('class'), 'thead', 'no whiteboard chead class collision');
       const owned = await coreMetrics(wt.locator('#files'));
@@ -108,7 +106,7 @@ async function leftColumn(frame) {
       await card.evaluate(el => { el.querySelector('.ftree').scrollTop = 0; el.querySelector('.fdirectory').scrollTop = 0; });
       if (evidence) await card.screenshot({ path: path.join(evidence, `filecard-narrow-${theme}.png`) });
       assert.deepEqual(errors, []);
-      results[theme] = { worktreeHeader, sessionHeader, owned, framed, sticky };
+      results[theme] = { worktreeHeader, owned, framed, sticky };
       await context.close();
     }
     const json = JSON.stringify(results, null, 2);

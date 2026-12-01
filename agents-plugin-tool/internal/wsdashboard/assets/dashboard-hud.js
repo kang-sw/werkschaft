@@ -18,6 +18,14 @@
   function hudClosed(replyId) {
     return typeof subagentClosing !== "undefined" && subagentClosing && subagentClosing[replyId] === "closed";
   }
+  // hudConfirm holds the armed panel stop buttons' revert timers by reply-id.
+  var HUD_CONFIRM_MS = 4000, hudConfirm = Object.create(null);
+  function hudDisarm(rid, agpop) {
+    if (hudConfirm[rid]) clearTimeout(hudConfirm[rid]);
+    delete hudConfirm[rid];
+    q(".aclose.is-confirming", agpop).forEach(function (el) { if (el.getAttribute("data-reply-id") === rid) el.classList.remove("is-confirming"); });
+  }
+  function hudPanelOpen(agpop) { return !!agpop && !agpop.hidden; }
 
   function hudStateText(st, holdingShell) {
     if (st === "holding" && holdingShell) return wsT("js.hud.state.holding_shell");
@@ -54,23 +62,12 @@
     q("details[data-key]", tree).forEach(function (d) {
       var k = d.getAttribute("data-key") || "";
       if (k.indexOf("agent-") !== 0) return;
-      var id = k.slice(6), sib = d.nextElementSibling, liveOl = sib && sib.classList && sib.classList.contains("brows") && sib.classList.contains("live") ? sib : null, text = "";
-      var live = liveOl && liveOl.querySelector ? (liveOl.querySelector(".brow.perm") || liveOl.querySelector(".brow.live")) : null;
-      if (live) {
-        var tn = live.querySelector(".tool"), args = live.querySelector(".args");
-        text = [tn && tn.textContent.trim(), args && args.textContent.trim()].filter(Boolean).join(" ");
-      }
-      if (!text) {
-        var cap = d.querySelector("summary.ahead .acap");
-        if (cap) text = cap.textContent.trim();
-      }
-      var done = 0, failed = 0, tps = 0;
-      var okEl = d.querySelector("summary.ahead .am .ok");
-      if (okEl) done = hudParseInt(okEl.textContent);
-      var failEl = d.querySelector("summary.ahead .am .f");
-      if (failEl) failed = hudParseInt(failEl.textContent);
-      var tpsEl = d.querySelector("summary.ahead .astat .atps");
-      if (tpsEl) tps = hudParseInt(tpsEl.textContent);
+      // The panel card's summary carries the row's task and counts as data
+      // attributes (template agent), whatever rows the card's depth shows.
+      var id = k.slice(6), sum = d.firstElementChild, text = "";
+      if (!sum || sum.tagName !== "SUMMARY" || !sum.hasAttribute("data-task")) return;
+      text = (sum.getAttribute("data-task") || "").trim();
+      var done = hudParseInt(sum.getAttribute("data-done")), failed = hudParseInt(sum.getAttribute("data-failed")), tps = hudParseInt(sum.getAttribute("data-tps"));
       if (text || done > 0 || failed > 0 || tps > 0) meta[id] = { task: text, done: done, failed: failed, outputTps: tps };
     });
     return meta;
@@ -194,7 +191,10 @@
   }
   function hudDrawConnectors(agcompact) {
     var island = $("agisland");
-    if (!agcompact || !island || island.hidden || island.getAttribute("data-mode") !== "compact") return;
+    if (!agcompact || !island || island.hidden) return;
+    // The strip shows in compact mode and above the open panel while agents run.
+    var mode = island.getAttribute("data-mode");
+    if (mode !== "compact" && !(mode === "full" && island.classList.contains("agp-has-run"))) return;
     var canvas = agcompact.querySelector(".hud-canvas"), svg = agcompact.querySelector(".hud-lines");
     if (!canvas || !svg || !canvas.getBoundingClientRect) return;
     // Node positions follow the nodes' order and edges, and the canvas size
@@ -496,10 +496,10 @@
     var canvas = agcompact.querySelector(".hud-canvas"), island = $("agisland");
     agcompact.addEventListener("click", function (e) {
       if (e.target && e.target.closest && (e.target.closest(".hud-node") || e.target.closest(".hud-close") || e.target.closest(".hud-folded"))) return;
-      agOpenFn(true);
+      agOpenFn(!hudPanelOpen(agpop));
     });
     agcompact.addEventListener("keydown", function (e) {
-      if (e.target === agcompact && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); agOpenFn(true); }
+      if (e.target === agcompact && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); agOpenFn(!hudPanelOpen(agpop)); }
     });
     if (rootsEl) {
       rootsEl.addEventListener("mouseover", function (e) {
@@ -558,13 +558,24 @@
         hudFocusNode(id, agpop, agOpenFn);
       });
     }
+    // A panel card's stop is two-step: the first click arms it (is-confirming,
+    // reverting after HUD_CONFIRM_MS), the second sends the close without the
+    // dialog. An ended (idle) agent has nothing to interrupt, so one click
+    // closes it. The armed state is kept by reply-id so a tree swap that
+    // replaces the button keeps it (hudProject re-applies it).
     if (agpop) agpop.addEventListener("click", function (e) {
       var close = e.target && e.target.closest && e.target.closest(".aclose");
       if (!close) return;
       e.preventDefault(); e.stopPropagation();
-      if (hudCanControl() && typeof subagentClose === "function") {
-        subagentClose(close.getAttribute("data-reply-id"), close.getAttribute("data-label"), close.getAttribute("data-state"), close);
+      var rid = close.getAttribute("data-reply-id");
+      if (!rid || !hudCanControl() || typeof subagentCloseDirect !== "function") return;
+      if (close.getAttribute("data-state") !== "idle" && !hudConfirm[rid]) {
+        hudConfirm[rid] = setTimeout(function () { hudDisarm(rid, agpop); }, HUD_CONFIRM_MS);
+        close.classList.add("is-confirming");
+        return;
       }
+      hudDisarm(rid, agpop);
+      subagentCloseDirect(rid, close);
     });
     doc.addEventListener("ws:subagent-closed", function (e) {
       var rid = e.detail && e.detail.replyId;
@@ -572,6 +583,7 @@
         var owner = el.parentNode && el.parentNode.querySelector(".hud-node");
         if (owner && owner.getAttribute("data-reply-id") === rid) el.remove();
       });
+      if (rid) hudDisarm(rid, agpop);
       q(".aclose", agpop).forEach(function (el) { if (el.getAttribute("data-reply-id") === rid) el.remove(); });
     });
     if (window.ResizeObserver && canvas) { hudRO = new ResizeObserver(hudRedrawConnectors); hudRO.observe(canvas); }
@@ -581,7 +593,11 @@
   }
   function hudProject(tree, agcompact, agidle, agpop, agOpenFn) {
     var hud = hudReadData(tree), ownMeta = hudCollectOwnMeta(tree);
-    q(".aclose", agpop).forEach(function (el) { el.hidden = !hudCanControl() || hudClosed(el.getAttribute("data-reply-id")); });
+    q(".aclose", agpop).forEach(function (el) {
+      var rid = el.getAttribute("data-reply-id"), hide = !hudCanControl() || hudClosed(rid), armed = !hide && !!hudConfirm[rid];
+      if (el.hidden !== hide) el.hidden = hide;
+      if (el.classList.contains("is-confirming") !== armed) el.classList.toggle("is-confirming", armed);
+    });
     hudLead = hud.lead || wsT("js.hud.lead");
     hudEdges = [];
     var rootsEl = agcompact.querySelector(".hud-roots");
@@ -621,6 +637,8 @@
       hudObservationEnded(compact, compact.querySelector(".hud-canvas"), 0);
     }
     hudObservationEnded(idle, null, 0);
+    Object.keys(hudConfirm).forEach(function (rid) { clearTimeout(hudConfirm[rid]); });
+    hudConfirm = Object.create(null);
     hudRegistry = {}; hudEdges = []; hudHoveredId = ""; hudFoldedHovered = false;
     hudFoldedBtn = null; hudFoldedCount = 0; hudLead = ""; hudDrawn = ""; hudRedraw = true;
   }

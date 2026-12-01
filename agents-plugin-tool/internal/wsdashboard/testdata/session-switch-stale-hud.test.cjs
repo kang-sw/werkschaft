@@ -351,7 +351,6 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   island.style.width = '180px'; island.style.height = '48px';
   island.style.setProperty('--ag-cw', '180px');
   island.style.setProperty('--ag-ch', '48px');
-  island.style.setProperty('--ag-fw', '500px');
   const compact = makeEl('div', 'agview agcompact'); compact.id = 'agcompact';
   const scroll = makeEl('div', 'hud-tree-scroll');
   const canvas = makeEl('div', 'hud-canvas');
@@ -474,7 +473,6 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   island.style.width = '180px'; island.style.height = '48px';
   island.style.setProperty('--ag-cw', '180px');
   island.style.setProperty('--ag-ch', '48px');
-  island.style.setProperty('--ag-fw', '500px');
   assert.equal(island.getAttribute('data-mode'), 'full', 'pinned session A opens full view');
   assert.equal(pop.hidden, false);
   assert.equal(roots.querySelectorAll('.hud-node').length, 1);
