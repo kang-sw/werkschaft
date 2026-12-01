@@ -605,18 +605,15 @@
       );
     }
 
-    // World-space drop that seats the lowest projected laptop vertex on the
-    // frame bottom. Measured at the pure base pose (no live spring/calibration
-    // offsets) so repeated layouts are deterministic. Each visible mesh's own
-    // geometry box is transformed by its world matrix: a world AABB of the
-    // 11deg-tilted lid slab overshoots the true lowest corner by ~1.9% of the
-    // slot, which would under-correct the gap. Gaps under LAPTOP_DROP_DEAD_FRAC
-    // are the canonical 98% deck fit's ~1px hinge residue and stay untouched so
-    // hand/keyboard alignment is unchanged there. Zero when project/boxes are
-    // unavailable (mocked THREE).
-    const MAX_LAPTOP_DROP_FRAC = 0.06;
-    const LAPTOP_DROP_OVERSHOOT_FRAC = 0.002;
-    const LAPTOP_DROP_DEAD_FRAC = 0.012;
+    // World-space drop that seats the lowest projected laptop lid vertex with a
+    // small bottom bleed past the frame bottom. Measured at the pure base pose
+    // (no live spring/calibration offsets) so repeated layouts are deterministic.
+    // Measuring the full-width lid slab (rather than the narrower central hinge
+    // barrel) with a ~1.2% bleed ensures subpixel rounding, lid bevel/corner
+    // fillets, or typing/breathing hands never expose a sliver above the bottom
+    // footer bar. Zero when project/boxes are unavailable (mocked THREE).
+    const MAX_LAPTOP_DROP_FRAC = 0.09;
+    const LAPTOP_DROP_OVERSHOOT_FRAC = 0.012;
     function lowestMeshNdc(root, cam, lowest) {
       if (!root || typeof root.traverse !== "function") return lowest;
       let out = lowest;
@@ -641,13 +638,12 @@
       laptopGroup.rotation.set(LID_TILT_RAD, 0, 0, "XYZ");
       laptopGroup.updateMatrixWorld?.(true);
       cam.updateMatrixWorld(true);
-      let lowestNdc = lowestMeshNdc(lidMesh, cam, Infinity);
-      lowestNdc = lowestMeshNdc(laptopModel?.chassis?.[laptopModel.variant], cam, lowestNdc);
-      lowestNdc = lowestMeshNdc(laptopModel?.deck, cam, lowestNdc);
+      const lowestNdc = lowestMeshNdc(lidMesh, cam, Infinity);
       if (!Number.isFinite(lowestNdc)) return 0;
       const gapFrac = (lowestNdc + 1) * 0.5;
-      if (!(gapFrac > LAPTOP_DROP_DEAD_FRAC)) return 0;
-      return Math.min(visH * MAX_LAPTOP_DROP_FRAC, (gapFrac + LAPTOP_DROP_OVERSHOOT_FRAC) * visH);
+      const needFrac = gapFrac + LAPTOP_DROP_OVERSHOOT_FRAC;
+      if (!(needFrac > 0)) return 0;
+      return Math.min(visH * MAX_LAPTOP_DROP_FRAC, needFrac * visH);
     }
 
     // Position the sleek laptop lid strictly in the bottom ~16-18% of the bust slot,
