@@ -64,6 +64,7 @@ var wsSettingsChoiceLabels = {
     requestedProvider = "";
   }
   var snapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "workflow";
+  var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
   var buckets = new Map(), warnings = new Map(), openLayers = new Set();
   var catalog = window.WsSettingsCatalog;
@@ -502,6 +503,7 @@ var wsSettingsChoiceLabels = {
     el, button, append, svgIcon, tr, request, navigate, scopeHref, scopeName, sectionName,
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
     renderCounts, renderContent, syncAccountRemedy,
+    callerState: {},
     catalog, content, buckets, warnings, openLayers, extension, preferences, adapters, scopes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
     getActiveSection: () => activeSection, getAccount: () => account,
@@ -718,8 +720,14 @@ var wsSettingsChoiceLabels = {
       if (aliasesBanner) content.append(aliasesBanner);
     }
     if (activeSection === "adapters") {
+      if (!adapterTouched) {
+        var sessionAdapter = window.WsSettingsRows.sessionHarness(snapshot);
+        adapter = adapters.includes(requestedProvider) ? requestedProvider :
+          (["claude", "agy"].includes(sessionAdapter) ? sessionAdapter : "claude");
+      }
       var tabs = append(el("div", "subtabs"), ...adapters.map(function (name) {
         var tab = button("subtab", sectionName(name), function () {
+          adapterTouched = true;
           adapter = name;
           renderContent();
           content.querySelector(".subtab[aria-pressed=true]").focus();
@@ -794,7 +802,7 @@ var wsSettingsChoiceLabels = {
           continue;
         }
         var groupKey = activeSection === "compaction" ? "compaction" : key;
-        var bucket = rows.activeBucket(groupKey, listRows);
+        var bucket = rows.activeBucket(groupKey, activeSection === "compaction" ? compaction : listRows);
         var selectedRow = listRows.find(function (entry) { return entry.selectors.harness === bucket; });
         if (selectedRow && matches(selectedRow, spec)) {
           if (spec.control === "tier_routing" && window.WsSettingsTierRouting) {
