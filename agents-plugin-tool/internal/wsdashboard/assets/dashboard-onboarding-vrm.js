@@ -410,6 +410,20 @@
       apply.setAttribute("data-onboarding-byo", "1");
       apply.disabled = st.busy;
       c.body.appendChild(apply);
+      var discovery = el("p", "wob-cast-text");
+      t("js.onboarding.vrm.discovery").split(/(\{[01]\})/).forEach(function (part) {
+        var index = part === "{0}" ? 0 : part === "{1}" ? 1 : -1;
+        if (index < 0) {
+          discovery.appendChild(el("span", "", part));
+          return;
+        }
+        var link = el("a", "wob-link", index === 0 ? "VRoid Hub ↗" : "VRoid Studio ↗");
+        link.href = index === 0 ? "https://hub.vroid.com/" : "https://vroid.com/studio";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        discovery.appendChild(link);
+      });
+      c.body.appendChild(discovery);
       z.addEventListener("dragover", function (e) {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
