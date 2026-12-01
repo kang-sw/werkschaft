@@ -515,3 +515,53 @@ long command near 8 KiB and returned exit zero with a missing-heredoc warning.
 Bounded chunks and explicit saved-file checks recovered the source; tooling
 changes were outside this ticket. Generated NULs, a missed log restoration,
 and an invalid test fixture were corrected before the passing focused runs.
+
+## Authorized retry checkpoint - 2026-12-01
+
+The lead authorized a technical retry from `573a5847e`. Commit
+`40f4ed20da4114b49b228818f7d60360e5900d19` replaces the introduced
+`.wbref.is-active` selector with `.wbref.wbref-active`, protects nested raw
+code/pre elements and closing-tag text inside comments/quoted attributes,
+and stops repeated scanning of incomplete markup tails. Added regressions
+cover seven nested-literal cases and two large incomplete-input cases.
+The CSS collision suite has not been rerun since this correction; the five
+previously identified baseline overlaps remain outside this change.
+
+The original browser startup issue was a fixture error: `dashboard.js`
+redirects a top-level `?frame=1` document into the shell. The fixture now
+uses a real parent iframe, matching the working browser harnesses. Startup
+diagnostics include page/frame URLs, console events, page errors, and
+conversation DOM state. The original startup timeout is resolved.
+
+Verification during the retry used the same remote wrapper and PATH above:
+
+- `go test ./internal/wswhiteboard -run '^TestWref' -count=1 -v` and
+  `node --check internal/wsdashboard/testdata/wref-browser.cjs` passed
+  (`exec_recent-entire-unloader`, exit zero, all 7,395 output bytes read).
+  Board tests took 1.165s, including the new nested literal and incomplete
+  tail cases. Appearance and historical compatibility tests skipped because
+  their environment variables were absent; this was focused verification,
+  not final acceptance.
+- With the documented Playwright environment and
+  `WS_WREF_ARTIFACTS=/tmp/wref-phase2-acceptance`,
+  `go test ./internal/wsdashboard -run '^TestWrefProductionBrowser$' -count=1 -v`
+  passed the twelve open-board q/p/topic/e activations (click, Enter, Space),
+  then timed out waiting for the source panel iframe
+  (`exec_brittle-stupor-strike`, exit one, 15.412s).
+- Static analysis showed `mountFrame` replaces its placeholder and copies
+  its attributes onto the iframe. The fixture selector was corrected from
+  `[data-doc-key="entry:e201"] iframe` to
+  `iframe[data-doc-key="entry:e201"]`, and the opened panel is scrolled into
+  view to allow viewport-based mounting.
+- The same browser invocation again passed the twelve open-board actions
+  but timed out waiting for that iframe to be visible
+  (`exec_gag-duchess-spider`, exit one, 16.300s; all 1,324 output bytes read).
+  This repeated iframe-availability failure triggers the worker retry stop.
+  The exact mounting/fixture cause remains unresolved; no further runtime
+  retry was attempted. No screenshots or visual-parity evidence were produced.
+
+The branch and worktree remain retained without merge or push. Phase 3
+guidance, generated mirrors and MCP fixtures remain unchanged. Independent
+review, the remaining browser cross product, fresh final-tree acceptance,
+phase Results, ticket closure, and final temporary-artifact cleanup remain
+pending. No phase is claimed complete by this checkpoint.

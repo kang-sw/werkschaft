@@ -73,7 +73,9 @@ async function until(check, why) {
       if (surface === 'preview') return page.locator('.wbupdate-panel-body ' + suffix).first();
       const panel = page.locator('#p3');
       await panel.evaluate(n => { n.open = true; });
-      const frameEl = page.locator('[data-doc-key="entry:e201"] iframe');
+      await panel.scrollIntoViewIfNeeded();
+      // mountFrame replaces the placeholder; the key belongs to the iframe.
+      const frameEl = page.locator('iframe[data-doc-key="entry:e201"]');
       await frameEl.waitFor();
       const frame = await (await frameEl.elementHandle()).contentFrame();
       return frame.locator(suffix).first();
