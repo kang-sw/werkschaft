@@ -526,7 +526,14 @@
       "registered_at": "2026-12-01T13:44:01Z"
     },
     "261201-feat-ws-companion-rig-studio-v2-coauthor": {
-      "registered_at": "2026-12-01T13:43:54Z"
+      "registered_at": "2026-12-01T13:43:54Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T14:14:30Z"
+      }
     },
     "261201-feat-ws-cross-platform-packaging-and-launch-surface": {
       "registered_at": "2026-12-01T13:24:44Z"
