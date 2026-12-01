@@ -101,6 +101,8 @@ var allowedCSSOverlaps = map[string]string{
 	"panel dashboard,whiteboard":        "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"pick tracker,whiteboard":           "pre-existing tracker and whiteboard overlap, grandfathered",
 	"quiet dashboard,whiteboard":        "dashboard extends the whiteboard board vocabulary it is inlined after",
+	"memo-badge dashboard,memo":         "dashboard rail footer orders the memo trigger badge inside .rfoot",
+	"memo-count dashboard,memo":         "dashboard rail and IDE shell size the hosted memo trigger button",
 	"rail dashboard,memo":               "memo pad hooks the dashboard rail state",
 	"rail-open dashboard,memo":          "memo pad hooks the dashboard rail state",
 	"reply dashboard,whiteboard":        "dashboard extends the whiteboard board vocabulary it is inlined after",

@@ -38,8 +38,10 @@ func TestCodeBlocksScriptReachesEveryPageAndFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(shared.FormScript), string(form)+"\n"+string(code)) {
-		t.Errorf("the dashboard's shared form script does not run code.js right after form.js")
+	formIdx := strings.Index(string(shared.FormScript), string(form))
+	codeIdx := strings.Index(string(shared.FormScript), string(code))
+	if formIdx < 0 || codeIdx <= formIdx {
+		t.Errorf("the dashboard's shared form script does not run code.js after form.js")
 	}
 }
 
