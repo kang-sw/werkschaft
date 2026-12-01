@@ -1,6 +1,9 @@
 ---
 kind: render
 role: implementer
+tier: medium
+tier-role: delegate-implementer
+tier-parent: implement:*
 includes:
   - delegate-report
 ---

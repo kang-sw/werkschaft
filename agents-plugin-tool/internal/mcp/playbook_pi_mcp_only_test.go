@@ -134,9 +134,24 @@ func renderedBody(t *testing.T, s *Server, key, name string, initialize ...strin
 	return string(body)
 }
 
+func assertRoutedLeafRender(t *testing.T, body string) {
+	t.Helper()
+	for _, want := range []string{`playbook.render(name: "delegate-implementer"`, "tier_override: <size>",
+		"the tier and bindings the render returns", "`recommended-tier:` passed as returned",
+		"`recommended-model:` /", "`recommended-reasoning-effort:`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rendered leaf dispatch missing %q", want)
+		}
+	}
+	if strings.Contains(body, "config.resolve_agent") {
+		t.Error("leaf dispatch bypasses the routed render")
+	}
+}
+
 func assertDaemonAgentBody(t *testing.T, body string) {
 	t.Helper()
-	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "`" + piMCPOnlyContinue + "`", "`ws/config.resolve_agent(tier)`"} {
+	assertRoutedLeafRender(t, body)
+	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "`" + piMCPOnlyContinue + "`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered body missing %q:\n%s", want, body)
 		}

@@ -16,10 +16,10 @@ variables:
 
 Execute the ticket in your task block starting from the branch named there,
 using the key and key-use instructions in your credential block.
-As the orchestrating mini-lead, drive its remaining phases to a close, keeping the interface and
-hard core in your context while pushing decomposable implementation into
-fresh-context leaves. The Worker Protocol appended below governs; read it
-first.
+As the orchestrating mini-lead, drive its remaining phases to a close through
+decomposition, interface/contract review, serial leaf coordination, integrated
+verification, and result recording. The Worker Protocol appended below governs;
+read it first.
 
 ## Scope
 
@@ -38,25 +38,28 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    when no disjoint seam exists). Decomposition is planning you hold, not work
    you delegate. For a broad read you do not have, spawn {{.ExploreAgent}}
    (read-only, citing paths); its answer is evidence, not your plan.
-2. **Own the spine and hard core** in your own context: interfaces, contracts,
-   and any non-decomposable hard part. Before leaves build on the spine,
-   consider a fresh review of its interface and test-contract prose (same
-   Review wrappers below) unless trivial or already covered by design review —
-   a recommendation keyed to leverage, not a gate.
+2. **Own the spine and contracts** as planning and review. Direct code edits
+   are strictly limited to small interface/contract/type spine definitions
+   needed to unblock leaves, or tiny single-file / integration-glue fixes
+   where spawning a leaf clearly costs more than editing directly. Before
+   leaves build on the spine, consider a fresh review of its interface and
+   test-contract prose (same Review wrappers below) unless trivial or already
+   covered by design review — a recommendation, not a gate.
 3. **Run leaves one at a time** on your single warm worktree, never in
    parallel (prevents concurrent seam-write races and keeps warm-incremental
    builds). Render `delegate-implementer` via
    `{{.McpNamespace}}/playbook.render(name: "delegate-implementer",
-   session_key: <your key>)`, resolve its model at the leaf's difficulty tier
-   with `{{.McpNamespace}}/config.resolve_agent(tier)`, and spawn by
-   {{.SpawnIdiom}} using the rendered path and resolved model with the ticket
-   path, branch name, exact files, spine, and verification. Each leaf builds,
-   tests, and commits on the shared branch so logs stay in its context (batch
-   a heavy build across coherent leaves when that amortizes it).
-   Calibrate by difficulty, not a quota: mechanical, disjoint,
-   cheaply-verifiable leaves are delegated by default; hard, high-leverage, or
-   non-decomposable work stays with you (a ticket with no clean mechanical
-   leaf runs direct).
+   session_key: <your key>, tier_override: <size>)`, choosing `small`,
+   `medium`, or `large` by leaf difficulty. Spawn by {{.SpawnIdiom}} using
+   the rendered path and the tier and bindings the render returns:
+   `recommended-tier:` passed as returned, plus `recommended-model:` /
+   `recommended-reasoning-effort:` where the spawn idiom takes a model.
+   Give each leaf the ticket path, branch name, exact files, spine, and
+   verification. Each leaf builds, tests, and commits on the shared branch
+   so logs stay in its context (batch a heavy build across coherent leaves
+   when that amortizes it). Multi-file implementation, tests, and mechanical
+   slices delegate by default; a hard or non-decomposable part goes to a
+   `large` leaf.
 4. **Verify** integrated build and test commands (from project docs, cited
    manuals, or build configuration) and resolve introduced warnings whenever
    builds were batched or you edited code directly.
