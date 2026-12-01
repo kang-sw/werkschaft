@@ -49,6 +49,7 @@ type ServeOptions struct {
 	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
 	Limits                                     Limits
 	Observe                                    Observer
+	Clock                                      Clock
 	Bootstrap                                  *Bootstrap
 	// Ready is an optional pre-publication barrier. Cleanup runs before guarded
 	// retirement; its failure retains the record and permits Shutdown retry.
@@ -217,7 +218,7 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 		defer lock.Close()
 		return guardedUnlink(dir, r, o.Observe)
 	}
-	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Hooks: hooks})
+	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Hooks: hooks})
 	if err != nil {
 		return err
 	}
