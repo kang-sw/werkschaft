@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 912ba15ff3c88491
 sage-review-design-reviewed: 912ba15ff3c88491
+completed: 2026-12-01
 ---
 
 # Reap exited terminal holders (Child A)
@@ -218,67 +219,136 @@ as supporting evidence. No new periodic scans or file touches on viewer
 detach are expected. Confirm unchanged protocol and descriptor compatibility
 with a holder started by the prior binary.
 
-## Implementation checkpoint - 2026-12-01
+### Result (3e8d9fd30) - 2026-12-01
 
-Phase 1 remains incomplete; no Result is recorded and the ticket stays ready.
-Branch: `impl/develop/happy-kilt-other`, starting at
+Completed on `impl/develop/happy-kilt-other`, based on
 `f7e020ff6da335f3302c6d37901eb379a8a46e8e`.
 
-- `143363d37` adds daemon reap for live and imported exits, off-reader
-  single-flight Stop shared with explicit close, a two-second viewer replay /
-  WebSocket-write drain bound, three cleanup attempts with 100/200 ms backoff,
-  and an additive `closed.reaped` flag. Holder protocol, descriptor, exit-file,
-  and `Manager.opMu` remain unchanged. Existing Stop wait bounds apply after
-  admission to the manager lock; no new persistence or viewer-detach file I/O.
-- `fd5b5a7a3` serializes explicit-close intent through error recovery.
-- `685296af6` checkpoints browser retention/reconnect/reconciliation and
-  Node/Chromium contracts. It is WIP because Chromium has an unresolved error.
+- `143363d37` / `fd5b5a7a3`: live and imported exits schedule memory-only,
+  off-reader reap. Every connected viewer must successfully write its ordered
+  exit before Stop; a stalled viewer has a two-second drain bound. Joins seal
+  atomically with the drain decision. Close/reap share single-flight Stop;
+  cleanup has three attempts with 100/200 ms backoff, and failed explicit close
+  restores running-view usability. Existing manager Stop waits and admission
+  through unchanged `opMu` still apply; the five-second healthy-fixture bound
+  below is not a universal lock-admission guarantee.
+- `685296af6` / `8ef2d0051`: cards and chat tabs retain received final output
+  and the exit banner after additive `closed.reaped`, suppress reconnects,
+  survive reconciliation, dismiss without confirmation, and prune on reload.
+  xterm 5.5 leaves constructor-timeout/reset-rAF viewport callbacks unowned;
+  per-viewer guards and tracked refresh cancellation prevent access to the
+  disposed renderer without filtering page errors or modifying vendored xterm.
+- `ec1b8feaf`: real-holder PID/directory, restart/replay, frozen legacy-holder,
+  Windows mock, and repeatable scoped measurement coverage.
+- `d90584e54`: await eventual stale-card removal as well as tab-storage
+  pruning after reload; the reconciliation birth guard makes storage alone
+  an insufficient barrier.
+- `3e8d9fd30`: preserve the existing immediate selection-guard initialization
+  contract, installing the viewport guard synchronously afterwards. This
+  resolves the terminal subtest in `TestFreshSessionLoadClient` without
+  weakening its expectation.
 
-Verification read by the worker:
+decisions:
+- T0 retained: holder protocol, descriptor/exit-file formats, Manager locking,
+  and canonical version 0.54.1 are unchanged. Existing Type 5 shared files
+  remain; new cleanup state is ephemeral memory. No viewer-detach persistence,
+  new periodic scan, or new subprocess path.
+- Immediate-prior and current `holder.py` SHA256 both equal
+  `0b2aab17120bdbda09adee579cae364c618c93515d27ef65aee681b750b309b5`.
+  A real frozen `holder-pre-audit.py` process also survives shell completion
+  and is imported/reaped by startup scan.
 
-- From `agents-plugin-tool`:
-  `go test ./internal/wsdashboard -run TestTerminalRoundTripsInputOutputResizeAndExit -count=1 -v`
-  passed (live macOS POSIX PTY; 0.54 s test time).
-- `go test ./internal/wsdashboard -run 'TestTerminal(Reap|ExplicitClose|ViewerLoss|FailedExplicit)' -count=1`
-  passed.
-- `go test -race ./internal/wsdashboard -run 'TestTerminal(Reap|ExplicitClose|ViewerLoss|FailedExplicit)' -count=1`
-  passed (9.475 s package time). Covers ordered all-viewer delivery, a stalled
-  viewer bounded at 2 s, last viewer leave, reader availability, close/exit
-  single-flight, failed close recovery, imported exit, transient retry and
-  exhausted retry budget.
-- Browser leaf reports `node --test testdata/terminal-lifecycle.test.cjs`
-  passed 2/2; `node build.mjs --install` in the frontend directory passed
-  (six bundles); focused nonbrowser Go template/card checks passed.
-- Browser leaf ran
-  `WS_PLAYWRIGHT_MODULE=/tmp/ice-pw/node_modules/playwright go test ./internal/wsdashboard -run 'TestTerminal(ChatTabs|CardScript|Button|LifecycleNode)' -count=1 -v`.
-  Expanded Chromium behavior assertions completed for tab/card exit retention,
-  visibility no-reconnect, Close without confirmation, reload pruning,
-  multiple-viewer explicit close, and disconnected-at-exit reconciliation.
-  The final browser errors assertion failed twice with the same root:
-  `TypeError: Cannot read properties of undefined (reading 'dimensions')`;
-  stack `get dimensions -> Viewport.syncScrollArea -> delayed callback`
-  after xterm disposal. Retained child log IDs:
-  `exec_skier-endurable-shrunk`, `exec_directive-margarita-chuck`.
-  Parent could not retrieve child exec IDs through its own session key; the
-  child supplied the stack and command in its report.
-- `git diff --check` passed before checkpoint commits.
+verification (commands from `agents-plugin-tool` unless noted):
+- Final `WS_PLAYWRIGHT_MODULE=/tmp/ice-pw/node_modules/playwright go test -race
+  ./internal/wsdashboard -run '^(TestTerminal|TestFreshSessionLoadClient)'
+  -count=1 -timeout=5m`: PASS, 39.469 s; all terminal contracts, Node lifecycle
+  contracts, real Chromium cards/tabs, zero page errors, and shared session-load
+  contracts. Full output: `/tmp/ws-terminal-final-affected-race.log`.
+- `node frontend/build.mjs --install`: six bundles built, 51 ms; full output
+  `/tmp/ws-terminal-final-build.log`. Generated assets remain ignored.
+- `WS_TERMINAL_MEASURE=after go test -race ./internal/wsdashboard
+  -run 'TestTerminal(Real|Lifecycle)' -count=1 -v`: PASS, 14.696 s;
+  `/tmp/ws-terminal-focused-final-race.log`. Includes all-viewer output/exit,
+  no viewers, lost last viewer, last pending viewer leaving after exit,
+  restart-running then exit, late replay, explicit-close races, and an
+  already-exited real legacy holder. PID disappearance AND directory deletion
+  observed in 243–335 ms, asserted within five seconds. Existing replay/gap
+  and running-shell reconnect checks also pass in the final terminal suite.
+- Full `wsholder` package under `-race`: PASS, 26.393 s, from the combined
+  package command below.
+- `GOOS=windows GOARCH=amd64 go vet ./...`: exit 0, no output;
+  `/tmp/ws-terminal-final-windows-vet.log`.
+- `/opt/homebrew/bin/python3 -m unittest discover -s internal/wsholder/tests`:
+  73 tests, OK, 17.210 s, two live-Windows skips;
+  `/tmp/ws-terminal-final-python-summary.log`. Portable ConPTY coverage
+  verifies idempotent pseudoconsole close before final handle cleanup.
+- `python3 scripts/measure-terminal-lifecycle.py --output-dir
+  /tmp/ws-terminal-lifecycle-measure`: actual base/current Go overlays,
+  three samples each, both commands passed. Postcommit `--count 1
+  --output-dir /tmp/ws-terminal-lifecycle-postcommit` also passed and verifies
+  the committed measurement harness remains present. Exact commands, source
+  overlays, instrumented sites, metadata, and full logs are retained there.
+- Independent `code-review-lite` of the full implementation
+  `f7e020ff6..ec1b8feaf`: clean, zero Critical/Important findings.
+  Artifact: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e23500bf/review-paths/6398555a-01-findings.md`.
+  Subsequent tiny synchronization/initialization glue corrections passed the
+  final complete affected suite; lite allocation permits no re-review.
+- `git diff --check`: passed.
 
-Stop: non-convergence (second browser failure with the same xterm disposal root),
-requiring `blocked / next: retry` under the Worker Protocol. Do not claim the
-phase complete. Retry should fix terminal disposal, then run the remaining
-real-holder restart/replay/PID-directory regressions and Python regressions,
-integrated package/race checks, `GOOS=windows go vet ./...`, lifecycle
-file-operation / latency measurements, and fresh lite review before Result
-and closure.
+Supporting macOS measurements (three-sample medians, not browser paint timing):
 
-Windows host `w5090` was offline as supplied by the lead. macOS evidence is
-supporting only; Windows heavy-AV behavior remains the baseline expectation.
-`fs_usage -w -f filesys -t 1 0` reported it requires root, so no OS file-op
-trace was obtained. No before/after or manager-lock contention measurements
-have been completed. The higher-tier retry can use scoped file-operation
-instrumentation with its limits stated explicitly.
+| Action | Scoped direct-os attempts before → after | Daemon-observed ms before → after |
+|---|---|---|
+| Exit | 0 → 2 (one ReadFile, one RemoveAll) | 10.957 → 10.782 |
+| Viewer detach | 0 → 0 | 11.048 → 10.295 |
+| Explicit close | 2 → 2 | 206.830 → 206.588 |
+| Restart/reattach | 5 → 5 (three ReadDir, two ReadFile) | 85.628 → 71.456 |
 
-omitted: real-holder restart/replay/legacy compatibility additions; Python
-regression additions/run; file-op and launch-contention measurements; full
-integrated package/race checks; Windows vet; independent lite review; Phase 1
-Result and closure. No linked approved visual reference required comparison.
+Before, the exited holder directory remained at the 361–362 ms observation;
+after, it disappeared in 215–234 ms. Natural real reap under race checking
+spent 241.857 ms in Stop; a create begun 10 ms after Stop entry took 298.731 ms,
+without injected delay. A separate deliberate 100 ms OnExit hold under real
+`opMu` caused approximately 101 ms of measured queue wait (isolated create
+57–59 ms versus concurrent 159–162 ms in the original non-race samples).
+These samples establish the inherited serialization cost, not a robust
+speedup claim. Counters count attempted direct `os.*` calls in
+`wsholder/*.go` and dashboard `terminal*.go`; they exclude Python I/O,
+file-handle methods, runtime/library I/O, and internal syscalls. This is scoped
+wrapper instrumentation, not an OS trace.
+
+unresolved:
+- The broad `go test -race ./internal/wsdashboard ./internal/wsholder -count=1
+  -timeout=15m` (browser opt-ins off) did not pass: it reported the eleven
+  names below and exhausted the aggregate dashboard deadline at 901.904 s.
+  The stalled-viewer test had run only two seconds when the package deadline
+  expired; its affected-suite run passes. Full log:
+  `/tmp/ws-terminal-integrated-go-race.log`.
+- Ten failures are in untouched attachment/frame/shell fixture paths. The lead
+  explicitly confirmed them as pre-existing on develop, independently checked
+  against `c4dbfdc98` in `261201-feat-ws-electron-055-cutover`.
+  Diff checks confirmed those fixtures and their frame/shell sources were not
+  changed here. The lead owns their ready-ticket follow-up at the merge point.
+  The original eleven names are:
+  `TestImageCapIsPerMessage`, `TestBoardFrameBands`,
+  `TestBoardFramesMountLazily`, `TestBoardFrameHeightsBatch`,
+  `TestBoardFramesMountPaced`, `TestBoardKeepsUnchangedEntryFrames`,
+  `TestSearchKeyFromDocFrame`, `TestMockupFrameMountUnmountReuseAndSearch`,
+  `TestRailKeyFromDocFrame`, `TestShellPostLayout`, and
+  `TestFreshSessionLoadClient` (terminal initialization contract fixed here;
+  final affected suite passes).
+- A Go-only baseline overlay comparator had already completed when the lead
+  directed no additional comparisons. It reproduced the eleven names but
+  did not restore JavaScript inputs, so it is not used as evidence that the
+  terminal JavaScript regression was inherited.
+
+omitted:
+- Live Windows ConPTY/heavy-AV measurements: host `w5090` offline. Cross-vet,
+  Windows shell unit checks, and mocked ConPTY checks passed; macOS evidence
+  is supporting only.
+- OS file trace: macOS `fs_usage` requires root; explicitly scoped wrappers
+  used as authorized.
+- An initial full-dashboard run accidentally enabled 141 unrelated browser
+  test files and was intentionally stopped without a result. Final Chromium
+  verification covers all affected terminal tests.
+- No linked approved visual reference required comparison. No version bump,
+  root-worktree edit, merge, or push was performed.
