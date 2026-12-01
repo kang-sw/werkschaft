@@ -35,24 +35,16 @@ def parse_core_version(version: str) -> tuple[int, int, int]:
 
 
 def read_runtime_core(repo: Path) -> str:
-    versions: dict[str, str] = {}
-    for pkg in ("agents-plugin", "agents-plugin-wsflow"):
-        runtime_path = repo / pkg / "runtime.json"
-        data = json.loads(runtime_path.read_text(encoding="utf-8"))
-        plugin_version = str(data.get("plugin_version", "")).strip()
-        release_tag = str(data.get("release_tag", "")).strip()
-        parse_core_version(plugin_version)
-        if release_tag != f"v{plugin_version}":
-            raise ValueError(
-                f"{pkg}/runtime.json release_tag {release_tag!r} != v{plugin_version}"
-            )
-        versions[pkg] = plugin_version
-    if versions["agents-plugin"] != versions["agents-plugin-wsflow"]:
+    runtime_path = repo / "agents-plugin-wsflow" / "runtime.json"
+    data = json.loads(runtime_path.read_text(encoding="utf-8"))
+    plugin_version = str(data.get("plugin_version", "")).strip()
+    release_tag = str(data.get("release_tag", "")).strip()
+    parse_core_version(plugin_version)
+    if release_tag != f"v{plugin_version}":
         raise ValueError(
-            "runtime.json plugin_version mismatch: "
-            f"{versions['agents-plugin']} != {versions['agents-plugin-wsflow']}"
+            f"agents-plugin-wsflow/runtime.json release_tag {release_tag!r} != v{plugin_version}"
         )
-    return versions["agents-plugin"]
+    return plugin_version
 
 
 def next_patch_core(core: str) -> str:

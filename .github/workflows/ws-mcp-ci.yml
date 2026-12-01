@@ -19,7 +19,6 @@ on:
       - ".github/workflows/ws-mcp-ci.yml"
       - ".github/workflows/werkschaft-tauri-build.yml"
       - "agents-plugin-tool/**"
-      - "agents-plugin/**"
       - "agents-plugin-wsflow/**"
   workflow_call:
     inputs:
@@ -213,6 +212,11 @@ jobs:
 
       - name: Run lite tests
         run: bash scripts/ci-test-shard.sh lite all
+
+      - name: Test wsflow package and release version contracts
+        run: |
+          python -m unittest discover -s ../agents-plugin-wsflow/tests -v
+          python -m unittest discover -s scripts -p 'test_*version.py' -v
 
       - name: Race-check in-memory routing and serialization
         run: >-

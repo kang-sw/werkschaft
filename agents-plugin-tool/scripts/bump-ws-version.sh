@@ -82,12 +82,19 @@ def update_runtime(data) -> None:
             data[section][key] = contract_range
 
 
-update_json("agents-plugin/.codex-plugin/plugin.json", update_plugin_manifest)
-update_json("agents-plugin/.claude-plugin/plugin.json", update_plugin_manifest)
-update_json("agents-plugin/runtime.json", update_runtime)
 update_json("agents-plugin-wsflow/.codex-plugin/plugin.json", update_plugin_manifest)
 update_json("agents-plugin-wsflow/.claude-plugin/plugin.json", update_plugin_manifest)
 update_json("agents-plugin-wsflow/runtime.json", update_runtime)
+
+# Temporary dual-tree guard support until the legacy source tree is retired.
+# The retained wsflow metadata above is the release authority.
+for path, mutator in (
+    ("agents-plugin/.codex-plugin/plugin.json", update_plugin_manifest),
+    ("agents-plugin/.claude-plugin/plugin.json", update_plugin_manifest),
+    ("agents-plugin/runtime.json", update_runtime),
+):
+    if rel(path).is_file():
+        update_json(path, mutator)
 
 
 main_go = read_text("agents-plugin-tool/cmd/ws-mcp/main.go")
@@ -131,7 +138,7 @@ ws_mcp_ref = re.sub(
 )
 write_text("ai-docs/manuals/ws-mcp.md", ws_mcp_ref)
 
-print(f"ws version set to {version}")
+print(f"wsflow version set to {version}")
 print(f"release tag: {release_tag}")
 print(f"dev version: {dev_version}")
 print(f"runtime range: {contract_range}")
