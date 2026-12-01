@@ -112,8 +112,11 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	readPageOK(t, src, reg)
 	first := readPageOK(t, src, reg)
 	before, topics := boardRenders(src), topicRenderCounts(src)
-	if !reflect.DeepEqual(first.BoardAgents, []string{"child"}) || !strings.Contains(string(first.Board.Board), `href="/s/child"`) {
-		t.Fatalf("badge or relation dependency absent: %v", first.BoardAgents)
+	if !reflect.DeepEqual(first.BoardAgents, []string{"child"}) {
+		t.Fatalf("relation dependency absent: %v", first.BoardAgents)
+	}
+	if strings.Contains(string(first.Board.Board), `class="wb-agent"`) || strings.Contains(string(first.Board.Board), `href="/s/child"`) {
+		t.Fatalf("topic card markup rendered omitted agent badge")
 	}
 	snap.Agents[0].OutputTps++
 	snap.Agents[1].Status = "failed"
@@ -123,8 +126,11 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	}
 	snap.Agents[0].Status, snap.Agents[0].Holding, snap.Agents[0].Alive = "done", true, true
 	changed := readPageOK(t, src, reg)
-	if changed.BoardAgentStamp == first.BoardAgentStamp || !strings.Contains(string(changed.Board.Board), ">idle</span>") || boardRenders(src) != before+1 {
+	if changed.BoardAgentStamp == first.BoardAgentStamp || boardRenders(src) != before+1 {
 		t.Fatal("related status did not refresh board")
+	}
+	if strings.Contains(string(changed.Board.Board), `class="wb-agent"`) || strings.Contains(string(changed.Board.Board), `href="/s/child"`) {
+		t.Fatalf("topic card markup rendered omitted agent badge after status update")
 	}
 	after := topicRenderCounts(src)
 	if after["alpha"] != topics["alpha"]+1 || after["beta"] != topics["beta"] {
@@ -132,8 +138,8 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	}
 	host.records["child"] = wsagent.Record{ClosedAt: "closed", Tier: "large"}
 	closed := readPageOK(t, src, reg)
-	if !strings.Contains(string(closed.Board.Board), `data-agent-status="closed"`) || len(closed.BoardAgents) != 1 {
-		t.Fatal("closed relation not retained")
+	if len(closed.BoardAgents) != 1 || closed.BoardAgentStamp == changed.BoardAgentStamp || strings.Contains(string(closed.Board.Board), `class="wb-agent"`) {
+		t.Fatal("closed relation data not retained or rendered omitted badge")
 	}
 	update("remove")
 	removed := readPageOK(t, src, reg)

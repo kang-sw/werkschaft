@@ -114,6 +114,41 @@ func TestAgentBadgeProjectionAndClosedRetention(t *testing.T) {
 	}
 }
 
+func TestTopicCardMarkupOmitsAgentBadgesWhileRetainingViewData(t *testing.T) {
+	s := &State{}
+	if _, p := Apply(s, relateXML("work", `agent="id:child" role="builder"`), relateEnv()); len(p) > 0 {
+		t.Fatal(p)
+	}
+	b := AgentBadge{Status: "running", Label: "Builder", Model: "model-1", Tier: "small", Holding: false, Alive: true}
+	view := BuildView(s, ViewInput{Layout: LayoutFull, ReplyID: "owner", Agents: relationBadgeResolver{b, true}})
+	if len(view.Topics) != 1 || len(view.Topics[0].Agents) != 1 || view.Topics[0].Agents[0].ReplyID != "child" || view.Topics[0].Agents[0].Role != "builder" {
+		t.Fatalf("view model lost agent relation data: %+v", view.Topics)
+	}
+	regions, err := RenderRegions(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := string(regions.Board)
+	if !strings.Contains(board, `<span class="tname" title="work">work</span>`) || !strings.Contains(board, "Related agent id:child (builder): add.") {
+		t.Fatalf("topic header or system log missing from board:\n%s", board)
+	}
+	for _, forbidden := range []string{`class="wb-agent"`, `data-agent-status=`, `href="/s/child"`} {
+		if strings.Contains(board, forbidden) {
+			t.Fatalf("board markup unexpectedly rendered %s:\n%s", forbidden, board)
+		}
+	}
+	frags, err := RenderTopicFragments(view, []string{"work"})
+	if err != nil || len(frags) != 1 {
+		t.Fatalf("RenderTopicFragments: %v (%d)", err, len(frags))
+	}
+	frag := string(frags[0].HTML)
+	for _, forbidden := range []string{`class="wb-agent"`, `data-agent-status=`, `href="/s/child"`} {
+		if strings.Contains(frag, forbidden) {
+			t.Fatalf("topic fragment unexpectedly rendered %s:\n%s", forbidden, frag)
+		}
+	}
+}
+
 func TestAgentLifecycleIndexRecoveryDedupAndIO(t *testing.T) {
 	s := &State{}
 	for _, topic := range []string{"a", "b", "closed"} {
