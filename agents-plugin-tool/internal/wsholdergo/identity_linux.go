@@ -21,6 +21,9 @@ func queryProcessIdentity(pid int) (processIdentity, error) {
 	if len(f) <= 19 {
 		return processIdentity{}, errors.New("short process identity")
 	}
+	if f[0] == "Z" || f[0] == "X" {
+		return processIdentity{}, os.ErrNotExist
+	}
 	ticks, err := strconv.ParseUint(f[19], 10, 64)
 	if err != nil {
 		return processIdentity{}, err

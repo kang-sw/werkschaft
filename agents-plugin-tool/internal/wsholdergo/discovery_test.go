@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func TestDiscoveryPreservesFutureAndMalformedRecords(t *testing.T) {
 	future := r
 	future.Schema = 99
 	protocol := r
-	protocol.ProtocolVersion = 99
+	protocol.ProtocolVersion = 2
 	unknownField, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +137,9 @@ func TestDiscoveryPreservesFutureAndMalformedRecords(t *testing.T) {
 	for _, entry := range entries {
 		if entry.Name == r.Generation()+".json" && !entry.Supported {
 			t.Fatal("unknown optional field broke v1 adapter")
+		}
+		if entry.Name != r.Generation()+".json" && (entry.Supported || entry.Authenticated) {
+			t.Fatal("unsupported record acquired adapter or authentication authority")
 		}
 	}
 }
@@ -303,5 +307,85 @@ func TestOwnerWaitReleasesStartupForRetirement(t *testing.T) {
 	wstestutil.WaitSignal(t, "cancelled ensure returned", ensureDone)
 	if ensureErr == nil {
 		t.Fatal("cancelled owner wait succeeded")
+	}
+}
+
+func TestCleanupFailureRetainsRecordAndRetries(t *testing.T) {
+	root := t.TempDir()
+	var fail atomic.Bool
+	fail.Store(true)
+	r, ended := serveDiscoveryFixture(t, root, Hooks{Cleanup: func(context.Context, Endpoint) error {
+		if fail.Load() {
+			return errors.New("injected retirement failure")
+		}
+		return nil
+	}})
+	c, err := Attach(testContext(t), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, err = c.Shutdown(testContext(t), ShutdownOptions{})
+	var typed *Error
+	if !errors.As(err, &typed) || typed.Code != "cleanup_failed" {
+		t.Fatalf("cleanup=%v", err)
+	}
+	path := filepath.Join(root, "holders-go", r.Generation()+".json")
+	if _, err = os.Stat(path); err != nil {
+		t.Fatal("failed retirement removed record")
+	}
+	fail.Store(false)
+	result, err := c.Shutdown(testContext(t), ShutdownOptions{})
+	if err != nil || !result.ShuttingDown {
+		t.Fatalf("retry=%+v %v", result, err)
+	}
+	wstestutil.WaitSignal(t, "retry releases owner", ended)
+}
+func TestBootstrapPublicationWinsEOF(t *testing.T) {
+	root := t.TempDir()
+	controlR, controlW := io.Pipe()
+	readyR, readyW := io.Pipe()
+	renaming, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exe, _ := os.Executable()
+	ended := make(chan struct{})
+	var serveErr error
+	go func() {
+		serveErr = ServeCoreHolder(ctx, ServeOptions{CacheDir: root, Executable: ExecutableIdentity{Path: exe, Hash: strings.Repeat("3", 64)}, Bootstrap: &Bootstrap{Control: controlR, Ready: readyW}, Observe: func(op FileOperation) {
+			if op.Operation == "rename" {
+				close(renaming)
+				<-release
+			}
+		}})
+		close(ended)
+	}()
+	var c *Client
+	t.Cleanup(func() {
+		once.Do(func() { close(release) })
+		controlW.Close()
+		readyR.Close()
+		if c != nil {
+			c.Shutdown(context.Background(), ShutdownOptions{})
+			c.Close()
+		}
+		cancel()
+		wstestutil.WaitSignal(t, "publication/EOF fixture joined", ended)
+		if serveErr != nil {
+			t.Error(serveErr)
+		}
+	})
+	wstestutil.WaitSignal(t, "publication mutex owns rename boundary", renaming)
+	controlW.Close()
+	once.Do(func() { close(release) })
+	var r Record
+	if err := json.NewDecoder(readyR).Decode(&r); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	c, err = Attach(testContext(t), r)
+	if err != nil {
+		t.Fatalf("bootstrap EOF canceled published service: %v", err)
 	}
 }

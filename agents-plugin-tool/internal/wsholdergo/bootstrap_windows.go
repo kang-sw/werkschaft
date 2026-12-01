@@ -1,11 +1,35 @@
 package wsholdergo
 
 import (
+	"errors"
 	"golang.org/x/sys/windows"
 	"os/exec"
 	"syscall"
+	"unsafe"
 )
 
-func configureServiceCommand(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW | windows.CREATE_BREAKAWAY_FROM_JOB, HideWindow: true}
+var serviceKernel = windows.NewLazySystemDLL("kernel32.dll")
+
+func PrepareServiceProcess() error {
+	return checkWindowsServiceOwnership(func() (bool, error) {
+		var inJob int32
+		r, _, err := serviceKernel.NewProc("IsProcessInJob").Call(uintptr(windows.CurrentProcess()), 0, uintptr(unsafe.Pointer(&inJob)))
+		if r == 0 {
+			return false, err
+		}
+		return inJob != 0, nil
+	}, func() error {
+		r, _, err := serviceKernel.NewProc("FreeConsole").Call()
+		if r != 0 || errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+			return nil
+		}
+		return err
+	})
+}
+
+func startServiceCommand(cmd *exec.Cmd) error {
+	return startWindowsServiceWith(func(flags uint32) error {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
+		return cmd.Start()
+	})
 }

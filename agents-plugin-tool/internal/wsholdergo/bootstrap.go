@@ -48,10 +48,9 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	cmd := exec.Command(o.Executable.Path, args...)
 	cmd.Stdin = controlRead
 	cmd.Stdout = readyWrite
-	cmd.Env = append(os.Environ(), bootstrapEnvironment+"=stdio-v1")
-	configureServiceCommand(cmd)
+	cmd.Env = append(os.Environ(), bootstrapEnvironment+"=stdio-v1", bootstrapExpectedHash+"="+o.Executable.Hash)
 	o.Observe.emit("process", "start_service")
-	if err = startBootstrapTransaction(cmd.Start, closeChild, closeAll); err != nil {
+	if err = startBootstrapTransaction(func() error { return startServiceCommand(cmd) }, closeChild, closeAll); err != nil {
 		return Record{}, err
 	}
 	// Exactly one waiter owns this process, including every startup failure.
@@ -93,4 +92,20 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 
 // Kept separate from grace defaults: helper tests can assert a single strict
 // native start without relying on a Windows host or inheritable real handles.
-func strictServiceStart(start func(uint32) error, flags uint32) error { return start(flags) }
+// CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB.
+// Shared with the native adapter so portable failure tests exercise its exact
+// single strict attempt rather than a restart-unsafe fallback.
+const windowsServiceFlags uint32 = 0x09000200
+
+func startWindowsServiceWith(start func(uint32) error) error { return start(windowsServiceFlags) }
+
+func checkWindowsServiceOwnership(inJob func() (bool, error), detachConsole func() error) error {
+	owned, err := inJob()
+	if err != nil {
+		return err
+	}
+	if owned {
+		return refusal("startup_ownership", "holder cannot publish while retained in a containing Windows Job")
+	}
+	return detachConsole()
+}

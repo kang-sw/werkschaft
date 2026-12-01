@@ -222,16 +222,16 @@ func TestPrivateBootstrapTransactionUnwind(t *testing.T) {
 		var childCloses, allCloses, starts int
 		injected := errors.New("breakaway denied")
 		err := startBootstrapTransaction(func() error {
-			return strictServiceStart(func(flags uint32) error {
+			return startWindowsServiceWith(func(flags uint32) error {
 				starts++
-				if flags != 0x01000200 {
+				if flags != 0x09000200 {
 					t.Fatal("flags lost")
 				}
 				if fail {
 					return injected
 				}
 				return nil
-			}, 0x01000200)
+			})
 		}, func() { childCloses++ }, func() { allCloses++ })
 		if starts != 1 || childCloses != 1 || (fail && allCloses != 1) || (!fail && allCloses != 0) {
 			t.Fatalf("unwind starts=%d child=%d all=%d", starts, childCloses, allCloses)
@@ -239,5 +239,35 @@ func TestPrivateBootstrapTransactionUnwind(t *testing.T) {
 		if fail && !errors.Is(err, injected) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestWindowsDirectServiceOwnershipCheck(t *testing.T) {
+	for _, scenario := range []string{"safe", "containing-job", "query-error", "detach-error"} {
+		t.Run(scenario, func(t *testing.T) {
+			calls := 0
+			injected := errors.New("native ownership failure")
+			err := checkWindowsServiceOwnership(func() (bool, error) {
+				if scenario == "query-error" {
+					return false, injected
+				}
+				return scenario == "containing-job", nil
+			}, func() error {
+				calls++
+				if scenario == "detach-error" {
+					return injected
+				}
+				return nil
+			})
+			if scenario == "safe" && (err != nil || calls != 1) {
+				t.Fatal("safe service failed")
+			}
+			if scenario != "safe" && err == nil {
+				t.Fatal("unsafe startup succeeded")
+			}
+			if (scenario == "containing-job" || scenario == "query-error") && calls != 0 {
+				t.Fatal("continued startup after ownership refusal")
+			}
+		})
 	}
 }

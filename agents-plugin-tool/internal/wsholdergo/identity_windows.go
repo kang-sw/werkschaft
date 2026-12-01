@@ -20,5 +20,8 @@ func queryProcessIdentity(pid int) (processIdentity, error) {
 	if err = windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err != nil {
 		return processIdentity{}, err
 	}
+	if exit.HighDateTime != 0 || exit.LowDateTime != 0 {
+		return processIdentity{}, os.ErrNotExist
+	}
 	return processIdentity{started: time.Unix(0, creation.Nanoseconds()).UTC()}, nil
 }

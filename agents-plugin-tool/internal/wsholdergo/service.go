@@ -16,26 +16,28 @@ import (
 
 const DefaultStartupTimeout = 20 * time.Second
 const bootstrapEnvironment = "WS_HOLDER_GO_BOOTSTRAP"
+const bootstrapExpectedHash = "WS_HOLDER_GO_EXPECTED_HASH"
 
 // Bootstrap uses private inherited pipes, never a token in argv or diagnostic
 // stdout. The launcher keeps Control open until readiness/authentication. EOF
 // before publication aborts startup; EOF after publication has no lifetime role.
 type Bootstrap struct {
-	Control io.ReadCloser
-	Ready   io.WriteCloser
+	Control      io.ReadCloser
+	Ready        io.WriteCloser
+	ExpectedHash string
 }
 
 func BootstrapFromEnvironment() *Bootstrap {
 	if os.Getenv(bootstrapEnvironment) != "stdio-v1" {
 		return nil
 	}
-	return &Bootstrap{Control: os.Stdin, Ready: os.Stdout}
+	return &Bootstrap{Control: os.Stdin, Ready: os.Stdout, ExpectedHash: os.Getenv(bootstrapExpectedHash)}
 }
 func ScrubServiceEnvironment() {
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(key)
-		if strings.HasPrefix(upper, "WS_") && (strings.HasPrefix(upper, "WS_MCP_") || strings.HasPrefix(upper, "WS_DAEMON_") || strings.Contains(upper, "ENDPOINT") || strings.Contains(upper, "BOOTSTRAP") || strings.HasSuffix(upper, "_TOKEN")) {
+		if strings.HasPrefix(upper, "WS_") && (strings.HasPrefix(upper, "WS_MCP_") || strings.HasPrefix(upper, "WS_DAEMON_") || strings.Contains(upper, "ENDPOINT") || strings.Contains(upper, "BOOTSTRAP") || strings.HasSuffix(upper, "_TOKEN") || key == bootstrapExpectedHash) {
 			os.Unsetenv(key)
 		}
 	}
@@ -102,7 +104,8 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 	}
 	gen := o.Executable.Generation()
 	var start *heldLock
-	if o.Bootstrap == nil {
+	replacement := o.Bootstrap != nil && o.Bootstrap.ExpectedHash != "" && o.Bootstrap.ExpectedHash != o.Executable.Hash
+	if o.Bootstrap == nil || replacement {
 		start, err = acquireLock(startup, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
 		if err != nil {
 			return err
@@ -112,6 +115,20 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 				start.Close()
 			}
 		}()
+	}
+	if replacement {
+		// The launcher holds the old generation's startup lock. We hold the
+		// actual one here; a concurrent newer launcher may already have won.
+		if existing, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe); readErr == nil {
+			if client, authErr := Attach(startup, existing); authErr == nil {
+				client.Close()
+				publication.Lock()
+				published = true
+				publication.Unlock()
+				_ = json.NewEncoder(o.Bootstrap.Ready).Encode(existing)
+				return nil
+			}
+		}
 	}
 	owner, err := acquireLock(startup, filepath.Join(dir, gen+".owner.lock"), false, o.Observe)
 	if err != nil {

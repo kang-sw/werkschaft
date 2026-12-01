@@ -150,6 +150,7 @@ func discoveryDir(root string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		root = filepath.Join(root, "dashboard")
 	}
 	if !filepath.IsAbs(root) {
 		return "", bad("cache directory must be absolute")

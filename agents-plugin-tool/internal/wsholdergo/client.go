@@ -70,8 +70,11 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 	if err = readFrame(r, &h); err != nil {
 		return nil, err
 	}
-	if h.Hello != "ws-holder-go" || h.ProtocolVersion != ProtocolVersion || h.ID != e.ID || h.BinaryHash != e.BinaryHash || h.Kind != e.Kind {
+	if h.Hello != "ws-holder-go" || h.ProtocolVersion != ProtocolVersion || h.ID != e.ID || h.Kind != e.Kind || !validHex(h.BinaryHash, 64) {
 		return nil, refusal("identity", "holder hello does not match endpoint")
+	}
+	if h.BinaryHash != e.BinaryHash {
+		return nil, binaryReplacementError(e.BinaryHash, h.BinaryHash)
 	}
 	b, _ := encodeFrame(request{Op: "auth", RequestID: 1, Authorization: "Bearer " + e.Token, ProtocolVersion: ProtocolVersion})
 	if err = writeFull(conn, b); err != nil {

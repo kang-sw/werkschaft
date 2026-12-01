@@ -15,6 +15,9 @@ type ErrBinaryReplaced struct{ ExpectedHash, ObservedHash, ExpectedGeneration, O
 func (e *ErrBinaryReplaced) Error() string {
 	return fmt.Sprintf("holder binary replaced: expected %s, observed %s", e.ExpectedGeneration, e.ObservedGeneration)
 }
+func binaryReplacementError(expected, observed string) *ErrBinaryReplaced {
+	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).Generation(), ObservedGeneration: (ExecutableIdentity{Hash: observed}).Generation()}
+}
 
 type ErrHolderDraining struct {
 	HolderID          string
@@ -117,6 +120,10 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 			return nil, false, err
 		}
 		var wire *Error
+		var replaced *ErrBinaryReplaced
+		if errors.As(err, &replaced) {
+			return nil, false, err
+		}
 		if errors.As(err, &wire) {
 			return nil, false, err
 		} // Authentication/identity uncertainty is never stale proof.
@@ -151,7 +158,12 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 		return nil, false, err
 	}
 	if ready.BinaryHash != o.Executable.Hash {
-		return nil, false, &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: ready.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: ready.Generation()}
+		replaced := &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: ready.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: ready.Generation()}
+		observed, authErr := Attach(ctx, ready)
+		if observed != nil {
+			observed.Close()
+		}
+		return nil, false, errors.Join(replaced, authErr)
 	}
 	c, err := Attach(ctx, ready)
 	if err == nil {
