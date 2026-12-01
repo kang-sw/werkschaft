@@ -307,6 +307,7 @@ type Daemon struct {
 	extensions    ExtensionStore
 	extFetch      extensionFetcher
 	extSources    extensionSourceCache
+	extPanels     extensionPanelStore
 	extCache      *wsext.CacheStore
 	extCacheErr   string
 	extBlobs      *wsext.BlobStore

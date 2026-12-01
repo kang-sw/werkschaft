@@ -687,6 +687,9 @@ var wsSettingsChoiceLabels = {
   }
 
   function renderContent() {
+    if (activeSection !== "extensions" && extensionsPanel && typeof extensionsPanel.teardownPanels === "function") {
+      extensionsPanel.teardownPanels();
+    }
     if (activeSection === "account") {
       if (!account.panel.isConnected) {
         preferenceEditor = null;
@@ -710,8 +713,8 @@ var wsSettingsChoiceLabels = {
         preferenceEditor = null;
         content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
           el("p", "", tr(sectionNotes.extensions))), extensionsPanel.element);
+        extensionsPanel.refresh();
       }
-      extensionsPanel.refresh();
       return;
     }
     preferenceEditor = null;
@@ -853,6 +856,11 @@ var wsSettingsChoiceLabels = {
     renderHeader();
     renderSections();
     renderContent();
+    if (extensionsPanel && typeof extensionsPanel.destroy === "function") {
+      window.addEventListener("pagehide", function () {
+        extensionsPanel.destroy();
+      });
+    }
     if (account) {
       account.refreshStatus();
       window.parent.document.addEventListener("ws-openai-consent", account.refreshStatus);

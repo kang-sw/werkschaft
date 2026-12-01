@@ -22,6 +22,10 @@ const (
 	extensionCommandMaxArgs    = 64
 	extensionCommandArgMax     = 2048
 	extensionConfigFieldMax    = 64
+	extensionUIPanelMax        = 8
+	extensionUIPanelHeightMin  = 120
+	extensionUIPanelHeightMax  = 800
+	extensionUIPanelDefaultH   = 260
 )
 
 var (
@@ -70,6 +74,17 @@ type ExtensionConfigSchema struct {
 	Fields []ExtensionConfigField `json:"fields"`
 }
 
+// ExtensionUIPanel describes an optional non-secret sandboxed iframe UI panel
+// declared in ws-extension.json.
+type ExtensionUIPanel struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Entry       string `json:"entry"`
+	Description string `json:"description,omitempty"`
+	Slot        string `json:"slot,omitempty"`
+	Height      int    `json:"height,omitempty"`
+}
+
 // ExtensionManifest is the validated ws-extension.json manifest.
 // Note: the manifest has NO consent or installer-policy fields; any such field
 // in raw JSON is ignored.
@@ -88,6 +103,7 @@ type ExtensionManifest struct {
 	ConfigSchema   *ExtensionConfigSchema `json:"config_schema,omitempty"`
 	MinHostVersion string                 `json:"min_host_version,omitempty"`
 	WebhookIngress bool                   `json:"webhook_ingress,omitempty"`
+	UIPanels       []ExtensionUIPanel     `json:"ui_panels,omitempty"`
 }
 
 func validExtensionSemVer(v string) bool {
@@ -261,6 +277,7 @@ func validateExtensionManifest(raw []byte, expectedID string, tree *extensionFil
 		return m, err
 	}
 	var configSchemaObj companionObject
+	var rawUIPanels []json.RawMessage
 	if err := obj.fields(map[string]any{
 		"id":               &m.ID,
 		"name":             &m.Name,
@@ -276,6 +293,7 @@ func validateExtensionManifest(raw []byte, expectedID string, tree *extensionFil
 		"config_schema":    &configSchemaObj,
 		"min_host_version": &m.MinHostVersion,
 		"webhook_ingress":  &m.WebhookIngress,
+		"ui_panels":        &rawUIPanels,
 	}); err != nil {
 		return m, err
 	}
@@ -339,6 +357,13 @@ func validateExtensionManifest(raw []byte, expectedID string, tree *extensionFil
 			return m, fmt.Errorf("config_schema: %w", err)
 		}
 		m.ConfigSchema = cs
+	}
+	if _, present := obj["ui_panels"]; present {
+		panels, err := parseExtensionUIPanels(rawUIPanels, tree)
+		if err != nil {
+			return m, fmt.Errorf("ui_panels: %w", err)
+		}
+		m.UIPanels = panels
 	}
 	return m, nil
 }
@@ -487,4 +512,97 @@ func parseExtensionConfigSchema(obj companionObject) (*ExtensionConfigSchema, er
 		cs.Fields = append(cs.Fields, f)
 	}
 	return cs, nil
+}
+
+func validExtensionPanelID(id string) error {
+	if !companionPackID.MatchString(id) {
+		return errors.New("panel id must be 1-64 lowercase letters, digits, - or _")
+	}
+	if companionReservedName(id) {
+		return errors.New("panel id is a reserved device name")
+	}
+	return nil
+}
+
+func parseExtensionUIPanels(rawPanels []json.RawMessage, tree *extensionFileTree) ([]ExtensionUIPanel, error) {
+	if len(rawPanels) > extensionUIPanelMax {
+		return nil, fmt.Errorf("at most %d ui_panels are allowed", extensionUIPanelMax)
+	}
+	if len(rawPanels) == 0 {
+		return nil, nil
+	}
+	panels := make([]ExtensionUIPanel, 0, len(rawPanels))
+	seen := make(map[string]struct{}, len(rawPanels))
+	for i, raw := range rawPanels {
+		pobj, err := parseCompanionObject(raw)
+		if err != nil {
+			return nil, fmt.Errorf("ui_panels[%d]: %w", i, err)
+		}
+		var p ExtensionUIPanel
+		if err := pobj.fields(map[string]any{
+			"id":          &p.ID,
+			"title":       &p.Title,
+			"entry":       &p.Entry,
+			"description": &p.Description,
+			"slot":        &p.Slot,
+			"height":      &p.Height,
+		}); err != nil {
+			return nil, fmt.Errorf("ui_panels[%d]: %w", i, err)
+		}
+		if err := validExtensionPanelID(p.ID); err != nil {
+			return nil, fmt.Errorf("ui_panels[%d]: %w", i, err)
+		}
+		if _, dup := seen[p.ID]; dup {
+			return nil, fmt.Errorf("ui_panels[%d]: duplicate panel id %q", i, p.ID)
+		}
+		seen[p.ID] = struct{}{}
+		if err := companionText("title", p.Title, 64, true); err != nil {
+			return nil, fmt.Errorf("ui_panels[%d]: %w", i, err)
+		}
+		if err := companionText("description", p.Description, 280, false); err != nil {
+			return nil, fmt.Errorf("ui_panels[%d]: %w", i, err)
+		}
+		if p.Slot == "" {
+			p.Slot = "settings"
+		} else if p.Slot != "settings" {
+			return nil, fmt.Errorf("ui_panels[%d]: unsupported slot %q (must be \"settings\")", i, p.Slot)
+		}
+		if p.Height != 0 && (p.Height < extensionUIPanelHeightMin || p.Height > extensionUIPanelHeightMax) {
+			return nil, fmt.Errorf("ui_panels[%d]: height must be between %d and %d", i, extensionUIPanelHeightMin, extensionUIPanelHeightMax)
+		}
+		if err := validateExtensionUIPanelEntry(p.Entry, tree); err != nil {
+			return nil, fmt.Errorf("ui_panels[%d]: %w", i, err)
+		}
+		panels = append(panels, p)
+	}
+	return panels, nil
+}
+
+func validateExtensionUIPanelEntry(entry string, tree *extensionFileTree) error {
+	if strings.TrimSpace(entry) == "" {
+		return errors.New("entry is required")
+	}
+	if len(entry) > companionArchivePathMax || strings.ContainsAny(entry, "\\\x00") || companionRelativePath(entry) != nil || entry == "." {
+		return errors.New("entry must be a clean relative HTML file path inside the extension")
+	}
+	for _, seg := range strings.Split(entry, "/") {
+		if strings.HasPrefix(seg, ".") || companionReservedName(seg) || strings.HasSuffix(seg, " ") || strings.HasSuffix(seg, ".") {
+			return errors.New("entry contains a disallowed path segment")
+		}
+		for _, r := range seg {
+			if unicode.IsControl(r) || unicode.IsSpace(r) || strings.ContainsRune(";,?*#'\"", r) {
+				return errors.New("entry contains a disallowed character")
+			}
+		}
+	}
+	lower := strings.ToLower(entry)
+	if !strings.HasSuffix(lower, ".html") && !strings.HasSuffix(lower, ".htm") {
+		return errors.New("entry must be an .html or .htm file")
+	}
+	if tree != nil {
+		if _, ok := tree.files[entry]; !ok {
+			return fmt.Errorf("entry %q does not exist in extension tree", entry)
+		}
+	}
+	return nil
 }

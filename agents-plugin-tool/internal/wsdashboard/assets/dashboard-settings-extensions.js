@@ -1,8 +1,19 @@
 /* Settings -> Extensions: marketplace sources, trust-consent installation,
  * lifecycle & run_mode controls, declarative config_schema forms with masked
- * wscred secrets, webhook/OAuth loopback ingress, and multi-step re-auth. */
+ * wscred secrets, webhook/OAuth loopback ingress, multi-step re-auth, and
+ * optional non-secret sandboxed iframe UI panels. */
 (function () {
   "use strict";
+
+  var PANEL_HEIGHT_MIN = 120;
+  var PANEL_HEIGHT_MAX = 800;
+  var PANEL_HEIGHT_DEFAULT = 260;
+
+  function clampPanelHeight(v) {
+    var n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return PANEL_HEIGHT_DEFAULT;
+    return Math.max(PANEL_HEIGHT_MIN, Math.min(PANEL_HEIGHT_MAX, Math.round(n)));
+  }
 
   function create(ctx) {
     var el = ctx.el;
@@ -25,7 +36,12 @@
       tokenEditors: new Set(), // sourceURL with open PAT editor
       pendingConsent: null, // {source, item}
       revealedWebhooks: new Map(), // pluginID -> {secret, webhook_url}
-      confirmUninstall: new Set() // pluginID -> 2-step confirm arm
+      confirmUninstall: new Set(), // pluginID -> 2-step confirm arm
+      activePanels: new Map(), // "pluginID:panelID" -> {pluginID, panelID, cap, channel, iframe, wrap, toggleBtn, readyTimer, height}
+      panelEpoch: 0,
+      messageBound: false,
+      destroyed: false,
+      noticeNode: null
     };
 
     async function api(path, body) {
@@ -53,6 +69,413 @@
     function setNotice(kind, text) {
       state.noticeKind = kind || "";
       state.notice = text || "";
+    }
+
+    function updateNoticeInPlace(kind, text) {
+      setNotice(kind, text);
+      if (!state.noticeNode) return;
+      if (!state.notice) {
+        state.noticeNode.hidden = true;
+        state.noticeNode.textContent = "";
+        return;
+      }
+      state.noticeNode.hidden = false;
+      state.noticeNode.className = "ext-banner " + (state.noticeKind || "");
+      state.noticeNode.setAttribute("role", state.noticeKind === "err" ? "alert" : "status");
+      state.noticeNode.textContent = state.notice;
+    }
+
+    function panelKey(pluginID, panelID) {
+      return pluginID + ":" + panelID;
+    }
+
+    function findOverviewItem(pluginID) {
+      var list = (state.overview && state.overview.extensions) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === pluginID) return list[i];
+      }
+      return null;
+    }
+
+    function nonSecretConfigOf(item) {
+      var out = {};
+      if (!item || !item.manifest || !item.manifest.config_schema || !Array.isArray(item.manifest.config_schema.fields)) {
+        return out;
+      }
+      var cur = (item.state && item.state.config) || {};
+      item.manifest.config_schema.fields.forEach(function (f) {
+        if (f.type === "secret" || f.type === "multiline_secret") return;
+        if (Object.prototype.hasOwnProperty.call(cur, f.key)) {
+          out[f.key] = cur[f.key];
+        }
+      });
+      return out;
+    }
+
+    function buildNonSecretPanelContext(item, panelID) {
+      var manifest = (item && item.manifest) || {};
+      var st = (item && item.state) || {};
+      var rt = (item && item.runtime) || {};
+      var docEl = typeof document !== "undefined" && document.documentElement;
+      return {
+        plugin_id: item ? item.id : "",
+        panel_id: panelID,
+        name: manifest.name || (item ? item.id : ""),
+        version: manifest.version || "",
+        enabled: !!st.enabled,
+        effective_run_mode: st.effective_run_mode || "background",
+        theme: (docEl && docEl.getAttribute && docEl.getAttribute("data-theme")) || "",
+        lang: (docEl && docEl.getAttribute && docEl.getAttribute("lang")) || "",
+        config: nonSecretConfigOf(item),
+        runtime: {
+          running: !!rt.running,
+          status: rt.status || "",
+          message: rt.message || "",
+          retry_after_ms: Number(rt.retry_after_ms) || 0,
+          capabilities: Array.isArray(rt.capabilities) ? rt.capabilities.slice() : [],
+          limits: rt.limits ? Object.assign({}, rt.limits) : null
+        }
+      };
+    }
+
+    function bindMessageListener() {
+      if (state.messageBound || state.destroyed) return;
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("message", onPanelMessage);
+        state.messageBound = true;
+      }
+    }
+
+    function unbindMessageListener() {
+      if (!state.messageBound) return;
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("message", onPanelMessage);
+      }
+      state.messageBound = false;
+    }
+
+    function revokePanelCapBestEffort(pluginID, panelID, cap) {
+      if (!cap) return;
+      var url = "/api/extensions/" + encodeURIComponent(pluginID) + "/panels/" + encodeURIComponent(panelID) + "/revoke";
+      fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        keepalive: true,
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({cap: cap})
+      }).catch(function () {});
+    }
+
+    function teardownPanel(key, opts) {
+      var entry = state.activePanels.get(key);
+      if (!entry) return;
+      state.activePanels.delete(key);
+      if (entry.readyTimer !== null && entry.readyTimer !== undefined) {
+        clearTimeout(entry.readyTimer);
+        entry.readyTimer = null;
+      }
+      if (entry.iframe) {
+        try { entry.iframe.src = "about:blank"; } catch (_e) { /* ignore */ }
+        if (typeof entry.iframe.remove === "function") entry.iframe.remove();
+        entry.iframe = null;
+      }
+      if (entry.wrap) {
+        if (typeof entry.wrap.replaceChildren === "function") entry.wrap.replaceChildren();
+        entry.wrap.hidden = true;
+      }
+      if (entry.toggleBtn) {
+        entry.toggleBtn.textContent = tr("js.settings.extensions.panels.open");
+        entry.toggleBtn.setAttribute("aria-expanded", "false");
+        entry.toggleBtn.disabled = false;
+      }
+      if (!(opts && opts.skipRevoke)) {
+        revokePanelCapBestEffort(entry.pluginID, entry.panelID, entry.cap);
+      }
+      if (state.activePanels.size === 0) {
+        unbindMessageListener();
+      }
+    }
+
+    function teardownExtensionPanels(pluginID, opts) {
+      var keys = [];
+      state.activePanels.forEach(function (entry, k) {
+        if (entry.pluginID === pluginID) keys.push(k);
+      });
+      keys.forEach(function (k) { teardownPanel(k, opts); });
+    }
+
+    function teardownPanels(opts) {
+      state.panelEpoch += 1;
+      var keys = Array.from(state.activePanels.keys());
+      keys.forEach(function (k) { teardownPanel(k, opts); });
+      unbindMessageListener();
+    }
+
+    function destroy() {
+      state.destroyed = true;
+      teardownPanels({skipRevoke: false});
+      state.listings.clear();
+      state.revealedWebhooks.clear();
+      state.busy.clear();
+      state.confirmUninstall.clear();
+      state.tokenEditors.clear();
+      state.pendingConsent = null;
+    }
+
+    function postToPanel(entry, payload) {
+      if (!entry || !entry.iframe || !entry.iframe.contentWindow) return;
+      if (typeof entry.iframe.contentWindow.postMessage !== "function") return;
+      entry.iframe.contentWindow.postMessage(Object.assign({
+        wsExtPanel: "v1",
+        channel: entry.channel
+      }, payload), "*");
+    }
+
+    function patchHostNonSecretInputs(pluginID, cfg) {
+      if (!root || typeof root.querySelectorAll !== "function") return;
+      var card = root.querySelector('[data-ext-card="' + pluginID + '"]');
+      if (!card) return;
+      Object.keys(cfg || {}).forEach(function (k) {
+        var inp = card.querySelector('[data-ext-config-field="' + k + '"]');
+        if (!inp || inp.getAttribute("data-ws-secret") === "1" || inp.type === "password") return;
+        if (inp.type === "checkbox") inp.checked = !!cfg[k];
+        else inp.value = cfg[k] != null ? String(cfg[k]) : "";
+      });
+    }
+
+    function onPanelMessage(ev) {
+      if (state.destroyed || !ev) return;
+      // Sandboxed iframes with sandbox="allow-scripts" (without allow-same-origin)
+      // always run in an opaque origin ("null"). Refuse every other origin.
+      if (ev.origin !== "null") return;
+      var entry = null;
+      state.activePanels.forEach(function (cand) {
+        if (cand.iframe && cand.iframe.contentWindow === ev.source) entry = cand;
+      });
+      if (!entry) return;
+      var msg = ev.data;
+      if (!msg || typeof msg !== "object" || msg.wsExtPanel !== "v1") {
+        return;
+      }
+      // "ready" is the initial bootstrap handshake before the iframe learns its
+      // per-mount channel token; ev.source === entry.iframe.contentWindow and
+      // ev.origin === "null" authenticate the exact mounted frame. Every other
+      // capability requires the exact channel token delivered in "init".
+      if (msg.type !== "ready" && msg.channel !== entry.channel) {
+        return;
+      }
+      var hasID = msg.id !== undefined && msg.id !== null;
+      function reply(ok, result, errCode) {
+        if (!hasID) return;
+        if (ok) postToPanel(entry, {id: msg.id, ok: true, result: result});
+        else postToPanel(entry, {id: msg.id, ok: false, error: String(errCode || "error")});
+      }
+
+      var item = findOverviewItem(entry.pluginID);
+      if (!item || !item.state || !item.state.enabled) {
+        reply(false, null, "extension_unavailable");
+        return;
+      }
+
+      switch (msg.type) {
+        case "ready": {
+          if (entry.readyTimer !== null && entry.readyTimer !== undefined) {
+            clearTimeout(entry.readyTimer);
+            entry.readyTimer = null;
+          }
+          var initCtx = buildNonSecretPanelContext(item, entry.panelID);
+          postToPanel(entry, {type: "init", context: initCtx});
+          if (hasID) reply(true, initCtx);
+          return;
+        }
+        case "get_context": {
+          reply(true, buildNonSecretPanelContext(item, entry.panelID));
+          return;
+        }
+        case "set_height": {
+          if (typeof msg.height !== "number" || !Number.isFinite(msg.height) || msg.height <= 0) {
+            reply(false, null, "invalid_height");
+            return;
+          }
+          var clamped = clampPanelHeight(msg.height);
+          entry.height = clamped;
+          if (entry.iframe && entry.iframe.style) {
+            entry.iframe.style.height = clamped + "px";
+          }
+          reply(true, {height: clamped});
+          return;
+        }
+        case "notify": {
+          var level = msg.level === "ok" || msg.level === "warn" ? msg.level : "";
+          var text = String(msg.message || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+          if (!text) {
+            reply(false, null, "empty_message");
+            return;
+          }
+          updateNoticeInPlace(level, text);
+          reply(true, {delivered: true});
+          return;
+        }
+        case "save_config": {
+          if (msg.secrets !== undefined || msg.clear_secrets !== undefined) {
+            reply(false, null, "secret_or_undeclared_key_denied");
+            return;
+          }
+          if (!msg.config || typeof msg.config !== "object" || Array.isArray(msg.config)) {
+            reply(false, null, "invalid_config");
+            return;
+          }
+          var fields = (item.manifest && item.manifest.config_schema && item.manifest.config_schema.fields) || [];
+          var allowed = new Set();
+          fields.forEach(function (f) {
+            if (f.type !== "secret" && f.type !== "multiline_secret") allowed.add(f.key);
+          });
+          var incomingKeys = Object.keys(msg.config);
+          for (var i = 0; i < incomingKeys.length; i++) {
+            if (!allowed.has(incomingKeys[i])) {
+              reply(false, null, "secret_or_undeclared_key_denied");
+              return;
+            }
+          }
+          var merged = Object.assign({}, nonSecretConfigOf(item));
+          incomingKeys.forEach(function (k) { merged[k] = msg.config[k]; });
+          api("/api/extensions/" + encodeURIComponent(entry.pluginID) + "/config", {config: merged})
+            .then(function (res) {
+              if (state.destroyed || state.activePanels.get(panelKey(entry.pluginID, entry.panelID)) !== entry) return;
+              if (res && res.state && res.state.config && item.state) {
+                item.state.config = res.state.config;
+              } else if (item.state) {
+                item.state.config = merged;
+              }
+              var clean = nonSecretConfigOf(item);
+              patchHostNonSecretInputs(entry.pluginID, clean);
+              reply(true, {config: clean});
+            })
+            .catch(function (err) {
+              if (state.destroyed || state.activePanels.get(panelKey(entry.pluginID, entry.panelID)) !== entry) return;
+              reply(false, null, (err && err.message) || "config_save_failed");
+            });
+          return;
+        }
+        default:
+          reply(false, null, "unsupported_capability");
+      }
+    }
+
+    async function openPanel(item, panel, wrap, toggleBtn) {
+      var id = item.id;
+      var key = panelKey(id, panel.id);
+      if (state.activePanels.has(key)) {
+        teardownPanel(key, {skipRevoke: false});
+        return;
+      }
+      var epoch = state.panelEpoch;
+      toggleBtn.disabled = true;
+      toggleBtn.textContent = tr("js.settings.extensions.panels.opening");
+      try {
+        var res = await api("/api/extensions/" + encodeURIComponent(id) + "/panels/" + encodeURIComponent(panel.id) + "/session", {});
+        if (state.destroyed || epoch !== state.panelEpoch) {
+          revokePanelCapBestEffort(id, panel.id, res && res.cap);
+          return;
+        }
+        var h = clampPanelHeight(panel.height);
+        var iframe = el("iframe", "ext-panel-frame");
+        // Strictly sandboxed: allow-scripts ONLY (opaque origin, no parent DOM,
+        // no cookies, no forms, no popups, no top-navigation). HTTP response CSP
+        // additionally enforces connect-src 'none' and sandbox allow-scripts.
+        iframe.setAttribute("sandbox", "allow-scripts");
+        iframe.setAttribute("referrerpolicy", "no-referrer");
+        iframe.setAttribute("data-ext-panel-frame", key);
+        iframe.title = panel.title || panel.id;
+        if (!iframe.style) iframe.style = {};
+        iframe.style.height = h + "px";
+        iframe.src = res.frame_url;
+
+        var entry = {
+          pluginID: id,
+          panelID: panel.id,
+          cap: res.cap,
+          channel: res.channel,
+          iframe: iframe,
+          wrap: wrap,
+          toggleBtn: toggleBtn,
+          readyTimer: null,
+          height: h
+        };
+        entry.readyTimer = setTimeout(function () {
+          entry.readyTimer = null;
+          if (state.destroyed || state.activePanels.get(key) !== entry) return;
+          var curItem = findOverviewItem(id);
+          if (curItem && curItem.state && curItem.state.enabled) {
+            postToPanel(entry, {type: "init", context: buildNonSecretPanelContext(curItem, panel.id)});
+          }
+        }, 1500);
+
+        state.activePanels.set(key, entry);
+        bindMessageListener();
+        wrap.replaceChildren(iframe);
+        wrap.hidden = false;
+        toggleBtn.disabled = false;
+        toggleBtn.textContent = tr("js.settings.extensions.panels.close");
+        toggleBtn.setAttribute("aria-expanded", "true");
+      } catch (err) {
+        toggleBtn.disabled = false;
+        toggleBtn.textContent = tr("js.settings.extensions.panels.open");
+        toggleBtn.setAttribute("aria-expanded", "false");
+        updateNoticeInPlace("err", (err && err.message) || tr("js.settings.extensions.panels.load_failed"));
+      }
+    }
+
+    function renderUIPanelsBlock(item) {
+      var id = item.id;
+      var panels = (item.manifest && item.manifest.ui_panels) || [];
+      var enabled = !!(item.state && item.state.enabled);
+
+      var block = el("div", "ext-section-block");
+      block.setAttribute("data-ext-ui-panels", id);
+      block.append(append(
+        el("div", "ext-field-head"),
+        el("h4", "ext-section-heading", tr("js.settings.extensions.panels.title")),
+        el("span", "ext-badge", tr("js.settings.extensions.panels.sandbox_badge"))
+      ));
+      block.append(el("div", "ext-field-desc", tr("js.settings.extensions.panels.sandbox_note")));
+
+      if (!enabled) {
+        block.append(el("div", "ext-empty", tr("js.settings.extensions.panels.enable_hint")));
+        return block;
+      }
+
+      var list = el("div", "ext-panel-list");
+      panels.forEach(function (panel) {
+        var key = panelKey(id, panel.id);
+        var row = el("div", "ext-panel-item");
+        row.setAttribute("data-ext-ui-panel", key);
+
+        var wrap = el("div", "ext-panel-frame-wrap");
+        wrap.setAttribute("data-ext-panel-wrap", key);
+        wrap.hidden = true;
+
+        var toggleBtn = button("ext-btn", tr("js.settings.extensions.panels.open"), function () {
+          return openPanel(item, panel, wrap, toggleBtn);
+        });
+        toggleBtn.setAttribute("aria-expanded", "false");
+        toggleBtn.setAttribute("data-ext-panel-toggle", key);
+
+        var titleGroup = append(
+          el("div", "ext-card-head-left"),
+          el("strong", "", panel.title || panel.id),
+          el("span", "ext-card-meta", panel.id)
+        );
+        row.append(append(el("div", "ext-row-top"), titleGroup, toggleBtn));
+        if (panel.description) {
+          row.append(el("div", "ext-field-desc", panel.description));
+        }
+        row.append(wrap);
+        list.append(row);
+      });
+      block.append(list);
+      return block;
     }
 
     async function refresh() {
@@ -441,6 +864,7 @@
       var enableSwitch = button("ext-switch", "", async function () {
         var nextEnabled = !st.enabled;
         enableSwitch.disabled = true;
+        if (!nextEnabled) teardownExtensionPanels(id, {skipRevoke: false});
         try {
           await api("/api/extensions/" + encodeURIComponent(id) + "/enable", {enabled: nextEnabled});
           setNotice("ok", nextEnabled ? tr("js.settings.extensions.enabled_ok", id) : tr("js.settings.extensions.disabled_ok", id));
@@ -521,6 +945,7 @@
       if (state.confirmUninstall.has(id)) {
         var confirmDel = button("ext-btn danger", tr("js.settings.extensions.uninstall_confirm"), async function () {
           confirmDel.disabled = true;
+          teardownExtensionPanels(id, {skipRevoke: false});
           try {
             await api("/api/extensions/" + encodeURIComponent(id) + "/uninstall", {});
             state.confirmUninstall.delete(id);
@@ -562,6 +987,11 @@
       // Declarative config_schema form
       if (manifest.config_schema && Array.isArray(manifest.config_schema.fields) && manifest.config_schema.fields.length) {
         body.append(renderConfigSchemaForm(item));
+      }
+
+      // Optional non-secret sandboxed UI panels (Phase 4)
+      if (Array.isArray(manifest.ui_panels) && manifest.ui_panels.length) {
+        body.append(renderUIPanelsBlock(item));
       }
 
       // Ingress endpoints (OAuth callback + optional webhook secret URL)
@@ -857,12 +1287,14 @@
     }
 
     function render() {
+      teardownPanels({skipRevoke: false});
       root.replaceChildren();
-      if (state.notice) {
-        var nb = el("div", "ext-banner " + state.noticeKind, state.notice);
-        nb.setAttribute("role", state.noticeKind === "err" ? "alert" : "status");
-        root.append(nb);
-      }
+      var nb = el("div", "ext-banner " + (state.noticeKind || ""), state.notice || "");
+      nb.setAttribute("role", state.noticeKind === "err" ? "alert" : "status");
+      nb.setAttribute("data-ext-notice", "");
+      nb.hidden = !state.notice;
+      state.noticeNode = nb;
+      root.append(nb);
       if (state.error) {
         var eb = el("div", "ext-banner err", state.error);
         eb.setAttribute("role", "alert");
@@ -906,7 +1338,9 @@
     return {
       element: root,
       refresh: refresh,
-      render: render
+      render: render,
+      teardownPanels: teardownPanels,
+      destroy: destroy
     };
   }
 

@@ -36,6 +36,7 @@ func (d *Daemon) registerExtensionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(extensionsRoutePrefix+"/{id}/auth/submit", d.handleExtensionAuthSubmit)
 	mux.HandleFunc(extensionsRoutePrefix+"/{id}/webhook-secret", d.handleExtensionWebhookSecret)
 	mux.HandleFunc(extensionsRoutePrefix+"/{id}/blobs/{blob_id}", d.handleExtensionBlobServe)
+	d.registerExtensionPanelRoutes(mux)
 }
 
 type extensionSourceView struct {
@@ -342,6 +343,7 @@ func (d *Daemon) handleExtensionSourceInstall(w http.ResponseWriter, r *http.Req
 			if !installedSet[ext.ID] {
 				continue
 			}
+			d.extPanels.revokePlugin(ext.ID)
 			spec := ToExtensionPluginSpec(ext)
 			if _, exists := d.extSupervisor.Snapshot(ext.ID); exists {
 				_, _ = d.extSupervisor.OnUpgrade(r.Context(), spec)
@@ -466,6 +468,9 @@ func (d *Daemon) handleExtensionEnable(w http.ResponseWriter, r *http.Request) {
 		extensionSupervisorError(w, err)
 		return
 	}
+	if !req.Enabled {
+		d.extPanels.revokePlugin(id)
+	}
 	if req.Enabled && snap.RunMode == wsext.RunModeBackground {
 		waitCtx, cancel := context.WithTimeout(r.Context(), extensionEnableWaitMax)
 		_ = d.extSupervisor.WaitRunning(waitCtx, id)
@@ -547,6 +552,7 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 	if d.extSupervisor != nil {
 		_, _ = d.extSupervisor.SetEnabled(r.Context(), id, false)
 	}
+	d.extPanels.revokePlugin(id)
 	if err := d.extensions.Uninstall(d.companionOptions(), id); err != nil {
 		companionOperationError(w, err)
 		return
