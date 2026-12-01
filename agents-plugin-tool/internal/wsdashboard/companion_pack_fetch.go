@@ -218,8 +218,13 @@ func companionFetchStage(stage string, err error) error {
 // resolveGitRef reads the repository's ref advertisement and resolves the
 // source's ref to a commit.
 func (f *companionFetcher) resolveGitRef(ctx context.Context, src companionSource) (string, error) {
+	return f.resolveGitRefWithAuth(ctx, src, "")
+}
+
+func (f *companionFetcher) resolveGitRefWithAuth(ctx context.Context, src companionSource, authHeader string) (string, error) {
 	data, err := f.get(ctx, src.url+"/info/refs?service="+companionGitService, companionGet{
-		limit: companionRefsCap,
+		limit:      companionRefsCap,
+		authHeader: authHeader,
 		accept: func(resp *http.Response) error {
 			media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 			if err != nil || media != companionGitAdvertType {
@@ -248,6 +253,10 @@ func (f *companionFetcher) resolveGitRef(ctx context.Context, src companionSourc
 // or a body that is not a zip moves on to the next pattern; any other failure
 // stops.
 func (f *companionFetcher) gitArchive(ctx context.Context, src companionSource, commit string) ([]byte, error) {
+	return f.gitArchiveWithAuth(ctx, src, commit, "")
+}
+
+func (f *companionFetcher) gitArchiveWithAuth(ctx context.Context, src companionSource, commit, authHeader string) ([]byte, error) {
 	repoPath := strings.TrimSuffix(src.path, ".git")
 	name := repoPath[strings.LastIndexByte(repoPath, '/')+1:] // "" for a repository at the host root
 	base := src.site + repoPath
@@ -256,7 +265,7 @@ func (f *companionFetcher) gitArchive(ctx context.Context, src companionSource, 
 		patterns = append(patterns, base+"/-/archive/"+commit+"/"+name+"-"+commit+".zip")
 	}
 	for _, target := range patterns {
-		data, err := f.get(ctx, target, companionGet{limit: companionSourceCap, zip: true})
+		data, err := f.get(ctx, target, companionGet{limit: companionSourceCap, zip: true, authHeader: authHeader})
 		var status *companionStatusError
 		if errors.As(err, &status) || errors.Is(err, errCompanionNotZip) {
 			continue
@@ -404,9 +413,10 @@ func (f *companionFetcher) limit() time.Duration {
 
 // companionGet describes one download.
 type companionGet struct {
-	limit  int64                      // response byte cap
-	zip    bool                       // require the zip magic, checked on the first bytes before the rest is read
-	accept func(*http.Response) error // checks a 200 response before its body is read
+	limit      int64                      // response byte cap
+	zip        bool                       // require the zip magic, checked on the first bytes before the rest is read
+	authHeader string                     // optional Authorization header sent only to the initial origin
+	accept     func(*http.Response) error // checks a 200 response before its body is read
 }
 
 // get downloads target under ctx. A status other than 200 returns
@@ -418,6 +428,9 @@ func (f *companionFetcher) get(ctx context.Context, target string, opt companion
 		return nil, errors.New("URL must be an absolute https URL")
 	}
 	req.Header.Set("User-Agent", companionFetchUserAgent)
+	if opt.authHeader != "" {
+		req.Header.Set("Authorization", opt.authHeader)
+	}
 	resp, err := f.httpClient().Do(req)
 	if err != nil {
 		return nil, f.failure(ctx, err)
@@ -515,8 +528,9 @@ func companionDuration(d time.Duration) string {
 }
 
 // companionCheckRedirect follows at most companionRedirectMax redirects, only
-// to https URLs without credentials, and drops the Referer net/http sets
-// before calling it.
+// to https URLs without credentials, drops the Referer net/http sets before
+// calling it, and strips Authorization whenever a redirect leaves the initial
+// request's origin (scheme, host, port).
 func companionCheckRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) > companionRedirectMax {
 		return errCompanionRedirectCount
@@ -528,7 +542,32 @@ func companionCheckRedirect(req *http.Request, via []*http.Request) error {
 		return errCompanionRedirectCredentials
 	}
 	req.Header.Del("Referer")
+	if len(via) > 0 && !sameHTTPOrigin(via[0].URL, req.URL) {
+		req.Header.Del("Authorization")
+	}
 	return nil
+}
+
+func sameHTTPOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectiveHTTPPort(a) == effectiveHTTPPort(b)
+}
+
+func effectiveHTTPPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		return "80"
+	}
+	return ""
 }
 
 // httpClient builds the fetcher's client on first use. It has no cookie jar

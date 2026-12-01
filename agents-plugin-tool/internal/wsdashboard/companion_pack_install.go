@@ -630,6 +630,10 @@ func (s *CompanionPackStore) preparePlanEntry(plan companionInstallPlan, entry c
 	} else if _, ok := plan.archive.files[prefix+companionManifestName]; !ok {
 		return fail(errors.New("path does not hold pack.json"))
 	}
+	policy := marketplacePolicyForKind(marketplaceInstallKindCompanion)
+	if !policy.allowFlatAssetsOnly || policy.allowCodeTree {
+		return fail(errors.New("companion pack installs require flat-assets-only policy"))
+	}
 	files, err := archive.pack(entry.ID, prefix)
 	if err != nil {
 		return fail(err)
