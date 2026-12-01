@@ -532,7 +532,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T14:14:30Z"
+        "touched_at": "2026-12-01T14:16:01Z",
+        "impl": {
+          "branch": "impl/develop/riot-stomp-pasty"
+        }
       }
     },
     "261201-feat-ws-cross-platform-packaging-and-launch-surface": {
