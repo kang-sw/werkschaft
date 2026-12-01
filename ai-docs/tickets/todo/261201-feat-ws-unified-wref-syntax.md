@@ -41,12 +41,17 @@ qualified by their containing package). Recheck coordinates after rebasing.
   A plain brace sequence without matching mention metadata remains literal.
 - **Owner (1909)=b — ticket and design review first.** Populate this design,
   edge cases, compatibility evidence and verification matrix in `todo/`.
-  Select the chip variant from
-  `ai-docs/assets/mockups/261201/wb-wref-chips/index.html`, record the selected
-  variant here, then pass Sage design and completeness reviews before
-  `ready/` promotion. That mockup is absent from the inspected base (both
-  working tree and tracked tree); obtain/land it before selecting a variant.
-  This is a promotion prerequisite, not an unsettled policy queue.
+  The approved visual reference is the tracked
+  [wb-wref-chips mockup](../../assets/mockups/261201/wb-wref-chips/index.html).
+  The confirmed style is **Variant A: Tonal Pill**: use a borderless Material
+  tonal fill per `ai-docs/manuals/dashboard-style.md`, semantic kind
+  accents/icons for `q`, `p`, `topic` and `e`, a subtle hover lift, and the
+  contextual `.cbar .wbref` high-contrast override on policy headers. Preserve
+  dark/light theme parity. **Rejected:** Variant B (Subtle Hairline, 1px
+  border) and Variant C (Inline Accent Token, left accent bar/dot).
+- **Owner (1913)=a — confirmed visual style.** Implement the approved Variant
+  A treatment consistently across all five mockup contexts; the tracked
+  reference above is authoritative for side-by-side Chromium verification.
 - **Compatibility: T1 (display-degraded).** Keep stored text, schema, tool
   arguments and command envelopes unchanged. Older renderers lack the chip
   interpretation and may escape, ignore or unwrap the unknown tag depending
@@ -278,7 +283,8 @@ in Result before completion.
 | Cache | Reuse an existing cached reply; create/delete target, move item/panel/entry to another topic, rename topic title, then rerender and assert updated HTML. Unrelated board updates remain hits; nested blocks and session switches do not leak context |
 | Compatibility | New source through old parse/store/load/render/unrelated write and back to new retains source and restores chips; brace text stays stored identically and renders raw on new; include JSON fields and separate panel body storage |
 | Browser jumps | Cross product of q/p/topic/e with board, panel iframe, ordinary lead chat, update card and preview; click and keyboard activation reveal/scroll correct target in open/closed/lazy topics; missing targets do nothing |
-| Appearance | Selected mockup variant, dark/light themes, hover/focus/disabled, long/custom/Unicode labels, wrapped rows, inline prose and code adjacency |
+| Appearance | Approved Variant A: Tonal Pill from the [tracked wb-wref-chips mockup](../../assets/mockups/261201/wb-wref-chips/index.html), dark/light themes, hover/focus/disabled, long/custom/Unicode labels, wrapped rows, inline prose and code adjacency |
+| Chromium mockup parity | Capture side-by-side Chromium screenshots of the implementation and Variant A in the tracked mockup for all five contexts in both dark and light themes; confirm matching tonal fills, semantic kind accents/icons, hover lift and policy-header `.cbar .wbref` contrast override |
 | Composer boundary | Matching wb:mention metadata still restores {{pN}} capsules in inbox/delivery; missing metadata remains literal; creation/draft restoration retains metadata |
 | Performance | Zero file operations on reference render/lookup; dependency-local cache invalidation; no new polling/idle frames or broad DOM replacement |
 
@@ -292,9 +298,9 @@ a source regex assertion alone does not prove a working jump.
 
 ## Promotion and completion
 
-Remain in `todo/` until the referenced mockup is available, its chip variant
-is recorded, and Sage design plus completeness reviews pass on the populated
-body. All owner policy decisions above are settled. At implementation
+The tracked mockup is the approved visual reference and Variant A is recorded
+above. Keep the ticket in `todo/` until Sage design plus completeness reviews
+pass on the populated body. All owner policy decisions above are settled. At implementation
 completion every matrix row must have recorded evidence, all shipped
 authored-reference teaching must use only `<ws:wref>`, and the T1 source
 retention claim must hold in both version directions.
