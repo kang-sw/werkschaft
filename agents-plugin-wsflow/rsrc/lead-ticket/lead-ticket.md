@@ -17,8 +17,10 @@ becomes a guess at run time.
 - `{{.McpNamespace}}/convention.read(name: "ticket-conventions")` once per
   session.
 - New ticket: `{{.McpNamespace}}/tickets.template(type: <category>)`.
-  Checklists: `{{.McpNamespace}}/tickets.checklist(type, phase)`, satisfied
-  against the written text.
+  Checklists: use `{{.McpNamespace}}/tickets.checklist(type: <category>, phase: "content")`
+  for written-content checks, or `{{.McpNamespace}}/tickets.checklist(type: <category>,
+  phase: "intent")` for conversation-fidelity checks; satisfy each against the
+  written text.
 - The target ticket, and only the graph tickets (parent, `related:`) whose
   decisions constrain it.
 
