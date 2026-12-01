@@ -439,6 +439,7 @@ async function until(predicate, label, ms = 8000) {
       assert.deepEqual(readConfig('global').structured_overrides['agent.tier_routing'].nodes, routing.nodes);
       assert.deepEqual(readConfig('project').structured_overrides['agent.tier_routing'].bare, { large: 'codex.large' });
       await close();
+      await card.locator('.gscroll').waitFor(); // init has rendered the loaded graph and toolbar.
       assert.equal(await card.locator('[data-tier-transfer]').evaluate(el => el === document.activeElement), true, 'focus replacement toolbar after remount');
     });
 
@@ -455,6 +456,7 @@ async function until(predicate, label, ms = 8000) {
       await target('global');
       await apply();
       await close();
+      await card.locator('.gscroll').waitFor(); // init has rendered the loaded graph and toolbar.
       assert.equal(await card.locator('[data-tier-transfer]').evaluate(el => el === document.activeElement), true);
       await graph('project');
       assert.equal(await card.locator('.scope-badge').first().getAttribute('data-state'), 'inherit');
@@ -527,6 +529,7 @@ async function until(predicate, label, ms = 8000) {
       const route = card.locator('[data-tier-inspector] .prow select').first();
       await route.selectOption('harness:claude');
       await card.locator('.dock .dirty.on').waitFor();
+      await card.locator('[data-tier-inspector] .close').click();
       await open('import');
       await upload('relative');
       await target('global');
@@ -559,6 +562,7 @@ async function until(predicate, label, ms = 8000) {
       assert.deepEqual(readConfig('global').future, { preserved: true });
       await close();
       assert.equal(await input.inputValue(), 'unfinished-transfer-draft', 'native Escape closes only transfer');
+      await card.locator('.gscroll').waitFor(); // init has rendered the loaded graph and toolbar.
       assert.equal(await card.locator('[data-tier-transfer]').evaluate(el => el === document.activeElement), true);
     });
     assert.deepEqual(errors, [], 'browser page errors');
