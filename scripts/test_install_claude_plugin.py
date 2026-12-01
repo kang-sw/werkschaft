@@ -102,7 +102,8 @@ class InstallerFixtures(unittest.TestCase):
         for suffix in ("sh", "ps1"):
             if suffix == "ps1" and not shutil.which("pwsh"):
                 self.skipTest("pwsh required for PowerShell entrypoint")
-            for mode in ("fresh", "ws", "wsflow", "mixed"):
+            for mode in ("fresh", "ws", "wsflow", "mixed", "scoped", "project-only",
+                         "fail-settings", "fail-known", "fail-records"):
                 with self.subTest(installer=suffix, mode=mode):
                     with tempfile.TemporaryDirectory(prefix="wsflow-entrypoint-") as tmp:
                         root = Path(tmp)
@@ -122,7 +123,7 @@ class InstallerFixtures(unittest.TestCase):
                         records, enabled = {"other@other": {"custom": 42}}, {"other@other": True}
                         marker = '{"source_root":"custom-source","tool_dir":"custom-tool","custom":7}\n'
                         for identity in ("ws", "wsflow"):
-                            if mode in (identity, "mixed"):
+                            if mode in (identity, "mixed") or (identity == "wsflow" and mode in ("scoped", "project-only")) or (identity == "ws" and mode.startswith("fail-")):
                                 old = cache / identity
                                 old.mkdir()
                                 (old / ".local-devenv-runtime").write_text(marker)
@@ -130,6 +131,11 @@ class InstallerFixtures(unittest.TestCase):
                                     "installPath": str(old), "version": "old", "custom": identity,
                                     "installedAt": "original", "scope": "user"}]
                                 enabled[identity + "@kang-sw-devenv"] = True
+                        scoped = [{"scope": scope, "projectPath": "/project-a", "custom": scope,
+                                   "installPath": "/project-cache/" + scope} for scope in ("project", "local")]
+                        if mode in ("scoped", "project-only"):
+                            user = records["wsflow@kang-sw-devenv"] if mode == "scoped" else []
+                            records["wsflow@kang-sw-devenv"] = scoped + user
                         settings = home / ".claude/settings.json"
                         settings.write_text(json.dumps({"enabledPlugins": enabled, "custom": 17,
                             "extraKnownMarketplaces": {"other": {"custom": 42}}}))
@@ -145,7 +151,9 @@ from pathlib import Path
 assert sys.argv[1:] == ["plugin", "install", "wsflow@kang-sw-devenv"], sys.argv
 path = Path(os.environ["HOME"]) / ".claude/plugins/installed_plugins.json"
 data = json.loads(path.read_text())
-data["plugins"].setdefault("wsflow@kang-sw-devenv", [{"installPath": "cli-cache", "scope": "user"}])
+rows = data["plugins"].setdefault("wsflow@kang-sw-devenv", [])
+if not any(row.get("scope", "user") == "user" for row in rows):
+    rows.append({"installPath": "cli-cache", "scope": "user"})
 path.write_text(json.dumps(data))
 ''')
                         claude.chmod(0o755)
@@ -153,6 +161,27 @@ path.write_text(json.dumps(data))
                                    PATH=str(fakebin) + os.pathsep + os.environ["PATH"])
                         command = ["bash", str(script)] if suffix == "sh" else [
                             "pwsh", "-NoProfile", "-File", str(script)]
+                        if mode.startswith("fail-"):
+                            # Inject the actual persistence error in the child interpreter;
+                            # unlike chmod this also works when the test host runs as root.
+                            (fakebin / "sitecustomize.py").write_text('''import builtins, os
+original = builtins.open
+def checked(file, mode="r", *args, **kwargs):
+    if os.fspath(file) == os.environ.get("INSTALLER_DENY_WRITE") and "w" in mode:
+        raise PermissionError("fixture registration write denied")
+    return original(file, mode, *args, **kwargs)
+builtins.open = checked
+''')
+                            env["PYTHONPATH"] = str(fakebin)
+                            env["INSTALLER_DENY_WRITE"] = str({"fail-settings": settings,
+                                "fail-known": known, "fail-records": installed}[mode])
+                            failed = subprocess.run(command, env=env, text=True, capture_output=True)
+                            self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+                            self.assertIn("fixture registration write denied", failed.stderr)
+                            before = json.loads(installed.read_text())["plugins"]["ws@kang-sw-devenv"][0]
+                            self.assertTrue(Path(before["installPath"]).is_dir())
+                            self.assertEqual((Path(before["installPath"]) / ".local-devenv-runtime").read_text(), marker)
+                            del env["INSTALLER_DENY_WRITE"]
                         for repeat in range(2):
                             completed = subprocess.run(command, env=env, text=True, capture_output=True)
                             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
@@ -165,11 +194,15 @@ path.write_text(json.dumps(data))
                             installed_data = json.loads(installed.read_text())["plugins"]
                             self.assertEqual(set(installed_data), {"other@other", "wsflow@kang-sw-devenv"})
                             self.assertEqual(installed_data["other@other"], {"custom": 42})
-                            self.assertEqual(len(installed_data["wsflow@kang-sw-devenv"]), 1)
-                            rec = installed_data["wsflow@kang-sw-devenv"][0]
+                            rows = installed_data["wsflow@kang-sw-devenv"]
+                            self.assertEqual([row for row in rows if row["scope"] != "user"],
+                                             scoped if mode in ("scoped", "project-only") else [])
+                            users = [row for row in rows if row["scope"] == "user"]
+                            self.assertEqual(len(users), 1)
+                            rec = users[0]
                             self.assertEqual(rec["installPath"], str(cache / "wsflow"))
                             self.assertEqual(rec["version"], "fixture-new")
-                            if mode in ("wsflow", "mixed"):
+                            if mode in ("wsflow", "mixed", "scoped"):
                                 self.assertEqual(rec["custom"], "wsflow")
                                 self.assertEqual(rec["installedAt"], "original")
                             if mode != "fresh":

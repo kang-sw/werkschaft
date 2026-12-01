@@ -119,7 +119,8 @@ try:
     ready = stage / "ready"
     if cache.exists():
         shutil.copytree(cache, ready)
-        for name in ("ws", "wsflow", ".claude-plugin"):
+        # Keep legacy inputs usable until every registration write succeeds.
+        for name in ("wsflow", ".claude-plugin"):
             target = ready / name
             if target.is_dir() and not target.is_symlink():
                 shutil.rmtree(target)
@@ -302,25 +303,47 @@ fi
 # Normalize after the CLI runs: it may otherwise no-op on the record we wrote
 # or replace the local snapshot path with its own versioned cache path.
 python3 - "$INSTALLED_PLUGINS" "$PLUGIN_CACHE/wsflow" <<'RECORDSEOF'
-import json, os, sys
+import json, os, shutil, sys
+from pathlib import Path
 from datetime import datetime, timezone
 path, snapshot = sys.argv[1:3]
 d = json.load(open(path)) if os.path.isfile(path) else {"version": 2}
 plugins = d.setdefault("plugins", {})
 legacy = plugins.pop("ws@kang-sw-devenv", None)
 plugins.pop("ws@ws", None)
-current = plugins.get("wsflow@kang-sw-devenv", legacy)
-record = dict((current[0] if current else {}) if isinstance(current, list) else (current or {}))
+current = plugins.get("wsflow@kang-sw-devenv")
+def rows(value):
+    return value if isinstance(value, list) else ([value] if value else [])
+def identity(row):
+    return row.get("scope", "user"), row.get("projectPath", "")
+current_rows, legacy_rows = rows(current), rows(legacy)
+# Installation records are scoped. Preserve project/local registrations and
+# select the user row by scope, even when the CLI appends it after other rows.
+retained = [dict(row) for row in current_rows if row.get("scope", "user") != "user"]
+for row in legacy_rows:
+    if row.get("scope", "user") != "user" and not any(identity(row) == identity(old) for old in retained):
+        migrated = dict(row, installPath=snapshot, installLocation=snapshot)
+        retained.append(migrated)
+record = dict(next((row for row in legacy_rows if row.get("scope", "user") == "user"), {}))
+record.update(next((row for row in current_rows if row.get("scope", "user") == "user"), {}))
 record["installPath"] = snapshot
 record["installLocation"] = snapshot
 record["version"] = json.load(open(os.path.join(snapshot, ".claude-plugin/plugin.json")))["version"]
-record.setdefault("scope", "user")
+record["scope"] = "user"
+record.pop("projectPath", None)
 record.setdefault("installedAt", datetime.now(timezone.utc).isoformat())
-plugins["wsflow@kang-sw-devenv"] = [record] if isinstance(current, list) or d.get("version") == 2 else record
+retained.append(record)
+plugins["wsflow@kang-sw-devenv"] = retained if isinstance(current, list) or isinstance(legacy, list) or d.get("version") == 2 or len(retained) > 1 else record
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w") as f:
     json.dump(d, f, indent=2)
     f.write("\n")
+# No active legacy reference remains after successful registration persistence.
+old = Path(snapshot).parent / "ws"
+if old.is_dir() and not old.is_symlink():
+    shutil.rmtree(old)
+elif old.exists() or old.is_symlink():
+    old.unlink()
 RECORDSEOF
 
 # Clean up dead symlinks (skills and agents)
