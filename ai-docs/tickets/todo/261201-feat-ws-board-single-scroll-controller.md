@@ -7,13 +7,12 @@ title: "메인 화이트보드 단일 스크롤 컨트롤러(BoardScroll) 통합
 ## Background
 
 Owner decision **(2039)=b** retains the bounded free-canvas board and unifies
-outer scroll ownership in `BoardScroll`, modeled on `ConvoScroll`. Keep the
-100,000px runway, designated-Y layout, variable card heights, body eviction,
-height cache, and existing navigation. This ticket implements that approved
-direction; it introduces no further policy choice.
+outer scroll ownership in `BoardScroll`, modeled on `ConvoScroll`. Preserve
+the 100,000px runway, designated-Y layout, variable heights, body eviction,
+height cache and navigation.
 
 Grounding is against `develop` **674d927a234bdd31baae2d9c2662419595686731**.
-Source abbreviations below are repository-relative:
+Source aliases:
 
 - **D** = `agents-plugin-tool/internal/wsdashboard/assets/`.
 - **W** = `agents-plugin-tool/internal/wswhiteboard/assets/`.
@@ -54,16 +53,29 @@ ordered bundle slot; keep old gesture helpers as thin delegating adapters
 while callers are converted. No parallel gesture state, expected-write state,
 pin owner, or compensation timer may remain in those adapters.
 
-This evolves an existing frontend fragment rather than introducing an
-independent module or converting the bundle to ESM. The existing-fragment
-exception in `ai-docs/manuals/frontend-typescript.md` applies; any separately
-introduced independent module must instead follow that manual's TypeScript
-pipeline. Current load order is `P/pages.go:39-61`; the factory must be
-available before `anchorInit()` and bind before history can claim `#bcol`.
-`D/dashboard-board-anchor.js:448-524` is the binding point.
+The existing-fragment exception in `ai-docs/manuals/frontend-typescript.md`
+applies; independent new modules must use its TypeScript pipeline.
+Keep the classic load order (`P/pages.go:39-61`); the factory must be
+available before boot. Bind geometry-neutrally to the live `#bcol` **before
+the first `wbForm()`** on cold boot and warm session swap:
+`D/dashboard-lifecycle.js:29-45` calls it at 34, before
+`boardRestoreReload()` at 44 reaches `anchorInit()`. History synchronously
+calls `kit.keep()` in `W/stream-navigation.js:281-294`; binding only in
+`D/dashboard-board-anchor.js:448-524` is too late. Anchor init subsequently
+measures/settles the already-bound owner; reset rebinds before history init.
 
-`ConvoScroll` is reference material, not a refactoring target: reuse the
-single writer and clamped expected-offset ledger idea
+Adoption is idempotent for an already-existing viewKit outer owner
+(`W/stream-view.js:296-348`): atomically install the controller facade,
+invalidate old handles by owner/session epoch, cancel legacy sessions,
+transaction/pin timers, observers and queued follow work, then detach its
+input listeners and owner-map entry. Any required native smooth cancellation
+uses `BoardScroll.set`. Add an adoption-specific teardown rather than calling
+the current `off()` unchanged: its lines 341-342 delete `wbScrollOwner` and
+restore native anchoring. Preserve `wbScrollOwner=true` and free-canvas
+`overflow-anchor:none` throughout adoption; stale apply/off callbacks become
+inert. Repeated binding must leave exactly one owner and listener set.
+
+`ConvoScroll` remains a reference: reuse its single writer and clamped ledger
 (`D/dashboard-convo-scroll.js:42-65`), explicit modes and gesture cancellation
 (`:2-20,296-320,525-572`), reference fallback (`:180-249`), and quiet recovery
 (`:101-117`). Its phased writes (`:449-511`) must not be copied as extra
@@ -98,13 +110,31 @@ Also route the already-observed tail navigation
 Replace outer-moving `scrollIntoView` fallback in
 `D/dashboard-frames.js:403-418` with controller navigation. Audit aliases
 (`col`, `sc`, `scroller`, `p.col`) and indirect calls, not just literal
-`bcol.scrollTop`. Assert ownership by instrumenting the actual element's
-setter and scroll methods in integration tests; a grep count alone is
-insufficient.
+`bcol.scrollTop`. The complete inventory also includes these live families:
+
+| Path | Source | Controller ownership |
+| --- | --- | --- |
+| Maximize restoration | `D/cards-toolbar.js:729-768`, write at 758 | Restore through geometry transaction/set; file is oversized |
+| Sheet ancestor restoration | `D/cards-sheet.js:251-258`, ancestor writes at 257 | Route any resolved `#bcol`; preserve other ancestor offsets |
+| Drag-edge autoscroll | `D/cards-drag.js:136-158`, write at 158 | Explicit user drag intent -> set, including during GESTURING |
+| Non-free title navigation | `D/cards-mount.js:156-170` | Outer scrollTo/fallback -> jump/set |
+| Find navigation, host and iframe | `W/card-find.js:345-385`, scrollIntoView at 362 and assignment at 380 | Resolve outer vs inner and navigate only that owner |
+| History smooth cancellation | `W/stream-view.js:306-312`, scrollTo at 311 | cancel -> set, never legacy direct cancellation |
+
+For inner navigation, remove the ancestor-moving `scrollIntoView` fallback
+at `W/stream-view.js:585-588`: measure the target against the resolved inner
+scroller and scroll that scroller explicitly. Apply the same rule to find's
+host fallback. Inner navigation must leave ancestor `#bcol.scrollTop`
+unchanged; only explicit outer navigation may move it. Instrument the actual
+outer setter and scroll methods in integration tests.
 
 For instant writes, skip unchanged values (epsilon 0.5px), clamp to known
-bounds, record the browser's actual settled offset, reason, time and
-session/intent epoch. Use a bounded ledger (eight records, 800ms lifetime,
+bounds, record the settled offset, reason, time and session/intent epoch.
+Use the existing sampled top/known bounds; boot's final write records the
+projected clamped offset without a forced-layout readback (Decision 4).
+Reconcile actual clamping on the next sampled event/resize; attribution must
+remain valid across clamping for the same write epoch without intervening
+input. Use a bounded ledger (eight records, 800ms lifetime,
 1px event-match tolerance, as in ConvoScroll). A matching native event
 consumes the coalesced write attribution and never increments user intent,
 cancels a pin, or replays a transaction. Input does not erase pending own
@@ -132,6 +162,12 @@ depth is orthogonal to navigation state; use these states:
 | GESTURING | Eligible wheel, touch contact/move, pointer/scrollbar press or scroll key; unattributed native movement also takes over | Mount/hydrate/position the active window from cached coordinates; defer outer correction, top rebase and runway shrink |
 | JUMPING | Explicit navigation (including rail, deep link, home, tail); input -> GESTURING; landing -> PINNED, or READING when pin:false | Native smooth travel only; geometry becomes dirty for landing, with no competing correction |
 | PINNED | An explicit landing with pin enabled; user input -> GESTURING; 1.5s landing assistance expires -> READING | Anchor-preserving geometry compensation through the same commit; retain the reading anchor when landing assistance ends |
+
+User-driven drag-edge autoscroll is permitted through `set` in GESTURING,
+authorized only by the current held pointer/drag epoch and live edge intent
+(`D/cards-drag.js:136-158`). Bound it to one step per frame, advance the user
+displacement baseline, and cancel on drag end/lost capture. This exception
+does not authorize automatic geometry compensation during a drag.
 
 No FOLLOW-to-bottom behavior is added to the board. `WsBoardAnchor.restore()`
 remains non-pinning. The 1.5s limit bounds explicit landing assistance, not
@@ -173,10 +209,15 @@ old navigation intent; all admitted content geometry still participates.
 
 Expose `beginUpdate(reason)`, `applyGeometryDelta(source, deltaOrAnchor)`
 and `commitUpdate(token)`. Tokens carry session/intent epoch and nesting;
-begin captures before the first DOM mutation, nested begins reuse that
-capture, and only the outermost balanced commit settles. Handles apply/end
-at most once; use try/finally to close depth on errors and early returns.
-Reset/disposal invalidates old tokens and callbacks.
+begin captures before the first DOM mutation; nested begins reuse that
+capture. Boot uses retained pre-mutation geometry without another forced layout. `commitUpdate(token)` closes that handle/depth synchronously, but
+depth zero only makes the batch eligible: it does not immediately measure or
+settle each call. Sequential non-nested updates before the scheduled frame
+join the same dirty batch and first pre-mutation anchor. One scheduled read/
+write pair settles that batch once after all balanced handles close.
+Handles apply/end at most once; use try/finally for errors/early returns.
+Reset/disposal invalidates tokens and callbacks; an intent change rebases
+against actual user displacement rather than applying stale destinations.
 
 `applyGeometryDelta` marks affected cards or supplies an absolute measured
 height/anchor candidate with node/revision identity. Raw deltas require a
@@ -195,11 +236,13 @@ dock/undock, maximize/filter and reveal settlement, order is:
    require it. Compute free-canvas coordinates and runway bounds from the
    shared cache/probe snapshot. `anchorSettle()` becomes a layout participant,
    not an independent scroll-and-pin pass.
-4. Apply canvas positions and the batched inner-scroller restoration; inner
-   offsets cannot supply an outer correction. Read final anchor drift once
-   after these geometry writes, in the shared layout read pass.
-5. Revalidate epoch/state, compose runway-origin movement and residual
-   reading drift into one destination, and call `set` at most once.
+4. In the read phase, measure the live content/anchor once and project its
+   final viewport position from the planned canvas Y, runway bounds and
+   insets. Include planned inner restoration in this projection; inner
+   offsets cannot independently supply an outer correction.
+5. In the final write phase, apply canvas positions/inner restoration,
+   revalidate epoch/state and compose runway-origin movement plus projected
+   residual reading drift into one destination; call `set` at most once.
    Preserve sufficient old runway until landing/correction, then shrink
    (`D/dashboard-board-free-canvas.js:592-637`). Do not add the rebase delta
    again when the measured anchor drift already includes it.
@@ -207,18 +250,27 @@ dock/undock, maximize/filter and reveal settlement, order is:
    notification for identical geometry is a no-op. GESTURING and JUMPING
    defer the corrective part with dirty work retained for their settle.
 
-Use the existing read/write phase machinery during boot
-(`D/dashboard-board-anchor.js:308-346`); do not insert a fresh layout per
-region or height message. Independent updates in the same frame share the
-baseline/dirty batch. One settle pass means one resolved geometry plan and
-one outer correction for the current batch, not waiting for all future async
-content or forcing an always-running rAF loop.
+Boot uses the real `D/dashboard-layout-phase.js:1-8,19-48` scheduler:
+it drains reads before final writes; work queued by a write waits another
+frame even under explicit flush. Therefore after synchronous DOM mutation,
+all boot probes run in its read phase, and final writes use measured drift
+plus projected controller geometry. No geometry read/readback, reentrant
+flush or second mandatory read/settle may occur inside that write callback.
+A later actual native/RO delivery may reconcile residual/clamping against
+the retained baseline, rather than scheduling a second boot layout.
+Preserve the single forced-layout flush and contiguous-read contract in
+`T/session-swap-layout.test.cjs:75-109` (assertion at 99).
+One batch means one resolved plan/correction, with no per-region layout,
+mandatory extra frame or idle rAF loop.
 
 For late work, `applyFrameHeights()` begins a controller transaction before
 its batch writes and commits after all heights and inner restorations.
 `freeOnCardResize()` feeds absolute card heights into the same plan.
-A RO delivery that needs a correction commits it synchronously before paint;
-its already-queued rAF must see the completed generation and do nothing.
+RO is a distinct synchronous path: layout has already completed, so use the
+retained before-change anchor and actual measured drift, not a newly captured
+post-change anchor or boot's deferred projection. Once balanced, a delivery
+that needs correction settles synchronously before paint; its queued rAF
+sees the completed generation and does nothing.
 Do not defer that correction an extra painted frame or create an RO loop;
 defer shallower stage minHeight updates as existing
 `D/dashboard-board-scroll.js:73-94` does. A later independent resize opens
@@ -248,8 +300,14 @@ Capture fallback references and each one's own pre-mutation viewport offset:
    relative offset inside that card.
 4. Next surviving card in pre-update order, else previous; retain that
    neighbor's captured offset. Resolve neighbors by key, not node identity.
-   If all old cards disappeared, select the first eligible new card once;
-   an empty board becomes IDLE. Neither case leaves a detached-node pin.
+   If no captured eligible reference survives, release the stale pin and
+   deterministically land once on the first eligible post-update topic at
+   the normal top/rail inset. This also applies when distant, uncaptured
+   **old evicted cards survive**: their freePos/freeLaidH were deleted
+   (`D/dashboard-board-free-canvas.js:263-264`), so do not invent offsets
+   or project from them. Reconstruct only its bounded window from caches;
+   defer this fresh landing during gestures. Preserve normal selection
+   publication. An empty board becomes IDLE without a detached pin.
 
 Use the keyed order cache
 (`D/dashboard-board-anchor.js:31-111,252-258`) and existing panel keys
@@ -290,7 +348,8 @@ observers, pending geometry, references and ledger
 ### 6. Compatibility Tier: T0 transparent
 
 This is a dashboard JavaScript asset-only behavior change, including the
-shared `W/stream-view.js` dashboard bridge and its tests. No protocol, MCP
+shared `W/stream-view.js` / `W/card-find.js` integrations and tests.
+No protocol, MCP
 tool/argument, store, schema, config/manifest, tracker-event, route or
 postMessage shape changes. Old binaries serve their original embedded assets
 (`P/pages.go:32-61,782-824`); old pages keep their existing calls and data
@@ -303,16 +362,34 @@ same board inputs and frame height messages
 no new persisted scroll data exists; keep `ANCHOR_STORE` and height-cache
 key/value semantics (`D/dashboard-board-virtual.js:10,30-31`,
 `D/dashboard-board-anchor.js:113-117`) unchanged.
-This meets `ai-docs/manuals/release-compatibility.md` T0; no minor boundary.
+Tier evidence follows `ai-docs/manuals/release-compatibility.md`.
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Dashboard board gesture, virtual, free-canvas, scroll, anchor, staging, mount, frames, cards-toolbar/sheet/drag/mount and update fragments; agents-plugin-tool/internal/wswhiteboard/assets/stream-view.js and card-find.js; Node and Go tests. |
+| scope.surface | cross-module | Dashboard controller integrates with shared whiteboard viewKit through window.WsBoardScroll; standalone whiteboard ownership must remain functional. |
+| scope.new_public_symbol | yes | Decisions 1 and 5 introduce window.WsBoardScroll as the dashboard-to-whiteboard integration facade. |
+| scope.new_type_contract | yes | Decisions 2 and 4 define set(top, why, options?), beginUpdate(reason), applyGeometryDelta(source, deltaOrAnchor), and balanced commitUpdate(token) with session/intent epochs. |
+| scope.test_surface | new-files | Both phases require bounded sibling controller/integration tests registered in Go wrappers; Phase 2 adds TestBoardScrollUpdateBoundaryBrowser and its fixture alongside existing stability tests. |
+| complexity.reuse_points | confirmed | Existing gesture owner read in agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-gesture.js; ConvoScroll writer/ledger read in dashboard-convo-scroll.js#L42-L65; shared keep transaction read in agents-plugin-tool/internal/wswhiteboard/assets/stream-view.js#L394-L449. |
+| complexity.side_effect_risk | high | Replacing outer scroll ownership changes navigation, history restoration, resize compensation, gesture arbitration and lifecycle cleanup across shared clients. |
+| risk.correctness | high | Concurrent user movement, nested updates, duplicate resize reports and replaced anchors require epoch validation and exactly one composed correction per batch. |
+| risk.fit | moderate | Existing ordered classic-script fragments support the chosen extension, but the shared whiteboard bridge must preserve standalone behavior and existing ownership facades. |
+| risk.test | high | Existing VM contracts cannot establish native momentum, pre-paint ResizeObserver correction or layout ordering; both phases require executed Chromium acceptance and new integration coverage. |
+| risk.security_or_contract | moderate | New cross-module controller and transaction contracts must preserve frame source/document-key checks and standalone viewKit semantics; Decisions 5–6 prohibit protocol, storage and message-shape changes. |
 
 ## Constraints
 
-- Read and follow `ai-docs/manuals/performance.md` (especially Frontend
-  Minimal Updates), `dashboard-style.md`, `release-compatibility.md` and
-  `shipped-surface-boundary.md` before implementation under D/W. These are
-  the applicable Implementation Conventions, not downstream product rules.
-  Evolve legacy JS in place; independent new frontend modules follow
-  `frontend-typescript.md`. Keep emitted diagnostics project-neutral.
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+
+- Follow Frontend Minimal Updates in the performance manual. Evolve legacy
+  JS in place; independent new frontend modules follow
+  `ai-docs/manuals/frontend-typescript.md`. Keep diagnostics project-neutral.
 - Preserve the 100,000px nominal runway with existing boundary shrink,
   `FREE_BASE_WINDOW=3`, `FREE_MAX_WINDOW=8` **per side** (7-17 cards maximum
   including the anchor, clipped at edges), coverage 1.5 viewports,
@@ -347,20 +424,17 @@ This meets `ai-docs/manuals/release-compatibility.md` T0; no minor boundary.
   tests in bounded sibling files, especially because the perf suite is already
   oversized. Record bytes for every touched JS and other source/test file at
   phase start and finish. Do not enlarge a near-limit fragment to hide helpers.
-- Controller/transaction/ledger state is in memory; it has no storage type or
-  persistence migration. Tickets are Type 5 Git-tracked files under the
-  performance manual. New scroll/controller actions add **zero file I/O and
-  zero process spawns**. Count DOM writes, geometry reads, forced-layout
-  batches, queued frames and timers per update/scroll action before and after;
-  reuse one probe snapshot, patch by key and retain observer data. Preserve
-  existing frame batching and bounded mounted-window work; no whole-board scan
-  on each scroll/height event.
+- Controller state stays in memory; no persistence migration. Tickets are
+  Type 5 Git-tracked files. Scroll/controller actions add **zero file I/O
+  and zero process spawns**. Compare DOM writes, geometry reads, layout
+  batches, frames and timers per update/scroll action. Reuse one probe
+  snapshot, keyed patches, observer data and frame batching; no whole-board
+  scan per scroll/height event.
 
 ### Grounded byte-size audit
 
-Baseline at 674d927a2; all listed files contain zero CR bytes. D/W/P/T aliases
-have the meanings above. Rows include likely implementation touchpoints and
-required read-only references; this ticket's creation modifies none of them.
+Baseline: 674d927a2; all rows have zero CR bytes. Implementation touchpoints
+and read-only references are listed; only this ticket changes now.
 
 | File | Bytes | Implementation budget |
 | --- | ---: | --- |
@@ -374,6 +448,15 @@ required read-only references; this ticket's creation modifies none of them.
 | D/dashboard-board.js | 28,790 | <40,960 |
 | D/dashboard-frames.js | 38,988 | <40,960 |
 | W/stream-view.js | 35,955 | <40,960 |
+| W/stream-navigation.js | 21,816 | <40,960 if touched; boot reference |
+| W/card-find.js | 21,249 | <40,960 |
+| D/dashboard-lifecycle.js | 16,056 | <40,960 |
+| D/dashboard-layout-phase.js | 3,719 | <40,960 if touched; scheduler reference |
+| D/cards-toolbar.js | 41,298 | **<=41,298; <=0 B net growth** |
+| D/cards-sheet.js | 13,253 | <40,960 |
+| D/cards-drag.js | 19,168 | <40,960 |
+| D/cards-mount.js | 22,999 | <40,960 |
+| T/session-swap-layout.test.cjs | 30,487 | <40,960 |
 | D/dashboard-stream.js | 44,985 | <=44,985 if touched; integration reference |
 | D/dashboard.js | 48,139 | <=48,139 if touched; ownership reference |
 | D/dashboard-convo-scroll.js | 28,575 | Reference; <40,960 if touched |
@@ -391,10 +474,10 @@ required read-only references; this ticket's creation modifies none of them.
 ### Phase 1: Single controller, write funnel and gesture safety
 
 Implement Decisions 1-3 and the ownership bridge portion of Decision 5.
-Evolve `dashboard-board-gesture.js`, rebind through anchor init/reset, and
-route every outer-writing path in the seven-path table plus navigation,
-cancellation and history aliases through `BoardScroll`. Retain
-`WsBoardAnchor` and gesture helper callers as adapters; replace their
+Evolve `dashboard-board-gesture.js`, bind through lifecycle **before wbForm**,
+and adopt/rebind idempotently on reset as Decision 1 specifies. Route both
+writer tables plus navigation, cancellation and history aliases through
+`BoardScroll`. Retain `WsBoardAnchor` and gesture helper callers as adapters; replace their
 duplicate ownership state. Give history handles a balanced basic controller
 begin/commit contract now, so there is no second outer writer while Phase 2
 expands transaction orchestration.
@@ -404,8 +487,9 @@ Unify own-write attribution and explicit states. Fix the mutation-driven
 hydration/coordinates current while corrections and shrink wait. Flush once
 on scrollend/280ms quiet, including zero-motion gestures and held-pointer
 recovery. Preserve immediate synchronous pin compensation outside gestures.
-Implementation is concentrated in gesture/virtual/free-canvas/scroll/anchor
-and the whiteboard bridge; change frames' navigation/relay aliases as needed.
+Scope: gesture/virtual/free-canvas/scroll/anchor, lifecycle, whiteboard
+bridge, cards-toolbar/sheet/drag/mount, card-find and frames navigation.
+Extract toolbar ownership work into the controller to keep it <=41,298 B.
 
 Verification and exit criteria:
 
@@ -416,6 +500,20 @@ Verification and exit criteria:
   inner-scroll isolation, scrollbar holds/lost release and session reset.
   Assert native handlers read geometry zero times; the ordinary scroll rAF
   retains the single-top-read budget.
+- Execute real `dashboard-lifecycle.js` cold boot and warm session-swap
+  order with history initialization from `stream-navigation.js`. Assert
+  controller binding before the first keep, exactly one owner/listener set,
+  safe adoption of a pre-existing owner, no stale handles/writes, and
+  uninterrupted wbScrollOwner/native-anchor exclusion. Use the real layout
+  scheduler and preserve the one-flush boot/warm layout-count contract.
+- Instrument every writer in both tables (including aliases/scrollIntoView).
+  Verify user drag autoscroll advances through the funnel while geometry
+  remains deferred; inner find/history navigation leaves outer top unchanged.
+- Register all new Phase 1 sibling Node suites in
+  `P/board_snap_deck_test.go` or a bounded sibling Go runner as
+  `TestBoardScrollControllerContracts` **in this phase**. CI executes Go
+  shards (`.github/workflows/ws-mcp-ci.yml:183-187`), so direct Node commands
+  alone are insufficient registration.
 - Add a failing-before regression for `anchorSettle()` +
   `freeLayout(forceFull:true)` during wheel momentum near card 0, both signs
   of rebase, intervals >150ms and <280ms, with and without scrollend. Assert
@@ -428,12 +526,17 @@ Verification and exit criteria:
   and
   `env -u WS_PLAYWRIGHT_MODULE node --test internal/wsdashboard/testdata/*.test.cjs`.
   Run targeted Go tests without short-mode skips:
-  `env -u WS_PLAYWRIGHT_MODULE go test ./internal/wsdashboard -run 'TestBoard(Anchor|ScrollStability|FreeCanvas|Virtualize|DialAndPreview)Contracts' -count=1`.
+  `env -u WS_PLAYWRIGHT_MODULE go test ./internal/wsdashboard -run 'TestBoard(Anchor|ScrollStability|FreeCanvas|Virtualize|DialAndPreview)Contracts|TestBoardScrollControllerContracts' -count=1`.
   Run `GOOS=windows go vet ./...`.
 - Run real headless Chromium using installed Playwright:
   `WS_PLAYWRIGHT_MODULE=<absolute-playwright-module> go test ./internal/wsdashboard -run '^TestBoardScrollStabilityBrowser$' -count=1`.
   Extend the existing browser fixture to load the actual controller; include
   the mutation-during-momentum case, measuring setter and scrollTo calls.
+  Exercise mobile and actual production multi-column layout (the current
+  `T/board-scroll-stability.browser.cjs:31` forces one column), dock/undock,
+  maximize/restore, Overview entry/exit, drag edge and inner navigation with
+  unchanged outer top. Cover cold boot/warm swap ownership. Add assertions
+  to this required runner/fixture in Phase 1; none may skip.
   Browser entry point is `P/board_snap_deck_browser_test.go:12-31,74-79`;
   current wheel fixture is `T/board-scroll-stability.browser.cjs:101-136`.
   The browser suite is applicable and required, not satisfied by VM tests or
@@ -444,21 +547,15 @@ Verification and exit criteria:
 
 ### Phase 2: Update transactions, resilient reading anchors and late resizing
 
-Depends on Phase 1's controller and routed history ownership. Implement
-Decisions 4-5 completely in `dashboard-board.js`,
-`dashboard-board-staging.js`, `dashboard-board-scroll.js`,
-`dashboard-board-anchor.js`, `dashboard-board-free-canvas.js`,
-`dashboard-board-virtual.js`, `dashboard-frames.js` and
-`W/stream-view.js`. Integrate mount/reveal lifecycle callbacks in
-`dashboard-board-mount.js` only where required. Keep
-`dashboard-stream.js`'s canonical receive/hold behavior; a change there must
-meet its oversized-file budget.
+Depends on Phase 1. Implement Decisions 4-5 in board/staging/scroll/anchor/
+free-canvas/virtual/frames and W/stream-view, plus required mount/reveal
+callbacks. Preserve dashboard-stream receive/hold behavior and its size cap.
 
 Bracket DOM mutation before anchor capture is lost, bring nested history,
 hydration and frame replacement into the shared update, and remove
 pre-layout outer `kept.h.apply()`. Restore inner scrollers independently,
-then compose the final canvas/anchor correction once. Coalesce frame reports
-and card RO by absolute measured state, keeping synchronous pre-paint
+then compose the projected canvas/anchor correction once. Coalesce frame
+reports and card RO by absolute measured state, keeping synchronous pre-paint
 compensation for actual RO drift and skipping duplicate follow-up rAF work.
 Use keyed replacement/neighbor fallback, retain a normal reading anchor
 beyond the old pin TTL, and cancel/rebase correctly on user takeover.
@@ -471,8 +568,13 @@ Verification and exit criteria:
   rather than stubbing away the ordering. Instrument capture, DOM writes,
   layout/measure and actual outer writes. Verify capture-before-morph,
   layout-before-outer-restore, independent inner restoration and <=1 outer
-  corrective write per batch, including nested history and multiple region
-  messages. Duplicate notifications have zero additional correction.
+  corrective write per batch, including nested history, sequential non-nested
+  commits in one frame and multiple region messages. Test real
+  `dashboard-layout-phase.js` with boot/warm lifecycle, preserving
+  `session-swap-layout.test.cjs`'s one-flush/contiguous-read layout count;
+  assert no final-write geometry reads or extra boot flush. Distinguish
+  depth-close from batch-settle and RO synchronous completion.
+  Duplicate notifications have zero additional correction.
 - Exercise full and keyed board updates during wheel momentum at the first
   card boundary; accepted content/hashes and visible cards must survive
   deferral. Repeat with user movement between begin and commit, resize during
@@ -491,14 +593,18 @@ Verification and exit criteria:
   rebuild the whole topic with its topic key, then remove that topic and use
   a surviving next/previous key. Assert each fallback uses its captured
   offset, rejects hidden/foreign candidates, and does not silently drop
-  compensation. Cover all-old-cards-removed and empty-board behavior, plus
-  docked/inner scrollers whose own scroll offsets survive independently.
+  compensation. Remove the entire captured eligible neighborhood while only
+  distant uncaptured evicted old cards survive; assert deterministic first
+  eligible fresh landing, bounded hydration, no undefined/stale geometry or
+  repeated correction, and gesture-safe deferral. Also cover all-old-cards-
+  removed and empty-board behavior, plus docked/inner scroll restoration.
 - Re-run BOTH complete Node globs with `env -u WS_PLAYWRIGHT_MODULE` using
   Phase 1's exact commands; all existing stability/perf contracts remain.
   Run
   `env -u WS_PLAYWRIGHT_MODULE go test ./internal/wsdashboard -run 'TestBoard|TestAssembleDashboardScripts|TestGeneratedAsset' -count=1`
   and `GOOS=windows go vet ./...`.
-  Add the new integration suite to a targeted Go runner in P so CI executes it.
+  Register new integration suites in P's Go wrappers (retain Phase 1's
+  `TestBoardScrollControllerContracts` registration) so CI executes them.
 - Run
   `WS_PLAYWRIGHT_MODULE=<absolute-playwright-module> go test ./internal/wsdashboard -run '^TestBoardScrollStabilityBrowser$' -count=1`
   plus a new `TestBoardScrollUpdateBoundaryBrowser` runner/fixture. Use
@@ -507,7 +613,10 @@ Verification and exit criteria:
   rendering, inspect visible anchor position, inner offsets, setter/scrollTo
   logs, missing/duplicate cards and page/RO errors. Cover replaced anchors,
   history-order inversion, post-TTL Mermaid/iframe growth, no-scrollend
-  momentum, hide/show and reset. Browser tests must actually execute.
+  momentum, hide/show and reset. Repeat the Phase 1 mobile/multi-column,
+  dock/undock, maximize/restore, Overview and inner-isolation matrix with
+  transactions/late resizing enabled. Browser assertions must execute
+  without skips; record results separately for each viewport/layout.
 - Compare before/after DOM-operation/forced-layout counts for one board update,
   one batched frame resize and one ordinary scroll tick; keep idle frames at
   zero and the existing scroll read budgets. Record LF/byte-size/CSS audits
