@@ -24,10 +24,12 @@ const (
 // State; the templates make no decisions about rotation, ordering, or
 // freshness of their own.
 type View struct {
-	Layout  Layout
-	ReplyID string
-	Seq     int
-	Topics  []TopicView
+	// References is a board-wide immutable display lookup, including closed history.
+	References ReferenceLookup
+	Layout     Layout
+	ReplyID    string
+	Seq        int
+	Topics     []TopicView
 	// DeferredTopics are capped closed topics, carried inert for explicit
 	// panel/entry navigation without another stream protocol.
 	DeferredTopics []TopicView
@@ -443,7 +445,7 @@ type ItemView struct {
 	AnswerQuote    string
 	AnsweredAt     string
 	CommentReasked string
-	// Links are the item's link strings; a page resolves their {{nn}}
+	// Links are the item's link strings; a page resolves their authored
 	// references as it does the other lead-authored text.
 	Links []string
 }
@@ -591,6 +593,7 @@ type ClosedWindow struct {
 // BuildView derives a page view from state.
 func BuildView(state *State, in ViewInput) View {
 	view := View{
+		References:   NewReferenceLookup(state),
 		Layout:       in.Layout,
 		ReplyID:      in.ReplyID,
 		Seq:          state.Seq,

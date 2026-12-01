@@ -333,3 +333,6 @@ func (e EntryView) CommentQuote() string {
 	}
 	return quote
 }
+
+// ReferenceSource projects only the producer-owned part of a system event.
+func (e EntryView) ReferenceSource() string { return EntryReferenceSource(e.Entry) }

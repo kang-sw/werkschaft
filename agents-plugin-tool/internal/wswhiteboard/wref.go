@@ -1,0 +1,535 @@
+package wswhiteboard
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"html"
+	"html/template"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+	xhtml "golang.org/x/net/html"
+)
+
+// Reference is a display projection, never a stored representation. ID is
+// normalized (decimal q, pN, a topic stem, or eN); Topic is a DOM anchor.
+type Reference struct {
+	Kind, ID, Label, Anchor, Topic string
+	Canonical                      string
+	Paired                         bool
+	Resolved                       bool
+	literal                        bool
+}
+
+// ReferenceLookup is an immutable snapshot of the already loaded board.
+// A nil lookup resolves every token to non-navigating text.
+type ReferenceLookup map[string]Reference
+
+func referenceKey(kind, id string) string { return kind + ":" + id }
+
+func referenceTopic(name string) string { return "topic-" + hex.EncodeToString([]byte(name)) }
+
+// NewReferenceLookup includes closed topics and every retained entry/version.
+// It does no I/O and retains no mutable State data.
+func NewReferenceLookup(s *State) ReferenceLookup {
+	out := ReferenceLookup{}
+	if s == nil {
+		return out
+	}
+	addTopic := func(name string) {
+		label := s.Labels[name]
+		if label == "" {
+			label = name
+		}
+		anchor := referenceTopic(name)
+		out[referenceKey("topic", name)] = Reference{Kind: "topic", ID: name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true}
+	}
+	for _, item := range s.Items {
+		addTopic(item.Topic)
+		id := strconv.Itoa(item.ID)
+		out[referenceKey("q", id)] = Reference{Kind: "q", ID: id, Label: FormatID(item.ID), Anchor: "item-" + id, Topic: referenceTopic(item.Topic), Resolved: true}
+	}
+	for _, topic := range s.Topics {
+		anchor := referenceTopic(topic.Name)
+		label := s.Labels[topic.Name]
+		if label == "" {
+			label = topic.Name
+		}
+		out[referenceKey("topic", topic.Name)] = Reference{Kind: "topic", ID: topic.Name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true}
+		for _, e := range topic.Entries {
+			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true}
+			if e.PanelID != "" {
+				out[referenceKey("p", e.PanelID)] = Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true}
+			}
+		}
+	}
+	return out
+}
+
+// ReferenceToken is one complete authored token. Invalid target attributes
+// still produce a token so writes and surrounding content remain usable.
+type ReferenceToken struct {
+	Kind, ID, Label string
+	Paired, Valid   bool
+}
+
+// ParseReference consumes a complete <ws:wref> at the start of source. It
+// decodes attribute/label entities once, treats paired labels as text, and
+// never treats presentation attributes as navigation authority.
+func ParseReference(source string) (ReferenceToken, int) {
+	const open = "<ws:wref"
+	if !strings.HasPrefix(source, open) || len(source) == len(open) {
+		return ReferenceToken{}, 0
+	}
+	if c := source[len(open)]; !refSpace(c) && c != '/' && c != '>' {
+		return ReferenceToken{}, 0
+	}
+	end := refTagEnd(source)
+	if end < 0 {
+		return ReferenceToken{}, 0
+	}
+	attrs := strings.TrimSpace(source[len(open):end])
+	self := strings.HasSuffix(attrs, "/")
+	if self {
+		attrs = strings.TrimSpace(strings.TrimSuffix(attrs, "/"))
+	}
+	t := ReferenceToken{Valid: true}
+	targets := 0
+	for attrs != "" {
+		i := 0
+		for i < len(attrs) && !refSpace(attrs[i]) && attrs[i] != '=' {
+			i++
+		}
+		if i == 0 {
+			t.Valid = false
+			break
+		}
+		name := attrs[:i]
+		attrs = strings.TrimSpace(attrs[i:])
+		if !strings.HasPrefix(attrs, "=") {
+			t.Valid = false
+			break
+		}
+		attrs = strings.TrimSpace(attrs[1:])
+		if len(attrs) == 0 || (attrs[0] != '\'' && attrs[0] != '"') {
+			t.Valid = false
+			break
+		}
+		quote := attrs[0]
+		j := strings.IndexByte(attrs[1:], quote)
+		if j < 0 {
+			t.Valid = false
+			break
+		}
+		value := strings.TrimSpace(html.UnescapeString(attrs[1 : 1+j]))
+		attrs = attrs[j+2:]
+		if len(attrs) > 0 && !refSpace(attrs[0]) {
+			t.Valid = false
+		}
+		attrs = strings.TrimSpace(attrs)
+		if name == "q" || name == "p" || name == "topic" || name == "e" {
+			targets++
+			if targets == 1 {
+				t.Kind, t.ID = name, value
+			}
+		}
+	}
+	used := end + 1
+	if !self {
+		close := strings.Index(source[used:], "</ws:wref>")
+		if close < 0 {
+			return ReferenceToken{}, 0
+		}
+		t.Paired = true
+		t.Label = html.UnescapeString(source[used : used+close])
+		used += close + len("</ws:wref>")
+	}
+	if targets != 1 || t.ID == "" {
+		t.Valid = false
+	}
+	if t.Kind != "topic" {
+		id := t.ID
+		if t.Kind == "p" || t.Kind == "e" {
+			id = strings.TrimPrefix(id, t.Kind)
+		}
+		for _, c := range id {
+			if c < '0' || c > '9' {
+				t.Valid = false
+			}
+		}
+		n, err := strconv.Atoi(id)
+		if err != nil || n <= 0 {
+			t.Valid = false
+		}
+		if t.Valid {
+			t.ID = strconv.Itoa(n)
+			if t.Kind != "q" {
+				t.ID = t.Kind + t.ID
+			}
+		}
+	}
+	return t, used
+}
+
+func refSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+func refTagEnd(s string) int {
+	var quote byte
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+		} else if c == '>' {
+			return i
+		}
+	}
+	return -1
+}
+
+// Resolve returns a safe label even for malformed or unknown targets.
+func (lookup ReferenceLookup) Resolve(t ReferenceToken) Reference {
+	r := Reference{Kind: t.Kind, ID: t.ID, Label: t.ID}
+	if t.Valid {
+		if found, ok := lookup[referenceKey(t.Kind, t.ID)]; ok {
+			r = found
+		}
+		if !r.Resolved && t.Kind == "q" {
+			n, _ := strconv.Atoi(t.ID)
+			r.Label = FormatID(n)
+		}
+	}
+	r.Canonical = r.Label
+	r.Paired = t.Paired
+	if t.Paired {
+		r.Label = t.Label
+	} else if r.Label == "" {
+		r.Label = "reference"
+	}
+	return r
+}
+
+// ReferenceText shields complete references before Markdown/HTML parsers can
+// unwrap self-closing tags or interpret custom labels. Markers are absent
+// from the source, and restored only in rendered text, never in attributes.
+type ReferenceText struct {
+	Source string
+	prefix string
+	refs   []Reference
+}
+
+// PrepareReferenceText uses Markdown's own code boundaries, plus raw HTML
+// code/pre and tag boundaries. The same tokens drive HTML, text and cache keys.
+func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
+	r := ReferenceText{Source: source}
+	if !strings.Contains(source, "<ws:wref") {
+		return r
+	}
+	r.prefix = "WSWREFTOKEN"
+	decodedSource := html.UnescapeString(source)
+	for strings.Contains(source, r.prefix) || strings.Contains(decodedSource, r.prefix) {
+		r.prefix += "X"
+	}
+	src := []byte(source)
+	var protected []text.Segment
+	_ = ast.Walk(docParser.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.Kind() {
+		case ast.KindCodeSpan:
+			for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+				if t, ok := c.(*ast.Text); ok {
+					protected = append(protected, t.Segment)
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		case ast.KindCodeBlock, ast.KindFencedCodeBlock:
+			for i := 0; i < n.Lines().Len(); i++ {
+				protected = append(protected, n.Lines().At(i))
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	sort.Slice(protected, func(i, j int) bool { return protected[i].Start < protected[j].Start })
+	var b strings.Builder
+	last, pi := 0, 0
+	lastClose := strings.LastIndex(source, "</ws:wref>")
+	parseAt := func(i int) (ReferenceToken, int) {
+		candidate := source[i:]
+		// Without a later closing tag, do not rescan the remaining payload
+		// for each incomplete paired opener (including inside code/pre).
+		if i > lastClose && strings.HasPrefix(candidate, "<ws:wref") {
+			if end := refTagEnd(candidate); end >= 0 {
+				candidate = candidate[:end+1]
+			} else {
+				candidate = ""
+			}
+		}
+		return ParseReference(candidate)
+	}
+	literal := ""
+	for i := 0; i < len(source); {
+		for pi < len(protected) && protected[pi].Stop <= i {
+			pi++
+		}
+		if pi < len(protected) && protected[pi].Start <= i {
+			i = protected[pi].Stop
+			continue
+		}
+		if source[i] != '<' {
+			i++
+			continue
+		}
+		if literal != "" {
+			close := "</" + literal
+			if len(source)-i > len(close) && strings.EqualFold(source[i:i+len(close)], close) && (source[i+len(close)] == '>' || refSpace(source[i+len(close)])) {
+				literal = ""
+			} else {
+				if literal == "code" || literal == "pre" {
+					if _, n := parseAt(i); n > 0 {
+						b.WriteString(source[last:i])
+						b.WriteString(r.marker(len(r.refs)))
+						r.refs = append(r.refs, Reference{Label: source[i : i+n], literal: true})
+						i += n
+						last = i
+						continue
+					}
+				}
+				i++
+				continue
+			}
+		}
+		escaped := false
+		for j := i - 1; j >= 0 && source[j] == '\\'; j-- {
+			escaped = !escaped
+		}
+		if !escaped {
+			if t, n := parseAt(i); n > 0 {
+				b.WriteString(source[last:i])
+				b.WriteString(r.marker(len(r.refs)))
+				r.refs = append(r.refs, lookup.Resolve(t))
+				i += n
+				last = i
+				continue
+			}
+		}
+		// A comparison or repeated '<' cannot begin HTML markup. Avoid a
+		// tokenizer scan through the remaining text for each such character.
+		if i+1 == len(source) {
+			i++
+			continue
+		}
+		next := source[i+1]
+		if !(next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z' || next == '/' || next == '!' || next == '?') {
+			i++
+			continue
+		}
+		z := xhtml.NewTokenizer(strings.NewReader(source[i:]))
+		tt := z.Next()
+		if tt != xhtml.StartTagToken && tt != xhtml.EndTagToken && tt != xhtml.SelfClosingTagToken && tt != xhtml.CommentToken && tt != xhtml.DoctypeToken {
+			i++
+			continue
+		}
+		rawLen := len(z.Raw())
+		if tt == xhtml.StartTagToken {
+			name, _ := z.TagName()
+			s := string(name)
+			if s == "code" || s == "pre" || s == "script" || s == "style" || s == "textarea" {
+				literal = s
+			}
+		}
+		i += rawLen
+	}
+	b.WriteString(source[last:])
+	r.Source = b.String()
+	return r
+}
+
+func (r ReferenceText) marker(i int) string { return r.prefix + strconv.Itoa(i) + "END" }
+
+// Plain projects references without interpreting the surrounding source.
+func (r ReferenceText) Plain() string {
+	return r.replaceMarkers(r.Source, func(ref Reference) string { return ref.Label })
+}
+
+// Replacement scans only original text: decoded custom labels may themselves
+// contain marker-shaped text and must never be interpreted a second time.
+func (r ReferenceText) replaceMarkers(source string, render func(Reference) string) string {
+	if len(r.refs) == 0 {
+		return source
+	}
+	var b strings.Builder
+	for {
+		at := strings.Index(source, r.prefix)
+		if at < 0 {
+			b.WriteString(source)
+			break
+		}
+		b.WriteString(source[:at])
+		source = source[at:]
+		end := strings.Index(source[len(r.prefix):], "END")
+		if end >= 0 {
+			stop := len(r.prefix) + end
+			index, err := strconv.Atoi(source[len(r.prefix):stop])
+			if err == nil && index >= 0 && index < len(r.refs) {
+				b.WriteString(render(r.refs[index]))
+				source = source[stop+3:]
+				continue
+			}
+		}
+		b.WriteByte(source[0])
+		source = source[1:]
+	}
+	return b.String()
+}
+
+// Key includes only referenced targets, including unresolved ones. Moves,
+// creation/deletion and topic-title changes invalidate dependent cache rows.
+func (r ReferenceText) Key() string {
+	var b strings.Builder
+	for _, ref := range r.refs {
+		if ref.literal {
+			continue
+		}
+		fmt.Fprintf(&b, "\x00%s\x00%s\x00%t\x00%s\x00%s\x00%s", ref.Kind, ref.ID, ref.Resolved, ref.Label+"\x00"+ref.Canonical, ref.Anchor, ref.Topic)
+	}
+	return b.String()
+}
+
+// HTML restores generated chips into Markdown output; enclosing authored
+// anchors receive only label text, so interactive controls never nest.
+func (r ReferenceText) HTML(fragment string) template.HTML {
+	return template.HTML(r.restoreHTML(fragment, func(ref Reference, inLink bool) string { return referenceHTML(ref, inLink, nil, "") }))
+}
+
+func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool) string) string {
+	if len(r.refs) == 0 {
+		return fragment
+	}
+	z := xhtml.NewTokenizer(strings.NewReader(fragment))
+	var b bytes.Buffer
+	anchors := 0
+	for {
+		tt := z.Next()
+		raw := string(z.Raw())
+		if tt == xhtml.ErrorToken {
+			if z.Err() != io.EOF {
+				return fragment
+			}
+			break
+		}
+		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
+			name, _ := z.TagName()
+			if string(name) == "a" {
+				if tt == xhtml.StartTagToken {
+					anchors++
+				} else if anchors > 0 {
+					anchors--
+				}
+			}
+		}
+		if tt == xhtml.TextToken {
+			raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, anchors > 0) })
+		} else {
+			raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })
+		}
+		b.WriteString(raw)
+	}
+	return b.String()
+}
+
+// RenderReference renders a resolver result outside the Markdown pipeline.
+func RenderReference(ref Reference) template.HTML {
+	return template.HTML(referenceHTML(ref, false, nil, ""))
+}
+
+func referenceHTML(ref Reference, inLink bool, trusted *[]trustedTarget, prefix string) string {
+	label := html.EscapeString(ref.Label)
+	if inLink || ref.literal {
+		return label
+	}
+	class := "wbref"
+	if ref.Paired {
+		class += " is-paired"
+	}
+	attrs := [][2]string{{"class", class}, {"data-kind", ref.Kind}}
+	tag := "span"
+	if ref.Resolved {
+		tag = "a"
+		attrs = append(attrs, [2]string{"href", "#" + ref.Anchor}, [2]string{"data-wb-nav", ref.Anchor}, [2]string{"data-wb-topic", ref.Topic})
+	} else {
+		attrs = append(attrs, [2]string{"data-missing", "true"})
+	}
+	var b strings.Builder
+	b.WriteString("<" + tag)
+	for _, a := range attrs {
+		b.WriteString(` ` + a[0] + `="` + html.EscapeString(a[1]) + `"`)
+	}
+	if trusted != nil {
+		*trusted = append(*trusted, trustedTarget{attrs: attrs, reference: true})
+		b.WriteString(` ` + trustAttr + `="` + prefix + strconv.Itoa(len(*trusted)-1) + `"`)
+	}
+	b.WriteString(`><span class="wbref-ico" aria-hidden="true"><svg viewBox="0 0 16 16">` + referenceIcon(ref.Kind) + `</svg></span><span class="wbref-lbl">` + label + `</span></` + tag + `>`)
+	return b.String()
+}
+
+func referenceIcon(kind string) string {
+	switch kind {
+	case "q":
+		return `<circle cx="8" cy="8" r="6"/><path d="M6.2 6.1a1.9 1.9 0 0 1 3.6.7c0 1.1-1.3 1.3-1.8 2v.6"/><circle cx="8" cy="11.7" r=".55" fill="currentColor" stroke="none"/>`
+	case "p":
+		return `<rect x="2.3" y="2.5" width="11.4" height="11" rx="2"/><path d="M2.3 6.3h11.4M7.2 6.3v7.2"/>`
+	case "topic":
+		return `<path d="M2.7 8.4V3.7a1 1 0 0 1 1-1h4.7l4.9 4.9-4.7 4.7-5.9-3.9z"/><circle cx="5.7" cy="5.7" r=".85" fill="currentColor" stroke="none"/>`
+	case "e":
+		return `<circle cx="8" cy="8" r="5.8"/><path d="M8 4.6v3.6l2.3 1.4"/>`
+	}
+	return `<circle cx="8" cy="8" r="5.8"/><path d="M4.6 11.4l6.8-6.8"/>`
+}
+
+// EntryReferenceSource interprets only known attributed producer forms.
+// Prefix matchers and persisted source retain their legacy bytes.
+func EntryReferenceSource(e Entry) string {
+	if e.Kind != EntrySystem {
+		return e.Text
+	}
+	if e.ItemID > 0 {
+		prefix := fmt.Sprintf("Item {{%d}} ", e.ItemID)
+		if strings.HasPrefix(e.Text, prefix) {
+			rest := strings.TrimPrefix(e.Text, prefix)
+			for _, verb := range []string{"added [", "withdrawn [", "answered [", "user commented [", "assumed [", "patched ["} {
+				if strings.HasPrefix(rest, verb) {
+					return fmt.Sprintf(`Item <ws:wref q="%d"/> `, e.ItemID) + rest
+				}
+			}
+		}
+	}
+	if e.ItemID == 0 && strings.HasPrefix(e.Text, "Items added: ") && strings.HasSuffix(e.Text, ".") {
+		parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(e.Text, "Items added: "), "."), ", ")
+		for i, part := range parts {
+			class, id, ok := strings.Cut(part, " {{")
+			if !ok || !strings.HasSuffix(id, "}}") || !setOf(ClassPolicy, ClassTechnical, ClassAnnounced, ClassCheck)[class] {
+				return e.Text
+			}
+			n, err := strconv.Atoi(strings.TrimSuffix(id, "}}"))
+			if err != nil || n <= 0 {
+				return e.Text
+			}
+			parts[i] = fmt.Sprintf(`%s <ws:wref q="%d"/>`, class, n)
+		}
+		return "Items added: " + strings.Join(parts, ", ") + "."
+	}
+	return e.Text
+}

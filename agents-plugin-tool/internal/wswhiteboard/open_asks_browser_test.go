@@ -35,7 +35,7 @@ func openAsksState(t *testing.T) *State {
 	logs(100)
 	mustApply(t, st, `<wb:topic name="t"><wb:add class="policy"><wb:title>open policy</wb:title><wb:option>X</wb:option><wb:option>Y</wb:option><wb:recommend>a</wb:recommend></wb:add></wb:topic>`)
 	logs(150)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>the earlier pick {{1}} still holds</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>the earlier pick <ws:wref q="1"/> still holds</wb:log></wb:topic>`)
 	return st
 }
 

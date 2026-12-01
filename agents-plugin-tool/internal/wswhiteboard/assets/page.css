@@ -10,6 +10,10 @@
   --wb-muted-fg: var(--muted-foreground, #5f646b);
   --wb-primary: var(--primary, #2b62d9);
   --wb-primary-fg: var(--primary-foreground, #ffffff);
+  --ref-q: #2b62d9;
+  --ref-p: #0e7a83;
+  --ref-topic: #6a4fc4;
+  --ref-e: #1d7348;
   --wb-topic: #e3e4e8;
   --wb-on-topic: #1b1d21;
   --wb-now: var(--wb-primary);
@@ -56,6 +60,10 @@
     --wb-muted-fg: var(--muted-foreground, #a2a6ad);
     --wb-primary: var(--primary, #7aa2ff);
     --wb-primary-fg: var(--primary-foreground, #0c1424);
+    --ref-q: #7aa2ff;
+    --ref-p: #5ecad4;
+    --ref-topic: #b69ef8;
+    --ref-e: #6cc39a;
     --wb-topic: #2a2d33;
     --wb-on-topic: #e4e5e8;
     --wb-now: #243457;
@@ -82,6 +90,10 @@
   --wb-muted-fg: var(--muted-foreground, #a2a6ad);
   --wb-primary: var(--primary, #7aa2ff);
   --wb-primary-fg: var(--primary-foreground, #0c1424);
+  --ref-q: #7aa2ff;
+  --ref-p: #5ecad4;
+  --ref-topic: #b69ef8;
+  --ref-e: #6cc39a;
   --wb-topic: #2a2d33;
   --wb-on-topic: #e4e5e8;
   --wb-now: #243457;
@@ -121,6 +133,150 @@ button { font: inherit; color: inherit; }
 /* Only chrome: topic labels, item IDs, paths and readable bodies stay copyable. */
 .mhead, .btn { -webkit-user-select: none; user-select: none; }
 a { color: var(--wb-primary); }
+
+/* Authored references: tonal pills shared by the board and conversation. */
+.wbref {
+  --ref-c: var(--ref-q);
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  max-width: 24ch;
+  min-width: 0;
+  height: 1.46em;
+  padding: 0 5.5px;
+  border: 0;
+  border-radius: 5px;
+  font-family: var(--wb-mono);
+  font-size: 0.89em;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  vertical-align: -0.22em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: text;
+  transition: background-color .13s ease, color .13s ease, box-shadow .13s ease, transform .13s ease, opacity .13s ease;
+}
+
+.wbref[data-kind="q"] {
+  --ref-c: var(--ref-q);
+}
+
+.wbref[data-kind="p"] {
+  --ref-c: var(--ref-p);
+}
+
+.wbref[data-kind="topic"] {
+  --ref-c: var(--ref-topic);
+  font-family: var(--wb-sans);
+  font-weight: 650;
+}
+
+.wbref[data-kind="e"] {
+  --ref-c: var(--ref-e);
+}
+
+.wbref.is-paired {
+  font-family: var(--wb-sans);
+  font-weight: 650;
+}
+
+.wbref-ico {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: .88;
+}
+
+.wbref-ico svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wbref-lbl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbref-closed-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--wb-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  background: color-mix(in srgb, var(--wb-fg) 10%, transparent);
+  color: var(--wb-muted-fg);
+}
+
+.wbref:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+/* Closed topic reference modifier */
+.wbref[data-closed="true"] {
+  opacity: .76;
+}
+
+.wbref[data-closed="true"]:hover {
+  opacity: 1;
+}
+
+/* Unknown / missing target muted non-clickable fallback */
+.wbref[data-missing="true"] {
+  --ref-c: var(--wb-muted-fg);
+  cursor: default;
+  opacity: .68;
+}
+
+/* Variant A: Tonal Pill. */
+
+.wbref {
+  background: color-mix(in srgb, var(--ref-c) 15%, var(--wb-muted));
+  color: color-mix(in srgb, var(--ref-c) 88%, var(--wb-fg));
+  border-radius: 5.5px;
+  padding: 0 6px;
+}
+
+.wbref:not([data-missing="true"]):hover,
+.wbref.is-active {
+  background: color-mix(in srgb, var(--ref-c) 24%, var(--wb-muted));
+  color: var(--wb-fg);
+  transform: translateY(-0.5px);
+  box-shadow: 0 2px 6px rgb(0 0 0 / .18);
+}
+
+.wbref[data-missing="true"] {
+  background: color-mix(in srgb, var(--wb-muted) 72%, transparent);
+  color: var(--wb-muted-fg);
+}
+
+
+.cbar .wbref {
+  background: rgb(255 255 255 / .17) !important;
+  color: var(--wb-on-policy) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .24) !important;
+}
+
+.cbar .wbref:hover {
+  background: rgb(255 255 255 / .26) !important;
+}
 
 /* chips: filled, role-coloured */
 .chip { display: inline-flex; align-items: center; gap: 3px; height: 20px; font-size: 12px; font-weight: 700; line-height: 1; padding: 0 8px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
