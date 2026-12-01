@@ -42,6 +42,7 @@
   "agents-plugin/dashboard-config-manifest.json#dashboard.companion_stage_scene": "8954234c11b806b9",
   "agents-plugin/dashboard-config-manifest.json#dashboard.companion_work_tier": "e1c60f451996cb85",
   "agents-plugin/dashboard-config-manifest.json#dashboard.enabled": "c3124db07b520596",
+  "agents-plugin/dashboard-config-manifest.json#dashboard.extension_sources": "20e8c8a1a9d768ce",
   "agents-plugin/dashboard-config-manifest.json#dashboard.lan_enabled": "cd05a6b51944142e",
   "agents-plugin/dashboard-config-manifest.json#dashboard.mailbox_undelivered_minutes": "df012b3541664716",
   "agents-plugin/dashboard-config-manifest.json#dashboard.onboarding_completed": "3fdc5aad79e90ce2",
