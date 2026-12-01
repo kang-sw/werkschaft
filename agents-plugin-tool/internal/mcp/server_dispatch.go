@@ -420,7 +420,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	case "whiteboard.update":
 		return s.handleWhiteboardUpdate(req.ID, params.Arguments, sublead)
 	case "whiteboard.query":
-		return s.handleWhiteboardQuery(req.ID, params.Arguments)
+		return s.handleWhiteboardQuery(req.ID, params.Arguments, sublead)
 	case whiteboardLoadTool:
 		return s.handleWhiteboardLoad(req.ID, params.Arguments)
 	case "tracker.update":
