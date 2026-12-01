@@ -282,3 +282,39 @@ Because the active Companion Brain Messenger embeds the live session page in com
   assertion, determine whether another reset helper causes fallback, finish
   full browser and short Go verification, then record Phase 1 Result.
   Ticket stays ready; no phase completion is claimed.
+
+## End-to-End Acceptance Checkpoint (398eb4cb0) - 2026-12-01
+
+- Fixed the final swap fixture: a destination without a saved conversation
+  has a different frame kind, correctly returning HTTP 409 and navigating.
+  The view-free destination now has plain saved messages, so both pages
+  share the production conversation layout. Boot initializes its empty band.
+  Idle assertions use the same snapshot that satisfied the wait; all expected
+  fields, compact geometry, and document-identity assertions stay intact.
+- Requested Chromium command: PASS end-to-end (6.97s test, 7.686s package),
+  including all normal checks, compact 300px geometry, and three warm swaps
+  with no stale nodes, pending mounts, or page errors. Full output and
+  screenshot: `/tmp/chat-view-phase1-pass/`.
+- Focused short Go contracts for WSView/Reply/Wref/ConversationMarkdown/
+  asset source/finished/streaming paths: both packages PASS (1.781s/1.113s).
+- Windows vet: PASS. Root Node: 825 pass/10 fail/10 skip; testdata:
+  1250 pass/7 fail/19 skip. Failure locations exactly equal the recorded
+  develop baseline; the new null-input regression passes. Logs:
+  `/tmp/chat-phase1-node-{root,data}.log`.
+- Broad short Go dashboard run FAILS three unrelated tests:
+  `TestInlineCapsulesPageAndDraftOwners`,
+  `TestPersonaPresetsHaveReplyBubbleTraits`, and
+  `TestCSSClassesDoNotCollideAcrossModules`. Their files are unchanged
+  from starting head `b21f8690f61`. Output:
+  `/tmp/chat-phase1-short.log`. Fixing capsule restore, persona budgets,
+  and memo selector ownership would expand this assignment.
+- Phase 1 Result is withheld under the lead's explicit all-checks-pass
+  prerequisite. Browser acceptance itself is complete. Lead must settle
+  the unrelated broad-suite failures before phase recording.
+
+- Broad short Go run completed (exit 1): dashboard 80.919s; whiteboard
+  239.794s also fails `TestCodeBlocksScriptReachesEveryPageAndFrame`
+  (shared form/code adjacency assertion). That test and its shared-script
+  input are unchanged from starting head. No running jobs remain.
+- Merge-base LF/size/zero CSS `:has(` checks and `git diff --check` pass;
+  ticket verification passes with the checkpoint-only freshness advisory.
