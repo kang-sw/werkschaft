@@ -954,3 +954,16 @@ test('transfer refresh rereads both graph scopes and preserves dirty edits with 
   assert.equal(f.previews.at(-1).value.nodes.review['*'], 'claude.*', 'local draft survives imported stored graph');
   assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
 });
+
+test('transfer refresh preserves unfinished inspector input before it becomes a graph edit', async () => {
+  const f = await mountEditor();
+  f.card.querySelector('.tr-add-group').click();
+  const name = f.card.querySelector('[data-tier-inspector] input');
+  assert.ok(name);
+  name.value = 'unfinished-group';
+  f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
+  assert.equal(await f.card.wsRefreshAfterTransfer(true), true);
+  assert.equal(f.card.querySelector('[data-tier-inspector] input'), name);
+  assert.equal(name.value, 'unfinished-group');
+  assert.deepEqual(f.scopeRequests.slice(-2).sort(), ['global', 'project']);
+});

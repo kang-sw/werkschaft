@@ -574,17 +574,17 @@
     }
 
     // Keep each dirty graph paired with the revision it was edited from.
-    card.wsRefreshAfterTransfer = async function () {
+    card.wsRefreshAfterTransfer = async function (preserveInputs) {
       let conflict = false;
       await Promise.all(["global", "project"].map(async function (scope) {
-        const preserve = dirty(scope);
+        const preserve = preserveInputs || dirty(scope);
         await loadScope(scope, !preserve);
         if (preserve) {
           conflict = true;
           S.scopes[scope].notice = tr("js.settings.transfer.draft_conflict");
         }
       }));
-      await refresh();
+      if (!preserveInputs) await refresh();
       return conflict;
     };
 

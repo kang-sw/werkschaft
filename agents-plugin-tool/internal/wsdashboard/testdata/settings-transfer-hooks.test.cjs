@@ -22,7 +22,7 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     snapshot: {scope: "global", entries: ["old"]},
     query: new URLSearchParams(),
     content: {querySelectorAll(selector) {
-      if (selector === "[data-tier-routing]") return [{async wsRefreshAfterTransfer() { graphScopes.push("global", "project"); return graphDraft; }}];
+      if (selector === "[data-tier-routing]") return [{querySelectorAll: () => [], async wsRefreshAfterTransfer() { graphScopes.push("global", "project"); return graphDraft; }}];
       return inputDraft ? [input] : [];
     }},
     view: {querySelector: () => notice},

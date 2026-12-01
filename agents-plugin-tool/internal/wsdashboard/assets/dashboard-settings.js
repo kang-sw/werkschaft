@@ -843,7 +843,8 @@ var wsSettingsChoiceLabels = {
   async function refreshAfterTransfer() {
     var cards = Array.from(content.querySelectorAll("[data-tier-routing]"));
     var graphConflicts = await Promise.all(cards.map(function (card) {
-      return card.wsRefreshAfterTransfer ? card.wsRefreshAfterTransfer() : false;
+      var inputDraft = Array.from(card.querySelectorAll("input, textarea, select")).some(function (input) { return transferDraftInputs.has(input); });
+      return card.wsRefreshAfterTransfer ? card.wsRefreshAfterTransfer(inputDraft) : false;
     }));
     var loaded = await Promise.all(["global", "project"].map(function (targetScope) {
       var params = new URLSearchParams({scope: targetScope});
