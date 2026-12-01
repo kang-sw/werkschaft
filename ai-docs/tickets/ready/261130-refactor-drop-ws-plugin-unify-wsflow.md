@@ -229,56 +229,6 @@ recount the inventory before removing it so unique sources survive consolidation
 | risk.test | high | Existing cross-package guards are retired while coverage must still span isolated installations, version combinations, staged caches and Windows builds |
 | risk.security_or_contract | high | Hosted agent capability, standalone agent restrictions, and legacy launcher, configuration and MCP compatibility depend on package-independent behavior |
 
-## Worker Checkpoint - 2026-12-01
-
-Implementation branch: `impl/track/0.55/tag-clay-finch`, based on
-`track/0.55` at `2f648d8660f95215821c99a4a0c194d9ba6795c9`. Phase 1 is
-incomplete; no phase Result or closure is claimed.
-
-- `a256f90d4`: partial marketplace/installer migration and new
-  `scripts/test_install_claude_plugin.py`. Both embedded record-migration
-  blocks contain a malformed multiline `f.write` string (shell lines 297–298,
-  PowerShell lines 161–162 at this checkpoint). Two remote fixture attempts
-  failed with this same syntax error; the delegate stopped under the
-  non-convergence rule. The fixtures execute extracted Python blocks rather
-  than complete shell/PowerShell entry points. Review registration metadata,
-  unconditional CLI installation after prewriting records, and preservation
-  of existing local runtime markers when repairing the leaf.
-- `d4c90617d`: stored hosted `ws` now silently selects `wsflow` without a config
-  rewrite. Added catalog/default/override assertions and retained hosted
-  `WS_MCP_NO_AGENT=0` checks; README/CHANGELOG migration notice drafted.
-  Both package source trees are still present.
-- Remote checkout `/storage/sys-lock/src/9b13401c56decda6d3f7d47e` syncs the
-  worktree bytes and excludes `.git`: verification identifies the base plus
-  checkpoint content, not a remotely queryable Git revision. Job
-  `5d393d04f68342b0a17a1f79e8b2f913` ran
-  `python3 agents-plugin-tool/scripts/generate-package-assets.py`, then from
-  `agents-plugin-tool` ran
-  `WS_TEST_EMBEDDED_PACKAGES=1 go test ./internal/wsagent ./cmd/ws-mcp ./internal/mcp -run 'Test(HostedPackage|AgentMCPSelected|HostedPluginEnvironment|HostedAgent|ConfigHostedPluginPackage)' -count=1 -timeout 12m`.
-  Passed: wsagent 0.059s, cmd/ws-mcp 0.151s, mcp 0.069s; exit 0.
-- Failing retry command (on w5090 through the required remote wrapper):
-  `bash -n scripts/install-claude-plugin.sh && PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_install_claude_plugin.py`.
-  Latest job `f3abe51bc80e4fb6a35601f0e753b928`: marketplace check passed;
-  installer matrix produced 16 errors; exit 1. No local Go/Node/Python test
-  suite ran. The leaf used automatically cleaned remote `/tmp` fixtures;
-  this deviated from the requested temporary-artifact location.
-- Read-only recount: 149 tracked ws files and 139 wsflow files, 108 identical
-  pairs, 22 differing pairs, 19 ws-only paths and 9 wsflow-only paths. The
-  background's 109-identical baseline has drifted. rsrc, launcher, effort
-  agents, Claude mod, revive nudge, and bootstrap WORKFLOW remain identical.
-- Remaining Phase 1 work: repair/verify the installers with full entry-point
-  coverage, workflows and version scripts with fixtures, orientation docs,
-  retained package contracts and broader hosted verification, and lite review.
-  Phase 2 has not started. Additional Phase 2 source consumers include
-  `scripts/write-runtime-metadata.py` under `agents-plugin-tool`, the launcher
-  starter test dispatcher, and Go resource/bootstrap/manifest fixtures.
-  Embedded prefix and manifest-name checks need alias handling independently
-  of the generated package-directory index.
-
-Retry at a higher tier; preserve these commits and continue on this branch.
-No merge or push was performed. Omitted: unfinished Phase 1 work, all Phase 2
-work, and independent review because the two-failure stop was reached.
-
 ## Phases
 
 ### Phase 1: Publish and install wsflow only
@@ -356,6 +306,56 @@ assertions that expect `"ws"` to stage ws (for example
 `agents-plugin-tool/cmd/ws-mcp/hosted_plugin_package_test.go:133`). Run
 relevant hosted/config/command Go tests remotely on w5090. This phase must remain
 buildable with both source trees still present.
+
+### Result (cf207b4c3) - 2026-12-01
+
+Published and installed wsflow only; both marketplaces retain the canonical
+`agents-plugin-wsflow/` path. Both installers migrate legacy ws registrations,
+preserve existing wsflow markers and unrelated settings/cache entries, refresh
+snapshot metadata, and normalize records after the CLI runs. Scoped project/local
+records survive alongside exactly one user registration under the single wsflow
+key. Legacy snapshot cleanup follows all registration writes, so failed writes
+retain usable old inputs and a retry completes the migration.
+
+Hosted unset, wsflow, and deprecated stored ws selections silently stage wsflow
+without rewriting config. The namespace/setup values come from its manifest;
+the hosted agent override remains 0. Catalog tests pin conservative Claude and
+AGY defaults and explicit user overrides. Release/canary validation and version
+resolution use wsflow as authority; temporary optional ws metadata bumping remains
+only for the dual-tree Phase 1 guards. Historical release asset names are unchanged.
+README/CHANGELOG document manual CLI migration, capability and hook retirement,
+prefix permissions, minor-boundary restart, and hosted default changes.
+
+Verification used w5090 through the required remote wrapper. Synced checkout
+`/storage/sys-lock/src/9b13401c56decda6d3f7d47e` excludes `.git`; source checkpoints
+were `6a0eb74f9`, `fd21e6e5c`, and `cf207b4c3` (last command verified its exact diff).
+
+- `bash -n scripts/install-claude-plugin.sh` and
+  `PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_install_claude_plugin.py`:
+  all 3 tests passed, no skips, 25.469s, job
+  `3be00e355f114411a819cf63a2f542fd`. Real Bash and PowerShell 7.4.6 entrypoints
+  cover fresh/ws/wsflow/mixed installs, repeat runs, multi-scope records,
+  CLI-appended user rows, and settings/marketplace/record write failure plus retry.
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: 22 run, 2 platform
+  skips. Package generation and focused hosted/config/command Go tests passed:
+  `WS_TEST_EMBEDDED_PACKAGES=1 go test ./internal/wsagent ./internal/mcp ./cmd/ws-mcp -run 'Test(Hosted|AgentMCP|AgentDaemon|ConfigHosted|Exec.*Policy|.*NoAgent|.*Agentless|.*Manifest)' -count=1 -timeout 12m`;
+  job `8cf5854ef43643e7a3c5d122652c685f`, wsagent 15.802s, mcp 22.495s,
+  cmd/ws-mcp 64.232s.
+- `python3 -m unittest discover -s agents-plugin-tool/scripts -p 'test_*version.py' -v`:
+  20 passed; generator generation/check and frontend prerequisite build passed;
+  retained package suite rerun passed (22 run, 2 platform skips), job
+  `d91936fb01eb4bc7a10ef7376a060d43`.
+- Independent lite review of `2f648d866..fd21e6e5c`:
+  `45a6378d-01-findings.md`, 0 Critical and 2 Important. Both fixed in
+  `cf207b4c3` with the expanded native entrypoint verification above; no re-review
+  under lite policy. Full output was read for every claimed command.
+
+Decisions: a wsflow registry entry means one plugin identity, with existing
+project/local scope rows preserved rather than collapsed. Phase 1 stays buildable
+with both source trees. No local build/test suite, merge, push, protocol/store
+migration, or unrelated baseline-failure repair. Remote fixtures and temporary
+PowerShell/jq tooling cleaned automatically. Omitted: Phase 2 consolidation and
+its final integration/review; no linked visual reference applies.
 
 ### Phase 2: Consolidate canonical sources and remove mirror machinery
 
