@@ -458,9 +458,10 @@ func TestAgyOutputRateWindowAndModelChangeReset(t *testing.T) {
 	// Sample 9: 50 tokens / 500ms drops sample 1 -> all 8 samples are 50/500 = 100 t/s!
 	assertNear(t, "after 9th drops 1st", complete(9, 50, 500), 100.0)
 
-	// Model change clears the window and publishes nothing.
-	if evs := agyDownstreamEvents(m.mapLine(agyConfigUpdateLine("claude-sonnet-4-6", ""), nopReplies{})); len(evs) != 0 {
-		t.Fatalf("model change should publish nothing, got %+v", evs)
+	// Model change clears the window and publishes no rate: only the
+	// display-only reported model.
+	if evs := agyDownstreamEvents(m.mapLine(agyConfigUpdateLine("claude-sonnet-4-6", ""), nopReplies{})); len(evs) != 1 || !reflect.DeepEqual(evs[0], Event{ReportedModel: "claude-sonnet-4-6"}) {
+		t.Fatalf("model change should publish only the reported model, got %+v", evs)
 	}
 	if got := published.Snapshot(clock).Lead.OutputRate; got == nil || got.OutputTps != 100.0 {
 		t.Fatalf("model reset cleared prior published rate: %+v", got)

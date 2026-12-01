@@ -21,7 +21,8 @@ import (
 // quiet, a replayed line: the replay's end writes the snapshot). Leads carry
 // harness background tasks, failures, MCP status, retries, and recursive
 // agent-origin ws/exec counts; non-lead workers carry host state only while
-// they or their descendants have running agent-origin ws/exec jobs.
+// they or their descendants have running agent-origin ws/exec jobs or their
+// ACP harness reported a model. ReportedModel is display-only on both.
 func (c *conv) syncHost(quiet bool) {
 	var selfExec, descExec int
 	if c.r != nil {
@@ -41,12 +42,14 @@ func (c *conv) syncHost(quiet bool) {
 			MCPBroken:         c.mcpBroken,
 			Retry:             c.retry,
 			QuotaContinuation: toLiveQuotaContinuation(c.rec.QuotaContinuation),
+			ReportedModel:     c.reportedModel,
 		}
-	} else if totalExec > 0 {
+	} else if totalExec > 0 || c.reportedModel != "" {
 		h = &wslive.Host{
-			BgExecCount: totalExec,
-			BgExecSelf:  selfExec,
-			BgExecDesc:  descExec,
+			BgExecCount:   totalExec,
+			BgExecSelf:    selfExec,
+			BgExecDesc:    descExec,
+			ReportedModel: c.reportedModel,
 		}
 	}
 	if c.live.setHost(h, quiet) && !quiet {

@@ -161,7 +161,8 @@ func TestRailRowsSourceRechecksClockAndHover(t *testing.T) {
 	f.d.snapshots.Invalidate(f.dir, "livesession")
 	f.d.broker.wake("livesession")
 	after, _ := f.d.cache.get(page, src, false)
-	if before.rail == after.rail || !strings.Contains(string(after.regions[regionRail].HTML), "first → second") {
+	// The session hover header carries the newest observed model.
+	if before.rail == after.rail || !strings.Contains(string(after.regions[regionRail].HTML), `data-src="observed"><span class="rhc-mid">second</span>`) {
 		t.Fatal("inert model-change hover did not invalidate the rail")
 	}
 }

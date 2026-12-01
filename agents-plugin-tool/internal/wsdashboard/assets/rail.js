@@ -1287,7 +1287,8 @@
       var a = n.getBoundingClientRect(), rail = hasClass(n, "rs") && n.closest(".rail");
       var edge = rail ? rail.getBoundingClientRect().right : a.right;
       var vw = win.innerWidth, vh = win.innerHeight;
-      var nextCls = "rpop shp" + (src.getAttribute("data-stale") ? " stale" : "");
+      // data-rhc marks the session hover card (rhc-*); agent hovers keep shp.
+      var nextCls = "rpop shp" + (src.getAttribute("data-rhc") ? " rhc" : "") + (src.getAttribute("data-stale") ? " stale" : "");
       var nextHtml = src.innerHTML;
       var created = false;
       if (!pop) {

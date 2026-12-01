@@ -42,6 +42,10 @@ type acpMapper struct {
 	// models are the ACP variant ids; model is the current config value.
 	models []string
 	model  string
+	// reported is the model last published as Event.ReportedModel, so an
+	// unchanged report is not re-sent. It is display metadata only: token
+	// attribution reads model, and nothing here touches ObservedModel.
+	reported string
 	// initDemoted and sessionDemoted are the items the initialize answer
 	// and the session's own reports show a mismatched shape for.
 	initDemoted    []CapabilityItem
@@ -642,8 +646,22 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 		return m.opened(msg.Result)
 	case acpKindConfig:
 		m.configOptions(msg.Result)
+		return m.reportModel()
 	}
 	return nil
+}
+
+// reportModel publishes the session's ACP-reported current model when it
+// changed to a non-empty id. The event feeds the live host state's display
+// model (wslive.Host.ReportedModel) only; it is never an observed model and
+// never re-attributes usage.
+func (m *acpMapper) reportModel() []Event {
+	model := strings.TrimSpace(m.model)
+	if model == "" || model == m.reported {
+		return nil
+	}
+	m.reported = model
+	return []Event{{ReportedModel: model}}
 }
 
 func acpPromptTokenUsage(result json.RawMessage, model string, at time.Time) (TokenUsageDelta, bool) {

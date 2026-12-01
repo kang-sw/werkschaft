@@ -79,6 +79,12 @@ type Host struct {
 	// QuotaContinuation is a hosted lead's post-usage-limit resume state; nil
 	// when no continuation is scheduled, in flight, or exhausted.
 	QuotaContinuation *QuotaContinuation `json:"quotaContinuation,omitempty"`
+	// ReportedModel is the current model id the harness's protocol reports
+	// for the session (an ACP agent's session/new models or model config
+	// option). It is display metadata, ranked below an observed model and
+	// above the configured Record.Model; it is never an ObservedModel and
+	// never feeds usage or pricing attribution.
+	ReportedModel string `json:"reportedModel,omitempty"`
 }
 
 // QuotaContinuation is a hosted lead's post-usage-limit continuation status
@@ -136,6 +142,7 @@ func (st *State) SetHost(h *Host) bool {
 			qc.NoticeText = cleanLine(st.scrub.scrub(qc.NoticeText), NoticeTextRunes)
 			c.QuotaContinuation = &qc
 		}
+		c.ReportedModel = cleanLine(st.scrub.scrub(c.ReportedModel), ModelRunes)
 		if !reflect.DeepEqual(c, Host{}) {
 			next = &c
 		}
