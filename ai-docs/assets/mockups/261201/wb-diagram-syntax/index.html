@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ws:view 화이트보드 인터랙티브 DSL 프로덕션 스펙 목업</title>
+  <title>ws:view 3-Plane 2D 캔버스 & 온디맨드 화이트보드 DSL</title>
   <script>
     (function () {
-      var t = new URLSearchParams(location.search || "").get("theme");
+      var p = new URLSearchParams(location.search || "");
+      var t = p.get("theme");
       if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
     })();
   </script>
@@ -21,25 +22,16 @@
       --wb-muted-fg: #5f646b;
       --wb-primary: #2b62d9;
       --wb-primary-fg: #ffffff;
-      --wb-topic: #e3e4e8;
-      --wb-on-topic: #1b1d21;
-      --wb-now: var(--wb-primary);
-      --wb-on-now: var(--wb-primary-fg);
-      --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+      --wb-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
       --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
-      --wb-policy: #b25000;      --wb-on-policy: #ffffff;
-      --wb-technical: #2457c5;   --wb-on-technical: #ffffff;
-      --wb-announced: #1d7348;   --wb-on-announced: #ffffff;
-      --wb-accent-assumed: #b0245a;
-      --wb-accent-policy: #b25000;
       --wb-ok: #1d7348;
       --wb-warn: #c27a00;
       --wb-warn-ink: #a35f00;
       --wb-fail: #c0262d;
       --wb-hot: #d95d16;
-      --wb-ph-think: #6a4fc4;    --wb-on-ph-think: #ffffff;
-      --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
-      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+      --wb-ph-think: #6a4fc4;
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .10), 0 2px 6px rgb(0 0 0 / .05);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .14), 0 8px 20px rgb(0 0 0 / .09);
       --wb-radius: 12px;
       --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
@@ -47,41 +39,31 @@
     }
 
     :root[data-theme="dark"] {
-      --wb-bg: #141518;
+      --wb-bg: #111317;
       --wb-fg: #e7e7e4;
-      --wb-card: #1e2024;
-      --wb-muted: #2b2d32;
-      --wb-muted-fg: #a2a6ad;
+      --wb-card: #1a1c22;
+      --wb-muted: #262930;
+      --wb-muted-fg: #9ea3ac;
       --wb-primary: #7aa2ff;
       --wb-primary-fg: #0c1424;
-      --wb-topic: #2a2d33;
-      --wb-on-topic: #e4e5e8;
-      --wb-now: #243457;
-      --wb-on-now: #d3defb;
-      --wb-policy: #5b3a1c;      --wb-on-policy: #f6d9bd;
-      --wb-technical: #26385e;   --wb-on-technical: #d2dcf6;
-      --wb-announced: #1f4433;   --wb-on-announced: #c6ead6;
-      --wb-accent-assumed: #e48aae;
-      --wb-accent-policy: #e0a36c;
       --wb-ok: #6cc39a;
       --wb-warn: #e0a36c;
       --wb-warn-ink: #e0a36c;
       --wb-fail: #f0797e;
       --wb-hot: #fb923c;
-      --wb-ph-think: #3d2f6b;    --wb-on-ph-think: #ddd3fb;
-      --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
-      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+      --wb-ph-think: #3d2f6b;
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .45), 0 3px 10px rgb(0 0 0 / .28);
+      --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
       color-scheme: dark;
     }
 
     * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent; }
     html, body { margin: 0; min-height: 100%; background: var(--wb-bg); color: var(--wb-fg); font: 14px/1.5 var(--wb-sans); }
 
-    /* ---- Thin Mockup Host Shell Chrome ---- */
     .mock-shell {
-      max-width: 1180px;
+      max-width: 1260px;
       margin: 0 auto;
-      padding: 12px 16px 28px;
+      padding: 12px 16px 32px;
       display: flex;
       flex-direction: column;
       gap: 12px;
@@ -92,44 +74,46 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 8px 12px;
+      gap: 8px 10px;
       padding: 6px 8px;
       border-radius: var(--wb-radius);
       background: var(--wb-card);
       box-shadow: var(--wb-shadow);
     }
 
-    .mock-tabs {
+    .mock-seg {
       display: inline-flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 2px;
       padding: 3px;
       border-radius: 9px;
-      background: var(--wb-muted);
+      background: color-mix(in srgb, var(--wb-bg) 55%, var(--wb-muted));
     }
 
-    .mock-tab {
+    .mock-seg-btn {
       border: 0;
       border-radius: 7px;
-      padding: 5px 11px;
+      padding: 5px 10px;
       background: transparent;
       color: var(--wb-muted-fg);
-      font: 600 12.5px/1.3 var(--wb-sans);
+      font: 600 12px/1.3 var(--wb-sans);
       cursor: pointer;
       white-space: nowrap;
       transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
     }
 
-    .mock-tab:hover { color: var(--wb-fg); }
-    .mock-tab[aria-selected="true"] {
+    .mock-seg-btn:hover { color: var(--wb-fg); }
+    .mock-seg-btn[aria-selected="true"],
+    .mock-seg-btn[aria-pressed="true"] {
       background: var(--wb-card);
       color: var(--wb-fg);
-      box-shadow: var(--wb-shadow);
+      box-shadow: 0 1px 3px rgb(0 0 0 / .22);
     }
 
     .mock-actions {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
     }
@@ -138,7 +122,7 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      height: 30px;
+      height: 29px;
       padding: 0 10px;
       border: 0;
       border-radius: 7px;
@@ -147,14 +131,14 @@
       font: 600 12px/1 var(--wb-sans);
       cursor: pointer;
       white-space: nowrap;
-      transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+      transition: background 140ms ease, color 140ms ease;
     }
 
     .mock-btn:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted)); }
     .mock-btn[aria-pressed="true"] {
-      background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
       color: var(--wb-primary);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 36%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, transparent);
     }
 
     /* Collapsible DSL source viewer */
@@ -167,22 +151,23 @@
     .mock-dsl[hidden] { display: none; }
     .mock-dsl-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 7px 12px;
-      background: var(--wb-muted);
+      padding: 8px 12px;
+      background: color-mix(in srgb, var(--wb-muted) 65%, var(--wb-card));
       font-size: 12px;
-      font-weight: 700;
+      font-weight: 650;
       color: var(--wb-muted-fg);
     }
-    .mock-dsl-meta { display: inline-flex; align-items: center; gap: 8px; }
+    .mock-dsl-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .mock-dsl-pill {
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
-      background: var(--wb-card);
+      background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
       color: var(--wb-primary);
-      font: 700 11px/1.3 var(--wb-mono);
+      font: 700 11px/1.35 var(--wb-mono);
       font-variant-numeric: tabular-nums;
     }
     .mock-dsl-pre {
@@ -190,7 +175,7 @@
       padding: 12px 14px;
       max-height: 360px;
       overflow: auto;
-      background: color-mix(in srgb, var(--wb-bg) 62%, var(--wb-card));
+      background: color-mix(in srgb, var(--wb-bg) 68%, var(--wb-card));
       font: 12px/1.55 var(--wb-mono);
       color: var(--wb-fg);
       tab-size: 2;
@@ -200,7 +185,17 @@
     .hl-attr { color: var(--wb-warn-ink); }
     .hl-val { color: var(--wb-ok); }
 
-    /* Simulated live whiteboard panel (.entry-panel[open] + .doc-body) */
+    /* Simulated Whiteboard Panel with live Narrow (640px) <-> Expanded (100%) switching */
+    .mock-panel-wrap {
+      width: 100%;
+      margin: 0 auto;
+    }
+    .mock-panel-wrap.mock-anim {
+      transition: max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .mock-panel-wrap[data-width="narrow"] { max-width: 640px; }
+    .mock-panel-wrap[data-width="wide"] { max-width: 100%; }
+
     .mock-panel {
       border-radius: var(--wb-radius);
       background: var(--wb-card);
@@ -215,45 +210,20 @@
       gap: 10px;
       padding: 8px 12px;
       border-left: 3px solid var(--wb-primary);
-      background: color-mix(in srgb, var(--wb-primary) 11%, transparent);
-      border-bottom: 1px solid color-mix(in srgb, var(--wb-primary) 24%, var(--wb-line));
-    }
-
-    .mock-panel-title {
-      font-size: 13.5px;
-      font-weight: 700;
-      color: var(--wb-fg);
-    }
-
-    .mock-panel-meta {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font: 600 11px/1 var(--wb-mono);
-      color: var(--wb-muted-fg);
-    }
-
-    .mock-panel-ver {
-      padding: 2px 7px;
-      border-radius: 999px;
-      background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
-      color: var(--wb-primary);
-      font-weight: 700;
-    }
-
-    :root[data-theme="dark"] .mock-panel-cap {
-      border-bottom-color: transparent;
       background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card));
     }
 
-    :root[data-theme="dark"] .mock-panel-body.doc-body {
-      border-left-color: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+    .mock-panel-title { font-size: 13.5px; font-weight: 700; color: var(--wb-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mock-panel-meta { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; font: 600 11px/1 var(--wb-mono); color: var(--wb-muted-fg); }
+    .mock-panel-ver {
+      padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+      background: color-mix(in srgb, var(--wb-primary) 15%, transparent);
+      color: var(--wb-primary); font-weight: 700;
     }
 
-    /* Matches page-stream.css .doc-body + iframe overflow:hidden boundary */
     .mock-panel-body.doc-body {
       padding: 12px 14px 14px;
-      border-left: 3px solid color-mix(in srgb, var(--wb-primary) 24%, var(--wb-line));
+      border-left: 3px solid color-mix(in srgb, var(--wb-primary) 20%, transparent);
       overflow: hidden;
       min-width: 0;
     }
@@ -261,14 +231,18 @@
 </head>
 <body>
   <div class="mock-shell">
-    <header class="mock-bar" aria-label="목업 시나리오 및 보기 제어">
-      <div class="mock-tabs" role="tablist">
-        <button type="button" class="mock-tab" role="tab" data-scene="s1" aria-selected="false">1 · 2-Stage Supervisor</button>
-        <button type="button" class="mock-tab" role="tab" data-scene="s2" aria-selected="false">2 · 스크롤 스토리 (v:story)</button>
-        <button type="button" class="mock-tab" role="tab" data-scene="s3" aria-selected="false">3 · 단계별 워크스루</button>
-        <button type="button" class="mock-tab" role="tab" data-scene="s4" aria-selected="false">4 · 디자인 스펙 감사</button>
+    <header class="mock-bar" aria-label="목업 시나리오 및 폭 제어">
+      <div class="mock-seg" role="tablist" aria-label="시나리오 선택">
+        <button type="button" class="mock-seg-btn" role="tab" data-scene="s1" aria-selected="false">1 · 2D 캔버스 + 온디맨드 상세</button>
+        <button type="button" class="mock-seg-btn" role="tab" data-scene="s2" aria-selected="false">2 · 2D 카메라 스크롤 투어</button>
+        <button type="button" class="mock-seg-btn" role="tab" data-scene="s3" aria-selected="false">3 · 컴포넌트 &amp; 톤 시스템</button>
       </div>
+
       <div class="mock-actions">
+        <div class="mock-seg" role="group" aria-label="패널 폭 전환">
+          <button type="button" class="mock-seg-btn" data-panel-width="narrow" aria-pressed="false">좁은 패널 640px</button>
+          <button type="button" class="mock-seg-btn" data-panel-width="wide" aria-pressed="false">확장 패널 100%</button>
+        </div>
         <button type="button" class="mock-btn" id="btn-dsl" aria-pressed="false">&lt;/&gt; 작성 DSL 보기</button>
         <button type="button" class="mock-btn" id="btn-theme" title="다크 / 라이트 테마 전환">☀ 라이트</button>
       </div>
@@ -277,426 +251,174 @@
     <section class="mock-dsl" id="dsl-panel" hidden aria-label="활성 시나리오 원본 DSL">
       <div class="mock-dsl-head">
         <div class="mock-dsl-meta">
-          <span>활성 뷰를 생성한 실제 &lt;ws:view&gt; DSL 원본</span>
-          <span class="mock-dsl-pill" id="dsl-lines">0줄</span>
+          <span>실제 렌더링된 &lt;ws:view&gt; XML 원본</span>
+          <span class="mock-dsl-pill" id="dsl-lines">0줄 순수 XML · CSS 0줄 · JS 0줄</span>
         </div>
         <button type="button" class="mock-btn" id="btn-copy-dsl" style="height:24px;padding:0 8px;font-size:11.5px;">복사</button>
       </div>
       <pre class="mock-dsl-pre" id="dsl-code"></pre>
     </section>
 
-    <article class="mock-panel">
-      <div class="mock-panel-cap">
-        <div class="mock-panel-title" id="panel-title">2-Stage Worker Supervisor 아키텍처</div>
-        <div class="mock-panel-meta">
-          <span id="panel-name">supervisor-arch.view</span>
-          <span class="mock-panel-ver">ws:view v1</span>
+    <div class="mock-panel-wrap" id="panel-wrap" data-width="narrow">
+      <article class="mock-panel">
+        <div class="mock-panel-cap">
+          <div class="mock-panel-title" id="panel-title">2-Stage Worker Supervisor 아키텍처</div>
+          <div class="mock-panel-meta">
+            <span id="panel-width-badge">640px</span>
+            <span id="panel-name">supervisor-2d.view</span>
+            <span class="mock-panel-ver">ws:view v4</span>
+          </div>
         </div>
-      </div>
-      <div class="mock-panel-body doc-body wsv-panel-frame" id="panel-mount"></div>
-    </article>
+        <div class="mock-panel-body doc-body wsv-panel-frame" id="panel-mount"></div>
+      </article>
+    </div>
   </div>
 
   <!-- ======================================================================
-       SCENARIO 1: Main Showcase — 2-Stage Worker Supervisor Architecture
+       SCENARIO 1: 2D Canvas + On-Demand Frosted Detail (33 lines pure XML!)
        ====================================================================== -->
-  <script type="text/ws-view" id="tpl-s1" data-title="2-Stage Worker Supervisor 아키텍처" data-name="supervisor-arch.view">
-<ws:view state="mode=normal; focus=s1; pop=; drawer=">
-  <v:row align="between">
-    <v:tabs state="mode">
-      <v:tab value="normal" label="정상 감시 흐름" ws-set="mode=normal; focus=s1; pop=" />
-      <v:tab value="alert" label="과검증 경보 시나리오" ws-set="mode=alert; focus=s2; pop=" />
-    </v:tabs>
-    <v:when expr="mode == normal">
-      <v:badge tone="green" dot="true">정상 감시 · LLM 호출 0회</v:badge>
-    </v:when>
-    <v:when expr="mode == alert">
-      <v:badge tone="amber" dot="true">의심 신호 감지 · Stage 2 에스컬레이션</v:badge>
-    </v:when>
-  </v:row>
+  <script type="text/ws-view" id="tpl-s1" data-title="2-Stage Worker Supervisor · 2D 캔버스 & 온디맨드 상세" data-name="supervisor-2d.view">
+<ws:view>
+  <v:mermaid height="440" active="S1">
+    flowchart LR
+      W --> S1 -->|의심| S2 -->|확정| ACT
+      S1 -->|정상| OK
+      S2 -->|오탐| OK
 
-  <v:split cols="3:2">
-    <v:stack>
-      <v:mermaid caption="노드·카드를 클릭해 상세 확인 · 우측 상단에서 정적 확대">
-        flowchart LR
-          W["워커"] --> S1["slot:stage1"]
-          S1 -->|의심| S2["slot:stage2"]
-          S1 -->|정상| OK(["유지"])
-          S2 -->|확정| ACT["경보"]
-          S2 -->|오탐| OK
+    <v:scene label="전체 보기" focus="" />
+    <v:scene label="정상 경로 ($0)" focus="W,S1,OK" />
+    <v:scene label="과검증 경보" focus="S1,S2,ACT" />
 
-          <v:bind node="W" ws-set="focus=w" tip="실행 중인 구현 워커 세션" highlight-when="focus == w" />
-          <v:bind node="S1" ws-set="focus=s1" tip="비용 $0 결정적 룰 감지기" highlight-when="focus == s1" />
-          <v:bind node="S2" ws-set="focus=s2" tip="의심 시에만 호출되는 경량 AI 판단기" highlight-when="focus == s2" />
-          <v:bind node="OK" ws-set="focus=ok" tip="개입 없이 워커 정상 진행 유지" highlight-when="focus == ok" />
-          <v:bind node="ACT" ws-set="focus=act" tip="리드 메일박스로 과검증 경보 전송" highlight-when="focus == act" />
-
-          <v:slot for="stage1" w="180" h="76">
-            <v:card title="Stage 1 · 결정적 탐지" subtitle="비용 $0 · 30초 주기" badge="Rule" tone="blue" ws-set="focus=s1" active-when="focus == s1">
-              반복 툴콜 · diff 정체 감지
-            </v:card>
-          </v:slot>
-          <v:slot for="stage2" w="180" h="76">
-            <v:card title="Stage 2 · AI 판단기" subtitle="Haiku · 의심 시만" badge="LLM" tone="purple" ws-set="focus=s2" active-when="focus == s2">
-              스냅샷 분석 후 경보 결정
-            </v:card>
-          </v:slot>
-        </v:mermaid>
-
-      <v:when expr="mode == normal">
-        <v:callout tone="green" title="정상 감시 모드">
-          Stage 1 결정적 규칙만으로 95% 이상의 정상 세션을 필터링해 추가 토큰 비용을 0으로 유지합니다.
-        </v:callout>
-      </v:when>
-      <v:when expr="mode == alert">
-        <v:callout tone="amber" title="과검증 경보 시나리오">
-          동일 테스트 3회 연속 재실행 + diff 0줄 정체가 감지되어 Stage 2로 압축 스냅샷이 전달된 상태입니다.
-        </v:callout>
-      </v:when>
-    </v:stack>
-
-    <v:stack>
-      <v:when expr="focus == s1">
-        <v:card title="Stage 1 · 결정적 탐지" subtitle="비용 $0 · 인메모리 링버퍼" badge="Rule" tone="blue">
-          <p>워커의 최근 툴 호출 패턴과 파일 변경량을 결정적 규칙으로 상시 감시합니다.</p>
-          <v:kv k="실행 주기" v="30초 (타이머)" />
-          <v:kv k="토큰 비용" v="$0 / 세션" tone="green" />
-          <v:kv k="의심 조건" v="동일 테스트 3회 + diff 0줄" mono="true" />
-        </v:card>
-      </v:when>
-
-      <v:when expr="focus == s2">
-        <v:card title="Stage 2 · AI 판단기" subtitle="의심 신호 수신 시 단일 턴 판정" badge="LLM" tone="purple">
-          <p>전체 로그 대신 압축 스냅샷만 받아 진짜 과검증 루프인지 정상 탐색인지 최종 판별합니다.</p>
-          <v:kv k="호출 모델" v="small tier (Haiku)" mono="true" />
-          <v:kv k="입력 상한" v="<= 1.2 KB JSON" mono="true" />
-          <v:kv k="오탐 방어" v="신뢰도 0.80 미만 시 기각" tone="amber" />
-        </v:card>
-      </v:when>
-
-      <v:when expr="focus == act">
-        <v:card title="경보 발행 (Lead Steering)" subtitle="리드 메일박스 비동기 전달" badge="Alert" tone="red">
-          <p>워커를 강제 종료하지 않고 리드에게 방향 수정 권고와 근거 스냅샷을 전달합니다.</p>
-          <v:kv k="전달 경로" v="mailbox.send -> lead" mono="true" />
-          <v:kv k="쿨다운" v="세션당 5분" />
-          <v:kv k="권고 조치" v="중복 검증 중단 · 리포트 전환" tone="red" />
-        </v:card>
-      </v:when>
-
-      <v:when expr="focus == ok">
-        <v:card title="정상 유지" subtitle="무개입 통과" badge="Healthy" tone="green">
-          <p>이상 징후가 없거나 Stage 2에서 정상 탐색으로 판정되어 워커가 방해 없이 작업을 이어갑니다.</p>
-          <v:kv k="통과율" v="96.4%" tone="green" />
-          <v:kv k="오버헤드" v="파일 I/O 0회" />
-        </v:card>
-      </v:when>
-
-      <v:when expr="focus == w">
-        <v:card title="워커 실행 컨텍스트" subtitle="격리 워크트리 · 툴 스트림" badge="Worker" tone="default">
-          <p>구현 워커의 툴 호출 이벤트가 인메모리 옵저버로만 전달되며 디스크 쓰기를 유발하지 않습니다.</p>
-          <v:kv k="관측 대상" v="exec / edit / test 호출" mono="true" />
-          <v:kv k="격리 보장" v="읽기 전용 관측" />
-        </v:card>
-      </v:when>
-
-      <v:row>
-        <v:trigger ws-toggle="pop=snap">스냅샷 항목 보기 ▾</v:trigger>
-        <v:popover when="pop == snap" title="Stage 2 전달 스냅샷 (최대 1.2 KB)">
-          <v:kv k="recent_tools" v="최근 8개 툴 호출 시그니처" mono="true" />
-          <v:kv k="diff_delta" v="최근 3분 파일 변경 줄 수" mono="true" />
-          <v:kv k="repeat_streak" v="동일 명령 연속 반복 횟수" mono="true" />
-          <v:kv k="active_todo" v="현재 wip 체크리스트 항목" mono="true" />
-        </v:popover>
-        <v:trigger ws-toggle="drawer=payload">실제 경보 페이로드 예시</v:trigger>
-      </v:row>
-
-      <v:drawer when="drawer == payload" title="alert.oververify.v1 페이로드 (인플로우 확장)">
-        <pre class="wsv-code">{
-  "kind": "alert.oververify.v1",
-  "worker": "impl-worker-04",
-  "stage1_rule": "repeat_test_no_diff",
-  "stage2_confidence": 0.91,
-  "suggestion": "동일 단위 테스트 4회 통과 확인됨 — 리포트 작성으로 전환 권고"
-}</pre>
-      </v:drawer>
-    </v:stack>
-  </v:split>
+    <v:node for="W" title="워커 실행" summary="격리 워크트리 · 툴 스트림" badge="Worker" tone="default">
+      <p>구현 워커의 툴 호출 이벤트만 인메모리 링버퍼로 관측하며 디스크 쓰기를 유발하지 않습니다.</p>
+      <v:kv k="관측 대상" v="exec / edit / test" mono="true" />
+      <v:kv k="파일 I/O" v="0회 (인메모리)" tone="green" />
+    </v:node>
+    <v:node for="S1" title="Stage 1 · 결정적 탐지" summary="비용 $0 · 30초 주기" badge="Rule" tone="blue">
+      <p>동일 테스트 반복 횟수와 diff 정체를 결정적 규칙으로 필터링해 95% 이상의 정상 세션을 즉시 통과시킵니다.</p>
+      <v:kv k="실행 주기" v="30초 타이머" />
+      <v:kv k="토큰 비용" v="$0 / 세션" tone="green" />
+      <v:kv k="의심 조건" v="반복 >= 3 && diff == 0" mono="true" />
+    </v:node>
+    <v:node for="S2" title="Stage 2 · AI 판단기" summary="Haiku · 의심 시만 호출" badge="LLM" tone="purple">
+      <p>전체 로그 대신 1.2 KB 이하 압축 스냅샷만 받아 진짜 과검증 루프인지 최종 판별합니다.</p>
+      <v:kv k="호출 모델" v="small tier (Haiku)" mono="true" />
+      <v:kv k="오탐 방어" v="신뢰도 0.80 미만 기각" tone="amber" />
+    </v:node>
+    <v:node for="ACT" title="경보 발행" summary="리드 메일박스 비동기 권고" badge="Alert" tone="red">
+      <p>워커를 강제 종료하지 않고 리드에게 방향 수정 권고와 근거 스냅샷을 전달합니다.</p>
+      <v:kv k="전달 경로" v="mailbox.send -> lead" mono="true" />
+      <v:kv k="쿨다운" v="세션당 5분" />
+    </v:node>
+    <v:node for="OK" title="정상 유지" summary="무개입 통과 · 연속성 보존" badge="Healthy" tone="green">
+      <p>이상 징후가 없거나 오탐으로 판정되어 워커가 방해 없이 작업을 이어갑니다.</p>
+      <v:kv k="통과율" v="96.4%" tone="green" />
+    </v:node>
+  </v:mermaid>
 </ws:view>
   </script>
 
   <!-- ======================================================================
-       SCENARIO 2: Showstopper — <v:story> Sticky Scrollytelling Sequence
+       SCENARIO 2: 2D Camera Scroll Tour (31 lines pure XML!)
        ====================================================================== -->
-  <script type="text/ws-view" id="tpl-s2" data-title="에이전트 턴 → 감독관 2단계 개입 스크롤 스토리" data-name="supervisor-story.view">
-<ws:view state="step=1">
-  <v:story cols="3:2" height="520">
-    <v:stage>
-      <v:mermaid caption="오른쪽 스토리를 스크롤하거나 노드를 클릭해 단계를 탐색하세요">
-        flowchart LR
-          W["워커"] --> S1["slot:stage1"]
-          S1 -->|의심| S2["slot:stage2"]
-          S1 -->|정상| OK(["유지"])
-          S2 -->|확정| ACT["경보"]
-          S2 -->|오탐| OK
-          <v:bind node="W" ws-set="step=1" highlight-when="step == 1" tip="1단계 · 워커 자율 구현 루프" />
-          <v:bind node="S1" ws-set="step=2" highlight-when="step == 2" tip="2단계 · 비용 $0 결정적 룰 탐지" />
-          <v:bind node="S2" ws-set="step=3" highlight-when="step == 3" tip="3단계 · Haiku 스냅샷 최종 판별" />
-          <v:bind node="ACT" ws-set="step=4" highlight-when="step == 4" tip="4단계 · 리드 메일박스 경보 발행" />
-          <v:bind node="OK" ws-set="step=5" highlight-when="step == 5" tip="5단계 · 오탐 기각 후 정상 지속" />
-          <v:slot for="stage1" w="178" h="74">
-            <v:card title="Stage 1 · 결정적 탐지" subtitle="비용 $0 · 30초" badge="Rule" tone="blue" ws-set="step=2">반복 툴콜 · diff 정체</v:card>
-          </v:slot>
-          <v:slot for="stage2" w="178" h="74">
-            <v:card title="Stage 2 · AI 판단기" subtitle="Haiku · 의심 시만" badge="LLM" tone="purple" ws-set="step=3">스냅샷 분석 후 판정</v:card>
-          </v:slot>
-      </v:mermaid>
-      <v:when expr="step == 1"><v:callout tone="default" title="LIVE 텔레메트리 · 워커 실행">최근 3분 툴 호출 6회 · 변경 diff +42줄 · 디스크 관측 I/O 0회</v:callout></v:when>
-      <v:when expr="step == 2"><v:callout tone="blue" title="LIVE 텔레메트리 · Stage 1 감지">동일 단위 테스트 3회 연속 실행 + diff 0줄 → 의심 신호 트리거 ($0)</v:callout></v:when>
-      <v:when expr="step == 3"><v:callout tone="purple" title="LIVE 텔레메트리 · Stage 2 호출">압축 스냅샷 0.94 KB 전송 → Haiku 판정 신뢰도 0.91 (임계값 0.80 초과)</v:callout></v:when>
-      <v:when expr="step == 4"><v:callout tone="red" title="LIVE 텔레메트리 · 경보 발행">mailbox.send → lead 전달 완료 · 강제 중단 없이 방향 전환 권고</v:callout></v:when>
-      <v:when expr="step == 5"><v:callout tone="green" title="LIVE 텔레메트리 · 정상 유지">세션의 96.4%가 무개입 통과 · 워커 작업 연속성 100% 보존</v:callout></v:when>
-    </v:stage>
+  <script type="text/ws-view" id="tpl-s2" data-title="에이전트 턴 → 감독관 개입 · 2D 카메라 스크롤 투어" data-name="supervisor-tour.view">
+<ws:view>
+  <v:mermaid height="540">
+    flowchart LR
+      W --> S1 -->|의심| S2 -->|확정| ACT
+      S1 -->|정상| OK
+      S2 -->|오탐| OK
 
-    <v:beat set="step=1" title="워커 자율 실행 시작" badge="Worker" tone="default">
-      <p>구현 워커가 격리 워크트리에서 코드 수정과 테스트를 반복하며 툴 이벤트를 인메모리 링버퍼로만 흘려보냅니다.</p>
-      <v:kv k="관측 오버헤드" v="파일 I/O 0회" />
+    <v:node for="W" title="워커 실행" summary="격리 워크트리 · 툴 스트림" badge="Worker" tone="default" />
+    <v:node for="S1" title="Stage 1 · 결정적 탐지" summary="비용 $0 · 30초 주기" badge="Rule" tone="blue" />
+    <v:node for="S2" title="Stage 2 · AI 판단기" summary="Haiku · 의심 시만" badge="LLM" tone="purple" />
+    <v:node for="ACT" title="경보 발행" summary="리드 메일박스 권고" badge="Alert" tone="red" />
+    <v:node for="OK" title="정상 유지" summary="무개입 통과 96.4%" badge="Healthy" tone="green" />
+
+    <v:beat focus="W" title="01 · 워커 자율 실행 시작" badge="Worker" tone="default">
+      <p>구현 워커가 격리 워크트리에서 수정·테스트를 수행하며 이벤트를 인메모리 링버퍼로만 흘려보냅니다.</p>
+      <v:kv k="파일 I/O" v="0회" tone="green" />
     </v:beat>
-    <v:beat set="step=2" title="Stage 1 · 결정적 룰 감지" badge="Rule · $0" tone="blue">
-      <p>30초 주기로 동일 테스트 반복 횟수와 diff 증가량을 계산합니다. 정상 세션의 대부분은 여기서 즉시 통과합니다.</p>
-      <v:kv k="트리거 조건" v="반복 >= 3 && diff == 0" mono="true" />
+    <v:beat focus="W,S1" title="02 · Stage 1 결정적 룰 감지" badge="Rule · $0" tone="blue">
+      <p>30초 주기로 동일 테스트 반복과 diff 정체를 계산합니다. 정상 세션 대부분은 토큰 $0으로 즉시 통과합니다.</p>
+      <v:kv k="의심 조건" v="반복 >= 3 && diff == 0" mono="true" />
     </v:beat>
-    <v:beat set="step=3" title="Stage 2 · 경량 AI 판단기" badge="LLM" tone="purple">
-      <p>의심 신호가 잡힌 경우에만 전체 로그 대신 1.2 KB 이하 압축 스냅샷을 Haiku에 보내 진짜 과검증인지 판별합니다.</p>
-      <v:kv k="호출 조건" v="의심 세션(~4%) 한정" />
+    <v:beat focus="S1,S2" title="03 · Stage 2 경량 AI 판단기" badge="LLM" tone="purple">
+      <p>의심 신호가 잡힌 ~4% 세션만 1.2 KB 압축 스냅샷을 Haiku에 전달해 진짜 과검증 루프인지 판별합니다.</p>
+      <v:kv k="신뢰도 임계값" v="0.80 이상 확정" tone="amber" />
     </v:beat>
-    <v:beat set="step=4" title="리드 메일박스 경보 발행" badge="Alert" tone="red">
-      <p>과검증이 확정되면 워커를 강제 종료하지 않고 리드에게 근거 스냅샷과 방향 수정 권고를 비동기 전송합니다.</p>
+    <v:beat focus="S2,ACT" title="04 · 리드 메일박스 비동기 경보" badge="Alert" tone="red">
+      <p>과검증 확정 시 워커를 강제 종료하지 않고 리드에게 근거 스냅샷과 방향 전환 권고를 보냅니다.</p>
       <v:kv k="전달 채널" v="mailbox.send -> lead" mono="true" />
     </v:beat>
-    <v:beat set="step=5" title="오탐 기각 · 무개입 지속" badge="Healthy" tone="green">
-      <p>신뢰도가 임계값 미만이거나 정상 탐색으로 판정되면 조용히 기각되어 워커가 방해 없이 작업을 마무리합니다.</p>
+    <v:beat focus="S1,S2,OK" title="05 · 오탐 기각 · 무개입 지속" badge="Healthy" tone="green">
+      <p>정상 탐색으로 판정되면 조용히 기각되어 워커가 흐름을 끊기지 않고 작업을 마무리합니다.</p>
       <v:kv k="무개입 통과율" v="96.4%" tone="green" />
     </v:beat>
-  </v:story>
+  </v:mermaid>
 </ws:view>
   </script>
 
   <!-- ======================================================================
-       SCENARIO 3: Step Walkthrough + Non-flowchart Mermaid (state & sequence)
+       SCENARIO 3: Machined Component & 7-Tone Visual Spec Sheet
        ====================================================================== -->
-  <script type="text/ws-view" id="tpl-s3" data-title="리뷰 · 병합 라이프사이클 워크스루" data-name="review-lifecycle.view">
-<ws:view state="step=2; diag=state">
-  <v:stepper state="step" min="1" max="4" labels="초안 구현,독립 리뷰,수정 반영,브랜치 병합" />
-
-  <v:tabs state="diag">
-    <v:tab value="state" label="상태 다이어그램 (stateDiagram-v2)">
-      <v:mermaid caption="상태 노드를 클릭하거나 위 스테퍼를 움직이면 양방향으로 동기화됩니다">
-        stateDiagram-v2
-          direction LR
-          [*] --> Draft
-          Draft --> Review : 커밋 완료
-          Review --> Fix : Critical/Important
-          Fix --> Review : 재검토 (최대 2회)
-          Review --> Merged : 통과 (Pass)
-          Merged --> [*]
-
-          <v:bind node="Draft" ws-set="step=1" highlight-when="step == 1" tip="1단계 · 워커가 impl 브랜치에서 구현 및 단위 테스트 수행" />
-          <v:bind node="Review" ws-set="step=2" highlight-when="step == 2" tip="2단계 · 새 리뷰어 에이전트가 git diff 기반으로 독립 검토" />
-          <v:bind node="Fix" ws-set="step=3" highlight-when="step == 3" tip="3단계 · Critical/Important 지적 수정 후 새 커밋 추가" />
-          <v:bind node="Merged" ws-set="step=4" highlight-when="step == 4" tip="4단계 · 리드가 검증 후 develop 브랜치에 병합 및 티켓 종결" />
-      </v:mermaid>
-    </v:tab>
-
-    <v:tab value="seq" label="시퀀스 다이어그램 (sequenceDiagram)">
-      <v:mermaid caption="액터를 클릭해 해당 주체가 담당하는 단계로 바로 이동할 수 있습니다">
-        sequenceDiagram
-          participant Lead
-          participant Worker
-          participant Reviewer
-          participant Origin
-          Lead->>Worker: impl 브랜치 할당
-          Worker->>Reviewer: diff 범위 리뷰 요청
-          Reviewer-->>Worker: 판정 및 보완 항목 회신
-          Worker->>Lead: 완료 리포트 보고
-          Lead->>Origin: 검증 후 develop 병합 및 푸시
-
-          <v:bind node="Worker" ws-set="step=1" highlight-when="step == 1" tip="1단계 · 초안 구현 주체" />
-          <v:bind node="Reviewer" ws-set="step=2" highlight-when="step == 2" tip="2단계 · 독립 리뷰 주체" />
-          <v:bind node="Lead" ws-set="step=3" highlight-when="step == 3" tip="3단계 · 수정 확인 및 조율" />
-          <v:bind node="Origin" ws-set="step=4" highlight-when="step == 4" tip="4단계 · 원격 브랜치 병합 완료" />
-      </v:mermaid>
-    </v:tab>
-  </v:tabs>
-
-  <v:when expr="step == 1">
-    <v:card title="1단계 · 초안 구현 (Draft)" subtitle="워커 · impl 브랜치 격리 작업" badge="Step 1" tone="blue">
-      <p>워커는 전용 워크트리에서 티켓 계약과 테스트를 함께 구현하고 논리 단위로 커밋합니다.</p>
-      <v:kv k="담당 주체" v="구현 워커 (impl branch)" />
-      <v:kv k="완료 기준" v="단위 테스트 통과 + AI Context 커밋" />
-    </v:card>
-  </v:when>
-
-  <v:when expr="step == 2">
-    <v:card title="2단계 · 독립 리뷰 (Review)" subtitle="신규 리뷰어 · 작성자와 완전 분리" badge="Step 2" tone="purple">
-      <p>코드를 작성하지 않은 신선한 리뷰어가 git diff 범위를 직접 계산해 정확성·적합성·테스트를 검증합니다.</p>
-      <v:kv k="리뷰 할당" v="lite / single / partitioned" mono="true" />
-      <v:kv k="산출물" v="세션 캐시 리뷰 리포트" />
-    </v:card>
-  </v:when>
-
-  <v:when expr="step == 3">
-    <v:card title="3단계 · 수정 반영 (Fix)" subtitle="리뷰 지적 해소 · 히스토리 보존" badge="Step 3" tone="amber">
-      <p>amend/rebase 없이 새 커밋으로 지적 사항을 수정하고, 필요 시 최대 2라운드까지 재검증을 받습니다.</p>
-      <v:kv k="필수 수정" v="Critical · Important 전건" tone="amber" />
-      <v:kv k="최대 라운드" v="2회 (미해소 Critical 시 retry 에스컬레이션)" />
-    </v:card>
-  </v:when>
-
-  <v:when expr="step == 4">
-    <v:card title="4단계 · 브랜치 병합 (Merged)" subtitle="리드 · 최종 통합 및 티켓 종결" badge="Step 4" tone="green">
-      <p>리드가 결과와 검증 증거를 확인한 뒤 develop에 병합하고, 모든 페이즈가 완료된 티켓을 .done/으로 닫습니다.</p>
-      <v:kv k="병합 대상" v="develop (main은 릴리스 시에만)" mono="true" />
-      <v:kv k="후속 정리" v="워크트리 풀 반환 · 원격 푸시" tone="green" />
-    </v:card>
-  </v:when>
-
-  <v:grid cols="2">
-    <v:card title="Before · 정적 마크다운 + 고정 SVG" badge="기존" tone="muted">
-      <ul class="wsv-list">
-        <li>다이어그램과 단계 설명이 따로 떨어져 시선 왕복이 잦음</li>
-        <li>현재 논의 중인 단계를 하이라이트할 수 없어 전체를 다시 읽어야 함</li>
-        <li>상태도·시퀀스도를 나란히 붙이면 패널 높이가 과도하게 길어짐</li>
-      </ul>
-    </v:card>
-    <v:card title="After · ws:view 양방향 스테퍼" badge="개선" tone="green">
-      <ul class="wsv-list">
-        <li>스테퍼와 Mermaid 노드가 양방향 동기화되어 현재 단계만 선명하게 부각</li>
-        <li>비활성 노드는 부드럽게 디밍(opacity 0.62)되어 맥락은 유지하고 집중도 향상</li>
-        <li>상태도와 시퀀스도를 탭으로 전환해 패널 높이를 콤팩트하게 유지</li>
-      </ul>
-    </v:card>
-  </v:grid>
-</ws:view>
-  </script>
-
-  <!-- ======================================================================
-       SCENARIO 4: Design System & Edge-Case Audit (Production ws-view.css Spec)
-       ====================================================================== -->
-  <script type="text/ws-view" id="tpl-s4" data-title="ws-view.css 프로덕션 디자인 스펙 & 경계 감사" data-name="design-spec-audit.view">
-<ws:view state="picked=blue; ratio=3-2; pop=; drawer=">
-  <div class="wsv-section-label">1 · 7가지 시맨틱 카드 톤 (클릭하여 idle / active 링 및 토널 리프트 비교)</div>
+  <script type="text/ws-view" id="tpl-s3" data-title="3-Plane 머신드 톤 시스템 & 일반 컴포넌트 스펙" data-name="component-spec.view">
+<ws:view state="picked=blue; tab=grid; pop=; drawer=">
+  <div class="wsv-section-label">1 · 7가지 머신드 타일 톤 (상단 스펙큘러 베벨 · 클릭하여 담백한 1px 활성 상태 확인)</div>
   <v:grid cols="4">
-    <v:card title="default" subtitle="기본 엘리베이션 카드" badge="Surface" tone="default" ws-set="picked=default">
-      순수 --wb-card 표면 + 그림자 계층
-    </v:card>
-    <v:card title="blue" subtitle="주 흐름 · 규칙 · 선택" badge="Primary" tone="blue" ws-set="picked=blue">
-      차분한 primary color-mix 워시
-    </v:card>
-    <v:card title="amber" subtitle="주의 · 결정 · 대기" badge="Policy" tone="amber" ws-set="picked=amber">
-      따뜻한 결정/경고 시맨틱 톤
-    </v:card>
-    <v:card title="green" subtitle="정상 · 검증 · 완료" badge="Healthy" tone="green" ws-set="picked=green">
-      안정적인 완료/통과 시그널
-    </v:card>
+    <v:card title="default" subtitle="기본 엘리베이션" badge="Surface" tone="default" ws-set="picked=default">상단 베벨 + 중립 그림자</v:card>
+    <v:card title="blue" subtitle="주 흐름 · 규칙" badge="Primary" tone="blue" ws-set="picked=blue">절제된 1px 액센트 림</v:card>
+    <v:card title="amber" subtitle="주의 · 결정" badge="Policy" tone="amber" ws-set="picked=amber">따뜻한 결정 시맨틱 톤</v:card>
+    <v:card title="green" subtitle="정상 · 완료" badge="Healthy" tone="green" ws-set="picked=green">안정적인 통과 시그널</v:card>
   </v:grid>
-
   <v:grid cols="3">
-    <v:card title="purple" subtitle="AI 추론 · LLM 단계" badge="LLM" tone="purple" ws-set="picked=purple">
-      --wb-ph-think 계열의 차분한 보라 톤
-    </v:card>
-    <v:card title="red" subtitle="경보 · 차단 · 오류" badge="Alert" tone="red" ws-set="picked=red">
-      과도한 네온 없이 선명한 위험 표시
-    </v:card>
-    <v:card title="muted" subtitle="보조 기준선 · Before" badge="Quiet" tone="muted" ws-set="picked=muted">
-      그림자 없는 리세스드 토널 배경
-    </v:card>
+    <v:card title="purple" subtitle="AI 추론 · LLM" badge="LLM" tone="purple" ws-set="picked=purple">차분한 보라 시맨틱 워시</v:card>
+    <v:card title="red" subtitle="경보 · 차단" badge="Alert" tone="red" ws-set="picked=red">블룸 없는 선명한 경고</v:card>
+    <v:card title="muted" subtitle="리세스드 기준선" badge="Quiet" tone="muted" ws-set="picked=muted">배경에 가라앉는 보조 표면</v:card>
   </v:grid>
 
-  <div class="wsv-section-label">2 · 배지 · Callout · Key-Value · Split 비율 프리뷰</div>
-  <v:row>
-    <v:badge tone="default">default</v:badge>
-    <v:badge tone="blue" dot="true">blue</v:badge>
-    <v:badge tone="amber" dot="true">amber</v:badge>
-    <v:badge tone="green" dot="true">green</v:badge>
-    <v:badge tone="purple" dot="true">purple</v:badge>
-    <v:badge tone="red" dot="true">red</v:badge>
-    <v:badge tone="muted">muted</v:badge>
-  </v:row>
-
-  <v:tabs state="ratio">
-    <v:tab value="3-2" label="split 3:2">
-      <v:split cols="3:2">
-        <v:callout tone="blue" title="3fr 주 영역">
-          다이어그램이나 핵심 콘텐츠에 60% 폭을 배정하고, 660px 이하 좁은 패널에서는 자동으로 1열 스택됩니다.
+  <div class="wsv-section-label">2 · 프로스트 글래스 Popover · In-flow Drawer · 반응형 Tabs</div>
+  <v:tabs state="tab">
+    <v:tab value="grid" label="경계 클램핑 & 인플로우 확장">
+      <v:card title="패널 경계 안전성 검증 (좁은 640px / 확장 100% 전환 테스트)" tone="default">
+        <v:row align="between">
+          <v:row>
+            <v:trigger ws-toggle="pop=left">좌측 글래스 Popover ▾</v:trigger>
+            <v:popover when="pop == left" title="Plane 2 프로스트 글래스 Popover">
+              <p><code>backdrop-filter: blur(16px)</code>와 상단 스펙큘러 하이라이트로 3번째 공간 평면을 형성합니다.</p>
+            </v:popover>
+            <v:trigger ws-toggle="drawer=flow" variant="pill">In-flow Drawer 열기</v:trigger>
+          </v:row>
+          <v:row>
+            <v:trigger ws-toggle="pop=right" variant="primary">우측 경계 클램핑 ▾</v:trigger>
+            <v:popover when="pop == right" title="우측 자동 클램핑 확인">
+              <p>좁은 640px 패널에서도 iframe 밖으로 잘리지 않고 내부 여백 8px 안쪽에 정렬됩니다.</p>
+              <v:kv k="클램프 마진" v="8px" mono="true" tone="green" />
+            </v:popover>
+          </v:row>
+        </v:row>
+        <v:drawer when="drawer == flow" title="정상 문서 흐름 확장 (ResizeObserver 호환)">
+          <p>패널 높이가 자연스럽게 늘어나며 스크롤 휠을 가로채지 않습니다.</p>
+        </v:drawer>
+      </v:card>
+    </v:tab>
+    <v:tab value="badges" label="배지 & 콜아웃">
+      <v:stack>
+        <v:row>
+          <v:badge tone="default">default</v:badge>
+          <v:badge tone="blue" dot="true">blue</v:badge>
+          <v:badge tone="amber" dot="true">amber</v:badge>
+          <v:badge tone="green" dot="true">green</v:badge>
+          <v:badge tone="purple" dot="true">purple</v:badge>
+          <v:badge tone="red" dot="true">red</v:badge>
+          <v:badge tone="muted">muted</v:badge>
+        </v:row>
+        <v:callout tone="blue" title="담백한 3-Plane 시각 위계">
+          네온 블룸 없이 도트 그리드(Plane 0) → 머신드 타일(Plane 1) → 프로스트 글래스 오버레이(Plane 2)로 깊이감을 만듭니다.
         </v:callout>
-        <v:card title="2fr 보조 인스펙터" tone="muted">
-          <v:kv k="비율" v="3 : 2" mono="true" />
-          <v:kv k="선택된 톤" v="카드 클릭으로 확인" />
-        </v:card>
-      </v:split>
-    </v:tab>
-    <v:tab value="1-1" label="split 1:1">
-      <v:split cols="1:1">
-        <v:card title="좌측 1fr" tone="muted"><p>대칭 비교 레이아웃 (50% / 50%)</p></v:card>
-        <v:card title="우측 1fr" tone="blue"><p>Before / After 또는 옵션 A / B 비교</p></v:card>
-      </v:split>
-    </v:tab>
-    <v:tab value="2-3" label="split 2:3">
-      <v:split cols="2:3">
-        <v:card title="좌측 2fr 목록" tone="muted"><p>선택 컨트롤 · 요약 메타</p></v:card>
-        <v:card title="우측 3fr 상세" tone="purple"><p>넓은 상세 패널 또는 다이어그램</p></v:card>
-      </v:split>
-    </v:tab>
-    <v:tab value="2-1" label="split 2:1">
-      <v:split cols="2:1">
-        <v:card title="좌측 2fr 본문" tone="default"><p>본문 집중형 66% / 33% 분할</p></v:card>
-        <v:card title="우측 1fr 요약" tone="amber"><p>핵심 수치 요약</p></v:card>
-      </v:split>
-    </v:tab>
-    <v:tab value="1-2" label="split 1:2">
-      <v:split cols="1:2">
-        <v:card title="좌측 1fr 인덱스" tone="muted"><p>단계 목차</p></v:card>
-        <v:card title="우측 2fr 상세" tone="green"><p>상세 실행 내용</p></v:card>
-      </v:split>
+      </v:stack>
     </v:tab>
   </v:tabs>
-
-  <div class="wsv-section-label">3 · 경계 클램핑 Popover &amp; In-flow Drawer 검증 (overflow: hidden 패널 안전성)</div>
-  <v:card title="패널 경계 테스트" subtitle="오른쪽 끝 · 하단 끝 버튼을 눌러 팝오버 자동 반전(flip)과 클램핑(clamp)을 확인하세요" tone="default">
-    <v:row align="between">
-      <v:row>
-        <v:trigger ws-toggle="pop=left">좌측 기본 Popover ▾</v:trigger>
-        <v:popover when="pop == left" title="좌측 정렬 Popover">
-          <p>공간이 충분할 때는 버튼 아래(<code>bottom</code>)에 정렬되며, 바깥 클릭 또는 <code>ESC</code>로 닫힙니다.</p>
-        </v:popover>
-
-        <v:trigger ws-toggle="drawer=flow" variant="pill">In-flow Drawer 토글</v:trigger>
-      </v:row>
-
-      <v:row>
-        <v:trigger ws-toggle="pop=right" variant="primary">오른쪽 끝 경계 테스트 ▾</v:trigger>
-        <v:popover when="pop == right" title="우측 경계 자동 클램핑 확인">
-          <p>버튼이 패널 오른쪽 끝에 붙어 있어도 <code>.wsv-panel-frame</code> 내부로 자동 클램핑되어 잘림(clipping)이 발생하지 않습니다.</p>
-          <v:kv k="경계 여백" v="8px 안전 마진" mono="true" tone="green" />
-        </v:popover>
-      </v:row>
-    </v:row>
-
-    <v:drawer when="drawer == flow" title="정상 문서 흐름(In-flow) 확장 영역">
-      <p>CSS Grid <code>0fr -&gt; 1fr</code> 전환으로 부드럽게 열리며, <code>doc-frame.js</code>의 <code>ResizeObserver</code>가 iframe 높이를 즉시 재측정해 하단 잘림 없이 자연스럽게 늘어납니다.</p>
-      <v:kv k="레이아웃 방식" v="normal flow (absolute 아님)" mono="true" />
-      <v:kv k="모션 감소 대응" v="prefers-reduced-motion 준수" tone="green" />
-    </v:drawer>
-
-    <v:row align="end">
-      <v:trigger ws-toggle="pop=bottom">하단 끝 상향 반전(Auto-Flip) 테스트 ▾</v:trigger>
-      <v:popover when="pop == bottom" title="상향 자동 반전 (data-placement=top)">
-        <p>패널 하단 여유 공간이 부족하면 팝오버가 자동으로 버튼 <strong>위쪽</strong>으로 반전되어 <code>overflow: hidden</code> 패널 안에서 100% 보입니다.</p>
-        <v:kv k="자동 반전" v="bottom -&gt; top" mono="true" tone="blue" />
-        <v:kv k="최대 높이" v="내부 스크롤 자동 적용" />
-      </v:popover>
-    </v:row>
-  </v:card>
 </ws:view>
   </script>
 
@@ -709,6 +431,8 @@
       var doc = document;
       var root = doc.documentElement;
       var mountEl = doc.getElementById("panel-mount");
+      var panelWrap = doc.getElementById("panel-wrap");
+      var widthBadge = doc.getElementById("panel-width-badge");
       var titleEl = doc.getElementById("panel-title");
       var nameEl = doc.getElementById("panel-name");
       var dslPanel = doc.getElementById("dsl-panel");
@@ -742,32 +466,43 @@
         return String(src || "").replace(/^\s*\n/, "").replace(/\s+$/, "");
       }
 
+      function setPanelWidth(mode) {
+        var m = mode === "wide" ? "wide" : "narrow";
+        panelWrap.setAttribute("data-width", m);
+        widthBadge.textContent = m === "narrow" ? "640px (좁은 패널)" : "100% (확장 패널)";
+        Array.prototype.forEach.call(doc.querySelectorAll("[data-panel-width]"), function (b) {
+          b.setAttribute("aria-pressed", b.getAttribute("data-panel-width") === m ? "true" : "false");
+        });
+      }
+
       function loadScenario(key) {
         var tpl = doc.getElementById("tpl-" + key);
         if (!tpl) return;
-
-        if (currentView) {
-          currentView.destroy();
-          currentView = null;
-        }
+        if (currentView) { currentView.destroy(); currentView = null; }
 
         titleEl.textContent = tpl.getAttribute("data-title") || "";
         nameEl.textContent = tpl.getAttribute("data-name") || "";
 
         currentRawDsl = trimTemplate(tpl.textContent);
         dslCode.innerHTML = highlightDsl(currentRawDsl);
-        dslLines.textContent = currentRawDsl.split("\n").length + "줄";
+        var nLines = currentRawDsl.split("\n").length;
+        dslLines.textContent = nLines + "줄 순수 XML · CSS 0줄 · JS 0줄";
 
-        Array.prototype.forEach.call(doc.querySelectorAll(".mock-tab"), function (tab) {
+        Array.prototype.forEach.call(doc.querySelectorAll("[data-scene]"), function (tab) {
           tab.setAttribute("aria-selected", tab.getAttribute("data-scene") === key ? "true" : "false");
         });
 
         currentView = window.WsView.mount(currentRawDsl, mountEl);
       }
 
-      Array.prototype.forEach.call(doc.querySelectorAll(".mock-tab"), function (tab) {
-        tab.addEventListener("click", function () {
-          loadScenario(tab.getAttribute("data-scene"));
+      Array.prototype.forEach.call(doc.querySelectorAll("[data-scene]"), function (tab) {
+        tab.addEventListener("click", function () { loadScenario(tab.getAttribute("data-scene")); });
+      });
+
+      Array.prototype.forEach.call(doc.querySelectorAll("[data-panel-width]"), function (btn) {
+        btn.addEventListener("click", function () {
+          panelWrap.classList.add("mock-anim");
+          setPanelWidth(btn.getAttribute("data-panel-width"));
         });
       });
 
@@ -778,46 +513,27 @@
       });
 
       btnCopy.addEventListener("click", function () {
-        var done = function () {
-          btnCopy.textContent = "복사됨";
-          setTimeout(function () { btnCopy.textContent = "복사"; }, 1200);
-        };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(currentRawDsl).then(done, done);
-        } else {
-          var ta = doc.createElement("textarea");
-          ta.value = currentRawDsl;
-          ta.style.cssText = "position:fixed;opacity:0";
-          doc.body.appendChild(ta);
-          ta.select();
-          try { doc.execCommand("copy"); } catch (e) { /* noop */ }
-          doc.body.removeChild(ta);
-          done();
-        }
+        var done = function () { btnCopy.textContent = "복사됨"; setTimeout(function () { btnCopy.textContent = "복사"; }, 1200); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(currentRawDsl).then(done, done);
+        else { done(); }
       });
 
       function syncThemeBtn() {
-        var dark = root.getAttribute("data-theme") !== "light";
-        btnTheme.textContent = dark ? "☀ 라이트" : "☾ 다크";
+        btnTheme.textContent = root.getAttribute("data-theme") !== "light" ? "☀ 라이트" : "☾ 다크";
       }
 
       btnTheme.addEventListener("click", function () {
-        var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
-        root.setAttribute("data-theme", next);
+        root.setAttribute("data-theme", root.getAttribute("data-theme") === "light" ? "dark" : "light");
         syncThemeBtn();
       });
 
       var params = new URLSearchParams(window.location.search || "");
-      var initTheme = params.get("theme");
-      if (initTheme === "light" || initTheme === "dark") {
-        root.setAttribute("data-theme", initTheme);
-      }
+      var initWidth = params.get("width") === "wide" ? "wide" : "narrow";
       var initScene = params.get("scene");
-      if (initScene !== "s1" && initScene !== "s2" && initScene !== "s3" && initScene !== "s4") {
-        initScene = "s1";
-      }
+      if (initScene !== "s1" && initScene !== "s2" && initScene !== "s3") initScene = "s1";
 
       syncThemeBtn();
+      setPanelWidth(initWidth);
       loadScenario(initScene);
     })();
   </script>
