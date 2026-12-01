@@ -4,7 +4,8 @@
 // decision lives in a module node --test covers (main-policy, navigation,
 // tray-menu, zoom, speech-loader, runtime-manager, shell-updater, ...).
 //
-// Lifetimes (close.rs): the window's close button hides to the tray; the
+// Lifetimes (close.rs): the window's close button hides to the tray (or
+// minimizes when no tray integration is available); the
 // tray's Close ends the app and keeps the background; Quit… stops the
 // background first. A quit from the OS or the app menu runs Close.
 const nodePath = require('node:path');
@@ -214,7 +215,10 @@ function hideToTray(host) {
   const { window } = host;
   let fullScreen = false;
   try { fullScreen = window.isFullScreen(); } catch {}
-  switch (policy.closeStep({ platform: PLATFORM, fullScreen, pending: state.hidePending })) {
+  switch (policy.closeStep({ platform: PLATFORM, fullScreen, pending: state.hidePending, tray: !!menus?.tray })) {
+    case 'minimize':
+      try { window.minimize(); } catch {}
+      break;
     case 'exit-full-screen':
       state.hidePending = true;
       try { window.setFullScreen(false); } catch {}
@@ -553,7 +557,7 @@ async function start() {
   devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: updaterSettings.evaluation });
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
-  speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, log });
+  speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });
   const resourcesDir = app.isPackaged ? process.resourcesPath : nodePath.join(__dirname, '..');
 
   const runtimeModule = optional('runtime-manager');
@@ -587,10 +591,6 @@ async function start() {
       releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
     });
   }
-  caps = policy.buildCaps({
-    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
-    update: !!(updater && updater.available()),
-  });
 
   const cards = { handle: (op, fields) => (state.main && state.main.cards ? state.main.cards.handle(op, fields) : false) };
   const native = optional('native-bridges');
@@ -645,6 +645,10 @@ async function start() {
   menus = trayMenu.installMenus({
     Menu, Tray, nativeImage, platform: PLATFORM, iconPath: nodePath.join(__dirname, '..', 'icons', 'icon.png'),
     initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
+  });
+  caps = policy.buildCaps({
+    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
+    update: !!(updater && updater.available()), tray: !!menus.tray,
   });
 
   if (runtime) {

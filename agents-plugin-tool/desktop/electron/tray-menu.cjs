@@ -176,6 +176,7 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
       }
     } catch (error) {
       log(`Could not install the tray icon: ${error.message || error}`);
+      try { tray?.destroy(); } catch {}
       tray = null;
     }
   }

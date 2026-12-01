@@ -98,3 +98,35 @@ test('pythonAvailable: Windows never probes', async () => {
   assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn: probe.spawn }), true);
   assert.equal(probe.calls.length, 0);
 });
+
+test('Linux releases use XDG data home and its home fallback', () => {
+  assert.equal(identity.userDataDir({ platform: 'linux', env: { HOME: '/h', XDG_DATA_HOME: '/data' } }), '/data/dev.werkschaft.desktop');
+  assert.equal(identity.userDataDir({ platform: 'linux', env: { HOME: '/h' } }), '/h/.local/share/dev.werkschaft.desktop');
+});
+
+test('portable-data is opt-in for marked portable executables; explicit cache always wins', () => {
+  const execPath = 'D:\\Apps\\Werkschaft\\werkschaft-desktop.exe';
+  const data = 'D:\\Apps\\Werkschaft\\portable-data';
+  const app = { setName() {}, setPath() {}, setAppUserModelId() {} };
+  for (const marker of ['nsis', 'msi', null, 'portable']) {
+    for (const exists of [true, false]) {
+      for (const override of [undefined, 'E:\\Cache']) {
+        const reads = [];
+        const fs = {
+          readFileSync(file) { reads.push(file); if (marker === null) throw new Error('missing'); return marker; },
+          lstatSync(file) { reads.push(file); return { isDirectory: () => exists }; },
+        };
+        const env = { LOCALAPPDATA: 'C:\\Local', USERPROFILE: 'C:\\User', ...(override ? { WS_CACHE_HOME: override } : {}) };
+        const paths = identity.applyAppIdentity(app, { platform: 'win32', execPath, env, fs });
+        const portable = marker === 'portable' && exists;
+        assert.equal(paths.userData, portable ? data + '\\userData' : 'C:\\Local\\dev.werkschaft.desktop');
+        assert.equal(env.WS_CACHE_HOME, override || (portable ? data + '\\cache\\ws@kang-sw-devenv' : undefined));
+        assert.equal(reads.length, marker === 'portable' ? 2 : 1, 'one startup marker read and at most one directory probe');
+        assert.equal(reads[0], 'D:\\Apps\\Werkschaft\\resources\\bundle-type');
+      }
+    }
+  }
+  assert.equal(identity.portableDataDir({ platform: 'win32', execPath, fs: {
+    readFileSync: () => 'portable', lstatSync: () => ({ isDirectory: () => false, isSymbolicLink: () => true }),
+  } }), null, 'a link does not opt in');
+});

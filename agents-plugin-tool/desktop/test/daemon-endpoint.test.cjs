@@ -170,9 +170,17 @@ test('waitStopped polls with injected timers until the record is gone', async (t
 
 test('activeCacheRoot honours WS_CACHE_HOME, else ~/.cache/ws@kang-sw-devenv', () => {
   assert.equal(ep.activeCacheRoot({ env: { WS_CACHE_HOME: '/nonexistent/c' }, platform: 'darwin' }), '/nonexistent/c');
-  assert.equal(ep.activeCacheRoot({ env: { HOME: '/nonexistent/h' }, platform: 'darwin' }), path.join('/nonexistent/h', '.cache', 'ws@kang-sw-devenv'));
-  assert.equal(ep.activeCacheRoot({ env: { WS_CACHE_HOME: 'rel' }, platform: 'darwin', cwd: '/nonexistent/w' }), path.join('/nonexistent/w', 'rel'));
+  assert.equal(ep.activeCacheRoot({ env: { HOME: '/nonexistent/h' }, platform: 'darwin' }), path.posix.join('/nonexistent/h', '.cache', 'ws@kang-sw-devenv'));
+  assert.equal(ep.activeCacheRoot({ env: { WS_CACHE_HOME: 'rel' }, platform: 'darwin', cwd: '/nonexistent/w' }), path.posix.join('/nonexistent/w', 'rel'));
   assert.throws(() => ep.activeCacheRoot({ env: {}, platform: 'darwin' }), /Home directory/);
+});
+
+test('Windows cache roots retain Windows semantics on every test host', () => {
+  const env = { USERPROFILE: 'C:\\Users\\a', HOME: '/wrong' };
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env }), 'C:\\Users\\a\\.cache\\ws@kang-sw-devenv');
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env: { ...env, WS_CACHE_HOME: 'E:\\Cache' }, cwd: 'C:\\App' }), 'E:\\Cache');
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env: { ...env, WS_CACHE_HOME: 'relative' }, cwd: 'C:\\App' }), 'C:\\App\\relative');
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env: { WS_CACHE_HOME: '\\\\server\\share\\ws' }, cwd: 'C:\\App' }), '\\\\server\\share\\ws');
 });
 
 test('health retains replacement metadata and shutdown authenticates daemon-only route', async t => {

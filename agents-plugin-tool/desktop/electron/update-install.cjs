@@ -12,6 +12,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const identity = require('./identity.cjs');
 const { extractTarGz } = require('./tar-reader.cjs');
+const { installPortable } = require('./update-portable.cjs');
+const { appImagePath, installAppImage } = require('./update-appimage.cjs');
 
 // --- bundle detection (Platform::installed) ---
 
@@ -42,13 +44,15 @@ function registryKeyExists(key, { execFileSync = childProcess.execFileSync, env 
 }
 
 // Tauri baked the bundle type into the binary at bundling time. The Electron
-// package states it in `<resources>/bundle-type` (`app`, `nsis` or `msi`);
-// without that marker a macOS `.app` layout counts as `app`, a Windows
+// package states it in `<resources>/bundle-type`. Portable and AppImage
+// updates require explicit markers; APPIMAGE names the installed Linux file,
+// while execPath belongs to its temporary mount. For legacy installs,
+// a macOS `.app` layout counts as `app`, a Windows
 // install with the NSIS uninstaller beside the exe counts as `nsis`, and one
 // without it counts as `msi` when the Tauri MSI's HKCU key exists
 // (`registryKey`, injectable). Anything else (development runs, unknown
 // layouts) has no updater.
-function detectBundleType({ platform, execPath, fs = nodeFs, registryKey = registryKeyExists }) {
+function detectBundleType({ platform, execPath, resourcesDir = process.resourcesPath, env = process.env, fs = nodeFs, registryKey = registryKeyExists }) {
   const read = (file) => {
     try { return fs.readFileSync(file, 'utf8').trim(); } catch { return null; }
   };
@@ -62,11 +66,14 @@ function detectBundleType({ platform, execPath, fs = nodeFs, registryKey = regis
     if (typeof execPath !== 'string' || path.win32.basename(execPath).toLowerCase() !== identity.WINDOWS_EXE) return null;
     const dir = path.win32.dirname(execPath);
     const marker = read(path.win32.join(dir, 'resources', 'bundle-type'));
-    if (marker === 'nsis' || marker === 'msi') return marker;
+    if (marker === 'nsis' || marker === 'msi' || marker === 'portable') return marker;
     if (marker !== null) return null;
     const exists = (name) => { try { return fs.existsSync(path.win32.join(dir, name)); } catch { return false; } };
     if (exists('uninstall.exe') || exists(`Uninstall ${identity.PRODUCT_NAME}.exe`)) return 'nsis';
     return registryKey(LEGACY_MSI_KEY) ? 'msi' : null;
+  }
+  if (platform === 'linux' && resourcesDir && appImagePath({ env, fs })) {
+    return read(path.posix.join(resourcesDir, 'bundle-type')) === 'appimage' ? 'appimage' : null;
   }
   return null;
 }
@@ -273,4 +280,5 @@ module.exports = {
   macBundlePath, detectBundleType, plistExecutable, validateMacApp, privilegedSwapScript, installMac, relaunchMac,
   escapeNsisArg, escapeMsiArg, nsisParameters, msiParameters, installerArgv0, installWindows,
   LEGACY_MSI_KEY, registryKeyExists,
+  installPortable, installAppImage,
 };

@@ -39,7 +39,7 @@ class ShellUpdater extends EventEmitter {
     env = process.env, fetch = globalThis.fetch, spawn = childProcess.spawn, log = () => {},
     timers = { setTimeout, clearTimeout }, now = Date.now, pubkey = '', draftReady = async () => true,
     quit = () => {}, relaunch, releaseDrafts, ask = async () => false, tell = async () => {},
-    bundleType, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
+    bundleType, resourcesDir = process.resourcesPath, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
     discoverDaemon = () => endpoint.discoverAt(endpoint.activeCacheRoot({ env, platform }), { fetch, timers, now }),
   } = {}) {
     super();
@@ -63,7 +63,7 @@ class ShellUpdater extends EventEmitter {
     this.args = args;
     this.fs = fs;
     this.tmpdir = tmpdir;
-    this.bundleType = bundleType === undefined ? install.detectBundleType({ platform, execPath, fs }) : bundleType;
+    this.bundleType = bundleType === undefined ? install.detectBundleType({ platform, execPath, resourcesDir, env, fs }) : bundleType;
     this.platform = platformFor(this.bundleType, platform, arch);
     // updates.rs: an empty updater pubkey means no updater at all.
     this.configured = String(pubkey || '').trim() !== '';
@@ -319,6 +319,15 @@ class ShellUpdater extends EventEmitter {
     if (this.bundleType === 'app') {
       const { bundle } = await install.installMac({ ...common, bundle: install.macBundlePath(this.execPath) });
       return () => (this.relaunch ? this.relaunch() : install.relaunchMac({ bundle, spawn: this.spawn }));
+    }
+    if (this.bundleType === 'portable') {
+      await install.installPortable({ ...common, execPath: this.execPath, env: this.env, args: this.args,
+        selectedData: [this.paths.userData, endpoint.activeCacheRoot({ env: this.env, platform: this.platformName })] });
+      return () => {};
+    }
+    if (this.bundleType === 'appimage') {
+      await install.installAppImage({ ...common, env: this.env, args: this.args });
+      return () => {};
     }
     await install.installWindows({ ...common, bundleType: this.bundleType, version: offer.version,
       args: this.args, env: this.env });

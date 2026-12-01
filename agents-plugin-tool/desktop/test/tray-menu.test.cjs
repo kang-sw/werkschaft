@@ -156,6 +156,15 @@ test('installMenus survives a Tray that cannot be created', () => {
   assert.match(logs[0], /no tray/);
 });
 
+test('partially created Linux tray is disposed and unavailable, while app menu remains usable', () => {
+  const e = fakeElectron();
+  class Broken extends e.Tray { setContextMenu() { throw new Error('no tray host'); } }
+  const menus = tm.installMenus({ ...e, Tray: Broken, platform: 'linux', onAction() {} });
+  assert.equal(menus.tray, null);
+  assert.equal(e.trays[0].destroyed, true);
+  assert.ok(e.appMenu().template.find(m => m.label === 'Connection'));
+});
+
 test('menuLabel', () => {
   assert.equal(tm.menuLabel(null), 'Check for Updates…');
   assert.equal(tm.menuLabel('1.2.3'), 'Restart to Update (v1.2.3)');

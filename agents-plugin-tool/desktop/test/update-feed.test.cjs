@@ -26,6 +26,14 @@ test('platform keys follow the installed bundle type', () => {
   assert.equal(f.platformFor('app', 'darwin', 'x64'), null);
   assert.equal(f.platformFor('nsis', 'win32', 'x64').target, 'windows-x86_64-nsis');
   assert.equal(f.platformFor('msi', 'win32', 'x64').asset, 'Werkschaft-win32-x64.msi');
+  assert.deepEqual(f.platformFor('portable', 'win32', 'x64'), {
+    bundle: 'portable', target: 'windows-x86_64-portable', asset: 'Werkschaft-win32-x64-portable.zip',
+  });
+  assert.deepEqual(f.platformFor('appimage', 'linux', 'x64'), {
+    bundle: 'appimage', target: 'linux-x86_64-appimage', asset: 'Werkschaft-linux-x64.AppImage',
+  });
+  assert.equal(f.platformFor('appimage', 'linux', 'arm64'), null);
+  assert.equal(f.platformFor('portable', 'linux', 'x64'), null);
   assert.equal(f.platformFor('msi', 'win32', 'arm64'), null);
   assert.equal(f.platformFor(null, 'darwin', 'arm64'), null);
   assert.equal(f.platformFor('nsis', 'darwin', 'arm64'), null);
@@ -303,7 +311,7 @@ test('revision equality routes only eligible targets to runtime with zero shell 
 });
 
 test('different or missing revisions retain signed shell offers, including stable-return and old installed shells', async () => {
-  for (const platform of [MAC, f.PLATFORMS.nsis, f.PLATFORMS.msi]) {
+  for (const platform of Object.values(f.PLATFORMS)) {
     for (const installed of [undefined, '0123456789abcdef']) {
       for (const published of [undefined, 'fedcba9876543210']) {
         const data = manifest('1.2.0', Buffer.from('test'), TAURI_SIGNATURE, platform);

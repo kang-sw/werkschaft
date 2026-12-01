@@ -63,10 +63,11 @@ function windowOptions({ main, platform = process.platform, preload, icon, ownTi
   return options;
 }
 
-function buildCaps({ shellVersion, apiVersion, speech = false, update = true }) {
+function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false }) {
   // No configured updater (empty pubkey / unknown bundle): omit update.v1.
   const features = BASE_FEATURES.filter((f) => update || f !== 'update.v1');
   if (speech) features.push('speech.v1');
+  if (tray) features.push('tray.v1');
   return Object.freeze({
     shell: 'electron',
     apiVersion,
@@ -220,8 +221,10 @@ function attachTarget(currentUrl, resultUrl) {
 
 // macos/tray_hide.rs close_step: leave full screen before hiding (hiding a
 // full-screen window leaves its Space black); a repeated close while leaving
-// changes nothing. Other platforms just hide.
-function closeStep({ platform = process.platform, fullScreen = false, pending = false } = {}) {
+// changes nothing. With a tray, other platforms hide; without one, minimize
+// to the taskbar so the app can always be restored.
+function closeStep({ platform = process.platform, fullScreen = false, pending = false, tray = true } = {}) {
+  if (!tray) return 'minimize';
   if (platform !== 'darwin') return 'hide';
   if (pending) return 'wait';
   if (fullScreen) return 'exit-full-screen';

@@ -32,11 +32,14 @@ const PLATFORMS = Object.freeze({
   app: Object.freeze({ bundle: 'app', target: 'darwin-aarch64', asset: 'Werkschaft-darwin-arm64.app.tar.gz' }),
   nsis: Object.freeze({ bundle: 'nsis', target: 'windows-x86_64-nsis', asset: 'Werkschaft-win32-x64-setup.exe' }),
   msi: Object.freeze({ bundle: 'msi', target: 'windows-x86_64-msi', asset: 'Werkschaft-win32-x64.msi' }),
+  portable: Object.freeze({ bundle: 'portable', target: 'windows-x86_64-portable', asset: 'Werkschaft-win32-x64-portable.zip' }),
+  appimage: Object.freeze({ bundle: 'appimage', target: 'linux-x86_64-appimage', asset: 'Werkschaft-linux-x64.AppImage' }),
 });
 
 function platformFor(bundle, platform, arch) {
   if (bundle === 'app' && platform === 'darwin' && arch === 'arm64') return PLATFORMS.app;
-  if ((bundle === 'nsis' || bundle === 'msi') && platform === 'win32' && arch === 'x64') return PLATFORMS[bundle];
+  if (['nsis', 'msi', 'portable'].includes(bundle) && platform === 'win32' && arch === 'x64') return PLATFORMS[bundle];
+  if (bundle === 'appimage' && platform === 'linux' && arch === 'x64') return PLATFORMS.appimage;
   return null;
 }
 
