@@ -530,7 +530,14 @@
       "registered_at": "2026-11-30T15:28:49Z"
     },
     "261201-feat-review-watermark-require-gate": {
-      "registered_at": "2026-12-01T08:05:11Z"
+      "registered_at": "2026-12-01T08:05:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T08:37:09Z"
+      }
     },
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
