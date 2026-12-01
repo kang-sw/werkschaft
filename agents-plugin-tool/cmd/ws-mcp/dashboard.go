@@ -212,9 +212,15 @@ func dashboardCommand(args []string) {
 		}
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:    poolBackends,
-		ScratchRoot: companionScratchRoot(dir, logw),
+		Backends:           poolBackends,
+		ResolveAccountSlot: agents.ResolveEphemeralAccountSlot,
+		ScratchRoot:        companionScratchRoot(dir, logw),
 	})
+	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
+		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
+	} else {
+		agents.SetCompactionSummary(wsagent.CompactionSummaryWiring{Pool: ephemeralPool, Stage: stage})
+	}
 	var closePoolOnce sync.Once
 	closePool := func() {
 		closePoolOnce.Do(func() {

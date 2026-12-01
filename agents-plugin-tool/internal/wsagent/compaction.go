@@ -668,6 +668,7 @@ func (c *conv) loadCompactionThresholds() {
 			*slot.to = wsconfig.Threshold{}
 		}
 	}
+	c.loadCompactionSummary(gen)
 	c.compactGen = gen
 }
 
@@ -962,7 +963,7 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. All crossing/lifecycle state is in memory.
 func (c *conv) compactIdle() bool {
 	defer c.publishCompaction(false)
-	if c.compacting || c.compactCommand {
+	if c.summaryPending != nil || c.compacting || c.compactCommand {
 		return true
 	}
 	if (strings.HasPrefix(c.compactNote, restartRestoreMarker) || strings.HasPrefix(c.compactNote, compactionRestoreMarker)) && !c.r.startupReady() {
@@ -1056,6 +1057,12 @@ func (c *conv) compactIdle() bool {
 			return false
 		}
 		c.compactPending = nil
+		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled() {
+			req.stage1 = false
+			if req.lead == nil {
+				req.lead = emptyWorkerSummary()
+			}
+		}
 		if req.stage1 && c.proc != nil && !pinnedAccountSwitch {
 			if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(stage1CompactionPrompt()) }); err != nil {
 				if checkout, ok := releasedInput(err); ok {
@@ -1120,6 +1127,9 @@ func (c *conv) compactIdle() bool {
 		}
 		if req.lead != nil && (!acceptsSummary || pendingAccountSwitch || pinnedAccountSwitch) {
 			rotated, err := c.rotateExternalSession(req, trigger)
+			if c.deferCompactRotation(req, err) {
+				return true
+			}
 			if checkout, ok := releasedInput(err); ok {
 				req.err = err
 				c.compactOrigin = ""
@@ -1210,6 +1220,9 @@ func (c *conv) compactIdle() bool {
 				c.compactOrigin = nativeFB.trigger
 				c.compactHardAtStart = nativeFB.hardAtStart
 				rotated, rotErr := c.rotateExternalSession(fallbackReq, nativeFB.trigger)
+				if c.deferCompactRotation(req, rotErr) {
+					return true
+				}
 				if checkout, ok := releasedInput(rotErr); ok {
 					req.err = rotErr
 					c.compactOrigin = ""
@@ -1261,6 +1274,9 @@ postCompact:
 	if c.compactResume && c.compactNote != "" {
 		if c.proc == nil && c.rec.PendingCompaction != nil && (c.rec.Lead || c.rec.SessionID != "") {
 			if err := c.startProcess(); err != nil {
+				if c.deferCompactRotation(&compactRequest{resume: c.compactResume}, err) {
+					return true
+				}
 				if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
 					// Held with the resume intact: BindExecJobs signals the inbox.
 					return true
@@ -1475,6 +1491,7 @@ func stage1CompactionPrompt() string {
 // lead or ws-mode worker: builds the checkpoint, replaces the holder, and
 // records the explicit audit cut before sending any input to the replacement.
 func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool, error) {
+	c.cancelSummaryRotation()
 	rec := c.record()
 	var (
 		rp  ResolvedProfile
@@ -1527,6 +1544,20 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		rereadBudget = wscompact.FallbackRereadBytes
 		autoFallback = true
 	}
+	if summary == nil {
+		summary = emptyWorkerSummary()
+	}
+	in := externalRotationInput{rec: rec, rp: rp, dialog: dialogRes, initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket, summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback, state: c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt)}
+	if err := c.startPooledRotation(req, trigger, in); err != nil {
+		return false, err
+	}
+	return c.finishExternalSessionRotation(req, trigger, in)
+}
+
+func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string, in externalRotationInput) (bool, error) {
+	rec, rp, dialogRes := in.rec, in.rp, in.dialog
+	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
+	summary, rereadBudget, autoFallback := in.summary, in.rereadBudget, in.autoFallback
 	prose := make([]string, len(summary.Prose))
 	for i, text := range summary.Prose {
 		// Carried whole: caller-supplied prose has no per-field cap (ParseLeadSummaryDraft).
@@ -1552,7 +1583,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			rereads = wscompact.FormatRereadsWithBudget(paths, files, rereadBudget)
 		}
 	}
-	state := c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt)
+	state := in.state
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:              rec.Lead,
 		Ticket:            ticket,
@@ -2179,6 +2210,11 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	if ev.Kind != wslive.KindCompact {
 		return
 	}
+	if c.summaryPending != nil {
+		c.cancelSummaryRotation()
+		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+		c.compactOrigin = ""
+	}
 	completed := false
 	defer func() { c.publishCompaction(completed) }()
 	switch ev.Phase {
@@ -2376,6 +2412,9 @@ func (c *conv) compactInput(text string) string {
 	}
 	if c.compactNote != "" {
 		text = strings.TrimSpace(c.renderPendingNote(c.compactNote)) + "\n\n" + text
+		// Resolve identities once over the entire delivered recovery payload, after
+		// every section's byte budget. Unread delivery/acknowledgement is untouched.
+		text = new(wscompact.MailProjection).Project(text)
 	}
 	return text
 }
@@ -2475,8 +2514,14 @@ func (c *conv) renderPendingNote(note string) string {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restore bundle: %v\n", rec.ReplyID, err)
 		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))
 	}
+	if c.installedWhiteboardGuidance {
+		bundle = wscompact.OmitWhiteboardQuickCard(bundle)
+	}
+	if strings.Contains(bundle, "### agenda:") && strings.Contains(tail, "<dialog>") {
+		bundle = insertBeforeRestoreClose(bundle, "Agenda is carried state; the appended dialog contains newer activity.")
+	}
 	if strings.TrimSpace(tail) != "" {
 		bundle = strings.TrimSpace(bundle) + "\n\n" + strings.TrimSpace(tail)
 	}
-	return bundle
+	return new(wscompact.MailProjection).Project(bundle)
 }

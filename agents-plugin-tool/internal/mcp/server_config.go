@@ -859,6 +859,7 @@ func tuneAgentsTier(opts wsconfig.Options, value any, harness string, scope wsco
 	if err != nil {
 		return agentsTierTuneResult{}, err
 	}
+	notifyCompactionTune("agents.tier")
 	fields := value.(map[string]any)
 	tier, _ := fields["tier"].(string)
 	global := scope == wsconfig.ScopeGlobal

@@ -1436,3 +1436,160 @@ done
 		}
 	})
 }
+
+func TestEphemeralPoolAccountSlotIsolationAndReset(t *testing.T) {
+	for _, resetSupported := range []bool{true, false} {
+		t.Run(fmt.Sprint(resetSupported), func(t *testing.T) {
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess { return newFakeEphemeralProcess(idx, resetSupported) }}
+			var mu sync.Mutex
+			calls := map[string]int{}
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends: map[string]Backend{BackendCodex: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1,
+				ResolveAccountSlot: func(harness, slot string) (string, error) {
+					if harness != BackendCodex {
+						return "", fmt.Errorf("wrong harness %q", harness)
+					}
+					mu.Lock()
+					calls[slot]++
+					mu.Unlock()
+					if slot == "default" {
+						return "", nil
+					}
+					return "/slots/" + slot, nil
+				},
+			})
+			defer pool.Close()
+			execute := func(slot string) string {
+				t.Helper()
+				reply, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendCodex, AccountSlotID: slot, Mode: PureOneShot}, Prompt: "test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return reply
+			}
+			a1 := execute("slot-a")
+			b1 := execute("slot-b")
+			if a1 == b1 {
+				t.Fatal("account slots shared one process")
+			}
+			a2 := execute(" slot-a ")
+			b2 := execute("slot-b")
+			if resetSupported && (a1 != a2 || b1 != b2) {
+				t.Fatal("reset lost exact slot")
+			}
+			if !resetSupported && (a1 == a2 || b1 == b2) {
+				t.Fatal("unsupported reset failed to restart")
+			}
+			execute("default")
+			execute("")
+			if pool.SlotCount() != 4 {
+				t.Fatalf("slots = %d, want named a/b, explicit default and implicit", pool.SlotCount())
+			}
+			backend.mu.Lock()
+			specs := append([]StartSpec(nil), backend.specs...)
+			backend.mu.Unlock()
+			counts := map[string]int{}
+			for _, spec := range specs {
+				counts[spec.AccountSlotID]++
+				want := ""
+				if spec.AccountSlotID != "" && spec.AccountSlotID != "default" {
+					want = "/slots/" + spec.AccountSlotID
+				}
+				if spec.AccountConfigDir != want {
+					t.Fatalf("start slot %q configDir=%q, want %q", spec.AccountSlotID, spec.AccountConfigDir, want)
+				}
+			}
+			wantStarts := 1
+			if !resetSupported {
+				wantStarts = 2
+			}
+			if counts["slot-a"] != wantStarts || counts["slot-b"] != wantStarts || counts["default"] != 1 || counts[""] != 1 {
+				t.Fatal(counts)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if calls["slot-a"] != wantStarts || calls["slot-b"] != wantStarts || calls["default"] != 1 || calls[""] != 0 {
+				t.Fatalf("resolver calls = %v", calls)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolExplicitAccountSlotRefusesDefaultFallback(t *testing.T) {
+	denied := errors.New("auth denied")
+	for _, tc := range []struct {
+		name, harness, slot string
+		resolve             func(string, string) (string, error)
+	}{
+		{name: "missing resolver", harness: BackendCodex, slot: "slot-a"},
+		{name: "unsupported", harness: BackendWerk, slot: "slot-a", resolve: func(string, string) (string, error) { return "/unused", nil }},
+		{name: "unknown", harness: BackendCodex, slot: "missing", resolve: func(string, string) (string, error) { return "", errors.New("account_slot_not_found") }},
+		{name: "auth", harness: BackendCodex, slot: "slot-a", resolve: func(string, string) (string, error) { return "", denied }},
+		{name: "empty named directory", harness: BackendCodex, slot: "slot-a", resolve: func(string, string) (string, error) { return "", nil }},
+		{name: "unauthenticated default", harness: BackendCodex, slot: "default", resolve: func(string, string) (string, error) { return "", denied }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &fakeEphemeralBackend{}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{tc.harness: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1, ResolveAccountSlot: tc.resolve})
+			defer pool.Close()
+			_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: tc.harness, AccountSlotID: tc.slot}, Prompt: "test"})
+			if err == nil || backend.startCount() != 0 {
+				t.Fatalf("explicit slot started default: starts=%d err=%v", backend.startCount(), err)
+			}
+			if tc.name == "auth" && !errors.Is(err, denied) {
+				t.Fatal(err)
+			}
+			// Ordinary empty-slot callers do not invoke the new resolver.
+			if _, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: tc.harness}, Prompt: "test"}); err != nil || backend.startCount() != 1 {
+				t.Fatalf("implicit default changed: starts=%d err=%v", backend.startCount(), err)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolAccountSlotResolutionDeadline(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deadline=%v", deadline), func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			backend := &fakeEphemeralBackend{}
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends: map[string]Backend{BackendCodex: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1,
+				ResolveAccountSlot: func(string, string) (string, error) { close(entered); <-release; return "/slots/a", nil },
+			})
+			defer pool.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			timeout := time.Minute
+			want := context.Canceled
+			if deadline {
+				timeout = 50 * time.Millisecond
+				want = context.DeadlineExceeded
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := pool.Execute(ctx, EphemeralRequest{Acquire: AcquireSpec{Harness: BackendCodex, AccountSlotID: "a"}, Prompt: "test", Timeout: timeout})
+				done <- err
+			}()
+			<-entered
+			if !deadline {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, want) {
+					t.Errorf("err=%v, want %v", err, want)
+				}
+			case <-time.After(time.Second):
+				t.Error("credential resolution blocked caller cancellation/deadline")
+			}
+			close(release)
+			// Close joins the owned startup cleanup; no cancelled startup can launch.
+			if err := pool.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if backend.startCount() != 0 {
+				t.Fatal("cancelled preflight launched a process")
+			}
+		})
+	}
+}

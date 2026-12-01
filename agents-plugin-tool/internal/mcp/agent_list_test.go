@@ -45,14 +45,14 @@ func TestHostedRestoreBundleCapsInactiveChildren(t *testing.T) {
 		t.Fatalf("missing </direct-children> closing tag:\n%s", got)
 	}
 	lines := strings.Split(strings.TrimSpace(section), "\n")
-	if len(lines) != 14 || strings.Count(section, "; tier=pi.small; authority=read-only; last=done:") != 3 {
-		t.Fatalf("want 3 full rows, 10 names and 1 summary, got %q", section)
+	if len(lines) != 7 || strings.Count(section, "; tier=pi.small; authority=read-only; last=done:") != 3 {
+		t.Fatalf("want 3 full rows, 3 names with states and 1 summary, got %q", section)
 	}
-	if lines[3] != "- id:child-003 (worker 003)" || lines[4] != "- id:child-042 (worker 042)" || lines[12] != "- id:child-034 (worker 034)" {
-		t.Fatalf("recent child order or format = %q", lines[3:13])
+	if lines[3] != "- id:child-003 (worker 003): waiting" || lines[4] != "- id:child-042 (worker 042): closed" || lines[5] != "- id:child-041 (worker 041): waiting" {
+		t.Fatalf("recent child order or format = %q", lines[3:6])
 	}
-	if lines[13] != "More children (15 closed, 15 waiting). "+fullAgentListHint {
-		t.Fatalf("remainder = %q", lines[13])
+	if lines[6] != "More children (19 closed, 18 waiting). "+fullAgentListHint {
+		t.Fatalf("remainder = %q", lines[6])
 	}
 }
 

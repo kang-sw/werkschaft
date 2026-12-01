@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
@@ -615,8 +616,8 @@ func TestWorkflowStateEmptySessionReturnsEmptyPayloadNotError(t *testing.T) {
 	if !strings.Contains(resp, "## Session State") {
 		t.Fatalf("workflow_state empty session missing Session State heading:\n%s", resp)
 	}
-	if !strings.Contains(resp, "(no todos)") {
-		t.Errorf("workflow_state empty session missing empty-todos marker:\n%s", resp)
+	if strings.Contains(resp, "(no todos)") || strings.Contains(resp, "### Todos") {
+		t.Errorf("workflow_state empty session retained empty-todos scaffolding:\n%s", resp)
 	}
 	// Must not be the fail-loud no-restorable-state notice — this is a resolved,
 	// merely-empty session, not an unknown key.
@@ -791,13 +792,20 @@ func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
 				"<session-state>\n## Session State",
 				"### Todos\n- [ ] {restore} Restore state",
 				"</session-state>",
-				"<work-target>\n## Work Target\n" + tc.wantTarget + "\n</work-target>",
 				"<direct-children>\n## Direct Children",
 				"</direct-children>\n</ws-restore>",
 			} {
 				if !strings.Contains(got, want) {
 					t.Fatalf("restore bundle lacks %q:\n%s", want, got)
 				}
+			}
+
+			if tc.wantTarget == "none recorded" {
+				if strings.Contains(got, "<work-target>") {
+					t.Fatalf("empty target retained:\n%s", got)
+				}
+			} else if !strings.Contains(got, "<work-target>\n## Work Target\n"+tc.wantTarget+"\n</work-target>") {
+				t.Fatalf("missing target:\n%s", got)
 			}
 			for _, want := range tc.wantChild {
 				if !strings.Contains(got, want) {
@@ -890,7 +898,7 @@ func TestWorkflowStateHostedOmitsRedundantNotes(t *testing.T) {
 	hostedSessionEnv(t, key)
 	hostedServer := NewServer(root, "test")
 	hostedState := callToolWithKey(t, hostedServer, 4, key, "workflow_state", nil)
-	if !strings.Contains(hostedState, "## Session State") || !strings.Contains(hostedState, "### Todos") {
+	if !strings.Contains(hostedState, "## Session State") || strings.Contains(hostedState, "### Todos") {
 		t.Fatalf("hosted workflow_state missing Session State:\n%s", hostedState)
 	}
 	if notesBlockIndex(hostedState) >= 0 || strings.Contains(hostedState, "hosted.dedup") {
@@ -918,7 +926,7 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 	topicsIdx := strings.Index(bundleOn, "### Whiteboard topics")
 	cardIdx := strings.Index(bundleOn, "### Whiteboard XML Quick-Card")
 	todosIdx := strings.Index(bundleOn, "### Todos")
-	if topicsIdx < 0 || cardIdx < 0 || todosIdx < 0 || !(topicsIdx < cardIdx && cardIdx < todosIdx) {
+	if topicsIdx < 0 || cardIdx < 0 || !(topicsIdx < cardIdx) || todosIdx >= 0 {
 		t.Fatalf("quick-card not positioned between Whiteboard topics and Todos:\n%s", bundleOn)
 	}
 	for _, want := range []string{
@@ -1076,5 +1084,92 @@ func TestHostedRestoreBundleRecentMailSectionAndBudget(t *testing.T) {
 	pos2 := strings.Index(section, "msg 2 short body")
 	if !(pos6 >= 0 && pos6 < pos5 && pos5 < pos2) {
 		t.Fatalf("recent mail order not newest-first: pos6=%d pos5=%d pos2=%d\n%s", pos6, pos5, pos2, section)
+	}
+}
+
+func TestRecoveryRestoreInactiveStatusAndEmptySections(t *testing.T) {
+	children := []wsagent.AgentChild{
+		{Address: "id:starting", State: wsagent.AgentStarting},
+		{Address: "id:running", State: wsagent.AgentRunning},
+		{Address: "id:background", State: wsagent.AgentBackground},
+		{Address: "id:held", State: "idle", Held: 1},
+		{Address: "id:report", State: "idle", Activity: &wsagent.AgentChildActivity{AwaitingReport: true}},
+		{Address: "id:error", State: "idle", Error: "still broken"},
+	}
+	for i := 0; i < 7; i++ {
+		children = append(children, wsagent.AgentChild{Address: fmt.Sprintf("id:inactive-%d", i), State: "finished", CreatedAt: time.Date(2026, 12, 1, 0, i, 0, 0, time.UTC).Format(time.RFC3339)})
+	}
+	before, _ := json.Marshal(children)
+	got := renderHostedRestoreBundle("current-key", "restart", sessionRecord{}, children, false)
+	for _, want := range []string{"id:starting: starting;", "id:running: running;", "id:background: background;", "id:held: idle;", "id:report: idle;", "id:error: idle;", "error=still broken", "id:inactive-6: finished", "id:inactive-5: finished", "id:inactive-4: finished", "4 finished", "current-key"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing child/metadata %s:\n%s", want, got)
+		}
+	}
+	for _, bad := range []string{"id:inactive-3", "<work-target>", "### Todos"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("unexpected %s:\n%s", bad, got)
+		}
+	}
+	after, _ := json.Marshal(children)
+	if string(before) != string(after) {
+		t.Fatal("mutated child input")
+	}
+	if n := len(summarizeAgentChildren(children).RecentInactive); n != 7 {
+		t.Fatalf("public agent.list cap changed: %d", n)
+	}
+}
+
+func TestRecoveryPermanentWhiteboardAcrossHarnesses(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	if resp := f.call(t, "config.tune", map[string]any{"key": "workflow.whiteboard_enabled", "value": "on", "harness": "*", "scope": "project"}); isToolError(resp) {
+		t.Fatalf("enable shared permanent guidance: %s", resp)
+	}
+	for _, harness := range []string{"claude", "codex", "pi", "agy", "werk"} {
+		t.Run(harness, func(t *testing.T) {
+			render := HostedRender{Harness: harness, Boards: f.s.sessions.boards}
+			manual, err := RenderLeadManual(os.Environ(), f.root, render, f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"### Whiteboard\n", "<wb:topic", "<wb:panel"} {
+				if !strings.Contains(manual, want) {
+					t.Fatalf("installed manual missing %q", want)
+				}
+			}
+			bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, f.key, "compaction", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(bundle, "Whiteboard XML Quick-Card") {
+				t.Fatal("provider must preserve fallback until runner proves installation")
+			}
+			cleaned := wscompact.OmitWhiteboardQuickCard(bundle)
+			if strings.Contains(cleaned, "Whiteboard XML Quick-Card") || !strings.Contains(cleaned, "</session-state>") || !strings.Contains(cleaned, f.key) {
+				t.Fatalf("card removal damaged bundle:\n%s", cleaned)
+			}
+		})
+	}
+}
+
+func TestRecoveryTruncatedRecentMailMatchesTrigger(t *testing.T) {
+	body := strings.Repeat("long received mail 日本語 ", 350) + "end"
+	stamp := "2026-12-01T00:00:00Z"
+	for _, count := range []int{1, 2} {
+		var entries []mailboxHistoryRecord
+		var trigger strings.Builder
+		for i := 0; i < count; i++ {
+			entries = append(entries, mailboxHistoryRecord{
+				mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: body},
+				Name:                fmt.Sprintf("long-mail-%d.json", i), Time: stamp,
+			})
+			fmt.Fprintf(&trigger, "\nmail from id:peer (%s):\n%s\n", stamp, body)
+		}
+		recent := renderRecentMailRestoreSection(entries, count)
+		got := new(wscompact.MailProjection).Project(recent + trigger.String())
+		if refs, full := strings.Count(got, "[mail-ref "), strings.Count(got, body); refs != count || full != count {
+			t.Fatalf("%d distinct messages: bounded recent mail must reference surviving full triggers: refs=%d full=%d bytes=%d", count, refs, full, len(got))
+		}
+		t.Logf("%d distinct messages: %d -> %d bytes; full=%d refs=%d", count, len(recent)+trigger.Len(), len(got), strings.Count(got, body), strings.Count(got, "[mail-ref "))
 	}
 }

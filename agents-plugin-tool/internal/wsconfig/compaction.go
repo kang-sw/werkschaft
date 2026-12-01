@@ -14,12 +14,17 @@ const (
 	// ItemCompactionWorkerMode is the worker counterpart: native or ws-managed
 	// compaction for hosted non-lead workers.
 	ItemCompactionWorkerMode = "compaction.worker_mode"
-	CompactionModeNative     = "native"
-	CompactionModeWS         = "ws"
+	// ItemCompactionSummaryMode chooses self-summary or the pooled summary role.
+	ItemCompactionSummaryMode = "compaction.summary_mode"
+	CompactionSummarySelf     = "self"
+	CompactionSummaryPooled   = "pooled"
+	CompactionModeNative      = "native"
+	CompactionModeWS          = "ws"
 )
 
 // CompactionDefaults are shared by every hosted harness and both readers.
 var CompactionDefaults = map[string]string{
+	ItemCompactionSummaryMode:    CompactionSummarySelf,
 	ItemCompactionLeadMode:       CompactionModeWS,
 	ItemCompactionWorkerMode:     CompactionModeWS,
 	"compaction.lead_advisory":   "60%|180k",

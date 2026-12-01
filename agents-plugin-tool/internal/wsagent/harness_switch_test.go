@@ -99,21 +99,21 @@ func (k *fakeCompanionLeadKeys) EnsureCompanionLead(root, key, role string) erro
 }
 
 type switchTestEnv struct {
-	t             *testing.T
-	dir           string
-	root          string
-	now           time.Time
-	nowMu         sync.Mutex
-	timers        *leverTimers
-	claude        *switchTestBackend
-	codex         *switchTestBackend
-	agy           *switchTestBackend
-	werk          *quotaBackend
-	runner        *Runner
-	restoreCalls  []string
-	restoreMu     sync.Mutex
-	trustedFn     func(*http.Request) (bool, bool)
-	quotaResetAt  func(backend, model string) int64
+	t            *testing.T
+	dir          string
+	root         string
+	now          time.Time
+	nowMu        sync.Mutex
+	timers       *leverTimers
+	claude       *switchTestBackend
+	codex        *switchTestBackend
+	agy          *switchTestBackend
+	werk         *quotaBackend
+	runner       *Runner
+	restoreCalls []string
+	restoreMu    sync.Mutex
+	trustedFn    func(*http.Request) (bool, bool)
+	quotaResetAt func(backend, model string) int64
 }
 
 func newSwitchTestEnv(t *testing.T, customize func(regs map[string]BackendRegistration)) *switchTestEnv {
@@ -1168,7 +1168,9 @@ func TestSwitchCompanionHarnessAndHasUsableHarness(t *testing.T) {
 
 	c := env.runner.resident(st.ID)
 	// Sticky failure -> false.
-	c.do(func() { c.setStatus(func() { c.failure = &wslive.Notice{Kind: wslive.NoticeLogin, Text: "login required"} }) })
+	c.do(func() {
+		c.setStatus(func() { c.failure = &wslive.Notice{Kind: wslive.NoticeLogin, Text: "login required"} })
+	})
 	if env.runner.HasUsableHarness(wsKey) {
 		t.Fatal("expected HasUsableHarness == false for sticky failure")
 	}
@@ -1372,5 +1374,45 @@ func TestHTTPHarnessSwitchRoute(t *testing.T) {
 	}
 	if w := env.httpSwitch(lead.ID, HarnessSwitchSpec{Backend: BackendClaude}, true, true); w.Code != http.StatusConflict {
 		t.Fatalf("closed lead status = %d body=%s, want 409", w.Code, w.Body.String())
+	}
+}
+
+func TestPooledSummaryHarnessSwitchDestinationAndSourceCeiling(t *testing.T) {
+	env := newSwitchTestEnv(t, nil)
+	pool := newControlledSummaryPool()
+	installPooledSummary(t, env.runner, pool)
+	setTierRouting(t, env.runner.opts.Config, `{"nodes":{"compaction-summary":{"*":"codex.large"}}}`)
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(env.runner.opts.Config, "small", "", "summary-small", BackendCodex, "low"); err != nil {
+		t.Fatal(err)
+	}
+	st := env.createLead(BackendClaude, LeadOptions{})
+	env.sendAndSettle(st.ID, "keep source context", env.claude, "source-native")
+	c := env.runner.conv(st.ID)
+	c.do(func() { c.update(func(rec *Record) { rec.Tier = "small" }) })
+	done := make(chan error, 1)
+	go func() {
+		done <- env.runner.SwitchHarness(context.Background(), st.ID, HarnessSwitchSpec{Backend: BackendCodex})
+	}()
+	req := awaitSummaryRequest(t, pool)
+	if req.Acquire.Harness != BackendCodex || req.Acquire.Model != "summary-small" {
+		t.Fatalf("summary binding=%+v", req.Acquire)
+	}
+	c.do(func() {})
+	select {
+	case err := <-done:
+		t.Fatalf("switch returned early: %v", err)
+	default:
+	}
+	close(pool.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("switch waiter leaked")
+	}
+	if rec := c.record(); rec.Backend != BackendCodex || rec.Tier != "" {
+		t.Fatalf("switched=%+v", rec)
 	}
 }

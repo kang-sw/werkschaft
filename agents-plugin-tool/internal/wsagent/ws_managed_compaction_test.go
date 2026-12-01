@@ -1724,3 +1724,291 @@ func TestPendingCompactionDowngradeReopenDropsStaleHandoff(t *testing.T) {
 		}
 	})
 }
+
+type controlledSummaryPool struct {
+	called      chan EphemeralRequest
+	release     chan struct{}
+	canceled    chan struct{}
+	raw         string
+	err         error
+	unsupported bool
+	once        sync.Once
+}
+
+func newControlledSummaryPool() *controlledSummaryPool {
+	return &controlledSummaryPool{called: make(chan EphemeralRequest, 8), release: make(chan struct{}), canceled: make(chan struct{}), raw: `{"current_work":"pooled unique checkpoint","next_step":"continue"}`}
+}
+func (p *controlledSummaryPool) SupportsHarness(string) bool { return !p.unsupported }
+func (p *controlledSummaryPool) Execute(ctx context.Context, req EphemeralRequest) (string, error) {
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 60*time.Second {
+		return "", errors.New("missing summary deadline")
+	}
+	p.called <- req
+	select {
+	case <-ctx.Done():
+		p.once.Do(func() { close(p.canceled) })
+		return "", ctx.Err()
+	case <-p.release:
+		return p.raw, p.err
+	}
+}
+
+func installPooledSummary(t *testing.T, r *Runner, p *controlledSummaryPool) {
+	t.Helper()
+	r.opts.TierRoles = func() ([]wsconfig.TierRole, error) {
+		return []wsconfig.TierRole{{Name: CompactionSummaryRole, Size: "medium"}}, nil
+	}
+	r.SetCompactionSummary(CompactionSummaryWiring{Pool: p, Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)}, State: func(string) string { return `{"agenda":{"next":"loaded agenda"},"todos":[{"title":"loaded todo"}]}` }})
+	cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
+	if err := cfg.Set(wsconfig.ItemCompactionSummaryMode, wsconfig.CompactionSummaryPooled, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
+}
+
+func pooledTestRunner(t *testing.T, p *controlledSummaryPool) (*Runner, *wsCompactBackend, string, *conv) {
+	t.Helper()
+	r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendClaude, wsconfig.CompactionModeWS, nil)
+	installPooledSummary(t, r, p)
+	if _, err := r.Send(id, "original task"); err != nil {
+		t.Fatal(err)
+	}
+	waitWSCompact(t, "initial send", func() bool {
+		q := b.latest()
+		if q == nil {
+			return false
+		}
+		s, _ := q.sent()
+		return len(s) == 1
+	})
+	b.latest().events <- Event{TurnEnd: true}
+	waitWSCompact(t, "initial idle", func() bool { s, e := r.Get(id); return e == nil && s.Status == StatusIdle })
+	c, err := r.open(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, b, id, c
+}
+
+func awaitSummaryRequest(t *testing.T, p *controlledSummaryPool) EphemeralRequest {
+	t.Helper()
+	select {
+	case req := <-p.called:
+		return req
+	case <-time.After(5 * time.Second):
+		t.Fatal("pool was not invoked")
+		return EphemeralRequest{}
+	}
+}
+
+func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
+	for _, kind := range []string{"success", "malformed", "failure", "timeout"} {
+		t.Run(kind, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			switch kind {
+			case "malformed":
+				pool.raw = "{"
+			case "failure":
+				pool.err = errors.New("acquisition failed")
+			case "timeout":
+				pool.err = context.DeadlineExceeded
+			}
+			r, b, id, c := pooledTestRunner(t, pool)
+			before := b.latest()
+			result := r.Compact(c.record().WSKey, "", nil)
+			if result.Status != "queued" {
+				t.Fatalf("%+v", result)
+			}
+			req := awaitSummaryRequest(t, pool)
+			if req.Acquire.Mode != PureOneShot || !strings.Contains(req.Prompt, "loaded agenda") || !strings.Contains(req.Prompt, "loaded todo") {
+				t.Fatalf("request=%+v", req)
+			}
+			if _, cmds := before.sent(); len(cmds) != 0 {
+				t.Fatalf("native compact before rotation: %+v", cmds)
+			}
+			done := make(chan struct{})
+			go func() { c.do(func() {}); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("summary blocked conv loop")
+			}
+			if _, err := r.Send(id, "queued during summary"); err != nil {
+				t.Fatal(err)
+			}
+			var pending, hold bool
+			c.do(func() { pending = c.summaryPending != nil; hold = c.compactHoldsReport() })
+			if !pending || !hold {
+				t.Fatalf("pending=%v reportHold=%v", pending, hold)
+			}
+			starts, _, _ := b.snapshot()
+			sends, _ := before.sent()
+			if len(starts) != 1 || len(sends) != 1 {
+				t.Fatalf("old holder received input: starts=%d sends=%d", len(starts), len(sends))
+			}
+			// A delayed native command acknowledgement must not lift the pooled hold.
+			before.events <- Event{compactCommandDone: true, Live: &wslive.Event{Kind: wslive.KindStatus}}
+			c.do(func() {})
+			close(pool.release)
+			waitWSCompact(t, "one replacement", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+			replacement := b.latest()
+			waitWSCompact(t, "replacement continuation", func() bool { s, _ := replacement.sent(); return len(s) > 0 })
+			_, audits := replacement.audits()
+			if len(audits) != 1 {
+				t.Fatalf("audits=%d", len(audits))
+			}
+			has := strings.Contains(audits[0].Out, "pooled unique checkpoint")
+			if has != (kind == "success") {
+				t.Fatalf("kind=%s pooled prose=%v", kind, has)
+			}
+			select {
+			case <-pool.called:
+				t.Fatal("second summary invocation")
+			default:
+			}
+			replacement.events <- Event{TurnEnd: true}
+			waitWSCompact(t, "queued input reconciled", func() bool {
+				s, _ := replacement.sent()
+				return strings.Contains(strings.Join(s, "\n"), "queued during summary")
+			})
+		})
+	}
+}
+
+func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
+	for _, kind := range []string{"stop", "close", "turn", "superseded"} {
+		t.Run(kind, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			r, b, id, c := pooledTestRunner(t, pool)
+			if result := r.Compact(c.record().WSKey, "", nil); result.Status != "queued" {
+				t.Fatal(result)
+			}
+			awaitSummaryRequest(t, pool)
+			var future *pendingRotation
+			c.do(func() { future = c.summaryPending })
+			switch kind {
+			case "stop":
+				if _, err := r.Stop(id); err != nil {
+					t.Fatal(err)
+				}
+			case "close":
+				r.Close()
+			case "turn":
+				c.do(func() { c.apply(wslive.Event{Kind: wslive.KindTurnStart}) })
+				close(pool.release)
+			case "superseded":
+				c.do(func() { c.cancelSummaryRotation() })
+			}
+			select {
+			case <-future.done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("rotation waiter leaked")
+			}
+			if !errors.Is(awaitRotation(future), context.Canceled) {
+				t.Fatalf("future=%v", future.err)
+			}
+			starts, _, _ := b.snapshot()
+			if len(starts) != 1 {
+				t.Fatalf("invalidated rotation replaced holder: %d", len(starts))
+			}
+		})
+	}
+}
+
+func TestPooledSummaryExplicitAndUnsupported(t *testing.T) {
+	for _, kind := range []string{"explicit", "unsupported", "self"} {
+		t.Run(kind, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			pool.unsupported = kind == "unsupported"
+			r, b, _, c := pooledTestRunner(t, pool)
+			if kind == "self" {
+				cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
+				if err := cfg.Set(wsconfig.ItemCompactionSummaryMode+"."+BackendClaude, wsconfig.CompactionSummarySelf, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				NotifyCompactionConfigChanged()
+				c.do(func() { c.refreshCompaction() })
+			}
+			req := &compactRequest{lead: emptyWorkerSummary()}
+			if kind == "explicit" {
+				req.lead = testLeadSummary()
+			}
+			var rotated bool
+			var err error
+			c.do(func() { rotated, err = c.rotateExternalSession(req, wslive.TriggerManual) })
+			if !rotated || err != nil {
+				t.Fatalf("rotated=%v err=%v", rotated, err)
+			}
+			starts, _, _ := b.snapshot()
+			if len(starts) != 2 {
+				t.Fatal(len(starts))
+			}
+			select {
+			case <-pool.called:
+				t.Fatal("pool ran despite precedence/default/support")
+			default:
+			}
+		})
+	}
+}
+
+func TestPooledSummaryStageOneSkipAndNativeFirst(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		t.Run(fmt.Sprintf("auto=%v", auto), func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			_, b, _, c := pooledTestRunner(t, pool)
+			old := b.latest()
+			c.do(func() { c.compactPending = &compactRequest{stage1: true, auto: auto, resume: true}; c.kick() })
+			if auto {
+				waitWSCompact(t, "native first", func() bool { _, commands := old.sent(); return len(commands) == 1 })
+				select {
+				case <-pool.called:
+					t.Fatal("pool ran before a native fallback rotation")
+				default:
+				}
+				sends, _ := old.sent()
+				if len(sends) != 1 {
+					t.Fatalf("stage1 was not skipped: %q", sends)
+				}
+			} else {
+				awaitSummaryRequest(t, pool)
+				sends, commands := old.sent()
+				if len(sends) != 1 || len(commands) != 0 {
+					t.Fatalf("stage1/native steer before pool: %q %+v", sends, commands)
+				}
+				close(pool.release)
+				waitWSCompact(t, "pooled cut", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+			}
+		})
+	}
+}
+
+func TestPooledSummaryNoResumeHoldsNewInput(t *testing.T) {
+	pool := newControlledSummaryPool()
+	r, b, id, c := pooledTestRunner(t, pool)
+	resume := false
+	if res := r.Compact(c.record().WSKey, "", &resume); res.Status != "queued" {
+		t.Fatal(res)
+	}
+	awaitSummaryRequest(t, pool)
+	if _, err := r.Send(id, "fresh after no-resume cut"); err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() {
+		if !c.compactHoldsReport() {
+			t.Error("resume=false lifted hold")
+		}
+	})
+	if sent, _ := b.latest().sent(); len(sent) != 1 {
+		t.Fatal(sent)
+	}
+	close(pool.release)
+	waitWSCompact(t, "fresh input on replacement", func() bool {
+		starts, _, _ := b.snapshot()
+		if len(starts) != 2 {
+			return false
+		}
+		sent, _ := b.latest().sent()
+		return strings.Contains(strings.Join(sent, "\n"), "fresh after no-resume cut")
+	})
+}

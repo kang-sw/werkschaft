@@ -1093,6 +1093,7 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 		}
 		return State{}, endedError(c.record())
 	}
+	err = awaitRotation(err)
 	if err != nil {
 		return State{}, err
 	}

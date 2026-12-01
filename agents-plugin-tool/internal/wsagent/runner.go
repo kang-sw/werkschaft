@@ -383,7 +383,7 @@ type Options struct {
 	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
-	removeRetiredPiArchive func(string) error // archive removal fault in tests
+	removeRetiredPiArchive      func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
 }
@@ -421,8 +421,9 @@ type Runner struct {
 	fixedProfile *ResolvedProfile
 	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
 	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
-	supervisor     SupervisorWiring
-	supervisorDiff func(ctx context.Context, dir string) string
+	compactionSummary CompactionSummaryWiring
+	supervisor        SupervisorWiring
+	supervisorDiff    func(ctx context.Context, dir string) string
 
 	mu            sync.Mutex
 	convs         map[string]*conv

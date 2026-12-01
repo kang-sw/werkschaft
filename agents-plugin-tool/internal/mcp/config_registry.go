@@ -276,6 +276,7 @@ const tierRoutingDynamicHelp = "Enable opt-in dynamic tier selection on agent.sp
 // point by promptKnobEntry at catalog-build time (see buildTuningCatalog).
 var configRegistry = []configKeyEntry{
 	compactionLeadModeEntry(),
+	compactionSummaryModeEntry(),
 	compactionWorkerModeEntry(),
 	compactionKeyEntry("compaction.lead_advisory"),
 	compactionKeyEntry("compaction.lead_hard"),
