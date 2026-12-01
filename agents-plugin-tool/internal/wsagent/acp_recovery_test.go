@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -80,14 +81,58 @@ func startDeadACPLead(t *testing.T, h *leadHarness, f *agyFake) (string, string)
 func waitDeadACPReplacement(t *testing.T, h *leadHarness, id, old string) string {
 	t.Helper()
 	var holder string
+	stage, settled := "holder replacement", false
+	defer func() {
+		if settled {
+			return
+		}
+		rec, err := h.readRecord(id)
+		t.Logf("ACP recovery stage=%s id=%s old=%s replacement=%s persisted HolderID=%q record=%+v readErr=%v", stage, id, old, holder, rec.HolderID, rec, err)
+		t.Logf("holder operations: %v", h.holders.opList())
+		h.holders.mu.Lock()
+		holders := append([]string(nil), h.holders.order...)
+		h.holders.mu.Unlock()
+		for _, hid := range holders {
+			t.Logf("holder %s prompt count=%d prompt IDs=%v", hid, len(h.holders.acpInputs(hid, "session/prompt")), agyPromptIDs(h, hid))
+		}
+		t.Logf("runner log:\n%s", h.log.String())
+		if c := h.runner.conv(id); c != nil {
+			// A stuck loop must not prevent the other timeout evidence from
+			// reaching CI. Copy loop-owned fields only through its request queue.
+			state := make(chan string, 1)
+			go func() {
+				if !c.do(func() {
+					state <- fmt.Sprintf("record=%+v replaying=%v turn=%v compactResume=%v compacting=%v compactCommand=%v", c.record(), c.replaying, c.turn, c.compactResume, c.compacting, c.compactCommand)
+				}) {
+					state <- "conversation loop ended"
+				}
+			}()
+			select {
+			case snapshot := <-state:
+				t.Logf("loop state: %s", snapshot)
+			case <-time.After(time.Second):
+				t.Log("loop state unavailable: conversation request did not finish within 1s")
+			}
+		} else {
+			t.Log("loop state unavailable: conversation missing")
+		}
+	}()
 	eventually(t, "fresh holder and restored prompt", func() bool {
-		holder = h.record(id).HolderID
-		return holder != "" && holder != old && len(agyPromptIDs(h, holder)) == 1
+		rec, err := h.readRecord(id)
+		holder = rec.HolderID
+		stage = "holder replacement"
+		if err != nil || holder == "" || holder == old {
+			return false
+		}
+		stage = "restored prompt acceptance"
+		return len(agyPromptIDs(h, holder)) == 1
 	})
+	stage = "replacement turn settlement"
 	h.quiesce(id)
 	if h.holders.opCount("stop "+old) == 0 {
 		t.Fatal("surviving wrapper was not stopped")
 	}
+	settled = true
 	return holder
 }
 

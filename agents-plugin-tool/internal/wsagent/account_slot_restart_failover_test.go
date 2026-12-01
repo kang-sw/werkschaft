@@ -1901,6 +1901,11 @@ func TestReviewFinding4_QueuedSlotAfterFailoverStagingPreferredOrPreserved(t *te
 			starts, _, _ := b.snapshot()
 			return len(starts) == 2 && starts[1].AccountConfigDir == slotBDir
 		})
+		// The start spec precedes the record commit; waitSlotRecord requires
+		// no pending slot, but this case must preserve the queued slot.
+		eventually(t, "healthy slot-b record committed", func() bool {
+			return wscred.NormalizeAccountSlotID(c.record().AccountSlotID) == "slot-b"
+		})
 		rec := c.record()
 		if wscred.NormalizeAccountSlotID(rec.AccountSlotID) != "slot-b" {
 			t.Fatalf("AccountSlotID = %q, want slot-b", rec.AccountSlotID)
