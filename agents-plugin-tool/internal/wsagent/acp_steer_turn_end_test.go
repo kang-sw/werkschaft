@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Hold the runner loop at the exact boundary: the reader has mapped P1's
@@ -75,7 +77,30 @@ func TestAcpSteerRacingTurnEndIsDeliveredOnce(t *testing.T) {
 				}
 				steer = agyPromptIDs(h, holder)[2]
 			}
+			// The accepted branch is already idle from the first TurnEnd.
+			// Wait for UserTaken to publish the deferred user entry: idle and
+			// a runner-loop barrier alone do not order the holder's reader.
+			accepted := make(chan struct{}, 1)
+			if !refused {
+				ringDir := filepath.Clean(wslive.RingDir(wsdashboard.SessionDir(h.dir, id)))
+				t.Cleanup(wslive.RegisterRingObserver(func(dir string, added []wslive.RingRecord, _ []string) {
+					if filepath.Clean(dir) != ringDir {
+						return
+					}
+					for _, rec := range added {
+						if rec.Kind == wslive.RingUser && strings.Contains(rec.Text, text) {
+							select {
+							case accepted <- struct{}{}:
+							default:
+							}
+						}
+					}
+				}))
+			}
 			h.holders.out(holder, `{"jsonrpc":"2.0","id":"`+steer+`","result":{"stopReason":"end_turn"}}`)
+			if !refused {
+				wstestutil.WaitSignal(t, "boundary steer acceptance", accepted)
+			}
 			h.idle(id)
 			h.quiesce(id)
 			wantPrompts := 2
