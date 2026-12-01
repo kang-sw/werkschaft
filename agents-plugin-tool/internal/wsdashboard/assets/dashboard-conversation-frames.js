@@ -114,6 +114,8 @@
     }
     convoFrameScan(box);
   }
+  // Empty bands still observe subsequent history and live entry insertions.
+  onSessionBoot(convoFramesSync);
   // A clone is disconnected, so demoting it before insertion never commits an
   // unmanaged about:blank document and leaves the original's bridge intact.
   function convoFrameClone(copy) {

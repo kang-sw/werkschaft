@@ -60,7 +60,11 @@ openLinkMenu = function() { window.__chatView.links.push(arguments[0]); return o
       return { locator, frame: await (await locator.elementHandle()).contentFrame() };
     }
     async function settled() {
-      await page.waitForFunction(() => !window.__chatView.stats().task && !window.__chatView.stats().sizing && window.__chatView.stats().pending === 0);
+      const state = await page.waitForFunction(() => {
+        const stats = window.__chatView.stats();
+        return !stats.task && !stats.sizing && stats.pending === 0 ? stats : false;
+      });
+      return state.jsonValue();
     }
     console.log('START normal session');
     await load(false);
@@ -213,8 +217,8 @@ openLinkMenu = function() { window.__chatView.links.push(arguments[0]); return o
     for (let i = 0; i < 3; i++) {
       await send({ wsShell: 'swap', rid: 'chatempty', path: '/s/chatempty', hash: '', anchor: '' });
       await page.waitForFunction(() => location.pathname === '/s/chatempty' && document.querySelectorAll('#r-entries .doc-frame').length === 0);
-      await settled();
-      assert.deepEqual(await page.evaluate(() => __chatView.stats()), { nodes: 0, detached: 0, pending: 0, task: false, sizing: false, band: true });
+      const emptyStats = await settled();
+      assert.deepEqual(emptyStats, { nodes: 0, detached: 0, pending: 0, task: false, sizing: false, band: true });
       assert.equal(await page.locator('iframe.doc-frame[data-doc-key^="reply:"]').count(), 0);
       assert(await page.evaluate(() => __savedIdentity === __documentIdentity));
       await send({ wsShell: 'swap', rid: 'chatview', path: '/s/chatview', hash: '', anchor: '' });

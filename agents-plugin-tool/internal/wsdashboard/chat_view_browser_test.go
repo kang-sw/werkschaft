@@ -46,6 +46,13 @@ flowchart LR
 		f.src.boards[id] = st
 		f.src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: board, References: wswhiteboard.NewReferenceLookup(st), BoardTargets: BoardNavigationTargets(st)})
 		if id == "chatempty" {
+			// Keep the saved-conversation page kind while leaving it view-free.
+			if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, id)), []wslive.RingEntry{
+				{Kind: wslive.RingUser, Text: "Plain request"},
+				{Kind: wslive.RingReply, Text: "Plain reply without view frames"},
+			}); err != nil {
+				t.Fatal(err)
+			}
 			continue
 		}
 		var ring []wslive.RingEntry
