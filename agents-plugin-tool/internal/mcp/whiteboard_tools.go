@@ -236,6 +236,9 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	// accepted commands once; board recovery never recreates ring entries.
 	if observed.Committed {
 		s.recordWhiteboardEffects(key, outcome.Effects)
+		if sublead == nil {
+			s.whiteboardSeen.observe(key, outcome.SeenIDs)
+		}
 	}
 	s.debugEvent("whiteboard.commit_outcome", map[string]any{"committed": observed.Committed})
 	if errors.Is(err, errWhiteboardRefused) {
@@ -284,6 +287,9 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	sb.WriteString("full: " + full + "\n")
 	if outcome.Info != "" {
 		sb.WriteString("info: " + outcome.Info + "\n")
+	}
+	if len(problems) == 0 {
+		sb.WriteString(s.whiteboardSeen.remind(key, outcome.PreExistingOpenAsks))
 	}
 	if err := s.enableWhiteboardKnobForSession(key); err != nil {
 		sb.WriteString("warning: " + err.Error() + "\n")
@@ -346,7 +352,7 @@ func whiteboardAcceptedResult(out wswhiteboard.Outcome) string {
 // whiteboardAppliedInfo accompanies committed, successfully published updates.
 const whiteboardAppliedInfo = "info: applied to the whiteboard; the user sees this content there. In whiteboard mode, do not repeat or summarize it in the conversation; write there only what the board does not carry."
 
-func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any) response {
+func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.query"
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
@@ -359,6 +365,17 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any) 
 	result, problems := wswhiteboard.Query(rec.Whiteboard, args["payload"])
 	if len(problems) > 0 {
 		return toolErrorTextResponse(id, s.whiteboardRefusal(tool, problems))
+	}
+	// Only the item query prints item titles. A sub-lead reads this board
+	// under the lead's key, but cannot mark anything seen by that lead.
+	if sublead == nil && result.Mode == "" {
+		var ids []int
+		for _, topic := range result.Topics {
+			for _, item := range topic.Items {
+				ids = append(ids, item.ID)
+			}
+		}
+		s.whiteboardSeen.observe(key, ids)
 	}
 	return toolTextResponse(id, wswhiteboard.FormatQuery(result), nil)
 }
@@ -415,6 +432,7 @@ func (s *Server) handleWhiteboardLoad(id json.RawMessage, args map[string]any) r
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %s: %w", whiteboardLoadTool, path, err))
 	}
+	s.whiteboardSeen.forget(key)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "loaded: %d topics from %s\n", topics, path)
 	if backup != "" {

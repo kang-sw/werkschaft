@@ -42,6 +42,8 @@ type ServerOptions struct {
 	BoardOwner bool
 	// Boards is the daemon's shared whiteboard authority.
 	Boards *WhiteboardStores
+	// WhiteboardSeen is the daemon-shared RAM-only ask visibility tracker.
+	WhiteboardSeen *WhiteboardSeen
 
 	// Root is the repository root the server resolves tool roots from.
 	Root string
@@ -250,6 +252,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.inflightDone = make(chan struct{})
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
+	s.whiteboardSeen = opts.WhiteboardSeen
+	if s.whiteboardSeen == nil {
+		s.whiteboardSeen = fallbackWhiteboardSeen
+	}
 	s.boardOwner = opts.BoardOwner
 	if opts.BoardOwner {
 		s.sessions.boards = opts.Boards

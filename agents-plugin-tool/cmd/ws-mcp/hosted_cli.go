@@ -77,6 +77,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 	if c.host != nil {
 		opts.BoardOwner = true
 		opts.Boards = c.host.boards
+		opts.WhiteboardSeen = c.host.whiteboardSeen
 		opts.Notes = c.host.notes
 		opts.MailLabels = c.host.mailLabels
 		if c.host.agents != nil {
