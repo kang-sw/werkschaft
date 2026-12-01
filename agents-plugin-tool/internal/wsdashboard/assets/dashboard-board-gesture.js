@@ -97,6 +97,11 @@
           if (boardReadingEligible(card, col)) freeLaidH.set(card, freeMeasureHeight(card));
         }
       }
+      if (b.restore && resolved && typeof b.restore.offset === "number") {
+        var restoreHeight = freeLaidHeight(resolved.card);
+        p.restoreOffset = b.restore.offset;
+        if (p.restoreOffset < 0 && -p.restoreOffset >= restoreHeight - 1) p.restoreOffset = -Math.max(0, restoreHeight - 120);
+      }
       if (resolved) {
         p.publish = boardReadingCapture(col, top, resolved.node);
         if (!p.publish || p.publish.primary.key !== anchorId(resolved.card)) {
@@ -131,7 +136,7 @@
         var destination = p.top + (p.shift || 0) + p.delta;
         if (r && typeof freePos !== "undefined" && freeActive) {
           var y = freePos.get(r.card);
-          if (b.restore && typeof b.restore.offset === "number" && typeof y === "number") destination = y - b.restore.offset;
+          if (b.restore && typeof p.restoreOffset === "number" && typeof y === "number") destination = y - p.restoreOffset;
           else if (r.fresh && typeof y === "number") destination = y + p.boardOffset - r.offset;
           else if (typeof y === "number" && typeof p.y === "number") destination = p.top + p.delta + y - p.y;
         }
@@ -364,6 +369,8 @@
       var automatic = /^(runway-shift|landing-recheck|geometry|history)$/.test(why);
       if (automatic && (mode === "GESTURING" || mode === "JUMPING" || mode === "IDLE")) { dirty = true; return false; }
       if (opt.drag && (!drag || !Object.prototype.hasOwnProperty.call(held, "pointer") || drag.epoch !== intent)) return false;
+      // Native scroll rounding can leave exactly half a pixel of residual drift.
+      // Suppress it so a late RO cannot repeat the frame correction.
       if (Math.abs(t - before) <= 0.5 && !opt.force) return false;
       expected.push({ top: t, at: now(), why: why, session: epoch, intent: intent });
       if (expected.length > 8) expected.shift();
@@ -490,11 +497,14 @@
         if (typeof y !== "number" || typeof offset !== "number") return false;
         set(y - offset, "geometry", { knownTop: top }); return true;
       }
+      var key = typeof anchorId === "function" ? anchorId(el) : null;
+      if (!key || anchorNode(key) !== el || el.hidden || el.hasAttribute("data-max") || typeof freeActive === "undefined" || !freeActive) return false;
+      if (typeof offset === "number" && !isFinite(offset)) return false;
       var h = beginUpdate("restore");
       try {
         var b = ensureBatch("restore");
         b.layout = true;
-        b.restore = { key: typeof anchorId === "function" ? anchorId(el) : null, offset: offset };
+        b.restore = { key: key, offset: offset };
         return true;
       } finally { commitUpdate(h); }
     }

@@ -457,3 +457,31 @@ for (const widgets of [false, true]) test((widgets ? 'widget' : 'topic') + ' pre
   assert.equal(w.writes.length, count, 'duplicate late RO remains inert');
   assert.deepEqual(c.anchorCards().filter(n => !n.hasAttribute('data-wb-offwindow')).map(c.anchorId), c.anchorCards().slice(c.freeWinStart, c.freeWinEnd + 1).map(c.anchorId));
 });
+
+test('half-pixel rounding residuals stay inert while larger corrections write', () => {
+  const w = reading(), b = w.c.BoardScroll, top = w.top;
+  assert.equal(b.set(top + 0.49, 'geometry'), false);
+  assert.equal(b.set(top + 0.5, 'geometry'), false);
+  assert.equal(b.set(top + 0.51, 'geometry'), true);
+  assert.equal(w.top, top + 0.51);
+});
+
+test('restore rejects non-card targets and invalid offsets without scheduling a write', () => {
+  const w = reading(), b = w.c.BoardScroll;
+  assert.equal(b.restoreNode(w.ref, 0), false);
+  assert.equal(b.restoreNode(w.card, NaN), false);
+  assert.equal(b.restoreNode(w.card, Infinity), false);
+  w.drain();
+  assert.equal(w.writes.length, 0);
+});
+
+test('restore clamps a wholly hidden card to retain its last 120 pixels in one deferred write', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll;
+  const height = c.freeLaidHeight(w.card);
+  assert.equal(b.restoreNode(w.card, -height - 20), true);
+  assert.equal(w.writes.length, 0);
+  w.drain();
+  assert.equal(w.top, c.freePos.get(w.card) + Math.max(0, c.freeLaidHeight(w.card) - 120));
+  assert.equal(w.writes.length, 1);
+  assert.equal(w.stats.finalReads, 0);
+});
