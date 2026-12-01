@@ -247,7 +247,7 @@ jobs:
         if: runner.os == 'Linux'
         run: >-
           xvfb-run -a node scripts/smoke-electron.cjs
-          --app "${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage" --no-sandbox
+          --app "${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage"
 
       - name: Upload verified platform assets
         uses: actions/upload-artifact@v7

@@ -7,6 +7,94 @@ const app = require('./package-app.cjs');
 const { validateAppImage } = require('../electron/update-appimage.cjs');
 const EXE = 'werkschaft-desktop';
 
+// AppRun launcher script embedded at the root of Werkschaft.AppDir.
+//
+// Sandbox posture:
+// - ELECTRON_RUN_AS_NODE=1 invokes Electron as Node.js (e.g. packaged smoke
+//   signature verification); skip Chromium sandbox flags so Node does not try
+//   to parse them.
+// - If the caller already passed --no-sandbox, forward "$@" unchanged without
+//   duplicating the flag.
+// - If chrome-sandbox is root-owned SUID (e.g. an extracted tree configured by
+//   an administrator), let Chromium use the SUID sandbox directly.
+// - Otherwise (standard AppImage squashfs/FUSE mount or unprivileged extract),
+//   probe whether unprivileged user namespaces are permitted for this process
+//   via `unshare -Ur true` (covering Ubuntu 23.10+/24.04 AppArmor userns
+//   restriction, kernel.unprivileged_userns_clone=0, and container/seccomp
+//   filters), falling back to /proc/sys/kernel/{unprivileged_userns_clone,
+//   apparmor_restrict_unprivileged_userns} if `unshare` is unavailable.
+//   Pass --disable-setuid-sandbox when userns is permitted, or fall back to
+//   --no-sandbox when userns is unavailable so Chromium does not abort.
+const APP_RUN = [
+  '#!/bin/sh',
+  '# Werkschaft Linux AppImage launcher.',
+  '# Probes unprivileged userns availability before starting Chromium:',
+  '# - ELECTRON_RUN_AS_NODE set: run as Node.js without Chromium sandbox flags.',
+  '# - Caller passed --no-sandbox: forward "$@" unchanged.',
+  '# - Root-owned SUID chrome-sandbox present: let Chromium use the SUID sandbox.',
+  '# - Unprivileged userns allowed (unshare -Ur true or sysctl fallback):',
+  '#   pass --disable-setuid-sandbox so Chromium uses the userns sandbox.',
+  '# - Userns restricted (e.g. Ubuntu 24.04 AppArmor userns, unprivileged_userns_clone=0,',
+  '#   or container/seccomp): fall back to --no-sandbox instead of aborting.',
+  '',
+  'if [ -n "${APPDIR:-}" ]; then',
+  '  appdir=$APPDIR',
+  'else',
+  '  case "$0" in',
+  '    */*) appdir=${0%/*}; [ -n "$appdir" ] || appdir=/ ;;',
+  '    *) appdir=. ;;',
+  '  esac',
+  '  appdir=$(CDPATH= cd -- "$appdir" && pwd)',
+  'fi',
+  '',
+  'if [ -n "${ELECTRON_RUN_AS_NODE:-}" ]; then',
+  '  exec "$appdir/werkschaft-desktop" "$@"',
+  'fi',
+  '',
+  'for arg in "$@"; do',
+  '  if [ "$arg" = "--no-sandbox" ]; then',
+  '    exec "$appdir/werkschaft-desktop" "$@"',
+  '  fi',
+  'done',
+  '',
+  'has_suid_sandbox() {',
+  '  [ -u "$appdir/chrome-sandbox" ] || return 1',
+  '  (',
+  '    set -- $(LC_ALL=C ls -ln -- "$appdir/chrome-sandbox" 2>/dev/null)',
+  '    [ "${3:-}" = "0" ]',
+  '  )',
+  '}',
+  '',
+  'userns_available() {',
+  '  if command -v unshare >/dev/null 2>&1; then',
+  '    unshare -Ur true >/dev/null 2>&1',
+  '    return $?',
+  '  fi',
+  '  if [ -r /proc/sys/kernel/unprivileged_userns_clone ]; then',
+  '    _ws_val=',
+  '    read -r _ws_val < /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || true',
+  '    [ "$_ws_val" = "0" ] && return 1',
+  '  fi',
+  '  if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then',
+  '    _ws_val=',
+  '    read -r _ws_val < /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true',
+  '    [ "$_ws_val" = "1" ] && return 1',
+  '  fi',
+  '  return 0',
+  '}',
+  '',
+  'if has_suid_sandbox; then',
+  '  exec "$appdir/werkschaft-desktop" "$@"',
+  'fi',
+  '',
+  'if userns_available; then',
+  '  exec "$appdir/werkschaft-desktop" --disable-setuid-sandbox "$@"',
+  'fi',
+  '',
+  'exec "$appdir/werkschaft-desktop" --no-sandbox "$@"',
+  '',
+].join('\n');
+
 function assembleLinuxApp({ dist, work, daemon, version, pubkey, evaluation, root = app.desktop }) {
   app.checkArchitecture(path.join(dist, 'electron'), 'linux');
   const target = path.join(work, 'Werkschaft.AppDir');
@@ -23,9 +111,7 @@ function assembleLinuxApp({ dist, work, daemon, version, pubkey, evaluation, roo
   app.writeBundleType(resources, app.BUNDLE_TYPES.appimage);
   fs.copyFileSync(path.join(root, 'icons', 'icon.png'), path.join(target, 'werkschaft.png'));
   fs.writeFileSync(path.join(target, 'werkschaft.desktop'), '[Desktop Entry]\nType=Application\nName=Werkschaft\nExec=werkschaft-desktop %U\nIcon=werkschaft\nCategories=Development;\nTerminal=false\n');
-  // The squashfs mount cannot provide a root-owned SUID sandbox. Use the
-  // Chromium sandbox supported on hosts with unprivileged user namespaces.
-  fs.writeFileSync(path.join(target, 'AppRun'), '#!/bin/sh\nappdir=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}\nexec "$appdir/werkschaft-desktop" --disable-setuid-sandbox "$@"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(target, 'AppRun'), APP_RUN, { mode: 0o755 });
   return target;
 }
 
