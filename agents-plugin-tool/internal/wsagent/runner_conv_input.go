@@ -177,15 +177,20 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
 		queued := false
 		c.admitInput(func() {
-			queued = c.queueDurableSteer(p, durableSteer{Text: text, Mail: m.Text}, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
+			steer := c.directedSteer(text, nil, 0)
+			steer.Mail = m.Text
+			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
 		})
 		return queued
 	}
 	if c.rec.Lead {
+		text = c.steerWithDirective(text, nil)
 		if err := ctl.steer.Steer(text); err != nil {
+			c.compactionAmbientSettled(false)
 			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 			return false
 		}
+		c.compactionAmbientSettled(true)
 		c.modelWaitSteered()
 		c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
 		return true
@@ -314,10 +319,12 @@ func (c *conv) steer() {
 	text := c.steerWithDirective(partsText(parts), recs)
 	c.applyLive(liveEvents(parts))
 	if err := st.Steer(text); err != nil {
+		c.compactionAmbientSettled(false)
 		c.setStatus(func() { c.lastErr = "send the steered message: " + err.Error() })
 		c.stopProcess("")
 		return
 	}
+	c.compactionAmbientSettled(true)
 	c.modelWaitSteered()
 }
 
