@@ -370,12 +370,13 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
   };
 }
 
-async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, failScope } = {}) {
+async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
   const requests = [];
   const previews = [];
+  const scopeRequests = [];
   const mutationObservers = [];
   const win = {
     wsT: trFrom(table),
@@ -409,6 +410,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
       if (url.startsWith('/api/config/tier-routing?')) {
         const u = new URL('http://localhost' + url);
         const sc = u.searchParams.get('scope') || 'global';
+        scopeRequests.push(sc);
         if (sc === failScope) {
           assert.equal(sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'intent cleared before fetch');
           throw new Error('injected load failure');
@@ -451,12 +453,14 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
     label: 'Tier routing',
     description: 'desc',
     canOpenScope,
-    openScope
+    openScope,
+    openTransfer
   });
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests,
+  return { card, win, doc, sessionStorage, previews, requests, scopeRequests,
+    replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
 
@@ -920,4 +924,33 @@ test('supervisor roles use localized stage titles with stable inspectable slugs'
       assert.ok(primary.options.some(o => o.value === 'none:'), name + ' can return to Caller');
     }
   }
+});
+
+test('transfer shortcut opens shared Export dialog with routing and fixed tiers', async () => {
+  const opened = [];
+  const {card} = await mountEditor({openTransfer: (...args) => opened.push(args)});
+  const shortcut = card.querySelector('[data-tier-transfer]');
+  assert.ok(shortcut);
+  shortcut.click();
+  assert.equal(opened[0][0], 'export');
+  assert.deepEqual(Array.from(opened[0][1]), ['tier_routing', 'fixed_tiers']);
+  assert.equal(opened[0][2], shortcut);
+});
+
+test('transfer refresh rereads both graph scopes and preserves dirty edits with a conflict', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const baseline = f.scopeRequests.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), false);
+  assert.deepEqual(f.scopeRequests.slice(baseline).sort(), ['global', 'project']);
+  selectNode(f.card, 'review');
+  const primary = f.card.querySelector('[data-tier-inspector] .prow select');
+  primary.value = 'harness:claude';
+  primary.dispatchEvent({type: 'change', bubbles: true});
+  await new Promise(r => setImmediate(r));
+  f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
+  const count = f.scopeRequests.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), true);
+  assert.deepEqual(f.scopeRequests.slice(count).sort(), ['global', 'project']);
+  assert.equal(f.previews.at(-1).value.nodes.review['*'], 'claude.*', 'local draft survives imported stored graph');
+  assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
 });

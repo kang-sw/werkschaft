@@ -502,7 +502,7 @@ var wsSettingsChoiceLabels = {
   var moduleCtx = {
     el, button, append, svgIcon, tr, request, navigate, scopeHref, scopeName, sectionName,
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
-    renderCounts, renderContent, syncAccountRemedy,
+    renderCounts, renderContent, syncAccountRemedy, openTransfer,
     callerState: {},
     catalog, content, buckets, warnings, openLayers, extension, preferences, adapters, scopes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
@@ -832,6 +832,76 @@ var wsSettingsChoiceLabels = {
     if (extension.afterRender) extension.afterRender({section: activeSection, list, entries, bucketState: rows.bucketState, bucketTitle: rows.bucketTitle});
     content.append(list.children.length ? list : el("p", "info-note", tr("js.settings.no_results")));
   }
+
+  // The dialog owns transient transfer state; existing editors keep their drafts.
+  var transferModule;
+  var transferLoading = false;
+  var transferDraftInputs = new WeakSet();
+  content.addEventListener("input", function (event) {
+    if (event.target.matches("input, textarea, select")) transferDraftInputs.add(event.target);
+  });
+  async function refreshAfterTransfer() {
+    var cards = Array.from(content.querySelectorAll("[data-tier-routing]"));
+    var graphConflicts = await Promise.all(cards.map(function (card) {
+      return card.wsRefreshAfterTransfer ? card.wsRefreshAfterTransfer() : false;
+    }));
+    var loaded = await Promise.all(["global", "project"].map(function (targetScope) {
+      var params = new URLSearchParams({scope: targetScope});
+      if (selection.context.worktree) params.set("worktree", selection.context.worktree);
+      if (selection.context.session) params.set("session", selection.context.session);
+      return request("/api/config/snapshot?" + params);
+    }));
+    var drafts = graphConflicts.some(Boolean) ||
+      Array.from(content.querySelectorAll("input, textarea, select")).some(function (input) { return transferDraftInputs.has(input); }) ||
+      !!(extension.operations && extension.operations(selection).length);
+    var current = loaded.find(function (item) { return item.scope === scope; });
+    if (!current) {
+      current = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
+    }
+    snapshot = current;
+    renderCounts();
+    if (!drafts) renderContent();
+    var notice = view.querySelector("[data-settings-transfer-notice]");
+    if (!notice) {
+      notice = el("p", "settings-transfer-notice");
+      notice.dataset.settingsTransferNotice = "1";
+      notice.setAttribute("role", "status");
+      view.querySelector(".shd").append(notice);
+    }
+    notice.hidden = !drafts;
+    notice.textContent = drafts ? tr("js.settings.transfer.draft_conflict") : "";
+    return drafts;
+  }
+  async function openTransfer(mode, initialCategories, trigger) {
+    if (transferLoading) return;
+    transferLoading = true;
+    try {
+      var url = view.dataset.settingsTransferModule;
+      if (!url) throw new Error();
+      transferModule = transferModule || await import(url);
+      await transferModule.openSettingsTransfer({
+        mode: mode,
+        selection: {scope: scope === "project" ? "project" : "global", target: "",
+          context: Object.assign({}, selection.context)},
+        initialCategories: initialCategories, trigger: trigger,
+        onApplied: refreshAfterTransfer
+      });
+    } catch (error) {
+      failure = "config_error";
+      var notice = view.querySelector("[data-settings-transfer-notice]");
+      if (!notice) {
+        notice = el("p", "settings-transfer-notice");
+        notice.dataset.settingsTransferNotice = "1";
+        notice.setAttribute("role", "alert");
+        view.querySelector(".shd").append(notice);
+      }
+      notice.hidden = false;
+      notice.textContent = tr("js.settings.transfer.error");
+    } finally { transferLoading = false; }
+  }
+  view.querySelectorAll("[data-settings-transfer]").forEach(function (control) {
+    control.addEventListener("click", function () { openTransfer(control.dataset.settingsTransfer, undefined, control); });
+  });
 
   async function load() {
     renderHeader();
