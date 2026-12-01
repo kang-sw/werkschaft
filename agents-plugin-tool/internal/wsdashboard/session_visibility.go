@@ -31,6 +31,27 @@ const (
 	SessionChildWaiting SessionLifecycle = "child_waiting"
 )
 
+// registrationClosedAt projects authoritative runner closure onto a value copy.
+// Heartbeat and visibility cannot reopen a closed record. This projection uses
+// already-loaded metadata only; it never reads or repairs registration.json.
+func registrationClosedAt(reg Registration, closedAt string) Registration {
+	if closedAt != "" {
+		reg.EndedAt = closedAt
+		reg.HostPID = 0
+		reg.HostStopped = true
+	}
+	return reg
+}
+
+func agentClosedAt(agents AgentHost, replyID string) string {
+	if host, ok := agents.(AgentMetadataHost); ok {
+		if rec, found := host.AgentRecord(replyID); found {
+			return rec.ClosedAt
+		}
+	}
+	return ""
+}
+
 // DeriveSessionLifecycle uses runner state for hosted leads: their heartbeat
 // can age while the machine sleeps and their holders keep running. EndedAt on
 // a hosted lead records its conversation close. Terminal handoff clears Hosted,

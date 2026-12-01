@@ -2,6 +2,9 @@ package wsdashboard
 
 import (
 	"bytes"
+	"fmt"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"os"
 	"path/filepath"
 	"testing"
@@ -130,5 +133,115 @@ func TestSessionLifecycleIndexSidecarAndClockContract(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("eligible session sidecar survived prune: %v", err)
+	}
+}
+
+// Exercise both stale registration shapes, with visibility and heartbeat
+// variants. None of these rows carries ended_at on disk.
+func closedLifecycleSessions(now time.Time, project string) []Session {
+	var sessions []Session
+	for _, stopped := range []bool{false, true} {
+		for _, hidden := range []bool{false, true} {
+			for _, fresh := range []bool{false, true} {
+				beat := now.Add(-LiveWindow - time.Minute)
+				if fresh {
+					beat = now
+				}
+				sessions = append(sessions, Session{Registration: Registration{
+					ReplyID: fmt.Sprintf("closed%t%t%t", stopped, hidden, fresh),
+					Project: project, Harness: "claude", Hosted: true,
+					HostStopped: stopped, HostPID: 123,
+					HeartbeatAt: stampFor(beat), RegisteredAt: stampFor(now.Add(-time.Hour)),
+				}, Hidden: hidden})
+			}
+		}
+	}
+	return sessions
+}
+
+// The runner can still report ownership while a close is being published;
+// authoritative closed metadata wins even over that and a fresh heartbeat.
+type closedLifecycleHost struct{ *stubAgentMetaHost }
+
+func (*closedLifecycleHost) OwnsLive(string) bool { return true }
+
+func closedLifecycleFixture(t *testing.T) (*pageFixture, []Session) {
+	t.Helper()
+	var sessions []Session
+	host := &closedLifecycleHost{&stubAgentMetaHost{records: map[string]AgentRecordSnapshot{}}}
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		now := time.Now()
+		reg, err := ReadRegistration(o.Dir, "livesession")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions = closedLifecycleSessions(now, reg.Project)
+		for _, s := range sessions {
+			if err := WriteRegistration(o.Dir, s.Registration); err != nil {
+				t.Fatal(err)
+			}
+			if s.Hidden {
+				if err := WriteSessionHidden(o.Dir, s.ReplyID, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			host.records[s.ReplyID] = AgentRecordSnapshot{ReplyID: s.ReplyID, Lead: true, ClosedAt: stampFor(now.Add(-time.Hour))}
+		}
+		o.Agents = host
+	})
+	return f, sessions
+}
+
+func TestSessionLifecycleClosedMetadataProjection(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	sessions := closedLifecycleSessions(testNow, root)
+	closedAt := stampFor(testNow.Add(-time.Hour))
+	idx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Now: func() time.Time { return testNow },
+		OwnedLive: func(string) bool { return true }, ClosedAt: func(string) string { return closedAt },
+	})
+	for _, s := range sessions {
+		if err := WriteRegistration(dir, s.Registration); err != nil {
+			t.Fatal(err)
+		}
+		if s.Hidden {
+			if err := WriteSessionHidden(dir, s.ReplyID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	idx.Refresh()
+	d := &Daemon{index: idx, agents: &closedLifecycleHost{&stubAgentMetaHost{records: map[string]AgentRecordSnapshot{}}}}
+	host := d.agents.(*closedLifecycleHost)
+	for _, s := range sessions {
+		host.records[s.ReplyID] = AgentRecordSnapshot{ClosedAt: closedAt}
+	}
+	before := wsstate.FileIOCounters()
+	for _, original := range sessions {
+		s, ok := idx.Session(original.ReplyID)
+		if !ok || s.EndedAt != closedAt || s.Live || s.HostPID != 0 || s.Lifecycle != SessionPendingDeletion {
+			t.Fatalf("%s projection = %+v, found=%v", original.ReplyID, s, ok)
+		}
+		if DeriveSessionLifecycle(s.Registration, s.Hidden, testNow) != SessionPendingDeletion {
+			t.Fatal("registration re-derivation resurrected closed session")
+		}
+		if d.regLive(original.Registration, testNow) || d.regOwned(original.Registration) {
+			t.Fatalf("%s still live/owned", s.ReplyID)
+		}
+	}
+	for _, s := range idx.Sessions() {
+		if s.Live || s.Lifecycle != SessionPendingDeletion {
+			t.Fatalf("sessions projection = %+v", s)
+		}
+	}
+	after := wsstate.FileIOCounters()
+	if delta := after["file_io_total"] - before["file_io_total"]; delta != 0 {
+		t.Fatalf("interactive lifecycle projections performed %d file operations, want 0", delta)
+	}
+	t.Log("interactive lifecycle projections: 0 file operations")
+	for _, s := range sessions {
+		reg, err := ReadRegistration(dir, s.ReplyID)
+		if err != nil || reg.EndedAt != "" {
+			t.Fatalf("projection changed registration on disk: %+v %v", reg, err)
+		}
 	}
 }
