@@ -1,0 +1,163 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"sync"
+)
+
+const companionStudioEventCap = 24
+
+type companionStudioEvent struct {
+	PackID string          `json:"pack_id"`
+	Key    string          `json:"key"`
+	Path   string          `json:"path,omitempty"`
+	ETag   string          `json:"etag"`
+	Source string          `json:"source,omitempty"`
+	Clip   json.RawMessage `json:"clip,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+type companionStudioEventRecord struct {
+	seq  int64
+	name string
+	data []byte
+}
+type companionStudioEventHub struct {
+	mu      sync.Mutex
+	seq     int64
+	ring    []companionStudioEventRecord
+	wake    chan struct{}
+	clients int
+}
+
+func (d *Daemon) companionStudioHub(id string) *companionStudioEventHub {
+	s := &d.companionStudio
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.events == nil {
+		s.events = map[string]*companionStudioEventHub{}
+	}
+	if s.events[id] == nil {
+		s.events[id] = &companionStudioEventHub{wake: make(chan struct{})}
+	}
+	return s.events[id]
+}
+
+func (h *companionStudioEventHub) since(seq int64) (int64, []companionStudioEventRecord, <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var records []companionStudioEventRecord
+	for _, rec := range h.ring {
+		if rec.seq > seq {
+			records = append(records, rec)
+		}
+	}
+	return h.seq, records, h.wake
+}
+
+func (d *Daemon) publishCompanionStudio(event companionStudioEvent) {
+	name := "clip-v2-updated"
+	if event.Error != "" {
+		name = "clip-v2-error"
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	h := d.companionStudioHub(event.PackID)
+	h.mu.Lock()
+	h.seq++
+	h.ring = append(h.ring, companionStudioEventRecord{h.seq, name, data})
+	if len(h.ring) > companionStudioEventCap {
+		h.ring = append([]companionStudioEventRecord(nil), h.ring[len(h.ring)-companionStudioEventCap:]...)
+	}
+	close(h.wake)
+	h.wake = make(chan struct{})
+	h.mu.Unlock()
+	state := &d.companionStudio
+	state.mu.Lock()
+	if binding := state.byPack[event.PackID]; binding != nil {
+		binding.validation = event.Error
+	}
+	state.mu.Unlock()
+}
+
+func (d *Daemon) companionStudioSaved(id, key, source string) {
+	snapshot := d.companionPacks.active.Load()
+	if snapshot == nil {
+		return
+	}
+	pack := snapshot.byID[id]
+	if pack == nil {
+		return
+	}
+	if clip := pack.clips[companionClipV2File(key)]; clip != nil {
+		d.publishCompanionStudio(companionStudioEvent{PackID: id, Key: key, ETag: pack.info.Rev, Source: source, Clip: clip})
+	}
+}
+
+func (d *Daemon) handleCompanionStudioEvents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !configRouteMethod(w, r, http.MethodGet) {
+		return
+	}
+	if !localBrowseViewer(r) {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.URL.Query().Get("pack_id")
+	snapshot := d.companionPacks.active.Load()
+	if snapshot == nil || !companionPackID.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	if err := companionStudioAuthorable(snapshot.byID[id]); err != nil {
+		companionClipFail(w, err)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		companionWriteError(w, 500, "streaming unavailable")
+		return
+	}
+	h := d.companionStudioHub(id)
+	h.mu.Lock()
+	if h.clients >= 16 {
+		h.mu.Unlock()
+		companionWriteError(w, 429, "too many Studio streams")
+		return
+	}
+	h.clients++
+	seq := h.seq
+	h.mu.Unlock()
+	defer func() { h.mu.Lock(); h.clients--; h.mu.Unlock() }()
+	if last, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); err == nil && last >= 0 && last <= seq {
+		seq = last
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
+		return
+	}
+	flusher.Flush()
+	for {
+		next, records, wake := h.since(seq)
+		for _, rec := range records {
+			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", rec.seq, rec.name, rec.data); err != nil {
+				return
+			}
+		}
+		if len(records) > 0 {
+			flusher.Flush()
+		}
+		seq = next
+		select {
+		case <-r.Context().Done():
+			return
+		case <-wake:
+		}
+	}
+}

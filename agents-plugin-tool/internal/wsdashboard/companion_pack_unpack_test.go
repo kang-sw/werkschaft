@@ -1,0 +1,163 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func companionStudioUnpack(t *testing.T, f companionClipFixture, body string) companionUnpackResult {
+	t.Helper()
+	w := f.author("POST", companionPacksRoute+"/studio/clips-v2/unpack", "", []byte(body))
+	if w.Code != 200 {
+		t.Fatalf("unpack %d %s", w.Code, w.Body)
+	}
+	return companionRouteDecode[companionUnpackResult](t, w)
+}
+
+func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
+	f := newCompanionClipFixture(t, `,"future":{"kept":true}`)
+	result := companionStudioUnpack(t, f, `{"all":true}`)
+	if len(result.Unpacked) == 0 || len(result.Catalog) != len(result.Unpacked) {
+		t.Fatalf("result %+v", result)
+	}
+	var nod, point, sentinel bool
+	for _, skip := range result.Skipped {
+		if skip.Ref == "std:fx/nod" {
+			nod = strings.Contains(skip.Reason, "precedence")
+		}
+		if skip.Ref == "std:hand/point" {
+			point = strings.Contains(skip.Reason, "precedence")
+		}
+		if skip.Ref == "std:motion/laptop_work" {
+			sentinel = strings.Contains(skip.Reason, "sentinel")
+		}
+	}
+	if !nod || !point || !sentinel {
+		t.Fatalf("collision/sentinel reasons %+v", result.Skipped)
+	}
+	for _, key := range []string{"nod", "point", "phone_check"} {
+		if string(f.file(t, companionClipV2File(key))) != string(companionClipV2Std()["std:motion/"+key]) {
+			t.Fatalf("wrong precedence bytes for %s", key)
+		}
+	}
+	for _, raw := range result.Catalog {
+		var entry struct {
+			Key      string
+			Expose   bool
+			Loop     bool
+			Duration float64 `json:"duration_s"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Expose {
+			t.Fatalf("exposed draft %s", raw)
+		}
+		if entry.Key == "phone_check" && (!entry.Loop || entry.Duration != 2.74) {
+			t.Fatalf("phone_check metadata %s", raw)
+		}
+	}
+	if !strings.Contains(string(f.file(t, "pack.json")), `"future": {"kept":true}`) {
+		t.Fatal("future manifest key lost")
+	}
+	pack := f.pack(t, "studio")
+	if result.Pack.Rev != pack.info.Rev {
+		t.Fatal("snapshot not refreshed")
+	}
+	for _, key := range result.Unpacked {
+		if pack.clips[companionClipV2File(key)] == nil {
+			t.Fatalf("unserved unpacked %s", key)
+		}
+	}
+	events := companionStudioRecords(t, f.d, 0)
+	if len(events) == 0 || events[len(events)-1].Source != "unpack" {
+		t.Fatal("missing unpack SSE")
+	}
+}
+
+func TestCompanionStudioUnpackOverwriteCollisionsAndCap(t *testing.T) {
+	t.Run("overwrite", func(t *testing.T) {
+		f := newCompanionClipFixture(t, "")
+		result := companionStudioUnpack(t, f, `{"refs":["std:fx/nod","std:motion/nod","std:motion/nod"]}`)
+		if len(result.Unpacked) != 1 || result.Unpacked[0] != "nod" || len(result.Skipped) != 2 {
+			t.Fatalf("duplicates %+v", result)
+		}
+		rev := f.rev(t)
+		result = companionStudioUnpack(t, f, `{"refs":["std:motion/nod"]}`)
+		if len(result.Unpacked) != 0 || len(result.Skipped) != 1 || f.rev(t) != rev {
+			t.Fatalf("default overwrite %+v", result)
+		}
+		companionTestClipV2Put(t, f, "nod", companionTestClipV2("nod", `["expr","happy",0.8]`))
+		result = companionStudioUnpack(t, f, `{"refs":["std:motion/nod"],"overwrite":true}`)
+		if len(result.Unpacked) != 1 || string(f.file(t, companionClipV2File("nod"))) != string(companionClipV2Std()["std:motion/nod"]) {
+			t.Fatalf("overwrite %+v", result)
+		}
+	})
+	t.Run("uncatalogued overwrite", func(t *testing.T) {
+		f := newCompanionClipFixture(t, "")
+		companionStudioWriteClip(t, f, "nod", "invalid")
+		_ = f.rev(t)
+		result := companionStudioUnpack(t, f, `{"refs":["std:motion/nod"],"overwrite":true}`)
+		if len(result.Unpacked) != 1 {
+			t.Fatalf("uncatalogued %+v", result)
+		}
+	})
+	for _, test := range []struct {
+		name, extra string
+		file        bool
+	}{
+		{"v1 catalog", `,"actions":[{"key":"nod","kind":"clip","file":"clips/nod.clip.json"}]`, false},
+		{"v1 file", "", true},
+		{"cap", `,"clips_v2":{"actions":[` + companionStudioCapEntries() + `]}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newCompanionClipFixture(t, test.extra)
+			if test.file {
+				if err := os.MkdirAll(filepath.Join(f.dir, "clips"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(f.dir, "clips/nod.clip.json"), []byte("draft"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := companionStudioUnpack(t, f, `{"refs":["std:motion/nod"],"overwrite":true}`)
+			if len(result.Unpacked) != 0 || len(result.Skipped) != 1 || result.Skipped[0].Reason == "" {
+				t.Fatalf("collision %+v", result)
+			}
+			f.absent(t, companionClipV2File("nod"))
+			if test.name == "cap" && !strings.Contains(result.Skipped[0].Reason, "64-entry") {
+				t.Fatalf("cap reason %+v", result)
+			}
+		})
+	}
+}
+
+func TestCompanionStudioUnpackRequestAndDerivedMetadata(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	for _, body := range []string{`{}`, `{"refs":["std:motion/nope"]}`, `{"refs":["../x"]}`, `{"all":true,"refs":["std:motion/nod"]}`} {
+		if w := f.author("POST", companionPacksRoute+"/studio/clips-v2/unpack", "", []byte(body)); w.Code != 400 {
+			t.Fatalf("invalid request %s: %d", body, w.Code)
+		}
+	}
+	for _, test := range []struct {
+		fields   string
+		duration float64
+		loop     bool
+	}{
+		{`"dur":2,"loop":true,"steps":[]`, 2, true},
+		{`"loop":[0.2,1.2],"steps":[]`, 1.2, true},
+		{`"steps":[["at",0.25],["expr","happy",0.2,{"dur":0.5}]]`, 0.75, false},
+	} {
+		raw := []byte(`{"schema":"ws-companion-clip/v2","key":"draft",` + test.fields + `}`)
+		if _, err := validateCompanionClipV2(raw, "draft"); err != nil {
+			t.Fatal(err)
+		}
+		entry, err := parseCompanionClipV2Entry(companionStudioEntry("draft", raw), "")
+		if err != nil || entry.Duration == nil || *entry.Duration != test.duration || entry.effectiveLoop() != test.loop {
+			t.Fatalf("metadata %+v %v", entry, err)
+		}
+	}
+}

@@ -84,6 +84,7 @@ func companionRigStudioCSP(nonce string) string {
 		"script-src 'nonce-" + nonce + "' 'self'; " +
 		"style-src 'nonce-" + nonce + "'; " +
 		"connect-src 'self' blob:; " +
+		"frame-src 'self'; " +
 		"img-src 'self' blob: data:; " +
 		"base-uri 'none'; " +
 		"form-action 'none'; " +

@@ -67,6 +67,9 @@ func (d *Daemon) handleCompanionClipV2(w http.ResponseWriter, r *http.Request) {
 		companionClipFail(w, err)
 		return
 	}
+	if r.Method == http.MethodPut {
+		d.companionStudioSaved(r.PathValue("id"), key, "put")
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 

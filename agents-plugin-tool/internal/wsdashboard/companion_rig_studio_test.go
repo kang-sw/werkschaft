@@ -137,6 +137,9 @@ func TestCompanionRigStudioRouteSecurityAndRendering(t *testing.T) {
 			t.Fatalf("local viewer (unknown pack) status = %d, want 200", rec.Code)
 		}
 		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "frame-src 'self';") {
+			t.Fatalf("CSP missing Studio frame-src: %q", csp)
+		}
 		if !strings.Contains(csp, "frame-ancestors 'none'") {
 			t.Fatalf("CSP missing frame-ancestors 'none': %q", csp)
 		}
