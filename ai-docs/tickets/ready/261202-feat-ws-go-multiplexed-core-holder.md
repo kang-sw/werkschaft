@@ -4,6 +4,10 @@ parent: 261201-epic-ws-go-multiplexed-holder-consolidation
 related:
   261201-bug-ws-terminal-holder-reap-on-exit: "Child A landed; preserve its legacy lifecycle invariants"
   261117-feat-ws-single-session-holder: "superseded Python consolidation; retain coexistence and memory-ring design inputs"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 02bd9b42c55bee85
+sage-review-design-reviewed: 02bd9b42c55bee85
 ---
 
 # Go multiplexed Core holder service and discovery (Child B)
@@ -71,15 +75,23 @@ permanent support requirement supersedes today's limited N/N-1 gate.
 ### 2. One executable, a Core service now, a reserved PTY service later
 
 Add `ws-mcp holder serve --kind=core|pty --cache-dir=<absolute-path>`.
-`--kind` is required. `core` runs the service; `pty` is recognized but exits
-with status 2 and a clear `PTY holder is not implemented` diagnostic before
-creating files, binding sockets, or spawning anything. Missing/unknown kind,
-unknown flags and unexpected positional arguments are usage errors. Support
-`--idle-grace=<duration>` (default 60s, positive) and `--help`; validate before
-side effects. Child D can add PTY execution without changing this grammar.
-Diagnostics go to stderr; startup readiness uses a private bootstrap channel,
-not stdout polling or the daemon endpoint. The holder does not instantiate an
-MCP server, start a dashboard, or inherit `serve`'s parent-death behavior.
+Both `--kind` and `--cache-dir` are required (`--cache-dir` must be non-empty
+and an absolute path; omitting it or passing a relative path is a usage error
+rather than implicitly targeting a default live cache). `core` runs the
+service; `pty` is recognized but exits with status 2 and a clear
+`PTY holder is not implemented` diagnostic before creating files, binding
+sockets, or spawning anything. Missing/unknown kind, missing/relative
+`--cache-dir`, unknown flags and unexpected positional arguments are usage
+errors. Support `--idle-grace=<duration>` (default `10m`, positive),
+`--unconsumed-grace=<duration>` (default `24h`, positive; when explicitly set
+must be `>= --idle-grace`; when omitted defaults to `max(24h, idle_grace)`),
+and `--help`; validate everything before side effects. Child D can add PTY
+execution without changing this grammar. Diagnostics go to stderr; startup
+readiness uses a private bootstrap channel, not stdout polling or the daemon
+endpoint. The holder does not instantiate an MCP server, start a dashboard, or
+inherit `serve`'s parent-death behavior, and scrubs daemon-specific variables
+(such as `WS_MCP_NAMESPACE`, daemon endpoint tokens, and bootstrap handles)
+from its own process environment at startup.
 
 Keep new runtime/client/discovery code in `internal/wsholdergo/` and thin CLI
 dispatch in `cmd/ws-mcp/`, with OS-specific files and test helper children.
@@ -151,9 +163,12 @@ cleanup is `internal/wsholder/manager_scan.go:101-145` and
 ### 4. Ensure converges across processes, including interrupted startup
 
 Expose `EnsureCoreHolder(ctx, options)` in the new package; options include
-cache root, executable identity and idle grace. It returns an authenticated
-Core client/endpoint or an error, never an unverified PID. Also expose discovery
-and direct attach separately so C can reconnect to every older generation.
+cache root (defaulting to the standard dashboard state root when empty in the
+Go API, while the CLI `holder serve` always requires an explicit absolute
+`--cache-dir`), executable identity, idle grace and unconsumed grace. It
+returns an authenticated Core client/endpoint or an error, never an unverified
+PID. Also expose discovery, direct attach, and `Client.Shutdown(ctx, opts)` so
+C can reconnect to every older generation and wire full quit (`261122`).
 Constructors are side-effect-free; connected reuse is memory/socket-only.
 
 Use two OS advisory locks per generation: `<generation>.start.lock` for
@@ -173,17 +188,30 @@ Serialize in-process cold ensures too; unrelated generations do not block.
 
 Readiness supplies the record over IPC, eliminating descriptor polling.
 The service publishes before signaling readiness; bootstrap EOF after
-publication does not stop it. If a starter dies, OS lock release lets a new
-starter inspect the record and owner lock. An owner still initializing must
-finish or self-abort within the bounded startup deadline (20s default);
-contenders wait/retry connection or owner-lock notification, not files.
-Release the startup lock before waiting for owner release (idle cleanup also
-needs the startup lock); then reacquire it and reread the record once before retrying.
-If it published meanwhile, connect instead of spawning. Never kill an
-authenticated live service to resolve ensure. Cancellation releases the
-caller's locks/channels and reaps its failed startup child; it leaves an
-already-published service discoverable. Direct `holder serve` also takes the
-owner lock, so it cannot bypass singleton ownership.
+publication does not stop it. If the executable on disk is replaced in-place
+between the launcher's startup hash and spawning the child (e.g., an in-place
+runtime/AppImage swap), the launched service computes the replacement binary's
+hash, acquires that new generation's owner lock, and publishes its new
+generation record. When readiness or hello reports a `binary_hash` different
+from the caller's expected hash, `EnsureCoreHolder` returns a typed
+`ErrBinaryReplaced` (carrying expected and observed hashes/generations),
+releases its own startup lock, and leaves the newer service running and
+discoverable intact without killing it or removing its record. If a starter
+dies, OS lock release lets a new starter inspect the record and owner lock. An
+owner still initializing must finish or self-abort within the bounded startup
+deadline (20s default); contenders wait/retry connection or owner-lock
+notification, not files. Release the startup lock before waiting for owner
+release (idle cleanup also needs the startup lock); then reacquire it and
+reread the record once before retrying. If it published meanwhile, connect
+instead of spawning. If `EnsureCoreHolder` connects to an existing
+same-generation service that is in `draining` with remaining children (for
+example after a partially failed `shutdown`), it returns a typed
+`ErrHolderDraining` naming those remaining `child_id`s rather than waiting
+until the caller's deadline. Never kill an authenticated live service to
+resolve ensure. Cancellation releases the caller's locks/channels and reaps its failed
+startup child; it leaves an already-published service discoverable. Direct
+`holder serve` also takes the owner lock, so it cannot bypass singleton
+ownership.
 
 Rejected: an in-process mutex alone, O_EXCL lockfiles with stale-age deletion,
 unchecked discover-then-spawn, and Python's 50ms descriptor loop
@@ -211,11 +239,13 @@ carry the current `attachment_epoch`. Freeze v1 golden wire fixtures.
 |---|---|
 | `list` | Bounded/paginated in-memory inventory of child IDs, kinds, opaque session metadata, state, PID, input state and replay bounds; no environment or token disclosure. Discovery/list does not take over children. |
 | `reserve` | Returns a holder-issued `child_id` containing this incarnation ID and a monotonically increasing allocation number; reserves a slot for 20s. No OS child starts. Expired or consumed allocations are never issued again. |
-| `spawn` | Caller supplies its reserved `child_id`, `kind:lead|worker|exec`, opaque `session` JSON, `argv`, absolute `cwd`, complete `env` (omission inherits service environment), optional base64 `input` and `input_eof`, and ring limits. Mode is pipe only. Reply includes status and initial attachment epoch. Validate everything before admission. |
+| `spawn` | Caller supplies its reserved `child_id`, `kind:lead|worker|exec`, opaque `session` JSON, `argv`, absolute `cwd`, explicit complete `env` (required; omitting `env` fails validation before admission so a child never inherits another daemon's stale service environment; explicit empty `env` runs with an empty environment), optional base64 `input` and `input_eof`, and ring limits. Mode is pipe only. Reply includes status and initial attachment epoch. Validate everything before admission. |
 | `attach` | `child_id` plus `from_seq` (0 means earliest retained). Returns status, replay fence (`first_seq`, `next_seq`) and a new epoch; starts ordered replay followed by live delivery. |
 | `stdin` | `child_id`, epoch, base64 `data`, `eof`; at most 256 KiB raw bytes per request. Ack reports accepted bytes. EOF is ordered after data and idempotent; later writes fail `input_closed`. |
 | `signal`, `stop` | Target only the named child's owned process tree. `signal` names INT/TERM/KILL/HUP/QUIT; unsupported OS signals return a typed refusal. `stop` performs TERM then KILL after a 5s grace and is idempotent. Neither ends the Core service or siblings. |
 | `status`, `replay` | Target child; report state, PID, exit code/signal, input_closed, sequence bounds and absolute per-stream/combined byte counts. `replay` resets that attachment's cursor from `from_seq` and replies with its fence before events. |
+| `ack` | Target exited `child_id` (no attachment epoch required; idempotent). Marks the child's terminal result consumed by the daemon after durable handling; fails `not_exited` while live/pending and `not_found`/`result_expired` if unknown/evicted. Drops the service from `--unconsumed-grace` back to `--idle-grace` once all terminal results are consumed, and prioritizes acked terminal rings for memory eviction ahead of unacked ones. |
+| `shutdown` | Optional bounded `grace_ms` (default 5s). Authenticated service-wide graceful termination (required by `261122` full quit across Windows and Unix). Atomically enters `draining` (blocking new `reserve`/`spawn` with pre-admission `draining`), stops every active owned process tree with bounded grace and 2s output drain, waits/reaps direct children, and replies `{shutting_down, stopped, remaining}`. If `remaining` is empty, removes only this incarnation's discovery record under the startup lock, replies `shutting_down: true`, flushes, closes connections, and exits. If any child cannot be terminated/reaped, stays in `draining` with its record intact (so full-quit retries/discovery still report the surviving holder) and replies `shutting_down: false` with `remaining: [{child_id, error}]`; once the last remaining child is later reaped, the service automatically completes closing (removes its record under the startup lock, closes connections, releases the owner lock, and exits). Concurrent `shutdown` requests join the in-progress shutdown and return its outcome. |
 | `output` | `child_id`, epoch, `seq`, `stream:stdout|stderr`, base64 bytes, stream/combined offsets and `partial` for split pipe lines. Byte totals count all read bytes, including evicted output. |
 | `exit` | Sequenced once per child after its output readers finish/bounded drain; code or signal, reason, per-stream/combined totals. Retain terminal status independently of output eviction. |
 | `gap`, `replay_done`, `detached` | Explicit evicted range `[from_seq,to_seq)`, replay completion through captured `next_seq-1`, or replaced child attachment. Each identifies child and epoch. |
@@ -257,8 +287,10 @@ stdin or signal against a fresh holder after an uncertain result. The only
 automatic cross-incarnation retry is an explicit pre-admission `draining`.
 
 Rejected: one global daemon attach slot (cross-session eviction), unframed
-shared pipes, PID routing, and blind request retries. Python's global attach
-takeover (`holder.py:73-75`) is appropriate only to its one-child holder.
+shared pipes, PID routing, blind request retries, inheriting the shared Core
+service's environment on `spawn`, and relying solely on OS signals for full
+quit. Python's global attach takeover (`holder.py:73-75`) is appropriate only
+to its one-child holder.
 
 ### 6. Bounded memory and independent backpressure
 
@@ -267,8 +299,9 @@ output retention is 32 MiB per lead/worker and 4 MiB per exec, allocated on
 demand; allow per-child limits up to 1 GiB with a default 256 MiB aggregate
 output ceiling and configurable aggregate ceiling. Enforce the lower of child
 and global limits; evict oldest output records with explicit gaps. Trim ended
-child rings first by least recent attachment, then oldest live output; never
-kill a live child or erase its terminal status to meet the byte cap.
+child rings first (acknowledged terminal results before unacknowledged ones,
+ordered by least recent attachment), then oldest live output; never kill a
+live child or erase its terminal status to meet the byte cap.
 
 Bound each child's queued stdin to 1 MiB; reject overflow before acknowledging
 bytes. Bound each connection's unsent frames to 4 MiB and pending calls to
@@ -281,7 +314,9 @@ for replies on its own reader goroutine. Document the scheduler bounds in
 tests; no goroutine per buffered record.
 
 Use configurable caps of 4096 live/reserved entries and 4096 retained terminal
-results per incarnation; evict oldest terminal entries when their map fills,
+results per incarnation; evict oldest terminal entries when their map fills
+(preferring acknowledged terminal entries ahead of unacknowledged ones, and
+decrementing `unconsumed_exits` if an unacknowledged entry must be evicted),
 with their rings. Never evict live/reserved entries to admit another child.
 At live/reserved capacity return `capacity` before reservation/spawn, without
 recycling IDs or replacing a busy holder. Bound session metadata to 16 KiB per
@@ -293,14 +328,14 @@ dashboard config-manifest settings. Invalid limits fail before side effects.
 
 Output persistence is deliberately absent: replay lasts for the live holder,
 not across a holder crash/reboot. Lifecycle metadata also stays in memory in
-B; C owns translating terminal results into existing daemon stores. Add no
-per-child descriptor/log/exit-copy files or SQLite store here. If later work
-needs durable history it must use Type 1 segmented append deltas with held
-handles and whole-file retention, never per-event snapshot replacement.
-Discovery/coordination are Type 5 cross-process files, created only at service
-startup. This follows `performance.md` Storage Types and the epic's memory
-ring direction; current exec already keeps output in memory
-(`internal/execjob/hosted.go:18-23`).
+B; C owns translating terminal results into existing daemon stores and calling
+`ack` once persisted. Add no per-child descriptor/log/exit-copy files or
+SQLite store here. If later work needs durable history it must use Type 1
+segmented append deltas with held handles and whole-file retention, never
+per-event snapshot replacement. Discovery/coordination are Type 5 cross-process
+files, created only at service startup. This follows `performance.md` Storage
+Types and the epic's memory ring direction; current exec already keeps output
+in memory (`internal/execjob/hosted.go:18-23`).
 
 Rejected: unbounded per-child queues, blocking all readers behind one socket,
 output spooling to per-job files, or copying the existing 1 GiB per-worker
@@ -309,27 +344,51 @@ ceiling without an aggregate cap (`internal/wsagent/holder.go:110-115`).
 ### 7. Atomic idle-to-draining handoff
 
 Start an idle timer when `active_children == 0 && pending_spawns == 0`,
-including initial startup. Default grace is 60s, configurable at service
-startup. Any admitted spawn cancels/resets the timer; active includes process
-tree cleanup, output drain and Wait completion, not just root-process exit.
-Daemon connections and retained exited metadata do not keep an empty holder
-alive forever. No grace may terminate a live child.
+including initial startup, using two strictly bounded graces configurable at
+service startup:
 
-The timer and spawn admission serialize through one lifecycle state machine:
-`accepting -> draining -> closed`. At timer expiry recheck the counts under
-the same lock as reservation. If spawn wins, it is counted and must complete
-or report its launch failure; if drain wins, refuse `draining` before any
-child/process allocation. Stop accepting, remove only this incarnation's
-record under the startup lock, close connections, then release the owner lock
-on exit. Ensure can wait for owner release and create the next incarnation.
-Do not wait for a child or blocking network/file operation while holding the
-lifecycle mutex. Never answer spawn success and then discard it on idle exit.
-Final metadata/output retention ends at holder exit; callers must consume
-terminal results within the grace or store them in their own daemon layer in C.
+- `--idle-grace` (default `10m`, matching `wsagent/profile.go:49`
+  `DefaultIdleTimeout = 600s`): applies when `unconsumed_exits == 0`. Keeps a
+  single empty Core warm across normal interactive `ws/exec` pauses without
+  per-command cold-starts (upholding epic `(1960)=a`); only sparse `ws/exec`
+  calls spaced more than `10m` apart with no live children cold-start a fresh
+  Core, which is the explicitly accepted sparse-exec relaunch threshold.
+- `--unconsumed-grace` (default `24h`, matching legacy `holder.py:222`
+  `IDLE_EXIT_SECONDS = 24*60*60`): applies when `unconsumed_exits > 0` (at
+  least one retained exited child has not yet received `ack`). Preserves final
+  output and exit status across daemon crashes, slow upgrades, and ordinary
+  `/shutdown` (`261122` `(2085)`) with zero regression from today's 24h
+  recovery window. When the last unconsumed exit is `ack`ed while
+  `active_children == 0 && pending_spawns == 0`, reset the timer to
+  `--idle-grace` from that `ack` so an immediately following spawn does not
+  race an expired deadline.
 
-Rejected: Python's no-attachment idle precondition, a timer that kills the
-process without fencing admission, and connection-count-based lifetime.
-Evidence: legacy `holder.py:157-159` and Child A's connected-exited leak.
+Any admitted `reserve`/`spawn` cancels/resets the timer; active includes
+process tree cleanup, output drain and Wait completion, not just root-process
+exit. Daemon connections never extend either grace forever (fixing Child A's
+connected-exited leak while keeping offline recovery intact). No grace may
+terminate a live child. An authenticated `shutdown` bypasses both graces and
+enters `draining` immediately.
+
+The timer, `shutdown`, and spawn admission serialize through one lifecycle
+state machine: `accepting -> draining -> closed`. At timer expiry recheck the
+counts (and unconsumed-exit state) under the same lock as reservation. If
+spawn wins, it is counted and must complete or report its launch failure; if
+drain wins, refuse `draining` before any child/process allocation. Stop
+accepting, remove only this incarnation's record under the startup lock, close
+connections, then release the owner lock on exit. Ensure can wait for owner
+release and create the next incarnation. Do not wait for a child or blocking
+network/file operation while holding the lifecycle mutex. Never answer spawn
+success and then discard it on idle exit. Final metadata/output retention ends
+at holder exit (after `--unconsumed-grace` or `shutdown`); callers in C consume
+and `ack` terminal results into their own daemon layer before expiry.
+
+Rejected: a flat 60s grace (shrinks today's 24h offline exit recovery to 60s
+and triggers per-command Core cold-starts under sparse `ws/exec`), Python's
+no-attachment idle precondition, a timer that kills the process without
+fencing admission, and connection-count-based infinite lifetime. Evidence:
+legacy `holder.py:157-159,222`, `wsagent/profile.go:49`, and Child A's
+connected-exited leak.
 
 ### 8. OS ownership, bounded cleanup and zero zombies
 
@@ -337,10 +396,12 @@ Detach the service from its starter on Unix (`setsid`) and Windows
 (`CREATE_NEW_PROCESS_GROUP`, hidden console and breakaway from the starter's
 kill-on-close Job). A failure to establish restart-safe Windows ownership
 is a startup failure before publication; do not advertise unsafe success.
-Default stdio handles must not tie service lifetime to the daemon; close the
-private readiness channel after startup. Parent exit and socket EOF are not
-termination signals. Prior art: `internal/wsholder/spawn_unix.go` and
-`spawn_windows.go`; the legacy restart-unsafe fallback is not copied.
+Scrub daemon-specific environment variables at service startup so the holder
+carries no stale caller tokens or namespace bindings. Default stdio handles
+must not tie service lifetime to the daemon; close the private readiness
+channel after startup. Parent exit and socket EOF are not termination signals.
+Prior art: `internal/wsholder/spawn_unix.go` and `spawn_windows.go`; the
+legacy restart-unsafe fallback is not copied.
 
 Each Unix child has its own process group so signals cannot reach siblings or
 the holder. Each Windows child tree has its own Job Object with
@@ -358,11 +419,17 @@ Exactly one waiter owns each process; every launch/error/cancel path joins
 its waiters and reader goroutines and closes pipe/process/job/thread handles.
 Allow up to 2s for final pipe drain after tree termination; report any forced
 cutoff in exit reason and totals. Idle starts only after cleanup. Explicit
-service termination (OS TERM/INT) fences spawns, stops all owned trees with
-bounded grace, waits/reaps, then removes its record. An uncatchable Unix
-SIGKILL is outside graceful cleanup; do not claim it runs a finalizer. Test
-PID-reuse guards before any administrative kill. A holder failure must never
-be mistaken for a normal child exit or cause a sibling holder to be killed.
+service termination via the authenticated v1 `shutdown` operation (all
+platforms, including Windows where hidden-console/new-process-group services
+cannot receive POSIX TERM) or OS TERM/INT on Unix shares the same `draining`
+fence, stops all owned trees with bounded grace, waits/reaps, and removes its
+record once no owned child remains (or stays in `draining` with its record
+intact and reports `remaining` children on partial failure, finishing cleanup
+and exit automatically once the last remaining child is reaped). An uncatchable
+Unix SIGKILL is outside graceful cleanup; do not claim it runs a finalizer.
+Test PID-reuse guards before any administrative kill. A holder failure must
+never be mistaken for a normal child exit or cause a sibling holder to be
+killed.
 
 Rejected: daemon-owned child handles, one Job/group shared by all children,
 assign-after-resume (descendant escape race), and fire-and-forget Wait.
@@ -380,10 +447,14 @@ When executable hash changes, Ensure for the newer executable may start a new
 generation even if protocol stays v1; existing clients can still connect to
 the older v1 holder and its children. New work selected by the newer caller
 goes to its new generation. Hash equality reuses the existing service; hash
-inequality never authorizes replacing it. Newer generation discovery is not a
-command to migrate a running child. Older services continue until their own
-children finish and idle exit runs. Old binaries ignore unknown records and
-must not prune other generations. Upgrade tests must show old and new
+inequality never authorizes replacing it. If an in-place binary replacement
+occurs between a caller's startup hash and cold-ensure launch, `EnsureCoreHolder`
+returns `ErrBinaryReplaced` without killing or deleting the newer generation's
+service. Newer generation discovery is not a command to migrate a running
+child. Older services continue until their own children finish, their terminal
+results are consumed/`ack`ed (or `--unconsumed-grace` expires), and idle exit
+(or explicit `shutdown` on full quit) runs. Old binaries ignore unknown records
+and must not prune other generations. Upgrade tests must show old and new
 endpoints serving concurrently, not just a successful new launch.
 
 On daemon disconnect, preserve child PIDs, stdin openness, output ring and
@@ -400,17 +471,17 @@ active discovery/coexistence decisions and existing detach behavior in
 
 ## Constraints
 
-- Convention: `ai-docs/manuals/shipped-surface-boundary.md` (all code under
-  `agents-plugin-tool/`). Agent-visible diagnostics use generic runtime
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+  Agent-visible diagnostics use generic runtime
   vocabulary, without repository ticket/manual dependencies.
-- Convention: `ai-docs/manuals/performance.md` (all tooling changes).
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
   Classify storage as above; keep hot paths off files and process probes.
-- Convention: `ai-docs/manuals/testing.md` (all tooling tests/support).
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
   Use fixture events and injected clocks for admission, cleanup, reattach and
   timeout ordering; use `wstestutil` bounded CI-aware waits. Actual elapsed
   performance measurements require the `timing` build tag. Do not increase
   AST timer debt or hide correctness behind opt-in timing.
-- Convention: `ai-docs/manuals/release-compatibility.md` (all internal code).
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
   Record source-backed directional T0 evidence and old/new/reopen fixtures.
 - Read `ai-docs/manuals/ws-mcp.md` for lifecycle entrypoints and Level 1
   verification. Its Implementation Conventions row additionally binds any
@@ -422,47 +493,86 @@ active discovery/coexistence decisions and existing detach behavior in
   targets. Preserve Child A's Python lifecycle and terminal UX.
 - No frontend, config catalog, plugin manifest/signing pipeline, storage
   migration, EphemeralPool, terminal/pi-login or production consumer switch.
-  Existing SignPath packaging keeps shipping the same executable identity.
+  SignPath enrollment is still in progress and Windows installers currently
+  ship unsigned; B retains the same executable packaging identity
+  (README.md#L93-L93; SECURITY.md#L74-L80).
 - No new files per child. Whole-record atomic discovery publication happens
   once per incarnation; recovery record cleanup stays off interactive paths.
   Existing Python spawn costs remain until C/D; B must not claim an end-user
   exec performance gain from an unused service.
 
+## Prior Decisions
+
+- 261201-bug-ws-terminal-holder-reap-on-exit (2026-12-02, commit 5c5e11d37): "Landed Child A (261201-bug-ws-terminal-holder-reap-on-exit) under epic 261201-epic-ws-go-multiplexed-holder-consolidation: terminal holder reap on exit" — bearing: constrains
+- 261201-epic-ws-go-multiplexed-holder-consolidation (2026-12-01, Cross-Child Decisions): "(44)=a — sequence: A ships immediately as an independent T0 fix; then B (Core, separate namespace, race-free ensure, idle exit), C (pipe consumers), D (PTY consumers and end new Python spawning)." — bearing: supports
+- 261122-feat-werkschaft-tray-notifications-full-quit (2026-11-22, Decisions (2085) & (2089)): "ordinary `/shutdown` keeps holders running; full quit (`POST /shutdown/all`) stops all holders before the daemon and reports remaining holders on partial failure" — bearing: constrains
+- 097f4b55b (2026-12-01, commit): "Waits keep successful paths immediate, scale a five-second maximum by CI=3, reserve 100ms for cleanup and start no goroutines; fake-clock fixtures test failure budgets without real elapsed thresholds." — bearing: constrains
+- 90951fb86 (2026-11-22, commit): "Boundaries: manager.go keeps types, New/Run/Close, Client/List/info; manager_scan.go scan/cleanup/attach/event; manager_launch.go python/LaunchSpec/Launch/launch/PruneScripts" — bearing: constrains
+- 1482a4b86 (2026-11-12, commit): "HolderHost.Launch(session) became LaunchWith(wsholder.LaunchSpec) so ManagerHost picks it up by embedding; wsdashboard's TerminalHost keeps Launch(session)." — bearing: constrains
+- fb3d6ab57 (2026-11-10, commit): "Child exit is a sequenced ring record, so a client that reattaches from its last sequence learns the exit exactly once, the same way it learns output." — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | New agents-plugin-tool/internal/wsholdergo/ service/client/discovery/OS files and tests; agents-plugin-tool/cmd/ws-mcp/main.go and command/tests |
+| scope.surface | public-interface | New ws-mcp holder serve CLI and versioned loopback protocol; exported internal package API for later consumers |
+| scope.new_public_symbol | yes | Decision 4 introduces EnsureCoreHolder(ctx, options), discovery, direct attach, and Client.Shutdown(ctx, opts) |
+| scope.new_type_contract | yes | Decisions 3–6 introduce immutable generation records, authenticated v1 frames (including ack and shutdown), attachment epochs, ErrBinaryReplaced, and typed uncertain-outcome errors |
+| scope.test_surface | new-files | New internal/wsholdergo tests and CLI integration fixtures; existing internal/wsholder, internal/wsagent and internal/execjob regression packages |
+| complexity.reuse_points | confirmed | Read legacy detach/scan/identity, wire offsets, OS launch precedents and adapter seams in internal/wsholder, internal/wsagent/holder.go and internal/execjob/hosted_launch.go; new service remains isolated |
+| complexity.side_effect_risk | high | Detached process creation, tree termination, advisory locks and discovery record cleanup across multiple clients/generations |
+| risk.correctness | high | Spawn deduplication, epoch fencing, replay ordering, bounded queues and atomic idle admission must survive disconnect and startup races |
+| risk.fit | high | New service/client/discovery package and CLI span Unix/Windows ownership with future C/D adapter contracts |
+| risk.test | high | New independent-process, race, binary-generation and native Windows acceptance fixtures; Windows AV evidence requires an external host |
+| risk.security_or_contract | high | Bearer-token authentication, current-user permissions, process identity checks and permanent T0 legacy coexistence |
+
 ## Phases
 
 ### Phase 1: Independent Core service with multiplexed pipe clients
 
-Implement the new package, CLI dispatch/validation, v1 framing/authentication,
-child inventory/ownership, idempotent spawn, stdin/EOF, signal/stop/status,
-ordered output/exit/replay and bounded memory/backpressure. Deliver real
-pipe execution for all three Core child kinds in a single process, including
-OS groups/Jobs and joined cleanup. Reserve PTY grammar exactly as Decision 2.
-Expose test seams for clock, process starter, transport stalls and lifecycle
-barriers; do not add production dependencies on test helpers.
+Implement the new package, CLI dispatch/validation (requiring `--kind` and
+absolute `--cache-dir`, validating `--idle-grace` and `--unconsumed-grace`),
+service environment scrubbing, v1 framing/authentication, child
+inventory/ownership, idempotent spawn (requiring explicit `env`), stdin/EOF,
+signal/stop/status, terminal-result `ack`, service-wide `shutdown` (with
+partial-failure `remaining` reporting), ordered output/exit/replay and bounded
+memory/backpressure (evicting acked terminal entries ahead of unacked ones).
+Deliver real pipe execution for all three Core child kinds in a single process,
+including OS groups/Jobs and joined cleanup. Reserve PTY grammar exactly as
+Decision 2. Expose test seams for clock, process starter, transport stalls and
+lifecycle barriers; do not add production dependencies on test helpers.
 
 Verify direct real-service integration with independent clients and multiple
-simultaneous lead/worker/exec fixtures, auth/size/limit failures, replay gaps,
-partial stdin and duplicate/lost spawn replies. Verify targeted stop, final
-output order, descendants, waiter/handle cleanup, and hostile slow output
-consumers while siblings remain operable. Run affected package tests with
-`-race`. This phase does not connect production consumers or add discovery.
+simultaneous lead/worker/exec fixtures, auth/size/limit/missing-`env` failures,
+replay gaps, partial stdin, duplicate/lost spawn replies, `ack` idempotence/errors,
+and `shutdown` (clean and partial-failure with concurrent spawn fenced). Verify
+targeted stop, final output order, descendants, waiter/handle cleanup, and
+hostile slow output consumers while siblings remain operable. Run affected
+package tests with `-race`. This phase does not connect production consumers
+or add discovery.
 
 ### Phase 2: Race-free discovery, ensure, idle exit and generation recovery
 
 Depends on Phase 1's working server/client. Implement atomic discovery,
 OS identity/permissions, both coordination locks and private readiness,
-Ensure cancellation/startup-failure recovery, active reconnect, lifecycle
-idle fencing and multi-generation routing. Finish the complete public
-client/discovery API for C, with wire/record golden fixtures and API comments
-explaining uncertain mutation outcomes and holder/child identity.
+Ensure cancellation/startup-failure/on-disk-binary-replacement (`ErrBinaryReplaced`)
+recovery, active reconnect, dual-grace lifecycle idle fencing (`--idle-grace=10m`,
+`--unconsumed-grace=24h`, `ack`-to-idle reset, `shutdown` bypass) and
+multi-generation routing. Finish the complete public client/discovery API for
+C (including `Client.Shutdown`), with wire/record golden fixtures and API
+comments explaining uncertain mutation outcomes and holder/child identity.
 
 Verify independent-process ensure contention and interrupted starter recovery,
-deterministic idle-vs-spawn race winners, daemon-client disconnect/reattach,
-old/new binary coexistence, conservative stale-record cleanup, and all file
-operation budgets below. Run the full applicable Level 1 and cross-Windows
-verification. Record exact results, platform limitations, source-backed T0
-matrix and performance counters. Production selection stays Python throughout;
-deliver no partial consumer adapter to demonstrate the new service.
+deterministic idle-vs-spawn and unconsumed-vs-ack-vs-shutdown race winners,
+daemon-client disconnect/reattach across >10m unconsumed retention, old/new
+binary coexistence and concurrent binary replacement, conservative stale-record
+cleanup, and all file operation budgets below. Run the full applicable Level 1,
+cross-Windows, and (when a Windows host is reachable) native Windows
+verification per `## Verification`. Record exact results, platform limitations
+or unexecuted native Windows host evidence, source-backed T0 matrix and
+performance counters. Production selection stays Python throughout; deliver no
+partial consumer adapter to demonstrate the new service.
 
 ## Verification
 
@@ -496,12 +606,12 @@ holders remain. No fixed sleep establishes a concurrency result.
 | Multi-session/exec | Two independent client connections each host lead/worker fixtures and a burst of at least 64 short execs; one Core PID, no Python launches/per-child listeners. Check per-child output/offset/exit attribution and no global attachment eviction. |
 | Daemon disconnect/reconnect | A client helper process exits while multiple children are live; their PIDs and stdin remain intact. A different helper discovers the same holder, lists ownership, resumes from sequence and completes each child once. Include output/exit while disconnected, full replay on fresh manager, and takeover fencing of only one child. |
 | Ambiguous mutation | Disconnect after spawn admission before ack; retry same ID produces one OS child. Conflicting spec fails. Expired reservations and evicted results never respawn; a burst exceeding terminal retention still accepts new work under unique reserved IDs. Lost stdin/signal ack reports unknown outcome, never automatic resend. Explicit draining refusal permits retry after ensure using a new holder reservation. |
-| Idle race | Inject a clock and barriers immediately before idle fence and spawn admission; exercise both winners, pending OS launch, failed launch, root exit while descendants still live, attached-but-empty service, timer reset and owner-lock handoff. Zero successful spawns lost and zero duplicate children/services. |
-| Protocol/pressure | Wrong token/protocol/identity, unauthenticated mutation, malformed/oversized frames, unsupported PTY/signal, full stdin/request/result capacity, noisy/slow sibling and disconnected writer. Assert bounded bytes/goroutines, control response progress, gap accounting, output-before-exit and exit-only replay totals. |
-| OS cleanup | Unix process groups and Linux descendant reaping; Windows suspended assignment, Job tree kill, CREATE_NEW_PROCESS_GROUP, starter Job breakaway refusal, handle leaks and complete failure unwind. Verify targeted stop leaves siblings alive and every started direct child is waited exactly once. Native Windows tests are required evidence; cross-vet alone is insufficient. |
-| Generation upgrade | Two different executable hashes (separate real builds) with protocol v1: keep old children alive, start new work in new generation, reconnect both and allow old idle exit. Add v1 frozen adapter fixtures, unknown future record preservation and a stale old client fenced after reattach. No kill/forced replacement or protocol floor. |
+| Idle race | Inject a clock and barriers immediately before idle fence and spawn admission; exercise both winners, pending OS launch, failed launch, root exit while descendants still live, attached-but-empty service, `--idle-grace` (10m default) vs `--unconsumed-grace` (24h default) retention of unacked exits across >10m disconnect and expiry at 24h, `ack` resetting the timer to `--idle-grace`, `shutdown` bypassing both graces (clean record removal, partial-failure `remaining` keeping `draining` + record intact with `EnsureCoreHolder` returning `ErrHolderDraining` instead of hanging, and automatic close/record removal once the last remaining child is reaped), timer reset and owner-lock handoff. Zero successful spawns lost and zero duplicate children/services. |
+| Protocol/pressure | Wrong token/protocol/identity, unauthenticated mutation, malformed/oversized frames, missing `env` on spawn, unsupported PTY/signal, `ack` idempotence and `not_exited`/`result_expired` errors, `shutdown` auth/concurrency/partial-failure reporting, full stdin/request/result capacity (preferring acked terminal eviction before unacked), noisy/slow sibling and disconnected writer. Assert bounded bytes/goroutines, control response progress, gap accounting, output-before-exit and exit-only replay totals. |
+| OS cleanup | Unix process groups and Linux descendant reaping; Windows suspended assignment, Job tree kill, CREATE_NEW_PROCESS_GROUP, starter Job breakaway refusal, handle leaks and complete failure unwind. Verify targeted stop leaves siblings alive and every started direct child is waited exactly once. Native Windows `go test` execution is required to claim Windows OS ownership verified (`GOOS=windows go vet ./...` and mocked tests are never sufficient for that claim). If no native Windows host is reachable during a macOS/Linux worker run, run `GOOS=windows go vet ./...` plus OS-independent/mocked unit tests covering the Windows launch/Job/lock unwind paths, explicitly record the unexecuted native Windows suite under `unresolved:`/`omitted:` in `### Result`, make no claim of verified Windows runtime behavior, and surface the pending Windows-host run to the lead before declaring Windows readiness or starting Child C's production cutover. |
+| Generation upgrade | Two different executable hashes (separate real builds) with protocol v1: keep old children alive, start new work in new generation, reconnect both, `ack` old exits and allow old idle exit. Cover on-disk executable replacement between initial hash and cold-ensure launch returning `ErrBinaryReplaced` while leaving the newer service intact and discoverable. Add v1 frozen adapter fixtures, unknown future record preservation and a stale old client fenced after reattach. No kill/forced replacement or protocol floor. |
 | Legacy T0 | Run a legacy Python holder beside Core; existing client can still attach/replay/stop it. Old-scan fixture enumerates only holders/, cannot read/prune Go records. New discovery never mutates legacy bytes. Reopen new client and recover both endpoints. Preserve Child A's existing reap/exit regression tests. |
-| CLI | Core works without a dashboard; pty/missing/unknown kind/invalid durations fail before files/processes/listeners. Help is clear; starter disappearance does not stop a published service. |
+| CLI | Core works without a dashboard; pty/missing/unknown kind, missing/relative `--cache-dir`, and invalid `--idle-grace`/`--unconsumed-grace` (including `--unconsumed-grace < --idle-grace`) fail before files/processes/listeners. Defaults are `--idle-grace=10m` and `--unconsumed-grace=24h`. Help is clear; starter disappearance does not stop a published service; daemon-specific env vars are scrubbed from the service environment. |
 
 Measure file operations and end-to-end latency per action with scoped wrapper
 counters and, where available, OS tracing. Include executable hashing,
@@ -515,10 +625,10 @@ constant per generation, not per child or output frame.
 | Cold ensure/service start | One directory initialization, two coordination-handle opens/locks per relevant process, one startup directory census plus at most one record read per entry, one executable hash read per launcher/service lifetime, one temp create/write/close/rename publication. Report additional OS ACL/identity calls explicitly; no 50ms file polling. |
 | Warm ensure | 0 file operations with a connected cached endpoint; cold independent callers pay the bounded coordination/record read once. |
 | Spawn on connected Core | 0 holder state-file operations; exactly one requested child process and no holder/Python helper spawn. OS image loading, cwd/executable validation and handle operations are counted separately. |
-| stdin/output/status/replay/signal/child exit | 0 holder state-file operations. No per-child logs, exit copies, descriptor rewrites or file-based liveness polls. |
+| stdin/output/status/replay/signal/ack/child exit | 0 holder state-file operations. No per-child logs, exit copies, descriptor rewrites or file-based liveness polls. |
 | Disconnect | 0 holder state-file operations; live children keep running. |
 | Reconnect after lost endpoint | One explicit directory read plus at most one read per record if the cached endpoint fails; cached redial first, no periodic scans. Socket retries do not trigger record rereads. |
-| Idle exit | Startup lock coordination plus one guarded record unlink; close held handles. Never remove lock files or another incarnation's record. |
+| Idle exit / `shutdown` | Startup lock coordination plus one guarded record unlink (only when `remaining` is empty on `shutdown`); close held handles. Never remove lock files or another incarnation's record. |
 
 Capture before/after Python-per-child versus direct Go-client fixture counts
 and latency for cold ensure, warm spawn, exec burst, output/status, reconnect
