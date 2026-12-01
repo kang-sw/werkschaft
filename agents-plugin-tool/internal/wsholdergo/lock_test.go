@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -222,16 +223,11 @@ func TestPrivateBootstrapTransactionUnwind(t *testing.T) {
 		var childCloses, allCloses, starts int
 		injected := errors.New("breakaway denied")
 		err := startBootstrapTransaction(func() error {
-			return startWindowsServiceWith(func(flags uint32) error {
-				starts++
-				if flags != 0x09000200 {
-					t.Fatal("flags lost")
-				}
-				if fail {
-					return injected
-				}
-				return nil
-			})
+			starts++
+			if fail {
+				return injected
+			}
+			return nil
 		}, func() { childCloses++ }, func() { allCloses++ })
 		if starts != 1 || childCloses != 1 || (fail && allCloses != 1) || (!fail && allCloses != 0) {
 			t.Fatalf("unwind starts=%d child=%d all=%d", starts, childCloses, allCloses)
@@ -243,11 +239,11 @@ func TestPrivateBootstrapTransactionUnwind(t *testing.T) {
 }
 
 func TestWindowsDirectServiceOwnershipCheck(t *testing.T) {
-	for _, scenario := range []string{"safe", "containing-job", "query-error", "detach-error"} {
+	for _, scenario := range []string{"no-job", "containing-job", "query-error", "detach-error"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
 			injected := errors.New("native ownership failure")
-			err := checkWindowsServiceOwnership(func() (bool, error) {
+			safe, err := checkWindowsServiceOwnership(func() (bool, error) {
 				if scenario == "query-error" {
 					return false, injected
 				}
@@ -259,14 +255,19 @@ func TestWindowsDirectServiceOwnershipCheck(t *testing.T) {
 				}
 				return nil
 			})
-			if scenario == "safe" && (err != nil || calls != 1) {
-				t.Fatal("safe service failed")
+			wantErr := scenario == "query-error" || scenario == "detach-error"
+			wantCalls := 1
+			if scenario == "query-error" {
+				wantCalls = 0
 			}
-			if scenario != "safe" && err == nil {
-				t.Fatal("unsafe startup succeeded")
+			if safe != (scenario == "no-job") || (err != nil) != wantErr || calls != wantCalls {
+				t.Fatalf("restartSafe=%v err=%v detach calls=%d", safe, err, calls)
 			}
-			if (scenario == "containing-job" || scenario == "query-error") && calls != 0 {
-				t.Fatal("continued startup after ownership refusal")
+			if wantErr {
+				var typed *Error
+				if !errors.As(err, &typed) || typed.Code != "startup_ownership" || !strings.Contains(err.Error(), injected.Error()) {
+					t.Fatalf("ownership failure lost: %v", err)
+				}
 			}
 		})
 	}

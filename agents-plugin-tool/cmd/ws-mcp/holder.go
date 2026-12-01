@@ -85,13 +85,14 @@ func holderMain(args []string, stderr io.Writer) int {
 	}
 	bootstrap := wsholdergo.BootstrapFromEnvironment()
 	wsholdergo.ScrubServiceEnvironment()
-	if err := wsholdergo.PrepareServiceProcess(); err != nil {
+	restartSafe, err := wsholdergo.PrepareServiceProcess()
+	if err != nil {
 		fmt.Fprintf(stderr, "ws-mcp holder: startup ownership: %v\n", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = wsholdergo.ServeCoreHolder(ctx, wsholdergo.ServeOptions{CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap})
+	err = wsholdergo.ServeCoreHolder(ctx, wsholdergo.ServeOptions{CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {
 		fmt.Fprintf(stderr, "ws-mcp holder: %v\n", err)
 		return 1

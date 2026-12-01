@@ -154,14 +154,21 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func serveDiscoveryFixture(t *testing.T, root string, hooks Hooks) (Record, <-chan struct{}) {
 	t.Helper()
+	return serveDiscoveryOptionsFixture(t, ServeOptions{CacheDir: root, Hooks: hooks})
+}
+
+func serveDiscoveryOptionsFixture(t *testing.T, options ServeOptions) (Record, <-chan struct{}) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	controlR, controlW := io.Pipe()
 	readyR, readyW := io.Pipe()
 	exe, _ := os.Executable()
 	ended := make(chan struct{})
 	var serveErr error
+	options.Executable = ExecutableIdentity{Path: exe, Hash: strings.Repeat("1", 64)}
+	options.Bootstrap = &Bootstrap{Control: controlR, Ready: readyW}
 	go func() {
-		serveErr = ServeCoreHolder(ctx, ServeOptions{CacheDir: root, Executable: ExecutableIdentity{Path: exe, Hash: strings.Repeat("1", 64)}, Bootstrap: &Bootstrap{Control: controlR, Ready: readyW}, Hooks: hooks})
+		serveErr = ServeCoreHolder(ctx, options)
 		readyW.Close()
 		close(ended)
 	}()

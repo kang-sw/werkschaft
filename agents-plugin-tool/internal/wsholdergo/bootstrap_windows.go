@@ -10,7 +10,7 @@ import (
 
 var serviceKernel = windows.NewLazySystemDLL("kernel32.dll")
 
-func PrepareServiceProcess() error {
+func PrepareServiceProcess() (restartSafe bool, err error) {
 	return checkWindowsServiceOwnership(func() (bool, error) {
 		var inJob int32
 		r, _, err := serviceKernel.NewProc("IsProcessInJob").Call(uintptr(windows.CurrentProcess()), 0, uintptr(unsafe.Pointer(&inJob)))
@@ -27,9 +27,9 @@ func PrepareServiceProcess() error {
 	})
 }
 
-func startServiceCommand(cmd *exec.Cmd) error {
-	return startWindowsServiceWith(func(flags uint32) error {
+func startServiceCommand(newCommand func() *exec.Cmd) (*exec.Cmd, error) {
+	return startWindowsServiceWith(newCommand, func(cmd *exec.Cmd, flags uint32) error {
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
 		return cmd.Start()
-	})
+	}, func(err error) bool { return errors.Is(err, windows.ERROR_ACCESS_DENIED) })
 }

@@ -10,27 +10,31 @@ import (
 	"syscall"
 )
 
-func startServiceCommand(cmd *exec.Cmd) error {
+func startServiceCommand(newCommand func() *exec.Cmd) (*exec.Cmd, error) {
+	cmd := newCommand()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return cmd, nil
 }
 
 // PrepareServiceProcess is for the executable entrypoint, never embedding
 // callers: detaching changes process-global session/console ownership.
-func PrepareServiceProcess() error {
+func PrepareServiceProcess() (restartSafe bool, err error) {
 	// Private readiness uses stdout. A vanished launcher must yield EPIPE,
 	// even for fd 1, instead of killing a service that has already published.
 	signal.Ignore(syscall.SIGPIPE)
 	pid := os.Getpid()
 	sid, err := unix.Getsid(0)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if sid == pid {
-		return nil
+		return true, nil
 	}
 	if _, err = unix.Setsid(); err == nil {
-		return nil
+		return true, nil
 	}
 	// A shell may make a foreground command a process-group leader before
 	// exec. Joining its parent's group removes the setsid leader restriction.
@@ -38,11 +42,11 @@ func PrepareServiceProcess() error {
 	parentSID, sidErr := unix.Getsid(os.Getppid())
 	parentGroup, parentErr := unix.Getpgid(os.Getppid())
 	if groupErr != nil || sidErr != nil || parentErr != nil || pgid != pid || parentSID != sid || parentGroup == pid {
-		return err
+		return false, err
 	}
 	if err = unix.Setpgid(0, parentGroup); err != nil {
-		return err
+		return false, err
 	}
 	_, err = unix.Setsid()
-	return err
+	return err == nil, err
 }

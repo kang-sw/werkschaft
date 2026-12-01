@@ -397,11 +397,50 @@ func TestEnsureStartupCancellationJoinsUnpublishedChild(t *testing.T) {
 		_, ensureErr = EnsureCoreHolder(ctx, EnsureOptions{CacheDir: root, Executable: identity})
 		close(ended)
 	}()
-	conn, err := listener.Accept()
-	if err != nil {
+	type acceptResult struct {
+		conn net.Conn
+		err  error
+	}
+	accepted := make(chan acceptResult, 1)
+	acceptDone := make(chan struct{})
+	go func() {
+		defer close(acceptDone)
+		conn, err := listener.Accept()
+		accepted <- acceptResult{conn, err}
+	}()
+	var conn net.Conn
+	acceptReceived := false
+	t.Cleanup(func() {
+		cancel()
+		listener.Close()
+		wstestutil.WaitSignal(t, "startup barrier accept joined", acceptDone)
+		if conn != nil {
+			conn.Close()
+		} else if !acceptReceived {
+			result := <-accepted
+			if result.conn != nil {
+				result.conn.Close()
+			}
+		}
+		wstestutil.WaitSignal(t, "startup ensure joined", ended)
+	})
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	defer timer.Stop()
+	select {
+	case result := <-accepted:
+		acceptReceived = true
+		conn, err = result.conn, result.err
+		if err != nil {
+			t.Fatalf("startup barrier accept: %v", err)
+		}
+	case <-ended:
+		t.Fatalf("ensure exited before startup barrier: %v", ensureErr)
+	case <-timer.C:
+		t.Fatal("timed out waiting for startup barrier")
+	}
+	if err := conn.SetReadDeadline(wstestutil.Deadline(t, 30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		t.Fatal(err)

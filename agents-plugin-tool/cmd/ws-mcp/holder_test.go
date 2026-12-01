@@ -99,7 +99,8 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 	}
 	root := t.TempDir()
 	cmd := exec.Command(bin, "holder", "serve", "--kind=core", "--cache-dir="+root)
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	var stderr lockedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -110,17 +111,37 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 	go func() { waitErr = cmd.Wait(); close(ended) }()
 	var client *wsholdergo.Client
 	t.Cleanup(func() {
+		defer func() {
+			if client != nil {
+				client.Close()
+			}
+		}()
+		select {
+		case <-ended:
+			return
+		default:
+		}
+		shutdownCtx, stop := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+		defer stop()
 		if client != nil {
-			client.Shutdown(context.Background(), wsholdergo.ShutdownOptions{})
-			client.Close()
-		} else {
-			cmd.Process.Kill()
+			_, _ = client.Shutdown(shutdownCtx, wsholdergo.ShutdownOptions{})
+		}
+		select {
+		case <-ended:
+			return
+		default:
+			_ = cmd.Process.Kill()
 		}
 		wstestutil.WaitSignal(t, "standalone CLI reaped", ended)
 	})
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
 	defer cancel()
 	wstestutil.Wait(t, "standalone CLI publishes authenticated Core", func() (bool, string) {
+		select {
+		case <-ended:
+			t.Fatalf("standalone CLI exited before readiness: %v; stderr=%q", waitErr, stderr.String())
+		default:
+		}
 		entries, err := wsholdergo.Discover(ctx, wsholdergo.DiscoveryOptions{CacheDir: root})
 		if err != nil || len(entries) != 1 || !entries[0].Authenticated {
 			return false, "record not authenticated"
@@ -133,7 +154,7 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 		t.Fatalf("shutdown=%+v %v", result, err)
 	}
 	wstestutil.WaitSignal(t, "standalone CLI exits after guarded shutdown", ended)
-	if waitErr != nil || stdout.Len() != 0 || stderr.Len() != 0 {
+	if waitErr != nil || stdout.Len() != 0 || stderr.String() != "" {
 		t.Fatalf("service=%v stdout=%q stderr=%q", waitErr, stdout.String(), stderr.String())
 	}
 	entries, err := os.ReadDir(root)
