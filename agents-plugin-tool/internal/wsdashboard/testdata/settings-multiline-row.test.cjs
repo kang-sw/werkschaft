@@ -105,6 +105,12 @@ function makeNode(tag) {
     contains(other) {
       return el === other || el.children.some(c => typeof c.contains === 'function' && c.contains(other));
     },
+    matches(selector) {
+      return selector.split(',').some(s => {
+        s = s.trim();
+        return s.startsWith('.') ? el.classList.contains(s.slice(1)) : el.tagName.toLowerCase() === s.toLowerCase();
+      });
+    },
     querySelectorAll(selector) {
       const out = [];
       const match = node => {

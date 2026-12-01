@@ -824,7 +824,7 @@ function createFakeDOM() {
       }
       parent.children.splice(idx, 1, ...inserted);
     }
-    matchesSelector(sel) {
+    matches(sel) {
       const parts = sel.split(",").map(s => s.trim()).filter(Boolean);
       return parts.some(part => {
         let rest = part;
@@ -852,7 +852,7 @@ function createFakeDOM() {
       const out = [];
       const visit = node => {
         for (const ch of node.children) {
-          if (ch.tagName && ch.matchesSelector(sel)) out.push(ch);
+          if (ch.tagName && ch.matches(sel)) out.push(ch);
           if (ch.children) visit(ch);
         }
       };
