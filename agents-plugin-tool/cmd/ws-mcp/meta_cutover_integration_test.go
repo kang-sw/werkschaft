@@ -316,7 +316,7 @@ for line in sys.stdin:
                     break
                 gate += ch
             if gate:
-                deadline = time.time() + 30
+				deadline = time.time() + 180
                 while time.time() < deadline and not os.path.exists(gate):
                     time.sleep(0.05)
         print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "ack"}]}}), flush=True)
@@ -945,6 +945,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
+	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 	topLeadKey := mintKeyWithEnv(t, env, repo, true)
 

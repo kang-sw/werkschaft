@@ -297,7 +297,11 @@ func TestHoldersTriggerInTheShellBar(t *testing.T) {
 	_, shell := get(t, f.base+"/s/livesession")
 	right := strings.Index(shell, `<div class="bot-right" id="slot-bot-right">`)
 	usage, trig := strings.Index(shell, `class="usage-toggle"`), strings.Index(shell, `<button type="button" class="hd-trigger" id="holders-trigger" data-state="zero"`)
-	if right < 0 || usage < right || trig < usage || trig > strings.Index(shell, `</footer>`) {
+	footer := -1
+	if right >= 0 {
+		footer = strings.Index(shell[right:], `</footer>`)
+	}
+	if right < 0 || usage < right || trig < usage || footer < 0 || trig >= right+footer {
 		t.Fatalf("bottom bar order: right slot %d, usage %d, trigger %d", right, usage, trig)
 	}
 	for _, want := range []string{`aria-haspopup="dialog" aria-controls="holders-pop" aria-expanded="false"`, `<span class="hd-count" id="hd-count">0</span>`, `href="#i-layers"`} {

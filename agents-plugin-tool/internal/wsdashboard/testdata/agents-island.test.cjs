@@ -163,6 +163,7 @@ assert.equal(island.hidden, true, 'persisted pin does not reveal an unseen islan
 assert.equal(pop.hidden, true);
 badge.listeners.click[0]();
 assert.equal(island.hidden, false, 'badge explicitly opens unseen island');
+pin.listeners.click[0]();
 doc.listeners.keydown[0]({ key: 'Escape', defaultPrevented: false });
 assert.equal(island.hidden, true, 'collapsing unseen island hides it again');
 
