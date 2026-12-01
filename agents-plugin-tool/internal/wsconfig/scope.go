@@ -235,6 +235,11 @@ const (
 	ItemWorktreeNudgeStaleDays   = "worktree.nudge_stale_days"
 	ItemWorktreeNudgePreservedGB = "worktree.nudge_preserved_gb"
 
+	// Review watermark policy and unreviewed debt thresholds.
+	ItemReviewWatermarkMode   = "review.watermark_mode"
+	ItemReviewWatermarkMerges = "review.watermark_merges"
+	ItemReviewWatermarkLines  = "review.watermark_lines"
+
 	// ItemGitMergeSizeSoftBytes, ItemGitMergeSizeHardBytes, and
 	// ItemGitMergeSizeExtensions drive git.merge's advisory source-file size
 	// warnings: the soft byte limit a merge must not push a file past, the
@@ -384,6 +389,9 @@ func init() {
 	RegisterDefaultScope(ItemWorktreePool, ScopeProject)
 	RegisterDefaultScope(ItemWorktreeNudgeStaleDays, ScopeProject)
 	RegisterDefaultScope(ItemWorktreeNudgePreservedGB, ScopeProject)
+	RegisterDefaultScope(ItemReviewWatermarkMode, ScopeProject)
+	RegisterDefaultScope(ItemReviewWatermarkMerges, ScopeProject)
+	RegisterDefaultScope(ItemReviewWatermarkLines, ScopeProject)
 	RegisterDefaultScope(ItemGitMergeSizeSoftBytes, ScopeProject)
 	RegisterDefaultScope(ItemGitMergeSizeHardBytes, ScopeProject)
 	RegisterDefaultScope(ItemGitMergeSizeSoftLines, ScopeProject)

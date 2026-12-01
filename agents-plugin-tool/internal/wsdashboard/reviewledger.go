@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
@@ -26,5 +27,34 @@ func (d *Daemon) handleReviewLedger(w http.ResponseWriter, r *http.Request, repl
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
 	defer cancel()
-	writeGitJSON(w, wsreview.CheckpointStatusWith(ctx, reviewLedgerRunner, root))
+	policy := wsreview.ResolveCheckpointPolicy(root, d.reviewPolicyLookup(root, replyID))
+	writeGitJSON(w, wsreview.CheckpointStatusWithPolicy(ctx, reviewLedgerRunner, root, policy))
+}
+
+// reviewPolicyOverrides is the daemon's already-resolved session layer;
+// wsconfig owns all file-scope precedence for both dashboard and MCP.
+type reviewPolicyOverrides map[string]string
+
+func (o reviewPolicyOverrides) GetOverride(_, key string) (string, bool) {
+	value, ok := o[key]
+	return value, ok
+}
+
+func (d *Daemon) reviewPolicyLookup(root, replyID string) wsreview.PolicyLookup {
+	if d.config == nil {
+		return nil
+	}
+	opts := d.config.Options
+	opts.RepoRoot = root
+	var overrides reviewPolicyOverrides
+	var sessionKey string
+	if d.config.Session != nil {
+		if session, ok := d.settingsSession(replyID); ok {
+			if layer, _, key, available := d.config.Session(session); available {
+				overrides, sessionKey = layer.Effective, key
+			}
+		}
+	}
+	resolver := wsconfig.NewResolver(opts, nil, overrides, nil)
+	return wsreview.ConfigPolicyLookup(&resolver, sessionKey)
 }

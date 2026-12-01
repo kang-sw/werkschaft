@@ -637,12 +637,13 @@ func TestNoteMuteRejectsEmptyKeys(t *testing.T) {
 // unmarshals taggedNoteRecord (only marshals it via toolJSONResponse), so
 // this gotcha is test-only and does not affect the real response wire shape.
 type taggedNoteRecordJSON struct {
-	Key       string       `json:"key"`
-	Value     string       `json:"value"`
-	Priority  int          `json:"priority"`
-	WrittenAt string       `json:"written_at"`
-	Visible   bool         `json:"visible"`
-	Layer     wsnote.Layer `json:"layer"`
+	Key             string       `json:"key"`
+	Value           string       `json:"value"`
+	Priority        int          `json:"priority"`
+	WrittenAt       string       `json:"written_at"`
+	Visible         bool         `json:"visible"`
+	ExposeToWorkers bool         `json:"expose_to_workers"`
+	Layer           wsnote.Layer `json:"layer"`
 }
 
 // TestNoteSearchOmittedLayerSearchesAllFourTagged verifies note.query's
@@ -1129,4 +1130,107 @@ func TestNoteWriteMachineLayerOversizeUsesMachineChallengeText(t *testing.T) {
 	if strings.Contains(resp, "path.generate") {
 		t.Fatalf("note.write(oversize, layer:machine) unexpectedly mentions an allocator: %s", resp)
 	}
+}
+
+func TestNoteWriteAndQueryExposeToWorkers(t *testing.T) {
+	setupNoteTestEnv(t)
+	s := NewServer(t.TempDir(), "test")
+	_, key := mintRootKey(t, s, 1)
+
+	// Non-boolean values (string, number, null) are refused before any write.
+	for i, bad := range []any{"true", 1, nil} {
+		resp := callToolWithKey(t, s, 10+i, key, "note.write", map[string]any{
+			"layer": "worktree",
+			"notes": []any{
+				map[string]any{"key": "should.not.write", "value": "v", "expose_to_workers": true},
+				map[string]any{"key": "bad.flag", "value": "v", "expose_to_workers": bad},
+			},
+		})
+		if !strings.Contains(resp, "expose_to_workers must be a boolean") {
+			t.Fatalf("bad=%#v: resp = %q, want boolean validation error", bad, resp)
+		}
+	}
+	if check := callToolWithKey(t, s, 20, key, "note.query", map[string]any{"layer": "worktree"}); !strings.Contains(check, "no notes matched") {
+		t.Fatalf("failed batch wrote a note: %q", check)
+	}
+
+	// Write exposed=true and omitted (defaults false).
+	callToolWithKey(t, s, 21, key, "note.write", map[string]any{
+		"layer": "worktree",
+		"notes": []any{
+			map[string]any{"key": "rule.exposed", "value": "visible-to-workers", "priority": 5, "expose_to_workers": true},
+			map[string]any{"key": "rule.private", "value": "lead-only", "priority": 2},
+		},
+	})
+
+	// Single-layer query text & JSON show expose_to_workers.
+	singleText := callToolWithKey(t, s, 22, key, "note.query", map[string]any{"layer": "worktree"})
+	if !strings.Contains(singleText, "[workers] rule.exposed (priority 5,") {
+		t.Fatalf("single-layer text missing [workers] tag: %q", singleText)
+	}
+	if strings.Contains(singleText, "[workers] rule.private") || !strings.Contains(singleText, "rule.private (priority 2,") {
+		t.Fatalf("single-layer text mis-tagged unflagged note: %q", singleText)
+	}
+	singleJSON := callToolWithKey(t, s, 23, key, "note.query", map[string]any{"layer": "worktree", "format": "json"})
+	var singleRecs []wsnote.Record
+	if err := json.Unmarshal([]byte(singleJSON), &singleRecs); err != nil {
+		t.Fatalf("unmarshal single JSON: %v\n%s", err, singleJSON)
+	}
+	if len(singleRecs) != 2 || !singleRecs[0].ExposeToWorkers || singleRecs[1].ExposeToWorkers {
+		t.Fatalf("single JSON records = %+v", singleRecs)
+	}
+
+	// Multi-layer query text & JSON show expose_to_workers.
+	taggedText := callToolWithKey(t, s, 24, key, "note.query", map[string]any{})
+	if !strings.Contains(taggedText, "[worktree] [workers] rule.exposed (priority 5,") {
+		t.Fatalf("tagged text missing [worktree] [workers] tag: %q", taggedText)
+	}
+	if strings.Contains(taggedText, "[worktree] [workers] rule.private") || !strings.Contains(taggedText, "[worktree] rule.private (priority 2,") {
+		t.Fatalf("tagged text mis-tagged unflagged note: %q", taggedText)
+	}
+	taggedJSON := callToolWithKey(t, s, 25, key, "note.query", map[string]any{"format": "json"})
+	var taggedRecs []taggedNoteRecordJSON
+	if err := json.Unmarshal([]byte(taggedJSON), &taggedRecs); err != nil {
+		t.Fatalf("unmarshal tagged JSON: %v\n%s", err, taggedJSON)
+	}
+	if len(taggedRecs) != 2 || !taggedRecs[0].ExposeToWorkers || taggedRecs[1].ExposeToWorkers {
+		t.Fatalf("tagged JSON records = %+v", taggedRecs)
+	}
+
+	// Overwrite omitting expose_to_workers clears it to false.
+	callToolWithKey(t, s, 26, key, "note.write", map[string]any{
+		"layer": "worktree",
+		"notes": []any{
+			map[string]any{"key": "rule.exposed", "value": "now-lead-only", "priority": 5},
+		},
+	})
+	afterJSON := callToolWithKey(t, s, 27, key, "note.query", map[string]any{"layer": "worktree", "glob": "rule.exposed", "format": "json"})
+	var afterRecs []wsnote.Record
+	if err := json.Unmarshal([]byte(afterJSON), &afterRecs); err != nil {
+		t.Fatalf("unmarshal after overwrite JSON: %v\n%s", err, afterJSON)
+	}
+	if len(afterRecs) != 1 || afterRecs[0].ExposeToWorkers || afterRecs[0].Value != "now-lead-only" {
+		t.Fatalf("overwrite omitting expose_to_workers did not clear flag: %+v", afterRecs)
+	}
+}
+
+func TestNoteWriteSchemaDocumentsExposeToWorkers(t *testing.T) {
+	for _, tool := range noteTools() {
+		if tool["name"] != "note.write" {
+			continue
+		}
+		desc, _ := tool["description"].(string)
+		if !strings.Contains(desc, "expose_to_workers") {
+			t.Fatalf("note.write description missing expose_to_workers: %q", desc)
+		}
+		schema, _ := tool["inputSchema"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		notesProp, _ := props["notes"].(map[string]any)
+		notesDesc, _ := notesProp["description"].(string)
+		if !strings.Contains(notesDesc, "expose_to_workers") {
+			t.Fatalf("note.write notes property description missing expose_to_workers: %q", notesDesc)
+		}
+		return
+	}
+	t.Fatal("note.write tool not found in noteTools()")
 }

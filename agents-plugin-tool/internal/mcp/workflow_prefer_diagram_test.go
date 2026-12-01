@@ -36,6 +36,11 @@ func TestPreferDiagramScopesAndRendering(t *testing.T) {
 		t.Fatalf("builtin: %+v %v", rv, err)
 	}
 	baseline := read("whiteboard")
+	for _, want := range []string{"<ws:view>", "<v:mermaid>", `convention.read(name: "ws-view")`} {
+		if !strings.Contains(preferDiagramRule, want) {
+			t.Fatalf("diagram recommendation missing %q", want)
+		}
+	}
 	for _, scope := range []string{"global", "project", "session"} {
 		for _, value := range []string{"on", "off"} {
 			tune("workflow.prefer_diagram", value, scope)

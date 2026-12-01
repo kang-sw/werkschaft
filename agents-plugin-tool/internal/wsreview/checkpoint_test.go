@@ -167,7 +167,7 @@ func TestCheckpointNudgeShippedDefaultsTriggerAtEquality(t *testing.T) {
 
 		// 4999 eligible lines + 200 direct ai-docs lines must stay quiet.
 		checkpointTestCommitFiles(t, root, "direct-below", map[string][]byte{
-			"big.txt":             checkpointTestLines(defaultLinesThreshold - 1),
+			"big.txt":               checkpointTestLines(defaultLinesThreshold - 1),
 			"ai-docs/direct-doc.md": checkpointTestLines(200),
 		})
 		if got := CheckpointNudge(context.Background(), root); got != "" {
@@ -456,7 +456,8 @@ func TestCheckpointNudgeLegacyTriggerAndPrecedence(t *testing.T) {
 			t.Fatalf("3 commits (< 4): got %q, want quiet", got)
 		}
 		checkpointTestCommit(t, root, "c3")
-		got := CheckpointNudge(context.Background(), root)
+		policy := ResolveCheckpointPolicy(root, func(key string) (string, bool) { return WatermarkNudge, true })
+		got := CheckpointNudgeWithPolicy(context.Background(), wsgit.ExecRunner{}, root, policy)
 		want := fmt.Sprintf("review watermark is 4 commits behind main (threshold: 4 commits); consider running a sweep (lead-review range: %s..main).", head)
 		if got != want {
 			t.Fatalf("legacy trigger = %q, want %q", got, want)

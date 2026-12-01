@@ -46,7 +46,7 @@ var (
 	// the worktree.* knobs (the worktree.profile.<name> family included), and
 	// the agent.profile.<name> family, and the git.* knobs (git.merge's size
 	// warning thresholds).
-	reservedConfigPrefixes = []string{"prompt.", "agents.", "worktree.", "agent.", "preference.", "git."}
+	reservedConfigPrefixes = []string{"prompt.", "agents.", "worktree.", "agent.", "preference.", "git.", "review."}
 )
 
 // configManifestFile is the on-disk adapter key manifest:

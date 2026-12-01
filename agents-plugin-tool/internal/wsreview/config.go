@@ -15,8 +15,10 @@ const DefaultStalenessCommits = 10
 const (
 	// Shipped metric-mode defaults: 10 eligible first-parent merges or 5,000
 	// net changed text lines since the clearing review frontier.
-	defaultMergesThreshold = 10
-	defaultLinesThreshold  = 5000
+	DefaultMergesThreshold = 10
+	DefaultLinesThreshold  = 5000
+	defaultMergesThreshold = DefaultMergesThreshold
+	defaultLinesThreshold  = DefaultLinesThreshold
 )
 
 // checkpointNudgeSectionRE isolates a `## Checkpoint Nudge` section's body

@@ -7,6 +7,7 @@ related:
   260824-feat-review-watermark-ledger: supersedes-advisory-only-rule
 sage-review-design-reviewed: af5627ba6400dfcc
 sage-review-completeness-reviewed: af5627ba6400dfcc
+completed: 2026-12-01
 ---
 
 # Review watermark require mode: pre-merge gate on the review track and policy knobs
@@ -380,6 +381,61 @@ Verification:
   - Settings catalog and registry drift tests (`-run 'Settings|Manifest'`).
 - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
 
+### Result (5006a3947) - 2026-12-01
+
+- Landed the project-scoped policy keys, Settings rows and all 11 locale
+  translations (`e50d8e90d`), shared config/file threshold resolution,
+  committed-target watermark inspection, structured refusal, strict pinned
+  overrides and audit bullets, effective-policy nudges, and dashboard status
+  (`4e852288e`). The gate shares the checkpoint predicate and never writes
+  the ledger. `off` and `nudge` skip gate inspection; require-track inspection
+  reads the fallback once and the pinned ledger blob once, then uses the
+  existing local-only merge-base/log/diff metrics. No new persisted store;
+  settings use the existing Type 5 config files.
+- Lead-approved contract-reality adjustment to (1949):
+  `mcp/server_sessions.go:310-325` and
+  `TestKeylessRootAwareCallRequiresSessionKey` require a session key for
+  root-aware tools. Retained unconditional keyless MCP authentication
+  rejection. Tests separately cover nil `PolicyLookup` defaulting to require
+  inside `mergeImplBranch`, and structured watermark refusal with a valid
+  lead session (`8a960d149`). No authentication policy was weakened.
+- Compressed the additive `git.merge` schema to meet the existing 1450-byte
+  model-visible budget, preserving the approval/pin contract (`5006a3947`).
+- All Go verification ran on w5090. Focused watermark/checkpoint/settings/
+  manifest/schema/golden tests passed; focused `-short -race` passed for
+  `wsreview`, `mcp`, and `wsdashboard`. In the full lite run the six ticket
+  packages passed: `mcp` 176.580s, `wsdashboard` 54.255s, `wsreview` 2.161s,
+  `wsi18n` 6.407s, `wspackage` 0.023s, and `wsrsrc` 0.822s, with four exact
+  baseline tests excluded as detailed below. The unfiltered named-package
+  run was not clean. Package asset generation/check passed. Stdio/CLI smoke
+  passed using a temporary Git fixture because remote sync omits `.git`;
+  the fixture was removed. Local diff, JSON, LF, and attribution checks passed.
+- Independent lite review of `b5c871f6c..8a960d149` was clean with no findings.
+  The later schema wording/fixture correction received its affected checks;
+  lite requires no second review pass. No in-scope findings remain.
+
+Verification limits outside this ticket:
+
+- The named-package run exposed unchanged baseline failures in
+  `TestClaudeSpawnIdiomRendersAtEverySite` and
+  `TestSpawnIdiomSitesListIsComplete` (the explore template no longer
+  declares SpawnIdiom), `TestPersonaPresetsHaveReplyBubbleTraits`
+  (8597/8399-byte prompts exceed 8192), and
+  `TestCSSClassesDoNotCollideAcrossModules` (`.bot-btn`, `.btn`, `.gear`,
+  `.rfoot`, `.shell-bottom`). Their test and relevant input paths are
+  unchanged from `b5c871f6c`. The subsequent `ci-test-shard.sh lite all`
+  excluded only these four test names, using anchored `-skip` alternatives.
+- That broader run still failed in untouched `wsagent` tests:
+  `TestAgentRenderedPlaybookPromptReachesChildAndKeepsCaps`
+  (undeclared ExploreAgent), `TestAgyStallCutoffWorkerUsesItsOwnLog`
+  (timeout), `TestCompactCutSpawnedWorkerSettlement/descendant_resume`
+  (result mismatch), and `TestCommonCodeHasNoHarnessNameBranch`
+  (unchanged `wsdashboard/plan_usage_token_matrix.go`), plus untouched
+  `wswhiteboard.TestCodeBlocksScriptReachesEveryPageAndFrame` (shared form
+  script order). These baseline/environment failures were reported to the
+  lead; no unrelated fixes or further broad reruns were made. The broad
+  suite is not claimed as passing.
+
 ### Phase 2: Lead playbook and documentation text
 
 Depends on Phase 1 (it cites the landed diagnostic code and argument names).
@@ -416,3 +472,23 @@ Verification:
 - `python3 -m unittest discover agents-plugin-wsflow/tests`.
 - Re-read the changed text as a lead in a project that has never heard of
   devenv (`shipped-surface-boundary.md`).
+
+### Result (5006a3947) - 2026-12-01
+
+- Updated the three canonical lead-run, workflow-manual, and review-config
+  documents (`78be08231`) with the three recovery routes, committed-track
+  stamp requirement, one-merge approval/pin contract, wave stop, and optional
+  file fallback including legacy staleness and file-only exclusions.
+- Regenerated both resource manifests and the three byte-identical wsflow
+  mirrors (`4e852288e`), then the six Claude/Codex/Pi lead-run and workflow
+  wording goldens (`5006a3947`). Other fetched goldens were unchanged; the
+  temporary fetch directories were removed.
+- Verification on w5090: manifest and wsflow mirror regeneration tests
+  passed; full `wsrsrc` passed; affected MCP render/golden checks passed;
+  `python3 -m unittest discover agents-plugin-wsflow/tests` passed 22 tests
+  with two skips; package asset generation/check passed. The MCP full-lite
+  evidence and baseline exclusions are recorded in Phase 1 above.
+- Re-read the changed text against the downstream shipped-surface boundary.
+  Independent fresh-read prose audit found no issue in the new text; its
+  four suggestions concerned unchanged baseline style and were left outside
+  this feature's scope, preserving authority and stop conditions.

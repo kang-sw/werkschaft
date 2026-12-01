@@ -168,7 +168,7 @@ func whiteboardManualSection(s *Server, rsrcRoot fs.FS, preferDiagram bool) (str
 	return strings.TrimRight(sb.String(), "\n"), nil
 }
 
-const preferDiagramRule = "- When explaining architecture, flows, trade-offs, or multi-step changes on the whiteboard, prefer concise Mermaid flowcharts, sequence or state diagrams and compact comparison tables to avoid walls of prose; keep surrounding text brief and scannable."
+const preferDiagramRule = "- When explaining architecture, flows, trade-offs, or multi-step changes on the whiteboard, prefer concise Mermaid flowcharts, sequence or state diagrams and compact comparison tables to avoid walls of prose; keep surrounding text brief and scannable. For complex architecture or flow explanations, use <ws:view> with <v:mermaid>; read convention.read(name: \"ws-view\")."
 
 // markdownFence tracks backtick and tilde fences, including longer delimiters.
 // A shorter delimiter or one with trailing content cannot close an open fence.

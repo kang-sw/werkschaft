@@ -11,11 +11,12 @@ import (
 
 // composeInstructions writes the instruction file a process appends to the
 // harness's own system prompt: agent.spawn's system prompt, the profile's
-// instruction file or builtin text and, when the profile allows ws tools,
-// the conversation's ws session key and direct parent's reply address,
-// followed by steer, the native-subagent line (Runner.subagentSteer; "" for
-// none). It returns "" when there is nothing to append.
-func composeInstructions(dir string, rec Record, p Profile, system, steer string) (string, error) {
+// instruction file or builtin text, workerNotes (when non-empty, for every
+// profile), and, when the profile allows ws tools, the conversation's ws
+// session key and direct parent's reply address, followed by steer, the
+// native-subagent line (Runner.subagentSteer; "" for none). It returns ""
+// when there is nothing to append.
+func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string) (string, error) {
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
@@ -28,6 +29,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, steer string
 			return "", fmt.Errorf("agent profile %q: read instruction file: %w", rec.Profile, err)
 		}
 		parts = append(parts, strings.TrimSpace(string(raw)))
+	}
+	if text := strings.TrimSpace(workerNotes); text != "" {
+		parts = append(parts, text)
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
@@ -152,4 +156,19 @@ func (c *conv) leadManual(rec Record) string {
 func permanentWhiteboardGuidance(manual string) bool {
 	return strings.Contains(manual, "### Whiteboard\n") &&
 		strings.Contains(manual, "<wb:topic") && strings.Contains(manual, "<wb:panel")
+}
+
+// workerNotes renders the worker-visible notes block for rec's root
+// (Options.WorkerNotes). Any error is logged and never fails the spawn;
+// partial text returned alongside an error is kept so surviving layers still
+// reach the child.
+func (c *conv) workerNotes(rec Record) string {
+	if c.r.opts.WorkerNotes == nil {
+		return ""
+	}
+	text, err := c.r.opts.WorkerNotes(rec.Root)
+	if err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: worker notes degraded: %v\n", rec.ReplyID, err)
+	}
+	return text
 }

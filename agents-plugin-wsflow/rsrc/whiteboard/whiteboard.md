@@ -17,6 +17,10 @@ live by the daemon.
 - State: `discussing`, `researching`, `waiting`, `implementing`,
   `awaiting-confirmation`.
 
+For interactive diagrams or structured panels, author `<ws:view>` inside a
+panel body. Read `{{.McpNamespace}}/convention.read(name: "ws-view")` for the tag
+catalog, Mermaid targets, state expressions, and compact responsive authoring examples.
+
 ## Rules
 
 - Every ask goes on the board as an item.

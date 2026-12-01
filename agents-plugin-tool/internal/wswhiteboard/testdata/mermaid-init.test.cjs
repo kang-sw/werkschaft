@@ -75,6 +75,7 @@ function harness(opts = {}) {
       },
     },
   };
+  if (opts.noMermaid) delete win.mermaid;
   win.window = win;
   const ctx = vm.createContext(Object.assign(win, { navigator: {}, Promise, setTimeout, setImmediate }));
   vm.runInContext('var getComputedStyle = window.getComputedStyle;', ctx);
@@ -90,6 +91,14 @@ function harness(opts = {}) {
     async settle() { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); },
   };
 }
+
+test('missing Mermaid preserves readable source without claiming it was rendered', async()=>{
+  const h=harness({noMermaid:true}),pre=h.pre('graph TD; A-->B');
+  h.run();await h.settle();
+  assert.equal(pre.textContent,'graph TD; A-->B');
+  assert.equal(pre.hasAttribute('data-processed'),false);
+  assert.deepEqual(h.inits,[]);assert.deepEqual(h.renders,[]);
+});
 
 test('option C config: semantic theme, structure fixes, error handling on', async () => {
   const h = harness();

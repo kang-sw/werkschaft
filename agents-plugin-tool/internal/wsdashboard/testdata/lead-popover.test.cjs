@@ -202,7 +202,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body)), {
     root: '/repo', harness: 'custom', plugin_isolation: 'isolated',
     model: 'custom-model', effort: 'deep', permission_mode: 'plan',
-    conv_history_access: false
+    conv_history_access: false, whiteboard_first: true
   });
   const rows = f.newRows('custom', { mode: 'plan' });
   rows.disable(true);
@@ -223,7 +223,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   f.start.listeners.click();
   assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body)), {
     root: '/repo', harness: 'plain', plugin_isolation: 'default',
-    conv_history_access: true
+    conv_history_access: true, whiteboard_first: true
   });
   const rows = f.newRows('plain', {});
   rows.disable(true); rows.disable(false);
@@ -274,12 +274,13 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   f.start.listeners.click();
   assert.equal(f.requests[0].body.harness, 'claude');
   assert.equal(f.requests[0].body.plugin_isolation, 'default');
-  assert.equal('whiteboard_first' in f.requests[0].body, false);
+  assert.equal(f.requests[0].body.whiteboard_first, true);
   const fWb = fixture(null, [...legacy, { ...custom, lead: false }]);
-  fWb.wbSw.listeners.click();
   assert.equal(fWb.wbSw.attrs['aria-checked'], 'true');
+  fWb.wbSw.listeners.click();
+  assert.equal(fWb.wbSw.attrs['aria-checked'], 'false');
   fWb.start.listeners.click();
-  assert.equal(fWb.requests[0].body.whiteboard_first, true);
+  assert.equal(fWb.requests[0].body.whiteboard_first, false);
 }
 {
   const f = fixture(null, [{ ...legacy[0], available: false }, legacy[1]]);

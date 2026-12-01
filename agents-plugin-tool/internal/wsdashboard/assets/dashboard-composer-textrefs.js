@@ -140,6 +140,8 @@
     Object.keys(allTextNums()).forEach(function (k) { txtSeq = Math.max(txtSeq, +k); });
     textRefs.forEach(function (r) { txtSeq = Math.max(txtSeq, r.n); });
     Object.keys(txtTrash).forEach(function (k) { txtSeq = Math.max(txtSeq, +k); });
+    if (typeof textFiles !== "undefined") textFiles.forEach(function (f) { txtSeq = Math.max(txtSeq, f.n); });
+    if (typeof txtFileTrash !== "undefined") Object.keys(txtFileTrash).forEach(function (k) { txtSeq = Math.max(txtSeq, +k); });
     return ++txtSeq;
   }
   function insertTextMarker(n, el) {
@@ -175,16 +177,24 @@
   }
   function unattachTextRef(n) {
     var it = textRefs.filter(function (r) { return r.n === n; })[0];
-    if (!it) return;
+    if (!it) {
+      if (typeof unattachTextFile === "function") unattachTextFile(n);
+      return;
+    }
     dropTextRef(it);
     txtTrash[it.n] = it;
     renderImgs();
     deleteTextMarkers(it.n);
     queueDraft();
   }
-  function clearTextTrash() { txtTrash = {}; }
+  function clearTextTrash() {
+    txtTrash = {};
+    if (typeof clearTextFileTrash === "function") clearTextFileTrash();
+  }
   function syncTextMarkers() {
-    if (holdSync || (!textRefs.length && !Object.keys(txtTrash).length)) return;
+    if (holdSync) return;
+    if (typeof syncTextFileMarkers === "function") syncTextFileMarkers();
+    if (!textRefs.length && !Object.keys(txtTrash).length) return;
     var have = allTextNums(), changed = false;
     textRefs.slice().forEach(function (it) {
       if (!have[it.n]) { dropTextRef(it); txtTrash[it.n] = it; changed = true; }
@@ -333,7 +343,13 @@
     var rich = e.clipboardData.getData("application/x-wsc-capsules+json");
     if (rich) return;
     var plain = e.clipboardData.getData("text/plain");
-    if (typeof plain !== "string" || plain.length < TEXTREF_MIN) return;
+    if (typeof plain !== "string" || !plain) return;
+    if (utf8ByteLen(plain) > TEXTREF_MAX_BYTES && typeof attachLargePaste === "function") {
+      e.preventDefault();
+      attachLargePaste(plain, el);
+      return;
+    }
+    if (plain.length < TEXTREF_MIN) return;
     e.preventDefault();
     attachTextRef(plain, el);
   }

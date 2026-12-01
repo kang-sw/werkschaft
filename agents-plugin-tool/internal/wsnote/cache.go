@@ -1,7 +1,11 @@
 package wsnote
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,20 +19,26 @@ import (
 
 // ReadPaths resolves note stores without Ensure's directory/metadata writes.
 // Callers retain these paths rather than resolve the Git identity on each open.
+// An empty root resolves only the machine layer (matching ComputeIn); layer
+// resolution failures are collected independently so surviving layers stay usable.
 func ReadPaths(root string, config wsconfig.Options, state wsstate.Options) (map[Layer]string, error) {
-	paths := map[Layer]string{LayerRepo: RepoDir(root)}
-	machine, err := MachinePath(config)
-	if err != nil {
-		return paths, err
+	paths := map[Layer]string{}
+	var errs []error
+	if machine, err := MachinePath(config); err != nil {
+		errs = append(errs, err)
+	} else {
+		paths[LayerMachine] = machine
 	}
-	paths[LayerMachine] = machine
-	layout, _, _, err := wsstate.NewManager(state).Resolve(root)
-	if err != nil {
-		return paths, err
+	if root != "" {
+		paths[LayerRepo] = RepoDir(root)
+		if layout, _, _, err := wsstate.NewManager(state).Resolve(root); err != nil {
+			errs = append(errs, err)
+		} else {
+			paths[LayerClone] = filepath.Join(layout.SharedDir, "notes.json")
+			paths[LayerWorktree] = filepath.Join(layout.WorktreeDir, "notes.json")
+		}
 	}
-	paths[LayerClone] = filepath.Join(layout.SharedDir, "notes.json")
-	paths[LayerWorktree] = filepath.Join(layout.WorktreeDir, "notes.json")
-	return paths, nil
+	return paths, errors.Join(errs...)
 }
 
 // Cache is the daemon's memory-only presentation store. There is no timer:
@@ -97,6 +107,57 @@ func (c *Cache) Paths(id, root string, refresh bool) (map[Layer]string, error) {
 	}
 	c.mu.Unlock()
 	return paths, err
+}
+
+// PathsFor resolves and caches layer paths keyed by root plus a fingerprint of
+// config and state, so spawns on the same root with different options keep
+// independent cached paths without evicting each other or leaking per-child IDs.
+func (c *Cache) PathsFor(root string, config wsconfig.Options, state wsstate.Options, refresh bool) (map[Layer]string, error) {
+	if c == nil {
+		return ReadPaths(root, config, state)
+	}
+	stateCopy := wsstate.Options{
+		CacheHome: state.CacheHome,
+		Env:       append([]string(nil), state.Env...),
+	}
+	id := optionsContextID(root, config, stateCopy)
+	c.Bind(id, root, config, stateCopy)
+	return c.Paths(id, root, refresh)
+}
+
+func optionsContextID(root string, config wsconfig.Options, state wsstate.Options) string {
+	h := sha256.New()
+	writeStr := func(s string) {
+		var lenBuf [8]byte
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(s)))
+		h.Write(lenBuf[:])
+		h.Write([]byte(s))
+	}
+	writeStr(root)
+	writeStr(config.CacheHome)
+	writeStr(config.ConfigHome)
+	writeStr(config.RepoRoot)
+	writeStr(state.CacheHome)
+	var envLen [8]byte
+	binary.LittleEndian.PutUint64(envLen[:], uint64(len(state.Env)))
+	h.Write(envLen[:])
+	for _, kv := range state.Env {
+		writeStr(kv)
+	}
+	return "worker-notes:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// SetLoaders replaces the file and repo load functions used by Read on cache
+// misses, primarily so tests outside package wsnote can count layer reads.
+// Passing nil for either function restores the default loader.
+func (c *Cache) SetLoaders(loadFile, loadRepo func(string) (map[string]Record, error)) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadFile = loadFile
+	c.loadRepo = loadRepo
 }
 
 type noteStamp struct {
@@ -187,11 +248,26 @@ func repoFingerprint(dir string) (map[string]noteStamp, error) {
 	return stamps, nil
 }
 
+func (c *Cache) entryAndLoaders(path string) (*cacheEntry, func(string) (map[string]Record, error), func(string) (map[string]Record, error)) {
+	if c == nil {
+		return nil, nil, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]*cacheEntry{}
+	}
+	if c.entries[path] == nil {
+		c.entries[path] = &cacheEntry{}
+	}
+	return c.entries[path], c.loadFile, c.loadRepo
+}
+
 // Read runs off the interactive request path. For repo, even an in-place file
 // edit changes its directory fingerprint; local-layer files are never statted
 // on ordinary opens. force is only the explicit refresh action.
 func (c *Cache) Read(path string, repo, force bool) ([]Record, error) {
-	e := c.entry(path)
+	e, loadFile, loadRepo := c.entryAndLoaders(path)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var stamps map[string]noteStamp
@@ -203,12 +279,12 @@ func (c *Cache) Read(path string, repo, force bool) ([]Record, error) {
 		}
 	}
 	if !e.ready || force || (repo && !reflect.DeepEqual(stamps, e.stamps)) {
-		load := c.loadFile
+		load := loadFile
 		if load == nil {
 			load = Load
 		}
 		if repo {
-			load = c.loadRepo
+			load = loadRepo
 			if load == nil {
 				load = RepoLoad
 			}
@@ -226,4 +302,60 @@ func (c *Cache) Read(path string, repo, force bool) ([]Record, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return CompareRecords(out[i], out[j]) })
 	return out, nil
+}
+
+// WorkerNotesBlock renders the "# Worker Notes" block for a spawned child's
+// root by reading visible notes flagged expose_to_workers from cache without
+// forcing a re-read of local layer files. Machine notes render first in
+// CompareRecords order, followed by worktree, clone, and repo notes merged in
+// one CompareRecords order, all with bodies (no tiering). Zero matching notes
+// returns "". Resolution or read failures degrade to surviving layers and are
+// returned joined so the caller can log them without failing the spawn.
+func WorkerNotesBlock(cache *Cache, root string, config wsconfig.Options, state wsstate.Options) (string, error) {
+	if cache == nil {
+		return "", nil
+	}
+	paths, pathErr := cache.PathsFor(root, config, state, false)
+	var errs []error
+	if pathErr != nil {
+		errs = append(errs, pathErr)
+	}
+
+	var machine, rest []layeredRecord
+	readLayer := func(layer Layer, dest *[]layeredRecord) {
+		path := paths[layer]
+		if path == "" {
+			return
+		}
+		records, err := cache.Read(path, layer == LayerRepo, false)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read %s notes: %w", layer, err))
+			return
+		}
+		for _, rec := range records {
+			if rec.Visible && rec.ExposeToWorkers {
+				*dest = append(*dest, layeredRecord{Record: rec, Layer: layer})
+			}
+		}
+	}
+
+	readLayer(LayerMachine, &machine)
+	readLayer(LayerWorktree, &rest)
+	readLayer(LayerClone, &rest)
+	readLayer(LayerRepo, &rest)
+
+	if len(machine) == 0 && len(rest) == 0 {
+		return "", errors.Join(errs...)
+	}
+	sort.SliceStable(rest, func(i, j int) bool {
+		return CompareRecords(rest[i].Record, rest[j].Record)
+	})
+
+	var sb strings.Builder
+	sb.WriteString("# Worker Notes\n")
+	sb.WriteString("Binding operating rules exposed to spawned workers. An agent you spawn receives this block too.\n")
+	for _, note := range append(machine, rest...) {
+		fmt.Fprintf(&sb, "- [%s] %s: %s\n", note.Layer, note.Key, note.Value)
+	}
+	return strings.TrimRight(sb.String(), "\n"), errors.Join(errs...)
 }
