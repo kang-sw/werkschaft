@@ -459,10 +459,12 @@ type conv struct {
 	// systemPrompt is agent.spawn's system prompt (Record.SystemPrompt),
 	// read once from the session directory; loop-owned.
 	systemPrompt string
-	// ambient is the fully rendered hosted-lead turn suffix. It is resolved
+	// ambient is the cached per-turn hosted-lead suffix. It is resolved
 	// at conversation creation/restoration and refreshed by config.tune or
 	// RefreshAmbient, never by the send path.
 	ambient string
+	// compactionAmbient tracks epoch directives only in RAM, owned by the loop.
+	compactionAmbient compactionAmbientState
 	// parallelWorktree mirrors per-worktree parallel worktree mode from
 	// resolveAmbient for steerWithDirective without touching disk on turns.
 	parallelWorktree bool

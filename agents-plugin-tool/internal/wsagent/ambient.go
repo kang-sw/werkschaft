@@ -61,7 +61,6 @@ func (c *conv) resolveAmbient() (block, lang string, parallel bool, err error) {
 	}
 	if cfg.RepoRoot != "" && wsstate.NewManager(wsstate.Options{CacheHome: cfg.CacheHome}).ParallelWorktreeMode(cfg.RepoRoot) {
 		parallel = true
-		instructions = append(instructions, ParallelWorktreeDirective)
 	}
 	return ambientBlock(strings.Join(instructions, "\n")), strings.TrimSpace(resolved.Value), parallel, nil
 }
@@ -116,7 +115,7 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 // appendAmbient appends the conversation's cached <ws-ambient> block to text,
 // folding in companion live context and whiteboardFirstDirective when applicable.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
-	ambient := c.ambient
+	ambient := ambientWithDirective(c.ambient, c.compactionAmbientBlock())
 	if live := c.companionLiveBlock(); live != "" {
 		// The Brain's roster and focus: a full snapshot on a context's first
 		// turn, then only changes (companion_live.go).
@@ -141,6 +140,9 @@ const whiteboardFirstDirective = "The user reads your output through the whitebo
 // ambientWithDirective joins directive into block, an already rendered
 // ambient block (empty when none), keeping a single <ws-ambient> element.
 func ambientWithDirective(block, directive string) string {
+	if directive == "" {
+		return block
+	}
 	closing := "\n</" + ambientBlockName + ">"
 	if block == "" {
 		return ambientBlock(directive)
@@ -161,14 +163,15 @@ func (c *conv) steerWithDirective(text string, recs []wsinbox.Record) string {
 		return text
 	}
 	whiteboard := whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs)
-	if !whiteboard && !c.parallelWorktree {
+	directive := c.compactionAmbientBlock()
+	if !whiteboard && directive == "" {
 		return text
 	}
 	if whiteboard {
 		text = ambientWithDirective(text, whiteboardFirstDirective)
 	}
-	if c.parallelWorktree {
-		text = ambientWithDirective(text, ParallelWorktreeDirective)
+	if directive != "" {
+		text = ambientWithDirective(text, directive)
 	}
 	return text
 }

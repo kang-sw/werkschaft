@@ -204,6 +204,12 @@ func TestCompactionIdleRestoreOrderingAndResume(t *testing.T) {
 		t.Run(fmt.Sprint(resume), func(t *testing.T) {
 			h := compactionHarness(t)
 			id, holder := h.runLead("one")
+			c := h.runner.conv(id)
+			c.do(func() {
+				c.parallelWorktree = true
+				c.appendAmbient("initial epoch", false)
+				c.compactionAmbientSettled(true)
+			})
 			key := h.record(id).WSKey
 			out := h.runner.Compact(key, "", &resume)
 			if out.Status != "queued" {
@@ -221,6 +227,14 @@ func TestCompactionIdleRestoreOrderingAndResume(t *testing.T) {
 				return len(got) >= 3 && strings.Contains(got[2], "Context was compacted")
 			})
 			got := h.userInputs(holder)
+			if !strings.Contains(got[2], ParallelWorktreeDirective) {
+				t.Fatalf("compaction continuation lost epoch directive: %q", got[2])
+			}
+			c.do(func() {
+				if next := c.appendAmbient("next turn", false); strings.Contains(next, ParallelWorktreeDirective) {
+					t.Errorf("continuation did not settle epoch: %q", next)
+				}
+			})
 			if !strings.Contains(got[2], key) || !strings.Contains(got[2], "workflow_state") {
 				t.Fatal(got)
 			}
