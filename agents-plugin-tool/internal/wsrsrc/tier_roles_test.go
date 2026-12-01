@@ -69,10 +69,10 @@ func TestTierRolesRejectsDuplicatesAndMissingParents(t *testing.T) {
 	}
 }
 
-// The shipped resource trees must always scan cleanly: the daemon builds
-// its routing graph from their packaged copies.
+// The shipped resource tree must always scan cleanly: the daemon builds
+// its routing graph from its packaged copy.
 func TestShippedPackagesTierRolesScan(t *testing.T) {
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")
 		if _, err := TierRoles(os.DirFS(root)); err != nil {
 			t.Fatalf("%s: %v", dir, err)
@@ -82,7 +82,7 @@ func TestShippedPackagesTierRolesScan(t *testing.T) {
 
 // shippedTierRoleInventory is the owner's assignment (1515, 1534) by primary
 // work: role -> parent and the playbook's unchanged size. A playbook that
-// declares tier: must be listed here, and both trees must carry it.
+// declares tier: must be listed here, and the retained tree must carry it.
 var shippedTierRoleInventory = map[string][2]string{
 	"playbook-explore":             {"explore:*", "small"},
 	"reference-discovery":          {"explore:*", "small"},
@@ -109,9 +109,9 @@ var shippedTierRoleInventory = map[string][2]string{
 }
 
 // Every tier-declaring playbook carries its role and default parent, with
-// the size it declared before the migration, in both shipped trees.
+// the size it declared before the migration, in the shipped tree.
 func TestShippedPlaybooksDeclareTierRoles(t *testing.T) {
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := os.DirFS(filepath.Join("..", "..", "..", dir, "rsrc"))
 		roles, err := TierRoles(root)
 		if err != nil {
@@ -165,7 +165,7 @@ func TestShippedHandlersDeclareAtLeastTheirReviewersTier(t *testing.T) {
 		"ticket-handler": {"ticket-reviewer-design", "ticket-reviewer-completeness", "ticket-fact-populator"},
 		"review-handler": {"reviewer", "code-review-correctness", "code-review-fit", "code-review-test", "fresh-reader-audit"},
 	}
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")
 		tier := func(name string) int {
 			pb, err := Load(root, name, "", "", nil)

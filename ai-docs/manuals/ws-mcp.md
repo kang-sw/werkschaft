@@ -2530,9 +2530,9 @@ Current launcher inputs:
 | `WS_MCP_ALLOWED_TOOLS` | Comma list of ws tool names; when set, `tools/list` advertises and `tools/call` accepts only these. A hosted lead whose descriptor opts into `CallFallback` also gets `call`; naming `call` in an allowlist alone never enables it. Its inner tool still obeys this allowlist and the normal dispatch gates. Fallback discovery applies permission and role gates using its optional `session_key` (implicit on hosted connections); without a known key it hides role-gated tools. The agent runner sets the allowlist to a profile's ws tools. `tracker.show`, `tracker.ui`, and `git.search` are listed and callable only when it names them. |
 | `WS_MCP_PI_TOKEN` | Per-process worker-delegation capability for the daemon's `POST /agents/by-token/<op>` route. With `WS_MCP_PI_ENDPOINT` and no local runner, ws-mcp forwards `agent.*` and authorized legacy Pi history calls to that route. The variable keeps its historical name for installed readers. |
 | `WS_MCP_PI_ENDPOINT` | Set beside `WS_MCP_PI_TOKEN`: the dashboard daemon's loopback base URL. |
-| `WS_MCP_NAMESPACE` | MCP namespace and embedded package identity: `wsflow` selects wsflow assets; empty/unset or a custom display namespace selects ws. |
+| `WS_MCP_NAMESPACE` | Caller-visible MCP namespace. Empty/unset, legacy `ws`, `wsflow`, and custom display namespaces all resolve the canonical wsflow resources; the namespace does not select capability policy. |
 | `WS_MCP_SETUP_TOOL` | Advertised setup tool name override; empty or unset defaults to `ws.setup`. |
-| `WS_MCP_CONFIG_MANIFESTS` | Adapter config key manifests, separated by the platform path-list separator (`:` POSIX, `;` Windows); `;` is accepted on every platform, which the static launcher configs use. Declared keys become `config.tune`-writable, cataloged by `config.list`, and typed in `config.get`; a rejected manifest is logged to stderr and listed by `config.list`. The ws and wsflow packages each list three package-local manifests in both launch configs: `config-manifest.json` (namespace `claude.`; the same keys, differing only in `default`, pinned by `TestShippedClaudeManifestsDifferOnlyInDefaults`), `agy-config-manifest.json` (namespace `agy.`; `agy.model_wait_timeout_seconds`, default 120 in ws and 0 in wsflow, `agy.model_wait_retries`, default 3 in both, `agy.stall_log_check`, default on in both, which lets a hosted agy lead's silence timer cut a model request only when agy's own worker log shows it has no response headers, and `agy.http2_frame_trace`, default off in both, which starts agy with `GODEBUG=http2debug=2` and has its holder keep filtered frame summaries in the session's `agy-http2-frames.log`), and `dashboard-config-manifest.json` (namespace `dashboard.`: `dashboard.enabled`, default on in every package; `dashboard.port`, default 29417; `dashboard.lan_enabled`, global-only and default off in every package). Codex paths are relative to `cwd: "."` (the plugin root); Claude paths use `${CLAUDE_PLUGIN_ROOT}`. A path that does not resolve fails nothing: the keys stay undeclared, so check `config.list` after changing the list. |
+| `WS_MCP_CONFIG_MANIFESTS` | Caller-owned adapter config manifests, separated by the platform path-list separator (`:` POSIX, `;` Windows); `;` is accepted everywhere. Declared keys become `config.tune`-writable, cataloged by `config.list`, and typed in `config.get`; rejected manifests appear in stderr and `config.list`. Both wsflow launch configs list `config-manifest.json` (`claude.`; conservative defaults pinned by `TestShippedClaudePackageDefaults`), `agy-config-manifest.json` (`agy.`; model wait 0, retries 3, stall log check on, HTTP/2 frame trace off), and `dashboard-config-manifest.json` (`dashboard.`; enabled on, port 29417, global-only LAN off). Hosted stored `ws` selections use these same defaults; explicit user overrides remain effective. Stall log checking cuts a hosted agy model wait only when its worker log has no response headers; HTTP/2 tracing uses `GODEBUG=http2debug=2` and `agy-http2-frames.log`. Codex paths are relative to plugin-root `cwd: "."`; Claude paths use `${CLAUDE_PLUGIN_ROOT}`. Package resource selection leaves this caller-supplied list intact. Missing paths leave their keys undeclared; check `config.list` after changing the list. |
 | `WS_MCP_CLI_NAME` | Declared `ws-cli` / `wsflow-cli` shim or Python launcher command used in printed mailbox wait and re-arm guidance when it matches the supported safe form. The launcher sets it unless already set; an absent or unrecognized value uses an illustrative Python launcher path, never the runtime binary. |
 
 Launcher diagnostics must go to stderr. Stdout belongs to the MCP JSON-RPC
@@ -2705,9 +2705,9 @@ reuse leaves the old fingerprint intact. Missing or incompatible runtimes still
 build `<tool_dir>/cmd/ws-mcp` with the declared Go executable. Explicit bootstrap
 binary/URL overrides retain their installation semantics. Non-forced repair may
 copy a local runtime binary from `<tool_dir>/dist/` or the contract-addressed
-`<source_root>/agents-plugin/.runtime/<os>-<arch>/ws-mcp-<plugin-version>-<runtime-json-sha12>`
+`<source_root>/agents-plugin-wsflow/.runtime/<os>-<arch>/ws-mcp-<plugin-version>-<runtime-json-sha12>`
 path before building. Legacy fixed-name source-cache binaries such as
-`agents-plugin/.runtime/darwin-arm64/ws-mcp` are not local repair candidates.
+`agents-plugin-wsflow/.runtime/darwin-arm64/ws-mcp` are not local repair candidates.
 
 If no compatible local runtime can be installed while a valid marker is active,
 startup fails instead of falling back to the published release asset.
@@ -2729,10 +2729,8 @@ The marker is per-machine and gitignored, so place it once in the source
 checkout for each package you dogfood, then let the plugin install or refresh
 copy it into the plugin cache:
 
-1. Write `agents-plugin/.local-devenv-runtime` with this machine's absolute
-   paths (use `command -v go` for the Go path). If dogfooding the separate
-   wsflow package, write the same marker to
-   `agents-plugin-wsflow/.local-devenv-runtime`:
+1. Write `agents-plugin-wsflow/.local-devenv-runtime` with this machine's
+   absolute paths (use `command -v go` for the Go path):
 
    ```json
    {
@@ -2749,13 +2747,21 @@ copy it into the plugin cache:
 
 After setup, edit source and run `python3 scripts/dev.py rerun daemon` at the
 coordinated swap time to build, stage and seed the selected runtime. Reconnecting
-alone reuses it and reports source drift. To disable local
-mode, delete the marker and re-run `./scripts/install-claude-plugin.sh` (the launcher reverts to
-the cache/release path).
+alone reuses it and reports source drift. To disable local mode, remove
+`.local-devenv-runtime` from the source `agents-plugin-wsflow/` directory and
+the installed snapshot at `~/.claude/plugins/ws-plugin/wsflow/`. During a legacy
+migration, also remove it from `~/.claude/plugins/ws-plugin/ws/` if present:
+the installer preserves either snapshot's marker during refresh. Remove any
+marker in another active versioned cache named by the installed-plugin record,
+then rerun `./scripts/install-claude-plugin.sh` and restart the plugin session.
+The launcher uses the cache/release path once its active copy has no marker.
+The Windows PowerShell dogfood installer creates a marker automatically, so
+rerunning that installer enables local mode again.
 
 This path exists only for the repository-local Codex or Claude plugin
-development loop. The marker file is gitignored and should not exist in normal
-GitHub release installs, downstream repositories, or Windows installs.
+development loop, including Windows developer installs. The marker file is
+gitignored and should not exist in normal GitHub release installs or downstream
+repositories.
 
 ### Stable macOS code signing for local builds
 
@@ -2799,24 +2805,24 @@ Level 2 validates local release assets:
 ```bash
 cd agents-plugin-tool
 scripts/build-release-assets.sh 0.54.2-dev
-python3 ../agents-plugin/bin/ws-mcp-launcher.py version
+python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS
 ```
 
 Level 3 validates Codex plugin-managed MCP startup from the installed plugin
 cache. This level requires a human-in-the-loop plugin cache refresh when plugin
-files change: uninstall/install `ws` in the Codex UI or start a fresh session
+files change: uninstall/install `wsflow` in the Codex UI or start a fresh session
 after cache refresh is available. Then run:
 
 ```bash
-codex mcp get ws
+codex mcp get wsflow
 codex exec --dangerously-bypass-approvals-and-sandbox --json \
-  'There is an enabled MCP server named ws. Use its tool named project_tree with arguments {"root":"/Users/kang-sw/devenv"}. Do not use shell commands. Reply with the exact server name, exact tool name, and the first non-empty line of the tool result.' \
+  'There is an enabled MCP server named wsflow. Use its tool named project_tree with arguments {"root":"/Users/kang-sw/devenv"}. Do not use shell commands. Reply with the exact server name, exact tool name, and the first non-empty line of the tool result.' \
   < /dev/null
 ```
 
-Success means the JSONL output contains an MCP tool call with server `ws`, tool
+Success means the JSONL output contains an MCP tool call with server `wsflow`, tool
 `project_tree`, and a result whose first non-empty line is `ai-docs/`.
 
 Pair Level 1 lite coverage with `go test -short -race` on the changed behavior.

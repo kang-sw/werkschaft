@@ -878,28 +878,28 @@ func TestValidateUnlistedFileInTree(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Validate: real committed agents-plugin/rsrc tree (CI gate)
+// Validate: real committed agents-plugin-wsflow/rsrc tree (CI gate)
 // ---------------------------------------------------------------------------
 
-// TestValidateRealTree validates the committed agents-plugin/rsrc/ tree.
+// TestValidateRealTree validates the committed agents-plugin-wsflow/rsrc/ tree.
 // This is the CI tree-sync gate: if the tree content drifts from manifest.json
 // (or manifest.json is missing), this test fails.
 func TestValidateRealTree(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	root := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	if err := Validate(root); err != nil {
-		t.Fatalf("Validate(agents-plugin/rsrc): %v", err)
+		t.Fatalf("Validate(agents-plugin-wsflow/rsrc): %v", err)
 	}
 }
 
-// TestGenerateRealManifest regenerates agents-plugin/rsrc/manifest.json from
+// TestGenerateRealManifest regenerates agents-plugin-wsflow/rsrc/manifest.json from
 // the current tree. Run with WSRSRC_REGEN=1 to update after editing rsrc files.
 //
 //	cd agents-plugin-tool && WSRSRC_REGEN=1 go test ./internal/wsrsrc/... -run TestGenerateRealManifest -v
 func TestGenerateRealManifest(t *testing.T) {
 	if os.Getenv("WSRSRC_REGEN") == "" {
-		t.Skip("set WSRSRC_REGEN=1 to regenerate agents-plugin/rsrc/manifest.json")
+		t.Skip("set WSRSRC_REGEN=1 to regenerate agents-plugin-wsflow/rsrc/manifest.json")
 	}
-	root := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	root := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	m, err := GenerateManifest(root)
 	if err != nil {
 		t.Fatalf("GenerateManifest: %v", err)

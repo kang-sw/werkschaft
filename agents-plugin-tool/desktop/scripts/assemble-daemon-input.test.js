@@ -17,7 +17,7 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
   test(`assemble real ${product} package for ${platform} from non-executable bytes`, t => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop assembly test '));
     t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-    const source = path.join(repo, product === 'ws' ? 'agents-plugin' : 'agents-plugin-wsflow');
+    const source = path.join(repo, 'agents-plugin-wsflow');
     const contract = JSON.parse(fs.readFileSync(path.join(source, 'runtime.json'), 'utf8'));
     const appRoot = path.join(base, 'app'), userData = path.join(base, 'user data');
     fs.mkdirSync(appRoot); fs.mkdirSync(userData);
@@ -37,7 +37,7 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
     const select = () => validateDaemonRoot(out, 'bundled', platform);
     const selected = select();
     assert.equal(selected.source, 'bundled');
-    assert.equal(selected.contract.plugin, product);
+    assert.equal(selected.contract.plugin, 'wsflow');
     assert.equal(selected.contract.plugin_version, contract.plugin_version);
     assert.equal(selected.metadata.binary_sha256, identity.binary_sha256);
     assert.equal(assembled.binary, selected.binary);
@@ -46,13 +46,16 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
     if (platform === 'darwin' && process.platform !== 'win32') assert(fs.statSync(selected.binary).mode & 0o111);
     const plugin = JSON.parse(fs.readFileSync(path.join(out, '.claude-plugin', 'plugin.json'), 'utf8'));
     assert.equal(plugin.version, contract.plugin_version);
+    assert.equal(plugin.name, 'wsflow');
+    assert(plugin.mcpServers.wsflow);
+    assert.equal(fs.existsSync(path.join(source, 'skills/manifest.json')), false, 'skill manifest is synthesized only in staging');
     for (const name of ['bin/ws-mcp-launcher.py', 'config-manifest.json', 'agy-config-manifest.json', 'dashboard-config-manifest.json',
       'claude-agents/effort-low.md', 'rsrc/manifest.json', 'skills/manifest.json']) {
       assert(fs.statSync(path.join(out, name)).isFile(), name);
     }
     // Exercise the packaging copy gate too: no links anywhere, including hooks/bin.
     const copy = copyPackage(out, path.join(base, 'copy'), 'bundled', platform);
-    assert.equal(copy.contract.plugin, product);
+    assert.equal(copy.contract.plugin, 'wsflow');
     assert.throws(() => assemble(options), /EEXIST/);
     assert.deepEqual(fs.readFileSync(selected.binary), bytes, 'existing output was not removed');
 

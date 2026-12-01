@@ -16,7 +16,7 @@ func setupWorkflowManualNoteEnv(t *testing.T) {
 	useLeadProfile(t)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 }
 
 // TestWorkflowManualCarriesNotesBlockOnFreshAndContinuePositionedAfterSessionState

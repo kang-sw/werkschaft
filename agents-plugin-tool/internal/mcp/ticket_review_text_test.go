@@ -92,7 +92,7 @@ func TestTicketKnobOverridePoints(t *testing.T) {
 	}
 	for point, name := range points {
 		t.Run(point, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin", "rsrc", name, name+".md"))
+			data, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", name, name+".md"))
 			if err != nil {
 				t.Fatal(err)
 			}

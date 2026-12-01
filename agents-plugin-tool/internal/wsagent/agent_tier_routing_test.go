@@ -332,7 +332,7 @@ func TestRoleTierAgainstThePreFeatureResolver(t *testing.T) {
 // ws package declares in its playbook frontmatter.
 func shippedRoutingHarness(t *testing.T) (*harness, []wsrsrc.PlaybookTierRole) {
 	t.Helper()
-	declared, err := wsrsrc.TierRoles(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin", "rsrc")))
+	declared, err := wsrsrc.TierRoles(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")))
 	if err != nil || len(declared) == 0 {
 		t.Fatalf("shipped tier roles = %v, %v", declared, err)
 	}

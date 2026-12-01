@@ -16,7 +16,7 @@ import (
 func profileServer(t *testing.T) (server *Server, root, key string) {
 	t.Helper()
 	useLeadProfile(t)
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	root = t.TempDir()
 	mustWrite(t, root, "README.md", "# Test\n")
 	initGit(t, root)

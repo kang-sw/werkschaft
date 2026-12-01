@@ -129,7 +129,7 @@ func TestLoadDeclaredConfigRejectsInvalidManifests(t *testing.T) {
 func manifestServer(t *testing.T, extraManifests ...string) (server *Server, root, key string) {
 	t.Helper()
 	useLeadProfile(t)
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	root = t.TempDir()
 	mustWrite(t, root, "README.md", "# Test\n")
 	initGit(t, root)
@@ -312,7 +312,7 @@ func TestConfigListReportsRejectedManifest(t *testing.T) {
 }
 
 func TestClaudeCatalogWithoutAgyManifestGatesNewKey(t *testing.T) {
-	server, _, key := manifestServer(t, claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin", "dashboard-config-manifest.json"))
+	server, _, key := manifestServer(t, claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"))
 	server.observeHarness("hello", "claude")
 	catalog := parseTuningCatalogResponse(t, keyedCall(t, server, 930405, key, "config.list", map[string]any{"format": "json"}))
 	if knob := findTuningKnob(catalog, "agy.model_wait_timeout_seconds"); knob != nil {
@@ -330,7 +330,7 @@ func TestClaudeHelloAgyModelWaitProjectTune(t *testing.T) {
 	paths := []string{
 		claudeManifestPath,
 		agyManifestPath,
-		filepath.Join("..", "..", "..", "agents-plugin", "dashboard-config-manifest.json"),
+		filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"),
 	}
 	server := NewServerWithOptions(ServerOptions{
 		Root: root, Version: "test", Harness: "claude",
@@ -339,7 +339,7 @@ func TestClaudeHelloAgyModelWaitProjectTune(t *testing.T) {
 			"PATH":             os.Getenv("PATH"),
 			"WS_CACHE_HOME":    filepath.Join(t.TempDir(), "cache"),
 			"WS_CONFIG_HOME":   filepath.Join(t.TempDir(), "config"),
-			"WS_RSRC_ROOT":     filepath.Join("..", "..", "..", "agents-plugin", "rsrc"),
+			"WS_RSRC_ROOT":     filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"),
 		}),
 	})
 	t.Cleanup(server.Close)
@@ -350,7 +350,7 @@ func TestClaudeHelloAgyModelWaitProjectTune(t *testing.T) {
 	if knob.Writer.Tool != "config.tune" || knob.Writer.FixedArguments["key"] != setting {
 		t.Fatalf("agy catalog writer = %+v", knob.Writer)
 	}
-	if got := configGetJSON(t, server, 930412, map[string]any{"session_key": key, "key": setting}); got.Value != float64(120) || got.Scope != "builtin" {
+	if got := configGetJSON(t, server, 930412, map[string]any{"session_key": key, "key": setting}); got.Value != float64(0) || got.Scope != "builtin" {
 		t.Fatalf("agy config.get before tune = %+v", got)
 	}
 	if resp := keyedCall(t, server, 930413, key, "config.tune", map[string]any{"key": setting, "value": "45", "scope": "project"}); toolIsError(t, resp) {
@@ -361,7 +361,7 @@ func TestClaudeHelloAgyModelWaitProjectTune(t *testing.T) {
 	}
 }
 
-func TestAgyManifestExposureAndValidationBothPackages(t *testing.T) {
+func TestAgyManifestExposureAndValidationCallerPolicies(t *testing.T) {
 	useLeadProfile(t)
 	cases := []struct {
 		name           string
@@ -369,7 +369,7 @@ func TestAgyManifestExposureAndValidationBothPackages(t *testing.T) {
 		wantTimeoutDef float64
 		wantRetriesDef float64
 	}{
-		{name: "ws", pluginDir: filepath.Join("..", "..", "..", "agents-plugin"), wantTimeoutDef: 120, wantRetriesDef: 3},
+		{name: "ws", pluginDir: filepath.Join("..", "..", "..", "agents-plugin-wsflow"), wantTimeoutDef: 0, wantRetriesDef: 3},
 		{name: "wsflow", pluginDir: filepath.Join("..", "..", "..", "agents-plugin-wsflow"), wantTimeoutDef: 0, wantRetriesDef: 3},
 	}
 	for _, tc := range cases {
@@ -525,7 +525,7 @@ func TestConfigGetTypesAndFallbacks(t *testing.T) {
 // manifest would only log at startup and silently leave every adapter knob
 // untunable.
 func TestShippedAdapterManifestsLoad(t *testing.T) {
-	for _, path := range []string{claudeManifestPath, wsflowClaudeManifestPath, agyManifestPath, wsflowAgyManifestPath} {
+	for _, path := range []string{claudeManifestPath, agyManifestPath} {
 		declared := loadDeclaredConfig(path)
 		if len(declared.rejected) != 0 {
 			t.Fatalf("shipped manifest rejected: %v", declared.rejected)
@@ -537,12 +537,8 @@ func TestShippedAdapterManifestsLoad(t *testing.T) {
 }
 
 var (
-	claudeManifestPath = filepath.Join("..", "..", "..", "agents-plugin", "config-manifest.json")
-	// wsflowClaudeManifestPath is the wsflow package's own Claude manifest:
-	// the same keys as claudeManifestPath, differing only in each default.
-	wsflowClaudeManifestPath = filepath.Join("..", "..", "..", "agents-plugin-wsflow", "config-manifest.json")
-	agyManifestPath          = filepath.Join("..", "..", "..", "agents-plugin", "agy-config-manifest.json")
-	wsflowAgyManifestPath    = filepath.Join("..", "..", "..", "agents-plugin-wsflow", "agy-config-manifest.json")
+	claudeManifestPath = filepath.Join("..", "..", "..", "agents-plugin-wsflow", "config-manifest.json")
+	agyManifestPath    = filepath.Join("..", "..", "..", "agents-plugin-wsflow", "agy-config-manifest.json")
 )
 
 // The compaction-threshold grammar corpus: the Pi adapter-config test runs it
@@ -615,7 +611,7 @@ func TestShippedClaudeCaptionStyleMatchesMod(t *testing.T) {
 	if !ok || style.Type != declaredTypeString {
 		t.Fatalf("%s = %+v, want a string key", name, style)
 	}
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin", "hooks", "claude-mod", "captions.tsx"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "hooks", "claude-mod", "captions.tsx"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +637,7 @@ func TestConfigGetReadsClaudeCaptionKeys(t *testing.T) {
 		{"claude.display_summary_enabled", false},
 		{"claude.display_summary_model", "haiku"},
 		{"claude.display_summary_context_tokens", float64(200000)},
-		{"claude.status_band_enabled", true},
+		{"claude.status_band_enabled", false},
 	} {
 		if got := configGetJSON(t, server, 930800+i, map[string]any{"key": want.name}); got.Value != want.value || got.Scope != "builtin" {
 			t.Fatalf("unset %s = %+v, want %v", want.name, got, want.value)
@@ -657,14 +653,14 @@ func TestConfigGetReadsClaudeCaptionKeys(t *testing.T) {
 		t.Fatalf("tuned claude.display_summary_enabled without a session key = %+v", got)
 	}
 	// The status band reads its switch with the held key, so a session-scope
-	// tune turns it off for that session alone.
-	if resp := keyedCall(t, server, 930813, key, "config.tune", map[string]any{"key": "claude.status_band_enabled", "value": "false", "scope": "session"}); toolIsError(t, resp) {
-		t.Fatalf("config.tune(status_band_enabled=false, session) = %s", resp)
+	// tune turns it on for that session alone.
+	if resp := keyedCall(t, server, 930813, key, "config.tune", map[string]any{"key": "claude.status_band_enabled", "value": "true", "scope": "session"}); toolIsError(t, resp) {
+		t.Fatalf("config.tune(status_band_enabled=true, session) = %s", resp)
 	}
-	if got := configGetJSON(t, server, 930814, map[string]any{"key": "claude.status_band_enabled", "session_key": key}); got.Value != false || got.Scope != "session" {
+	if got := configGetJSON(t, server, 930814, map[string]any{"key": "claude.status_band_enabled", "session_key": key}); got.Value != true || got.Scope != "session" {
 		t.Fatalf("session-tuned claude.status_band_enabled with the session key = %+v", got)
 	}
-	if got := configGetJSON(t, server, 930815, map[string]any{"key": "claude.status_band_enabled"}); got.Value != true || got.Scope != "builtin" {
+	if got := configGetJSON(t, server, 930815, map[string]any{"key": "claude.status_band_enabled"}); got.Value != false || got.Scope != "builtin" {
 		t.Fatalf("session-tuned claude.status_band_enabled without a session key = %+v", got)
 	}
 }

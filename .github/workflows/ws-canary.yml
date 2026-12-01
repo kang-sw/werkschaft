@@ -195,20 +195,17 @@ jobs:
 
       - name: Validate plugin release contract
         run: |
-          plugin_version=$(jq -r '.plugin_version' ../agents-plugin/runtime.json)
-          release_tag=$(jq -r '.release_tag' ../agents-plugin/runtime.json)
+          plugin_version=$(jq -r '.plugin_version' ../agents-plugin-wsflow/runtime.json)
+          release_tag=$(jq -r '.release_tag' ../agents-plugin-wsflow/runtime.json)
           test "$release_tag" = "v$plugin_version"
-          wsflow_version=$(jq -r '.plugin_version' ../agents-plugin-wsflow/runtime.json)
-          wsflow_tag=$(jq -r '.release_tag' ../agents-plugin-wsflow/runtime.json)
-          test "$wsflow_version" = "$plugin_version"
-          test "$wsflow_tag" = "$release_tag"
-          jq . ../agents-plugin/.codex-plugin/plugin.json >/dev/null
-          jq . ../agents-plugin/.mcp.json >/dev/null
-          jq . ../agents-plugin/runtime.json >/dev/null
+          jq . ../agents-plugin-wsflow/.codex-plugin/plugin.json >/dev/null
+          jq . ../agents-plugin-wsflow/.claude-plugin/plugin.json >/dev/null
+          jq . ../agents-plugin-wsflow/.mcp.json >/dev/null
+          jq . ../agents-plugin-wsflow/runtime.json >/dev/null
           jq . ../.agents/plugins/marketplace.json >/dev/null
           jq . ../.claude-plugin/marketplace.json >/dev/null
-          test "$(jq -r '.plugins[].name' ../.agents/plugins/marketplace.json | sort | tr '\n' ' ')" = "ws wsflow "
-          test "$(jq -r '.plugins[].name' ../.claude-plugin/marketplace.json | sort | tr '\n' ' ')" = "ws wsflow "
+          test "$(jq -r '.plugins[].name' ../.agents/plugins/marketplace.json | sort | tr '\n' ' ')" = "wsflow "
+          test "$(jq -r '.plugins[].name' ../.claude-plugin/marketplace.json | sort | tr '\n' ' ')" = "wsflow "
 
       - name: Generate embedded workflow packages
         run: python3 scripts/generate-package-assets.py

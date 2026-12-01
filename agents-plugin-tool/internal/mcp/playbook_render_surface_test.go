@@ -446,9 +446,9 @@ func TestWorkflowPreferenceWritersRequireLeadSessionKey(t *testing.T) {
 }
 
 // shippedRsrcRootForTest is the real shipped rsrc tree
-// (internal/mcp → repo root → agents-plugin/rsrc).
+// (internal/mcp → repo root → agents-plugin-wsflow/rsrc).
 func shippedRsrcRootForTest() string {
-	return filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	return filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 }
 
 // TestRenderGoldenShippedDelegateChildKey exercises the render-minted child-key

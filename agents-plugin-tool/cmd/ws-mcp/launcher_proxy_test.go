@@ -26,7 +26,7 @@ import (
 // `tools/list`, and a tool call through it; `mailbox wait` through the
 // launcher must answer as the direct CLI does. (The server sends no
 // server-initiated notification of its own, so pass-through of one is
-// covered by the launcher's fake-daemon tests in agents-plugin/tests.)
+// covered by the launcher's fake-daemon tests in agents-plugin-wsflow/tests.)
 
 func launcherTestPlugin(t *testing.T, bin string) (launcher string, env []string, cache, cwd string) {
 	t.Helper()
@@ -44,7 +44,7 @@ func launcherTestPlugin(t *testing.T, bin string) (launcher string, env []string
 		t.Fatal(err)
 	}
 
-	repo := filepath.Join("..", "..", "..", "agents-plugin")
+	repo := filepath.Join("..", "..", "..", "agents-plugin-wsflow")
 	raw, err := os.ReadFile(filepath.Join(repo, "runtime.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +54,15 @@ func launcherTestPlugin(t *testing.T, bin string) (launcher string, env []string
 		t.Fatal(err)
 	}
 	// The launcher accepts the runtime only at the contract's exact version;
-	// this contract stands for the built binary.
+	// this contract stands for the built binary and a pinned full-policy caller.
+	// The retained source contract describes standalone agentless wsflow;
+	// its exact inventory is checked separately in main_test.go.
 	contract["plugin_version"] = version
+	legacyTools := map[string]string{}
+	for _, name := range mcp.LeadToolNamesFromEnv([]string{}) {
+		legacyTools[name] = ">=" + version
+	}
+	contract["tools"] = legacyTools
 	plugin := t.TempDir()
 	contractJSON, _ := json.MarshalIndent(contract, "", "  ")
 	if err := os.WriteFile(filepath.Join(plugin, "runtime.json"), contractJSON, 0o644); err != nil {

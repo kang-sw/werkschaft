@@ -267,7 +267,7 @@ func TestServeAnswersToolsWithoutADaemon(t *testing.T) {
 	}
 
 	bin := buildDashboardTestBin(t, "")
-	claudeManifest, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin", "config-manifest.json"))
+	claudeManifest, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "config-manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

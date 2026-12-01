@@ -150,7 +150,7 @@ func TestDefaultRootPreservesDotWithoutProjectEnv(t *testing.T) {
 	}
 }
 
-func TestRuntimeCapabilitiesCommandReportsLauncherContractSurface(t *testing.T) {
+func TestRuntimeCapabilitiesCommandReportsLegacyCallerSurface(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -167,6 +167,9 @@ func TestRuntimeCapabilitiesCommandReportsLauncherContractSurface(t *testing.T) 
 		"WS_CONFIG_HOME="+t.TempDir(),
 		"WS_MCP_TOOL_PROFILE=leaf",
 		"WS_MCP_ALLOWED_TOOLS=project_tree",
+		"WS_MCP_NO_AGENT=",
+		"WS_MCP_NAMESPACE=ws",
+		"WS_MCP_SETUP_TOOL=",
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -192,10 +195,24 @@ func TestRuntimeCapabilitiesCommandReportsLauncherContractSurface(t *testing.T) 
 	if got.MCPProtocol != contract.MCPProtocol {
 		t.Fatalf("mcp_protocol = %q, want %q", got.MCPProtocol, contract.MCPProtocol)
 	}
-	wantTools := sortedMapKeys(contract.Tools)
+	// A pinned ws launcher keeps its full caller policy even though the only
+	// packaged runtime.json now describes the agentless wsflow launcher.
+	wantTools := mcp.LeadToolNamesFromEnv([]string{})
 	slices.Sort(got.Tools)
 	if !slices.Equal(got.Tools, wantTools) {
-		t.Fatalf("tools = %v, want full lead runtime contract tools %v", got.Tools, wantTools)
+		t.Fatalf("tools = %v, want full caller policy tools %v", got.Tools, wantTools)
+	}
+	for _, name := range []string{"agent.spawn", "memo.add"} {
+		if !slices.Contains(got.Tools, name) {
+			t.Fatalf("legacy caller missing %s in %v", name, got.Tools)
+		}
+	}
+	// Exec remains callable by legacy callers, but its established discovery
+	// policy only lists it on a cutover connection, never runtime capabilities.
+	for _, name := range []string{"exec.spawn", "exec.shell"} {
+		if slices.Contains(got.Tools, name) {
+			t.Fatalf("runtime capabilities listed connection-only tool %s", name)
+		}
 	}
 	wantCommands := sortedMapKeys(contract.Commands)
 	slices.Sort(got.Commands)
@@ -249,7 +266,7 @@ func TestRuntimeCapabilitiesCommandReportsNoAgentSurface(t *testing.T) {
 }
 
 // TestRuntimeCapabilitiesCommandReportsWsflowContractSurface is the agentless
-// analogue of the full-surface contract test above: it asserts the live wsflow
+// counterpart of the legacy caller policy test above: it asserts the live wsflow
 // no-agent tool/command set equals agents-plugin-wsflow/runtime.json exactly.
 // The wsflow launcher checks this manifest with runtime_capabilities.match
 // "exact", so without this test the hand-maintained wsflow manifest can drift
@@ -874,7 +891,7 @@ type runtimeContractTest struct {
 
 func readRuntimeContractTest(t *testing.T) runtimeContractTest {
 	t.Helper()
-	return readRuntimeContractAtTest(t, filepath.Join("..", "..", "..", "agents-plugin", "runtime.json"))
+	return readRuntimeContractAtTest(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "runtime.json"))
 }
 
 func readRuntimeContractAtTest(t *testing.T, path string) runtimeContractTest {
@@ -1031,6 +1048,9 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 			text := string(out)
 			if !strings.Contains(text, toolsMappingRule) {
 				t.Fatalf("tools output missing mapping rule: %q", text)
+			}
+			if !strings.Contains(text, "wsflow/x.y(a: b) -> wsflow-cli call x.y") {
+				t.Fatalf("tools output missing canonical wsflow mapping: %q", text)
 			}
 			if strings.Contains(text, "inputSchema") {
 				t.Fatalf("bare tools output leaked inputSchema: %q", text)

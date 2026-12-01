@@ -9,7 +9,7 @@ import (
 
 // Namespace substitution exercises hash-verified plugin-root loading.
 func TestWhiteboardSelectionGuidance(t *testing.T) {
-	for _, pkg := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, pkg := range []string{"agents-plugin-wsflow"} {
 		t.Run(pkg, func(t *testing.T) {
 			root, err := filepath.Abs(filepath.Join("..", "..", "..", pkg, "rsrc"))
 			if err != nil {

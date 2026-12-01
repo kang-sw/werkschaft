@@ -1,6 +1,6 @@
 # Ship: ws
 
-Ships the `ws` / `wsflow` plugin packages as a cut-point release: a
+Ships the `wsflow` plugin package as a cut-point release: a
 `release/<version>` branch cut at the review frontier head carries the version
 bump, `main` fast-forwards to it, and a `v<version>` tag on it triggers the
 `ws-mcp release` GitHub Actions workflow (`.github/workflows/ws-mcp-release.yml`)
@@ -27,7 +27,7 @@ the minor. A version counts as claimed once its `v<version>` tag exists on
 origin. Read the version on the release branch after the Cut and Merge
 release target steps, so a
 merged `main` brings in the previous release's version: read
-`agents-plugin/runtime.json` `.plugin_version` and run
+`agents-plugin-wsflow/runtime.json` `.plugin_version` and run
 `git ls-remote --tags origin v<current>`:
 
 - Non-empty (the previous ship tagged it): choose the version required for
@@ -41,7 +41,7 @@ merged `main` brings in the previous release's version: read
 
 Ordinary merges into `develop` do not bump the version. The tag is `.release_tag`
 (`v<plugin_version>`). Ship refuses if `.release_tag != "v" + .plugin_version`
-for either `agents-plugin/runtime.json` or `agents-plugin-wsflow/runtime.json`
+for `agents-plugin-wsflow/runtime.json`
 (the workflow enforces the same contract).
 
 ## Release Branch
@@ -181,11 +181,11 @@ fetched state.
   before Publish (the `ws-mcp CI` gate still verifies the full Ubuntu + Windows
   matrix on `<release-head>`).
 - Release contract on the release branch head: for
-  `agents-plugin/runtime.json` and `agents-plugin-wsflow/runtime.json`, assert
+  `agents-plugin-wsflow/runtime.json`, assert
   `.release_tag == "v" + .plugin_version`.
 - Marketplace sanity on the release branch head: `.plugins[].name` in both
   `.agents/plugins/marketplace.json` and `.claude-plugin/marketplace.json` is
-  exactly `ws wsflow`.
+  exactly `wsflow`.
 - Record `git rev-parse HEAD` in the release worktree as `<release-head>`. The
   CI gate, the main promotion, and the tag in Publish all target this exact
   SHA. `develop` moving afterwards changes nothing that ships, so there is no
@@ -245,7 +245,7 @@ acceptance procedures.
 
 ## Tag
 
-Format: `v<version>` (e.g. `v0.42.1`), read from `agents-plugin/runtime.json`
+Format: `v<version>` (e.g. `v0.42.1`), read from `agents-plugin-wsflow/runtime.json`
 `.release_tag`. Placed on `<release-head>` after Publish's CI gate passes and
 main is promoted to it. Push: yes (covered by Publish's single final-gate
 approval).
@@ -351,7 +351,7 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
     artifacts without creating a GitHub Release or mutating `develop`/`main`.
   - Skips `ws-mcp-ci.yml` and review-watermark gates by default (pass
     `-f run_ci=true` and optionally `-f long_tests=true` to include CI).
-  - Uses `<current-core>-canary.0` from `agents-plugin/runtime.json` without
+  - Uses `<current-core>-canary.0` from `agents-plugin-wsflow/runtime.json` without
     bumping versions.
   - **Signing posture:** defaults to `signing=eval` (`WERKSCHAFT_EVALUATION=1`,
     signed with `WERKSCHAFT_EVAL_UPDATER_*` keys so the artifact is installable
@@ -371,7 +371,7 @@ merge, zero ephemeral `release/canary-*` branch, zero manual tag push):
     (with optional `-f long_tests=true`) and requires it to pass before
     building.
   - Automatically derives the **next patch core** `X.Y.(Z+1)` from
-    `agents-plugin/runtime.json` (strictly patch-only — **do not publish a
+    `agents-plugin-wsflow/runtime.json` (strictly patch-only — **do not publish a
     minor-core canary** unless a separately approved T3 flow is defined, because
     a higher minor would raise the shared daemon floor, break older plugin
     sessions, and `Back to stable` would not restore that daemon), verifies

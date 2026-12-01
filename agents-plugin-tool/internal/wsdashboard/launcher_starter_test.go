@@ -23,7 +23,7 @@ func TestLauncherStarterSingleFlight(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 unavailable")
 	}
-	script, err := filepath.Abs("../../../agents-plugin/tests/test_ws_mcp_launcher_start.py")
+	script, err := filepath.Abs("../../../agents-plugin-wsflow/tests/test_ws_mcp_launcher_start.py")
 	if err != nil {
 		t.Fatal(err)
 	}

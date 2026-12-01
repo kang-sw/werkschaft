@@ -15,10 +15,9 @@ func TestBatchPromotionRenderedContract(t *testing.T) {
 			useLeadProfile(t)
 			t.Setenv(envNamespace, namespace)
 			t.Setenv(envNoAgent, "0")
-			pkg := "agents-plugin"
+			pkg := "agents-plugin-wsflow"
 			if namespace == "wsflow" {
 				t.Setenv(envNoAgent, "1")
-				pkg = "agents-plugin-wsflow"
 			}
 			root := filepath.Join("..", "..", "..", pkg, "rsrc")
 			useResourceFixture(t, root)

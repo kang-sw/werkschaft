@@ -9,7 +9,7 @@ import (
 
 func TestGitMergePlanParallelManualRender(t *testing.T) {
 	for _, tc := range []struct{ namespace, pkg string }{
-		{"ws", "agents-plugin"},
+		{"ws", "agents-plugin-wsflow"},
 		{"wsflow", "agents-plugin-wsflow"},
 	} {
 		t.Run(tc.namespace, func(t *testing.T) {
