@@ -302,8 +302,10 @@ func dashboardCompanionConfig(catalog *wsconfigservice.Catalog, opts wsconfig.Op
 	return wsdashboard.CompanionConfig{
 		Level: level, Enabled: level != wsdashboard.CompanionLevelOff, Director: text(wsdashboard.CompanionDirectorKey),
 		Pack: text(wsdashboard.CompanionPackKey), Preset: text(wsdashboard.CompanionPresetKey),
-		StageScene: text(wsdashboard.CompanionStageSceneKey),
-		Outfit:     text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),
+		StageScene:        text(wsdashboard.CompanionStageSceneKey),
+		StageSceneTod:     text(wsdashboard.CompanionStageSceneTodKey),
+		StageSceneQuality: text(wsdashboard.CompanionStageSceneQualityKey),
+		Outfit:            text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),
 		Attachments: text(wsdashboard.CompanionAttachmentsKey), Palette: text(wsdashboard.CompanionPaletteKey),
 		AgentCooldownSeconds: number(wsdashboard.CompanionAgentCooldownKey),
 		AgentHourlyCap:       number(wsdashboard.CompanionAgentHourlyCapKey),
