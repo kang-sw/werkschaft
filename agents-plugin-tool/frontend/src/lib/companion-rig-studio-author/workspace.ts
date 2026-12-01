@@ -8,7 +8,7 @@ import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
 import { serializeStudioContext } from "./context.ts";
 import type { StudioTweak } from "./context.ts";
-import { renderStudioInspector, studioButton, studioNode } from "./inspector.ts";
+import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
 import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 
@@ -221,7 +221,12 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   async function applyEvent(data: Record<string, unknown>, invalid = false) {
     const key = String(data.key || "");
     const errorKey = key || String(data.path || "clips-v2/");
-    if (!key) { if (invalid) { errors.set(errorKey, String(data.error || "Clip validation failed")); showError(errorKey + ": " + errors.get(errorKey)); } return; }
+    if (!key) {
+      if (invalid) { errors.set(errorKey, String(data.error || "Clip validation failed")); showError(errorKey + ": " + errors.get(errorKey)); }
+      // A keyless pack.json event is an agent catalog edit: pull it in.
+      else if (data.path === "pack.json") await reconcile();
+      return;
+    }
     const gen = packGeneration, id = state.packInfo!.id;
     if (gesture) await new Promise<void>(resolve => gestureWaiters.push(resolve));
     if (gen !== packGeneration || state.packInfo?.id !== id) return;
@@ -273,6 +278,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (!valid()) return;
     state.manifest = manifest;
     const v2 = manifest.clips_v2 as { actions?: { key: string }[] } | undefined;
+    let metadata = false;
     for (const entry of v2?.actions ?? []) {
       if (!valid()) return;
       if (state.items.get(entry.key)?.dirty) continue;
@@ -281,13 +287,20 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (state.items.get(entry.key)?.dirty) continue;
       const unloaded = state.items.get(entry.key);
       if (unloaded && !unloaded.clip) { unloaded.clip = asset.document; unloaded.v2Asset = asset; history.recordSavedItem(unloaded); continue; }
-      if (JSON.stringify(state.items.get(entry.key)?.clip) !== JSON.stringify(asset.document)) {
+      const changed = JSON.stringify(state.items.get(entry.key)?.clip) !== JSON.stringify(asset.document);
+      if (changed) {
         await applyEvent({ key: entry.key, clip: asset.document, source: "reconnect" });
         if (!valid()) return;
-        const item = state.items.get(entry.key);
-        if (item) { item.rawEntry = entry; item.description = String((entry as Record<string, unknown>).description || ""); item.expose_to_agent = !!(entry as Record<string, unknown>).expose; history.recordSavedItem(item); }
+      }
+      // Adopt catalog metadata even for unchanged bytes; a later save of a
+      // stale entry would otherwise revert the agent's description or expose.
+      const item = state.items.get(entry.key);
+      if (item && !item.dirty && (changed || JSON.stringify(item.rawEntry) !== JSON.stringify(entry))) {
+        item.rawEntry = entry; item.description = String((entry as Record<string, unknown>).description || ""); item.expose_to_agent = !!(entry as Record<string, unknown>).expose; history.recordSavedItem(item);
+        metadata = true;
       }
     }
+    if (metadata) refresh();
   }
   async function pack() {
     const gen = ++packGeneration; events?.close(); events = undefined;
@@ -295,7 +308,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
     for (const item of state.items.values()) item.readOnly = !editable();
     byId("studioForkBanner").hidden = editable();
-    frame.removeAttribute("src"); status.textContent = editable() ? "Connecting…" : "Fork to start co-authoring";
+    frame.removeAttribute("src"); status.textContent = studioText(editable() ? "js.companion.rig_studio.author.status_connecting" : "js.companion.rig_studio.author.status_fork");
     library.replaceChildren();
     for (const group of ["motion", "pose", "hand", "fx"]) {
       const details = studioNode("details", "rsa-library-group"); details.open = group === "motion";
@@ -319,7 +332,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     try {
       const data = await jsonRequest("/api/companion/studio/session", { pack_id: id });
       if (gen !== packGeneration) return;
-      frame.src = String(data.frame_url); status.textContent = "Studio Agent · Ready";
+      frame.src = String(data.frame_url); status.textContent = studioText("js.companion.rig_studio.author.status_ready");
     } catch (error) { if (gen === packGeneration) { status.textContent = message(error); showError(error); } }
   }
   async function previewStd(ref: string) {
@@ -351,7 +364,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       };
       void flush().then(async () => { clearTimeout(contextTimer); contextTimer = 0; await context(); }).then(() => reply(true), error => { showError(error); reply(false, message(error)); });
     } else if (data.wsCompanionCompact === "save-error") showError(data.error);
-    else if (data.wsCompanionCompact === "studio-state") status.textContent = data.busy ? "Studio Agent · Editing…" : "Studio Agent · Ready";
+    else if (data.wsCompanionCompact === "studio-state") status.textContent = studioText(data.busy ? "js.companion.rig_studio.author.status_editing" : "js.companion.rig_studio.author.status_ready");
   });
   byId("studioChatCollapse").addEventListener("click", () => byId("studioApp").classList.toggle("rsa-chat-collapsed"));
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-layout]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightLayout = button.dataset.studioLayout; });

@@ -19,6 +19,27 @@ class Element {
   find(cls: string): Element | undefined { return this.className === cls ? this : this.children.map(node => node.find(cls)).find(Boolean); }
 }
 
+test("inspector labels route through the page i18n table instead of hardcoded English", () => {
+  Object.assign(globalThis, { document: { createElement: () => new Element() },
+    window: { wsT: (key: string, ...args: (string | number)[]) => "T:" + key + (args.length ? "|" + args.join(",") : "") } });
+  try {
+    const doc: ClipV2Document = { schema: "ws-companion-clip/v2", key: "test", steps: [["ik", "hand_l", [0, 1, 0], { pole: [0, 0, 1] }]] };
+    const root = new Element();
+    renderStudioInspector(root as unknown as HTMLElement, doc, groupTimeline(doc)[0], false, doc, "", false, {
+      begin() {}, end() {}, number() {}, async source() {}, cue() {}, metadata() {}, error(error) { throw error; }
+    });
+    const texts: string[] = [];
+    const walk = (node: Element) => { if (node.textContent) texts.push(node.textContent); node.children.forEach(walk); };
+    walk(root);
+    for (const key of ["rows_chips", "pole", "json_source", "validate_apply", "metadata"]) {
+      assert.ok(texts.includes("T:js.companion.rig_studio.author." + key), key);
+    }
+    assert.ok(texts.includes("T:js.companion.rig_studio.author.cue_at|0.00,T:js.companion.rig_studio.author.cues"));
+    assert.ok(texts.includes("T:js.companion.rig_studio.author.expose "));
+    assert.equal(texts.some(text => /Validate|Rows \/ Chips|JSON Source|Action metadata|Expose to agent/.test(text)), false);
+  } finally { delete (globalThis as { window?: unknown }).window; }
+});
+
 test("numeric inline DOM editor cancels blank/nonfinite/Escape without starting a gesture; explicit zero commits", () => {
   Object.assign(globalThis, { document: { createElement: () => new Element() } });
   let doc: ClipV2Document = { schema: "ws-companion-clip/v2", key: "test", steps: [["expr", "happy", .5]] };

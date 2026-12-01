@@ -111,6 +111,10 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 				continue
 			}
 			pack = d.companionPacks.active.Load().byID[id]
+			if pack == nil {
+				companionWriteError(w, 409, "pack disappeared during unpack")
+				return
+			}
 		}
 		plan, err := planCompanionClipV2Put(key, companionStudioPutBody(data, companionStudioEntry(key, data)))
 		if err == nil {
@@ -150,7 +154,12 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 		result.Unpacked = append(result.Unpacked, key)
 		d.companionStudioSaved(id, key, "unpack")
 	}
+	// A concurrent uninstall can land after the last per-ref check.
 	pack = d.companionPacks.active.Load().byID[id]
+	if pack == nil {
+		companionWriteError(w, 409, "pack disappeared during unpack")
+		return
+	}
 	result.Pack = pack.info
 	obj, err := companionManifestObject(pack)
 	if err == nil {

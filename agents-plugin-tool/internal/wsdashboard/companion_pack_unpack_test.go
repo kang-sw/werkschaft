@@ -169,6 +169,32 @@ func TestCompanionStudioUnpackOverwriteCollisionsAndCap(t *testing.T) {
 	}
 }
 
+func TestCompanionStudioUnpackConcurrentUninstall(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	f.pack(t, companionClipTestPack)
+	// Uninstall lands inside the last ref's transaction, which then fails, so
+	// only the final summary load can observe the missing pack.
+	f.d.companionPacks.fault = func(op, name string) error {
+		if op != "rename" {
+			return nil
+		}
+		s := f.d.companionPacks.active.Load()
+		next := &companionSnapshot{byID: map[string]*companionPack{}}
+		for id, pack := range s.byID {
+			if id != companionClipTestPack {
+				next.byID[id] = pack
+			}
+		}
+		f.d.companionPacks.active.Store(next)
+		return os.ErrPermission
+	}
+	w := f.author("POST", companionPacksRoute+"/studio/clips-v2/unpack", "", []byte(`{"refs":["std:motion/nod"]}`))
+	f.d.companionPacks.fault = nil
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "disappeared") {
+		t.Fatalf("concurrent uninstall: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestCompanionStudioUnpackRequestAndDerivedMetadata(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	for _, body := range []string{`{}`, `{"refs":["std:motion/nope"]}`, `{"refs":["../x"]}`, `{"all":true,"refs":["std:motion/nod"]}`} {

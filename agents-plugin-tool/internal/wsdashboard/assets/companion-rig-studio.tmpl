@@ -55,15 +55,15 @@
   </section>
 
   <div class="rs-banner" id="studioForkBanner" hidden>
-    <span>Read-only pack · Fork a local copy to co-author clips.</span>
-    <button type="button" class="rs-tbtn primary" id="studioFork">Fork to Local Pack</button>
+    <span>{{t "js.companion.rig_studio.author.fork_banner"}}</span>
+    <button type="button" class="rs-tbtn primary" id="studioFork">{{t "js.companion.rig_studio.author.fork"}}</button>
   </div>
   <main class="rs-work" id="studioWork">
     <aside class="rs-card rs-rail">
       <div class="rs-rail-scroll" id="railScroll"></div>
-      <div class="rsa-library-head"><b>Built-in std:</b><button type="button" class="rs-tbtn" id="studioUnpackAll">Unpack All</button></div>
+      <div class="rsa-library-head"><b>{{t "js.companion.rig_studio.author.std_library"}}</b><button type="button" class="rs-tbtn" id="studioUnpackAll">{{t "js.companion.rig_studio.author.unpack_all"}}</button></div>
       <div class="rsa-library" id="studioLibrary"></div>
-      <button type="button" class="rs-tbtn" id="studioUnpack" hidden>Unpack to clips-v2/</button>
+      <button type="button" class="rs-tbtn" id="studioUnpack" hidden>{{t "js.companion.rig_studio.author.unpack"}}</button>
       <div class="rs-rail-foot">
         <span id="railFootL"></span>
         <span class="rs-mono" id="railFootR"></span>
@@ -149,9 +149,9 @@
     </section>
 
     <section class="rsa-right-dock">
-      <nav class="rsa-dock-controls" aria-label="Right pane layout">
-        <button type="button" data-studio-layout="split">Split</button><button type="button" data-studio-layout="tabs">Tabs</button>
-        <button type="button" data-studio-tab="inspector">Inspector</button><button type="button" data-studio-tab="chat">Chat</button>
+      <nav class="rsa-dock-controls" aria-label="{{t "js.companion.rig_studio.author.dock_layout"}}">
+        <button type="button" data-studio-layout="split">{{t "js.companion.rig_studio.author.layout_split"}}</button><button type="button" data-studio-layout="tabs">{{t "js.companion.rig_studio.author.layout_tabs"}}</button>
+        <button type="button" data-studio-tab="inspector">{{t "js.companion.rig_studio.author.tab_inspector"}}</button><button type="button" data-studio-tab="chat">{{t "js.companion.rig_studio.author.tab_chat"}}</button>
       </nav>
     <aside class="rs-card rs-insp">
       <div class="rs-tabs" role="tablist">
@@ -163,11 +163,11 @@
       <button type="button" class="rs-expo-strip" id="expoStrip"></button>
     </aside>
     <aside class="rs-card rsa-chat-pane">
-      <div class="rsa-chat-resize" id="studioChatResize" role="separator" aria-label="Resize chat"></div>
-      <header class="rsa-chat-head"><b>Studio Agent</b><button type="button" class="rs-tbtn" id="studioChatCollapse" aria-label="Collapse chat">⇥</button></header>
-      <span class="rsa-agent-status" id="studioAgentStatus">Connecting…</span>
-      <details class="rsa-ambient"><summary>Live context</summary><div id="studioAmbient">No clip selected</div></details>
-      <iframe id="studioChat" title="Studio Agent Chat" class="rsa-chat-frame"></iframe>
+      <div class="rsa-chat-resize" id="studioChatResize" role="separator" aria-label="{{t "js.companion.rig_studio.author.chat_resize"}}"></div>
+      <header class="rsa-chat-head"><b>{{t "js.companion.rig_studio.author.agent"}}</b><button type="button" class="rs-tbtn" id="studioChatCollapse" aria-label="{{t "js.companion.rig_studio.author.chat_collapse"}}">⇥</button></header>
+      <span class="rsa-agent-status" id="studioAgentStatus">{{t "js.companion.rig_studio.author.status_connecting"}}</span>
+      <details class="rsa-ambient"><summary>{{t "js.companion.rig_studio.author.live_context"}}</summary><div id="studioAmbient">{{t "js.companion.rig_studio.author.no_clip"}}</div></details>
+      <iframe id="studioChat" title="{{t "js.companion.rig_studio.author.chat_frame"}}" class="rsa-chat-frame"></iframe>
     </aside>
     </section>
   </main>

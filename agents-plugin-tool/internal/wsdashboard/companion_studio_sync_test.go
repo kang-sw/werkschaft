@@ -11,7 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func companionStudioWriteClip(t *testing.T, f companionClipFixture, key, raw string) {
@@ -176,7 +177,7 @@ func TestCompanionStudioSSEAgentPutAndMemory(t *testing.T) {
 	session := companionStudioBind(t, f)
 	ops := 0
 	f.d.companionPacks.trace = func(string) { ops++ }
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
 	defer cancel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = "127.0.0.1:43210"
@@ -229,6 +230,12 @@ func TestCompanionStudioSSEAgentPutAndMemory(t *testing.T) {
 	readEvent("clip-v2-error", `"etag":"`+f.rev(t)+`"`)
 	companionTestClipV2Put(t, f, "fresh", companionTestClipV2("fresh", `["expr","happy",0.7]`))
 	readEvent("clip-v2-updated", `"source":"put"`)
+	// A pack.json-only agent edit still reaches the stream with the new ETag.
+	companionStudioEditManifest(t, f, "Companion movement", "Agent catalog edit")
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	readEvent("clip-v2-updated", `"path":"pack.json","etag":"`+f.rev(t)+`"`)
 	before := ops
 	f.d.companionStudioSaved("studio", "fresh", "put")
 	_ = f.d.CompanionStudioContext(session.ReplyID)

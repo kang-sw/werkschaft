@@ -2,6 +2,11 @@ import { extractNumericLiterals, formatASTPath } from "./numbers.ts";
 import type { NumericLiteral } from "./numbers.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { TimelineGroup } from "./timeline.ts";
+/** Page text from the dashboard's i18n table; a host without one sees the key. */
+export function studioText(key: string, ...args: (string | number)[]) {
+  const wsT = (globalThis as { window?: { wsT?: (key: string, ...args: (string | number)[]) => string } }).window?.wsT;
+  return typeof wsT === "function" ? wsT(key, ...args) : key;
+}
 export function studioNode<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string) {
   const node = document.createElement(tag);
   node.className = cls;
@@ -28,7 +33,8 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   readOnly: boolean, baseline: ClipV2Document, description: string, expose: boolean, actions: InspectorActions) {
   const header = studioNode("div", "rsa-inspector-tools");
   let rows = root.classList.contains("rsa-rows");
-  header.append(studioNode("b", "", "at " + (group?.atS ?? 0).toFixed(2) + "s · " + (group?.marks.map(mark => mark.name).join(" · ") || "cues")), studioButton("Rows / Chips", () => {
+  const marks = group?.marks.map(mark => mark.name).join(" · ") || studioText("js.companion.rig_studio.author.cues");
+  header.append(studioNode("b", "", studioText("js.companion.rig_studio.author.cue_at", (group?.atS ?? 0).toFixed(2), marks)), studioButton(studioText("js.companion.rig_studio.author.rows_chips"), () => {
     rows = !rows; root.classList.toggle("rsa-rows", rows);
     renderStudioInspector(root, document, group, readOnly, baseline, description, expose, actions);
   }));
@@ -43,7 +49,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     cue.dataset.op = String(step[0]);
     cue.append(studioButton(String(step[0]) + "  " + (typeof step[1] === "string" ? step[1] : ""), () => actions.cue(index), "rsa-cue-title"));
     if (step[0] === "ik" && step.some(value => value && typeof value === "object" && !Array.isArray(value) && "pole" in value)) {
-      cue.append(studioButton("Pole", () => actions.cue(index, "pole"), "rsa-cue-title"));
+      cue.append(studioButton(studioText("js.companion.rig_studio.author.pole"), () => actions.cue(index, "pole"), "rsa-cue-title"));
     }
     const content = studioNode("div", "rsa-chip-wrap");
     const numbers = new Map<string, HTMLElement>();
@@ -136,14 +142,14 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     }
     cue.append(content); body.append(cue);
   }
-  const source = studioNode("details", "rsa-source"); source.append(studioNode("summary", "", "JSON Source"));
+  const source = studioNode("details", "rsa-source"); source.append(studioNode("summary", "", studioText("js.companion.rig_studio.author.json_source")));
   const raw = studioNode("textarea", "rsa-json"); raw.value = JSON.stringify(document, null, 2); raw.readOnly = readOnly; raw.spellcheck = false;
   source.append(raw);
-  if (!readOnly) source.append(studioButton("Validate & Apply", () => { void actions.source(raw.value).catch(actions.error); }));
-  const meta = studioNode("details", "rsa-source"); meta.append(studioNode("summary", "", "Action metadata"));
-  const desc = studioNode("input", "rs-inp"); desc.value = description; desc.disabled = readOnly; desc.setAttribute("aria-label", "Action description");
+  if (!readOnly) source.append(studioButton(studioText("js.companion.rig_studio.author.validate_apply"), () => { void actions.source(raw.value).catch(actions.error); }));
+  const meta = studioNode("details", "rsa-source"); meta.append(studioNode("summary", "", studioText("js.companion.rig_studio.author.metadata")));
+  const desc = studioNode("input", "rs-inp"); desc.value = description; desc.disabled = readOnly; desc.setAttribute("aria-label", studioText("js.companion.rig_studio.author.description"));
   const check = studioNode("input"); check.type = "checkbox"; check.checked = expose; check.disabled = readOnly;
-  const label = studioNode("label", "rsa-expose", "Expose to agent "); label.append(check);
+  const label = studioNode("label", "rsa-expose", studioText("js.companion.rig_studio.author.expose") + " "); label.append(check);
   const saveMeta = () => actions.metadata(desc.value, check.checked);
   desc.addEventListener("change", saveMeta); check.addEventListener("change", saveMeta);
   meta.append(desc, label);

@@ -167,6 +167,26 @@ test("old ACK cannot drain a new active gesture; release resumes and before-send
   assert.equal("last_validation_error" in f.contexts.at(-1)!, false);
 });
 
+test("keyless pack.json event advances the ETag and adopts agent catalog metadata without touching dirty items", async () => {
+  const f = await fixture();
+  f.state.items.get("hips")!.rawEntry = { key: "hips", description: "", expose: false };
+  const local = await asset("busy", .3);
+  f.state.items.set("busy", { key: "busy", kind: "clip-v2", clip: local.document, v2Asset: local, saved: true,
+    rawEntry: { key: "busy", description: "mine", expose: false }, description: "mine", expose_to_agent: false });
+  f.history.recordSavedItem(f.state.items.get("busy")!);
+  f.state.items.get("busy")!.description = "user typing"; f.history.syncItemDirty(f.state.items.get("busy")!);
+  f.manifest(async () => ({ clips_v2: { actions: [{ key: "hips", description: "agent", expose: true }, { key: "busy", description: "agent", expose: true }] } }));
+  f.event().emit("clip-v2-updated", { pack_id: "one", path: "pack.json", etag: "cat-rev", source: "agent" });
+  await f.workspace.flush();
+  assert.equal(f.state.rev, "cat-rev", "the pack.json ETag is the next If-Match");
+  const hips = f.get();
+  assert.equal(hips.description, "agent"); assert.equal(hips.expose_to_agent, true);
+  assert.equal(hips.dirty, false, "adopted catalog metadata is the saved baseline");
+  assert.equal(f.workspace.buildPayload(hips).entry.expose, true, "a later save cannot revert the agent's expose");
+  const busy = f.state.items.get("busy")!;
+  assert.equal(busy.description, "user typing"); assert.equal(busy.expose_to_agent, false);
+});
+
 test("new agent draft PUT refreshes compiled duration/loop and preserves submitted metadata during later edits", async () => {
   const f = await fixture();
   const draft = { schema: "ws-companion-clip/v2", key: "draft", steps: [["at", .25], ["expr", "happy", .5, { dur: .75 }]] };
