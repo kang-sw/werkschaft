@@ -152,9 +152,9 @@ every edit.
    `out of scope`. Edit `fix` only. One cycle; a second only if a fix produced a
    new finding.
 
-**Mirror sweep** — when a change touches a surface mirrored into
-`agents-plugin-wsflow`, read `ai-docs/manuals/wsflow-mirroring.md` first and
-regenerate with its documented command; never hand-edit the mirror.
+**Package checks** — before changing canonical wsflow skills, resources, or
+hooks, read `ai-docs/manuals/wsflow-mirroring.md` for the curated contracts and
+remaining generated artifacts. Edit canonical sources directly.
 
 The former routing-coverage audit is retired with the routing surface it
 audited; a resolver's verdict set is covered by that tool's tests.

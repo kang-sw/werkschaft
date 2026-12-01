@@ -2705,9 +2705,9 @@ reuse leaves the old fingerprint intact. Missing or incompatible runtimes still
 build `<tool_dir>/cmd/ws-mcp` with the declared Go executable. Explicit bootstrap
 binary/URL overrides retain their installation semantics. Non-forced repair may
 copy a local runtime binary from `<tool_dir>/dist/` or the contract-addressed
-`<source_root>/agents-plugin/.runtime/<os>-<arch>/ws-mcp-<plugin-version>-<runtime-json-sha12>`
+`<source_root>/agents-plugin-wsflow/.runtime/<os>-<arch>/ws-mcp-<plugin-version>-<runtime-json-sha12>`
 path before building. Legacy fixed-name source-cache binaries such as
-`agents-plugin/.runtime/darwin-arm64/ws-mcp` are not local repair candidates.
+`agents-plugin-wsflow/.runtime/darwin-arm64/ws-mcp` are not local repair candidates.
 
 If no compatible local runtime can be installed while a valid marker is active,
 startup fails instead of falling back to the published release asset.
@@ -2729,10 +2729,8 @@ The marker is per-machine and gitignored, so place it once in the source
 checkout for each package you dogfood, then let the plugin install or refresh
 copy it into the plugin cache:
 
-1. Write `agents-plugin/.local-devenv-runtime` with this machine's absolute
-   paths (use `command -v go` for the Go path). If dogfooding the separate
-   wsflow package, write the same marker to
-   `agents-plugin-wsflow/.local-devenv-runtime`:
+1. Write `agents-plugin-wsflow/.local-devenv-runtime` with this machine's
+   absolute paths (use `command -v go` for the Go path):
 
    ```json
    {
@@ -2799,24 +2797,24 @@ Level 2 validates local release assets:
 ```bash
 cd agents-plugin-tool
 scripts/build-release-assets.sh 0.54.2-dev
-python3 ../agents-plugin/bin/ws-mcp-launcher.py version
+python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS
 ```
 
 Level 3 validates Codex plugin-managed MCP startup from the installed plugin
 cache. This level requires a human-in-the-loop plugin cache refresh when plugin
-files change: uninstall/install `ws` in the Codex UI or start a fresh session
+files change: uninstall/install `wsflow` in the Codex UI or start a fresh session
 after cache refresh is available. Then run:
 
 ```bash
-codex mcp get ws
+codex mcp get wsflow
 codex exec --dangerously-bypass-approvals-and-sandbox --json \
-  'There is an enabled MCP server named ws. Use its tool named project_tree with arguments {"root":"/Users/kang-sw/devenv"}. Do not use shell commands. Reply with the exact server name, exact tool name, and the first non-empty line of the tool result.' \
+  'There is an enabled MCP server named wsflow. Use its tool named project_tree with arguments {"root":"/Users/kang-sw/devenv"}. Do not use shell commands. Reply with the exact server name, exact tool name, and the first non-empty line of the tool result.' \
   < /dev/null
 ```
 
-Success means the JSONL output contains an MCP tool call with server `ws`, tool
+Success means the JSONL output contains an MCP tool call with server `wsflow`, tool
 `project_tree`, and a result whose first non-empty line is `ai-docs/`.
 
 Pair Level 1 lite coverage with `go test -short -race` on the changed behavior.

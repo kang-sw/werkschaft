@@ -22,8 +22,8 @@ change's compatibility tier during discussion and record it in the ticket's
   `CompareVersions`; `wsdashboard/ensure.go`, `keepRunning` and `Ensure`;
   `agents-plugin-tool/desktop/src/daemon.rs`, `replacement`).
 - **Daemon-owned playbooks, plugin-owned skills.** The daemon serves its
-  embedded package's playbooks, manifests and includes, selecting wsflow from
-  `WS_MCP_NAMESPACE` and ws otherwise. Caller `WS_RSRC_ROOT` no longer selects
+  embedded wsflow package's playbooks, manifests and includes for every caller
+  namespace, including legacy `ws` and unset values. Caller `WS_RSRC_ROOT` no longer selects
   text. Harnesses still discover skills in their plugin directories, so old
   skill shims can call a newer daemon. `WS_RSRC_DEV_CHECKOUT` is an explicit
   daemon-process-only source override.
@@ -36,11 +36,11 @@ change's compatibility tier during discussion and record it in the ticket's
   restarts. 0.48/0.49 launchers instead fell back to a direct server.
   0.50.0–0.50.5 launchers fail each call only after a 75 s wait; from 0.50.6
   the launcher fails at once with an "update this plugin and restart this
-  session" error and logs it once (`agents-plugin/bin/ws-mcp-launcher.py`,
+  session" error and logs it once (`agents-plugin-wsflow/bin/ws-mcp-launcher.py`,
   `DaemonNewerMinor`).
 - **Reconnect is not compatibility negotiation.** The launcher replays
   initialization, not sent requests or tool discovery
-  (`agents-plugin/bin/ws-mcp-launcher.py`, `StdioProxy`).
+  (`agents-plugin-wsflow/bin/ws-mcp-launcher.py`, `StdioProxy`).
 - **Store behavior is per writer.** Some writers preserve unknown raw fields;
   others serialize a fixed struct and lose them. Some readers/writers refuse
   newer schemas. The scenario sheet audits examples; a schema field alone
@@ -109,7 +109,7 @@ the new version, not reconnecting the transport.
 | 4 | Old plugin connects across a minor/protocol boundary | The daemon reads its hello and refuses before handing it to the session handler. No session/store write on this path; reopening stored data is not a remedy for connection refusal | T3. `wsdashboard/proxy.go:232–254` |
 | 4a | A newer-minor starter (dev rebuild, upgraded plugin, Werkschaft) replaces a previous-minor daemon | Ensure drains any older numeric core, never a newer one. The previous-minor launcher then finds a healthy newer-minor daemon. It sends no hello, writes nothing, and starts nothing. From 0.50.6 it errors each MCP request at once, logs once, and exits a CLI call non-zero at once; it reconnects if a same-minor daemon returns. Reopen does not apply: no data is touched | T0 behaviour over the row 4 boundary; recovery is the updated plugin plus a session restart. `wsdashboard/ensure.go:210–217`, `agents-plugin-tool/desktop/src/daemon.rs` (`replacement`:100–107, `connect_with`:192–225, `launch`:309–361), `agents-plugin/bin/ws-mcp-launcher.py:1530,1773–1776,1831–1843,1904–1905,1988–1990,2003,2116–2118` |
 | 5 | Equal numeric core or equal SemVer across release/prerelease/dev builds | Full SemVer 2.0 precedence upgrades prereleases to releases (and higher prereleases) while retaining strictly newer releases over prereleases. Equal SemVer builds keep the healthy daemon when `ContentHash` matches or when the candidate lacks a strictly newer positive `BuildTime`; differing `ContentHash` plus strictly newer positive `BuildTime`, explicit `--replace`, or LAN changes drain and replace cleanly without ping-pong. Selection is not a shared-data writer; reopening cannot establish handler compatibility | No independent grade from the version label; grade the content change. `wsdashboard/version.go` (`CompareVersions`), `wsdashboard/ensure.go` (`keepRunning`, `Ensure`), `agents-plugin-tool/desktop/src/daemon.rs` (`replacement`) |
-| 6 | Local source changes without a version change | The launcher reads source stat metadata, including embedded assets, into its fingerprint. Drift is advisory while a compatible runtime exists; reuse retains the old source stamp. No shared-store write or recovery path changes | No standalone tier; grade any explicitly selected build's content. `agents-plugin/bin/ws-mcp-launcher.py`, `local_devenv_source_fingerprint` and `main` |
+| 6 | Local source changes without a version change | The launcher reads source stat metadata, including embedded assets, into its fingerprint. Drift is advisory while a compatible runtime exists; reuse retains the old source stamp. No shared-store write or recovery path changes | No standalone tier; grade any explicitly selected build's content. `agents-plugin-wsflow/bin/ws-mcp-launcher.py`, `local_devenv_source_fingerprint` and `main` |
 | 7 | New tracker event reaches an older reader on another machine | The new writer appends an event; the older domain reader flags its unknown type in a derived view without rewriting the event. New reopen reads and replays retained events; restoration of a particular new value is unverified until its new handler and intervening writes are traced | T1 for this read-only unknown-event display, not an automatic T2/T3 event rule. `wstracker/check.go:1471–1473`, `wstracker/replay.go:263–294`, `wsledger/store.go:725–763,1455–1472`, `wstracker/tracker.go:33–64` |
 | 8 | New optional memo fields meet the current writer, which does not know them | The newer side writes extra root/item fields in schema 1; the current side reads raw maps and edits known memo text while preserving extras. New reopen still has those raw fields; no lost field needs reconstruction | T0 for those additions. `wsdashboard/memos.go:23–50,67–85`; preservation fixture: `wsdashboard/memos_test.go:22–42` |
 | 9 | A newer memo schema meets the current writer | The newer side writes schema 2; the current reader projects known memo fields but save refuses before writing. New reopen sees the unchanged file | T3 write boundary, even though reads remain possible. `wsdashboard/memos.go:67–72`, `wsdashboard/memos_test.go:44–58` |

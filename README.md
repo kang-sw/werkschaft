@@ -195,8 +195,7 @@ Full concepts and architecture diagrams:
 ## Repository Layout
 
 ```
-agents-plugin/         ws plugin package
-agents-plugin-wsflow/  wsflow plugin package (conservative defaults)
+agents-plugin-wsflow/   canonical wsflow plugin package (conservative defaults)
 agents-plugin-tool/    Go ws-mcp runtime and tooling, Tauri desktop app (desktop/),
                        and TypeScript dashboard frontend (frontend/)
 ai-docs/               tickets, manuals, references, and repo notes
@@ -214,8 +213,7 @@ directory, `manuals/` for procedures, `ref/` for static references,
 
 | Path | Package |
 |---|---|
-| [`agents-plugin/`](agents-plugin/) | `ws` plugin: workflow skills, hooks, and MCP wiring |
-| [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: the same product with conservative defaults |
+| [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: workflow skills, hooks, shared resources, and MCP wiring with conservative defaults |
 | [`agents-plugin-tool/`](agents-plugin-tool/) | Go source of the native `ws-mcp` runtime and tooling, plus the Tauri desktop app ([`desktop/`](agents-plugin-tool/desktop/)) and TypeScript dashboard frontend ([`frontend/`](agents-plugin-tool/frontend/)) |
 
 ## Contributing

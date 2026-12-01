@@ -60,9 +60,8 @@ for.
 
 Deliverables stay grouped by package:
 
-- `agents-plugin/` - the `ws` plugin.
-- `agents-plugin-wsflow/` - the `wsflow` package: the same product with
-  conservative per-package config defaults.
+- `agents-plugin-wsflow/` - the canonical `wsflow` plugin, with conservative
+  config defaults and shared resources for standalone and hosted use.
 - `agents-plugin-tool/` - native tooling and MCP source tree.
 
 Do not add loose root-level `cmd/`, `internal/`, `scripts/`, or language module
@@ -193,13 +192,13 @@ proceed fact normalizes to `n/a`.
 
 | paths | manual |
 |---|---|
-| `agents-plugin/`, `agents-plugin-wsflow/`, `agents-plugin-tool/` | `ai-docs/manuals/shipped-surface-boundary.md` |
-| `agents-plugin/rsrc/`, `agents-plugin/skills/`, `agents-plugin-wsflow/rsrc/`, `agents-plugin-wsflow/skills/`, `agents-plugin-tool/internal/wsdoc/conventions/` | `ai-docs/manuals/skill-authoring.md` |
-| `agents-plugin/rsrc/`, `agents-plugin/skills/`, `agents-plugin/hooks/`, `agents-plugin-wsflow/` | `ai-docs/manuals/wsflow-mirroring.md` |
+| `agents-plugin-wsflow/`, `agents-plugin-tool/` | `ai-docs/manuals/shipped-surface-boundary.md` |
+| `agents-plugin-wsflow/rsrc/`, `agents-plugin-wsflow/skills/`, `agents-plugin-tool/internal/wsdoc/conventions/` | `ai-docs/manuals/skill-authoring.md` |
+| `agents-plugin-wsflow/` | `ai-docs/manuals/wsflow-mirroring.md` |
 | `agents-plugin-tool/internal/mcp/` | `ai-docs/manuals/ws-mcp.md` |
 | `agents-plugin-tool/internal/` | `ai-docs/manuals/release-compatibility.md` |
 | `agents-plugin-tool/` | `ai-docs/manuals/performance.md` |
-| `agents-plugin-tool/internal/mcp/config_registry.go`, `agents-plugin/config-manifest.json`, `agents-plugin/agy-config-manifest.json`, `agents-plugin/dashboard-config-manifest.json`, `agents-plugin-tool/internal/wsdashboard/config_routes.go`, `agents-plugin-tool/internal/wsdashboard/config_proposals.go`, `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings*` | `ai-docs/manuals/config-settings-ui.md` |
+| `agents-plugin-tool/internal/mcp/config_registry.go`, `agents-plugin-wsflow/config-manifest.json`, `agents-plugin-wsflow/agy-config-manifest.json`, `agents-plugin-wsflow/dashboard-config-manifest.json`, `agents-plugin-tool/internal/wsdashboard/config_routes.go`, `agents-plugin-tool/internal/wsdashboard/config_proposals.go`, `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings*` | `ai-docs/manuals/config-settings-ui.md` |
 | `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `ai-docs/assets/mockups/` | `ai-docs/manuals/dashboard-style.md` |
 | `agents-plugin-tool/frontend/`, `agents-plugin-tool/internal/wsdashboard/assets/generated/`, `agents-plugin-tool/internal/wsdashboard/generated_assets.go` | `ai-docs/manuals/frontend-typescript.md` |
 
@@ -323,8 +322,7 @@ ai-docs/tickets/.dropped/
   downstream application material belongs in downstream projects. Sole distributed
   package: `agents-plugin-wsflow/` (`wsflow@0.54.1`), with conservative defaults
   and an agentless standalone environment. Hosted Werkschaft explicitly enables
-  agent and exec capabilities. `agents-plugin/` temporarily remains an internal
-  source tree until consolidation completes. Native
+  agent and exec capabilities. Native
   MCP/tooling source: `agents-plugin-tool/`. Retired Claude source material:
   `ai-docs/ref/claude-home-legacy.md` and git history.
 - **Project map / topology.**
@@ -348,7 +346,7 @@ ai-docs/tickets/.dropped/
   - MCP tool schemas and inventory are runtime-discoverable through
     `tools/list` and runtime capabilities; do not copy them into project
     memory or reference docs.
-  - Skill/prompt/agent inventory lives in the `agents-plugin/skills/` source
+  - Skill/prompt/agent inventory lives in the `agents-plugin-wsflow/skills/` source
     tree and plugin manifest/tests; not duplicated here.
 - **Canonical flows.**
   ```text
