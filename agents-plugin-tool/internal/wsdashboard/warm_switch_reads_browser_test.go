@@ -34,6 +34,14 @@ func TestSessionSwapBrowser(t *testing.T) {
 
 	runPageBrowser(t, "testdata/session-swap.browser.cjs", func(f *pageFixture) {
 		addLivePeer(t, f)
+		peer, ok := f.d.Index().Session("livepeer")
+		if !ok {
+			t.Fatal("livepeer missing from fixture")
+		}
+		peer.Harness = "pi"
+		if err := WriteRegistration(f.dir, peer.Registration); err != nil {
+			t.Fatal(err)
+		}
 		// Each session has a real panel so the browser pins the served article.
 		for _, row := range []struct{ id, text string }{
 			{"livesession", "live board text"}, {"livepeer", "peer board text"},

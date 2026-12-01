@@ -20,60 +20,6 @@
       if (lead.again) { lead.again = false; leadFetch(); }
     });
   }
-  // leadChip makes the head's harness chip the session menu's button for a
-  // viewer who holds the controls. The head region is replaced on every
-  // update, so this runs again after each.
-  function leadChip() {
-    permChip();
-    var h = region("head"), chip = h && h.querySelector(".host.sse"), can = leadCan();
-    if (!chip || can === chip.classList.contains("hbtn")) return;
-    chip.classList.toggle("hbtn", can);
-    if (can) {
-      chip.setAttribute("role", "button");
-      chip.setAttribute("tabindex", "0");
-      chip.setAttribute("aria-haspopup", "dialog");
-      chip.setAttribute("aria-label", wsT("js.lead.menu"));
-      chip.setAttribute("aria-expanded", String(!!rp.P && rp.kind === "sess"));
-      chip.appendChild(gIcon("chev"));
-    } else {
-      ["role", "tabindex", "aria-haspopup", "aria-label", "aria-expanded"].forEach(function (a) { chip.removeAttribute(a); });
-      q("svg", chip).forEach(function (s) { s.remove(); });
-    }
-  }
-  // permChip keeps the head quiet about permissions: the level and its
-  // evidence live in the session menu. Only a mismatch (the harness reports
-  // a native mode other than the one asked for) stays as an icon-only chip
-  // beside the harness chip, and for a viewer who holds the controls it
-  // opens the session menu, as the harness chip does.
-  function permChip() {
-    var h = region("head"), host = h && h.querySelector(".host.sse"), st = lead.st;
-    if (!host) return;
-    var chip = h.querySelector(".pmhead"), asked = st ? String(st.permission_mode || "") : "";
-    var bad = st && !leadGone(st) && st.permission_level && permObserved(st) && asked && String(st.active_mode) !== asked;
-    if (!bad) { if (chip) chip.remove(); return; }
-    if (!chip) {
-      chip = mk("span", "chip pmhead warn");
-      chip.addEventListener("click", function () {
-        var c = region("head"), hb = c && c.querySelector(".host.hbtn");
-        if (hb && leadCan() && (railEl || framed) && WsRail) railPopOpen("sess", hb);
-      });
-      chip.addEventListener("keydown", function (e) {
-        if ((e.key === "Enter" || e.key === " ") && chip.getAttribute("role") === "button") { e.preventDefault(); chip.click(); }
-      });
-    }
-    if (chip.previousSibling !== host) host.parentNode.insertBefore(chip, host.nextSibling);
-    var text = wsT("js.perm.ev.mismatch", permHarness(String(st.backend || ""))), sig = text;
-    if (chip.wsSig !== sig) {
-      chip.wsSig = sig;
-      chip.textContent = "";
-      chip.appendChild(gIcon("lock"));
-      chip.title = text;
-      chip.setAttribute("aria-label", text);
-    }
-    var can = leadCan();
-    if (can) { chip.setAttribute("role", "button"); chip.setAttribute("tabindex", "0"); }
-    else { chip.removeAttribute("role"); chip.removeAttribute("tabindex"); }
-  }
   function apChanged() {
     document.dispatchEvent(new CustomEvent("ws-approval-rows-changed"));
   }
@@ -239,14 +185,13 @@
     });
     return C;
   }
-  // leadDraw shows the read state: the chip, the open session menu, one
+  // leadDraw shows the read state: the open session menu, one
   // card per waiting approval (oldest first, numbered when several wait),
   // and, when the harness waits on an answer no card can give, a notice in
   // their place. While the box shows anything, the conversation's own
   // permission line (the same wait, as text) is hidden.
   function leadDraw() {
     var st = lead.st, box = $("apbox");
-    leadChip();
     composerSync(st);
     if (rp.P && rp.kind === "sess") {
       if (leadCan()) rp.P.draw();
@@ -491,7 +436,6 @@
     }
     if (!hostedPage) return;
     if (name === "head") {
-      leadChip();
       if (rp.P && rp.kind === "sess") railPopSync();
       leadFetch();
       return;
@@ -506,8 +450,8 @@
   var composerPills = $("composer-pills"), composerPop = { slot: "", portal: null, busy: false };
   function composerHarness() {
     if (lead.st && lead.st.backend) return String(lead.st.backend);
-    var h = region("head"), el = h && h.querySelector(".host.sse");
-    return el ? el.textContent.trim() : "";
+    var h = region("head"), el = h && h.querySelector(".tph-id[data-h]");
+    return el ? el.getAttribute("data-h") || "" : "";
   }
   function composerHarnessLabel(k) {
     if (k === "claude") return "Claude";

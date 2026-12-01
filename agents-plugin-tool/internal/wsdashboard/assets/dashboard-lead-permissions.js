@@ -9,8 +9,8 @@
   // restamps that line on every approval change); no timer polls. From the
   // state it draws the approval cards, in a box under the conversation and
   // outside the regions so a card's typed deny message survives an update,
-  // and makes the head's harness chip the button of the session menu (a
-  // fourth rail popover). The controls show only when the state says this
+  // with session controls available in the rail row menu. The controls
+  // show only when the state says this
   // viewer holds them (can_control: a browser on the daemon's machine); the
   // routes refuse anyone else whatever the page shows. A session handed to
   // a terminal (status handed_off) has no process here: it shows no

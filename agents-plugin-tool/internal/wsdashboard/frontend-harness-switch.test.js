@@ -126,7 +126,7 @@ function makeEnv(opts = {}) {
   const qcbox = new Node('div', 'qcbox');
   qcbox.hidden = true;
   const head = new Node('div', 'head');
-  const headChip = head.appendChild(new Node('span', 'host sse hbtn'));
+  const quotaAnchor = new Node('button', 'qcswitch');
   const body = new Node('body');
 
   const ctx = {
@@ -167,7 +167,7 @@ function makeEnv(opts = {}) {
     archErr: (a, st, s) => s || 'HTTP ' + st,
     tkFetch: (route, _opt, done) => fetches.push({ route, done }),
     railPost: (route, bodyObj, done) => posts.push({ route, body: JSON.parse(JSON.stringify(bodyObj)), done }),
-    railPopBtn: () => headChip,
+    railPopBtn: () => quotaAnchor,
     railPopClose() { ctx.rp.P = null; ctx.rp.kind = ''; },
     railPopPlace() {},
     railMarks() {},
@@ -203,7 +203,7 @@ function makeEnv(opts = {}) {
   return {
     ctx,
     qcbox,
-    headChip,
+    quotaAnchor,
     posts,
     toasts,
     fetches,
@@ -325,7 +325,7 @@ test('one-click Switch harness in #qcbox opens switcher with current harness & h
 
   assert.equal(env.popOpens.length, 1);
   assert.equal(env.popOpens[0].kind, 'sess');
-  assert.equal(env.popOpens[0].anchor, env.headChip);
+  assert.equal(env.popOpens[0].anchor, swBtn);
 
   const sess = env.ctx.rp.P;
   const sec = sess.el.querySelector('[data-harness-switch="1"]');
@@ -364,7 +364,7 @@ test('one-click Switch harness in #qcbox opens switcher with current harness & h
 test('submitting harness switch posts POST /agents/<id>/harness with omitted defaults or chosen model/effort/provider', () => {
   const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', model: 'alpha-1', effort: 'low', status: 'idle' };
   const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
-  env.ctx.railPopOpen('sess', env.headChip);
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
   const sess = env.ctx.rp.P;
   sess.openHarnessSwitch(true);
 
@@ -411,7 +411,7 @@ test('submitting harness switch posts POST /agents/<id>/harness with omitted def
 test('busy (409) and unsupported (400) errors surface localized inline feedback and refresh state', () => {
   const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
   const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
-  env.ctx.railPopOpen('sess', env.headChip);
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
   const sess = env.ctx.rp.P;
   sess.openHarnessSwitch(false);
 
@@ -464,7 +464,7 @@ test('busy (409) and unsupported (400) errors surface localized inline feedback 
   // openHarnessSwitcher with already-open sess popover reuses it without reopening
   const opensBefore = env.popOpens.length;
   sec.open = false;
-  env.ctx.openHarnessSwitcher(env.headChip);
+  env.ctx.openHarnessSwitcher(env.quotaAnchor);
   assert.equal(env.popOpens.length, opensBefore, 'must not reopen already-open sess popover');
   assert.equal(sec.open, true, 'must expand harness switch disclosure in open sess popover');
 });
@@ -494,7 +494,7 @@ test('switcher and #qcbox button are hidden for durable (harness_switch:false) c
   envLate.ctx.quotaDraw(durableState);
   assert.equal(envLate.qcbox.querySelector('[data-qc-act="switch-harness"]'), null, 'button removed once harness_switch:false loads');
 
-  env.ctx.railPopOpen('sess', env.headChip);
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
   const sec = env.ctx.rp.P.el.querySelector('[data-harness-switch="1"]');
   assert.equal(sec.hidden, true, 'durable harness hides switcher');
 
@@ -526,10 +526,10 @@ test('omitted harness_switch (omitempty wire shape) and unknown harnesses fail c
   assert.equal(env.qcbox.hidden, false, '#qcbox still shows quota card');
   assert.equal(env.qcbox.querySelector('[data-qc-act="switch-harness"]'), null, '#qcbox hides switch button when harness_switch is omitted');
 
-  env.ctx.railPopOpen('sess', env.headChip);
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
   const sec = env.ctx.rp.P.el.querySelector('[data-harness-switch="1"]');
   assert.equal(sec.hidden, true, 'popover switcher hides when harness_switch is omitted');
-  env.ctx.openHarnessSwitcher(env.headChip);
+  env.ctx.openHarnessSwitcher(env.quotaAnchor);
   assert.equal(sec.hidden, true, 'openHarnessSwitcher keeps switcher hidden when harness_switch is omitted');
 
   // Unknown harness absent from supChoices.harnesses also fails closed.
@@ -577,7 +577,7 @@ test('shared rail row popover isolates cross-session switches without corrupting
   const env = makeEnv({ rid: 'lead-B', state: stB, supChoices: SAMPLE_CHOICES });
 
   const rowPop = env.ctx.rpSessMake(true);
-  env.ctx.rp = { P: rowPop, kind: 'row', ws: 'lead-A', btn: env.headChip };
+  env.ctx.rp = { P: rowPop, kind: 'row', ws: 'lead-A', btn: env.quotaAnchor };
   rowPop.open('lead-A');
   rowPop.st = stA;
   rowPop.draw();
@@ -644,4 +644,35 @@ test('shared rail row popover isolates cross-session switches without corrupting
   assert.equal(errLine.hidden, true, 'row B inline error must not show row A error');
   assert.equal(env.fetches.length, fetchesBefore, 'must not trigger row B P.fetch for row A error');
   assert.equal(env.toasts.length, toastsBefore + 1, 'stale row error surfaces via toast');
+});
+
+
+test('harness consumers follow session metadata through A/B/A without a topbar pill', () => {
+  const identity = { harness: 'alpha', running: '1', getAttribute(k) { return k === 'data-h' ? this.harness : this.running; } };
+  const head = { querySelector(sel) { assert.equal(sel, '.tph-id[data-h]'); return identity; } };
+  const ctx = {
+    lead: { st: null }, region: name => name === 'head' ? head : null,
+    doc: {
+      documentElement: { dataset: { mode: 'live' } },
+      querySelector(sel) {
+        if (sel === '.tph-id[data-h]') return identity;
+        assert.equal(sel, '#r-head .ended-chip, #r-head .nolive, #r-head .tph-id[data-process-running="0"]');
+        return identity.running === '0' ? identity : null;
+      }
+    }
+  };
+  const fn = (src, name) => {
+    const match = new RegExp('^([ ]*)function ' + name + '\\(', 'm').exec(src);
+    assert.ok(match, name + ' exists');
+    const end = src.indexOf('\n' + match[1] + '}', match.index);
+    return src.slice(match.index, end + match[1].length + 2);
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fn(leadsSrc, 'composerHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8'), 'auSessionHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-companion-relay.js', 'utf8'), 'sessionInactive'), ctx);
+  for (const [harness, running] of [['alpha', '1'], ['beta', '0'], ['alpha', '1']]) {
+    identity.harness = harness; identity.running = running;
+    assert.equal(ctx.composerHarness(), harness);
+    assert.equal(ctx.auSessionHarness(), harness);
+    assert.equal(ctx.sessionInactive(), running === '0');
+  }
 });

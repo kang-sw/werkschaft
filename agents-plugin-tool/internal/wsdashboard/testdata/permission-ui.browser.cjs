@@ -89,7 +89,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           S.state = state; S.choices = ch || choices(true); S.posts = [];
           await page.goto(base + '/s/livesession');
           await frame().locator('#grid').waitFor();
-          await page.locator('.dwrap > .top .tph-hs .host.sse').waitFor();
+          assert.equal(await page.locator('.dwrap > .top .tph-hs').count(), 0);
           await page.waitForTimeout(250);
         }
         async function railOpen() {
@@ -111,8 +111,9 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           return pop;
         }
         async function menu() {
-          await page.locator('.dwrap > .top .host.hbtn').click();
-          const pop = frame().locator('.rpop:not([hidden])').filter({ has: frame().locator('.pmstate') });
+          await railOpen();
+          await page.locator('.rail .rs[data-rid="livesession"] .rl').click({ button: 'right' });
+          const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
           await pop.waitFor();
           await page.waitForTimeout(200);
           return pop;
@@ -225,7 +226,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await closePop();
         });
 
-        // state: the five cases' state blocks and three head chips.
+        // State evidence stays in the rail menu; header controls are absent.
         const tiles = [];
         await step('state', async () => {
           for (const k of ['A', 'B', 'C', 'D', 'E']) {
@@ -234,23 +235,12 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
             tiles.push({ k, png: await pop.locator('.pmstate').screenshot() });
             await closePop();
           }
-          // The head carries no permission chip, except the icon-only warning
-          // when the harness reports a mode other than the one asked for.
+          // Permission mismatches remain in the menu with the other evidence.
           for (const k of ['A', 'B', 'chipFull', 'D']) {
             await load(STATES[k]);
             const n = await page.locator('.dwrap > .top .pmhead').count();
-            assert.equal(n, k === 'D' ? 1 : 0, 'head permission chip for ' + k);
-            if (k === 'D') {
-              const c = page.locator('.dwrap > .top .pmhead');
-              assert.equal(await c.locator('.pmq, .pmtag').count(), 0, 'icon-only');
-              assert.equal((await c.textContent()).trim(), '');
-              assert.ok(await c.getAttribute('title'), 'mismatch title');
-              assert.equal(await c.getAttribute('aria-label'), await c.getAttribute('title'));
-              await c.click();
-              await frame().locator('.rpop:not([hidden])').filter({ has: frame().locator('.pmstate') }).waitFor();
-              await closePop();
-            }
-            tiles.push({ k: 'chip-' + k, png: await page.locator('.dwrap > .top .tph-hs').screenshot() });
+            assert.equal(n, 0, 'no head permission chip for ' + k);
+            assert.equal(await page.locator('.dwrap > .top .tph-hs').count(), 0);
           }
         });
 

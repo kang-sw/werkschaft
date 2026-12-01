@@ -66,10 +66,19 @@ func TestPermissionUIBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	register(t, f.dir, "reposession", repo, time.Now())
+	liveReg, ok := f.d.Index().Session("livesession")
+	if !ok {
+		t.Fatal("livesession missing from fixture")
+	}
+	liveReg.Hosted = true
+	if err := WriteRegistration(f.dir, liveReg.Registration); err != nil {
+		t.Fatal(err)
+	}
 	f.d.Index().Refresh()
-	waitFor(t, "the repository session to be indexed", func() bool {
-		_, ok := f.d.Index().Session("reposession")
-		return ok
+	waitFor(t, "the repository and hosted sessions to be indexed", func() bool {
+		_, okRepo := f.d.Index().Session("reposession")
+		s, okLive := f.d.Index().Session("livesession")
+		return okRepo && okLive && s.Hosted
 	})
 	// The viewed session runs Claude, as the script's hosted state says.
 	now := time.Now().UnixMilli()

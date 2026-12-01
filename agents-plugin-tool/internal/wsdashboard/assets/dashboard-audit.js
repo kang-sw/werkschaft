@@ -54,7 +54,7 @@
   }
 
   function auSessionHarness() {
-    var hb = doc.querySelector(".tph-hs .hb[data-h]");
+    var hb = doc.querySelector(".tph-id[data-h]");
     return hb ? hb.getAttribute("data-h") || "" : "";
   }
 

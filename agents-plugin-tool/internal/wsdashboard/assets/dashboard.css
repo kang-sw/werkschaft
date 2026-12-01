@@ -158,12 +158,6 @@ a.tph-parent:focus-visible { outline: 1.5px solid var(--wb-primary); outline-off
 .tph-parent.dead .tph-up, .tph-parent.dead .tph-pn { color: var(--wb-muted-fg); }
 .tph-parent.dead .tph-pn { font-weight: 600; }
 @media (max-width: 900px) { .tph-parent .tph-c { max-width: 96px; } }
-/* harness: the badge, the process chip (the session menu's button for a
-   viewer who holds the controls, dashboard-leads.js leadChip), hosted */
-.tph-hs { padding: 2px 8px 0 10px; }
-.tph-hs > .host.sse { height: 22px; padding: 0 5px; margin: 0 -2px; border-radius: 6px; background: none; font-size: 12px; font-weight: 700; letter-spacing: 0; color: var(--wb-muted-fg); }
-.tph-hs > .host.hbtn:hover, .tph-hs > .host.hbtn[aria-expanded="true"] { background: var(--wb-muted); color: var(--wb-fg); }
-.tph-hs > .hosted { width: auto; height: 17px; padding: 0 5px; border-radius: 4px; background: var(--wb-muted); }
 /* status chips, one line; the group hides while it holds nothing */
 .tph-chips { gap: 5px; padding: 2px 8px 0; }
 .tph-chips:empty { display: none; }
@@ -189,7 +183,7 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .dwrap > .top > .qsslot #tkqs:hover { color: var(--wb-fg); }
 /* the strip running short (rail.js topFit) */
 .dwrap > .top.tmeas .tph-id { flex-shrink: 0; }
-.dwrap > .top.tch .tph-hs > .hosted, .dwrap > .top.tch .tph-chips > :not(.fail):not(.mcpbad) { display: none; }
+.dwrap > .top.tch .tph-chips > :not(.fail):not(.mcpbad) { display: none; }
 .dwrap > .top.tch .tph-chips:not(:has(> .fail, > .mcpbad)) { display: none; }
 .dwrap > .top.tch .tph-close { width: var(--toph, 36px); padding: 2px 0 0; justify-content: center; }
 .dwrap > .top.tch .tph-close-lbl { display: none; }
@@ -255,11 +249,6 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .sse { display: inline-flex; align-items: center; white-space: nowrap; }
 .sse .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-ok) 25%, transparent); }
 .sse.off .dot { background: var(--wb-muted-fg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-muted-fg) 20%, transparent); }
-/* The harness badge shows process state; the bare stream dot steps aside. */
-.host.sse { gap: 5px; }
-.host.sse .dot { width: 6px; height: 6px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-ok) 25%, transparent); }
-.host.sse.stopped .dot { background: var(--wb-muted-fg); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-muted-fg) 20%, transparent); }
-.top:has(.host.sse) > #sse { display: none; }
 .dash.index .sse { margin-left: auto; }
 .gear { height: 28px; width: 32px; padding: 0; }
 .gear .i { width: 17px; height: 17px; }

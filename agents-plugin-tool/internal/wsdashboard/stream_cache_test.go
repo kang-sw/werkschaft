@@ -524,11 +524,11 @@ func TestHostedProcessExitRefreshesHead(t *testing.T) {
 	f.src.setPage("hostprocess", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "host")})
 	f.d.Index().Refresh()
 	events := openStream(t, f.base+"/s/hostprocess/events")
-	waitRegionHolding(t, events, regionHead, `title="harness process running"`)
+	waitRegionHolding(t, events, regionHead, `data-process-running="1"`)
 	mu.Lock()
 	alive = false
 	mu.Unlock()
-	waitRegionHolding(t, events, regionHead, `class="host sse stopped"`)
+	waitRegionHolding(t, events, regionHead, `data-process-running="0"`)
 }
 
 // TestWokenPageSkipsTheNextTick: a page a wake re-rendered takes its

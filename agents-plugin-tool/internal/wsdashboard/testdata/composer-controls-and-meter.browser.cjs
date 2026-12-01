@@ -43,7 +43,7 @@ function composerHtml({ theme, width, harness, model, effort, isChild, canEdit, 
     body { margin: 0; padding: 16px; background: var(--wb-bg); color: var(--wb-fg); }
     .stage { width: ${width}px; max-width: 100%; }
   </style></head><body>${ASSETS.sprite}
-  <div class="dwrap"><div class="top"><span id="r-head" class="region r-head" data-region="head"><span class="tph tph-hs"><span class="host sse"><span class="dot"></span>${harness}</span></span></span><span class="tcen"><button class="usage-toggle" type="button"></button><span id="talert" hidden></span></span></div><aside id="rail" hidden><div id="r-rail"><div class="rfoot"></div></div></aside></div>
+  <div class="dwrap"><div class="top"><span id="r-head" class="region r-head" data-region="head"><span class="tph tph-id" data-h="${harness}"></span></span><span class="tcen"><button class="usage-toggle" type="button"></button><span id="talert" hidden></span></span></div><aside id="rail" hidden><div id="r-rail"><div class="rfoot"></div></div></aside></div>
   <div class="stage"><div id="composer" class="composer"><div id="r-ctx" class="region r-ctx" data-region="ctx">${meterMarkup(meter)}</div><div class="crow"><div class="cfield"><textarea id="ctext" rows="1" placeholder="Message..."></textarea></div><button type="button" class="csend" id="csend">Send</button></div><div class="cfoot"${(hosted || isChild) ? '' : ' hidden'}>${pills}<div id="r-sline" class="region r-sline" data-region="sline"></div></div></div></div></body></html>`;
 }
 
