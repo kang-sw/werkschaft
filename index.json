@@ -559,7 +559,14 @@
       }
     },
     "261201-feat-ws-chat-view-dsl": {
-      "registered_at": "2026-12-01T07:14:26Z"
+      "registered_at": "2026-12-01T07:14:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T12:09:39Z"
+      }
     },
     "261201-feat-ws-ext-chat-mcp-integration": {
       "registered_at": "2026-12-01T08:03:11Z"
