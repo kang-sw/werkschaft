@@ -335,6 +335,7 @@ func (d *Daemon) directorNotifyBrainRing(replyID string) {
 	if d == nil || replyID == "" || replyID != d.CompanionBrainReplyID() {
 		return
 	}
+	d.observeBrainUnread(replyID, true)
 	d.observeBrainRing(replyID, true)
 }
 

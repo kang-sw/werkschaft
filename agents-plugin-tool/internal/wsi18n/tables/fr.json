@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "Le smartphone vibre…",
   "js.companion.messenger.typing.phone": "Consultation du smartphone…",
   "js.companion.messenger.typing.work": "Travail sur le portable…",
+  "js.companion.messenger.unread_pop": "{0} messages du compagnon non lus",
   "js.companion.pack_failed": "Échec du chargement du pack.",
   "js.companion.persona": "Persona",
   "js.companion.persona_none": "Ce pack n’a pas de persona.",

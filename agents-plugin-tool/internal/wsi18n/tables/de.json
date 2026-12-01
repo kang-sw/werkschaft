@@ -583,6 +583,7 @@
   "js.companion.messenger.typing.buzz": "Smartphone vibriert…",
   "js.companion.messenger.typing.phone": "Prüft Smartphone…",
   "js.companion.messenger.typing.work": "Arbeitet am Laptop…",
+  "js.companion.messenger.unread_pop": "{0} ungelesene Begleiter-Nachrichten",
   "js.companion.pack_failed": "Paket konnte nicht geladen werden.",
   "js.companion.persona": "Persona",
   "js.companion.persona_none": "Dieses Paket hat keine Persona.",

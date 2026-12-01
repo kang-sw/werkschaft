@@ -349,7 +349,7 @@ test("Step 4 Phase 1: 3D desk smartphone posture choreography (buzz -> pickup ->
   co.dispose();
 });
 
-test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread rides the dock corner and narrow entry", async () => {
+test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread rides the laptop pop and narrow entry", async () => {
   let now = 0, raf = null, rafId = 0;
   const docListeners = {}, winListeners = {};
   const doc = {
@@ -449,11 +449,14 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   assert.ok(popup, "messenger popup mounted directly under document.body");
   const characterBtn = companionRoot.all().find(el => el.className === "ws-companion-character");
   const dockEl = companionRoot.children.find(el => el.className === "ws-companion-dock");
-  const unreadBadge = dockEl?.children.find(el => el.className === "ws-companion-unread");
+  // The dock carries no unread badge any more; the laptop-side pop does.
+  assert.equal(dockEl?.children.some(el => el.className === "ws-companion-unread"), false, "the dock badge is gone");
+  const unreadPop = companionRoot.all().find(el => el.className === "ws-companion-unread-pop");
+  const unreadNum = unreadPop?.all().find(el => el.className === "ws-companion-unread-pop-num");
   // The messenger entry is its own body child (dashboard-companion-messenger-host.js).
   const narrowBtn = doc.body.all().find(el => el.id === "companion-narrow-entry");
   const knockLayer = companionRoot.all().find(el => el.className === "ws-companion-knock-fx");
-  assert.ok(characterBtn && dockEl && unreadBadge && narrowBtn && knockLayer);
+  assert.ok(characterBtn && dockEl && unreadPop && unreadNum && narrowBtn && knockLayer);
   assert.equal(companionRoot.all().some(el => el.id === "companion-chat-btn"), false, "the dock chat button is gone");
   assert.equal(characterBtn.getAttribute("aria-haspopup"), "dialog");
   assert.equal(characterBtn.getAttribute("aria-controls"), "companion-messenger");
@@ -477,10 +480,10 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   assert.equal(M.isOpen(), false, "second body click closes the messenger");
   assert.equal(characterBtn.getAttribute("aria-expanded"), "false");
 
-  // Unread phone state lands on the dock corner badge and the narrow entry badge.
+  // Without a Brain unread event (legacy daemon) the phone snapshot's
+  // unreadClient feeds the laptop pop and the narrow entry badge.
   stage.phoneState({ seq: 2, state: "laptop_ambient", posture: "laptop", unreadClient: 3, unreadAgent: 0 });
-  assert.equal(unreadBadge.hidden, false);
-  assert.equal(unreadBadge.textContent, "3");
+  assert.equal(unreadNum.textContent, "3");
   assert.equal(characterBtn.dataset.unread, "1");
   const narrowBadge = narrowBtn.all().find(el => el.className === "ws-companion-unread");
   assert.equal(narrowBadge.hidden, false);
@@ -488,7 +491,7 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   assert.equal(narrowBtn.dataset.unread, "1");
   assert.equal(phoneCalls.length, 1);
   stage.phoneState({ seq: 3, state: "laptop_ambient", posture: "laptop", unreadClient: 0, unreadAgent: 0 });
-  assert.equal(unreadBadge.hidden, true);
+  assert.equal(unreadPop.hidden, true);
   assert.equal(narrowBadge.hidden, true);
   assert.equal(characterBtn.dataset.unread, "0");
 

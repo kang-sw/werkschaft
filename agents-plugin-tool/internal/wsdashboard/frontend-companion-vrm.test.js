@@ -2136,10 +2136,11 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   const dockEl = rootNode.children.find(el => el.className === "ws-companion-dock");
   const gripEl = rootNode.children.find(el => el.className === "ws-companion-resize");
   const laptopHitEl = hitEl?.children.find(el => el.className === "ws-companion-laptop-hit");
-  const unreadEl = dockEl?.children.find(el => el.className === "ws-companion-unread");
+  const unreadEl = hitEl?.children.find(el => el.className === "ws-companion-unread-pop");
   const gearEl = dockEl?.children.find(el => el.className === "ws-companion-gear");
   const charBtn = rootNode.all().find(el => el.className === "ws-companion-character");
   assert.ok(hitEl && charBtn && dockEl && gripEl && laptopHitEl && unreadEl && gearEl);
+  assert.equal(dockEl.children.some(el => el.className === "ws-companion-unread"), false, "no dock unread badge");
   assert.equal(rootNode.all().some(c => c.id === "companion-chat-btn"), false, "no dock chat button");
   assert.equal(hitEl.children.some(c => c.className === "ws-companion-unread" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
     false, "docked controls and resize grip must not be children of .ws-companion-hit");
@@ -2326,9 +2327,11 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
     ResizeObserver: class { observe() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
     WsShell: { companionContext: () => ({ routeKind: "home", activity: "idle", sessionId: "s1", landmarks: {}, events: [] }) },
-    WsCompanionMessenger: { mount() {}, toggle(el) { messengerClicks.push(el); return true; }, isOpen: () => false, dispose() {} },
+    WsCompanionMessenger: { mount() {}, toggle(el) { messengerClicks.push(el); return true; }, open() { messengerOpens++; return true; }, isOpen: () => false, dispose() {} },
     performance: { now: () => nowPerf }
   };
+  let messengerOpens = 0;
+  const readPosts = [];
 
   const { C } = loadCompanion({
     document: doc,
@@ -2346,7 +2349,10 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
     cancelAnimationFrame: win.cancelAnimationFrame,
     setTimeout: () => 1,
     clearTimeout: () => {},
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) })
+    fetch: async (url, init) => {
+      if (url === "/api/companion/brain/read") readPosts.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
   });
   C.packLoader = onReady => ({
     load() {
@@ -2383,6 +2389,31 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   laptopBtn.dispatchEvent({ type: "click", stopPropagation() {} });
   assert.equal(messengerClicks.length, 1);
   assert.equal(messengerClicks[0], laptopBtn);
+
+  // Unread pop: hidden at zero, then seated 9px right of the projected laptop
+  // hit-zone, vertically on the lid's upper half, never overlapping it.
+  const hitBox = rootNode.all().find(el => el.className === "ws-companion-hit");
+  const unreadPop = hitBox.children.find(el => el.className === "ws-companion-unread-pop");
+  assert.ok(unreadPop && unreadPop.hidden, "the unread pop starts hidden");
+  stage.brainUnread({ epoch: "e1", seq: 1, replyId: "brain-1", unread: 0 });
+  assert.equal(unreadPop.hidden, true, "zero unread keeps it hidden");
+  stage.brainUnread({ epoch: "e1", seq: 2, replyId: "brain-1", unread: 2 });
+  const lapL = parseInt(laptopBtn.style.left, 10), lapW = parseInt(laptopBtn.style.width, 10);
+  const lapT = parseInt(laptopBtn.style.top, 10), lapH = parseInt(laptopBtn.style.height, 10);
+  const hitWpx = parseInt(hitBox.style.width, 10);
+  assert.equal(unreadPop.hidden, false, "a Brain reply shows the pop");
+  assert.equal(unreadPop.dataset.side, "right");
+  assert.equal(unreadPop.style.left, (lapL + lapW + 9) + "px", "9px gap right of the laptop box");
+  assert.equal(unreadPop.style.top, (lapT + Math.round(lapH * 0.42) - 13) + "px", "tail aimed at the lid's upper half");
+  assert.ok(lapL + lapW + 9 + 40 <= hitWpx - 4, "the pop stays inside the slot");
+  assert.equal(stage.debugState().unread, 2);
+
+  // Clicking the pop opens the messenger and marks the Brain replies read.
+  unreadPop.dispatchEvent({ type: "click", stopPropagation() {} });
+  assert.equal(messengerOpens, 1, "the pop opens the messenger");
+  assert.equal(unreadPop.hidden, true, "opening reads: the pop hides at once");
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual(readPosts, [{ replyId: "brain-1" }], "the pop POSTs the RAM-only mark-read route");
 
   // Hiding the 3D laptop prop transitions cleanly to lower-center desk fallback.
   laptopBounds = null;

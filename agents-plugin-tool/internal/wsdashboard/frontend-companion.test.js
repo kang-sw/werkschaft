@@ -984,22 +984,22 @@ test("companion gear and quick menu delegate to openSettings without creating a 
   const menu = node.children.find(c => c.className === "ws-companion-menu");
   const character = hit.children.find(c => c.className === "ws-companion-character");
   const laptopHit = hit.children.find(c => c.className === "ws-companion-laptop-hit");
-  const unread = dock?.children.find(c => c.className === "ws-companion-unread");
+  const unreadPop = hit.children.find(c => c.className === "ws-companion-unread-pop");
   const gear = dock?.children.find(c => c.className === "ws-companion-gear");
   assert.ok(dock, "stage mounts static .ws-companion-dock directly under .ws-companion");
   assert.ok(grip, "stage mounts static .ws-companion-resize directly under .ws-companion");
   assert.ok(laptopHit, ".ws-companion-laptop-hit remains inside .ws-companion-hit");
   assert.equal(node.all().some(c => c.id === "companion-chat-btn"), false, "no #companion-chat-btn: the docked body is the messenger trigger");
-  assert.deepEqual(dock.children.map(c => c.className), ["ws-companion-gear", "ws-companion-unread"],
-    "the dock holds only the corner gear and the unread badge beside it (a count never shifts the gear)");
+  assert.deepEqual(dock.children.map(c => c.className), ["ws-companion-gear"],
+    "the dock holds only the corner gear (the unread count rides the laptop pop)");
   assert.equal(menu.getAttribute("aria-label"), "js.companion.character", "the quick menu keeps the companion name");
   assert.equal(character.title || "", "", "the body has no native title: its hover pill renders data-tip");
   assert.equal(character.dataset.tip, "Open messenger");
   assert.equal(character.getAttribute("aria-label"), "Open messenger");
-  assert.ok(unread && unread.hidden, "the dock corner unread badge starts hidden");
+  assert.ok(unreadPop && unreadPop.hidden, "the laptop unread pop starts hidden inside .ws-companion-hit");
   assert.ok(gear, ".ws-companion-gear lives inside .ws-companion-dock");
   assert.equal(hit.children.some(c => c.className === "ws-companion-unread" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
-    false, "badge, gear, and resize grip must live outside .ws-companion-hit");
+    false, "gear and resize grip must live outside .ws-companion-hit");
   assert.equal(node.all().filter(c => c.tagName === "DIALOG").length, 0, "stage mounts no floating <dialog>");
   assert.equal(gear.hidden, false);
 

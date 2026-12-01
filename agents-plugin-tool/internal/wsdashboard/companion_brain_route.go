@@ -11,9 +11,9 @@ import (
 // (Brain, companion-work) session embedded inside the Companion Messenger
 // compact iframe (/s/<brainRid>?frame=1&compact=1).
 const (
-	companionBrainRoute         = "/api/companion/brain"
-	companionBrainEvent         = "companion-brain-state"
-	companionBrainStateRingCap  = 24
+	companionBrainRoute        = "/api/companion/brain"
+	companionBrainEvent        = "companion-brain-state"
+	companionBrainStateRingCap = 24
 )
 
 // CompanionBrainInfo is the JSON payload returned by GET /api/companion/brain.
@@ -28,6 +28,9 @@ type CompanionBrainInfo struct {
 	Ready            bool   `json:"ready"`
 	SeededFromLegacy bool   `json:"seededFromLegacy,omitempty"`
 	Error            string `json:"error,omitempty"`
+	// Unread is the daemon's in-RAM count of unread normal Brain replies
+	// (additive T0; companion_brain_unread.go).
+	Unread int `json:"unread,omitempty"`
 }
 
 // CompanionBrainStateEvent is the additive T0 rail SSE payload published under
@@ -147,6 +150,7 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 	}
 	if rid != prev {
 		d.director.resetBrainFor(rid)
+		d.companionBrainUnread.reset(d.companionEpoch(), rid)
 	}
 	if rid != "" && rid != prev {
 		d.PublishCompanionBrainState("handoff", rid)
@@ -187,6 +191,7 @@ func (d *Daemon) PublishCompanionBrainStateKeyed(kind, replyID, key string) int6
 
 func (d *Daemon) registerCompanionBrainRoute(mux *http.ServeMux) {
 	mux.HandleFunc(companionBrainRoute, d.handleCompanionBrain)
+	mux.HandleFunc(companionBrainReadRoute, d.handleCompanionBrainRead)
 }
 
 // companionBrainViewer decides who may open the Brain handshake. A browser on
@@ -242,6 +247,9 @@ func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {
 	info, err := (*fn)()
 	if info.Epoch == "" {
 		info.Epoch = d.companionEpoch()
+	}
+	if info.ReplyID != "" {
+		info.Unread = d.companionBrainUnread.count(info.ReplyID)
 	}
 	if !local {
 		// The messenger never reads the ws session key; a remote viewer does
