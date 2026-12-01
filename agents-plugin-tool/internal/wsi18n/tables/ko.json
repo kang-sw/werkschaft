@@ -1141,7 +1141,7 @@
   "js.jank.subtitle.zero": "수동 감시 활성 · 임계값 {0}ms · 기록된 지연 0건",
   "js.jank.title": "UI 지연 비행 기록기",
   "js.label.fail": "이름을 바꾸지 못함: {0}",
-  "js.lead.agy.terms": "ws 같은 서드파티 앱으로 agy를 사용하면 Antigravity 계정이 정지될 수 있습니다. Google 약관은 다른 소프트웨어를 통한 Antigravity 사용을 지원하지 않습니다.",
+  "js.lead.agy.terms": "Antigravity 약관 제6조는 수정하지 않은 공식 agy 런타임의 지원 ACP 연동과 다른 하네스에서의 워커 호출을 허용합니다. 인증 정보 추출, 런타임 우회, 원시 모델 프록시로 사용하거나 이용 권한을 공유하는 행위는 금지됩니다.",
   "js.lead.archive": "보관",
   "js.lead.archive.note": "레일에서 숨깁니다. 메일로 깨어나지 않고, 메일은 보관 해제 후 전달합니다.",
   "js.lead.close": "삭제",

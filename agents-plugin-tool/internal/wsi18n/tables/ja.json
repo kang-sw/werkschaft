@@ -1141,7 +1141,7 @@
   "js.jank.subtitle.zero": "パッシブ監視中 · しきい値 {0}ms · 記録 0件",
   "js.jank.title": "UI 停止レコーダー",
   "js.label.fail": "名前を変更できませんでした: {0}",
-  "js.lead.agy.terms": "ws のようなサードパーティアプリから agy を使うと、Antigravity アカウントが停止される可能性があります。Google の規約は他のソフトウェア経由での Antigravity の利用をサポートしていません。",
+  "js.lead.agy.terms": "Antigravity 利用規約第6条は、改変していない公式 agy ランタイムを使った対応 ACP 連携と他のハーネスからのワーカー呼び出しを認めています。認証情報の抽出、ランタイムの回避、生のモデルプロキシとしての利用、利用権限の共有は禁止されています。",
   "js.lead.archive": "アーカイブ",
   "js.lead.archive.note": "レールから隠します。メールでは起動せず、メールはアーカイブ解除後に配信します。",
   "js.lead.close": "閉じる",

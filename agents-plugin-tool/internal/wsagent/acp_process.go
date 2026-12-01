@@ -113,8 +113,8 @@ func (p *acpProcess) open(ctx context.Context, spec StartSpec) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	version := ""
-	if spec.Lead != nil {
+	version := spec.DaemonVersion
+	if version == "" && spec.Lead != nil {
 		version = spec.Lead.DaemonVersion
 	}
 	init, err := p.callContext(ctx, acpKindInit, "initialize", map[string]any{

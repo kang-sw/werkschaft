@@ -11,10 +11,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
-// agyCrossHarnessText is the cross-harness refusal of the daemon's own agy
-// registration (261122-feat-ws-agy-same-harness-workers, Decision 8).
-const agyCrossHarnessText = `harness "agy" accepts workers only from an agy session: Antigravity's consumer terms do not support running agy under another agent`
-
 // shippedAgyRegistrations are the descriptor registrations with the
 // daemon's own agy registration over a transport-only backend: no agy
 // install is looked up or run.
@@ -51,12 +47,9 @@ func TestHostedAgyLeadAgentTiersOffersAgyTiers(t *testing.T) {
 	}
 }
 
-// A connection that only declares agy (a launcher hello's harness, or the
-// initialize clientInfo name) without a daemon-bound agy conversation is refused
-// agy workers: agent.tiers lists agy under Unavailable with the
-// cross-harness text and agent.spawn of an agy tier, explicit or bare, is
-// refused with it. The declared harness still selects tiers.
-func TestDeclaredAgyConnectionWithoutAnAgyRecordIsRefusedAgyWorkers(t *testing.T) {
+// Declared harness names still select tiers; admission no longer requires a
+// verified AgY backend for supported ACP wrapping.
+func TestDeclaredAgyConnectionWithoutAnAgyRecordOffersAgyWorkers(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		connect  func(t *testing.T) (*Server, string)
@@ -89,12 +82,15 @@ func TestDeclaredAgyConnectionWithoutAnAgyRecordIsRefusedAgyWorkers(t *testing.T
 				t.Fatalf("admission backend = %q, want %q", got, tc.verified)
 			}
 			tiers := agentTiersJSON(t, s, key, "agent.tiers")
-			if tiers.Harness != wsagent.BackendAgy || len(tiers.Native) != 0 || !slices.Contains(tiers.Unavailable, "agy: "+agyCrossHarnessText) {
+			if tiers.Harness != wsagent.BackendAgy || len(tiers.Native) != 4 || slices.ContainsFunc(tiers.Unavailable, func(e string) bool { return strings.HasPrefix(e, "agy:") }) {
 				t.Fatalf("harness %q, native %+v, unavailable %v", tiers.Harness, tiers.Native, tiers.Unavailable)
 			}
 			for _, tier := range []string{"agy.small", "small"} {
 				text := callToolWithKey(t, s, 3, key, "agent.spawn", map[string]any{"prompt": "x", "tier": tier, "authority": "read-only"})
-				if !strings.Contains(text, agyCrossHarnessText) {
+				// This descriptor-only fixture has no ws transport. Reaching its
+				// ordinary attachment guard proves admission passed; wsagent tests
+				// cover successful launches with a configured transport.
+				if !strings.Contains(text, "cannot attach ws-mcp") {
 					t.Fatalf("agent.spawn %s = %s", tier, text)
 				}
 			}
@@ -102,25 +98,22 @@ func TestDeclaredAgyConnectionWithoutAnAgyRecordIsRefusedAgyWorkers(t *testing.T
 	}
 }
 
-// The MCP routed binding (playbook.render's recommendation, and
-// config.resolve_agent) refuses a route whose terminal refuses the
-// connection's verified caller (its token-bound conversation's backend): a role tier falling through to agy returns
-// no binding for a connection not verified on agy, even at the caller
-// fallthrough, and the binding for a verified agy lead.
-func TestRoutedBindingReturnsNoBindingAfterACrossHarnessRefusal(t *testing.T) {
+// Render recommendations and config.resolve_agent can resolve AgY bindings
+// from a Claude connection, including the caller fallthrough route.
+func TestRoutedBindingAdmitsCrossHarnessAgyWorkers(t *testing.T) {
 	const tier = "playbook-explore:small"
 	claude, _ := hostedBackendConnection(t, wsagent.BackendClaude, shippedAgyRegistrations())
 	opts := claude.configOptions()
 	resolver := wsagent.NewTierBindingResolver(opts, claude.agentBackends()...)
 	res, _, err := claude.routedBinding(tier, wsagent.BackendAgy, opts, resolver)
-	if !res.CallerFallthrough || res.Harness != wsagent.BackendAgy || err == nil || !strings.Contains(err.Error(), agyCrossHarnessText) {
-		t.Fatalf("routed binding = %+v, %v; want the agy fallthrough refused", res, err)
+	if !res.CallerFallthrough || res.Harness != wsagent.BackendAgy || err != nil {
+		t.Fatalf("routed binding = %+v, %v; want the agy fallthrough admitted", res, err)
 	}
-	if model, effort, ok := claude.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, opts); ok || model != "" || effort != "" {
-		t.Fatalf("render binding after a refusal = %q %q %v", model, effort, ok)
+	if model, _, ok := claude.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, opts); !ok || model == "" {
+		t.Fatalf("render binding for cross-harness ACP = %q %v", model, ok)
 	}
-	if got, err := claude.resolveAgentTier(tier, wsagent.BackendAgy); err == nil || !strings.Contains(err.Error(), agyCrossHarnessText) {
-		t.Fatalf("config.resolve_agent after a refusal = %+v, %v", got, err)
+	if got, err := claude.resolveAgentTier(tier, wsagent.BackendAgy); err != nil {
+		t.Fatalf("config.resolve_agent for cross-harness ACP = %+v, %v", got, err)
 	}
 	// The claude fallthrough is unaffected for the same connection.
 	if _, _, ok := claude.renderTierBinding(wsagent.BackendClaude, wsagent.BackendClaude, tier, opts); !ok {
@@ -136,10 +129,8 @@ func TestRoutedBindingReturnsNoBindingAfterACrossHarnessRefusal(t *testing.T) {
 	}
 }
 
-// A connection whose hosted-session variables and on-disk record name an
-// agy lead, but which no session token binds to that conversation, is
-// refused agy workers: the record file is not the binding.
-func TestHostedAgyRecordWithoutATokenBindingIsRefusedAgyWorkers(t *testing.T) {
+// A missing token binding leaves provenance unknown but permits AgY tiers.
+func TestHostedAgyRecordWithoutATokenBindingOffersAgyWorkers(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, shippedAgyRegistrations())
 	s.conversation = ""
 	if s.hostedSessionKey() != f.hosted {
@@ -149,16 +140,13 @@ func TestHostedAgyRecordWithoutATokenBindingIsRefusedAgyWorkers(t *testing.T) {
 		t.Fatalf("admission backend = %q, want none", got)
 	}
 	tiers := agentTiersJSON(t, s, f.hosted, "agent.tiers")
-	if len(tiers.Native) != 0 || !slices.Contains(tiers.Unavailable, "agy: "+agyCrossHarnessText) {
+	if len(tiers.Native) != 4 || slices.ContainsFunc(tiers.Unavailable, func(e string) bool { return strings.HasPrefix(e, "agy:") }) {
 		t.Fatalf("native %+v, unavailable %v", tiers.Native, tiers.Unavailable)
 	}
 }
 
-// A forwarding worker's server holds no runner (its agent.* calls go over
-// the capability token), yet its routed bindings still check the caller it
-// is authenticated as against the runner's memory: a Claude worker is
-// refused an agy-ending route and keeps its Claude one, and an agy worker
-// resolves the agy route.
+// Forwarding workers preserve authenticated provenance and can resolve AgY
+// bindings regardless of their own backend.
 func TestForwardingServerRoutedBindingChecksItsAuthenticatedCaller(t *testing.T) {
 	const tier = "playbook-explore:small"
 	f := newHostedKeyFixture(t)
@@ -171,10 +159,10 @@ func TestForwardingServerRoutedBindingChecksItsAuthenticatedCaller(t *testing.T)
 		t.Fatalf("precondition: a forwarding Claude worker (runner %v, caller %q)", claude.agents, claude.agentAdmissionBackend())
 	}
 	opts := claude.configOptions()
-	if _, err := claude.resolveAgentTier("agy.small", wsagent.BackendClaude); err == nil || !strings.Contains(err.Error(), agyCrossHarnessText) {
+	if _, err := claude.resolveAgentTier("agy.small", wsagent.BackendClaude); err != nil {
 		t.Fatalf("a Claude worker's agy.small = %v", err)
 	}
-	if model, _, ok := claude.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, opts); ok || model != "" {
+	if model, _, ok := claude.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, opts); !ok || model == "" {
 		t.Fatalf("a Claude worker's agy fallthrough render binding = %q %v", model, ok)
 	}
 	if got, err := claude.resolveAgentTier("claude.small", wsagent.BackendClaude); err != nil || got.Backend != wsagent.BackendClaude {

@@ -1141,7 +1141,7 @@
   "js.jank.subtitle.zero": "Monitor passivo ativo · limite {0}ms · 0 travamentos registrados",
   "js.jank.title": "Gravador de travamentos da UI",
   "js.label.fail": "Não foi possível renomear: {0}",
-  "js.lead.agy.terms": "Usar o agy por meio de um app de terceiros como o ws pode suspender sua conta do Antigravity: os termos do Google não oferecem suporte ao Antigravity dentro de outro software.",
+  "js.lead.agy.terms": "A cláusula 6 dos termos do Antigravity permite integrações ACP compatíveis e workers chamados por outros harnesses com o runtime oficial agy sem modificações. Não extraia credenciais, contorne o runtime, use-o como proxy de modelos nem compartilhe direitos de acesso.",
   "js.lead.archive": "Arquivar",
   "js.lead.archive.note": "Oculta do painel. O e-mail não a acorda; ele é entregue depois de desarquivar.",
   "js.lead.close": "Fechar",

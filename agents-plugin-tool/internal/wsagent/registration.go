@@ -36,6 +36,9 @@ type BackendRegistration struct {
 	// the internal profile it launches; both must be set to expose tiers.
 	WorkerCapable bool
 	WorkerProfile string
+	// ManualCompanionOnly excludes this backend from automatic companion tier
+	// selection; an explicit user selection still launches it.
+	ManualCompanionOnly bool
 	// crossHarnessRefusal, when set, admits a worker on this backend only
 	// for a caller verified to run on this same backend (a hosted lead's
 	// record, or the token holder spawning a nested child), on every worker

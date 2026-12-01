@@ -1141,7 +1141,7 @@
   "js.jank.subtitle.zero": "Monitor pasivo activo · umbral {0}ms · 0 bloqueos registrados",
   "js.jank.title": "Grabadora de bloqueos UI",
   "js.label.fail": "No se pudo renombrar: {0}",
-  "js.lead.agy.terms": "Usar agy a través de una app de terceros como ws puede provocar la suspensión de tu cuenta de Antigravity: los términos de Google no admiten Antigravity dentro de otro software.",
+  "js.lead.agy.terms": "La cláusula 6 de los términos de Antigravity permite la integración ACP y los trabajadores invocados desde otros entornos con el runtime oficial agy sin modificar. No extraigas credenciales, eludas el runtime, lo uses como proxy de modelos ni compartas derechos de uso.",
   "js.lead.archive": "Archivar",
   "js.lead.archive.note": "La oculta del panel. El correo no la despierta; se entrega al desarchivar.",
   "js.lead.close": "Cerrar",
