@@ -138,6 +138,17 @@ func (s *WhiteboardStores) useLegacy(root, key string, legacy func() (*wswhitebo
 }
 
 func (s *WhiteboardStores) useDirectory(dir, root, key string, legacy legacyBoardReader, activity bool, fn func(*whiteboardSlot) error) error {
+	return s.useDirectoryNotify(dir, root, key, legacy, activity, true, fn)
+}
+
+// useDirectoryQuiet retains normal board admission and revision publication
+// while leaving presentation refresh to the caller. Direct user changes must
+// not invoke changed, whose daemon callback also schedules agent nudges.
+func (s *WhiteboardStores) useDirectoryQuiet(dir, root, key string, legacy legacyBoardReader, activity bool, fn func(*whiteboardSlot) error) error {
+	return s.useDirectoryNotify(dir, root, key, legacy, activity, false, fn)
+}
+
+func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy legacyBoardReader, activity, notify bool, fn func(*whiteboardSlot) error) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -159,7 +170,7 @@ func (s *WhiteboardStores) useDirectory(dir, root, key string, legacy legacyBoar
 	defer func() {
 		s.release(dir, slot, activity || changed)
 		slot.mu.Unlock()
-		if changed && s.changed != nil {
+		if changed && notify && s.changed != nil {
 			s.changed(root, key)
 		}
 	}()

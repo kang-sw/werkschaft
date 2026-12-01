@@ -856,8 +856,12 @@ func applyClose(p *problems, work *State, cmd command, topicOf topicResolver, ma
 		p.Add("%s: no items, content, or entries for topic %q", cmd.Label(), topic)
 		return nil
 	}
+	return work.closeTopic(topic, strings.TrimSpace(result), "Topic closed.", mark, now)
+}
+
+// closeTopic applies the shared agent/user close semantics to a known topic.
+func (work *State) closeTopic(topic, result, text string, mark int, now time.Time) []int {
 	closed := work.topicClosed(topic)
-	result = strings.TrimSpace(result)
 	if !closed {
 		work.ClosedTopics = append(work.ClosedTopics, topic)
 	}
@@ -881,7 +885,7 @@ func applyClose(p *problems, work *State, cmd command, topicOf topicResolver, ma
 		work.appendEntry(topic, Entry{Kind: EntryAgent, Text: result}, now)
 	}
 	if !closed {
-		work.closeStateEvent(topic, now)
+		work.closeStateEvent(topic, text, now)
 	}
 	return withdrawn
 }
