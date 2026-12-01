@@ -20,6 +20,7 @@ func TestWhiteboardSelectionGuidance(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertWhiteboardSelectionLoads(t, string(source))
+			assertWhiteboardReferenceGuidance(t, string(source))
 			for _, namespace := range []string{"ws", "wsflow"} {
 				t.Run(namespace, func(t *testing.T) {
 					t.Setenv(EnvRsrcRoot, root)
@@ -39,6 +40,7 @@ func TestWhiteboardSelectionGuidance(t *testing.T) {
 						t.Fatal(err)
 					}
 					assertWhiteboardSelectionLoads(t, body)
+					assertWhiteboardReferenceGuidance(t, body)
 					for _, want := range []string{namespace + "/whiteboard.update", namespace + ":lead-ticket", namespace} {
 						if !strings.Contains(body, want) {
 							t.Errorf("render missing %q", want)
@@ -61,6 +63,25 @@ func assertWhiteboardSelectionLoads(t *testing.T, body string) {
 	for _, leak := range []string{"agents-plugin/", "agents-plugin-tool/", "agents-plugin-wsflow/", "ai-docs/manuals/", "261114-", "ParseSelections", "SelectionBlock"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("downstream guidance leaked %q", leak)
+		}
+	}
+}
+
+// Both product namespaces teach one authored grammar and retain literal boundaries.
+func assertWhiteboardReferenceGuidance(t *testing.T, body string) {
+	t.Helper()
+	for _, want := range []string{
+		`<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`,
+		`<ws:wref p="3">the rollout plan</ws:wref>`,
+		"muted text without navigation", "code spans", "fenced or indented code", "escaped examples", "`code`/`pre`",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reference guidance missing %q", want)
+		}
+	}
+	for _, obsolete := range []string{"{{12}}", "{{p3}}"} {
+		if strings.Contains(body, obsolete) {
+			t.Errorf("reference guidance teaches obsolete syntax %q", obsolete)
 		}
 	}
 }

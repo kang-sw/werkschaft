@@ -254,7 +254,7 @@ func frameDocs(t *testing.T, board string) map[string]string {
 }
 
 func TestServedTopicBodyRendersInASandboxedFrame(t *testing.T) {
-	const doc = "**plan**\n\n<canvas id=\"c\" width=\"40\" height=\"20\"></canvas>\n<script>\nfetch('/s/r/message', {method: 'POST'});\n</script>\n\nSee {{1}}"
+	const doc = "**plan**\n\n<canvas id=\"c\" width=\"40\" height=\"20\"></canvas>\n<script>\nfetch('/s/r/message', {method: 'POST'});\n</script>\n\nSee <ws:wref q=\"1\"/>"
 	st := &State{Seq: 2, Topics: []TopicDoc{{Name: "doc", Body: doc, Changed: 2}}, Items: []Item{{ID: 1, Class: ClassPolicy, Topic: "t", Title: "x", Status: StatusOpen, Options: []string{"a", "b"}}}}
 	view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})
 	regions, err := RenderRegions(view)
@@ -273,7 +273,7 @@ func TestServedTopicBodyRendersInASandboxedFrame(t *testing.T) {
 	assets, _ := loadAssets()
 	doc1 := frameDocs(t, board)["doc"]
 	wantAll(t, doc1, `<base target="_blank">`, frameCSSLink(t), "<strong>plan</strong>", `<canvas id="c"`, "fetch('/s/r/message'", frameJSTag(t), `<body class="doc-frame"><div class="doc-body md">`,
-		`See <a href="#item-1">(01)</a>`)
+		`See `+wrefQ(1, "t"))
 	wantNone(t, doc1, "--wb-bg:", "<style>", assets.docFrame)
 	if mermaid, _ := MermaidAsset(); strings.Contains(doc1, mermaid) {
 		t.Errorf("a body without a mermaid block loads mermaid in its frame")

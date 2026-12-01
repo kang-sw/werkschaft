@@ -129,10 +129,11 @@
   // User chips and references in committed previews share the card jump owner.
   // Delegation also covers held bubbles and subsequently paged conversation rows.
   function conversationBoardActivate(e) {
-    if (e.type === "keydown" ? e.key !== "Enter" : e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey ||
+        (e.type === "keydown" ? (e.key !== "Enter" && e.key !== " ") || e.repeat : e.button !== 0)) return;
     var link = e.target && e.target.closest && e.target.closest("[data-wb-nav]");
     var box = entriesBox(), held = region("convlive"), pop = typeof icapsulePop !== "undefined" ? icapsulePop : null;
-    if (!link || !((box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link)))) return;
+    if (!link || !(inBoard(link) || (box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link)))) return;
     var selection = window.getSelection && window.getSelection();
     if (e.type !== "keydown" && selection && !selection.isCollapsed) return;
     e.preventDefault();

@@ -8,14 +8,10 @@ import (
 )
 
 func TestConversationLogMarkdownInlineRendering(t *testing.T) {
-	targets := map[string]string{
-		"item-1654": boardTopicTarget("plan"),
-		"p2":        boardTopicTarget("plan"),
-	}
 
 	got := string(renderConversationLogMarkdown(
 		"Checked `safePreviewHref` in **bold** and *italic* with ~~old~~ [docs](https://example.com/a?x=1&y=2) and ![alt <tag>](https://example.com/x.png) plus https://example.org/auto.",
-		targets,
+		nil,
 	))
 	for _, want := range []string{
 		"<code>safePreviewHref</code>",
@@ -49,9 +45,8 @@ func TestConversationLogMarkdownInlineRendering(t *testing.T) {
 }
 
 func TestConversationLogMarkdownXSSAndEscaping(t *testing.T) {
-	targets := map[string]string{"item-1654": boardTopicTarget("plan")}
 	hostile := `<script>alert(1)</script><img src=x onerror="attack()"> Vec<T> [bad](javascript:alert(1)) [mail](mailto:hi@example.com) ![pic <svg onload=1>](https://x.test/a.png)`
-	got := string(renderConversationLogMarkdown(hostile, targets))
+	got := string(renderConversationLogMarkdown(hostile, nil))
 
 	for _, want := range []string{
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
@@ -73,29 +68,16 @@ func TestConversationLogMarkdownXSSAndEscaping(t *testing.T) {
 }
 
 func TestConversationLogMarkdownBoardRefs(t *testing.T) {
-	targets := map[string]string{
-		"item-1654": boardTopicTarget("plan"),
-		"item-58":   boardTopicTarget("other"),
-		"p2":        boardTopicTarget("plan"),
-	}
-	input := "Ref {{1654}} and **{{0058}}** and *{{p2}}* plus `{{1654}}` and [see {{1654}}](https://example.com) and [bad {{58}}](javascript:alert(1)) and invalid {{0}} {{9999999}} {{e8}} {{x}}"
-	got := string(renderConversationLogMarkdown(input, targets))
-
-	for _, want := range []string{
-		`<span class="wbref" role="link" tabindex="0" data-wb-nav="item-1654" data-wb-topic="topic-706c616e">(1654)</span>`,
-		`<strong><span class="wbref" role="link" tabindex="0" data-wb-nav="item-58" data-wb-topic="topic-6f74686572">(58)</span></strong>`,
-		`<em><span class="wbref" role="link" tabindex="0" data-wb-nav="p2" data-wb-topic="topic-706c616e">p2</span></em>`,
-		`<code>{{1654}}</code>`,
-		`<a href="https://example.com" target="_blank" rel="noopener noreferrer">see (1654)</a>`,
-		`bad <span class="wbref" role="link" tabindex="0" data-wb-nav="item-58" data-wb-topic="topic-6f74686572">(58)</span>`,
-		"{{0}} {{9999999}} {{e8}} {{x}}",
-	} {
+	lookup := wswhiteboard.NewReferenceLookup(&wswhiteboard.State{Items: []wswhiteboard.Item{{ID: 1654, Topic: "plan"}, {ID: 58, Topic: "other"}}, Topics: []wswhiteboard.TopicDoc{{Name: "plan", Entries: []wswhiteboard.Entry{{ID: "e8", PanelID: "p2"}}}}})
+	input := `Ref <ws:wref q="1654"/> and **<ws:wref q="0058"/>** and *<ws:wref p="2"/>* plus ` + "`<ws:wref q=\"1654\"/>`" + ` and [see <ws:wref q="1654"/>](https://example.com) and [bad <ws:wref q="58"/>](javascript:alert(1)) and {{1654}} {{p2}} {{e8}} {{x}}`
+	got := string(renderConversationLogMarkdown(input, lookup))
+	for _, want := range []string{`data-wb-nav="item-1654"`, `data-wb-nav="item-58"`, `data-wb-nav="p2"`, `see (1654)</a>`, "{{1654}} {{p2}} {{e8}} {{x}}", `<code>&lt;ws:wref`} {
 		if !strings.Contains(got, want) {
-			t.Errorf("missing expected ref output %q in %s", want, got)
+			t.Errorf("missing %q: %s", want, got)
 		}
 	}
-	if strings.Contains(got, `<a href="https://example.com" target="_blank" rel="noopener noreferrer">see <span class="wbref"`) {
-		t.Errorf("interactive .wbref must not nest inside <a>: %s", got)
+	if strings.Count(got, "<a ") != 5 {
+		t.Fatal(got)
 	}
 }
 
@@ -124,7 +106,7 @@ func TestConversationLogWellGroupingAndMixedCards(t *testing.T) {
 
 	// Mixed card: panel -> 2 logs -> panel -> 1 log -> item chip.
 	mixedEffects := []wswhiteboard.Effect{
-		{Kind: "panel", Topic: "plan", PanelID: "p1", EntryID: "e10", Field: "recap", After: "Panel **recap** {{42}}"},
+		{Kind: "panel", Topic: "plan", PanelID: "p1", EntryID: "e10", Field: "recap", After: `Panel **recap** <ws:wref q="42"/>`},
 		{Kind: "log", Topic: "plan", EntryID: "e11", Field: "text", After: "Log **one** `cmd`"},
 		{Kind: "log", Topic: "plan", EntryID: "e12", Field: "text", After: "Log two <script>x</script>"},
 		{Kind: "panel", Topic: "plan", PanelID: "p2", EntryID: "e13", Field: "recap", After: "Second panel"},
@@ -172,7 +154,6 @@ func TestConversationLogOptionCStyles(t *testing.T) {
 		".wbupdate-log .wbupdate-text {",
 		".wbupdate-log .wbupdate-text strong {",
 		".wbupdate-log .wbupdate-text code {",
-		".wbupdate .wbupdate-log .wbref {",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard-conversation.css missing Option C rule/token %q", want)

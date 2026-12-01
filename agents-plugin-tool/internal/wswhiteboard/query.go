@@ -59,6 +59,8 @@ type QueryTopic struct {
 // QueryResult holds topic/item or stream metadata, one direct entry when
 // requested, and counts explaining what the defaults left out.
 type QueryResult struct {
+	// references is a render-only snapshot; direct payload retrieval stays raw.
+	references ReferenceLookup
 	// Mode is empty for explicit legacy item/content queries.
 	Mode   string
 	Last   int
@@ -186,7 +188,7 @@ func queryItems(state *State, payload any) (QueryResult, []string) {
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Depth: f.depth, Fields: f.fields}
+	r := QueryResult{Depth: f.depth, Fields: f.fields, references: NewReferenceLookup(state)}
 	if state == nil {
 		return r, nil
 	}
@@ -297,8 +299,8 @@ func (f queryFilter) matches(item Item) ([]string, bool) {
 }
 
 // FormatQuery renders compact discovery/stream metadata or the retained
-// explicit item/content tree. Current-state lines and explicit content print
-// as stored; item markup follows Plain/PlainHTML and owner quotes stay exact.
+// explicit item/content tree. Summary references use the loaded board;
+// explicit content and owner quotes stay exact.
 // Direct retrieval emits one header followed by the untouched payload bytes.
 func FormatQuery(r QueryResult) string {
 	if r.Mode != "" {
@@ -312,23 +314,23 @@ func FormatQuery(r QueryResult) string {
 	// that printed it, so a grouped answer's quote prints once.
 	quoted := map[[2]string]int{}
 	for _, t := range r.Topics {
-		sb.WriteString(topicLine(t) + "\n")
+		sb.WriteString(topicLine(t, r.references) + "\n")
 		writeQueryState(&sb, t)
-		writeQueryCurrent(&sb, t.LatestSummary)
+		writeQueryCurrent(&sb, t.LatestSummary, r.references)
 		if t.Body != "" {
 			sb.WriteString("topic body:\n<<<\n" + t.Body + "\n>>>\n")
 		}
 		for _, item := range t.Items {
-			line := fmt.Sprintf("%s [%s] [%s] %s", FormatID(item.ID), item.Status, item.Class, Plain(item.Title))
+			line := fmt.Sprintf("%s [%s] [%s] %s", FormatID(item.ID), item.Status, item.Class, plainReferences(item.Title, r.references))
 			if fields := r.Matches[item.ID]; len(fields) > 0 {
 				line += " [match: " + strings.Join(fields, ", ") + "]"
 			}
 			writeIndented(&sb, "  ", line)
 			switch r.Depth {
 			case DepthFull:
-				writeDetails(&sb, item, r.Fields, quoted)
+				writeDetails(&sb, item, r.Fields, quoted, r.references)
 			case DepthSummary:
-				writeSummary(&sb, item, quoted)
+				writeSummary(&sb, item, quoted, r.references)
 			}
 		}
 	}
@@ -358,7 +360,7 @@ func writeQueryState(sb *strings.Builder, t QueryTopic) {
 	}
 }
 
-func topicLine(t QueryTopic) string {
+func topicLine(t QueryTopic, refs ReferenceLookup) string {
 	state := "open"
 	if t.Closed {
 		state = "closed"
@@ -373,7 +375,7 @@ func topicLine(t QueryTopic) string {
 	if len(t.Tickets) > 0 {
 		parts = append(parts, "tickets: "+strings.Join(t.Tickets, " "))
 	}
-	name := fmt.Sprintf("%q", Plain(t.Label))
+	name := fmt.Sprintf("%q", plainReferences(t.Label, refs))
 	if t.Stem != "" {
 		name = t.Stem + " " + name
 	}
@@ -404,7 +406,7 @@ func writeIndented(sb *strings.Builder, indent, line string) {
 
 // writeDetails writes an item's detail lines at depth full, the fields
 // selected (all for nil).
-func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2]string]int) {
+func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2]string]int, refs ReferenceLookup) {
 	want := func(name string) bool { return fields == nil || slices.Contains(fields, name) }
 	detail := func(name, value string) {
 		if value != "" {
@@ -413,17 +415,17 @@ func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2
 	}
 	if want("options") {
 		for i, option := range item.Options {
-			writeIndented(sb, "    ", OptionLetterFor(i)+") "+PlainHTML(option))
+			writeIndented(sb, "    ", OptionLetterFor(i)+") "+plainHTMLReferences(option, refs))
 		}
 	}
 	if want("recommendation") {
-		detail("recommendation", PlainHTML(item.Recommendation))
+		detail("recommendation", plainHTMLReferences(item.Recommendation, refs))
 	}
 	if want("rationale") {
-		detail("rationale", PlainHTML(item.Rationale))
+		detail("rationale", plainHTMLReferences(item.Rationale, refs))
 	}
 	if want("answer") {
-		detail("answer", Plain(item.Answer))
+		detail("answer", plainReferences(item.Answer, refs))
 	}
 	if want("answer_quote") && item.AnswerQuote != "" {
 		key := [2]string{item.AnswerQuote, item.AnsweredAt}
@@ -440,7 +442,7 @@ func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2
 	if want("links") && len(item.Links) > 0 {
 		links := make([]string, len(item.Links))
 		for i, link := range item.Links {
-			links[i] = Plain(link)
+			links[i] = plainReferences(link, refs)
 		}
 		detail("links", strings.Join(links, ", "))
 	}
@@ -449,14 +451,14 @@ func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2
 // writeSummary writes an item's detail lines at depth summary: an open
 // item's full ask, an answered or assumed item's decoded answer, a commented
 // item's note and lead handoff, and nothing for withdrawn/superseded items.
-func writeSummary(sb *strings.Builder, item Item, quoted map[[2]string]int) {
+func writeSummary(sb *strings.Builder, item Item, quoted map[[2]string]int, refs ReferenceLookup) {
 	switch item.Status {
 	case StatusOpen:
-		writeDetails(sb, item, nil, quoted)
+		writeDetails(sb, item, nil, quoted, refs)
 	case StatusCommented:
-		writeIndented(sb, "    ", "user commented, lead's move: "+Plain(item.AnswerQuote))
+		writeIndented(sb, "    ", "user commented, lead's move: "+plainReferences(item.AnswerQuote, refs))
 	case StatusAnswered, StatusAssumed:
-		line := "answer: " + decodedAnswer(item)
+		line := "answer: " + decodedAnswer(item, refs)
 		if item.Status == StatusAssumed {
 			line += " (assumed)"
 		}
@@ -467,17 +469,17 @@ func writeSummary(sb *strings.Builder, item Item, quoted map[[2]string]int) {
 // decodedAnswer reads a policy answer that starts with an option letter as
 // "<letter>: <option text>", then " - <note>" when the value carries text
 // after the letter; any other value prints as stored.
-func decodedAnswer(item Item) string {
+func decodedAnswer(item Item, refs ReferenceLookup) string {
 	if item.Class == ClassPolicy && len(item.Options) > 0 {
 		if letter, note := SplitLetter(item.Answer, len(item.Options)); letter != "" {
-			out := letter + ": " + PlainHTML(item.Options[letter[0]-'a'])
+			out := letter + ": " + plainHTMLReferences(item.Options[letter[0]-'a'], refs)
 			if note != "" {
-				out += " - " + Plain(note)
+				out += " - " + plainReferences(note, refs)
 			}
 			return out
 		}
 	}
-	return Plain(item.Answer)
+	return plainReferences(item.Answer, refs)
 }
 
 // omittedLine names what the defaults left out and the filter that shows

@@ -178,10 +178,7 @@
 .sysline.uiline { display: grid; align-self: stretch; max-width: none; padding: 1px 0; border-radius: 6px; background: none; box-shadow: none; margin-block: 1px; text-align: left; font-weight: 400; font-size: 12px; line-height: 1.3; }
 .sysline.uiline .mk { color: var(--conv-trace-dim); }
 /* Rendered conversation references use the same navigation as update cards. */
-.hchips .achip[data-wb-nav], .wbupdate .wbref { cursor: pointer; }
 .hchips .achip[data-wb-nav]:hover, .hchips .achip[data-wb-nav]:focus-visible { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); box-shadow: inset 0 0 0 1px var(--wb-primary); }
-.wbupdate .wbref { color: var(--wb-primary); text-decoration: underline; text-underline-offset: 2px; border-radius: 3px; }
-.wbupdate .wbref:hover { background: var(--wb-muted); }
 [data-wb-nav]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 
 /* Expanded traces retain the same unboxed hierarchy. */
