@@ -815,6 +815,13 @@ func TestReleaseAssetsDefaultVersionUsesWSFlow(t *testing.T) {
 	if err := os.WriteFile(script, []byte(prefix+"printf '%s\\n' \"$version\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	resolver, err := os.ReadFile(filepath.Join("..", "..", "scripts", "resolve-release-version.cjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scriptDir, "resolve-release-version.cjs"), resolver, 0644); err != nil {
+		t.Fatal(err)
+	}
 	fakeGit := "#!/bin/sh\n[ -n \"$EXACT_TAG\" ] || exit 1\nprintf '%s\\n' \"$EXACT_TAG\"\n"
 	if err := os.WriteFile(filepath.Join(root, "git"), []byte(fakeGit), 0755); err != nil {
 		t.Fatal(err)
