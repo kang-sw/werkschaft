@@ -574,14 +574,7 @@
       "registered_at": "2026-12-01T07:25:44Z"
     },
     "261201-feat-ws-whiteboard-view-dsl": {
-      "registered_at": "2026-12-01T06:08:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T07:23:53Z"
-      }
+      "registered_at": "2026-12-01T06:08:44Z"
     },
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
