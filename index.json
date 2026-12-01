@@ -533,7 +533,14 @@
       "registered_at": "2026-12-01T09:49:37Z"
     },
     "261201-feat-composer-large-text-attachment": {
-      "registered_at": "2026-12-01T08:52:12Z"
+      "registered_at": "2026-12-01T08:52:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T09:54:08Z"
+      }
     },
     "261201-feat-note-expose-to-workers": {
       "registered_at": "2026-12-01T08:52:47Z",
