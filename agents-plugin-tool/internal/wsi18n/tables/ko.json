@@ -5055,5 +5055,13 @@
   "wt.cleanup": "정리 요청",
   "wt.cleanup.noadapter": "요청을 받을 실시간 호스트 어댑터가 없는 세션입니다",
   "wt.cleanup.title": "세션에 사용하지 않는 워크트리 정리를 요청합니다",
-  "wt.title": "워크트리"
+  "wt.title": "워크트리",
+  "js.usage.tm_d_estimate": "API 환산 추정",
+  "js.usage.tm_d_coverage": "가격 적용률",
+  "js.usage.tm_d_unmatched_rows": "미일치 행 {0}개",
+  "js.usage.tm_d_price_unavailable": "가격 정보 없음",
+  "js.usage.tm_d_price_explanation": "API 기준 환산 추정액(USD)이며 실제 구독 또는 OAuth 청구 금액이 아닙니다.",
+  "js.usage.tm_d_price_fallback": "내장 대체 가격표",
+  "js.usage.tm_d_price_source": "가격표: {0} · 기준일 {1}",
+  "js.usage.tm_d_covered": "가격 적용 토큰 {0}개 · 미적용 토큰 {1}개"
 }

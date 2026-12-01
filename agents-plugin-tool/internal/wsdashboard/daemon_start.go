@@ -267,6 +267,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.onAgyChange = d.accountChanged
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
+		d.planUsage.startPricing()
 	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)

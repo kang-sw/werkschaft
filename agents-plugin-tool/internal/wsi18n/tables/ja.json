@@ -5055,5 +5055,13 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.usage.tm_d_estimate": "API換算推定",
+  "js.usage.tm_d_coverage": "価格適用率",
+  "js.usage.tm_d_unmatched_rows": "未一致の行 {0}件",
+  "js.usage.tm_d_price_unavailable": "価格情報なし",
+  "js.usage.tm_d_price_explanation": "API換算の推定額（USD）です。実際のサブスクリプションやOAuthの請求額ではありません。",
+  "js.usage.tm_d_price_fallback": "組み込み代替価格表",
+  "js.usage.tm_d_price_source": "価格表: {0} · 基準日 {1}",
+  "js.usage.tm_d_covered": "価格適用トークン {0} · 未適用トークン {1}"
 }

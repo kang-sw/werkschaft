@@ -5055,5 +5055,13 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.usage.tm_d_estimate": "Est. API equiv.",
+  "js.usage.tm_d_coverage": "Price coverage",
+  "js.usage.tm_d_unmatched_rows": "{0} unmatched rows",
+  "js.usage.tm_d_price_unavailable": "Pricing unavailable",
+  "js.usage.tm_d_price_explanation": "Estimated API-equivalent USD; not actual subscription or OAuth invoices.",
+  "js.usage.tm_d_price_fallback": "Built-in fallback",
+  "js.usage.tm_d_price_source": "Pricing: {0} · as of {1}",
+  "js.usage.tm_d_covered": "{0} priced tokens · {1} unpriced tokens"
 }

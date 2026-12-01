@@ -140,10 +140,66 @@ async function captureReference(browser, mode, width, out) {
         await assertFitsViewport(pop);
         if (out && width !== 420) {
           await pop.screenshot({ path: path.join(out, 'actual-' + mode + '-' + width + '.png') });
-          await captureReference(browser, mode, width, out);
+          // Only predecessor A/C layouts have an approved reference. Pricing D
+          // is captured independently; the old token-only mockup is not its oracle.
+          if (mode !== 'telemetry') await captureReference(browser, mode, width, out);
         }
         if (mode === 'matrix') await expand.click();
       }
+    }
+    for (const lang of ['en', 'ko']) {
+      const pricingCtx = await browser.newContext({ viewport: { width: 1096, height: 1000 }, locale: lang, colorScheme: 'dark' });
+      await pricingCtx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
+      const pricingPage = await pricingCtx.newPage();
+      pricingPage.on('pageerror', e => errors.push(e.message));
+      let pricingPayload;
+      let requests = 0;
+      await pricingPage.route('**/rail/usage*', route => { requests++; return route.fulfill({ json: pricingPayload }); });
+      await pricingPage.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
+      for (const variant of ['known', 'partial', 'fallback']) {
+        pricingPayload = { entries: [], tokenMatrix: tokenFixture(now, variant) };
+        await pricingPage.goto(base + '/s/livesession');
+        await pricingPage.locator('.usage-toggle').click();
+        const pricingPop = pricingPage.locator('.usage-pop');
+        await pricingPop.locator('[data-v="telemetry"]').click();
+        const view = pricingPop.locator('.up-token-view');
+        assert.equal(await view.locator('.d-price-note').count(), 1);
+        assert.match(await view.locator('.d-price-source').getAttribute('title'), /2026.*https:\/\/models.dev\/api.json/);
+        assert.equal(await view.locator('.up-tv-d-stat').count(), 6);
+        const subtotal = pricingPayload.tokenMatrix.harnesses.claude.rolling['7d'].totals;
+        const amount = new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(subtotal.pricedUSD);
+        assert.equal(await view.locator('.up-tv-d-row[data-harness="claude"] .d-price-value').textContent(), amount);
+        if (variant !== 'known') {
+          assert.equal(await view.locator('tfoot .d-price-unmatched').textContent(), lang === 'en' ? '4 unmatched rows' : '미일치 행 4개');
+          assert.equal(await view.locator('[data-model="unknown-shared-model"] .d-price-value').first().textContent(), '—');
+        }
+        const beforeRequests = requests;
+        const report = await view.evaluate(node => {
+          const body = node.querySelector('tbody');
+          const rows = [...body.children];
+          const started = performance.now();
+          node.querySelector('[data-sort="pricedUSD"]').click();
+          return { retained: [...body.children].every(row => rows.includes(row)), elapsed: performance.now() - started,
+            animations: node.getAnimations({ subtree: true }).length };
+        });
+        assert.equal(report.retained, true);
+        assert.equal(report.animations, 0);
+        assert.equal(requests, beforeRequests, 'local sort makes no usage requests');
+        console.log('Telemetry ' + lang + '/' + variant + ': keyed rows retained; sort=' + report.elapsed.toFixed(2) + 'ms; usage requests=0; animations=0');
+        for (const width of [1080, 720, 420]) {
+          await pricingPage.setViewportSize({ width: width + 16, height: 1000 });
+          await assertNoHorizontalOverflow(pricingPage, 'telemetry-' + variant, width);
+          await assertFitsViewport(pricingPop);
+          if (out) {
+            await pricingPop.screenshot({ path: path.join(out, 'pricing-' + lang + '-' + variant + '-' + width + '.png') });
+            if (width === 420) {
+              await view.locator('.up-tv-d-table-wrap').evaluate(node => { node.scrollLeft = node.scrollWidth; });
+              await pricingPop.screenshot({ path: path.join(out, 'pricing-' + lang + '-' + variant + '-420-cost.png') });
+            }
+          }
+        }
+      }
+      await pricingCtx.close();
     }
     assert.deepEqual(errors, []);
     console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1080/720/420px layout');
