@@ -1331,13 +1331,6 @@ func (h *leadHarness) runLead(text string) (id, holder string) {
 	return id, holder
 }
 
-// idle waits for the conversation to run no turn.
-func (h *leadHarness) idle(id string) {
-	h.t.Helper()
-	eventually(h.t, "the turn to end", func() bool { return h.state(id).Status == StatusIdle })
-	h.quiesce(id)
-}
-
 // globalProfile writes a profile into the user's (global) config.
 func (h *leadHarness) globalProfile(name, raw string) {
 	h.t.Helper()
