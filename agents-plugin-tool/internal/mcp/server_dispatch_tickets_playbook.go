@@ -588,7 +588,7 @@ func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]
 		return toolTextResponse(id, "", err)
 	}
 	path, planPath, recommendedTier, err := renderPlaybookWithPlan(s, strings.TrimSpace(renderSessionKey), renderProfile, rsrcRoot, worktreeRoot, name, callerContext, s.configOptions(), mintRoot, parentKey, renderWorkflowLangRV.Value, renderOverrideLookup, tierOverride, planStem)
-	text := s.withRecommendedRenderBindingFor(path, s.currentHarness(), recommendedTier, s.configOptions())
+	text := s.withRecommendedRenderBindingFor(path, s.currentHarness(), recommendedTier, s.configOptions(), s.tierLeadHarnessForKey(s.playbookHarness(), renderSessionKey))
 	if planPath != "" {
 		text += "\n" + planPathLinePrefix + planPath
 	}

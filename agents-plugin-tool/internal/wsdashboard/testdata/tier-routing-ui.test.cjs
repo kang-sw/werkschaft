@@ -245,7 +245,7 @@ function makeFakeDoc() {
   return { doc, makeNode };
 }
 
-function buildView(routing, scope = 'global', callerHarness = 'claude') {
+function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness) {
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -301,6 +301,12 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
           harness: callerHarness, model: 'claude-sonnet', caller_fallthrough: true, hops
         };
       }
+      if (ptr.startsWith('@')) {
+        const [target, sz] = ptr.split('.');
+        const next = sz === '*' ? curSize : sz, h = target === '@caller' ? callerHarness : leadHarness;
+        hops.push({from: cur + ':' + curSize, to: h + '.' + next, via: target});
+        return {token:name + ':' + size, size, resolved:next, harness:h, model:h + '-model', hops};
+      }
       if (ptr.includes(':')) {
         const [to, sz] = ptr.split(':');
         const next = sz === '*' ? curSize : sz;
@@ -329,7 +335,10 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     for (const sel of ptrKeys) {
       const t = n.pointers[sel];
       if (!t) continue;
-      if (t.includes(':')) {
+      if (t.startsWith('@')) {
+        const [kind, sz] = t.split('.');
+        edges.push({selector:sel, target:t, kind, to:kind === '@caller' ? callerHarness : leadHarness, size:sz});
+      } else if (t.includes(':')) {
         const [to, sz] = t.split(':');
         edges.push({ selector: sel, target: t, kind: 'node', to, size: sz });
       } else if (t.includes('.')) {
@@ -360,6 +369,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     inherits: scope === 'project' && !(routing && Object.keys(routing).length),
     bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(s => ({ size: s, pointer: '', effective: '', route: { token: s, size: s, harness: callerHarness, caller_fallthrough: true } })) : undefined,
     harness: callerHarness,
+    lead_harness: leadHarness,
     harnesses: ['claude', 'codex', 'agy', 'werk'],
     sizes: ['small', 'medium', 'large', 'xlarge'],
     max_hops: 8,
@@ -378,6 +388,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
   const requests = [];
   const previews = [];
   const scopeRequests = [];
+  const leadRequests = [];
   const mutationObservers = [];
   const win = {
     wsT: trFrom(table),
@@ -418,9 +429,10 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
         }
         const requested = u.searchParams.get('harness');
         requests.push(requested);
+        leadRequests.push(u.searchParams.get("lead_harness"));
         const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
-        const v = buildView(stored, sc, h);
+        const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h);
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
           v.inherits = true;
@@ -430,7 +442,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
       if (url === '/api/config/tier-routing/preview') {
         const body = JSON.parse(opts.body);
         previews.push(body);
-        return { ok: true, status: 200, json: async () => buildView(body.value, body.scope, body.harness || 'claude') };
+        return { ok: true, status: 200, json: async () => buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude') };
       }
       throw new Error('unexpected fetch: ' + url);
     }
@@ -460,7 +472,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests, scopeRequests,
+  return { card, win, doc, sessionStorage, previews, requests, scopeRequests, leadRequests,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
@@ -940,19 +952,22 @@ test('transfer shortcut opens shared Export dialog with routing and fixed tiers'
 
 test('transfer refresh rereads both graph scopes and preserves dirty edits with a conflict', async () => {
   const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  f.card.querySelector('[data-tier-lead="codex"]').click();
+  await new Promise(r => setImmediate(r));
   const baseline = f.scopeRequests.length;
   assert.equal(await f.card.wsRefreshAfterTransfer(), false);
   assert.deepEqual(f.scopeRequests.slice(baseline).sort(), ['global', 'project']);
   selectNode(f.card, 'review');
   const primary = f.card.querySelector('[data-tier-inspector] .prow select');
-  primary.value = 'harness:claude';
+  primary.value = 'lead:@lead';
   primary.dispatchEvent({type: 'change', bubbles: true});
   await new Promise(r => setImmediate(r));
   f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
   const count = f.scopeRequests.length;
   assert.equal(await f.card.wsRefreshAfterTransfer(), true);
   assert.deepEqual(f.scopeRequests.slice(count).sort(), ['global', 'project']);
-  assert.equal(f.previews.at(-1).value.nodes.review['*'], 'claude.*', 'local draft survives imported stored graph');
+  assert.equal(f.previews.at(-1).value.nodes.review['*'], '@lead.*', 'local draft survives imported stored graph');
+  assert.equal(f.previews.at(-1).lead_harness, 'codex');
   assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
 });
 
@@ -997,4 +1012,89 @@ test('transfer controls and dialog preserve the inspector and own their keyboard
     preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
   assert.equal(intercepted, false, 'native transfer dialog receives Escape even when disabling Apply moved focus to body');
   assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+});
+
+const tick = () => new Promise(r => setImmediate(r));
+test('all node kinds and exception controls offer explicit caller/lead, keep sizes, and show bare hint', async () => {
+  for (const name of ['review', 'ticket-impl', 'caller', 'lead']) {
+    const {card, previews} = await mountEditor({storedGlobal:{nodes:{caller:{},lead:{}}}});
+    selectNode(card, name);
+    for (const row of card.querySelectorAll('[data-tier-inspector] .prow')) {
+      const [target, size] = row.querySelectorAll('select');
+      for (const kind of ['caller','lead']) {
+        assert.ok(target.options.some(o => o.value === kind + ':@' + kind));
+      }
+      assert.deepEqual(size.options.map(o => o.value), ['*','small','medium','large','xlarge']);
+    }
+    assert.match(card.querySelector('.tr-explicit-hint').textContent, /skip project bare/);
+    const target = card.querySelector('[data-tier-inspector] .prow select');
+    target.value = 'lead:@lead';
+    target.dispatchEvent({type:'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes[name]['*'], '@lead.*');
+    const size = card.querySelectorAll('[data-tier-inspector] .prow select')[1];
+    size.value = 'large';
+    size.dispatchEvent({type:'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes[name]['*'], '@lead.large');
+    const exc = card.querySelector('[data-exception="small"] select');
+    exc.value = 'caller:@caller';
+    exc.dispatchEvent({type:'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes[name].small, '@caller.*');
+    assert.match(card.querySelector('[data-node="' + name + '"] .ovs').textContent, /@caller/);
+  }
+});
+test('root-lead simulator sends GET and dirty POST with distinct harness and draws independent terminals/traces', async () => {
+  const {card, win, previews, leadRequests} = await mountEditor({storedGlobal:{nodes:{
+    caller:{'*':'@caller.*'},lead:{'*':'@lead.large'}, review:{}
+  }}});
+  card.querySelector('[data-tier-lead="codex"]').click();
+  await tick();
+  assert.equal(leadRequests.at(-1), 'codex');
+  assert.equal(card.querySelector('[data-id="@lead"] .tsub').textContent, 'codex.*');
+  assert.equal(card.querySelector('[data-id="@caller"] .tsub').textContent, 'claude.*');
+  assert.equal(win.localStorage.getItem('ws.settings.tierLead'), 'codex');
+  selectNode(card, 'lead');
+  assert.ok(card.querySelector('[data-via="@lead"]').textContent.includes('codex.large'));
+  assert.ok(card.querySelector('.wire.explicit-lead'));
+  const target = card.querySelector('[data-tier-inspector] .prow select');
+  target.value = 'caller:@caller';
+  target.dispatchEvent({type:'change'});
+  await tick();
+  assert.equal(previews.at(-1).lead_harness, 'codex');
+  assert.equal(previews.at(-1).harness, 'claude');
+  assert.equal(previews.at(-1).value.nodes.caller['*'], '@caller.*');
+  assert.ok(Object.hasOwn(previews.at(-1).value.nodes, 'lead'));
+});
+test('bare controls offer both dynamic targets at every size and explain clearing', async () => {
+  const {card,previews} = await mountEditor({scope:'project'});
+  for (const row of card.querySelectorAll('[data-bare]')) {
+    for (const kind of ['caller','lead']) for (const size of ['*','small','medium','large','xlarge']) {
+      assert.ok(row.querySelector('select').options.some(o => o.value === '@' + kind + '.' + size));
+    }
+  }
+  assert.match(card.querySelector('.bare .tr-explicit-hint').textContent, /Clearing/);
+  const select = card.querySelector('[data-bare="large"] select');
+  select.value = '@lead.small';
+  select.dispatchEvent({type:'change'});
+  await tick();
+  assert.equal(previews.at(-1).value.bare.large, '@lead.small');
+});
+test('caller/lead names remain valid for groups and bundles while sigil names are refused', async () => {
+  for (const name of ['caller','lead']) {
+    const {card,previews} = await mountEditor();
+    card.querySelector('.tr-add-group').click();
+    const form = card.querySelector('.grp-form');
+    form.querySelector('input').value = '@' + name;
+    form.dispatchEvent({type:'submit'});
+    assert.equal(previews.length, 0);
+    form.querySelector('input').value = name;
+    form.dispatchEvent({type:'submit'});
+    await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(previews.at(-1).value.nodes[name])), {});
+    const bundles = await mountEditor({storedGlobal:{bundles:{[name]:{harness:'claude',model:'opus'}}}});
+    bundles.card.querySelector('[data-bundle="' + name + '"]').click();
+    assert.equal(bundles.card.querySelector('[data-tier-inspector] input').value, name);
+  }
 });

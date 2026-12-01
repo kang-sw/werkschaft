@@ -2612,7 +2612,7 @@ test("VRM rig buffers early triggerBreakout before coLead init as timed breakout
   }
 });
 
-test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, texture normalization, and tightened camera near/far", async () => {
+test("Companion VRM aliasing fix: MToon screen outlines, alphaToCoverage, texture normalization, and tightened camera near/far", async () => {
   const { C } = loadCompanion();
   const THREE = { LinearMipmapLinearFilter: 1008 };
 
@@ -2649,7 +2649,7 @@ test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, textu
   const webgl2Renderer = { capabilities: { isWebGL2: true, getMaxAnisotropy: () => 16 } };
   const stats = C.vrmAvatar.normalizeDockedVrmMaterials(THREE, root, webgl2Renderer);
 
-  assert.equal(outlineMat.visible, false, "MToon isOutline material must be hidden so projectObject skips draw calls");
+  assert.equal(outlineMat.visible, true, "MToon outline remains visible");
   assert.equal(root.children[0].material.length, 2, "multi-material array keeps outline entry intact for VRMUtils.deepDispose");
   assert.equal(maskHairMat.visible, true);
   assert.equal(maskHairMat.alphaToCoverage, true, "non-transparent alphaTest>0 material must enable alphaToCoverage");
@@ -2668,7 +2668,7 @@ test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, textu
   assert.equal(compressedTex.minFilter, 1006);
   assert.equal(dataTex.anisotropy, 4, "data texture anisotropy is normalized");
   assert.equal(dataTex.minFilter, 1006, "data texture minFilter must not be forced to mipmap");
-  assert.deepEqual({ ...stats }, { outlinesHidden: 1, alphaToCoverageEnabled: 1, texturesNormalized: 3 });
+  assert.deepEqual({ ...stats }, { outlinesNormalized: 1, alphaToCoverageEnabled: 1, texturesNormalized: 3 });
 
   // WebGL1 must not force mipmap filtering on potentially NPOT textures.
   const webgl1Tex = mkTex({ anisotropy: 1 });
@@ -2848,9 +2848,9 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
   // 1. Camera near/far tightened + MToon outline hidden during parseVrmBuffer.
   assert.equal(rtEvents.cameraRef.near, 0.35);
   assert.equal(rtEvents.cameraRef.far, 12);
-  assert.equal(outlineMat.visible, false);
+  assert.equal(outlineMat.visible, true);
   assert.equal(mainMat.alphaToCoverage, true);
-  assert.equal(rig.debugState().materialStats.outlinesHidden, 1);
+  assert.equal(rig.debugState().materialStats.outlinesNormalized, 1);
   assert.equal(rig.debugState().materialStats.alphaToCoverageEnabled, 1);
 
   // 2. dpr=1 docked mode creates slot-scoped 2x MSAA RT (560x480, never 1680x960) and runs 2-pass blit.

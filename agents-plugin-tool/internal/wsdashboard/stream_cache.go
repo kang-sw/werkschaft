@@ -57,11 +57,12 @@ type refreshInputs struct {
 	contacts bool
 	// pids are PageContent.WatchPIDs, sorted: the stamp folds each one's
 	// liveness.
-	pids []int
+	pids        []int
+	boardAgents []string
 }
 
 func (a refreshInputs) equal(b refreshInputs) bool {
-	return a.contacts == b.contacts && slices.Equal(a.ids, b.ids) && slices.Equal(a.watch, b.watch) && slices.Equal(a.pids, b.pids)
+	return a.contacts == b.contacts && slices.Equal(a.ids, b.ids) && slices.Equal(a.watch, b.watch) && slices.Equal(a.pids, b.pids) && slices.Equal(a.boardAgents, b.boardAgents)
 }
 
 // pageRender is one render of a page.

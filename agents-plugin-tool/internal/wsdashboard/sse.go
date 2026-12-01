@@ -393,6 +393,9 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool) 
 				deps = append(deps, id, liveDep(id))
 			}
 			deps = append(deps, ringDep(replyID), inboxDep(replyID))
+			for _, id := range inputs.boardAgents {
+				deps = append(deps, id, liveDep(id))
+			}
 			if d.git != nil && view.Project != "" {
 				deps = append(deps, gitDep(view.Project))
 			}

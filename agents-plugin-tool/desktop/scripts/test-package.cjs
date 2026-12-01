@@ -1,4 +1,6 @@
 'use strict';
+// scripts/package.cjs: daemon resource staging and comparison, input checks
+// before anything is built, the CLI, and the macOS bundle verification.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,15 +8,19 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   build,
+  buildRelease,
+  parseCli,
   checkBinary,
   resourceMap,
-  bundleResourceMap,
   comparePackage,
-  releaseConfig,
   readMacPlist,
   verifyMacVoicePlist,
   verifyMacVoiceEntitlements,
+  verifyMacBundle,
 } = require('./package.cjs');
+const plist = require('./plist.cjs');
+
+const desktopDir = path.resolve(__dirname, '..');
 
 test('maps dotfiles and nested files to their exact daemon resource paths', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-map-test-'));
@@ -27,34 +33,17 @@ test('maps dotfiles and nested files to their exact daemon resource paths', () =
     assert.equal(map[path.join(root, '.claude-plugin', 'plugin.json')], 'daemon/.claude-plugin/plugin.json');
     assert.equal(map[path.join(root, 'ws-mcp')], 'daemon/ws-mcp');
     assert.throws(() => comparePackage(root, other, 'darwin'), /file list differs/);
+    fs.mkdirSync(path.join(other, '.claude-plugin'));
+    fs.writeFileSync(path.join(other, '.claude-plugin', 'plugin.json'), '{}');
+    fs.writeFileSync(path.join(other, 'ws-mcp'), 'changed');
+    assert.throws(() => comparePackage(root, other, 'darwin'), /Packaged daemon differs: daemon\/ws-mcp/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(other, { recursive: true, force: true }); }
 });
 
-test('resolves Windows resource sources on the checkout drive and preserves bundle destinations', () => {
-  const windows = path.win32;
-  const base = 'D:\\a\\werkschaft\\werkschaft\\agents-plugin-tool\\desktop';
-  const stage = windows.join(base, 'target', 'p-test case');
-  const manual = windows.join(stage, 'daemon', 'rsrc', 'lead-workflow-manual', 'command-syntax.md');
-  const binary = windows.join(stage, 'daemon', 'ws-mcp.exe');
-  const resources = bundleResourceMap({
-    [manual]: 'daemon/rsrc/lead-workflow-manual/command-syntax.md',
-    [binary]: 'daemon/ws-mcp.exe',
-  }, base, windows);
-  assert.deepEqual(resources, {
-    'target/p-test case/daemon/rsrc/lead-workflow-manual/command-syntax.md': 'daemon/rsrc/lead-workflow-manual/command-syntax.md',
-    'target/p-test case/daemon/ws-mcp.exe': 'daemon/ws-mcp.exe',
-  });
-  assert.deepEqual(Object.keys(resources).map(source => windows.resolve(base, source)), [manual, binary]);
-  assert.deepEqual(Object.values(resources).map(destination => windows.resolve('C:\\installed', destination)), [
-    'C:\\installed\\daemon\\rsrc\\lead-workflow-manual\\command-syntax.md',
-    'C:\\installed\\daemon\\ws-mcp.exe',
-  ]);
-  assert.throws(() => bundleResourceMap({ 'C:\\Temp\\ws-mcp.exe': 'daemon/ws-mcp.exe' }, base, windows),
-    /different drive/);
-});
-
-test('rejects missing input and wrong architecture before invoking Tauri', () => {
-  assert.throws(() => build({ input: 'relative', platform: 'darwin' }), /absolute assembled package/);
+test('rejects missing input and wrong architecture before building', async () => {
+  await assert.rejects(build({ input: 'relative', platform: 'darwin' }), /absolute assembled package/);
+  await assert.rejects(build({ input: '/abs', platform: 'linux' }), /macOS or Windows/);
+  await assert.rejects(build({ input: '/abs', platform: 'darwin', arch: 'x64' }), /darwin-arm64 or win32-x64/);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-binary-test-'));
   try {
     const file = path.join(root, 'binary');
@@ -64,30 +53,26 @@ test('rejects missing input and wrong architecture before invoking Tauri', () =>
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('release overlays retain the exact updater version and platform installer contracts', () => {
-  const version = '0.50.8-canary.2';
-  const pubkey = 'encoded-public-key';
-  const resources = { 'target/p-stage/daemon/ws-mcp': 'daemon/ws-mcp' };
-  const mac = releaseConfig({ version, pubkey, resources, platform: 'darwin' });
-  const windows = releaseConfig({ version, pubkey, resources, platform: 'win32' });
-  for (const config of [mac, windows]) {
-    assert.equal(config.version, version);
-    assert.deepEqual(config.plugins.updater, { pubkey, requireSignedVersion: true, windows: { installMode: 'passive' } });
-    assert.equal(config.bundle.createUpdaterArtifacts, true);
-    assert.deepEqual(config.bundle.resources, resources);
+test('release refuses to start without the updater key pair', async () => {
+  const saved = { ...process.env };
+  try {
+    delete process.env.WERKSCHAFT_UPDATER_PUBLIC_KEY;
+    await assert.rejects(buildRelease(), /WERKSCHAFT_UPDATER_PUBLIC_KEY is required/);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
   }
-  assert.equal(mac.mainBinaryName, 'Werkschaft');
-  assert.deepEqual(mac.bundle.targets, ['app']);
-  assert.equal(windows.mainBinaryName, undefined);
-  assert.deepEqual(windows.bundle.targets, ['nsis', 'msi']);
-  assert.deepEqual(windows.bundle.windows, {
-    webviewInstallMode: { type: 'embedBootstrapper', silent: true },
-    nsis: { installMode: 'currentUser', installerHooks: path.resolve(__dirname, '..', 'installer-hooks.nsh') },
-    allowDowngrades: true, wix: { version: '0.50.8' },
-  });
-  // An upgrade must not keep a daemon/ file the new release dropped.
-  const hooks = fs.readFileSync(windows.bundle.windows.nsis.installerHooks, 'utf8');
-  assert.match(hooks, /!macro NSIS_HOOK_PREINSTALL\s+RMDir \/r "\$INSTDIR\\daemon"\s+!macroend/);
+});
+
+test('CLI: dev builds take --bundles, releases always build every installer', () => {
+  assert.deepEqual(parseCli([]), { release: false, electronDist: undefined, speechAddon: undefined, bundles: [] });
+  assert.deepEqual(parseCli(['--release', '--electron-dist', '/e']), { release: true, electronDist: '/e', speechAddon: undefined, bundles: [] });
+  assert.deepEqual(parseCli(['--bundles', 'nsis, msi']).bundles, ['nsis', 'msi']);
+  assert.equal(parseCli(['--speech-addon', 'x.node']).speechAddon, path.resolve('x.node'));
+  assert.throws(() => parseCli(['--bundles', 'dmg']), /nsis and\/or msi/);
+  assert.throws(() => parseCli(['--release', '--bundles', 'nsis']), /always builds both/);
+  assert.throws(() => parseCli(['extra']), /Unexpected argument/);
+  assert.throws(() => parseCli(['--unknown']));
 });
 
 test('macOS voice bundle verification requires microphone and speech usage descriptions and audio-input entitlement', () => {
@@ -106,26 +91,44 @@ test('macOS voice bundle verification requires microphone and speech usage descr
     () => verifyMacVoiceEntitlements({ 'com.apple.security.device.audio-input': false }),
     /com\.apple\.security\.device\.audio-input/,
   );
+  // The Electron packaging reuses these plists unchanged, read without plutil.
+  verifyMacVoicePlist(readMacPlist(path.join(desktopDir, 'Info.plist')));
+  verifyMacVoiceEntitlements(readMacPlist(path.join(desktopDir, 'entitlements.plist')));
+});
 
-  const desktopDir = path.resolve(__dirname, '..');
-  const tauriConf = JSON.parse(fs.readFileSync(path.join(desktopDir, 'tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.app.withGlobalTauri, false);
-  assert.equal(tauriConf.app.security.capabilities[0].identifier, 'no-native-authority');
-  assert.deepEqual(tauriConf.app.security.capabilities[0].permissions, []);
-  assert.equal(tauriConf.bundle.macOS.infoPlist, 'Info.plist');
-  assert.equal(tauriConf.bundle.macOS.entitlements, 'entitlements.plist');
+test('verifyMacBundle checks identity, version, quarantine, binary, marker and daemon', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-bundle-test-'));
+  try {
+    const daemon = path.join(root, 'daemon-in');
+    fs.mkdirSync(daemon);
+    const contents = path.join(root, 'Werkschaft.app', 'Contents');
+    fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+    fs.mkdirSync(path.join(contents, 'Resources', 'daemon'), { recursive: true });
+    const info = { CFBundleExecutable: 'Werkschaft', CFBundleIdentifier: 'dev.werkschaft.desktop', CFBundleShortVersionString: '0.55.0',
+      CFBundleVersion: '0.55.0', NSMicrophoneUsageDescription: 'm', NSSpeechRecognitionUsageDescription: 's' };
+    const writeInfo = (value) => fs.writeFileSync(path.join(contents, 'Info.plist'), plist.serialize(value));
+    writeInfo(info);
+    const machO = Buffer.alloc(16);
+    machO.writeUInt32LE(0xfeedfacf, 0);
+    machO.writeUInt32LE(0x0100000c, 4);
+    fs.writeFileSync(path.join(contents, 'MacOS', 'Werkschaft'), machO, { mode: 0o755 });
+    fs.writeFileSync(path.join(contents, 'Resources', 'bundle-type'), 'app');
+    const bundle = path.dirname(contents);
+    // An empty daemon root is not a valid bundled daemon: everything before that check passed.
+    assert.throws(() => verifyMacBundle(bundle, daemon, '0.55.0'), error => !/Info\.plist|bundle-type|Mach-O/.test(error.message));
+    assert.throws(() => verifyMacBundle(bundle, daemon, '0.56.0'), /identity differs/);
+    writeInfo({ ...info, LSFileQuarantineEnabled: true });
+    assert.throws(() => verifyMacBundle(bundle, daemon, '0.55.0'), /LSFileQuarantineEnabled/);
+    writeInfo(info);
+    fs.writeFileSync(path.join(contents, 'Resources', 'bundle-type'), 'nsis');
+    assert.throws(() => verifyMacBundle(bundle, daemon, '0.55.0'), /bundle-type is "nsis"/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
-  const infoPlistPath = path.join(desktopDir, tauriConf.bundle.macOS.infoPlist);
-  const entitlementsPath = path.join(desktopDir, tauriConf.bundle.macOS.entitlements);
-  assert.ok(fs.existsSync(infoPlistPath), 'desktop/Info.plist must exist');
-  assert.ok(fs.existsSync(entitlementsPath), 'desktop/entitlements.plist must exist');
-  if (process.platform === 'darwin') {
-    verifyMacVoicePlist(readMacPlist(infoPlistPath));
-    verifyMacVoiceEntitlements(readMacPlist(entitlementsPath));
-  } else {
-    const rawPlist = fs.readFileSync(infoPlistPath, 'utf8');
-    assert.match(rawPlist, /<key>NSMicrophoneUsageDescription<\/key>/);
-    assert.match(rawPlist, /<key>NSSpeechRecognitionUsageDescription<\/key>/);
-    assert.match(fs.readFileSync(entitlementsPath, 'utf8'), /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/);
-  }
+test('package.json scripts point at the Electron packaging', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(desktopDir, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts['build:package'], 'node scripts/package.cjs');
+  assert.equal(pkg.scripts['build:release'], 'node scripts/package.cjs --release');
+  assert.ok(!fs.existsSync(path.join(desktopDir, 'installer-hooks.nsh')), 'the Tauri hook is folded into installer/bridge.nsi');
+  assert.ok(!Object.keys(pkg.devDependencies).some(name => name.startsWith('@tauri-apps/')));
 });

@@ -14,6 +14,8 @@ import (
 )
 
 func TestSettingsTransferGeneratedAssetDevRoot(t *testing.T) {
+	// Initialize page assets before installing the intentionally minimal module root.
+	f := startPageFixture(t)
 	src := t.TempDir()
 	for _, dir := range wsdevassets.AssetDirs {
 		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
@@ -47,7 +49,6 @@ func TestSettingsTransferGeneratedAssetDevRoot(t *testing.T) {
 			t.Fatalf("fresh hashed dev module: %s %s", name, data)
 		}
 		lastName = name
-		f := startPageFixture(t)
 		req := authRequest("GET", "/s/"+name, "")
 		req.Header.Set("Sec-Fetch-Mode", "cors")
 		if got := authServe(f.d, req); got.Code != http.StatusUnauthorized {

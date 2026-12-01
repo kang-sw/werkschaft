@@ -56,8 +56,9 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 		graph, err := c.r.tierGraph(AgentCaller{Config: cfg})
 		if err == nil {
 			bindings := NewTierBindingResolver(cfg, c.r.opts.Backends)
+			leadHarness := c.r.RootLeadHarness(c.r.holderCaller(c.record()))
 			for _, h := range harnesses {
-				routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), h)
+				routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), h, leadHarness)
 				if err != nil {
 					continue
 				}

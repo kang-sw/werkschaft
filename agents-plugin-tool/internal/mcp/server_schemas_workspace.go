@@ -158,9 +158,11 @@ func configTools() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"tier":    stringProperty("Tier to resolve: small, medium, large, or xlarge; any other agent.spawn tier (a rendered role tier, alias, <harness>.<tier>, or bundle) resolves through agent.tier_routing and reports its trace."),
-					"harness": stringProperty("Optional harness selector (e.g. codex, claude, pi). When omitted, defaults to the current session's detected harness, or default when none is known."),
-					"format":  stringProperty(formatPropertyDescription),
+					"session_key":  stringProperty("Optional ws session key for root-lead harness discovery."),
+					"lead_harness": stringProperty("Optional root-lead harness simulation for @lead routing; overrides session_key discovery. Defaults to the caller harness when no root is known."),
+					"tier":         stringProperty("Tier to resolve: small, medium, large, or xlarge; any other agent.spawn tier (a rendered role tier, alias, <harness>.<tier>, or bundle) resolves through agent.tier_routing and reports its trace."),
+					"harness":      stringProperty("Optional harness selector (e.g. codex, claude, pi). When omitted, defaults to the current session's detected harness, or default when none is known."),
+					"format":       stringProperty(formatPropertyDescription),
 				},
 				"required": []string{"tier"},
 			},

@@ -1,0 +1,10 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/werk/agent_test.go	(*rig).waitFor	time.Sleep(5 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestSteerIsTakenAtTheNextRequestAndRefusedWhenIdle	time.Sleep(2 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestSlowLogWriterDoesNotBlockTheLoopAndKeepsOrder	time.Sleep(5 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestSlowLogWriterDoesNotBlockTheLoopAndKeepsOrder	time.Sleep(100 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestMutatingCallWaitsForDurableCallIntent	time.Sleep(5 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestMutatingCallWaitsForDurableCallIntent	time.Sleep(200 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestInterruptWhileWaitingForTheLogDoesNotRunTheMutation	time.Sleep(100 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/agent_test.go	TestInterruptWhileWaitingForTheLogDoesNotRunTheMutation	time.Sleep(100 * time.Millisecond)	2	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/werk/mcpclient_test.go	TestMCPCallWaitsOutAnUnreachableDaemon	time.Sleep(400 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.

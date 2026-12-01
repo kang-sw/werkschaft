@@ -648,6 +648,9 @@ func (s *Server) Close() {
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}
+	if s.whiteboardAgentQueue != nil {
+		s.whiteboardAgentQueue.close()
+	}
 	s.live.close()
 	s.compactDrafts.reset()
 	d := &s.dashboard

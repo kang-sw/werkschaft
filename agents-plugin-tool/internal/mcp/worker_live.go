@@ -11,6 +11,7 @@ func (s *Server) startWorkerFeed() {
 	if s.agents == nil {
 		return
 	}
+	s.whiteboardAgentQueue = newWhiteboardAgentQueue(s)
 	s.stopWorkerWatch = s.agents.Watch(s.workerRowChanged)
 }
 
@@ -21,6 +22,7 @@ func (s *Server) workerRowChanged(st wsagent.State) {
 	if lead == "" {
 		return
 	}
+	s.queueWhiteboardAgent(st, lead)
 	sessions := s.live.byReplyID(lead)
 	if len(sessions) == 0 {
 		return

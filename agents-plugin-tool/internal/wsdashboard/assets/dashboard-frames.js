@@ -636,6 +636,13 @@
       if (f.wbNext) { postTheme(f); return; }
       if (h >= 0 && h < 100000) queueFrameHeight(f, h);
       else postTheme(f);
+    } else if (m.wbDoc === "mermaid-error") {
+      var panel = f.closest("details.entry-panel"), entry = f.getAttribute("data-entry");
+      if (!panel || !/^p[1-9][0-9]*$/.test(panel.id) || !/^e[1-9][0-9]*$/.test(entry || "") || typeof m.error !== "string") return;
+      fetch("/s/" + encodeURIComponent(rid) + "/board/mermaid-error", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ panel: panel.id, entry: entry, error: m.error.split("\n")[0].slice(0, 240) })
+      }).catch(function () {});
     } else if (m.wbDoc === "jump") {
       if (typeof m.topic === "string") effectJump(m.topic, str(m.id));
       else boardJump(str(m.id));

@@ -464,7 +464,7 @@ func (c *conv) beginTurn(quiet bool) {
 				})
 			}
 		}
-		c.watched()
+		c.started()
 	}
 }
 

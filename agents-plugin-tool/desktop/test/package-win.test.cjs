@@ -1,0 +1,252 @@
+'use strict';
+// Windows packaging without Windows: the assembled tree over a fake Electron
+// dist, the generated uninstall list and WiX fragment, the makensis / candle
+// / light invocations (stubbed), and the MSI source's update contract.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const win = require('../scripts/package-win.cjs');
+const daemonStage = require('../scripts/daemon-stage.cjs');
+const { msiParameters, detectBundleType } = require('../electron/update-install.cjs');
+
+const desktop = path.resolve(__dirname, '..');
+const WXS = fs.readFileSync(path.join(desktop, 'installer', 'werkschaft.wxs'), 'utf8');
+// The source without XML comments: assertions read only what WiX compiles.
+const WXS_CODE = WXS.replace(/<!--[\s\S]*?-->/g, '');
+const tmp = (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-package-win-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+function pe() {
+  const bytes = Buffer.alloc(128);
+  bytes.write('MZ', 0, 'ascii');
+  bytes.writeUInt32LE(64, 0x3c);
+  bytes.writeUInt32LE(0x4550, 64);
+  bytes.writeUInt16LE(0x8664, 68);
+  return bytes;
+}
+
+function fakeDist(root) {
+  const write = (rel, data) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), data);
+  };
+  write('electron.exe', pe());
+  write('ffmpeg.dll', 'dll');
+  write('resources.pak', 'pak');
+  write('locales/en-US.pak', 'pak');
+  write('resources/default_app.asar', 'asar');
+  write('version', '45.3.2');
+  return root;
+}
+
+function assemble(t) {
+  const root = tmp(t);
+  const daemon = path.join(root, 'daemon');
+  fs.mkdirSync(daemon);
+  fs.writeFileSync(path.join(daemon, 'ws-mcp.exe'), 'daemon');
+  t.mock.method(daemonStage, 'copyPackage', (input, target) => { fs.cpSync(input, target, { recursive: true }); return { root: target }; });
+  const work = path.join(root, 'work');
+  fs.mkdirSync(work);
+  const tree = win.assembleWinApp({ dist: fakeDist(path.join(root, 'dist')), work, daemon, version: '0.55.0-canary.3',
+    pubkey: 'PUB', evaluation: true });
+  return { root, work, tree };
+}
+
+test('versions: WiX takes the numeric core, NSIS VIProductVersion adds .0', () => {
+  assert.equal(win.wixVersion('0.55.0-canary.3'), '0.55.0');
+  assert.equal(win.wixVersion('1.2.3'), '1.2.3');
+  assert.equal(win.nsisVersion('0.55.0-canary.3'), '0.55.0.0');
+  assert.throws(() => win.wixVersion('0.55'), /Invalid app version/);
+  assert.throws(() => win.wixVersion('0.55.0-beta.1'), /Invalid app version/);
+});
+
+test('assembleWinApp: werkschaft-desktop.exe with resources\\app and resources\\daemon, no bundle-type in the shared tree', (t) => {
+  const { tree } = assemble(t);
+  assert.ok(fs.existsSync(path.join(tree, 'werkschaft-desktop.exe')));
+  assert.ok(!fs.existsSync(path.join(tree, 'electron.exe')));
+  assert.ok(!fs.existsSync(path.join(tree, 'resources', 'default_app.asar')));
+  assert.ok(!fs.existsSync(path.join(tree, 'resources', 'bundle-type')));
+  assert.equal(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe'), 'utf8'), 'daemon');
+  const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'resources', 'app', 'package.json'), 'utf8'));
+  assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: true });
+  assert.equal(manifest.version, '0.55.0-canary.3');
+  assert.ok(fs.existsSync(path.join(tree, 'resources', 'app', 'icons', 'icon.ico')));
+});
+
+test('assembleWinApp: refuses a non-x64 runtime', (t) => {
+  const root = tmp(t);
+  const dist = fakeDist(path.join(root, 'dist'));
+  fs.writeFileSync(path.join(dist, 'electron.exe'), 'not a PE');
+  assert.throws(() => win.assembleWinApp({ dist, work: root, daemon: root, version: '1.0.0' }), /win32-x64 PE/);
+});
+
+test('uninstall list: every top-level entry of the shipped tree, nothing else', (t) => {
+  const { tree } = assemble(t);
+  const lines = win.uninstallListNsh(tree).split('\r\n').filter(line => line && !line.startsWith(';'));
+  assert.deepEqual(lines, [
+    'Delete "$INSTDIR\\ffmpeg.dll"',
+    'RMDir /r "$INSTDIR\\locales"',
+    'RMDir /r "$INSTDIR\\resources"',
+    'Delete "$INSTDIR\\resources.pak"',
+    'Delete "$INSTDIR\\version"',
+    'Delete "$INSTDIR\\werkschaft-desktop.exe"',
+  ]);
+});
+
+test('WiX fragment: one component per file, the exe as File Id "Path", bundle-type msi, stable ids', (t) => {
+  const { tree, work } = assemble(t);
+  const marker = path.join(work, 'bundle-type');
+  fs.writeFileSync(marker, 'msi');
+  const xml = win.wixFragment({ root: tree, bundleTypeFile: marker });
+  assert.equal(xml, win.wixFragment({ root: tree, bundleTypeFile: marker }));
+  assert.match(xml, /<DirectoryRef Id="INSTALLDIR">/);
+  assert.match(xml, /<ComponentGroup Id="AppFiles">/);
+  const exe = /<File Id="Path" Name="werkschaft-desktop\.exe" Source="([^"]+)" KeyPath="yes" \/>/.exec(xml);
+  assert.ok(exe);
+  assert.equal(exe[1], path.join(tree, 'werkschaft-desktop.exe'));
+  assert.match(xml, /<Directory Id="d[0-9a-f]{30}" Name="resources">[\s\S]*<File Id="BundleType" Name="bundle-type" Source="[^"]+bundle-type" KeyPath="yes" \/>[\s\S]*?<\/Directory>/);
+  const files = (xml.match(/<File /g) || []).length;
+  const refs = (xml.match(/<ComponentRef /g) || []).length;
+  const count = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+    .reduce((n, e) => n + (e.isDirectory() ? count(path.join(dir, e.name)) : 1), 0);
+  assert.equal(files, count(tree) + 1);
+  assert.equal(refs, files);
+  const ids = [...xml.matchAll(/<(?:Directory|Component|File) Id="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, ids.length, 'ids are unique');
+  assert.ok(ids.every(id => id.length <= 72 && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(id)));
+  // The shared tree must not carry a marker of its own.
+  fs.writeFileSync(path.join(tree, 'resources', 'bundle-type'), 'nsis');
+  assert.throws(() => win.wixFragment({ root: tree, bundleTypeFile: marker }), /must not carry bundle-type/);
+});
+
+test('tool discovery and invocations', () => {
+  assert.equal(win.findMakensis({ WERKSCHAFT_MAKENSIS: 'X:\\nsis\\makensis.exe' }), 'X:\\nsis\\makensis.exe');
+  assert.equal(win.findMakensis({}, () => true), 'C:\\Program Files (x86)\\NSIS\\makensis.exe');
+  assert.equal(win.findMakensis({}, () => false), 'makensis');
+  assert.deepEqual(win.findWix({ WIX: 'C:\\WiX\\' }), { candle: 'C:\\WiX\\bin\\candle.exe', light: 'C:\\WiX\\bin\\light.exe' });
+  assert.deepEqual(win.findWix({ WERKSCHAFT_WIX_BIN: 'D:\\w' }), { candle: 'D:\\w\\candle.exe', light: 'D:\\w\\light.exe' });
+  assert.deepEqual(win.findWix({}), { candle: 'candle', light: 'light' });
+  assert.deepEqual(win.nsisArgs({ source: 'S', outFile: 'O.exe', version: '0.55.0-canary.3', uninstallList: 'U.nsh', icon: 'I.ico', script: 'b.nsi' }),
+    ['/V3', '/INPUTCHARSET', 'UTF8', '/DSOURCE_DIR=S', '/DOUTFILE=O.exe', '/DVERSION=0.55.0-canary.3',
+      '/DVERSION_NUMERIC=0.55.0.0', '/DUNINSTALL_LIST=U.nsh', '/DICON_FILE=I.ico', 'b.nsi']);
+  const candle = win.candleArgs({ version: '0.55.0-canary.3', icon: 'I.ico', objDir: path.join('o', 'msi'), sources: ['a.wxs', 'b.wxs'] });
+  assert.deepEqual(candle, ['-nologo', '-arch', 'x64', '-dVersion=0.55.0', '-dFullVersion=0.55.0-canary.3', '-dIconFile=I.ico',
+    '-out', path.join('o', 'msi') + path.sep, 'a.wxs', 'b.wxs']);
+  assert.deepEqual(win.lightArgs({ outFile: 'W.msi', objects: ['a.wixobj'] }), ['-nologo', '-out', 'W.msi', 'a.wixobj']);
+});
+
+test('buildNsis and buildMsi drive the tools and check the produced installers', (t) => {
+  const { tree, work } = assemble(t);
+  const calls = [];
+  const run = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args.includes('/V3')) fs.writeFileSync(args.find(a => a.startsWith('/DOUTFILE=')).slice(10), Buffer.from('MZ....'));
+    if (cmd === 'light') fs.writeFileSync(args[args.indexOf('-out') + 1], Buffer.from('d0cf11e0a1b11ae1', 'hex'));
+    return Buffer.alloc(0);
+  };
+  const setup = path.join(work, 'Werkschaft-win32-x64-setup.exe');
+  win.buildNsis({ source: tree, work, outFile: setup, version: '0.55.0', env: { WERKSCHAFT_MAKENSIS: 'makensis' }, run });
+  assert.equal(calls[0][0], 'makensis');
+  assert.equal(calls[0].at(-1), path.join(desktop, 'installer', 'bridge.nsi'));
+  assert.match(fs.readFileSync(path.join(work, 'uninstall-list.nsh'), 'utf8'), /Delete "\$INSTDIR\\werkschaft-desktop\.exe"/);
+  const msi = path.join(work, 'Werkschaft-win32-x64.msi');
+  win.buildMsi({ source: tree, work, outFile: msi, version: '0.55.0', env: {}, run });
+  assert.deepEqual(calls.slice(1).map(call => call[0]), ['candle', 'light']);
+  assert.equal(fs.readFileSync(path.join(work, 'msi', 'bundle-type'), 'utf8'), 'msi');
+  assert.ok(calls[1].includes(path.join(desktop, 'installer', 'werkschaft.wxs')));
+  assert.ok(calls[1].includes(path.join(work, 'msi', 'files.wxs')));
+  // Wrong output kinds are refused.
+  fs.writeFileSync(msi, 'MZ not an msi');
+  assert.throws(() => win.verifyInstaller(msi, 'msi'), /Not an MSI/);
+  fs.writeFileSync(setup, 'PK');
+  assert.throws(() => win.verifyInstaller(setup, 'nsis'), /Not a Windows executable/);
+});
+
+// RFC 4122 UUIDv5 (tauri-utils WixConfig default upgrade code).
+function uuidv5(namespace, name) {
+  const ns = Buffer.from(namespace.replace(/-/g, ''), 'hex');
+  const hash = crypto.createHash('sha1').update(Buffer.concat([ns, Buffer.from(name)])).digest().subarray(0, 16);
+  hash[6] = (hash[6] & 0x0f) | 0x50;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`.toUpperCase();
+}
+
+test('MSI: one TAURI_MSI_UPGRADE_CODE, derived like tauri-bundler, used as the UpgradeCode', () => {
+  const DNS = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
+  assert.equal(uuidv5(DNS, 'www.example.com'), '2ED6657D-E927-568B-95E1-2665A8AEA6A2');
+  const defines = [...WXS_CODE.matchAll(/<\?define TAURI_MSI_UPGRADE_CODE = "([0-9A-F-]{36})" \?>/g)];
+  assert.equal(defines.length, 1);
+  assert.equal(defines[0][1], uuidv5(DNS, 'Werkschaft.exe.app.x64'));
+  assert.match(WXS, /PIN FROM THE REAL v0\.54\.0 MSI/);
+  assert.match(WXS_CODE, /UpgradeCode="\$\(var\.TAURI_MSI_UPGRADE_CODE\)"/);
+  assert.equal((WXS_CODE.match(/UpgradeCode=/g) || []).length, 1);
+});
+
+test('MSI: downgrades allowed, per-machine x64, AUTOLAUNCHAPP launches the exe with LAUNCHAPPARGS', () => {
+  assert.match(WXS_CODE, /<MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" \/>/);
+  assert.match(WXS_CODE, /InstallScope="perMachine" Platform="x64"/);
+  assert.match(WXS_CODE, /<Directory Id="ProgramFiles64Folder">\s*<Directory Id="INSTALLDIR" Name="\$\(var\.ProductName\)" \/>/);
+  assert.match(WXS_CODE, /<\?define ProductName = "Werkschaft" \?>/);
+  assert.match(WXS_CODE, /<Property Id="AUTOLAUNCHAPP" Secure="yes" \/>/);
+  assert.match(WXS_CODE, /<Property Id="LAUNCHAPPARGS" Secure="yes" \/>/);
+  assert.match(WXS_CODE, /<CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path"\s+ExeCommand="\[LAUNCHAPPARGS\]" Return="asyncNoWait" \/>/);
+  assert.match(WXS_CODE, /<Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed<\/Custom>/);
+  assert.match(WXS_CODE, /<ComponentGroupRef Id="AppFiles" \/>/);
+  assert.equal((WXS_CODE.match(/<ShortcutProperty Key="System\.AppUserModel\.ID" Value="\$\(var\.BundleId\)" \/>/g) || []).length, 2);
+  assert.match(WXS_CODE, /<\?define BundleId = "dev\.werkschaft\.desktop" \?>/);
+  assert.match(WXS_CODE, /InstallerVersion="500"/);
+  assert.match(WXS_CODE, /Version="\$\(var\.Version\)"/);
+  // The updater's invocation sets exactly the properties the source declares.
+  const params = msiParameters('C:\\t\\W.msi', ['--flag', 'a b']);
+  assert.match(params, /^\/i "C:\\t\\W\.msi" \/passive \/promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=".*"$/);
+  // Tags balance (a cheap well-formedness check without an XML parser).
+  const opens = (WXS_CODE.match(/<[A-Za-z][^>]*[^/]>/g) || []).length;
+  const closes = (WXS_CODE.match(/<\/[A-Za-z]+>/g) || []).length;
+  assert.equal(opens, closes);
+});
+
+test('MSI and NSIS markers land where detectBundleType reads them', () => {
+  const files = { 'C:\\Program Files\\Werkschaft\\resources\\bundle-type': 'msi',
+    'C:\\Users\\u\\AppData\\Local\\Werkschaft\\resources\\bundle-type': 'nsis' };
+  const fake = { readFileSync: (file) => { if (file in files) return files[file]; throw new Error('ENOENT'); }, existsSync: () => false };
+  assert.equal(detectBundleType({ platform: 'win32', execPath: 'C:\\Program Files\\Werkschaft\\werkschaft-desktop.exe', fs: fake }), 'msi');
+  assert.equal(detectBundleType({ platform: 'win32', execPath: 'C:\\Users\\u\\AppData\\Local\\Werkschaft\\werkschaft-desktop.exe', fs: fake }), 'nsis');
+  assert.equal(win.EXE, 'werkschaft-desktop.exe');
+});
+
+test('MSI: legacy directory lookup falls back to NSIS and prefers the named MSI value', () => {
+  const property = /<Property Id="INSTALLDIR">([\s\S]*?)<\/Property>/.exec(WXS_CODE)[1];
+  const searches = [...property.matchAll(/<RegistrySearch\b([^>]+)\/>/g)].map(([, attributes]) =>
+    Object.fromEntries([...attributes.matchAll(/(\w+)="([^"]*)"/g)].map(([, key, value]) => [key, value])));
+  assert.equal(searches.length, 2);
+  assert.deepEqual(searches.map(search => search.Name || ''), ['', 'InstallDir']);
+  for (const search of searches) {
+    assert.equal(search.Root, 'HKCU');
+    assert.equal(search.Key, 'Software\\$(var.Manufacturer)\\$(var.ProductName)');
+    assert.equal(search.Type, 'raw');
+  }
+  // Model AppSearch's last-successful-match behavior using the source order.
+  const resolve = (registry) => searches.reduce((dir, search) =>
+    registry[search.Name || ''] || dir, 'C:\\Program Files\\Werkschaft');
+  assert.equal(resolve({}), 'C:\\Program Files\\Werkschaft');
+  assert.equal(resolve({ '': 'D:\\NSIS' }), 'D:\\NSIS');
+  assert.equal(resolve({ InstallDir: 'E:\\MSI' }), 'E:\\MSI');
+  assert.equal(resolve({ '': 'D:\\NSIS', InstallDir: 'E:\\MSI' }), 'E:\\MSI');
+});
+
+test('MSI: legacy product Start Menu folder owns its shortcut and uninstall cleanup', () => {
+  assert.match(WXS_CODE, /<Directory Id="ProgramMenuFolder">\s*<Directory Id="ApplicationProgramsFolder" Name="\$\(var\.ProductName\)" \/>\s*<\/Directory>/);
+  const folder = /<DirectoryRef Id="ApplicationProgramsFolder">([\s\S]*?)<\/DirectoryRef>/.exec(WXS_CODE)[1];
+  assert.match(folder, /<Component Id="ApplicationShortcut"/);
+  assert.match(folder, /<Shortcut Id="ApplicationStartMenuShortcut"/);
+  assert.match(folder, /<RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" \/>/);
+  assert.doesNotMatch(WXS_CODE, /<DirectoryRef Id="ProgramMenuFolder">/);
+  assert.equal((WXS_CODE.match(/<RemoveFolder /g) || []).length, 1);
+});

@@ -61,6 +61,9 @@
       .concat(d.kind === "harness" && d.name === RETIRED ? [RETIRED] : [])
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
       .forEach(function (h) { harnesses.append(option("harness:" + h, h === RETIRED ? retiredLabel() : h)); });
+    ["caller", "lead"].forEach(function (kind) {
+      harnesses.append(option(kind + ":@" + kind, tr("js.settings.tier_routing.dynamic." + kind)));
+    });
     target.append(harnesses);
     if (view.bundles.length) {
       const bundles = document.createElement("optgroup");
@@ -106,6 +109,7 @@
       target.title = matrixText("dangling", edge.target || edge.to);
       target.setAttribute("aria-invalid", "true");
     }
+    if (primary ? noneOk : true) row.title = tr("js.settings.tier_routing.dynamic.bare_hint");
     return row;
   }
 
@@ -120,6 +124,7 @@
     if (node.defaults && node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", node.defaults["*"])));
     body.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));
     body.append(pointerRow(host, node, "*", true));
+    body.append(el("p", "hint tr-explicit-hint", tr("js.settings.tier_routing.dynamic.bare_hint")));
     const fallbackSize = node.size && !node.pointers[node.size]
       ? node.size
       : M.SIZES.find(function (s) { return !node.pointers[s]; });

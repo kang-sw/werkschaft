@@ -1,11 +1,3 @@
-/* ==========================================================================
-   ws-view.js — Reactive Runtime, 3-Plane 2D Camera & Mermaid Bridge
-   Supports:
-     - High-level <v:mermaid> primitives: <v:node>, <v:scene>, <v:beat>
-     - General UI primitives: <ws:view>, <v:split>, <v:grid>, <v:stack>,
-       <v:row>, <v:tabs>/<v:tab>, <v:card>, <v:callout>, <v:badge>, <v:kv>,
-       <v:trigger>, <v:when>, <v:popover>, <v:drawer>
-   ========================================================================== */
 (function (global) {
   "use strict";
 
@@ -14,7 +6,6 @@
   var mmdSeq = 0;
   var activeViews = [];
 
-  // ---- 1. Color & Mermaid Editorial Semantic Config ------------------------
 
   var FALLBACK = {
     dark: {
@@ -151,7 +142,6 @@
   };
   function enqueueMermaid(fn) { return sharedMermaid.enqueue(fn); }
 
-  // ---- 2. Expression, State & DSL Preprocessor Helpers ---------------------
 
   function stripQuotes(s) {
     if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
@@ -232,7 +222,9 @@
     var m;
     while ((m = re.exec(attrStr || "")) !== null) {
       var val = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : "true"));
-      attrs[m[1].toLowerCase()] = val;
+      var decoder = doc.createElement("textarea");
+      decoder.innerHTML = val.replace(/</g, "&lt;");
+      attrs[m[1].toLowerCase()] = decoder.value;
     }
     return attrs;
   }
@@ -486,7 +478,6 @@
     return null;
   }
 
-  // ---- 3. Fullscreen Static Zoom Modal -------------------------------------
 
   var zoomState = { overlay: null, scaler: null, label: null, title: null, scale: 1 };
 
@@ -554,7 +545,6 @@
     z.overlay.hidden = false;
   }
 
-  // ---- 4. View Instance Compiler & Reactive Store --------------------------
 
   function createView(rawDsl, mountTarget) {
     var prep = preprocessDsl(rawDsl);
@@ -1939,6 +1929,10 @@
               }
             }, function (err) {
               var msg = String(err && err.message ? err.message : err || "Mermaid render error");
+              var key = doc.querySelector('meta[name="wb-doc-key"]');
+              if (key && global.parent !== global) global.parent.postMessage({
+                wbDoc: "mermaid-error", docKey: key.content, error: msg.split("\n")[0].slice(0, 240)
+              }, "*");
               svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
                 msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
             })
@@ -2074,7 +2068,6 @@
     return instance;
   }
 
-  // ---- 6. Public API & Theme Observer --------------------------------------
 
   function refreshTheme() {
     return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
@@ -2088,6 +2081,7 @@
 
   Array.prototype.forEach.call(doc.querySelectorAll('script[type="text/ws-view"][data-wsv-escape]'), function (source) {
     var target = doc.createElement("div");
+    target.className = "wsv-mount";
     source.parentNode.insertBefore(target, source.nextSibling);
     var escape = source.getAttribute("data-wsv-escape");
     createView(source.textContent.split(escape).join("<"), target);

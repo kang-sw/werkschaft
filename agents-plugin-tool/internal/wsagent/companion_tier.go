@@ -166,6 +166,10 @@ func firstOf(harnesses []string) string {
 // a tier, with first as the bare tier's harness, then checks the terminal
 // harness can host a companion lead.
 func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, resolver *TierBindingResolver) (CompanionTierResolution, error) {
+	if err := wsconfig.RefuseDynamicTierToken(raw); err != nil {
+		return CompanionTierResolution{}, err
+	}
+	caller := AgentCaller{Config: cfg, Harness: first}
 	var harness, size string
 	switch h, t, dotted := strings.Cut(raw, "."); {
 	case dotted:
@@ -179,7 +183,7 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 	case wsconfig.NormalizedTier(raw) != "":
 		harness, size = first, wsconfig.NormalizedTier(raw)
 		// A project routing's "bare" map re-points the size like agent.spawn.
-		routed, isRouted, err := r.routeBare(AgentCaller{Config: cfg, Harness: first}, raw)
+		routed, isRouted, err := r.routeBare(caller, raw)
 		if err != nil {
 			return CompanionTierResolution{}, err
 		}
@@ -195,6 +199,9 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 			return CompanionTierResolution{}, err
 		}
 		if target, ok := aliases[raw]; ok {
+			if err := wsconfig.RefuseDynamicTierToken(target); err != nil {
+				return CompanionTierResolution{}, err
+			}
 			harness, size, _ = strings.Cut(target, ".")
 			break
 		}
@@ -202,7 +209,7 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 		if err != nil {
 			return CompanionTierResolution{}, err
 		}
-		routed, err := graph.Resolve(raw, first)
+		routed, err := graph.Resolve(raw, first, r.RootLeadHarness(caller))
 		if err != nil {
 			return CompanionTierResolution{}, err
 		}

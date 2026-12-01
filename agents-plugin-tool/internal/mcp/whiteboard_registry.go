@@ -17,11 +17,13 @@ const whiteboardBoardIdle = 30 * time.Minute
 // WhiteboardStores shares held boards across the daemon's MCP connections,
 // dashboard and nudge scheduler. Each board has its own admission lock.
 type WhiteboardStores struct {
-	mu     sync.Mutex
-	slots  map[string]*whiteboardSlot
-	closed bool
-	once   sync.Once
-	err    error
+	mu             sync.Mutex
+	slots          map[string]*whiteboardSlot
+	agentRelations map[string]map[string]bool
+	agentBoards    map[string]map[string]whiteboardAgentDestination
+	closed         bool
+	once           sync.Once
+	err            error
 
 	idle          time.Duration
 	options       wswhiteboard.BoardDBOptions
@@ -205,6 +207,9 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		after = slot.board.Revision()
 	}
 	slot.rev.Store(after)
+	if slot.board != nil {
+		s.indexRelatedAgents(dir, root, key, slot.board)
+	}
 	changed = changed || slot.board != nil && after != revision
 	return err
 }

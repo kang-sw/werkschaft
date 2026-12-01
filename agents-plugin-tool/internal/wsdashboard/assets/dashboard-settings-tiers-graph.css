@@ -122,3 +122,11 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 .tr-card .term .tchips { margin-left: auto; flex-shrink: 0; }
 .tr-card .term .tchip { min-width: 16px; padding-inline: 2px; }
 .tr-card .term.harness .tn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Dynamic terminals remain distinct from the dashed implicit fallthrough. */
+.tr-card .term.explicit-caller { background: color-mix(in srgb, var(--wb-technical) 10%, var(--wb-card)); }
+.tr-card .term.explicit-lead { background: color-mix(in srgb, var(--wb-ph-think) 10%, var(--wb-card)); }
+.tr-card .lg.explicit-caller, .tr-card .wire.explicit-caller { --c: var(--wb-technical); }
+.tr-card .lg.explicit-lead, .tr-card .wire.explicit-lead { --c: var(--wb-ph-think); }
+.tr-card .hop.explicit-caller { color: var(--wb-technical); }
+.tr-card .hop.explicit-lead { color: var(--wb-ph-think); }

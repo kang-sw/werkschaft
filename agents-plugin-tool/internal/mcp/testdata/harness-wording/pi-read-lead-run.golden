@@ -49,16 +49,17 @@ verdict line. The worker implements and verifies; you edit no source.
      For native delegation or the hosted fallback, render
      `ticket-classifier` and spawn with its returned path and tier.
 
-     Use its `tier:` to pick the worker row and its `brief:` for user-facing
+     Use its `tier:` and `scale:` to pick the worker row and its `brief:` for user-facing
      context without reading the ticket body yourself; if `flags:` names a
      current blocker or contradiction, report it and end the turn (if it
      reports missing Route Facts, run step 1's populator path).
 
-   | Tier | Worker playbook | Retry on `next: retry` |
+   | Tier · scale | Worker playbook | Retry on `next: retry` |
    |---|---|---|
-   | medium | `ticket-worker` | `ticket-worker-elevated` |
-   | large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
-   | xlarge | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
+   | medium · bounded | `ticket-worker` | `ticket-worker`, `tier_override: large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
+   | large · bounded | `ticket-worker`, `tier_override: large` | `ticket-worker-elevated`, `tier_override: xlarge` |
+   | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
+   | xlarge · any | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
 
 3. `ws/tickets.acquire(ticket_stem: "<stem>")` from the base
    branch; refusal or error → report it, dispatch nothing, end the turn. Set
@@ -69,7 +70,7 @@ verdict line. The worker implements and verifies; you edit no source.
 
    For native delegation or the hosted fallback, call
    `ws/playbook.render(name: <row's playbook>, session_key:
-   <your key>)`, with `tier_override: xlarge` when the row pairs it. Pass
+   <your key>)`, plus the row's `tier_override`. Pass
    the path and returned tier through spawning a subagent. A native prompt
    starts with `Read <rendered-path> as your system prompt.`
 
@@ -119,8 +120,8 @@ verdict line. The worker implements and verifies; you edit no source.
   approval).
 - `blocked` + `next: retry` → once per ticket run across all retries, repeat
   Spawn 4–6 with the row's retry cell on the same branch, adding
-  `retry_context:` to the task block; a second retry (or `xlarge`) goes to
-  the user.
+  `retry_context:` to the task block; a second retry or a failed `xlarge`
+  attempt goes to the user.
 - `blocked` + `next: revise` → `ws:lead-ticket` (`revise`)
   with `proposed_resolution:`, the worker's tier, and `branch`; `done` →
   resume worker, `blocked` → user.
@@ -172,7 +173,7 @@ tier (use the tier anchors below as holistic guidance, not a mechanical count):
 - **Security or contract** — public interface, security boundary, data
   contract, or external consumer impact.
 
-Scale: **Low** (contained, caught by normal verification) · **Moderate**
+Risk levels: **Low** (contained, caught by normal verification) · **Moderate**
 (plausible with real blast radius, catchable by verification/review) ·
 **High** (plausible and costly, hard to detect/reverse, or missed by ordinary
 checks).
@@ -184,4 +185,10 @@ Tier:
   contract or security boundary (pick proactively when warranted, without
   waiting for a retry).
 
-Record the tier picked and the driving axis (or axes).
+Scale (independent of tier):
+- **large** — 2+ remaining phases (without a `### Result`) should land
+  together in one cycle, or a single remaining phase spans cross-module /
+  multi-layer surfaces with multiple independently verifiable seams.
+- **bounded** — the work fits cleanly in one direct worker context.
+
+Record the tier, scale, and driving axis (or axes).

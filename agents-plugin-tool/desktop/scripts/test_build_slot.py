@@ -23,11 +23,11 @@ class OwnedGroupsTests(unittest.TestCase):
     def test_absent_foreground_group_is_never_probed_or_signaled_again(self):
         groups = runner.OwnedGroups()
         groups.track(self.process(123))
-        with patch.object(runner.os, "killpg", side_effect=ProcessLookupError) as killpg:
+        with patch.object(runner.os, "killpg", create=True, side_effect=ProcessLookupError) as killpg:
             self.assertFalse(groups.present(123))
             killpg.assert_called_once_with(123, 0)
         # Simulate the number becoming valid again, now belonging to someone else.
-        with patch.object(runner.os, "killpg") as killpg:
+        with patch.object(runner.os, "killpg", create=True) as killpg:
             self.assertFalse(groups.present(123))
             groups.send(123, signal.SIGTERM)
             groups.send(123, signal.SIGKILL)
@@ -39,10 +39,10 @@ class OwnedGroupsTests(unittest.TestCase):
     def test_evidence_keeps_retired_ids_but_cleanup_uses_only_active_groups(self):
         groups = runner.OwnedGroups()
         groups.track(self.process(123))
-        with patch.object(runner.os, "killpg", side_effect=ProcessLookupError):
+        with patch.object(runner.os, "killpg", create=True, side_effect=ProcessLookupError):
             groups.present(123)
         groups.track(self.process(456))
-        with patch.object(runner.os, "killpg") as killpg:
+        with patch.object(runner.os, "killpg", create=True) as killpg:
             for group in tuple(groups.active):
                 groups.send(group, signal.SIGTERM)
             self.assertEqual(killpg.call_args_list, [call(456, 0), call(456, signal.SIGTERM)])
@@ -52,10 +52,10 @@ class OwnedGroupsTests(unittest.TestCase):
     def test_disappearance_between_probe_and_signal_retires_the_group(self):
         groups = runner.OwnedGroups()
         groups.track(self.process(123))
-        with patch.object(runner.os, "killpg", side_effect=[None, ProcessLookupError]) as killpg:
+        with patch.object(runner.os, "killpg", create=True, side_effect=[None, ProcessLookupError]) as killpg:
             groups.send(123, signal.SIGTERM)
             self.assertEqual(killpg.call_args_list, [call(123, 0), call(123, signal.SIGTERM)])
-        with patch.object(runner.os, "killpg") as killpg:
+        with patch.object(runner.os, "killpg", create=True) as killpg:
             groups.send(123, signal.SIGKILL)
             killpg.assert_not_called()
         self.assertEqual(groups.retired, [123])
@@ -70,13 +70,19 @@ class RunnerStepBoundaryTests(unittest.TestCase):
                 patch.object(runner.tempfile, "mkdtemp", return_value=directory),
                 patch.object(runner, "OwnedGroups", return_value=groups),
                 patch.object(runner.subprocess, "Popen", side_effect=processes) as popen,
-                patch.object(runner.os, "killpg", side_effect=probe) as killpg,
+                patch.object(runner.os, "killpg", create=True, side_effect=probe) as killpg,
                 patch.object(runner.signal, "signal"),
                 redirect_stdout(io.StringIO()),
             ):
                 result = runner.main()
                 summary = json.loads((Path(directory) / "summary.json").read_text())
                 spawn_count = popen.call_count
+                commands = [item.args[0] for item in popen.call_args_list]
+                self.assertEqual(commands[0], ["npm", "test"])
+                if len(commands) > 1:
+                    self.assertEqual(commands[1], ["npm", "run", "build:package"])
+                self.assertIn("target/electron-", summary["artifact"])
+                self.assertEqual(popen.call_args.kwargs["env"]["CI"], "true")
                 probes = killpg.call_args_list
         return result, summary, spawn_count, probes, groups
 
@@ -106,7 +112,7 @@ class RunnerStepBoundaryTests(unittest.TestCase):
         self.assertTrue(summary["records"][0]["stopped_for_present_group"])
         self.assertEqual(summary["retired_groups"], [123])
         self.assertEqual(summary["lingering_groups"], [])
-        with patch.object(runner.os, "killpg") as killpg:
+        with patch.object(runner.os, "killpg", create=True) as killpg:
             groups.send(123, signal.SIGTERM)
             groups.send(123, signal.SIGKILL)
             killpg.assert_not_called()

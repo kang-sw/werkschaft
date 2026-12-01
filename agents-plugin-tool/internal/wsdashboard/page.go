@@ -124,6 +124,9 @@ type PageContent struct {
 	// BoardUnits optionally supplies the source's cached topic decomposition.
 	// It is internal render data, not a new stream or persisted contract.
 	BoardUnits *BoardUnits `json:"-"`
+	// BoardAgents are the captured relation IDs, including unavailable agents.
+	BoardAgents     []string `json:"-"`
+	BoardAgentStamp string   `json:"-"`
 	// Reasked maps each re-asked board item's ID to its latest re-ask time,
 	// epoch milliseconds (wswhiteboard.State.ReaskTimes); the page's sent
 	// marks drop answers sent before it. Nil when no item was re-asked.

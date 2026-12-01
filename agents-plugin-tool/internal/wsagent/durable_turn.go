@@ -217,7 +217,7 @@ func (c *conv) resumeDurableTurn() {
 		return
 	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart})
-	c.watched()
+	c.started()
 }
 
 func (c *conv) retryDurableTurn() {
