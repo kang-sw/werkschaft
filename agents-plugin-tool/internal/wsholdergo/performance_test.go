@@ -33,7 +33,7 @@ func stateOperations(counts map[string]int) map[string]int {
 type actionRecorder func(string, func())
 
 // Same child image/argv/stdin/output work is used in correctness and timing
-// lanes. The 64 live admissions overlap; waiting is event/status based.
+// lanes. Admissions may outlive their children; waiting is event/status based.
 func coreWorkload(t *testing.T, c *Client, record actionRecorder) []string {
 	t.Helper()
 	ctx := integrationContext(t)
@@ -85,15 +85,18 @@ func coreWorkload(t *testing.T, c *Client, record actionRecorder) []string {
 	})
 	record("exec_burst_64", func() {
 		ids := make([]string, 64)
-		pids := map[int]bool{}
+		childIDs := map[string]bool{}
 		for i := range ids {
 			s := fixtureSpawn(t, c, "exec", "emit")
 			ids[i] = s.ChildID
 			allIDs = append(allIDs, s.ChildID)
-			if s.PID <= 0 || pids[s.PID] {
-				t.Fatalf("requested child PID=%d duplicated", s.PID)
+			// Windows can reuse a PID as soon as an earlier emit exits.
+			// Distinct child IDs plus each child's output/exit below prove
+			// distinct executions without assuming overlapping lifetimes.
+			if s.PID <= 0 || s.ChildID == "" || childIDs[s.ChildID] {
+				t.Fatalf("requested child PID=%d ID=%q invalid or duplicated", s.PID, s.ChildID)
 			}
-			pids[s.PID] = true
+			childIDs[s.ChildID] = true
 		}
 		for _, id := range ids {
 			s := waitCoreExit(t, c, id)
