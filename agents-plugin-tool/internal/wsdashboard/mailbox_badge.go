@@ -95,6 +95,98 @@ func skipTextref(s string, start int) (int, bool) {
 	return bodyEnd + len(closing), true
 }
 
+// skipTextfile skips a valid byte-framed <textfile ...>...</textfile> envelope
+// so inline hydration never scans inside its opaque preview.
+func skipTextfile(s string, start int) (int, bool) {
+	const prefix = `<textfile id="#`
+	if !strings.HasPrefix(s[start:], prefix) {
+		return 0, false
+	}
+	p := start + len(prefix)
+	readUint := func(allowZero bool, maxDigits int) (int, bool) {
+		dStart := p
+		for p < len(s) && s[p] >= '0' && s[p] <= '9' {
+			p++
+		}
+		d := p - dStart
+		if d == 0 || d > maxDigits || (d > 1 && s[dStart] == '0') || (!allowZero && s[dStart] == '0') {
+			return 0, false
+		}
+		v, err := strconv.Atoi(s[dStart:p])
+		if err != nil || v < 0 {
+			return 0, false
+		}
+		return v, true
+	}
+	if _, ok := readUint(false, 6); !ok {
+		return 0, false
+	}
+	if !strings.HasPrefix(s[p:], `" bytes="`) {
+		return 0, false
+	}
+	p += len(`" bytes="`)
+	if _, ok := readUint(true, 9); !ok {
+		return 0, false
+	}
+	if !strings.HasPrefix(s[p:], `" lines="`) {
+		return 0, false
+	}
+	p += len(`" lines="`)
+	if _, ok := readUint(true, 9); !ok {
+		return 0, false
+	}
+	if !strings.HasPrefix(s[p:], `" preview="`) {
+		return 0, false
+	}
+	p += len(`" preview="`)
+	previewBytes, ok := readUint(true, 9)
+	if !ok {
+		return 0, false
+	}
+	if strings.HasPrefix(s[p:], `" name="`) {
+		p += len(`" name="`)
+		nameStart := p
+		for p < len(s) && s[p] != '"' {
+			b := s[p]
+			if b < 0x20 || b == 0x7f || b == '<' || b == '>' || b == '&' || b == '/' || b == '\\' {
+				return 0, false
+			}
+			p++
+			if p-nameStart > 120 {
+				return 0, false
+			}
+		}
+		if p >= len(s) || s[p] != '"' || p == nameStart {
+			return 0, false
+		}
+	}
+	if !strings.HasPrefix(s[p:], `" path="`) {
+		return 0, false
+	}
+	p += len(`" path="`)
+	pathStart := p
+	for p < len(s) && s[p] != '"' {
+		b := s[p]
+		if b == '<' || b == '>' || b == 0 || b == '\r' || b == '\n' {
+			return 0, false
+		}
+		p++
+	}
+	if p >= len(s) || s[p] != '"' || p == pathStart {
+		return 0, false
+	}
+	if !strings.HasPrefix(s[p:], `">`) {
+		return 0, false
+	}
+	bodyStart := p + 2
+	bodyEnd := bodyStart + previewBytes
+	const closing = "</textfile>"
+	if bodyEnd < bodyStart || bodyEnd+len(closing) > len(s) || !strings.HasPrefix(s[bodyEnd:], closing) {
+		return 0, false
+	}
+	return bodyEnd + len(closing), true
+}
+
 func isMailboxAttrNameByte(b byte, first bool) bool {
 	if b >= 'a' && b <= 'z' {
 		return true

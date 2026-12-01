@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: aba2324536ff425c
 sage-review-completeness-reviewed: aba2324536ff425c
+completed: 2026-12-01
 ---
 
 # Composer Large Text Attachment (> 64 KiB, File-Backed)
@@ -330,6 +331,17 @@ preview it can read selectively.
   steer preserving the tag, `heldAnswer` returning it, and the attachment
   route's content type, headers, Range response, and 404 for an invalid name.
 
+### Result (4caabd41) - 2026-12-01
+
+- **Landed:**
+  - `agents-plugin-tool/internal/wsinbox/textfile.go` (+ `textfile_test.go`), `textref.go`, `selections.go`, `user_command.go`, `attachments_cleanup.go`: added length-framed `<textfile>` serialization (`TextFileBlockReserve = 4096`, `textFileMaxBlockBytes = 4094` so adding `\n\n` stays within 4096 bytes), single-pass combined `ParseTextBlocks` / `StripTextBlocks` / `StripTextBlocksWhere`, `ValidTextAttachmentName` / `TextAttachmentName` strictly separated from image extensions, `CleanTextFileName`, `CountTextFileLines`, head/tail `TextFilePreview` with `[... <k> lines omitted ...]` and tail-then-head shrinking, opaque handling across `Normalize` / `walkSelections` / `ParseSelections` / `Excerpt` / `ParseUserCommands`, and cleanup across `referencedAttachments`, `trimDrained`, and `SweepAttachments`.
+  - `agents-plugin-tool/internal/wsdashboard/inbox_routes.go`, `attachment_route.go`, `textfile_routes_test.go`: added `textFiles` and `textFileRefs` handling on `POST /message` (base64 decode, 10 MiB cap -> 413, `utf8.Valid` -> 415, shared attachment cap of 8 with images, `[Text #n]` marker pairing outside opaque blocks, cleanup of written files on refusal, `"textFiles": <count>` echo in 200 JSON) and `text/plain; charset=utf-8` serving with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Referrer-Policy: no-referrer`, `Cache-Control: no-cache`, and `http.ServeContent` Range support.
+  - Review follow-up (`3f28fcdd`): fixed `StripTextBlocksWhere` to insert separator blank lines only across actually stripped blocks so rejected forged tags stay verbatim inline without extra newlines.
+- **Verification:**
+  - Remote `w5090`: `WS_REQUIRE_FRONTEND_BUILD=1 go test ./internal/wsinbox/...` PASS (`0.469s`).
+  - Remote `w5090`: `WS_REQUIRE_FRONTEND_BUILD=1 go test -v ./internal/wsdashboard -run "TestMessageRouteTextFile|TestMessageRouteReserveBudget|TestAttachmentRoute"` PASS.
+- **Decisions:** Kept T0 compatibility by transporting `<textfile>` blocks inside `Entry.Parts` without adding `Entry` or `RingEntry` fields; allowed `&` in absolute `path` attributes (valid in OS directory names such as `D:\R&D\...`) while rejecting `"`, `<`, `>`, NUL, CR, LF.
+
 ### Phase 2: Composer Input, Drafts, Rendering, and Lazy Preview
 
 Depends on Phase 1's wire and grammar.
@@ -373,3 +385,22 @@ Depends on Phase 1's wire and grammar.
   cleaning, and Go SSR parity tests for held and delivered bubbles
   (valid tag tile, forged path outside the attachments directory staying
   literal, opaque preview).
+
+### Result (a10f9dfc) - 2026-12-01
+
+- **Landed:**
+  - TypeScript pure module (`agents-plugin-tool/frontend/src/textfile.ts` + `textfile.test.ts`, registered in `generated_assets_test.go`): strict TS `<textfile>` parser/stripper/skipper, `cleanTextFileName`, `countTextFileLines`, `decodeUtf8PrefixTrimmed`, `decodeUtf8Fatal`, `isValidTextAttachmentName`, `textAttachmentBaseName`, and `(1966)=a` `planSendTextBudget`.
+  - Classic composer & draft fragments: new `dashboard-composer-textfiles.js` (registered in `pages.go`); extended `dashboard-composer-textrefs.js` (>64 KiB UTF-8 paste split, shared `txtSeq`/trash), `dashboard-composer-images.js` (drop routing for non-images, shared 8-file cap, sorted text tiles), `dashboard-composer-delivery.js` (`(1966)=a` largest-first overflow promotion against 4096 reserve and 8-slot cap, `assetsSkewed` refusal, missing-echo cancel-and-restore, optimistic outbox `<textfile>` tiles), `dashboard-composer-restore.js` (cancel round-trip to `textFileRefs` tiles and local Blob restore), `dashboard-drafts.js` (IndexedDB `textFiles` Blobs, metadata-only `localStorage` projection, missing-blob `lostTextFiles` warning, outbox base64 stripping), `dashboard-icapsule-pop.js` (lazy 64 KiB Range preview + pending Blob slice preview), `dashboard-stream.js` (`assetsSkewed`), `dashboard-session-reset.js`, `dashboard-session-swap.js`, `capsules.js` (`skipTextfile`), and `rail.js` (`emptyDraft`).
+  - Template, CSS, Go SSR, and i18n: added `<div class="cacts">` beside `#csend-wrap` in `dashboard.tmpl` containing `#cattach` (`#l-paperclip`) and hidden multi-file `#cfile`, borderless tonal styles in `dashboard-composer-input.css` and `dashboard-conv-trace.css` (zero new `:has()` selectors, zero CSS class collisions), Go SSR held/delivered `<textfile>` hydration and `skipTextfile` in `pageview_inbox.go`, `pageview_session.go`, `mailbox_badge.go`, and 18 new UI keys across all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/`.
+  - Review follow-up (`3f28fcdd`): aligned `<textfile>` `path` and `name` attribute grammars across `wsinbox/textfile.go`, `mailbox_badge.go`, `frontend/src/textfile.ts`, `dashboard-composer-textfiles.js`, and `capsules.js` (accepting `&` in valid absolute paths and rejecting empty/slash/>120B `name` values) with cross-language regression tests.
+- **Verification:**
+  - Remote `w5090`: `cd agents-plugin-tool/frontend && node build.mjs && npm run verify && node build.mjs --check` PASS (`tsc` strict browser+test configs, 157/157 TS tests, 4 generated modules checked incl. `textfile.mjs`).
+  - Remote `w5090`: `WS_REQUIRE_FRONTEND_BUILD=1 go test ./internal/wsi18n/...` PASS; `WS_REQUIRE_FRONTEND_BUILD=1 go test -v ./internal/wsdashboard -run "TestTextFile|TestTextRef|TestMessageRouteTextFile|TestMessageRouteReserveBudget|TestAttachmentRoute|TestGeneratedAsset|TestMailbox"` PASS (`TestGeneratedAssetEmbedSmoke/textfile.mjs`, `TestTextFileSSRHeldAndDeliveredParityAndSecurity`, `TestTextFileComposerClientSuite` 9/9).
+  - Local `node --test`: `textfile.test.ts` + `textfiles.test.cjs` + `textrefs.test.cjs` + `composer-multiline.test.cjs` + `draft-merge.test.cjs` = 40/40 PASS.
+  - `TestCSSClassesDoNotCollideAcrossModules` (remote `w5090`): zero new CSS collisions (only pre-existing unrelated `memo` collisions).
+- **Decisions:** Placed `#cattach` + hidden `#cfile` inside `<div class="cacts">` as a sibling of `#csend-wrap` (preserving `composer-multiline.test.cjs` regex assertions on `#csend-wrap`); kept `restoreDraft(saved, recoveredImages, mine)` 3-arg signature with optional 4th arg read via `arguments[3]` (preserving `textrefs.test.cjs` function-slice compatibility).
+
+
+## Resolution (2026-12-01)
+
+Implemented Phase 1 (4caabd41) and Phase 2 (a10f9dfc) plus code-review-lite grammar alignment fixes (3f28fcdd) on impl/develop/jawed-nappy-ninth. All Go, TypeScript, and Node client test suites pass.

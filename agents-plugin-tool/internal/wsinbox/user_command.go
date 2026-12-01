@@ -179,9 +179,9 @@ func ParseUserCommands(text string) []UserCommandPart {
 }
 
 func walkUserCommands(text string, visit func(raw string, cmd *UserCommand)) {
-	if strings.Contains(text, textRefOpenPrefix) {
-		for _, part := range ParseTextRefs(text) {
-			if part.TextRef != nil {
+	if strings.Contains(text, textRefOpenPrefix) || strings.Contains(text, textFileOpenPrefix) {
+		for _, part := range ParseTextBlocks(text) {
+			if part.TextRef != nil || part.TextFile != nil {
 				visit(part.Text, nil)
 				continue
 			}

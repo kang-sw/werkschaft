@@ -73,6 +73,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-input.js",
 	"dashboard-composer-images.js",
 	"dashboard-composer-textrefs.js",
+	"dashboard-composer-textfiles.js",
 	"dashboard-composer-pickers.js",
 	"dashboard-composer-highlight.js",
 	"dashboard-composer-selections.js",
