@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -104,6 +106,12 @@ type messageRequest struct {
 	Images  []imageUpload `json:"images"`
 	Refs    []string      `json:"refs"`
 	RefNums []int         `json:"refNums"`
+	// TextFiles are new file-backed text attachments (> 64 KiB or send-cap
+	// promoted); TextFileRefs name already-written text attachments a cancel
+	// returned. Images, image refs, text files, and text-file refs share the
+	// wsinbox.MaxImages (8) per-message count cap.
+	TextFiles    []textFileUpload `json:"textFiles"`
+	TextFileRefs []textFileRef    `json:"textFileRefs"`
 	// Command, when set, makes the message a slash command: its name
 	// without the slash, and Args everything after it. It carries nothing
 	// else.
@@ -128,6 +136,30 @@ type imageUpload struct {
 // its sniffed type.
 type decodedImage struct {
 	ext  string
+	data []byte
+	n    int
+}
+
+// textFileUpload is one new file-backed text attachment: optional browser file
+// name (empty for pastes), UTF-8 bytes encoded as standard base64, and its
+// [Text #N] number.
+type textFileUpload struct {
+	Name string `json:"name"`
+	Data string `json:"data"`
+	N    int    `json:"n"`
+}
+
+// textFileRef is a previously written text attachment returned by a cancel and
+// re-attached on re-send.
+type textFileRef struct {
+	Ref  string `json:"ref"`
+	Name string `json:"name,omitempty"`
+	N    int    `json:"n"`
+}
+
+// decodedTextFile is a validated new text file upload ready to write.
+type decodedTextFile struct {
+	name string
 	data []byte
 	n    int
 }
@@ -430,7 +462,7 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return http.StatusBadRequest, "malformed message"
 	}
-	if len(req.Images) == 0 && len(req.Refs) == 0 {
+	if len(req.Images) == 0 && len(req.Refs) == 0 && len(req.TextFiles) == 0 && len(req.TextFileRefs) == 0 {
 		limit := inboxBodyLimit
 		if len(req.Picks) > 0 || len(req.Consoles) > 0 {
 			limit += webBodyAllowance
@@ -439,8 +471,8 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 			return http.StatusBadRequest, "request body too large"
 		}
 	}
-	if n := len(req.Images) + len(req.Refs); n > wsinbox.MaxImages {
-		return http.StatusRequestEntityTooLarge, fmt.Sprintf("%d images attached: a message holds at most %d", n, wsinbox.MaxImages)
+	if n := len(req.Images) + len(req.Refs) + len(req.TextFiles) + len(req.TextFileRefs); n > wsinbox.MaxImages {
+		return http.StatusRequestEntityTooLarge, fmt.Sprintf("%d attachments: a message holds at most %d", n, wsinbox.MaxImages)
 	}
 	images := make([]decodedImage, 0, len(req.Images))
 	for _, up := range req.Images {
@@ -450,8 +482,19 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 		}
 		images = append(images, img)
 	}
+	textFiles := make([]decodedTextFile, 0, len(req.TextFiles))
+	for _, up := range req.TextFiles {
+		tf, status, msg := decodeTextFile(up)
+		if status != http.StatusOK {
+			return status, msg
+		}
+		textFiles = append(textFiles, tf)
+	}
 	if req.Command != "" {
 		return d.sendCommand(dir, replyID, req, local, now)
+	}
+	if status, msg := validateTextFilePairing(req.Text, textFiles, req.TextFileRefs); status != http.StatusOK {
+		return status, msg
 	}
 	// A hosted backend passes a plain message verbatim, and Pi and hosted
 	// Claude run a leading-slash line as a command, so a LAN viewer's text
@@ -469,7 +512,7 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 		}
 		defer unlock() // send and steer both use inbox -> incarnation order
 	}
-	status, answer := d.sendMessage(dir, req, images, local, now)
+	status, answer := d.sendMessage(dir, req, images, textFiles, local, now)
 	if status == http.StatusOK && hasBoardAnswer(req) {
 		if d.answerPending == nil {
 			d.answerPending = make(map[string]bool)
@@ -488,8 +531,8 @@ func (d *Daemon) sendCommand(dir, replyID string, req messageRequest, local bool
 	if !local {
 		return http.StatusForbidden, "slash commands run only from a browser on this machine"
 	}
-	if len(req.Images) > 0 || len(req.Refs) > 0 {
-		return http.StatusBadRequest, "a slash command carries no images"
+	if len(req.Images) > 0 || len(req.Refs) > 0 || len(req.TextFiles) > 0 || len(req.TextFileRefs) > 0 {
+		return http.StatusBadRequest, "a slash command carries no attachments"
 	}
 	snap := d.pages().readFreshSnapshot(replyID)
 	if snap == nil || len(snap.Commands) == 0 {
@@ -537,18 +580,91 @@ func decodeImage(up imageUpload) (decodedImage, int, string) {
 	return decodedImage{ext: ext, data: data, n: up.N}, http.StatusOK, ""
 }
 
+// decodeTextFile checks one new text file upload: valid number, valid standard
+// base64, at most maxImageBytes (10 MiB) decoded, and valid UTF-8 bytes.
+func decodeTextFile(up textFileUpload) (decodedTextFile, int, string) {
+	label := up.Name
+	if len(label) > 80 {
+		label = label[:80]
+	}
+	if up.N < 1 || up.N > 9999 {
+		return decodedTextFile{}, http.StatusBadRequest, fmt.Sprintf("text attachment number %d is invalid", up.N)
+	}
+	if base64.StdEncoding.DecodedLen(len(up.Data)) > maxImageBytes+2 {
+		return decodedTextFile{}, http.StatusRequestEntityTooLarge, fmt.Sprintf("text file %q is larger than %d MiB", label, maxImageBytes>>20)
+	}
+	data, err := base64.StdEncoding.DecodeString(up.Data)
+	if err != nil {
+		return decodedTextFile{}, http.StatusBadRequest, fmt.Sprintf("text file %q is not valid base64 data", label)
+	}
+	if len(data) > maxImageBytes {
+		return decodedTextFile{}, http.StatusRequestEntityTooLarge, fmt.Sprintf("text file %q is larger than %d MiB", label, maxImageBytes>>20)
+	}
+	if !utf8.Valid(data) {
+		return decodedTextFile{}, http.StatusUnsupportedMediaType, fmt.Sprintf("text file %q is not valid UTF-8 text", label)
+	}
+	return decodedTextFile{name: wsinbox.CleanTextFileName(up.Name), data: data, n: up.N}, http.StatusOK, ""
+}
+
+// validateTextFilePairing checks that every textFile and textFileRef carries a
+// unique valid number paired with a [Text #N] marker in prose (outside any
+// opaque <textref>/<textfile> body), and that each textFileRef names a valid
+// text attachment.
+func validateTextFilePairing(text string, textFiles []decodedTextFile, refs []textFileRef) (int, string) {
+	if len(textFiles) == 0 && len(refs) == 0 {
+		return http.StatusOK, ""
+	}
+	prose, inlineRefs, _ := wsinbox.StripTextBlocks(text)
+	markers := map[int]bool{}
+	wsinbox.TextMarkers(prose, func(_, _, n int) { markers[n] = true })
+	inlineNums := map[int]bool{}
+	for _, r := range inlineRefs {
+		inlineNums[r.Num] = true
+	}
+	seen := map[int]bool{}
+	checkNum := func(n int) (int, string) {
+		if n < 1 || n > 9999 {
+			return http.StatusBadRequest, fmt.Sprintf("text attachment number %d is invalid", n)
+		}
+		if seen[n] || inlineNums[n] {
+			return http.StatusBadRequest, fmt.Sprintf("text attachment #%d given twice", n)
+		}
+		seen[n] = true
+		if !markers[n] {
+			return http.StatusBadRequest, fmt.Sprintf("text attachment #%d has no [Text #%d] marker", n, n)
+		}
+		return http.StatusOK, ""
+	}
+	for _, ref := range refs {
+		if !wsinbox.ValidTextAttachmentName(ref.Ref) {
+			return http.StatusBadRequest, fmt.Sprintf("attachment %q is not a text attachment of this session", ref.Ref)
+		}
+		if status, msg := checkNum(ref.N); status != http.StatusOK {
+			return status, msg
+		}
+	}
+	for _, tf := range textFiles {
+		if status, msg := checkNum(tf.n); status != http.StatusOK {
+			return status, msg
+		}
+	}
+	return http.StatusOK, ""
+}
+
 // sendMessage holds one checked message in the inbox at dir; d.inboxMu is
 // held. It resolves the references, sweeps old unreferenced attachments
-// other than those, writes the new images, and sends. The image cap is the
-// message's own (messageWrite checks it), since a send never joins a held
-// entry. A refusal after files were written deletes them.
-func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedImage, operator bool, now time.Time) (int, any) {
+// other than those, writes the new images and text files, serializes server-
+// authoritative <textfile> blocks into Parts text, and sends. The attachment
+// cap is the message's own (messageWrite checks it), since a send never joins
+// a held entry. A refusal after files were written deletes them.
+func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedImage, textFiles []decodedTextFile, operator bool, now time.Time) (int, any) {
 	attachDir := wsinbox.AttachmentsDir(dir)
 	if len(req.RefNums) != 0 && len(req.RefNums) != len(req.Refs) {
 		return http.StatusBadRequest, fmt.Sprintf("%d image numbers for %d attachments", len(req.RefNums), len(req.Refs))
 	}
 	var paths []string
 	var nums []int
+	var keepRefs []string
 	for i, ref := range req.Refs {
 		if !wsinbox.ValidAttachmentName(ref) {
 			return http.StatusBadRequest, fmt.Sprintf("attachment %q is not an image of this session", ref)
@@ -558,25 +674,94 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 			return http.StatusBadRequest, fmt.Sprintf("attachment %q no longer exists: attach the image again", ref)
 		}
 		paths = append(paths, path)
+		keepRefs = append(keepRefs, ref)
 		n := 0
 		if len(req.RefNums) != 0 {
 			n = req.RefNums[i]
 		}
 		nums = append(nums, n)
 	}
+	type resolvedTextFile struct {
+		n    int
+		name string
+		path string
+		data []byte
+	}
+	resolvedTxts := make([]resolvedTextFile, 0, len(req.TextFileRefs)+len(textFiles))
+	for _, ref := range req.TextFileRefs {
+		if !wsinbox.ValidTextAttachmentName(ref.Ref) {
+			return http.StatusBadRequest, fmt.Sprintf("attachment %q is not a text attachment of this session", ref.Ref)
+		}
+		path := filepath.Join(attachDir, ref.Ref)
+		f, info, ok := openAttachment(path)
+		if !ok {
+			return http.StatusBadRequest, fmt.Sprintf("attachment %q no longer exists: attach the file again", ref.Ref)
+		}
+		if info.Size() > maxImageBytes {
+			_ = f.Close()
+			return http.StatusRequestEntityTooLarge, fmt.Sprintf("text file %q is larger than %d MiB", ref.Ref, maxImageBytes>>20)
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return http.StatusInternalServerError, "could not read the text attachment"
+		}
+		if len(data) > maxImageBytes {
+			return http.StatusRequestEntityTooLarge, fmt.Sprintf("text file %q is larger than %d MiB", ref.Ref, maxImageBytes>>20)
+		}
+		if !utf8.Valid(data) {
+			return http.StatusUnsupportedMediaType, fmt.Sprintf("text file %q is not valid UTF-8 text", ref.Ref)
+		}
+		keepRefs = append(keepRefs, ref.Ref)
+		resolvedTxts = append(resolvedTxts, resolvedTextFile{
+			n:    ref.N,
+			name: wsinbox.CleanTextFileName(ref.Name),
+			path: path,
+			data: data,
+		})
+	}
 	// After the references resolve, and sparing them: a re-send of a message
-	// cancelled more than a day ago references images no entry lists, which
-	// the sweep would otherwise delete under the message.
-	wsinbox.SweepAttachments(dir, now, attachmentSweepAge, req.Refs...)
+	// cancelled more than a day ago references attachments no entry lists,
+	// which the sweep would otherwise delete under the message.
+	wsinbox.SweepAttachments(dir, now, attachmentSweepAge, keepRefs...)
 	for _, img := range images {
 		nums = append(nums, img.n)
 	}
-	written, err := writeAttachments(attachDir, images)
+	writtenImgs, writtenTxts, err := writeAttachments(attachDir, images, textFiles)
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: write attachments: %v\n", err)
-		return http.StatusInternalServerError, "could not store the images"
+		return http.StatusInternalServerError, "could not store the attachments"
 	}
-	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{req.Text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, written...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst}
+	for i, tf := range textFiles {
+		resolvedTxts = append(resolvedTxts, resolvedTextFile{
+			n:    tf.n,
+			name: tf.name,
+			path: writtenTxts[i],
+			data: tf.data,
+		})
+	}
+	text := req.Text
+	if len(resolvedTxts) > 0 {
+		slices.SortFunc(resolvedTxts, func(a, b resolvedTextFile) int { return cmp.Compare(a.n, b.n) })
+		blocks := make([]string, 0, len(resolvedTxts))
+		for _, item := range resolvedTxts {
+			blk, err := wsinbox.TextFileBlock(item.n, item.name, item.path, item.data)
+			if err != nil {
+				removeFiles(writtenImgs)
+				removeFiles(writtenTxts)
+				return http.StatusBadRequest, err.Error()
+			}
+			blocks = append(blocks, blk)
+		}
+		base := strings.TrimRight(text, "\r\n")
+		joined := strings.Join(blocks, "\n\n")
+		if base != "" {
+			text = base + "\n\n" + joined
+		} else {
+			text = joined
+		}
+	}
+	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst}
 	var name string
 	var merged bool
 	if hasBoardAnswer(req) {
@@ -585,7 +770,8 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 		name, merged, err = wsinbox.Send(dir, entry, now)
 	}
 	if err != nil {
-		removeFiles(written)
+		removeFiles(writtenImgs)
+		removeFiles(writtenTxts)
 		if errors.Is(err, wsinbox.ErrEmpty) || errors.Is(err, wsinbox.ErrInvalid) {
 			return http.StatusBadRequest, err.Error()
 		}
@@ -593,44 +779,62 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 		return http.StatusInternalServerError, "could not hold the message"
 	}
 	// merged is always false now; the field stays for callers that read it.
-	return http.StatusOK, map[string]any{"id": wsinbox.Record{Name: name}.ID(), "merged": merged}
+	return http.StatusOK, map[string]any{"id": wsinbox.Record{Name: name}.ID(), "merged": merged, "textFiles": len(resolvedTxts)}
 }
 
-// writeAttachments writes images into attachDir as
-// <upload-id>-<n>.<ext>, with one upload id minted for this request, and
-// returns their absolute paths. On an error it removes what it wrote.
-func writeAttachments(attachDir string, images []decodedImage) ([]string, error) {
-	if len(images) == 0 {
-		return nil, nil
+// writeAttachments writes images and text files into attachDir as
+// <upload-id>-<k>.<ext> (images first, then text files as .txt continuing k),
+// with one upload id minted for this request, and returns their absolute paths.
+// On an error it removes everything it wrote.
+func writeAttachments(attachDir string, images []decodedImage, textFiles []decodedTextFile) ([]string, []string, error) {
+	if len(images) == 0 && len(textFiles) == 0 {
+		return nil, nil, nil
 	}
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	uploadID := hex.EncodeToString(buf)
-	// Owner-only: a pasted screenshot is more private than an entry.
+	// Owner-only: a pasted screenshot or text dump is more private than an entry.
 	if err := os.MkdirAll(attachDir, 0o700); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var written []string
-	for i, img := range images {
-		path := filepath.Join(attachDir, fmt.Sprintf("%s-%d.%s", uploadID, i+1, img.ext))
+	var writtenImgs, writtenTxts []string
+	writeOne := func(path string, data []byte) error {
 		f, err := wsstate.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			removeFiles(written)
-			return nil, err
+			return err
 		}
-		written = append(written, path)
-		_, werr := f.Write(img.data)
+		_, werr := f.Write(data)
 		if cerr := f.Close(); werr == nil {
 			werr = cerr
 		}
 		if werr != nil {
-			removeFiles(written)
-			return nil, werr
+			_ = os.Remove(path)
 		}
+		return werr
 	}
-	return written, nil
+	k := 0
+	for _, img := range images {
+		k++
+		path := filepath.Join(attachDir, fmt.Sprintf("%s-%d.%s", uploadID, k, img.ext))
+		if err := writeOne(path, img.data); err != nil {
+			removeFiles(writtenImgs)
+			return nil, nil, err
+		}
+		writtenImgs = append(writtenImgs, path)
+	}
+	for _, tf := range textFiles {
+		k++
+		path := filepath.Join(attachDir, fmt.Sprintf("%s-%d.txt", uploadID, k))
+		if err := writeOne(path, tf.data); err != nil {
+			removeFiles(writtenImgs)
+			removeFiles(writtenTxts)
+			return nil, nil, err
+		}
+		writtenTxts = append(writtenTxts, path)
+	}
+	return writtenImgs, writtenTxts, nil
 }
 
 func removeFiles(paths []string) {
