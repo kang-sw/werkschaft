@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a2ea3be23499b904
 sage-review-completeness-reviewed: a2ea3be23499b904
+completed: 2026-12-01
 ---
 
 # Whiteboard Topic–Agent Relation Tracking (`<wb:relate>`) and Automatic Lifecycle Logs
@@ -139,3 +140,27 @@ This ticket introduces `<wb:relate>` inside `<wb:topic>` to bind hosted subagent
 4. **Tests & Verification (`w5090`):**
    - **Go unit & compatibility tests:** `<wb:relate>` parsing/validation (`add`/`remove`/default/invalid agent ID, non-descendant `add` refused including a card child with unset `ParentRef`, repeat `add` same/different role, `remove` of an unrelated agent refused), append-only `EntrySystem` relation recovery, old-binary `TopicDoc` UPSERT + `Entry.unknown` round-trip preservation proving T1/T2 non-loss, `AgentResolver` badge projection (`running`, `Holding`/`Alive` idle, `closed` from runner closure, `failed`, unknown), lifecycle log deduplication across reconnect/replay including TurnEnd events without `TurnID`, a holder change after revive (no suppressed real rows), and revive-then-close (`OpenGen`), one entry per related topic, no entry on closed topics and no reopen, concurrency safety, and the mirror/single-package resource check current at implementation time (`TestWsflowRsrcMirrorUpToDate` while the mirror exists).
    - **Frontend / browser verification:** Topic bar badge rendering in Dark/Light themes, SSE live status badge refresh, closed-agent retention until explicit `action="remove"`, and clickable `/s/<ReplyID>` navigation without disturbing `data-wb-nav`.
+
+### Result (da9eba8) - 2026-12-01
+
+Implemented scoped `wb:relate` add/remove commands with descendant validation, literal single-line roles capped at 64 Unicode characters, same-role no-op behavior, role replacement history, and stale-link removal. Relations and lifecycle identities live in additive `Entry.AgentEvent` metadata on immutable system entries; closed agents remain linked until explicit removal.
+
+The runner captures holder/turn and close-generation identities at observed lifecycle edges. A draining daemon queue routes through the resident relation index and appends one deduplicated line per related open topic. Duplicate/unrelated events perform zero measured file operations and do not change board revisions. Closed topics stay closed, and relation/lifecycle events carry no topic-state or waiting-on stamps.
+
+Related-agent topic badges resolve resident record and snapshot evidence, including running, idle, failed, closed and unavailable states, label, role, model and tier. Session links use `/s/<ReplyID>`. Board, topic, SSE and full-history caches depend on badge fields and retain unaffected topic units. Sources are bound at startup for direct history requests. The canonical wsflow whiteboard resource and generated manifest document the command; the retired package tree was not recreated.
+
+Verification:
+
+- `go test -short -timeout 30m ./internal/wswhiteboard ./internal/wsdashboard ./internal/wsagent ./internal/mcp ./internal/wspackage ./internal/wsrsrc ./internal/wslive`: passed all seven packages (MCP 1157.052s). This run compiled at `272b6c9`; the later review fixes were verified by the post-review race tests, final build and Windows vet below.
+- Focused relation, lifecycle, clone, projection and cache tests with `-race` across `wswhiteboard`, `wsagent`, `mcp` and `wsdashboard`: passed. Post-review projection/history and startup-binding race tests passed; existing topic-history and board-cache regressions passed.
+- `go build -o /private/tmp/ws-topic-agent-final ./cmd/ws-mcp` and `GOOS=windows go vet ./...`: passed.
+- Chromium `TestTopicAgentBadgesBrowser` and `TestTopicAgentBadgeSSEBrowser`: Light and Dark passed, including live idle/closed refresh, closed retention and dashboard session navigation. Explicit removal is covered by relation and full-history tests.
+- `python3 scripts/generate-package-assets.py` and `--check`: passed; real resource manifest generation test passed. `python3 -m unittest discover ../agents-plugin-wsflow/tests`: 203 tests, 3 skipped, passed.
+- `node frontend/build.mjs --check` and frontend `npm run verify`: passed (165 TypeScript tests). Both required legacy globs ran together with `env -u WS_PLAYWRIGHT_MODULE node --test --test-reporter=dot internal/wsdashboard/*.test.js testdata/*.test.cjs`; ten existing dashboard failures remain: hidden-HUD animation assertion (1), toolbar extraction missing `opt` (3), settings fake DOM missing `appendChild` (5), and voice line-count assertion (1). Their failing tests and relevant loaded assets are byte-identical to `16f133f0f`. The root `testdata/*.test.cjs` command separately exited 0 with the same unset environment.
+- LF, non-exempt byte limits, no new `:has(` CSS selectors, and `git diff 16f133f0f --check`: passed. Existing oversized source files did not grow; the harness-name scanner was reduced below the cap by extracting its MCP compatibility table.
+
+Independent lite review: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f5a06e21/review-paths/d37c0020-01-findings.md`. The Critical misuse of identity-only `Runner.Lineage` as closure evidence and Important mock-fidelity gap were fixed in `b9834af`; closure now uses resident `ClosedAt`/`HandedOffAt`, and the test double reproduces the runner's closed-state identity projection. The minor cold-history binding finding was fixed too. No second review was requested under the lite allocation.
+
+Compatibility remains T1/T2, with no T3 boundary: `entries.go:48` adds the metadata member, `entry_json.go:14-47` preserves unknown entry JSON for older readers, and `board_db_write.go:156-172` updates topic JSON separately while only inserting new entry rows. The old-entry round-trip and topic-UPSERT recovery test proves relation retention after reload. Persistence uses the existing Type 4 board SQLite store. `Env` and the MCP compatibility-name table moved into small companion files to meet the file budget. Relation indexing is rebuilt when a board loads; unobserved pre-load transitions are not backfilled.
+
+Remaining limitation: the ten unchanged legacy dashboard JavaScript failures above are outside this ticket. No implementation or review finding remains open. No approved visual reference was linked for a side-by-side comparison.

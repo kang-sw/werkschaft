@@ -1,0 +1,18 @@
+package wswhiteboard
+
+import "time"
+
+type Env struct {
+	// RelatableAgent checks daemon conversation lineage; nil refuses additions.
+	RelatableAgent func(replyID string) bool
+	Now            time.Time
+	// SourceRoot is the session's project root, the base a wb:panel
+	// src="..." path resolves against and may not leave (ReadPanelSource).
+	// Empty refuses every src.
+	SourceRoot string
+	// StatusAuthor, when non-empty, makes the call a sub-lead's status-only
+	// write (status.go): only wb:log and new wb:panel commands inside an
+	// existing open topic are accepted, and each log line and panel recap
+	// is stored behind the attribution prefix naming StatusAuthor.
+	StatusAuthor string
+}

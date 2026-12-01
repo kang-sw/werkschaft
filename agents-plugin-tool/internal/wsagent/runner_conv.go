@@ -16,14 +16,16 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
-	r             *Runner
-	id            string // immutable ReplyID set at startConvWith; safe to read without mu
-	dir           string
-	inbox         string
-	live          *liveWriter
-	summaryGap    bool
-	summaryReason string
-	reqs          chan func()
+	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
+	lifecycleHolderID string
+	r                 *Runner
+	id                string // immutable ReplyID set at startConvWith; safe to read without mu
+	dir               string
+	inbox             string
+	live              *liveWriter
+	summaryGap        bool
+	summaryReason     string
+	reqs              chan func()
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
 	done   chan struct{}

@@ -332,19 +332,6 @@ type State struct {
 }
 
 // Env carries the side effects Apply needs, so the store stays testable.
-type Env struct {
-	Now time.Time
-	// SourceRoot is the session's project root, the base a wb:panel
-	// src="..." path resolves against and may not leave (ReadPanelSource).
-	// Empty refuses every src.
-	SourceRoot string
-	// StatusAuthor, when non-empty, makes the call a sub-lead's status-only
-	// write (status.go): only wb:log and new wb:panel commands inside an
-	// existing open topic are accepted, and each log line and panel recap
-	// is stored behind the attribution prefix naming StatusAuthor.
-	StatusAuthor string
-}
-
 // OpenAsk is the pre-batch identity and title of an open item.
 type OpenAsk struct {
 	ID    int
@@ -767,6 +754,8 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 				applyLog(p, work, statusCommand(cmd, env), topicOf, env.Now)
 			case "wb:state":
 				applyTopicState(p, work, cmd, topicOf, env.Now)
+			case "wb:relate":
+				applyRelate(p, work, cmd, topicOf, env)
 			case "wb:eta":
 				applyTopicETA(p, work, cmd, topicOf, env.Now)
 			case "wb:close":
@@ -779,7 +768,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 				embedDir = true
 			}
 		}
-		if !cmd.IsGroup() && len(cp.List) == 0 {
+		if !cmd.IsGroup() && cmd.Tag != "wb:relate" && len(cp.List) == 0 {
 			updates.touchCommand(before, cmd, topicOf)
 			for _, topic := range topics {
 				updates.created(previous, work, topic, index, defaults[index], env.Now, cp)

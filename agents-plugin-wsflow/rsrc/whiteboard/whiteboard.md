@@ -80,6 +80,7 @@ it.
 | command | attributes | content |
 |---|---|---|
 | `wb:topic` | `name`, `label?`, `tickets?` | group; none with `label` or `tickets` alone |
+| `wb:relate` | `agent` (`id:<reply-id>`), `role?`, `action?` (`add`, `remove`) | none |
 | `wb:panel` | `recap?`, `id?`, `name?`, `src?` | payload, `wb:change` bundles, or none with `src` |
 | `wb:change` | none | one `wb:old` and one `wb:new` |
 | `wb:log` | none | one line of inline Markdown |
@@ -128,6 +129,16 @@ it.
   waiting on that ticket to finish).
 - A group's content reopens a closed topic. `wb:close` withdraws the topic's
   open items; put answers and a closing `wb:log` before it.
+
+**Agent relations**
+- Inside a topic, `<wb:relate agent="id:<reply-id>" role="..." action="add|remove"/>`
+  relates a hosted subagent to that topic. `role` is optional; `action` defaults
+  to `add`.
+- `add` accepts only an agent descended from the lead that owns the board.
+  Closing or ending an agent retains its relation until an explicit
+  `action="remove"`.
+- Related-agent lifecycle transitions append deduplicated system log entries.
+  Topic badges link to the agent's session at `/s/<ReplyID>`.
 
 **State**
 - `implementing` → `owner` (the executor) and `eta_minutes` (total budget

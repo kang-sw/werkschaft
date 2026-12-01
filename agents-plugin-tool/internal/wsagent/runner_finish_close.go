@@ -24,7 +24,7 @@ func (c *conv) finishClose() {
 		})
 	}
 	c.signalSettled()
-	c.watched()
+	c.lifecycle("closed")
 	if c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
 		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "close")
 	}

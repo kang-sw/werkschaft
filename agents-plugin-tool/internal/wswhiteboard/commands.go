@@ -34,6 +34,7 @@ var grammar = wsxmlcmd.Grammar{
 		"add":       {Kind: wsxmlcmd.Container, Attrs: []string{"id", "class"}, Fields: itemFieldNames, Scoped: true},
 		"close":     {Kind: wsxmlcmd.Empty, HiddenAttrs: []string{"result"}, Scoped: true},
 		"state":     {Kind: wsxmlcmd.Empty, Attrs: []string{"value", "owner", "eta_minutes", "on"}, Scoped: true},
+		"relate":    {Kind: wsxmlcmd.Empty, Attrs: []string{"agent", "role", "action"}, Scoped: true},
 		"eta":       {Kind: wsxmlcmd.Empty, Attrs: []string{"minutes", "reason"}, Scoped: true},
 		"answer":    {Kind: wsxmlcmd.Leaf, Attrs: []string{"id", "ids", "value", "assumed"}},
 		"patch":     {Kind: wsxmlcmd.Container, Attrs: []string{"id", "status", "class", "clear"}, Fields: itemFieldNames},

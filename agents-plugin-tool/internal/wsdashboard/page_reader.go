@@ -98,6 +98,7 @@ func (r pageReader) adapterStamp(replyID string, now time.Time) (bool, string) {
 }
 
 func (r pageReader) readPage(s Session) (PageContent, bool, error) {
+	r.bindBoardAgents()
 	if ls, ok := r.source.(LangPageSource); ok {
 		return ls.ReadPageLang(s.Registration, r.lang)
 	}
@@ -217,6 +218,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if prev != nil && r.index != nil && ValidReplyID(replyID) {
 		s, ok = r.index.Session(replyID)
 		page = prev.page
+		if ok && r.boardAgentsChanged(replyID, page) {
+			page, ok, err = r.readPage(s)
+		}
 	} else {
 		s, page, ok, err = r.servedWithError(replyID)
 	}
@@ -311,7 +315,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		}
 		return r.index.Session(id)
 	})
-	inputs := refreshInputs{watch: slices.Clone(page.Watch), pids: slices.Clone(page.WatchPIDs)}
+	inputs := refreshInputs{watch: slices.Clone(page.Watch), pids: slices.Clone(page.WatchPIDs), boardAgents: slices.Clone(page.BoardAgents)}
 	if s.Registration.Hosted && s.Registration.HostPID > 0 {
 		inputs.pids = append(inputs.pids, s.Registration.HostPID)
 	}
@@ -380,6 +384,7 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	}
 	now := r.clock()
 	h := newStampHash()
+	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
 	for _, id := range in.ids {
 		s, ok := r.index.Session(id)
 		present, evidence := r.adapterStamp(id, now)
