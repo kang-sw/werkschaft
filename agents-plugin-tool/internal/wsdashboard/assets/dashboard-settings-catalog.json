@@ -1,4 +1,7 @@
 [
+  {"key": "review.watermark_mode", "section": "workflow", "control": "choice", "label": "js.settings.key.review.watermark_mode.label", "description": "js.settings.key.review.watermark_mode.description", "selectors": []},
+  {"key": "review.watermark_merges", "section": "workflow", "control": "number", "label": "js.settings.key.review.watermark_merges.label", "description": "js.settings.key.review.watermark_merges.description", "selectors": []},
+  {"key": "review.watermark_lines", "section": "workflow", "control": "number", "label": "js.settings.key.review.watermark_lines.label", "description": "js.settings.key.review.watermark_lines.description", "selectors": []},
   {"key": "agent.werk_endpoints", "section": "account", "control": "werk_endpoints", "label": "js.settings.key.agent.werk_endpoints.label", "description": "js.settings.key.agent.werk_endpoints.description", "selectors": []},
   {"key": "workflow.lang", "section": "workflow", "control": "text", "label": "js.settings.key.workflow.lang.label", "description": "js.settings.key.workflow.lang.description", "selectors": []},
   {"key": "workflow.profile", "section": "workflow", "control": "choice", "label": "js.settings.key.workflow.profile.label", "description": "js.settings.key.workflow.profile.description", "selectors": ["harness"]},
