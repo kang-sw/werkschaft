@@ -142,3 +142,49 @@ Because the active Companion Brain Messenger embeds the live session page in com
      - Fold and clone frames mount on open, and a folded turn never holds two live frames for one view.
      - The narrow Companion Brain Messenger at the default `360px` popup measures the inner bubble width and shows no clipping or horizontal overflow of the frame, popover, or dock.
      - Repeated warm session swaps leave no conversation frames, observers, or pending mounts.
+
+## Retry Checkpoint (ebd60a422) - 2026-12-01
+
+- Preserved core checkpoint `d20a25d5788`. `563c903a3` supplies the
+  conversation-frame symbols in the eight board-only extracted-function VM
+  fixtures, with assertions unchanged. `ebd60a422` adds the disposable
+  production-daemon Chromium acceptance fixture and updates the expected
+  dashboard asset assembly.
+- Verification on macOS ARM64:
+  - `env -u WS_PLAYWRIGHT_MODULE go test ./internal/wswhiteboard ./internal/wsdashboard -run 'TestWSView|TestReply|TestWref|TestConversationMarkdown|Test.*Asset.*Source|Test.*DashboardSource|TestFinishedReply|TestStreamingReply' -count=1`:
+    both packages pass.
+  - `GOOS=windows go vet ./...`: pass (direct invocation, exit 0).
+  - Dashboard `env -u WS_PLAYWRIGHT_MODULE node --test *.test.js`:
+    825 pass, 10 fail, 10 skip. Dashboard `testdata/*.test.cjs`: 1249
+    pass, 7 fail, 19 skip. Both failure sets exactly match `develop`
+    `412425e30`, using the inspected baseline source-read shim. Evidence:
+    `/tmp/chat-vm-{root,testdata}.log` and
+    `/tmp/chat-vm-baseline-{root,testdata}.log`.
+  - Whiteboard `env -u WS_PLAYWRIGHT_MODULE node --test testdata/*.test.cjs`:
+    26/26 pass.
+  - LF-only, byte-size guardrails, zero CSS `:has(` additions, and
+    `git diff --check`: pass against merge-base `40c40b512`.
+- Chromium executed the production session renderer, sandbox bridge and history
+  loader: verified auto-height, theme changes, native conversation wheel
+  chaining, pointer/Enter reference navigation through `effectJump`,
+  unresolved references, link-message menu, rejected board geometry messages,
+  history insertion, bounded lazy bands, retained heights/remount, reading
+  anchor preservation, and fold-clone demotion/open with one live frame.
+- **Incomplete acceptance / mandatory non-convergence stop:** compact startup
+  twice timed out at `load(true)` waiting for `wsCanSwapSession`.
+  Diagnostics show `__chatView` exists but `wsCanSwapSession` is undefined.
+  Blame is the new test harness: `dashboard-session-swap.js:52-56`
+  intentionally disables `swapCapable()` in compact mode. This repeated
+  root cause invokes the worker stop rule; no further fix is attempted here.
+  Compact popover/dock geometry and repeated warm swaps have not run.
+- Retry action: make `load(compact)` await the hook alone for compact and
+  require swap capability only in normal mode; load the normal session again
+  before warm-swap acceptance. Run the entire acceptance fixture, review any
+  independent findings, and only then record the Phase 1 Result and close.
+- Failing command (from `agents-plugin-tool/`):
+  `WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules/playwright WS_CHAT_VIEW_ARTIFACTS=/tmp/chat-view-acceptance go test ./internal/wsdashboard -run '^TestChatViewProductionBrowser$' -count=1 -v`.
+  Full failing output: `/tmp/chat-view-acceptance/browser.log`.
+- No Phase Result or closure is claimed. No push, merge, mailbox send, remote
+  SSH, sleep, or worktree release was performed.
+- omitted: compact geometry, warm swaps, and phase completion because of the
+  non-convergence stop; independent review status follows in the next checkpoint.
