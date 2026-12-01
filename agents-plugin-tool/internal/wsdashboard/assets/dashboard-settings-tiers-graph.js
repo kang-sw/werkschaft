@@ -79,7 +79,9 @@
     const title = isRole && node.name === "worker-supervisor-triage"
       ? tr("js.settings.tier_routing.role.worker_supervisor_triage")
       : isRole && node.name === "worker-supervisor-alert"
-        ? tr("js.settings.tier_routing.role.worker_supervisor_alert") : node.name;
+        ? tr("js.settings.tier_routing.role.worker_supervisor_alert")
+        : isRole && node.name === "compaction-summary"
+          ? tr("js.settings.tier_routing.role.compaction_summary") : node.name;
     card.setAttribute("aria-label", title);
     card.title = node.name;
     if (!isRole) card.dataset.drop = "node:" + node.name;
