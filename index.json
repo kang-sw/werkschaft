@@ -541,7 +541,14 @@
       "registered_at": "2026-12-01T08:03:11Z"
     },
     "261201-feat-ws-selective-settings-export-import": {
-      "registered_at": "2026-12-01T13:24:33Z"
+      "registered_at": "2026-12-01T13:24:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T13:49:20Z"
+      }
     },
     "261201-feat-ws-whiteboard-topic-agent-relate": {
       "registered_at": "2026-12-01T07:25:44Z",
