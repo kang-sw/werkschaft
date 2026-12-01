@@ -520,17 +520,7 @@
       "registered_at": "2026-11-30T15:28:49Z"
     },
     "261201-feat-ws-telemetry-cost-pricing-table": {
-      "registered_at": "2026-12-01T01:12:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T01:38:31Z",
-        "impl": {
-          "branch": "impl/develop/reach-showy-royal"
-        }
-      }
+      "registered_at": "2026-12-01T01:12:35Z"
     },
     "261201-feat-ws-worker-supervisor-two-stage": {
       "registered_at": "2026-11-30T22:23:19Z"
