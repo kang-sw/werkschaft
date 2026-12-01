@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EphemeralPool Audit UI — v2</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mock-page">
+    <!-- Preview Toolbar (v2: no Option A/B toggle) -->
+    <header class="mock-bar" aria-label="목업 제어 및 실시간 시뮬레이션">
+      <div class="mock-brand">
+        <span class="mock-brand-dot" aria-hidden="true"></span>
+        <span class="mock-brand-title">EphemeralPool Audit UI</span>
+        <span class="mock-brand-sub">v2 · 미니 배지 + 매트릭스 + 감사 팝업</span>
+      </div>
+
+      <span class="mock-sep" aria-hidden="true"></span>
+
+      <div class="mock-grp">
+        <span class="mock-lbl">테마</span>
+        <div class="mock-seg" role="group" aria-label="테마 전환">
+          <button type="button" class="mock-seg-btn" data-ctrl="theme" data-val="dark" aria-pressed="true">Dark</button>
+          <button type="button" class="mock-seg-btn" data-ctrl="theme" data-val="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+
+      <div class="mock-grp">
+        <span class="mock-lbl">뷰포트</span>
+        <div class="mock-seg" role="group" aria-label="뷰포트 시뮬레이션">
+          <button type="button" class="mock-seg-btn" data-ctrl="vp" data-val="desktop" aria-pressed="true">1440px</button>
+          <button type="button" class="mock-seg-btn" data-ctrl="vp" data-val="medium" aria-pressed="false">900px + 알림</button>
+          <button type="button" class="mock-seg-btn" data-ctrl="vp" data-val="compact" aria-pressed="false">580px</button>
+        </div>
+      </div>
+
+      <div class="mock-sim-grp" role="group" aria-label="실시간 호출 시뮬레이션">
+        <span class="mock-lbl">시뮬레이션</span>
+        <button type="button" class="mock-sim-btn" data-sim="oneshot">+ 원샷 실행</button>
+        <button type="button" class="mock-sim-btn tone-fail" data-sim="schema_error">스키마 오류</button>
+        <button type="button" class="mock-sim-btn tone-warn" data-sim="timeout">타임아웃</button>
+        <button type="button" class="mock-sim-btn tone-hot" data-sim="burst">폭주(Evict)</button>
+      </div>
+    </header>
+
+    <!-- Simulated Variant D Shell -->
+    <main class="sim-wrap">
+      <div id="sim-viewport" class="sim-viewport" data-vp="desktop">
+        <!-- 36px Topbar -->
+        <div class="sim-top">
+          <div class="sim-top-left">
+            <span class="sim-icon-btn" aria-hidden="true">
+              <svg class="i" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>
+            </span>
+            <span class="sim-sess-id">
+              <span class="sim-sess-role">리드 세션 /</span>
+              <span>ws-lead #04</span>
+            </span>
+            <span class="sim-branch-pill">
+              <svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="4" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="11" cy="6" r="1.6"/><path d="M5 5.6v4.8M5 8c3 0 6-0.5 6-2"/></svg>
+              <span>develop</span>
+            </span>
+            <span class="sim-sse-pill">
+              <span class="sim-sse-dot" aria-hidden="true"></span>
+              <span>SSE</span>
+            </span>
+          </div>
+          <div class="sim-top-center">
+            <div class="sim-search-pill">
+              <svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+              <span>세션·티켓 빠른 검색</span>
+              <span class="sim-search-kbd">Ctrl K</span>
+            </div>
+          </div>
+          <div class="sim-top-right">
+            <span class="sim-top-chip">티켓 보드</span>
+            <span class="sim-top-chip">서랍</span>
+          </div>
+        </div>
+
+        <!-- Rail + Inset 12px Stage Well -->
+        <div class="sim-body">
+          <aside class="sim-rail" aria-label="세션 레일">
+            <div class="sim-rail-hdr">활성 세션</div>
+            <div class="sim-rail-row cur">
+              <div class="r-nm"><span class="sim-rail-dot"></span><span>ws-lead #04</span></div>
+              <div class="r-sub">EphemeralPool 감사 UI</div>
+            </div>
+            <div class="sim-rail-row">
+              <div class="r-nm"><span class="sim-rail-dot"></span><span>agy-worker-07</span></div>
+              <div class="r-sub">go test 실행 중</div>
+            </div>
+            <div class="sim-rail-row">
+              <div class="r-nm"><span class="sim-rail-dot idle"></span><span>ws-worker-03</span></div>
+              <div class="r-sub">컨텍스트 컴팩션 대기</div>
+            </div>
+          </aside>
+
+          <section class="sim-stage" aria-label="대시보드 스테이지">
+            <div class="sim-stage-card">
+              <div class="sim-stage-title">
+                <span>EphemeralPool.Execute 통합 감사</span>
+                <span class="sim-stage-pill">RAM Ring Buffer</span>
+              </div>
+              <p class="sim-stage-desc">
+                우측 하단의 <code>[dot] [아이콘] [ON]</code> 미니 배지를 클릭해 매트릭스 팝오버를 열고, 임의의 행을 클릭해 별도 <strong>Audit Log 팝업</strong>(드래그 가능)을 확인하세요. 상단 시뮬레이션 버튼으로 배지 카운트(<code>0 → 1 → 2 → 0</code>)와 링 버퍼 퇴출을 실시간 테스트할 수 있습니다.
+              </p>
+              <div class="sim-stage-meta">
+                <span class="sim-stage-tag">GET /api/ephemeral/calls</span>
+                <span class="sim-stage-tag">GET /api/ephemeral/calls/&lt;id&gt;</span>
+                <span class="sim-stage-tag">/rail/events · ephemeral-calls</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 26px Global Bottom Status Bar -->
+        <footer id="shell-bottom" class="shell-bottom" aria-label="전역 하단 상태 표시줄">
+          <div class="bot-left">
+            <button type="button" class="bot-btn" aria-current="page" title="홈">
+              <svg class="i" viewBox="0 0 16 16"><path d="M2.5 7.5L8 2.5l5.5 5v6H9.8V9.5H6.2v4H2.5z"/></svg>
+              <span class="bot-lbl">홈</span>
+            </button>
+            <button type="button" class="bot-btn" title="Werkschaft 설정">
+              <svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"/></svg>
+              <span class="bot-lbl">Werkschaft 설정</span>
+            </button>
+            <button type="button" class="bot-btn" title="UI 설정">
+              <svg class="i" viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="6" cy="4.5" r="1.2" fill="currentColor"/><circle cx="10.5" cy="8" r="1.2" fill="currentColor"/><circle cx="5" cy="11.5" r="1.2" fill="currentColor"/></svg>
+              <span class="bot-lbl">UI 설정</span>
+            </button>
+          </div>
+
+          <div id="slot-bot-center" class="bot-center">
+            <span id="talert" class="talert" hidden>워커 1개 응답 지연 · 94s</span>
+          </div>
+
+          <!-- Exact #slot-bot-right order: [.usage-toggle] [#ephemeral-trigger] [#holders-trigger] -->
+          <div id="slot-bot-right" class="bot-right">
+            <button type="button" id="usage-trigger" class="usage-toggle" aria-expanded="false" aria-controls="usage-pop" title="사용량 요약">
+              <span class="usage-mini" aria-hidden="true">
+                <svg class="i" viewBox="0 0 16 16"><path d="M2.5 12.5V8.5M6.2 12.5V4.5M9.8 12.5V6.5M13.5 12.5V3.5"/></svg>
+              </span>
+              <span class="usage-number">42%</span>
+              <span class="usage-pace">-8%</span>
+            </button>
+
+            <!-- Minimalist capsule matching #holders-trigger: [dot] [13px icon] [ON count] -->
+            <button type="button" id="ephemeral-trigger" class="ep-trigger" data-state="on" data-has-err="true" aria-expanded="true" aria-controls="ep-pop">
+              <span class="ep-dot" aria-hidden="true"></span>
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8.8 1.8L3.5 9h4.2l-.7 5.2L12.5 7H8.3l.5-5.2z"/>
+              </svg>
+              <span class="ep-count">2</span>
+            </button>
+
+            <button type="button" id="holders-trigger" class="hd-trigger" data-state="ok" aria-expanded="false" aria-controls="holders-pop" title="Holders — 3 running">
+              <span class="hd-dot" aria-hidden="true"></span>
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="2.5" y="3" width="11" height="4" rx="1"/>
+                <rect x="2.5" y="9" width="11" height="4" rx="1"/>
+              </svg>
+              <span class="hd-count">3</span>
+            </button>
+          </div>
+        </footer>
+
+        <!-- Upward Popover: Compact Matrix Grid (780px) -->
+        <section id="ep-pop" class="rpop ep-pop" role="dialog" aria-label="EphemeralPool 실행 매트릭스">
+          <div class="ep-hd">
+            <b class="ep-title">EphemeralPool</b>
+            <span id="ep-sum" class="ep-sum" data-tone="on">2 ON · 12/16</span>
+            <span class="ep-sp"></span>
+            <button type="button" id="ep-refresh-btn" class="ep-ibtn" title="새로고침" aria-label="새로고침">
+              <svg class="i" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5v2.6h-2.6"/></svg>
+            </button>
+            <button type="button" id="ep-close-btn" class="ep-ibtn" title="닫기" aria-label="닫기">
+              <svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
+
+          <div class="ep-strip">
+            <div id="ep-filters" class="ep-filters"></div>
+            <div id="ep-cap-meta" class="ep-cap-meta"></div>
+          </div>
+
+          <div class="ep-table-wrap">
+            <table class="ep-table" aria-label="EphemeralPool 호출 매트릭스">
+              <thead>
+                <tr>
+                  <th class="ep-col-st">상태</th>
+                  <th class="ep-col-role">역할</th>
+                  <th class="ep-col-tier">티어</th>
+                  <th class="ep-col-har">하네스</th>
+                  <th class="ep-col-mod">모델</th>
+                  <th class="ep-col-tok num">토큰</th>
+                  <th class="ep-col-dur num">소요</th>
+                  <th class="ep-col-at num">시각</th>
+                </tr>
+              </thead>
+              <tbody id="ep-tbody"></tbody>
+            </table>
+            <div id="ep-empty" class="ep-empty" hidden>조건에 해당하는 호출이 없습니다.</div>
+          </div>
+
+          <div class="ep-note">
+            <span>RAM 링 버퍼 · 디스크 I/O 없음</span>
+            <span>행 클릭으로 Audit Log 팝업 열기</span>
+          </div>
+        </section>
+
+        <!-- Separate Floating Audit Log Popup (.au-win style) -->
+        <section id="ep-au-win" class="au-win" role="dialog" aria-modal="false" aria-label="EphemeralPool Audit Log" hidden>
+          <header id="ep-au-whd" class="au-whd">
+            <span id="ep-au-status" class="ep-st st-err">ERR</span>
+            <div class="au-wtitle">
+              <span id="ep-au-name" class="au-wname"></span>
+              <span id="ep-au-id" class="au-wid"></span>
+            </div>
+            <div class="au-wacts">
+              <button type="button" id="ep-au-cancel" class="au-wbtn" style="color:var(--wb-fail)" hidden>중단</button>
+              <button type="button" id="ep-au-prev" class="au-wbtn" title="이전 행" aria-label="이전 행">←</button>
+              <button type="button" id="ep-au-next" class="au-wbtn" title="다음 행" aria-label="다음 행">→</button>
+              <button type="button" id="ep-au-close" class="au-wbtn" title="닫기" aria-label="닫기">×</button>
+            </div>
+          </header>
+          <nav id="ep-au-tabs" class="au-tabs" role="tablist"></nav>
+          <div id="ep-au-tbar" class="au-tbar">
+            <span id="ep-au-tbar-info" class="au-tbar-info"></span>
+            <span class="au-tbar-sp"></span>
+            <button type="button" id="ep-au-wrap" class="au-wbtn" aria-pressed="true">줄 바꿈</button>
+            <button type="button" id="ep-au-copy" class="au-wbtn">복사</button>
+          </div>
+          <div id="ep-au-panel" class="au-panel" role="tabpanel"></div>
+        </section>
+
+        <!-- Sibling Mock Popovers (demonstrate mutual exclusion) -->
+        <section id="holders-pop" class="rpop" role="dialog" aria-label="Holders" hidden>
+          <div class="ep-hd">
+            <b class="ep-title">Holders</b>
+            <span class="ep-sum">정상</span>
+            <span class="ep-sp"></span>
+            <button type="button" class="ep-ibtn" data-close-sib title="닫기" aria-label="닫기">
+              <svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
+          <div class="sim-sib-body">
+            <div>상호 배타성 확인용 모의 Holders 팝오버입니다.</div>
+            <div class="sim-sib-row"><span>ws-lead #04</span><span>PID 18420 · in-process</span></div>
+            <div class="sim-sib-row"><span>agy-worker-07</span><span>PID 22914 · attached</span></div>
+          </div>
+        </section>
+
+        <section id="usage-pop" class="rpop" role="dialog" aria-label="사용량 요약" hidden>
+          <div class="ep-hd">
+            <b class="ep-title">플랜 사용량</b>
+            <span class="ep-sum">여유 -8%</span>
+            <span class="ep-sp"></span>
+            <button type="button" class="ep-ibtn" data-close-sib title="닫기" aria-label="닫기">
+              <svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
+          <div class="sim-sib-body">
+            <div>상호 배타성 확인용 모의 Usage 팝오버입니다.</div>
+            <div class="sim-sib-row"><span>Codex / Claude 통합</span><span>42% / 주간 한도</span></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

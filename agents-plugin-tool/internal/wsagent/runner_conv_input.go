@@ -499,6 +499,9 @@ func (c *conv) kickInput() {
 			return
 		}
 		if err := c.startProcess(); err != nil {
+			if c.holdPendingProcessStart(err) {
+				return
+			}
 			if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
 				return
 			}
@@ -677,6 +680,13 @@ func (c *conv) kickInput() {
 		// Re-ensure a process when the pre-drain boundary command peek was
 		// superseded by a concurrent cancel or non-boundary input.
 		if err := c.startProcess(); err != nil {
+			if rotationPending(err) != nil {
+				// This boundary was superseded after the drain. Retain every
+				// claimed input for the successful replacement's normal kick.
+				c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+				c.holdPendingProcessStart(err)
+				return
+			}
 			if errors.Is(err, errExecNotBound) {
 				// Held: BindExecJobs signals the inbox and the kick retries.
 				return
@@ -1019,4 +1029,30 @@ func nextTurn(queue []QueuedInput) (cmd *wsinbox.Command, inputs []QueuedInput, 
 		rest = slices.Clone(queue[n:])
 	}
 	return cmd, inputs, rest
+}
+
+// A startup slot rotation holds input in the ordinary queue while the pool
+// runs. Completion's kick retries delivery only after the new holder exists.
+func (c *conv) holdPendingProcessStart(err error) bool {
+	if rotationPending(err) == nil {
+		return false
+	}
+	afterRotation(err, func(err error) error {
+		if err != nil {
+			var refused *admissionRefusal
+			if errors.As(err, &refused) {
+				c.refuseStart(refused)
+				if dead := c.r.deadBindingRefusal(c.record(), refused.checkout); dead != nil {
+					c.closeDeadAfterRefusal(dead)
+				}
+			} else {
+				c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), false })
+				c.live.writeSnapshot()
+				c.r.notify(c.rec.ReplyID, c.rec.Root)
+				c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			}
+		}
+		return err
+	})
+	return true
 }

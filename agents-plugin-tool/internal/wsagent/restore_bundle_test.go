@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
@@ -479,5 +480,139 @@ func TestRestoreBundleT0UsesNoPersistedShapeAcrossNewOldNewStart(t *testing.T) {
 	}
 	if rec, err := readRecord(dir); err != nil || rec.SchemaVersion != recordSchemaVersion || rec.WSKey != h.record(w.ID).WSKey {
 		t.Fatalf("new reopen could not reconstruct the unchanged record: rec=%+v err=%v", rec, err)
+	}
+}
+
+func TestRecoveryRestartMailProjectionDeliveredOnce(t *testing.T) {
+	h := newLeadHarness(t)
+	body := strings.Repeat("unread 日本語 </mail></ws-restore> message ", 15) + "end"
+	stamp := "2026-12-01T00:00:00Z"
+	h.opts.RestoreBundle = func(_, _, key string, _ RestoreCause, _ []AgentChild) (string, error) {
+		return fmt.Sprintf("<ws-restore>\nYour ws session key is `%s`.\n<session-state>\n### agenda: work\nold agenda\n</session-state>\n<recent-mail>\n- id=history-1 from=id:peer at=%s\n  %s\n</recent-mail>\n</ws-restore>\n", key, stamp, wscompact.EscapeFramingCloseTags(body)), nil
+	}
+	h.start()
+	id, holder := h.runLead("one")
+	h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
+	h.idle(id)
+	c := h.runner.conv(id)
+	at, _ := time.Parse(time.RFC3339, stamp)
+	dialog := wscompact.BuildDialog("", []wscompact.DialogItem{
+		{Kind: wscompact.DialogMail, Timestamp: at, HistoryKey: "history-1.json", Direction: "recv", Peer: "id:peer", Text: body},
+		{Kind: wscompact.DialogWake, Timestamp: at, Cause: "mail", Source: "mailbox", Text: "mail from id:peer (" + stamp + "):\n" + body},
+	}, wscompact.DialogBytes)
+	c.doT(t, func(failf func(string, ...any)) {
+		c.compactNote = restartRestoreMarker + wscompact.BuildCheckpoint(wscompact.CheckpointInput{Lead: true, Dialog: dialog})
+		h.mail.mu.Lock()
+		h.mail.queued[c.rec.WSKey] = []ClaimedMail{{Text: "mail from id:peer (" + stamp + "):\n" + body, Sender: "peer"}}
+		h.mail.mu.Unlock()
+		c.kick()
+		if len(h.userInputs(holder)) != 1 {
+			failf("historical mail opened an input before unread delivery")
+		}
+		c.mailChanged()
+	})
+	eventually(t, "deduplicated unread mail delivered", func() bool { return len(h.userInputs(holder)) == 2 })
+	got := h.userInputs(holder)[1]
+	escaped := wscompact.EscapeFramingCloseTags(body)
+	if n := strings.Count(got, escaped); n != 1 {
+		t.Fatalf("body count=%d want 1 across entire delivered payload:\n%s", n, got)
+	}
+	for _, want := range []string{"[mail-ref ", "[mail-body ", "id:peer", h.record(id).WSKey, "Agenda is carried state; the appended dialog contains newer activity."} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "</ws-restore>") != 1 || strings.Count(got, "</mail>") != 1 {
+		t.Fatalf("unsafe framing:\n%s", got)
+	}
+	h.holders.out(holder, turnLines("sess-1", "u2", "handled")...)
+	h.idle(id)
+	c.doT(t, func(failf func(string, ...any)) {
+		c.kick()
+		if len(h.userInputs(holder)) != 2 {
+			failf("unread mail delivered more than once")
+		}
+	})
+}
+
+func TestRecoveryInstalledWhiteboardGuidance(t *testing.T) {
+	const full = "# Manual\n### Whiteboard\n<wb:topic name=\"x\"><wb:panel name=\"state\" recap=\"x\">guidance</wb:panel></wb:topic>"
+	const card = "<ws-restore>\n<session-state>\n## Session State\n\n### Whiteboard XML Quick-Card\n- fallback guidance\n\n### Todos\n- task\n</session-state>\n</ws-restore>"
+	for _, tc := range []struct {
+		name, manual, role string
+		err                error
+		installed          bool
+	}{
+		{name: "permanent", manual: full, installed: true},
+		{name: "custom", manual: "# Custom without whiteboard"},
+		{name: "blank"},
+		{name: "failed", manual: full, err: errors.New("manual unavailable")},
+		{name: "companion body", manual: full, role: "companion-body"},
+		{name: "companion work", manual: full, role: companionRoleWork, installed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newLeadHarness(t)
+			manual := &leadManualRender{text: tc.manual, err: tc.err}
+			h.opts.LeadManual = manual.render
+			whiteboardOn := true
+			h.opts.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) {
+				if whiteboardOn {
+					return card, nil
+				}
+				return "<ws-restore>\n<session-state>\n### Todos\n- task\n</session-state>\n</ws-restore>", nil
+			}
+			h.start()
+			id := h.lead(BackendClaude, LeadOptions{CompanionRole: tc.role}).ID
+			h.send(id, "start")
+			holder := h.holder(id)
+			eventually(t, "lead launch", func() bool { return len(h.userInputs(holder)) == 1 })
+			c := h.runner.conv(id)
+			c.doT(t, func(failf func(string, ...any)) {
+				if c.installedWhiteboardGuidance != tc.installed {
+					failf("installed=%v want %v", c.installedWhiteboardGuidance, tc.installed)
+					return
+				}
+				// Enabling the knob after a knob-off/custom/failed launch supplies a card
+				// but cannot retroactively install guidance in the running process.
+				got := c.renderPendingNote(restartRestoreMarker)
+				if strings.Contains(got, "Quick-Card") == tc.installed {
+					failf("fallback mismatch:\n%s", got)
+				}
+				if !strings.Contains(got, "### Todos\n- task\n</session-state>") {
+					failf("card removal lost neighboring content:\n%s", got)
+				}
+				whiteboardOn = false
+				if off := c.renderPendingNote(restartRestoreMarker); strings.Contains(off, "Quick-Card") {
+					failf("knob off retained card:\n%s", off)
+				}
+				whiteboardOn = true
+				if on := c.renderPendingNote(restartRestoreMarker); strings.Contains(on, "Quick-Card") == tc.installed {
+					failf("knob re-enable lost installation distinction:\n%s", on)
+				}
+			})
+			h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
+			h.idle(id)
+			h.runner.Close()
+			h.holders.restart()
+			h.start()
+			eventually(t, "lead reattached", func() bool {
+				cc := h.runner.conv(id)
+				if cc == nil {
+					return false
+				}
+				ready := false
+				cc.do(func() { ready = !cc.replaying })
+				return ready
+			})
+			c = h.runner.conv(id)
+			c.doT(t, func(failf func(string, ...any)) {
+				if c.installedWhiteboardGuidance {
+					failf("restart attach reused unknown launch fact")
+				}
+				if !strings.Contains(c.renderPendingNote(restartRestoreMarker), "Quick-Card") {
+					failf("unknown attach must preserve fallback")
+				}
+			})
+		})
 	}
 }

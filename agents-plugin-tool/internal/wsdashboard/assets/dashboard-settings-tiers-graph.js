@@ -76,9 +76,16 @@
     card.dataset.id = "n:" + node.name;
     card.tabIndex = 0;
     card.setAttribute("role", "button");
-    card.setAttribute("aria-label", node.name);
+    const title = isRole && node.name === "worker-supervisor-triage"
+      ? tr("js.settings.tier_routing.role.worker_supervisor_triage")
+      : isRole && node.name === "worker-supervisor-alert"
+        ? tr("js.settings.tier_routing.role.worker_supervisor_alert")
+        : isRole && node.name === "compaction-summary"
+          ? tr("js.settings.tier_routing.role.compaction_summary") : node.name;
+    card.setAttribute("aria-label", title);
+    card.title = node.name;
     if (!isRole) card.dataset.drop = "node:" + node.name;
-    card.append(el("span", "dot"), el("b", "nm", node.name));
+    card.append(el("span", "dot"), el("b", "nm", title));
     if (isRole) card.append(el("span", "sz", M.sh(node.size)));
     else card.append(el("span", "tag" + (node.kind === "user" ? " mine" : ""), tr(node.kind === "user" ? "js.settings.tier_routing.kind.user" : "js.settings.tier_routing.kind.group")));
     const starCaller = !isRole && (node.edges || []).some(function (e) { return e.selector === "*" && e.kind === "caller"; });

@@ -119,6 +119,13 @@ verdict line. The worker implements and verifies; you edit no source.
   → `/lead-delegate`. If `tickets.query` showed a `parent:`
   epic and this was its last open child → surface the epic for a close
   decision.
+  A `review_watermark` refusal → run `/lead-review` over
+  the reported range, or propose a user-approved debt reset using the
+  workflow manual's branch-integration routes; commit the ledger stamp on
+  the track before retrying. Use `watermark_override` only with the user's
+  explicit approval for this one merge, their reason, and the refusal's
+  `source_oid` / `target_oid` as `expected_source_oid` /
+  `expected_target_oid`.
 - `done` + `next: keep-branch` → do not merge (later phases stack on
   `branch`); leave `HEAD` on `branch` (merge mid-ticket only if a dependent
   ticket needs it, through the same gate).

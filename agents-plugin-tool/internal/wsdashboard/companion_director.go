@@ -67,6 +67,9 @@ type CompanionEphemeralRequest struct {
 	IdleTTL      time.Duration
 	Timeout      time.Duration
 	Prompt       string
+	Role         string
+	Tier         string
+	Session      string
 }
 
 // CompanionEphemeralRunner executes lightweight companion calls through an
@@ -710,6 +713,9 @@ func (d *Daemon) directorRun(call companionCall) (string, bool) {
 		IdleTTL:  companionPoolIdleTTL,
 		Timeout:  companionDirectorTimeout,
 		Prompt:   prompt,
+		Role:     "companion-director",
+		Tier:     "director",
+		Session:  call.sessionID,
 	})
 	if err != nil {
 		c.failedCall()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -85,8 +86,9 @@ func parseAgentBatchItem(raw any, resolveTier func(wsagent.AgentSpawnRequest) st
 
 func (s *Server) handleAgentBatch(ctx context.Context, id json.RawMessage, key string, caller wsagent.AgentCaller, args map[string]any) response {
 	tiers := sync.OnceValues(func() (wsagent.AgentTiers, error) { return s.agents.AgentTiers(caller) })
+	replyID := s.mailboxReplyID(key)
 	req, err := parseAgentBatch(args, func(req wsagent.AgentSpawnRequest) string {
-		return s.maybeRouteDynamicTier(ctx, key, caller.Harness, caller.Config, req, tiers)
+		return s.maybeRouteDynamicTier(ctx, key, replyID, caller.Harness, caller.Config, req, tiers)
 	})
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -96,14 +98,16 @@ func (s *Server) handleAgentBatch(ctx context.Context, id json.RawMessage, key s
 }
 
 func (s *Server) forwardAgentBatch(ctx context.Context, id json.RawMessage, key string, args map[string]any) response {
-	harness, cfg := s.playbookHarness(), s.sessionConfigOptions(key)
+	trimmedKey := strings.TrimSpace(key)
+	harness, cfg := s.playbookHarness(), s.sessionConfigOptions(trimmedKey)
+	replyID := s.mailboxReplyID(trimmedKey)
 	tiers := sync.OnceValues(func() (wsagent.AgentTiers, error) {
 		var got wsagent.AgentTiers
 		err := s.workerCall(ctx, "agent.tiers", struct{}{}, workerForwardTimeout, &got)
 		return got, err
 	})
 	req, err := parseAgentBatch(args, func(req wsagent.AgentSpawnRequest) string {
-		return s.maybeRouteDynamicTier(ctx, key, harness, cfg, req, tiers)
+		return s.maybeRouteDynamicTier(ctx, trimmedKey, replyID, harness, cfg, req, tiers)
 	})
 	if err != nil {
 		return toolTextResponse(id, "", err)

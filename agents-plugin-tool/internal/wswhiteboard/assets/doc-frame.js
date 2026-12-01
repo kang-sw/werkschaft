@@ -28,7 +28,6 @@
   window.wbDocMermaid = function (draw) {
     redraw = draw;
     if (window.innerWidth) { draw(); return; }
-    if (window.mermaid) window.mermaid.initialize({ startOnLoad: false });
     window.addEventListener("resize", function once() {
       if (!window.innerWidth) return;
       window.removeEventListener("resize", once);
@@ -289,6 +288,7 @@
   d.addEventListener("click", function (e) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target, a = t && t.closest && t.closest("a"), img = t && t.closest && t.closest("img");
+    if (t && t.closest && t.closest(".wsv-canvas-shell, .wsv-zoom-overlay, .wbref")) return;
     if (!t || !t.closest || (a && (a.hasAttribute("data-wl") || (a.getAttribute("href") || "").charAt(0) === "#"))) return;
     if (img) {
       if (!img.complete || !img.naturalWidth) return;

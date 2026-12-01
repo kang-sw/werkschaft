@@ -64,7 +64,7 @@ func (c *conv) handle(ev Event) {
 	case ev.Harness != nil:
 		c.harnessReported(*ev.Harness, quiet)
 	case ev.Live != nil:
-		if !quiet && ev.compactCommandDone {
+		if !quiet && ev.compactCommandDone && c.summaryPending == nil {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 		}
@@ -78,6 +78,10 @@ func (c *conv) handle(ev Event) {
 			ev.Live = &live
 		}
 		if !quiet && ev.Live.Kind == wslive.KindCompact && ev.Live.Phase == wslive.CompactStart {
+			if c.summaryPending != nil {
+				c.cancelSummaryRotation()
+				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+			}
 			// The requested compaction started: its own turn holds kick
 			// until it ends.
 			c.holdForLever(false)
@@ -189,12 +193,22 @@ func (c *conv) handle(ev Event) {
 			}
 			if turnErrVal != nil && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(turnErrVal) {
 				c.slot2aFallbackRetried = true
-				if err := c.recoverSlot2aTurn(turnErrVal); err == nil {
+				err := c.recoverSlot2aTurn(turnErrVal)
+				if pending := rotationPending(err); pending != nil {
+					afterRotation(pending, func(err error) error {
+						if err != nil {
+							fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2b fallback after turn rejection failed: %v\n", c.rec.ReplyID, err)
+							c.endTurn(err.Error(), false)
+						}
+						return err
+					})
 					return
-				} else {
-					ev.TurnError = err.Error()
-					fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2b fallback after turn rejection failed: %v\n", c.rec.ReplyID, err)
 				}
+				if err == nil {
+					return
+				}
+				ev.TurnError = err.Error()
+				fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2b fallback after turn rejection failed: %v\n", c.rec.ReplyID, err)
 			} else {
 				c.slot2aFallbackRetried = false
 			}
@@ -285,7 +299,7 @@ func (c *conv) handle(ev Event) {
 		c.steerTaken(ev.UserTaken)
 	case ev.CommandError != "":
 		settledCompact := false
-		if !quiet && c.compactCommand {
+		if !quiet && c.compactCommand && c.summaryPending == nil {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			settledCompact = true
@@ -462,7 +476,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	defer c.sendCutoverInstruction()
 	defer c.publishCompaction(false)
 	compactCommand, wasCompacting := c.compactCommand, c.compacting
-	if !quiet {
+	if !quiet && c.summaryPending == nil {
 		c.compactCommand = false
 		c.stopCompactWatchdog()
 	}
@@ -562,10 +576,27 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
 		c.unsteer()
 		wasTurnOpen := c.rec.TurnOpen
-		if c.executeQuotaSlotFailover(false) && c.turn {
-			c.wrapHold = false
-			c.flushRecord()
-			return
+		if c.executeQuotaSlotFailover(false) {
+			if pending := c.summaryPending; pending != nil {
+				afterRotation(pending, func(err error) error {
+					if err != nil || !c.turn {
+						if wasTurnOpen && !c.rec.TurnOpen {
+							c.update(func(rec *Record) { rec.TurnOpen = true })
+						}
+						c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
+					} else {
+						c.wrapHold = false
+						c.flushRecord()
+					}
+					return err
+				})
+				return
+			}
+			if c.turn {
+				c.wrapHold = false
+				c.flushRecord()
+				return
+			}
 		}
 		// Path 2b rotateExternalSession calls sendStandalonePrompt(false, ...)
 		// which clears TurnOpen for held internal workers; if continuation send
@@ -575,6 +606,10 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			c.update(func(rec *Record) { rec.TurnOpen = true })
 		}
 	}
+	c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
+}
+
+func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
 	// Observers must see the terminal diagnostic in the same emission as
 	// the settled lifecycle, including mapped Pi agent_settled failures.
 	if turnErr != "" {
@@ -915,6 +950,7 @@ func (c *conv) processExited() {
 }
 
 func (c *conv) processExitedWithoutRecovery() {
+	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
@@ -1152,6 +1188,7 @@ func (c *conv) releaseHolder(proc Process) {
 
 // stopProcess ends the process, if any; a running turn ends with it.
 func (c *conv) stopProcess(reason string) {
+	c.cancelSummaryRotation()
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })

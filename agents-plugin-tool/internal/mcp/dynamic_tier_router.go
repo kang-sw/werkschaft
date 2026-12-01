@@ -34,6 +34,7 @@ type dynamicTierCandidate struct {
 func (s *Server) maybeRouteDynamicTier(
 	ctx context.Context,
 	sessionKey string,
+	replyID string,
 	callerHarness string,
 	configOpts wsconfig.Options,
 	req wsagent.AgentSpawnRequest,
@@ -94,6 +95,11 @@ func (s *Server) maybeRouteDynamicTier(
 		Prompt:         prompt,
 		ResponseSchema: schemaRaw,
 		Timeout:        timeout,
+		Attribution: wsagent.EphemeralAttribution{
+			Role:    "tier-router",
+			Tier:    "classifier",
+			Session: strings.TrimSpace(replyID),
+		},
 	})
 	if err != nil {
 		return req.Tier

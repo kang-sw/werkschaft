@@ -48,6 +48,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // drag moves the pointer from a source's centre to a target's centre in
     // small steps, as a person would; the 5px threshold is crossed at once.
     async function drag(from, to, opts = {}) {
+      // A floating inspector can cover a different source after scroll flips it.
+      const current = card.locator('[data-tier-inspector]');
+      if (await current.count()) await current.locator('.close').click();
       // Centre the span between both endpoints in the settings scroller, out
       // from under its sticky header, so both can be reached by the mouse.
       await from.evaluate((el, toHandle) => {
@@ -67,12 +70,17 @@ const plain = value => JSON.parse(JSON.stringify(value));
       await page.mouse.up();
       await settle(300);
     }
+    async function openEditor(selector) {
+      const current = card.locator('[data-tier-inspector]');
+      if (await current.count()) await current.locator('.close').click();
+      await card.locator(selector).click();
+    }
     const toast = () => card.locator('.toast.on');
     const dirtyOn = () => card.locator('.dock .dirty.on');
     async function save() {
       const wrote = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
       const reread = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing' && r.request().method() === 'GET');
-      await card.locator('.tr-save').click();
+      await card.locator('.dock .tr-save').click();
       const res = await wrote;
       assert.equal(res.status(), 200, await res.text());
       await reread;
@@ -162,14 +170,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await card.locator('[data-node=lead-explore] .tag.caller-pill').textContent(), '→ Caller', 'empty custom L1 group shows Caller pill');
     assert.equal(await card.locator('[data-node=review] .tag.caller-pill').count(), 0, 'pointed group omits Caller pill');
     // Role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)".
-    await card.locator('[data-node=ticket-reviewer-design]').click();
+    await openEditor('[data-node=ticket-reviewer-design]');
     await card.locator('[data-tier-inspector] [data-exception=small] select').first().waitFor();
     const roleExcOpts = await card.locator('[data-tier-inspector] [data-exception=small] select').first().locator('option').evaluateAll(os => os.map(o => ({ v: o.value, t: o.textContent })));
     assert.equal(roleExcOpts[0].v, 'inherit:');
     assert.equal(roleExcOpts[0].t, 'Inherit default (*)');
     assert.equal(roleExcOpts.some(o => o.v === 'none:' || /Caller \(no pointer\)/.test(o.t)), false, 'role per-size dropdown never offers Caller (no pointer)');
     // Empty custom group keeps Caller wording on its * and per-size slots + caller hint.
-    await card.locator('[data-node=lead-explore]').click();
+    await openEditor('[data-node=lead-explore]');
     await card.locator('[data-tier-inspector] .tr-caller-hint').waitFor();
     assert.match(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="none:"]').textContent(), /Caller \(no pointer\)/);
     assert.equal(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="harness:pi-rpc"]').count(), 1, 'pi-rpc is offered in pointer-target dropdowns');
@@ -288,7 +296,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.match(traceOf(v, 'explore', 'large'), /claude\.large/);
     assert.match(traceOf(v, 'review', 'large'), /claude\.medium/, 'a size chip pins the size');
     // Cycle: two custom groups, then g2 onto g1 after g1 onto g2; also test reserved tier name refusal & initial target select.
-    await card.locator('.tr-add-group').click();
+    await openEditor('.tr-add-group');
     await card.locator('.grp-form input').fill('small');
     await card.locator('.grp-form input').press('Enter');
     await card.locator('.grp-form .grp-err').waitFor();
@@ -299,7 +307,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await settle(300);
     assert.equal(await card.locator('[data-node=grp-codex] .tag.caller-pill').count(), 0);
     for (const name of ['grp-a', 'grp-b']) {
-      await card.locator('.tr-add-group').click();
+      await openEditor('.tr-add-group');
       await card.locator('.grp-form input').fill(name);
       await card.locator('.grp-form input').press('Enter');
       await settle(300);
@@ -323,7 +331,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // Project view reads the global graph saved above without a reload.
     await setScope('project');
     assert.equal(await badge(), 'inherit');
-    await card.locator('[data-node=explore]').click();
+    await openEditor('[data-node=explore]');
     await card.locator('[data-tier-inspector] .tlines').waitFor();
     const inherited = await card.locator('[data-tier-inspector] .tlines').textContent();
     assert.match(inherited, /claude/, 'the project view inherits the global graph just saved');
@@ -332,29 +340,183 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await setScope('global');
     console.log('cross-scope: a global save shows in the inheriting project view at once');
 
-    // 7. Inspector: docked at desktop width, a bottom sheet when narrow.
-    await card.locator('[data-node=review]').click();
-    await settle(300);
+    // 7. Every editor/creator floats below its trigger without resizing the
+    // graph. Coordinates are measured within the Settings iframe viewport.
     const insp = card.locator('[data-tier-inspector]');
-    await settle(500);
-    await insp.waitFor();
-    const docked = await insp.evaluate(el => { const r = el.getBoundingClientRect(); const c = el.closest('.tr-card').getBoundingClientRect(); return { left: r.left - c.left, width: r.width, cw: c.width }; });
-    assert.ok(docked.left > docked.cw * 0.5, `inspector docks right at 1440: ${JSON.stringify(docked)}`);
-    assert.equal(await insp.locator('[data-exception]').count(), 4, 'one exception row per size');
-    await card.screenshot({ path: shot('inspector-docked-light.png') });
-    await page.setViewportSize({ width: 800, height: 1400 });
-    await settle(400);
-    const sheet = await insp.evaluate(el => { const r = el.getBoundingClientRect(); return { top: r.top, h: r.height, vh: innerHeight, pos: getComputedStyle(el).position }; });
-    assert.ok(sheet.pos === 'fixed' || sheet.pos === 'sticky', `inspector is a sheet below 1000px: ${JSON.stringify(sheet)}`);
-    await card.screenshot({ path: shot('inspector-sheet-light.png') });
-    await page.setViewportSize({ width: 1440, height: 1800 });
-    await settle(300);
-    console.log('inspector: docked at 1440, sheet at 800');
+    await frame.locator('body').evaluate(() => {
+      const tracked = [];
+      window.__tierListenerTrack = tracked;
+      for (const target of [window, document]) {
+        const add = target.addEventListener, remove = target.removeEventListener;
+        const capture = options => options === true || !!options?.capture;
+        target.addEventListener = function(type, fn, options) {
+          if (['resize','scroll','pointerdown','keydown','pagehide'].includes(type) &&
+              !tracked.some(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options))) {
+            tracked.push({target,type,fn,capture:capture(options)});
+          }
+          return add.call(this,type,fn,options);
+        };
+        target.removeEventListener = function(type, fn, options) {
+          const i = tracked.findIndex(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options));
+          if (i >= 0) tracked.splice(i,1);
+          return remove.call(this,type,fn,options);
+        };
+      }
+    });
+    await page.route('**/support/choices', route => route.fulfill({ json: {
+      harnesses: [{ harness: 'claude', available: true,
+        models: [{id: 'claude-opus-4-6'}, {id: 'sonnet-4.6'}],
+        efforts: ['low', 'medium', 'high', 'max'] }]
+    }}));
+    const surfaces = ['[data-node=implementer]', '[data-node=review]',
+      '[data-node=lead-explore]', '.term[data-bundle=deep-design]', '.tr-add-group', '.addb'];
+    async function metrics(selector) {
+      return card.evaluate((el, selector) => {
+        const r = n => { const b = n.getBoundingClientRect(); return {left:b.left, right:b.right, top:b.top, bottom:b.bottom, width:b.width, height:b.height}; };
+        const pop = el.querySelector('[data-tier-inspector]');
+        return {anchor:r(el.querySelector(selector)), pop:pop && r(pop),
+          stage:r(el.querySelector('.stage-wrap')), canvas:r(el.querySelector('.gscroll')),
+          graph:r(el.querySelector('.graph')), vw:innerWidth, vh:innerHeight,
+          parent:pop && pop.parentElement === el, position:pop && getComputedStyle(pop).position,
+          z:pop && getComputedStyle(pop).zIndex, maxHeight:pop && parseFloat(getComputedStyle(pop).maxHeight)};
+      }, selector);
+    }
+    function near(actual, expected, label) {
+      assert.ok(Math.abs(actual - expected) <= 2, label + ': ' + actual + ' vs ' + expected);
+    }
+    for (const width of [1440, 800]) {
+      await page.setViewportSize({width, height:1800});
+      await settle(250);
+      for (const selector of surfaces) {
+        if (await insp.count()) await insp.locator('.close').click();
+        await card.locator(selector).scrollIntoViewIfNeeded();
+        await card.locator(selector).evaluate(el => {
+          const box = el.closest('.scontent');
+          box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 80;
+        });
+        await settle(60);
+        const before = await metrics(selector);
+        await card.locator(selector).click();
+        await insp.waitFor();
+        await settle(100);
+        const m = await metrics(selector);
+        near(m.canvas.width, before.canvas.width, width + ' canvas width ' + selector);
+        near(m.graph.width, before.graph.width, width + ' graph width ' + selector);
+        near(m.stage.width, before.stage.width, width + ' stage width ' + selector);
+        near(m.pop.top, m.anchor.bottom + 6, 'below trigger ' + selector + ' ' + JSON.stringify(m));
+        near(m.pop.left, Math.max(8, Math.min(m.anchor.left, m.vw - m.pop.width - 8)), 'horizontal clamp');
+        assert.equal(m.parent, true, 'popover stays inside card');
+        assert.equal(m.position, 'fixed');
+        assert.equal(m.z, '3500');
+        assert.ok(m.pop.bottom <= m.vh - 7 && m.pop.left >= 7 && m.pop.right <= m.vw - 7);
+        if (selector === '.tr-add-group') {
+          assert.equal(await card.locator('.tool-bar .grp-form').count(), 0);
+          await insp.locator('input').fill('unsubmitted-draft');
+          await frame.locator('.scontent').evaluate(el => { el.scrollTop += 12; });
+          await settle(60);
+          assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'scroll patches position only');
+          const scrolled = await metrics(selector);
+          near(scrolled.pop.top, scrolled.anchor.bottom + 6, 'follows vertical scroll');
+          await card.locator('.gscroll').evaluate(el => { el.scrollLeft = el.scrollLeft ? 0 : el.scrollWidth - el.clientWidth; });
+          await settle(60);
+          const panned = await metrics(selector);
+          near(panned.pop.left, Math.max(8, Math.min(panned.anchor.left, panned.vw - panned.pop.width - 8)), 'follows horizontal graph pan');
+          assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'horizontal pan patches position only');
+        }
+        await insp.locator('.close').click();
+      }
+      console.log('floating: full canvas width and below-anchor alignment for six surfaces at ' + width);
+    }
+
+    // A real viewport resize leaves only a little room below a tall inspector.
+    await frame.locator('.scontent').evaluate(el => { el.scrollTop = 0; });
+    await card.locator('[data-node=review]').scrollIntoViewIfNeeded();
+    await openEditor('[data-node=review]');
+    const tall = await metrics('[data-node=review]');
+    await page.setViewportSize({width:800, height:Math.round(tall.anchor.bottom + 120)});
+    await settle(200);
+    const flipped = await metrics('[data-node=review]');
+    near(flipped.pop.bottom, flipped.anchor.top - 6, 'flips directly above');
+    assert.ok(flipped.pop.top >= 7 && flipped.pop.bottom <= flipped.vh - 7, 'tall inspector is constrained inside viewport');
+    assert.ok(flipped.pop.height <= flipped.maxHeight + 1);
+    await insp.locator('.close').click();
+    await page.setViewportSize({width:1440, height:1800});
+
+    // Nested menus are fixed siblings of the panel at z-index 4000. Pointer
+    // selection and Escape each operate on only one layer.
+    await openEditor('.addb');
+    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
+    await insp.locator('.tr-bundle-model').fill('sonnet');
+    const menu = frame.locator('.scb-pop:not([hidden])');
+    await menu.locator('.scb-opt').first().waitFor();
+    assert.equal(await menu.evaluate(el => getComputedStyle(el).zIndex), '4000');
+    await menu.locator('.scb-opt').first().click();
+    assert.equal(await insp.count(), 1, 'model suggestion keeps bundle popover open');
+    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), 'sonnet-4.6');
+    await insp.locator('.tr-bundle-effort').selectOption('high');
+    assert.equal(await insp.count(), 1, 'effort selection keeps bundle popover open');
+    await insp.locator('.tr-bundle-model').fill('sonnet');
+    await menu.waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await menu.count(), 0);
+    assert.equal(await insp.count(), 1, 'first Escape closes only combobox');
+    await page.keyboard.press('Escape');
+    assert.equal(await insp.count(), 0, 'second Escape closes popover');
+    assert.equal(await page.locator('#workflow-settings[open]').count(), 1, 'Escape preserves Settings');
+    await openEditor('.tr-add-group');
+    await card.locator('.title-line').click();
+    assert.equal(await insp.count(), 0, 'outside pointer closes creator');
+    // Re-acquire a horizontally panned bundle anchor after an async preview.
+    await card.locator('.term[data-bundle=deep-design]').scrollIntoViewIfNeeded();
+    await openEditor('.term[data-bundle=deep-design]');
+    const bundleBefore = await metrics('.term[data-bundle=deep-design]');
+    await insp.locator('.tr-bundle-effort').selectOption('max');
+    await settle(250);
+    const bundleAfter = await metrics('.term[data-bundle=deep-design]');
+    near(bundleAfter.pop.top, bundleAfter.anchor.bottom + 6, 'preview anchor reacquired');
+    near(bundleAfter.canvas.width, bundleBefore.canvas.width, 'preview preserves canvas');
+    await card.screenshot({path:shot('inspector-floating-light.png')});
+    console.log('floating: flip, height clamp, nested menus, Escape, outside dismissal and preview anchors');
+
+    await insp.locator('.close').click();
+    // Exercise the production Settings chat dock, including the resulting
+    // iframe resize. The fixture mounts the regular messenger without a runner.
+    await page.evaluate(() => {
+      window.WsCompanionMessenger.mount({reflex:false});
+      window.WsCompanionMessenger.syncSettings();
+    });
+    await page.locator('#workflow-settings[data-settings-chat]').waitFor();
+    const chatBefore = await metrics('[data-node=review]');
+    await openEditor('[data-node=review]');
+    await settle(100);
+    const chatAfter = await metrics('[data-node=review]');
+    near(chatAfter.canvas.width, chatBefore.canvas.width, 'side chat canvas stays full width');
+    near(chatAfter.pop.top, chatAfter.anchor.bottom + 6, 'side chat anchor');
+    assert.ok(chatAfter.pop.left >= 7 && chatAfter.pop.right <= chatAfter.vw - 7);
+    await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-light.png')});
+    await page.emulateMedia({colorScheme:'dark'});
+    await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-dark.png')});
+    await page.emulateMedia({colorScheme:'light'});
+    await insp.locator('.close').click();
+    await page.evaluate(() => window.WsCompanionMessenger.dispose());
+    await page.waitForFunction(() => !document.querySelector('#workflow-settings').hasAttribute('data-settings-chat'));
+    console.log('floating: Settings side chat alignment, unchanged canvas width, dark/light themes');
+
+    // Remount once under the listener probe, then remove an open inspector
+    // through actual Settings navigation. All lifetime and popup hooks leave.
+    await frame.locator('[data-settings-section=workflow]').click();
+    await openSettings();
+    await openEditor('.tr-add-group');
+    await frame.locator('[data-settings-section=workflow]').click();
+    await settle(80);
+    assert.deepEqual(await frame.locator('body').evaluate(() =>
+      window.__tierListenerTrack.map(x => x.type + ':' + x.fn.name)), [], 'section unmount releases all Tier Routing global listeners');
+    await openSettings();
 
     // 8. Dark theme: both scopes render without console errors.
     await page.emulateMedia({ colorScheme: 'dark' });
     await settle(300);
-    await card.screenshot({ path: shot('inspector-docked-dark.png') });
+    await card.screenshot({ path: shot('inspector-floating-dark.png') });
     await setScope('project');
     await card.screenshot({ path: shot('project-dark.png') });
     await setScope('global');
@@ -393,25 +555,26 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.match(await card.locator('[data-bundle-matrix=legacy]').textContent(), /legacy/i);
     assert.match(await matrixRow('opus-max').locator('.tr-warning').textContent(), /shadow/i);
     assert.match(await card.locator('[data-node=opus-max] .tr-warning').textContent(), /shadow/i);
-    await card.locator('[data-node=dangling]').click();
+    await openEditor('[data-node=dangling]');
     assert.match(await panel.locator('.tr-dangling select').first().getAttribute('title'), /missing-bundle/);
-    await card.locator('[data-node=project-budget]').click();
+    await openEditor('[data-node=project-budget]');
     assert.equal(await panel.locator('[data-exception=medium] select').last().inputValue(), 'small');
-    await card.locator('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]').click();
+    await openEditor('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]');
     const bh = panel.locator('.tr-bundle-harness');
+    await bh.waitFor();
     assert.equal(await bh.inputValue(), 'pi');
     assert.equal(await bh.isDisabled(), true);
     assert.match(await bh.locator('option[value=pi]').textContent(), /^pi \(.+\)$/);
     assert.equal(await panel.locator('.tr-delete').isEnabled(), true);
     // A stored pi pointer keeps its labelled retired option; other nodes never get one.
-    await card.locator('[data-node=review]').click();
+    await openEditor('[data-node=review]');
     const primary = card.locator('[data-tier-inspector] .prow select').first();
     await primary.waitFor();
     assert.equal(await primary.inputValue(), 'harness:pi');
     assert.match(await primary.locator('option[value="harness:pi"]').textContent(), /^pi \(.+\)$/);
     await card.locator('[data-exception=small] select').first().selectOption('harness:claude');
     await settle(300);
-    await card.locator('[data-node=explore]').click();
+    await openEditor('[data-node=explore]');
     await card.locator('[data-tier-inspector] .prow select').first().waitFor();
     assert.equal(await card.locator('[data-tier-inspector] select option[value="harness:pi"]').count(), 0, 'pi is no target for a node that does not store it');
     await save();
@@ -423,7 +586,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // Rename commits immediately. Global references are rewritten and the
     // loaded Project references remain visible as dangling pointers.
     await setScope('global');
-    await bundle('cost-saver').click();
+    await openEditor('[data-bundle-matrix=global] [data-bundle=cost-saver]');
     const globalBeforeRename = await view('global');
     const concurrent = plain(globalBeforeRename.stored);
     concurrent.bundles['opus-max'].effort = 'medium';
@@ -454,14 +617,24 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await bundle('budget-mix').waitFor();
     assert.equal((await view('global')).stored.nodes['budget-review']['*'], 'budget-mix:*');
     assert.equal((await view('project')).stored.nodes['project-budget'].medium, 'cost-saver:small');
+    // A new bundle never offers pi, even with stored pi routes around.
+    await openEditor('.addb');
+    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
+    const nh = card.locator('.tr-bundle-harness');
+    await nh.waitFor();
+    assert.equal(await nh.locator('option[value=pi]').count(), 0, 'a new bundle does not offer pi');
+    assert.equal(await nh.locator('option[value=pi-rpc]').count(), 1, 'a new bundle offers pi-rpc');
+    assert.ok(await nh.locator('option').count() > 1);
+    await openEditor('[data-node=explore]');
+    console.log('pi: stale caller reset, no pi offered, stored pi route and bundle kept through edit and save');
     await setScope('project');
-    await card.locator('[data-node=project-budget]').click();
+    await openEditor('[data-node=project-budget]');
     assert.equal(await panel.locator('.tr-dangling').count(), 2);
 
     // Remove the legacy bundle after its inbound pointer has been removed.
-    await card.locator('[data-node=pi-user]').click();
+    await openEditor('[data-node=pi-user]');
     await panel.locator('.tr-delete').click();
-    await card.locator('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]').click();
+    await openEditor('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]');
     await panel.locator('.tr-delete').click();
     await save();
     assert.equal(await card.locator('[data-bundle-matrix=legacy]').count(), 0);
@@ -476,11 +649,11 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const elsewhere = plain((await view('project')).stored);
     elsewhere.nodes['other-writer'] = { '*': 'claude.*' };
     await projectWrite('/api/config/set', elsewhere);
-    await card.locator('[data-node=explore]').click();
+    await openEditor('[data-node=explore]');
     await card.locator('[data-exception=medium] select').first().selectOption('harness:codex');
     await settle(300);
     const conflict = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
-    await card.locator('.tr-save').click();
+    await card.locator('.dock .tr-save').click();
     assert.equal((await conflict).status(), 409, 'a stale revision is refused');
     await card.locator('[role=alert]').first().waitFor();
     const alertText = await card.locator('[role=alert]').first().textContent();
@@ -509,7 +682,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('.tr-add-group-ro').waitFor();
     await card.locator('.node').first().waitFor();
     assert.equal(await card.locator('[data-tier-open-scope=global]').count(), 1);
-    await card.locator('.tr-add-group-ro').click();
+    await openEditor('.tr-add-group-ro');
     await card.locator('.grp-form input').waitFor();
     await card.locator('.node').first().waitFor();
     await card.locator('.grp-form button', { hasText: 'Cancel' }).click();

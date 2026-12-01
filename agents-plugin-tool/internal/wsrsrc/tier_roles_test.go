@@ -54,9 +54,8 @@ func TestTierRolesReadsBasePlaybookFrontmatter(t *testing.T) {
 	}
 }
 
-func TestTierRolesRejectsDuplicatesAndMissingParents(t *testing.T) {
+func TestTierRolesRejectsDuplicates(t *testing.T) {
 	for name, files := range map[string]map[string]string{
-		"needs a tier-parent": {"a/a.md": "---\ntier: small\ntier-role: a\n---\n"},
 		"declared by both": {
 			"a/a.md": "---\ntier: small\ntier-role: same\ntier-parent: explore:*\n---\n",
 			"b/b.md": "---\ntier: small\ntier-role: same\ntier-parent: explore:*\n---\n",
@@ -106,9 +105,10 @@ var shippedTierRoleInventory = map[string][2]string{
 	"ticket-fact-populator":        {"review:*", "medium"},
 	"fresh-read-doc-auditor":       {"review:*", "large"},
 	"fresh-reader-audit":           {"review:*", "large"},
-	// The worker supervisor's internal stage roles point at a pinned harness.
-	"worker-supervisor-triage": {"claude.small", "small"},
-	"worker-supervisor-alert":  {"claude.medium", "medium"},
+	// Supervisor stages fall through to Caller with their own default sizes.
+	"worker-supervisor-triage": {"", "small"},
+	"worker-supervisor-alert":  {"", "medium"},
+	"compaction-summary":       {"", "medium"},
 }
 
 // Every tier-declaring playbook carries its role and default parent, with
@@ -189,5 +189,27 @@ func TestShippedHandlersDeclareAtLeastTheirReviewersTier(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestTierRolesAllowsCallerDefault(t *testing.T) {
+	root := writeTierRoleFixture(t, map[string]string{
+		"triage/triage.md": "---\nkind: internal\ntier: small\ntier-role: triage\n---\n",
+		"alert/alert.md":   "---\nkind: internal\ntier: medium\ntier-role: alert\ntier-parent:   \n---\n",
+	})
+	roles, err := TierRoles(os.DirFS(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roles) != 2 {
+		t.Fatalf("roles = %+v", roles)
+	}
+	for _, role := range roles {
+		if role.Parent != "" {
+			t.Errorf("Caller role = %+v", role)
+		}
+	}
+	if roles[0].Size != "medium" || roles[1].Size != "small" {
+		t.Fatalf("sizes = %+v", roles)
 	}
 }

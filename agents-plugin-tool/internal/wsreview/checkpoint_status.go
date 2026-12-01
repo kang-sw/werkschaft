@@ -3,6 +3,7 @@ package wsreview
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -31,11 +32,12 @@ type CheckpointFrontier struct {
 
 // CheckpointStatus is the read-only review-watermark standing of a project: the
 // data CheckpointNudgeWith renders as one advisory sentence, kept structured
-// for a UI. For State missing and norepo every other field is its zero value.
+// for a UI. For State missing and norepo only State and Mode are populated.
 // An uncomputable behind count (a git failure after the track resolved) leaves
 // the counts 0 and State ok; it is never an error.
 type CheckpointStatus struct {
 	State     string             `json:"state"`
+	Mode      string             `json:"mode"`
 	HasLedger bool               `json:"has_ledger"`
 	Frontier  CheckpointFrontier `json:"frontier"`
 	Track     string             `json:"track"`
@@ -57,30 +59,54 @@ type CheckpointStatus struct {
 // prompts). Like CheckpointNudgeWith it only reads: it never calls Bootstrap
 // and never appends to the ledger.
 func CheckpointStatusWith(ctx context.Context, runner wsgit.Runner, root string) CheckpointStatus {
+	return CheckpointStatusWithPolicy(ctx, runner, root, ResolveCheckpointPolicy(root, nil))
+}
+
+// CheckpointStatusWithPolicy uses one already-resolved policy and the working-tree ledger.
+func CheckpointStatusWithPolicy(ctx context.Context, runner wsgit.Runner, root string, policy CheckpointPolicy) CheckpointStatus {
 	localRunner := localOnlyGitRunner(runner)
 	entry, found, err := Frontier(root)
 	if err != nil {
-		return CheckpointStatus{State: CheckpointMissing}
+		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
 	}
 	if !found {
 		if _, err := localRunner.RunGit(ctx, root, "rev-parse", "--git-dir"); err != nil {
-			return CheckpointStatus{State: CheckpointNoRepo}
+			return CheckpointStatus{State: CheckpointNoRepo, Mode: policy.Mode}
 		}
-		return CheckpointStatus{State: CheckpointMissing}
+		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
 	}
-	return checkpointStatusFound(ctx, localRunner, root, entry)
-}
-
-// checkpointStatusFound evaluates a project whose frontier entry is known.
-// localRunner already carries the local-only environment.
-func checkpointStatusFound(ctx context.Context, localRunner wsgit.Runner, root string, entry Entry) CheckpointStatus {
 	track, err := ResolveTrackWith(ctx, localRunner, root)
 	if err != nil {
-		return CheckpointStatus{State: CheckpointNoRepo}
+		return CheckpointStatus{State: CheckpointNoRepo, Mode: policy.Mode}
 	}
-	cfg := readCheckpointConfig(root)
+	return CheckpointStatusAt(ctx, localRunner, root, entry, track, track, policy)
+}
+
+// CheckpointStatusAtCommit reads one committed ledger blob at tip using only
+// local objects. Missing/unreadable ledgers fail open, just like the working
+// tree inspection, and no uncommitted stamp can clear this status.
+func CheckpointStatusAtCommit(ctx context.Context, runner wsgit.Runner, root, track, tip string, policy CheckpointPolicy) CheckpointStatus {
+	localRunner := localOnlyGitRunner(runner)
+	raw, err := localRunner.RunGit(ctx, root, "show", tip+":"+path.Join("ai-docs", ledgerFileName))
+	if err != nil {
+		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
+	}
+	entry, found := ParseFrontier(string(raw))
+	if !found {
+		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
+	}
+	return CheckpointStatusAt(ctx, localRunner, root, entry, track, tip, policy)
+}
+
+// CheckpointStatusAt evaluates a known frontier against a pinned tip. Track is
+// its display name; all Git counts use tip so branch movement cannot change
+// an inspection. It never reads or writes the ledger.
+func CheckpointStatusAt(ctx context.Context, runner wsgit.Runner, root string, entry Entry, track, tip string, policy CheckpointPolicy) CheckpointStatus {
+	localRunner := localOnlyGitRunner(runner)
+	cfg := policy.config
 	st := CheckpointStatus{
 		State:     CheckpointOK,
+		Mode:      policy.Mode,
 		HasLedger: true,
 		Frontier:  CheckpointFrontier{Base: entry.Base, Head: entry.Head, Verdict: entry.Verdict, Ref: entry.Ref},
 		Track:     track,
@@ -92,7 +118,7 @@ func checkpointStatusFound(ctx context.Context, localRunner wsgit.Runner, root s
 		st.MergesThreshold, st.LinesThreshold = cfg.merges, cfg.lines
 	}
 
-	mb, err := wsgit.Client{Runner: localRunner}.MergeBase(ctx, root, entry.Head, track)
+	mb, err := wsgit.Client{Runner: localRunner}.MergeBase(ctx, root, entry.Head, tip)
 	if err != nil {
 		return st
 	}
@@ -102,7 +128,7 @@ func checkpointStatusFound(ctx context.Context, localRunner wsgit.Runner, root s
 	}
 
 	if cfg.legacyOnly {
-		count, ok := commitsAheadFromBase(ctx, localRunner, root, base, track)
+		count, ok := commitsAheadFromBase(ctx, localRunner, root, base, tip)
 		if !ok {
 			return st
 		}
@@ -119,11 +145,11 @@ func checkpointStatusFound(ctx context.Context, localRunner wsgit.Runner, root s
 	}
 
 	pathspecs := reviewPathspecs(cfg.excludes)
-	merges, err := eligibleFirstParentMerges(ctx, localRunner, root, base, track, pathspecs)
+	merges, err := eligibleFirstParentMerges(ctx, localRunner, root, base, tip, pathspecs)
 	if err != nil {
 		return st
 	}
-	lines, err := netChangedLines(ctx, localRunner, root, base, track, pathspecs)
+	lines, err := netChangedLines(ctx, localRunner, root, base, tip, pathspecs)
 	if err != nil {
 		return st
 	}
@@ -143,5 +169,13 @@ func checkpointStatusFound(ctx context.Context, localRunner wsgit.Runner, root s
 }
 
 func (s *CheckpointStatus) nudged(text string) {
-	s.State, s.Nudge, s.NudgeText = CheckpointWarn, true, text
+	s.State = CheckpointWarn
+	if s.Mode == WatermarkOff {
+		return
+	}
+	if s.Mode == WatermarkRequire {
+		text = strings.Replace(text, "consider running a sweep", "git.merge into the review track is refused; run a sweep", 1)
+		text += " Commit the ledger stamp on the track, then retry. Judge from these counts and the diff's size and context whether to propose a user-approved fresh-start debt reset: review.stamp(base: " + s.Frontier.Head + ", head: <track tip>, verdict: \"bootstrap\", ref: \"debt-reset\"). A reset accepts this range unreviewed, including at the release gate; commit that stamp on the track before retrying."
+	}
+	s.Nudge, s.NudgeText = true, text
 }

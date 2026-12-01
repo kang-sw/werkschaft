@@ -1,6 +1,5 @@
-// Tier routing editor inspector: the panel docked beside the graph (a bottom
-// sheet on a narrow page) for the selected node or bundle. A node shows its
-// default pointer and one row per size exception (a pointer whose options
+// Tier routing editor: anchored floating inspectors and creation forms.
+// A node shows its default pointer and one row per size exception (a pointer whose options
 // that would close a cycle or pass the hop limit are disabled), its live
 // trace, and, for your own groups, delete. A bundle edits its harness,
 // provider, model and effort through the settings combobox. Every change is
@@ -444,6 +443,65 @@
     box.append(foot);
   }
 
+  function groupPanel(host, box, head, close) {
+    head.append(el("b", "iname", tr("js.settings.tier_routing.group.new")), el("span", "sp"), close);
+    box.append(head);
+    const form = el("form", "grp-form insp-body"), mainRow = el("div", "grp-main"), input = el("input", "inp mono"), err = el("span", "grp-err");
+    err.setAttribute("role", "alert");
+    input.type = "text";
+    input.maxLength = 32;
+    input.placeholder = tr("js.settings.tier_routing.group.placeholder");
+    input.setAttribute("aria-label", tr("js.settings.tier_routing.group.placeholder"));
+    const targetSel = el("select", "sel mono grp-target");
+    targetSel.setAttribute("aria-label", tr("js.settings.tier_routing.group.initial_target"));
+    const callerOpt = el("option", "", tr("js.settings.tier_routing.group.target_caller", host.S.view ? host.S.view.harness : ""));
+    callerOpt.value = "";
+    targetSel.append(callerOpt);
+    const hGroup = document.createElement("optgroup");
+    hGroup.label = tr("js.settings.tier_routing.group.harnesses");
+    const harnesses = M.PALETTE.concat((host.S.view && host.S.view.harnesses ? host.S.view.harnesses : []).filter(function (h) {
+      return M.PALETTE.indexOf(h) < 0 && h !== "pi";
+    }));
+    harnesses.forEach(function (h) {
+      const o = el("option", "", h + ".*");
+      o.value = h + ".*";
+      hGroup.append(o);
+    });
+    targetSel.append(hGroup);
+    if (host.S.view && host.S.view.bundles && host.S.view.bundles.length) {
+      const bGroup = document.createElement("optgroup");
+      bGroup.label = tr("js.settings.tier_routing.group.bundles");
+      host.S.view.bundles.forEach(function (b) {
+        const o = el("option", "", b.name);
+        o.value = M.bundleTarget(b);
+        bGroup.append(o);
+      });
+      targetSel.append(bGroup);
+    }
+    const hint = el("p", "grp-hint");
+    function syncHint() {
+      const v = targetSel.value, h = host.S.view ? host.S.view.harness : "";
+      if (!v) hint.textContent = tr(host.S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint", h);
+      else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
+    }
+    targetSel.addEventListener("change", syncHint);
+    syncHint();
+    const ok = btn("btn pri", tr("js.settings.tier_routing.group.add"));
+    ok.type = "submit";
+    mainRow.append(input, targetSel, ok, btn("btn ghost", tr("js.settings.tier_routing.cancel"), function () { host.select(null); }), err);
+    form.append(mainRow, hint);
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      const name = input.value.trim(), why = host.S.view ? window.WsTierInspector.slug(host, name) : "";
+      if (why) { err.textContent = why; input.focus(); return; }
+      const ptr = targetSel.value;
+      host.S.selected = { type: "node", name: name };
+      host.edit(tr("js.settings.tier_routing.edit.add_group", name), function (r) { M.setPtr(r, name, "*", ptr); }, name);
+    });
+    box.append(form);
+    setTimeout(function () { if (input.isConnected) input.focus({ preventScroll: true }); }, 0);
+  }
+
   function render(host) {
     const S = host.S;
     const box = el("aside", "insp");
@@ -454,10 +512,81 @@
     if (S.selected.type === "node") {
       const node = M.findNode(S.view, S.selected.name);
       if (node) nodePanel(host, box, head, close, node);
-    } else bundlePanel(host, box, head, close, S.selected.type === "newbundle");
+    } else if (S.selected.type === "newgroup") groupPanel(host, box, head, close);
+    else bundlePanel(host, box, head, close, S.selected.type === "newbundle");
     if (!host.editable) box.querySelectorAll("select, input, button:not(.close):not(.bm-jump)").forEach(function (c) { c.disabled = true; });
     return box;
   }
 
-  window.WsTierInspector = { render: render, slug: slug };
+  // The panel stays under .tr-card for styling and scoped queries. Fixed
+  // positioning escapes the graph's clipping without reserving canvas space.
+  function floating(host) {
+    let box = null, sizeObserver = null;
+    function anchor() {
+      const sel = host.S.selected;
+      if (!sel) return null;
+      if (sel.type === "newgroup") return host.root.querySelector(".tr-add-group");
+      if (sel.type === "newbundle") return host.root.querySelector(".addb");
+      const key = sel.name.replace(/["\\]/g, "\\$&");
+      if (sel.type === "bundle") {
+        const scoped = sel.legacy ? '[data-bundle-matrix="legacy"] ' : "";
+        return host.root.querySelector(scoped + '[data-bundle="' + key + '"]') || host.root.querySelector('[data-bundle="' + key + '"]');
+      }
+      return host.root.querySelector('[data-node="' + key + '"]');
+    }
+    function position() {
+      if (!box) return;
+      if (!host.root.isConnected) { close(); return; }
+      const target = anchor();
+      if (!target) { host.select(null); return; }
+      const rect = target.getBoundingClientRect(), panel = box.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight, margin = 8, gap = 6;
+      const below = Math.max(margin, Math.min(rect.bottom + gap, vh - margin));
+      const above = Math.max(margin, Math.min(rect.top - gap, vh - margin));
+      const spaceBelow = Math.max(0, vh - margin - below), spaceAbove = Math.max(0, above - margin);
+      const flip = Math.max(box.scrollHeight, panel.height) > spaceBelow && spaceAbove > spaceBelow;
+      box.style.left = Math.max(margin, Math.min(rect.left, vw - panel.width - margin)) + "px";
+      box.style.top = flip ? "auto" : below + "px";
+      box.style.bottom = flip ? (vh - above) + "px" : "auto";
+      box.style.maxHeight = (flip ? spaceAbove : spaceBelow) + "px";
+    }
+    function outside(e) {
+      if (!box) return;
+      // Settings combobox menus live outside this panel at z-index 4000.
+      if (e.target.closest && e.target.closest(".scb-pop")) return;
+      const target = anchor();
+      if (!box.contains(e.target) && !(target && target.contains(e.target))) host.select(null);
+    }
+    function scroll(e) {
+      if (box && box.contains(e.target)) return;
+      position();
+    }
+    function close() {
+      if (!box) return;
+      const cb = window.WsSettingsCombobox;
+      if (box.querySelector('input[aria-expanded="true"]') && cb && cb.closeActive) cb.closeActive();
+      if (sizeObserver) { sizeObserver.disconnect(); sizeObserver = null; }
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", scroll, true);
+      box.remove();
+      box = null;
+    }
+    function open() {
+      close();
+      box = render(host);
+      host.root.append(box);
+      position();
+      document.addEventListener("pointerdown", outside, true);
+      window.addEventListener("resize", position);
+      window.addEventListener("scroll", scroll, true);
+      if (typeof ResizeObserver === "function") {
+        sizeObserver = new ResizeObserver(position);
+        sizeObserver.observe(box);
+      }
+    }
+    return { open: open, close: close, position: position };
+  }
+
+  window.WsTierInspector = { render: render, slug: slug, floating: floating };
 })();

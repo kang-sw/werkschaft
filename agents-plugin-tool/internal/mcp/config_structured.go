@@ -191,6 +191,7 @@ func (s *Server) tuneStructured(entry configKeyEntry, rawValue any, sessionKey s
 		}
 		text = fmt.Sprintf("%s: %s [scope:%s] in %s\n", entry.Key, stored, scope, path)
 	}
+	notifyCompactionTune(entry.Key)
 	text += repoWriteNote(&resolver, scope)
 	if family.note != nil {
 		text += family.note(reset)

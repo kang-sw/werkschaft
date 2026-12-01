@@ -162,7 +162,6 @@ test('hover walks terminate on cycles and keep disconnected nodes dark', () => {
   assert.deepEqual(Object.keys(lit.ids).sort(), ['n:a', 'n:b']);
   assert.deepEqual(Object.keys(lit.keys).sort(), ['a>n:b', 'b>n:a']);
 });
-
 test('multi-tier bundle pointers keep or pin the requested size', () => {
   const v = { bundles: [{ name: 'cost-saver', slots: { small: { harness: 'claude', model: 'haiku' } } }] };
   const source = { type: 'bare', size: 'medium' };
@@ -177,4 +176,14 @@ test('multi-tier bundle pointers keep or pin the requested size', () => {
     assert.equal(M.encode(target), ptr);
   }
   assert.equal(M.edgeTargetId({ kind: 'bundle', to: 'cost-saver', dangling: true }), 'missing:cost-saver');
+});
+
+test('either supervisor role can be dragged back to Caller after a stage override', () => {
+  for (const [name, size] of [['worker-supervisor-triage', 'small'], ['worker-supervisor-alert', 'medium']]) {
+    const v = view();
+    v.nodes.push(node(name, [edge('agy', 'harness')], {kind: 'role', size, overrides: {'*': 'agy.*'}}));
+    const result = M.evalDrop(v, {type: 'node', name}, 'caller', 'codex');
+    assert.equal(result.ok, true);
+    assert.equal(result.ptr, '');
+  }
 });

@@ -568,7 +568,7 @@ func (c *conv) steerWorker() {
 	// A worker's drain covers every send so far (Drained), so it cannot
 	// leave a held notice behind: while notices wait (holdsNotices) the
 	// worker's steered messages all wait for the call or the turn to end.
-	if c.holdsNotices(ctl) {
+	if c.holdsNotices(ctl) || len(c.rec.Reports) > 0 || len(c.rec.Mail) > 0 {
 		return
 	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {

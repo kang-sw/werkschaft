@@ -68,6 +68,7 @@
     imgs.forEach(function (p) { top = Math.max(top, p.n); });
     if (typeof allTextNums === "function") Object.keys(allTextNums()).forEach(function (k) { txtTop = Math.max(txtTop, +k); });
     if (typeof textRefs !== "undefined") textRefs.forEach(function (r) { txtTop = Math.max(txtTop, r.n); });
+    if (typeof textFiles !== "undefined") textFiles.forEach(function (f) { txtTop = Math.max(txtTop, f.n); });
     // The newest send's answer wins (its sentAt; a later message on a tie),
     // whatever the list's queue order, and a chip attached since keeps its
     // newer answer.
@@ -81,12 +82,32 @@
         if (!have) imgs.push({ name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
         top = Math.max(top, renum[n]);
       });
-      var strippedTxt = typeof stripTextRefs === "function" ? stripTextRefs(res.text || "") : { text: res.text || "", refs: [] };
+      var strippedTxt = typeof stripTextBlocks === "function" ? stripTextBlocks(res.text || "") : (typeof stripTextRefs === "function" ? Object.assign({ files: [] }, stripTextRefs(res.text || "")) : { text: res.text || "", refs: [], files: [] });
       var txtRenum = {};
       if (typeof textRefs !== "undefined" && strippedTxt.refs.length) {
         strippedTxt.refs.forEach(function (r) {
           txtRenum[r.n] = ++txtTop;
           textRefs.push({ n: txtRenum[r.n], body: r.body, bytes: r.bytes, lines: r.lines });
+        });
+      }
+      if (typeof textFiles !== "undefined" && strippedTxt.files && strippedTxt.files.length) {
+        strippedTxt.files.forEach(function (f) {
+          var have = textFiles.filter(function (x) { return x.ref && x.ref === f.attachmentName; })[0];
+          txtRenum[f.n] = have ? have.n : ++txtTop;
+          if (!have) {
+            textFiles.push({ id: "", n: txtRenum[f.n], name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0, ref: f.attachmentName, blob: null });
+          }
+          txtTop = Math.max(txtTop, txtRenum[f.n]);
+        });
+      }
+      if (typeof textFiles !== "undefined" && Array.isArray(res.textFiles) && res.textFiles.length) {
+        res.textFiles.forEach(function (f) {
+          var have = f.ref ? textFiles.filter(function (x) { return x.ref === f.ref; })[0] : null;
+          txtRenum[f.n] = have ? have.n : ++txtTop;
+          if (!have) {
+            textFiles.push({ id: f.id || "", n: txtRenum[f.n], name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0, ref: f.ref || "", blob: f.ref ? null : (f.blob || null) });
+          }
+          txtTop = Math.max(txtTop, txtRenum[f.n]);
         });
       }
       var rnTxt = function (s) {
@@ -122,9 +143,14 @@
     bselections = restoredSelections.concat(bselections);
     var named = allNums(), inBack = markerNums(back), missing = [];
     imgs.forEach(function (p) { if (!named[p.n] && !inBack[p.n]) missing.push(marker(p.n)); });
-    if (typeof textRefs !== "undefined" && typeof allTextNums === "function" && typeof textMarkerNums === "function") {
+    if (typeof allTextNums === "function" && typeof textMarkerNums === "function") {
       var namedTxt = allTextNums(), inBackTxt = textMarkerNums(back);
-      textRefs.forEach(function (r) { if (!namedTxt[r.n] && !inBackTxt[r.n]) missing.push(textMarker(r.n)); });
+      if (typeof textRefs !== "undefined") {
+        textRefs.forEach(function (r) { if (!namedTxt[r.n] && !inBackTxt[r.n]) missing.push(textMarker(r.n)); });
+      }
+      if (typeof textFiles !== "undefined") {
+        textFiles.forEach(function (f) { if (!namedTxt[f.n] && !inBackTxt[f.n]) missing.push(textMarker(f.n)); });
+      }
     }
     if (missing.length) back += (back ? "\n" : "") + missing.join(" ");
     ctext.value = back + (back && cur ? "\n\n" : "") + cur;
@@ -134,6 +160,7 @@
     shiftMentions(back.length + (back && cur ? 2 : 0) - lead);
     imgs.sort(function (a, b) { return a.n - b.n; });
     if (typeof textRefs !== "undefined") textRefs.sort(function (a, b) { return a.n - b.n; });
+    if (typeof textFiles !== "undefined") textFiles.sort(function (a, b) { return a.n - b.n; });
     // Their mentions go back ahead of the draft's, in the order given.
     var held = [];
     list.forEach(function (res) { if (!res.inline) held = held.concat(validMentions(res.mentions)); });

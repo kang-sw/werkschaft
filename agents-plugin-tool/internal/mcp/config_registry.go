@@ -276,6 +276,7 @@ const tierRoutingDynamicHelp = "Enable opt-in dynamic tier selection on agent.sp
 // point by promptKnobEntry at catalog-build time (see buildTuningCatalog).
 var configRegistry = []configKeyEntry{
 	compactionLeadModeEntry(),
+	compactionSummaryModeEntry(),
 	compactionWorkerModeEntry(),
 	compactionKeyEntry("compaction.lead_advisory"),
 	compactionKeyEntry("compaction.lead_hard"),
@@ -933,7 +934,7 @@ func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	if strings.HasPrefix(key, wsagent.ProfilePrefix) {
 		return agentProfileKnobEntry(strings.TrimPrefix(key, wsagent.ProfilePrefix)), true
 	}
-	for _, k := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, gitMergeSizeKeys...), werkWebSearchKeys...), workerSupervisorKeys...) {
+	for _, k := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, append(gitMergeSizeKeys, reviewWatermarkKeys...)...), werkWebSearchKeys...), workerSupervisorKeys...) {
 		if k.Key == key {
 			return k.entry(), true
 		}

@@ -184,11 +184,20 @@
     var owner = el === mnote ? mpend : null;
     if (el === mnote && (!owner || owner.rid !== rid)) return;
     if (owner) lockMention();
-    var refused = "", added = [];
+    var allowText = (!el || el === ctext) && typeof attachDroppedTextFiles === "function";
+    var refused = "", added = [], textCandidates = [];
     files.forEach(function (f) {
-      if (!IMG_TYPES[f.type]) { refused = wsT("js.img.type", f.name || wsT("js.img.thefile")); return; }
+      if (!IMG_TYPES[f.type]) {
+        if (allowText) { textCandidates.push(f); return; }
+        refused = wsT("js.img.type", f.name || wsT("js.img.thefile"));
+        return;
+      }
       if (f.size > IMG_BYTES) { refused = wsT("js.img.big", f.name || wsT("js.img.theimage")); return; }
-      if (imgs.length >= IMG_MAX) { refused = wsT("js.img.max", IMG_MAX); return; }
+      var count = typeof sharedAttachmentCount === "function" ? sharedAttachmentCount() : imgs.length;
+      if (count >= IMG_MAX) {
+        refused = (typeof textFiles !== "undefined" && textFiles.length) ? wsT("js.textfile.max", IMG_MAX) : wsT("js.img.max", IMG_MAX);
+        return;
+      }
       var it = { name: f.name || "pasted image", url: URL.createObjectURL(f), data: null, ref: "", blob: f, n: nextNum() };
       imgs.push(it);
       added.push(it.n);
@@ -202,6 +211,7 @@
     if (!owner) insertMarkers(added, el);
     queueDraft();
     if (refused) noteWarn(wsT("js.img.refused", refused));
+    if (textCandidates.length) return attachDroppedTextFiles(textCandidates, el || ctext);
   }
   function dropImg(it) {
     var i = imgs.indexOf(it);
@@ -301,9 +311,15 @@
       }
       rows[h].appendChild(el);
     });
+    var allTextChips = [];
     if (typeof textRefs !== "undefined" && typeof makeTextChip === "function") {
-      textRefs.forEach(function (it) { cimgs.appendChild(makeTextChip(it)); });
+      textRefs.forEach(function (it) { allTextChips.push({ n: it.n, el: makeTextChip(it) }); });
     }
+    if (typeof textFiles !== "undefined" && typeof makeTextFileChip === "function") {
+      textFiles.forEach(function (it) { allTextChips.push({ n: it.n, el: makeTextFileChip(it) }); });
+    }
+    allTextChips.sort(function (a, b) { return a.n - b.n; });
+    allTextChips.forEach(function (c) { cimgs.appendChild(c.el); });
     if (typeof icapsuleActive !== "undefined" && icapsuleActive && !icapsuleActive.isConnected && typeof icapsuleClose === "function") {
       icapsuleClose(false);
     }

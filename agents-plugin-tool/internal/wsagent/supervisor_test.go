@@ -252,7 +252,8 @@ func TestSupervisorClockGate(t *testing.T) {
 	got := reqs[0]
 	if got.Acquire.Harness != BackendClaude || got.Acquire.Model != "claude-small" || got.Acquire.Effort != "high" ||
 		got.Acquire.Mode != PureOneShot || got.Acquire.SystemPrompt != stages.Triage.SystemPrompt ||
-		got.Timeout != supervisorTriageTimeout || string(got.ResponseSchema) != string(stages.Triage.Schema) {
+		got.Timeout != supervisorTriageTimeout || string(got.ResponseSchema) != string(stages.Triage.Schema) ||
+		got.Attribution.Role != "supervisor-stage1" || got.Attribution.Tier != "small" || got.Attribution.Session != w.ID {
 		t.Fatalf("triage request = %+v", got)
 	}
 	for _, want := range []string{"## Worker\nlabel: gate-worker", "## Initial brief\nwork", "## Working tree (git diff --stat)\n" + strings.TrimSpace(supDiffStat)} {
@@ -338,7 +339,8 @@ func TestSupervisorWatchThenOK(t *testing.T) {
 	stages, _ := testSupervisorStages()
 	if alert.Timeout != supervisorAlertTimeout || alert.Acquire.SystemPrompt != stages.Alert.SystemPrompt ||
 		alert.Acquire.Mode != PureOneShot || !strings.Contains(alert.Prompt, "## Triage note\ngo test ./... ran again") ||
-		!strings.HasPrefix(alert.Prompt, reqs[0].Prompt) {
+		!strings.HasPrefix(alert.Prompt, reqs[0].Prompt) ||
+		alert.Attribution.Role != "supervisor-stage2" || alert.Attribution.Tier != "medium" || alert.Attribution.Session != w.ID {
 		t.Fatalf("alert request = %+v", alert)
 	}
 	if a := env.alerts.texts(); len(a) != 0 {
@@ -631,11 +633,13 @@ func TestSupervisorDropsVerdictAfterTurnSettled(t *testing.T) {
 // A stage routed to a harness whose registration rules out automated
 // supervisor calls is refused before any pool call.
 func TestSupervisorIneligibleTargetRefused(t *testing.T) {
-	if !supervisorIneligible(nil, BackendAgy) || supervisorIneligible(nil, BackendClaude) {
-		t.Fatal("built-in registrations: agy must be ineligible and claude eligible")
+	if supervisorIneligible(nil, BackendAgy) || supervisorIneligible(nil, BackendClaude) {
+		t.Fatal("built-in registrations: agy and claude must be eligible")
 	}
 	env := newSupervisorEnv(t, supEnabled, func(o *Options) {
-		o.Backends[BackendAgy] = BackendRegistration{Backend: o.Backends[BackendClaude].Backend, Lifecycle: builtinLifecycle(BackendAgy),
+		blocked := builtinLifecycle(BackendAgy)
+		blocked.SupervisorIneligible = true
+		o.Backends[BackendAgy] = BackendRegistration{Backend: o.Backends[BackendClaude].Backend, Lifecycle: blocked,
 			WorkerCapable: true, WorkerProfile: AgentWorkerProfile(BackendAgy)}
 		if _, err := wsconfig.SetGlobalAgentsTierForHarness(o.Config, "small", "", "agy-small", BackendAgy, "low"); err != nil {
 			t.Fatal(err)
@@ -652,7 +656,7 @@ func TestSupervisorIneligibleTargetRefused(t *testing.T) {
 	if s := env.sup(w.ID); s.inFlight || s.watch {
 		t.Fatalf("supervisor state = %+v", s)
 	}
-	if _, err := env.h.runner.supervisorTarget(env.h.runner.supervisorConfig(env.record(t, w.ID)), env.pool, SupervisorStage{Role: SupervisorTriageRole, Size: "small"}, BackendClaude); err == nil ||
+	if _, _, err := env.h.runner.supervisorTarget(env.h.runner.supervisorConfig(env.record(t, w.ID)), env.pool, SupervisorStage{Role: SupervisorTriageRole, Size: "small"}, BackendClaude); err == nil ||
 		!strings.Contains(err.Error(), "excluded from automated supervisor calls") {
 		t.Fatalf("supervisorTarget = %v", err)
 	}

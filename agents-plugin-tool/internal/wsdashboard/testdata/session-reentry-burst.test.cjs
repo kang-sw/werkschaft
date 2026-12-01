@@ -215,6 +215,13 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
       this.children.push(c);
       return c;
     }
+    insertBefore(c, ref) {
+      if (c.parentNode) c.parentNode.children = c.parentNode.children.filter((x) => x !== c);
+      c.parentNode = this;
+      const at = ref ? this.children.indexOf(ref) : -1;
+      if (at < 0) this.children.push(c); else this.children.splice(at, 0, c);
+      return c;
+    }
     remove() {
       if (this.parentNode) {
         this.parentNode.children = this.parentNode.children.filter((x) => x !== this);
@@ -264,7 +271,7 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
   const drawer1 = new El("div", { "data-conv-turn-drawer": "" });
   const chip1 = new El("span", { "data-conv-turn-folded": "", hidden: "" });
   const turn1 = new El("div", { "data-conv-turn": "", "data-replies": "e1" }, [drawer1, chip1]);
-  const box = new El("div", { class: "centries" }, [reply1, turn1]);
+  const box = new El("div", { class: "centries" }, [reply1, turn1, new El("div", { class: "msg user", "data-entry": "u1" })]);
   const btn = new El("button", { id: "wbonly", "aria-pressed": "true" });
   const root = new El("html");
   let taken = 0;
@@ -273,6 +280,7 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
 
   const ctx = vm.createContext({
     rid: "sess-wb",
+    ConvoScroll: { captureAnchor: () => ({}), restoreAnchor() {} },
     root,
     Map,
     Set,
@@ -330,6 +338,7 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
   const turn2 = new El("div", { "data-conv-turn": "", "data-replies": "e2" }, [drawer2, chip2]);
   box.appendChild(reply2);
   box.appendChild(turn2);
+  box.appendChild(new El("div", { class: "msg user", "data-entry": "u2" }));
 
   observerCb([{ addedNodes: [reply2, turn2], removedNodes: [] }]);
   assert.equal(rafs.length, 1, "conversation mutation schedules rAF fold");

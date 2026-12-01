@@ -31,7 +31,7 @@ var (
 
 // sourceRoots are the directories whose templates, scripts, and Go files the
 // sweep reads, relative to this package.
-var sourceRoots = []string{"../wsdashboard", "../wswhiteboard", "../mcp"}
+var sourceRoots = []string{"../wsdashboard", "../wswhiteboard", "../mcp", "../../frontend/src"}
 
 func usedKeys(t *testing.T) (keys, plural map[string]string) {
 	t.Helper()
@@ -50,6 +50,11 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 			case ".tmpl":
 				res = []*regexp.Regexp{tmplKey, tmplKeyNested}
 			case ".js":
+				res = []*regexp.Regexp{jsKey}
+			case ".ts":
+				if strings.HasSuffix(name, ".test.ts") {
+					return nil
+				}
 				res = []*regexp.Regexp{jsKey}
 			case ".json":
 				if name != "dashboard-settings-catalog.json" {

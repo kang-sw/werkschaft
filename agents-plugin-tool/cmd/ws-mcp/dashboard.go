@@ -22,7 +22,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -198,7 +200,7 @@ func dashboardCommand(args []string) {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -210,16 +212,15 @@ func dashboardCommand(args []string) {
 		}
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:    poolBackends,
-		ScratchRoot: companionScratchRoot(dir, logw),
+		Backends:           poolBackends,
+		ResolveAccountSlot: agents.ResolveEphemeralAccountSlot,
+		ScratchRoot:        companionScratchRoot(dir, logw),
 	})
-	// The worker supervisor runs its stages on the pool; no worker is
-	// watched until agent.worker_supervisor opts its harness in.
-	agents.SetSupervisor(wsagent.SupervisorWiring{
-		Pool:   ephemeralPool,
-		Policy: wsagent.ConfigSupervisorPolicy,
-		Stages: mcp.PackagedSupervisorStages,
-	})
+	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
+		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
+	} else {
+		agents.SetCompactionSummary(wsagent.CompactionSummaryWiring{Pool: ephemeralPool, Stage: stage})
+	}
 	var closePoolOnce sync.Once
 	closePool := func() {
 		closePoolOnce.Do(func() {
@@ -232,6 +233,20 @@ func dashboardCommand(args []string) {
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
 	host := &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	// The worker supervisor uses the pool only for opted-in worker harnesses.
+	agents.SetSupervisor(wsagent.SupervisorWiring{
+		Pool:   ephemeralPool,
+		Policy: wsagent.ConfigSupervisorPolicy,
+		Stages: mcp.PackagedSupervisorStages,
+		ParentHarness: func(replyID string) string {
+			if d := host.live.Load(); d != nil && d.Index() != nil {
+				if parent, ok := d.Index().Session(replyID); ok {
+					return parent.Harness
+				}
+			}
+			return ""
+		},
+	})
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
 	boards.SetChanged(func(root, key string) {
@@ -316,6 +331,7 @@ func dashboardCommand(args []string) {
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
+		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
 			hiredFn := d.RecordHired
@@ -550,7 +566,101 @@ func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.Compa
 		},
 		Prompt:  req.Prompt,
 		Timeout: req.Timeout,
+		Attribution: wsagent.EphemeralAttribution{
+			Role:    req.Role,
+			Tier:    req.Tier,
+			Session: req.Session,
+		},
 	})
+}
+
+// ephemeralCallLogAdapter bridges *wsagent.EphemeralCallLog to wsdashboard's
+// EphemeralCallLogSource interface (wsdashboard cannot import wsagent).
+type ephemeralCallLogAdapter struct {
+	log *wsagent.EphemeralCallLog
+}
+
+func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallList {
+	src := a.log.List(session)
+	calls := make([]wsdashboard.EphemeralCallSummary, len(src.Calls))
+	for i, c := range src.Calls {
+		calls[i] = adaptEphemeralSummary(c)
+	}
+	return wsdashboard.EphemeralCallList{
+		Rev:           src.Rev,
+		Capacity:      src.Capacity,
+		OnCount:       src.OnCount,
+		ErrCount:      src.ErrCount,
+		TotalRecorded: src.TotalRecorded,
+		EvictedCount:  src.EvictedCount,
+		Calls:         calls,
+	}
+}
+
+func (a ephemeralCallLogAdapter) Get(id string) (wsdashboard.EphemeralCallDetail, bool) {
+	src, ok := a.log.Get(id)
+	if !ok {
+		return wsdashboard.EphemeralCallDetail{}, false
+	}
+	return wsdashboard.EphemeralCallDetail{
+		EphemeralCallSummary: adaptEphemeralSummary(src.EphemeralCallSummary),
+		SystemPrompt:         adaptEphemeralBody(src.SystemPrompt),
+		Prompt:               adaptEphemeralBody(src.Prompt),
+		Output:               adaptEphemeralBody(src.Output),
+		Error:                adaptEphemeralBody(src.Error),
+	}, true
+}
+
+func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wake <-chan struct{}) {
+	return a.log.Status()
+}
+
+func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {
+	var usage *wsdashboard.EphemeralCallUsage
+	if c.Usage != nil {
+		u := wsdashboard.EphemeralCallUsage{
+			Input:      c.Usage.Input,
+			Output:     c.Usage.Output,
+			CacheRead:  c.Usage.CacheRead,
+			CacheWrite: c.Usage.CacheWrite,
+		}
+		usage = &u
+	}
+	return wsdashboard.EphemeralCallSummary{
+		ID:        c.ID,
+		Seq:       c.Seq,
+		Status:    string(c.Status),
+		Role:      c.Role,
+		Tier:      c.Tier,
+		Session:   c.Session,
+		Harness:   c.Harness,
+		Model:     c.Model,
+		Effort:    c.Effort,
+		Mode:      c.Mode,
+		CreatedAt: c.CreatedAt,
+		StartedAt: c.StartedAt,
+		EndedAt:   c.EndedAt,
+		Usage:     usage,
+		ErrorCode: c.ErrorCode,
+		Flags: wsdashboard.EphemeralCallFlags{
+			Redacted:  c.Flags.Redacted,
+			Truncated: c.Flags.Truncated,
+			Rejected:  c.Flags.Rejected,
+		},
+	}
+}
+
+func adaptEphemeralBody(b *wsagent.EphemeralCallBody) *wsdashboard.EphemeralCallBody {
+	if b == nil {
+		return nil
+	}
+	cp := wsdashboard.EphemeralCallBody{
+		Text:          b.Text,
+		OriginalBytes: b.OriginalBytes,
+		Truncated:     b.Truncated,
+		Redactions:    b.Redactions,
+	}
+	return &cp
 }
 
 // lateFunc is a callback bound after the code that calls it is built; a
@@ -709,10 +819,19 @@ type companionRunnerHooks struct {
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
+	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
+func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
+	if notes == nil {
+		return nil
+	}
+	return func(root string) (string, error) {
+		return wsnote.WorkerNotesBlock(notes, root, wsconfig.Options{}, wsstate.Options{})
+	}
+}
+
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -767,6 +886,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		LeadManual: func(backend, dir, key string) (string, error) {
 			return renderLeadManual(hostedRender(backends[backend], boards, runner), dir, key)
 		},
+		WorkerNotes:      workerNotesHook(notes),
 		LeadSessionState: keys.RenderHostedSessionState,
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
 			return renderHostedRestoreBundle(hostedRender(backends[backend], boards, runner), dir, key, cause, children)

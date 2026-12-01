@@ -543,6 +543,15 @@ var wsSettingsChoiceLabels = {
     if (goingToVoice && provider && voice) voice.focus(provider);
   }
 
+  function showTierRouting() {
+    search.value = "";
+    filter = "all";
+    view.querySelector("[data-settings-filters]").querySelectorAll("button").forEach(function (node, i) {
+      node.setAttribute("aria-pressed", String(i === 0));
+    });
+    selectSection("tier_routing");
+  }
+
   function showTiers(provider) {
     focusedTierProvider = provider;
     search.value = "";
@@ -813,6 +822,9 @@ var wsSettingsChoiceLabels = {
             list.append(rows.renderRow(selectedRow, spec));
           } else {
             appendRow(rows.renderRow(selectedRow, spec));
+            if (key === "agent.worker_supervisor") {
+              appendRow(append(el("div", "info-note"), accountLink("js.settings.supervisor.tier_routing", showTierRouting), el("span", "", " " + tr("js.settings.supervisor.stages"))));
+            }
           }
         }
       }

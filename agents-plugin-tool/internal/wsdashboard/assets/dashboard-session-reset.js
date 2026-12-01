@@ -20,6 +20,7 @@
       draftTimer = null; draftLoaded = false; draftReady = null; draftUnsaved = false;
       draftLegacy = draftCommitted = draftWrite = draftRetained = null; draftWriteKey = "";
       draftDeliveryState = new Map(); draftRetainedImages = [];
+      if (typeof draftRetainedTextFiles !== "undefined") draftRetainedTextFiles = [];
       draftKnownImages = new Map(); draftTombstoned = new Set();
     }
     sessionDispose();
@@ -105,6 +106,7 @@
     if (typeof clearMentions === "function") clearMentions();
     if (typeof grow === "function") grow();
     if (typeof textRefs !== "undefined") textRefs = [];
+    if (typeof textFiles !== "undefined") textFiles = [];
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
     chips = {}; chipOrder = [];
     if (typeof cchips !== "undefined" && cchips) cchips.textContent = "";

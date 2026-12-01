@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
+
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
@@ -51,7 +53,7 @@ func ledgerRepo(t *testing.T, root string) string {
 func TestReviewLedgerRouteStates(t *testing.T) {
 	t.Run("norepo for a non-git session root", func(t *testing.T) {
 		f := startPageFixture(t)
-		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointNoRepo}) {
+		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointNoRepo, Mode: wsreview.WatermarkRequire}) {
 			t.Fatalf("status = %+v, want bare norepo", st)
 		}
 	})
@@ -70,7 +72,7 @@ func TestReviewLedgerRouteStates(t *testing.T) {
 	t.Run("missing without writing the ledger", func(t *testing.T) {
 		f := startPageFixture(t)
 		ledgerRepo(t, f.project)
-		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointMissing}) {
+		if st := getLedger(t, f); st != (wsreview.CheckpointStatus{State: wsreview.CheckpointMissing, Mode: wsreview.WatermarkRequire}) {
 			t.Fatalf("status = %+v, want bare missing", st)
 		}
 		if _, err := os.Stat(wsreview.LedgerPath(f.project)); !os.IsNotExist(err) {
@@ -161,4 +163,44 @@ type failingLedgerRunner struct{}
 
 func (failingLedgerRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
 	return nil, errors.New("git unavailable")
+}
+
+func TestReviewLedgerEffectivePolicy(t *testing.T) {
+	for _, mode := range []string{"off", "nudge", "require"} {
+		t.Run(mode, func(t *testing.T) {
+			backend := settingsTestBackend(t)
+			f := startPageFixture(t, func(o *DaemonOptions) { o.Config = backend })
+			head := ledgerRepo(t, f.project)
+			if err := wsreview.Append(f.project, wsreview.Entry{Base: head, Head: head, Verdict: wsreview.VerdictPass}); err != nil {
+				t.Fatal(err)
+			}
+			writeReviewLocal(t, f.project, "## Checkpoint Nudge\nmerges: 99\nlines: 9999\n")
+			opts := backend.Options
+			opts.RepoRoot = f.project
+			resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+			for key, value := range map[string]string{
+				wsconfig.ItemReviewWatermarkMode:   mode,
+				wsconfig.ItemReviewWatermarkMerges: "3",
+				wsconfig.ItemReviewWatermarkLines:  "1",
+			} {
+				if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitCommit(t, f.project, "after.txt")
+			st := getLedger(t, f)
+			if st.Mode != mode || st.MergesThreshold != 3 || st.LinesThreshold != 1 || st.State != wsreview.CheckpointWarn {
+				t.Fatalf("status=%+v", st)
+			}
+			if st.Nudge != (mode != "off") {
+				t.Fatalf("nudge=%+v", st)
+			}
+			if mode == "nudge" && !strings.Contains(st.NudgeText, "consider running a sweep") {
+				t.Fatalf("nudge=%+v", st)
+			}
+			if mode == "require" && !strings.Contains(st.NudgeText, "git.merge into the review track is refused") {
+				t.Fatalf("require=%+v", st)
+			}
+		})
+	}
 }

@@ -43,6 +43,7 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 	}
 
 	items := make([]DialogItem, 0, len(records)-start)
+	lastReply := -1
 	for _, rec := range records[start:] {
 		e := rec.RingEntry
 		switch e.Kind {
@@ -65,21 +66,31 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 					Truncated: e.Truncated,
 					Text:      e.Text,
 				})
+				lastReply = len(items) - 1
 			}
+		case wslive.RingTurn:
+			if lastReply >= 0 && !e.Truncated && e.Failed == 0 {
+				items[lastReply].Completed = !items[lastReply].Truncated
+			}
+			lastReply = -1
 		case wslive.RingTools:
 			toolItems := ringToolItems(e.Tools, observeText)
+			for i := range toolItems {
+				toolItems[i].Timestamp = rec.At
+			}
 			items = append(items, toolItems...)
 		case wslive.RingMail:
 			observeText(e.Peer, false)
 			observeText(e.Title, false)
 			observeText(e.Text, false)
 			items = append(items, DialogItem{
-				Kind:      DialogMail,
-				Timestamp: rec.At,
-				Direction: string(e.Direction),
-				Peer:      e.Peer,
-				Title:     e.Title,
-				Text:      e.Text,
+				Kind:       DialogMail,
+				Timestamp:  rec.At,
+				HistoryKey: e.HistoryKey,
+				Direction:  string(e.Direction),
+				Peer:       e.Peer,
+				Title:      e.Title,
+				Text:       e.Text,
 			})
 		case wslive.RingWake:
 			observeText(e.Cause, false)
@@ -103,10 +114,11 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 				Command:   e.Command,
 				Text:      e.Text,
 			})
-		// Skip UI / lifecycle-only rows: RingTurn, RingCompact, RingCard, RingUI,
-		// RingWhiteboardEffects, notice, and unknown kinds.
+			// Skip UI / lifecycle-only rows: RingCompact, RingCard, RingUI,
+			// RingWhiteboardEffects, notice, and unknown kinds.
 		}
 	}
+	compactConsumedExecWakes(items)
 	pointer := ""
 	if ref := strings.TrimSpace(ringRef); ref != "" {
 		pointer = "Conversation ring (relative to the session directory): " + ref
@@ -120,10 +132,12 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 		return nil
 	}
 	var items []DialogItem
+	hasCallArgs := false
 	for _, batch := range ts.Batches {
+		hasCallArgs = hasCallArgs || len(batch.CallArgs) > 0
 		for _, call := range batch.CallArgs {
 			name := strings.TrimSpace(call.Name)
-			if name == "" {
+			if name == "" || toolSearch(name) {
 				continue
 			}
 			observe(name+" "+call.ArgsPreview, false)
@@ -135,12 +149,12 @@ func ringToolItems(ts *wslive.ToolSummary, observe func(string, bool)) []DialogI
 			})
 		}
 	}
-	if len(items) > 0 {
+	if hasCallArgs {
 		return items
 	}
 	for _, tally := range ts.Tools {
 		name := strings.TrimSpace(tally.Name)
-		if name == "" {
+		if name == "" || toolSearch(name) {
 			continue
 		}
 		observe(name, false)

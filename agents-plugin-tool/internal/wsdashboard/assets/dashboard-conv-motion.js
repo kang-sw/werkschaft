@@ -1508,6 +1508,10 @@
       singleton.syncFromDOM();
       return singleton;
     }
+    function unmount() {
+      if (singleton) singleton.destroy();
+      singleton = null;
+    }
     function getInstance() { return singleton; }
 
     return {
@@ -1522,14 +1526,27 @@
       buildFailFlightProfile: buildFailFlightProfile,
       createEngine: createEngine,
       mount: mount,
+      unmount: unmount,
       getInstance: getInstance
     };
   })();
 
   if (typeof window !== "undefined") window.WsConvMotion = WsConvMotion;
 
-  var convMotionEngine = null;
+  var convMotionEngine = null, convMotionSuspended = false;
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    convMotionSuspended = true;
+    WsConvMotion.unmount();
+    convMotionEngine = null;
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    // Boot runs while swapping is still true, after incoming regions are bound.
+    convMotionSuspended = false;
+    convMotionSync();
+  });
   function convMotionInit() {
+    // Late syncs during fragment fetch must not remount the outgoing DOM.
+    if (convMotionSuspended) return null;
     if (convMotionEngine) return convMotionEngine;
     if (typeof doc === "undefined" || !doc || !doc.getElementById("convo")) return null;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("convMotion", "convMotionInit") : null;

@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsrationale"
+	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
 func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) response {
@@ -136,6 +137,8 @@ func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) r
 	branch, _ := args["branch"].(string)
 	target, _ := args["target"].(string)
 	releaseOverride, _ := args["release_target_override"].(bool)
+	watermarkOverride, _ := args["watermark_override"].(bool)
+	reason, _ := args["reason"].(string)
 	expectedSource, _ := args["expected_source_oid"].(string)
 	expectedTarget, _ := args["expected_target_oid"].(string)
 	title, _ := args["title"].(string)
@@ -151,6 +154,7 @@ func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) r
 	// committed repo file) fails loud like every other repo-anchored reader.
 	var mergePoolRoots []string
 	mergeSizeGuard := defaultMergeSizeGuard()
+	var watermarkLookup wsreview.PolicyLookup
 	if mergeKey, ok := args["session_key"].(string); ok && strings.TrimSpace(mergeKey) != "" {
 		resolver := s.sessionResolver(mergeKey, builtinConfigDefaults())
 		poolRV, poolErr := resolver.Get(mergeKey, wsconfig.ItemWorktreePool)
@@ -158,13 +162,14 @@ func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) r
 			return toolTextResponse(id, "", fmt.Errorf("git.merge: %w", poolErr))
 		}
 		mergeSizeGuard = resolveMergeSizeGuard(&resolver, mergeKey)
+		watermarkLookup = wsreview.ConfigPolicyLookup(&resolver, mergeKey)
 		if entries, lerr := listWorktrees(context.Background(), s.gitRunner(), root); lerr == nil && len(entries) > 0 {
 			mergePoolRoots = ownedPoolRoots(poolRV.Value, entries[0].Path)
 		}
 	}
 	result, err := mergeImplBranch(context.Background(), root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
-	}, implMergeAcknowledgement{ReleaseTargetOverride: releaseOverride, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard)
+	}, implMergeAcknowledgement{ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}

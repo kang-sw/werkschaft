@@ -41,8 +41,14 @@ func (c *conv) renderPendingNote(note string) string {
 		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))
 	}
 	bundle = insertBeforeRestoreClose(bundle, c.r.CollectionRestoreState(rec.ReplyID))
+	if c.installedWhiteboardGuidance {
+		bundle = wscompact.OmitWhiteboardQuickCard(bundle)
+	}
+	if strings.Contains(bundle, "### agenda:") && strings.Contains(tail, "<dialog>") {
+		bundle = insertBeforeRestoreClose(bundle, "Agenda is carried state; the appended dialog contains newer activity.")
+	}
 	if strings.TrimSpace(tail) != "" {
 		bundle = strings.TrimSpace(bundle) + "\n\n" + strings.TrimSpace(tail)
 	}
-	return bundle
+	return new(wscompact.MailProjection).Project(bundle)
 }

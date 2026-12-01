@@ -147,6 +147,10 @@ type DaemonOptions struct {
 	// calls with bounded warm rotation (companion_director.go); nil leaves the
 	// agent director inert, and rules mode is unaffected.
 	CompanionPool CompanionEphemeralRunner
+	// EphemeralCalls exposes the daemon's in-memory EphemeralPool call log for
+	// the local-only audit routes and rail event (ephemeral_calls.go); nil
+	// hides the surface and returns 404 on its routes.
+	EphemeralCalls EphemeralCallLogSource
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
 	// agent card whose Record.Parent stays unset; nil defaults to false.
 	CardBound func(replyID string) bool
@@ -598,7 +602,10 @@ type Daemon struct {
 	support http.Handler
 	// holders is the session holder manager, nil without the routes
 	// (holders.go).
-	holders          HolderHost
+	holders HolderHost
+	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
+	// not wired (ephemeral_calls.go).
+	ephemeralCalls EphemeralCallLogSource
 	fullStopMu       sync.Mutex
 	fullStopAccepted bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring

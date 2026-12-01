@@ -25,7 +25,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/ws-view.css assets/ws-view.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -108,6 +108,7 @@ type pageAssets struct {
 	// stylesheet plus frameCSS, and docFrame, each under a name that carries
 	// a hash of its bytes.
 	frameCSSFile, frameJSFile frameFile
+	viewCSSFile, viewJSFile   frameFile
 	frameI18nFiles            map[string]frameFile
 	// viewer is the image viewer, a self-contained script.
 	viewer      string
@@ -242,6 +243,10 @@ func buildAssets(read func(name string) ([]byte, error)) (*pageAssets, error) {
 	}
 	a.frameCSSFile = newFrameFile("css", string(a.css)+"\n"+frameCSS)
 	a.frameJSFile = newFrameFile("js", a.docFrame)
+	a.viewCSSFile = newFrameFile("css", get("ws-view.css"))
+	a.viewJSFile = newFrameFile("js", get("ws-view.js"))
+	a.viewCSSFile.name = strings.Replace(a.viewCSSFile.name, "wb-frame-", "wb-ws-view-", 1)
+	a.viewJSFile.name = strings.Replace(a.viewJSFile.name, "wb-frame-", "wb-ws-view-", 1)
 	a.frameI18nFiles = map[string]frameFile{}
 	for _, lang := range wsi18n.Languages() {
 		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
@@ -507,7 +512,8 @@ type pageData struct {
 
 	// Mermaid records blocks outside body frames so the hosting page can
 	// load Mermaid for those regions. Each body frame loads its own assets.
-	Mermaid bool
+	Mermaid              bool
+	hasView, viewMermaid bool
 	// noMermaid renders a mermaid fence as a plain code block (RenderText
 	// without TextTargets.Mermaid).
 	noMermaid bool
@@ -690,6 +696,10 @@ func FrameAsset(name string) (data []byte, contentType string, ok bool) {
 	switch name {
 	case a.frameCSSFile.name:
 		return a.frameCSSFile.data, "text/css; charset=utf-8", true
+	case a.viewCSSFile.name:
+		return a.viewCSSFile.data, "text/css; charset=utf-8", true
+	case a.viewJSFile.name:
+		return a.viewJSFile.data, "text/javascript; charset=utf-8", true
 	case a.frameJSFile.name:
 		return a.frameJSFile.data, "text/javascript; charset=utf-8", true
 	}
@@ -747,6 +757,9 @@ func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mer
 	}
 	var doc strings.Builder
 	doc.WriteString(frameDocStart + `<head><meta charset="utf-8"><meta name="wb-doc-key" content="` + template.HTMLEscapeString(key) + `"><base target="_blank"><link rel="stylesheet" href="` + a.frameCSSFile.name + `">`)
+	if entry != "" && p.hasView {
+		doc.WriteString(`<link rel="stylesheet" href="` + a.viewCSSFile.name + `">`)
+	}
 	if entry == "" && bodyAt != "" {
 		doc.WriteString(`<meta name="wb-body-at" data-body-at="` + template.HTMLEscapeString(bodyAt) + `">`)
 	}
@@ -759,8 +772,11 @@ func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mer
 		lang = wsi18n.Default
 	}
 	doc.WriteString(`</div><script src="` + a.frameI18nFiles[lang].name + `"></script><script src="` + a.frameJSFile.name + `"></script>`)
-	if mermaid {
-		doc.WriteString(`<script src="` + template.HTMLEscapeString(p.MermaidFile()) + `"></script><script>wbDocMermaid(function () {` + string(a.mermaidInit) + `});</script>`)
+	if mermaid || entry != "" && p.viewMermaid {
+		doc.WriteString(`<script src="` + template.HTMLEscapeString(p.MermaidFile()) + `"></script><script>` + string(a.mermaidInit) + `</script>`)
+	}
+	if entry != "" && p.hasView {
+		doc.WriteString(`<script src="` + a.viewJSFile.name + `"></script>`)
 	}
 	doc.WriteString(`</body></html>`)
 	relay := ""

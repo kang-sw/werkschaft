@@ -161,7 +161,7 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 	for _, entry := range configRegistry {
 		add(entry)
 	}
-	for _, key := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, gitMergeSizeKeys...), werkWebSearchKeys...), workerSupervisorKeys...) {
+	for _, key := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, append(gitMergeSizeKeys, reviewWatermarkKeys...)...), werkWebSearchKeys...), workerSupervisorKeys...) {
 		add(key.entry())
 	}
 	// The pool is visible in config.show and resolved by worktree tools.

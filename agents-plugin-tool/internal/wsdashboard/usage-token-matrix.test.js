@@ -540,3 +540,36 @@ test('telemetry local controls reuse keyed rows with bounded DOM and layout work
   assert.equal(env.rafQueue.length, 0);
   console.log('Telemetry DOM costs: sort creates 0, zero filter removes 1 row, expansion creates/moves 0; forced layouts 0; idle frames 0');
 });
+
+test('telemetry retains one share meter across repeated range switches', async () => {
+  for (const single of [true, false]) {
+    const payload = tokenFixture(now);
+    if (single) {
+      for (const id of roster.slice(1)) delete payload.harnesses[id];
+    }
+    const env = makeEnv({ now });
+    const pop = await open(env, [], payload);
+    modeButton(pop, 'telemetry').emit('click');
+    const rows = nodes(pop.el, '.up-tv-d-row');
+    const meters = rows.map(row => row.querySelector('.up-tv-d-share'));
+    const fills = meters.map(meter => meter.children[0]);
+    const colors = ['var(--k-claude)', 'var(--k-codex)', 'var(--k-agyg)', 'var(--m1)', 'var(--m4)'];
+    const before = { ...env.ops };
+    for (const range of ['3h', '24h', '7d', '35d', '3h']) {
+      nodes(pop.el, '.up-tv-control').find(button => button.getAttribute('data-range') === range).emit('click');
+      const grand = Object.values(payload.harnesses).reduce((sum, h) => sum + total(h.rolling[range].totals), 0);
+      rows.forEach((row, index) => {
+        const id = row.getAttribute('data-harness');
+        const share = payload.harnesses[id] ? total(payload.harnesses[id].rolling[range].totals) / grand * 100 : 0;
+        assert.equal(nodes(row, '.up-tv-d-share').length, 1, id + '/' + range);
+        assert.equal(row.querySelector('.up-tv-d-share'), meters[index]);
+        assert.equal(meters[index].children[0], fills[index]);
+        assert.equal(fills[index].style.width, share + '%');
+        assert.equal(fills[index].style.background, colors[roster.indexOf(id)]);
+        assert.equal(meters[index].parentNode.textContent, share.toFixed(1) + '%');
+      });
+    }
+    assert.equal(env.ops.created, before.created, 'range changes create no elements');
+    assert.equal(env.ops.layouts, before.layouts, 'range changes read no layout');
+  }
+});

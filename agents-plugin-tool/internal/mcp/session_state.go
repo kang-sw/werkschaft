@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -692,12 +691,17 @@ func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write 
 		return err
 	}
 	if legacy {
-		return s.migrateRecord(d, sessionKey, &record)
+		if err := s.migrateRecord(d, sessionKey, &record); err != nil {
+			return err
+		}
+		s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
+		return nil
 	}
 	if err := s.writeParts(d, sessionKey, &record, write&^partWhiteboard); err != nil {
 		return err
 	}
 	removeLegacyRecord(d, sessionKey)
+	s.cacheCompactionSummary(d, sessionKey, record, read|write, write)
 	return nil
 }
 
@@ -724,6 +728,7 @@ func (s *sessionStore) readStateWithError(sessionKey string, parts recordPart) (
 		return sessionRecord{}, err
 	}
 	s.touch(d, sessionKey)
+	s.cacheCompactionSummary(d, sessionKey, record, parts, 0)
 	return record, nil
 }
 
@@ -1155,7 +1160,7 @@ func (s *Server) handleEnter(id json.RawMessage, tool, mode string, args map[str
 	}
 	text := fmt.Sprintf("entered %s mode; todo list replaced (%d items)\n%s\n", mode, len(todos), renderTodos(todos, false))
 	if record, ok := s.sessions.readState(sessionKey, partKey); ok && !s.rootIsPlain(record.Root) {
-		if reviewNudge := wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), record.Root); reviewNudge != "" {
+		if reviewNudge := s.reviewWatermarkNudge(record.Root, sessionKey); reviewNudge != "" {
 			text += "review-watermark: " + reviewNudge + "\n"
 		}
 	}
@@ -1221,7 +1226,7 @@ func (s *Server) handleEnterImplement(id json.RawMessage, args map[string]any) r
 	}
 	raw := result.Raw
 	if s.reviewNudgeWanted(sessionKey) && !s.rootIsPlain(record.Root) {
-		if reviewNudge := wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), record.Root); reviewNudge != "" {
+		if reviewNudge := s.reviewWatermarkNudge(record.Root, sessionKey); reviewNudge != "" {
 			raw += "review-watermark: " + reviewNudge + "\n"
 		}
 	}

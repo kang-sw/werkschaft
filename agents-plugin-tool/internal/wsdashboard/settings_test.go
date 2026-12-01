@@ -105,7 +105,7 @@ func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
 
 // Every selector of both tier routing stylesheets stays under .tr-card (or the
 // drag-state body class) so the editor cannot restyle the settings page, and
-// the inspector docks at 1000px with a bottom sheet below it.
+// every inspector floats without reserving graph space at any viewport width.
 func TestTierRoutingStylesAreScoped(t *testing.T) {
 	for _, name := range []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css"} {
 		for _, selector := range ruleSelectors(mustAsset(t, name)) {
@@ -115,10 +115,19 @@ func TestTierRoutingStylesAreScoped(t *testing.T) {
 		}
 	}
 	css := mustAsset(t, "dashboard-settings-tiers.css")
-	for _, want := range []string{"@media (min-width: 1000px)", "@media (max-width: 999px)", "prefers-reduced-motion"} {
+	for _, want := range []string{"position: fixed; z-index: 3500;", "overflow-y: auto;", "width: min(360px, calc(100vw - 16px));", "background: var(--wb-card); border-radius: 10px;", "var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line)", "prefers-reduced-motion"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard-settings-tiers.css lacks %q", want)
 		}
+	}
+	for _, forbid := range []string{".has-insp", "290px", "min(40vh, 330px)"} {
+		if strings.Contains(css, forbid) {
+			t.Errorf("floating inspectors must not reserve graph space: %q", forbid)
+		}
+	}
+	graphCSS := mustAsset(t, "dashboard-settings-tiers-graph.css")
+	if !strings.Contains(graphCSS, ".tr-card .stage-wrap { display: grid; grid-template-columns: minmax(0, 1fr);") {
+		t.Error("Tier Routing graph must always use a single full-width column")
 	}
 }
 

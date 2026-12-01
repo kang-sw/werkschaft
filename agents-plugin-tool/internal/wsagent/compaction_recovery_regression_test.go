@@ -312,3 +312,50 @@ func TestCompactionNativeRecoveryCompanionCrashNotification(t *testing.T) {
 		}
 	}
 }
+
+func TestPooledSummaryNativeRecoveryBoundary(t *testing.T) {
+	for _, kind := range []string{"timeout", "no-shrink"} {
+		t.Run(kind, func(t *testing.T) {
+			h := compactionHarness(t)
+			pool := newControlledSummaryPool()
+			installPooledSummary(t, h.runner, pool)
+			id, holder := h.runLead("retain the original task")
+			c := h.runner.conv(id)
+			forceNativeRecoveryCompact(t, h, id, holder)
+			select {
+			case <-pool.called:
+				t.Fatal("summary before actual rotation")
+			default:
+			}
+			if kind == "timeout" {
+				c.do(func() { c.compactTimedOut() })
+			} else {
+				h.holders.out(holder, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":250000}}`, resultLine())
+				eventually(t, "native continuation", func() bool {
+					return strings.Contains(strings.Join(h.userInputs(holder), "\n"), "Continue the work that was pending.")
+				})
+				c.do(func() { c.handle(hardUsage(240_000, 320_000)) })
+				bt := newBatchTracker("pooled-no-shrink")
+				toolBoundary(c, &bt, "rotate", 20)
+				c.do(func() { c.summaryReason = wslive.TurnAborted; c.endTurn("", false); c.summaryReason = "" })
+			}
+			awaitSummaryRequest(t, pool)
+			c.do(func() {
+				if c.summaryPending == nil || !c.compactHoldsReport() {
+					t.Error("missing pending summary hold")
+				}
+			})
+			close(pool.release)
+			next := awaitRecoveryContinuation(t, h, id, holder)
+			payload := strings.Join(h.userInputs(next), "\n")
+			if !strings.Contains(payload, "pooled unique checkpoint") {
+				t.Fatal(payload)
+			}
+			select {
+			case <-pool.called:
+				t.Fatal("multiple summaries for one rotation")
+			default:
+			}
+		})
+	}
+}

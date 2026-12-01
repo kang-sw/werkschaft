@@ -36,6 +36,9 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemTicketAssigneeAware:                  "off",
 		wsconfig.ItemWorktreeNudgeStaleDays:               worktreeNudgeStaleDaysKey.Default,
 		wsconfig.ItemWorktreeNudgePreservedGB:             worktreeNudgePreservedGBKey.Default,
+		wsconfig.ItemReviewWatermarkMode:                  reviewWatermarkModeKey.Default,
+		wsconfig.ItemReviewWatermarkMerges:                reviewWatermarkMergesKey.Default,
+		wsconfig.ItemReviewWatermarkLines:                 reviewWatermarkLinesKey.Default,
 		wsconfig.ItemGitMergeSizeSoftBytes:                gitMergeSizeSoftBytesKey.Default,
 		wsconfig.ItemGitMergeSizeHardBytes:                gitMergeSizeHardBytesKey.Default,
 		wsconfig.ItemGitMergeSizeSoftLines:                gitMergeSizeSoftLinesKey.Default,
@@ -773,11 +776,15 @@ func buildTuningCatalog(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey,
 			Current:        currentWorkflowPreference(resolver, sessionKey, entry.Key),
 		})
 	}
-	for _, k := range gitMergeSizeKeys {
+	for _, k := range append(gitMergeSizeKeys, reviewWatermarkKeys...) {
+		kind := "git_merge_size"
+		if strings.HasPrefix(k.Key, "review.") {
+			kind = "review_watermark"
+		}
 		entry := k.entry()
 		appendKnob(entry, tuningKnob{
 			ID:          entry.Key,
-			Kind:        "git_merge_size",
+			Kind:        kind,
 			Description: k.Description + " Value: " + k.domain() + "; builtin " + strconv.Quote(k.Default) + ".",
 			Writer:      tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
 			Reset: &tuningWriter{
@@ -852,6 +859,7 @@ func tuneAgentsTier(opts wsconfig.Options, value any, harness string, scope wsco
 	if err != nil {
 		return agentsTierTuneResult{}, err
 	}
+	notifyCompactionTune("agents.tier")
 	fields := value.(map[string]any)
 	tier, _ := fields["tier"].(string)
 	global := scope == wsconfig.ScopeGlobal

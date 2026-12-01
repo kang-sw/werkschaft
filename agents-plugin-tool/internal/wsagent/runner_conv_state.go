@@ -501,6 +501,9 @@ func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
 }
 
 func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
+	if !quiet && ev.Kind == wslive.KindTurnStart {
+		c.summaryTurnEpoch++
+	}
 	if c.stageAgyNativeReplay(ev, quiet) {
 		return
 	}
