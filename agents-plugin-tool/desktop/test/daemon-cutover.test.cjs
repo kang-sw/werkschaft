@@ -29,7 +29,7 @@ test('pre-update drain compares live full version and preserves newer daemons', 
   for (const [running, offer, drains] of [
     ['0.56.0', '0.55.0', false], ['0.55.0', '0.55.0-dev', false],
     ['0.55.0-rc.10', '0.55.0-rc.2', false], ['0.55.0-rc.2', '0.55.0', true],
-    ['0.54.2', '0.55.0', true], ['0.55.0+x', '0.55.0+y', true], ['unknown', '0.55.0', false],
+    ['0.54.2', '0.55.0', true], ['0.55.0+x', '0.55.0+y', true], ['unknown', '0.55.0', true],
   ]) {
     const calls = [];
     const updater = new ShellUpdater({ paths: {}, shellVersion: '0.55.0',

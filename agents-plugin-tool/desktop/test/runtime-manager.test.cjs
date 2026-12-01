@@ -234,13 +234,14 @@ test('an apply whose daemon still reports the old prerelease is quarantined', as
   const runtime = s.stage('0.55.1-canary.2');
   s.offer(runtime, 'present');
   await s.manager.checkForUpdate();
-  const start = s.world.onStart;
-  s.world.onStart = (ctx) => (ctx.args.includes('--replace')
-    ? s.world.startPackage(ctx, { healthVersion: '0.55.1-canary.1' }) : start(ctx));
+  // The faulty runtime reports the old version on every launch, including
+  // the bounded retry whose intent is now a normal connection.
+  s.world.onStart = ctx => s.world.startPackage(ctx, { healthVersion: '0.55.1-canary.1' });
   const answer = await s.manager.applyPending();
   assert.equal(answer.ok, false);
   assert.match(answer.error, /reports version 0\.55\.1-canary\.1/);
   assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
+  assert.equal(s.world.starts.at(-1).args.includes('--replace'), false);
 });
 
 test('canary channel and the development override', async (t) => {

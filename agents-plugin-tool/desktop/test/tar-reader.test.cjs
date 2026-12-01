@@ -17,6 +17,37 @@ function tmp(t) {
 
 const extract = (bytes, root) => extractTarGz(bytes, root, { topLevel: 'Werkschaft.app' });
 
+test('link graph rejects chained escapes and cycles, including forward references, without disk reads', async () => {
+  async function graph(entries) {
+    let reads = 0;
+    const extractor = new SafeExtractor(path.resolve('extract-root'), 'Werkschaft.app', { promises: {
+      lstat: async () => { reads++; throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+      mkdir: async () => {}, symlink: async () => {}, chmod: async () => {},
+    } });
+    for (const [name, linkname] of entries) {
+      await extractor.entry({ name: 'Werkschaft.app/' + name, type: '2', linkname });
+    }
+    const before = reads;
+    try { await extractor.finish(); } finally { assert.equal(reads, before, 'graph validation adds zero disk reads'); }
+  }
+  const escape = [['up', '.'], ['escape', 'up/up/../..']];
+  for (const entries of [escape, [...escape].reverse()]) {
+    await assert.rejects(graph(entries), /escapes the bundle/);
+  }
+  // Each target is textually contained: dir/up/../.. normalizes to the bundle,
+  // but up resolves to the bundle before the two parent traversals.
+  const intermediate = [['dir/up', '..'], ['escape', 'dir/up/../..']];
+  for (const entries of [intermediate, [...intermediate].reverse()]) {
+    await assert.rejects(graph(entries), /escapes the bundle/);
+  }
+  if (['darwin', 'win32'].includes(process.platform)) {
+    await assert.rejects(graph([['dir/up', '..'], ['escape', 'DIR/UP/../..']]), /escapes the bundle/);
+  }
+  await assert.rejects(graph([['a', 'b'], ['b', 'a']]), /cycle/);
+  await graph([['Lib', 'Versions/Current/Lib'], ['Versions/Current', 'A']]);
+  await graph([['dir/up', '..'], ['ok', 'dir/up/Contents/../Resources']]);
+});
+
 test('extracts a bundle layout with modes and in-bundle symlinks', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
   const root = tmp(t);
   const result = await extract(targz(appEntries()), root);

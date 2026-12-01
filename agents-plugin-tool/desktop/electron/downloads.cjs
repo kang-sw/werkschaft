@@ -77,7 +77,11 @@ function sanitize(name) {
   if (!cleaned) return null;
   if (isReservedDevice(cleaned.split('.')[0])) cleaned = '_' + cleaned;
   const [stem, ext] = splitExtension(cleaned);
-  return clip(stem, ext, NAME_MAX);
+  cleaned = clip(stem, ext, NAME_MAX).replace(/[. ]+$/u, '');
+  if (!cleaned) return null;
+  // Truncation can uncover a reserved device name as well as trailing dots.
+  if (isReservedDevice(cleaned.split('.')[0])) cleaned = '_' + cleaned;
+  return cleaned;
 }
 
 // Byte-wise percent decoding; a malformed escape stays as typed.

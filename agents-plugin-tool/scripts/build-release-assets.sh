@@ -4,15 +4,7 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 tool_dir=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
 
-version=${1:-}
-if [ -z "$version" ]; then
-  if git -C "$tool_dir" describe --tags --exact-match >/dev/null 2>&1; then
-    version=$(git -C "$tool_dir" describe --tags --exact-match)
-  else
-    version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugin_version"] + "-dev")' "$tool_dir/../agents-plugin-wsflow/runtime.json")
-  fi
-fi
-version=${version#v}
+version=$(node "$script_dir/resolve-release-version.cjs" "${1:-}")
 source_commit=$(git -C "$tool_dir" rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')
 ldflags="-s -w -X main.version=$version -X main.sourceCommit=$source_commit"
 

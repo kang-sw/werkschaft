@@ -19,6 +19,7 @@ def copy_fixture(fixture: Path) -> None:
         ".github/workflows/ws-mcp-release.yml",
         "agents-plugin-tool/cmd/ws-mcp/main.go",
         "agents-plugin-tool/scripts/build-release-assets.sh",
+        "agents-plugin-tool/scripts/resolve-release-version.cjs",
     ]
     for package in ("agents-plugin-wsflow",):
         paths.extend(f"{package}/{path}" for path in (
@@ -59,7 +60,7 @@ class BumpVersionTest(unittest.TestCase):
             self.assertEqual(selected.stdout.strip(), "9.8.7-dev")
             workflow = (fixture / ".github/workflows/ws-mcp-release.yml").read_text()
             self.assertIn('scripts/build-release-assets.sh "$DISPATCH_VERSION"', workflow)
-            self.assertIn("(Get-Content ../agents-plugin-wsflow/runtime.json -Raw | ConvertFrom-Json).plugin_version + \"-dev\"", workflow)
+            self.assertIn('node scripts/resolve-release-version.cjs "$versionInput"', workflow)
             for package in ("agents-plugin-wsflow",):
                 for manifest in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):
                     self.assertEqual(json.loads((fixture / package / manifest).read_text())["version"], "9.8.7")

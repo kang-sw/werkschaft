@@ -39,7 +39,7 @@ function plan({ platform = process.platform, arch = process.arch, out, debug = f
   const triple = TRIPLES[key];
   if (!triple) throw new Error(`unsupported platform ${key}`);
   const profile = debug ? 'debug' : 'release';
-  const args = ['build', '--target', triple];
+  const args = ['build', '--locked', '--target', triple];
   if (!debug) args.push('--release');
   const outDir = out ? path.resolve(out) : path.join(CRATE_DIR, 'dist', key);
   return {

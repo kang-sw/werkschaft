@@ -199,13 +199,14 @@ jobs:
           WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
           $ErrorActionPreference = "Stop"
-          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:DISPATCH_VERSION)) {
-            $buildVersion = $env:DISPATCH_VERSION.Trim() -replace '^v', ''
+          $versionInput = ""
+          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+            $versionInput = $env:DISPATCH_VERSION
           } elseif ($env:GITHUB_REF -like "refs/tags/*") {
-            $buildVersion = $env:GITHUB_REF_NAME -replace '^v', ''
-          } else {
-            $buildVersion = (Get-Content ../agents-plugin-wsflow/runtime.json -Raw | ConvertFrom-Json).plugin_version + "-dev"
+            $versionInput = $env:GITHUB_REF_NAME
           }
+          $buildVersion = node scripts/resolve-release-version.cjs "$versionInput"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($buildVersion -notmatch '^[0-9A-Za-z._+-]+$') {
             throw "Invalid build version: $buildVersion"
           }

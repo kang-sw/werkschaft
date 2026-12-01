@@ -24,6 +24,7 @@
   //   opts.dismiss   label of a corner close button (its aria-label)
   //   opts.onDismiss runs after that close button closes the toast (not on
   //                  any other close)
+  //   opts.onClose   runs once on any close, before onDismiss or an action
   if (window.WsToast) return;
   var doc = document, MAX = 3, DURATION = { info: 4000, warn: 6000, notice: 8000, summary: 8000 };
   var box = null, live = []; // live: the shown toasts' close functions, oldest first
@@ -81,6 +82,7 @@
       clearTimeout(timer);
       live.splice(live.indexOf(close), 1);
       if (el.parentNode) el.parentNode.removeChild(el);
+      if (typeof opts.onClose === "function") opts.onClose();
     }
     function run() {
       if (opts.sticky) return;
