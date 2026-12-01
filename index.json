@@ -532,21 +532,15 @@
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
     },
-    "261201-feat-ws-unified-wref-syntax": {
-      "registered_at": "2026-12-01T03:31:59Z",
+    "261201-feat-ws-whiteboard-view-dsl": {
+      "registered_at": "2026-12-01T06:08:44Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T06:12:31Z",
-        "impl": {
-          "branch": "impl/develop/feast-dingo-dry"
-        }
+        "phase": "active",
+        "touched_at": "2026-12-01T07:23:53Z"
       }
-    },
-    "261201-feat-ws-whiteboard-view-dsl": {
-      "registered_at": "2026-12-01T06:08:44Z"
     }
   }
 }
