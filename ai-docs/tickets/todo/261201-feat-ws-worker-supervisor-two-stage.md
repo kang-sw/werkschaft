@@ -22,17 +22,6 @@ This ticket splits the actionable Layer 1 design out of
 two-stage `small -> medium` funnel validated against the 2026-11-30 blind
 benchmark (`261130-research-codex-worker-supervisor-vaccine` lines 79–124).
 
-## Open Decision Queue
-Last ID: 28
-
-- (27) [open] [policy] Trigger cadence and Stage-2 escalation timing:
-  - Option a (recommended): 5-minute in-memory Go check loop (zero LLM cost) + per-session `>10m` turn elapsed gate and `15m` per-session cooldown + immediate `medium` escalation on `WATCH` (same max 1 LLM check per 15m per session, eliminates 24m worst-case tick skew).
-  - Option b: 15-minute fixed global timer + `>10m` turn elapsed gate + immediate `medium` escalation on `WATCH`.
-  - Option c: 15-minute fixed global timer + `>10m` turn elapsed gate + next-tick (15m later) `medium` escalation on `WATCH`.
-- (28) [open] [policy] Vaccine feedback loop disposition:
-  - Option a (recommended): drop daemon-side automatic steer-success detection and reflection nudges (systemic success detection is ambiguous and risks noisy false retrospectives); instead append a static 1-line hint at the bottom of each `INTERVENE` alert mail reminding the lead to record recurring briefing lessons via `ws/agenda.set` at its own discretion.
-  - Option b: explore an alternative automated/semi-automated vaccine mechanism before `ready/` promotion.
-
 ## Decisions
 
 - **Lead-routed alerts only (`(1848)=b`).** The supervisor **never** interrupts
@@ -95,16 +84,56 @@ Last ID: 28
     evidence (`261130-research-codex-worker-supervisor-vaccine` lines 108–132)
     where `claude.medium` produced 0 false positives on healthy Runs B & C and
     exact `INTERVENE @ [02:56]` on Run D.
-  - **Execution & delivery reuse:** both stages run via `wsagent.EphemeralPool.Execute`
-    (`wsagent/ephemeral_pool.go:381`, wired at `cmd/ws-mcp/dashboard.go:212`)
-    using `PureOneShot` and `ResponseSchema` JSON validation (`wsagent/ephemeral_pool.go:486-492`).
-    Alerts are delivered to the parent lead through `wsinbox.Send`
-    (`wsinbox/inbox_store.go:203`, mirroring `wsagent/exec_seams.go:419` and
-    `wsagent/runner_operations.go:213`) / `conv.mailChanged` (`wsagent/runner_conv_input.go:23-62`,
-    `mcp/lead_mail.go:25,175`) and `inboxChanged` (`wsagent/runner_conv_input.go:239-254`).
   - **Per-turn alert guardrails:** enforce a per-session alert cooldown (default
     `15m`) and a per-turn alert cap (default `3` alerts), tracked in loop-owned
     in-memory `conv` fields (`wsagent/runner_conv.go`).
+
+- **Trigger cadence & Stage-2 escalation timing (`(67)=a`, formerly `(27)`).**
+  *(ID renumbering note: original queue IDs `(27)` and `(28)` collided with the
+  lead session's whiteboard and were renumbered `(27) -> (67)`, `(28) -> (68)`;
+  session highest ID >= 72.)*
+  - Use a 5-minute pure clock-check loop in RAM (zero behavioral heuristics,
+    zero LLM cost, zero disk I/O — compares only `turnElapsed > 10m` and
+    `sinceLastCheck >= 15m` per session) plus **immediate** Stage-2 (`medium`)
+    escalation on `WATCH`.
+  - Explicitly apply **no** file-change or tool-pattern heuristics to gate
+    Stage 1 so high-churn meaningless edit loops are still inspected by the LLM.
+  - *Rejected:* 15-minute fixed global timer (Option b — suffers up to 24m
+    worst-case phase skew on initial check) and next-tick 15m delayed Stage-2
+    escalation (Option c — adds 15m extra latency after `WATCH`).
+
+- **Vaccine feedback loop disposition (`(68)=a`, formerly `(28)`).**
+  - Drop daemon-side automatic steer-success detection and reflection nudges.
+    Instead, append a static 1-line hint at the bottom of each `INTERVENE`
+    alert mail reminding the parent lead to record recurring briefing lessons
+    via `ws/agenda.set` at its own discretion.
+  - *Rejected:* automated or semi-automated daemon steer-success detection /
+    reflection nudges before `ready/` promotion (Option b — ambiguous systemic
+    success signal and false-retrospective noise risk).
+
+- **State-machine invariant (`0 WATCH` reset, owner-confirmed).** Any `OK`
+  verdict — whether from Stage 1 (`small`) or Stage 2 (`medium`) — immediately
+  resets the worker turn's watch state back to `0 WATCH` so the next scheduled
+  check always restarts from cheap Stage 1 (`small`), with zero sticky `medium`
+  polling.
+  - *Rejected:* sticky Stage-2 (`medium`) polling or retaining `WATCH` state
+    across `OK` verdicts.
+
+- **Execution-isolation invariant (non-child `EphemeralPool.Execute`, owner-confirmed).**
+  Both Stage 1 and Stage 2 run strictly via daemon-internal
+  `wsagent.EphemeralPool.Execute` (`wsagent/ephemeral_pool.go:381`, wired at
+  `cmd/ws-mcp/dashboard.go:212`) using `PureOneShot` and `ResponseSchema` JSON
+  validation (`wsagent/ephemeral_pool.go:486-492`) and are **NEVER** registered
+  as child agents of the lead (`ws/agent.spawn` / `agent.list`). Consequently,
+  `OK` verdicts emit zero turn-done notifications, zero mail, and zero steers to
+  the parent lead; only Stage 2 `INTERVENE` explicitly delivers one concise
+  alert to the parent lead through `wsinbox.Send` (`wsinbox/inbox_store.go:203`,
+  mirroring `wsagent/exec_seams.go:419` and `wsagent/runner_operations.go:213`) /
+  `conv.mailChanged` (`wsagent/runner_conv_input.go:23-62`, `mcp/lead_mail.go:25,175`)
+  and `inboxChanged` (`wsagent/runner_conv_input.go:239-254`).
+  - *Rejected:* spawning supervisor checks as child agents (`ws/agent.spawn`),
+    which would surface supervisor invocations in `agent.list` and emit noisy
+    child turn-done wakes to the parent lead.
 
 - **Layer 1 scope boundary.** This ticket covers **Layer 1** (single worker turn
   over-verification and polling/compaction/stall loops) only. **Layer 2**
@@ -127,9 +156,9 @@ Last ID: 28
     name not in its packaged `TierRoles` as a `TierNodeUser`
     (`wsconfig/tier_routing.go:331-334`), keeping the graph parseable and valid
     when slug/acyclic rules hold.
-  - All supervisor runtime state (timers, cooldown, alert count) is in-memory
-    on `conv`; zero new `metadata.sqlite` tables, zero `/mcp` hello changes,
-    and zero wire-protocol changes.
+  - All supervisor runtime state (timers, cooldown, `WATCH` reset state, alert
+    count) is in-memory on `conv`; zero new `metadata.sqlite` tables, zero `/mcp`
+    hello changes, and zero wire-protocol changes.
   - Dashboard settings manifests (`agents-plugin/config-manifest.json`,
     `agents-plugin-wsflow/config-manifest.json`) are packaged per daemon binary
     (`ai-docs/manuals/config-settings-ui.md:14-17`) and do not reject older
@@ -172,27 +201,48 @@ escalation pipeline inside `internal/wsagent`:
    (tool/command preview, duration, failure status), latest mail one-liner, and
    one bounded `git diff --stat` on `conv.canonCwd` / `conv.canonRoot`. Zero
    disk log reads.
-2. **Timer & per-turn guardrails:** loop-owned in-memory cadence check and
-   per-session elapsed/cooldown (`15m` default) + per-turn alert cap (`3`
-   default) on `conv` (`runner_conv.go`), cleanly stopped on turn end / loop exit.
-   Final cadence/timing parameters follow settled `(27)` and `(28)`.
+2. **5-minute pure clock-check loop & per-turn guardrails (`(67)=a`, `0 WATCH` reset):**
+   - Run a 5-minute pure clock-check loop in RAM (zero behavioral/file-change/tool-pattern
+     heuristics, zero LLM cost, zero disk I/O) comparing only `turnElapsed > 10m`
+     and `sinceLastCheck >= 15m` per active opted-in worker turn, plus per-turn
+     alert cooldown (`15m` default) and per-turn alert cap (`3` default) in
+     loop-owned `conv` fields (`runner_conv.go`), cleanly stopped on turn end /
+     loop exit.
+   - Maintain watch state per turn so any `OK` verdict — whether from Stage 1
+     (`small`) or Stage 2 (`medium`) — immediately resets watch state to `0 WATCH`,
+     guaranteeing the next scheduled check always starts from Stage 1 (`small`)
+     with zero sticky `medium` polling.
 3. **Runtime `agy.*` ToS guard:** reject any resolved Stage 1 or Stage 2 target
    whose runtime harness (`TierRuntimeHarness`) is `"agy"` before calling
    `EphemeralPool.Execute`.
-4. **Two-stage `EphemeralPool` pipeline:**
-   - Stage 1 (`small`, default `claude.small`): `PureOneShot` with strict
-     JSON `ResponseSchema` allowing only `OK` | `WATCH` + concise reason.
-   - Stage 2 (`medium`, default `claude.medium`): called **only** on Stage 1
-     `WATCH`; `PureOneShot` with strict JSON `ResponseSchema` allowing `OK` |
-     `INTERVENE` + concise evidence summary for the parent lead.
-5. **Parent-lead alert delivery:** format a concise alert message (referencing
-   worker ID/label, elapsed time, observed loop/over-verification evidence, and
-   settled `(28)` hint) and deliver via parent-lead `wsinbox.Send` /
-   `mailChanged` (`inboxChanged`), never touching the worker's inbox or process.
-6. **Unit & fake-pool tests:** cover trigger gating, cooldown & per-turn cap,
-   Stage 1 `OK` short-circuit (zero Stage 2 calls), Stage 1 `WATCH ->` Stage 2
-   `OK` (zero parent mail), Stage 1 `WATCH ->` Stage 2 `INTERVENE` (parent mail
-   delivered, worker untouched), `agy.*` runtime refusal, and zero disk log I/O.
+4. **Non-child two-stage `EphemeralPool.Execute` pipeline:**
+   - Execute both Stage 1 and Stage 2 strictly as daemon-internal
+     `EphemeralPool.Execute` `PureOneShot` calls — **never** registered as child
+     agents of the parent lead (`ws/agent.spawn` / `agent.list`), so `OK`
+     verdicts emit zero turn-done notifications, zero mail, and zero steers.
+   - **Stage 1 (`small`, default `claude.small`):** strict JSON `ResponseSchema`
+     allowing only `OK` | `WATCH` + concise reason.
+   - **Stage 2 (`medium`, default `claude.medium`):** invoked **immediately** on
+     Stage 1 `WATCH` (no 15-minute wait); strict JSON `ResponseSchema` allowing
+     `OK` | `INTERVENE` + concise evidence summary for the parent lead.
+5. **Parent-lead alert delivery & static lesson hint (`(68)=a`):** format a
+   concise alert message (referencing worker ID/label, elapsed time, observed
+   loop/over-verification evidence, and a static 1-line footer hint reminding
+   the parent lead to record recurring briefing lessons via `ws/agenda.set` at
+   its own discretion — zero automatic steer-success detection or reflection
+   nudges) and deliver only on Stage 2 `INTERVENE` via parent-lead
+   `wsinbox.Send` / `mailChanged` (`inboxChanged`), never touching the worker's
+   inbox or process.
+6. **Unit & fake-pool tests:** cover 5m pure clock-check gating (`turnElapsed > 10m`
+   and `sinceLastCheck >= 15m` with zero file/tool-heuristic skips), cooldown &
+   per-turn alert cap, Stage 1 `OK` short-circuit (zero Stage 2 calls), immediate
+   Stage 1 `WATCH ->` Stage 2 `OK` escalation, `0 WATCH` reset after both Stage 1
+   `OK` and Stage 2 `OK` (proving the next tick restarts at Stage 1 with no
+   sticky `medium` polling), non-child isolation (proving `OK` emits zero child
+   records, zero turn-done wakes, zero mail, and zero steers), Stage 1 `WATCH ->`
+   Stage 2 `INTERVENE` (single `wsinbox.Send` parent alert carrying the static
+   `ws/agenda.set` footer hint, worker untouched), `agy.*` runtime refusal, and
+   zero disk log I/O.
 
 ### Phase 2: Opt-in Config, Tier-Routing Surface, and Settings UI Parity
 
