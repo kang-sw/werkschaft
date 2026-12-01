@@ -142,6 +142,8 @@
   // At the bottom an unchanged document stays live; a changed frame goes
   // in after the old one, pending.
   function frameGraft(g) {
+    var owner = window.WsBoardScroll, token = owner && owner.beginUpdate("graft");
+    try {
     var of = g.oc[0], mounted = of.tagName === "IFRAME";
     var same = of.getAttribute("data-doc-key") === g.nc[0].getAttribute("data-doc-key") && of.getAttribute("data-srcdoc") === g.nc[0].getAttribute("data-srcdoc");
     if (same) of.wbOut = false;
@@ -170,6 +172,7 @@
       });
     }
     if (!same && !mounted) of.parentNode.removeChild(of);
+    } finally { if (token) { owner.applyGeometryDelta("graft", { layout: true }); owner.commitUpdate(token); } }
   }
   // frameNext makes nf the pending next frame of mounted frame of.
   function frameNext(nf, of) {
@@ -196,6 +199,8 @@
   // on the page (a later swap replaced it) is left alone.
   function frameReveal(f) {
     if (!f.wbNext || !f.isConnected) return;
+    var scrollOwner = window.WsBoardScroll, update = scrollOwner && scrollOwner.beginUpdate("frame-reveal");
+    try {
     var w = window.wbHistory, kept = w && w.keep ? w.keep(f) : null;
     f.wbNext = false;
     f.classList.remove("doc-frame-next");
@@ -206,6 +211,10 @@
     if (o && o.parentNode) o.parentNode.removeChild(o);
     if (kept) kept.apply();
     postDoc(f, { wbDoc: "size" });
+    } finally {
+      if (kept && kept.end) kept.end();
+      if (update) { scrollOwner.applyGeometryDelta("frame-reveal", { layout: true }); scrollOwner.commitUpdate(update); }
+    }
   }
   function reducedMotion() { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
   // Owner captures of inner scrollers only: the current card (a history load or
@@ -233,7 +242,7 @@
     });
     if (w.own) w.own(firsts.map(function (f) { return f.s; }));
     firsts.forEach(function (f) { handles.push(w.keep(f.n, { scroller: f.s })); });
-    return { scroller: function (n) { return resolved.get(n); }, h: { apply: function () { handles.forEach(function (h) { h.apply(); }); }, end: function () { handles.forEach(function (h) { h.end(); }); } } };
+    return { scroller: function (n) { return resolved.get(n); }, h: { apply: function () { handles.forEach(function (h) { h.apply(); }); }, end: function () { handles.forEach(function (h) { if (h.end) h.end(); }); } } };
   }
   // A reload keeps only the current card's key (dashboard-board-anchor.js).
   function boardSaveReload() {}

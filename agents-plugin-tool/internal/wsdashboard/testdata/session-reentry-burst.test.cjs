@@ -629,7 +629,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     },
     clearTimeout() {},
     setTimeout: () => 1,
-    boardKeep: () => ({ scroller: () => ({ wbScrollOwner: false }), h: { apply() {} } }),
+    boardKeep: () => ({ scroller: () => ({ wbScrollOwner: false }), h: { apply() {}, end() {} } }),
     postTheme() {},
     boardBoxes: () => [{}],
     q: () => topicCards,

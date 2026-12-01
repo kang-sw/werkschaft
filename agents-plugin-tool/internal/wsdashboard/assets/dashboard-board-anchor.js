@@ -1,4 +1,125 @@
   // Main Board card anchor: card order cache, selection, settlement, init.
+  // Reading references are scoped to mounted cards. Every fallback owns its
+  // captured offset; evicted cards have no invented Designated-Y coordinates.
+  function boardReadingEligible(n, col, card) {
+    if (!n || n.isConnected === false || n.hidden || !col.contains(n)) return false;
+    for (var p = n; p && p !== col; p = p.parentElement) {
+      if (p.hidden || (p.hasAttribute && (p.hasAttribute("data-state-filtered") ||
+          p.hasAttribute("data-max") || p.hasAttribute("data-wb-offwindow") || p.hasAttribute("inert")))) return false;
+      if (p !== n && p.tagName === "DETAILS" && !p.open && !(n.closest && n.closest("summary") && p.contains(n.closest("summary")))) return false;
+      if (typeof getComputedStyle === "function") {
+        var cs = getComputedStyle(p);
+        if (cs.display === "none" || cs.visibility === "hidden") return false;
+        if (card && p !== card && /^(sticky|fixed|absolute)$/.test(cs.position)) return false;
+      }
+    }
+    return !n.getClientRects || n.getClientRects().length > 0;
+  }
+  function boardReadingCapture(col, top, preferred, offset) {
+    if (!col || typeof anchorCards !== "function") return null;
+    var list = anchorCards(), cr = col.getBoundingClientRect();
+    var line = cr.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(col);
+    var candidates = [], first = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeWinStart) : 0;
+    var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : Math.min(list.length - 1, first + 16);
+    var pick = null, distance = Infinity;
+    for (var i = first; i <= last; i++) {
+      var card = list[i];
+      if (!boardReadingEligible(card, col)) continue;
+      var r = card.getBoundingClientRect();
+      if (!(r.height > 0)) continue;
+      var item = { key: anchorId(card), node: card, offset: r.top, y: freePos.get(card), relative: 0 };
+      candidates.push(item);
+      var bottom = r.top + r.height;
+      var dist = bottom > line ? Math.max(0, r.top - line) : line - bottom;
+      if (dist < distance) { pick = item; distance = dist; }
+    }
+    if (preferred) {
+      for (var c = 0; c < candidates.length; c++) if (candidates[c].node.contains(preferred)) { pick = candidates[c]; break; }
+    }
+    if (!pick) return null;
+    var card = pick.node, node = preferred && card.contains(preferred) ? preferred : null;
+    if (!node && doc.elementsFromPoint) {
+      var hits = doc.elementsFromPoint(Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2)), line + 2);
+      for (var h = 0; h < hits.length; h++) if (card.contains(hits[h]) && boardReadingEligible(hits[h], col, card)) { node = hits[h]; break; }
+    }
+    if (!node && card.querySelectorAll) {
+      var nodes = card.querySelectorAll("[id], [data-entry], [data-key], [data-doc-key], p, pre, img, iframe");
+      var best = Infinity;
+      for (var j = 0; j < nodes.length; j++) {
+        var n = nodes[j];
+        if (!boardReadingEligible(n, col, card)) continue;
+        var nr = n.getBoundingClientRect();
+        if (!(nr.height > 0)) continue;
+        var nd = nr.top + nr.height > line ? Math.max(0, nr.top - line) : Infinity;
+        if (nd < best) { node = n; best = nd; }
+      }
+    }
+    node = node || card;
+    var refs = [], attrs = ["id", "data-entry", "data-key", "data-doc-key"];
+    for (var inner = node; inner && inner !== card; inner = inner.parentElement) {
+      var ir = inner.getBoundingClientRect();
+      attrs.forEach(function (attr) {
+        var value = inner.getAttribute && inner.getAttribute(attr);
+        if (value) refs.push({ attr: attr, value: value, offset: ir.top });
+      });
+      if (refs.length >= 12) break;
+    }
+    pick.inner = node;
+    pick.offset = typeof offset === "number" ? offset : node.getBoundingClientRect().top;
+    pick.cardOffset = card.getBoundingClientRect().top;
+    pick.relative = pick.offset - pick.cardOffset;
+    pick.refs = refs.slice(0, 12);
+    var at = candidates.indexOf(pick);
+    return { primary: pick, next: candidates.slice(at + 1), previous: candidates.slice(0, at).reverse(), top: top };
+  }
+  function boardReadingResolve(saved, col) {
+    if (!saved) return null;
+    anchorCards();
+    var p = saved.primary, card = anchorNode(p.key);
+    if (boardReadingEligible(card, col)) {
+      var node = p.inner;
+      if (node && card.contains(node) && boardReadingEligible(node, col, card)) {
+        return { node: node, card: card, offset: p.offset, y: freePos.has(card) ? freePos.get(card) : p.y };
+      }
+      for (var i = 0; i < p.refs.length; i++) {
+        var ref = p.refs[i], nodes = card.querySelectorAll ? card.querySelectorAll("[" + ref.attr + "]") : [];
+        for (var j = 0; j < nodes.length; j++) {
+          var found = nodes[j];
+          if (found.getAttribute(ref.attr) === ref.value && boardReadingEligible(found, col, card)) {
+            return { node: found, card: card, offset: ref.offset, y: freePos.has(card) ? freePos.get(card) : p.y };
+          }
+        }
+      }
+      return { node: card, card: card, offset: p.cardOffset, y: freePos.has(card) ? freePos.get(card) : p.y };
+    }
+    var neighbors = saved.next.concat(saved.previous);
+    for (var k = 0; k < neighbors.length; k++) {
+      var n = neighbors[k], live = anchorNode(n.key);
+      if (boardReadingEligible(live, col)) return { node: live, card: live, offset: n.offset, y: freePos.has(live) ? freePos.get(live) : n.y };
+    }
+    // Structural updates alone may walk the keyed order. Mount only the fresh
+    // target's bounded window; distant survivors carry no captured offset.
+    var list = anchorCards();
+    for (var f = 0; f < list.length; f++) {
+      var fresh = list[f];
+      if (fresh.isConnected === false || fresh.hidden || fresh.hasAttribute("data-state-filtered") || fresh.hasAttribute("data-max")) continue;
+      // Off-window is our own visibility exclusion. Probe a shell without it
+      // before choosing the fresh landing; this never hydrates its body.
+      var parked = fresh.getAttribute("data-wb-offwindow");
+      var inert = fresh.hasAttribute("inert");
+      if (parked !== null) fresh.removeAttribute("data-wb-offwindow");
+      if (inert) fresh.removeAttribute("inert");
+      var eligible;
+      try { eligible = boardReadingEligible(fresh, col); }
+      finally {
+        if (parked !== null) fresh.setAttribute("data-wb-offwindow", parked);
+        if (inert) fresh.setAttribute("inert", "");
+      }
+      if (eligible) return { node: fresh, card: fresh, fresh: true,
+        offset: col.getBoundingClientRect().top + anchorSized.padTop + anchorRailInset(col), y: freePos.get(fresh) };
+    }
+    return null;
+  }
   function anchorToolbarFace() {
     var bar = window.WsCards && window.WsCards.toolbar && window.WsCards.toolbar();
     return bar && (bar.firstElementChild || bar) || null;
@@ -54,7 +175,8 @@
   }
   function anchorProcessRecords(records) {
     if (!records || !records.length) return;
-    if (freePin) freePinLayout();
+    if (typeof BoardScroll !== "undefined" && BoardScroll.hasReading()) BoardScroll.applyGeometryDelta("mutation", { layout: anchorRecordsAffectOrder(records) });
+    else if (freePin) freePinLayout();
     if (anchorRecordsAffectOrder(records)) anchorCache = null;
     if (virtualExemptSet.size) {
       for (var i = 0; i < records.length; i++) {
@@ -311,8 +433,10 @@
   // the write phase after sizing applies (dashboard-layout-phase.js): the
   // boot's settles coalesce, and the settle's reads find the layout the
   // read phase left, its heights the cached ones (freeLaidHeight).
+  var anchorBootReading = null, anchorBootReadingTop = 0;
   var anchorPhaseQueued = false, anchorBootReady = false, anchorPhased = false, anchorBootTopPad = 0, anchorBootMoreHeight = 36, anchorBootBoardOffset = 0, anchorBootScrollTop = 0, anchorBootMax = 0, anchorBootAlign = null;
   function anchorSettle(before) {
+    if (typeof BoardScroll !== "undefined" && BoardScroll.layout()) return;
     if (typeof swapBoot !== "undefined" && swapBoot && typeof wsWritePhase === "function") {
       // An old toolbar may request a settle before this board's anchorInit.
       if (!anchorBootReady) return;
@@ -326,6 +450,8 @@
           var more = board && board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
           anchorBootMoreHeight = more ? more.offsetHeight || 36 : 36;
           anchorBootBoardOffset = board && col ? board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + col.scrollTop : 0;
+          anchorBootReading = typeof BoardScroll !== "undefined" && anchorSized.h > 0 ? boardReadingCapture(col, anchorBootScrollTop) : null;
+          anchorBootReadingTop = anchorBootReading ? anchorBootReading.primary.cardOffset : 0;
           anchorBootAlign = null;
           if (col && (!anchorSized.bounded || !freeEnabled(col, anchorCards()))) {
             var list = anchorCards(), key = anchorKey;
@@ -342,6 +468,10 @@
           anchorPhased = true;
           try {
             anchorSettle(null);
+            if (anchorBootReading && freeActive && typeof BoardScroll !== "undefined") {
+              var bootCard = anchorBootReading.primary.node, bootY = freePos.get(bootCard);
+              if (typeof bootY === "number") BoardScroll.seedReading(anchorBootReading, bootY + anchorBootBoardOffset - BoardScroll.sampledTop - anchorBootReadingTop);
+            }
             if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
           } finally { anchorPhased = false; anchorPhaseQueued = false; }
         });
@@ -380,7 +510,7 @@
     if (!next && before && anchorLast) next = anchorFallback(before, anchorLast);
     // Restoring a saved jump may pin it. A missing card's automatic fallback
     // leaves the former target's pin released.
-    anchorSelect(next || list[0], { keep: true, still: anchorKey === null && !next, pin: key !== null && !!next, fullVirtual: true, jumpOffset: next && typeof boardOffsetTake === "function" ? boardOffsetTake(key) : null });
+    anchorSelect(next || list[0], { keep: true, still: (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) || anchorKey === null && !next, pin: key !== null && !!next, fullVirtual: true, jumpOffset: next && typeof boardOffsetTake === "function" ? boardOffsetTake(key) : null });
   }
   // jump resolves a board topic or card to its containing card, then lets the
   // caller scroll inside it.

@@ -384,13 +384,13 @@
     function pin(ref) {
       var scroller = scrollerOf(ref), b = boardOwner(scroller);
       if (b) return b.pin(ref);
-      var o = owner(scroller), top = layoutTop(ref, scroller);
+      var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
       if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
       p.apply = function () {
         if (p.done) return;
         if (!ref.isConnected || boardPinning(scroller)) { p.end(); return; }
-        var delta = layoutTop(ref, scroller) - top;
+        var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - top;
         if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
         o.wrote = scroller.scrollTop;
       };
@@ -419,16 +419,9 @@
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);
       var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, end: function () {} };
-      if (boardOwner(scroller)) {
-        var b = boardOwner(scroller), ref = null, offset;
-        // Cold/warm history initialization has only exposure handles. Capture
-        // runtime history references before its mutation, never in boot writes.
-        if (opt.capture !== false && b.ready() && !(win.wsDashboardBooting || (typeof win.wsLayoutPreparing === "function" && win.wsLayoutPreparing()))) {
-          ref = typeof opt.offset === "number" ? node : reading(scroller);
-          offset = ref && (typeof opt.offset === "number" ? opt.offset + scrollerTop(scroller) : ref.getBoundingClientRect().top);
-        }
-        return b.keep(node, opt, inspect, ref, offset);
-      }
+      if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect,
+        typeof opt.offset === "number" ? node : null,
+        typeof opt.offset === "number" ? opt.offset + scrollerTop(scroller) : undefined);
       if (opt.capture === false) return inspect;
       if (boardPinning(scroller)) return inspect;
       // The free canvas lays every card out from the anchor card's own place,
@@ -455,7 +448,7 @@
         var ref = typeof opt.offset === 'number' ? node : !free ? reading(scroller) : scope && reading(scroller, scope);
         var id = ref && ref.id, topic = ref && ref.closest('.topic'), name = topic && topic.getAttribute('data-topic');
         var key = ref && ref.getAttribute('data-doc-key');
-        var offset = ref && (typeof opt.offset === 'number' ? opt.offset + scrollerTop(scroller) : layoutTop(ref, scroller));
+        var offset = ref && (typeof opt.offset === 'number' ? opt.offset : layoutTop(ref, scroller) - scrollerTop(scroller));
         t = o.transaction = { depth: 0, done: false };
         t.cancel = function () { t.done = true; o.transaction = null; sessions.delete(scroller); };
         t.apply = function () {
@@ -469,7 +462,7 @@
             });
           }
           if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return;
-          var delta = layoutTop(ref, scroller) - offset;
+          var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - offset;
           if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
           o.wrote = scroller.scrollTop;
           if (opt.onEnd) opt.onEnd('settled');

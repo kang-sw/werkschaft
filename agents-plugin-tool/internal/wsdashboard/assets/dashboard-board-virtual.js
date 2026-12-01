@@ -352,6 +352,8 @@
       if (typeof boardStubWant === "function") boardStubWant(sec);
       return false;
     }
+    var update = typeof BoardScroll !== "undefined" && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
+    try {
     var rec = k !== null ? virtualStore.get(k) : null;
     sec.removeAttribute("data-wb-virtual");
     if (k !== null) {
@@ -400,7 +402,9 @@
       if (typeof indexFrames === "function") indexFrames(sec);
     }
     if (rec.scrollTop) sec.scrollTop = rec.scrollTop;
+    if (update) BoardScroll.applyGeometryDelta("hydrate", { layout: true });
     return true;
+    } finally { if (update) BoardScroll.commitUpdate(update); }
   }
 
   function virtualNodeContainsId(node, id) {
