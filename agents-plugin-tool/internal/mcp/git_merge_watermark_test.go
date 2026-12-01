@@ -221,11 +221,20 @@ func TestWatermarkAndReleaseOverridesAreIndependent(t *testing.T) {
 	}
 }
 
-func TestWatermarkKeylessMergeStructuredRefusal(t *testing.T) {
+func TestWatermarkMCPMergeStructuredRefusal(t *testing.T) {
+	useLeadProfile(t)
 	root, branch, _ := watermarkFixture(t, "develop")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
-	resp := callToolOnce(t, s, 1, "git.merge", map[string]any{"branch": branch, "title": "merge(test): gated", "ai_context": []string{"Exercise keyless require default."}, "format": "json"})
+	args := map[string]any{"branch": branch, "title": "merge(test): gated", "ai_context": []string{"Exercise the require default."}, "format": "json"}
+	// Root-aware calls retain their mandatory authentication boundary.
+	keyless := callToolOnce(t, s, 1, "git.merge", args)
+	if !toolIsError(t, keyless) || !strings.Contains(toolText(t, keyless), "mandatory_session_key") {
+		t.Fatalf("keyless merge must not bypass authentication: %s", keyless)
+	}
+	key, _ := parseLoginResponse(t, callLogin(t, s, 2, root, nil))
+	args["session_key"] = key
+	resp := callToolOnce(t, s, 3, "git.merge", args)
 	if toolIsError(t, resp) {
 		t.Fatalf("expected structured non-error refusal: %s", resp)
 	}
@@ -235,6 +244,17 @@ func TestWatermarkKeylessMergeStructuredRefusal(t *testing.T) {
 	}
 	if r.Status != "policy_blocked" || !validMergeOID(r.SourceOID) || !validMergeOID(r.TargetOID) {
 		t.Fatalf("result=%+v", r)
+	}
+	requireMergeDiagnostic(t, r, "review_watermark", "must_resolve")
+}
+
+// A caller without layered policy still gets require mode inside the merge
+// inspection. MCP authentication is independently required before this path.
+func TestWatermarkNilPolicyLookupRequiresReview(t *testing.T) {
+	root, branch, _ := watermarkFixture(t, "develop")
+	r, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, nil)
+	if err != nil || r.Status != "policy_blocked" {
+		t.Fatalf("result=%+v err=%v", r, err)
 	}
 	requireMergeDiagnostic(t, r, "review_watermark", "must_resolve")
 }
