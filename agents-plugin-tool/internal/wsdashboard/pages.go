@@ -99,6 +99,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-workpanel.js",
 	"dashboard-frame-inline.js",
 	"dashboard-frames.js",
+	"dashboard-conversation-frames.js",
 	"dashboard-git.js",
 	"dashboard-gitpage.js",
 	"dashboard-gitpage-wt.js",

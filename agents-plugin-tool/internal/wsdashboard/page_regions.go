@@ -219,7 +219,7 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 					if len(segments) > 1 {
 						salt = "entry:" + e.Key + ":" + strconv.Itoa(j)
 					}
-					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt))
+					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt, "reply:"+e.Key+":"+strconv.Itoa(j), cv.Lang))
 				}
 			}
 			var buf bytes.Buffer

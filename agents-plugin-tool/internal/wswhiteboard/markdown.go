@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/fnv"
+	stdhtml "html"
 	"html/template"
 	"net/url"
 	"path/filepath"
@@ -73,7 +74,7 @@ type markdown struct {
 	inlineText    goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
-	raw, panel goldmark.Markdown
+	raw, panel, reply goldmark.Markdown
 }
 
 func newMarkdown(p *pageData) *markdown {
@@ -337,7 +338,7 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 	// through its closure (blockMarkdown).
 	p.footnotePrefix = footnoteIDPrefix(salt, s)
 	var protected []text.Segment
-	if md == p.markdown().panel {
+	if md == p.markdown().panel || md == p.markdown().reply {
 		src := []byte(s)
 		doc := md.Parser().Parse(text.NewReader(src))
 		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -351,7 +352,15 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 		})
 	}
 	refs := prepareReferenceText(s, p.References, protected)
-	p.refTrustPrefix = refs.prefix + "TRUST"
+	prefix := refs.prefix
+	if prefix == "" && p.replyViewKey != "" {
+		prefix = "WSWREFTOKEN"
+		decoded := stdhtml.UnescapeString(s)
+		for strings.Contains(s, prefix) || strings.Contains(decoded, prefix) {
+			prefix += "X"
+		}
+	}
+	p.refTrustPrefix = prefix + "TRUST"
 	s = refs.Source
 	var buf bytes.Buffer
 	var err error
