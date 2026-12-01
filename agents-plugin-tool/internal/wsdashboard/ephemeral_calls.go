@@ -3,12 +3,27 @@ package wsdashboard
 import (
 	"net/http"
 	"strings"
+	"sync"
 )
 
 const (
-	ephemeralCallsRoute = "/api/ephemeral/calls"
-	ephemeralCallsEvent = "ephemeral-calls"
+	ephemeralCallsRoute  = "/api/ephemeral/calls"
+	ephemeralCallsEvent  = "ephemeral-calls"
+	ephemeralAuditModule = "ephemeral-audit.mjs"
 )
+
+var ephemeralAuditOnce = sync.OnceValues(func() (string, []byte) {
+	body, err := generatedAssetFrom(nil, ephemeralAuditModule)
+	return hashFrontendModule("ephemeral-audit", body, err)
+})
+
+func ephemeralAuditAsset() (string, []byte) {
+	if devAssets.Load() != nil {
+		body, err := generatedAsset(ephemeralAuditModule)
+		return hashFrontendModule("ephemeral-audit", body, err)
+	}
+	return ephemeralAuditOnce()
+}
 
 // EphemeralCallFlags summarizes redaction, truncation, and schema-rejection
 // status across a call's fields.

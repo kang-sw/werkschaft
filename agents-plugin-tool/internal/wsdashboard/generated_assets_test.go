@@ -26,7 +26,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", companionStageModule: "mount", companionClipV2Module: "createMixer"} {
+	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount"} {
 		t.Run(name, func(t *testing.T) {
 			got, err := generatedAssetFrom(nil, name)
 			if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
@@ -89,6 +89,32 @@ func TestCompanionStageWindowAssetRoute(t *testing.T) {
 		t.Skip("frontend build has not run")
 	}
 	if !regexp.MustCompile(`^companion-stage-window-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected a content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+}
+
+func TestEphemeralAuditAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := ephemeralAuditAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^ephemeral-audit-[0-9a-f]{24}\.mjs$`).MatchString(name) {
 		t.Fatalf("expected a content-hashed filename, got %s", name)
 	}
 	f := startPageFixture(t)

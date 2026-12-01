@@ -39,6 +39,32 @@ func (s *fakeEphemeralCallSource) add(d EphemeralCallDetail) {
 	s.mu.Unlock()
 }
 
+func (s *fakeEphemeralCallSource) reset(calls []EphemeralCallDetail, totalRecorded, evictedCount uint64) {
+	s.mu.Lock()
+	s.rev++
+	s.calls = append([]EphemeralCallDetail(nil), calls...)
+	s.totalRecorded = totalRecorded
+	s.evictedCount = evictedCount
+	close(s.wake)
+	s.wake = make(chan struct{})
+	s.mu.Unlock()
+}
+
+func (s *fakeEphemeralCallSource) update(id string, mutate func(*EphemeralCallDetail)) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.calls {
+		if s.calls[i].ID == id {
+			mutate(&s.calls[i])
+			s.rev++
+			close(s.wake)
+			s.wake = make(chan struct{})
+			return true
+		}
+	}
+	return false
+}
+
 func (s *fakeEphemeralCallSource) evict(id string) {
 	s.mu.Lock()
 	s.rev++
@@ -284,6 +310,68 @@ func TestEphemeralCallsRailEventConnectTransitionAndNonLocalSuppression(t *testi
 	body := rec.snapshot()
 	if strings.Contains(body, "event: "+ephemeralCallsEvent) {
 		t.Fatalf("non-local rail stream emitted %s:\n%s", ephemeralCallsEvent, body)
+	}
+}
+
+func TestEphemeralTriggerInTheShellBarAndLocalGate(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	f := startPageFixture(t,
+		func(o *DaemonOptions) { o.EphemeralCalls = src },
+		withHolders(newFakeHolders()),
+	)
+	_, shell := get(t, f.base+"/s/livesession")
+	right := strings.Index(shell, `<div class="bot-right" id="slot-bot-right">`)
+	usage := strings.Index(shell, `class="usage-toggle"`)
+	ep := strings.Index(shell, `<button type="button" class="ep-trigger" id="ephemeral-trigger" data-state="idle" data-has-err="false"`)
+	hd := strings.Index(shell, `<button type="button" class="hd-trigger" id="holders-trigger" data-state="zero"`)
+	footerRel := -1
+	if right >= 0 {
+		footerRel = strings.Index(shell[right:], `</footer>`)
+	}
+	if right < 0 || usage < right || ep < usage || hd < ep || footerRel < 0 || hd > right+footerRel {
+		t.Fatalf("bottom bar order: right=%d usage=%d ep=%d hd=%d footerEnd=%d", right, usage, ep, hd, right+footerRel)
+	}
+	for _, want := range []string{
+		`aria-haspopup="dialog" aria-controls="ep-pop" aria-expanded="false"`,
+		`<span class="ep-count" id="ep-count">0</span>`,
+		`window.wsEphemeralAuditModule = "/s/ephemeral-audit-`,
+	} {
+		if !strings.Contains(shell, want) {
+			t.Errorf("shell HTML lacks %q", want)
+		}
+	}
+
+	// Framed session page never carries the shell-level trigger or module hook.
+	_, frame := get(t, f.base+"/s/livesession?frame=1")
+	for _, gone := range []string{`id="ephemeral-trigger"`, `wsEphemeralAuditModule`} {
+		if strings.Contains(frame, gone) {
+			t.Errorf("framed page unexpectedly contains %s", gone)
+		}
+	}
+
+	// Unconfigured daemon renders no trigger.
+	bare := startPageFixture(t)
+	if _, bareShell := get(t, bare.base+"/s/livesession"); strings.Contains(bareShell, `id="ephemeral-trigger"`) {
+		t.Errorf("unconfigured daemon rendered ephemeral trigger")
+	}
+
+	// Non-local (LAN-token) viewer does not receive the trigger in shell HTML.
+	fLan := startPageFixture(t, func(o *DaemonOptions) {
+		o.LAN = true
+		o.bindHost = "127.0.0.1"
+		o.EphemeralCalls = src
+	})
+	lanToken, err := fLan.d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lanPeer := net.JoinHostPort(net.IPv4(192, 0, 2, 8).String(), "7777")
+	wLan := serve(fLan.d, viewer{peer: lanPeer, host: "dashboard.example", cookie: lanToken}, http.MethodGet, "/s/livesession", "")
+	if wLan.Code != http.StatusOK {
+		t.Fatalf("LAN shell status = %d, want 200", wLan.Code)
+	}
+	if strings.Contains(wLan.Body.String(), `id="ephemeral-trigger"`) {
+		t.Errorf("non-local viewer shell HTML rendered ephemeral trigger")
 	}
 }
 
