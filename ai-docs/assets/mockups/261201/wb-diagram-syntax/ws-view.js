@@ -112,11 +112,11 @@
   }
 
   function buildMermaidConfig(dark, p, font) {
-    var container = dark ? mix(p.bg, p.card, 0.54) : mix(p.bg, p.card, 0.68);
+    var container = dark ? "#15171c" : mix(p.bg, p.card, 0.68);
     var clusterBase = p.card;
-    var nodeBg = p.muted;
-    var line = alpha(p.fg, 0.16);
-    var lineStrong = alpha(p.fg, 0.28);
+    var nodeBg = dark ? "#23262c" : p.muted;
+    var line = alpha(p.fg, dark ? 0.12 : 0.16);
+    var lineStrong = alpha(p.fg, dark ? 0.12 : 0.28);
     var divider = mix(p.fg, nodeBg, dark ? 0.16 : 0.14);
 
     var cluster = mix(p.primary, clusterBase, dark ? 0.08 : 0.05);
@@ -589,6 +589,7 @@
     var watchers = [];
     var popovers = [];
     var mermaidControllers = [];
+    var cleanups = [];
 
     var viewEl = doc.createElement("div");
     viewEl.className = "wsv-view";
@@ -1207,6 +1208,14 @@
         return dr;
       }
 
+      // <v:story cols="3:2|1:1|2:3|2:1|1:2" height="520">
+      //   <v:stage>...</v:stage>
+      //   <v:beat set="step=1" title="..." badge?="..." tone?="...">...</v:beat>
+      // </v:story>
+      if (tag === "v:story") {
+        return buildStoryWidget(el);
+      }
+
       // <v:mermaid>
       if (tag === "v:mermaid") {
         var idx = parseInt(el.getAttribute("data-wsv-mmd-idx"), 10);
@@ -1323,7 +1332,12 @@
             nodeEl.classList.toggle("wsv-node-dim", anyMatch && !item.matched);
           });
           if (item.bn.slotEntry) {
+            item.bn.slotEntry.el.classList.toggle("wsv-slot-active", item.matched);
             item.bn.slotEntry.el.classList.toggle("wsv-slot-dim", anyMatch && !item.matched);
+            var innerCard = item.bn.slotEntry.el.querySelector(".wsv-card");
+            if (innerCard) {
+              innerCard.setAttribute("data-ws-active", item.matched ? "true" : "false");
+            }
           }
         });
       }
@@ -1492,6 +1506,310 @@
       return wrap;
     }
 
+    // ---- 7b. Sticky Scrollytelling Controller (<v:story>) ------------------
+
+    function buildStoryWidget(srcEl) {
+      var cols = (srcEl.getAttribute("cols") || "3:2").replace(":", "-");
+      var heightAttr = parseInt(srcEl.getAttribute("height") || "520", 10) || 520;
+
+      var story = doc.createElement("div");
+      story.className = "wsv-story";
+      story.setAttribute("tabindex", "0");
+      story.setAttribute("role", "region");
+      story.setAttribute("aria-label", srcEl.getAttribute("label") || "스크롤 스토리");
+      story.style.setProperty("--wsv-story-h", heightAttr + "px");
+
+      var grid = doc.createElement("div");
+      grid.className = "wsv-story-grid wsv-story-cols-" + cols;
+      story.appendChild(grid);
+
+      var stageCol = doc.createElement("div");
+      stageCol.className = "wsv-story-stage";
+      var stageBody = doc.createElement("div");
+      stageBody.className = "wsv-story-stage-body";
+      stageCol.appendChild(stageBody);
+
+      var beatsCol = doc.createElement("div");
+      beatsCol.className = "wsv-story-beats";
+
+      var stageSrc = null;
+      var beatSrcs = [];
+      Array.prototype.forEach.call(srcEl.children, function (ch) {
+        var ct = ch.tagName.toLowerCase();
+        if (ct === "v:stage") stageSrc = ch;
+        else if (ct === "v:beat") beatSrcs.push(ch);
+      });
+
+      if (stageSrc) compileChildren(stageSrc, stageBody);
+
+      // Build floating bottom HUD pill inside sticky stage
+      var hud = doc.createElement("div");
+      hud.className = "wsv-story-hud";
+
+      var hudInfo = doc.createElement("div");
+      hudInfo.className = "wsv-story-hud-info";
+      var hudStep = doc.createElement("span");
+      hudStep.className = "wsv-story-hud-step";
+      var hudTitle = doc.createElement("span");
+      hudTitle.className = "wsv-story-hud-title";
+      hudInfo.appendChild(hudStep);
+      hudInfo.appendChild(hudTitle);
+
+      var dotsWrap = doc.createElement("div");
+      dotsWrap.className = "wsv-story-dots";
+
+      var arrowsWrap = doc.createElement("div");
+      arrowsWrap.className = "wsv-story-arrows";
+      var upBtn = doc.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "wsv-story-arrow";
+      upBtn.title = "이전 단계 (↑)";
+      upBtn.setAttribute("aria-label", "이전 단계");
+      upBtn.textContent = "↑";
+      var downBtn = doc.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "wsv-story-arrow";
+      downBtn.title = "다음 단계 (↓)";
+      downBtn.setAttribute("aria-label", "다음 단계");
+      downBtn.textContent = "↓";
+      arrowsWrap.appendChild(upBtn);
+      arrowsWrap.appendChild(downBtn);
+
+      hud.appendChild(hudInfo);
+      hud.appendChild(dotsWrap);
+      hud.appendChild(arrowsWrap);
+      stageCol.appendChild(hud);
+
+      grid.appendChild(stageCol);
+      grid.appendChild(beatsCol);
+
+      var suppressScrollUntil = 0;
+      var fromScroll = false;
+      var lastActiveIdx = -1;
+      var reducedMotion = !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+      var beats = beatSrcs.map(function (bSrc, idx) {
+        var setSpec = bSrc.getAttribute("set") || bSrc.getAttribute("ws-set") || "";
+        var pairs = parseStateSpec(setSpec);
+        var pairKeys = Object.keys(pairs);
+        var title = bSrc.getAttribute("title") || ("단계 " + (idx + 1));
+        var badge = bSrc.getAttribute("badge") || "";
+        var tone = bSrc.getAttribute("tone") || "blue";
+
+        var card = doc.createElement("article");
+        card.className = "wsv-beat " + toneClass(tone);
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        card.setAttribute("data-wsv-beat-idx", String(idx));
+
+        var head = doc.createElement("div");
+        head.className = "wsv-beat-head";
+        var titleRow = doc.createElement("div");
+        titleRow.className = "wsv-beat-title-row";
+        var num = doc.createElement("span");
+        num.className = "wsv-beat-num";
+        num.textContent = (idx + 1 < 10 ? "0" : "") + (idx + 1);
+        var titleEl = doc.createElement("h4");
+        titleEl.className = "wsv-beat-title";
+        titleEl.textContent = title;
+        titleRow.appendChild(num);
+        titleRow.appendChild(titleEl);
+        head.appendChild(titleRow);
+
+        if (badge) {
+          var bEl = doc.createElement("span");
+          bEl.className = "wsv-badge " + toneClass(tone);
+          bEl.textContent = badge;
+          head.appendChild(bEl);
+        }
+        card.appendChild(head);
+
+        var body = doc.createElement("div");
+        body.className = "wsv-beat-body";
+        compileChildren(bSrc, body);
+        if (body.childNodes.length) card.appendChild(body);
+        beatsCol.appendChild(card);
+
+        var dot = doc.createElement("button");
+        dot.type = "button";
+        dot.className = "wsv-story-dot";
+        dot.title = (idx + 1) + ". " + title;
+        dot.setAttribute("aria-label", (idx + 1) + "단계: " + title);
+        dotsWrap.appendChild(dot);
+
+        function activate(shouldScroll) {
+          if (shouldScroll) scrollToBeat(idx);
+          var changed = false;
+          pairKeys.forEach(function (k) {
+            if (String(state[k] || "") !== pairs[k]) {
+              state[k] = pairs[k];
+              changed = true;
+            }
+          });
+          if (changed) sync();
+        }
+
+        card.addEventListener("click", function (ev) {
+          if (ev.target.closest("button, a, [data-ws-toggle], [data-ws-set], [data-ws-step]")) return;
+          activate(true);
+        });
+        card.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            activate(true);
+          }
+        });
+        dot.addEventListener("click", function () { activate(true); });
+
+        return {
+          idx: idx,
+          title: title,
+          pairs: pairs,
+          pairKeys: pairKeys,
+          el: card,
+          dot: dot,
+          activate: activate
+        };
+      });
+
+      function currentBeatIndex() {
+        for (var i = 0; i < beats.length; i++) {
+          var b = beats[i];
+          if (b.pairKeys.length && b.pairKeys.every(function (k) { return String(state[k] || "") === b.pairs[k]; })) {
+            return i;
+          }
+        }
+        return 0;
+      }
+
+      function scrollToBeat(idx) {
+        var b = beats[idx];
+        if (!b || !story.isConnected) return;
+        suppressScrollUntil = performance.now() + 550;
+        var sr = story.getBoundingClientRect();
+        var br = b.el.getBoundingClientRect();
+        var relTop = br.top - sr.top + story.scrollTop;
+        var isStacked = sr.width <= 660;
+        var anchorOffset = isStacked ? Math.round(sr.height * 0.50) : Math.round(sr.height * 0.30);
+        var targetTop = Math.max(0, relTop - anchorOffset);
+        if (idx === 0) targetTop = 0;
+        story.scrollTo({ top: targetTop, behavior: reducedMotion ? "auto" : "smooth" });
+      }
+
+      function stepBy(delta) {
+        if (!beats.length) return;
+        var cur = currentBeatIndex();
+        var next = Math.max(0, Math.min(beats.length - 1, cur + delta));
+        if (next !== cur) beats[next].activate(true);
+      }
+
+      upBtn.addEventListener("click", function () { stepBy(-1); });
+      downBtn.addEventListener("click", function () { stepBy(1); });
+
+      story.addEventListener("keydown", function (ev) {
+        if (ev.key === "ArrowDown" || ev.key === "PageDown") {
+          var curD = currentBeatIndex();
+          if (curD < beats.length - 1) {
+            ev.preventDefault();
+            stepBy(1);
+          }
+        } else if (ev.key === "ArrowUp" || ev.key === "PageUp") {
+          var curU = currentBeatIndex();
+          if (curU > 0) {
+            ev.preventDefault();
+            stepBy(-1);
+          }
+        }
+      });
+
+      // Scroll-driven focal band detection (IntersectionObserver + rAF fallback)
+      function pickClosestBeat() {
+        if (!beats.length || performance.now() < suppressScrollUntil) return;
+        var sr = story.getBoundingClientRect();
+        if (sr.height < 40) return;
+        var chosen = 0;
+        if (story.scrollTop <= 10) {
+          chosen = 0;
+        } else if (story.scrollTop + story.clientHeight >= story.scrollHeight - 10) {
+          chosen = beats.length - 1;
+        } else {
+          var focalY = sr.top + sr.height * (sr.width <= 660 ? 0.56 : 0.36);
+          var bestDist = Infinity;
+          beats.forEach(function (b, i) {
+            var r = b.el.getBoundingClientRect();
+            var center = r.top + r.height * 0.5;
+            var dist = Math.abs(center - focalY);
+            if (dist < bestDist) {
+              bestDist = dist;
+              chosen = i;
+            }
+          });
+        }
+        var b = beats[chosen];
+        if (!b || !b.pairKeys.length) return;
+        var changed = false;
+        b.pairKeys.forEach(function (k) {
+          if (String(state[k] || "") !== b.pairs[k]) {
+            state[k] = b.pairs[k];
+            changed = true;
+          }
+        });
+        if (changed) {
+          fromScroll = true;
+          sync();
+          fromScroll = false;
+        }
+      }
+
+      var scrollRaf = 0;
+      story.addEventListener("scroll", function () {
+        if (performance.now() < suppressScrollUntil) return;
+        if (scrollRaf) return;
+        scrollRaf = requestAnimationFrame(function () {
+          scrollRaf = 0;
+          pickClosestBeat();
+        });
+      }, { passive: true });
+
+      if (typeof IntersectionObserver !== "undefined") {
+        var io = new IntersectionObserver(function (entries) {
+          if (performance.now() < suppressScrollUntil) return;
+          var anyVisible = entries.some(function (e) { return e.isIntersecting; });
+          if (anyVisible) pickClosestBeat();
+        }, {
+          root: story,
+          rootMargin: "-30% 0px -44% 0px",
+          threshold: [0.15, 0.5, 0.85]
+        });
+        beats.forEach(function (b) { io.observe(b.el); });
+        cleanups.push(function () { io.disconnect(); });
+      }
+
+      // Bidirectional state watcher: updates HUD + active beat + scrolls if state changed externally
+      watchers.push(function () {
+        if (!beats.length) return;
+        var cur = currentBeatIndex();
+        hudStep.textContent = "Step " + (cur + 1) + " / " + beats.length;
+        hudTitle.textContent = beats[cur].title;
+        upBtn.disabled = cur <= 0;
+        downBtn.disabled = cur >= beats.length - 1;
+
+        beats.forEach(function (b, i) {
+          var isAct = i === cur;
+          b.el.setAttribute("data-ws-active", isAct ? "true" : "false");
+          b.dot.setAttribute("data-ws-active", isAct ? "true" : "false");
+          b.dot.setAttribute("aria-pressed", isAct ? "true" : "false");
+        });
+
+        if (lastActiveIdx !== -1 && cur !== lastActiveIdx && !fromScroll && performance.now() >= suppressScrollUntil) {
+          scrollToBeat(cur);
+        }
+        lastActiveIdx = cur;
+      });
+
+      return story;
+    }
+
     function realignAllMermaid() {
       mermaidControllers.forEach(function (c) { c.align(); });
     }
@@ -1564,6 +1882,7 @@
         doc.removeEventListener("click", onDocClick);
         doc.removeEventListener("keydown", onDocKey);
         global.removeEventListener("resize", onWinResize);
+        cleanups.forEach(function (fn) { try { fn(); } catch (e) { /* noop */ } });
         var i = activeViews.indexOf(instance);
         if (i !== -1) activeViews.splice(i, 1);
       }

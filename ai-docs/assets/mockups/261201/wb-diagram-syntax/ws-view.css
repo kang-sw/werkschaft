@@ -24,10 +24,13 @@
   --wsv-stage-bg: color-mix(in srgb, var(--wb-bg, #f3f3f0) 68%, var(--wb-card, #ffffff));
   --wsv-hairline: color-mix(in srgb, var(--wb-fg, #1b1d21) 10%, transparent);
   --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #1b1d21) 18%, transparent);
+  --wsv-kv-sep: color-mix(in srgb, var(--wb-fg, #1b1d21) 9%, transparent);
   --wsv-tint-strength: 9%;
   --wsv-tint-hover: 14%;
   --wsv-tint-active: 17%;
   --wsv-ring-strength: 24%;
+  --wsv-active-glow: transparent;
+  --wsv-badge-ring: 26%;
 
   /* Motion timings */
   --wsv-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -49,41 +52,49 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .wsv-view {
     --wsv-blue: var(--wb-primary, #7aa2ff);
-    --wsv-amber: var(--wb-warn-ink, #e0a36c);
-    --wsv-green: var(--wb-ok, #6cc39a);
-    --wsv-purple: #b59eff;
-    --wsv-red: var(--wb-fail, #f0797e);
+    --wsv-amber: #f0b36e;
+    --wsv-green: #6ee0a8;
+    --wsv-purple: #c4abff;
+    --wsv-red: #ff8389;
     --wsv-muted-accent: var(--wb-muted-fg, #a2a6ad);
 
-    --wsv-surface: var(--wb-card, #1e2024);
-    --wsv-surface-recessed: color-mix(in srgb, var(--wb-bg, #141518) 65%, var(--wb-card, #1e2024));
-    --wsv-stage-bg: color-mix(in srgb, var(--wb-bg, #141518) 54%, var(--wb-card, #1e2024));
-    --wsv-hairline: color-mix(in srgb, var(--wb-fg, #e7e7e4) 9%, transparent);
-    --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #e7e7e4) 18%, transparent);
-    --wsv-tint-strength: 12%;
-    --wsv-tint-hover: 17%;
+    /* Dark theme: pure borderless Material tonal stepping (zero resting outlines) */
+    --wsv-surface: #23262c;
+    --wsv-surface-recessed: #181a1f;
+    --wsv-stage-bg: #15171c;
+    --wsv-hairline: transparent;
+    --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #e7e7e4) 14%, transparent);
+    --wsv-kv-sep: color-mix(in srgb, var(--wb-fg, #e7e7e4) 6%, transparent);
+    --wsv-tint-strength: 13%;
+    --wsv-tint-hover: 18%;
     --wsv-tint-active: 21%;
-    --wsv-ring-strength: 28%;
+    --wsv-ring-strength: 0%;
+    --wsv-badge-ring: 0%;
+    --wsv-active-glow: 52%;
   }
 }
 
 :root[data-theme="dark"] .wsv-view {
   --wsv-blue: var(--wb-primary, #7aa2ff);
-  --wsv-amber: var(--wb-warn-ink, #e0a36c);
-  --wsv-green: var(--wb-ok, #6cc39a);
-  --wsv-purple: #b59eff;
-  --wsv-red: var(--wb-fail, #f0797e);
+  --wsv-amber: #f0b36e;
+  --wsv-green: #6ee0a8;
+  --wsv-purple: #c4abff;
+  --wsv-red: #ff8389;
   --wsv-muted-accent: var(--wb-muted-fg, #a2a6ad);
 
-  --wsv-surface: var(--wb-card, #1e2024);
-  --wsv-surface-recessed: color-mix(in srgb, var(--wb-bg, #141518) 65%, var(--wb-card, #1e2024));
-  --wsv-stage-bg: color-mix(in srgb, var(--wb-bg, #141518) 54%, var(--wb-card, #1e2024));
-  --wsv-hairline: color-mix(in srgb, var(--wb-fg, #e7e7e4) 9%, transparent);
-  --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #e7e7e4) 18%, transparent);
-  --wsv-tint-strength: 12%;
-  --wsv-tint-hover: 17%;
+  /* Dark theme: pure borderless Material tonal stepping (zero resting outlines) */
+  --wsv-surface: #23262c;
+  --wsv-surface-recessed: #181a1f;
+  --wsv-stage-bg: #15171c;
+  --wsv-hairline: transparent;
+  --wsv-hairline-strong: color-mix(in srgb, var(--wb-fg, #e7e7e4) 14%, transparent);
+  --wsv-kv-sep: color-mix(in srgb, var(--wb-fg, #e7e7e4) 6%, transparent);
+  --wsv-tint-strength: 13%;
+  --wsv-tint-hover: 18%;
   --wsv-tint-active: 21%;
-  --wsv-ring-strength: 28%;
+  --wsv-ring-strength: 0%;
+  --wsv-badge-ring: 0%;
+  --wsv-active-glow: 52%;
 }
 
 .wsv-view *,
@@ -484,11 +495,11 @@
   background: color-mix(in srgb, var(--wsv-accent) var(--wsv-tint-hover), var(--wsv-surface));
   box-shadow:
     var(--wb-shadow-hi),
-    inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) 40%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) var(--wsv-ring-strength), transparent);
 }
 
 .wsv-card.wsv-interactive.wsv-tone-default:hover {
-  background: color-mix(in srgb, var(--wb-primary) 7%, var(--wsv-surface));
+  background: color-mix(in srgb, var(--wb-primary) 9%, var(--wsv-surface));
 }
 
 .wsv-card.wsv-interactive.wsv-tone-muted:hover {
@@ -499,18 +510,22 @@
   transform: translateY(0);
 }
 
-.wsv-card.wsv-interactive[data-ws-active="true"] {
+/* Active/selected card: crisp luminous neon border + ambient glow in dark mode */
+.wsv-card.wsv-interactive[data-ws-active="true"],
+.wsv-slot-item.wsv-slot-active > .wsv-card {
   background: color-mix(in srgb, var(--wsv-accent) var(--wsv-tint-active), var(--wsv-surface));
   box-shadow:
     var(--wb-shadow-hi),
-    inset 0 0 0 1.5px var(--wsv-accent);
+    0 0 0 1.5px var(--wsv-accent),
+    0 0 18px -3px color-mix(in srgb, var(--wsv-accent) var(--wsv-active-glow), transparent);
 }
 
 .wsv-card.wsv-interactive.wsv-tone-muted[data-ws-active="true"] {
-  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wsv-surface));
+  background: color-mix(in srgb, var(--wb-primary) 15%, var(--wsv-surface));
   box-shadow:
     var(--wb-shadow-hi),
-    inset 0 0 0 1.5px var(--wb-primary);
+    0 0 0 1.5px var(--wb-primary),
+    0 0 18px -3px color-mix(in srgb, var(--wb-primary) var(--wsv-active-glow), transparent);
 }
 
 .wsv-card.wsv-interactive:focus-visible {
@@ -628,7 +643,7 @@
 .wsv-badge.wsv-tone-red {
   background: color-mix(in srgb, var(--wsv-accent) 16%, transparent);
   color: var(--wsv-accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wsv-accent) var(--wsv-badge-ring), transparent);
 }
 
 .wsv-badge.wsv-tone-default {
@@ -662,7 +677,7 @@
 }
 
 .wsv-kv + .wsv-kv {
-  border-top: 1px solid var(--wsv-hairline);
+  border-top: 1px solid var(--wsv-kv-sep);
 }
 
 .wsv-kv-k {
@@ -1038,10 +1053,10 @@
   stroke-width: 1.6px !important;
 }
 
-/* Active highlight state (calm Werkschaft accent ring + soft depth, no neon) */
+/* Active highlight state: luminous neon beacon in dark, crisp accent in light */
 .wsv-mmd-svg .wsv-node-active {
   opacity: 1 !important;
-  filter: drop-shadow(0 2px 8px color-mix(in srgb, var(--wb-primary) 26%, transparent));
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--wb-primary) 54%, transparent));
 }
 
 .wsv-mmd-svg .wsv-node-active rect.label-container,
@@ -1051,17 +1066,18 @@
 .wsv-mmd-svg .wsv-node-active circle.label-container,
 .wsv-mmd-svg .wsv-node-active ellipse.label-container,
 .wsv-mmd-svg .wsv-node-active path.label-container {
-  fill: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)) !important;
+  fill: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)) !important;
   stroke: var(--wb-primary) !important;
   stroke-width: 2px !important;
 }
 
+/* Softened non-active dimming ((83)=b): legible 0.62 opacity while active neon pops */
 .wsv-mmd-svg .wsv-node-dim {
-  opacity: 0.42 !important;
+  opacity: 0.62 !important;
 }
 
 .wsv-mmd-svg .wsv-node-dim:hover {
-  opacity: 0.78 !important;
+  opacity: 0.90 !important;
 }
 
 /* Slot overlay layer aligned 1:1 over Mermaid SVG node bounding boxes */
@@ -1082,11 +1098,11 @@
 }
 
 .wsv-slot-item.wsv-slot-dim {
-  opacity: 0.48;
+  opacity: 0.62;
 }
 
 .wsv-slot-item.wsv-slot-dim:hover {
-  opacity: 0.88;
+  opacity: 0.92;
 }
 
 .wsv-slot-item > .wsv-card {
@@ -1257,9 +1273,339 @@
   transition: transform 140ms var(--wsv-ease);
 }
 
-/* ---- 9. Reduced Motion --------------------------------------------------- */
+/* ---- 9. Sticky Scrollytelling (<v:story>, <v:stage>, <v:beat>) ----------- */
+
+.wsv-story {
+  position: relative;
+  height: min(var(--wsv-story-h, 520px), 74vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  border-radius: 12px;
+  background: var(--wsv-stage-bg);
+  box-shadow: inset 0 0 0 1px var(--wsv-hairline);
+  outline: none;
+}
+
+.wsv-story:focus-visible {
+  box-shadow: 0 0 0 2px var(--wb-primary);
+}
+
+.wsv-story-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px;
+  align-items: start;
+  min-height: 100%;
+  padding: 14px;
+}
+
+.wsv-story-cols-3-2 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.wsv-story-cols-2-3 { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.wsv-story-cols-1-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wsv-story-cols-2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.wsv-story-cols-1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+
+.wsv-story-stage {
+  position: sticky;
+  top: 14px;
+  height: calc(min(var(--wsv-story-h, 520px), 74vh) - 28px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wsv-story-stage-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  overflow: hidden;
+}
+
+/* Make nested <v:mermaid> inside <v:stage> blend seamlessly into the stage */
+.wsv-story-stage-body .wsv-mmd-wrap {
+  background: color-mix(in srgb, var(--wsv-surface) 44%, var(--wsv-stage-bg));
+  padding: 16px 12px 12px;
+}
+
+/* Floating bottom HUD pill inside sticky stage */
+.wsv-story-hud {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wsv-surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wsv-hairline);
+  user-select: none;
+}
+
+.wsv-story-hud-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wsv-story-hud-step {
+  flex: none;
+  font: 700 11px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-primary);
+  white-space: nowrap;
+}
+
+.wsv-story-hud-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--wb-fg);
+}
+
+.wsv-story-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.wsv-story-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-fg) 22%, transparent);
+  cursor: pointer;
+  transition:
+    width var(--wsv-dur) var(--wsv-ease),
+    background var(--wsv-dur) var(--wsv-ease),
+    box-shadow var(--wsv-dur) var(--wsv-ease);
+}
+
+.wsv-story-dot:hover {
+  background: color-mix(in srgb, var(--wb-primary) 65%, transparent);
+}
+
+.wsv-story-dot[data-ws-active="true"] {
+  width: 20px;
+  background: var(--wb-primary);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--wb-primary) var(--wsv-active-glow), transparent);
+}
+
+.wsv-story-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.wsv-story-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wb-fg);
+  font: 700 12px/1 var(--wb-sans);
+  cursor: pointer;
+  transition: background var(--wsv-dur-fast) var(--wsv-ease), opacity var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-story-arrow:hover:not(:disabled) {
+  background: var(--wb-muted);
+}
+
+.wsv-story-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.wsv-story-arrow:focus-visible,
+.wsv-story-dot:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+/* Narrative beats column */
+.wsv-story-beats {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 36px 2px 220px;
+}
+
+.wsv-beat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--wsv-surface);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--wsv-hairline);
+  opacity: 0.62;
+  cursor: pointer;
+  transition:
+    opacity var(--wsv-dur) var(--wsv-ease),
+    background var(--wsv-dur) var(--wsv-ease),
+    box-shadow var(--wsv-dur) var(--wsv-ease),
+    transform var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-beat:hover {
+  opacity: 0.90;
+  background: color-mix(in srgb, var(--wsv-accent) 7%, var(--wsv-surface));
+}
+
+.wsv-beat[data-ws-active="true"] {
+  opacity: 1;
+  background: color-mix(in srgb, var(--wsv-accent) var(--wsv-tint-active), var(--wsv-surface));
+  box-shadow:
+    var(--wb-shadow-hi),
+    inset 3px 0 0 0 var(--wsv-accent),
+    0 0 0 1.5px var(--wsv-accent),
+    0 0 18px -4px color-mix(in srgb, var(--wsv-accent) var(--wsv-active-glow), transparent);
+}
+
+.wsv-beat:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+.wsv-beat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wsv-beat-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wsv-beat-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  color: var(--wb-muted-fg);
+  font: 700 11px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  transition: background var(--wsv-dur) var(--wsv-ease), color var(--wsv-dur) var(--wsv-ease);
+}
+
+.wsv-beat[data-ws-active="true"] .wsv-beat-num {
+  background: var(--wsv-accent);
+  color: var(--wb-primary-fg);
+}
+
+.wsv-beat-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--wb-fg);
+  word-break: keep-all;
+}
+
+.wsv-beat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--wb-fg) 86%, transparent);
+  word-break: keep-all;
+}
+
+/* Dark theme extra-clean neon active beacons & borderless resting polish */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .wsv-view .wsv-trigger[data-ws-active="true"],
+  :root:not([data-theme="light"]) .wsv-view .wsv-step-pill[data-ws-active="true"] {
+    box-shadow:
+      0 0 0 1.25px var(--wb-primary),
+      0 0 12px -2px color-mix(in srgb, var(--wb-primary) 44%, transparent);
+  }
+  :root:not([data-theme="light"]) .wsv-view .wsv-callout {
+    border-radius: 9px;
+    border-left-width: 3px;
+    border-left-color: color-mix(in srgb, var(--wsv-accent, var(--wb-primary)) 72%, transparent);
+  }
+}
+
+:root[data-theme="dark"] .wsv-view .wsv-trigger[data-ws-active="true"],
+:root[data-theme="dark"] .wsv-view .wsv-step-pill[data-ws-active="true"] {
+  box-shadow:
+    0 0 0 1.25px var(--wb-primary),
+    0 0 12px -2px color-mix(in srgb, var(--wb-primary) 44%, transparent);
+}
+
+:root[data-theme="dark"] .wsv-view .wsv-callout {
+  border-radius: 9px;
+  border-left-width: 3px;
+  border-left-color: color-mix(in srgb, var(--wsv-accent, var(--wb-primary)) 72%, transparent);
+}
+
+/* Narrow container fallback: sticky stage pins to top (~46%) while beats scroll below */
+@container wsv (max-width: 660px) {
+  .wsv-story-grid,
+  .wsv-story-cols-3-2,
+  .wsv-story-cols-2-3,
+  .wsv-story-cols-1-1,
+  .wsv-story-cols-2-1,
+  .wsv-story-cols-1-2 {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px;
+    gap: 10px;
+  }
+  .wsv-story-stage {
+    top: 0;
+    height: auto;
+    max-height: 48%;
+    z-index: 10;
+    padding: 8px 0 6px;
+    background: var(--wsv-stage-bg);
+  }
+  .wsv-story-beats {
+    padding: 8px 2px 140px;
+  }
+}
+
+/* ---- 10. Reduced Motion -------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
+  .wsv-story {
+    scroll-behavior: auto;
+  }
   .wsv-view *,
   .wsv-view *::before,
   .wsv-view *::after,

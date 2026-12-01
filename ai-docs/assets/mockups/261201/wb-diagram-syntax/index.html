@@ -241,6 +241,15 @@
       font-weight: 700;
     }
 
+    :root[data-theme="dark"] .mock-panel-cap {
+      border-bottom-color: transparent;
+      background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card));
+    }
+
+    :root[data-theme="dark"] .mock-panel-body.doc-body {
+      border-left-color: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+    }
+
     /* Matches page-stream.css .doc-body + iframe overflow:hidden boundary */
     .mock-panel-body.doc-body {
       padding: 12px 14px 14px;
@@ -255,8 +264,9 @@
     <header class="mock-bar" aria-label="목업 시나리오 및 보기 제어">
       <div class="mock-tabs" role="tablist">
         <button type="button" class="mock-tab" role="tab" data-scene="s1" aria-selected="false">1 · 2-Stage Supervisor</button>
-        <button type="button" class="mock-tab" role="tab" data-scene="s2" aria-selected="false">2 · 단계별 워크스루</button>
-        <button type="button" class="mock-tab" role="tab" data-scene="s3" aria-selected="false">3 · 디자인 스펙 감사</button>
+        <button type="button" class="mock-tab" role="tab" data-scene="s2" aria-selected="false">2 · 스크롤 스토리 (v:story)</button>
+        <button type="button" class="mock-tab" role="tab" data-scene="s3" aria-selected="false">3 · 단계별 워크스루</button>
+        <button type="button" class="mock-tab" role="tab" data-scene="s4" aria-selected="false">4 · 디자인 스펙 감사</button>
       </div>
       <div class="mock-actions">
         <button type="button" class="mock-btn" id="btn-dsl" aria-pressed="false">&lt;/&gt; 작성 DSL 보기</button>
@@ -415,9 +425,66 @@
   </script>
 
   <!-- ======================================================================
-       SCENARIO 2: Step Walkthrough + Non-flowchart Mermaid (state & sequence)
+       SCENARIO 2: Showstopper — <v:story> Sticky Scrollytelling Sequence
        ====================================================================== -->
-  <script type="text/ws-view" id="tpl-s2" data-title="리뷰 · 병합 라이프사이클 워크스루" data-name="review-lifecycle.view">
+  <script type="text/ws-view" id="tpl-s2" data-title="에이전트 턴 → 감독관 2단계 개입 스크롤 스토리" data-name="supervisor-story.view">
+<ws:view state="step=1">
+  <v:story cols="3:2" height="520">
+    <v:stage>
+      <v:mermaid caption="오른쪽 스토리를 스크롤하거나 노드를 클릭해 단계를 탐색하세요">
+        flowchart LR
+          W["워커"] --> S1["slot:stage1"]
+          S1 -->|의심| S2["slot:stage2"]
+          S1 -->|정상| OK(["유지"])
+          S2 -->|확정| ACT["경보"]
+          S2 -->|오탐| OK
+          <v:bind node="W" ws-set="step=1" highlight-when="step == 1" tip="1단계 · 워커 자율 구현 루프" />
+          <v:bind node="S1" ws-set="step=2" highlight-when="step == 2" tip="2단계 · 비용 $0 결정적 룰 탐지" />
+          <v:bind node="S2" ws-set="step=3" highlight-when="step == 3" tip="3단계 · Haiku 스냅샷 최종 판별" />
+          <v:bind node="ACT" ws-set="step=4" highlight-when="step == 4" tip="4단계 · 리드 메일박스 경보 발행" />
+          <v:bind node="OK" ws-set="step=5" highlight-when="step == 5" tip="5단계 · 오탐 기각 후 정상 지속" />
+          <v:slot for="stage1" w="178" h="74">
+            <v:card title="Stage 1 · 결정적 탐지" subtitle="비용 $0 · 30초" badge="Rule" tone="blue" ws-set="step=2">반복 툴콜 · diff 정체</v:card>
+          </v:slot>
+          <v:slot for="stage2" w="178" h="74">
+            <v:card title="Stage 2 · AI 판단기" subtitle="Haiku · 의심 시만" badge="LLM" tone="purple" ws-set="step=3">스냅샷 분석 후 판정</v:card>
+          </v:slot>
+      </v:mermaid>
+      <v:when expr="step == 1"><v:callout tone="default" title="LIVE 텔레메트리 · 워커 실행">최근 3분 툴 호출 6회 · 변경 diff +42줄 · 디스크 관측 I/O 0회</v:callout></v:when>
+      <v:when expr="step == 2"><v:callout tone="blue" title="LIVE 텔레메트리 · Stage 1 감지">동일 단위 테스트 3회 연속 실행 + diff 0줄 → 의심 신호 트리거 ($0)</v:callout></v:when>
+      <v:when expr="step == 3"><v:callout tone="purple" title="LIVE 텔레메트리 · Stage 2 호출">압축 스냅샷 0.94 KB 전송 → Haiku 판정 신뢰도 0.91 (임계값 0.80 초과)</v:callout></v:when>
+      <v:when expr="step == 4"><v:callout tone="red" title="LIVE 텔레메트리 · 경보 발행">mailbox.send → lead 전달 완료 · 강제 중단 없이 방향 전환 권고</v:callout></v:when>
+      <v:when expr="step == 5"><v:callout tone="green" title="LIVE 텔레메트리 · 정상 유지">세션의 96.4%가 무개입 통과 · 워커 작업 연속성 100% 보존</v:callout></v:when>
+    </v:stage>
+
+    <v:beat set="step=1" title="워커 자율 실행 시작" badge="Worker" tone="default">
+      <p>구현 워커가 격리 워크트리에서 코드 수정과 테스트를 반복하며 툴 이벤트를 인메모리 링버퍼로만 흘려보냅니다.</p>
+      <v:kv k="관측 오버헤드" v="파일 I/O 0회" />
+    </v:beat>
+    <v:beat set="step=2" title="Stage 1 · 결정적 룰 감지" badge="Rule · $0" tone="blue">
+      <p>30초 주기로 동일 테스트 반복 횟수와 diff 증가량을 계산합니다. 정상 세션의 대부분은 여기서 즉시 통과합니다.</p>
+      <v:kv k="트리거 조건" v="반복 >= 3 && diff == 0" mono="true" />
+    </v:beat>
+    <v:beat set="step=3" title="Stage 2 · 경량 AI 판단기" badge="LLM" tone="purple">
+      <p>의심 신호가 잡힌 경우에만 전체 로그 대신 1.2 KB 이하 압축 스냅샷을 Haiku에 보내 진짜 과검증인지 판별합니다.</p>
+      <v:kv k="호출 조건" v="의심 세션(~4%) 한정" />
+    </v:beat>
+    <v:beat set="step=4" title="리드 메일박스 경보 발행" badge="Alert" tone="red">
+      <p>과검증이 확정되면 워커를 강제 종료하지 않고 리드에게 근거 스냅샷과 방향 수정 권고를 비동기 전송합니다.</p>
+      <v:kv k="전달 채널" v="mailbox.send -> lead" mono="true" />
+    </v:beat>
+    <v:beat set="step=5" title="오탐 기각 · 무개입 지속" badge="Healthy" tone="green">
+      <p>신뢰도가 임계값 미만이거나 정상 탐색으로 판정되면 조용히 기각되어 워커가 방해 없이 작업을 마무리합니다.</p>
+      <v:kv k="무개입 통과율" v="96.4%" tone="green" />
+    </v:beat>
+  </v:story>
+</ws:view>
+  </script>
+
+  <!-- ======================================================================
+       SCENARIO 3: Step Walkthrough + Non-flowchart Mermaid (state & sequence)
+       ====================================================================== -->
+  <script type="text/ws-view" id="tpl-s3" data-title="리뷰 · 병합 라이프사이클 워크스루" data-name="review-lifecycle.view">
 <ws:view state="step=2; diag=state">
   <v:stepper state="step" min="1" max="4" labels="초안 구현,독립 리뷰,수정 반영,브랜치 병합" />
 
@@ -504,7 +571,7 @@
     <v:card title="After · ws:view 양방향 스테퍼" badge="개선" tone="green">
       <ul class="wsv-list">
         <li>스테퍼와 Mermaid 노드가 양방향 동기화되어 현재 단계만 선명하게 부각</li>
-        <li>비활성 노드는 부드럽게 디밍(opacity 0.42)되어 맥락은 유지하고 집중도 향상</li>
+        <li>비활성 노드는 부드럽게 디밍(opacity 0.62)되어 맥락은 유지하고 집중도 향상</li>
         <li>상태도와 시퀀스도를 탭으로 전환해 패널 높이를 콤팩트하게 유지</li>
       </ul>
     </v:card>
@@ -513,9 +580,9 @@
   </script>
 
   <!-- ======================================================================
-       SCENARIO 3: Design System & Edge-Case Audit (Production ws-view.css Spec)
+       SCENARIO 4: Design System & Edge-Case Audit (Production ws-view.css Spec)
        ====================================================================== -->
-  <script type="text/ws-view" id="tpl-s3" data-title="ws-view.css 프로덕션 디자인 스펙 & 경계 감사" data-name="design-spec-audit.view">
+  <script type="text/ws-view" id="tpl-s4" data-title="ws-view.css 프로덕션 디자인 스펙 & 경계 감사" data-name="design-spec-audit.view">
 <ws:view state="picked=blue; ratio=3-2; pop=; drawer=">
   <div class="wsv-section-label">1 · 7가지 시맨틱 카드 톤 (클릭하여 idle / active 링 및 토널 리프트 비교)</div>
   <v:grid cols="4">
@@ -746,7 +813,7 @@
         root.setAttribute("data-theme", initTheme);
       }
       var initScene = params.get("scene");
-      if (initScene !== "s1" && initScene !== "s2" && initScene !== "s3") {
+      if (initScene !== "s1" && initScene !== "s2" && initScene !== "s3" && initScene !== "s4") {
         initScene = "s1";
       }
 
