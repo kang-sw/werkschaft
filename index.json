@@ -526,7 +526,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T01:36:43Z"
+        "touched_at": "2026-12-01T01:38:31Z",
+        "impl": {
+          "branch": "impl/develop/reach-showy-royal"
+        }
       }
     },
     "261201-feat-ws-worker-supervisor-two-stage": {
