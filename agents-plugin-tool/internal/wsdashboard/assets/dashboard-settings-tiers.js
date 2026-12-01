@@ -412,6 +412,10 @@
       }
     }
     function renderToolBar() {
+      const state = JSON.stringify([S.scope, S.view && S.view.harnesses, S.view && S.view.harness, S.view && S.view.lead_harness, S.leadHarness]);
+      if (renderToolBar.state === state) return;
+      renderToolBar.state = state;
+      const focused = toolBar.contains(document.activeElement) ? document.activeElement : null;
       toolBar.replaceChildren();
       groupControls.replaceChildren();
       if (!editable) {
@@ -481,6 +485,13 @@
         toolBar.append(transfer);
       }
       toolBar.append(legend);
+      // Async init may replace the focused control after Transfer dismisses.
+      if (focused && !focused.isConnected) {
+        const replacement = Array.from(toolBar.querySelectorAll("button")).find(function (node) {
+          return node.textContent === focused.textContent && JSON.stringify(node.dataset) === JSON.stringify(focused.dataset);
+        });
+        if (replacement) replacement.focus();
+      }
     }
     function note(text, cls, role) {
       const n = el("p", "note " + cls, text);
