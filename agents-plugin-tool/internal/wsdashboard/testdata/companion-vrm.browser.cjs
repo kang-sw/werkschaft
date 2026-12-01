@@ -325,7 +325,7 @@ async function saveDockShot(page, name) {
       await page.locator('.ws-companion-gear').click({ force: true });
       assert.equal(await page.locator('dialog.ws-companion-settings').count(), 0, 'retired floating modal must not render');
       await page.locator('#workflow-settings[open]').waitFor();
-      const settingsFrame = page.frameLocator('#workflow-settings[open] > iframe');
+      const settingsFrame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
       await settingsFrame.locator('[data-companion-settings-panel]').waitFor();
       assert.equal(await settingsFrame.locator('[data-companion-wardrobe-grid]').count(), 0,
         `VRM Dashboard Settings must not render 2D wardrobe controls for ${pack.label}`);

@@ -66,7 +66,7 @@ async function shot(page, name) {
     await page.mouse.move(hit.x + 4, hit.y + hit.height - 6);
     await page.locator('.ws-companion-gear').click();
     await page.locator('#workflow-settings[open]').waitFor();
-    const sframe = page.frameLocator('#workflow-settings[open] > iframe');
+    const sframe = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
     await sframe.locator('[data-settings-section="companion_avatars"]').click();
