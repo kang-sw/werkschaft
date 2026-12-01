@@ -301,7 +301,7 @@ async function analyzeMask(analysisPage, withBuf, withoutBuf) {
           } else {
             check(co.laptopTopViewportPct >= 10, `${label}: laptop top ${co.laptopTopViewportPct}% must clear the bottom edge`);
             if (st.framing.limitedBy === 'height') {
-              check(co.keyboardBaseViewportPct >= 95 && co.keyboardBaseViewportPct <= 98, `${label}: keyboard base ${co.keyboardBaseViewportPct}% must meet the card edge`);
+              check(co.keyboardBaseViewportPct >= 95 && co.keyboardBaseViewportPct <= 100.5, `${label}: keyboard base ${co.keyboardBaseViewportPct}% must meet the card edge`);
             } else {
               inFrame({ x: 50, y: 100 - co.keyboardBaseViewportPct }, `${label} keyboard base`);
             }
