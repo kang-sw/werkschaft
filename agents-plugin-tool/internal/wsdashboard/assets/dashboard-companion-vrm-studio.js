@@ -380,6 +380,17 @@
     light.position?.set?.(spec.pos[0], spec.pos[1], spec.pos[2]);
   }
 
+  // Scene producers may reuse snapshots. Copy finite components into existing
+  // lights immediately, preserving prior values for malformed components.
+  function setSceneLight(light, spec) {
+    if (!light || !spec) return;
+    if (Number.isFinite(spec.color)) light.color?.setHex?.(spec.color);
+    if (Number.isFinite(spec.intensity)) light.intensity = clamp(spec.intensity, 0, 2.5);
+    const p = light.position, v = spec.pos;
+    if (p && v) p.set(Number.isFinite(v[0]) ? v[0] : p.x,
+      Number.isFinite(v[1]) ? v[1] : p.y, Number.isFinite(v[2]) ? v[2] : p.z);
+  }
+
   // Key/fill/rim directional lights + hemisphere light that follow the dashboard
   // theme live. Theme switches mutate existing light colors/intensities in place
   // (zero allocation, zero scene graph churn).
@@ -391,6 +402,7 @@
     const win = opts.win || (typeof window !== "undefined" ? window : null);
     let mode = "";
     let themeChanges = 0;
+    let sceneOverride = false;
     let observer = null;
     let mediaQuery = null;
     let envTarget = null;
@@ -428,12 +440,7 @@
       }
     }
 
-    function applyTheme(next) {
-      const m = next === "light" ? "light" : "dark";
-      if (m === mode) return mode;
-      mode = m;
-      themeChanges++;
-      const p = STUDIO_PRESETS[m];
+    function applyLights(p) {
       setLight(key, p.key);
       setLight(fill, p.fill);
       setLight(rim, p.rim);
@@ -442,6 +449,32 @@
         hemi.groundColor?.setHex?.(p.hemi.ground);
         hemi.intensity = p.hemi.intensity;
       }
+    }
+
+    function setSceneLightingOverride(snapshot) {
+      sceneOverride = snapshot != null;
+      if (!sceneOverride) applyLights(STUDIO_PRESETS[mode || "dark"]);
+      else {
+        setSceneLight(key, snapshot.key);
+        setSceneLight(fill, snapshot.fill);
+        setSceneLight(rim, snapshot.rim);
+        const h = snapshot.hemi;
+        if (hemi && h) {
+          if (Number.isFinite(h.sky)) hemi.color?.setHex?.(h.sky);
+          if (Number.isFinite(h.ground)) hemi.groundColor?.setHex?.(h.ground);
+          if (Number.isFinite(h.intensity)) hemi.intensity = clamp(h.intensity, 0, 2.5);
+        }
+      }
+      return sceneOverride;
+    }
+
+    function applyTheme(next) {
+      const m = next === "light" ? "light" : "dark";
+      if (m === mode) return mode;
+      mode = m;
+      themeChanges++;
+      const p = STUDIO_PRESETS[m];
+      if (!sceneOverride) applyLights(p);
       applyPresetToMaterials(p);
       for (const fn of [...themeHooks]) runThemeHook(fn, m, p);
       opts.onThemeChange?.(m, p);
@@ -533,6 +566,7 @@
       return {
         mode,
         themeChanges,
+        sceneOverride,
         observing: !!observer,
         followsMedia: !!mediaQuery,
         keyIntensity: key ? key.intensity : p.key.intensity,
@@ -548,6 +582,7 @@
     }
 
     function dispose() {
+      sceneOverride = false;
       try { observer?.disconnect?.(); } catch (_) { /* ignore */ }
       try {
         if (mediaQuery?.removeEventListener) mediaQuery.removeEventListener("change", refresh);
@@ -569,7 +604,7 @@
       envTexture = null;
     }
 
-    return { applyTheme, refresh, attachPropEnvironment, getState, getMode: () => mode, lights, dispose };
+    return { applyTheme, refresh, setSceneLightingOverride, attachPropEnvironment, getState, getMode: () => mode, lights, dispose };
   }
 
   // ---------------------------------------------------------------------------

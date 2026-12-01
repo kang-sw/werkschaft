@@ -78,6 +78,7 @@
       vrm: null,
       coLead: null,
       studio: null,
+      sceneLighting: null,
       badge: null,
       lookTarget: null,
       headPosVec: null,
@@ -117,6 +118,7 @@
     let lastSpeechSample = silentSample;
     let speechMouthOnly = false;
     let listenersCancel = null;
+    let lightingFrame = 0;
 
     function safeIsSpeaking() {
       if (!speechDriver) return false;
@@ -182,6 +184,8 @@
     }
 
     function disposeRendererOnly(forceLoss) {
+      if (lightingFrame) cancelAnimationFrame(lightingFrame);
+      lightingFrame = 0;
       disposeVrmOnly();
       if (forceLoss) S.pendingBreakout = null;
       vp.resetOnRendererDispose(forceLoss);
@@ -335,6 +339,8 @@
 
     function renderTick(dt, currentGaze, physics, extra) {
       if (S.disposed || S.paused || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
+      if (lightingFrame) cancelAnimationFrame(lightingFrame);
+      lightingFrame = 0;
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
       const velocity = extra?.railVelocity || 0;
       const acceleration = extra?.railAcceleration || 0;
@@ -431,6 +437,7 @@
       // Theme-adaptive key/fill/rim + hemisphere studio lighting (live data-theme /
       // prefers-color-scheme) with a prop-only PMREM env; avatar MToon untouched.
       S.studio = C.vrmStudio?.createStudioLighting?.({ THREE, scene: S.scene, renderer: S.renderer }) || null;
+      S.studio?.setSceneLightingOverride?.(S.sceneLighting);
       // Werkschaft CI lapel pin: raycast-fitted once per VRM load (avatar.js).
       S.badge = C.vrmBadge?.createBadgeController?.({ THREE }) || null;
       S.badge?.setCalibration(pack?.calibration);
@@ -630,6 +637,19 @@
       },
       prop() {
         return { data: null, drawable: false, draw() {} };
+      },
+      setSceneLighting(snapshot) {
+        if (S.disposed) return;
+        S.sceneLighting = snapshot ?? null;
+        S.studio?.setSceneLightingOverride?.(S.sceneLighting);
+        // A single redraw also covers paused and idle overlays without advancing
+        // the clip mixer or spring state. Coalesce scene emissions within a frame.
+        if (!lightingFrame && S.renderer && !S.contextLost) lightingFrame = requestAnimationFrame(() => {
+          lightingFrame = 0;
+          if (S.disposed || S.contextLost || !S.renderer || !S.vrm || S.container?.ownerDocument?.hidden) return;
+          const { rect, bounds } = vp.computeActiveScissorRect();
+          vp.renderFrame(rect, bounds);
+        });
       },
       setGaze(next) {
         if (!next) return;
@@ -835,6 +855,7 @@
       dispose() {
         if (S.disposed) return;
         S.disposed = true;
+        S.sceneLighting = null;
         rigApi.stopSpeech();
         if (activeVrmRig === rigApi) activeVrmRig = null;
         loadEpoch++;

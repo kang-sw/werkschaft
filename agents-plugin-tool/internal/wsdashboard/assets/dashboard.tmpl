@@ -123,7 +123,8 @@ data-premark to reveal the rows. */}}
 <script>{{.Assets.UsageScript}}</script>
 <script>window.wsCompanionConfig = {{.Companion}};
 window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";{{if .Assets.StageWindowFile}}
-window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}{{if .Assets.EphemeralAuditFile}}
+window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}{{if .Assets.SceneFiles}}
+window.wsCompanionSceneModules = { {{range $id, $file := .Assets.SceneFiles}}{{$id}}: "/s/{{$file}}", {{end}}};{{end}}{{if .Assets.EphemeralAuditFile}}
 window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}</script>
 <script>{{.Assets.CompanionScript}}</script>
 <script>{{.Assets.ShellScript}}</script>{{if .SysOpen}}

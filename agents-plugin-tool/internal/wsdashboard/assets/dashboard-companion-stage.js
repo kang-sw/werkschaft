@@ -312,7 +312,11 @@
     const stageWindow = rail && C.stageWindow?.(rail,
       () => isVrm() && S.model ? S.currentConfig.stageScene : "off",
       () => S.vrmIdleMode,
-      () => { markVrmActivity(true); schedule(); });
+      () => { markVrmActivity(true); schedule(); }, {
+        tod: () => S.currentConfig.stageSceneTod || "auto",
+        quality: () => S.currentConfig.stageSceneQuality || "balanced",
+        setLighting: snapshot => S.rig?.setSceneLighting?.(snapshot)
+      });
     function markVrmActivity(fromWindowScroll = false) {
       S.lastVrmActivityAt = performance.now();
       if (S.vrmIdleMode) {

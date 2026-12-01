@@ -2120,10 +2120,23 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
     dispose() {}
   });
   C.makeVrmRig = () => fakeRig;
-
-  const stage = C.mount({ pack: "vrm-stage-p1", enabled: true }, { rail: railEl });
+  let sceneExtra;
+  const sceneSyncs = [], lightingCalls = [];
+  fakeRig.setSceneLighting = snapshot => lightingCalls.push(snapshot);
+  C.stageWindow = (_rail, _scene, _isIdle, _activity, extra) => {
+    sceneExtra = extra;
+    return { sync() { sceneSyncs.push([extra.tod(), extra.quality()]); }, wake() {}, dispose() {} };
+  };
+  const stage = C.mount({
+    pack: "vrm-stage-p1", enabled: true, stageScene: "colosseum", stageSceneTod: "day", stageSceneQuality: "low"
+  }, { rail: railEl });
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
 
+  assert.equal(sceneExtra.tod(), "day");
+  assert.equal(sceneExtra.quality(), "low");
+  const sceneSnapshot = { key: { intensity: 1.2 } };
+  sceneExtra.setLighting(sceneSnapshot);
+  assert.equal(lightingCalls.at(-1), sceneSnapshot, "lighting forwards to the renderer handle, not the pack");
   const step = dtMs => {
     const fn = raf;
     raf = null;
@@ -2233,6 +2246,10 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   step(170);
   assert.equal(renders, idleRenders + 1, "6fps idle tier must render after ~170ms");
 
+  stage.apply({
+    pack: "vrm-stage-p1", enabled: true, stageScene: "colosseum", stageSceneTod: "blue", stageSceneQuality: "high"
+  });
+  assert.deepEqual(sceneSyncs.at(-1), ["blue", "high"], "config apply pushes time and quality through sync");
   stage.dispose();
 });
 
@@ -2960,4 +2977,53 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
   assert.doesNotMatch(dockWrapRule[0], /drop-shadow|filter\s*:/, "docked rail-slot canvas-wrap must not apply drop-shadow filter");
   assert.match(css, /width:\s*var\(--vrm-canvas-w,\s*100vw\)/);
   assert.match(css, /height:\s*var\(--vrm-canvas-h,\s*100vh\)/);
+});
+
+test("scene lighting survives renderer recreation and redraws paused overlays", async () => {
+  const doc = { createElement: tag => makeFakeElement(tag, doc), addEventListener() {} };
+  const frames = new Map();
+  let frameId = 0;
+  const fake = makeFakeVrmRuntime("1");
+  const { C } = loadCompanion({
+    document: doc,
+    window: { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1, addEventListener() {} },
+    requestAnimationFrame: fn => { frames.set(++frameId, fn); return frameId; },
+    cancelAnimationFrame: id => frames.delete(id),
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer })
+  });
+  C.vrmRuntimeLoader = async () => fake.runtime;
+  const rig = C.makeVrmRig({
+    id: "scene-lighting", rev: "r1", renderer: "vrm", modelFile: "avatar.vrm",
+    manifest: {}, expressionMap: {}, animations: {}
+  });
+  const snapshot = {
+    key: { color: 0xffccaa, intensity: 1.4, pos: [1, 2, 3] },
+    fill: { color: 0xccddff, intensity: 0.5, pos: [-1, 2, 2] },
+    rim: { color: 0xaaccff, intensity: 0.8, pos: [0, 2, -2] },
+    hemi: { sky: 0xaabbcc, ground: 0x334455, intensity: 1.2 }
+  };
+  rig.setSceneLighting(snapshot);
+  const container = makeFakeElement("div", doc);
+  await rig.mount(container, { width: 240, height: 280, dpr: 1 });
+  assert.equal(rig.debugState().studio.sceneOverride, true);
+  assert.equal(rig.debugState().studio.keyIntensity, 1.4);
+  rig.pause();
+  snapshot.key.intensity = 0.6;
+  rig.setSceneLighting(snapshot);
+  rig.setSceneLighting(snapshot);
+  assert.equal(frames.size, 1, "lighting redraw requests coalesce");
+  const renders = fake.stats.renders;
+  for (const [id, fn] of frames) { frames.delete(id); fn(); }
+  assert.equal(fake.stats.renders, renders + 1, "paused scene redraw does not need an animation tick");
+  const canvas = container.all().find(el => el.className === "ws-companion-vrm-canvas");
+  canvas.dispatchEvent({ type: "webglcontextlost", preventDefault() {} });
+  canvas.dispatchEvent({ type: "webglcontextrestored" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rig.debugState().studio.sceneOverride, true);
+  assert.equal(rig.debugState().studio.keyIntensity, 0.6);
+  rig.setSceneLighting(null);
+  assert.equal(rig.debugState().studio.sceneOverride, false);
+  assert.equal(frames.size, 1);
+  rig.dispose();
+  assert.equal(frames.size, 0, "dispose cancels the pending lighting redraw");
 });

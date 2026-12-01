@@ -569,3 +569,76 @@ test("Phase 2 pixel headroom probe reads the slot rect bottom-up and ignores ant
   assert.equal(S.measureAlphaTopRow(null, rect, 40, 2), null);
   assert.equal(S.measureAlphaTopRow(makeGl(() => { throw new Error("lost"); }), rect, 40, 2), null);
 });
+
+test("scene lighting overrides theme lights in place and clears to the latest theme", async () => {
+  const THREE = await loadThree();
+  const { C } = loadCompanion();
+  const env = makeThemeEnv("dark", true), changes = [], hooks = [];
+  const scene = new THREE.Scene();
+  const studio = C.vrmStudio.createStudioLighting({
+    THREE, scene, doc: env.doc, win: env.win, onThemeChange: m => changes.push(m)
+  });
+  const prop = new THREE.Group();
+  prop.userData.onStudioTheme = mode => hooks.push(mode);
+  studio.attachPropEnvironment([prop]);
+  const [key, fill, rim, hemi] = studio.lights;
+  const identities = studio.lights.map(l => [l, l.color, l.position]);
+  const snapshot = {
+    key: { color: 0x123456, intensity: 1.5, pos: [1, 2, 3] },
+    fill: { color: 0x345678, intensity: 0.5, pos: [-1, 1, 2] },
+    rim: { color: 0x56789a, intensity: 0.9, pos: [-2, 3, -4] },
+    hemi: { sky: 0x778899, ground: 0x112233, intensity: 1.2 }
+  };
+  assert.equal(studio.setSceneLightingOverride(snapshot), true);
+  assert.equal(studio.getState().sceneOverride, true);
+  assert.equal(key.color.getHex(), snapshot.key.color);
+  assert.deepEqual(key.position.toArray(), snapshot.key.pos);
+  assert.equal(fill.color.getHex(), snapshot.fill.color);
+  assert.equal(rim.color.getHex(), snapshot.rim.color);
+  assert.equal(hemi.groundColor.getHex(), snapshot.hemi.ground);
+  // The producer mutates and reuses its object; values copy immediately.
+  snapshot.key.pos[0] = 5;
+  assert.equal(key.position.x, 1);
+  studio.setSceneLightingOverride(snapshot);
+  assert.equal(key.position.x, 5);
+  env.setAttr("light");
+  assert.deepEqual(changes, ["dark", "light"]);
+  assert.deepEqual(hooks, ["dark", "light"]);
+  assert.equal(studio.getState().mode, "light");
+  assert.equal(studio.getState().themeChanges, 2);
+  assert.equal(key.intensity, 1.5);
+  assert.equal(fill.intensity, 0.5);
+  assert.equal(rim.intensity, 0.9);
+  assert.equal(hemi.intensity, 1.2);
+  assert.equal(key.color.getHex(), snapshot.key.color);
+  assert.equal(scene.environment, null);
+  studio.setSceneLightingOverride({
+    key: { color: NaN, intensity: Infinity, pos: [NaN, 4, -Infinity] },
+    fill: { intensity: -1 }, rim: { intensity: 9 },
+    hemi: { sky: NaN, ground: Infinity, intensity: 10 }
+  });
+  assert.equal(key.color.getHex(), snapshot.key.color);
+  assert.equal(key.intensity, 1.5);
+  assert.deepEqual(key.position.toArray(), [5, 4, 3]);
+  assert.equal(fill.intensity, 0);
+  assert.equal(rim.intensity, 2.5);
+  assert.equal(hemi.intensity, 2.5);
+  assert.equal(hemi.groundColor.getHex(), snapshot.hemi.ground);
+  for (let i = 0; i < identities.length; i++) {
+    assert.equal(studio.lights[i], identities[i][0]);
+    assert.equal(studio.lights[i].color, identities[i][1]);
+    assert.equal(studio.lights[i].position, identities[i][2]);
+  }
+  assert.equal(studio.setSceneLightingOverride(null), false);
+  assert.equal(studio.getState().sceneOverride, false);
+  const preset = C.vrmStudio.STUDIO_PRESETS.light;
+  assert.equal(key.color.getHex(), preset.key.color);
+  assert.equal(key.intensity, preset.key.intensity);
+  assert.equal(fill.intensity, preset.fill.intensity);
+  assert.equal(rim.intensity, preset.rim.intensity);
+  assert.equal(hemi.intensity, preset.hemi.intensity);
+  assert.deepEqual(changes, ["dark", "light"], "clearing does not rerun theme hooks");
+  studio.setSceneLightingOverride(snapshot);
+  studio.dispose();
+  assert.equal(studio.getState().sceneOverride, false);
+});
