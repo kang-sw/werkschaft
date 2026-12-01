@@ -1,3 +1,4 @@
+import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoTransform } from "./gizmo.ts";
@@ -42,7 +43,7 @@ export interface StudioBridge {
   };
   isPackAuthorable(pack: Pack | null): { ok: boolean };
   getSelectedItem(): StudioItem | null;
-  showBanner(message: string, options?: { error?: boolean }): void;
+  showBanner(message: string, options?: { error?: boolean; reload?: boolean }): void;
   showToast(message: string): void;
   syncTopBar(): void; renderRail(): void; renderTimeline(): void;
   renderInspector(): void; renderExpoStrip(): void;
@@ -50,13 +51,13 @@ export interface StudioBridge {
   setPlaying(value: boolean): void;
   selectClip(key: string): Promise<void>;
   loadPackAndBoot(id: string): Promise<void>;
-  saveDirtyBatch(): Promise<void>;
+  saveDirtyBatch(scope?: StudioSaveScope): Promise<void>;
   author?: StudioWorkspace;
 }
 export interface StudioWorkspace {
   pack(): Promise<void>; selection(): void; time(): void; pose(): void;
   timeline(): void; inspector(): void; restore(): void;
-  flush(): Promise<void>; release(): void;
+  flush(scope?: StudioSaveScope): Promise<void>; release(): void;
   gizmoState(dragging: boolean): void; gizmoMove(): void;
   assertIdle(): void;
   saveSettled(item: StudioItem, rev?: string): void;

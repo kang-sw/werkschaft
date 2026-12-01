@@ -114,6 +114,10 @@ func (d *Daemon) companionStudioScanFailed(id, rev string, err error) error {
 }
 
 func (d *Daemon) companionStudioSaved(id, key, source string) {
+	// Notify holds scanMu through snapshot installation and publication. Keep a
+	// saved snapshot in that same order so a late PUT echo cannot roll back SSE.
+	d.companionPacks.scanMu.Lock()
+	defer d.companionPacks.scanMu.Unlock()
 	snapshot := d.companionPacks.active.Load()
 	if snapshot == nil {
 		return

@@ -40,6 +40,7 @@ async function fixture() {
   const timers = new Map<number, () => void>(); let timer = 0;
   const doc = { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [] };
   Object.assign(globalThis, { document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
+    clearTimeout: (id: number) => timers.delete(id),
     window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
   const first = await asset();
   const state: StudioBridge["state"] = { packInfo: { id: "one", renderer: "vrm" }, manifest: {}, rev: "r0", items: new Map(), selectedKey: "hips", selectedKfIdx: 0,
@@ -49,7 +50,7 @@ async function fixture() {
   runInNewContext(readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-history.js", import.meta.url), "utf8"), { window: { WsCompanion: C }, setTimeout, clearTimeout });
   const history = C.rigStudioHistory.createHistoryManager({ getItems: () => state.items, getCalibration: () => ({}), getSelection: () => ({ selectedKey: state.selectedKey }) });
   history.cloneItemSlice = C.rigStudioHistory.cloneItemSlice;
-  const banners: string[] = [], contexts: Record<string, unknown>[] = [];
+  const banners: string[] = [], bannerOptions: { error?: boolean; reload?: boolean }[] = [], contexts: Record<string, unknown>[] = [];
   const get = () => state.items.get(state.selectedKey)!;
   let catalog: () => Promise<unknown> = async () => ({ packs: [{ id: state.packInfo!.id, rev: state.rev }] });
   let manifest: () => Promise<unknown> = async () => ({ clips_v2: { actions: [] } });
@@ -60,17 +61,21 @@ async function fixture() {
     return { ok: true, json: manifest };
   } });
   const S = { state, history, ui: { inspBody: new Element(), inspHead: new Element(), lane: new Element(), railScroll: new Element() },
-    isPackAuthorable: () => ({ ok: true }), getSelectedItem: get, showBanner: (text: string) => banners.push(text), showToast() {},
+    isPackAuthorable: () => ({ ok: true }), getSelectedItem: get, showBanner: (text: string, options: { error?: boolean; reload?: boolean }) => { banners.push(text); bannerOptions.push(options); }, showToast() {},
     syncTopBar() {}, renderRail() {}, renderTimeline() {}, renderInspector() {}, renderExpoStrip() {}, evaluateCurrentPose() {}, updateTimelineTimeReadout() {}, setPlaying() {},
     async selectClip(key: string) { state.selectedKey = key; }, async loadPackAndBoot() {},
     stage: { setAuthorGizmo() {}, getAuthorBasis: () => ({ rotation: [0, 0, 0, 1] }), getAuthorEdit: () => ({ kind: "world-delta", delta: [.1, 0, 0] }) },
-    saveDirtyBatch: async () => { for (const item of state.items.values()) history.recordSavedItem(item); }
+    saveDirtyBatch: async (scope = "all") => {
+      for (const item of state.items.values()) if (scope === "all" || item.kind === "clip-v2") history.recordSavedItem(item);
+      if (scope === "all") state.calibrationDirty = false;
+    }
   } as unknown as StudioBridge;
   let open: (pack: { id: string }, key: string) => Promise<StudioAsset> = async (_pack, key) => asset(key);
   const workspace = mountStudioWorkspace(S, { open: (pack, key) => open(pack, key) }); S.author = workspace;
   history.recordSavedItem(get());
   await workspace.pack(); workspace.selection();
-  return { S, workspace, history, state, get, banners, contexts, nodes, messages,
+  return { S, workspace, history, state, get, banners, bannerOptions, contexts, nodes, messages,
+    async timers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); await tick(); },
     event: () => Events.all.at(-1)!, catalog(fn: typeof catalog) { catalog = fn; }, manifest(fn: typeof manifest) { manifest = fn; }, open(fn: typeof open) { open = fn; } };
 }
 
@@ -160,4 +165,74 @@ test("old ACK cannot drain a new active gesture; release resumes and before-send
   assert.deepEqual(frame.messages.at(-1), { wsCompanionCompact: "before-send-ack", reqId: "now", ok: true, error: undefined });
   assert.equal("root" in f.contexts.at(-1)!, false);
   assert.equal("last_validation_error" in f.contexts.at(-1)!, false);
+});
+
+test("new agent draft PUT refreshes compiled duration/loop and preserves submitted metadata during later edits", async () => {
+  const f = await fixture();
+  const draft = { schema: "ws-companion-clip/v2", key: "draft", steps: [["at", .25], ["expr", "happy", .5, { dur: .75 }]] };
+  const closure = await engine.loadClipClosure("draft", async () => JSON.stringify(draft));
+  const program = engine.compileClosure(closure), info = engine.createPlayback(program).info;
+  const opened = { engine, document: engine.validateClipV2(JSON.stringify(draft)).document, program, duration: info.duration / 1000, loop: info.loop };
+  f.open(async () => opened);
+  f.event().emit("clip-v2-updated", { pack_id: "one", key: "draft", etag: "draft-rev", source: "agent", clip: draft });
+  await f.workspace.flush();
+  const item = f.state.items.get("draft")!;
+  assert.equal(f.workspace.buildPayload(item).entry.duration_s, 1);
+  assert.equal(f.workspace.buildPayload(item).entry.loop, false);
+  item.rawEntry = { ...item.rawEntry, future: { keep: true }, duration_s: 99, loop: false };
+  item.description = "user description"; item.expose_to_agent = true;
+  const install = (doc: unknown) => { item.v2Asset = recompileStudioAsset(item.v2Asset!, engine.validateClipV2(JSON.stringify(doc)).document); item.clip = item.v2Asset.document; };
+  install({ ...draft, dur: 3, loop: [1, 3] });
+  const submitted = f.history.cloneItemSlice(item);
+  install({ ...draft, dur: 4, loop: false });
+  const body = f.workspace.buildPayload(submitted);
+  assert.deepEqual(JSON.parse(JSON.stringify(body.entry)), { key: "draft", description: "user description", expose: true, loop: true, duration_s: 3, future: { keep: true } });
+  assert.equal(f.workspace.buildPayload(item).entry.duration_s, 4);
+  install({ ...draft, steps: [["at", 0], ["expr", "happy", .5]], dur: .05, loop: false });
+  assert.equal("duration_s" in f.workspace.buildPayload(item).entry, false, "legacy catalog cannot encode sub-100ms duration");
+  install({ ...draft, loop: [0, 2] });
+  assert.equal(f.workspace.buildPayload(item).entry.duration_s, 2, "loop range extends inferred duration");
+});
+
+test("v1 restore stays manual; v2 autosave excludes legacy/calibration while before-chat drains all", async () => {
+  const f = await fixture();
+  const legacy = { key: "legacy", kind: "clip", clip: null, v2Asset: null, dirty: true };
+  f.state.items.set("legacy", legacy); f.state.selectedKey = "legacy"; f.state.calibrationDirty = true;
+  const scopes: string[] = [], original = f.S.saveDirtyBatch;
+  f.S.saveDirtyBatch = async scope => { scopes.push(scope!); await original(scope); };
+  f.workspace.restore(); await f.timers();
+  assert.deepEqual(scopes, [], "Undo of a v1 edit must not schedule network saves");
+  f.state.selectedKey = "hips";
+  f.get().clip = (await asset("hips", .3)).document; f.history.syncItemDirty(f.get());
+  f.workspace.release(); await f.timers();
+  assert.deepEqual(scopes, ["v2"]);
+  assert.equal(legacy.dirty, true); assert.equal(f.state.calibrationDirty, true);
+  const frame = f.nodes.get("studioChat")!;
+  f.messages.get("message")!({ origin: "http://studio.test", source: frame.contentWindow, data: { wsCompanionCompact: "before-send", reqId: "legacy" } });
+  await tick();
+  assert.deepEqual(scopes, ["v2", "all"]);
+  assert.equal(legacy.dirty, false); assert.equal(f.state.calibrationDirty, false);
+  assert.ok(f.contexts.length);
+  assert.equal((frame.messages.at(-1) as { ok: boolean }).ok, true);
+});
+
+test("before-chat promotes an active autosave and preserves conflict reload through error forwarding", async () => {
+  const f = await fixture(), ack = deferred<void>(), scopes: string[] = [];
+  f.get().clip = (await asset("hips", .2)).document; f.history.syncItemDirty(f.get()); f.state.calibrationDirty = true;
+  f.S.saveDirtyBatch = async scope => {
+    scopes.push(scope!);
+    if (scope === "v2") { await ack.promise; f.history.recordSavedItem(f.get()); }
+    else f.state.calibrationDirty = false;
+  };
+  const auto = f.workspace.flush("v2"); await tick();
+  const frame = f.nodes.get("studioChat")!;
+  const send = (reqId: string) => f.messages.get("message")!({ origin: "http://studio.test", source: frame.contentWindow, data: { wsCompanionCompact: "before-send", reqId } });
+  send("promote"); await tick(); assert.equal(frame.messages.length, 0);
+  ack.resolve(); await auto; await tick();
+  assert.deepEqual(scopes, ["v2", "all"]); assert.equal((frame.messages.at(-1) as { ok: boolean }).ok, true);
+  f.state.calibrationDirty = true;
+  f.S.saveDirtyBatch = async () => { throw Object.assign(new Error("conflict"), { reload: true }); };
+  send("failure"); await tick();
+  assert.equal((frame.messages.at(-1) as { ok: boolean }).ok, false);
+  assert.equal(f.bannerOptions.at(-1)!.reload, true);
 });

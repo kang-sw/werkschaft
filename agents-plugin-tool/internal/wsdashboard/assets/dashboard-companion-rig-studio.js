@@ -179,29 +179,35 @@
     return isReadOnlyClip(state.items.get(key));
   }
 
-  async function saveAllDirty() {
-    if (S.author) return S.author.flush();
-    return saveDirtyBatch();
+  let explicitSave;
+  function saveAllDirty() {
+    if (!explicitSave) explicitSave = (S.author ? S.author.flush() : saveDirtyBatch())
+      .then(() => showToast(tr("js.companion.rig_studio.toast.saved")))
+      .finally(() => { explicitSave = null; });
+    return explicitSave;
   }
 
-  async function saveDirtyBatch() {
+  async function saveDirtyBatch(scope = "all") {
     if (!state.packInfo) return;
     history.flushPendingTx();
-    const dirty = dirtyItems();
-    if (!dirty.length && !state.calibrationDirty) return;
+    const dirty = dirtyItems().filter(item => !isReadOnlyClip(item) && (scope === "all" || item.kind === "clip-v2"));
+    if (!dirty.length && !(scope === "all" && state.calibrationDirty)) return;
     const packId = state.packInfo.id;
     state.saving = true;
     syncTopBar();
     try {
+      // Validate the complete batch before any clip or calibration is written.
+      for (const item of dirty) {
+        if (item.isSentinel) continue;
+        if (!validateActionKey(item.key).ok) throw new Error(tr("js.companion.rig_studio.err.bad_key"));
+        if (!validateDescription(item.description || "").ok) throw new Error(tr("js.companion.rig_studio.err.bad_desc"));
+      }
       for (const item of dirty) {
         S.author?.assertIdle();
         if (isReadOnlyClip(item)) continue;
         const submitted = C.rigStudioHistory.cloneItemSlice(item);
         submitted.diskInvalid = false;
         submitted.saved = true;
-        if (!item.isSentinel && (!validateActionKey(item.key).ok || !validateDescription(item.description || "").ok)) {
-          throw new Error("Invalid action key or description");
-        }
         const v2 = item.kind === "clip-v2";
         const body = v2 ? S.author.buildPayload(submitted) : buildPutPayload(submitted);
         const epoch = state.revEpoch || 0;
@@ -213,7 +219,10 @@
         }); } catch (error) { if (v2) S.author?.saveSettled(submitted); throw error; }
         const data = await response.json().catch(() => null);
         if (v2) S.author?.saveSettled(submitted, response.ok ? data?.pack?.rev : undefined);
-        if (!response.ok) throw new Error(data?.error || ("Save failed (" + response.status + ")"));
+        if (!response.ok) {
+          if (response.status === 409 || response.status === 412) throw Object.assign(new Error(data?.error || tr("js.companion.rig_studio.err.conflict")), { reload: true });
+          throw new Error(data?.error || ("Save failed (" + response.status + ")"));
+        }
         if (state.packInfo?.id !== packId) return;
         // An SSE revision received during this PUT is newer than its submitted base.
         if ((state.revEpoch || 0) === epoch) {
@@ -229,7 +238,7 @@
           if (v2) S.author?.saved(item.key);
         }
       }
-      if (state.calibrationDirty) {
+      if (scope === "all" && state.calibrationDirty) {
         S.author?.assertIdle();
         const submitted = JSON.parse(JSON.stringify(state.calibration));
         const epoch = state.revEpoch || 0;
@@ -239,7 +248,10 @@
           body: JSON.stringify(submitted)
         });
         const data = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(data?.error || ("Calibration save failed (" + response.status + ")"));
+        if (!response.ok) {
+          if (response.status === 409 || response.status === 412) throw Object.assign(new Error(data?.error || tr("js.companion.rig_studio.err.conflict")), { reload: true });
+          throw new Error(data?.error || ("Calibration save failed (" + response.status + ")"));
+        }
         if (state.packInfo?.id !== packId) return;
         if ((state.revEpoch || 0) === epoch) {
           if (data?.pack?.rev) state.rev = data.pack.rev;
@@ -251,7 +263,7 @@
       renderRail(); renderExpoStrip();
       S.author?.time();
     } catch (error) {
-      showBanner(error?.message || "Save failed", { error: true });
+      showBanner(error?.message || "Save failed", { error: true, reload: !!error?.reload });
       throw error;
     } finally { state.saving = false; syncTopBar(); }
   }

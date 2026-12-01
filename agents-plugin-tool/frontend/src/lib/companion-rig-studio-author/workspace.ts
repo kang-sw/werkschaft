@@ -1,5 +1,6 @@
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
+import type { StudioSaveScope } from "./save.ts";
 import { createStudioSaveQueue } from "./save.ts";
 import { extractNumericLiterals, patchNumericLiteral, formatASTPath } from "./numbers.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
@@ -41,19 +42,21 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const editable = () => S.isPackAuthorable(state.packInfo).ok;
   const packURL = () => "/api/companion/packs/" + encodeURIComponent(state.packInfo!.id);
   const current = () => S.getSelectedItem();
-  const showError = (error: unknown) => S.showBanner(message(error), { error: true });
+  const showError = (error: unknown) => S.showBanner(message(error), {
+    error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload)
+  });
   const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
-  const flushQueue = createStudioSaveQueue(() => { assertIdle(); return S.saveDirtyBatch(); }, () =>
-    [...state.items.values()].some(item => item.dirty && !item.readOnly) || state.calibrationDirty);
-  async function flush() {
+  const flushQueue = createStudioSaveQueue(scope => { assertIdle(); return S.saveDirtyBatch(scope); }, scope =>
+    [...state.items.values()].some(item => item.dirty && !item.readOnly && (scope === "all" || item.kind === "clip-v2")) || (scope === "all" && state.calibrationDirty));
+  async function flush(scope: StudioSaveScope = "all") {
     clearTimeout(saveTimer);
     assertIdle();
     history.flushPendingTx();
-    try { await eventWork; assertIdle(); await flushQueue(); assertIdle(); } catch (error) { showError(error); throw error; }
+    try { await eventWork; assertIdle(); await flushQueue(scope); assertIdle(); } catch (error) { showError(error); throw error; }
   }
   function release() {
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => { void flush().catch(showError); }, 300);
+    saveTimer = window.setTimeout(() => { void flush("v2").catch(showError); }, 300);
     time();
   }
   function refresh() {
@@ -200,12 +203,18 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       // Invalid agent bytes are represented in history separately from last valid pose.
       if (!item.diskInvalid) errors.delete(item.key);
     }
-    refresh(); release();
+    refresh();
+    if (item?.kind === "clip-v2") release();
   }
   function buildPayload(item: StudioItem) {
     if (!item.clip || item.readOnly) throw new Error("Clip is read-only");
     item.v2Asset?.engine.validateClipV2(JSON.stringify(item.clip), item.key);
-    const entry = { ...item.rawEntry, description: item.description ?? "", expose: !!item.expose_to_agent };
+    const asset = item.v2Asset;
+    if (!asset) throw new Error("Clip compile context missing");
+    const entry: Record<string, unknown> = { ...item.rawEntry, key: item.key, description: item.description ?? "", expose: !!item.expose_to_agent,
+      loop: asset.loop !== null && asset.loop !== false };
+    if (asset.duration >= .1) entry.duration_s = asset.duration;
+    else delete entry.duration_s;
     echoes.begin(item.key, item.clip);
     return { clip: item.clip, entry };
   }

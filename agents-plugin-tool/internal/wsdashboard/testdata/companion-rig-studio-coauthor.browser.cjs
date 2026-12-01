@@ -168,6 +168,22 @@ async function shot(page, name) {
     assert.equal((await host({ op: "agent", pack, key: "agent_new", raw: JSON.stringify(fresh) })).error, undefined);
     await page.waitForFunction(() => window.WsCompanion._rigStudio.state.items.has("agent_new"));
     assert.equal(avatar.length, avatarCount);
+    await selected(page, "agent_new");
+    const rawSource = page.locator(".rsa-json");
+    await page.locator(".rsa-source").first().locator("summary").click();
+    await rawSource.fill(JSON.stringify({ ...fresh, dur: 3, loop: [0, 3] }));
+    await page.getByRole("button", { name: "Validate & Apply", exact: true }).click();
+    await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem().clip.dur === 3);
+    await flush(page);
+    assert.equal(puts.at(-1).body.entry.duration_s, 3);
+    assert.equal(puts.at(-1).body.entry.loop, true);
+    const entry = await page.evaluate(async () => {
+      const s = window.WsCompanion._rigStudio.state;
+      const manifest = await (await fetch("/api/companion/packs/" + s.packInfo.id + "/pack.json?rev=" + s.rev)).json();
+      return manifest.clips_v2.actions.find(entry => entry.key === "agent_new");
+    });
+    assert.equal(entry.duration_s, 3); assert.equal(entry.loop, true); assert.equal(entry.expose, false);
+    await selected(page, "phone_check");
     await page.locator('[data-at="0.42"]').click();
     await page.mouse.move(300, 150);
     await chat.waitForFunction(() => !document.querySelector(".wstoast"), null, { timeout: 10000 });
@@ -187,7 +203,7 @@ async function shot(page, name) {
     await shot(page, "actual-vrm0");
     assert.deepEqual(csp, [], "chat must be embeddable under real CSP");
     assert.deepEqual(errors, [], "browser page errors");
-    console.log("PASS fork/std inventory/unpack+all/expose:false/chip-drag/undo-redo/v2-save/409+412-retained-draft/real-SSE/clocks-orbit/error-ETag-repair/new-agent-clip/iframe-CSP/layouts/VRM0+1");
+    console.log("PASS fork/std inventory/unpack+all/expose:false/chip-drag/undo-redo/v2-save/409+412-retained-draft/real-SSE/clocks-orbit/error-ETag-repair/new-agent-clip/manifest-metadata/iframe-CSP/layouts/VRM0+1");
   } catch (error) {
     console.error("DIAG", JSON.stringify({ state: await page.evaluate(() => window.WsRigStudio?.getState()).catch(() => null), errors, csp, puts: puts.slice(-3) }));
     await shot(page, "failure");

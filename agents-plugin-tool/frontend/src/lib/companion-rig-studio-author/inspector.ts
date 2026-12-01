@@ -99,7 +99,8 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
         let done = false;
         const accept = (cancel = false) => {
           if (done) return; done = true;
-          if (!cancel) { actions.begin(); next = Number(input.value); update(); actions.end(); }
+          const raw = input.value.trim(), number = Number(raw);
+          if (!cancel && raw !== "" && Number.isFinite(number)) { actions.begin(); next = number; update(); actions.end(); }
           input.replaceWith(value);
         };
         input.addEventListener("blur", () => accept());
