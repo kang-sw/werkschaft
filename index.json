@@ -471,9 +471,6 @@
     "261130-research-codex-worker-supervisor-vaccine": {
       "registered_at": "2026-11-30T07:12:28Z"
     },
-    "261201-bug-ws-terminal-holder-reap-on-exit": {
-      "registered_at": "2026-12-01T13:24:16Z"
-    },
     "261201-chore-ci-timing-reform": {
       "registered_at": "2026-12-01T13:40:08Z",
       "lease": {
@@ -559,6 +556,9 @@
     },
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
+    },
+    "261202-feat-ws-go-multiplexed-core-holder": {
+      "registered_at": "2026-12-01T15:27:05Z"
     }
   }
 }
