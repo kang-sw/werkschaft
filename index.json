@@ -461,7 +461,14 @@
       }
     },
     "261127-feat-ws-tier-routing-caller-target": {
-      "registered_at": "2026-11-27T04:44:39Z"
+      "registered_at": "2026-11-27T04:44:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-01T13:21:45Z"
+      }
     },
     "261127-feat-ws-whiteboard-selected-topics-html-export": {
       "registered_at": "2026-11-27T02:19:52Z"
@@ -478,60 +485,8 @@
     "261130-bug-dev-py-daemon-rerun-detached-stdout-eof-hang": {
       "registered_at": "2026-11-29T22:56:29Z"
     },
-    "261130-feat-ws-agent-spawn-batch-collect": {
-      "registered_at": "2026-11-30T06:37:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/0.55",
-        "phase": "closed",
-        "touched_at": "2026-11-30T16:43:11Z",
-        "impl": {
-          "branch": "impl/track/0.55/manor-quit-water"
-        }
-      }
-    },
-    "261130-feat-ws-agent-spawn-inline-playbook": {
-      "registered_at": "2026-11-30T06:37:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-30T15:09:12Z",
-        "impl": {
-          "branch": "impl/develop/cure-relay-dean"
-        }
-      }
-    },
     "261130-feat-ws-batch-merge-handler-and-merge-plan": {
       "registered_at": "2026-11-30T14:35:15Z"
-    },
-    "261130-feat-ws-tier-routing-multi-tier-bundles": {
-      "registered_at": "2026-11-30T13:41:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-30T14:21:43Z",
-        "impl": {
-          "branch": "impl/develop/tier-routing-multi-tier-bundles"
-        }
-      }
-    },
-    "261130-refactor-drop-ws-plugin-unify-wsflow": {
-      "registered_at": "2026-11-30T06:42:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "track/0.55",
-        "phase": "closed",
-        "touched_at": "2026-12-01T03:08:20Z",
-        "impl": {
-          "branch": "impl/track/0.55/tag-clay-finch"
-        }
-      }
     },
     "261130-research-codex-worker-supervisor-vaccine": {
       "registered_at": "2026-11-30T07:12:28Z"
