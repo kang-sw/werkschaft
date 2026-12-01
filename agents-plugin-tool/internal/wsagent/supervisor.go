@@ -107,6 +107,9 @@ type SupervisorWiring struct {
 	// project config; nil disables. ConfigSupervisorPolicy reads the
 	// agent.worker_supervisor keys.
 	Policy func(resolver *wsconfig.Resolver, harness string, rec Record) SupervisorPolicy
+	// ParentHarness looks up an external lead in the daemon session index.
+	// It must read memory only; nil leaves the worker harness as fallback.
+	ParentHarness func(replyID string) string
 	// Stages loads the two packaged stage roles.
 	Stages func() (SupervisorStages, error)
 }
@@ -314,8 +317,9 @@ func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolic
 	}
 	cfg := r.supervisorConfig(snap.rec)
 	prompt := r.supervisorPrompt(ctx, snap)
+	caller := r.supervisorCallerHarness(snap.rec, w)
 
-	triage, err := r.supervisorStage(ctx, w.Pool, cfg, stages.Triage, snap.rec.Backend, prompt, supervisorTriageTimeout)
+	triage, err := r.supervisorStage(ctx, w.Pool, cfg, stages.Triage, caller, prompt, supervisorTriageTimeout)
 	if err != nil {
 		r.logSupervisor(snap.rec, "triage check failed: %v", err)
 		return
@@ -330,7 +334,7 @@ func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolic
 	c.mu.Unlock()
 
 	alertPrompt := prompt + "\n\n## Triage note\n" + clipRunes(triage.Reason, supervisorBriefCap)
-	verdict, err := r.supervisorStage(ctx, w.Pool, cfg, stages.Alert, snap.rec.Backend, alertPrompt, supervisorAlertTimeout)
+	verdict, err := r.supervisorStage(ctx, w.Pool, cfg, stages.Alert, caller, alertPrompt, supervisorAlertTimeout)
 	if err != nil {
 		r.logSupervisor(snap.rec, "alert check failed: %v", err)
 		return
@@ -386,6 +390,23 @@ func (c *conv) superviseSnapshot(turn int64) (supervisorSnapshot, bool) {
 	return snap, valid
 }
 
+// supervisorCallerHarness keeps Caller relative to the parent that delegated
+// the work. Both hosted records and the external session index are in memory.
+func (r *Runner) supervisorCallerHarness(rec Record, w SupervisorWiring) string {
+	if rec.Parent != nil {
+		harness := ""
+		if parent, ok := r.RecordByReplyID(rec.Parent.ReplyID); ok {
+			harness = parent.Backend
+		} else if w.ParentHarness != nil {
+			harness = w.ParentHarness(rec.Parent.ReplyID)
+		}
+		if harness = strings.TrimSpace(harness); harness != "" {
+			return harness
+		}
+	}
+	return rec.Backend
+}
+
 // supervisorReply is a stage's validated JSON reply.
 type supervisorReply struct {
 	Verdict  string `json:"verdict"`
@@ -396,8 +417,8 @@ type supervisorReply struct {
 // supervisorStage resolves stage's routed target, refuses a target harness
 // whose registration rules out automated supervisor calls, and runs one
 // schema-checked one-shot call.
-func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg wsconfig.Options, stage SupervisorStage, worker, prompt string, timeout time.Duration) (supervisorReply, error) {
-	spec, err := r.supervisorTarget(cfg, pool, stage, worker)
+func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg wsconfig.Options, stage SupervisorStage, caller, prompt string, timeout time.Duration) (supervisorReply, error) {
+	spec, err := r.supervisorTarget(cfg, pool, stage, caller)
 	if err != nil {
 		return supervisorReply{}, err
 	}
@@ -414,7 +435,7 @@ func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg w
 
 // supervisorTarget is a stage's acquire spec through the runner's routing
 // graph, as companion tiers resolve.
-func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, stage SupervisorStage, worker string) (AcquireSpec, error) {
+func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, stage SupervisorStage, caller string) (AcquireSpec, error) {
 	if stage.Role == "" {
 		return AcquireSpec{}, errors.New("stage role is not declared")
 	}
@@ -426,7 +447,7 @@ func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, sta
 	if err != nil {
 		return AcquireSpec{}, err
 	}
-	routed, err := graph.Resolve(stage.Role+":"+size, worker)
+	routed, err := graph.Resolve(stage.Role+":"+size, caller)
 	if err != nil {
 		return AcquireSpec{}, err
 	}

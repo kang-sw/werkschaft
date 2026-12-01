@@ -3,7 +3,6 @@ kind: internal
 delegates: false
 tier: medium
 tier-role: worker-supervisor-alert
-tier-parent: claude.medium
 ---
 # Worker Supervisor Alert Review
 
