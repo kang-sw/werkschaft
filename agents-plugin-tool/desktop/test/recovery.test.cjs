@@ -597,4 +597,3 @@ test('the shell\'s pushes reach the page, including ones sent before it loaded',
   const quiet = createHarness();
   assert.equal(quiet.el.idle.hidden, false);
 });
-
