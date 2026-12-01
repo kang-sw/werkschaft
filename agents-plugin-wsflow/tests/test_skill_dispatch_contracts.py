@@ -25,19 +25,16 @@ EXPECTED_LEAD_SKILLS = {
     "lead-audit-doc",
     "lead-use-mailbox",
     "lead-coauthor-paged-document",
+    "lead-workflow-manual",
+    "lead-check-blockers",
+    "lead-proceed",
 }
 
-# Names that must not reappear on this flagship package's shipped skill or
-# playbook surface (SKILLS_DIR/RSRC_DIR below are agents-plugin/): each was
-# retired into a surviving skill, or renamed. The flagship keeps lead-proceed
-# unresolvable; the conservative wsflow derivative deliberately re-adds it as a
-# deprecation alias routing to lead-run, asserted in that package's
-# test_wsflow_only_aliases_route_to_target. Do not extend this sweep to the
-# wsflow surface — that would break the intended one-package carve-out.
+# Retired names stay absent from canonical skills and playbooks. The retained
+# lead-proceed compatibility alias is checked by the wsflow bundle contract.
 RETIRED_SKILL_NAMES = (
     "lead-add-rule",
     "lead-prefer-subagent",
-    "lead-proceed",
     "lead-implement",
     "lead-verify-discussion",
     "lead-write-ticket",
@@ -54,20 +51,18 @@ RETIRED_SKILL_NAMES = (
 
 class SkillDispatchContractsTest(unittest.TestCase):
     def test_document_audit_preserves_dispatch_boundary(self):
-        for package in (SKILLS_DIR.parent, SKILLS_DIR.parent.parent / "agents-plugin-wsflow"):
-            shim = (package / "skills" / "lead-audit-doc" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertNotIn("allow_implicit_invocation: false", shim)
-            for root in (package / "skills", package / "rsrc"):
-                self.assertFalse((root / "lead-add-rule").exists())
-                for path in root.rglob("*.md"):
-                    self.assertNotIn("lead-add-rule", path.read_text(encoding="utf-8"), str(path))
-            self.assertFalse((package / "skills" / "fresh-read-doc-auditor").exists())
+        shim = (SKILLS_DIR / "lead-audit-doc" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("allow_implicit_invocation: false", shim)
+        for root in (SKILLS_DIR, RSRC_DIR):
+            self.assertFalse((root / "lead-add-rule").exists())
+            for path in root.rglob("*.md"):
+                self.assertNotIn("lead-add-rule", path.read_text(encoding="utf-8"), str(path))
+        self.assertFalse((SKILLS_DIR / "fresh-read-doc-auditor").exists())
 
     def test_delegate_implementer_is_tier_unaware(self):
-        for package in (RSRC_DIR, SKILLS_DIR.parent.parent / "agents-plugin-wsflow" / "rsrc"):
-            body = (package / "delegate-implementer" / "delegate-implementer.md").read_text(encoding="utf-8")
-            head = body.split("---", 2)[1]
-            self.assertNotIn("tier:", head)
+        body = (RSRC_DIR / "delegate-implementer" / "delegate-implementer.md").read_text(encoding="utf-8")
+        head = body.split("---", 2)[1]
+        self.assertNotIn("tier:", head)
         self.assertFalse((SKILLS_DIR / "delegate-implementer").exists())
 
     def test_hosted_playbook_dispatch_is_discovery_guarded(self):
@@ -120,10 +115,11 @@ class SkillDispatchContractsTest(unittest.TestCase):
         # The Claude mod replaces a `<ws-preload playbook="...">` block with the
         # playbook body only when the attribute names the skill being expanded,
         # so a block naming another playbook would silently stay a model read.
-        # lead-revive reads no playbook, so it has no block. lead-use-mailbox
+        # lead-revive is inline and lead-proceed aliases lead-run, so neither
+        # has an own-playbook block. lead-use-mailbox
         # has one like every other shim: the mod replaces the key in its
         # key-specific wait command with a placeholder before inlining it.
-        no_block = {"lead-revive"}
+        no_block = {"lead-revive", "lead-proceed"}
         offenders = []
         for skill in sorted(EXPECTED_LEAD_SKILLS):
             text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
@@ -134,7 +130,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 continue
             if expected:
                 block = text.split(f'<ws-preload playbook="{skill}">', 1)[1].split("</ws-preload>", 1)[0]
-                if f'ws/playbook.read(name: "{skill}"' not in block:
+                if f'wsflow/playbook.read(name: "{skill}"' not in block:
                     offenders.append(f"{skill}: the block does not wrap its own playbook read")
         self.assertEqual(offenders, [])
 
@@ -156,12 +152,11 @@ class SkillDispatchContractsTest(unittest.TestCase):
             self.assertNotIn("[design-review:", text, msg=skill)
 
     def test_worker_roles_and_retired_surface(self):
-        for rsrc in (RSRC_DIR, RSRC_DIR.parent.parent / "agents-plugin-wsflow" / "rsrc"):
-            self.assertFalse((rsrc / "ticket-worker-escalated").exists(), str(rsrc))
-            for name in ("ticket-worker", "ticket-worker-elevated"):
-                text = (rsrc / name / f"{name}.md").read_text(encoding="utf-8")
-                head = text.split("---", 2)[1]
-                self.assertIn("role: worker", head)
+        self.assertFalse((RSRC_DIR / "ticket-worker-escalated").exists())
+        for name in ("ticket-worker", "ticket-worker-elevated"):
+            text = (RSRC_DIR / name / f"{name}.md").read_text(encoding="utf-8")
+            head = text.split("---", 2)[1]
+            self.assertIn("role: worker", head)
 
 
 if __name__ == "__main__":

@@ -1117,6 +1117,46 @@ class RuntimeCapabilitiesCompatibilityTest(unittest.TestCase):
 
             self.assertEqual(build_calls, [(runtime_dir, binary, {"plugin_version": "0.18.1"}, local_contract)])
 
+    def test_local_runtime_prefers_canonical_cache_and_reads_legacy_cache_fallback(self):
+        for scenario in ("both", "legacy_only", "canonical_incompatible"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temp_dir:
+                launcher = load_launcher()
+                root = Path(temp_dir)
+                plugin_dir = root / "devenv" / "agents-plugin-wsflow"
+                plugin_dir.mkdir(parents=True)
+                local_contract = self.write_local_contract(plugin_dir, package_root=root)
+                runtime_dir = root / "runtime"
+                binary = runtime_dir / "ws-mcp-0.18.1-test"
+                platform_name = "darwin-arm64"
+                canonical = plugin_dir / ".runtime" / platform_name / binary.name
+                legacy = local_contract["source_root"] / "agents-plugin" / ".runtime" / platform_name / binary.name
+                for candidate in (canonical, legacy):
+                    candidate.parent.mkdir(parents=True)
+                    candidate.write_bytes(candidate.parent.parent.parent.name.encode())
+                if scenario == "legacy_only":
+                    canonical.unlink()
+
+                def compatible(candidate, *args, **kwargs):
+                    return scenario != "canonical_incompatible" or candidate.read_bytes() == b"agents-plugin"
+
+                def install(candidate, target, *args, **kwargs):
+                    target.write_bytes(candidate.read_bytes())
+
+                with mock.patch.object(launcher, "copy_runtime", wraps=launcher.copy_runtime) as copy, \
+                     mock.patch.object(launcher, "runtime_fully_compatible", side_effect=compatible), \
+                     mock.patch.object(launcher, "install_tmp_runtime", side_effect=install), \
+                     mock.patch.object(launcher, "build_local_devenv_runtime", side_effect=AssertionError("unexpected build")):
+                    self.assertTrue(launcher.install_local_devenv_runtime(
+                        plugin_dir, runtime_dir, binary, "ws-mcp-darwin-arm64",
+                        {"plugin_version": "0.18.1"}, "darwin", platform_name,
+                    ))
+                expected = [canonical] if scenario == "both" else (
+                    [legacy] if scenario == "legacy_only" else [canonical, legacy]
+                )
+                self.assertEqual([call.args[0] for call in copy.call_args_list], expected)
+                self.assertEqual(binary.read_bytes(), b"agents-plugin-wsflow" if scenario == "both" else b"agents-plugin")
+                self.assertEqual(sorted(runtime_dir.iterdir()), [binary], "candidate temps must be cleaned")
+
     def test_local_runtime_ignores_legacy_fixed_name_source_candidate(self):
         launcher = load_launcher()
 

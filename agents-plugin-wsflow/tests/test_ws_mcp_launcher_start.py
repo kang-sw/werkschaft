@@ -524,9 +524,6 @@ class LauncherStartContractTest(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0][1:], ["daemon-start", "--below-floor"])
 
-    def test_wsflow_launcher_mirror_is_byte_identical(self):
-        wsflow_launcher = LAUNCHER.parents[2] / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
-        self.assertEqual(wsflow_launcher.read_bytes(), LAUNCHER.read_bytes())
 
 
 @unittest.skipUnless(os.environ.get("WS_LAUNCHER_PROCESS_TESTS") == "1", "remote-only process fixture")

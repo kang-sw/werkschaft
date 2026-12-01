@@ -1201,10 +1201,8 @@ class LauncherProxyTest(unittest.TestCase):
                 self.assertGreaterEqual(len(daemon.hellos), 2)
         self.assertEqual(self.runtime_log(), [])
 
-    def test_codex_stop_hook_uses_daemon_and_optional_stdin(self):
-        manifest = json.loads((LAUNCHER_PATH.parents[1] / ".codex-plugin" / "hooks.json").read_text(encoding="utf-8"))
-        self.assertIn("ws-mcp-launcher.py", json.dumps(manifest))
-        self.assertIn("mailbox codex-stop-hook", json.dumps(manifest))
+    def test_explicit_legacy_codex_stop_cli_call_keeps_daemon_and_stdin_compatibility(self):
+        # Pinned ws installs can still call the CLI; wsflow ships no hook.
         daemon = self.daemon(cli_exit_code=0)
         daemon.write_endpoint(self.daemon_dir)
         payload = '{"cwd":"my-worktree","stop_hook_active":true}'

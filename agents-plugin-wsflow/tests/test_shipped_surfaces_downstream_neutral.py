@@ -28,8 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # file under one of these directories, or an entry that is itself an exact
 # tracked file path, is scanned line by line.
 #
-# "agents-plugin/.codex-plugin" is listed as a whole directory: both the
-# plugin manifest and the Codex hooks manifest ship downstream.
+# Package manifest directories are scanned alongside skills and resources.
 #
 # "ai-docs/ref/CLAUDE_TICKETS_WORKFLOW.md" and its one-time bootstrap
 # companion are listed as exact files, not the whole "ai-docs/ref" directory:
@@ -39,11 +38,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # downstream project embeds or reads via its own `CLAUDE.md`, so they are
 # held to the same downstream-neutral bar as the plugin surfaces above.
 TEXT_TREES = (
-    "agents-plugin/rsrc",
-    "agents-plugin/skills",
-    "agents-plugin/.codex-plugin",
-    "agents-plugin/hooks",
-    "agents-plugin/claude-agents",
+    "agents-plugin-wsflow/.codex-plugin",
+    "agents-plugin-wsflow/.claude-plugin",
     "agents-plugin-wsflow/hooks",
     "agents-plugin-wsflow/rsrc",
     "agents-plugin-wsflow/skills",
@@ -155,7 +151,7 @@ def bootstrap_installed_ai_docs_files(repo_root: Path):
     `<placeholder>`) become installed files.
     """
     tpl = (
-        repo_root / "agents-plugin/skills/lead-bootstrap/AGENTS.template.md"
+        repo_root / "agents-plugin-wsflow/skills/lead-bootstrap/AGENTS.template.md"
     ).read_text(encoding="utf-8")
     start = tpl.find("<!-- MIGRATION:")
     if start < 0:
