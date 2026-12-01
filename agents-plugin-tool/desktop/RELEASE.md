@@ -292,6 +292,16 @@ retaining icons, manifests and other PE resources.
 - Linux uses `$XDG_DATA_HOME/dev.werkschaft.desktop`, falling back to
   `~/.local/share/dev.werkschaft.desktop`. AppImage swaps retain state outside
   the image and restore the previous image on failed handoff.
+- Linux `AppRun` probes sandbox availability before launching Chromium: it
+  forwards `"$@"` unchanged when `ELECTRON_RUN_AS_NODE` is set or `--no-sandbox`
+  was already passed, uses Chromium's SUID sandbox if `chrome-sandbox` is
+  root-owned SUID, and otherwise probes unprivileged user namespaces via
+  `unshare -Ur true` (with `/proc/sys/kernel/unprivileged_userns_clone` and
+  `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` fallback when
+  `unshare` is absent). It passes `--disable-setuid-sandbox` when userns is
+  permitted and falls back to `--no-sandbox` when restricted (such as Ubuntu
+  23.10+/24.04 AppArmor userns confinement or container/seccomp environments).
+  CI AppImage smoke runs without `--no-sandbox` to exercise this path.
 
 **NSIS bridge** (`installer/bridge.nsi`). It honours the updater's
 invocation: `/P` (passive), `/S` (silent), `/UPDATE`, `/R` (relaunch after a

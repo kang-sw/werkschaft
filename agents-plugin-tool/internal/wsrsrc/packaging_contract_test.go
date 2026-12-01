@@ -25,7 +25,7 @@ func TestDesktopPackagingMatrixAndLaunchContract(t *testing.T) {
 		"WERKSCHAFT_APPIMAGETOOL=", "WERKSCHAFT_APPIMAGE_RUNTIME=",
 		"--app \"${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.dmg\"",
 		"--app \"${{ runner.temp }}/tauri-output/Werkschaft-win32-x64-portable.zip\"",
-		"--app \"${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage\" --no-sandbox",
+		"--app \"${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage\"",
 		"xvfb-run -a node scripts/smoke-electron.cjs",
 		"[Diagnostics.FileVersionInfo]::GetVersionInfo($file)",
 		"Werkschaft/resources/daemon/ws-mcp.exe", "Werkschaft/werkschaft-desktop.exe",
@@ -34,6 +34,9 @@ func TestDesktopPackagingMatrixAndLaunchContract(t *testing.T) {
 		if !strings.Contains(workflow, required) {
 			t.Errorf("packaging matrix/launch contract missing %q", required)
 		}
+	}
+	if strings.Contains(workflow, "--no-sandbox") {
+		t.Error("CI AppImage smoke must exercise AppRun's userns probe instead of bypassing it with --no-sandbox")
 	}
 	for name, text := range map[string]string{"werkschaft-tauri-build.yml": workflow, "ws-canary.yml": read("ws-canary.yml")} {
 		for _, platform := range []string{"darwin-arm64", "windows-amd64", "linux-amd64"} {
