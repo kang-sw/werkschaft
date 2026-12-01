@@ -227,6 +227,27 @@ Verification boundary:
 - Compatibility fixtures show unchanged schema, existing MCP config operations and old-format config reads/writes; confirm reopening through the same Config reader requires no migration. Record final source citations for the T0 verdict.
 - Run focused tests in internal/wsconfig, internal/wsconfigservice and internal/wsdashboard from agents-plugin-tool, including race-enabled mutation tests where supported. Record exact commands/results and export/preview/apply file-operation counts; distinguish bundle I/O from existing Type 5 config persistence.
 
+### Result (de8edcfb9) - 2026-12-01
+
+Landed the server contract in de8edcfb9 with codec/audit b00a5a2f4, safety/measurement eff741f04, endpoint/production-catalog contracts 08f7e7ad7, stricter legacy Project reference checks 71a19dc33 and review corrections 74ec39e50. Raw source extraction bypasses effective defaults and companion reconciliation; legacy tiers and model aliases remain independent selector records. One locked batch preserves unchecked values and unknown config members, validates the complete target revision under the writer lock, and skips replacement for no-ops.
+
+The pinned ZIP contains manifest.json ({format: "ws-settings-bundle/v1", scopes}), diagnostics.json and declared records/global.json / records/project.json arrays. Record IDs identify source scope, key and selectors, independently of value. The bounded in-memory decoder enforces actual expanded bytes and structural/path/member constraints. Uploaded diagnostics are validated then discarded; preview regenerates safe codes and redacts unsafe values. Catalog inventory audits cover concrete registrations, generated prompts, adapter manifests and raw model aliases.
+
+HTTP catalog/export/preview/apply routes reuse local same-origin settings authorization and target identity resolution. Apply resubmits the ZIP, checked IDs and revision. Project bundle/global-only constraints are non-applicable preview rows and locked apply checks; Project-to-Global strips only routing bare. Missing local providers warn without stripping provider IDs. Ordinary settings mutation semantics remain intact.
+
+Verification:
+- go test -short -race ./internal/wsconfig ./internal/wsconfigservice ./internal/wsdashboard ./internal/mcp -run 'Transfer|Config|Settings|GeneratedAsset' -count=1 -timeout 5m: PASS (4.786s / 6.565s / 10.204s / 61.348s).
+- go test -short -race ./internal/wsconfig ./internal/wsconfigservice -count=1 -timeout 5m: PASS before the final reference/review corrections; focused TestTransfer race rerun after review corrections: PASS (1.870s / 2.237s).
+- Production HTTP/catalog TestConfigTransfer verbose race suite: PASS; includes graph/scalar writer races, global deletion references, unchanged legacy Project bundle references, raw scopes/tiers/aliases, exclusions and authorization.
+- GOOS=windows go vet ./...: PASS, no output. This is cross-compilation validation, not Windows runtime measurement.
+- Independent lite review artifact: /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/84189949-01-findings.md. One Important nested credential-name exclusion gap and two Minor consistency findings fixed in 74ec39e50; no Critical findings. Added normalized access/private-key and compound-token tests, diagnostics array assertion and empty-file transaction regression. Lite policy calls for no re-review.
+
+Storage/I/O evidence (macOS fixture, wsstate operation counters, single samples): export 4 operations / 211.167 us; preview Global 4 / 125.417 us and Project 4 / 49.625 us; changed apply Global 11 / 353.75 us and Project 14 / 297.25 us; no-op Global 5 / 50.083 us and Project 8 / 57.166 us. Counts include config reads/stat, lock/unlock/mkdir attempts and one existing Type 5 replacement on changed apply. Underlying flock implementation syscalls are outside this counter convention. Bundle processing creates zero temp files; no-op creates no replacement temp. A Windows antivirus host was unavailable, so Windows latency and syscall totals remain unmeasured.
+
+T0 final evidence: Config fields and schemaVersion=1 remain at agents-plugin-tool/internal/wsconfig/config.go:17,34-52; unchanged normal loader at :112 and MCP registry resolver at internal/mcp/config_registry.go:919 consume the same format. New batch writes retain schemaVersion at internal/wsconfig/transfer.go:105 and unknown members through preserve.go:14. Reopen regression uses the existing loader without migration. No MCP tool/argument or hello change was introduced.
+
+Only @caller/@lead fixtures defer: the active ParseTierRouting grammar does not support them yet. Raw supported relative targets are covered. No Phase 2 UI work is included in this Result.
+
 ### Phase 2: Shared TypeScript checkbox-tree dialog and both entry points
 
 Depends on Phase 1's landed Result and tested wire contract. Implement the selective export/import dialog as a new TypeScript ESM entry under frontend/src/. Connect only minimal mount/loader hooks to existing settings scripts, Settings .shd-top buttons and the tier-routing toolbar shortcut.
