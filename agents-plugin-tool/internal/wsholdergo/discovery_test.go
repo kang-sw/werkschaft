@@ -182,7 +182,7 @@ func serveDiscoveryOptionsFixture(t *testing.T, options ServeOptions) (Record, <
 		}
 	})
 	var r Record
-	if err := json.NewDecoder(readyR).Decode(&r); err != nil {
+	if err := decodeTestBootstrap(t, readyR, &r); err != nil {
 		t.Fatal(err)
 	}
 	return r, ended
@@ -273,7 +273,7 @@ func TestOwnerWaitReleasesStartupForRetirement(t *testing.T) {
 	}
 	defer c.Close()
 	shutdownDone := make(chan struct{})
-	go func() { c.Shutdown(context.Background(), ShutdownOptions{}); close(shutdownDone) }()
+	go func() { c.Shutdown(testContext(t), ShutdownOptions{}); close(shutdownDone) }()
 	wstestutil.WaitSignal(t, "retirement entered before acquiring startup", cleanupEntered)
 	exe, _ := os.Executable()
 	ctx, cancel := context.WithCancel(testContext(t))
@@ -360,6 +360,7 @@ func TestBootstrapPublicationWinsEOF(t *testing.T) {
 	ended := make(chan struct{})
 	var serveErr error
 	go func() {
+		defer readyW.Close()
 		serveErr = ServeCoreHolder(ctx, ServeOptions{CacheDir: root, Executable: ExecutableIdentity{Path: exe, Hash: strings.Repeat("3", 64)}, Bootstrap: &Bootstrap{Control: controlR, Ready: readyW}, Observe: func(op FileOperation) {
 			if op.Operation == "rename" {
 				close(renaming)
@@ -374,7 +375,7 @@ func TestBootstrapPublicationWinsEOF(t *testing.T) {
 		controlW.Close()
 		readyR.Close()
 		if c != nil {
-			c.Shutdown(context.Background(), ShutdownOptions{})
+			c.Shutdown(testContext(t), ShutdownOptions{})
 			c.Close()
 		}
 		cancel()
@@ -387,7 +388,7 @@ func TestBootstrapPublicationWinsEOF(t *testing.T) {
 	controlW.Close()
 	once.Do(func() { close(release) })
 	var r Record
-	if err := json.NewDecoder(readyR).Decode(&r); err != nil {
+	if err := decodeTestBootstrap(t, readyR, &r); err != nil {
 		t.Fatal(err)
 	}
 	var err error

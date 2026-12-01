@@ -780,6 +780,88 @@ requested lite lane, except the explicitly executed timing fixture. Production
 consumer migration and its performance measurement remain C/D work. No
 verified-Windows, AV-speedup or production-performance claim is made.
 
+#### Edition (1632bdc2f) - 2026-12-02
+
+Decision 8's Windows fail-before-publication rule is superseded by the
+breakaway-first fallback shipped in `1632bdc2f`. Start with
+`CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`;
+only native `ERROR_ACCESS_DENIED` permits one retry, using a fresh `exec.Cmd`
+without breakaway. Caller-owned bootstrap handles survive the failed Start.
+The service checks actual Job membership and detaches its console before
+publication. A service still in a containing Job publishes
+`restart_safe: false` and remains usable, but cannot promise survival when
+that Job terminates. Query/detach failures still refuse startup.
+
+Compatibility is T0. `Record.RestartSafe *bool` is optional and
+`IsRestartSafe()` treats `nil` as true for pre-field records
+(`internal/wsholdergo/discovery.go:91-96`). The new service writes explicit
+true/false (`service.go:166-167`); the old reader at `1632bdc2f^`
+(`discovery.go:172-190`) uses permissive JSON decoding and never rewrites
+discovered records (`:193-229`). Records are immutable type-5 blobs, not
+mutable snapshots: downgrade reads ignore the addition, and reopening the
+new version reads the retained field without reconstruction. The field
+changes no wire/schema version. `guardedUnlink` compares safety by value,
+preserving a changed incarnation (`discovery.go:285-301`).
+
+Consumer status: restart safety is advisory until Child C. Discovery/Ensure
+and Attach currently accept authenticated records with false safety; the
+only production `IsRestartSafe()` consumer is the guarded-unlink equality
+check. Child C must explicitly decide and implement consumer policy for
+restart-unsafe holders before cutover; the field alone supplies no enforcement.
+Production consumers remain on Python.
+
+The later sweep fix `168bb44a5` resolves `ba8929717`: install the service
+SIGPIPE handler once without propagating SIG_IGN to native children; bound
+Linux group cleanup attempts and retain pending ownership; retry transient
+busy-owner attach failures including Winsock refusal; and back off failed
+idle cleanup through 1/2/4/8/16/30 seconds, with shutdown cancellation.
+
+Native Windows follow-up fixed two Canary `#46722622590` rest-2 failures.
+A strict second `File.Close` must return `os.ErrClosed`; Windows
+`File.Stat` instead reaches GetFileType and reports ERROR_INVALID_HANDLE
+after a correct close. The offline reconnect fixture's explicit empty
+environment prevented Winsock provider initialization, proven on the native
+host by its retained stderr. Supply only SystemRoot for that socket fixture;
+keep separate explicit-empty-environment coverage unchanged. Bound its
+accept/dial/read/write and helper process, report replayed child diagnostics,
+bound readiness decoders/launcher barriers, and kill/join launcher helpers
+on failure. Cleanup waits for OS process death after owner release.
+Pipe fixtures use the package cwd rather than per-child temporary directories,
+avoiding deletion of a live sibling's Windows cwd before service cleanup.
+
+verification:
+
+- Cross-compiled on macOS with `GOOS=windows GOARCH=amd64 go test -c`,
+  copied into an isolated temporary directory, and executed natively on
+  `ki608@192.168.33.6` (Windows NT 10.0.26200, Go 1.26.2 windows/amd64)
+  with `-test.v -test.timeout=5m`: all 86 top-level tests and 69 subtests
+  passed, zero skips/failures, SSH command completed in 8.1s.
+  A source snapshot supplied golden/legacy fixtures and native builds of the
+  real ws-mcp plus the distinct generation used by replacement tests.
+- Both reported failures, native restricted-handle/Job tree cleanup,
+  overlapped locks, console preparation, and explicit environments passed.
+  `TestWindowsServiceNativeJobOwnership` runs this test binary inside an
+  actual Job with neither BREAKAWAY_OK nor SILENT_BREAKAWAY_OK; the real
+  breakaway denial and fresh-command fallback passed and published false.
+  An exploratory allow-Job check remained restart-unsafe under the SSH
+  ancestor Job, so this evidence does not claim a successful native escape
+  from that ancestor. Portable retry success/error cases also passed natively.
+- Canary `#46722622590` independently passed Windows `ws-mcp-1`
+  (including `cmd/ws-mcp/holder_test.go`) and `mcp-1`; 30/31 shards and
+  all three desktop OS lanes were green. The two rest-2 failures above are
+  superseded by this full native package pass, not by a claim of rerun CI.
+- Local wstestutil passed (5.727s), full holder race suite passed (72.978s),
+  holder CLI race selection passed (8.506s), Windows/Linux module-wide vet
+  and cross-compilation passed; `git diff --check` passed.
+- No production code changed in this follow-up: T0 and zero added runtime
+  file I/O. Native operation acceptance retained zero holder-state wrappers
+  for connected Ensure/spawn/stdin/output/status/replay/ack/signal/redial/
+  recovery. These are scoped wrapper counts, not complete OS syscall or
+  heavy-AV performance measurements.
+- Host inspection found zero surviving processes whose executable was under
+  the isolated directory; that directory and its binaries were removed.
+  No image-name process termination was used.
+
 ## Verification
 
 Implementation acceptance (these commands are future work, not results of
