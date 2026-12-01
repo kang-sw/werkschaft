@@ -454,7 +454,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-01T10:08:57Z"
+        "touched_at": "2026-12-01T10:11:26Z",
+        "impl": {
+          "branch": "impl/develop/sleet-hula-mold"
+        }
       }
     },
     "261127-feat-ws-tier-routing-caller-target": {
