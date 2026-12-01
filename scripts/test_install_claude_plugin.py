@@ -1,6 +1,8 @@
 """Isolated fixtures for both installers' embedded Python persistence steps."""
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -65,8 +67,9 @@ class InstallerFixtures(unittest.TestCase):
                             installed.write_text(json.dumps({"version": version, "plugins": plugins}))
                             for repeat in range(2):
                                 def run(code, *args):
-                                    subprocess.run([sys.executable, "-c", code, *map(str, args)],
-                                                   check=True, capture_output=True, text=True)
+                                    result = subprocess.run([sys.executable, "-c", code, *map(str, args)],
+                                                            capture_output=True, text=True)
+                                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                                 run(snapshot, repo, cache, *([] if suffix == "sh" else ["custom-go"]))
                                 if suffix == "sh":
                                     run(settings, state, base / "claude.json", repo, cache)
@@ -93,10 +96,86 @@ class InstallerFixtures(unittest.TestCase):
                                 if suffix == "sh":
                                     self.assertEqual((cache / "wsflow/.local-devenv-runtime").read_text(), marker)
                                 else:
-                                    local = json.loads((cache / "wsflow/.local-devenv-runtime").read_text())
-                                    self.assertEqual(local["source_root"], str(repo))
-                                    self.assertEqual(local["tool_dir"], str(repo / "agents-plugin-tool"))
-                                    self.assertEqual(local["go"], "custom-go")
+                                    self.assertEqual((cache / "wsflow/.local-devenv-runtime").read_text(), marker)
+
+    def test_real_entrypoints(self):
+        for suffix in ("sh", "ps1"):
+            if suffix == "ps1" and not shutil.which("pwsh"):
+                self.skipTest("pwsh required for PowerShell entrypoint")
+            for mode in ("fresh", "ws", "wsflow", "mixed"):
+                with self.subTest(installer=suffix, mode=mode):
+                    with tempfile.TemporaryDirectory(prefix="wsflow-entrypoint-") as tmp:
+                        root = Path(tmp)
+                        repo, home = root / "repo", root / "home"
+                        (repo / "scripts").mkdir(parents=True)
+                        home.mkdir()
+                        script = repo / "scripts" / ("install-claude-plugin." + suffix)
+                        shutil.copyfile(ROOT / "scripts" / script.name, script)
+                        source = repo / "agents-plugin-wsflow"
+                        (source / ".claude-plugin").mkdir(parents=True)
+                        (source / ".claude-plugin/plugin.json").write_text(json.dumps({
+                            "name": "wsflow", "version": "fixture-new", "description": "fixture"}))
+                        (repo / "agents-plugin-tool/cmd/ws-mcp").mkdir(parents=True)
+                        cache = home / ".claude/plugins/ws-plugin"
+                        cache.mkdir(parents=True)
+                        (cache / "unrelated").write_text("keep")
+                        records, enabled = {"other@other": {"custom": 42}}, {"other@other": True}
+                        marker = '{"source_root":"custom-source","tool_dir":"custom-tool","custom":7}\n'
+                        for identity in ("ws", "wsflow"):
+                            if mode in (identity, "mixed"):
+                                old = cache / identity
+                                old.mkdir()
+                                (old / ".local-devenv-runtime").write_text(marker)
+                                records[identity + "@kang-sw-devenv"] = [{
+                                    "installPath": str(old), "version": "old", "custom": identity,
+                                    "installedAt": "original", "scope": "user"}]
+                                enabled[identity + "@kang-sw-devenv"] = True
+                        settings = home / ".claude/settings.json"
+                        settings.write_text(json.dumps({"enabledPlugins": enabled, "custom": 17,
+                            "extraKnownMarketplaces": {"other": {"custom": 42}}}))
+                        installed = home / ".claude/plugins/installed_plugins.json"
+                        installed.write_text(json.dumps({"version": 2, "plugins": records}))
+                        known = home / ".claude/plugins/known_marketplaces.json"
+                        known.write_text(json.dumps({"other": {"custom": 42}}))
+                        fakebin = root / "bin"
+                        fakebin.mkdir()
+                        claude = fakebin / "claude"
+                        claude.write_text("#!/usr/bin/env python3\n" + '''import json, os, sys
+from pathlib import Path
+assert sys.argv[1:] == ["plugin", "install", "wsflow@kang-sw-devenv"], sys.argv
+path = Path(os.environ["HOME"]) / ".claude/plugins/installed_plugins.json"
+data = json.loads(path.read_text())
+data["plugins"].setdefault("wsflow@kang-sw-devenv", [{"installPath": "cli-cache", "scope": "user"}])
+path.write_text(json.dumps(data))
+''')
+                        claude.chmod(0o755)
+                        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                                   PATH=str(fakebin) + os.pathsep + os.environ["PATH"])
+                        command = ["bash", str(script)] if suffix == "sh" else [
+                            "pwsh", "-NoProfile", "-File", str(script)]
+                        for repeat in range(2):
+                            completed = subprocess.run(command, env=env, text=True, capture_output=True)
+                            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                            data = json.loads(settings.read_text())
+                            self.assertEqual(data["enabledPlugins"], {"other@other": True,
+                                                                     "wsflow@kang-sw-devenv": True})
+                            self.assertEqual(data["custom"], 17)
+                            self.assertEqual(data["extraKnownMarketplaces"]["other"], {"custom": 42})
+                            self.assertEqual(json.loads(known.read_text())["other"], {"custom": 42})
+                            installed_data = json.loads(installed.read_text())["plugins"]
+                            self.assertEqual(set(installed_data), {"other@other", "wsflow@kang-sw-devenv"})
+                            self.assertEqual(installed_data["other@other"], {"custom": 42})
+                            self.assertEqual(len(installed_data["wsflow@kang-sw-devenv"]), 1)
+                            rec = installed_data["wsflow@kang-sw-devenv"][0]
+                            self.assertEqual(rec["installPath"], str(cache / "wsflow"))
+                            self.assertEqual(rec["version"], "fixture-new")
+                            if mode in ("wsflow", "mixed"):
+                                self.assertEqual(rec["custom"], "wsflow")
+                                self.assertEqual(rec["installedAt"], "original")
+                            if mode != "fresh":
+                                self.assertEqual((cache / "wsflow/.local-devenv-runtime").read_text(), marker)
+                            self.assertEqual((cache / "unrelated").read_text(), "keep")
+                            self.assertFalse((cache / "ws").exists())
 
 
 if __name__ == "__main__":

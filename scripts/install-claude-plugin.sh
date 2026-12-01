@@ -98,6 +98,12 @@ stage = Path(tempfile.mkdtemp(prefix=".ws-snapshot-", dir=cache.parent))
 backup = stage / "previous"
 try:
     shutil.copytree(source, stage / "wsflow")
+    # Existing local configuration wins over checkout defaults during refresh
+    # and migration. Keep bytes, including custom source roots, unchanged.
+    for old in (cache / "wsflow/.local-devenv-runtime", cache / "ws/.local-devenv-runtime"):
+        if old.is_file():
+            shutil.copyfile(old, stage / "wsflow/.local-devenv-runtime")
+            break
     plugin = json.loads((stage / "wsflow/.claude-plugin/plugin.json").read_text())
     marketplace = {
         "name": "kang-sw-devenv",
@@ -111,7 +117,16 @@ try:
     (stage / ".claude-plugin/marketplace.json").write_text(json.dumps(marketplace, indent=2) + "\n")
     # Keep the previous tree until the complete new snapshot is in place.
     ready = stage / "ready"
-    ready.mkdir()
+    if cache.exists():
+        shutil.copytree(cache, ready)
+        for name in ("ws", "wsflow", ".claude-plugin"):
+            target = ready / name
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            elif target.exists() or target.is_symlink():
+                target.unlink()
+    else:
+        ready.mkdir()
     for name in ("wsflow", ".claude-plugin"):
         (stage / name).rename(ready / name)
     if cache.exists():
@@ -279,8 +294,16 @@ else:
 PYEOF
 
 INSTALLED_PLUGINS="$HOME/.claude/plugins/installed_plugins.json"
+if has claude; then
+  claude plugin install wsflow@kang-sw-devenv && success "wsflow installed" || warn "Install failed — run manually: claude plugin install wsflow@kang-sw-devenv"
+else
+  warn "claude not found — run manually after install: claude plugin install wsflow@kang-sw-devenv"
+fi
+# Normalize after the CLI runs: it may otherwise no-op on the record we wrote
+# or replace the local snapshot path with its own versioned cache path.
 python3 - "$INSTALLED_PLUGINS" "$PLUGIN_CACHE/wsflow" <<'RECORDSEOF'
 import json, os, sys
+from datetime import datetime, timezone
 path, snapshot = sys.argv[1:3]
 d = json.load(open(path)) if os.path.isfile(path) else {"version": 2}
 plugins = d.setdefault("plugins", {})
@@ -290,18 +313,15 @@ current = plugins.get("wsflow@kang-sw-devenv", legacy)
 record = dict((current[0] if current else {}) if isinstance(current, list) else (current or {}))
 record["installPath"] = snapshot
 record["installLocation"] = snapshot
+record["version"] = json.load(open(os.path.join(snapshot, ".claude-plugin/plugin.json")))["version"]
+record.setdefault("scope", "user")
+record.setdefault("installedAt", datetime.now(timezone.utc).isoformat())
 plugins["wsflow@kang-sw-devenv"] = [record] if isinstance(current, list) or d.get("version") == 2 else record
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w") as f:
     json.dump(d, f, indent=2)
-    f.write("
-")
+    f.write("\n")
 RECORDSEOF
-if has claude; then
-  claude plugin install wsflow@kang-sw-devenv && success "wsflow installed" || warn "Install failed — run manually: claude plugin install wsflow@kang-sw-devenv"
-else
-  warn "claude not found — run manually after install: claude plugin install wsflow@kang-sw-devenv"
-fi
 
 # Clean up dead symlinks (skills and agents)
 cleanup_dead_links() {

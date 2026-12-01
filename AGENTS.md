@@ -320,9 +320,11 @@ ai-docs/tickets/.dropped/
 - **Repo identity.** Meta-workflow repository for workflow documents, skills,
   agents, plugin packaging, helper commands, MCP tooling, and dev-environment
   templates. Tickets and manuals here describe the workflow system itself;
-  downstream application material belongs in downstream projects. Active plugin
-  package: `agents-plugin/` (`ws@0.54.1`). Conservative-default
-  distribution: `agents-plugin-wsflow/` (`wsflow@0.54.1`). Native
+  downstream application material belongs in downstream projects. Sole distributed
+  package: `agents-plugin-wsflow/` (`wsflow@0.54.1`), with conservative defaults
+  and an agentless standalone environment. Hosted Werkschaft explicitly enables
+  agent and exec capabilities. `agents-plugin/` temporarily remains an internal
+  source tree until consolidation completes. Native
   MCP/tooling source: `agents-plugin-tool/`. Retired Claude source material:
   `ai-docs/ref/claude-home-legacy.md` and git history.
 - **Project map / topology.**
@@ -331,21 +333,14 @@ ai-docs/tickets/.dropped/
     `scripts/install-claude-plugin.ps1`).
   - Root `CLAUDE.md` is the only live Claude compatibility shim and points at
     `AGENTS.md`.
-  - `scripts/install-claude-plugin.sh` snapshots only `agents-plugin/` for
-    Claude-compatible plugin installs when Claude Code is available; it
-    intentionally does not install wsflow into Claude.
-  - `agents-plugin/` is registered through `.agents/plugins/marketplace.json`.
-  - `agents-plugin-wsflow/` is a conservative-default distribution of the
-    same product: Codex/Claude manifests, package-local MCP env, its own
-    `config-manifest.json` and `dashboard-config-manifest.json` (the same
-    keys as ws's, only `default` differs),
-    shared launcher copies, its own `runtime.json`, thin wsflow skill shims
-    over shared playbooks, and package tests for runtime-contract plus
-    skill-shim drift.
-  - `.agents/plugins/marketplace.json` exposes both `ws` and `wsflow` as local
-    Codex plugin entries; `.claude-plugin/marketplace.json` exposes both
-    packages for manual Claude marketplace installation while
-    `scripts/install-claude-plugin.sh` still installs only `ws`.
+  - Both Claude installers snapshot `agents-plugin-wsflow/` and migrate their
+    managed ws registrations while preserving local configuration.
+  - `agents-plugin-wsflow/` owns Codex/Claude manifests, package-local MCP env,
+    config manifests, launcher, `runtime.json`, thin product-mode skill shims,
+    and runtime/skill package contracts.
+  - Both marketplace manifests expose only wsflow. Pinned ws installs retain
+    compatibility identities; `hosted.plugin_package="ws"` silently selects
+    wsflow without rewriting the stored setting.
   - Codex plugin refresh and plugin-managed MCP config behavior:
     `ai-docs/manuals/codex-integration.md`.
   - `ai-docs/.old/` is the Git-tracked project archive for inactive reference
