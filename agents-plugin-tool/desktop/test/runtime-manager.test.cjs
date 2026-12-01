@@ -325,6 +325,53 @@ test('applyPending health mismatch: an unanswering replacement rolls back to LKG
   assert.ok(lastStart.env.WS_MCP_RUNTIME_DIR.startsWith(fs.realpathSync(s.paths.daemonStages)));
 });
 
+test('applyPending quarantines and rolls back a launch lost during the final identity check', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const runtime = s.stage('0.51.0');
+  s.offer(runtime);
+  await s.manager.checkForUpdate();
+  let interrupted = false;
+  s.manager.fetch = async (url, options) => {
+    const response = await s.world.fetch(url, options);
+    // Cookie refresh follows settle but precedes _finish's identity recheck.
+    if (!interrupted && new URL(url).pathname === '/auth/cookie' && s.world.daemon.version === runtime.version) {
+      interrupted = true;
+      s.world.stop();
+    }
+    return response;
+  };
+  const starts = s.world.starts.length;
+  const answer = await s.manager.applyPending();
+  assert.equal(interrupted, true);
+  assert.deepEqual(answer, { ok: false, error: 'Dashboard changed during connection' });
+  assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
+  assert.equal(s.manager.runtimeUpdateState().pending, null);
+  assert.equal(s.manager.runtimeUpdateState().applying, false);
+  assert.equal(s.manager.runtimeUpdateState().error, answer.error);
+  assert.equal(s.world.starts.length, starts + 2, 'replacement and rollback both launch');
+  assert.equal(s.manager.pinned().version, '0.50.1-dev');
+  assert.equal(s.manager.pinned().source, 'lkg');
+});
+
+test('an attach lost during the final identity check carries no launch provenance', async (t) => {
+  const s = setup(t);
+  s.world.run({ version: '0.52.0' });
+  s.manager.fetch = async (url, options) => {
+    const response = await s.world.fetch(url, options);
+    if (new URL(url).pathname === '/auth/cookie') s.world.stop();
+    return response;
+  };
+  await assert.rejects(s.manager.connect(), error => {
+    assert.equal(error.code, 'changed');
+    assert.equal(error.message, 'Dashboard changed during connection');
+    assert.equal(error.attempted, false);
+    assert.equal(error.launched, null);
+    return true;
+  });
+  assert.equal(s.world.starts.length, 0);
+});
+
 test('applyPending version mismatch in /health is quarantined', async (t) => {
   const s = setup(t);
   await s.manager.connect();

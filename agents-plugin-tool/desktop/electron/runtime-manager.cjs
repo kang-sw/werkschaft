@@ -170,7 +170,8 @@ class RuntimeManager extends EventEmitter {
       try { cookie = await daemon.browserCookie(); } catch { cookie = null; }
     }
     const still = keepDocument ? await daemon.isHealthy() : await daemon.isCurrent();
-    if (!still) throw new ConnectionError('Dashboard changed during connection', { code: 'changed' });
+    if (!still) throw Object.assign(new ConnectionError('Dashboard changed during connection', { code: 'changed' }),
+      { attempted: !!result.attempted, launched: result.launched || null });
     let cookieSet = false;
     if (cookie && this.setCookie) {
       try { cookieSet = !!(await this.setCookie({ url: daemon.url, name: cookie.name, value: cookie.value, maxAge: cookie.maxAge })); } catch {}
