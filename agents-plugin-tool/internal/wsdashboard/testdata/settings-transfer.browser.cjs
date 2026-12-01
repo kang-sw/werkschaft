@@ -7,6 +7,15 @@ const os = require('node:os');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, shots, fixtures, globalPath, projectPath, relativeJSON] = process.argv.slice(2);
 
+async function until(predicate, label, ms = 8000) {
+  const end = Date.now() + ms;
+  do {
+    if (await predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  } while (Date.now() < end);
+  throw new Error('timeout: ' + label);
+}
+
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true });
@@ -270,7 +279,7 @@ const [login, shots, fixtures, globalPath, projectPath, relativeJSON] = process.
       await capture('dialog-light');
       const light = await dialog.evaluate(el => getComputedStyle(el).backgroundColor);
       await page.emulateMedia({ colorScheme: 'dark' });
-      await page.waitForTimeout(150);
+      await until(async () => await dialog.evaluate(el => getComputedStyle(el).backgroundColor) !== light, 'production dark tokens');
       const dark = await dialog.evaluate(el => getComputedStyle(el).backgroundColor);
       assert.notEqual(light, dark, 'actual production dark tokens');
       await capture('dialog-dark');
