@@ -1,0 +1,140 @@
+package mcp
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+type badgeAgentHost struct {
+	records map[string]wsagent.Record
+	states  map[string]wsagent.State
+}
+
+func (h *badgeAgentHost) RecordByReplyID(id string) (wsagent.Record, bool) {
+	r, ok := h.records[id]
+	return r, ok
+}
+func (h *badgeAgentHost) Lineage(id string) (wsagent.State, error) {
+	if st, ok := h.states[id]; ok {
+		return st, nil
+	}
+	return wsagent.State{}, errors.New("not found")
+}
+
+func TestDashboardAgentBadgeProjection(t *testing.T) {
+	host := &badgeAgentHost{records: map[string]wsagent.Record{"child": {Label: "worker", Model: "record-model", Tier: "large"}}, states: map[string]wsagent.State{}}
+	snap := &wslive.Snapshot{Agents: []wslive.Agent{{ID: "pi:child", Status: "running", Label: "reviewer", Model: "live-model", Alive: true}}}
+	src := &DashboardSessionSource{}
+	src.SetBoardAgentSources(host, func(id string) *wslive.Snapshot {
+		if id != "owner" {
+			t.Fatalf("snapshot looked up %q", id)
+		}
+		return snap
+	})
+	project := func() wswhiteboard.AgentBadge { b, _ := src.boardAgents("owner").AgentStatus("child"); return b }
+	if b := project(); b.Status != "running" || b.Label != "reviewer" || b.Model != "live-model" || b.Tier != "large" || !b.Alive {
+		t.Fatalf("running projection: %+v", b)
+	}
+	for _, tc := range []struct {
+		status         string
+		holding, alive bool
+		label          string
+	}{
+		{"done", false, false, "done"}, {"done", true, true, "idle"}, {"done", false, true, "done · alive"}, {"failed", false, false, "failed"},
+	} {
+		snap.Agents[0].Status, snap.Agents[0].Holding, snap.Agents[0].Alive = tc.status, tc.holding, tc.alive
+		if b := project(); b.StateLabel() != tc.label {
+			t.Fatalf("%+v => %+v", tc, b)
+		}
+	}
+	// A stale running row cannot revive a conversation closed in the runner.
+	snap.Agents[0].Status = "running"
+	host.records["child"] = wsagent.Record{ClosedAt: "2026-12-01T00:00:00Z", Label: "retained", Model: "record-model", Tier: "large"}
+	if b := project(); b.Status != "closed" || b.Alive || b.Holding || b.Label != "retained" {
+		t.Fatalf("closure precedence: %+v", b)
+	}
+	host.records["child"] = wsagent.Record{Label: "retained"}
+	host.states["child"] = wsagent.State{Status: wsagent.StatusHandedOff}
+	if b := project(); b.Status != "closed" {
+		t.Fatalf("lineage closure: %+v", b)
+	}
+	delete(host.states, "child")
+	snap.Agents = nil
+	if b := project(); b.StateLabel() != "unavailable" || b.Label != "retained" {
+		t.Fatalf("missing snapshot: %+v", b)
+	}
+	resolver := src.boardAgents("owner")
+	resolver.AgentStatus("missing")
+	ids, _ := resolver.captured()
+	if !reflect.DeepEqual(ids, []string{"missing"}) {
+		t.Fatalf("missing relation dependency lost: %v", ids)
+	}
+}
+
+func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
+	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
+	f := newWhiteboardFixture(t)
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	src.boards.topicRenders = map[string]int{}
+	f.update(t, `<wb:topic name="alpha"><wb:body>work</wb:body></wb:topic><wb:topic name="beta"><wb:body>independent</wb:body></wb:topic>`)
+	update := func(kind string) {
+		t.Helper()
+		if err := f.s.sessions.boards.use(f.root, f.key, nil, true, func(slot *whiteboardSlot) error {
+			return slot.board.Update(func(s *wswhiteboard.State) error {
+				raw, _ := json.Marshal(wswhiteboard.AgentEvent{V: 1, ReplyID: "child", Kind: kind, Role: "review"})
+				s.EntrySeq++
+				s.Topics[0].Entries = append(s.Topics[0].Entries, wswhiteboard.Entry{ID: "e" + strconv.Itoa(s.EntrySeq), Kind: wswhiteboard.EntrySystem, AgentEvent: raw})
+				return nil
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("add")
+	host := &badgeAgentHost{records: map[string]wsagent.Record{"child": {Tier: "large"}}}
+	snap := &wslive.Snapshot{Agents: []wslive.Agent{{ID: "pi:child", Status: "running", Model: "model"}, {ID: "pi:other", Status: "running"}}}
+	src.SetBoardAgentSources(host, func(string) *wslive.Snapshot { return snap })
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	// The first render discovers its external watch list; a second read
+	// establishes the stamp before testing live-only invalidation.
+	readPageOK(t, src, reg)
+	first := readPageOK(t, src, reg)
+	before, topics := boardRenders(src), topicRenderCounts(src)
+	if !reflect.DeepEqual(first.BoardAgents, []string{"child"}) || !strings.Contains(string(first.Board.Board), `href="/s/child"`) {
+		t.Fatalf("badge or relation dependency absent: %v", first.BoardAgents)
+	}
+	snap.Agents[0].OutputTps++
+	snap.Agents[1].Status = "failed"
+	unchanged := readPageOK(t, src, reg)
+	if boardRenders(src) != before || unchanged.BoardUnits != first.BoardUnits {
+		t.Fatal("activity or unrelated status rendered board")
+	}
+	snap.Agents[0].Status, snap.Agents[0].Holding, snap.Agents[0].Alive = "done", true, true
+	changed := readPageOK(t, src, reg)
+	if changed.BoardAgentStamp == first.BoardAgentStamp || !strings.Contains(string(changed.Board.Board), ">idle</span>") || boardRenders(src) != before+1 {
+		t.Fatal("related status did not refresh board")
+	}
+	after := topicRenderCounts(src)
+	if after["alpha"] != topics["alpha"]+1 || after["beta"] != topics["beta"] {
+		t.Fatalf("status rendered unrelated topic: %v -> %v", topics, after)
+	}
+	host.records["child"] = wsagent.Record{ClosedAt: "closed", Tier: "large"}
+	closed := readPageOK(t, src, reg)
+	if !strings.Contains(string(closed.Board.Board), `data-agent-status="closed"`) || len(closed.BoardAgents) != 1 {
+		t.Fatal("closed relation not retained")
+	}
+	update("remove")
+	removed := readPageOK(t, src, reg)
+	if len(removed.BoardAgents) != 0 || strings.Contains(string(removed.Board.Board), `class="wb-agent"`) {
+		t.Fatal("removed relation retained")
+	}
+}

@@ -88,6 +88,8 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 	page.BoardUnits = board.units
 	page.Watch = slices.Clone(board.watch)
 	page.WatchPIDs = slices.Clone(board.pids)
+	page.BoardAgents = slices.Clone(board.agents)
+	page.BoardAgentStamp = board.agentStamp
 	return page, true, nil
 }
 
@@ -103,6 +105,8 @@ type boardRender struct {
 	imagePaths    []string
 	imageRevision uint64
 	pids          []int
+	agents        []string
+	agentStamp    string
 }
 
 // boardMemo holds each session's latest board render per language, so a
@@ -112,8 +116,9 @@ type boardRender struct {
 // (boardMemoBase) and every file the render named still stamps the same
 // (wsdashboard.StampWatched).
 type boardMemo struct {
-	mu      sync.Mutex
-	entries map[string]boardMemoEntry
+	mu           sync.Mutex
+	entries      map[string]boardMemoEntry
+	agentSources boardAgentSources
 	// renders counts the board renders run (a test probe).
 	renders int
 	// topicRenders is an opt-in test probe; production retains no per-ID counters.
@@ -174,7 +179,7 @@ func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord,
 	var stamp string
 	if had {
 		stamp = boardWatchStamp(prev.board.watch)
-		if prev.base == base && prev.stampOK && stamp == prev.stamp {
+		if prev.base == base && prev.stampOK && stamp == prev.stamp && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
 			return prev.board, true
 		}
 	}
@@ -317,6 +322,8 @@ func (src *DashboardSessionSource) renderBoardTopics(key string, record sessionR
 		watch(path)
 	}
 	in := servedViewInput(record, replyID)
+	agents := src.boardAgents(replyID)
+	in.Agents = agents
 	in.Tickets = &whiteboardTickets{root: record.Root, watch: watch}
 	docImageSrc := in.DocImageSrc
 	in.DocImageSrc = func(path string) string {
@@ -333,6 +340,7 @@ func (src *DashboardSessionSource) renderBoardTopics(key string, record sessionR
 		out.pids = []int{marker.PID}
 	}
 	view := wswhiteboard.BuildView(record.Whiteboard, in)
+	out.agents, out.agentStamp = agents.captured()
 	view.Lang = lang
 	var topicReuse wswhiteboard.TopicReuse
 	if reuse != nil {
@@ -390,6 +398,7 @@ func (src *DashboardSessionSource) ReadClosedTopics(reg wsdashboard.Registration
 		return "", false
 	}
 	in := servedViewInput(record, reg.ReplyID)
+	in.Agents = src.boardAgents(reg.ReplyID)
 	in.Closed = &wswhiteboard.ClosedWindow{From: from, N: n}
 	view := wswhiteboard.BuildView(record.Whiteboard, in)
 	view.Lang = lang
