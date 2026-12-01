@@ -541,15 +541,21 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	// Stop any running adapter process first so locked files on Windows can be
+	// removed cleanly, without destroying persisted credentials/cache until the
+	// directory removal itself succeeds.
+	if d.extSupervisor != nil {
+		_, _ = d.extSupervisor.SetEnabled(r.Context(), id, false)
+	}
+	if err := d.extensions.Uninstall(d.companionOptions(), id); err != nil {
+		companionOperationError(w, err)
+		return
+	}
 	if d.extSupervisor != nil {
 		if err := d.extSupervisor.OnUninstall(r.Context(), id); err != nil {
 			companionWriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-	}
-	if err := d.extensions.Uninstall(d.companionOptions(), id); err != nil {
-		companionOperationError(w, err)
-		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"uninstalled": true, "id": id})
 }
@@ -590,6 +596,23 @@ func (d *Daemon) handleExtensionConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(req.Secrets) > 0 || len(req.ClearSecrets) > 0 {
+		spec := ToExtensionPluginSpec(ext)
+		allowedSecrets := make(map[string]struct{}, len(spec.SecretConfigKeys))
+		for _, k := range spec.SecretConfigKeys {
+			allowedSecrets[k] = struct{}{}
+		}
+		for _, k := range req.ClearSecrets {
+			if _, ok := allowedSecrets[k]; !ok {
+				companionWriteError(w, http.StatusBadRequest, "undeclared secret config key: "+k)
+				return
+			}
+		}
+		for k := range req.Secrets {
+			if _, ok := allowedSecrets[k]; !ok {
+				companionWriteError(w, http.StatusBadRequest, "undeclared secret config key: "+k)
+				return
+			}
+		}
 		credStore := d.extensionCredStore()
 		if credStore == nil {
 			companionWriteError(w, http.StatusServiceUnavailable, "credential store is unavailable")

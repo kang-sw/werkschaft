@@ -605,9 +605,15 @@ def handle(msg):
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "sync/start":
         sync_started = True
-        send({"jsonrpc": "2.0", "method": "event/ephemeral", "params": {
-            "kind": "typing", "conv_id": "c1", "ext_user_id": "u1", "ttl_ms": 5000
-        }})
+        kinds = ["typing", "presence", "read_cursor_live"]
+        for i in range(50):
+            send({"jsonrpc": "2.0", "method": "event/ephemeral", "params": {
+                "kind": kinds[i % 3],
+                "conv_id": f"c{i % 5}",
+                "ext_user_id": f"u{i}",
+                "ttl_ms": 5000,
+                "data": {"seq": i},
+            }})
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "sync/stop":
         sync_started = False
@@ -702,29 +708,43 @@ for raw in sys.stdin:
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// Outbound sync lifecycle + ephemeral notification.
-	ephCh := make(chan EphemeralEvent, 1)
-	unsub := bus.Subscribe(func(ev EphemeralEvent) {
-		select {
-		case ephCh <- ev:
-		default:
+	// Outbound sync lifecycle + real Supervisor-wired 50-event ephemeral burst with zero WAL growth.
+	// Establish a clean checkpointed baseline on ext-cache.sqlite first.
+	if err := cache.Checkpoint(ctx); err != nil {
+		t.Fatalf("baseline Checkpoint: %v", err)
+	}
+	walPath := cache.Path() + "-wal"
+	walSize := func() int64 {
+		info, err := os.Stat(walPath)
+		if err != nil {
+			return 0
 		}
+		return info.Size()
+	}
+	walBeforeBurst := walSize()
+
+	const burstCount = 50
+	ephCh := make(chan EphemeralEvent, burstCount)
+	unsub := bus.Subscribe(func(ev EphemeralEvent) {
+		ephCh <- ev
 	})
 	defer unsub()
 
 	if err := sup.SyncStart(ctx, "sync-ext"); err != nil {
 		t.Fatalf("SyncStart: %v", err)
 	}
-	select {
-	case ev := <-ephCh:
-		if ev.Kind != EphemeralKindTyping || ev.ConvID != "c1" {
-			t.Fatalf("ephemeral event = %+v, want typing on c1", ev)
+	for i := 0; i < burstCount; i++ {
+		select {
+		case <-ephCh:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for event/ephemeral burst (%d/%d received)", i, burstCount)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for event/ephemeral notification")
 	}
-	if active := bus.Active("sync-ext"); len(active) != 1 || active[0].Kind != EphemeralKindTyping {
-		t.Fatalf("ephemeral active = %+v, want 1 typing event", active)
+	if active := bus.Active("sync-ext"); len(active) != burstCount {
+		t.Fatalf("ephemeral active count = %d, want %d", len(active), burstCount)
+	}
+	if walAfterBurst := walSize(); walAfterBurst != walBeforeBurst {
+		t.Fatalf("Supervisor event/ephemeral burst grew -wal: before=%d after=%d", walBeforeBurst, walAfterBurst)
 	}
 
 	if err := sup.SyncNow(ctx, "sync-ext", ""); err != nil {

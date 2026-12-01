@@ -467,6 +467,33 @@ func (s *BlobStore) OpenBlob(ctx context.Context, pluginID, blobID string) (Blob
 	return meta, path, nil
 }
 
+// DeleteBlob removes a single committed blob file and its metadata entry.
+// Missing files or metadata rows are treated as already deleted.
+func (s *BlobStore) DeleteBlob(ctx context.Context, pluginID, blobID string) error {
+	if err := ValidatePluginID(pluginID); err != nil {
+		return err
+	}
+	if err := ValidateBlobID(blobID); err != nil {
+		return err
+	}
+	path := filepath.Join(s.root, pluginID, blobID)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if s.cache != nil {
+		if err := s.cache.DeleteBlobMeta(ctx, pluginID, blobID); err != nil && !errors.Is(err, ErrCacheClosed) {
+			return err
+		}
+		return nil
+	}
+	s.mu.Lock()
+	if m, ok := s.memIdx[blobID]; ok && m.PluginID == pluginID {
+		delete(s.memIdx, blobID)
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 // SweepExpired removes expired staging slots from memory and deletes any
 // abandoned staging files in .staging/ older than StagingTTL.
 func (s *BlobStore) SweepExpired() int {

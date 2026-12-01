@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -161,6 +162,11 @@ func (d *Daemon) handleExtensionWebhook(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		params.BodyBlobID = meta.BlobID
+		// Transient binary webhook input blobs are cleaned up once ext/http_request
+		// finishes (whether it succeeds or fails) to prevent unbounded disk/SQLite growth.
+		defer func(blobID string) {
+			_ = d.extBlobs.DeleteBlob(context.Background(), pluginID, blobID)
+		}(meta.BlobID)
 	}
 
 	res, err := d.extSupervisor.HTTPRequest(r.Context(), pluginID, params)
@@ -189,6 +195,7 @@ func (d *Daemon) handleExtensionWebhook(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.WriteHeader(status)
 	if res.BodyText != "" {
 		_, _ = io.WriteString(w, res.BodyText)

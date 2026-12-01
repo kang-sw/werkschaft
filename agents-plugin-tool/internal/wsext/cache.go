@@ -36,6 +36,10 @@ const (
 	// CacheCheckpointIdle is the quiet period before a background WAL checkpoint.
 	CacheCheckpointIdle = 30 * time.Second
 
+	// CacheCheckpointMaxDelay caps how long sustained writes may defer a WAL
+	// checkpoint before one runs regardless of idle resets.
+	CacheCheckpointMaxDelay = 5 * time.Minute
+
 	defaultSearchLimit = 50
 	maxSearchLimit     = 200
 )
@@ -127,6 +131,7 @@ type CacheStore struct {
 	mu              sync.Mutex
 	closed          bool
 	checkpointTimer *time.Timer
+	firstDirtyAt    time.Time
 	types           map[string]*compiledRecordType
 	cursors         map[cursorKey]string
 }
@@ -179,7 +184,7 @@ func OpenCache(dir string, opts CacheOptions) (*CacheStore, error) {
 		`PRAGMA locking_mode=EXCLUSIVE`,
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
-		`PRAGMA wal_autocheckpoint=0`,
+		`PRAGMA wal_autocheckpoint=1000`,
 		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
@@ -343,6 +348,9 @@ func (s *CacheStore) Checkpoint(ctx context.Context) error {
 
 func (s *CacheStore) checkpointLocked(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	if err == nil {
+		s.firstDirtyAt = time.Time{}
+	}
 	return err
 }
 
@@ -350,11 +358,23 @@ func (s *CacheStore) scheduleCheckpointLocked() {
 	if s.opts.CheckpointIdle < 0 || s.closed {
 		return
 	}
+	now := s.opts.Now()
+	if s.firstDirtyAt.IsZero() {
+		s.firstDirtyAt = now
+	}
+	delay := s.opts.CheckpointIdle
+	if remaining := CacheCheckpointMaxDelay - now.Sub(s.firstDirtyAt); remaining < delay {
+		if remaining <= 0 {
+			delay = 10 * time.Millisecond
+		} else {
+			delay = remaining
+		}
+	}
 	if s.checkpointTimer != nil {
-		s.checkpointTimer.Reset(s.opts.CheckpointIdle)
+		s.checkpointTimer.Reset(delay)
 		return
 	}
-	s.checkpointTimer = time.AfterFunc(s.opts.CheckpointIdle, func() {
+	s.checkpointTimer = time.AfterFunc(delay, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.closed {
@@ -974,6 +994,23 @@ func (s *CacheStore) GetBlobMeta(ctx context.Context, pluginID, blobID string) (
 		return BlobMeta{}, false, err
 	}
 	return m, true, nil
+}
+
+// DeleteBlobMeta removes a single committed blob metadata row scoped to pluginID.
+func (s *CacheStore) DeleteBlobMeta(ctx context.Context, pluginID, blobID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrCacheClosed
+	}
+	if err := cacheRetry(ctx, func() error {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM ext_blobs WHERE plugin_id = ? AND blob_id = ?`, pluginID, blobID)
+		return err
+	}); err != nil {
+		return err
+	}
+	s.scheduleCheckpointLocked()
+	return nil
 }
 
 // DeletePluginData removes all cached records, cursors, and blob metadata for

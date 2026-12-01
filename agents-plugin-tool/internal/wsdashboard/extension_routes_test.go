@@ -321,6 +321,13 @@ func makePhase3MarketplaceZip(t *testing.T) []byte {
       "version": "1.0.0",
       "description": "Extension without webhook_ingress",
       "path": "extensions/nohook-ext"
+    },
+    {
+      "id": "hook-ext-2",
+      "name": "Second Hook Extension",
+      "version": "1.0.0",
+      "description": "Second webhook-enabled extension for secret isolation testing",
+      "path": "extensions/hook-ext-2"
     }
   ]
 }`
@@ -353,12 +360,24 @@ func makePhase3MarketplaceZip(t *testing.T) []byte {
   "run_mode": "background",
   "webhook_ingress": false
 }`
+	hook2Manifest := `{
+  "id": "hook-ext-2",
+  "name": "Second Hook Extension",
+  "version": "1.0.0",
+  "protocol": "ws-ext/v1",
+  "runtime": "python",
+  "entrypoint": "adapter.py",
+  "run_mode": "background",
+  "webhook_ingress": true
+}`
 	return makeTestZip(t, map[string][]byte{
-		"marketplace.json":                      []byte(market),
-		"extensions/hook-ext/ws-extension.json": []byte(hookManifest),
-		"extensions/hook-ext/adapter.py":        []byte(phase3TestAdapterPy),
+		"marketplace.json":                        []byte(market),
+		"extensions/hook-ext/ws-extension.json":   []byte(hookManifest),
+		"extensions/hook-ext/adapter.py":          []byte(phase3TestAdapterPy),
 		"extensions/nohook-ext/ws-extension.json": []byte(nohookManifest),
 		"extensions/nohook-ext/adapter.py":        []byte(phase3TestAdapterPy),
+		"extensions/hook-ext-2/ws-extension.json": []byte(hook2Manifest),
+		"extensions/hook-ext-2/adapter.py":        []byte(phase3TestAdapterPy),
 	})
 }
 
@@ -421,10 +440,10 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 	sourceURL := tlsSrv.URL + "/market.zip"
 	writeGlobalExtensionSources(t, d.companionOptions(), sourceURL)
 
-	// Install both hook-ext and nohook-ext with trust_consent: true.
+	// Install hook-ext, nohook-ext, and hook-ext-2 with trust_consent: true.
 	resp, raw := doAuthJSON(t, http.MethodPost, baseURL+"/api/extensions/sources/install", baseURL, cookieVal, map[string]any{
 		"source":        sourceURL,
-		"ids":           []string{"hook-ext", "nohook-ext"},
+		"ids":           []string{"hook-ext", "nohook-ext", "hook-ext-2"},
 		"trust_consent": true,
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -477,8 +496,8 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 		t.Fatalf("disabled plugin oauth callback status = %d, want 403", oResp.StatusCode)
 	}
 
-	// Enable both plugins.
-	for _, id := range []string{"hook-ext", "nohook-ext"} {
+	// Enable plugins.
+	for _, id := range []string{"hook-ext", "nohook-ext", "hook-ext-2"} {
 		resp, raw = doAuthJSON(t, http.MethodPost, baseURL+"/api/extensions/"+id+"/enable", baseURL, cookieVal, map[string]any{"enabled": true})
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("enable %s status = %d, body = %s", id, resp.StatusCode, string(raw))
@@ -502,6 +521,9 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 	}
 	if wResp.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("Set-Cookie header was not stripped from webhook response")
+	}
+	if !strings.Contains(wResp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("webhook response missing sandbox CSP: %q", wResp.Header.Get("Content-Security-Policy"))
 	}
 	if wResp.Header.Get("X-Adapter-Echo") != "ok" {
 		t.Fatalf("X-Adapter-Echo = %q, want ok", wResp.Header.Get("X-Adapter-Echo"))
@@ -549,16 +571,12 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 	if err := json.Unmarshal(wBody, &echo); err != nil {
 		t.Fatalf("decode binary echo: %v", err)
 	}
-	if echo.Method != "PUT" || echo.HasBodyText || echo.BodyBlobID == "" {
-		t.Fatalf("binary webhook should arrive via body_blob_id, got %+v", echo)
+	if echo.Method != "PUT" || echo.HasBodyText || wsext.ValidateBlobID(echo.BodyBlobID) != nil {
+		t.Fatalf("binary webhook should arrive via valid opaque body_blob_id, got %+v", echo)
 	}
-	_, blobPath, err := d.ExtBlobs().OpenBlob(context.Background(), "hook-ext", echo.BodyBlobID)
-	if err != nil {
-		t.Fatalf("OpenBlob(%s): %v", echo.BodyBlobID, err)
-	}
-	gotBin, err := os.ReadFile(blobPath)
-	if err != nil || !bytes.Equal(gotBin, binPayload) {
-		t.Fatalf("staged blob bytes mismatch: got %x, want %x (err=%v)", gotBin, binPayload, err)
+	// Transient binary webhook input blob must be cleaned up after ext/http_request returns.
+	if _, _, err := d.ExtBlobs().OpenBlob(context.Background(), "hook-ext", echo.BodyBlobID); err == nil {
+		t.Fatalf("transient binary webhook blob %s was not cleaned up after request completion", echo.BodyBlobID)
 	}
 
 	// 3. GET and DELETE are refused with 405.
@@ -574,10 +592,21 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 		}
 	}
 
-	// 4. Body over 1 MiB is refused with 413.
+	// 4. Exact 1 MiB body succeeds (201); 1 MiB + 1 byte is refused with 413.
+	exactMax := bytes.Repeat([]byte("b"), 1<<20)
+	req, _ = http.NewRequest(http.MethodPost, hookEndpoint, bytes.NewReader(exactMax))
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("exact 1 MiB webhook: %v", err)
+	}
+	r.Body.Close()
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("exact 1 MiB webhook status = %d, want 201", r.StatusCode)
+	}
+
 	oversize := bytes.Repeat([]byte("a"), (1<<20)+1)
 	req, _ = http.NewRequest(http.MethodPost, hookEndpoint, bytes.NewReader(oversize))
-	r, err := http.DefaultClient.Do(req)
+	r, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("oversize webhook: %v", err)
 	}
@@ -635,6 +664,18 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 		t.Fatalf("nohook-ext webhook status = %d, want 403", r.StatusCode)
 	}
 
+	// 7b. Cross-plugin secret isolation: hook-ext's secret must NOT authenticate hook-ext-2 (even though hook-ext-2 also declares webhook_ingress: true).
+	resp, _ = doAuthJSON(t, http.MethodPost, baseURL+"/api/extensions/hook-ext-2/webhook-secret", baseURL, cookieVal, map[string]any{"action": "ensure"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("hook-ext-2 webhook-secret status = %d, want 200", resp.StatusCode)
+	}
+	crossPluginURL := baseURL + "/api/ext/hook-ext-2/webhook/" + rotated.Secret + "/events"
+	r, _ = http.Post(crossPluginURL, "text/plain", strings.NewReader("cross"))
+	r.Body.Close()
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-plugin webhook secret status = %d, want 403", r.StatusCode)
+	}
+
 	// 8. Non-loopback requests return 404 in BOTH loopback mode and LAN mode!
 	h := d.Handler()
 	for _, path := range []string{
@@ -666,19 +707,23 @@ func TestExtensionWebhookAndOAuthIngressGuardsAndRouting(t *testing.T) {
 		}
 	}
 
-	// Also verify a LAN-mode daemon returns 404 (not 401) to non-loopback ingress callers!
+	// Also verify a LAN-mode daemon returns 404 (not 401) to EVERY non-loopback ingress combination!
 	lanDaemon, _, _ := startExtensionTestDaemon(t, true, "")
 	lanHandler := lanDaemon.Handler()
-	for _, tc := range []struct{ method, path string }{
-		{http.MethodPost, "/api/ext/hook-ext/webhook/deadbeef/events"},
-		{http.MethodGet, "/api/ext/hook-ext/oauth/callback?code=abc"},
+	for _, tc := range []struct{ method, host, remote, path string }{
+		{http.MethodPost, "192.168.1.10:8080", "192.168.1.99:40000", "/api/ext/hook-ext/webhook/deadbeef/events"},
+		{http.MethodPost, "192.168.1.10:8080", "127.0.0.1:40000", "/api/ext/hook-ext/webhook/deadbeef/events"},
+		{http.MethodPost, "127.0.0.1:8080", "192.168.1.99:40000", "/api/ext/hook-ext/webhook/deadbeef/events"},
+		{http.MethodGet, "192.168.1.10:8080", "192.168.1.99:40000", "/api/ext/hook-ext/oauth/callback?code=abc"},
+		{http.MethodGet, "192.168.1.10:8080", "127.0.0.1:40000", "/api/ext/hook-ext/oauth/callback?code=abc"},
+		{http.MethodGet, "127.0.0.1:8080", "192.168.1.99:40000", "/api/ext/hook-ext/oauth/callback?code=abc"},
 	} {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(tc.method, "http://192.168.1.10:8080"+tc.path, strings.NewReader("x"))
-		req.RemoteAddr = "192.168.1.99:40000"
+		req := httptest.NewRequest(tc.method, "http://"+tc.host+tc.path, strings.NewReader("x"))
+		req.RemoteAddr = tc.remote
 		lanHandler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound {
-			t.Fatalf("LAN mode non-loopback %s %s status = %d, want 404", tc.method, tc.path, rec.Code)
+			t.Fatalf("LAN mode non-loopback host=%s remote=%s %s %s status = %d, want 404", tc.host, tc.remote, tc.method, tc.path, rec.Code)
 		}
 	}
 
@@ -760,7 +805,7 @@ func TestExtensionManagementRoutesConfigRedactionChallengeBlobAndLifecycle(t *te
 		t.Fatalf("source fetch did not send PAT Basic auth, got %q", seenAuth)
 	}
 	var fetchRes ExtensionInstallResult
-	if err := json.Unmarshal(raw, &fetchRes); err != nil || len(fetchRes.Listing.Extensions) != 2 {
+	if err := json.Unmarshal(raw, &fetchRes); err != nil || len(fetchRes.Listing.Extensions) != 3 {
 		t.Fatalf("unexpected fetch result: %s", string(raw))
 	}
 	if fetchRes.Listing.Extensions[0].Runtime != "python" || fetchRes.Listing.Extensions[0].Entrypoint != "adapter.py" {
@@ -819,6 +864,14 @@ func TestExtensionManagementRoutesConfigRedactionChallengeBlobAndLifecycle(t *te
 	snap, _ = d.ExtSupervisor().Snapshot("hook-ext")
 	if snap.RunMode != wsext.RunModeOnDemand {
 		t.Fatalf("run_mode = %q, want on-demand", snap.RunMode)
+	}
+
+	// Undeclared secret key must be rejected with 400.
+	resp, _ = doAuthJSON(t, http.MethodPost, baseURL+"/api/extensions/hook-ext/config", baseURL, cookieVal, map[string]any{
+		"secrets": map[string]string{"undeclared_secret_key": "nope"},
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("undeclared secret key status = %d, want 400", resp.StatusCode)
 	}
 
 	// 6. Save config + secrets: secrets are stored in wscred, masked in API, NEVER returned raw.
