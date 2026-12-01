@@ -535,19 +535,6 @@
     "261201-feat-note-expose-to-workers": {
       "registered_at": "2026-12-01T08:52:47Z"
     },
-    "261201-feat-review-watermark-require-gate": {
-      "registered_at": "2026-12-01T08:05:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T08:48:22Z",
-        "impl": {
-          "branch": "impl/develop/duke-coat-brook"
-        }
-      }
-    },
     "261201-feat-ws-chat-view-dsl": {
       "registered_at": "2026-12-01T07:14:26Z"
     },
@@ -572,9 +559,6 @@
     },
     "261201-feat-ws-whiteboard-topic-agent-relate": {
       "registered_at": "2026-12-01T07:25:44Z"
-    },
-    "261201-feat-ws-whiteboard-view-dsl": {
-      "registered_at": "2026-12-01T06:08:44Z"
     },
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
