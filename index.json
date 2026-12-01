@@ -531,19 +531,6 @@
     "261201-feat-ws-cross-platform-packaging-and-launch-surface": {
       "registered_at": "2026-12-01T13:24:44Z"
     },
-    "261201-feat-ws-electron-055-cutover": {
-      "registered_at": "2026-12-01T13:24:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T14:16:56Z",
-        "impl": {
-          "branch": "impl/develop/oak-twins-cough"
-        }
-      }
-    },
     "261201-feat-ws-ext-chat-mcp-integration": {
       "registered_at": "2026-12-01T08:03:11Z"
     },
