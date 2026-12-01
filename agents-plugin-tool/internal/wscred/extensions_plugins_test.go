@@ -257,3 +257,71 @@ func TestExtensionPluginCredentialsValidationAndNewerSchema(t *testing.T) {
 		t.Fatal("expected write refusal for clear runtime_session on schema 2")
 	}
 }
+
+func TestExtensionPluginWebhookSecretLifecycle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth", FileName)
+	store := NewStore(path)
+
+	if _, ok, err := store.ExtensionPluginWebhookSecret("hook-ext"); err != nil || ok {
+		t.Fatalf("initial webhook secret = (%v, %v), want absent", ok, err)
+	}
+	if ok, err := store.VerifyExtensionPluginWebhookSecret("hook-ext", "anything"); err != nil || ok {
+		t.Fatalf("verify absent = (%v, %v), want false", ok, err)
+	}
+
+	// Ensure mints a 256-bit (64 hex chars) secret and keeps schema_version=1.
+	first, minted, err := store.EnsureExtensionPluginWebhookSecret("hook-ext")
+	if err != nil || !minted {
+		t.Fatalf("EnsureExtensionPluginWebhookSecret = (%v, %v), want minted", minted, err)
+	}
+	if len(first.Reveal()) != 64 {
+		t.Fatalf("webhook secret len = %d, want 64 hex chars (256-bit)", len(first.Reveal()))
+	}
+	again, minted2, err := store.EnsureExtensionPluginWebhookSecret("hook-ext")
+	if err != nil || minted2 || again.Reveal() != first.Reveal() {
+		t.Fatalf("second Ensure = (minted=%v, match=%v, err=%v), want idempotent", minted2, again.Reveal() == first.Reveal(), err)
+	}
+
+	if ok, err := store.VerifyExtensionPluginWebhookSecret("hook-ext", first.Reveal()); err != nil || !ok {
+		t.Fatalf("verify minted = (%v, %v), want true", ok, err)
+	}
+	if ok, err := store.VerifyExtensionPluginWebhookSecret("hook-ext", strings.Repeat("0", 64)); err != nil || ok {
+		t.Fatalf("verify wrong = (%v, %v), want false", ok, err)
+	}
+
+	// Auth status reflects HasWebhookSecret without leaking the raw secret.
+	status, err := store.ExtensionPluginAuthStatus("hook-ext")
+	if err != nil || !status.HasWebhookSecret {
+		t.Fatalf("auth status = (%+v, %v), want HasWebhookSecret=true", status, err)
+	}
+	statusJSON, _ := json.Marshal(status)
+	if strings.Contains(string(statusJSON), first.Reveal()) {
+		t.Fatalf("auth status leaked webhook secret: %s", statusJSON)
+	}
+
+	// Rotate invalidates the old secret immediately and survives reopen.
+	rotated, err := store.RotateExtensionPluginWebhookSecret("hook-ext")
+	if err != nil || len(rotated.Reveal()) != 64 || rotated.Reveal() == first.Reveal() {
+		t.Fatalf("RotateExtensionPluginWebhookSecret failed: err=%v same=%v", err, rotated.Reveal() == first.Reveal())
+	}
+	if ok, err := store.VerifyExtensionPluginWebhookSecret("hook-ext", first.Reveal()); err != nil || ok {
+		t.Fatalf("old secret still accepted after rotation: (%v, %v)", ok, err)
+	}
+	reopened := NewStore(path)
+	if ok, err := reopened.VerifyExtensionPluginWebhookSecret("hook-ext", rotated.Reveal()); err != nil || !ok {
+		t.Fatalf("rotated secret failed after reopen: (%v, %v)", ok, err)
+	}
+
+	// Verify schema_version stays 1 on disk.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["schema_version"] != float64(1) {
+		t.Fatalf("schema_version = %v, want 1", doc["schema_version"])
+	}
+}

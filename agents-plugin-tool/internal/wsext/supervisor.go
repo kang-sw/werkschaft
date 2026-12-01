@@ -2,6 +2,7 @@ package wsext
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,9 @@ type ExtNotificationHandler func(pluginID, method string, params json.RawMessage
 type SupervisorOptions struct {
 	StateStore     *StateStore
 	CredStore      *wscred.Store
+	Cache          *CacheStore
+	Blobs          *BlobStore
+	Ephemeral      *EphemeralBus
 	Timing         TimingConfig
 	Network        *NetworkOptions // nil or unset TLSVerify defaults to TLSVerify=true
 	OnLog          func(LogEntry)
@@ -78,19 +82,33 @@ type SupervisorOptions struct {
 	Now            func() time.Time
 }
 
+type blobFetchKey struct {
+	pluginID string
+	extRef   string
+	purpose  string
+}
+
+type blobFetchFlight struct {
+	done chan struct{}
+	res  BlobFetchResult
+	err  error
+}
+
 // Supervisor manages isolated per-plugin stdio JSON-RPC 2.0 subprocesses.
 type Supervisor struct {
 	opts   SupervisorOptions
 	timing TimingConfig
 	netCfg NetworkConfig
 
-	mu      sync.Mutex
-	closed  bool
-	plugins map[string]*pluginRunner
+	mu          sync.Mutex
+	closed      bool
+	plugins     map[string]*pluginRunner
+	blobFetchMu sync.Mutex
+	blobFetches map[blobFetchKey]*blobFetchFlight
 }
 
 // NewSupervisor creates a Supervisor backed by opts.StateStore and optional
-// opts.CredStore.
+// opts.CredStore, Cache, Blobs, and Ephemeral bus.
 func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 	if opts.StateStore == nil {
 		return nil, errors.New("wsext Supervisor requires a non-nil StateStore")
@@ -101,10 +119,11 @@ func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 	}
 	netCfg = NormalizeNetworkConfig(netCfg, opts.Getenv)
 	return &Supervisor{
-		opts:    opts,
-		timing:  opts.Timing.withDefaults(),
-		netCfg:  netCfg,
-		plugins: map[string]*pluginRunner{},
+		opts:        opts,
+		timing:      opts.Timing.withDefaults(),
+		netCfg:      netCfg,
+		plugins:     map[string]*pluginRunner{},
+		blobFetches: map[blobFetchKey]*blobFetchFlight{},
 	}, nil
 }
 
@@ -348,6 +367,19 @@ func (s *Supervisor) OnUninstall(ctx context.Context, pluginID string) error {
 			return err
 		}
 	}
+	if s.opts.Ephemeral != nil {
+		s.opts.Ephemeral.ClearPlugin(pluginID)
+	}
+	if s.opts.Blobs != nil {
+		if err := s.opts.Blobs.RemovePlugin(pluginID); err != nil {
+			return err
+		}
+	}
+	if s.opts.Cache != nil {
+		if err := s.opts.Cache.DeletePluginData(ctx, pluginID); err != nil && !errors.Is(err, ErrCacheClosed) {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -452,6 +484,142 @@ func (s *Supervisor) CancelAuth(ctx context.Context, pluginID, challengeID strin
 		}, nil)
 	}
 	return nil
+}
+
+// SyncStart starts the plugin's long-lived outbound sync loop via sync/start.
+func (s *Supervisor) SyncStart(ctx context.Context, pluginID string) error {
+	return s.Call(ctx, pluginID, MethodSyncStart, map[string]any{}, nil)
+}
+
+// SyncStop stops the plugin's outbound sync loop cleanly via sync/stop.
+func (s *Supervisor) SyncStop(ctx context.Context, pluginID string) error {
+	return s.Call(ctx, pluginID, MethodSyncStop, map[string]any{}, nil)
+}
+
+// SyncNow triggers an immediate sync via sync/now, optionally scoped to
+// conversationExtID.
+func (s *Supervisor) SyncNow(ctx context.Context, pluginID, conversationExtID string) error {
+	return s.Call(ctx, pluginID, MethodSyncNow, SyncNowParams{ConversationExtID: conversationExtID}, nil)
+}
+
+// HistoryFetch requests a history backfill page via history/fetch.
+func (s *Supervisor) HistoryFetch(ctx context.Context, pluginID string, params HistoryFetchParams) (HistoryFetchResult, error) {
+	if strings.TrimSpace(params.ConversationExtID) == "" {
+		return HistoryFetchResult{}, errors.New("history/fetch requires conversation_ext_id")
+	}
+	if params.Direction != "older" && params.Direction != "newer" {
+		return HistoryFetchResult{}, fmt.Errorf("history/fetch unsupported direction %q", params.Direction)
+	}
+	if params.Limit <= 0 {
+		return HistoryFetchResult{}, errors.New("history/fetch requires limit > 0")
+	}
+	var res HistoryFetchResult
+	if err := s.Call(ctx, pluginID, MethodHistoryFetch, params, &res); err != nil {
+		return HistoryFetchResult{}, err
+	}
+	return res, nil
+}
+
+// BlobFetch triggers on-demand attachment fetching via blob/fetch, deduping
+// concurrent in-flight requests on (pluginID, extRef, purpose) so the adapter
+// executes only one fetch per in-flight key.
+func (s *Supervisor) BlobFetch(ctx context.Context, pluginID, extRef, purpose string) (BlobFetchResult, error) {
+	if err := ValidatePluginID(pluginID); err != nil {
+		return BlobFetchResult{}, err
+	}
+	if strings.TrimSpace(extRef) == "" {
+		return BlobFetchResult{}, errors.New("blob/fetch requires ext_ref")
+	}
+	switch purpose {
+	case "", BlobPurposeThumbnail, BlobPurposeFull, BlobPurposeAvatar, BlobPurposeChallenge:
+	default:
+		return BlobFetchResult{}, fmt.Errorf("blob/fetch unsupported purpose %q", purpose)
+	}
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return BlobFetchResult{}, err
+	}
+
+	key := blobFetchKey{pluginID: pluginID, extRef: extRef, purpose: purpose}
+	s.blobFetchMu.Lock()
+	flight, existing := s.blobFetches[key]
+	if !existing {
+		flight = &blobFetchFlight{done: make(chan struct{})}
+		s.blobFetches[key] = flight
+		go func() {
+			defer func() {
+				s.blobFetchMu.Lock()
+				delete(s.blobFetches, key)
+				s.blobFetchMu.Unlock()
+				close(flight.done)
+			}()
+			callCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			var res BlobFetchResult
+			callErr := runner.call(callCtx, MethodBlobFetch, BlobFetchParams{
+				ExtRef:  extRef,
+				Purpose: purpose,
+			}, &res)
+			if callErr == nil {
+				if err := ValidateBlobID(res.BlobID); err != nil {
+					callErr = fmt.Errorf("blob/fetch returned invalid blob_id: %w", err)
+				}
+			}
+			flight.res = res
+			flight.err = callErr
+		}()
+	}
+	s.blobFetchMu.Unlock()
+
+	select {
+	case <-flight.done:
+		return flight.res, flight.err
+	case <-ctx.Done():
+		return BlobFetchResult{}, ctx.Err()
+	}
+}
+
+// HTTPRequest forwards a validated loopback webhook request to ext/http_request.
+func (s *Supervisor) HTTPRequest(ctx context.Context, pluginID string, params HTTPRequestParams) (HTTPRequestResult, error) {
+	var res HTTPRequestResult
+	if err := s.Call(ctx, pluginID, MethodExtHTTPRequest, params, &res); err != nil {
+		return HTTPRequestResult{}, err
+	}
+	return res, nil
+}
+
+// OAuthCallback forwards a loopback OAuth callback query string to
+// ext/oauth_callback and updates the plugin's interactive auth state machine.
+func (s *Supervisor) OAuthCallback(ctx context.Context, pluginID, query string) (AuthChallengeResult, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return AuthChallengeResult{}, err
+	}
+	var res AuthChallengeResult
+	if err := runner.call(ctx, MethodExtOAuthCallback, OAuthCallbackParams{Query: query}, &res); err != nil {
+		return AuthChallengeResult{}, err
+	}
+	if err := ValidateAuthChallengeResult(res); err != nil {
+		return AuthChallengeResult{}, err
+	}
+	runner.applyAuthResult(res)
+	return res, nil
+}
+
+// PluginSpec returns a copy of the registered PluginSpec for pluginID if present.
+func (s *Supervisor) PluginSpec(pluginID string) (PluginSpec, bool) {
+	s.mu.Lock()
+	r, ok := s.plugins[pluginID]
+	s.mu.Unlock()
+	if !ok {
+		return PluginSpec{}, false
+	}
+	r.mu.Lock()
+	spec := r.spec
+	spec.Command = slices.Clone(spec.Command)
+	spec.SecretConfigKeys = slices.Clone(spec.SecretConfigKeys)
+	r.mu.Unlock()
+	return spec, true
 }
 
 // Snapshot returns the current in-memory snapshot for pluginID.
@@ -1040,6 +1208,135 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 		r.applyAuthResult(ch)
 		return map[string]any{}, nil
 
+	case MethodCacheUpsert:
+		if r.sup.opts.Cache == nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: ErrCacheDisabled.Error()}
+		}
+		var req CacheUpsertParams
+		dec := json.NewDecoder(bytes.NewReader(params))
+		dec.UseNumber()
+		if err := dec.Decode(&req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid cache/upsert params"}
+		}
+		res, err := r.sup.opts.Cache.Upsert(ctx, r.pluginID, req)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return res, nil
+
+	case MethodSyncCursorSave:
+		if r.sup.opts.Cache == nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: ErrCacheDisabled.Error()}
+		}
+		var req SyncCursorSaveParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid sync/cursor_save params"}
+		}
+		if err := r.sup.opts.Cache.SaveCursor(ctx, r.pluginID, req); err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return map[string]any{}, nil
+
+	case MethodSyncCursorLoad:
+		if r.sup.opts.Cache == nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: ErrCacheDisabled.Error()}
+		}
+		var req SyncCursorLoadParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid sync/cursor_load params"}
+		}
+		res, err := r.sup.opts.Cache.LoadCursor(r.pluginID, req)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return res, nil
+
+	case MethodBlobPrepare:
+		if r.sup.opts.Blobs == nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: "blob store unavailable"}
+		}
+		var req BlobPrepareParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid blob/prepare params"}
+		}
+		r.mu.Lock()
+		adapterMax := r.limits.MaxAttachmentBytes
+		r.mu.Unlock()
+		res, err := r.sup.opts.Blobs.Prepare(r.pluginID, req, adapterMax)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return res, nil
+
+	case MethodBlobCommit:
+		if r.sup.opts.Blobs == nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: "blob store unavailable"}
+		}
+		var req BlobCommitParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid blob/commit params"}
+		}
+		res, err := r.sup.opts.Blobs.Commit(ctx, r.pluginID, req)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return res, nil
+
+	case MethodBlobAbort:
+		if r.sup.opts.Blobs == nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: "blob store unavailable"}
+		}
+		var req BlobAbortParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid blob/abort params"}
+		}
+		if err := r.sup.opts.Blobs.Abort(r.pluginID, req); err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return map[string]any{}, nil
+
 	default:
 		if r.sup.opts.OnRequest != nil {
 			return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
@@ -1097,6 +1394,17 @@ func (r *pluginRunner) handleInboundNotification(method string, params json.RawM
 			Fields:   lg.Fields,
 			At:       r.sup.now(),
 		})
+
+	case MethodEventEphemeral:
+		if r.sup.opts.Ephemeral != nil {
+			var ev EphemeralEventParams
+			if json.Unmarshal(params, &ev) == nil {
+				_, _ = r.sup.opts.Ephemeral.Publish(r.pluginID, ev)
+			}
+		}
+		if r.sup.opts.OnNotification != nil {
+			r.sup.opts.OnNotification(r.pluginID, method, params)
+		}
 
 	default:
 		if r.sup.opts.OnNotification != nil {
