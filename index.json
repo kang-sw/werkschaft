@@ -472,17 +472,7 @@
       "registered_at": "2026-11-30T07:12:28Z"
     },
     "261201-bug-ws-terminal-holder-reap-on-exit": {
-      "registered_at": "2026-12-01T13:24:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-01T14:14:54Z",
-        "impl": {
-          "branch": "impl/develop/happy-kilt-other"
-        }
-      }
+      "registered_at": "2026-12-01T13:24:16Z"
     },
     "261201-chore-ci-timing-reform": {
       "registered_at": "2026-12-01T13:40:08Z",
