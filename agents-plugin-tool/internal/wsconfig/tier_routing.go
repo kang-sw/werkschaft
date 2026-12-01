@@ -258,6 +258,7 @@ const (
 	tierTargetNode    tierTargetKind = iota // <node>:<size|*>
 	tierTargetHarness                       // <harness>.<size|*>
 	tierTargetBundle                        // <bundle>
+	tierTargetDynamic                       // @caller.<size|*> or @lead.<size|*>
 )
 
 // tierTarget is one parsed pointer target. Size is "*" (carry the requested
@@ -269,6 +270,13 @@ type tierTarget struct {
 }
 
 func parseTierTarget(target string) (tierTarget, error) {
+	if strings.HasPrefix(target, "@") {
+		name, size, dotted := strings.Cut(target, ".")
+		if !dotted || (name != "@caller" && name != "@lead") || (size != tierSelectorAll && !isTierSize(size)) {
+			return tierTarget{}, fmt.Errorf("target %q must be @caller.<size|*> or @lead.<size|*> with size small, medium, large, or xlarge", target)
+		}
+		return tierTarget{kind: tierTargetDynamic, name: name, size: size}, nil
+	}
 	if name, size, ok := strings.Cut(target, ":"); ok {
 		if !tierSlugPattern.MatchString(name) || (size != tierSelectorAll && !isTierSize(size)) {
 			return tierTarget{}, fmt.Errorf("target %q must be <node-or-bundle>:<size|*> with size small, medium, large, or xlarge", target)
@@ -497,7 +505,7 @@ func (g *TierGraph) validate() error {
 	}
 	for _, name := range names {
 		for _, size := range TierSizes {
-			if _, err := g.walk(name, size, "", false); err != nil && !errors.Is(err, errTierTargetMissing) {
+			if _, err := g.walk(name, size, "", "", false); err != nil && !errors.Is(err, errTierTargetMissing) {
 				return err
 			}
 		}
@@ -534,6 +542,9 @@ func (g *TierGraph) missingTarget(target tierTarget) error {
 }
 
 func (g *TierGraph) validateTarget(target tierTarget, bare bool) error {
+	if target.kind == tierTargetDynamic {
+		return nil
+	}
 	if target.kind == tierTargetHarness {
 		return g.validateStoredHarness(target.name)
 	}
@@ -571,7 +582,7 @@ func (g *TierGraph) BareTokens() []string {
 // resolveBare follows Bare for a bare size: ok is false when nothing
 // re-points it (the caller falls through to its own harness). A re-pointed size
 // on an invalid Bare refuses rather than launching on the wrong harness.
-func (g *TierGraph) resolveBare(raw, size, callerHarness string) (res TierResolution, ok bool, err error) {
+func (g *TierGraph) resolveBare(raw, size, callerHarness, leadHarness string, runtime bool) (res TierResolution, ok bool, err error) {
 	pointer, via := g.routing.Bare[size], "exact"
 	if pointer == "" {
 		pointer, via = g.routing.Bare[tierSelectorAll], "default"
@@ -590,6 +601,10 @@ func (g *TierGraph) resolveBare(raw, size, callerHarness string) (res TierResolu
 	next := size
 	if target.size != "" && target.size != tierSelectorAll {
 		next = target.size
+	}
+	if target.kind == tierTargetDynamic {
+		err := g.resolveDynamic(&res, raw, target, next, callerHarness, leadHarness, runtime)
+		return res, true, err
 	}
 	if target.kind != tierTargetHarness {
 		res.Hops = []TierHop{{From: raw, To: pointer, Via: via}}
@@ -651,7 +666,8 @@ func (g *TierGraph) findCycle(names []string) []string {
 // TierHop is one transition of a resolution. Via says what decided it:
 // "alias" (an exact agent.tier_aliases entry), "exact" (a per-size
 // pointer), "default" (the "*" pointer), "fallthrough" (no pointer: the
-// bare size), or "caller" (the bare size's slot on the caller's harness).
+// bare size), "caller" (implicit caller slot), or "@caller"/"@lead"
+// (an explicit dynamic harness terminal).
 type TierHop struct {
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -701,6 +717,8 @@ func (r TierResolution) Trace() string {
 		switch hop.Via {
 		case "alias":
 			step += " [alias " + hop.From + "]"
+		case "@caller", "@lead":
+			step += " [" + hop.Via + "]"
 		case "caller_sink":
 			step += " [caller_sink]"
 		}
@@ -721,14 +739,48 @@ func IsRoutedTierToken(token string) bool {
 	return true
 }
 
-// Resolve resolves token for a caller on callerHarness. Order: an explicit
+// RefuseDynamicTierToken keeps dynamic targets confined to routing pointers.
+// Legacy aliases are checked when resolved so an unrelated alias still works.
+func RefuseDynamicTierToken(token string) error {
+	if strings.HasPrefix(strings.TrimSpace(token), "@") {
+		return fmt.Errorf("tier %q: @ targets are valid only as agent.tier_routing pointer targets", token)
+	}
+	return nil
+}
+
+// resolveDynamic ends explicitly on a harness slot, bypassing project bare.
+// Validation and listing placeholders retain a symbolic terminal.
+func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tierTarget, size, callerHarness, leadHarness string, runtime bool) error {
+	harness := callerHarness
+	if target.name == "@lead" && leadHarness != "" {
+		harness = leadHarness
+	}
+	if !runtime || strings.HasPrefix(harness, "<") {
+		harness = target.name
+	} else if harness == "" || !g.knownHarness(harness) {
+		return fmt.Errorf("target %s.%s: missing or unknown harness context %q", target.name, size, harness)
+	}
+	res.Harness, res.Size = harness, size
+	return res.addHop(from, harness+"."+size, target.name)
+}
+
+// Resolve resolves token for a caller on callerHarness. The optional lead
+// harness defaults to the caller; a <caller> placeholder preserves symbolic
+// dynamic terminals for listings. Order: an explicit
 // <harness>.<size>; a bare size on the caller's harness; an exact legacy
 // alias; then a <node>:<size> role tier walked through the graph, or a
 // bundle name. A role or bundle token on an unusable graph fails with the
 // graph's error.
-func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error) {
+func (g *TierGraph) Resolve(token, callerHarness string, leadHarnesses ...string) (TierResolution, error) {
+	leadHarness := ""
+	if len(leadHarnesses) > 0 {
+		leadHarness = leadHarnesses[0]
+	}
 	raw := strings.ToLower(strings.TrimSpace(token))
 	res := TierResolution{Token: raw}
+	if err := RefuseDynamicTierToken(raw); err != nil {
+		return res, err
+	}
 	if raw == "" {
 		return res, fmt.Errorf("tier is required")
 	}
@@ -741,7 +793,7 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 		return res, nil
 	}
 	if size := NormalizedTier(raw); size != "" {
-		if routed, ok, err := g.resolveBare(raw, size, callerHarness); ok || err != nil {
+		if routed, ok, err := g.resolveBare(raw, size, callerHarness, leadHarness, true); ok || err != nil {
 			return routed, err
 		}
 		res.Harness, res.Size, res.CallerFallthrough = callerHarness, size, true
@@ -749,6 +801,9 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 		return res, nil
 	}
 	if target, ok := g.aliases[raw]; ok {
+		if err := RefuseDynamicTierToken(target); err != nil {
+			return res, err
+		}
 		h, t, _ := strings.Cut(target, ".")
 		res.Harness, res.Size = h, t
 		res.Hops = []TierHop{{From: raw, To: target, Via: "alias"}}
@@ -779,7 +834,7 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 		if canonical == "" {
 			return res, fmt.Errorf("tier %q: %q is not a size (small, medium, large, xlarge)", token, size)
 		}
-		walked, err := g.walk(name, canonical, callerHarness, true)
+		walked, err := g.walk(name, canonical, callerHarness, leadHarness, true)
 		if err != nil {
 			return res, err
 		}
@@ -847,13 +902,16 @@ func (r *TierResolution) addHop(from, to, via string) error {
 
 // walk follows pointers from node at size. useAliases applies exact legacy
 // aliases at each node (resolution); validation walks without them.
-func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (TierResolution, error) {
+func (g *TierGraph) walk(name, size, callerHarness, leadHarness string, useAliases bool) (TierResolution, error) {
 	res := TierResolution{Token: name + ":" + size}
 	hop := res.addHop
 	for {
 		here := name + ":" + size
 		if useAliases {
 			if target, ok := g.aliases[here]; ok {
+				if err := RefuseDynamicTierToken(target); err != nil {
+					return res, err
+				}
 				if err := hop(here, target, "alias"); err != nil {
 					return res, err
 				}
@@ -874,7 +932,7 @@ func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (Tie
 			// The fallthrough ends at the bare size, so a project's "bare"
 			// route for that size applies to role tiers as it does to the
 			// bare token itself.
-			routed, ok, err := g.resolveBare(size, size, callerHarness)
+			routed, ok, err := g.resolveBare(size, size, callerHarness, leadHarness, useAliases)
 			if err != nil {
 				return res, err
 			}
@@ -915,6 +973,9 @@ func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (Tie
 			return res, err
 		}
 		switch target.kind {
+		case tierTargetDynamic:
+			err := g.resolveDynamic(&res, here, target, next, callerHarness, leadHarness, useAliases)
+			return res, err
 		case tierTargetHarness:
 			if err := hop(here, target.name+"."+next, via); err != nil {
 				return res, err
@@ -1183,7 +1244,7 @@ func (g *TierGraph) checkChangedPointers(pointers, prior map[string]string) erro
 		if err != nil {
 			return err
 		}
-		if target.kind == tierTargetHarness {
+		if target.kind == tierTargetHarness || target.kind == tierTargetDynamic {
 			continue
 		}
 		_, node := g.nodes[target.name]

@@ -1,0 +1,142 @@
+package mcp
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+)
+
+type tierRootBinding struct{ replyID string }
+
+func (b tierRootBinding) CallerBackend(_, _ string) string         { return "" }
+func (b tierRootBinding) CallerRefusal(_, _ string) string         { return "" }
+func (b tierRootBinding) CallerRootLeadHarness(_, _ string) string { return "claude" }
+func (b tierRootBinding) RootLeadHarness(c wsagent.AgentCaller) string {
+	if c.Parent.ReplyID == b.replyID {
+		return "claude"
+	}
+	return c.Harness
+}
+
+func TestResolveAgentTierDynamicLeadContext(t *testing.T) {
+	f := roleRenderFixture(t)
+	f.s.callerBinding = tierRootBinding{replyID: f.s.mailboxReplyID(f.leadKey)}
+	setRouting(t, f.s, `{"nodes":{"implement":{"*":"@lead.*","small":"@caller.large"}}}`)
+	for _, tc := range []struct{ token, caller, lead, want string }{
+		{"implement:medium", "codex", "claude", "claude"},
+		{"implement:small", "codex", "claude", "codex"},
+		{"implement:medium", "codex", "codex", "codex"},
+	} {
+		got, err := f.s.resolveAgentTier(tc.token, tc.caller, tc.lead)
+		if err != nil || got.Backend != tc.want {
+			t.Fatalf("%+v: %+v %v", tc, got, err)
+		}
+	}
+	for _, token := range []string{"@caller.large", "@lead.large"} {
+		if _, err := f.s.resolveAgentTier(token, "codex"); err == nil || !strings.Contains(err.Error(), "pointer targets") {
+			t.Fatalf("%s: %v", token, err)
+		}
+	}
+	resp := callToolOnce(t, f.s, 7, "config.resolve_agent", map[string]any{"tier": "implement:medium", "harness": "codex", "session_key": f.leadKey, "format": "json"})
+	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), `"backend":"claude"`) {
+		t.Fatalf("key discovery: %s", resp)
+	}
+	resp = callToolOnce(t, f.s, 8, "config.resolve_agent", map[string]any{"tier": "implement:medium", "harness": "codex", "session_key": f.leadKey, "lead_harness": "codex", "format": "json"})
+	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), `"backend":"codex"`) {
+		t.Fatalf("explicit precedence: %s", resp)
+	}
+	// Without a discovery key, the simulation follows its caller harness even
+	// when the server connection belongs to a different root harness.
+	resp = callToolOnce(t, f.s, 9, "config.resolve_agent", map[string]any{"tier": "implement:medium", "harness": "codex", "format": "json"})
+	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), `"backend":"codex"`) {
+		t.Fatalf("no-key caller fallback: %s", resp)
+	}
+	// Render metadata carries the actual root harness's binding.
+	lines := renderResponse(t, f.s, f.leadKey, "role-pb", codexInitDaemon, nil)
+	if got := metadata(lines); !strings.Contains(got, "recommended-tier: claude.medium") {
+		t.Fatalf("render: %s", got)
+	}
+}
+
+func TestDashboardTierRoutingDynamicTerminals(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	draft := json.RawMessage(`{"nodes":{"caller":{},"lead":{},"review":{"*":"@lead.*","small":"@caller.large"}},"bare":{"medium":"@lead.small"}}`)
+	view, err := dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeProject, draft, "codex", "claude", nil)
+	if err != nil || view.Error != "" || view.LeadHarness != "claude" {
+		t.Fatalf("view: %+v %v", view, err)
+	}
+	node := tierViewNode(t, view, "review")
+	if node.Edges[0].Kind != "@lead" || node.Edges[0].To != "claude" || node.Edges[0].Dangling {
+		t.Fatalf("lead edge: %+v", node.Edges)
+	}
+	if node.Edges[1].Kind != "@caller" || node.Edges[1].To != "codex" {
+		t.Fatalf("caller edge: %+v", node.Edges)
+	}
+	lead := tierViewRoute(t, node, "medium")
+	caller := tierViewRoute(t, node, "small")
+	if lead.Harness != "claude" || lead.CallerFallthrough || !strings.Contains(lead.Trace, "[@lead]") || caller.Harness != "codex" || caller.Resolved != "large" || !strings.Contains(caller.Trace, "[@caller]") {
+		t.Fatalf("routes: %+v %+v", lead, caller)
+	}
+	if view.Bare[1].Dangling || view.Bare[1].Route.Harness != "claude" || view.Bare[1].Route.Resolved != "small" {
+		t.Fatalf("bare: %+v", view.Bare)
+	}
+}
+
+func TestDynamicTierClassifierUsesRootLeadHarness(t *testing.T) {
+	f := newDynamicRouterSpawnFixture(t)
+	f.server.callerBinding = tierRootBinding{}
+	setRouting(t, f.server, `{"nodes":{"explore":{"*":"@lead.small"}}}`)
+	spec, ok := f.server.resolveDynamicClassifier("explore:large", "codex", f.cfg)
+	if !ok || spec.Harness != "claude" || spec.Model != "claude-haiku-test" {
+		t.Fatalf("classifier: %+v %v", spec, ok)
+	}
+	if !f.server.validateDynamicTierChoice("explore:large", "codex", f.cfg) {
+		t.Fatal("root route choice refused")
+	}
+	if f.server.validateDynamicTierChoice("@lead.large", "codex", f.cfg) {
+		t.Fatal("direct @ target accepted")
+	}
+}
+
+func TestResolveAgentTierRefusesDynamicAliasAtResolution(t *testing.T) {
+	f := roleRenderFixture(t)
+	r := wsconfig.NewResolver(f.s.configOptions(), nil, nil, nil)
+	if err := r.Set(wsconfig.ItemAgentTierAliases, "bad=@lead.large good=codex.large", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.resolveAgentTier("bad", "codex"); err == nil || !strings.Contains(err.Error(), "pointer targets") {
+		t.Fatalf("bad alias: %v", err)
+	}
+	if _, err := f.s.resolveAgentTier("good", "codex"); err != nil {
+		t.Fatalf("good alias: %v", err)
+	}
+}
+
+func TestResolveAgentTierDynamicSymbolicCaller(t *testing.T) {
+	f := roleRenderFixture(t)
+	for _, target := range []string{"@caller.*", "@lead.small"} {
+		setRouting(t, f.s, `{"nodes":{"implement":{"*":"`+target+`"}}}`)
+		wantSize := "medium"
+		if target == "@lead.small" {
+			wantSize = "small"
+		}
+		// The unknown-caller preview retains the existing default-bucket
+		// binding while its trace keeps the dynamic terminal symbolic.
+		backend, model, effort, from, err := wsconfig.ResolveAgentTierForHarness(f.s.configOptions(), wantSize, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := resolveAgentTierResult{Backend: backend, Model: model, Effort: effort, ResolvedFrom: from}
+		got, err := f.s.resolveAgentTier("implement:medium", "")
+		if err != nil || !strings.Contains(got.Trace, "["+strings.Split(target, ".")[0]+"]") {
+			t.Fatalf("%s: %+v %v", target, got, err)
+		}
+		got.Trace = ""
+		if got != want {
+			t.Fatalf("%s: got %+v want %+v", target, got, want)
+		}
+	}
+}

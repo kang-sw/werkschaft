@@ -32,6 +32,7 @@
     const size = edge.size || "*";
     let to;
     if (edge.kind === "caller") to = tr("js.settings.tier_routing.chip.caller");
+    else if (edge.kind === "@caller" || edge.kind === "@lead") to = edge.kind + "." + M.sh(size) + " · " + edge.to;
     else if (edge.kind === "harness") to = size === "*" ? edge.to + ".*" : (size === selector ? edge.to : edge.to + "." + M.sh(size));
     else to = edge.to + (edge.kind === "node" && size !== "*" ? ":" + M.sh(size) : "");
     return M.sh(selector) + "→" + to;
@@ -49,9 +50,11 @@
       let text = hop.to;
       if (hop.via === "fallthrough") text += " · " + tr("js.settings.tier_routing.trace.bare");
       if (hop.via === "caller" || hop.via === "caller_sink") text += " · " + tr("js.settings.tier_routing.trace.caller");
+      if (hop.via === "@caller" || hop.via === "@lead") text += " · " + tr("js.settings.tier_routing.dynamic." + hop.via.slice(1)) + " (" + hop.via + ")";
       if (hop.via === "alias") text += " · " + tr("js.settings.tier_routing.trace.alias") + " " + hop.from;
       const chip = el("code", "hop" + (hop.via === "caller" || hop.via === "caller_sink" || hop.via === "fallthrough" ? " fall" : "") + (i === hops.length - 1 ? " end" : ""), text);
       chip.dataset.via = hop.via;
+      if (hop.via === "@caller" || hop.via === "@lead") chip.classList.add("explicit-" + hop.via.slice(1));
       wrap.append(chip);
     });
     if (route.bundle && !hops.length) wrap.lastChild.classList.add("end");
@@ -103,6 +106,7 @@
       const chips = el("span", "ovs" + (exceptions.length > 1 ? " multi" : ""));
       exceptions.forEach(function (e) {
         const chip = el("span", "ov", chipText(e.selector, e));
+        chip.dataset.selector = e.selector;
         chip.title = M.sh(e.selector) + " → " + (e.target || tr("js.settings.tier_routing.chip.caller"));
         chips.append(chip);
       });
@@ -114,6 +118,8 @@
       card.append(count);
     }
     const route = node.routes.find(function (r) { return r.size === (node.size || "large"); });
+    const dynamic = route && (route.hops || []).find(function (hop) { return hop.via === "@caller" || hop.via === "@lead"; });
+    if (dynamic) card.append(el("span", "tag explicit-" + dynamic.via.slice(1), dynamic.via + " · " + route.harness));
     if (route && route.unavailable) {
       card.classList.add("unavail");
       card.dataset.tierUnavailable = route.harness;
@@ -136,9 +142,9 @@
     const none = el("option", "", tr("js.settings.tier_routing.bare.caller", view.harness + "." + size));
     none.value = "";
     select.append(none);
-    harnessNames(view).forEach(function (h) {
+    ["@caller", "@lead"].concat(harnessNames(view)).forEach(function (h) {
       const group = document.createElement("optgroup");
-      group.label = h;
+      group.label = h[0] === "@" ? tr("js.settings.tier_routing.dynamic." + h.slice(1)) + " (" + h + ")" : h;
       [["*", tr("js.settings.tier_routing.bare.keep", h)]].concat(M.SIZES.map(function (s) { return [s, h + "." + s]; })).forEach(function (pair) {
         const o = el("option", "", pair[1]);
         o.value = h + "." + pair[0];
@@ -196,7 +202,7 @@
       row.append(port);
       rows.append(row);
     });
-    card.append(rows);
+    card.append(rows, el("p", "hint tr-explicit-hint", tr("js.settings.tier_routing.dynamic.bare_hint")));
     return card;
   }
 
@@ -219,6 +225,19 @@
     caller.append(head);
     caller.title = tr("js.settings.tier_routing.caller.sub", view.harness);
     col.append(caller);
+    ["caller", "lead"].forEach(function (kind) {
+      const id = "@" + kind, harness = kind === "caller" ? view.harness : (view.lead_harness || view.harness);
+      const term = el("div", "term explicit-" + kind);
+      term.dataset.id = id;
+      term.dataset.drop = id;
+      term.dataset.tierDynamicTerminal = id;
+      term.tabIndex = 0;
+      const th = el("div", "th");
+      th.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.dynamic." + kind)), el("code", "mono", id), el("span", "tcnt", String(u[id])));
+      term.append(th, el("span", "tsub mono", harness + ".*"));
+      term.title = tr("js.settings.tier_routing.dynamic.bare_hint");
+      col.append(term);
+    });
     plan.terms.filter(function (id) { return id.indexOf("h:") === 0; }).forEach(function (id) {
       const h = id.slice(2), use = u.harness[h] || { total: 0 };
       const term = el("div", "term harness" + (use.total ? " used" : " unused"));
@@ -453,7 +472,7 @@
           label.setAttribute("x", String((x1 + x2) / 2));
           label.setAttribute("y", String((y1 + y2) / 2 - 3));
           label.setAttribute("class", "wlabel");
-          label.textContent = M.sh(e.selector);
+          label.textContent = M.sh(e.selector) + (e.kind === "@caller" || e.kind === "@lead" ? " → " + e.kind : "");
           label.dataset.key = node.name + ">" + tid;
           svg.append(label);
         }

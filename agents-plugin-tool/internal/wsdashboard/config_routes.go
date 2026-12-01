@@ -36,7 +36,7 @@ type ConfigBackend struct {
 	// scope's stored value; JSON null: cleared) with traces for the caller
 	// harness, from the daemon's own graph and resolver. Nil on a backend
 	// without the graph.
-	TierRouting func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string) (any, error)
+	TierRouting func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string) (any, error)
 }
 
 type configContext struct {
@@ -576,8 +576,9 @@ func tierBundleRemoved(prior, next map[string]wsconfig.TierBundle) bool {
 // global, so a preview without one is the earlier global preview.
 type tierRoutingRequest struct {
 	configSelection
-	Harness string          `json:"harness"`
-	Value   json.RawMessage `json:"value"`
+	Harness     string          `json:"harness"`
+	LeadHarness string          `json:"lead_harness,omitempty"`
+	Value       json.RawMessage `json:"value"`
 }
 
 var configNoTierRouting = configError{404, "upgrade_required", "This daemon has no tier routing graph."}
@@ -617,6 +618,7 @@ func (d *Daemon) handleTierRouting(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		request.Harness = r.URL.Query().Get("harness")
+		request.LeadHarness = r.URL.Query().Get("lead_harness")
 		sel, ok := queryConfigSelection(r)
 		if !ok {
 			writeConfigError(w, badConfigRequest)
@@ -638,7 +640,7 @@ func (d *Daemon) handleTierRouting(w http.ResponseWriter, r *http.Request) {
 		writeConfigError(w, failure)
 		return
 	}
-	view, err := d.config.TierRouting(resolved.opts, request.Scope, request.Value, request.Harness)
+	view, err := d.config.TierRouting(resolved.opts, request.Scope, request.Value, request.Harness, request.LeadHarness)
 	if err != nil {
 		writeConfigError(w, configUnavailable)
 		return

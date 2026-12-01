@@ -168,6 +168,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		SystemPrompt:       system,
 		claimWidth:         claimWidth,
 		spawnerBackend:     caller.VerifiedBackend,
+		rootLeadHarness:    r.RootLeadHarness(caller),
 		policyKey:          caller.PolicyKey,
 		inlinePlaybook:     inline,
 		collectionMember:   member,

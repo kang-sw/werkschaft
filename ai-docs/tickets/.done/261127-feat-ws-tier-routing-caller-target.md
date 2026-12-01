@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ba0bb7db6a54a76a
 sage-review-completeness-reviewed: ba0bb7db6a54a76a
+completed: 2026-12-01
 ---
 
 # Tier Routing: Direct Caller- & Root-Lead-Harness Target Mapping (`@caller.*` / `@lead.*`)
@@ -177,6 +178,34 @@ In `agents-plugin-tool/internal/mcp/dashboard_tier_routing.go:268-282`, an uncon
      - In a `claude -> codex -> claude` tree, the depth-2 child's `RootLeadHarness` equals the root's harness and `@lead.*` from the depth-1 codex worker resolves to `claude.<size>`; the same holds after the intermediate record is parked and the daemon restarts, with no session-file reads during resolution (`(124)`).
      - With both `session_key` and `lead_harness`, `config.resolve_agent` uses `lead_harness` (`(119)`).
 
+### Result (1ca5342d2) - 2026-12-01
+
+Implemented dynamic pointer parsing, validation, runtime and symbolic resolution,
+explicit hop attribution, project-bare bypass, and shared direct-token/alias
+refusal. Ordinary caller/lead node and bundle names retain their existing meaning.
+Every descendant carries RootLeadHarness; legacy and parked records use the
+cycle-guarded in-memory ancestor walk and daemon session index. Runner, companion,
+supervisor, pooled compaction, MCP render/classifier/catalog, and dashboard
+projection receive the same root context.
+
+The regression contract covers both claude -> codex -> claude and
+agy -> codex -> agy trees, authenticated caller lookup, explicit lead_harness
+precedence over session-key discovery, no-key caller fallback, symbolic previews,
+and 100 repeated root lookups with zero incremental counted filesystem operations
+after recovery files are removed. Existing admission policy remains intact.
+
+Verification: the full lite run passed wsconfig, wsagent, mcp, and cmd/ws-mcp.
+The four-package focused race suite passed; daemon build and Windows amd64 vet
+passed. Fresh independent lite review of 16f133f0f..87a1a9412 found no findings.
+Complete commands and the broader-run environment/cleanup qualification are
+recorded under Completion Verification below.
+
+Decisions: retain the approved T3 grammar on the 0.55 line already promoted at
+16f133f0f; RootLeadHarness uses the existing Type 2 record persistence path with
+zero additional resolution file operations. config.resolve_agent session-key
+discovery stays opt-in; explicit simulation wins. Omitted: office-only w5090
+execution was replaced by the lead-approved local macOS and Windows-vet checks.
+
 ### Phase 2: Dashboard Settings UI Dropdowns, Graph Edges, Preview Toolbar, and 11-Locale i18n
 
 *Depends on Phase 1 backend/graph projection.*
@@ -203,3 +232,132 @@ In `agents-plugin-tool/internal/mcp/dashboard_tier_routing.go:268-282`, an uncon
      - A stored graph with a node or bundle named `caller` / `lead` loads, renders, and saves unchanged; the create form still refuses names that fail `SLUG` (including any `@` name).
      - Setting a distinct Root Lead harness in the preview toolbar round-trips `lead_harness` through GET and POST `/preview`, and `@lead` terminal cards, wires, and trace chips show that harness while `@caller` ones show the Caller harness.
      - The `(122)` hint renders where both `Caller harness` and a cleared pointer are offered, and every new `js.settings.tier_routing.*` key exists in all 11 locale files (i18n parity test).
+
+
+### Result (87a1a9412) - 2026-12-01
+
+Implemented caller/root-lead target dropdowns for every node kind, exceptions,
+and project bare rows; distinct terminal cards, wires, chips and attributed
+traces; selector-preserving drag drops; independent caller/root-lead simulation
+through GET and preview POST; and all new strings across eleven locale tables.
+The explicit-target hint explains project-bare bypass. Ordinary caller/lead
+groups and bundles survive real saves.
+
+Full Chromium acceptance passed (49.66s; package 50.399s), including dynamic
+project node/bare saves, role and exception drops, namespace preservation,
+stale revisions, popup geometry/lifetime, and concrete bundle-picker launches.
+Node model/UI tests passed 57/57. The full lite run passed wsdashboard, wsi18n,
+and wspackage; focused race, asset parity, daemon build and Windows vet passed.
+Fresh independent lite review of the whole implementation was clean.
+
+The retry fixed only the browser fixture: 05c91e315 supplies max in the initial
+cached catalog, removes the unused replacement catalog, and restores a fixed
+Sonnet suggestion assertion; 87a1a9412 asserts Discard's outside dismissal and
+reopens the inspector before renaming, retaining both stale-revision refusals.
+Production caching and dismissal behavior are unchanged.
+
+Omitted: office-only execution was replaced as approved. No approved visual
+reference is linked; no reference comparison applies. Captures are retained at
+/tmp/tier-caller-lead-shots, and the dark graph capture was inspected.
+
+## Execution Checkpoint (13967551b) - 2026-12-01
+
+Implementation is committed on `impl/develop/yoga-dance-tidal` from base
+`16f133f0f`. Neither phase has a Result: complete integrated verification,
+the allocated independent lite review, and closure remain pending.
+
+- `473abc157`: dynamic pointer grammar, symbolic/runtime resolution, shared
+  direct-token refusal, root record/caller contracts and in-memory ancestry.
+- `3e2bffdb5`: MCP root context, optional `config.resolve_agent` arguments,
+  render/classifier/catalog context, and distinct dashboard edge projection.
+- `a7eb47405`: every-descendant stamps, authenticated root lookup, daemon
+  index callback, worker/companion/supervisor/pooled routing and regressions.
+- `1ca5342d2`: no-key `config.resolve_agent` caller precedence and symbolic
+  no-harness preview fallback regressions.
+- `13967551b`: dashboard controls, simulation, graph/drag/trace behavior,
+  endpoint plumbing, 11-locale strings, Node and Chromium assertions.
+
+### Verification Evidence
+
+The worker read passing output for `go -C agents-plugin-tool test
+./internal/wsconfig -run TierRouting -count=1`, the targeted MCP tier-routing,
+render, classifier and alias suites, and the latest
+`go -C agents-plugin-tool test ./internal/mcp -run ResolveAgentTierDynamic
+-count=1` (1.217s).
+
+The implementation leaves read full passing outputs for:
+
+- wsagent routing/root/supervisor/companion/admission tests (4.477s), the
+  broader focused short race suite (19.609s), daemon compile/build, and
+  Windows amd64 vet for wsagent and cmd/ws-mcp.
+- Both Node tier model/UI test files: 57 passed, none failed or skipped.
+- Dashboard short TierRouting tests (1.070s) and short race tests (2.258s).
+- MCP/i18n/package `Settings|Manifest` tests and the complete i18n suite.
+- Package asset generation/check, daemon build, and Windows amd64 vet for
+  dashboard, MCP, i18n and package modules.
+
+Chromium reached the new dynamic assertions: separate caller/root GET and
+preview POST, defaulted-role caller drop, explicit default/exception targets,
+both wire kinds, actual project node/bare saves, attributed traces, and
+exception-chip-to-lead drag preserving its selector. Complete acceptance
+did not pass.
+
+### Retry Boundary
+
+Status: blocked; next: retry. The browser fixture twice expected later
+`support/choices` data after its first response had been cached. The first
+failure expected the later model spelling; after that assertion was corrected,
+the next run timed out selecting effort `max` at
+`agents-plugin-tool/internal/wsdashboard/testdata/tier-routing.browser.cjs:547`.
+The initial fixture at lines 113-114 offers only low/medium/high, while the
+later replacement at lines 437-440 adds max. This second failure with the same
+root cause triggers the Worker Protocol non-convergence stop. No further
+fixture fix or browser rerun was attempted at this tier.
+
+Failing command, cwd `agents-plugin-tool`:
+
+```text
+WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/705bc6b22212b352/node_modules/playwright WS_TIER_ROUTING_SHOTS=/tmp/tier-caller-lead-shots /opt/homebrew/bin/go test ./internal/wsdashboard -run '^TestTierRoutingUIBrowser$' -count=1 -v
+```
+
+The last browser exec was `exec_emcee-confess-dazzling` (exit 1):
+`locator.selectOption: Timeout 8000ms exceeded`; the effort select did not
+contain the requested option. Screenshots are under
+`/tmp/tier-caller-lead-shots`. A higher-tier continuation should align the
+initial fixture choices with later acceptance expectations, finish the entire
+browser suite, run integrated Level 1 lite/smoke and appropriate race/vet
+checks, then perform a fresh independent lite review before phase Results and
+ticket closure.
+
+Decisions: explicit session-key discovery remains opt-in for
+`config.resolve_agent`; no-harness adapter previews retain symbolic dynamic
+traces and use the existing default model bucket. Existing `caller`/`lead`
+names and backend admission remain unchanged. The assigned develop branch
+already includes the 0.55 promotion at the base, preserving the approved minor
+boundary.
+
+Omitted: office-only `w5090` execution was unavailable on this Mac; the parent
+approved local Go/Node and Windows vet substitution on 2026-12-01. Complete
+Chromium acceptance, final integrated verification, independent review, phase
+Results and closure are deferred to the required higher-tier retry. No
+approved visual reference is linked, so no reference comparison applies.
+
+## Completion Verification (87a1a9412) - 2026-12-01
+
+This completed run supersedes the historical retry boundary above. Full command
+outputs and the independent review artifact were read before recording Results.
+
+- From agents-plugin-tool: WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/705bc6b22212b352/node_modules/playwright WS_TIER_ROUTING_SHOTS=/tmp/tier-caller-lead-shots /opt/homebrew/bin/go test ./internal/wsdashboard -run '^TestTierRoutingUIBrowser$' -count=1 -v: PASS, 49.66s (package 50.399s).
+- node --test internal/wsdashboard/testdata/tier-routing-model.test.cjs internal/wsdashboard/testdata/tier-routing-ui.test.cjs: PASS, 57 tests, zero failures/skips.
+- /opt/homebrew/bin/go test -short -race -count=1 -timeout 5m ./internal/wsconfig ./internal/wsagent ./internal/mcp ./internal/wsdashboard -run 'TierRouting|Tier.*Rout|RootLeadHarness|ResolveAgentTier|DynamicTier|Role.*Render|Recommended.*Render|Companion.*Tier|Supervisor.*Rout|Pooled.*(Summary|Compaction)|SupportChoicesListNamedTiers|MultiBundleTierConsumers': PASS in all four packages.
+- bash scripts/ci-test-shard.sh lite all: completed in 20m26.8s; all packages except wsdoc and wsholder passed, including mcp (1207.237s), wsagent (366.433s), wsconfig (13.622s), wsdashboard (81.877s), wsi18n and wspackage. wsdoc inherited WS_MCP_NAMESPACE=wsflow while its assertions expect ws; wsholder's TestCaptureNoteWritesThroughTheHolderCapture passed its behavior assertions but encountered a TempDir directory-not-empty cleanup failure. Neither package differs from 16f133f0f.
+- WS_MCP_NAMESPACE=ws WS_MCP_ALLOWED_TOOLS= WS_MCP_SETUP_TOOL=ferrule WS_MCP_NO_AGENT=0 /opt/homebrew/bin/go test -short -count=1 -timeout 5m ./internal/wsdoc ./internal/wsholder: PASS in both complete packages (12.940s / 19.938s). This isolated follow-up covers the initial run's two failing packages; the original broad command itself is not claimed as passing. The holder cleanup failure did not recur.
+- bash scripts/smoke-ws-mcp.sh .. with PATH including /opt/homebrew/bin and isolated WS_MCP_ALLOWED_TOOLS=, WS_MCP_SETUP_TOOL=ferrule, WS_MCP_NO_AGENT=0, WS_MCP_NO_DASHBOARD=1: PASS. The first attempt inherited the worker tool allowlist and refused ferrule; the isolated test profile resolved that environment issue.
+- From the repository root: python3 agents-plugin-tool/scripts/generate-package-assets.py --check: PASS.
+- From agents-plugin-tool: /opt/homebrew/bin/go build -o /tmp/ws-tier-caller-lead-daemon ./cmd/ws-mcp: PASS.
+- GOOS=windows GOARCH=amd64 /opt/homebrew/bin/go vet ./internal/wsconfig ./internal/wsagent ./internal/mcp ./internal/wsdashboard ./internal/wsi18n ./internal/wspackage ./cmd/ws-mcp: PASS.
+- git diff --check 16f133f0f..HEAD: PASS.
+- Independent code-review-lite: CLEAN over 16f133f0fa6ebabef1f741f4e8c0eea729899e4c..87a1a9412b49a807ff83904b217aeddc83b133d0; Critical, Important, Minor and omitted: none. Artifact: /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f565b575/review-paths/a44b2bc9-01-findings.md.
+
+The local verification substitution for office-only w5090 was approved by the
+lead. No production workaround, additional checkout, merge, or push was needed.
