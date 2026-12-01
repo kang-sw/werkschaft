@@ -249,6 +249,10 @@ func TestNamesWithinFallbackInvalidationAndAuthoritativeFreshness(t *testing.T) 
 	if got, err := NamesWithin(dirA, maxAge); err != nil || len(got) != 0 {
 		t.Fatalf("in-process Drain not immediately visible to NamesWithin: %v", got)
 	}
+	// Cache freshness and maxAge share namesNow. Keep the drained directory
+	// recent against that simulated clock too; real mtimes would already
+	// look namesTrustAge old after the earlier maxAge advance.
+	settle(t, now, DrainedDir(dirA))
 	if got, err := DrainedNamesWithin(dirA, maxAge); err != nil || len(got) != 3 {
 		t.Fatalf("in-process Drain not immediately visible to DrainedNamesWithin: %v, %v", got, err)
 	}
@@ -259,6 +263,9 @@ func TestNamesWithinFallbackInvalidationAndAuthoritativeFreshness(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(DrainedDir(dirA), extDrained), []byte(`{"schemaVersion":1,"parts":["extD"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Force the same directory timestamp rather than depending on whether
+	// this filesystem advances it for two writes in the same clock tick.
+	settle(t, now, DrainedDir(dirA))
 	if got, err := DrainedNamesWithin(dirA, maxAge); err != nil || slices.Contains(got, extDrained) {
 		t.Fatalf("un-nudged drained write leaked before maxAge: %v", got)
 	}
