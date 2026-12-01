@@ -21,7 +21,7 @@ class FakeLc {
     this.running = options.running || null;
     this.discoveries = options.discoveries || null; // explicit sequence for discover() after the first
     this.python = options.python ?? true;
-    this.selected = options.select || { version: [0, 50, 1], source: 'bundled' };
+    this.selected = options.select || { version: [0, 50, 1], versionText: '0.50.1-dev', source: 'bundled' };
     this.stageError = options.stageError || null;
     this.launchResult = options.launch || { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0) };
     this.settles = options.settles || [];
@@ -76,9 +76,9 @@ const opts = { diagnostics: { home: '/Users/alice', platform: 'darwin' } };
 test('replacement(): the intent matrix', () => {
   assert.deepEqual(c.replacement([0, 51, 0], '0.50.9', 'connect'), { replace: true });
   assert.deepEqual(c.replacement([0, 51, 0], '0.50.9', 'replace'), { replace: true });
-  assert.deepEqual(c.replacement([0, 51, 0], '0.51.0-dev', 'connect'), { replace: false });
+  assert.deepEqual(c.replacement([0, 51, 0], '0.51.0-dev', 'connect'), { replace: true });
   assert.deepEqual(c.replacement([0, 51, 0], 'v0.51.0-rc.1', 'replace'), { replace: true });
-  assert.deepEqual(c.replacement([0, 51, 0], '0.51.0+build', 'connect'), { refuse: c.VERSION_UNKNOWN }, 'daemon.rs accepts no build metadata');
+  assert.deepEqual(c.replacement([0, 51, 0], '0.51.0+build', 'connect'), { replace: false }, 'build metadata does not affect precedence');
   assert.deepEqual(c.replacement([0, 51, 0], '0.52.0', 'connect'), { replace: false });
   assert.deepEqual(c.replacement([0, 51, 0], '0.52.0', 'recover'), { replace: false });
   assert.deepEqual(c.replacement([0, 51, 0], '0.52.0', 'replace'), { refuse: c.NEWER_RUNNING });
@@ -107,12 +107,12 @@ test('an older daemon is replaced on connect with its identity', async () => {
 });
 
 test('an equal daemon is attached on connect, replaced on replace', async () => {
-  const same = daemon('0.50.1');
+  const same = daemon('0.50.1-dev');
   const attach = new FakeLc({ running: same });
   const attached = await c.connectWith(attach, 'connect', opts);
   assert.equal(attached.daemon, same);
   assert.equal(has(attach, 'stage'), false);
-  const fresh = daemon('0.50.1');
+  const fresh = daemon('0.50.1-dev');
   const replace = new FakeLc({ running: same, settles: [fresh] });
   const replaced = await c.connectWith(replace, 'replace', opts);
   assert.equal(replaced.daemon, fresh);
@@ -253,9 +253,9 @@ test('a replacement that never takes over keeps the incumbent', async () => {
 test('handoff winners: newer attaches, older-than-before is refused, older still attaches with notice', async () => {
   const old = daemon('0.45.0');
   const lost = new FakeLc({ running: old, settles: [daemon('0.44.0')] });
-  await assert.rejects(c.connectWith(lost, 'connect', opts), error => error.code === 'handoff-lost');
+  await assert.rejects(c.connectWith(lost, 'connect', { ...opts, replacementRetried: true }), error => error.code === 'handoff-lost');
   const between = new FakeLc({ running: old, settles: [daemon('0.46.0')], became: false });
-  const result = await c.connectWith(between, 'connect', opts);
+  const result = await c.connectWith(between, 'connect', { ...opts, replacementRetried: true });
   assert.equal(result.refusal, c.OLDER_ATTACHED);
   assert.equal(has(between, 'record'), false, 'only the stage that became the daemon is recorded');
 });
@@ -273,4 +273,33 @@ test('NativeLifecycle.settle polls until a daemon appears or 15 s pass', async (
   const begin = clock.now();
   assert.equal(await lc.settle(), found);
   assert.equal(clock.now() - begin, 3 * 200);
+});
+
+test('replacement honors full SemVer, positive milliseconds and equal-content suppression', () => {
+  const candidate = { versionText: '0.55.1', version: [0, 55, 1], buildTime: 3000, binarySha256: SHA };
+  assert.deepEqual(c.replacement(candidate, { version: '0.55.1', buildTime: 2000, contentHash: 'b'.repeat(64) }, 'connect'), { replace: true });
+  for (const buildTime of [0, 3000, 4000]) {
+    assert.deepEqual(c.replacement(candidate, { version: '0.55.1', buildTime }, 'connect'), { replace: false });
+  }
+  assert.deepEqual(c.replacement(candidate, { version: '0.55.1', buildTime: 2000, contentHash: SHA.toUpperCase() }, 'connect'), { replace: false });
+  assert.deepEqual(c.replacement(candidate, { version: '0.55.1', buildTime: 2000, contentHash: SHA }, 'replace'), { replace: true });
+  assert.deepEqual(c.replacement({ ...candidate, versionText: '0.55.1-canary.10' }, { version: '0.55.1-canary.2' }, 'connect'), { replace: true });
+  assert.deepEqual(c.replacement({ ...candidate, versionText: '0.55.1-dev' }, { version: '0.55.1' }, 'replace'), { refuse: c.NEWER_RUNNING });
+});
+
+test('late older daemon during staging gets one bounded replacement retry', async () => {
+  const older = daemon('0.40.0'), winner = daemon('0.50.1-dev');
+  const lc = new FakeLc({ discoveries: [older, older], settles: [winner] });
+  const result = await c.connectWith(lc, 'connect', opts);
+  assert.equal(result.daemon, winner);
+  assert.equal(lc.events.filter(e => e === 'stage').length, 2);
+  assert.ok(lc.events.some(e => e[0] === 'launch' && e[1].pid === older.id));
+});
+
+test('late older daemon winning launch is retried only once', async () => {
+  const older = daemon('0.40.0'), winner = daemon('0.50.1-dev');
+  const lc = new FakeLc({ discoveries: [null, older], settles: [older, winner] });
+  const result = await c.connectWith(lc, 'connect', opts);
+  assert.equal(result.daemon, winner);
+  assert.equal(lc.events.filter(e => e[0] === 'launch').length, 2);
 });

@@ -114,9 +114,11 @@ const COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const COOKIE_VALUE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/;
 
 class Daemon {
-  constructor({ url, version, root, endpoint, startedAt }, io) {
+  constructor({ url, version, root, endpoint, startedAt, buildTime = 0, contentHash = '' }, io) {
     this.url = url;
     this.version = version;
+    this.buildTime = Number.isSafeInteger(buildTime) ? buildTime : 0;
+    this.contentHash = typeof contentHash === 'string' ? contentHash : '';
     this.root = root;
     this.endpoint = endpoint;
     this.startedAt = normalized(startedAt);
@@ -253,6 +255,15 @@ class Daemon {
     } catch { throw fail(refused); }
   }
 
+  // Drain only the daemon; live session holders survive app updates.
+  async shutdown() {
+    const token = await this.verifiedToken();
+    const answer = await request(this.io.fetch, new URL('/shutdown', this.url).href, {
+      method: 'POST', timeoutMs: 5000, headers: { Authorization: `Bearer ${token}` },
+    });
+    if (answer.status !== 202) throw fail('Dashboard shutdown was refused');
+  }
+
   // POST /shutdown/all with the bearer. Throws only when nothing was sent.
   async fullStop() {
     const token = await this.verifiedToken();
@@ -316,7 +327,7 @@ async function discoverAt(root, io) {
   const endpoint = readEndpoint(root);
   const { url, health } = await checkHealth(io.fetch, endpoint);
   if (!sameEndpoint(readEndpoint(root), endpoint)) throw fail('Dashboard endpoint changed; retry discovery');
-  return new Daemon({ url, version: health.version, root, endpoint, startedAt: health.started_at }, io);
+  return new Daemon({ url, version: health.version, root, endpoint, startedAt: health.started_at, buildTime: health.build_time, contentHash: health.content_hash }, io);
 }
 
 module.exports = {

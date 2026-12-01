@@ -473,7 +473,11 @@ class RuntimeManager extends EventEmitter {
       }
       failure = Object.assign(new Error(verdict), { attempted: true });
     } else if (result && result.refusal) {
-      failure = Object.assign(new Error(result.refusal), { attempted: result.refusalCode === 'replacement-failed' || result.refusalCode === 'staging-failed' });
+      // A handoff that attached an older winner still attempted this runtime.
+      // Preserve the live version diagnostic and quarantine that failed update.
+      const reason = result.attempted ? await this._verify(expected) || result.refusal : result.refusal;
+      failure = Object.assign(new Error(reason), { attempted: result.attempted ||
+        result.refusalCode === 'replacement-failed' || result.refusalCode === 'staging-failed' });
     }
     if (!failure.attempted) return finish(false, failure.message, true);
     this._quarantineDir(pending.dir, pending.version, failure.message);

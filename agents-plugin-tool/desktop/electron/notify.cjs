@@ -26,7 +26,7 @@ const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/gu;
 
 // Trim, drop control characters except '\n', then cut by code point.
 function clip(text, limit) {
-  return Array.from(String(text).trim().replace(CONTROL, '')).slice(0, limit).join('');
+  return Array.from(String(text).trim().replace(CONTROL, '').replace(/[\uD800-\uDFFF]/gu, '\uFFFD')).slice(0, limit).join('');
 }
 
 // notify.rs `parse`: the bounded notice, or null for anything malformed or

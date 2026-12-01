@@ -8,6 +8,11 @@ const MAX_SAFE = 2 ** 53 - 1;
 function versionCore(version) {
   if (typeof version !== 'string') return null;
   let text = version.startsWith('v') ? version.slice(1) : version;
+  const plus = text.indexOf('+');
+  if (plus >= 0) {
+    if (!/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$/.test(text.slice(plus + 1))) return null;
+    text = text.slice(0, plus);
+  }
   const dash = text.indexOf('-');
   if (dash >= 0) {
     const suffix = text.slice(dash + 1);
@@ -47,6 +52,7 @@ function sameCore(a, b) {
 // [A-Za-z0-9.-], which precedence ignores.
 function parseVersion(version) {
   if (typeof version !== 'string') return null;
+  if (!/^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?(?:\+([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?$/.test(version)) return null;
   let text = version;
   const plus = text.indexOf('+');
   if (plus >= 0) {
@@ -57,7 +63,9 @@ function parseVersion(version) {
   if (!core) return null;
   const bare = text.startsWith('v') ? text.slice(1) : text;
   const dash = bare.indexOf('-');
-  return { core, prerelease: dash >= 0 ? bare.slice(dash + 1).split('.') : [] };
+  const prerelease = dash >= 0 ? bare.slice(dash + 1).split('.') : [];
+  if (prerelease.some(id => /^0[0-9]+$/.test(id))) return null;
+  return { core, prerelease };
 }
 
 const NUMERIC = /^[0-9]+$/;

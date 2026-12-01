@@ -174,3 +174,35 @@ test('activeCacheRoot honours WS_CACHE_HOME, else ~/.cache/ws@kang-sw-devenv', (
   assert.equal(ep.activeCacheRoot({ env: { WS_CACHE_HOME: 'rel' }, platform: 'darwin', cwd: '/nonexistent/w' }), path.join('/nonexistent/w', 'rel'));
   assert.throws(() => ep.activeCacheRoot({ env: {}, platform: 'darwin' }), /Home directory/);
 });
+
+test('health retains replacement metadata and shutdown authenticates daemon-only route', async t => {
+  const { root, state, io } = await dashboard(t, {
+    route(req, send) {
+      if (req.url === '/health') {
+        send(200, { service: this.service, pid: this.pid, port: this.port, version: this.version,
+          started_at: this.started_at, build_time: 1700000000123, content_hash: 'a'.repeat(64) });
+        return true;
+      }
+      if (req.url === '/shutdown') { send(202, {}); return true; }
+    },
+  });
+  const daemon = await ep.discoverAt(root, io);
+  assert.equal(daemon.buildTime, 1700000000123);
+  assert.equal(daemon.contentHash, 'a'.repeat(64));
+  await daemon.shutdown();
+  const shutdown = state.seen.find(r => r.url === '/shutdown');
+  assert.equal(shutdown.method, 'POST');
+  assert.equal(shutdown.headers.authorization, `Bearer ${state.token}`);
+  assert.equal(state.seen.some(r => r.url === '/shutdown/all'), false);
+});
+
+test('live health discovery supplies the bounded two-second abort signal', async t => {
+  const { root, io } = await dashboard(t);
+  let signal;
+  await assert.rejects(ep.discoverAt(root, { ...io, fetch: async (_url, options) => {
+    signal = options.signal;
+    throw new Error('unavailable');
+  } }));
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(signal.aborted, false);
+});

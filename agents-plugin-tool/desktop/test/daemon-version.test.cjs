@@ -38,14 +38,14 @@ test('comparator table', () => {
 });
 
 test('unparseable versions compare as null', () => {
-  for (const bad of ['', '1.2', '1.2.3.4', '1.2.x', '1.2.3-', '1.2.3+', '1.2.3-a b', null, undefined, 7]) {
+  for (const bad of ['', '1.2', '1.2.3.4', '1.2.x', '1.2.3-', '1.2.3+', '1.2.3-a..b', '1.2.3+build..x', '01.2.3', '1.2.3-01', '1.2.3-a b', null, undefined, 7]) {
     assert.equal(comparePrecedence(bad, '1.2.3'), null, String(bad));
     assert.equal(comparePrecedence('1.2.3', bad), null, String(bad));
   }
 });
 
 test('parseVersion accepts whatever versionCore accepts', () => {
-  for (const text of ['0.50.1-dev', 'v1.2.3', '1.2.3-canary.1', '1.2.3-a-b.c', '1.2.3-01']) {
+  for (const text of ['0.50.1-dev', 'v1.2.3', '1.2.3-canary.1', '1.2.3-a-b.c']) {
     assert.ok(versionCore(text), text);
     assert.deepEqual(parseVersion(text).core, versionCore(text));
   }

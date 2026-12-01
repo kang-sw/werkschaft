@@ -9,6 +9,8 @@ const childProcess = require('node:child_process');
 const nodeOs = require('node:os');
 const feedModule = require('./update-feed.cjs');
 const cache = require('./update-cache.cjs');
+const endpoint = require('./daemon-endpoint.cjs');
+const { comparePrecedence } = require('./daemon-version.cjs');
 const install = require('./update-install.cjs');
 
 const { ACTIONS, Feed, actionLabel, isCanary, parseSemver, releasePage, platformFor } = feedModule;
@@ -38,9 +40,11 @@ class ShellUpdater extends EventEmitter {
     timers = { setTimeout, clearTimeout }, now = Date.now, pubkey = '', draftReady = async () => true,
     quit = () => {}, relaunch, releaseDrafts, ask = async () => false, tell = async () => {},
     bundleType, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
+    discoverDaemon = () => endpoint.discoverAt(endpoint.activeCacheRoot({ env, platform }), { fetch, timers, now }),
   } = {}) {
     super();
     this.paths = paths;
+    this.discoverDaemon = discoverDaemon;
     this.version = shellVersion;
     this.platformName = platform;
     this.execPath = execPath;
@@ -284,6 +288,19 @@ class ShellUpdater extends EventEmitter {
     return bytes;
   }
 
+  async preDrainDaemon(version) {
+    try {
+      // Discovery queries live /health with a 2s bound. Never drain a newer daemon.
+      const daemon = await this.discoverDaemon();
+      const order = daemon ? comparePrecedence(daemon.version, version) : null;
+      if (order === null || order > 0) return;
+      await daemon.shutdown();
+      await daemon.waitStopped(45000);
+    } catch (error) {
+      this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+    }
+  }
+
   async installPackage(offer, bytes) {
     const common = { bytes, fs: this.fs, spawn: this.spawn, tmpdir: this.tmpdir, log: this.log };
     if (this.bundleType === 'app') {
@@ -310,7 +327,9 @@ class ShellUpdater extends EventEmitter {
         message = 'Could not save the dashboard draft. Send or discard it, then try again.';
       } else {
         try {
-          const restart = await this.installPackage(offer, await this.stagedBytes(offer));
+          const bytes = await this.stagedBytes(offer);
+          await this.preDrainDaemon(offer.version);
+          const restart = await this.installPackage(offer, bytes);
           restart();
           this.quit();
           return null;

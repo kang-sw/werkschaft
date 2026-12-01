@@ -7,8 +7,8 @@
 const path = require('node:path');
 const { STDERR_TAIL } = require('./diagnostics.cjs');
 
-// The native starter's own budget is 2*DefaultStartWait + 13 s.
-const STARTER_TIMEOUT_MS = 42 * 1000;
+// Go may wait 2*DefaultStartWait + startWait (135s); allow diagnostics to exit.
+const STARTER_TIMEOUT_MS = 140 * 1000;
 const DRAIN_MS = 500;
 const BREAKAWAY_SIGNAL = 'WS_DAEMON_BREAKAWAY_DENIED=5';
 
@@ -123,7 +123,8 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
     CLAUDE_PLUGIN_ROOT: candidate.root,
     WS_MCP_DAEMON_JOB_LIFETIME: '0',
   });
-  const args = ['daemon-start', '--desktop-start', '--start-wait', '13s'];
+  const args = ['daemon-start', '--desktop-start', '--start-wait', '45s'];
+  if (candidate.buildTime > 0) args.push('--build-time', String(candidate.buildTime));
   if (replace && identity !== null && identity !== undefined) args.push('--replace');
   if (platform === 'win32') args.push('--require-independent-lifetime');
   const input = JSON.stringify(identity === undefined ? null : identity);

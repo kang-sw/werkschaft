@@ -90,6 +90,8 @@ function validate(root, source, platform, { inventory = false } = {}) {
     root,
     binary: result.binary,
     version,
+    versionText: result.metadata.version,
+    buildTime: Math.floor(fs.statSync(result.binary).mtimeMs),
     configManifests: manifests,
     contract: result.contract,
     metadata: result.metadata,
@@ -176,8 +178,13 @@ function stage(candidate, userData, appResourceRoot, platform) {
     const source = candidate.source === 'development' ? 'development' : candidate.source === 'staged' ? 'staged' : 'bundled';
     // copyPackage validates the source, copies, compares bytes and validates the copy.
     const copied = copyPackage(candidate.root, dir, source, platform);
+    // Executables are type-5 blobs: one stat and one utimes per staged copy.
+    // Reopen derives build_time from this inode, just as the Go starter does.
+    const stamp = fs.statSync(candidate.binary);
+    fs.utimesSync(copied.binary, stamp.atime, stamp.mtime);
     const staged = {
       source, root: dir, binary: copied.binary, version: versionCore(copied.metadata.version),
+      versionText: copied.metadata.version, buildTime: Math.floor(stamp.mtimeMs),
       configManifests: configManifests(dir), contract: copied.contract, metadata: copied.metadata,
       binarySha256: String(copied.metadata.binary_sha256).toLowerCase(), fingerprints: fingerprints(dir, files(dir)), stageName: null,
     };

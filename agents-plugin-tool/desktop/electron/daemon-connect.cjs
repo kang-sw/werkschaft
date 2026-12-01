@@ -2,7 +2,7 @@
 // daemon.rs connect_with / fall_back / attach_winner / replacement, over an
 // injected Lifecycle (daemon-lifecycle.cjs is the native one; tests use a
 // fixture). Every lifecycle method may return a value or a Promise.
-const { versionCore, versionText, compareCore, sameCore } = require('./daemon-version.cjs');
+const { versionCore, versionText, compareCore, sameCore, comparePrecedence } = require('./daemon-version.cjs');
 const { LkgState, starter } = require('./diagnostics.cjs');
 const { Floor, eligible } = require('./lkg.cjs');
 
@@ -43,13 +43,19 @@ const sameDaemon = (a, b) => a === b || (!!a && !!b && (typeof a.equals === 'fun
 
 // Whether a candidate of `candidate` core replaces a daemon running `running`.
 // -> { replace: boolean } | { refuse: reason }
+function candidateVersion(candidate) {
+  return candidate.versionText || candidate.metadata?.version || (Array.isArray(candidate) ? versionText(candidate) : versionText(candidate.version));
+}
 function replacement(candidate, running, intent) {
-  const core = versionCore(running);
-  if (!core) return { refuse: VERSION_UNKNOWN };
-  const order = compareCore(candidate, core);
+  const daemon = typeof running === 'string' ? { version: running } : running;
+  const order = comparePrecedence(candidateVersion(candidate), daemon.version);
+  if (order === null) return { refuse: VERSION_UNKNOWN };
   if (order > 0) return { replace: true };
-  if (order === 0) return { replace: intent === 'replace' };
-  return intent === 'replace' ? { refuse: NEWER_RUNNING } : { replace: false };
+  if (order < 0) return intent === 'replace' ? { refuse: NEWER_RUNNING } : { replace: false };
+  const sameContent = candidate.binarySha256 && daemon.contentHash &&
+    candidate.binarySha256.toLowerCase() === daemon.contentHash.toLowerCase();
+  return { replace: !!(intent === 'replace' || (!sameContent && candidate.buildTime > 0 &&
+    daemon.buildTime > 0 && candidate.buildTime > daemon.buildTime)) };
 }
 
 const answer = (daemon, extra = {}) => ({ daemon, refusal: null, refusalCode: null, fallback: null, launched: null, attempted: false, candidate: null, ...extra });
@@ -59,7 +65,7 @@ function attachWinner(daemon, running, candidate) {
   if (!running) return answer(daemon);
   const core = versionCore(daemon.version);
   if (core) {
-    if (compareCore(core, candidate) >= 0) return answer(daemon);
+    if (comparePrecedence(daemon.version, candidateVersion(candidate)) >= 0) return answer(daemon);
     const previous = versionCore(running.version);
     if (previous && compareCore(core, previous) >= 0) return refuse(daemon, OLDER_ATTACHED);
   }
@@ -69,7 +75,7 @@ function attachWinner(daemon, running, candidate) {
 // `options.diagnostics` = { home, platform } for redaction in tests.
 async function connectWith(lc, intent, options = {}) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
-  const running = await lc.discover();
+  const running = options.running || await lc.discover();
   if (intent === 'recover' && running) return answer(running);
   if (!running && !(await lc.pythonAvailable())) {
     throw new ConnectionError(PYTHON_REQUIRED, { pythonRequired: true, code: 'python-missing' });
@@ -89,7 +95,7 @@ async function connectWith(lc, intent, options = {}) {
   const core = selected.version;
   let identity = null;
   if (running) {
-    const decision = replacement(core, running.version, intent);
+    const decision = replacement(selected, running, intent);
     if (decision.refuse) return refuse(running, decision.refuse, { candidate: selected });
     if (!decision.replace) return answer(running, { candidate: selected });
     try { identity = running.predecessor(); } catch { return refuse(running, CANNOT_AUTHENTICATE, { candidate: selected }); }
@@ -107,13 +113,23 @@ async function connectWith(lc, intent, options = {}) {
   const current = await lc.discover();
   if (!sameDaemon(current, running)) {
     await lc.discard(staged);
-    if (current) return { ...attachWinner(current, running, core), candidate: selected };
+    if (current) {
+      if (!options.replacementRetried && replacement(selected, current, 'connect').replace) {
+        return connectWith(lc, intent, { ...options, running: current, replacementRetried: true });
+      }
+      return { ...attachWinner(current, running, selected), candidate: selected };
+    }
     if (running && (await lc.stillHealthy(running))) return refuse(running, HEALTH_UNCERTAIN, { candidate: selected });
     throw new ConnectionError(HEALTH_UNCERTAIN, { code: 'unhealthy' });
   }
   const stage = await lc.stageRef(staged);
   const launch = await lc.launch(staged, identity, intent === 'replace');
   const settled = await lc.settle();
+  if (settled && !sameDaemon(settled, running) && !options.replacementRetried &&
+      replacement(selected, settled, 'connect').replace) {
+    await lc.collect(stage ? stage.name : null, settled);
+    return connectWith(lc, intent, { ...options, running: settled, replacementRetried: true });
+  }
   // Only the stage whose own process became the daemon is last known good.
   let became = false;
   if (settled && stage && launch.spawned && !sameDaemon(settled, running) && (await lc.became(settled, stage))) {
@@ -125,7 +141,7 @@ async function connectWith(lc, intent, options = {}) {
   let result, failure = null;
   if (settled && sameDaemon(settled, running)) result = refuse(settled, REPLACEMENT_FAILED, extra);
   else if (settled) {
-    try { result = { ...attachWinner(settled, running, core), ...extra }; } catch (error) { failure = error; }
+    try { result = { ...attachWinner(settled, running, selected), ...extra }; } catch (error) { failure = error; }
   } else if (running) failure = new ConnectionError(NONE_AFTER_REPLACEMENT, { code: 'unhealthy' });
   else {
     const reason = launch.started ? NOT_HEALTHY : START_FAILED;

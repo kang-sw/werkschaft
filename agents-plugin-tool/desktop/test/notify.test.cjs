@@ -106,3 +106,8 @@ test('Windows toasts carry the AUMID and a click runs the handler', async () => 
   createNotifier({ Notification: FakeNotification, platform: 'darwin', app, aumid: 'x', timers: clock });
   assert.equal(ids.length, 1);
 });
+
+test('unpaired surrogate input becomes well-formed without splitting emoji', () => {
+  const { clip } = require('../electron/notify.cjs');
+  assert.equal(clip('a\ud800b\udfff😀', 10), 'a�b�😀');
+});

@@ -182,6 +182,15 @@ async function run(options) {
   report.checks.updateVerify = verify.ok === true;
   report.updateVerify = verify.ok === true ? { electron: verify.electron, nativeBlake2b: verify.nativeBlake2b, checks: verify.checks } : verify;
   const userData = userDataOf(env);
+  // Exercise cutover over existing profiles, with rollback/data sentinels.
+  const legacy = ['EBWebView/Default/Local Storage/leveldb/cutover-sentinel',
+    'WebKit/WebsiteData/cutover-sentinel', 'Local Storage/leveldb/cutover-sentinel',
+    'Cache/cutover-sentinel', 'sessions/cutover-sentinel', 'tickets/cutover-sentinel'];
+  for (const name of legacy) {
+    const file = path.join(userData, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, name);
+  }
   const logFile = path.join(userData, 'logs', 'shell.log');
   const port = await freePort();
   const child = spawn(exe, [...args, `--remote-debugging-port=${port}`], { cwd: base, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -253,6 +262,7 @@ async function run(options) {
       report.leftovers.push({ pid: p.pid, command: p.command.slice(0, 160) });
       await stopPid(p.pid, 'leftover', report, 3000);
     }
+    report.checks.legacyDataIntact = legacy.every(name => readText(path.join(userData, name)) === name);
     if (!options.keepTemp) {
       try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 3 }); } catch (error) { report.notes.push(`temp cleanup: ${error.message}`); }
     }

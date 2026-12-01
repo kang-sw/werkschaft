@@ -80,7 +80,7 @@ test('launchCandidate: the daemon-start command line and environment', async () 
   assert.equal(spawnedCount, 1);
   const call = calls[0];
   assert.equal(call.binary, candidate.binary);
-  assert.deepEqual(call.args, ['daemon-start', '--desktop-start', '--start-wait', '13s', '--replace']);
+  assert.deepEqual(call.args, ['daemon-start', '--desktop-start', '--start-wait', '45s', '--replace']);
   assert.equal(call.options.cwd, candidate.root);
   assert.equal(call.options.windowsHide, true);
   assert.deepEqual(call.options.stdio, ['pipe', 'ignore', 'pipe']);
@@ -96,7 +96,7 @@ test('launchCandidate: a plain start sends null and no --replace', async () => {
   const clock = autoClock();
   const { spawn, calls } = recorder([() => ({ code: 0 })]);
   await launch.launchCandidate({ candidate, cache: '/c', identity: null, replace: true, platform: 'darwin', env: {}, spawn, timers: clock.timers });
-  assert.deepEqual(calls[0].args, ['daemon-start', '--desktop-start', '--start-wait', '13s']);
+  assert.deepEqual(calls[0].args, ['daemon-start', '--desktop-start', '--start-wait', '45s']);
   assert.equal(calls[0].input, 'null');
 });
 
@@ -140,4 +140,8 @@ test('tailCollector keeps the last bytes only', () => {
   const tail = launch.tailCollector(4);
   for (const chunk of ['ab', 'cdef', 'gh', 'ijklmnop']) tail.push(chunk);
   assert.equal(tail.value().toString(), 'mnop');
+});
+
+test('starter timeout covers Go handoff and child start budgets', () => {
+  assert.equal(require('../electron/daemon-launch.cjs').STARTER_TIMEOUT_MS, 140000);
 });
