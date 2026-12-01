@@ -96,6 +96,21 @@ func TestExtensionManifestUIPanelsValidation(t *testing.T) {
 			want:   "disallowed path segment",
 		},
 		{
+			name:   "csp_semicolon_injection_entry",
+			panels: `[{"id":"p1","title":"P1","entry":"ui/a;connect-src *;/panel.html"}]`,
+			want:   "disallowed character",
+		},
+		{
+			name:   "csp_comma_or_space_entry",
+			panels: `[{"id":"p1","title":"P1","entry":"ui/a, b/panel.html"}]`,
+			want:   "disallowed character",
+		},
+		{
+			name:   "query_or_hash_entry",
+			panels: `[{"id":"p1","title":"P1","entry":"ui/panel?x=1.html"}]`,
+			want:   "disallowed character",
+		},
+		{
 			name:   "non_html_entry",
 			panels: `[{"id":"p1","title":"P1","entry":"adapter.py"}]`,
 			want:   ".html or .htm",
@@ -366,7 +381,7 @@ func TestExtensionPanelSecurityBoundariesAndZeroSecretLeakage(t *testing.T) {
 		"base-uri 'none'",
 		"form-action 'none'",
 		"frame-ancestors 'self'",
-		"script-src " + base + extensionPanelFramePrefix + sess.Cap + "/ui/ 'unsafe-inline'",
+		"script-src " + base + extensionPanelFramePrefix + sess.Cap + "/ 'unsafe-inline'",
 	}
 	for _, dir := range wantDirectives {
 		if !strings.Contains(csp, dir) {
@@ -506,5 +521,31 @@ func TestExtensionPanelSecurityBoundariesAndZeroSecretLeakage(t *testing.T) {
 	afterDisable.Body.Close()
 	if afterDisable.StatusCode != http.StatusNotFound {
 		t.Fatalf("after disable status = %d, want 404", afterDisable.StatusCode)
+	}
+
+	// 9. Uninstalling the extension revokes active panel capabilities.
+	resp, _ = doAuthJSON(t, http.MethodPost, base+"/api/extensions/panel-ext/enable", base, cookieVal, map[string]any{"enabled": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("re-enable status = %d", resp.StatusCode)
+	}
+	resp, body = doAuthJSON(t, http.MethodPost, base+"/api/extensions/panel-ext/panels/status/session", base, cookieVal, map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("third session status = %d: %s", resp.StatusCode, body)
+	}
+	var sess3 struct {
+		FrameURL string `json:"frame_url"`
+	}
+	_ = json.Unmarshal(body, &sess3)
+	resp, body = doAuthJSON(t, http.MethodPost, base+"/api/extensions/panel-ext/uninstall", base, cookieVal, map[string]any{})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("uninstall status = %d: %s", resp.StatusCode, body)
+	}
+	afterUninstall, err := http.Get(base + sess3.FrameURL)
+	if err != nil {
+		t.Fatalf("after uninstall GET: %v", err)
+	}
+	afterUninstall.Body.Close()
+	if afterUninstall.StatusCode != http.StatusNotFound {
+		t.Fatalf("after uninstall status = %d, want 404", afterUninstall.StatusCode)
 	}
 }

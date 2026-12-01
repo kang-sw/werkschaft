@@ -156,7 +156,15 @@
 
     function revokePanelCapBestEffort(pluginID, panelID, cap) {
       if (!cap) return;
-      api("/api/extensions/" + encodeURIComponent(pluginID) + "/panels/" + encodeURIComponent(panelID) + "/revoke", {cap: cap}).catch(function () {});
+      var url = "/api/extensions/" + encodeURIComponent(pluginID) + "/panels/" + encodeURIComponent(panelID) + "/revoke";
+      fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        keepalive: true,
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({cap: cap})
+      }).catch(function () {});
     }
 
     function teardownPanel(key, opts) {
@@ -286,12 +294,11 @@
           return;
         }
         case "set_height": {
-          var nextH = Number(msg.height);
-          if (!Number.isFinite(nextH)) {
+          if (typeof msg.height !== "number" || !Number.isFinite(msg.height) || msg.height <= 0) {
             reply(false, null, "invalid_height");
             return;
           }
-          var clamped = clampPanelHeight(nextH);
+          var clamped = clampPanelHeight(msg.height);
           entry.height = clamped;
           if (entry.iframe && entry.iframe.style) {
             entry.iframe.style.height = clamped + "px";
@@ -857,7 +864,7 @@
       var enableSwitch = button("ext-switch", "", async function () {
         var nextEnabled = !st.enabled;
         enableSwitch.disabled = true;
-        if (!nextEnabled) teardownExtensionPanels(id, {skipRevoke: true});
+        if (!nextEnabled) teardownExtensionPanels(id, {skipRevoke: false});
         try {
           await api("/api/extensions/" + encodeURIComponent(id) + "/enable", {enabled: nextEnabled});
           setNotice("ok", nextEnabled ? tr("js.settings.extensions.enabled_ok", id) : tr("js.settings.extensions.disabled_ok", id));
@@ -938,7 +945,7 @@
       if (state.confirmUninstall.has(id)) {
         var confirmDel = button("ext-btn danger", tr("js.settings.extensions.uninstall_confirm"), async function () {
           confirmDel.disabled = true;
-          teardownExtensionPanels(id, {skipRevoke: true});
+          teardownExtensionPanels(id, {skipRevoke: false});
           try {
             await api("/api/extensions/" + encodeURIComponent(id) + "/uninstall", {});
             state.confirmUninstall.delete(id);

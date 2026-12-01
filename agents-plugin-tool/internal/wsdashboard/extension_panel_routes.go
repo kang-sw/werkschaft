@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -279,6 +280,14 @@ func (d *Daemon) buildExtensionPanelContext(ext InstalledExtension, panel Extens
 	}
 }
 
+func escapedPanelEntryPath(entry string) string {
+	segs := strings.Split(entry, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/")
+}
+
 func (d *Daemon) handleExtensionPanelSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !companionTrustedPost(w, r) {
@@ -315,7 +324,7 @@ func (d *Daemon) handleExtensionPanelSession(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{
 		"cap":       grant.cap,
 		"channel":   grant.channel,
-		"frame_url": extensionPanelFramePrefix + grant.cap + "/" + panel.Entry,
+		"frame_url": extensionPanelFramePrefix + grant.cap + "/" + escapedPanelEntryPath(panel.Entry),
 		"panel":     panel,
 		"context":   d.buildExtensionPanelContext(ext, panel),
 	})
@@ -405,7 +414,7 @@ func validateExtensionPanelAssetPath(relPath, entryDir string) (string, bool) {
 			return "", false
 		}
 		for _, r := range seg {
-			if unicode.IsControl(r) {
+			if unicode.IsControl(r) || unicode.IsSpace(r) || strings.ContainsRune(";,?*#'\"", r) {
 				return "", false
 			}
 		}
@@ -434,20 +443,19 @@ func (d *Daemon) handleExtensionPanelFrame(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
-	if !d.extensionIsEnabled(grant.pluginID) {
+	// Verify active plugin registration and enabled state strictly from memory
+	// (no O(N) disk scan of <config-home>/extensions/ on subresource GETs per
+	// performance.md Rules 1 & 4). Disable, upgrade, and uninstall handlers
+	// revoke active plugin capabilities immediately.
+	if d.extSupervisor != nil {
+		snap, exists := d.extSupervisor.Snapshot(grant.pluginID)
+		if !exists || !snap.Enabled {
+			d.extPanels.revokePlugin(grant.pluginID)
+			http.NotFound(w, r)
+			return
+		}
+	} else if !d.extensionIsEnabled(grant.pluginID) {
 		d.extPanels.revokePlugin(grant.pluginID)
-		http.NotFound(w, r)
-		return
-	}
-	ext, found := d.findInstalledExtension(grant.pluginID)
-	if !found {
-		d.extPanels.revokePlugin(grant.pluginID)
-		http.NotFound(w, r)
-		return
-	}
-	panel, hasPanel := findManifestUIPanel(ext.Manifest, grant.panelID)
-	if !hasPanel || panel.Entry != grant.entry {
-		d.extPanels.revoke(capTok, grant.pluginID, grant.panelID)
 		http.NotFound(w, r)
 		return
 	}
@@ -467,10 +475,9 @@ func (d *Daemon) handleExtensionPanelFrame(w http.ResponseWriter, r *http.Reques
 	if r.TLS != nil {
 		scheme = "https://"
 	}
+	// Keep the CSP source prefix strictly bounded to host + hex capability token
+	// (never interpolating manifest-derived directory names into CSP headers).
 	prefix := scheme + r.Host + extensionPanelFramePrefix + grant.cap + "/"
-	if grant.entryDir != "" && grant.entryDir != "." {
-		prefix += grant.entryDir + "/"
-	}
 
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

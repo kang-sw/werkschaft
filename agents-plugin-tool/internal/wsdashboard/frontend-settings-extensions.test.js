@@ -240,7 +240,7 @@ test("sandboxed UI panel enforces allow-scripts, non-secret postMessage bridge, 
   };
 
   const panel = loadExtensionsModule(async (url, opts) => {
-    calls.push({url, body: opts && opts.body ? JSON.parse(opts.body) : null});
+    calls.push({url, keepalive: !!(opts && opts.keepalive), body: opts && opts.body ? JSON.parse(opts.body) : null});
     if (url === "/api/extensions") {
       return {ok: true, status: 200, json: async () => overview};
     }
@@ -311,7 +311,12 @@ test("sandboxed UI panel enforces allow-scripts, non-secret postMessage bridge, 
   panel._win.dispatchMessage({source: fakeWin, origin: "null", data: {wsExtPanel: "v1", channel: "wrong-channel", id: "bad3", type: "get_context"}});
   assert.equal(posted.length, 1, "rejected messages must produce no replies");
 
-  // 3. set_height clamps to [120, 800].
+  // 3. set_height clamps valid positive numbers to [120, 800] and rejects non-numbers/non-positive values.
+  for (const badH of [null, "", true, 0, -50, "400"]) {
+    panel._win.dispatchMessage({source: fakeWin, origin: "null", data: {wsExtPanel: "v1", channel: "fedcba9876543210fedcba9876543210", id: "hbad", type: "set_height", height: badH}});
+    assert.equal(posted[posted.length - 1].msg.ok, false, `bad height ${JSON.stringify(badH)} must fail`);
+    assert.equal(posted[posted.length - 1].msg.error, "invalid_height");
+  }
   panel._win.dispatchMessage({source: fakeWin, origin: "null", data: {wsExtPanel: "v1", channel: "fedcba9876543210fedcba9876543210", id: "h1", type: "set_height", height: 9999}});
   assert.equal(iframe.style.height, "800px");
   assert.equal(posted[posted.length - 1].msg.result.height, 800);
@@ -339,11 +344,23 @@ test("sandboxed UI panel enforces allow-scripts, non-secret postMessage bridge, 
   assert.equal(posted[posted.length - 1].msg.ok, false);
   assert.equal(posted[posted.length - 1].msg.error, "unsupported_capability");
 
-  // 7. teardownPanels (warm swap / section switch) cleans up iframe, listeners, timers, and revokes cap.
+  // 7. teardownPanels (warm swap / section switch) cleans up iframe, listeners, timers, and revokes cap with keepalive.
   panel.teardownPanels();
   assert.equal(iframe.src, "about:blank");
   assert.equal(iframe._removed, true);
   assert.equal(panel._win.messageListenerCount(), 0, "message listener removed on teardown");
   assert.equal(panel._activeTimers.size, 0, "timers cleared on teardown");
-  assert.ok(calls.some(c => c.url === "/api/extensions/panel-ext/panels/status/revoke"), "revoke endpoint called on teardown");
+  const revokeCall = calls.find(c => c.url === "/api/extensions/panel-ext/panels/status/revoke");
+  assert.ok(revokeCall, "revoke endpoint called on teardown");
+  assert.equal(revokeCall.keepalive, true, "revoke fetch must set keepalive: true for pagehide safety");
+
+  // 8. Re-open and verify destroy() (pagehide) also tears down cleanly with keepalive revoke.
+  await toggleBtn.click();
+  assert.equal(panel._win.messageListenerCount(), 1);
+  assert.equal(panel._activeTimers.size, 1);
+  const revokeCountBefore = calls.filter(c => c.url === "/api/extensions/panel-ext/panels/status/revoke").length;
+  panel.destroy();
+  assert.equal(panel._win.messageListenerCount(), 0, "message listener removed on destroy");
+  assert.equal(panel._activeTimers.size, 0, "timers cleared on destroy");
+  assert.equal(calls.filter(c => c.url === "/api/extensions/panel-ext/panels/status/revoke" && c.keepalive).length, revokeCountBefore + 1);
 });

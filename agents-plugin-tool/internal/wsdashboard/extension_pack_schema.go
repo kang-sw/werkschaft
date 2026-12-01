@@ -590,8 +590,8 @@ func validateExtensionUIPanelEntry(entry string, tree *extensionFileTree) error 
 			return errors.New("entry contains a disallowed path segment")
 		}
 		for _, r := range seg {
-			if unicode.IsControl(r) {
-				return errors.New("entry must not contain control characters")
+			if unicode.IsControl(r) || unicode.IsSpace(r) || strings.ContainsRune(";,?*#'\"", r) {
+				return errors.New("entry contains a disallowed character")
 			}
 		}
 	}
