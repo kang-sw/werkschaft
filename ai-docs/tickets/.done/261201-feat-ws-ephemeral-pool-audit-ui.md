@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 69650242dc504b42
 sage-review-completeness-reviewed: 69650242dc504b42
+completed: 2026-12-01
 ---
 
 # EphemeralPool audit UI: in-memory call log, bottom-bar matrix, audit popup
@@ -404,6 +405,12 @@ Verification:
   transition, and never to a non-local stream.
 - Each existing caller's tests still pass and assert its attribution role.
 
+### Result (37a4a0c6) - 2026-12-01
+
+Implemented the RAM-only `EphemeralCallLog` ring buffer (`50` completed cap, `8 MiB` byte cap, `64 KiB` per-field head+tail rune-safe cap via shared `wsredact.CapBody` with `wsauditstore` delegated), `EphemeralPool.Execute` 8-state lifecycle hooks + T9 `Event.TokenUsages` + T12 `callCtx.Err()` outcome classification, caller attribution across tier router (T10), companion director (T11), and supervisor, plus localhost-only `/api/ephemeral/calls[?session=]`, `/api/ephemeral/calls/<id>`, and `/rail/events` `ephemeral-calls` event (non-local streams suppressed, non-local routes return 404).
+
+Hardened deterministic T12 context-expiry assertions and static+runtime zero-disk-I/O proofs in `ea0a30dd` following `code-review-lite`. Verified on `w5090`: `go test -count=1 -race ./internal/wsredact/...`, `go test -count=1 ./internal/wsauditstore/...`, `go test -count=1 -race -run "TestEphemeral|TestSupervisor" ./internal/wsagent/...`, `go test -count=1 -run "TestDynamicTierRouter" ./internal/mcp/...`, `go test -count=1 -race -run "TestCompanionPoolAdapter" ./cmd/ws-mcp/...`, and `go test -count=1 -race -run "TestEphemeralCalls|TestCompanionDirector" ./internal/wsdashboard/...`.
+
 ### Phase 2: Bottom-bar trigger, matrix popover, audit window
 
 Depends on Phase 1 (consumes its routes and event).
@@ -470,3 +477,28 @@ Verification:
   a top-bar alert, and 580 px, and compare each against the same state of
   `ai-docs/assets/mockups/261201/ephemeral-pool-audit-ui/index.html`;
   record the captures and any intentional deviation in the Result.
+
+### Result (8c6facc6) - 2026-12-01
+
+Implemented `#ephemeral-trigger` inside `#slot-bot-right` (between `.usage-toggle` and `#holders-trigger`, local viewers only), lazy-loaded compiled TS module `frontend/src/ephemeral-audit.ts` + `frontend/src/lib/ephemeral-audit-logic.ts` served at `/s/ephemeral-audit-<hash>.mjs`, classic shell shim `dashboard-ephemeral.js`, borderless tonal dark+light `dashboard-ephemeral.css`, and 71 `js.ep.*` keys across all 11 `internal/wsi18n` locale tables (with `frontend/src/*.ts` added to `keys_test.go`). Follow-up `ea0a30dd` fixed tooltip ring count to use global `total_recorded - evicted_count`.
+
+Verified on `w5090`: `node frontend/build.mjs --install && (cd frontend && npm run verify)` (158/158 pass), `internal/wsdashboard/frontend-idle.test.js` (new `ep-pulse` opacity/transform, pause, and reduced-motion assertions pass; pre-existing unrelated `.agisland` check in `dashboard-conversation.css` untouched), `go test -count=1 ./internal/wsi18n/...`, `TestCSSClassesDoNotCollideAcrossModules` (zero new collisions), and `WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 -race -run "TestDashboardAssetSourceAssembly|TestGeneratedAsset|TestEphemeralAuditAssetRoute|TestAuditCSSUsesAuPrefix|TestEphemeralCalls|TestEphemeralTrigger|TestCompanionDirector|TestEphemeralAuditBrowser" ./internal/wsdashboard/...` (including Chromium Playwright checks for closed-popover 0 fetches, hidden-tab timer stop, in-place row patching without DOM replacement, mutual exclusion with Holders/Usage, warm session swap persistence, audit tabs/redaction/truncation/evicted 404, and absent `#ep-au-cancel`).
+
+Side-by-side visual comparison against `ai-docs/assets/mockups/261201/ephemeral-pool-audit-ui/index.html`:
+- compared `live-dark-1440.png` vs `mockup-dark-1440.png`: match
+- compared `live-light-1440.png` vs `mockup-light-1440.png`: match
+- compared `live-dark-900.png` vs `mockup-dark-900.png`: match
+- compared `live-light-900.png` vs `mockup-light-900.png`: match
+- compared `live-dark-580.png` vs `mockup-dark-580.png`: match
+- compared `live-light-580.png` vs `mockup-light-580.png`: match
+
+Intentional deviations from mockup v2:
+- Ring capacity is `50` (ticket spec) instead of the mockup's `16`.
+- Cancel button `#ep-au-cancel` is omitted per ticket `(1976)` (read-only audit UI).
+- Bounded-rotation rows render a `ROT` mode badge rather than the mockup's illustrative `4/8` turn counter.
+- Live captures use the default English locale; mockup uses Korean copy.
+
+
+## Resolution (2026-12-01)
+
+Implemented Phase 1 (RAM-only EphemeralCallLog ring buffer, Execute lifecycle hooks, T9 usage summation, T10/T11 caller attribution, T12 outcome classification, localhost-only routes and /rail/events ephemeral-calls push) and Phase 2 (shell bottom-bar #ephemeral-trigger, lazy TS matrix popover and floating .au-win audit window, 71 i18n keys across 11 locales, idle/minimal-update and Chromium browser tests, and side-by-side visual verification against mockup v2). All Important review findings from code-review-lite fixed and re-verified on w5090.
