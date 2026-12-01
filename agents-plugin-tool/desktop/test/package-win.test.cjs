@@ -87,6 +87,9 @@ test('portable ZIP round-trips through updater reader and keeps shared installer
   const outFile = path.join(work, 'Werkschaft-win32-x64-portable.zip');
   await win.buildPortable({ source: tree, work, outFile });
   assert.equal(fs.existsSync(path.join(tree, 'resources', 'bundle-type')), false);
+  const entries = require('../electron/zip-reader.cjs').zipEntries(fs.readFileSync(outFile));
+  assert.ok(entries.some(entry => !entry.directory));
+  for (const entry of entries) assert.equal(entry.method, entry.directory ? 0 : 8, entry.parts.join("/"));
   const extracted = path.join(work, 'extract'); fs.mkdirSync(extracted);
   await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(outFile), extracted, { topLevel: 'Werkschaft' });
   assert.deepEqual(fs.readdirSync(extracted), ['Werkschaft']);

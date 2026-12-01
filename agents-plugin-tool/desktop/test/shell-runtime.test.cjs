@@ -20,6 +20,9 @@ const { makeKey, release, manifest, fakeFetch, fakeTimers } = require('./update-
 
 test('repeated tags with one shell revision fetch signed runtime payloads and expose apply with zero shell GETs', async t => {
   const fx = fixture(t, PLATFORM);
+  const archivePlatform = PLATFORM === 'win32' ? 'windows-amd64' : 'darwin-arm64';
+  const format = PLATFORM === 'win32' ? 'zip' : 'tar.gz';
+  const runtimeAssets = [];
   const paths = identity.paths(fx.userData);
   const world = new World(t);
   const clock = autoClock();
@@ -53,12 +56,13 @@ test('repeated tags with one shell revision fetch signed runtime payloads and ex
   for (const version of ['0.55.1', '0.55.2']) {
     // Build a valid signed independent runtime archive/feed for this tag.
     const staged = stageRuntime(paths.runtimeUpdates, fx.bundled.root, version);
-    const file = path.join(fx.base, 'ws-mcp-runtime-darwin-arm64-' + version + '.tar.gz');
-    packArchive(staged.dir, file, { platform: 'darwin-arm64' });
+    const file = path.join(fx.base, 'ws-mcp-runtime-' + archivePlatform + '-' + version + '.' + format);
+    packArchive(staged.dir, file, { platform: archivePlatform });
+    runtimeAssets.push(path.basename(file));
     const urlBase = feed.assetUrl(feed.GITHUB, 'v' + version, '');
     const signed = await generate({ version, channel: 'stable', mcpProtocol: '2025-03-26', minShellAPI: 1,
       urlBase, output: path.join(fx.base, 'feed-' + version),
-      archives: [{ platform: 'darwin-arm64', file, format: 'tar.gz' }],
+      archives: [{ platform: archivePlatform, file, format }],
       env: { WERKSCHAFT_RUNTIME_SIGNING_KEY: pair.secret, WERKSCHAFT_RUNTIME_PUBLIC_KEY: pair.publicKey },
     });
     routes[urlBase + MANIFEST] = { bytes: fs.readFileSync(signed.manifestPath) };
@@ -82,7 +86,7 @@ test('repeated tags with one shell revision fetch signed runtime payloads and ex
         fs.writeFileSync(path.join(downloaded, name), Buffer.from(await response.arrayBuffer()));
       }
       await verify({ dir: downloaded, version, channel: 'stable', pubkey: pair.publicKey,
-        archives: [{ platform: 'darwin-arm64', file: path.join(downloaded, path.basename(file)), format: 'tar.gz' }] });
+        archives: [{ platform: archivePlatform, file: path.join(downloaded, path.basename(file)), format }] });
       return { stdout: JSON.stringify({ status: 'installed', version, channel: 'stable', dir: staged.dir }) };
     };
     // Use check directly to avoid introducing real time into throttle tests.
@@ -94,7 +98,7 @@ test('repeated tags with one shell revision fetch signed runtime payloads and ex
     assert.equal(manager.pinned().version, version);
   }
   assert.equal(states.filter(state => state.pending).length >= 2, true);
-  assert.equal(calls.filter(call => /ws-mcp-runtime.*tar.gz$/.test(call.url)).length, 2);
+  assert.equal(calls.filter(call => runtimeAssets.some(name => call.url.endsWith('/' + name))).length, 2);
   assert.equal(calls.some(call => call.url.endsWith(feed.PLATFORMS.app.asset)), false);
-  assert.equal(calls.some(call => /Werkschaft-.*\.(?:exe|msi|zip|AppImage)$/.test(call.url)), false);
+  assert.equal(calls.some(call => /Werkschaft-.*\.(?:exe|msi|zip|AppImage|app\.tar\.gz)$/.test(call.url)), false);
 });

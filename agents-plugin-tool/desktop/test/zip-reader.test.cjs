@@ -64,7 +64,7 @@ test('corruption, header mismatch, ZIP64, truncated data and expansion overflow 
 
 test('extraction never writes through pre-existing paths or staging symlinks', async t => {
   const root = tmp(t, 'desktop-update-'), outside = tmp(t, 'desktop-update-');
-  fs.symlinkSync(outside, path.join(root, 'Werkschaft'), 'dir');
+  fs.symlinkSync(outside, path.join(root, 'Werkschaft'), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(zip.extractZip(zipArchive([{ name: 'Werkschaft/a', body: 'bad' }]), root), /must be empty/);
   assert.deepEqual(fs.readdirSync(outside), []);
   await assert.rejects(zip.extractZip(zipArchive([{ name: 'Werkschaft/a' }]), path.join(root, 'Werkschaft')), /must be empty/);
