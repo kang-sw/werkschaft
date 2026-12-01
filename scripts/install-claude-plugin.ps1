@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# Windows one-shot installer for the ws Claude plugin local-devenv dogfood loop.
+# Windows one-shot installer for the wsflow Claude plugin local-devenv dogfood loop.
 #
 # Mirrors the macOS/Linux scripts/install-claude-plugin.sh installer (snapshot copy +
 # marketplace.json + settings.json + known_marketplaces.json) and additionally
@@ -19,8 +19,8 @@ $ErrorActionPreference = 'Stop'
 $RepoDir      = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ClaudeHome   = Join-Path $env:USERPROFILE '.claude'
 $PluginCache  = Join-Path $ClaudeHome 'plugins\ws-plugin'
-$PluginWs     = Join-Path $PluginCache 'ws'
-$AgentsPlugin = Join-Path $RepoDir 'agents-plugin'
+$PluginWs     = Join-Path $PluginCache 'wsflow'
+$AgentsPlugin = Join-Path $RepoDir 'agents-plugin-wsflow'
 $ToolDir      = Join-Path $RepoDir 'agents-plugin-tool'
 $Settings     = Join-Path $ClaudeHome 'settings.json'
 $KnownMkts    = Join-Path $ClaudeHome 'plugins\known_marketplaces.json'
@@ -35,7 +35,7 @@ $GoPath = $go.Source
 if (-not (Get-Command python3 -ErrorAction SilentlyContinue)) {
     throw 'python3 not found on PATH (required by the launcher and this installer).'
 }
-if (-not (Test-Path $AgentsPlugin)) { throw "agents-plugin not found under $RepoDir; run from a devenv clone." }
+if (-not (Test-Path $AgentsPlugin)) { throw "agents-plugin-wsflow not found under $RepoDir; run from a devenv clone." }
 if (-not (Test-Path (Join-Path $ToolDir 'cmd\ws-mcp'))) { throw "agents-plugin-tool/cmd/ws-mcp not found under $RepoDir." }
 
 Info "repo:        $RepoDir"
@@ -51,38 +51,38 @@ function Invoke-Py([string]$Code, [string[]]$PyArgs) {
 }
 
 # --- 1-2. stage snapshot + marketplace, then publish -----------------
-Info 'Syncing ws plugin snapshot and marketplace...'
+Info 'Syncing wsflow plugin snapshot and marketplace...'
 $snapshotCode = @'
 import json, shutil, sys, tempfile
 from pathlib import Path
 
 repo, cache = map(Path, sys.argv[1:3])
 go = sys.argv[3]
-source = repo / "agents-plugin"
+source = repo / "agents-plugin-wsflow"
 cache.parent.mkdir(parents=True, exist_ok=True)
 stage = Path(tempfile.mkdtemp(prefix=".ws-snapshot-", dir=cache.parent))
 backup = stage / "previous"
 try:
-    shutil.copytree(source, stage / "ws")
-    # Local dogfood marker for the ws snapshot.
-    (stage / "ws/.local-devenv-runtime").write_bytes((json.dumps({
+    shutil.copytree(source, stage / "wsflow")
+    # Local dogfood marker for the wsflow snapshot.
+    (stage / "wsflow/.local-devenv-runtime").write_bytes((json.dumps({
         "schema_version": 1, "source_root": str(repo),
         "tool_dir": str(repo / "agents-plugin-tool"), "go": go,
     }) + "\n").encode("utf-8"))
-    plugin = json.loads((stage / "ws/.claude-plugin/plugin.json").read_text())
+    plugin = json.loads((stage / "wsflow/.claude-plugin/plugin.json").read_text())
     marketplace = {
         "name": "kang-sw-devenv",
         "description": "kang-sw personal devenv plugin marketplace",
         "owner": {"name": "kang-sw"},
         "plugins": [{"name": plugin["name"], "version": plugin.get("version"),
                      "description": plugin.get("description", ""),
-                     "author": plugin.get("author", {"name": "kang-sw"}), "source": "./ws"}],
+                     "author": plugin.get("author", {"name": "kang-sw"}), "source": "./wsflow"}],
     }
     (stage / ".claude-plugin").mkdir()
     (stage / ".claude-plugin/marketplace.json").write_text(json.dumps(marketplace, indent=2) + "\n")
     ready = stage / "ready"
     ready.mkdir()
-    for name in ("ws", ".claude-plugin"):
+    for name in ("wsflow", ".claude-plugin"):
         (stage / name).rename(ready / name)
     if cache.exists():
         cache.rename(backup)
@@ -111,8 +111,8 @@ mkts.pop("ws", None)
 mkts["kang-sw-devenv"] = {"source": {"source": "directory", "path": cache}}
 plugins = settings.setdefault("enabledPlugins", {})
 plugins.pop("ws@ws", None)
-plugins.pop("wsflow@kang-sw-devenv", None)
-plugins["ws@kang-sw-devenv"] = True
+plugins.pop("ws@kang-sw-devenv", None)
+plugins["wsflow@kang-sw-devenv"] = True
 os.makedirs(os.path.dirname(settings_path) or ".", exist_ok=True)
 with open(settings_path, "w") as f:
     json.dump(settings, f, indent=2)
@@ -141,32 +141,37 @@ with open(km_path, "w") as f:
 Invoke-Py $knownCode @($KnownMkts, $PluginCache)
 
 # --- 5. BOM-less UTF-8 marker was published with the validated snapshot -------
-Info '.local-devenv-runtime marker included in staged ws snapshot.'
+Info '.local-devenv-runtime marker included in staged wsflow snapshot.'
 
-# --- 6. install via claude CLI if present (drops a stale record first) --------
+$recordsCode = @'
+import json, os, sys
+path, snapshot = sys.argv[1:3]
+d = json.load(open(path)) if os.path.isfile(path) else {"version": 2}
+plugins = d.setdefault("plugins", {})
+legacy = plugins.pop("ws@kang-sw-devenv", None)
+plugins.pop("ws@ws", None)
+current = plugins.get("wsflow@kang-sw-devenv", legacy)
+record = dict((current[0] if current else {}) if isinstance(current, list) else (current or {}))
+record["installPath"] = snapshot
+record["installLocation"] = snapshot
+plugins["wsflow@kang-sw-devenv"] = [record] if isinstance(current, list) or d.get("version") == 2 else record
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as f:
+    json.dump(d, f, indent=2)
+    f.write("
+")
+'@
+Invoke-Py $recordsCode @($InstalledRec, $PluginWs)
 $claude = Get-Command claude -ErrorAction SilentlyContinue
 if ($claude) {
-    Info 'Installing plugin via claude CLI...'
-    $dropCode = @'
-import json, os, sys
-path, ref = sys.argv[1], sys.argv[2]
-if os.path.isfile(path):
-    d = json.load(open(path))
-    if ref in d.get("plugins", {}):
-        del d["plugins"][ref]
-        with open(path, "w") as f:
-            json.dump(d, f, indent=2)
-            f.write("\n")
-'@
-    Invoke-Py $dropCode @($InstalledRec, 'ws@kang-sw-devenv')
     if (-not $DryRun) {
-        & claude plugin install ws@kang-sw-devenv
+        & claude plugin install wsflow@kang-sw-devenv
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning 'claude plugin install failed — run manually: claude plugin install ws@kang-sw-devenv'
+            Write-Warning 'Install failed — run manually: claude plugin install wsflow@kang-sw-devenv'
         }
     }
 } else {
-    Write-Warning 'claude not found — run manually after install: claude plugin install ws@kang-sw-devenv'
+    Write-Warning 'claude not found — run manually after install: claude plugin install wsflow@kang-sw-devenv'
 }
 
 Write-Host ''
