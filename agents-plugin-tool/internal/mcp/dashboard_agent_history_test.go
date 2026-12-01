@@ -21,8 +21,11 @@ func TestDashboardAgentBadgeHistoryInvalidation(t *testing.T) {
 	src.SetBoardAgentSources(nil, func(string) *wslive.Snapshot { return snap })
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	first := historyHTML(t, src, reg, "A", "B")
-	if !strings.Contains(first["A"], `href="/s/child"`) || !strings.Contains(first["A"], `data-agent-status="running"`) {
-		t.Fatal("full history omitted the resolved badge")
+	if strings.Contains(first["A"], `class="wb-agent"`) || strings.Contains(first["A"], `href="/s/child"`) || strings.Contains(first["A"], `data-agent-status=`) {
+		t.Fatal("full history rendered omitted topic-card agent badge")
+	}
+	if !strings.Contains(first["A"], `Related agent id:child (review): add.`) {
+		t.Fatal("full history omitted relation system log entry")
 	}
 	builds, _, renders := historyProbe(src)
 	snap.Agents[0].OutputTps++
@@ -40,11 +43,15 @@ func TestDashboardAgentBadgeHistoryInvalidation(t *testing.T) {
 	if _, _, r := historyProbe(src); r["A"] != renders["A"] || r["B"] != renders["B"] {
 		t.Fatal("unrequested or unchanged topic rendered")
 	}
-	if got := historyHTML(t, src, reg, "A")["A"]; !strings.Contains(got, `data-agent-status="done"`) || !strings.Contains(got, "idle") {
-		t.Fatal("history retained a stale running badge")
+	gotA := historyHTML(t, src, reg, "A")["A"]
+	if _, _, r := historyProbe(src); r["A"] != renders["A"]+1 || r["B"] != renders["B"] {
+		t.Fatalf("related status change did not revalidate topic A: got %v (prev %v)", r, renders)
+	}
+	if strings.Contains(gotA, `class="wb-agent"`) || strings.Contains(gotA, `data-agent-status=`) {
+		t.Fatal("history rendered omitted topic-card agent badge after status change")
 	}
 	f.update(t, `<wb:topic name="A"><wb:relate agent="id:child" action="remove"/></wb:topic>`)
-	if got := historyHTML(t, src, reg, "A")["A"]; strings.Contains(got, `href="/s/child"`) {
-		t.Fatal("history retained an explicitly removed relation")
+	if got := historyHTML(t, src, reg, "A")["A"]; strings.Contains(got, `class="wb-agent"`) || strings.Contains(got, `href="/s/child"`) || !strings.Contains(got, `Related agent id:child (review): remove.`) {
+		t.Fatal("history failed remove log or rendered agent badge")
 	}
 }

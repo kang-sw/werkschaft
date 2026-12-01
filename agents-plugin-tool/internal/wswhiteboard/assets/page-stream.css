@@ -338,11 +338,3 @@ iframe.doc-frame { display: block; width: 100%; height: 0; border: 0; }
   .owner-input, .timeline-answer > summary { grid-template-columns: var(--h-av) minmax(0, 1fr); }
   .owner-input .entry-at, .timeline-answer .entry-at { grid-column: 2; }
 }
-
-/* Topic relations use session links; board anchors keep their own navigation. */
-.wb-agent{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 7px;border:0;border-radius:999px;background:color-mix(in srgb,var(--wb-fg) 7%,transparent);color:var(--wb-muted-fg);font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;text-decoration:none;white-space:nowrap}
-.wb-agent:hover,.wb-agent:focus-visible{background:color-mix(in srgb,var(--wb-primary) 14%,transparent);color:var(--wb-primary)}
-.wb-agent[data-agent-status="running"]{color:var(--wb-primary);background:color-mix(in srgb,var(--wb-primary) 12%,transparent)}
-.wb-agent[data-agent-status="done"] .wb-agent-state{color:var(--wb-ok)}
-.wb-agent[data-agent-status="failed"] .wb-agent-state{color:var(--wb-fail)}
-.wb-agent-model,.wb-agent-name{max-width:15ch;overflow:hidden;text-overflow:ellipsis}
