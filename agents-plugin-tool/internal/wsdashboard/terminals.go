@@ -284,6 +284,8 @@ func (ts *terminals) close(id string) (bool, error) {
 	if t == nil {
 		return false, nil
 	}
+	t.closeMu.Lock()
+	defer t.closeMu.Unlock()
 	t.mu.Lock()
 	t.closing = true
 	t.mu.Unlock()
@@ -349,6 +351,7 @@ type terminal struct {
 	registry                 *terminals
 	reapWake                 chan struct{}
 	reaping, reaped, closing bool
+	closeMu                  sync.Mutex // serializes close intent, including failure recovery
 	stopMu                   sync.Mutex
 	stopped                  bool // guarded by stopMu
 }
