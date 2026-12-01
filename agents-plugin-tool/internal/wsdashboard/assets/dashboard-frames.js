@@ -459,7 +459,15 @@
     var a = e.target.closest && e.target.closest("a[href]");
     if (e.defaultPrevented || !a || !inBoard(a) || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var href = a.getAttribute("href") || "";
-    if (href.charAt(0) !== "#" || !boardJump(href.slice(1))) return;
+    if (href.charAt(0) !== "#") return;
+    if (a.hasAttribute("data-wb-nav") && a.hasAttribute("data-wb-topic")) {
+      var selection = window.getSelection && window.getSelection();
+      if (selection && !selection.isCollapsed) return;
+      e.preventDefault();
+      effectJump(a.getAttribute("data-wb-topic"), a.getAttribute("data-wb-nav"));
+      return;
+    }
+    if (!boardJump(href.slice(1))) return;
     e.preventDefault();
     try { window.history.replaceState(null, "", href); } catch (x) {}
   }
@@ -653,7 +661,8 @@
       if (h >= 0 && h < 100000) queueFrameHeight(f, h);
       else postTheme(f);
     } else if (m.wbDoc === "jump") {
-      boardJump(str(m.id));
+      if (typeof m.topic === "string") effectJump(m.topic, str(m.id));
+      else boardJump(str(m.id));
     } else if (m.wbDoc === "link") {
       var a = frameLink(m);
       if (!a) return;

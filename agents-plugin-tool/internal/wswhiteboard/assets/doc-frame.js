@@ -306,13 +306,16 @@
     if (!a || e.button !== 0) return;
     var href = a.getAttribute("href") || "";
     if (href.charAt(0) === "#") {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       // The frame never scrolls, so an in-page anchor only means something
       // on the host's board; a footnote's anchor names an element of this
       // frame and has nowhere to go.
       e.preventDefault();
       var id = href.slice(1);
-      if (!/^(?:(?:item|check)-[0-9]+|p[1-9][0-9]*)$/.test(id)) return;
-      post({ wbDoc: "jump", id: id });
+      if (!/^(?:(?:item|check)-[0-9]+|[ep][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
+      var jump = { wbDoc: "jump", id: id };
+      if (a.hasAttribute("data-wb-nav") && a.hasAttribute("data-wb-topic")) jump.topic = a.getAttribute("data-wb-topic");
+      post(jump);
       return;
     }
     if (!a.hasAttribute("data-wl")) return;
@@ -323,6 +326,12 @@
     link(a, e);
   }, true);
   d.addEventListener("keydown", function (e) {
+    var ref = e.target && e.target.closest && e.target.closest("a[data-wb-nav][data-wb-topic]");
+    if (ref && (e.key === "Enter" || e.key === " ") && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (!e.repeat) post({ wbDoc: "jump", id: ref.getAttribute("data-wb-nav"), topic: ref.getAttribute("data-wb-topic") });
+      return;
+    }
     var a = e.target && e.target.closest && e.target.closest("a[data-wl]:not([href])");
     if (a && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); link(a, e); }
   });

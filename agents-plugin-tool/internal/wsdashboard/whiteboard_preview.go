@@ -125,7 +125,7 @@ func getPreviewMarkdown() goldmark.Markdown {
 // whiteboard panel payload for chat update cards. No heavy or unsafe elements
 // (<img>, <svg>, <canvas>, <script>, <iframe>, <style>, <pre class="mermaid">)
 // are ever emitted.
-func whiteboardPanelPreview(payload, lang string) template.HTML {
+func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.ReferenceLookup) template.HTML {
 	clean := strings.NewReplacer(
 		"\r\n", "\n",
 		"\r", "\n",
@@ -157,7 +157,12 @@ func whiteboardPanelPreview(payload, lang string) template.HTML {
 	}
 
 	sliced := preSlicePanelPayload(clean, panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
-	prepared := collapseAdjacentSentinels(replacePreviewFragments(sliced))
+	var lookup wswhiteboard.ReferenceLookup
+	if len(lookups) > 0 {
+		lookup = lookups[0]
+	}
+	refs := wswhiteboard.PrepareReferenceText(sliced, lookup)
+	prepared := collapseAdjacentSentinels(replacePreviewFragments(refs.Source))
 
 	var rawBuf bytes.Buffer
 	if err := getPreviewMarkdown().Convert([]byte(prepared), &rawBuf); err != nil {
@@ -168,7 +173,7 @@ func whiteboardPanelPreview(payload, lang string) template.HTML {
 	if prefixHTML.Len() > 0 {
 		rendered = prefixHTML.String() + "\n" + rendered
 	}
-	return sanitizePreviewHTML(rendered)
+	return refs.HTML(string(sanitizePreviewHTML(rendered)))
 }
 
 func trimLeadingBlankLines(s string) string {

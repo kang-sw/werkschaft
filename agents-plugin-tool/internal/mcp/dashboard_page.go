@@ -71,6 +71,15 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 	page.BoardIncarnation = record.Whiteboard.LoadedAt
 	page.Reasked = record.Whiteboard.ReaskTimes()
 	page.BoardTargets = wsdashboard.BoardNavigationTargets(record.Whiteboard)
+	page.References = wswhiteboard.NewReferenceLookup(record.Whiteboard)
+	page.SystemEntries = map[string]wswhiteboard.Entry{}
+	for _, topic := range record.Whiteboard.Topics {
+		for _, entry := range topic.Entries {
+			if entry.Kind == wswhiteboard.EntrySystem {
+				page.SystemEntries[entry.ID] = entry
+			}
+		}
+	}
 	board, ok := src.renderBoard(key, record, reg.ReplyID, lang, page.Reasked)
 	if !ok {
 		return wsdashboard.PageContent{}, false, fmt.Errorf("render session board failed")
@@ -504,6 +513,7 @@ func (src *DashboardSessionSource) SetMockupEvictor(fn func(boardDir string)) {
 		src.store.boards.SetOnLoadArchive(fn)
 	}
 }
+
 var _ wsdashboard.OutsideLinkSource = (*DashboardSessionSource)(nil)
 
 // ReadOutsideLinks lists the files outside the session root that the board

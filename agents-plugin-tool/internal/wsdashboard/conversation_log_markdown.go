@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"html"
 	"html/template"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -22,8 +20,6 @@ import (
 var (
 	conversationLogMDOnce sync.Once
 	conversationLogMD     goldmark.Markdown
-
-	conversationBoardRefPrefix = regexp.MustCompile(`^\{\{(p[1-9][0-9]*|[0-9]+)\}\}`)
 )
 
 func getConversationLogMarkdown() goldmark.Markdown {
@@ -37,7 +33,6 @@ func getConversationLogMarkdown() goldmark.Markdown {
 				util.Prioritized(parser.NewCodeSpanParser(), 100),
 				util.Prioritized(parser.NewLinkParser(), 200),
 				util.Prioritized(parser.NewAutoLinkParser(), 300),
-				util.Prioritized(boardRefParser{}, 400),
 				util.Prioritized(wswhiteboard.NewCJKEmphasisParser(), 500),
 			),
 		)
@@ -52,70 +47,23 @@ func getConversationLogMarkdown() goldmark.Markdown {
 	return conversationLogMD
 }
 
-var kindBoardRef = ast.NewNodeKind("ConversationBoardRef")
-
-type boardRefNode struct {
-	ast.BaseInline
-	Label       string
-	Target      string
-	TopicTarget string
-}
-
-func (n *boardRefNode) Kind() ast.NodeKind { return kindBoardRef }
-
-func (n *boardRefNode) Dump(source []byte, level int) {
-	ast.DumpHelper(n, source, level, map[string]string{"Label": n.Label, "Target": n.Target}, nil)
-}
-
-type boardRefParser struct{}
-
-func (boardRefParser) Trigger() []byte { return []byte{'{'} }
-
-func (boardRefParser) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Node {
-	line, _ := block.PeekLine()
-	m := conversationBoardRefPrefix.FindSubmatch(line)
-	if m == nil {
-		return nil
-	}
-	ref := string(m[1])
-	target, label := ref, ref
-	if !strings.HasPrefix(ref, "p") {
-		id, err := strconv.Atoi(ref)
-		if err != nil || id < 1 || id > 999999 {
-			return nil
-		}
-		label = "(" + strconv.Itoa(id) + ")"
-		target = "item-" + strconv.Itoa(id)
-	}
-	block.Advance(len(m[0]))
-	return &boardRefNode{Label: label, Target: target}
-}
-
 // renderConversationLogMarkdown renders a committed .wbupdate-log string with
 // safe inline Markdown (code spans, strong, emphasis, strikethrough, safe links,
 // alt-text-only images) and interactive .wbref board references while escaping
 // any raw HTML tags.
-func renderConversationLogMarkdown(s string, targets map[string]string) template.HTML {
+func renderConversationLogMarkdown(s string, lookup wswhiteboard.ReferenceLookup) template.HTML {
 	if s == "" {
 		return ""
 	}
 	md := getConversationLogMarkdown()
-	src := []byte(s)
+	refs := wswhiteboard.PrepareReferenceText(s, lookup)
+	src := []byte(refs.Source)
 	doc := md.Parser().Parse(text.NewReader(src))
-	if len(targets) > 0 {
-		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-			if entering && n.Kind() == kindBoardRef {
-				ref := n.(*boardRefNode)
-				ref.TopicTarget = targets[ref.Target]
-			}
-			return ast.WalkContinue, nil
-		})
-	}
 	var buf bytes.Buffer
 	if err := md.Renderer().Render(&buf, src, doc); err != nil {
 		return template.HTML(template.HTMLEscapeString(s))
 	}
-	return template.HTML(strings.TrimRight(buf.String(), "\n"))
+	return refs.HTML(strings.TrimRight(buf.String(), "\n"))
 }
 
 type conversationLogRenderer struct{}
@@ -125,7 +73,6 @@ func (r *conversationLogRenderer) RegisterFuncs(reg renderer.NodeRendererFuncReg
 	reg.Register(ast.KindLink, r.renderLink)
 	reg.Register(ast.KindAutoLink, r.renderAutoLink)
 	reg.Register(ast.KindImage, r.renderImage)
-	reg.Register(kindBoardRef, r.renderBoardRef)
 }
 
 func (r *conversationLogRenderer) renderParagraph(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -179,29 +126,5 @@ func (r *conversationLogRenderer) renderImage(w util.BufWriter, source []byte, n
 	}
 	alt := extractPlainText(source, node)
 	_, _ = w.WriteString(html.EscapeString(alt))
-	return ast.WalkSkipChildren, nil
-}
-
-func (r *conversationLogRenderer) renderBoardRef(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
-	if !entering {
-		return ast.WalkContinue, nil
-	}
-	n := node.(*boardRefNode)
-	for p := n.Parent(); p != nil; p = p.Parent() {
-		if p.Kind() == ast.KindLink {
-			if _, ok := safePreviewHref(decodeLogDestination(p.(*ast.Link).Destination)); ok {
-				_, _ = w.WriteString(html.EscapeString(n.Label))
-				return ast.WalkSkipChildren, nil
-			}
-			break
-		}
-	}
-	_, _ = w.WriteString(`<span class="wbref" role="link" tabindex="0" data-wb-nav="`)
-	_, _ = w.WriteString(html.EscapeString(n.Target))
-	_, _ = w.WriteString(`" data-wb-topic="`)
-	_, _ = w.WriteString(html.EscapeString(n.TopicTarget))
-	_, _ = w.WriteString(`">`)
-	_, _ = w.WriteString(html.EscapeString(n.Label))
-	_, _ = w.WriteString(`</span>`)
 	return ast.WalkSkipChildren, nil
 }

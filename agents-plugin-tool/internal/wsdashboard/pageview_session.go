@@ -80,7 +80,9 @@ type messageActions struct {
 type ConvEntry struct {
 	wslive.RingEntry
 	// BoardTargets is render-only attribution from the current in-memory board.
-	BoardTargets map[string]string
+	BoardTargets  map[string]string
+	References    wswhiteboard.ReferenceLookup
+	SystemEntries map[string]wswhiteboard.Entry
 	// Key is the ring entry's file name, the element key the page keeps an
 	// expanded mail line open by.
 	Key string
@@ -340,10 +342,10 @@ func buildSessionView(in pageInputs) SessionView {
 		if !reg.Agent && (len(in.Ring) > 0 || len(v.ModelHistory) > 0) {
 			v.SavedConversation = true
 			contacts := resolvedContacts(in.Page.Contacts, reg.ReplyID)
-			v.Conversation = conversation(wslive.Lead{}, in.Ring, in.Page.MailBodies, contacts, in.Lookup, replyMarkdown(reg.Project, reg.ReplyID), reg)
+			v.Conversation = conversation(wslive.Lead{}, in.Ring, in.Page.MailBodies, contacts, in.Lookup, replyMarkdown(reg.Project, reg.ReplyID, in.Page.References), reg)
 			splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 			v.Conversation.Users = countUserEntries(v.Conversation.Entries)
-			attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets)
+			attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
 		}
 		return v
 	}
@@ -374,11 +376,11 @@ func buildSessionView(in pageInputs) SessionView {
 	}
 	contacts := resolvedContacts(in.Page.Contacts, reg.ReplyID)
 	v.Tree.Peers = peerGroup(contacts, reg.Project, lookup, in.Now)
-	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, replyMarkdown(reg.Project, reg.ReplyID), reg)
+	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, replyMarkdown(reg.Project, reg.ReplyID, in.Page.References), reg)
 	splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
 	v.Conversation.Held = heldViews(in.Held, in.AttachDir, reg.ReplyID)
-	attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets)
+	attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
 	v.Conversation.Sent = sentMarks(in.Drained, in.Held, in.Page.Reasked, settledTurnStart(in.Ring))
 	v.Tree.Subagents, v.Tree.CompactAgents = subagentProjection(reg.ReplyID, in.Snapshot.Agents, lookup, in.Now)
 	selfBranch := ""
