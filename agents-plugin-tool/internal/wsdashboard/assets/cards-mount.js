@@ -166,7 +166,8 @@
       var clearTop = scRectTop + padTop + railInsetPx(bcol, sc, head);
       top = Math.max(0, Math.round(sc.scrollTop + (cardTop - clearTop)));
     }
-    if (sc.scrollTo) sc.scrollTo({ top: top, behavior: behavior });
+    if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: behavior, knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
+    else if (sc.scrollTo) sc.scrollTo({ top: top, behavior: behavior });
     else sc.scrollTop = top;
     return true;
   }

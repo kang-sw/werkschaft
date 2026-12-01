@@ -159,7 +159,7 @@ for (const pending of [false, true]) test('a host-rendered #p link click reaches
   vm.runInContext(func(dashboard, 'boardLinkClick') + 'window.wbBoardJump = boardJump;', context);
   // form.js binds the board's in-page links; its listener runs first (on the anchor).
   const listeners = [];
-  const anchor = { getAttribute: k => (k === 'href' ? '#p33' : null), addEventListener: (t, fn) => listeners.push(fn) };
+  const anchor = { hasAttribute: () => false, getAttribute: k => (k === 'href' ? '#p33' : null), addEventListener: (t, fn) => listeners.push(fn) };
   anchor.closest = sel => (sel === 'a[href]' ? anchor : null);
   const inBoard = context.inBoard;
   context.inBoard = n => n === anchor || inBoard(n);

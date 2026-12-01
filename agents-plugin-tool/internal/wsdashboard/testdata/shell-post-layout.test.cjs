@@ -106,6 +106,7 @@ for (const mode of ['absent', false, true]) {
     function mountFramesPaced() {}
     function pauseDocFrames() {}
     function tickTimes() {}
+    function companionRelayGate(on) { if (on) startCompanionRelay(); }
     function startCompanionRelay() { relayStarts++; return { dispose: function () {} }; }
     function shPost(kind, m) { posts.push([kind, m]); }
   ` + init + '\nshFrameInit(); flush();', ctx);

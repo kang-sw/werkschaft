@@ -203,19 +203,19 @@ func TestViewKitJumpFollowUnderNode(t *testing.T) {
 	runViewKit(t, `
 var reduced=false, animate=false, jumps=[], stopped=0;
 win.matchMedia=function(){return {matches:reduced};};
-El.prototype.scrollIntoView=function(opt){
-  jumps.push([this.name,opt.block,opt.behavior]); if(animate && opt.behavior==='smooth')return;
-  var s=this.sc, offset=opt.block==='center'?(s.clientHeight-this.height)/2:0;
-  s.scrollTop=Math.max(0,Math.min(s.scrollHeight-s.clientHeight,this.getBoundingClientRect().top-(s===html?0:s.top)+s.scrollTop-offset));
+El.prototype.scrollIntoView=function(){throw new Error('navigation must target only its resolved scroller');};
+El.prototype.scrollTo=function(opt){
+  if ('left' in opt) { stopped++; this.scrollTop=opt.top; return; }
+  jumps.push([this.name,opt.top,opt.behavior]); if(animate && opt.behavior==='smooth')return;
+  this.scrollTop=Math.max(0,Math.min(this.scrollHeight-this.clientHeight,opt.top));
 };
-El.prototype.scrollTo=function(opt){stopped++; this.scrollTop=opt.top;};
 var k=viewKit(win), a=topic(board,'a',bcol,1000), b=topic(board,'b',bcol,2200);
 var h=k.jump(a,{behavior:'smooth'}), nHooks=(winOn.keydown||[]).length;
-check('initial navigation',jumps,[['a','center','smooth']]);
+check('initial navigation',jumps,[['bcol',770,'smooth']]);
 check('inspection remains available during jump',typeof k.keep(b,{capture:false}).visible,'function');
 check('ordinary capture cannot replace jump',k.keep(b)===h,true); h.end();
 advance(80); a.y+=200; ros[ros.length-1].fire();
-check('late layout corrected instantly',[bcol.scrollTop,jumps[jumps.length-1]],[970,['a','center','instant']]);
+check('late layout corrected instantly',[bcol.scrollTop,jumps[jumps.length-1]],[970,['bcol',970,'instant']]);
 advance(149); check('no settlement before150ms',!!k.keeping(bcol),true); advance(100);
 check('settled jump cleans async work',[k.keeping(bcol),timers.length,bcol.style.overflowAnchor],[null,0,'none']);
 // No stale pre-jump restoration after settle.

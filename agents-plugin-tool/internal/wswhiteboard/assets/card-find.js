@@ -357,9 +357,16 @@
       hitMarks(cur.el).forEach(function (h) { h.classList.add("wb-find-cur"); });
       if (scroll) {
         if (window.WsCards && window.WsCards.activate) window.WsCards.activate(cur.el);
-        var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(cur.el);
-        if (card) anchor.select(card, { smooth: false });
-        if (cur.el !== card && cur.el.scrollIntoView) cur.el.scrollIntoView({ block: "center", behavior: "auto" });
+        var sc = findScroller(cur.el), owner = window.WsBoardScroll;
+        var anchor = window.WsBoardAnchor;
+        if (owner && owner.owns(sc) && anchor && anchor.owner && anchor.select) {
+          var card = anchor.owner(cur.el);
+          if (card && card.hasAttribute("data-wb-offwindow")) anchor.select(card, { smooth: false });
+        }
+        var r = cur.el.getBoundingClientRect(), sr = sc === doc.scrollingElement || sc === doc.documentElement ? {top:0} : sc.getBoundingClientRect();
+        var dest = sc.scrollTop + r.top + r.height / 2 - (sr.top + sc.clientHeight / 2);
+        if (owner && owner.owns(sc)) owner.jump(dest, { knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
+        else sc.scrollTop = dest;
       }
     } else if (cur.kind === "frame") {
       postToFrame(cur.frame, { wbDoc: "find-focus", seq: state.seq, index: cur.local, scroll: !!scroll });
@@ -368,22 +375,23 @@
   function scrollFrameMatch(frame, top, height) {
     if (!frame || frame.isConnected === false) return;
     if (window.WsCards && window.WsCards.activate) window.WsCards.activate(frame);
-    var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(frame);
-    if (card) anchor.select(card, { smooth: false });
-    var fr = frame.getBoundingClientRect();
-    var targetY = fr.top + top + (height || 0) / 2;
-    // Scroll the closest scrollable ancestor of the frame so the match centers.
-    var s = frame.parentElement;
-    while (s && s !== doc.body && s !== doc.documentElement) {
-      if (s.scrollHeight > s.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(s).overflowY)) {
-        var sr = s.getBoundingClientRect();
-        s.scrollTop += targetY - (sr.top + sr.height / 2);
-        return;
-      }
-      s = s.parentElement;
+    var s = findScroller(frame), owner = window.WsBoardScroll, anchor = window.WsBoardAnchor;
+    if (owner && owner.owns(s) && anchor && anchor.owner && anchor.select) {
+      var card = anchor.owner(frame);
+      if (card && card.hasAttribute("data-wb-offwindow")) anchor.select(card, { smooth: false });
     }
-    if (window.scrollBy) window.scrollBy(0, targetY - window.innerHeight / 2);
+    var fr = frame.getBoundingClientRect(), sr = s === doc.scrollingElement || s === doc.documentElement ? {top:0} : s.getBoundingClientRect();
+    var dest = s.scrollTop + fr.top + top + (height || 0) / 2 - (sr.top + s.clientHeight / 2);
+    if (owner && owner.owns(s)) owner.jump(dest, { knownTop: s.scrollTop, max: s.scrollHeight - s.clientHeight });
+    else s.scrollTop = dest;
   }
+  function findScroller(node) {
+    for (var s = node.parentElement; s && s !== doc.body && s !== doc.documentElement; s = s.parentElement) {
+      if (s.wbScrollOwner || (/auto|scroll/.test(getComputedStyle(s).overflowY) && s.scrollHeight > s.clientHeight + 2)) return s;
+    }
+    return doc.scrollingElement || doc.documentElement;
+  }
+
   function runSearch(query, resetPos) {
     if (!state.card) return;
     state.query = query;
