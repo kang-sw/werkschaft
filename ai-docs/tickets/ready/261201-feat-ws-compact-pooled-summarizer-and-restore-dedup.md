@@ -267,6 +267,34 @@ malformed tool previews and tool-fold filtering. Record byte/token reduction and
 zero incremental file-operation evidence. These are implementation expectations,
 not tests claimed run during ticket creation.
 
+### Result (8af4e1751) - 2026-12-01
+
+Landed in-memory recovery projection, tool-preview sanitization, consumed-exec
+summaries, empty-section omission, restore-specific inactive-child cap/statuses,
+and process-scoped evidence of installed Whiteboard guidance. Original-body
+SHA-256 in existing rendered metadata preserves identity across section budgets;
+raw ring/mail records and unread acknowledgement remain unchanged (T0).
+Custom/companion/failed-render/restart and knob transitions retain the card when
+installed guidance is unknown.
+
+Remote w5090 verification: `go test ./internal/wscompact ./internal/wsagent
+./internal/mcp ./internal/wslive -count=1` passed with six documented baseline
+roots excluded; all five unaffected CompactCutSpawnedWorkerSettlement subcases
+passed separately. Focused `go test -race` on wscompact/wsagent/mcp passed,
+including recovery, rendering, child-list and corrected empty-Todos fixtures.
+The unfiltered run exposed unchanged baseline failures: ExploreAgent/SpawnIdiom
+fixtures, harness-name allowlist, AgY timestamp precision and descendant_resume
+double-TurnEnd. Lead independently confirmed these and directed no unrelated
+fixes. Only descendant_resume is omitted from the settlement root.
+
+Repeated-mail fixture: 5923 -> 3155 bytes (46.7%); byte/4 token proxy 1481 -> 789,
+not tokenizer counts. Truncated recent/full-trigger fixtures preserve one/two
+distinct identical messages (14331 -> 10537 and 28547 -> 20959 bytes).
+Across 100 loaded-payload projections, baseline and added FileIOCounters were
+zero for every counted operation. New pure helpers contain no filesystem calls;
+existing state-provider/reread/rotation I/O is outside this delta. Windows
+scanner latency and syscall-tracer measurements were unavailable.
+
 ### Phase 2: Summarize through EphemeralPool at the rotation boundary
 
 Depends on Phase 1's landed result. Add one summary hook in
