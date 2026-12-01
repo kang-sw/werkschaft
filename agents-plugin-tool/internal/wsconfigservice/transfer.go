@@ -220,6 +220,13 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 			}
 		}
 	}
+	// Stored keys may contain arbitrary text. Preserve the diagnostic without
+	// exporting a key that the interchange token validator would reject.
+	for i := range bundle.Diagnostics {
+		if !transferToken(bundle.Diagnostics[i].Key) {
+			bundle.Diagnostics[i].Key = ""
+		}
+	}
 	slices.SortFunc(bundle.Records, func(a, b TransferRecord) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(bundle.Diagnostics, func(a, b TransferDiagnostic) int {
 		return strings.Compare(string(a.Scope)+a.Key+a.Code, string(b.Scope)+b.Key+b.Code)

@@ -236,8 +236,8 @@ func DecodeTransferBundle(data []byte) (TransferBundle, error) {
 			return fail()
 		}
 	}
-	// Upload diagnostics are untrusted annotations. The service regenerates
-	// them from validated records rather than displaying attacker text.
+	// Upload diagnostics are validated for bundle structure, then discarded.
+	// Preview derives record statuses from the records and destination config.
 	return bundle, nil
 }
 
