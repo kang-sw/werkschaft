@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>컴패니언 노트북 우측 미확인 메시지 아이콘 시안 (A / B / C)</title>
+  <style>
+    :root {
+      --wb-bg: #141518;
+      --wb-card: #1e2024;
+      --wb-muted: #2b2d32;
+      --wb-topic: #2a2d33;
+      --wb-on-topic: #e4e5e8;
+      --wb-fg: #e7e7e4;
+      --wb-muted-fg: #a2a6ad;
+      --wb-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+      --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      --wb-primary: #7aa2ff;
+      --wb-primary-fg: #0c1424;
+      --wb-ok: #6cc39a;
+      --wb-warn: #e0a36c;
+      --wb-fail: #f0797e;
+      --d-shell-bg: #111216;
+      --d-stage-bg: #16181d;
+      --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+      --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --rail-w: 280px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--wb-bg);
+      color: var(--wb-fg);
+      font-family: var(--wb-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mk-wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 16px 18px 22px;
+      display: grid;
+      gap: 12px;
+    }
+
+    /* Top control bar */
+    .mk-header {
+      background: var(--wb-card);
+      border-radius: 12px;
+      box-shadow: var(--wb-shadow);
+      padding: 12px 14px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .mk-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 14px;
+    }
+
+    .mk-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--wb-fg);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mk-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+      color: var(--wb-primary);
+    }
+
+    .mk-note {
+      margin: 0;
+      font-size: 12px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-note code {
+      font-family: var(--wb-mono);
+      font-size: 11px;
+      color: var(--wb-fg);
+      background: #16181c;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .mk-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+      padding-top: 2px;
+    }
+
+    .mk-ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mk-ctrl-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--wb-muted-fg);
+      white-space: nowrap;
+    }
+
+    .mk-seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: #16181c;
+    }
+
+    .mk-seg button {
+      border: 0;
+      background: transparent;
+      color: var(--wb-muted-fg);
+      font: 600 11.5px/1 var(--wb-sans);
+      font-variant-numeric: tabular-nums;
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background .12s ease, color .12s ease;
+    }
+
+    .mk-seg button:hover {
+      background: var(--wb-wash);
+      color: var(--wb-fg);
+    }
+
+    .mk-seg button[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+      color: var(--wb-primary);
+    }
+
+    .mk-seg button:focus-visible {
+      outline: 1.5px solid var(--wb-primary);
+      outline-offset: 1px;
+    }
+
+    .mk-action-btn {
+      border: 0;
+      background: var(--wb-muted);
+      color: var(--wb-fg);
+      font: 600 11.5px/1 var(--wb-sans);
+      padding: 6px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background .12s ease, transform .12s ease;
+    }
+
+    .mk-action-btn:hover {
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+      color: var(--wb-primary);
+    }
+
+    .mk-action-btn:active {
+      transform: scale(0.97);
+    }
+
+    .mk-action-btn[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card));
+      color: var(--wb-primary);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent);
+    }
+
+    .mk-feedback {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: var(--wb-ok);
+      background: color-mix(in srgb, var(--wb-ok) 12%, transparent);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      opacity: 0;
+      transform: translateY(2px);
+      transition: opacity .16s ease, transform .16s ease;
+      pointer-events: none;
+    }
+
+    .mk-feedback.is-show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* 3-up 1:1 comparison grid */
+    .mk-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(292px, 1fr));
+      gap: 12px;
+      align-items: start;
+    }
+
+    @media (max-width: 940px) {
+      .mk-grid {
+        grid-template-columns: repeat(auto-fit, minmax(296px, 1fr));
+      }
+    }
+
+    .mk-card {
+      background: var(--wb-card);
+      border-radius: 12px;
+      box-shadow: var(--wb-shadow);
+      padding: 12px;
+      display: grid;
+      gap: 10px;
+      transition: box-shadow .15s ease;
+    }
+
+    .mk-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mk-opt-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--wb-fg);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mk-opt-k {
+      display: inline-grid;
+      place-items: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+      color: var(--wb-primary);
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    .mk-opt-sub {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      font-weight: 600;
+    }
+
+    /* 1:1 Scale Viewport Frame (exact 280px rail + 26px bottom shell bar) */
+    .mk-scene-well {
+      background: var(--d-shell-bg);
+      border-radius: 10px;
+      padding: 8px 8px 0;
+      display: flex;
+      justify-content: center;
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px var(--stage-rim);
+    }
+
+    .mk-rail-crop {
+      width: var(--rail-w);
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .mk-rail-body {
+      position: relative;
+      height: 214px;
+      background: var(--wb-card);
+      border-radius: 10px 10px 0 0;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* Subtle rail rows peeking behind companion silhouette */
+    .mk-rail-bg {
+      position: absolute;
+      inset: 0;
+      padding: 6px 0 0;
+      pointer-events: none;
+    }
+
+    .mk-wsbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      height: 26px;
+      background: var(--wb-topic);
+      color: var(--wb-on-topic);
+      font-size: 12px;
+      font-weight: 700;
+      opacity: .72;
+    }
+
+    .mk-wsbar .pp {
+      font-family: var(--wb-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      opacity: .55;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mk-wsbar .ct {
+      margin-left: auto;
+      font-size: 10.5px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: rgb(127 127 127 / .28);
+    }
+
+    .mk-wthd {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px 2px 24px;
+      font-family: var(--wb-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--wb-fg);
+      opacity: .72;
+    }
+
+    .mk-rsessions {
+      margin: 2px 8px 0 30px;
+      border-left: 2px solid var(--wb-muted);
+      padding-left: 8px;
+      display: grid;
+      gap: 2px;
+    }
+
+    .mk-rs {
+      position: relative;
+      padding: 5px 6px 5px 8px;
+      border-radius: 6px;
+      display: grid;
+      gap: 2px;
+    }
+
+    .mk-rs.cur {
+      background: color-mix(in srgb, var(--wb-primary) 11%, transparent);
+    }
+
+    .mk-rs.cur::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 5px;
+      bottom: 5px;
+      width: 2.5px;
+      border-radius: 999px;
+      background: var(--wb-primary);
+    }
+
+    .mk-rs-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .mk-hb-wrap {
+      position: relative;
+      display: inline-flex;
+      flex: none;
+    }
+
+    .mk-hb {
+      display: inline-grid;
+      place-items: center;
+      width: 24px;
+      height: 17px;
+      border-radius: 5px;
+      background: #2e599e;
+      color: #dce9ff;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .mk-hb.cx {
+      background: #2c4a3f;
+      color: #c7f0dc;
+    }
+
+    .mk-qdot {
+      position: absolute;
+      top: -3px;
+      left: -3px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--wb-warn);
+      box-shadow: 0 0 0 1.5px var(--wb-card);
+    }
+
+    .mk-rid {
+      font-weight: 600;
+      color: var(--wb-fg);
+      opacity: .75;
+      white-space: nowrap;
+    }
+
+    .mk-when {
+      margin-left: auto;
+      font-size: 10.5px;
+      color: var(--wb-muted-fg);
+      opacity: .65;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mk-rs-sub {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      opacity: .55;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Card-toned fade behind companion */
+    .mk-rail-fade {
+      position: absolute;
+      inset: 60px 0 0;
+      background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--wb-card) 68%, transparent) 55%, var(--wb-card) 100%);
+      pointer-events: none;
+    }
+
+    /* Companion 3D stage area (bottom of rail) */
+    .mk-companion-slot {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .mk-companion-svg {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 280px;
+      height: 214px;
+      display: block;
+      filter: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
+    }
+
+    /* Laptop hit zone overlay (matches projected laptop box) */
+    .mk-laptop-hit {
+      position: absolute;
+      left: 65px;
+      bottom: 4px;
+      width: 150px;
+      height: 102px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      cursor: pointer;
+      pointer-events: auto;
+      transition: background .15s ease;
+    }
+
+    .mk-laptop-hit:hover {
+      background: color-mix(in srgb, var(--wb-fg) 4%, transparent);
+    }
+
+    .mk-laptop-hit:focus-visible {
+      outline: 2px solid var(--wb-primary);
+      outline-offset: 2px;
+    }
+
+    /* Subtle hover-only corner gear (left) & resize grip (right) from live CSS */
+    .mk-corner-gear {
+      position: absolute;
+      left: 4px;
+      bottom: 4px;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--wb-muted-fg);
+      opacity: 0.28;
+      pointer-events: none;
+    }
+
+    .mk-corner-gear svg { width: 13px; height: 13px; }
+
+    .mk-resize-grip {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      opacity: 0.24;
+      color: var(--wb-muted-fg);
+      background: linear-gradient(135deg, transparent 48%, currentColor 49%, currentColor 55%, transparent 56%, transparent 68%, currentColor 69%, currentColor 75%, transparent 76%);
+      pointer-events: none;
+    }
+
+    /* ============================================================
+       THE 3 UNREAD POPUP ICON VARIANTS (placed RIGHT of the laptop)
+       Laptop spans x: 65px..215px -> Icon anchors around left: 221px
+       ============================================================ */
+    .mk-unread-slot {
+      position: absolute;
+      left: 222px;
+      bottom: 48px;
+      z-index: 6;
+      pointer-events: auto;
+    }
+
+    .mk-unread-slot[hidden] {
+      display: none;
+    }
+
+    .mk-unread-btn {
+      position: relative;
+      border: 0;
+      padding: 0;
+      font-family: var(--wb-sans);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform .16s cubic-bezier(.22, 1, .36, 1), background .15s ease, box-shadow .15s ease, color .15s ease;
+    }
+
+    .mk-unread-btn:focus-visible {
+      outline: 2px solid var(--wb-primary);
+      outline-offset: 2px;
+    }
+
+    .mk-unread-btn:active {
+      transform: translateY(0) scale(0.95) !important;
+    }
+
+    .mk-unread-num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Tooltip matching .ws-companion-fab-tip / .ws-companion-character[data-tip] */
+    .mk-tip {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 7px);
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow-hi);
+      font: 600 11px/1.45 var(--wb-sans);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      opacity: 0;
+      transform: translateY(3px);
+      pointer-events: none;
+      transition: opacity .13s ease, transform .13s ease;
+      z-index: 20;
+    }
+
+    .mk-tip kbd {
+      font-family: var(--wb-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--wb-muted-fg);
+      background: #16181c;
+      padding: 0 4px;
+      border-radius: 4px;
+      margin-left: 3px;
+    }
+
+    .mk-unread-btn:hover .mk-tip,
+    .mk-unread-btn:focus-visible .mk-tip,
+    .is-hover-preview .mk-unread-btn .mk-tip {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* --- Option A: Tonal Bubble Pill --- */
+    .mk-opt-a {
+      height: 26px;
+      padding: 0 8px 0 7px;
+      gap: 4px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-primary) 16%, #24272f);
+      color: var(--wb-fg);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 30%, transparent), var(--wb-shadow-hi);
+    }
+
+    .mk-opt-a svg {
+      width: 13.5px;
+      height: 13.5px;
+      color: var(--wb-primary);
+      flex: none;
+    }
+
+    .mk-opt-a .mk-unread-num {
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--wb-fg);
+    }
+
+    .mk-opt-a:hover,
+    .is-hover-preview .mk-opt-a {
+      transform: translateY(-2px);
+      background: color-mix(in srgb, var(--wb-primary) 24%, #272b35);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 48%, transparent), 0 4px 12px rgb(0 0 0 / .48);
+    }
+
+    /* --- Option B: Compact Circular Floating Icon --- */
+    .mk-opt-b-slot {
+      left: 226px;
+      bottom: 50px;
+    }
+
+    .mk-opt-b {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: color-mix(in srgb, var(--wb-primary) 10%, #262930);
+      color: var(--wb-fg);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 12%, transparent), var(--wb-shadow-hi);
+    }
+
+    .mk-opt-b svg {
+      width: 14px;
+      height: 14px;
+      color: var(--wb-primary);
+    }
+
+    .mk-opt-b-badge {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--wb-primary);
+      color: var(--wb-primary-fg);
+      font-size: 9.5px;
+      font-weight: 800;
+      line-height: 15px;
+      text-align: center;
+      box-shadow: 0 0 0 2px var(--wb-card);
+    }
+
+    .mk-opt-b:hover,
+    .is-hover-preview .mk-opt-b {
+      transform: translateY(-2px) scale(1.04);
+      background: color-mix(in srgb, var(--wb-primary) 20%, #2a2e38);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 42%, transparent), 0 4px 12px rgb(0 0 0 / .48);
+    }
+
+    /* --- Option C: Tail Speech-Bubble Pop --- */
+    .mk-opt-c-slot {
+      left: 224px;
+      bottom: 50px;
+    }
+
+    .mk-opt-c {
+      height: 26px;
+      padding: 0 8px 0 7px;
+      gap: 4px;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--wb-primary) 18%, #252832);
+      color: var(--wb-fg);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 32%, transparent), var(--wb-shadow-hi);
+    }
+
+    /* Left-pointing seamless tail toward the laptop */
+    .mk-opt-c-tail {
+      position: absolute;
+      left: -5px;
+      bottom: 6px;
+      width: 7px;
+      height: 9px;
+      pointer-events: none;
+    }
+
+    .mk-opt-c svg.mk-ic-msg {
+      width: 13px;
+      height: 13px;
+      color: var(--wb-primary);
+      flex: none;
+    }
+
+    .mk-opt-c .mk-unread-num {
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--wb-fg);
+    }
+
+    .mk-opt-c:hover,
+    .is-hover-preview .mk-opt-c {
+      transform: translate(1px, -2px);
+      background: color-mix(in srgb, var(--wb-primary) 26%, #282c38);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 50%, transparent), 0 4px 14px rgb(0 0 0 / .5);
+    }
+
+    /* Arrival pulse animation (Option C subtle pop + all-card flash on trigger) */
+    @keyframes mk-pop-arrive {
+      0% { transform: scale(0.84) translateY(3px); }
+      45% { transform: scale(1.08) translateY(-2px); }
+      100% { transform: scale(1) translateY(0); }
+    }
+
+    @keyframes mk-ring-ping {
+      0% { opacity: 0.65; transform: scale(0.95); }
+      100% { opacity: 0; transform: scale(1.45); }
+    }
+
+    .mk-unread-btn.is-arriving {
+      animation: mk-pop-arrive .38s cubic-bezier(.22, 1, .36, 1);
+    }
+
+    .mk-opt-c::after {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: 10px;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .mk-opt-c.is-arriving::after,
+    .mk-opt-c.is-pulsing::after {
+      animation: mk-ring-ping 1.5s cubic-bezier(.16, 1, .3, 1) 2;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .mk-unread-btn.is-arriving,
+      .mk-opt-c.is-arriving::after,
+      .mk-opt-c.is-pulsing::after {
+        animation: none !important;
+      }
+    }
+
+    /* Exact 26px shell-bottom bar matching live screenshot */
+    .mk-shell-bottom {
+      height: 26px;
+      background: var(--d-shell-bg);
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 0 6px;
+      color: var(--wb-muted-fg);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .mk-bot-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 5px;
+      flex: none;
+    }
+
+    .mk-bot-btn svg {
+      width: 12px;
+      height: 12px;
+      flex: none;
+      opacity: .85;
+    }
+
+    .mk-memo-cnt {
+      display: inline-grid;
+      place-items: center;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #474336;
+      color: var(--wb-fg);
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Hidden state hint inside the 1:1 crop when count = 0 */
+    .mk-empty-pill {
+      position: absolute;
+      right: 10px;
+      bottom: 52px;
+      font-size: 10px;
+      color: var(--wb-muted-fg);
+      background: color-mix(in srgb, var(--wb-muted) 65%, transparent);
+      padding: 2px 7px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .15s ease;
+    }
+
+    .mk-empty-pill.is-visible {
+      opacity: .85;
+    }
+
+    /* Concise 3-second comparison points below each 1:1 preview */
+    .mk-points {
+      margin: 0;
+      padding: 0 0 0 16px;
+      display: grid;
+      gap: 3px;
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-points b {
+      color: var(--wb-fg);
+      font-weight: 600;
+    }
+
+    /* Compact footer migration note */
+    .mk-footer-note {
+      background: var(--wb-card);
+      border-radius: 10px;
+      padding: 9px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-before-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #16181c;
+      padding: 3px 8px;
+      border-radius: 6px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-old-badge {
+      display: inline-grid;
+      place-items: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #c0262d;
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 800;
+    }
+  </style>
+</head>
+<body>
+  <!-- Reusable inline SVG icons -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="ic-bubble" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+    </symbol>
+    <symbol id="ic-bubble-dots" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+      <circle cx="9.5" cy="11.5" r="1" fill="currentColor" stroke="none"/>
+      <circle cx="12.5" cy="11.5" r="1" fill="currentColor" stroke="none"/>
+      <circle cx="15.5" cy="11.5" r="1" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="ic-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>
+    </symbol>
+    <symbol id="ic-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+      <path d="M14 3v5h5"/>
+    </symbol>
+    <symbol id="ic-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+    </symbol>
+    <symbol id="ic-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/>
+      <path d="M6 7v10M18 10c0 4-6 3-11.5 7"/>
+    </symbol>
+    <symbol id="ic-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+    </symbol>
+  </svg>
+
+  <div class="mk-wrap" id="mkRoot">
+    <!-- Top bar: 1-click toggles -->
+    <header class="mk-header">
+      <div class="mk-title-row">
+        <h1 class="mk-title">
+          <span class="mk-tag">1:1 SCALE · 3 VARIANTS</span>
+          <span>컴패니언 노트북 우측 · 미확인 메시지 팝업 아이콘</span>
+        </h1>
+        <p class="mk-note">일반(비도구) 컴패니언 메시지가 미확인일 때만 3D 노트북 우측에 표시 · 클릭 시 메신저 열림 (<code>Shift+Space</code>)</p>
+      </div>
+
+      <div class="mk-controls">
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-lbl">미확인 수</span>
+          <div class="mk-seg" role="group" aria-label="미확인 메시지 수 선택" id="countSelector">
+            <button type="button" data-count="0" aria-pressed="false">0 (숨김)</button>
+            <button type="button" data-count="1" aria-pressed="false">1</button>
+            <button type="button" data-count="3" aria-pressed="true">3</button>
+            <button type="button" data-count="12" aria-pressed="false">12 (9+)</button>
+          </div>
+        </div>
+
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-lbl">상태 미리보기</span>
+          <button type="button" class="mk-action-btn" id="hoverToggle" aria-pressed="false">호버·툴팁 고정</button>
+          <button type="button" class="mk-action-btn" id="arriveBtn">새 메시지 도착</button>
+        </div>
+
+        <span class="mk-feedback" id="clickFeedback" role="status" aria-live="polite"></span>
+      </div>
+    </header>
+
+    <!-- Side-by-side 1:1 comparison -->
+    <main class="mk-grid">
+      <!-- Option A -->
+      <article class="mk-card" data-option="A">
+        <div class="mk-card-head">
+          <h2 class="mk-opt-title"><span class="mk-opt-k">A</span><span>톤 알약형 말풍선</span></h2>
+          <span class="mk-opt-sub">Tonal Bubble Pill</span>
+        </div>
+        <div class="mk-scene-well">
+          <div class="mk-rail-crop">
+            <div class="mk-rail-body" data-scene="A">
+              <!-- Shared rail backdrop injected/cloned cleanly by template or markup -->
+              <div class="mk-rail-bg">
+                <div class="mk-wsbar"><svg width="13" height="13"><use href="#ic-folder"/></svg><span>devenv</span><span class="pp">D:\Workspace\Repos</span><span class="ct">4</span></div>
+                <div class="mk-wthd"><svg width="11" height="11"><use href="#ic-branch"/></svg><span>develop</span></div>
+                <div class="mk-rsessions">
+                  <div class="mk-rs cur">
+                    <div class="mk-rs-top">
+                      <span class="mk-hb-wrap"><span class="mk-hb">Ag</span><span class="mk-qdot"></span></span>
+                      <span class="mk-rid">컴패니언 UI 개선</span>
+                      <span class="mk-when">2분</span>
+                    </div>
+                    <div class="mk-rs-sub">노트북 우측 팝업 아이콘 검토</div>
+                  </div>
+                  <div class="mk-rs">
+                    <div class="mk-rs-top">
+                      <span class="mk-hb-wrap"><span class="mk-hb cx">Cx</span></span>
+                      <span class="mk-rid">시안 정리</span>
+                      <span class="mk-when">14분</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mk-rail-fade"></div>
+              </div>
+
+              <div class="mk-companion-slot">
+                <svg class="mk-companion-svg" viewBox="0 0 280 214" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="jacketA" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#22252e"/>
+                      <stop offset="100%" stop-color="#171920"/>
+                    </linearGradient>
+                    <linearGradient id="lidA" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#2c2f36"/>
+                      <stop offset="65%" stop-color="#22252b"/>
+                      <stop offset="100%" stop-color="#1a1c21"/>
+                    </linearGradient>
+                  </defs>
+                  <!-- Companion shoulders & hoodie silhouette behind laptop -->
+                  <path d="M46 214 C46 154, 62 110, 96 92 L106 84 C118 92, 162 92, 174 84 L184 92 C218 110, 234 154, 234 214 Z" fill="url(#jacketA)"/>
+                  <!-- Collar & subtle chest rim -->
+                  <path d="M98 92 Q140 112 182 92" fill="none" stroke="#303542" stroke-width="1.5" opacity=".7"/>
+                  <!-- Forearms flanking laptop -->
+                  <path d="M36 214 C34 182, 48 164, 66 168 L66 214 Z" fill="#1b1e25"/>
+                  <path d="M244 214 C246 182, 232 164, 214 168 L214 214 Z" fill="#1b1e25"/>
+                  <!-- Dark matte laptop lid -->
+                  <rect x="65" y="108" width="150" height="102" rx="6" fill="url(#lidA)"/>
+                  <rect x="65.5" y="108.5" width="149" height="101" rx="5.5" fill="none" stroke="rgb(255 255 255 / .11)" stroke-width="1"/>
+                  <line x1="72" y1="206" x2="208" y2="206" stroke="rgb(0 0 0 / .45)" stroke-width="2"/>
+                  <!-- Subtle hexagon emblem (top center) -->
+                  <g transform="translate(140 124)" stroke="rgb(255 255 255 / .24)" stroke-width="1.2" fill="none">
+                    <polygon points="0,-7 6,-3.5 6,3.5 0,7 -6,3.5 -6,-3.5"/>
+                    <line x1="0" y1="-7" x2="0" y2="7"/>
+                    <line x1="-6" y1="-3.5" x2="6" y2="3.5"/>
+                    <line x1="6" y1="-3.5" x2="-6" y2="3.5"/>
+                  </g>
+                  <!-- Tilted sticker (lower-left of lid) -->
+                  <g transform="translate(111 146) rotate(-11)">
+                    <rect x="-15" y="-15" width="30" height="30" rx="7" fill="#1e2433" stroke="#aeb4c0" stroke-width="1.8"/>
+                    <circle cx="0" cy="-6" r="2.2" fill="#d6533c"/>
+                    <polygon points="0,-3 6,1 4,7 -4,7 -6,1" fill="#d3962c"/>
+                    <circle cx="-5.5" cy="5.5" r="2.5" fill="none" stroke="#d5d9e2" stroke-width="1.3"/>
+                    <circle cx="5.5" cy="5.5" r="2.5" fill="none" stroke="#d5d9e2" stroke-width="1.3"/>
+                  </g>
+                </svg>
+
+                <button type="button" class="mk-laptop-hit" data-open-from="Option A · 노트북" title="컴패니언 메신저 열기" aria-label="컴패니언 메신저 열기"></button>
+                <div class="mk-corner-gear" aria-hidden="true"><svg><use href="#ic-gear"/></svg></div>
+                <div class="mk-resize-grip" aria-hidden="true"></div>
+
+                <!-- Variant A Trigger -->
+                <div class="mk-unread-slot" data-unread-slot>
+                  <button type="button" class="mk-unread-btn mk-opt-a" data-open-from="Option A · 톤 알약형 말풍선" aria-label="안 읽은 컴패니언 메시지 3건 (메신저 열기)">
+                    <svg><use href="#ic-bubble"/></svg>
+                    <span class="mk-unread-num" data-unread-text>3</span>
+                    <span class="mk-tip" data-unread-tip>안 읽은 컴패니언 메시지 3건<kbd>Shift+Space</kbd></span>
+                  </button>
+                </div>
+                <span class="mk-empty-pill" data-empty-hint>미확인 0건 · 숨김</span>
+              </div>
+            </div>
+            <div class="mk-shell-bottom" aria-hidden="true">
+              <span class="mk-bot-btn"><svg><use href="#ic-home"/></svg><span>홈</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-note"/></svg><span>메모</span><span class="mk-memo-cnt">2</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-gear"/></svg><span>Werkschaft 설정</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-gear"/></svg><span>UI 설정</span></span>
+            </div>
+          </div>
+        </div>
+        <ul class="mk-points">
+          <li><b>대시보드 톤 일체감:</b> <code>.sbadge</code>·필(pill) 규격과 동일한 테두리 없는 톤 알약</li>
+          <li><b>즉시 가독성:</b> 아이콘과 숫자(<code>1</code>·<code>3</code>·<code>9+</code>)가 한눈에 읽힘</li>
+          <li><b>균형감:</b> 우측 여백(~59px) 안에 안정적으로 안착해 크롬과 충돌 없음</li>
+        </ul>
+      </article>
+
+      <!-- Option B -->
+      <article class="mk-card" data-option="B">
+        <div class="mk-card-head">
+          <h2 class="mk-opt-title"><span class="mk-opt-k">B</span><span>미니 원형 플로팅 말풍선</span></h2>
+          <span class="mk-opt-sub">Compact Circular</span>
+        </div>
+        <div class="mk-scene-well">
+          <div class="mk-rail-crop">
+            <div class="mk-rail-body" data-scene="B">
+              <div class="mk-rail-bg">
+                <div class="mk-wsbar"><svg width="13" height="13"><use href="#ic-folder"/></svg><span>devenv</span><span class="pp">D:\Workspace\Repos</span><span class="ct">4</span></div>
+                <div class="mk-wthd"><svg width="11" height="11"><use href="#ic-branch"/></svg><span>develop</span></div>
+                <div class="mk-rsessions">
+                  <div class="mk-rs cur">
+                    <div class="mk-rs-top">
+                      <span class="mk-hb-wrap"><span class="mk-hb">Ag</span><span class="mk-qdot"></span></span>
+                      <span class="mk-rid">컴패니언 UI 개선</span>
+                      <span class="mk-when">2분</span>
+                    </div>
+                    <div class="mk-rs-sub">노트북 우측 팝업 아이콘 검토</div>
+                  </div>
+                  <div class="mk-rs">
+                    <div class="mk-rs-top">
+                      <span class="mk-hb-wrap"><span class="mk-hb cx">Cx</span></span>
+                      <span class="mk-rid">시안 정리</span>
+                      <span class="mk-when">14분</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mk-rail-fade"></div>
+              </div>
+
+              <div class="mk-companion-slot">
+                <svg class="mk-companion-svg" viewBox="0 0 280 214" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="jacketB" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#22252e"/>
+                      <stop offset="100%" stop-color="#171920"/>
+                    </linearGradient>
+                    <linearGradient id="lidB" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#2c2f36"/>
+                      <stop offset="65%" stop-color="#22252b"/>
+                      <stop offset="100%" stop-color="#1a1c21"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M46 214 C46 154, 62 110, 96 92 L106 84 C118 92, 162 92, 174 84 L184 92 C218 110, 234 154, 234 214 Z" fill="url(#jacketB)"/>
+                  <path d="M98 92 Q140 112 182 92" fill="none" stroke="#303542" stroke-width="1.5" opacity=".7"/>
+                  <path d="M36 214 C34 182, 48 164, 66 168 L66 214 Z" fill="#1b1e25"/>
+                  <path d="M244 214 C246 182, 232 164, 214 168 L214 214 Z" fill="#1b1e25"/>
+                  <rect x="65" y="108" width="150" height="102" rx="6" fill="url(#lidB)"/>
+                  <rect x="65.5" y="108.5" width="149" height="101" rx="5.5" fill="none" stroke="rgb(255 255 255 / .11)" stroke-width="1"/>
+                  <line x1="72" y1="206" x2="208" y2="206" stroke="rgb(0 0 0 / .45)" stroke-width="2"/>
+                  <g transform="translate(140 124)" stroke="rgb(255 255 255 / .24)" stroke-width="1.2" fill="none">
+                    <polygon points="0,-7 6,-3.5 6,3.5 0,7 -6,3.5 -6,-3.5"/>
+                    <line x1="0" y1="-7" x2="0" y2="7"/>
+                    <line x1="-6" y1="-3.5" x2="6" y2="3.5"/>
+                    <line x1="6" y1="-3.5" x2="-6" y2="3.5"/>
+                  </g>
+                  <g transform="translate(111 146) rotate(-11)">
+                    <rect x="-15" y="-15" width="30" height="30" rx="7" fill="#1e2433" stroke="#aeb4c0" stroke-width="1.8"/>
+                    <circle cx="0" cy="-6" r="2.2" fill="#d6533c"/>
+                    <polygon points="0,-3 6,1 4,7 -4,7 -6,1" fill="#d3962c"/>
+                    <circle cx="-5.5" cy="5.5" r="2.5" fill="none" stroke="#d5d9e2" stroke-width="1.3"/>
+                    <circle cx="5.5" cy="5.5" r="2.5" fill="none" stroke="#d5d9e2" stroke-width="1.3"/>
+                  </g>
+                </svg>
+
+                <button type="button" class="mk-laptop-hit" data-open-from="Option B · 노트북" title="컴패니언 메신저 열기" aria-label="컴패니언 메신저 열기"></button>
+                <div class="mk-corner-gear" aria-hidden="true"><svg><use href="#ic-gear"/></svg></div>
+                <div class="mk-resize-grip" aria-hidden="true"></div>
+
+                <!-- Variant B Trigger -->
+                <div class="mk-unread-slot mk-opt-b-slot" data-unread-slot>
+                  <button type="button" class="mk-unread-btn mk-opt-b" data-open-from="Option B · 미니 원형 플로팅" aria-label="안 읽은 컴패니언 메시지 3건 (메신저 열기)">
+                    <svg><use href="#ic-bubble"/></svg>
+                    <span class="mk-opt-b-badge mk-unread-num" data-unread-text>3</span>
+                    <span class="mk-tip" data-unread-tip>안 읽은 컴패니언 메시지 3건<kbd>Shift+Space</kbd></span>
+                  </button>
+                </div>
+                <span class="mk-empty-pill" data-empty-hint>미확인 0건 · 숨김</span>
+              </div>
+            </div>
+            <div class="mk-shell-bottom" aria-hidden="true">
+              <span class="mk-bot-btn"><svg><use href="#ic-home"/></svg><span>홈</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-note"/></svg><span>메모</span><span class="mk-memo-cnt">2</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-gear"/></svg><span>Werkschaft 설정</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-gear"/></svg><span>UI 설정</span></span>
+            </div>
+          </div>
+        </div>
+        <ul class="mk-points">
+          <li><b>최소 점유(28px):</b> 3D 캐릭터·어깨선을 가장 덜 가리는 초미니 플로팅 버튼</li>
+          <li><b>미확인 앵커 명확:</b> 우상단 프라이머리 카운트 배지로 상태만 또렷이 전달</li>
+          <li><b>레일 폭 적응형:</b> 사용자가 레일을 <code>220px</code>까지 좁혀도 여유 공간 확보</li>
+        </ul>
+      </article>
+
+      <!-- Option C -->
+      <article class="mk-card" data-option="C">
+        <div class="mk-card-head">
+          <h2 class="mk-opt-title"><span class="mk-opt-k">C</span><span>꼬리 말풍선 노티</span></h2>
+          <span class="mk-opt-sub">Tail Speech-Bubble</span>
+        </div>
+        <div class="mk-scene-well">
+          <div class="mk-rail-crop">
+            <div class="mk-rail-body" data-scene="C">
+              <div class="mk-rail-bg">
+                <div class="mk-wsbar"><svg width="13" height="13"><use href="#ic-folder"/></svg><span>devenv</span><span class="pp">D:\Workspace\Repos</span><span class="ct">4</span></div>
+                <div class="mk-wthd"><svg width="11" height="11"><use href="#ic-branch"/></svg><span>develop</span></div>
+                <div class="mk-rsessions">
+                  <div class="mk-rs cur">
+                    <div class="mk-rs-top">
+                      <span class="mk-hb-wrap"><span class="mk-hb">Ag</span><span class="mk-qdot"></span></span>
+                      <span class="mk-rid">컴패니언 UI 개선</span>
+                      <span class="mk-when">2분</span>
+                    </div>
+                    <div class="mk-rs-sub">노트북 우측 팝업 아이콘 검토</div>
+                  </div>
+                  <div class="mk-rs">
+                    <div class="mk-rs-top">
+                      <span class="mk-hb-wrap"><span class="mk-hb cx">Cx</span></span>
+                      <span class="mk-rid">시안 정리</span>
+                      <span class="mk-when">14분</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mk-rail-fade"></div>
+              </div>
+
+              <div class="mk-companion-slot">
+                <svg class="mk-companion-svg" viewBox="0 0 280 214" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="jacketC" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#22252e"/>
+                      <stop offset="100%" stop-color="#171920"/>
+                    </linearGradient>
+                    <linearGradient id="lidC" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#2c2f36"/>
+                      <stop offset="65%" stop-color="#22252b"/>
+                      <stop offset="100%" stop-color="#1a1c21"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M46 214 C46 154, 62 110, 96 92 L106 84 C118 92, 162 92, 174 84 L184 92 C218 110, 234 154, 234 214 Z" fill="url(#jacketC)"/>
+                  <path d="M98 92 Q140 112 182 92" fill="none" stroke="#303542" stroke-width="1.5" opacity=".7"/>
+                  <path d="M36 214 C34 182, 48 164, 66 168 L66 214 Z" fill="#1b1e25"/>
+                  <path d="M244 214 C246 182, 232 164, 214 168 L214 214 Z" fill="#1b1e25"/>
+                  <rect x="65" y="108" width="150" height="102" rx="6" fill="url(#lidC)"/>
+                  <rect x="65.5" y="108.5" width="149" height="101" rx="5.5" fill="none" stroke="rgb(255 255 255 / .11)" stroke-width="1"/>
+                  <line x1="72" y1="206" x2="208" y2="206" stroke="rgb(0 0 0 / .45)" stroke-width="2"/>
+                  <g transform="translate(140 124)" stroke="rgb(255 255 255 / .24)" stroke-width="1.2" fill="none">
+                    <polygon points="0,-7 6,-3.5 6,3.5 0,7 -6,3.5 -6,-3.5"/>
+                    <line x1="0" y1="-7" x2="0" y2="7"/>
+                    <line x1="-6" y1="-3.5" x2="6" y2="3.5"/>
+                    <line x1="6" y1="-3.5" x2="-6" y2="3.5"/>
+                  </g>
+                  <g transform="translate(111 146) rotate(-11)">
+                    <rect x="-15" y="-15" width="30" height="30" rx="7" fill="#1e2433" stroke="#aeb4c0" stroke-width="1.8"/>
+                    <circle cx="0" cy="-6" r="2.2" fill="#d6533c"/>
+                    <polygon points="0,-3 6,1 4,7 -4,7 -6,1" fill="#d3962c"/>
+                    <circle cx="-5.5" cy="5.5" r="2.5" fill="none" stroke="#d5d9e2" stroke-width="1.3"/>
+                    <circle cx="5.5" cy="5.5" r="2.5" fill="none" stroke="#d5d9e2" stroke-width="1.3"/>
+                  </g>
+                </svg>
+
+                <button type="button" class="mk-laptop-hit" data-open-from="Option C · 노트북" title="컴패니언 메신저 열기" aria-label="컴패니언 메신저 열기"></button>
+                <div class="mk-corner-gear" aria-hidden="true"><svg><use href="#ic-gear"/></svg></div>
+                <div class="mk-resize-grip" aria-hidden="true"></div>
+
+                <!-- Variant C Trigger -->
+                <div class="mk-unread-slot mk-opt-c-slot" data-unread-slot>
+                  <button type="button" class="mk-unread-btn mk-opt-c" data-open-from="Option C · 꼬리 말풍선 노티" aria-label="안 읽은 컴패니언 메시지 3건 (메신저 열기)">
+                    <svg class="mk-opt-c-tail" viewBox="0 0 7 9" aria-hidden="true">
+                      <path d="M7 0 L1.2 4.1 C0.4 4.7 0.6 5.8 1.6 6.1 L7 8.5 Z" fill="color-mix(in srgb, #7aa2ff 18%, #252832)"/>
+                    </svg>
+                    <svg class="mk-ic-msg"><use href="#ic-bubble-dots"/></svg>
+                    <span class="mk-unread-num" data-unread-text>3</span>
+                    <span class="mk-tip" data-unread-tip>안 읽은 컴패니언 메시지 3건<kbd>Shift+Space</kbd></span>
+                  </button>
+                </div>
+                <span class="mk-empty-pill" data-empty-hint>미확인 0건 · 숨김</span>
+              </div>
+            </div>
+            <div class="mk-shell-bottom" aria-hidden="true">
+              <span class="mk-bot-btn"><svg><use href="#ic-home"/></svg><span>홈</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-note"/></svg><span>메모</span><span class="mk-memo-cnt">2</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-gear"/></svg><span>Werkschaft 설정</span></span>
+              <span class="mk-bot-btn"><svg><use href="#ic-gear"/></svg><span>UI 설정</span></span>
+            </div>
+          </div>
+        </div>
+        <ul class="mk-points">
+          <li><b>직관적 맥락 연결:</b> 좌측 꼬리가 노트북을 가리켜 "컴패니언이 보낸 메시지" 즉시 인지</li>
+          <li><b>도착 펄스 지원:</b> 새 메시지 도착 시 부드러운 2회 링 펄스로 주목도 확보</li>
+          <li><b>클릭 유도성:</b> 말풍선 자체가 메신저 진입 버튼임을 별도 설명 없이 전달</li>
+        </ul>
+      </article>
+    </main>
+
+    <!-- Bottom context bar: Before -> After -->
+    <footer class="mk-footer-note">
+      <div class="mk-before-chip">
+        <span>기존(Before): 좌하단 톱니 옆 비클릭 배지</span>
+        <span class="mk-old-badge" aria-hidden="true">3</span>
+        <span>→ 노트북 우측 클릭 가능 아이콘으로 이전</span>
+      </div>
+      <span>대상: 일반(비도구) 메시지 미확인분만 집계 · 노트북 클릭 및 <code>Shift+Space</code>와 동일하게 메신저 토글</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const root = document.getElementById("mkRoot");
+      const countButtons = Array.from(document.querySelectorAll("#countSelector button"));
+      const hoverToggle = document.getElementById("hoverToggle");
+      const arriveBtn = document.getElementById("arriveBtn");
+      const feedbackEl = document.getElementById("clickFeedback");
+      const slots = Array.from(document.querySelectorAll("[data-unread-slot]"));
+      const emptyHints = Array.from(document.querySelectorAll("[data-empty-hint]"));
+      const numEls = Array.from(document.querySelectorAll("[data-unread-text]"));
+      const tipEls = Array.from(document.querySelectorAll("[data-unread-tip]"));
+      const triggerBtns = Array.from(document.querySelectorAll(".mk-unread-btn"));
+
+      let currentCount = 3;
+      let feedbackTimer = 0;
+
+      function formatBadge(n) {
+        return n > 9 ? "9+" : String(n);
+      }
+
+      function showFeedback(text) {
+        clearTimeout(feedbackTimer);
+        feedbackEl.textContent = text;
+        feedbackEl.classList.add("is-show");
+        feedbackTimer = setTimeout(() => {
+          feedbackEl.classList.remove("is-show");
+        }, 2200);
+      }
+
+      function pulseArrival() {
+        for (const btn of triggerBtns) {
+          btn.classList.remove("is-arriving", "is-pulsing");
+          void btn.offsetWidth;
+          btn.classList.add("is-arriving");
+          if (btn.classList.contains("mk-opt-c")) {
+            btn.classList.add("is-pulsing");
+          }
+        }
+      }
+
+      function setCount(next, triggerPulse) {
+        currentCount = next;
+        for (const btn of countButtons) {
+          btn.setAttribute("aria-pressed", String(Number(btn.dataset.count) === next));
+        }
+
+        const hidden = next <= 0;
+        const badgeText = formatBadge(next);
+        const tipLabel = "안 읽은 컴패니언 메시지 " + next + "건";
+
+        for (const slot of slots) {
+          slot.hidden = hidden;
+        }
+        for (const hint of emptyHints) {
+          hint.classList.toggle("is-visible", hidden);
+        }
+        for (const el of numEls) {
+          el.textContent = badgeText;
+        }
+        for (const tip of tipEls) {
+          tip.innerHTML = tipLabel + "<kbd>Shift+Space</kbd>";
+        }
+        for (const btn of triggerBtns) {
+          btn.setAttribute("aria-label", tipLabel + " (메신저 열기)");
+        }
+
+        if (!hidden && triggerPulse) {
+          pulseArrival();
+        }
+      }
+
+      for (const btn of countButtons) {
+        btn.addEventListener("click", () => {
+          const val = Number(btn.dataset.count);
+          setCount(val, val > 0);
+        });
+      }
+
+      hoverToggle.addEventListener("click", () => {
+        const next = hoverToggle.getAttribute("aria-pressed") !== "true";
+        hoverToggle.setAttribute("aria-pressed", String(next));
+        root.classList.toggle("is-hover-preview", next);
+      });
+
+      arriveBtn.addEventListener("click", () => {
+        if (currentCount === 0) {
+          setCount(1, true);
+        } else {
+          pulseArrival();
+        }
+        showFeedback("새 컴패니언 메시지 도착 연출 (미확인 " + currentCount + "건)");
+      });
+
+      root.addEventListener("click", (event) => {
+        const opener = event.target.closest("[data-open-from]");
+        if (!opener) return;
+        const src = opener.dataset.openFrom;
+        showFeedback("메신저 열림 · " + src + " (미확인 " + currentCount + "건 확인)");
+      });
+
+      setCount(3, false);
+    })();
+  </script>
+</body>
+</html>
