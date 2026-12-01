@@ -555,6 +555,9 @@
         }
       }
     },
+    "261201-feat-elevated-worker-scale-gate-and-orchestration": {
+      "registered_at": "2026-12-01T10:14:57Z"
+    },
     "261201-feat-note-expose-to-workers": {
       "registered_at": "2026-12-01T08:52:47Z",
       "lease": {
