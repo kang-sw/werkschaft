@@ -24,7 +24,14 @@ export function createScheduler(clock: Clock, draw: (now: number) => void, idle:
   function tick(now: number) {
     frame = 0;
     if (!running) return;
-    if (now - last + 0.01 >= 1000 / (idle() ? 6 : 30)) { last = now; draw(now); }
+    const interval = 1000 / (idle() ? 6 : 30);
+    if (now - last + 0.01 >= interval) {
+      // Keep the cadence phase: rounded rAF timestamps (33.3 vs 33.333ms)
+      // otherwise discard a fraction each draw and repeatedly skip a whole frame.
+      // Missed slots advance the clock without a catch-up rendering burst.
+      last += Math.max(1, Math.floor((now - last + 0.01) / interval)) * interval;
+      draw(now);
+    }
     schedule();
   }
   return {
