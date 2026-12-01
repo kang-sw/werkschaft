@@ -34,8 +34,7 @@ const (
 	pirpcStandinNewSessionEnv = "WSAGENT_PIRPC_NEW_SESSION"
 )
 
-// pirpcStandin is the test binary's Pi `--mode rpc` stand-in, supporting strict
-// LF-only JSONL without requiring the external pi binary on the test machine.
+// pirpcStandin serves strict JSONL without an external Pi.
 func pirpcStandin(logPath string) {
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -1379,7 +1378,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 
 	eventually(t, "reattached lead restores bgTasks=-1 and /compact command", func() bool {
 		st := h.state(leadSt.ID)
-		if !st.Process || st.BackgroundTasks != -1 {
+		if !st.Process || st.Status != StatusIdle || st.BackgroundTasks != -1 {
 			return false
 		}
 		snap := h.snapshot(leadSt.ID)
@@ -1393,14 +1392,15 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.send(leadSt.ID, "second lead turn")
 	h.idle(leadSt.ID)
 	var replySources []string
-	for _, r := range h.ring(leadSt.ID) {
-		if r.Kind == wslive.RingReply {
-			replySources = append(replySources, r.Source)
+	eventually(t, "2 distinct reply Sources across wrapped reattach", func() bool {
+		replySources = replySources[:0]
+		for _, r := range h.ring(leadSt.ID) {
+			if r.Kind == wslive.RingReply {
+				replySources = append(replySources, r.Source)
+			}
 		}
-	}
-	if len(replySources) < 2 || replySources[0] == replySources[1] {
-		t.Fatalf("expected 2 distinct reply Sources across wrapped reattach, got %v", replySources)
-	}
+		return len(replySources) >= 2 && replySources[0] != replySources[1]
+	})
 
 	// 3. End-to-end worker wrapped-ring reattach with TurnOpen recovers saved reply via get_messages.
 	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)

@@ -121,8 +121,6 @@ fi
 		{
 			[]string{"rest"},
 			[]string{
-				"example/cmd/ws-mcp",
-				"example/internal/wsagent",
 				"example/internal/wsfuture",
 				"example/internal/wsledger/child",
 				"example/internal/wswhiteboard",
@@ -142,7 +140,7 @@ fi
 		},
 	} {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
-			want := append([]string{"test", "-count=1", "-timeout", "30m", "-tags=heavy", "-list", "."}, tt.want...)
+			want := append([]string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-list", "."}, tt.want...)
 			if got := run(append(tt.args, "-list", ".")...); !reflect.DeepEqual(got, want) {
 				t.Fatalf("selection = %q, want %q", got, want)
 			}
@@ -153,7 +151,7 @@ fi
 	// forwarding build/test flags. Bare selectors retain the full argument list.
 	for _, selector := range [][]string{
 		{"all"}, {"rest"}, {"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
-		{"long"}, {"mcp"}, {"wsdashboard"}, {"mcp", "0", "4"}, {"wsdashboard", "1", "2"},
+		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "0", "4"}, {"wsdashboard", "1", "2"},
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
 		full := run(args...)
@@ -194,7 +192,7 @@ fi
 	var restUnion []string
 	for i := 0; i < 3; i++ {
 		got := run("rest", string(rune('0'+i)), "3", "-list", ".")
-		pkgs := got[7:] // strip: test -count=1 -timeout 30m -tags=heavy -list .
+		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy -list .
 		if len(pkgs) == 0 {
 			t.Fatalf("rest %d 3 selected no packages", i)
 		}
@@ -205,8 +203,6 @@ fi
 	}
 	sort.Strings(restUnion)
 	wantRest := []string{
-		"example/cmd/ws-mcp",
-		"example/internal/wsagent",
 		"example/internal/wsfuture",
 		"example/internal/wsledger/child",
 		"example/internal/wswhiteboard",
@@ -223,16 +219,26 @@ fi
 	// Sorted top-level tests partition without overlap, including examples/fuzz.
 	for i, pattern := range []string{"^(ExampleZ|TestC)$", "^(FuzzX|TestD)$", "^(TestA|TestZZHeavy)$", "^(TestB)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "30m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/mcp"}
+		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/mcp"}
 		if got := run("mcp", index, "4", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("mcp %s = %q, want %q", index, got, want)
 		}
 	}
 	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "30m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
+		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
 		if got := run("wsdashboard", index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("wsdashboard %s = %q, want %q", index, got, want)
+		}
+	}
+	for _, pkg := range []string{"./cmd/ws-mcp", "./internal/wsagent"} {
+		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
+			index := string(rune('0' + i))
+			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy", "-run", pattern, "-list", ".", pkg}
+			selector := map[string]string{"./cmd/ws-mcp": "ws-mcp", "./internal/wsagent": "wsagent"}[pkg]
+			if got := run(selector, index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s %s = %q, want %q", selector, index, got, want)
+			}
 		}
 	}
 
@@ -245,11 +251,11 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:30m", "build:-tags=heavy", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:20m", "build:-tags=heavy", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=30m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=20m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=30m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=20m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
 	}
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
@@ -264,10 +270,10 @@ fi
 				continue
 			}
 			want = append(want, line)
-			if lite && line == "build:30m" {
+			if lite && line == "build:20m" {
 				want = append(want, "build:-short")
 			}
-			if lite && line == "-test.timeout=30m" {
+			if lite && line == "-test.timeout=20m" {
 				want = append(want, "-test.short")
 			}
 		}
@@ -307,7 +313,14 @@ fi
 		if runner == "windows-latest" {
 			mcpShards = []string{"mcp 0 4", "mcp 1 4", "mcp 2 4", "mcp 3 4"}
 		}
-		for _, args := range append(mcpShards, "wsdashboard 0 2", "wsdashboard 1 2", "rest 0 3", "rest 1 3", "rest 2 3") {
+		shards := append([]string{}, mcpShards...)
+		if runner == "windows-latest" {
+			shards = append(shards, "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 2", "wsagent 1 2", "wsdashboard 0 4", "wsdashboard 1 4", "wsdashboard 2 4", "wsdashboard 3 4")
+		} else {
+			shards = append(shards, "ws-mcp", "wsagent", "wsdashboard 0 2", "wsdashboard 1 2")
+		}
+		shards = append(shards, "rest 0 3", "rest 1 3", "rest 2 3")
+		for _, args := range shards {
 			f := strings.Fields(args)
 			shard := f[0]
 			if len(f) == 3 {
@@ -339,7 +352,7 @@ fi
 			t.Errorf("lite job is missing %q", want)
 		}
 	}
-	if !strings.Contains(string(workflow), "fetch-depth: ${{ matrix.shard == 'rest-0' && '0' || '1' }}") {
+	if !strings.Contains(string(workflow), "fetch-depth: ${{ startsWith(matrix.shard, 'ws-mcp') && '0' || '1' }}") {
 		t.Error("the heavy cmd/ws-mcp shard needs the pinned Git history")
 	}
 	if strings.Count(string(workflow), "inputs.windows_shard") != 1 {
