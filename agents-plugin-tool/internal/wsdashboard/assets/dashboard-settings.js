@@ -836,14 +836,15 @@ var wsSettingsChoiceLabels = {
   // The dialog owns transient transfer state; existing editors keep their drafts.
   var transferModule;
   var transferLoading = false;
+  var transferDraftSelector = "input, textarea, select, .tg, .settings-choice";
   var transferDraftInputs = new WeakSet();
   content.addEventListener("input", function (event) {
-    if (event.target.matches("input, textarea, select")) transferDraftInputs.add(event.target);
+    if (event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
   });
   async function refreshAfterTransfer() {
     var cards = Array.from(content.querySelectorAll("[data-tier-routing]"));
     var graphConflicts = await Promise.all(cards.map(function (card) {
-      var inputDraft = Array.from(card.querySelectorAll("input, textarea, select")).some(function (input) { return transferDraftInputs.has(input); });
+      var inputDraft = Array.from(card.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); });
       return card.wsRefreshAfterTransfer ? card.wsRefreshAfterTransfer(inputDraft) : false;
     }));
     var loaded = await Promise.all(["global", "project"].map(function (targetScope) {
@@ -853,7 +854,7 @@ var wsSettingsChoiceLabels = {
       return request("/api/config/snapshot?" + params);
     }));
     var drafts = graphConflicts.some(Boolean) ||
-      Array.from(content.querySelectorAll("input, textarea, select")).some(function (input) { return transferDraftInputs.has(input); }) ||
+      Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
       !!(extension.operations && extension.operations(selection).length);
     var current = loaded.find(function (item) { return item.scope === scope; });
     if (!current) {

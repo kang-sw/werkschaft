@@ -418,6 +418,7 @@ export async function openSettingsTransfer(options: SettingsTransferOptions): Pr
         if (closed) return;
         model.busy = false;
         model.setBundle(bundle);
+        render();
         filename.textContent = file.name;
         await load();
       } catch (error) { showError(error); }

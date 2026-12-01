@@ -456,6 +456,62 @@ const [login, shots, fixtures, globalPath, projectPath, relativeJSON] = process.
       assert.equal(await card.locator('[data-tier-shadowed]').count(), 0);
     });
 
+    await run('rejected replacement ZIP clears the previous preview tree', async () => {
+      await open('import');
+      await upload('relative');
+      assert.ok(await dialog.locator('.settings-transfer-leaf').count());
+      const writes = network.filter(r => r.path.endsWith('/transfer/apply')).length;
+      const response = reply('preview');
+      await dialog.locator('input[type=file]').setInputFiles({
+        name: 'corrupt.zip', mimeType: 'application/zip', buffer: Buffer.from('invalid ZIP bytes'),
+      });
+      assert.equal((await response).status(), 400);
+      await settled();
+      assert.equal(await dialog.locator('.settings-transfer-leaf').count(), 0, 'old rows cannot represent a rejected ZIP');
+      assert.equal(await primary().isDisabled(), true);
+      assert.match(await dialog.locator('footer').textContent(), /0 selected/);
+      assert.equal(network.filter(r => r.path.endsWith('/transfer/apply')).length, writes);
+    });
+
+    for (const kind of ['toggle', 'choice']) {
+      await run('unsaved general ' + kind + ' survives transfer refresh', async () => {
+        let control, active, attribute;
+        if (kind === 'toggle') {
+          await graph('global');
+          control = frame.locator('[data-config-key="agent.tier_routing_expose"] .tg');
+          active = control;
+          attribute = 'aria-checked';
+          await active.click();
+        } else {
+          await frame.locator('[data-settings-section=workflow]').click();
+          control = frame.locator('[data-config-key="workflow.profile"] .settings-choice').first();
+          active = control.locator('button[aria-pressed=false]').first();
+          attribute = 'aria-pressed';
+          await active.click();
+          active = control.locator('button[aria-pressed=true]');
+        }
+        const expected = await active.getAttribute(attribute);
+        const row = control.locator('xpath=ancestor::article');
+        assert.equal(await row.locator('.save-btn').isEnabled(), true);
+        const node = await control.elementHandle();
+        await open('import');
+        await upload('relative');
+        await target('global');
+        const start = network.length;
+        const [response] = await Promise.all([reply('apply'), primary().click()]);
+        assert.equal(response.status(), 200);
+        await settled();
+        assert.match(await status().textContent(), /unsaved editor draft was preserved/);
+        assert.equal(await node.evaluate(el => el.isConnected), true);
+        assert.equal(await active.getAttribute(attribute), expected);
+        assert.equal(await row.locator('.save-btn').isEnabled(), true);
+        assert.equal(network.slice(start).filter(r => r.path.endsWith('/transfer/apply')).length, 1);
+        for (const scope of ['global', 'project']) assert.ok(network.slice(start).some(r =>
+          r.path === '/api/config/snapshot' && r.scope === scope && r.method === 'GET'));
+        await close();
+      });
+    }
+
     await run('dirty graph draft survives successful import with visible conflict', async () => {
       await graph('global');
       await card.locator('[data-node=review]').click();

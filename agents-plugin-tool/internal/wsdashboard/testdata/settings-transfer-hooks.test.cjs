@@ -7,10 +7,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../assets/dashboard-settings.js"), "utf8");
+const capture = source.slice(source.indexOf("  var transferDraftSelector"), source.indexOf("  async function refreshAfterTransfer()"));
 const refresh = source.slice(source.indexOf("  async function refreshAfterTransfer()"), source.indexOf("  async function openTransfer("));
 
-function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, failScope = ""} = {}) {
-  const input = {};
+function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, failScope = "", draftControl = ""} = {}) {
+  const input = {matches: selector => selector.split(", ").includes(draftControl)};
+  let inputListener;
   const notice = {hidden: true, textContent: ""};
   const calls = [];
   const graphScopes = [];
@@ -21,12 +23,11 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     scope: "global",
     snapshot: {scope: "global", entries: ["old"]},
     query: new URLSearchParams(),
-    content: {querySelectorAll(selector) {
+    content: {addEventListener(type, listener) { assert.equal(type, "input"); inputListener = listener; }, querySelectorAll(selector) {
       if (selector === "[data-tier-routing]") return [{querySelectorAll: () => [], async wsRefreshAfterTransfer() { graphScopes.push("global", "project"); return graphDraft; }}];
-      return inputDraft ? [input] : [];
+      return inputDraft || (draftControl && selector.split(", ").includes(draftControl)) ? [input] : [];
     }},
     view: {querySelector: () => notice},
-    transferDraftInputs: new WeakSet(inputDraft ? [input] : []),
     extension: {operations: () => queuedDraft ? [{}] : []},
     request: async url => {
       const params = new URL("http://local" + url).searchParams;
@@ -43,7 +44,9 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     el() { throw new Error("existing notice expected"); }
   };
   vm.createContext(sandbox);
-  vm.runInContext(refresh + ";this.runRefresh = refreshAfterTransfer;", sandbox);
+  vm.runInContext(capture + refresh + ";this.runRefresh = refreshAfterTransfer;", sandbox);
+  if (inputDraft) sandbox.transferDraftInputs.add(input);
+  if (draftControl) inputListener({target: input});
   return {sandbox, calls, graphScopes, notice, run: () => sandbox.runRefresh(), renders: () => renders, counts: () => counts};
 }
 
@@ -76,3 +79,14 @@ test("failed snapshot refresh keeps existing editor state", async () => {
   assert.equal(f.renders(), 0);
   assert.equal(f.sandbox.snapshot.entries[0], "old");
 });
+
+for (const draftControl of [".tg", ".settings-choice"]) {
+  test("transfer refresh preserves synthetic input from " + draftControl, async () => {
+    const f = fixture({draftControl});
+    assert.equal(await f.run(), true);
+    assert.equal(f.renders(), 0, "unsaved scalar control must remain mounted");
+    assert.equal(f.notice.hidden, false);
+    assert.equal(f.notice.textContent, "js.settings.transfer.draft_conflict");
+    assert.deepEqual(f.calls.sort(), ["global", "project"]);
+  });
+}
