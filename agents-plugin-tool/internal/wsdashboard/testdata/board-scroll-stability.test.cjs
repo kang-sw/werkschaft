@@ -1,7 +1,8 @@
 // Offline contracts for main-window whiteboard scroll stability (causes A-D): the
 // shipped virtual/gesture/free-canvas/scroll/anchor sources run whole in node:vm over
 // a minimal fake DOM with manual timers and rAF.
-const { test } = require('node:test');
+const { test: nodeTest } = require('node:test');
+const test = require.main === module ? nodeTest : () => {};
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
@@ -116,7 +117,7 @@ function world(count, viewH = 800) {
   let minH = '';
   Object.defineProperty(board.style, 'minHeight', {
     get: () => minH,
-    set: v => { minH = v; board.runway = parseFloat(v); bcol.scrollTop = Math.min(bcol.scrollTop, Math.max(0, board.runway - viewH)); },
+    set: v => { minH = v; board.runway = parseFloat(v); if (bcol.scrollTop > Math.max(0, board.runway - viewH)) bcol.scrollTop = Math.max(0, board.runway - viewH); },
   });
   let nextTimer = 1;
   const timers = new Map(), rafs = [];
@@ -225,7 +226,7 @@ test('B: scrollend settles the gesture immediately; dispose removes listeners an
   w.fire('scroll');
   w.fireMs(150);
   assert.deepEqual(bcol.scrollWrites, []);
-  w.fire('scrollend');
+  w.fire('scrollend'); w.flushRaf();
   assert.equal(ctx.boardGestureActive(), false);
   assert.ok(bcol.scrollWrites.length >= 1, 'flushed by scrollend');
   const wheels = bcol.listeners.get('wheel').length;
@@ -246,7 +247,7 @@ test('B: a positive top-rebase shift from a card resize is deferred while a gest
   ctx.freeOnCardResize([entry]);
   assert.deepEqual(bcol.scrollWrites, [], 'gesture owns scrollTop');
   assert.equal(ctx.freeTopRebasePending, true);
-  w.fire('scrollend');
+  w.fire('scrollend'); w.flushRaf();
   w.fireMs(150); // the idle pass the deferral scheduled
   assert.ok(Math.abs(ctx.freePos.get(nodes[0]) - ctx.freeTopPad(board)) < 1, 'rebase completed after settle');
   assert.equal(bcol.scrollTop, before + 30);
@@ -340,3 +341,5 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   assert.equal(bcol.scrollTop, y + 90, 'the reading offset is back');
   assert.equal(ctx.WsBoardAnchor.pinning(), false);
 });
+
+module.exports = { world, landed, driftedTop, makeEl };

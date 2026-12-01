@@ -137,9 +137,11 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 	if err := m.Client(info.ID).Input([]byte("exit 0\n"), false); err != nil {
 		t.Fatal(err)
 	}
+	watchdog1 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer watchdog1.Stop()
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-watchdog1.C:
 		t.Fatal("real background reap did not reach OnExit")
 	}
 	type outcome struct {
@@ -160,9 +162,11 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 	blocked := time.Since(begin)
 	close(release)
 	var got outcome
+	watchdog2 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer watchdog2.Stop()
 	select {
 	case got = <-done:
-	case <-time.After(5 * time.Second):
+	case <-watchdog2.C:
 		t.Fatal("create did not resume after reap released opMu")
 	}
 	if got.err != nil {
@@ -226,9 +230,11 @@ func TestTerminalLifecycleNaturalReapContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stopElapsed time.Duration
+	watchdog3 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer watchdog3.Stop()
 	select {
 	case stopElapsed = <-h.finished:
-	case <-time.After(5 * time.Second):
+	case <-watchdog3.C:
 		t.Fatal("background Stop did not finish")
 	}
 	t.Logf("NATURAL_CONTENTION real_reap_stop_ms=%.3f concurrent_create_ms=%.3f launch_delay_after_stop_entry_ms=10 injected_delay_ms=0", float64(stopElapsed)/float64(time.Millisecond), float64(elapsed)/float64(time.Millisecond))

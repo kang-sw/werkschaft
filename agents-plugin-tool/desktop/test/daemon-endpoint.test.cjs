@@ -196,13 +196,22 @@ test('health retains replacement metadata and shutdown authenticates daemon-only
   assert.equal(state.seen.some(r => r.url === '/shutdown/all'), false);
 });
 
-test('live health discovery supplies the bounded two-second abort signal', async t => {
+
+test('hung health is aborted by the two-second pre-drain budget', async t => {
   const { root, io } = await dashboard(t);
-  let signal;
-  await assert.rejects(ep.discoverAt(root, { ...io, fetch: async (_url, options) => {
-    signal = options.signal;
-    throw new Error('unavailable');
-  } }));
-  assert.ok(signal instanceof AbortSignal);
-  assert.equal(signal.aborted, false);
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    assert.equal(ms, 2000);
+    return controller.signal;
+  });
+  let entered;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const pending = ep.discoverAt(root, { ...io, fetch: async (_url, { signal }) => {
+    entered();
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  } });
+  const rejected = assert.rejects(pending, /health check failed/);
+  await ready;
+  controller.abort(new Error('health timed out'));
+  await rejected;
 });

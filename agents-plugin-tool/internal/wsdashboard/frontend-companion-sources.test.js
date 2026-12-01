@@ -58,6 +58,7 @@ function dom() {
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
       removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
+      appendChild(n) { this.children.push(n); return n; },
       append(...items) { this.children.push(...items.filter(Boolean)); },
       prepend(...items) { this.children.unshift(...items.filter(Boolean)); },
       replaceChildren(...items) { this.children = items.filter(Boolean); },

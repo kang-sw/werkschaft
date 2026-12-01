@@ -234,6 +234,7 @@ function makeFakeDoc() {
   const doc = {
     body: makeNode('body'),
     documentElement: makeNode('html'),
+    querySelector(selector) { return this.body.querySelector(selector); },
     createElement: makeNode,
     createElementNS: (_, tag) => makeNode(tag),
     listeners: {},
@@ -380,12 +381,13 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, failScope } = {}) {
+async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
   const requests = [];
   const previews = [];
+  const scopeRequests = [];
   const leadRequests = [];
   const mutationObservers = [];
   const win = {
@@ -420,6 +422,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
       if (url.startsWith('/api/config/tier-routing?')) {
         const u = new URL('http://localhost' + url);
         const sc = u.searchParams.get('scope') || 'global';
+        scopeRequests.push(sc);
         if (sc === failScope) {
           assert.equal(sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'intent cleared before fetch');
           throw new Error('injected load failure');
@@ -463,12 +466,14 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
     label: 'Tier routing',
     description: 'desc',
     canOpenScope,
-    openScope
+    openScope,
+    openTransfer
   });
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests, leadRequests,
+  return { card, win, doc, sessionStorage, previews, requests, scopeRequests, leadRequests,
+    replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
 
@@ -932,6 +937,81 @@ test('supervisor roles use localized stage titles with stable inspectable slugs'
       assert.ok(primary.options.some(o => o.value === 'none:'), name + ' can return to Caller');
     }
   }
+});
+
+test('transfer shortcut opens shared Export dialog with routing and fixed tiers', async () => {
+  const opened = [];
+  const {card} = await mountEditor({openTransfer: (...args) => opened.push(args)});
+  const shortcut = card.querySelector('[data-tier-transfer]');
+  assert.ok(shortcut);
+  shortcut.click();
+  assert.equal(opened[0][0], 'export');
+  assert.deepEqual(Array.from(opened[0][1]), ['tier_routing', 'fixed_tiers']);
+  assert.equal(opened[0][2], shortcut);
+});
+
+test('transfer refresh rereads both graph scopes and preserves dirty edits with a conflict', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  f.card.querySelector('[data-tier-lead="codex"]').click();
+  await new Promise(r => setImmediate(r));
+  const baseline = f.scopeRequests.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), false);
+  assert.deepEqual(f.scopeRequests.slice(baseline).sort(), ['global', 'project']);
+  selectNode(f.card, 'review');
+  const primary = f.card.querySelector('[data-tier-inspector] .prow select');
+  primary.value = 'lead:@lead';
+  primary.dispatchEvent({type: 'change', bubbles: true});
+  await new Promise(r => setImmediate(r));
+  f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
+  const count = f.scopeRequests.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), true);
+  assert.deepEqual(f.scopeRequests.slice(count).sort(), ['global', 'project']);
+  assert.equal(f.previews.at(-1).value.nodes.review['*'], '@lead.*', 'local draft survives imported stored graph');
+  assert.equal(f.previews.at(-1).lead_harness, 'codex');
+  assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
+});
+
+test('transfer refresh preserves unfinished inspector input before it becomes a graph edit', async () => {
+  const f = await mountEditor();
+  f.card.querySelector('.tr-add-group').click();
+  const name = f.card.querySelector('[data-tier-inspector] input');
+  assert.ok(name);
+  name.value = 'unfinished-group';
+  f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
+  assert.equal(await f.card.wsRefreshAfterTransfer(true), true);
+  assert.equal(f.card.querySelector('[data-tier-inspector] input'), name);
+  assert.equal(name.value, 'unfinished-group');
+  assert.deepEqual(f.scopeRequests.slice(-2).sort(), ['global', 'project']);
+});
+
+test('transfer controls and dialog preserve the inspector and own their keyboard events', async () => {
+  const {card, doc, win} = await mountEditor({openTransfer() {}});
+  card.querySelector('.tr-add-group').click();
+  const pop = card.querySelector('[data-tier-inspector]');
+  const input = pop.querySelector('input');
+  input.value = 'unfinished-draft';
+  const toolbar = card.querySelector('[data-tier-transfer]');
+  const header = doc.createElement('button');
+  header.dataset.settingsTransfer = 'import';
+  doc.body.append(header);
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'settings-transfer';
+  dialog.setAttribute("open", "");
+  const control = doc.createElement('button');
+  dialog.append(control);
+  doc.body.append(dialog);
+  for (const target of [toolbar, header, control]) {
+    doc.dispatchEvent({type: 'pointerdown', target});
+    assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+    assert.equal(input.value, 'unfinished-draft');
+  }
+  let intercepted = false;
+  win.dispatchEvent({type: 'keydown', key: 'Escape', target: control,
+    preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
+  win.dispatchEvent({type: 'keydown', key: 'Escape', target: doc.body,
+    preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
+  assert.equal(intercepted, false, 'native transfer dialog receives Escape even when disabling Apply moved focus to body');
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
 });
 
 const tick = () => new Promise(r => setImmediate(r));

@@ -156,12 +156,14 @@ func TestTerminalRealHolderExplicitCloseRacesExitReplay(t *testing.T) {
 	termWait(t, "exit retained for replay", func() bool { term.mu.Lock(); defer term.mu.Unlock(); return term.exited })
 	done := make(chan error, 1)
 	go func() { _, err := f.d.terminals.close(info.ID); done <- err }()
+	watchdog := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer watchdog.Stop()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-watchdog.C:
 		t.Fatal("explicit close deadlocked with exit/replay")
 	}
 	termWait(t, "explicit close reaches viewer", func() bool { late.mu.Lock(); defer late.mu.Unlock(); return late.closed && late.ended })
@@ -223,10 +225,10 @@ func TestTerminalRealLegacyExitedHolderScanReaps(t *testing.T) {
 }
 
 func TestTerminalRealHolderLastViewerLeavesAfterExit(t *testing.T) {
-	testTerminalLastViewerLeaves(t, nil)
+	terminalRealHolderLastViewerLeavesAfterExit(t)
 }
 
-func testTerminalLastViewerLeaves(t *testing.T, check func(time.Duration)) {
+func terminalRealHolderLastViewerLeavesAfterExit(t *testing.T) time.Duration {
 	t.Helper()
 	dir, python := termHoldersDir(t)
 	f := startTermFixture(t, dir, python, 0)
@@ -234,7 +236,7 @@ func testTerminalLastViewerLeaves(t *testing.T, check func(time.Duration)) {
 	desc := terminalDescriptor(t, dir, info.ID)
 	term := f.d.terminals.get(info.ID)
 	// An unacknowledged viewer models a WebSocket lost just before writing
-	// exit. Its departure must wake the drain, without waiting the full 2s.
+	// exit. Its departure must allow the drain to complete.
 	last := term.join(0)
 	defer term.leave(last)
 	start := time.Now()
@@ -245,7 +247,13 @@ func testTerminalLastViewerLeaves(t *testing.T, check func(time.Duration)) {
 	}
 	term.leave(last)
 	terminalGone(t, dir, desc, start)
+	return time.Since(start)
+}
+
+func testTerminalLastViewerLeaves(t *testing.T, check func(time.Duration)) {
+	t.Helper()
+	elapsed := terminalRealHolderLastViewerLeavesAfterExit(t)
 	if check != nil {
-		check(time.Since(start))
+		check(elapsed)
 	}
 }

@@ -250,7 +250,7 @@ func TestImageCapIsPerMessage(t *testing.T) {
 	}
 	// One message over the cap is still refused.
 	code, raw := f.postMessage(t, `{"images":`+imagesJSON(append(full, "one.png", pngBytes)...)+`}`)
-	if code != http.StatusRequestEntityTooLarge || !strings.Contains(raw, "9 images") {
+	if code != http.StatusRequestEntityTooLarge || !strings.Contains(raw, "9 attachments") {
 		t.Fatalf("send over the cap = %d (%s), want 413", code, raw)
 	}
 }

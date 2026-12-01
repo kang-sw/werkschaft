@@ -40,7 +40,7 @@ function harness(t, options = {}) {
   const make = (extra = {}) => {
     const up = new ShellUpdater({
       paths: identity.paths(root), shellVersion: '1.2.0', platform: 'win32', arch: 'x64',
-      execPath: 'C:\\Werkschaft\\werkschaft-desktop.exe', bundleType: 'nsis', env: {}, tmpdir: root,
+      execPath: 'C:\\Werkschaft\\werkschaft-desktop.exe', bundleType: 'nsis', env: { WS_CACHE_HOME: root }, tmpdir: root,
       fetch: fakeFetch(routes, record.fetches), pubkey: key.pubkey, timers: fakeTimers(), now: () => clock.now,
       spawn: (file, args, opts) => {
         record.spawns.push({ file, args, opts });
@@ -337,4 +337,22 @@ test('the feed needs Node fetch redirect semantics; ShellUpdater defaults to Nod
   const up = new ShellUpdater({ paths: identity.paths(tmp(t)), shellVersion: '1.2.0', platform: 'win32', arch: 'x64',
     bundleType: 'nsis', env: {}, pubkey: key.pubkey });
   assert.equal(up.feed.fetch, globalThis.fetch);
+});
+
+test('restart drains the discovered daemon before installing the verified package', async t => {
+  const events = [];
+  const h = harness(t, { extra: { discoverDaemon: async () => {
+    events.push('discover');
+    return { version: '1.2.0', shutdown: async () => events.push('shutdown'),
+      waitStopped: async ms => { assert.equal(ms, 45000); events.push('stopped'); return true; } };
+  } } });
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  assert.equal((await up.command('download')).state, 'ready');
+  up.installPackage = async () => { events.push('install'); return () => events.push('relaunch'); };
+  await up.command('restart');
+  assert.deepEqual(events, ['discover', 'shutdown', 'stopped', 'install', 'relaunch']);
+  assert.equal(h.record.quits, 1);
 });

@@ -527,6 +527,30 @@ Verification and exit criteria:
   touched-file byte deltas, LF audit and zero added `:has(` selectors.
   Existing contracts must pass before this phase has a Result.
 
+### Result (637a00b815) - 2026-12-02
+
+Implemented Phase 1 in `637a00b815` (fixture repairs: `f0dcdd508`). The
+session-bound controller owns outer writes, bounded attribution, input states,
+legacy adoption/reset and the history bridge. Common guards defer both rebase
+signs and runway shrink while hydration/coordinates remain current. Hidden
+boot/reveal, Overview resume, replacement navigation, drag and synchronous pin
+compensation have regression coverage. Phase 2 remains pending.
+
+Verified 2026-12-02: both required `env -u WS_PLAYWRIGHT_MODULE` Node globs
+passed (852 JS; 1,327 CJS passed, 18 existing opt-in skips). Targeted dashboard
+Go contracts, shared whiteboard/wstestutil tests, the AST timer ratchet and
+`GOOS=windows go vet ./...` passed. Required Chromium Go runner passed;
+Playwright 1.60.0 / Chromium 148.0.7778.96 executed all six browser cases with
+zero skips, including 390x844 mobile and 1440x900 production split layout.
+
+Two independent read-only audits and a final strict diff audit completed;
+important findings were fixed and retested. Existing layout/DOM budgets pass;
+native handlers read geometry zero times, ordinary scroll samples top once,
+and added file operations/processes are zero. LF/diff checks and byte budgets
+pass; no CSS or raw Go sleeps added. T0: no protocol/store/schema changes.
+Exact commands, counts, audit resolutions and all touched-file byte deltas:
+[verification receipt](../../ref/261201-board-scroll-phase1-verification.md).
+
 ### Phase 2: Update transactions, resilient reading anchors and late resizing
 
 Depends on Phase 1. Implement Decisions 4-5 in board/staging/scroll/anchor/

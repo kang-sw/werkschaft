@@ -490,14 +490,14 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   ctx.doc = ctx.document;
   vm.createContext(ctx);
   const snippet = [
-    'var overviewOn = false, floatQueue = null, toolbar = $("btoolbar"), col = $("bcol"), board = region("board"), root = document.documentElement;',
+    'var opt = {}, overviewOn = false, floatQueue = null, toolbar = $("btoolbar"), col = $("bcol"), board = region("board"), root = document.documentElement;',
     extractFunc(cardsSrc, 'floatToolbar'),
     'floatToolbar();',
     'var triggerOverview = function (on) { overviewOn = !!on; if (floatQueue) floatQueue(); };',
   ].join('\n');
   vm.runInContext(snippet, ctx);
 
-  // Drain initial boot rAF if queued.
+  // Drain boot rAF.
   while (rafs.length) rafs.shift()();
   rectReads = 0;
 

@@ -88,6 +88,7 @@ function makeFakeElement(tag, doc) {
     dispatchEvent(event) {
       for (const fn of [...(this.listeners[event.type] || [])]) fn(event);
     },
+    appendChild(n) { this.append(n); return n; },
     append(...items) { this.children.push(...items); },
     prepend(...items) { this.children.unshift(...items); },
     insertBefore(item) { this.children.push(item); },
@@ -592,7 +593,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     assert.equal(stage.debugState().vrmHeight, 240);
     unregOpen = false;
 
-    // Resizing the left rail column (220px..360px) resizes the VRM slot width smoothly without a 340px cap.
+    // Rail resizing resizes the VRM slot.
     slotW = 360;
     for (const fn of winListeners.resize || []) fn();
     step();
