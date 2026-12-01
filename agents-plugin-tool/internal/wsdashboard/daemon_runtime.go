@@ -355,6 +355,7 @@ func (d *Daemon) Close() {
 		// usage probe, runner, and BeforeUnlock hook (including tracker
 		// hooks) has drained, and strictly before releasing dashboard.lock
 		// so a successor never overlaps a live writer (2122).
+		d.closeExtensions()
 		d.closeConvIndex()
 		if d.meta != nil {
 			if err := d.meta.Close(); err != nil {

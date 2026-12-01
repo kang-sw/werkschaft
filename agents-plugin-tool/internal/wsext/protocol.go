@@ -329,3 +329,148 @@ type HTTPRequestResult struct {
 	Headers  map[string][]string `json:"headers,omitempty"`
 	BodyText string              `json:"body_text,omitempty"`
 }
+
+// Cache upsert mode constants.
+const (
+	CacheUpsertModeDelta           = "delta"
+	CacheUpsertModeReplaceSnapshot = "replace_snapshot"
+)
+
+// CacheUpsertRecord is one record entry inside a cache/upsert request.
+type CacheUpsertRecord struct {
+	Type      string         `json:"type"`
+	Key       map[string]any `json:"key"`
+	Data      map[string]any `json:"data,omitempty"`
+	Tombstone bool           `json:"tombstone,omitempty"`
+}
+
+// CacheUpsertParams is the Ext -> Host cache/upsert request payload.
+type CacheUpsertParams struct {
+	Mode    string              `json:"mode"`
+	Scope   map[string]any      `json:"scope,omitempty"`
+	Records []CacheUpsertRecord `json:"records"`
+}
+
+// CacheUpsertRejection describes one per-record rejection in cache/upsert.
+type CacheUpsertRejection struct {
+	Index   int    `json:"index"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// CacheUpsertResult is the Host -> Ext cache/upsert response payload.
+type CacheUpsertResult struct {
+	Applied  int                    `json:"applied"`
+	Rejected []CacheUpsertRejection `json:"rejected"`
+}
+
+// Ephemeral event kind constants.
+const (
+	EphemeralKindTyping         = "typing"
+	EphemeralKindPresence       = "presence"
+	EphemeralKindReadCursorLive = "read_cursor_live"
+)
+
+// EphemeralEventParams is the Ext -> Host event/ephemeral notification payload.
+type EphemeralEventParams struct {
+	Kind        string         `json:"kind"`
+	WorkspaceID string         `json:"workspace_id,omitempty"`
+	ConvID      string         `json:"conv_id,omitempty"`
+	ExtUserID   string         `json:"ext_user_id,omitempty"`
+	Data        map[string]any `json:"data,omitempty"`
+	TTLMs       int64          `json:"ttl_ms,omitempty"`
+}
+
+// Sync cursor wire limits.
+const (
+	MaxCursorScopeBytes = 256
+	MaxCursorBytes      = 64 * 1024
+)
+
+// SyncCursorSaveParams is the Ext -> Host sync/cursor_save request payload.
+type SyncCursorSaveParams struct {
+	Scope  string `json:"scope"`
+	Cursor string `json:"cursor"`
+}
+
+// SyncCursorLoadParams is the Ext -> Host sync/cursor_load request payload.
+type SyncCursorLoadParams struct {
+	Scope string `json:"scope"`
+}
+
+// SyncCursorLoadResult is the Host -> Ext sync/cursor_load response payload.
+type SyncCursorLoadResult struct {
+	Cursor *string `json:"cursor"`
+}
+
+// SyncNowParams is the Host -> Ext sync/now request payload.
+type SyncNowParams struct {
+	ConversationExtID string `json:"conversation_ext_id,omitempty"`
+}
+
+// HistoryFetchParams is the Host -> Ext history/fetch request payload.
+type HistoryFetchParams struct {
+	ConversationExtID string `json:"conversation_ext_id"`
+	Cursor            string `json:"cursor,omitempty"`
+	Limit             int    `json:"limit"`
+	Direction         string `json:"direction"` // "older" | "newer"
+}
+
+// HistoryFetchResult is the Ext -> Host history/fetch response payload.
+type HistoryFetchResult struct {
+	NextCursor *string `json:"next_cursor"`
+	Fetched    int     `json:"fetched"`
+}
+
+// Blob purpose constants.
+const (
+	BlobPurposeThumbnail = "thumbnail"
+	BlobPurposeFull      = "full"
+	BlobPurposeAvatar    = "avatar"
+	BlobPurposeChallenge = "challenge"
+)
+
+// BlobPrepareParams is the Ext -> Host blob/prepare request payload.
+type BlobPrepareParams struct {
+	ExtRef   string `json:"ext_ref"`
+	Mime     string `json:"mime"`
+	SizeHint int64  `json:"size_hint"`
+	Filename string `json:"filename,omitempty"`
+	Purpose  string `json:"purpose,omitempty"`
+}
+
+// BlobPrepareResult is the Host -> Ext blob/prepare response payload.
+type BlobPrepareResult struct {
+	BlobToken    string `json:"blob_token"`
+	Path         string `json:"path"`
+	MaxSizeBytes int64  `json:"max_size_bytes"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
+}
+
+// BlobCommitParams is the Ext -> Host blob/commit request payload.
+type BlobCommitParams struct {
+	BlobToken string `json:"blob_token"`
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// BlobCommitResult is the Host -> Ext blob/commit response payload.
+type BlobCommitResult struct {
+	BlobID string `json:"blob_id"`
+}
+
+// BlobAbortParams is the Ext -> Host blob/abort request payload.
+type BlobAbortParams struct {
+	BlobToken string `json:"blob_token"`
+}
+
+// BlobFetchParams is the Host -> Ext blob/fetch request payload.
+type BlobFetchParams struct {
+	ExtRef  string `json:"ext_ref"`
+	Purpose string `json:"purpose,omitempty"`
+}
+
+// BlobFetchResult is the Ext -> Host blob/fetch response payload.
+type BlobFetchResult struct {
+	BlobID string `json:"blob_id"`
+}

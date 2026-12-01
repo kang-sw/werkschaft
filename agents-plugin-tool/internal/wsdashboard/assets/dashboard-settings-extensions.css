@@ -1,0 +1,472 @@
+/* ==========================================================================
+   Dashboard Settings: Extensions Section — Borderless Material Tonal Surfaces
+   Zero 1px borders on cards, rows, inputs, buttons, or badges. Hierarchy via
+   canonical --wb-* tonal surfaces & soft elevation washes. Dark & light safe.
+   ========================================================================== */
+
+.ext-panel {
+  --ext-well: color-mix(in srgb, var(--wb-muted) 58%, var(--wb-bg));
+  --ext-surface-2: color-mix(in srgb, var(--wb-muted) 30%, var(--wb-card));
+  --ext-surface-3: color-mix(in srgb, var(--wb-muted) 48%, var(--wb-card));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ext-panel [hidden] {
+  display: none;
+}
+
+.ext-card {
+  border: 0;
+  border-radius: var(--wb-radius, 12px);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.ext-card-head {
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--wb-muted) 26%, var(--wb-card));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+}
+
+.ext-card-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ext-card-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ext-card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--wb-fg);
+}
+
+.ext-card-meta {
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.ext-card-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ext-banner {
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  background: var(--ext-surface-2);
+  color: var(--wb-fg);
+}
+
+.ext-banner.warn {
+  background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card));
+  color: var(--wb-warn-ink, var(--wb-fg));
+}
+
+.ext-banner.err {
+  background: color-mix(in srgb, var(--wb-danger) 16%, var(--wb-card));
+  color: var(--wb-danger-ink, var(--wb-fg));
+}
+
+.ext-banner.ok {
+  background: color-mix(in srgb, var(--wb-ok, #22c55e) 16%, var(--wb-card));
+  color: var(--wb-fg);
+}
+
+.ext-empty {
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--ext-well);
+  color: var(--wb-muted-fg);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ext-empty strong {
+  color: var(--wb-fg);
+  font-size: 13px;
+}
+
+.ext-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ext-input,
+.ext-textarea {
+  border: 0;
+  border-radius: 8px;
+  background: var(--ext-well);
+  color: var(--wb-fg);
+  font-size: 12.5px;
+  padding: 8px 11px;
+  min-width: 0;
+  flex: 1 1 220px;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.ext-input:focus-visible,
+.ext-textarea:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+}
+
+.ext-textarea {
+  min-height: 76px;
+  resize: vertical;
+  width: 100%;
+  flex: 1 1 100%;
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.ext-btn {
+  border: 0;
+  border-radius: 8px;
+  background: var(--ext-surface-2);
+  color: var(--wb-fg);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ext-btn:hover:not(:disabled) {
+  background: var(--ext-surface-3);
+}
+
+.ext-btn:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.ext-btn.primary {
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg, #ffffff);
+}
+
+.ext-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.ext-btn.danger {
+  background: color-mix(in srgb, var(--wb-danger) 18%, var(--wb-card));
+  color: var(--wb-danger-ink, var(--wb-danger));
+}
+
+.ext-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-danger) 28%, var(--wb-card));
+}
+
+.ext-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--ext-surface-2);
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+
+.ext-badge.connected {
+  background: color-mix(in srgb, var(--wb-ok, #22c55e) 18%, transparent);
+  color: var(--wb-ok-ink, #4ade80);
+}
+
+.ext-badge.syncing {
+  background: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+  color: var(--wb-primary);
+}
+
+.ext-badge.rate_limited,
+.ext-badge.reauth_required {
+  background: color-mix(in srgb, var(--wb-warn) 20%, transparent);
+  color: var(--wb-warn-ink, #fbbf24);
+}
+
+.ext-badge.error {
+  background: color-mix(in srgb, var(--wb-danger) 20%, transparent);
+  color: var(--wb-danger-ink, #f87171);
+}
+
+.ext-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ext-source-row,
+.ext-listing-row {
+  border-radius: 10px;
+  background: var(--ext-well);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ext-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.ext-row-url {
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  color: var(--wb-fg);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.ext-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ext-consent {
+  border-radius: 10px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ext-consent-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.ext-consent-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 12px;
+  margin: 0;
+}
+
+.ext-consent-grid dt {
+  color: var(--wb-muted-fg);
+  font-weight: 600;
+}
+
+.ext-consent-grid dd {
+  margin: 0;
+  color: var(--wb-fg);
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow-wrap: anywhere;
+}
+
+.ext-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ext-well);
+}
+
+.ext-seg {
+  display: inline-flex;
+  border-radius: 8px;
+  padding: 2px;
+  background: var(--wb-card);
+  gap: 2px;
+}
+
+.ext-seg-btn {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.ext-seg-btn[aria-pressed="true"] {
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg, #ffffff);
+}
+
+.ext-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+
+.ext-switch {
+  width: 36px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ext-surface-3);
+  position: relative;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease;
+}
+
+.ext-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--wb-fg);
+  transition: transform 0.14s ease;
+}
+
+.ext-switch[aria-checked="true"] {
+  background: var(--wb-primary);
+}
+
+.ext-switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+  background: var(--wb-primary-fg, #ffffff);
+}
+
+.ext-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wb-fg) 6%, transparent);
+}
+
+.ext-section-heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--wb-muted-fg);
+}
+
+.ext-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ext-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ext-field-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+
+.ext-field-desc {
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
+
+.ext-reauth-box {
+  border-radius: 10px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--wb-warn) 12%, var(--ext-well));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ext-reauth-img {
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 6px;
+  object-fit: contain;
+  align-self: flex-start;
+}
+
+.ext-reauth-qr {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wb-card);
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  overflow-x: auto;
+  color: var(--wb-fg);
+}
+
+.ext-mono-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ext-mono-val {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ext-well);
+  font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--wb-fg);
+  overflow-wrap: anywhere;
+}

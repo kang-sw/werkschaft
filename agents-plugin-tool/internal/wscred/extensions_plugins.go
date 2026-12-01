@@ -2,6 +2,9 @@ package wscred
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +19,9 @@ const (
 	extensionPluginsKey             = "plugins"
 	extensionConfigSecretsKey       = "config_secrets"
 	extensionRuntimeSessionKey      = "runtime_session"
+	extensionWebhookSecretKey       = "webhook_secret"
 	extensionUpdatedAtKey           = "updated_at"
+	extensionWebhookSecretBytes     = 32 // 256-bit secret encoded as 64 lowercase hex chars
 	maxExtensionConfigSecretBytes   = 64 << 10
 	maxExtensionRuntimeSessionBytes = 256 << 10
 	maxExtensionPluginSecretKeys    = 64
@@ -41,6 +46,7 @@ type ExtensionPluginAuthStatus struct {
 	PluginID          string                        `json:"plugin_id"`
 	ConfigSecrets     []ExtensionPluginSecretStatus `json:"config_secrets"`
 	HasRuntimeSession bool                          `json:"has_runtime_session"`
+	HasWebhookSecret  bool                          `json:"has_webhook_secret,omitempty"`
 	UpdatedAt         string                        `json:"updated_at,omitempty"`
 }
 
@@ -96,6 +102,10 @@ func (s *Store) ExtensionPluginAuthStatus(pluginID string) (ExtensionPluginAuthS
 		sessMap := decodeAnyObject(sessRaw)
 		hasSess = len(sessMap) > 0
 	}
+	var webhookSecret string
+	if rawWebhook, ok := pluginObj[extensionWebhookSecretKey]; ok {
+		_ = json.Unmarshal(rawWebhook, &webhookSecret)
+	}
 	var updatedAt string
 	if rawUpdated, ok := pluginObj[extensionUpdatedAtKey]; ok {
 		_ = json.Unmarshal(rawUpdated, &updatedAt)
@@ -104,6 +114,7 @@ func (s *Store) ExtensionPluginAuthStatus(pluginID string) (ExtensionPluginAuthS
 		PluginID:          pluginID,
 		ConfigSecrets:     buildExtensionPluginSecretStatuses(secrets),
 		HasRuntimeSession: hasSess,
+		HasWebhookSecret:  strings.TrimSpace(webhookSecret) != "",
 		UpdatedAt:         updatedAt,
 	}, nil
 }
@@ -329,6 +340,139 @@ func (s *Store) ClearExtensionPluginRuntimeSession(pluginID string) (bool, error
 		return false, err
 	}
 	return true, nil
+}
+
+// ExtensionPluginWebhookSecret returns the stored per-plugin webhook secret if
+// present (reads from memory after the store's lazy load).
+func (s *Store) ExtensionPluginWebhookSecret(pluginID string) (Secret, bool, error) {
+	if err := validateExtensionPluginID(pluginID); err != nil {
+		return Secret{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(false); err != nil {
+		return Secret{}, false, err
+	}
+	raw := s.doc.extensionPluginWebhookSecret(pluginID)
+	if raw == "" {
+		return Secret{}, false, nil
+	}
+	return NewSecret(raw), true, nil
+}
+
+// EnsureExtensionPluginWebhookSecret returns pluginID's existing webhook secret
+// or mints and persists a new 256-bit secret under extensions.plugins.<id>.
+// The bool reports whether a new secret was minted.
+func (s *Store) EnsureExtensionPluginWebhookSecret(pluginID string) (Secret, bool, error) {
+	if err := validateExtensionPluginID(pluginID); err != nil {
+		return Secret{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(false); err != nil {
+		return Secret{}, false, err
+	}
+	if cur := s.doc.extensionPluginWebhookSecret(pluginID); cur != "" {
+		return NewSecret(cur), false, nil
+	}
+	if err := s.prepareWriteLocked(); err != nil {
+		return Secret{}, false, err
+	}
+	if cur := s.doc.extensionPluginWebhookSecret(pluginID); cur != "" {
+		return NewSecret(cur), false, nil
+	}
+	minted, err := mintWebhookSecret()
+	if err != nil {
+		return Secret{}, false, err
+	}
+	if err := s.writeExtensionWebhookSecretLocked(pluginID, minted); err != nil {
+		return Secret{}, false, err
+	}
+	return NewSecret(minted), true, nil
+}
+
+// RotateExtensionPluginWebhookSecret mints and persists a fresh 256-bit webhook
+// secret for pluginID, immediately invalidating any previous secret.
+func (s *Store) RotateExtensionPluginWebhookSecret(pluginID string) (Secret, error) {
+	if err := validateExtensionPluginID(pluginID); err != nil {
+		return Secret{}, err
+	}
+	minted, err := mintWebhookSecret()
+	if err != nil {
+		return Secret{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.prepareWriteLocked(); err != nil {
+		return Secret{}, err
+	}
+	if err := s.writeExtensionWebhookSecretLocked(pluginID, minted); err != nil {
+		return Secret{}, err
+	}
+	return NewSecret(minted), nil
+}
+
+// VerifyExtensionPluginWebhookSecret compares candidate against pluginID's
+// stored webhook secret in constant time.
+func (s *Store) VerifyExtensionPluginWebhookSecret(pluginID, candidate string) (bool, error) {
+	if err := validateExtensionPluginID(pluginID); err != nil {
+		return false, err
+	}
+	if candidate == "" {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(false); err != nil {
+		return false, err
+	}
+	stored := s.doc.extensionPluginWebhookSecret(pluginID)
+	if stored == "" {
+		return false, nil
+	}
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(candidate)) == 1, nil
+}
+
+func (s *Store) writeExtensionWebhookSecretLocked(pluginID, secret string) error {
+	next := s.doc.clone()
+	extObj := decodeRawObject(next.extra[extensionsMemberKey])
+	pluginsObj := decodeRawObject(extObj[extensionPluginsKey])
+	pluginObj := decodeRawObject(pluginsObj[pluginID])
+	encoded, err := json.Marshal(secret)
+	if err != nil {
+		return errors.New("encode extension webhook secret")
+	}
+	pluginObj[extensionWebhookSecretKey] = encoded
+	rawUpdated, err := json.Marshal(s.now().UTC().Format(time.RFC3339))
+	if err != nil {
+		return err
+	}
+	pluginObj[extensionUpdatedAtKey] = rawUpdated
+	if err := storeExtensionPluginObject(&next, extObj, pluginsObj, pluginID, pluginObj); err != nil {
+		return err
+	}
+	return s.writeLocked(next)
+}
+
+func mintWebhookSecret() (string, error) {
+	var buf [extensionWebhookSecretBytes]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("mint extension webhook secret: %w", err)
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
+
+func (d document) extensionPluginWebhookSecret(pluginID string) string {
+	pluginObj := d.extensionPluginRaw(pluginID)
+	raw, ok := pluginObj[extensionWebhookSecretKey]
+	if !ok || len(raw) == 0 {
+		return ""
+	}
+	var out string
+	if json.Unmarshal(raw, &out) != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // RemoveExtensionPlugin removes all stored credential entries for pluginID

@@ -28,9 +28,16 @@ const (
 	ErrCodeNetworkTransient     = "NETWORK_TRANSIENT"
 )
 
-// Sentinel errors surfaced by the host, state store, and transport.
+// Sentinel errors surfaced by the host, state store, cache, blobs, and transport.
 var (
 	ErrNewerSchema           = errors.New("extensions-state.json was written by a newer ws version")
+	ErrCacheNewerSchema      = errors.New("ext-cache.sqlite was written by a newer ws version")
+	ErrCacheClosed           = errors.New("extension cache store is closed")
+	ErrCacheDisabled         = errors.New("extension cache store is unavailable")
+	ErrBlobNotFound          = errors.New("extension blob not found")
+	ErrBlobExpired           = errors.New("extension blob staging slot expired")
+	ErrBlobTooLarge          = errors.New("extension blob exceeds max_size_bytes")
+	ErrBlobHashMismatch      = errors.New("extension blob sha256 mismatch")
 	ErrFrameTooLarge         = errors.New("ws-ext/v1 frame exceeds 4 MiB limit")
 	ErrTransportClosed       = errors.New("ws-ext/v1 transport closed")
 	ErrPluginNotFound        = errors.New("extension plugin is not registered")

@@ -30,27 +30,27 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "prompts", "agents", "tier_routing", "profiles", "account", "voice", "companion", "companion_avatars", "companion_soul", "compaction", "adapters"];
+  var sections = ["workflow", "prompts", "agents", "tier_routing", "profiles", "account", "voice", "companion", "companion_avatars", "companion_soul", "compaction", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
   function isCompanionSection(name) {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul";
   }
   function isMachineSection(name) {
-    return name === "account" || name === "voice" || isCompanionSection(name);
+    return name === "account" || name === "voice" || name === "extensions" || isCompanionSection(name);
   }
   var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
   var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
     workflow: "js.settings.section.workflow", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
-    adapters: "js.settings.section.adapters", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
+    adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
     companion_soul: "js.settings.section.companion_soul", profiles: "js.settings.section.profiles", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
     workflow: "js.settings.section_note.workflow", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
-    adapters: "js.settings.section_note.adapters", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
+    adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
     companion_soul: "js.settings.section_note.companion_soul", profiles: "js.settings.section_note.profiles", prompts: "js.settings.section_note.prompts"
   };
   var scope = query.get("scope") || "global";
@@ -114,6 +114,13 @@ var wsSettingsChoiceLabels = {
   }
   if (!account && activeSection === "account") activeSection = "workflow";
   if (!voice && activeSection === "voice") activeSection = "workflow";
+  var extensionsPanel = window.WsSettingsExtensions && typeof window.WsSettingsExtensions.create === "function"
+    ? window.WsSettingsExtensions.create({
+      el, button, append, svgIcon, tr,
+      onSourcesSaved: function () { return load(); }
+    })
+    : null;
+  if (!extensionsPanel && activeSection === "extensions") activeSection = "workflow";
   window.WsShell.settingsSelect(selection, activeSection, send);
 
   function el(tag, cls, text) {
@@ -696,6 +703,15 @@ var wsSettingsChoiceLabels = {
           el("p", "", tr(sectionNotes.voice))), voicePanel);
       }
       if (account) account.ensureEndpoints();
+      return;
+    }
+    if (activeSection === "extensions" && extensionsPanel) {
+      if (!extensionsPanel.element.isConnected) {
+        preferenceEditor = null;
+        content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
+          el("p", "", tr(sectionNotes.extensions))), extensionsPanel.element);
+      }
+      extensionsPanel.refresh();
       return;
     }
     preferenceEditor = null;

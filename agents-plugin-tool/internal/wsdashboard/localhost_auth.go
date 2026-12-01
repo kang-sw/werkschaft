@@ -117,6 +117,12 @@ func accessExempt(r *http.Request) bool {
 		strings.TrimPrefix(r.URL.Path, "/agents/by-token/") != "") || (read && strings.HasPrefix(r.URL.Path, pwaPrefix)) {
 		return loopbackExemptCaller(r)
 	}
+	// Extension loopback ingress routes (/api/ext/<id>/webhook/<secret>/* and
+	// /api/ext/<id>/oauth/callback) handle their own loopback 404 guard so LAN
+	// callers always receive 404 (not 401) and local callbacks need no cookie.
+	if isExtensionIngressPath(r.URL.Path) {
+		return true
+	}
 	return publicAsset(r) || previewCapability(r)
 }
 
