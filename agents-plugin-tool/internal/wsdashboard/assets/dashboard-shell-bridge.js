@@ -89,9 +89,29 @@
     }
     return false;
   }
+  function companionShortcut() {
+    if (!shell && shHidden) return;
+    if (!shell && typeof framed !== "undefined" && framed) {
+      shPost("key", { key: "companion" });
+      return;
+    }
+    var messenger = window.WsCompanionMessenger;
+    if (!messenger || !messenger.keyboardToggle || !messenger.isMounted()) return;
+    if (shSettingsEntry) shCloseSettings();
+    messenger.keyboardToggle();
+  }
   // Keyboard events do not cross the session iframe. The rail forwards to
   // the shown frame; both paths activate the same visible control or toggle.
   doc.addEventListener("keydown", function (e) {
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 &&
+        (e.code === "Space" || e.key === " ") && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      var target = e.target;
+      if (target && (target.isContentEditable || (target.closest && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host")))) return;
+      if (!shell && shHidden) return;
+      e.preventDefault();
+      companionShortcut();
+      return;
+    }
     if (shSettingsEntry || e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     var k = (e.key || "").toLowerCase();
     var kind = k === "q" ? "overview" : k === "g" ? "git" : k === "b" ? "ticketmap" : k === "e" ? "files" : "";
@@ -130,7 +150,8 @@
         // The modal settings frame swallows its own input, so its presses and
         // keys still count as presence for the companion away detector.
         if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
-        if (m.wsShell === "settings-close") shCloseSettings();
+        if (m.wsShell === "key" && m.key === "companion") companionShortcut();
+        else if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
           var dest;
@@ -183,7 +204,8 @@
         case "nav": if (on) shOpen(m.href, true); break;
         case "key":
           if (!on) break;
-          if (m.key === "rail") railKey();
+          if (m.key === "companion") companionShortcut();
+          else if (m.key === "rail") railKey();
           else if (m.key === "esc" && railShown()) railOpen(false);
           break;
         case "press":
@@ -470,6 +492,8 @@
         // corner: the composer insets its left edge clear of it (CSS).
         if (m.float) root.setAttribute("data-companion-entry-float", "");
         else root.removeAttribute("data-companion-entry-float");
+      } else if (m.wsShell === "companion-focus") {
+        if (!shHidden && typeof compact !== "undefined" && compact && typeof ctext !== "undefined") ctext?.focus?.();
       } else if (m.wsShell === "search") {
         // Open, do not toggle a hidden header button via a synthetic click.
         tkSearch();

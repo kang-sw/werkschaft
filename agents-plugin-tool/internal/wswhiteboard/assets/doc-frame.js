@@ -344,6 +344,13 @@
     e.preventDefault();
     post({ wbDoc: "search" });
   });
+  d.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || !e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
+    var t = e.target;
+    if (root.hasAttribute("data-animation-paused") || (t && (t.isContentEditable || (t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host"))))) return;
+    e.preventDefault();
+    post({ wbDoc: "companion" });
+  });
   // Like the session document, leave editing, terminal and IME input native.
   d.addEventListener("keydown", function (e) {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;

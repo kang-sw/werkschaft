@@ -167,6 +167,7 @@
         S.brainFrame.addEventListener("load", () => {
           syncTheme(currentTheme());
           syncBrainVisibility(S.openState);
+          if (S.openState) focusComposer();
         }, S.cancel ? { signal: S.cancel.signal } : undefined);
         S.brainWrap.replaceChildren(S.brainFrame);
       }
@@ -293,6 +294,20 @@
       }
     }
 
+    function focusComposer() {
+      if (!S.mounted || !S.openState) return;
+      if (S.brainMode) postToBrainFrame({ wsShell: "companion-focus" });
+      else if (!S.brainDenied && !S.brainError) S.inputEl?.focus?.();
+    }
+
+    function keyboardToggle() {
+      if (!S.mounted || !S.popup) return false;
+      if (S.openState && !S.pinned) return close();
+      if (!S.openState) return open();
+      focusComposer();
+      return true;
+    }
+
     function open() {
       if (!S.mounted || !S.popup) return false;
       S.openState = true;
@@ -301,6 +316,7 @@
       S.popup.setAttribute("aria-hidden", "false");
       S.opts?.onOpenChange?.(true);
       const handshake = ensureBrain();
+      handshake.then(() => focusComposer());
       if (S.brainMode && S.brainFrame) {
         syncBrainVisibility(true);
       } else {
@@ -316,7 +332,7 @@
       render();
       applyBrainView();
       if (!S.brainMode && S.threadEl) S.threadEl.scrollTop = S.threadEl.scrollHeight;
-      if (!S.brainMode && !S.brainDenied && !S.brainError) S.inputEl?.focus?.();
+      focusComposer();
       return true;
     }
 
@@ -429,6 +445,7 @@
             data.wsCompanionCompact === "user-send") {
           try { docRef()?.dispatchEvent(new CustomEvent("ws-shell-activity")); } catch (_) { /* no doc */ }
         }
+        if (data.wsShell === "key" && data.key === "companion" && S.openState) keyboardToggle();
         if (data.wsCompanionCompact === "user-send") {
           // A host without a body (the messenger level) opts out of the reflex.
           if (S.opts?.reflex !== false) global.WsCompanion?.reflex?.onUserSend?.(data);
@@ -446,7 +463,7 @@
     }
 
     return {
-      mount, open, close, toggle, applySnapshot, syncTheme, onBrainChanged, sendMessage
+      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, onBrainChanged, sendMessage
     };
   }
 
