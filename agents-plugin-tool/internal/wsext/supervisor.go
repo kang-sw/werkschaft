@@ -1,0 +1,1432 @@
+package wsext
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+)
+
+const maxStderrLineBytes = 16 * 1024
+
+// LogEntry is a structured log emitted from an adapter's stderr or ext/log.
+type LogEntry struct {
+	PluginID string         `json:"plugin_id"`
+	Source   string         `json:"source"` // "stderr" | "ext/log"
+	Level    string         `json:"level"`
+	Message  string         `json:"message"`
+	Fields   map[string]any `json:"fields,omitempty"`
+	At       time.Time      `json:"at"`
+}
+
+// PluginSnapshot is the in-memory runtime state of one supervised extension.
+// It never carries config_secrets or runtime_session values.
+type PluginSnapshot struct {
+	PluginID              string                `json:"plugin_id"`
+	InstanceID            string                `json:"instance_id"`
+	Enabled               bool                  `json:"enabled"`
+	RunMode               string                `json:"run_mode"`
+	Running               bool                  `json:"running"`
+	PID                   int                   `json:"pid,omitempty"`
+	Status                string                `json:"status,omitempty"`
+	RetryAfterMs          int64                 `json:"retry_after_ms,omitempty"`
+	Message               string                `json:"message,omitempty"`
+	AuthState             string                `json:"auth_state,omitempty"`
+	Capabilities          []string              `json:"capabilities,omitempty"`
+	Limits                AdapterLimits         `json:"limits"`
+	Progress              *ProgressNotification `json:"progress,omitempty"`
+	ActiveChallenge       *ActiveChallenge      `json:"active_challenge,omitempty"`
+	CrashCount            int                   `json:"crash_count,omitempty"`
+	ManualRestartRequired bool                  `json:"manual_restart_required,omitempty"`
+}
+
+// ExtRequestHandler handles additional Ext -> Host JSON-RPC requests (such as
+// Phase 3 cache/upsert, sync/cursor_*, and blob/*).
+type ExtRequestHandler func(ctx context.Context, pluginID, method string, params json.RawMessage) (any, error)
+
+// ExtNotificationHandler observes additional Ext -> Host notifications (such as
+// Phase 3 event/ephemeral).
+type ExtNotificationHandler func(pluginID, method string, params json.RawMessage)
+
+// SupervisorOptions configures a per-plugin ws-ext/v1 Supervisor.
+type SupervisorOptions struct {
+	StateStore     *StateStore
+	CredStore      *wscred.Store
+	Timing         TimingConfig
+	Network        *NetworkConfig // nil defaults to DefaultNetworkConfig() (TLSVerify: true)
+	OnLog          func(LogEntry)
+	OnStatus       func(PluginSnapshot)
+	OnRequest      ExtRequestHandler
+	OnNotification ExtNotificationHandler
+
+	// Optional seams for deterministic testing and platform overrides.
+	PythonResolver PythonResolver
+	LookPath       func(string) (string, error)
+	Getenv         func(string) string
+	BaseEnv        []string
+	GOOS           string
+	Now            func() time.Time
+}
+
+// Supervisor manages isolated per-plugin stdio JSON-RPC 2.0 subprocesses.
+type Supervisor struct {
+	opts   SupervisorOptions
+	timing TimingConfig
+	netCfg NetworkConfig
+
+	mu      sync.Mutex
+	closed  bool
+	plugins map[string]*pluginRunner
+}
+
+// NewSupervisor creates a Supervisor backed by opts.StateStore and optional
+// opts.CredStore.
+func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
+	if opts.StateStore == nil {
+		return nil, errors.New("wsext Supervisor requires a non-nil StateStore")
+	}
+	netCfg := DefaultNetworkConfig()
+	if opts.Network != nil {
+		netCfg = *opts.Network
+	}
+	netCfg = NormalizeNetworkConfig(netCfg, opts.Getenv)
+	return &Supervisor{
+		opts:    opts,
+		timing:  opts.Timing.withDefaults(),
+		netCfg:  netCfg,
+		plugins: map[string]*pluginRunner{},
+	}, nil
+}
+
+func (s *Supervisor) now() time.Time {
+	if s.opts.Now != nil {
+		return s.opts.Now()
+	}
+	return time.Now()
+}
+
+func (s *Supervisor) launchOpts() launchEnvOptions {
+	return launchEnvOptions{
+		goos:           s.opts.GOOS,
+		getenv:         s.opts.Getenv,
+		lookPath:       s.opts.LookPath,
+		pythonResolver: s.opts.PythonResolver,
+		baseEnv:        s.opts.BaseEnv,
+	}
+}
+
+func (s *Supervisor) emitLog(entry LogEntry) {
+	if s.opts.OnLog != nil {
+		s.opts.OnLog(entry)
+	}
+}
+
+func (s *Supervisor) emitStatus(snap PluginSnapshot) {
+	if s.opts.OnStatus != nil {
+		s.opts.OnStatus(snap)
+	}
+}
+
+// Register registers an installed extension plugin, ensures its persistent
+// state in extensions-state.json (minting instance_id once), and starts its
+// subprocess automatically only when enabled and effective run_mode is
+// "background". Disabled plugins and "on-demand" plugins spawn 0 processes.
+func (s *Supervisor) Register(spec PluginSpec, defaultEnabled bool) (PluginSnapshot, error) {
+	if err := ValidatePluginID(spec.ID); err != nil {
+		return PluginSnapshot{}, err
+	}
+	state, _, err := s.opts.StateStore.EnsurePlugin(spec.ID, defaultEnabled)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return PluginSnapshot{}, errors.New("supervisor is closed")
+	}
+	runner, exists := s.plugins[spec.ID]
+	if !exists {
+		runner = newPluginRunner(s, spec, state)
+		s.plugins[spec.ID] = runner
+	} else {
+		runner.mu.Lock()
+		runner.spec = spec
+		runner.state = state
+		runner.mu.Unlock()
+	}
+	s.mu.Unlock()
+
+	if state.Enabled && state.EffectiveRunMode(spec.RunMode) == RunModeBackground {
+		runner.triggerBackgroundStart()
+	}
+	return runner.snapshot(), nil
+}
+
+// WaitRunning waits until pluginID completes ext/initialize and is running, or
+// until ctx expires or the plugin enters manual-restart-required / disabled.
+func (s *Supervisor) WaitRunning(ctx context.Context, pluginID string) error {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return err
+	}
+	return runner.waitRunning(ctx)
+}
+
+// SetEnabled toggles a registered plugin's enabled flag. Disabling stops any
+// running process cleanly (0 processes when disabled); enabling starts a
+// background plugin immediately and keeps an on-demand plugin lazy.
+func (s *Supervisor) SetEnabled(ctx context.Context, pluginID string, enabled bool) (PluginSnapshot, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	state, _, err := s.opts.StateStore.SetEnabled(pluginID, enabled)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	runner.mu.Lock()
+	runner.state = state
+	runMode := state.EffectiveRunMode(runner.spec.RunMode)
+	if enabled {
+		runner.manualRestartRequired = false
+		runner.crashTimes = nil
+		runner.consecutiveCrashes = 0
+	}
+	runner.mu.Unlock()
+
+	if !enabled {
+		runner.stop(ctx)
+	} else if runMode == RunModeBackground {
+		runner.triggerBackgroundStart()
+	}
+	snap := runner.snapshot()
+	s.emitStatus(snap)
+	return snap, nil
+}
+
+// SetRunMode updates a registered plugin's run_mode override ("", "background",
+// or "on-demand"). Switching an enabled plugin to "background" starts it;
+// switching to "on-demand" activates idle shutdown tracking on its running process.
+func (s *Supervisor) SetRunMode(ctx context.Context, pluginID, runMode string) (PluginSnapshot, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	state, _, err := s.opts.StateStore.SetRunMode(pluginID, runMode)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	runner.mu.Lock()
+	runner.state = state
+	effective := state.EffectiveRunMode(runner.spec.RunMode)
+	enabled := state.Enabled
+	running := runner.proc != nil
+	if running {
+		runner.lastActivity = s.now()
+		runner.pokeIdleLocked()
+	}
+	runner.mu.Unlock()
+
+	if enabled && effective == RunModeBackground && !running {
+		runner.triggerBackgroundStart()
+	}
+	snap := runner.snapshot()
+	s.emitStatus(snap)
+	return snap, nil
+}
+
+// SetConfig persists non-secret config_schema values in extensions-state.json,
+// stripping any declared secret/multiline_secret keys as defense-in-depth.
+func (s *Supervisor) SetConfig(pluginID string, config map[string]any) (PluginSnapshot, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	runner.mu.Lock()
+	secretKeys := runner.spec.SecretConfigKeys
+	runner.mu.Unlock()
+
+	filtered := filterNonSecretConfig(config, secretKeys)
+	state, _, err := s.opts.StateStore.SetConfig(pluginID, filtered)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	runner.mu.Lock()
+	runner.state = state
+	runner.mu.Unlock()
+	return runner.snapshot(), nil
+}
+
+// Restart manually clears crash give-up state, stops any running process, and
+// starts a fresh process when the plugin is enabled.
+func (s *Supervisor) Restart(ctx context.Context, pluginID string) (PluginSnapshot, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return PluginSnapshot{}, err
+	}
+	runner.stop(ctx)
+	runner.mu.Lock()
+	runner.manualRestartRequired = false
+	runner.crashTimes = nil
+	runner.consecutiveCrashes = 0
+	enabled := runner.state.Enabled
+	runner.mu.Unlock()
+
+	if enabled {
+		if err := runner.ensureRunning(ctx); err != nil {
+			return runner.snapshot(), err
+		}
+	}
+	snap := runner.snapshot()
+	s.emitStatus(snap)
+	return snap, nil
+}
+
+// OnUpgrade cleanly stops a running plugin, updates its PluginSpec while
+// preserving extensions-state.json (including instance_id) and wscred
+// credentials, and restarts it when enabled and in background mode.
+func (s *Supervisor) OnUpgrade(ctx context.Context, spec PluginSpec) (PluginSnapshot, error) {
+	runner, err := s.runner(spec.ID)
+	if err != nil {
+		return s.Register(spec, false)
+	}
+	runner.stop(ctx)
+
+	runner.mu.Lock()
+	runner.spec = spec
+	runner.manualRestartRequired = false
+	runner.crashTimes = nil
+	runner.consecutiveCrashes = 0
+	enabled := runner.state.Enabled
+	effective := runner.state.EffectiveRunMode(spec.RunMode)
+	runner.mu.Unlock()
+
+	if enabled && effective == RunModeBackground {
+		if err := runner.ensureRunning(ctx); err != nil {
+			return runner.snapshot(), err
+		}
+	}
+	snap := runner.snapshot()
+	s.emitStatus(snap)
+	return snap, nil
+}
+
+// OnUninstall cleanly stops a plugin, removes it from supervision, deletes its
+// extensions-state.json entry, and clears its wscred plugin credentials.
+func (s *Supervisor) OnUninstall(ctx context.Context, pluginID string) error {
+	if err := ValidatePluginID(pluginID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	runner := s.plugins[pluginID]
+	delete(s.plugins, pluginID)
+	s.mu.Unlock()
+
+	if runner != nil {
+		runner.stop(ctx)
+	}
+	if _, err := s.opts.StateStore.Delete(pluginID); err != nil {
+		return err
+	}
+	if s.opts.CredStore != nil {
+		if _, err := s.opts.CredStore.RemoveExtensionPlugin(pluginID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Call invokes a Host -> Ext JSON-RPC 2.0 method on pluginID, lazily starting
+// an enabled on-demand plugin when needed. Reserved methods and disabled plugins
+// are refused.
+func (s *Supervisor) Call(ctx context.Context, pluginID, method string, params any, out any) error {
+	if IsReservedMethod(method) {
+		return fmt.Errorf("%w: %s", ErrReservedMethod, method)
+	}
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return err
+	}
+	return runner.call(ctx, method, params, out)
+}
+
+// TestConnection invokes ext/test_connection on pluginID and records the
+// returned state in the plugin's in-memory status snapshot.
+func (s *Supervisor) TestConnection(ctx context.Context, pluginID string) (TestConnectionResult, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return TestConnectionResult{}, err
+	}
+	var res TestConnectionResult
+	if err := runner.call(ctx, MethodExtTestConnection, map[string]any{}, &res); err != nil {
+		return TestConnectionResult{}, err
+	}
+	if err := ValidateTestConnectionResult(res); err != nil {
+		return TestConnectionResult{}, err
+	}
+	runner.mu.Lock()
+	runner.status = res.State
+	runner.message = res.Message
+	if res.State == StateReauthRequired {
+		runner.authState = AuthStateReauthRequired
+	} else if res.OK && res.State == StateConnected {
+		runner.authState = AuthStateAuthenticated
+	}
+	snap := runner.snapshotLocked()
+	runner.mu.Unlock()
+	s.emitStatus(snap)
+	return res, nil
+}
+
+// SubmitAuth sends user-provided interactive re-auth values for an active
+// challenge via auth/submit and advances the multi-step re-auth state machine.
+func (s *Supervisor) SubmitAuth(ctx context.Context, pluginID, challengeID string, values map[string]string) (AuthChallengeResult, error) {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return AuthChallengeResult{}, err
+	}
+	runner.mu.Lock()
+	if err := runner.auth.checkChallengeID(challengeID); err != nil {
+		runner.mu.Unlock()
+		return AuthChallengeResult{}, err
+	}
+	runner.mu.Unlock()
+
+	if values == nil {
+		values = map[string]string{}
+	}
+	var res AuthChallengeResult
+	err = runner.call(ctx, MethodAuthSubmit, AuthSubmitParams{
+		ChallengeID: challengeID,
+		Action:      AuthActionSubmit,
+		Values:      values,
+	}, &res)
+	if err != nil {
+		return AuthChallengeResult{}, err
+	}
+	if err := ValidateAuthChallengeResult(res); err != nil {
+		return AuthChallengeResult{}, err
+	}
+	runner.applyAuthResult(res)
+	return res, nil
+}
+
+// CancelAuth cancels the active re-auth challenge and notifies the adapter via
+// auth/submit with action="cancel".
+func (s *Supervisor) CancelAuth(ctx context.Context, pluginID, challengeID string) error {
+	runner, err := s.runner(pluginID)
+	if err != nil {
+		return err
+	}
+	runner.mu.Lock()
+	if err := runner.auth.checkChallengeID(challengeID); err != nil {
+		runner.mu.Unlock()
+		return err
+	}
+	runner.auth.clear()
+	tr := runner.transport
+	runner.pokeIdleLocked()
+	snap := runner.snapshotLocked()
+	runner.mu.Unlock()
+	s.emitStatus(snap)
+
+	if tr != nil {
+		_ = tr.Call(ctx, MethodAuthSubmit, AuthSubmitParams{
+			ChallengeID: challengeID,
+			Action:      AuthActionCancel,
+		}, nil)
+	}
+	return nil
+}
+
+// Snapshot returns the current in-memory snapshot for pluginID.
+func (s *Supervisor) Snapshot(pluginID string) (PluginSnapshot, bool) {
+	s.mu.Lock()
+	runner, ok := s.plugins[pluginID]
+	s.mu.Unlock()
+	if !ok {
+		return PluginSnapshot{}, false
+	}
+	return runner.snapshot(), true
+}
+
+// Snapshots returns sorted snapshots for all registered plugins.
+func (s *Supervisor) Snapshots() []PluginSnapshot {
+	s.mu.Lock()
+	runners := make([]*pluginRunner, 0, len(s.plugins))
+	for _, r := range s.plugins {
+		runners = append(runners, r)
+	}
+	s.mu.Unlock()
+	out := make([]PluginSnapshot, 0, len(runners))
+	for _, r := range runners {
+		out = append(out, r.snapshot())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PluginID < out[j].PluginID })
+	return out
+}
+
+// Close stops all supervised plugins cleanly in parallel.
+func (s *Supervisor) Close(ctx context.Context) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	runners := make([]*pluginRunner, 0, len(s.plugins))
+	for _, r := range s.plugins {
+		runners = append(runners, r)
+	}
+	s.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, r := range runners {
+		wg.Add(1)
+		go func(pr *pluginRunner) {
+			defer wg.Done()
+			pr.stop(ctx)
+		}(r)
+	}
+	wg.Wait()
+	return nil
+}
+
+func (s *Supervisor) runner(pluginID string) (*pluginRunner, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.plugins[pluginID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrPluginNotFound, pluginID)
+	}
+	return r, nil
+}
+
+type pluginRunner struct {
+	sup *Supervisor
+
+	mu    sync.Mutex
+	spec  PluginSpec
+	state PluginState
+
+	gen                uint64
+	intentionalStopGen uint64
+	proc               *managedProc
+	transport          *Transport
+	loopCancel         context.CancelFunc
+
+	starting   bool
+	startDone  chan struct{}
+	startErr   error
+	inFlight   int
+	idlePokeCh chan struct{}
+
+	lastActivity          time.Time
+	startedAt             time.Time
+	crashTimes            []time.Time
+	consecutiveCrashes    int
+	manualRestartRequired bool
+	backoffTimer          *time.Timer
+
+	status       string
+	retryAfterMs int64
+	message      string
+	authState    string
+	capabilities []string
+	limits       AdapterLimits
+	progress     *ProgressNotification
+	auth         authMachine
+}
+
+func newPluginRunner(sup *Supervisor, spec PluginSpec, state PluginState) *pluginRunner {
+	return &pluginRunner{
+		sup:        sup,
+		spec:       spec,
+		state:      state,
+		idlePokeCh: make(chan struct{}, 1),
+	}
+}
+
+func (r *pluginRunner) snapshot() PluginSnapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapshotLocked()
+}
+
+func (r *pluginRunner) snapshotLocked() PluginSnapshot {
+	var pid int
+	if r.proc != nil {
+		pid = r.proc.PID()
+	}
+	var prog *ProgressNotification
+	if r.progress != nil {
+		cp := *r.progress
+		prog = &cp
+	}
+	return PluginSnapshot{
+		PluginID:              r.spec.ID,
+		InstanceID:            r.state.InstanceID,
+		Enabled:               r.state.Enabled,
+		RunMode:               r.state.EffectiveRunMode(r.spec.RunMode),
+		Running:               r.proc != nil,
+		PID:                   pid,
+		Status:                r.status,
+		RetryAfterMs:          r.retryAfterMs,
+		Message:               r.message,
+		AuthState:             r.authState,
+		Capabilities:          slices.Clone(r.capabilities),
+		Limits:                r.limits,
+		Progress:              prog,
+		ActiveChallenge:       r.auth.snapshot(),
+		CrashCount:            len(r.crashTimes),
+		ManualRestartRequired: r.manualRestartRequired,
+	}
+}
+
+func (r *pluginRunner) pokeIdleLocked() {
+	select {
+	case r.idlePokeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (r *pluginRunner) cancelBackoffLocked() {
+	if r.backoffTimer != nil {
+		r.backoffTimer.Stop()
+		r.backoffTimer = nil
+	}
+}
+
+func (r *pluginRunner) triggerBackgroundStart() {
+	go func() {
+		r.mu.Lock()
+		if !r.state.Enabled || r.state.EffectiveRunMode(r.spec.RunMode) != RunModeBackground || r.manualRestartRequired {
+			r.mu.Unlock()
+			return
+		}
+		if r.sup.isClosed() {
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), r.sup.timing.InitializeTimeout+5*time.Second)
+		defer cancel()
+		if err := r.ensureRunning(ctx); err != nil {
+			r.recordStartFailure(err)
+		}
+	}()
+}
+
+func (s *Supervisor) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+func (r *pluginRunner) waitRunning(ctx context.Context) error {
+	for {
+		r.mu.Lock()
+		if r.proc != nil && !r.starting {
+			r.mu.Unlock()
+			return nil
+		}
+		if !r.state.Enabled {
+			r.mu.Unlock()
+			return ErrPluginDisabled
+		}
+		if r.manualRestartRequired {
+			r.mu.Unlock()
+			return ErrManualRestartRequired
+		}
+		ch := r.startDone
+		r.mu.Unlock()
+
+		if ch != nil {
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		select {
+		case <-time.After(15 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (r *pluginRunner) call(ctx context.Context, method string, params any, out any) error {
+	if err := r.ensureRunning(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	tr := r.transport
+	if tr == nil || r.proc == nil {
+		r.mu.Unlock()
+		return ErrTransportClosed
+	}
+	r.inFlight++
+	r.lastActivity = r.sup.now()
+	r.pokeIdleLocked()
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		r.inFlight--
+		r.lastActivity = r.sup.now()
+		r.pokeIdleLocked()
+		r.mu.Unlock()
+	}()
+
+	return tr.Call(ctx, method, params, out)
+}
+
+// ensureRunning starts and initializes the adapter process if it is not already
+// running, coalescing concurrent callers so only one process launches.
+func (r *pluginRunner) ensureRunning(ctx context.Context) error {
+	for {
+		r.mu.Lock()
+		if r.sup.isClosed() {
+			r.mu.Unlock()
+			return ErrTransportClosed
+		}
+		if !r.state.Enabled {
+			r.mu.Unlock()
+			return ErrPluginDisabled
+		}
+		if r.manualRestartRequired {
+			r.mu.Unlock()
+			return ErrManualRestartRequired
+		}
+		if r.proc != nil && r.transport != nil && !r.starting {
+			r.mu.Unlock()
+			return nil
+		}
+		if r.starting {
+			ch := r.startDone
+			r.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		r.cancelBackoffLocked()
+		r.starting = true
+		r.startErr = nil
+		ch := make(chan struct{})
+		r.startDone = ch
+		spec := r.spec
+		state := r.state
+		r.mu.Unlock()
+
+		err := r.startAndInitialize(ctx, spec, state)
+
+		r.mu.Lock()
+		r.starting = false
+		r.startErr = err
+		close(ch)
+		r.startDone = nil
+		r.mu.Unlock()
+		return err
+	}
+}
+
+func (r *pluginRunner) startAndInitialize(ctx context.Context, spec PluginSpec, state PluginState) error {
+	cmd, err := buildAdapterCommand(spec, r.sup.netCfg, r.sup.launchOpts())
+	if err != nil {
+		return err
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("open adapter stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return fmt.Errorf("open adapter stdout: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return fmt.Errorf("open adapter stderr: %w", err)
+	}
+
+	mp, err := startManagedProcess(cmd)
+	if err != nil {
+		_ = stdin.Close()
+		return fmt.Errorf("start adapter %s: %w", spec.ID, err)
+	}
+
+	r.mu.Lock()
+	r.gen++
+	gen := r.gen
+	r.mu.Unlock()
+
+	go r.readStderr(stderr)
+
+	tr := NewTransport(stdin, stdout, TransportOptions{
+		MaxFrameBytes: MaxFrameBytes,
+		HandleRequest: func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
+			r.touchActivity()
+			return r.handleInboundRequest(reqCtx, method, params)
+		},
+		HandleNotification: func(method string, params json.RawMessage) {
+			r.touchActivity()
+			r.handleInboundNotification(method, params)
+		},
+	})
+
+	initParams, err := r.buildInitializeParams(spec, state)
+	if err != nil {
+		_ = tr.Close()
+		_ = mp.Kill()
+		<-mp.Done()
+		return err
+	}
+
+	initTimeout := r.sup.timing.InitializeTimeout
+	initCtx, cancel := context.WithTimeout(ctx, initTimeout)
+	defer cancel()
+
+	var initRes InitializeResult
+	if err := tr.Call(initCtx, MethodExtInitialize, initParams, &initRes); err != nil {
+		_ = tr.Close()
+		_ = mp.Kill()
+		<-mp.Done()
+		return fmt.Errorf("ext/initialize %s: %w", spec.ID, err)
+	}
+	if err := ValidateInitializeResult(initRes); err != nil {
+		_ = tr.Close()
+		_ = mp.Kill()
+		<-mp.Done()
+		return err
+	}
+
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+
+	r.mu.Lock()
+	// Check if disabled or supervisor closed while ext/initialize was in flight.
+	if !r.state.Enabled || r.sup.isClosed() {
+		r.intentionalStopGen = gen
+		r.mu.Unlock()
+		loopCancel()
+		r.gracefulShutdown(mp, tr)
+		return ErrPluginDisabled
+	}
+	now := r.sup.now()
+	r.proc = mp
+	r.transport = tr
+	r.loopCancel = loopCancel
+	r.startedAt = now
+	r.lastActivity = now
+	r.capabilities = slices.Clone(initRes.Capabilities)
+	r.limits = initRes.Limits
+	r.authState = initRes.AuthState
+	if r.authState == "" {
+		r.authState = AuthStateAuthenticated
+	}
+	if r.authState == AuthStateReauthRequired {
+		r.status = StateReauthRequired
+	} else if r.status == "" || r.status == StateError {
+		r.status = StateConnected
+		r.message = ""
+		r.retryAfterMs = 0
+	}
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+
+	s := r.sup
+	s.emitStatus(snap)
+
+	go r.watchExit(gen, mp, tr, loopCancel)
+	go r.pingLoop(loopCtx, gen, mp, tr)
+	go r.idleLoop(loopCtx, gen)
+	return nil
+}
+
+func (r *pluginRunner) buildInitializeParams(spec PluginSpec, state PluginState) (InitializeParams, error) {
+	cfg := filterNonSecretConfig(state.Config, spec.SecretConfigKeys)
+	secrets := map[string]string{}
+	runtimeSess := map[string]any{}
+	if r.sup.opts.CredStore != nil {
+		secMap, err := r.sup.opts.CredStore.ExtensionPluginConfigSecrets(spec.ID)
+		if err != nil {
+			return InitializeParams{}, fmt.Errorf("load config_secrets for %s: %w", spec.ID, err)
+		}
+		for k, s := range secMap {
+			secrets[k] = s.Reveal()
+		}
+		sess, err := r.sup.opts.CredStore.ExtensionPluginRuntimeSession(spec.ID)
+		if err != nil {
+			return InitializeParams{}, fmt.Errorf("load runtime_session for %s: %w", spec.ID, err)
+		}
+		if sess != nil {
+			runtimeSess = sess
+		}
+	}
+	return InitializeParams{
+		Protocol:       ProtocolV1,
+		PluginID:       spec.ID,
+		InstanceID:     state.InstanceID,
+		Config:         cfg,
+		ConfigSecrets:  secrets,
+		RuntimeSession: runtimeSess,
+		Network:        r.sup.netCfg,
+		LimitsHint:     LimitsHint{MaxFrameBytes: MaxFrameBytes},
+	}, nil
+}
+
+func (r *pluginRunner) touchActivity() {
+	r.mu.Lock()
+	r.lastActivity = r.sup.now()
+	r.pokeIdleLocked()
+	r.mu.Unlock()
+}
+
+func (r *pluginRunner) readStderr(rc io.ReadCloser) {
+	defer rc.Close()
+	reader := bufio.NewReaderSize(rc, 4096)
+	for {
+		line, err := readBoundedLine(reader, maxStderrLineBytes)
+		if len(line) > 0 {
+			r.sup.emitLog(LogEntry{
+				PluginID: r.spec.ID,
+				Source:   "stderr",
+				Level:    "stderr",
+				Message:  string(line),
+				At:       r.sup.now(),
+			})
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func readBoundedLine(r *bufio.Reader, capBytes int) ([]byte, error) {
+	var out []byte
+	discarding := false
+	for {
+		frag, err := r.ReadSlice('\n')
+		if !discarding {
+			rem := capBytes - len(out)
+			if len(frag) <= rem {
+				out = append(out, frag...)
+			} else {
+				out = append(out, frag[:rem]...)
+				discarding = true
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if len(out) > 0 && out[len(out)-1] == '\n' {
+			out = out[:len(out)-1]
+		}
+		if len(out) > 0 && out[len(out)-1] == '\r' {
+			out = out[:len(out)-1]
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && len(out) > 0 {
+				return out, nil
+			}
+			return out, err
+		}
+		return out, nil
+	}
+}
+
+func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case MethodAuthSessionSave:
+		if r.sup.opts.CredStore == nil {
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: "credential store unavailable"}
+		}
+		// Reject unknown keys (especially any attempt to write config_secrets).
+		var rawObj map[string]json.RawMessage
+		if err := json.Unmarshal(params, &rawObj); err != nil || rawObj == nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "auth/session_save params must be an object"}
+		}
+		for k := range rawObj {
+			if k != "runtime_session" {
+				return nil, &RPCError{Code: JSONRPCInvalidParams, Message: fmt.Sprintf("auth/session_save forbids field %q", k)}
+			}
+		}
+		rawSess, ok := rawObj["runtime_session"]
+		if !ok {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "auth/session_save requires runtime_session object"}
+		}
+		var sess map[string]any
+		if err := json.Unmarshal(rawSess, &sess); err != nil || sess == nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "runtime_session must be a JSON object"}
+		}
+		if _, err := r.sup.opts.CredStore.SaveExtensionPluginRuntimeSession(r.spec.ID, sess); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: err.Error()}
+		}
+		return map[string]any{}, nil
+
+	case MethodAuthSessionClear:
+		if r.sup.opts.CredStore == nil {
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: "credential store unavailable"}
+		}
+		if _, err := r.sup.opts.CredStore.ClearExtensionPluginRuntimeSession(r.spec.ID); err != nil {
+			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return map[string]any{}, nil
+
+	case MethodAuthReauthRequired:
+		var ch AuthChallengeResult
+		if err := json.Unmarshal(params, &ch); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid auth/reauth_required params"}
+		}
+		if ch.Status == "" {
+			ch.Status = AuthStatusChallenge
+		}
+		if err := ValidateAuthChallengeResult(ch); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: err.Error()}
+		}
+		r.applyAuthResult(ch)
+		return map[string]any{}, nil
+
+	default:
+		if r.sup.opts.OnRequest != nil {
+			return r.sup.opts.OnRequest(ctx, r.spec.ID, method, params)
+		}
+		return nil, &RPCError{Code: JSONRPCMethodNotFound, Message: "Method not found"}
+	}
+}
+
+func (r *pluginRunner) handleInboundNotification(method string, params json.RawMessage) {
+	switch method {
+	case MethodExtStatus:
+		var st StatusNotification
+		if json.Unmarshal(params, &st) != nil || ValidateStatusNotification(st) != nil {
+			return
+		}
+		r.mu.Lock()
+		r.status = st.State
+		r.retryAfterMs = st.RetryAfterMs
+		r.message = st.Message
+		if st.State == StateReauthRequired {
+			r.authState = AuthStateReauthRequired
+		} else if st.State == StateConnected {
+			r.authState = AuthStateAuthenticated
+		}
+		snap := r.snapshotLocked()
+		r.mu.Unlock()
+		r.sup.emitStatus(snap)
+
+	case MethodExtProgress:
+		var prog ProgressNotification
+		if json.Unmarshal(params, &prog) != nil {
+			return
+		}
+		r.mu.Lock()
+		cp := prog
+		r.progress = &cp
+		snap := r.snapshotLocked()
+		r.mu.Unlock()
+		r.sup.emitStatus(snap)
+
+	case MethodExtLog:
+		var lg LogNotification
+		if json.Unmarshal(params, &lg) != nil {
+			return
+		}
+		level := strings.TrimSpace(lg.Level)
+		if level == "" {
+			level = "info"
+		}
+		r.sup.emitLog(LogEntry{
+			PluginID: r.spec.ID,
+			Source:   MethodExtLog,
+			Level:    level,
+			Message:  lg.Message,
+			Fields:   lg.Fields,
+			At:       r.sup.now(),
+		})
+
+	default:
+		if r.sup.opts.OnNotification != nil {
+			r.sup.opts.OnNotification(r.spec.ID, method, params)
+		}
+	}
+}
+
+func (r *pluginRunner) applyAuthResult(res AuthChallengeResult) {
+	r.mu.Lock()
+	r.auth.apply(res, r.sup.now(), r.sup.timing.ReauthChallengeTimeout, r.cancelChallengeOnTimeout)
+	switch res.Status {
+	case AuthStatusChallenge:
+		r.authState = AuthStateReauthRequired
+		r.status = StateReauthRequired
+		r.message = res.Message
+	case AuthStatusAuthenticated:
+		r.authState = AuthStateAuthenticated
+		if r.status == StateReauthRequired {
+			r.status = StateConnected
+		}
+		r.message = res.Message
+	case AuthStatusFailed:
+		r.authState = AuthStateReauthRequired
+		r.status = StateError
+		r.message = res.Message
+	}
+	r.pokeIdleLocked()
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+	r.sup.emitStatus(snap)
+}
+
+func (r *pluginRunner) cancelChallengeOnTimeout(challengeID string) {
+	r.mu.Lock()
+	if r.auth.checkChallengeID(challengeID) != nil {
+		r.mu.Unlock()
+		return
+	}
+	r.auth.clear()
+	r.message = "re-auth challenge timed out and was cancelled"
+	tr := r.transport
+	r.pokeIdleLocked()
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+	r.sup.emitStatus(snap)
+
+	if tr != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = tr.Call(ctx, MethodAuthSubmit, AuthSubmitParams{
+			ChallengeID: challengeID,
+			Action:      AuthActionCancel,
+		}, nil)
+	}
+}
+
+func (r *pluginRunner) pingLoop(ctx context.Context, gen uint64, mp *managedProc, tr *Transport) {
+	ticker := time.NewTicker(r.sup.timing.PingInterval)
+	defer ticker.Stop()
+	misses := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-mp.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, r.sup.timing.PingTimeout)
+			err := tr.Call(pingCtx, MethodExtPing, map[string]any{}, nil)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				misses = 0
+				// Reset consecutive crash backoff once the process has stayed
+				// healthy across the crash give-up window.
+				r.mu.Lock()
+				if r.gen == gen && r.consecutiveCrashes > 0 && r.sup.now().Sub(r.startedAt) >= r.sup.timing.CrashGiveUpWindow {
+					r.consecutiveCrashes = 0
+				}
+				r.mu.Unlock()
+				continue
+			}
+			misses++
+			if misses >= r.sup.timing.PingMissLimit {
+				r.sup.emitLog(LogEntry{
+					PluginID: r.spec.ID,
+					Source:   "host",
+					Level:    "warn",
+					Message:  fmt.Sprintf("ext/ping missed %d consecutive checks; restarting adapter", misses),
+					At:       r.sup.now(),
+				})
+				// Kill without marking intentionalStopGen so watchExit drives restart/backoff.
+				_ = tr.Close()
+				_ = mp.Kill()
+				return
+			}
+		}
+	}
+}
+
+func (r *pluginRunner) idleLoop(ctx context.Context, gen uint64) {
+	for {
+		r.mu.Lock()
+		if r.gen != gen || r.proc == nil {
+			r.mu.Unlock()
+			return
+		}
+		effective := r.state.EffectiveRunMode(r.spec.RunMode)
+		if effective != RunModeOnDemand {
+			r.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.idlePokeCh:
+				continue
+			}
+		}
+		if r.inFlight > 0 || r.auth.hasActive() {
+			r.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.idlePokeCh:
+				continue
+			}
+		}
+		remaining := r.sup.timing.OnDemandIdleStop - r.sup.now().Sub(r.lastActivity)
+		if remaining <= 0 {
+			r.mu.Unlock()
+			r.stopIfGeneration(context.Background(), gen)
+			return
+		}
+		r.mu.Unlock()
+
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-r.idlePokeCh:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, loopCancel context.CancelFunc) {
+	select {
+	case <-mp.Done():
+	case <-tr.Done():
+		// If transport died on a fatal framing error (e.g. >4 MiB frame) while
+		// process is still alive, terminate the process so it restarts cleanly.
+		if tr.Err() != nil {
+			_ = tr.Close()
+			_ = mp.Kill()
+		}
+		<-mp.Done()
+	}
+	loopCancel()
+	_ = tr.Close()
+
+	r.mu.Lock()
+	if r.gen == gen {
+		r.proc = nil
+		r.transport = nil
+		r.loopCancel = nil
+		r.auth.clear()
+	}
+	intentional := r.intentionalStopGen == gen || !r.state.Enabled || r.sup.isClosed()
+	if intentional {
+		snap := r.snapshotLocked()
+		r.mu.Unlock()
+		r.sup.emitStatus(snap)
+		return
+	}
+	r.handleUnexpectedCrashLocked(mp.WaitErr(), tr.Err())
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+	r.sup.emitStatus(snap)
+}
+
+func (r *pluginRunner) recordStartFailure(err error) {
+	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrManualRestartRequired) {
+		r.mu.Lock()
+		if errors.Is(err, ErrTrustConsentRequired) {
+			r.status = StateError
+			r.message = err.Error()
+		}
+		snap := r.snapshotLocked()
+		r.mu.Unlock()
+		r.sup.emitStatus(snap)
+		return
+	}
+	r.mu.Lock()
+	if !r.state.Enabled || r.sup.isClosed() {
+		r.mu.Unlock()
+		return
+	}
+	r.handleUnexpectedCrashLocked(err, nil)
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+	r.sup.emitStatus(snap)
+}
+
+func (r *pluginRunner) handleUnexpectedCrashLocked(waitErr, trErr error) {
+	now := r.sup.now()
+	cutoff := now.Add(-r.sup.timing.CrashGiveUpWindow)
+	kept := r.crashTimes[:0]
+	for _, ts := range r.crashTimes {
+		if !ts.Before(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	kept = append(kept, now)
+	r.crashTimes = kept
+	r.consecutiveCrashes++
+
+	detail := "adapter exited unexpectedly"
+	if trErr != nil {
+		detail = trErr.Error()
+	} else if waitErr != nil {
+		detail = waitErr.Error()
+	}
+
+	if len(r.crashTimes) >= r.sup.timing.CrashGiveUpCount {
+		r.cancelBackoffLocked()
+		r.manualRestartRequired = true
+		r.status = StateError
+		r.message = fmt.Sprintf("stopped after %d crashes within %s; manual restart required (%s)",
+			len(r.crashTimes), r.sup.timing.CrashGiveUpWindow, detail)
+		return
+	}
+
+	r.status = StateError
+	r.message = detail
+	if r.state.Enabled && r.state.EffectiveRunMode(r.spec.RunMode) == RunModeBackground && !r.sup.isClosed() {
+		delay := r.sup.timing.CrashBackoff(r.consecutiveCrashes)
+		r.cancelBackoffLocked()
+		r.backoffTimer = time.AfterFunc(delay, func() {
+			r.triggerBackgroundStart()
+		})
+	}
+}
+
+func (r *pluginRunner) stop(ctx context.Context) {
+	r.mu.Lock()
+	r.cancelBackoffLocked()
+	gen := r.gen
+	mp := r.proc
+	tr := r.transport
+	loopCancel := r.loopCancel
+	if mp != nil {
+		r.intentionalStopGen = gen
+	}
+	r.proc = nil
+	r.transport = nil
+	r.loopCancel = nil
+	r.auth.clear()
+	r.mu.Unlock()
+
+	if loopCancel != nil {
+		loopCancel()
+	}
+	if mp == nil {
+		return
+	}
+	r.gracefulShutdown(mp, tr)
+}
+
+func (r *pluginRunner) stopIfGeneration(ctx context.Context, gen uint64) {
+	r.mu.Lock()
+	if r.gen != gen || r.proc == nil {
+		r.mu.Unlock()
+		return
+	}
+	if r.inFlight > 0 || r.auth.hasActive() {
+		r.mu.Unlock()
+		return
+	}
+	r.cancelBackoffLocked()
+	r.intentionalStopGen = gen
+	mp := r.proc
+	tr := r.transport
+	loopCancel := r.loopCancel
+	r.proc = nil
+	r.transport = nil
+	r.loopCancel = nil
+	r.auth.clear()
+	r.mu.Unlock()
+
+	if loopCancel != nil {
+		loopCancel()
+	}
+	r.gracefulShutdown(mp, tr)
+	r.sup.emitStatus(r.snapshot())
+}
+
+// gracefulShutdown sends ext/shutdown, closes stdin so conforming adapters exit
+// on EOF, waits up to ShutdownDrainWindow, and kills the job/process-group if
+// the adapter has not exited in time.
+func (r *pluginRunner) gracefulShutdown(mp *managedProc, tr *Transport) {
+	drain := r.sup.timing.ShutdownDrainWindow
+	deadline := time.Now().Add(drain)
+
+	if tr != nil {
+		rpcWait := drain / 2
+		if rpcWait < 50*time.Millisecond {
+			rpcWait = drain
+		}
+		rpcCtx, cancel := context.WithTimeout(context.Background(), rpcWait)
+		rpcDone := make(chan struct{})
+		go func() {
+			_ = tr.Call(rpcCtx, MethodExtShutdown, map[string]any{}, nil)
+			close(rpcDone)
+		}()
+		select {
+		case <-mp.Done():
+			cancel()
+			_ = tr.Close()
+			return
+		case <-rpcDone:
+			cancel()
+		}
+		// Close stdin so a conforming adapter exits on EOF even if ext/shutdown
+		// returned immediately without terminating the process yet.
+		_ = tr.CloseStdin()
+	}
+
+	remaining := time.Until(deadline)
+	if remaining > 0 {
+		timer := time.NewTimer(remaining)
+		select {
+		case <-mp.Done():
+			timer.Stop()
+			if tr != nil {
+				_ = tr.Close()
+			}
+			return
+		case <-timer.C:
+		}
+	}
+
+	if tr != nil {
+		_ = tr.Close()
+	}
+	_ = mp.Kill()
+	<-mp.Done()
+}
+
+func filterNonSecretConfig(raw map[string]any, secretKeys []string) map[string]any {
+	out := map[string]any{}
+	if len(raw) == 0 {
+		return out
+	}
+	blocked := make(map[string]struct{}, len(secretKeys))
+	for _, k := range secretKeys {
+		blocked[k] = struct{}{}
+	}
+	for k, v := range raw {
+		if _, isSecret := blocked[k]; isSecret {
+			continue
+		}
+		out[k] = v
+	}
+	return cloneAnyMap(out)
+}

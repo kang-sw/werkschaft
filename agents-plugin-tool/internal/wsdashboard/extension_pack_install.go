@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsext"
 )
 
 const (
@@ -901,5 +902,8 @@ func (s *ExtensionStore) Uninstall(opts wsconfig.Options, id string) error {
 	if err := s.renameFile(target, filepath.Join(run, companionUninstallAside+id)); err != nil {
 		return companionRefuse(http.StatusInternalServerError, "cannot remove the extension directory")
 	}
+	// Drop the uninstalled plugin's extensions-state.json entry (leaving other
+	// plugins and unknown members intact; updates never touch this file).
+	_ = wsext.RemovePluginState(opts, id)
 	return nil
 }
