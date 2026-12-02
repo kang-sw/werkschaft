@@ -1196,7 +1196,7 @@
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
-      getPhoneScreenWorld: props.getPhoneScreenWorld, offsetHeldPhone: props.offsetHeldPhone,
+      getPhoneScreenWorld: props.getPhoneScreenWorld, getPhoneScale: props.getPhoneScale, offsetHeldPhone: props.offsetHeldPhone,
       readKeyboardWorld: props.readKeyboardWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
       getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose

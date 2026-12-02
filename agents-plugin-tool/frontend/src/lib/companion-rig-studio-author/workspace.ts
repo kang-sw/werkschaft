@@ -359,15 +359,19 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (!command || gen !== packGeneration) return;
       eventWork = eventWork.then(async () => {
         if (gen !== packGeneration) return;
+        let applied = false;
         try {
           await applyStudioPreview(command, {
             selectClip: key => S.selectClip(key), selectStd: previewStd, setPlaying: value => S.setPlaying(value), seek,
             async reload() { await reconcile(); refresh(); }
           }, { clip: key => state.items.get(key)?.kind === "clip-v2", std: ref => !!state.boot.stdRefs?.includes(ref),
             duration: () => current()?.v2Asset?.duration ?? 0 });
+          applied = true;
         } catch (error) { showError(error); }
         clearTimeout(contextTimer); contextTimer = 0;
-        if (gen === packGeneration) await context(command.id);
+        // A failed command still reports the unchanged selection but never
+        // acks, so studio.preview returns acked:false instead of a false success.
+        if (gen === packGeneration) await context(applied ? command.id : undefined);
       }).catch(showError);
     });
     boundPack = id;

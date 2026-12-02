@@ -108,6 +108,9 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 // companionStudioUnpackRef copies one validated embedded ref into the pack. A
 // non-empty targetKey renames the local key; reason reports a refused ref and
 // gone a pack that disappeared mid-transaction.
+// companionUnpackExistsReason is the refusal for an owned key without overwrite.
+const companionUnpackExistsReason = "existing clips-v2 file or catalog entry; overwrite is false"
+
 func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite bool, seen map[string]bool) (key, reason string, gone bool) {
 	_, key, _ = strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
 	data := companionClipV2Std()[ref]
@@ -141,7 +144,7 @@ func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite b
 		return key, "", true
 	}
 	if !overwrite && pack.catalog.v2.owns(key) {
-		return key, "existing clips-v2 file or catalog entry; overwrite is false", false
+		return key, companionUnpackExistsReason, false
 	}
 	if companionSentinelKey(key) {
 		return key, "sentinel keys cannot be unpacked into actions", false

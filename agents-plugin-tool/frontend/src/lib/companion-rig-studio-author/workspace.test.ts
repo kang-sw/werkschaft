@@ -293,7 +293,8 @@ test("studio-preview commands apply for the own pack only, fresh only, and ack t
   await preview({ id: "sel1", action: "select", clip_key: "hips" });
   assert.deepEqual(selected, ["hips"]);
   await preview({ id: "bad1", action: "select", clip_key: "missing" });
-  assert.equal(f.contexts.at(-1)!.preview_ack, "bad1", "a failed command still acks");
+  assert.equal(f.contexts.at(-1)!.preview_ack, undefined, "a failed command reports context without acking");
+  assert.equal(f.contexts.some(context => context.preview_ack === "bad1"), false);
   assert.match(f.banners.at(-1)!, /Unknown clip missing/);
   const count = f.contexts.length;
   await preview({ id: "other", action: "play", pack_id: "two" });
