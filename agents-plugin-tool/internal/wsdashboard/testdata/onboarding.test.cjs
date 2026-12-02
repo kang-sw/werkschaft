@@ -700,7 +700,7 @@ test("a failed completion save keeps the setup unfinished", async () => {
 });
 
 test("budgets: every onboarding source stays under 40,960 bytes and keeps literal i18n keys", () => {
-  const files = ["dashboard-onboarding.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js",
+  const files = ["dashboard-onboarding.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-vrm-discovery.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js",
     "dashboard-onboarding.css", "dashboard-home-rail.css", "shell.js", "dashboard-daemon-guide-intro.js"];
   files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
