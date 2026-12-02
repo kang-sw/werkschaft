@@ -1,0 +1,123 @@
+Optimize the active avatar animation behavior for the user’s goal. Inspect the active catalog and existing state-machine.js, preserve useful behavior, and make focused improvements with bounded deterministic state and cooldowns. Use only catalog asset IDs. Keep handlers under 5ms and script size at most 65,536 bytes. No network, DOM, storage, timers or nested workers are available. Priority is clamped to 1..55; urgent permission/error postures retain authority. Speech is limited to 140 code points.
+
+Use harness-native file tools to edit state-machine.js directly in the pack root given below (the session Record.Root). If absent, start from the self-contained reference port at GET /api/companion/state-machine/reference.js and add "stateMachine": "state-machine.js" to pack.json, preserving other fields. Do not execute pack JavaScript in the daemon. Save triggers Studio SSE -> browser Worker smoke dry-run -> POST /api/companion/studio/state-machine-validation -> <ws-studio-context> last_validation_error. Inspect that feedback and correct failures before reporting completion.
+
+Export onEvent(event, ctx) and tick(dtMs, ctx), returning CompanionIntent or null to fall through to the built-in engine. ctx.builtin supplies Worker-local helpers. Only the following allowlisted metadata is available; payload keys outside each event kind are stripped. No conversation prose, paths, secrets or message text is supplied. Harness/model identifiers are bounded identifiers, scrollVelocity is clamped -100..100, counts are nonnegative, and windowMode defaults to docked.
+
+Contract (TypeScript notation):
+```ts
+
+
+
+
+
+
+
+
+export type LeadPhase = "thinking" | "tool" | "replying" | "permission" | "error" | "idle";
+export type ToolKind = "none" | "read" | "edit" | "exec" | "search" | "mcp" | "other";
+export type HoverZone = "none" | "stage" | "rail" | "composer" | "whiteboard";
+export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
+
+export const LEAD_PHASES: readonly LeadPhase[] = ["thinking", "tool", "replying", "permission", "error", "idle"];
+export const TOOL_KINDS: readonly ToolKind[] = ["none", "read", "edit", "exec", "search", "mcp", "other"];
+export const HOVER_ZONES: readonly HoverZone[] = ["none", "stage", "rail", "composer", "whiteboard"];
+export const TIMES_OF_DAY: readonly TimeOfDay[] = ["morning", "afternoon", "evening", "night"];
+
+
+export type CompanionPropSpec = {
+  id: string;
+  motion?: string;
+  action?: string;
+  from?: string;
+  to?: string;
+};
+export type CompanionProp = string | CompanionPropSpec;
+
+export type CompanionIntentStep = {
+  ms: number;
+  pose?: string;
+  expression?: string;
+  gesture?: string;
+  gaze?: string;
+  fx?: string;
+  clip?: string;
+  stage?: string;
+  prop?: CompanionProp;
+};
+
+export type CompanionIntent = {
+  
+  id?: string;
+  pose?: string;
+  expression?: string;
+  gesture?: string;
+  gaze?: string;
+  fx?: string;
+  
+  clip?: string;
+  durationMs?: number;
+  
+  speech?: string;
+  
+  priority?: number;
+  stage?: string;
+  prop?: CompanionProp;
+  steps?: CompanionIntentStep[];
+};
+
+export type StateMachineContext = {
+  apiVersion: 1;
+  lead: {
+    sessionId: string;
+    harness: string;
+    model: string;
+    phase: LeadPhase;
+    openAsks: number;
+    runningSubagents: number;
+    inactive: boolean;
+    lastToolKind: ToolKind;
+  };
+  rail: {
+    pendingApprovals: number;
+    failures: number;
+    completions: number;
+    activeSessions: number;
+  };
+  ui: {
+    composerTyping: boolean;
+    scrollVelocity: number;
+    windowMode: string;
+    clockMs: number;
+    timeOfDay: TimeOfDay;
+    hover: HoverZone;
+  };
+  messenger: {
+    unreadCount: number;
+  };
+  catalog: {
+    clips: string[];
+    expressions: string[];
+    gestures: string[];
+  };
+  rngSeed: number;
+  
+  builtin?: StateMachineModule;
+};
+
+export type StateMachineEvent =
+  | { kind: "lead:state_change"; atMs: number; payload: { phase: LeadPhase; inactive: boolean } }
+  | { kind: "lead:tool_activity"; atMs: number; payload: { toolKind: ToolKind; runningSubagents: number } }
+  | { kind: "lead:turn_done"; atMs: number; payload: { phase: LeadPhase } }
+  | { kind: "lead:error"; atMs: number; payload: { failures: number } }
+  | { kind: "lead:permission_wait"; atMs: number; payload: { openAsks: number; pendingApprovals: number } }
+  | { kind: "rail:other_session"; atMs: number; payload: { pendingApprovals: number; failures: number; completions: number; activeSessions: number } }
+  | { kind: "ui:window_mode"; atMs: number; payload: { windowMode: string } }
+  | { kind: "ui:scroll"; atMs: number; payload: { scrollVelocity: number } }
+  | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone } }
+  | { kind: "ui:idle"; atMs: number; payload: { idleMs: number } }
+  | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
+  | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
+
+
+```

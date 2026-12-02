@@ -24,6 +24,9 @@ const companionRigStudioRoute = "/companion/studio"
 // exclusively here and are never added to companionScriptFiles or dashboard.tmpl.
 var companionRigStudioScriptFiles = []string{
 	"hold-confirm.js",
+	// The built-in scenario table: the Event Simulator's built-in engine and
+	// the catalog the state-machine sandbox validates intents against.
+	"dashboard-companion-builtins.js",
 	"dashboard-companion-packs.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",

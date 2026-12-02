@@ -12,6 +12,7 @@ import { applyStudioPreview, parseStudioPreview } from "./preview.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
 import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import { mountStudioSimulator } from "./sm-panel.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
@@ -34,6 +35,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const baselines = new Map<string, ClipV2Document>();
   const errors = new Map<string, string>();
   const echoes = createStudioEchoGuard();
+  const simulator = mountStudioSimulator();
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
@@ -342,6 +344,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         details.append(studioButton(ref.slice(ref.indexOf("/") + 1), () => { void previewStd(ref).catch(showError); }, "rsa-library-clip"));
       } library.append(details);
     }
+    simulator.pack(state.packInfo ? { id: state.packInfo.id, rev: state.rev, manifest: state.manifest, editable: editable() } : null);
     if (!editable()) return;
     const id = state.packInfo!.id;
     events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));
@@ -353,6 +356,16 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (gen !== packGeneration || data.pack_id !== id) return;
       if (typeof data.etag === "string") { state.rev = etag(data.etag); state.revEpoch = (state.revEpoch ?? 0) + 1; }
       eventWork = eventWork.then(async () => { if (gen === packGeneration) await applyEvent(data, type === "clip-v2-error"); }).catch(showError);
+    });
+    // state-machine.js revisions hot-swap the simulator's sandbox, which
+    // smoke-tests them, reports to the daemon, and tells the docked stage.
+    for (const type of ["state-machine-updated", "state-machine-error"]) events.addEventListener(type, event => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as Record<string, unknown>;
+      if (gen !== packGeneration || data.pack_id !== id) return;
+      // Both carry the pack revision: a rejected file still moved it.
+      if (typeof data.etag === "string") { state.rev = etag(data.etag); state.revEpoch = (state.revEpoch ?? 0) + 1; }
+      if (type === "state-machine-error") simulator.error(String(data.error || data.path || type), state.rev);
+      else if (typeof data.etag === "string") simulator.updated(state.rev);
     });
     events.addEventListener("studio-preview", event => {
       const command = parseStudioPreview((event as MessageEvent<string>).data, id, Date.now());

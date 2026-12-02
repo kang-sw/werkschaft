@@ -111,6 +111,32 @@
       playing = { entry, index: 0, start: now, beat: entry.beats[0], count: 1, signal };
     }
 
+    // A state-machine script's beats enter the same arbitration as fire():
+    // they play only when nothing of higher priority (a playing rule beat or
+    // a directed Puppeteer beat) holds the stage, and never above the script
+    // band (55), so urgent kinds and directed beats are never displaced. The
+    // event and signal keep fire()'s streak samples and frame/rail twin rule.
+    function inject(beats, now, priority, id = "script", event, signal) {
+      beats = (Array.isArray(beats) ? beats : []).filter(beat => C.record(beat) && Number.isFinite(beat.ms));
+      if (!beats.length || !Number.isFinite(priority)) return false;
+      priority = Math.min(55, priority);
+      const limit = event && streakLimit.get(event);
+      if (limit) {
+        let samples = history.get(event);
+        if (!samples) history.set(event, samples = []);
+        samples.push(now);
+        if (samples.length > limit) samples.shift();
+      }
+      tick(now);
+      if (Math.max(playing?.entry.priority ?? -Infinity, directed?.entry.priority ?? -Infinity) > priority) return false;
+      if (playing?.signal && now - playing.start < 300 && signal?.source === "rail" &&
+          playing.signal.source === "frame" && playing.entry.priority === priority) return false;
+      directed = null;
+      starts.set(id, now);
+      playing = { entry: { id, priority, cooldown: 0, beats }, index: 0, start: now, beat: beats[0], count: 1, signal: signal || null };
+      return true;
+    }
+
     function advance(current, now, dragging) {
       if (!current || now >= (current.until ?? Infinity)) return null;
       while (now - current.start >= current.beat.ms) {
@@ -146,7 +172,7 @@
     }
 
     return {
-      fire, tick, direct, acceptsDirect,
+      fire, inject, tick, direct, acceptsDirect,
       ruleBeat() { return playing; },
       scenario(id) {
         for (const list of registry.values()) {

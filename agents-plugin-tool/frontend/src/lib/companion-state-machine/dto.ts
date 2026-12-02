@@ -1,0 +1,249 @@
+// Allowlisted, redacted DTO builders for the companion state machine.
+//
+// Everything that crosses into a state-machine script is built here from
+// loosely typed host inputs: only listed keys are read (own properties only),
+// every value is type-checked and bounded, and the result is a fresh plain
+// object that survives structured clone. Prose, titles, messages, file
+// contents and opaque tokens never reach the output: strings are admitted
+// only as enum members or as short identifier-shaped values.
+
+import {
+  API_VERSION, EVENT_PAYLOAD_KEYS, HOVER_ZONES, LEAD_PHASES, TOOL_KINDS,
+} from "./types.ts";
+import type {
+  HoverZone, LeadPhase, StateMachineContext, StateMachineEvent, StateMachineEventKind, TimeOfDay, ToolKind,
+} from "./types.ts";
+
+/** Upper bound for every count in ctx and event payloads. */
+export const COUNT_MAX = 9999;
+/** Upper bound for millisecond quantities (idleMs, dtMs): 2^31 - 1. */
+export const MS_MAX = 2_147_483_647;
+/** Catalog lists keep at most this many entries. */
+export const CATALOG_MAX = 256;
+export const SCROLL_VELOCITY_MAX = 100;
+
+/** The companion timing-ID rule (dashboard-companion-compositor.js timingId). */
+const TIMING_ID = /^[a-z\d_-]{1,64}$/i;
+/** lead.harness / lead.model allowlist. */
+const MODEL_ID = /^[a-zA-Z0-9._:-]{0,64}$/;
+/** Bounded session identifier (reply-ids are short slugs). */
+const SESSION_ID = /^[a-zA-Z0-9._:-]{0,128}$/;
+const WINDOW_MODE = /^[a-z-]{1,32}$/;
+export const DEFAULT_WINDOW_MODE = "docked";
+
+export type Rec = { [key: string]: unknown };
+
+export function isRecord(value: unknown): value is Rec {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Own-property read; inherited and accessor-free lookups only. */
+export function own(value: unknown, key: string): unknown {
+  return isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+}
+
+export function timingId(value: unknown): value is string {
+  return typeof value === "string" && TIMING_ID.test(value);
+}
+
+/** A gaze target: a timing ID, or "prop:<timing ID>". */
+export function gazeId(value: unknown): value is string {
+  return timingId(value) || typeof value === "string" && value.startsWith("prop:") && timingId(value.slice(5));
+}
+
+function pattern(value: unknown, re: RegExp, fallback: string): string {
+  return typeof value === "string" && re.test(value) ? value : fallback;
+}
+
+function member<T extends string>(value: unknown, list: readonly T[], fallback: T): T {
+  return typeof value === "string" && (list as readonly string[]).includes(value) ? value as T : fallback;
+}
+
+/** A non-negative integer count, floored and capped at COUNT_MAX; anything else is 0. */
+export function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(COUNT_MAX, Math.max(0, Math.floor(value))) : 0;
+}
+
+function millis(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(MS_MAX, Math.max(0, Math.floor(value))) : 0;
+}
+
+function velocity(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.min(SCROLL_VELOCITY_MAX, Math.max(-SCROLL_VELOCITY_MAX, value));
+}
+
+function clock(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/**
+ * Local-hour buckets: morning 5-11, afternoon 12-16, evening 17-20, night
+ * 21-4. A non-integer or out-of-range hour reads as night.
+ */
+export function timeOfDay(hour: number): TimeOfDay {
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 17) return "afternoon";
+  if (hour >= 17 && hour < 21) return "evening";
+  return "night";
+}
+
+/** Local wall-clock hour of an epoch-millisecond clock (the classic runner's new Date().getHours()). */
+export function localHour(clockMs: number): number {
+  const hour = new Date(Number.isFinite(clockMs) ? clockMs : 0).getHours();
+  return Number.isFinite(hour) ? hour : 0;
+}
+
+function catalogList(value: unknown): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(value)) return out;
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (out.length >= CATALOG_MAX) break;
+    if (timingId(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+const RELAY_ASK = /^ask:[^:\s]+:\S+$/;
+const RELAY_PERM = /^perm:\S+$/;
+
+/**
+ * Normalizes opaque relay tokens (ask:<rid>:<id>, perm:<owner>) into counts.
+ * Only the counts leave; the tokens themselves never enter ctx or an event.
+ */
+export function normalizeRelayTokens(tokens: unknown): { openAsks: number; pendingApprovals: number } {
+  let asks = 0, perms = 0;
+  const list: unknown[] = Array.isArray(tokens) ? tokens : tokens instanceof Set ? [...tokens] : [];
+  const seen = new Set<string>();
+  for (const token of list) {
+    if (typeof token !== "string" || seen.has(token)) continue;
+    seen.add(token);
+    if (RELAY_ASK.test(token)) asks++;
+    else if (RELAY_PERM.test(token)) perms++;
+  }
+  return { openAsks: count(asks), pendingApprovals: count(perms) };
+}
+
+/**
+ * Builds a fresh, structured-cloneable StateMachineContext from loosely typed
+ * host inputs. Raw shape (every field optional):
+ * { lead: { sessionId, harness, model, phase, openAsks, runningSubagents,
+ *   inactive, lastToolKind }, rail: { pendingApprovals, failures, completions,
+ *   activeSessions }, ui: { composerTyping, scrollVelocity, windowMode,
+ *   clockMs, hover }, messenger: { unreadCount }, catalog: { clips,
+ *   expressions, gestures }, rngSeed, relayTokens }.
+ * relayTokens, when present, supplies lead.openAsks and rail.pendingApprovals.
+ * ui.timeOfDay derives from the local hour of ui.clockMs. Unknown keys and
+ * functions are never copied; ctx.builtin is never set here.
+ */
+export function buildContext(raw: unknown): StateMachineContext {
+  const lead = own(raw, "lead"), rail = own(raw, "rail"), ui = own(raw, "ui");
+  const messenger = own(raw, "messenger"), catalog = own(raw, "catalog");
+  const tokens = own(raw, "relayTokens");
+  const relay = tokens === undefined ? null : normalizeRelayTokens(tokens);
+  const clockMs = clock(own(ui, "clockMs"));
+  const seed = own(raw, "rngSeed");
+  return {
+    apiVersion: API_VERSION,
+    lead: {
+      sessionId: pattern(own(lead, "sessionId"), SESSION_ID, ""),
+      harness: pattern(own(lead, "harness"), MODEL_ID, ""),
+      model: pattern(own(lead, "model"), MODEL_ID, ""),
+      phase: member<LeadPhase>(own(lead, "phase"), LEAD_PHASES, "idle"),
+      openAsks: relay ? relay.openAsks : count(own(lead, "openAsks")),
+      runningSubagents: count(own(lead, "runningSubagents")),
+      inactive: own(lead, "inactive") === true,
+      lastToolKind: member<ToolKind>(own(lead, "lastToolKind"), TOOL_KINDS, "none"),
+    },
+    rail: {
+      pendingApprovals: relay ? relay.pendingApprovals : count(own(rail, "pendingApprovals")),
+      failures: count(own(rail, "failures")),
+      completions: count(own(rail, "completions")),
+      activeSessions: count(own(rail, "activeSessions")),
+    },
+    ui: {
+      composerTyping: own(ui, "composerTyping") === true,
+      scrollVelocity: velocity(own(ui, "scrollVelocity")),
+      windowMode: pattern(own(ui, "windowMode"), WINDOW_MODE, DEFAULT_WINDOW_MODE),
+      clockMs,
+      timeOfDay: timeOfDay(localHour(clockMs)),
+      hover: member<HoverZone>(own(ui, "hover"), HOVER_ZONES, "none"),
+    },
+    messenger: { unreadCount: count(own(messenger, "unreadCount")) },
+    catalog: {
+      clips: catalogList(own(catalog, "clips")),
+      expressions: catalogList(own(catalog, "expressions")),
+      gestures: catalogList(own(catalog, "gestures")),
+    },
+    rngSeed: typeof seed === "number" && Number.isFinite(seed) ? Math.floor(Math.abs(seed)) % 4294967296 : 0,
+  };
+}
+
+type FieldCheck = (value: unknown) => { ok: true; value: unknown } | { ok: false };
+
+const fail = { ok: false } as const;
+const okv = (value: unknown) => ({ ok: true as const, value });
+
+function enumField(list: readonly string[]): FieldCheck {
+  return value => typeof value === "string" && list.includes(value) ? okv(value) : fail;
+}
+const countField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(count(value)) : fail;
+const msField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(millis(value)) : fail;
+const boolField: FieldCheck = value => typeof value === "boolean" ? okv(value) : fail;
+
+/** Per-field type check and normalizer, keyed by payload field name. */
+const FIELD_CHECKS: { [field: string]: { check: FieldCheck; fallback: unknown } } = {
+  phase: { check: enumField(LEAD_PHASES), fallback: "idle" },
+  inactive: { check: boolField, fallback: false },
+  toolKind: { check: enumField(TOOL_KINDS), fallback: "none" },
+  runningSubagents: { check: countField, fallback: 0 },
+  failures: { check: countField, fallback: 0 },
+  openAsks: { check: countField, fallback: 0 },
+  pendingApprovals: { check: countField, fallback: 0 },
+  completions: { check: countField, fallback: 0 },
+  activeSessions: { check: countField, fallback: 0 },
+  windowMode: { check: value => typeof value === "string" && WINDOW_MODE.test(value) ? okv(value) : fail, fallback: DEFAULT_WINDOW_MODE },
+  scrollVelocity: { check: value => typeof value === "number" && Number.isFinite(value) ? okv(velocity(value)) : fail, fallback: 0 },
+  hover: { check: enumField(HOVER_ZONES), fallback: "none" },
+  idleMs: { check: msField, fallback: 0 },
+  unreadCount: { check: countField, fallback: 0 },
+  dtMs: { check: msField, fallback: 0 },
+};
+
+export function isEventKind(kind: unknown): kind is StateMachineEventKind {
+  return typeof kind === "string" && Object.hasOwn(EVENT_PAYLOAD_KEYS, kind);
+}
+
+/**
+ * Sanitizes a loosely typed event against the per-kind payload allowlist.
+ * Unknown kind, non-finite atMs, a non-object payload, or a listed field with
+ * the wrong type rejects the event (null). Unlisted payload keys are
+ * stripped; a missing listed field takes its safe default; numbers are
+ * clamped to their bounds.
+ */
+export function sanitizeEvent(raw: unknown): StateMachineEvent | null {
+  const kind = own(raw, "kind");
+  if (!isEventKind(kind)) return null;
+  const atMs = own(raw, "atMs");
+  if (typeof atMs !== "number" || !Number.isFinite(atMs)) return null;
+  const payloadRaw = own(raw, "payload");
+  if (payloadRaw !== undefined && !isRecord(payloadRaw)) return null;
+  const payload: Rec = {};
+  for (const field of EVENT_PAYLOAD_KEYS[kind]) {
+    const spec = FIELD_CHECKS[field];
+    if (!spec) return null;
+    const value = own(payloadRaw, field);
+    if (value === undefined) {
+      payload[field] = spec.fallback;
+      continue;
+    }
+    const checked = spec.check(value);
+    if (!checked.ok) return null;
+    payload[field] = checked.value;
+  }
+  return { kind, atMs, payload } as StateMachineEvent;
+}

@@ -24,6 +24,7 @@
     <span class="rs-kitchip" id="kitChip" hidden></span>
     <span class="rs-sumbadge" id="sumBadge" hidden></span>
     <span class="rs-grow"></span>
+    <button type="button" class="rs-tbtn" id="studioSimToggle" aria-pressed="false" aria-controls="studioSim">{{t "js.companion.rig_studio.author.sim.toggle"}}</button>
     <span class="rs-undo-grp" role="group" aria-label="{{t "js.companion.rig_studio.history_group"}}">
       <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnUndo" title="{{t "js.companion.rig_studio.undo_title"}}" aria-label="{{t "js.companion.rig_studio.undo"}}" disabled>↶</button>
       <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnRedo" title="{{t "js.companion.rig_studio.redo_title"}}" aria-label="{{t "js.companion.rig_studio.redo"}}" disabled>↷</button>
@@ -171,6 +172,7 @@
     </aside>
     </section>
   </main>
+  <aside class="rs-card rsa-sim" id="studioSim" aria-label="{{t "js.companion.rig_studio.author.sim.title"}}" hidden></aside>
 </div>
 
 <div class="rs-scrim" id="exportScrim" hidden>

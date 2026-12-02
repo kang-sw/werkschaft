@@ -164,6 +164,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-focus.js",
 	"dashboard-companion-compositor.js",
 	"dashboard-companion-scenarios.js",
+	"dashboard-companion-state-machine.js",
 	"dashboard-companion-menu.js",
 	"dashboard-companion-reflex.js",
 	"dashboard-companion-guide.js",
