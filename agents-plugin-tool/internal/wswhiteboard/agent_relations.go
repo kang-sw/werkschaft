@@ -71,10 +71,16 @@ func applyRelate(p *problems, work *State, cmd command, topicOf topicResolver, e
 	if !ok {
 		return
 	}
+	if applyReference(p, work, cmd, topic, env) {
+		return
+	}
 	agent, _ := cmd.Attr("agent")
 	reply, prefixed := strings.CutPrefix(agent, "id:")
 	role, _ := cmd.Attr("role")
 	action, _ := cmd.Attr("action")
+	if cmd.Tag == "wb:unrelate" {
+		action = "remove"
+	}
 	if action == "" {
 		action = "add"
 	}

@@ -45,6 +45,7 @@ type Entry struct {
 	Imported      bool   `json:"imported,omitempty"`
 	// TopicState is immutable machine metadata, parsed separately from Text.
 	TopicState       json.RawMessage `json:"topic_state,omitempty"`
+	TopicRelation    json.RawMessage `json:"topic_relation,omitempty"`
 	AgentEvent       json.RawMessage `json:"agent_event,omitempty"`
 	BoardNotice      json.RawMessage `json:"board_notice,omitempty"`
 	WaitingOn        json.RawMessage `json:"waiting_on,omitempty"`

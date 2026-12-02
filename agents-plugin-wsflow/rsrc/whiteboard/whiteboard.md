@@ -79,8 +79,9 @@ it.
 
 | command | attributes | content |
 |---|---|---|
-| `wb:topic` | `name`, `label?`, `tickets?` | group; none with `label` or `tickets` alone |
-| `wb:relate` | `agent` (`id:<reply-id>`), `role?`, `action?` (`add`, `remove`) | none |
+| `wb:topic` | `name`, `label?` | group; none with `label` alone |
+| `wb:relate` | exactly one of `agent`, `ticket`, `topic`; `role?` for agent/topic | none |
+| `wb:unrelate` | exactly one of `agent`, `ticket`, `topic` | none |
 | `wb:panel` | `recap?`, `id?`, `name?`, `src?` | payload, `wb:change` bundles, or none with `src` |
 | `wb:change` | none | one `wb:old` and one `wb:new` |
 | `wb:log` | none | one line of inline Markdown |
@@ -123,22 +124,20 @@ it.
 - Before writing to an existing stem when the user's message names no topic,
   match by subject against open topics (`{{.McpNamespace}}/whiteboard.query`);
   if none fits, open a new stem (or reopen a closed one on that subject).
-- `tickets="<stem> <stem>"` links the tickets the topic tracks (replaces the
-  list). Link any deferred ticket; close the topic only when its own scope is
-  genuinely ended (retired/archived with no remaining active thread, not paused
-  waiting on that ticket to finish).
 - A group's content reopens a closed topic. `wb:close` withdraws the topic's
   open items; put answers and a closing `wb:log` before it.
 
-**Agent relations**
-- Inside a topic, `<wb:relate agent="id:<reply-id>" role="..." action="add|remove"/>`
-  relates a hosted subagent to that topic. `role` is optional; `action` defaults
-  to `add`.
-- `add` accepts only an agent descended from the lead that owns the board.
-  Closing or ending an agent retains its relation until an explicit
-  `action="remove"`.
-- Related-agent lifecycle transitions append deduplicated system log entries.
-  Topic badges link to the agent's session at `/s/<ReplyID>`.
+**References**
+- Inside a topic, use `<wb:relate agent="id:<reply-id>" role="..."/>`,
+  `<wb:relate ticket="<stem>"/>`, or `<wb:relate topic="<stem>" role="..."/>`.
+  Each tag takes exactly one target; role is optional for agents and topics.
+  Remove a reference with `<wb:unrelate agent|ticket|topic="..."/>`
+  (choose one attribute).
+- Agent targets must descend from the board's lead; lifecycle badges retain
+  their links until explicitly unrelated. Ticket links add one stem at a time.
+- Topic links are non-blocking references; targets may be created later.
+  Blocking dependencies use `<wb:state value="waiting" on="topic:..."/>`.
+  Link deferred tickets and keep a topic open while its scope remains active.
 
 **State**
 - `implementing` → `owner` (the executor) and `eta_minutes` (total budget
