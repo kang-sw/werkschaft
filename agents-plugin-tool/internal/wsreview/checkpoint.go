@@ -136,6 +136,9 @@ func checkpointObjectsLocal(ctx context.Context, runner wsgit.Runner, root strin
 	}
 
 	if len(tips) == 1 {
+		if !revListObjectsLocal(probeCtx, runner, root, "--no-walk", "--filter=blob:none", "--objects", "--missing=print", tips[0], "--") {
+			return false
+		}
 		spec := tips[0] + ":" + path.Join("ai-docs", ledgerFileName)
 		return revListObjectsLocal(probeCtx, runner, root, "--no-walk", "--objects", "--missing=print", spec)
 	}
@@ -165,10 +168,11 @@ func checkpointObjectsLocal(ctx context.Context, runner wsgit.Runner, root strin
 			return false
 		}
 		pathspecs := reviewPathspecs(readCheckpointConfig(root).excludes)
-		diffArgs := make([]string, 0, 10+len(pathspecs))
+		diffArgs := make([]string, 0, 11+len(pathspecs))
 		diffArgs = append(diffArgs,
 			"diff",
 			"--raw",
+			"--no-abbrev",
 			"--no-renames",
 			"-z",
 			"--no-ext-diff",
@@ -246,12 +250,17 @@ func isPartialClone(ctx context.Context, runner wsgit.Runner, root string) (part
 }
 
 func parseGitConfigBool(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "true", "yes", "on", "1":
+	trimmed := strings.TrimSpace(raw)
+	switch strings.ToLower(trimmed) {
+	case "true", "yes", "on":
 		return true
-	default:
+	case "", "false", "no", "off":
 		return false
 	}
+	if n, err := strconv.ParseInt(trimmed, 0, 64); err == nil {
+		return n != 0
+	}
+	return false
 }
 
 func revListObjectsLocal(ctx context.Context, runner wsgit.Runner, root string, args ...string) bool {
@@ -281,15 +290,19 @@ func parseDiffRawBlobOIDs(out []byte) ([]string, error) {
 	tokens := bytes.Split(trimmed, []byte{0})
 	seen := make(map[string]struct{})
 	var oids []string
-	addOID := func(mode, oid string) {
+	addOID := func(mode, oid string) error {
 		if mode == "000000" || mode == "160000" || isZeroOID(oid) {
-			return
+			return nil
+		}
+		if !isFullHexOID(oid) {
+			return fmt.Errorf("non-full git diff blob oid %q", oid)
 		}
 		if _, ok := seen[oid]; ok {
-			return
+			return nil
 		}
 		seen[oid] = struct{}{}
 		oids = append(oids, oid)
+		return nil
 	}
 	for i := 0; i < len(tokens); {
 		if len(tokens[i]) == 0 || tokens[i][0] != ':' {
@@ -299,8 +312,12 @@ func parseDiffRawBlobOIDs(out []byte) ([]string, error) {
 		if len(fields) < 5 {
 			return nil, fmt.Errorf("malformed git diff raw header %q", string(tokens[i]))
 		}
-		addOID(fields[0], fields[2])
-		addOID(fields[1], fields[3])
+		if err := addOID(fields[0], fields[2]); err != nil {
+			return nil, err
+		}
+		if err := addOID(fields[1], fields[3]); err != nil {
+			return nil, err
+		}
 		status := fields[4]
 		pathTokens := 1
 		if len(status) > 0 && (status[0] == 'R' || status[0] == 'C') {
@@ -312,6 +329,19 @@ func parseDiffRawBlobOIDs(out []byte) ([]string, error) {
 		i += 1 + pathTokens
 	}
 	return oids, nil
+}
+
+func isFullHexOID(oid string) bool {
+	if len(oid) != 40 && len(oid) != 64 {
+		return false
+	}
+	for i := 0; i < len(oid); i++ {
+		c := oid[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func isZeroOID(oid string) bool {
