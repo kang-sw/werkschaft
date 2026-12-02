@@ -43,6 +43,8 @@
     var root = document.getElementById('features');
     var rail = document.getElementById('feat-rail');
     var well = document.getElementById('fs-well');
+    var stage = root && root.querySelector('.feat-stage-wrap');
+    var chapters = root && root.querySelector('.feat-chapters');
     if (!root || !well) return { render: function () {} };
 
     var chaps = Array.prototype.slice.call(root.querySelectorAll('.feat-chap'));
@@ -344,6 +346,19 @@
       syncChrome();
     }
 
+    // Keep one full midpoint-to-midpoint interval for the last chapter before
+    // the preview hits the deck bottom. Measure only when geometry changes,
+    // never from the scroll handler; translated copy can change chapter heights.
+    function sizeTail() {
+      if (!isDesktop() || !stage || !chapters || chaps.length < 2) return;
+      var last = chaps[chaps.length - 1].getBoundingClientRect();
+      var prev = chaps[chaps.length - 2].getBoundingClientRect();
+      var spacing = (last.top + last.height / 2) - (prev.top + prev.height / 2);
+      var tail = stage.getBoundingClientRect().height + parseFloat(getComputedStyle(stage).top) -
+        window.innerHeight * 0.44 + spacing / 2 - last.height / 2;
+      chapters.style.setProperty('--feat-tail', Math.max(0, tail) + 'px');
+    }
+
     function syncFromScroll() {
       rafId = 0;
       if (!isDesktop() || chaps.length < 2) return;
@@ -388,7 +403,12 @@
     });
 
     window.addEventListener('scroll', scheduleSync, { passive: true });
-    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('resize', function () { sizeTail(); scheduleSync(); }, { passive: true });
+    if (window.ResizeObserver) {
+      var geometryObserver = new ResizeObserver(sizeTail);
+      if (stage) geometryObserver.observe(stage);
+      chaps.forEach(function (c) { geometryObserver.observe(c); });
+    }
     window.addEventListener('wheel', function () { lockUntil = 0; }, { passive: true });
     window.addEventListener('touchstart', function () { lockUntil = 0; }, { passive: true });
 
@@ -420,6 +440,7 @@
         for (var i = 0; i < builders.length; i++) updatePanel(i);
       }
       setActive(activeIdx);
+      sizeTail();
       scheduleSync();
     }
 
