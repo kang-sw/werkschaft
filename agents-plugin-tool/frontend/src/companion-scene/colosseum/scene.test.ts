@@ -258,6 +258,16 @@ test("landmark meshes, flame cypresses and extra umbrella pines are built and re
   assert.ok(counts.includes(62), "26 San Gregorio + 36 Via Sacra flame cypresses");
   assert.ok(counts.includes(316), "270 park pines + 46 extra avenue/flanking pines");
   assert.equal(trees.length, 2);
+  // City blocks must stay clear of the Forum valley and Via di San Gregorio avenue (colosseum.mjs:753).
+  const city = scene.scene.children.find(o => (o.material as ShaderMaterial | undefined)?.fragmentShader === masonryShaders(glsl).CITY_FRAG && (o as unknown as { count?: number }).count === 1500) as unknown as { count: number; instanceMatrix: { array: Float32Array } } | undefined;
+  assert.ok(city && city.count === 1500, "city blocks InstancedMesh");
+  const clearZones = [[-360, -130, 190], [-10, 360, 120], [70, 470, 110]] as const;
+  for (let i = 0; i < city.count; i++) {
+    const x = city.instanceMatrix.array[i * 16 + 12]!, z = city.instanceMatrix.array[i * 16 + 14]!;
+    for (const [px, pz, pr] of clearZones) {
+      assert.ok(Math.hypot(x - px, z - pz) >= pr, `city block at (${x.toFixed(1)}, ${z.toFixed(1)}) intrudes into clearing (${px}, ${pz}, r=${pr})`);
+    }
+  }
   scene.dispose(); scene.dispose();
   assert.deepEqual(f.fake.created.slice(f.baseline).filter(r => r.disposed !== 1), []);
 });

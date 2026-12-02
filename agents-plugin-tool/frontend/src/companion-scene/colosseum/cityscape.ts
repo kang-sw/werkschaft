@@ -52,7 +52,9 @@ export async function createCityscape(THREE: Three, engineApi: EngineApi, scene:
   await engineApi.yieldBuild(signal);
 
   // ---- city blocks (Roman ochres, terracotta roofs, shutters, lit windows)
-  const parks: [number, number, number][] = [[-300, 280, 230], [320, 330, 210], [260, -330, 190], [0, 0, 250]];
+  // first three entries also seed the pine parks; the rest only clear the city
+  // (Forum valley NW, Via di San Gregorio avenue SSE of the Arch)
+  const parks: [number, number, number][] = [[-300, 280, 230], [320, 330, 210], [260, -330, 190], [0, 0, 250], [-360, -130, 190], [-10, 360, 120], [70, 470, 110]];
   const roadSegs: [number, number, number, number][] = [[-70, -100, -1500, -1750], [-100, 70, -760, 1600], [120, 10, 1800, 640], [60, -110, 520, -1600], [-600, -1000, 900, -1200]];
   const segD = (x: number, z: number, s: [number, number, number, number]) => { const [ax, az, bx, bz] = s; const px = x - ax, pz = z - az, vx = bx - ax, vz = bz - az; const h = clamp((px * vx + pz * vz) / (vx * vx + vz * vz), 0, 1); return Math.hypot(px - vx * h, pz - vz * h); };
   const nearRoad = (x: number, z: number, w: number) => roadSegs.some((s) => segD(x, z, s) < w);

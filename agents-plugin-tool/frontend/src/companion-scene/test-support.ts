@@ -53,10 +53,11 @@ export function fakeThree(float = true) {
     transformDirection() { return this.normalize(); }
   }
   class Matrix {
+    elements = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
     set() { return this; } copy() { return this; } multiplyMatrices() { return this; } multiply() { return this; }
     makeBasis() { return this; } scale() { return this; } setPosition() { return this; }
     makeTranslation() { return this; } makeRotationX() { return this; } makeRotationY() { return this; } makeRotationZ() { return this; }
-    compose() { return this; }
+    compose(pos?: Vec) { if (pos) { this.elements[12]=pos.x; this.elements[13]=pos.y; this.elements[14]=pos.z; } return this; }
   }
   class Quaternion {
     setFromEuler() { return this; } setFromUnitVectors() { return this; } setFromAxisAngle() { return this; } multiply() { return this; }
@@ -119,10 +120,11 @@ export function fakeThree(float = true) {
     constructor(geometry: Geometry,material: Material) { super(); this.geometry=geometry; this.material=material; }
   }
   class InstancedMesh extends Mesh {
-    instanceMatrix=new Attribute(new Float32Array(0),16); count: number;
+    instanceMatrix: Attribute; count: number;
     resource=new Resource("instances");
-    constructor(g: Geometry,m: Material,n: number) { super(g,m); this.count=n; }
-    setMatrixAt() {} dispose() { this.resource.dispose(); }
+    constructor(g: Geometry,m: Material,n: number) { super(g,m); this.count=n; this.instanceMatrix=new Attribute(new Float32Array(n*16),16); }
+    setMatrixAt(i: number,m: Matrix) { this.instanceMatrix.array.set(m.elements,i*16); }
+    dispose() { this.resource.dispose(); }
   }
   class Camera extends Object {
     matrixWorldInverse=new Matrix(); projectionMatrix=new Matrix(); projectionMatrixInverse=new Matrix();
