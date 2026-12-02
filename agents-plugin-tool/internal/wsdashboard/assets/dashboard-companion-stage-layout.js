@@ -21,6 +21,10 @@
     const isActive = limits.active || (() => true);
     const invertX = !!limits.invertX;
     const verticalOnly = !!limits.verticalOnly;
+    // limits.track {top, h, knob}: the grip is a vertical throttle; drag moves
+    // the value by (max - min) / h per pixel so the knob follows the pointer.
+    const track = limits.track || null;
+    const gain = track ? (maxSize - minSize) / track.h : 1;
     const grips = Array.isArray(grip) ? grip.filter(Boolean) : [grip];
     let preferred = null, active = null, cap = maxSize, frame = 0, pending = null;
     const root = grips[0]?.ownerDocument?.documentElement;
@@ -58,6 +62,12 @@
         if (!isActive(el) || event.button !== 0 || active) return;
         event.preventDefault();
         active = { el, id: event.pointerId, x: event.clientX, y: event.clientY, size: currentSize(), preferred };
+        if (track && el.getBoundingClientRect) {
+          // Throttle track: a press off the knob jumps it under the pointer.
+          const r = el.getBoundingClientRect(), now = (active.size - minSize) / (maxSize - minSize);
+          const at = clamp(1 - (event.clientY - r.top - track.top) / track.h, 0, 1);
+          if (r.height > 0 && Math.abs(at - now) * track.h > track.knob) { update(minSize + at * (maxSize - minSize)); active.size = preferred; }
+        }
         root?.setAttribute?.("data-companion-resizing", "1");
         el.setPointerCapture(event.pointerId);
       }, options);
@@ -65,7 +75,7 @@
         if (!mine(el, event)) return;
         const dx = invertX ? active.x - event.clientX : event.clientX - active.x;
         const dy = active.y - event.clientY;
-        pending = active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy));
+        pending = active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy)) * gain;
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; flush(); });
       }, options);
       el.addEventListener("pointerup", event => { if (mine(el, event)) finish(true); }, options);
@@ -696,6 +706,7 @@
         min: 152,
         max: 360,
         verticalOnly: true,
+        track: C.stageBay?.TRACK,
         active: el => docked() && (!bay || bay.drivesVrm(el))
       });
       railResize = new ResizeObserver(invalidated);

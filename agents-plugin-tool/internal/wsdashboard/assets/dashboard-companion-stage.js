@@ -102,8 +102,8 @@
     const grip = doc.createElement("div");
     grip.className = "ws-companion-resize";
     grip.tabIndex = 0;
-    grip.setAttribute("role", "separator");
-    grip.setAttribute("aria-orientation", "horizontal");
+    grip.setAttribute("role", "slider");
+    grip.setAttribute("aria-orientation", "vertical");
     grip.setAttribute("aria-label", wsT("js.companion.resize"));
     grip.setAttribute("aria-valuemin", "152");
     const gear = doc.createElement("button");
@@ -155,8 +155,8 @@
     const crown = doc.createElement("div");
     crown.className = "ws-companion-crown-resize";
     crown.tabIndex = 0;
-    crown.setAttribute("role", "separator");
-    crown.setAttribute("aria-orientation", "horizontal");
+    crown.setAttribute("role", "slider");
+    crown.setAttribute("aria-orientation", "vertical");
     crown.setAttribute("aria-label", wsT("js.companion.resize"));
     crown.hidden = true;
     const menu = doc.createElement("div");

@@ -631,6 +631,7 @@
   "js.companion.reload_failed": "Ricarica dei pacchetti non riuscita.",
   "js.companion.reset_size": "Ripristina dimensioni",
   "js.companion.resize": "Ridimensiona il compagno",
+  "js.companion.resize_bay": "Ridimensiona lo sfondo",
   "js.companion.return_home": "Torna a casa",
   "js.companion.rig_studio.action_key": "Chiave azione",
   "js.companion.rig_studio.add_snapshot": "Aggiungi istantanea",

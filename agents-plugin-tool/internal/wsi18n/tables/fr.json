@@ -631,6 +631,7 @@
   "js.companion.reload_failed": "Échec du rechargement des packs.",
   "js.companion.reset_size": "Réinitialiser la taille",
   "js.companion.resize": "Redimensionner le compagnon",
+  "js.companion.resize_bay": "Redimensionner l'arrière-plan",
   "js.companion.return_home": "Retour à l’accueil",
   "js.companion.rig_studio.action_key": "Clé d'action",
   "js.companion.rig_studio.add_snapshot": "Ajouter une capture",

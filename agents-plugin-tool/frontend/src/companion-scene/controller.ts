@@ -17,11 +17,17 @@ const isTod = (s: unknown): s is Tod => s === "auto" || s === "day" || s === "go
 const isQuality = (s: unknown): s is Quality => s === "low" || s === "balanced" || s === "high";
 const isScene = (s: unknown): s is SceneId => s === "colosseum" || s === "moraine";
 // Scene framing is authored for landscape docks. Below this aspect the vertical
-// fov widens so the horizontal field never narrows further (tall pinned panels).
+// fov widens so the horizontal field stays anchored at the authored fov's field
+// at this aspect (tall pinned panels), capped so the lens never goes fisheye.
+// The inline bottom dock keeps the 0.6 anchor (unchanged); pinned windows
+// anchor wider so a tall panel shows a panoramic horizontal sweep.
 export const PORTRAIT_ASPECT = 0.6;
-export function portraitFov(fov: number, aspect: number) {
-  if (!(aspect > 0) || aspect >= PORTRAIT_ASPECT) return fov;
-  return Math.atan(Math.tan(fov * Math.PI / 360) * PORTRAIT_ASPECT / aspect) * 360 / Math.PI;
+export const PINNED_PORTRAIT_ASPECT = 1.25;
+export const MAX_PORTRAIT_FOV = 95;
+export function portraitFov(fov: number, aspect: number, ref = PORTRAIT_ASPECT) {
+  if (!(aspect > 0) || aspect >= ref) return fov;
+  const wide = Math.atan(Math.tan(fov * Math.PI / 360) * ref / aspect) * 360 / Math.PI;
+  return ref === PORTRAIT_ASPECT ? wide : Math.min(wide, Math.max(fov, MAX_PORTRAIT_FOV));
 }
 
 export function mount(opts: Options, initial: Initial): Handle {
@@ -130,7 +136,7 @@ export function mount(opts: Options, initial: Initial): Handle {
       target.set(0, d.height, 0);
       scene.anchor.localToWorld(point); scene.anchor.localToWorld(target);
       camera.position.copy(point); camera.lookAt(target);
-      camera.fov = portraitFov(pose?.fov ?? d.fov, camera.aspect); camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+      camera.fov = portraitFov(pose?.fov ?? d.fov, camera.aspect, fixed ? PINNED_PORTRAIT_ASPECT : PORTRAIT_ASPECT); camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
       scene.sky?.update(camera);
       if (scene.sky) { scene.sky.uniforms.uCirrus.value = preset.cirrus; scene.sky.uniforms.uStars.value = preset.stars; }
       engine.renderer.info.reset();

@@ -2,6 +2,7 @@
 // rail window modes. WS_WINDOW_MODES_CAPTURE=<dir> adds screenshots, mockup
 // references and a Chromium trace report (companion-window-modes-visual.cjs).
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.argv[2];
 const captureDir = process.env.WS_WINDOW_MODES_CAPTURE;
@@ -99,7 +100,8 @@ function geometry(page) {
       scrim: scrim ? getComputedStyle(scrim).display : 'absent',
       grip: getComputedStyle(document.querySelector('.ws-companion-resize')).display,
       crown: getComputedStyle(document.querySelector('.ws-companion-crown-resize')).display,
-      gripRest: getComputedStyle(document.querySelector('.ws-companion-resize'), '::after').opacity,
+      gripRest: getComputedStyle(document.querySelector('.ws-companion-resize')).opacity,
+      crownRest: getComputedStyle(document.querySelector('.ws-companion-crown-resize')).opacity,
       header: getComputedStyle(panel.querySelector(':scope > .rhd')).backgroundColor,
     };
   });
@@ -188,13 +190,28 @@ function bottomRows(page) {
   });
 }
 
-async function drag(page, selector, dy) {
+// Throttle geometry mirrors the CSS: the knob rides an 80px track 8px below the pod top.
+async function knobPoint(page, selector) {
   const box = await page.locator(selector).boundingBox();
   assert.ok(box && box.height > 0, selector + ' is not laid out');
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
+  const v = await page.evaluate(s => parseFloat(document.querySelector(s).style.getPropertyValue('--v')) || 0, selector);
+  return { x: box.x + box.width / 2, top: box.y + 8, knob: box.y + 8 + (1 - v) * 80 };
+}
+
+async function drag(page, selector, dy) {
+  const p = await knobPoint(page, selector);
+  await page.mouse.move(p.x, p.knob);
+  await page.waitForTimeout(250);
   await page.mouse.down();
-  await page.mouse.move(x, y + dy, { steps: 8 });
+  await page.mouse.move(p.x, p.knob + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
+async function clickTrack(page, selector, fraction) {
+  const p = await knobPoint(page, selector);
+  await page.mouse.move(p.x, p.top + 80 * (1 - fraction));
+  await page.waitForTimeout(250);
+  await page.mouse.down();
   await page.mouse.up();
 }
 
@@ -245,9 +262,22 @@ async function checkScene(page, scene, legacy) {
     await apply(page, scene, mode);
     const g = await geometry(page);
     checkGeometry(g, mode, scene);
-    // The bay grip's handle shows at rest while it sizes the bay; the full-panel
-    // scene never paints through the session header.
-    if (mode === 'scene-front' || mode === 'menu-slot') assert.equal(g.gripRest, '0.28', `${scene} ${mode} resting grip`);
+    // Grip handles are hidden at rest and reveal on pointer proximity; the
+    // full-panel scene never paints through the session header.
+    await page.mouse.move(150, 120); await page.waitForTimeout(250);
+    const opac = sel => page.evaluate(s => getComputedStyle(document.querySelector(s)).opacity, sel);
+    for (const sel of ['.ws-companion-resize', '.ws-companion-crown-resize']) {
+      if (await page.evaluate(s => getComputedStyle(document.querySelector(s)).display === 'none', sel)) continue;
+      assert.equal(await opac(sel), '0', `${scene} ${mode} ${sel} hidden at rest`);
+      assert.equal(await page.evaluate(s => getComputedStyle(document.querySelector(s)).pointerEvents, sel), 'none', 'click-through at rest');
+      const box = await page.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, sel);
+      if (captureDir && sel === '.ws-companion-crown-resize' || captureDir && mode === 'bottom') await page.screenshot({ path: path.join(captureDir, `throttle-rest-${scene}-${mode}.png`) });
+      await page.mouse.move(box.x, box.y - 24); await page.waitForTimeout(350);
+      if (captureDir && sel === '.ws-companion-crown-resize' || captureDir && mode === 'bottom') await page.screenshot({ path: path.join(captureDir, `throttle-near-${scene}-${mode}.png`) });
+      assert.ok(parseFloat(await opac(sel)) > 0, `${scene} ${mode} ${sel} revealed by proximity`);
+      await page.mouse.move(box.x, box.y - 200); await page.waitForTimeout(350);
+      assert.equal(await opac(sel), '0', `${scene} ${mode} ${sel} hidden after leaving`);
+    }
     if (mode === 'menu-full') assert.ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(g.header), `${scene} menu-full header surface ${g.header}`);
     await checkElevation(page, mode, legacy, scene);
     assert.deepEqual(await bottomRows(page), { row: 'row', unreg: 'row' }, `${scene} ${mode}: last rows clickable at bottom`);
@@ -274,34 +304,36 @@ async function checkResize(page) {
   await apply(page, 'meadow', 'scene-front');
   const { slot } = await sizes(page);
   assert.equal((await sizes(page)).bay, '320px', 'default scene bay');
-  await drag(page, '.ws-companion-resize', -100);
-  await resized(page, { bay: '420px', slot, bayKey: '420', vrmKey: null });
+  await drag(page, '.ws-companion-resize', -20);
+  await resized(page, { bay: '394px', slot, bayKey: '394', vrmKey: null });
+  await clickTrack(page, '.ws-companion-resize', 1);
+  await resized(page, { bay: '480px', slot, bayKey: '480' });
   await drag(page, '.ws-companion-resize', -300);
   await resized(page, { bay: '480px', slot, bayKey: '480' });
   await drag(page, '.ws-companion-resize', 500);
   await resized(page, { bay: '184px', slot, bayKey: '184', vrmKey: null });
-  await drag(page, '.ws-companion-crown-resize', -40);
-  const grown = parseFloat(slot) + 40 + 'px';
+  await drag(page, '.ws-companion-crown-resize', -10);
+  const grown = parseFloat(slot) + 26 + 'px';
   await resized(page, { bay: '184px', slot: grown, vrmKey: String(parseFloat(grown)) });
   await apply(page, 'meadow', 'menu-slot');
-  await drag(page, '.ws-companion-resize', -80);
-  await resized(page, { bay: '264px', slot: grown, bayKey: '264' });
+  await drag(page, '.ws-companion-resize', -20);
+  await resized(page, { bay: '258px', slot: grown, bayKey: '258' });
   await apply(page, 'meadow', 'menu-full');
   assert.deepEqual([(await geometry(page)).grip, (await geometry(page)).crown], ['none', 'block']);
   await drag(page, '.ws-companion-crown-resize', 20);
-  const shrunk = parseFloat(grown) - 20 + 'px';
-  await resized(page, { bay: '264px', slot: shrunk, vrmKey: String(parseFloat(shrunk)) });
+  const shrunk = parseFloat(grown) - 52 + 'px';
+  await resized(page, { bay: '258px', slot: shrunk, vrmKey: String(parseFloat(shrunk)) });
 
   await page.reload();
   await ready(page);
   await apply(page, 'meadow', 'scene-front');
-  await resized(page, { bay: '264px', slot: shrunk, bayKey: '264', vrmKey: String(parseFloat(shrunk)) });
+  await resized(page, { bay: '258px', slot: shrunk, bayKey: '258', vrmKey: String(parseFloat(shrunk)) });
   checkGeometry(await geometry(page), 'scene-front', 'reloaded');
 
   // Bottom: the rail grip sizes the character again, down to its 152px floor.
   await apply(page, 'meadow', 'bottom');
   await drag(page, '.ws-companion-resize', 400);
-  await resized(page, { bay: '264px', slot: '152px', bayKey: '264', vrmKey: '152' });
+  await resized(page, { bay: '258px', slot: '152px', bayKey: '258', vrmKey: '152' });
   checkGeometry(await geometry(page), 'bottom', 'resized');
 }
 

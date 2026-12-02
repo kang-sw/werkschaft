@@ -631,6 +631,7 @@
   "js.companion.reload_failed": "資源包重新載入失敗。",
   "js.companion.reset_size": "重設大小",
   "js.companion.resize": "調整夥伴大小",
+  "js.companion.resize_bay": "調整背景高度",
   "js.companion.return_home": "返回首頁",
   "js.companion.rig_studio.action_key": "動作鍵",
   "js.companion.rig_studio.add_snapshot": "新增快照",

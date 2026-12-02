@@ -631,6 +631,7 @@
   "js.companion.reload_failed": "Не удалось перезагрузить пакеты.",
   "js.companion.reset_size": "Сбросить размер",
   "js.companion.resize": "Изменить размер компаньона",
+  "js.companion.resize_bay": "Изменить высоту фона",
   "js.companion.return_home": "Вернуться домой",
   "js.companion.rig_studio.action_key": "Ключ действия",
   "js.companion.rig_studio.add_snapshot": "Добавить снимок",

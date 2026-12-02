@@ -15,6 +15,9 @@
   const BAY_VAR = "--companion-scene-bay";
   const BAR_VAR = "--companion-list-scrollbar";
   const BAY = { key: "ws.companion.sceneBayHeight", min: 184, max: 480, fallback: 320 };
+  const VRM = { min: 152, max: 360 };
+  // Throttle geometry shared with the CSS: track top inset, length, knob height.
+  const TRACK = { top: 8, h: 80, knob: 7 };
 
   function create(S, deps) {
     let mode = "bottom", shown = false;
@@ -26,8 +29,20 @@
       min: BAY.min,
       max: BAY.max,
       verticalOnly: true,
+      track: TRACK,
       active: () => deps.docked() && (mode === "scene-front" || mode === "menu-slot")
     });
+    // Throttle knobs (the grips): --v is each knob's 0..1 position on its track.
+    const knobV = new Map();
+    function setKnob(el, value, min, max) {
+      if (!el?.style) return;
+      const v = Math.min(1, Math.max(0, (value - min) / (max - min))).toFixed(3);
+      if (knobV.get(el) !== v) { knobV.set(el, v); el.style.setProperty("--v", v); }
+    }
+    function labelGrip() {
+      const text = typeof window.wsT === "function" ? window.wsT(mode === "scene-front" || mode === "menu-slot" ? "js.companion.resize_bay" : "js.companion.resize") : "";
+      if (text && S.grip?.setAttribute) S.grip.setAttribute("aria-label", text);
+    }
 
     function syncCrown() {
       const hidden = !shown || !pinned();
@@ -46,6 +61,7 @@
       }
       if (next === mode) return false;
       mode = next;
+      labelGrip();
       syncCrown();
       return true;
     }
@@ -77,6 +93,34 @@
       for (const el of [S.rail, S.node]) {
         if (el?.style && el.style.getPropertyValue?.(BAY_VAR) !== css) el.style.setProperty(BAY_VAR, css);
       }
+      const vrm = S.vrmHeight || 0;
+      setKnob(S.grip, pinned() ? S.sceneBay : vrm, pinned() ? BAY.min : VRM.min, pinned() ? BAY.max : VRM.max);
+      setKnob(crown, vrm, VRM.min, VRM.max);
+    }
+
+    // The throttle pod is hidden at rest and revealed when the pointer comes
+    // within NEAR px of a knob. This only sets a data attribute (the pod has no
+    // hit area while hidden); rects are read once per frame after pointer
+    // movement, never per event.
+    const NEAR = 64;
+    let ptr = null, frame = 0, nearNow = false;
+    function gripNear() {
+      frame = 0;
+      let hit = false;
+      for (const el of [S.grip, crown]) {
+        if (!ptr || !el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        if (ptr.x >= r.left - NEAR && ptr.x <= r.right + NEAR && ptr.y >= r.top - NEAR && ptr.y <= r.bottom + NEAR) hit = true;
+      }
+      if (hit === nearNow) return;
+      nearNow = hit;
+      if (hit) S.node.dataset.throttleNear = "1"; else delete S.node.dataset.throttleNear;
+    }
+    const schedule = () => { if (!frame) frame = (S.doc.defaultView || window).requestAnimationFrame(gripNear); };
+    if (S.doc?.addEventListener && S.node?.dataset) {
+      S.doc.addEventListener("pointermove", e => { ptr = { x: e.clientX, y: e.clientY }; schedule(); }, { ...S.options, passive: true, capture: true });
+      S.doc.addEventListener("mouseout", e => { if (!e.relatedTarget) { ptr = null; schedule(); } }, { ...S.options, passive: true });
     }
 
     return {
@@ -91,5 +135,5 @@
     };
   }
 
-  C.stageBay = { create, limits: BAY };
+  C.stageBay = { create, limits: BAY, TRACK };
 })(window.WsCompanion);
