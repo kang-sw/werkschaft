@@ -50,9 +50,14 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 		Refs      []string `json:"refs"`
 		All       bool     `json:"all"`
 		Overwrite bool     `json:"overwrite"`
+		Sentinel  string   `json:"sentinel"`
 	}
 	if json.Unmarshal(body, &req) != nil || (req.All && len(req.Refs) > 0) || (!req.All && len(req.Refs) == 0) || len(req.Refs) > companionStudioFilesMax {
 		companionWriteError(w, 400, "provide refs or all:true")
+		return
+	}
+	if req.Sentinel != "" && (req.All || len(req.Refs) != 1 || companionSentinelStdSeed[req.Sentinel] != req.Refs[0]) {
+		companionWriteError(w, 400, "sentinel requires its single std seed ref")
 		return
 	}
 	id := r.PathValue("id")
@@ -74,7 +79,7 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 	result := companionUnpackResult{Unpacked: []string{}, Skipped: []companionUnpackSkip{}, Catalog: []json.RawMessage{}}
 	seen := map[string]bool{}
 	for _, ref := range req.Refs {
-		key, reason, gone := d.companionStudioUnpackRef(id, ref, "", req.Overwrite, seen)
+		key, reason, gone := d.companionStudioUnpackRefAs(id, ref, req.Sentinel, req.Overwrite, seen, req.Sentinel != "")
 		if gone {
 			companionWriteError(w, 409, "pack disappeared during unpack")
 			return
@@ -112,6 +117,24 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 const companionUnpackExistsReason = "existing clips-v2 file or catalog entry; overwrite is false"
 
 func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite bool, seen map[string]bool) (key, reason string, gone bool) {
+	return d.companionStudioUnpackRefAs(id, ref, targetKey, overwrite, seen, false)
+}
+
+// companionSentinelStdSeed maps each sentinel that has a real built-in std
+// clip to the ref a sentinel override may be seeded from. Other sentinels are
+// procedural and have no seed.
+var companionSentinelStdSeed = map[string]string{
+	"idle":        "std:pose/idle-relaxed",
+	"laptop_work": "std:motion/laptop_work",
+}
+
+// companionStudioUnpackRefAs is companionStudioUnpackRef; sentinel seeds the
+// override clips-v2/<sentinel>.clip2.json (targetKey) and binds
+// clips_v2.sentinels[<sentinel>] instead of an action.
+func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite bool, seen map[string]bool, sentinel bool) (key, reason string, gone bool) {
+	if sentinel && (companionSentinelStdSeed[targetKey] != ref) {
+		return targetKey, "ref is not the std seed for this sentinel", false
+	}
 	_, key, _ = strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
 	data := companionClipV2Std()[ref]
 	if data == nil {
@@ -146,7 +169,7 @@ func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite b
 	if !overwrite && pack.catalog.v2.owns(key) {
 		return key, companionUnpackExistsReason, false
 	}
-	if companionSentinelKey(key) {
+	if companionSentinelKey(key) != sentinel {
 		return key, "sentinel keys cannot be unpacked into actions", false
 	}
 	// Observe an explicitly overwritten uncatalogued file before invoking
@@ -176,7 +199,7 @@ func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite b
 			if e != nil {
 				return nil, e
 			}
-			if len(companionActionIndices(items, key)) == 0 && len(items) >= companionActionsMax {
+			if !sentinel && len(companionActionIndices(items, key)) == 0 && len(items) >= companionActionsMax {
 				return nil, errors.New("clips_v2.actions is at the 64-entry cap")
 			}
 			change, err := original(p)

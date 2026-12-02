@@ -444,8 +444,15 @@
   function createSentinelOverride(targetItem) {
     const item = targetItem || getSelectedItem();
     if (!item || !item.isSentinel || item.kind !== "builtin") return false;
+    // A mapped std sentinel is seeded by the daemon (clips-v2); a read-only
+    // pack keeps its fork-first guard.
+    if (C.rigStudio.SENTINEL_STD_SEED[item.key] && S.seedSentinelFromStd) {
+      if (isReadOnlyClip(item) || !C.rigStudio.isPackAuthorable(state.packInfo).ok) return false;
+      void S.seedSentinelFromStd(item);
+      return true;
+    }
     history.runTx({ kind: "item", key: item.key }, () => {
-      const clip = makeDefaultClip(item.key);
+      const clip = C.rigStudio.makeSentinelSeedClip(item.key, S.stage?.getPoseSnapshot?.());
       item.kind = "clip";
       item.file = "clips/" + item.key + ".clip.json";
       item.clip = clip;

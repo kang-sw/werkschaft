@@ -17,6 +17,12 @@
     knock_startle: { loop: false, prop: "none",       beat: "glass knock" },
     wakeup_jolt:   { loop: false, prop: "none",       beat: "wake from doze" }
   });
+  // Sentinels with a real built-in std clip; the daemon seeds an override from
+  // the mapped ref. Other sentinels are procedural and seed a v1 skeleton.
+  const SENTINEL_STD_SEED = Object.freeze({
+    idle: "std:pose/idle-relaxed",
+    laptop_work: "std:motion/laptop_work"
+  });
   const BUILTIN_PROPS = Object.freeze({
     smartphone: Object.freeze(["grip", "screen"]),
     laptop: Object.freeze(["keyboard", "screen"])
@@ -171,6 +177,21 @@
     };
     if (sDef && sDef.prop && sDef.prop !== "none") {
       clip.prop = { id: sDef.prop, offset: [0, 0, 0], tilt_deg: 0 };
+    }
+    return clip;
+  }
+
+  // makeSentinelSeedClip builds a v1 skeleton; a stage pose snapshot
+  // ({expression, head, hands}) replaces the skeleton's authored poses.
+  function makeSentinelSeedClip(key, snapshot) {
+    const clip = makeDefaultClip(key);
+    if (!snapshot || typeof snapshot !== "object") return clip;
+    for (const kf of clip.keyframes) {
+      if (snapshot.expression) kf.expression = clonePreservingUnknown(snapshot.expression);
+      if (snapshot.head) kf.head = clonePreservingUnknown(snapshot.head);
+      for (const side of ["left", "right"]) {
+        if (snapshot.hands?.[side]) kf.hands[side] = { ...kf.hands[side], ...clonePreservingUnknown(snapshot.hands[side]) };
+      }
     }
     return clip;
   }
@@ -439,6 +460,8 @@
     rigStudio: {
       SENTINEL_KEYS,
       SENTINEL_DEFAULTS,
+      SENTINEL_STD_SEED,
+      makeSentinelSeedClip,
       BUILTIN_PROPS,
       COMMON_BONES,
       EASING_OPTIONS,
