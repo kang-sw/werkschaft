@@ -28,7 +28,9 @@ export type BrokerChange =
   | { type: "directory"; hostId: string; contacts: ContactSession[] }
   | { type: "host"; host: HostRecord }
   | { type: "adapter"; hostId: string; event: AdapterEvent }
-  | { type: "error"; error: unknown };
+  | { type: "error"; error: unknown }
+  | { type: "reload" }
+  | { type: "unread"; convId: string; count: number; total: number };
 
 export interface ConversationView extends ConversationRecord {
   section: "active" | "archived_stopped";
@@ -75,6 +77,8 @@ export class RemoteChatBroker {
   private flushingHosts = new Set<string>();
   private tail: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private unread = new Map<string, number>();
+  private activeConversation: string | undefined;
 
   constructor(options: BrokerOptions) {
     this.store = options.store;
@@ -90,6 +94,9 @@ export class RemoteChatBroker {
     const [hosts, contacts, conversations] = await Promise.all([
       this.store.listHosts(), this.store.listContacts(), this.store.listConversations(),
     ]);
+    this.hosts.clear();
+    this.contacts.clear();
+    this.conversations.clear();
     hosts.forEach((h) => this.hosts.set(h.host_id, h));
     contacts.forEach((c) => this.contacts.set(contactKey(c.host_id, c.session_reply_id), c));
     conversations.forEach((c) => this.conversations.set(c.conv_id, c));
@@ -148,6 +155,101 @@ export class RemoteChatBroker {
     for (const adapter of this.adapters.values()) adapter.disconnect();
     this.unsubscribe.clear();
     this.observers.clear();
+  }
+
+  listHosts(): HostRecord[] { return structuredClone([...this.hosts.values()]); }
+  getAdapter(hostId: string): HostAdapter | undefined { return this.adapters.get(hostId); }
+  getConversation(convId: string): ConversationRecord | undefined { return structuredClone(this.conversations.get(convId)); }
+
+  getUnreadCount(convId: string): number { return this.unread.get(convId) ?? 0; }
+  getTotalUnreadCount(): number { return [...this.unread.values()].reduce((sum, n) => sum + n, 0); }
+  markConversationRead(convId: string): void {
+    this.unread.delete(convId);
+    this.emit({ type: "unread", convId, count: 0, total: this.getTotalUnreadCount() });
+  }
+  setActiveConversation(convId?: string): void {
+    this.activeConversation = convId;
+    if (convId) this.markConversationRead(convId);
+  }
+
+  async registerPairedHost(host: HostRecord, adapter: HostAdapter): Promise<void> {
+    if (host.host_id !== adapter.hostId || host.is_local || adapter.isLocal || host.status !== "paired") throw new Error("Invalid paired host");
+    await this.enqueue(async () => { await this.store.putHost(host); });
+    await this.addAdapter(adapter);
+    adapter.connect();
+  }
+
+  reloadFromStore(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.restore();
+      for (const room of this.conversations.values()) {
+        for (const member of room.members) this.adapters.get(member.host_id)?.ownConversation(room.conv_id);
+      }
+      this.emit({ type: "reload" });
+    });
+  }
+
+  ensureVapidKey(): Promise<VapidKeyRecord> {
+    return this.enqueue(() => this.deviceVapidKey());
+  }
+
+  private async deviceVapidKey(): Promise<VapidKeyRecord> {
+    const existing = await this.store.getVapidKey();
+    if (existing) return existing;
+    const pair = await generateVapidKeyPair();
+    const key: VapidKeyRecord = { id: "device", vapid_public_key: pair.publicKey, vapid_private_jwk: pair.privateKey, created_at: this.stamp() };
+    await this.store.putVapidKey(key);
+    return key;
+  }
+
+  private async prepareMembers(members: MemberRef[]): Promise<void> {
+    for (const member of members) {
+      const contact = this.contact(member);
+      const adapter = this.adapters.get(member.host_id);
+      if (!contact || contact.status === "stopped" || contact.turn_state === "stopped"
+        || contact.delivery_mode === "stopped" || contact.delivery_mode === "ineligible") throw new Error("Session is unavailable");
+      if (adapter?.isLocal && contact.binding_mode === "unbound") {
+        if (!adapter.setSessionBinding) throw new Error("Local session binding is unavailable");
+        const entry = await adapter.setSessionBinding(member.session_reply_id, "local_only");
+        if (entry.binding_mode !== "local_only") throw new Error("Local session binding was not applied");
+        await this.saveContact({ ...entry, host_id: member.host_id });
+        this.emit({ type: "directory", hostId: member.host_id, contacts: this.listContacts().filter((c) => c.host_id === member.host_id) });
+      }
+    }
+  }
+
+  addMembersToConversation(convId: string, members: MemberRef[]): Promise<ConversationRecord> {
+    return this.enqueue(async () => {
+      const room = this.room(convId);
+      await this.prepareMembers(members);
+      for (const member of members) {
+        if (!room.members.some((m) => sameMember(m, member))) room.members.push({ ...member });
+        this.adapters.get(member.host_id)?.ownConversation(convId);
+      }
+      room.conv_kind = room.members.length > 1 ? "group" : "dm";
+      await this.saveRoom(room);
+      return structuredClone(room);
+    });
+  }
+
+  removeMemberFromConversation(convId: string, member: MemberRef): Promise<ConversationRecord> {
+    return this.enqueue(async () => {
+      const room = this.room(convId);
+      room.members = room.members.filter((m) => !sameMember(m, member));
+      if (!room.members.length) throw new Error("Cannot remove the last member");
+      room.conv_kind = room.members.length > 1 ? "group" : "dm";
+      await this.saveRoom(room);
+      return structuredClone(room);
+    });
+  }
+
+  openOrCreateDM(member: MemberRef): Promise<ConversationRecord> {
+    return this.enqueue(async () => {
+      await this.prepareMembers([member]);
+      const existing = [...this.conversations.values()].find((room) =>
+        room.conv_kind === "dm" && room.members.length === 1 && room.members.some((m) => sameMember(m, member)));
+      return existing ? structuredClone(existing) : this.createRoom([member], "");
+    });
   }
 
   listContacts(): ContactSession[] { return structuredClone([...this.contacts.values()]); }
@@ -280,6 +382,11 @@ export class RemoteChatBroker {
     room.updated_at = this.stamp();
     if (!await this.store.commitEvent(event.event_id, { message, conversation: room })) return;
     this.conversations.set(room.conv_id, room);
+    if (event.type === "reply" && this.activeConversation !== room.conv_id) {
+      const count = this.getUnreadCount(room.conv_id) + 1;
+      this.unread.set(room.conv_id, count);
+      this.emit({ type: "unread", convId: room.conv_id, count, total: this.getTotalUnreadCount() });
+    }
     this.emit({ type: "message", message });
     this.emit({ type: "conversation", conversation: room });
     if (event.type === "reply" && room.conv_kind === "group" && !event.fromFlush) await this.bufferWave(room, [event.event_id]);
@@ -308,8 +415,8 @@ export class RemoteChatBroker {
     if (await this.store.commitEvent(event.event_id, { message })) this.emit({ type: "message", message });
   }
 
-  createConversation(members: MemberRef[], roomTitle = ""): Promise<ConversationRecord> {
-    return this.enqueue(() => this.createRoom(members, roomTitle));
+  createConversation(members: MemberRef[], roomTitle = "", promoteLocal = false): Promise<ConversationRecord> {
+    return this.enqueue(async () => { if (promoteLocal) await this.prepareMembers(members); return this.createRoom(members, roomTitle); });
   }
 
   private async createRoom(members: MemberRef[], roomTitle: string): Promise<ConversationRecord> {

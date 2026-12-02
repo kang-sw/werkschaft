@@ -1,3 +1,4 @@
+import type { LocalDaemonHostAdapter } from "./adapters.ts";
 import type { RemoteChatBroker } from "./broker.ts";
 
 export type BindingMode = "unbound" | "local_only" | "remote_bound";
@@ -266,15 +267,32 @@ export interface ZeroSecretBackupV1 {
   seen_events: string[];
 }
 
+export interface PushController {
+  isEnabled(): boolean | Promise<boolean>;
+  enable(): Promise<void>;
+  disable(): Promise<void>;
+  sync?(): Promise<void>;
+}
+
 export interface MountOptions {
   broker: RemoteChatBroker;
+  localAdapter?: LocalDaemonHostAdapter;
   onClose?: () => void;
+  onUnreadChange?: (count: number) => void;
+  onLocalDirectoryChange?: (entries: SessionDirectoryEntry[]) => void;
+  onPairSuccess?: (host: HostRecord) => void;
   locale?: string;
+  strings?: Record<string, string>;
+  pushController?: PushController;
 }
 
 export interface MountedRemoteChat {
   readonly mode: "desktop" | "mobile";
   readonly element: HTMLElement;
   readonly broker: RemoteChatBroker;
+  setRailDragState(payload: DragPayload | null): void;
+  focusLatestUnread(): void;
+  openTab(tab: "chats" | "addressbook" | "serve"): void;
+  refreshServe(): Promise<void>;
   destroy(): void;
 }

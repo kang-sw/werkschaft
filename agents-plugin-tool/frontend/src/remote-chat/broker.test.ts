@@ -496,3 +496,68 @@ test("closing during in-flight event persistence cannot create a new wave timer"
   assert.equal(f.clock.jobs.size, 0);
   assert.equal((await f.store.getMessage("in-flight"))?.text, "in-flight");
 });
+
+test("UI DM creation and member addition promote unbound sessions only to local_only and refuse the final removal", async (t) => {
+  const f = await fixture([entry("a", { binding_mode: "unbound" }), entry("b", { binding_mode: "unbound" })]);
+  t.after(() => f.broker.close());
+  const a = { host_id: "local", session_reply_id: "a" }; const b = { host_id: "local", session_reply_id: "b" };
+  const dm = await f.broker.openOrCreateDM(a);
+  assert.equal(dm.conv_kind, "dm"); assert.equal((await f.broker.openOrCreateDM(a)).conv_id, dm.conv_id);
+  assert.equal(f.broker.getAdapter("local"), f.local); assert.equal(f.broker.listHosts().length, 2);
+  const group = await f.broker.addMembersToConversation(dm.conv_id, [b, a, b]);
+  assert.equal(group.conv_kind, "group"); assert.equal(group.members.length, 2);
+  assert.deepEqual(f.local.bindings, [{ id: "a", mode: "local_only" }, { id: "b", mode: "local_only" }]);
+  const remaining = await f.broker.removeMemberFromConversation(dm.conv_id, a);
+  assert.equal(remaining.conv_kind, "dm"); assert.deepEqual(remaining.members, [b]);
+  await assert.rejects(f.broker.removeMemberFromConversation(dm.conv_id, b), /last member/);
+  assert.deepEqual(f.broker.getConversation(dm.conv_id)?.members, [b]);
+  const clone = f.broker.getConversation(dm.conv_id)!; clone.members.length = 0;
+  assert.equal(f.broker.getConversation(dm.conv_id)?.members.length, 1);
+});
+
+test("accessible group creation opts into local promotion without changing the low-level restore boundary", async (t) => {
+  const f = await fixture([entry("a", { binding_mode: "unbound" })]); t.after(() => f.broker.close());
+  assert.equal(f.local.bindings.length, 0);
+  await f.broker.createConversation([{ host_id: "local", session_reply_id: "a" }], "Group", true);
+  assert.deepEqual(f.local.bindings, [{ id: "a", mode: "local_only" }]);
+});
+
+test("unread counts increment only on unseen agent replies outside the active conversation and notify observers", async (t) => {
+  const f = await fixture(); t.after(() => f.broker.close());
+  await f.reply("unread-1", "a"); await f.reply("unread-1", "a");
+  assert.equal(f.broker.getUnreadCount(f.room.conv_id), 1); assert.equal(f.broker.getTotalUnreadCount(), 1);
+  assert.equal(f.changes.filter((c) => c.type === "unread").length, 1);
+  f.broker.setActiveConversation(f.room.conv_id); assert.equal(f.broker.getTotalUnreadCount(), 0);
+  await f.reply("active-reply", "a"); assert.equal(f.broker.getUnreadCount(f.room.conv_id), 0);
+  f.broker.setActiveConversation(); await f.reply("unread-2", "a");
+  assert.equal(f.broker.getTotalUnreadCount(), 1); f.broker.markConversationRead(f.room.conv_id);
+  assert.equal(f.broker.getUnreadCount(f.room.conv_id), 0); assert.equal(f.changes.at(-1)?.type, "unread");
+});
+
+test("paired host registration persists, attaches, connects and reload exposes additive imported data", async (t) => {
+  const f = await fixture(); t.after(() => f.broker.close());
+  const host = { ...f.broker.listHosts()[1]!, host_id: "new-host" };
+  const adapter = new MockAdapter(host.host_id, false); let connects = 0; adapter.connect = () => { connects++; };
+  await f.broker.registerPairedHost(host, adapter);
+  assert.equal(connects, 1); assert.equal(f.broker.getAdapter(host.host_id), adapter);
+  assert.deepEqual(await f.store.getHost(host.host_id), host);
+  const imported = { ...f.room, conv_id: "imported" }; await f.store.putConversation(imported);
+  await f.store.putContact({ ...entry("new-session"), host_id: host.host_id });
+  assert.equal(f.broker.getConversation("imported"), undefined);
+  await f.broker.reloadFromStore();
+  assert.deepEqual(f.broker.getConversation("imported"), imported);
+  assert.ok(f.broker.listContacts().some((c) => c.session_reply_id === "new-session"));
+  assert.equal(f.changes.at(-1)?.type, "reload");
+  await assert.rejects(f.broker.registerPairedHost(host, f.local), /Invalid paired host/);
+});
+
+test("ensureVapidKey creates and persists one device key before subscription, including concurrent callers", async (t) => {
+  const f = await fixture(); t.after(() => f.broker.close()); let writes = 0;
+  const put = f.store.putVapidKey.bind(f.store); f.store.putVapidKey = async (key) => { writes++; await put(key); };
+  const [first, second] = await Promise.all([f.broker.ensureVapidKey(), f.broker.ensureVapidKey()]);
+  assert.deepEqual(first, second); assert.deepEqual(await f.store.getVapidKey(), first); assert.equal(writes, 1);
+  const subscription = { endpoint: "https://push.example/sub", getKey: () => new Uint8Array(16).buffer } as unknown as PushSubscription;
+  await f.broker.syncPushSubscription(subscription, first); assert.equal(writes, 1);
+  const envelope = f.remote.sent.at(-1)!; assert.equal(envelope.type, "push_subscribe");
+  if (envelope.type === "push_subscribe") assert.equal(envelope.push.vapid_public_key, first.vapid_public_key);
+});
