@@ -13,9 +13,13 @@ func TestReadConventionWsView(t *testing.T) {
 		}
 		for _, want := range []string{
 			"ws:view", "v:mermaid", "v:node", "v:scene", "v:beat",
+			"v:article", "v:lead", "v:steps", "v:step", "v:compare",
+			"v:em", "v:term", "v:deep", "v:figure", "v:metric",
 			"v:split", "v:grid", "v:stack", "v:row", "v:tabs", "v:tab",
 			"v:card", "v:callout", "v:badge", "v:kv", "v:trigger",
 			"v:when", "v:popover", "v:drawer", "ws:wref",
+			"danger", "accent", "ok", "warn",
+			"depth-lock", "formula", "HTML fragments", "blank line",
 			"stateDiagram-v2", "classDiagram", "erDiagram", "sequenceDiagram", "gantt",
 			"not-empty", "ws-set", "ws-toggle", "100%", "Fit",
 		} {

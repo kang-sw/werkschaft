@@ -249,12 +249,29 @@
     if (e.source !== window.parent || !e.data || e.data.docKey !== docKey) return;
     if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
     else if (e.data.wbDoc === "size") {
-      if (typeof e.data.maximized === "boolean") d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+      if (typeof e.data.maximized === "boolean") {
+        d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+        if (e.data.maximized) {
+          window.__wbViewportTop = null;
+          if (window.WsView && typeof window.WsView.setViewportTop === "function") window.WsView.setViewportTop(null);
+        }
+      }
       last = -1; size(); askRelays();
     }
     else if (e.data.wbDoc === "theme") {
-      if (typeof e.data.maximized === "boolean") d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+      if (typeof e.data.maximized === "boolean") {
+        d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+        if (e.data.maximized) {
+          window.__wbViewportTop = null;
+          if (window.WsView && typeof window.WsView.setViewportTop === "function") window.WsView.setViewportTop(null);
+        }
+      }
       theme(e.data.theme);
+    }
+    else if (e.data.wbDoc === "viewport") {
+      var vpTop = (typeof e.data.top === "number" && isFinite(e.data.top) && !d.documentElement.hasAttribute("data-wb-max")) ? e.data.top : null;
+      window.__wbViewportTop = vpTop;
+      if (window.WsView && typeof window.WsView.setViewportTop === "function") window.WsView.setViewportTop(vpTop);
     }
     else if (e.data.wbDoc === "img") relayed(e.data);
     else if (e.data.wbDoc === "unsel" && window.getSelection) window.getSelection().removeAllRanges();

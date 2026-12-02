@@ -49,7 +49,10 @@
 {{.Assets.FormScript}}};
 window.wbMermaid = function () {
 {{.Assets.MermaidInit}}};
-window.wbMermaidFile = {{.Assets.MermaidFile}};</script>
+window.wbMermaidFile = {{.Assets.MermaidFile}};
+window.wbMath = function () {
+{{.Assets.MathInit}}};
+window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 <script>{{.Assets.ViewerScript}}</script>
 <script>{{.Assets.ToastScript}}</script>
 <script>{{.Assets.HoldConfirmScript}}</script>
@@ -127,7 +130,10 @@ data-premark to reveal the rows. */}}
 window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";{{if .Assets.StageWindowFile}}
 window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}{{if .Assets.SceneFiles}}
 window.wsCompanionSceneModules = { {{range $id, $file := .Assets.SceneFiles}}{{$id}}: "/s/{{$file}}", {{end}}};{{end}}{{if .Assets.EphemeralAuditFile}}
-window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}</script>
+window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}
+window.wbMath = function () {
+{{.Assets.MathInit}}};
+window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 <script>{{.Assets.CompanionScript}}</script>
 <script>{{.Assets.ShellScript}}</script>{{if .SysOpen}}
 <script>{{.Assets.CardsScript}}</script>

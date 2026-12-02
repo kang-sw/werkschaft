@@ -19,7 +19,9 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // Item classes, the workflow manual's asking classes. A check is a gate, not
@@ -66,8 +68,14 @@ var (
 	// HTML only.
 	fullDocumentPattern = regexp.MustCompile(`(?i)<!doctype|<html[\s>]`)
 	// docParser parses a topic body as renderDoc's pipeline does (default
-	// block and inline parsers, raw HTML on, tables, strikethrough, task lists, footnotes).
-	docParser = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList, extension.Footnote)).Parser()
+	// block and inline parsers, raw HTML on, tables, strikethrough, task lists, footnotes, math).
+	docParser = goldmark.New(
+		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList, extension.Footnote),
+		goldmark.WithParserOptions(
+			parser.WithBlockParsers(util.Prioritized(mathBlockParser{}, 750)),
+			parser.WithInlineParsers(util.Prioritized(mathInlineParser{}, 150)),
+		),
+	).Parser()
 )
 
 // fullDocument reports whether a topic body carries a whole HTML document:

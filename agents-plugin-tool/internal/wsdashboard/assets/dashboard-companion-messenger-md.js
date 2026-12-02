@@ -71,6 +71,43 @@
     return -1;
   }
 
+  // Pandoc-style inline $...$ boundary check matching wswhiteboard/math.go:
+  // opening '$' is followed by a non-whitespace char (and not another '$');
+  // closing '$' is preceded by a non-whitespace char (not escaped) and not
+  // followed by an ASCII digit, keeping currency ($5, $100, $5 and $10) literal.
+  function findInlineMathClose(text, start) {
+    const n = text.length;
+    if (start + 2 >= n || text.charAt(start) !== "$" || text.charAt(start + 1) === "$") return -1;
+    if (/\s/.test(text.charAt(start + 1))) return -1;
+    for (let k = start + 1; k < n; k++) {
+      const c = text.charAt(k);
+      if (c === "\\") { k++; continue; }
+      if (c !== "$") continue;
+      if (k <= start + 1 || /\s/.test(text.charAt(k - 1))) continue;
+      const after = k + 1 < n ? text.charAt(k + 1) : "";
+      if (after >= "0" && after <= "9") continue;
+      return k;
+    }
+    return -1;
+  }
+
+  // Recognizes single-line $$...$$ or opening $$ line for display math blocks.
+  function parseMathBlockStart(line) {
+    const m = /^ {0,3}\$\$(.*)$/.exec(line);
+    if (!m) return null;
+    const trimmed = m[1].trimEnd();
+    if (!trimmed) return { multi: true };
+    if (trimmed.length >= 2 && trimmed.endsWith("$$")) {
+      let bs = 0;
+      for (let k = trimmed.length - 3; k >= 0 && trimmed.charAt(k) === "\\"; k--) bs++;
+      if (bs % 2 === 0) {
+        const inner = trimmed.slice(0, -2).trim();
+        if (inner) return { multi: false, tex: inner };
+      }
+    }
+    return null;
+  }
+
   function renderInline(doc, parent, text, depth) {
     let buf = "";
     const flush = () => {
@@ -96,6 +133,21 @@
           i = close + run; continue;
         }
         buf += "`".repeat(run); i += run; continue;
+      }
+      if (ch === "$") {
+        if (text.charAt(i + 1) === "$") {
+          while (i < n && text.charAt(i) === "$") { buf += "$"; i++; }
+          continue;
+        }
+        const closeM = findInlineMathClose(text, i);
+        if (closeM > i + 1) {
+          flush();
+          const mathEl = mdEl(doc, "span", "ws-math ws-math-inline");
+          mathEl.setAttribute("data-ws-math", "inline");
+          mathEl.textContent = text.slice(i + 1, closeM);
+          parent.append(mathEl);
+          i = closeM + 1; continue;
+        }
       }
       if (ch === "<" && text.startsWith("<mailbox ", i)) {
         const mb = parseMailboxAt(text, i);
@@ -199,6 +251,25 @@
         parent.append(pre);
         continue;
       }
+      const mathBlk = parseMathBlockStart(line);
+      if (mathBlk) {
+        let tex = "";
+        if (!mathBlk.multi) {
+          tex = mathBlk.tex;
+          i++;
+        } else {
+          const body = [];
+          i++;
+          while (i < lines.length && !/^ {0,3}\$\$\s*$/.test(lines[i])) body.push(lines[i++]);
+          if (i < lines.length) i++;
+          tex = body.join("\n").trim();
+        }
+        const div = mdEl(doc, "div", "ws-math ws-math-block");
+        div.setAttribute("data-ws-math", "block");
+        div.textContent = tex;
+        parent.append(div);
+        continue;
+      }
       const head = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
       if (head) {
         const h = mdEl(doc, "div", "ws-cm-md-h ws-cm-md-h" + head[1].length);
@@ -248,7 +319,7 @@
       }
       const para = [line];
       i++;
-      while (i < lines.length && lines[i].trim() && !BLOCK_START_RE.test(lines[i])) para.push(lines[i++]);
+      while (i < lines.length && lines[i].trim() && !BLOCK_START_RE.test(lines[i]) && !parseMathBlockStart(lines[i])) para.push(lines[i++]);
       const p = mdEl(doc, "p", "ws-cm-md-p");
       renderInline(doc, p, para.join("\n"), 0);
       parent.append(p);

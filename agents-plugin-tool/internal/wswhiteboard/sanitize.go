@@ -272,6 +272,10 @@ func (p *pageData) keepHTMLAttrs(n *xhtml.Node, name string, allowed map[string]
 			if (name != "sup" && name != "li") || !footnoteID.MatchString(a.Val) || !strings.HasPrefix(a.Val, p.footnotePrefix) {
 				continue
 			}
+		case key == "data-ws-math":
+			if (name != "span" && name != "div") || !hasClassToken(n, "ws-math") || (a.Val != "inline" && a.Val != "block") {
+				continue
+			}
 		case !replyGlobal[key] && !allowed[key]:
 			continue
 		case key == "href" || key == "src" || key == "srcset":
@@ -398,6 +402,20 @@ func hasAttr(n *xhtml.Node, key string) bool {
 	for _, a := range n.Attr {
 		if a.Key == key {
 			return true
+		}
+	}
+	return false
+}
+
+// hasClassToken reports whether n carries a class attribute containing the exact token.
+func hasClassToken(n *xhtml.Node, token string) bool {
+	for _, a := range n.Attr {
+		if a.Namespace == "" && strings.EqualFold(a.Key, "class") {
+			for _, f := range strings.Fields(a.Val) {
+				if f == token {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -614,11 +632,14 @@ func protectCode(s string) string {
 				}
 			}
 			return ast.WalkSkipChildren, nil
-		case ast.KindCodeBlock, ast.KindFencedCodeBlock:
+		case ast.KindCodeBlock, ast.KindFencedCodeBlock, kindMathBlock:
 			lines := n.Lines()
 			for i := 0; i < lines.Len(); i++ {
 				ranges = append(ranges, lines.At(i))
 			}
+			return ast.WalkSkipChildren, nil
+		case kindMathInline:
+			ranges = append(ranges, n.(*mathInline).segments...)
 			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil

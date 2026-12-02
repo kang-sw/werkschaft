@@ -392,6 +392,7 @@
       else if (window.wbForm) window.wbForm();
       if (typeof bindCapsuleNotes === "function") bindCapsuleNotes(sec);
       if (typeof mermaid === "function") mermaid([sec]);
+      if (typeof math === "function") math([sec]);
       if (typeof applySent === "function") applySent(true, sec);
     } else if (rec.children) {
       for (var i = 0; i < rec.children.length; i++) sec.appendChild(rec.children[i]);

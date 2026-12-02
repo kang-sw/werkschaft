@@ -107,6 +107,7 @@ type SessionView struct {
 	Board, Panels          template.HTML
 	BoardUnits             *BoardUnits
 	Mermaid                bool
+	Math                   bool
 
 	// Parent is the session that owns this one (the head's parent jump);
 	// nil for a session nobody owns.

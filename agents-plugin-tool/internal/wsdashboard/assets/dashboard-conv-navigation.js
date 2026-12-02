@@ -262,6 +262,7 @@
       added.forEach(sweepOutImgs);
       ConvoScroll.restoreAnchor(tok, true);
       mermaid(added);
+      math(added);
       if (res.before) histBefore = res.before;
       if (res.end || !res.before) histEnd = true;
       var nextOldest = firstEntryEl(box), nextOldestAt = nextOldest ? nextOldest.getAttribute("data-at") || "" : "";
@@ -547,6 +548,38 @@
     doc.head.appendChild(s);
   }
 
+  // math renders every unrendered .ws-math placeholder into native MathML via
+  // vendored KaTeX, loading the shared script once on demand. A call while it
+  // loads is covered by the onload pass, and a failed load resets so a later
+  // call retries. Pages without unrendered math nodes incur zero script fetch.
+  var mathLoading = false;
+  function math(roots) {
+    var list = roots == null ? [doc] : Array.isArray(roots) ? roots : [roots];
+    if (!window.wbKatexFile || !list.some(function (r) {
+      return !!r && ((r.nodeType === 1 && r.matches && r.matches(".ws-math:not([data-math-rendered])")) ||
+        (r.querySelector && !!r.querySelector(".ws-math:not([data-math-rendered])")));
+    })) return;
+    if (window.katex) {
+      if (window.WsMath && typeof window.WsMath.render === "function") {
+        list.forEach(function (r) { if (r) window.WsMath.render(r); });
+      } else if (typeof window.wbMath === "function") {
+        window.wbMath();
+      }
+      return;
+    }
+    if (mathLoading) return;
+    mathLoading = true;
+    var s = doc.createElement("script");
+    s.src = window.wbKatexFile;
+    s.onload = function () {
+      mathLoading = false;
+      if (typeof window.wbMath === "function") window.wbMath();
+      else if (window.WsMath && typeof window.WsMath.render === "function") window.WsMath.render(doc);
+    };
+    s.onerror = function () { mathLoading = false; if (s.parentNode) s.parentNode.removeChild(s); };
+    doc.head.appendChild(s);
+  }
+
   // --- closed topics past the board's cap: fetched on request ---------------
   // The board renders the most recently closed topics up to its cap, then a
   // show-more control naming the next index (data-closed-next); a click
@@ -596,6 +629,7 @@
       bindCapsuleNotes();
       if (window.wbAgo) window.wbAgo(page);
       mermaid(page);
+      math(page);
       if (kept) kept.h.apply();
       if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
       if (typeof boardDialSync === "function") boardDialSync();
