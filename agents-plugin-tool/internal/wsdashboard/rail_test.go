@@ -1126,6 +1126,26 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 	if n := strings.Count(body, `class="rnew"`); n != 2 {
 		t.Errorf("new-session buttons under the repository = %d, want one per worktree row", n)
 	}
+	for _, path := range []string{"/w/repo", "/w/repo-wt"} {
+		start := strings.Index(body, `<div class="wthd" tabindex="0" role="link" title="`+path+`">`)
+		if start < 0 {
+			t.Fatalf("missing worktree header for %s:\n%s", path, body)
+		}
+		relEnd := strings.Index(body[start:], `</div>`)
+		if relEnd < 0 {
+			t.Fatalf("unterminated worktree header for %s:\n%s", path, body[start:])
+		}
+		head := body[start : start+relEnd+len(`</div>`)]
+		rnew := strings.Index(head, `class="rnew"`)
+		gear := strings.Index(head, `class="r-config-gear"`)
+		rfold := strings.Index(head, `class="rficons"`)
+		if rnew < 0 || gear < 0 || rfold < 0 {
+			t.Fatalf("%s header controls missing (rnew=%d gear=%d rficons=%d):\n%s", path, rnew, gear, rfold, head)
+		}
+		if !strings.Contains(head, `</button><button type="button" class="r-config-gear"`) || !strings.Contains(head, `</button><span class="rficons"`) {
+			t.Errorf("%s header controls are not ordered rnew, gear, rficons:\n%s", path, head)
+		}
+	}
 	// A plain folder's bar carries the new-session button for the folder
 	// itself: its root is the folder, with no branch.
 	if folder := railSection(t, html, "/w/folder"); !strings.Contains(folder, `<button type="button" class="rnew" data-root="/w/folder" data-name="folder" data-branch="" title="Start a session in folder"`) || strings.Count(folder, `class="rnew"`) != 1 || strings.Contains(folder, chip) {
