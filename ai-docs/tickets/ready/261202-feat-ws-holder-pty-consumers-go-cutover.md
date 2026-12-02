@@ -395,3 +395,110 @@ speedup claim, and whether the ticket may close with that gap recorded is
 the owner's call when the implementer reports it, not the implementer's.
 Leave all policy decisions above unchanged; any discovered need to change
 them returns to the owner.
+
+## Implementation Checkpoint (086c36d42) - 2026-12-02
+
+This is an incomplete Phase 1 checkpoint, not a phase Result. Neither phase is
+complete. The branch is retained for a higher-tier retry; no production PTY
+consumer routing or Python launch retirement has landed.
+
+- `f0210745cd28`: generalized kind-aware ensure, serve, discovery, bootstrap
+  and generation identity; retained Core wrapper entrypoints and byte-identical
+  Core namespace; PTY records/locks/temps confined to `holders-go/pty/`.
+  Added Linux/Darwin controlling PTYs, Windows ConPTY inside suspended Job
+  ownership, kind/capability-gated spawn and resize, immediate PTY output,
+  control-byte EOF, output-finisher cleanup, retained unacknowledged exits
+  and admission backpressure. Existing frozen v1 fixture bytes are unchanged.
+- `086c36d42f4`: fixture corrections for Windows CR Enter, inherited Ctrl+C
+  handling, descendant-readiness ordering, and explicit allow-Job launcher
+  breakaway. Native acceptance remains failing; do not merge this checkpoint
+  as accepted implementation.
+
+### Lead clarifications carried into continuation
+
+The parent explicitly authorized replacing unavailable office-only w5090
+verification with native macOS race tests, OrbStack Linux
+`devenv-pre-ci-linux:ubuntu2404-amd64` tests, and native Windows ThinkPad
+`DESKTOP-3SUVUA9` tests (2026-12-02T11:39:51Z). This supersedes the ticket's
+w5090-only/no-local-heavy restriction for this run. Linux heavy and final
+integrated suites remain outstanding; a short race run is not heavy evidence.
+
+The parent reconciled pi-login replacement on 2026-12-02T11:45:06Z:
+preserve `piLogin.stop()`, ephemeral credential-staging cleanup, startup orphan
+sweep, and existing dashboard teardown assertions unchanged. This follows
+`## Constraints`' pi-login ephemeral-lifetime requirement and `6548955aa`.
+Full dashboard replacement must preserve terminal child PIDs. Both terminal
+and pi-login child PIDs must survive holder/hub transport disconnect/reconnect.
+After an abrupt daemon crash, startup must sweep orphaned Go and legacy
+pi-login children without stopping sibling terminals. Do not implement a
+persistent or reattachable dashboard login controller.
+
+The parent also confirmed permanent v1 legacy admission without N/N-1
+expiry, separated historical-launch fixtures with production Python refusal,
+and rejecting PTY admission under unacknowledged-exit pressure rather than
+evicting those exits. All three still require integrated acceptance.
+
+### Verification read before handoff
+
+Commands below run from `agents-plugin-tool/` unless stated otherwise.
+Full retained/recovered logs were read by both the runtime leaf and its
+orchestrator. Logs: `/tmp/ws-child-d-pty-polyester-evidence/`.
+
+- At `f0210745c`, macOS
+  `env -u WS_MCP_NAMESPACE CI=1 go test -short -race -count=1 -timeout 8m ./internal/wsholdergo ./cmd/ws-mcp -run '^TestPTY|^TestHolder|^TestFrozenDiscoveryRecordV1$|^TestV1GoldenFrames$'`:
+  passed, 14.970s / 13.423s.
+- At `f0210745c`, OrbStack Linux amd64, image above, read-only source/module
+  mounts, `GOCACHE=/tmp/go-build CI=1`:
+  `env -u WS_MCP_NAMESPACE go test -short -race -count=1 -timeout 10m ./internal/wsholdergo ./cmd/ws-mcp -run '^TestPTY|^TestHolder|^TestFrozenDiscoveryRecordV1$|^TestV1GoldenFrames$'`:
+  passed, 52.100s / 9.997s.
+- At `086c36d42`, same OrbStack environment:
+  `env -u WS_MCP_NAMESPACE go test -short -race -count=1 -timeout 10m ./internal/wsholdergo`:
+  passed, 135.252s.
+- At `086c36d42`, macOS
+  `env -u WS_MCP_NAMESPACE CI=1 go test -short -race -count=1 -timeout 8m ./internal/wsholdergo`:
+  failed, 93.982s. `TestPTYNativeDescendantCleanup` timed out at line 40
+  awaiting ordered exit after the descendant PID and echoed exit input.
+- Native Windows Go 1.26.2, `CI=1`, namespace unset:
+  `go test -short -count=1 -timeout 6m -v ./internal/wsholdergo -run '^TestPTY'`.
+  First attempt at `f0210745c`: failed, 104.603s.
+  Second at `086c36d42`: failed, 20.423s; descendant PID readiness and
+  `TestPTYWindowsServiceBreakawaySafety/allow` repeated failures.
+  The second run passed interactive input/resize/reconnect, EOF/launch failure,
+  authentication/capability validation, retained-exit backpressure, slow-viewer
+  isolation, ensure/Core survival, idle admission, generation ownership,
+  Ctrl+C, 12-cycle handle cleanup, and deny-breakaway fallback. These passing
+  rows do not establish Windows readiness.
+- At `086c36d42`,
+  `GOOS=<os> GOARCH=<arch> go build -o /tmp/ws-child-d-pty-<os>-<arch> ./cmd/ws-mcp`:
+  passed for darwin/arm64, darwin/amd64, linux/amd64, linux/arm64,
+  windows/amd64, windows/arm64. Compilation is not native execution.
+- `git diff --check 5d59d31b4293..HEAD`: passed before this documentation update.
+  Full project Windows cross-vet, final integrated race/heavy/controller/Core
+  consumer regressions, frozen Python suite, smoke/shard checks, allocated
+  independent lite review, compatibility matrix and actual AV measurements
+  are not complete.
+
+### Retry boundary and retained environment
+
+The second native Windows attempt (`exec_filing-untrained-symphonic`) repeated
+descendant readiness/no PID and allow-breakaway `restart_safe=false`.
+The Worker Protocol's non-convergence rule stopped further edits and retries;
+no third attempt was run. The already-started macOS/Linux/build jobs were
+allowed to finish and their outputs were read.
+
+The newer descendant fixture's root `bufio.ReadString` barrier may compete
+with the descendant's `io.Copy` for the same terminal stdin, explaining the
+macOS ordered-exit failure. A dedicated readiness/release socket is a candidate
+for the higher-tier diagnosis, not a verified fix. Windows never observed the
+descendant PID. The allow helper requested `CREATE_BREAKAWAY_FROM_JOB`
+without a preflight access-denied error, yet the service reported
+`restart_safe=false`; actual Job/service ownership remains unresolved.
+Do not weaken either assertion to obtain a pass.
+
+The isolated Windows directory
+`C:\Users\ki608\AppData\Local\Temp\ws-child-d-pty-polyester`
+is retained with the repository, bundles, and `windows-pty-second.log`.
+Process inventory after the runs found no test executable, directory-owned
+process, or holder ws-mcp process remaining. The `--rm` Docker container was
+absent. No image-name kill or other worker's directory was used. The shared
+worktree stays reserved and the implementation branch is not merged or pushed.
