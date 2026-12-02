@@ -436,8 +436,9 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 	}
 	id := "dev-" + hex.EncodeToString(slot)
 	d := PairedDevice{DeviceID: id, SlotID: id, Label: client.DeviceLabel, Kind: client.DeviceKind, PublicKey: client.DevicePublicKey, SlotToken: base64.RawURLEncoding.EncodeToString(token), PairedAt: p.now()}
-	// A lost approval response has an unknown remote outcome. Retain and reuse
-	// the stored slot rather than dropping the keys a phone may already hold.
+	// Retain credentials after an unknown remote outcome. If a new pair finds
+	// that slot occupied, rotate it only after the relay confirms the conflict.
+	fresh := d
 	for _, existing := range p.store.ListDevices() {
 		if bytes.Equal(existing.PublicKey, d.PublicKey) {
 			d = existing
@@ -451,10 +452,26 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 	if err = p.store.UpsertDevice(d); err != nil {
 		return PairedDevice{}, err
 	}
-	if err = p.relay.PairApprove(ctx, code, d.SlotID, SlotTokenHash(d.SlotToken), reply); err != nil {
-		return d, err
+	err = p.relay.PairApprove(ctx, code, d.SlotID, SlotTokenHash(d.SlotToken), reply)
+	var apiErr *APIError
+	if d.SlotID != fresh.SlotID && errors.As(err, &apiErr) && apiErr.StatusCode == 409 && apiErr.Code == "slot_exists" {
+		oldSlot := d.SlotID
+		d.SlotID, d.SlotToken = fresh.SlotID, fresh.SlotToken
+		reply, err = SealHostReplyBlob(h.PrivateKey, d.PublicKey, h.HostID, code, client.Nonce, PairHostReply{h.HostID, h.HostName, d.SlotID, d.SlotToken})
+		if err != nil {
+			return d, err
+		}
+		// Persist before sending: even a lost retry response must leave the
+		// host able to authenticate credentials delivered to the phone.
+		if err = p.store.UpsertDevice(d); err != nil {
+			return d, err
+		}
+		err = p.relay.PairApprove(ctx, code, d.SlotID, SlotTokenHash(d.SlotToken), reply)
+		if err == nil {
+			_ = p.relay.RevokeSlot(ctx, oldSlot)
+		}
 	}
-	return d, nil
+	return d, err
 }
 
 func (p *PairingManager) RecoverPending(ctx context.Context) error {
