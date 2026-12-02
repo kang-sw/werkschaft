@@ -18,6 +18,7 @@ export class Composer {
     this.context.hidden=true;
     const counter=el('small','ec-muted'), actions=el('div','ec-compose-actions'), tools=el('div','ec-tools');
     if (mail) {
+      this.host.classList.add('ec-mail-composer');
       for (const [key,label] of [['subject',"js.extchat.subject"],['to',"js.extchat.to"],['cc',"js.extchat.cc"],['bcc',"js.extchat.bcc"],['in_reply_to',"js.extchat.in_reply_to"]] as const) {
         const input=el('input');input.name=key;this.metaInputs.set(key,input);this.host.append(field(tr(label),input));
       }
@@ -146,19 +147,20 @@ export class RoomPane {
     if(m.reply_to_ext_msg_id)row.append(button([m.reply_preview?.sender_name,m.reply_preview?.snippet || tr("js.extchat.quote")].filter(Boolean).join(' · '),()=>ctx.quote(m.reply_to_ext_msg_id),'ec-quote'));
     row.append(renderBody(m.text_md,m.ext_tags_json,ctx));
     for(const a of m.attachments || []){const link=el('a','ec-attachment',a.filename);link.href=blobURL(ctx.plugin,a.ext_ref || 'blob:'+a.blob_id,'full',true);link.download=a.filename;row.append(link);}
-    const acts=el('div','ec-message-actions');
+    const acts=el('div',m.delivery_state==='committed'?'ec-message-actions':'ec-delivery-actions'),meta=el('div','ec-message-meta');
+    const action=(b:HTMLButtonElement,name:string):HTMLButtonElement=>{const label=b.textContent || '';b.title=label;b.setAttribute('aria-label',label);b.replaceChildren(icon(name));return b;};
     if(m.delivery_state==='committed'){
-      if(caps.has('threads') && !this.options.thread)acts.append(button(tr("js.extchat.thread"),()=>this.openThread(m.ext_msg_id)));
-      if(caps.has('quoted_replies'))acts.append(button(tr("js.extchat.quote"),()=>this.composer.quote(m)));
-      if(caps.has('edit'))acts.append(button(tr("js.extchat.edit"),()=>this.edit(m)));
-      if(caps.has('delete'))acts.append(holdButton(tr("js.extchat.delete"),()=>{void this.mutate(m,'','DELETE').catch(e=>report(e,this.error));}));
+      if(caps.has('threads') && !this.options.thread)acts.append(action(button(tr("js.extchat.thread"),()=>this.openThread(m.ext_msg_id)),'messages-square'));
+      if(caps.has('quoted_replies'))acts.append(action(button(tr("js.extchat.quote"),()=>this.composer.quote(m)),'reply'));
+      if(caps.has('edit'))acts.append(action(button(tr("js.extchat.edit"),()=>this.edit(m)),'edit'));
+      if(caps.has('delete'))acts.append(action(holdButton(tr("js.extchat.delete"),()=>{void this.mutate(m,'','DELETE').catch(e=>report(e,this.error));}),'trash'));
       if(caps.has('reactions')){
-        for(const r of m.reactions || [])acts.append(button(r.emoji+' '+r.count,()=>{void this.mutate(m,'/reactions','POST',{emoji:r.emoji,action:'toggle'}).catch(e=>report(e,this.error));},r.reacted_by_self?'ec-pill active':'ec-pill'));
+        for(const r of m.reactions || [])meta.append(button(r.emoji+' '+r.count,()=>{void this.mutate(m,'/reactions','POST',{emoji:r.emoji,action:'toggle'}).catch(e=>report(e,this.error));},r.reacted_by_self?'ec-pill active':'ec-pill'));
         const react=el('select');react.setAttribute('aria-label',tr("js.extchat.react"));react.append(el('option','',tr("js.extchat.react")));
         for(const emoji of limits.supported_reactions?.length?limits.supported_reactions:['👍','❤️','✅']){const op=el('option','',emoji);op.value=emoji;react.append(op);}
         react.onchange=()=>{if(react.selectedIndex>0)void this.mutate(m,'/reactions','POST',{emoji:react.value,action:'toggle'}).catch(e=>report(e,this.error));};acts.append(react);
       }
-      if(caps.has('read_receipts') && m.read_receipt)acts.append(el('small','ec-muted',tr("js.extchat.read_count",m.read_receipt.read_count)));
+      if(caps.has('read_receipts') && m.read_receipt)meta.append(el('small','ec-muted',tr("js.extchat.read_count",m.read_receipt.read_count)));
     }else{
       acts.append(el('small','ec-error',m.delivery_error || tr("js.extchat.sending")));
       const attempt=this.attempts.get(m.client_msg_id);
@@ -167,7 +169,7 @@ export class RoomPane {
         if(wait>0)window.setTimeout(()=>{if(retry.isConnected)retry.disabled=false;},wait);acts.append(retry);
       }
     }
-    row.append(acts);return row;
+    if(meta.childElementCount)row.append(meta);if(acts.childElementCount)row.append(acts);return row;
   }
   async mutate(m:Message,suffix:string,method:string,body?:Record<string,unknown>):Promise<void>{
     const {api,plugin,workspace,room}=this.options;

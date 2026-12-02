@@ -24,7 +24,7 @@ const viewport = { width: 1440, height: 1000 };
  const action = async name => { const r = await context.request.post(control + '/' + name); assert(r.ok(), await r.text()); return r.json(); };
  const stats = () => context.request.get(control + '/stats').then(r => r.json());
  const translated = key => frame.evaluate(key => window.wsT(key), 'js.extchat.' + key);
- const btn = async (host, key) => host.getByRole('button', { name: await translated(key), exact: true });
+ const btn = async (host, key) => {if(await host.evaluate(n=>n.matches('.ec-message')))await host.hover();return host.getByRole('button', { name: await translated(key), exact: true });};
  const open = async label => {
   await frame.locator('.ec-handle').filter({ hasText: label }).click();
   await frame.locator('#ecdrawer[open] .ec-title').filter({ hasText: label }).waitFor();
@@ -105,6 +105,17 @@ const viewport = { width: 1440, height: 1000 };
   await screenshot('lv4-chat',4);
   const pane = frame.locator('.ec-room-slot > .ec-room');
   const rich = pane.locator('[data-message="rich"]');
+  await page.mouse.move(20,930);
+  assert.equal(await rich.locator('.ec-message-actions').evaluate(n=>getComputedStyle(n).opacity),'0','committed actions reveal only on hover/focus');
+  await rich.hover();
+  await frame.waitForFunction(()=>getComputedStyle(document.querySelector('[data-message="rich"] .ec-message-actions')).opacity==='1');
+  await rich.locator('.ec-message-actions button').first().focus();
+  await page.mouse.move(20,930);
+  assert.equal(await rich.locator('.ec-message-actions').evaluate(n=>getComputedStyle(n).opacity),'1','keyboard focus keeps action bar available');
+  await pane.locator('.ec-compose-text').focus();
+  const sheet=await frame.locator('#ecdrawer .tk-dr-clip').boundingBox();
+  assert(sheet.x>=240 && sheet.width<=1180,'drawer preserves stage clearance at desktop width');
+
   await rich.locator('.ec-image').scrollIntoViewIfNeeded();
   await frame.waitForFunction(()=>document.querySelector('.ec-image')?.complete && document.querySelector('.ec-image')?.naturalWidth===1);
   assert(requests.some(u=>u.includes('/blobs/resolve?') && u.includes('ext_ref=preview')),'lazy image uses actual daemon HTTP');
@@ -119,7 +130,7 @@ const viewport = { width: 1440, height: 1000 };
   assert.equal(download.headers()['x-content-type-options'],'nosniff');
   assert.match(download.headers()['content-security-policy'],/sandbox/);
   assert.equal(await rich.locator('.ec-card a').getAttribute('rel'),'noopener noreferrer'); assert.notEqual(await rich.locator('.ec-card').evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)','rich card has a tonal surface');
-  assert.equal(await pane.locator('[data-message="unsafe"] img,[data-message="unsafe"] script,[data-message="unsafe"] svg,[href^="javascript:"],[href^="data:"],[onerror],[onload]').count(),0);
+  assert.equal(await pane.locator('[data-message="unsafe"] .ec-message-body img,[data-message="unsafe"] .ec-message-body script,[data-message="unsafe"] .ec-message-body svg,[href^="javascript:"],[href^="data:"],[onerror],[onload]').count(),0);
   assert.equal(await frame.evaluate(()=>window.__xss),undefined);
   assert.equal(requests.filter(u=>new URL(u).origin!==base).length,0,'no injected or direct upstream fetches');
   await pane.locator('.ec-new').waitFor();
@@ -176,7 +187,18 @@ const viewport = { width: 1440, height: 1000 };
   assert.equal(await composer.inputValue(),'Different new draft');
   assert.equal(await pane.locator('.ec-message').filter({hasText:'retry snapshot'}).count(),1,'echo-first retry reconciles once');
   await pane.locator('.ec-timeline').evaluate(n=>n.scrollTo({top:n.scrollHeight}));
-  await frame.waitForFunction(async()=>{const r=await fetch('/api/ext/chat/plugins/lv4/conversations?workspace_id=lv4');return (await r.json()).conversations.find(c=>c.conversation_ext_id==='c').local_last_read_ts_ms>=40;},null,{polling:100});
+  // Poll resolved HTTP state in Node: waitForFunction's synchronous predicate
+  // treats an async predicate's Promise as truthy before its boolean resolves.
+  // Keep the room mounted until the debounced viewport read actually commits.
+  const readDeadline=Date.now()+10000;
+  let persistedRead;
+  do {
+   persistedRead=(await api('/plugins/lv4/conversations?workspace_id=lv4')).conversations.find(c=>c.conversation_ext_id==='c');
+   if(persistedRead.local_last_read_ts_ms>=40)break;
+   await new Promise(resolve=>setTimeout(resolve,50));
+  } while(Date.now()<readDeadline);
+  assert(persistedRead.local_last_read_ts_ms>=40,JSON.stringify(persistedRead));
+  console.log('PERSISTED viewport read',persistedRead.local_last_read_ext_msg_id,persistedRead.local_last_read_ts_ms);
   console.log('PASS real SSE keyed nodes/focus/draft, viewport mark-read and explicit same-ID multipart retry');
   await frame.locator('.ec-sidebar .ec-room-link').filter({hasText:'# history'}).click();
   await pane.locator('[data-message="history-65"]').waitFor();
@@ -211,8 +233,12 @@ const viewport = { width: 1440, height: 1000 };
   assert.match(await frame.locator('.ec-mail-row').first().innerText(),/★ Release review/);
   assert.equal(await reader.locator('a.ec-attachment').count(),1);
   assert.equal(await frame.locator('.ec-folders .ec-room-link').filter({hasText:'Release archive'}).evaluate(n=>n.style.paddingInlineStart),'24px');
-  assert(await frame.locator('.ec-mail-list').evaluate(n=>Math.abs(n.getBoundingClientRect().left-n.parentElement.getBoundingClientRect().left)<1),'older button creates no extra Mail column'); 
+  assert(await frame.locator('.ec-mail-list').evaluate(n=>Math.abs(n.getBoundingClientRect().left-n.parentElement.getBoundingClientRect().left)<1),'older button creates no extra Mail column');
   await (await btn(reader,'reply')).click();
+  assert.equal(await reader.locator('.ec-mail-composer').count(),1,'Mail composer belongs to reader column');
+  const mailLayout=await reader.evaluate(n=>{const r=n.getBoundingClientRect(),c=n.querySelector('.ec-composer').getBoundingClientRect();return c.left>=r.left && c.right<=r.right;});
+  assert(mailLayout,'Mail composer does not span the folder/message lists');
+
   assert.equal(await pane.locator('[name=subject]').inputValue(),'Release review');
   assert.equal(await pane.locator('[name=in_reply_to]').inputValue(),'mail');
   await pane.locator('.ec-compose-text').fill('held mail');
@@ -325,6 +351,7 @@ const viewport = { width: 1440, height: 1000 };
   await frame.locator('#ec-add-popover:not([hidden])').waitFor({state:'hidden'});
   console.log('PASS Tracker rebuild/mutual exclusion/outside/Escape and rail/frame lift keyboard parity');
   const read=(await api('/plugins/lv4/conversations?workspace_id=lv4')).conversations.find(c=>c.conversation_ext_id==='c');
+  assert(read.local_last_read_ts_ms>=40,'persisted viewport read survives drawer/workspace changes');
   await api('/plugins/lv4/conversations/c/mark-read','POST',{workspace_id:'lv4',up_to_ext_msg_id:'root',up_to_ts_ms:10});
   const reread=(await api('/plugins/lv4/conversations?workspace_id=lv4')).conversations.find(c=>c.conversation_ext_id==='c'); assert.equal(reread.local_last_read_ts_ms,read.local_last_read_ts_ms); assert.equal(reread.unread_count,3);
   assert(writes.some(w=>w.url.endsWith('/sync-now') && JSON.parse(w.body).conversation_ext_id==='c'),'opening room invokes sync');

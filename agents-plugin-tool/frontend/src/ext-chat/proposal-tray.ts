@@ -12,7 +12,7 @@ export class ProposalTray {
   }
   render(p: Proposal): HTMLElement {
     const row = el('article','ec-proposal'); row.dataset.proposal = p.proposal_id;
-    row.append(el('strong','',tr(p.mode === 'approval' ? "js.extchat.approval" : "js.extchat.draft")),el('small','',p.proposer_label));
+    const header=el('header','ec-proposal-header');header.append(el('strong','',tr(p.mode === 'approval' ? "js.extchat.approval" : "js.extchat.draft")),el('small','',p.proposer_label));row.append(header);
     const error = el('div','ec-error',p.error_text), payload = structuredClone(p.payload), editor = el('textarea');
     editor.value = String(payload[p.kind === 'reaction' ? 'emoji' : 'text_md'] || '');
     editor.setAttribute('aria-label',tr("js.extchat.edit"));
@@ -34,6 +34,6 @@ export class ProposalTray {
       })().catch(e=>report(e,error)).finally(()=>{busy=false; approve.disabled=dismiss.disabled=false;});
     };
     const approve = button(tr("js.extchat.approve"),()=>action('approve'),'ec-primary'), dismiss = button(tr("js.extchat.dismiss"),()=>action('dismiss'));
-    row.append(approve,dismiss,error); return row;
+    const actions=el('div','ec-proposal-actions');actions.append(approve,dismiss);row.append(actions,error); return row;
   }
 }

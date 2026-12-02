@@ -48,6 +48,9 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ''
 export function button(label: string, action: () => void, className = 'ec-button'): HTMLButtonElement { const n = el('button', className, label); n.type = 'button'; n.onclick = action; return n; }
 const iconPaths: Record<string,string> = {
   'messages-square':'M3 3h14v11H8l-5 4z M8 18h9l4 3V8h-2',
+  reply:'M9 10V5l-7 7 7 7v-5c6 0 9 1 13 5-1-7-5-9-13-9z',
+  edit:'M15 4l5 5 M4 15L16 3l5 5L9 20l-6 1z',
+  trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
   mail:'M3 5h18v14H3z M3 5l9 7 9-7',
   users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
   network:'M9 3h6v6H9z M2 16h6v6H2z M16 16h6v6h-6z M12 9v4 M5 16v-3h14v3',

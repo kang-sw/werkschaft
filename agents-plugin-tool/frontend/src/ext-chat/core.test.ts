@@ -256,7 +256,7 @@ test('approval removes the current keyed row after a save event replaces the cli
   const tray=new ProposalTray(api),p:Proposal={proposal_id:'proposal',plugin_id:'p',workspace_ext_id:'w',conversation_ext_id:'r',status:'draft_saved',mode:'draft',kind:'message',payload:{text_md:'draft'},proposer_label:'Agent',error_text:''};
   tray.update([p]);
   const clicked=tray.list.nodes.get(p.proposal_id)!.node as unknown as Node;
-  clicked.children.find(n=>n.textContent==='js.extchat.approve')!.onclick!();
+  clicked.children.find(n=>n.className==='ec-proposal-actions')!.children.find(n=>n.textContent==='js.extchat.approve')!.onclick!();
   await started;
   tray.update([{...p,payload:{text_md:'saved edit'}}]);
   const current=tray.list.nodes.get(p.proposal_id)!.node as unknown as Node;

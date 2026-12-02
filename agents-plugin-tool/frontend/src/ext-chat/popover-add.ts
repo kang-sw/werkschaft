@@ -8,9 +8,10 @@ export class AddPopover {
   readonly plugins:()=>Plugin[];readonly created:(drawer:Drawer)=>void;readonly bridge:()=>HostBridge|undefined;
   constructor(api:ChatAPI,plugins:()=>Plugin[],created:(drawer:Drawer)=>void,bridge:()=>HostBridge|undefined){
     this.api=api;this.plugins=plugins;this.created=created;this.bridge=bridge;this.host.id='ec-add-popover';this.host.hidden=true;this.host.setAttribute('role','menu');
+    this.host.append(el('div','ec-menu-label',tr('js.extchat.add')));
     for(const [domain,label,name] of [['chat',"js.extchat.add_chat",'messages-square'],['tracker',"js.extchat.add_tracker",'list-checks'],['mail',"js.extchat.add_mail",'mail'],['settings',"js.extchat.settings",'settings']] as const){
       const b=button('',()=>{this.close();if(domain==='tracker')this.bridge()?.openRegister();else if(domain==='settings'){const href='/settings?section=extensions',open=(window as Window & {wsOpenSettings?:(href:string)=>boolean}).wsOpenSettings;if(open)open(href);else location.assign(href);}else this.dialog(domain);},'ec-menu-item');
-      b.setAttribute('role','menuitem');b.append(icon(name),el('span','',tr(label)));this.host.append(b);
+      b.setAttribute('role','menuitem');const badge=el('span','ec-menu-icon ec-menu-'+domain),text=el('span','ec-menu-text');badge.append(icon(name));text.append(el('strong','',tr(label)),el('small','',tr(domain==='settings'?'js.extchat.settings':domain==='tracker'?'js.extchat.workspace':'js.extchat.available')));b.append(badge,text);this.host.append(b);
     }
     document.body.append(this.host);
   }

@@ -7,9 +7,10 @@ import type { Attempt, RoomOptions } from './chat-view.ts';
 import { KeyedList, mergeMessages, messageKey, ReadCursor } from './state.ts';
 class MailRoom extends RoomPane {
   readonly mailList=el('div','ec-mail-list');readonly reader=el('div','ec-mail-reader');
+  readonly mailBody=el('div','ec-mail-body');
   readonly mailRows=new KeyedList<Message>(this.mailList);selectedMessage='';
   override render():void{
-    if(!this.timeline.contains(this.mailList)){this.rowsHost.hidden=true;this.timeline.classList.add('ec-mail-split');this.mailList.append(this.older);this.timeline.append(this.mailList,this.reader);}
+    if(!this.timeline.contains(this.mailList)){this.rowsHost.hidden=true;this.timeline.classList.add('ec-mail-split');this.mailList.append(this.older);this.reader.append(this.mailBody,this.composer.host);this.timeline.append(this.mailList,this.reader);}
     if(!this.rows.some(m=>m.ext_msg_id===this.selectedMessage))this.selectedMessage=this.rows.at(-1)?.ext_msg_id || '';
     this.mailRows.update([...this.rows].reverse(),messageKey,m=>{
       const b=button('',()=>{this.selectedMessage=m.ext_msg_id;this.render();this.settle();},'ec-mail-row'+(m.ext_msg_id===this.selectedMessage?' active':''));
@@ -19,14 +20,14 @@ class MailRoom extends RoomPane {
     const message=this.rows.find(m=>m.ext_msg_id===this.selectedMessage);
     const signature=message?JSON.stringify(message):'';
     if(this.reader.dataset.signature!==signature){
-      this.reader.dataset.signature=signature;this.reader.replaceChildren();
+      this.reader.dataset.signature=signature;this.mailBody.replaceChildren();
       if(message){
         const meta=message.mail_meta;
         const card=el('div','ec-mail-meta');card.append(el('h3','',meta?.subject || tr("js.extchat.no_subject")));
         for(const [label,value] of [[tr("js.extchat.from"),message.sender_ext_id],[tr("js.extchat.to"),meta?.to?.join(', ')],[tr("js.extchat.cc"),meta?.cc?.join(', ')],[tr("js.extchat.bcc"),meta?.bcc?.join(', ')]]){if(value)card.append(el('p','',label+': '+value));}
-        this.reader.append(card,this.message(message));
-        if(this.options.caps.has('send'))this.reader.append(button(tr("js.extchat.reply"),()=>this.composer.mailReply(message)));
-      }else this.reader.append(el('p','ec-empty',tr("js.extchat.no_results")));
+        this.mailBody.append(card,this.message(message));
+        if(this.options.caps.has('send'))this.mailBody.append(button(tr("js.extchat.reply"),()=>this.composer.mailReply(message)));
+      }else this.mailBody.append(el('p','ec-empty',tr("js.extchat.no_results")));
     }
   }
   override async markVisible():Promise<void>{
