@@ -509,6 +509,158 @@ rerun after the stop. Earlier checkpoint evidence remains historical; it is
 not fresh integrated acceptance for the changed inputs. No approved visual
 reference is linked.
 
+### Result (47b953ca9) - 2026-12-02
+
+Phase 1 is complete. Owner approval (2035)=a authorized the continuation
+across concrete Phase 1 ordering fixes after the checkpoints above. Phase 2
+remains deferred by (2014)=a; this ticket stays in `ready/`.
+
+Landed:
+
+- The original Phase 1 changes retain one incoming board parse, immutable
+  incoming snapshots, per-frame region coalescing, all-input observations,
+  read-before-write preparation, reading-line probe reuse, and session-scoped
+  after-paint work. Both earlier Important findings remain fixed.
+- `ce0d56ddc` adds `prepareSwap` to the executable history fixture's source
+  assembly without changing its assertions.
+- `be1757c1c` initializes capsule content while detached, avoids disconnected
+  editor work, reads all initial shared scroll-owner positions before their
+  style writes, and skips unchanged numeric scroll restoration.
+- `021e41772` seeds markdown undo selection only for a newly created capsule,
+  preserves reattachment selection, skips an empty reconciliation that cannot
+  replace content, joins shell resynchronization to the final boot read pass,
+  and batches hosted pill/rail measurements and publication through shared
+  phases with cancellation and standalone fallbacks.
+- `ec757b86b` fixes the fresh review's Important finding: session reset clears
+  a jump-button read flag whose queued callback was discarded. Its regression
+  reproduced the failure before the fix and exercises the real layout queues,
+  rescheduling and stale-write cancellation.
+- `46187c308` updates the obsolete pill scheduling wiring assertions to check
+  shared phases, coalescing, standalone fallback and teardown.
+
+Measured browser budget:
+
+| Assets / run | Forced layouts per swap | Result |
+| --- | --- | --- |
+| Develop-base JavaScript, same recorded snapshot | 7 / 8 / 7 | Exceeds old 6 |
+| Retry checkpoint `be1757c1c` | 7 / 7 / 7 | Exceeds 5 |
+| Continuation `021e41772` | 3 / 4 / 3 | PASS |
+| Integrated `-race` run on `021e41772` | 4 / 5 / 4 | PASS |
+| Final `-race` run on `46187c308` | 3 / 5 / 4 | PASS |
+
+`MAX_FORCED = 5`, the measurement interval and frame filter are unchanged
+through this retry. The measured maximum fixes the Phase 1 gate strictly
+below six. The target of two is not reached: the final trace still includes
+the shared whiteboard watcher read, optional selection/mention measurement,
+parent layout pulled by child `size`, and `freeOnCardResize`. Earlier runs
+also include shell `post` and deferred BoardScroll geometry. These are
+retained costs, not excluded events; no claim is made that all are
+structurally unavoidable. Phase 2 resize callbacks and geometry are untouched.
+
+Final remote verification on w5090 (`exec_affiliate-slather-astute`,
+source `46187c308`, exit 0; complete 7,854-byte output read):
+
+- `python3 scripts/generate-package-assets.py`,
+  `node frontend/build.mjs --install`: PASS.
+- Frontend `npm run typecheck` plus real Node CLI
+  `node --test 'src/**/*.test.ts'`: 256/256 PASS, zero skips.
+- Real Node CLI over `internal/wsdashboard/frontend-*.test.js`,
+  `internal/wsdashboard/testdata/*.test.cjs` and
+  `internal/wswhiteboard/testdata/*.test.cjs`: 2,180 tests,
+  2,178 passed, one skipped, one approved baseline failure, zero unexpected
+  failures. The CLI exits 1 for the known failure; a separate exact-signature
+  guard permits only the unchanged-turn assertion in
+  `session-reentry-burst.test.cjs:320` (actual 0, expected 1).
+  The recorded develop base had 2,129 dashboard tests: 2,110 passed,
+  one failed and 18 skipped. The earlier combined dashboard/whiteboard run
+  had 2,169 tests: 2,149 passed, the same failure and 19 skipped.
+  Earlier programmatic Node summaries that inherited `-e` were invalid
+  and are not evidence; this final run uses the CLI directly.
+- Targeted `go test -race ./internal/wsdashboard -run ... -count=1`:
+  PASS (51.490s). Selected contracts cover board keep/reading, overview,
+  panel lifecycle, asset reload, history hooks, WarmSwitchReads,
+  SessionSwapBrowser, all Jank recorder contracts and source-map metadata.
+  `TestBoardHistoryHooksSurroundSSESwap` passes with its original assertions.
+  WarmSwitchReads also passed the explicit earlier diagnostic with seven
+  messages sharing one read phase; SessionSwapBrowser covers repeated swaps,
+  draft/pin state, shell frame identity, late answers and stable reserved slots.
+- `go test -race ./internal/wsdashboard -run
+  '^TestSwapForcedLayoutsBrowser$' -count=1 -v`: PASS (3/5/4; 12.03s).
+- `go test -race ./internal/wswhiteboard -run
+  '^TestPillRedrawsTypingOnceAFrame$' -count=1`: PASS (1.051s).
+- `GOOS=windows go vet ./...`: PASS.
+- The 16 Phase 1 counting contracts all fail against source
+  `71d5da3ce` (`WS_LOAF_BASE=71d5da3ce node --test
+  internal/wsdashboard/frontend-loaf-phase1.test.js`): 0 passed / 16 failed;
+  all are included in the passing current suite.
+
+Approved dashboard Go baseline failures are not Phase 1 regressions:
+`TestPanelRowsClientRecovery` and `TestPageStreamsRideWebSocket` still
+expect URLs without the existing `itemstates=1` query parameter in the
+earlier broader run. The other develop failures documented above, including
+desktop modified-click host routing, remain outside this scope. No blanket
+claim of a green full dashboard Go suite is made.
+
+Independent review: fresh `code-review-lite` report
+`C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/6e4a70a3-01-findings.md` (0 Critical, 1 Important) was read in full.
+The Important reset/cancellation finding is fixed by `ec757b86b`; lite
+policy requires no re-review. Three Minor observations remain recorded:
+initial undo caret semantics, FIFO deferred-work latency, and mutable shared
+rail-fragment ownership. No server, payload, protocol or persistence contract
+changed (T0).
+
+Additional whiteboard verification: the browser-enabled full
+`go test -race ./internal/wswhiteboard -count=1` run completed (431.867s)
+with only `TestPillGrowBrowser` failing its post-teardown expectation.
+Both base `71d5da3ce` and current `pill.off()` remove the two wrappers and
+clear held geometry; expecting two live pills after teardown was stale.
+`daf9b6923` retains the two original element handles, asserts zero live
+pills/measurement copies, and checks both detached originals release width,
+overflow and measurement state. All growth/first-paint/supersession
+assertions remain intact. Its targeted `-race` recheck passes (2.76s;
+package 3.814s), and Windows vet passes again in
+`exec_till-subsonic-happiest`. Other tests in the full run had no failures.
+
+The final forced-layout stacks are retained in the trace (not filtered out):
+`(anon)@dashboard-2de0ed1be678bafb3cdb103b.js:30069` through the shared
+layout step; `hostMention@dashboard-a5f333a6e1d7b33eede5003e.js:17041`
+through `syncHostMention:17205`;
+`freeOnCardResize@dashboard-a5f333a6e1d7b33eede5003e.js:8203`; and
+`size@about:srcdoc:2326` (twice in the five-layout swap).
+The shared anonymous location is consistent with the watcher snapshot;
+the trace alone does not assign it an exact source offset.
+
+LOOK: `go test -race ./internal/wsdashboard -run
+'^TestPhase1ProgressiveLookBrowser$' -count=1 -v` passes on
+`47b953ca9` in `exec_halt-drum-mockup` (5.48s; package 6.650s;
+exit 0; complete 730-byte output read). The actual swapped session frame
+receives eight board updates and retains revision 7; the actual shell
+receives eight rail updates and retains revision 7. The real Mermaid script
+response is held to observe a visible spinner, then released to produce
+actual SVG content. Across 13 frame samples the served 320px diagram box,
+visible sibling marker and board scroll remain within 1px of their loading
+positions. The fixture uses canonical served snapshots and acknowledges a
+staged revision through the real update control. No production scheduler,
+renderer or visibility observer is replaced.
+
+This LOOK covers one known-height diagram and desktop viewport; it does not
+claim arbitrary unknown-height compensation or a visual review of audit and
+overview placeholders. Their after-paint ordering, hidden/pause behavior and
+reset cancellation are covered by the deterministic contracts. No approved
+visual reference is linked, so no reference comparison applies. The owner-run
+post-landing capture remains non-gating under Decision 7.
+
+The supplementary fixture corrections were test-only: full swap versus lazy
+fragment routing, frame versus shell rail ownership, canonical payloads and
+staged-update UI. The lost `exec_stool-reshuffle-smoked` run had no output
+or exit status and is excluded from the evidence.
+
+Final integration: `git -c merge.directoryRenames=false merge-tree
+--write-tree 52bc3d1f4 HEAD` at `47b953ca9` exits 0 (tree
+`c8ba9ebb96ecf2d998ac7adf4dace6f42b0cc42c`). Temporary verification
+helpers are removed. The branch and worktree are retained for the lead;
+no merge, push, release, Phase 2 implementation or ticket closure was performed.
+
 ### Phase 2: topic history and resize cascades (P2 + P3)
 
 Priority 1 first:
