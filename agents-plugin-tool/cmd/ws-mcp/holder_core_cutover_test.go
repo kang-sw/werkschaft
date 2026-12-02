@@ -150,7 +150,7 @@ func (f *cutoverFixture) pipe(kind string) (string, int) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	st, err := f.host.Spawn(id, wsholder.SpawnSpec{Argv: []string{"/bin/sh", "-c", "printf 'ready\\n'; while IFS= read -r line; do printf '%s\\n' \"$line\"; done"}, Cwd: f.dir, Mode: "pipe"})
+	st, err := f.host.Spawn(id, wsholder.SpawnSpec{Argv: []string{"/bin/sh", "-c", "printf 'ready\\n'; while IFS= read -r line; do printf '%s\\n' $line; done"}, Cwd: f.dir, Mode: "pipe"})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestProductionCoreCutover(t *testing.T) {
 	}
 	f.ended(syncJob.ID, 7)
 	cutoverAcked(t, dir, syncJob.HolderID)
-	asyncJob := f.launch("printf 'waiting\\n'; read -r line; printf '%s\\n' \"$line\"; exit 3", true, true)
+	asyncJob := f.launch("printf 'waiting\\n'; read -r line; printf '%s\\n' $line; exit 3", true, true)
 	if asyncJob.Outcome != execjob.OutcomeAsync {
 		t.Fatalf("async outcome: %+v", asyncJob)
 	}
@@ -280,9 +280,9 @@ func TestProductionCoreRestartGenerationsAndOrphanSweep(t *testing.T) {
 	f := newCutoverFixture(t, dir, identity, nil)
 	lead, _ := f.pipe("lead")
 	worker, _ := f.pipe("agent-worker")
-	job := f.launch("printf 'before\\n'; read -r line; printf '%s\\n' \"$line\"; exit 9", true, true)
+	job := f.launch("printf 'before\\n'; read -r line; printf '%s\\n' $line; exit 9", true, true)
 	f.waitOutput(job.HolderID, "before\n")
-	survivor := f.launch("read -r line; printf '%s\n' \"$line\"; exit 4", true, true)
+	survivor := f.launch("read -r line; printf '%s\n' $line; exit 4", true, true)
 	records := cutoverRecords(t, dir)
 	f.close(false)
 	p, err := os.FindProcess(job.PID)
@@ -305,8 +305,9 @@ func TestProductionCoreRestartGenerationsAndOrphanSweep(t *testing.T) {
 		}
 		g.waitOutput(id, "after\n")
 	}
-	if _, err := g.jobs.Write("lead", survivor.ID, []byte("live-exec
-"), true); err != nil { t.Fatal(err) }
+	if _, err := g.jobs.Write("lead", survivor.ID, []byte("live-exec\n"), true); err != nil {
+		t.Fatal(err)
+	}
 	g.ended(survivor.ID, 4)
 	cutoverAcked(t, dir, survivor.HolderID)
 
@@ -336,7 +337,7 @@ func TestProductionLegacyDrain(t *testing.T) {
 	old := newCutoverFixture(t, dir, core.ExecutableIdentity{}, nil)
 	lead, _ := old.pipe("lead")
 	worker, _ := old.pipe("agent-worker")
-	job := old.launch("printf 'old\\n'; read -r line; printf '%s\\n' \"$line\"; exit 6", true, true)
+	job := old.launch("printf 'old\\n'; read -r line; printf '%s\\n' $line; exit 6", true, true)
 	old.waitOutput(job.HolderID, "old\n")
 	old.close(false)
 	f := newCutoverFixture(t, dir, identity, nil)
@@ -532,86 +533,186 @@ func cutoverHTTP(t *testing.T, d *wsdashboard.Daemon) func(string, string) (int,
 }
 
 func TestProductionHolderHTTPFullStop(t *testing.T) {
- identity := cutoverIdentity(t, "")
- dir := t.TempDir()
- old := newCutoverFixture(t, dir, core.ExecutableIdentity{}, nil)
- legacyID, _ := old.pipe("agent-worker")
- old.close(false)
- f := newCutoverFixture(t, dir, identity, nil)
- const reply = "fullquit-lead"
- if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{ReplyID:reply, Hosted:true}); err != nil { t.Fatal(err) }
- session, _ := json.Marshal(map[string]string{"kind":"lead", "reply_id":reply})
- lead, err := f.hub.LaunchWith(wsholder.LaunchSpec{Session:session})
- if err != nil { t.Fatal(err) }
- if _, err = f.hub.Spawn(lead, wsholder.SpawnSpec{Argv:[]string{"/bin/sh","-c","printf 'ready\n'; read -r line"}, Cwd:dir, Mode:"pipe"}); err != nil { t.Fatal(err) }
- job := f.launch("read -r line", true, true)
- records := cutoverRecords(t, dir)
- c, err := core.Attach(context.Background(), records[0]); if err != nil { t.Fatal(err) }; defer c.Close()
- d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir:dir, Home:t.TempDir(), Port:0, Holders:f.hub, Log:io.Discard})
- if err != nil { t.Fatal(err) }; defer d.Close()
- request := cutoverHTTP(t,d)
- status, body := request("GET", "/holders")
- if status != 200 || !bytes.Contains(body, []byte(legacyID)) || !bytes.Contains(body, []byte(lead)) { t.Fatalf("merged listing %d %s",status,body) }
- status, body = request("POST", "/shutdown/all")
- if status != 202 || !bytes.Contains(body, []byte("shutting_down")) { t.Fatalf("full stop %d %s",status,body) }
- row, err := wsdashboard.ReadRegistration(dir,reply)
- if err != nil || row.HostExitCode == nil || row.HostExitReason == "" || row.HostStoppedAt == "" { t.Fatalf("lead exit %+v %v",row,err) }
- // Read the durable store after the HTTP ack; the daemon has detached jobs.
- rows, err := execjob.OpenHostedStore(filepath.Join(dir,hostedExecStoreName)); if err != nil { t.Fatal(err) }; defer rows.Close()
- persisted, err := rows.Load()
- if err != nil { t.Fatal(err) }
- var ended bool
- for _, r := range persisted { if r.ID == job.ID { ended = r.State == execjob.HostedExited } }
- if !ended { t.Fatalf("exec exit not durable: %+v",persisted) }
- for _, id := range []string{lead,job.HolderID} {
-  st, err := c.Status(context.Background(),cutoverRaw(id))
-  // Shutdown may already have closed the observer connection; success itself
-  // is only returned by Core after finalInventory proved every exit acked.
-  if err == nil && !st.Acked { t.Fatalf("unacked %s: %+v",id,st) }
- }
- f.close(false)
- t.Log("HTTP full quit stopped legacy and Core; lead registration and exec terminal row persisted")
+	identity := cutoverIdentity(t, "")
+	dir := t.TempDir()
+	old := newCutoverFixture(t, dir, core.ExecutableIdentity{}, nil)
+	legacyID, _ := old.pipe("agent-worker")
+	old.close(false)
+	f := newCutoverFixture(t, dir, identity, nil)
+	const reply = "fullquitlead"
+	if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{ReplyID: reply, Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	session, _ := json.Marshal(map[string]string{"kind": "lead", "reply_id": reply})
+	lead, err := f.hub.LaunchWith(wsholder.LaunchSpec{Session: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.hub.Spawn(lead, wsholder.SpawnSpec{Argv: []string{"/bin/sh", "-c", "printf 'ready\n'; read -r line"}, Cwd: dir, Mode: "pipe"}); err != nil {
+		t.Fatal(err)
+	}
+	job := f.launch("read -r line", true, true)
+	records := cutoverRecords(t, dir)
+	c, err := core.Attach(context.Background(), records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, Holders: f.hub, Log: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	request := cutoverHTTP(t, d)
+	status, body := request("GET", "/holders")
+	if status != 200 || !bytes.Contains(body, []byte(legacyID)) || !bytes.Contains(body, []byte(lead)) {
+		t.Fatalf("merged listing %d %s", status, body)
+	}
+	status, body = request("POST", "/shutdown/all")
+	if status != 202 || !bytes.Contains(body, []byte("shutting_down")) {
+		t.Fatalf("full stop %d %s", status, body)
+	}
+	f.close(false)
+	row, err := wsdashboard.ReadRegistration(dir, reply)
+	if err != nil || row.HostExitCode == nil || row.HostExitSignal == nil || row.HostStoppedAt == "" {
+		t.Fatalf("lead exit %+v %v", row, err)
+	}
+	// Read the durable store after the HTTP ack; the daemon has detached jobs.
+	rows, err := execjob.OpenHostedStore(filepath.Join(dir, hostedExecStoreName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	persisted, err := rows.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ended bool
+	for _, r := range persisted {
+		if r.ID == job.ID {
+			ended = r.State == execjob.HostedExited
+		}
+	}
+	if !ended {
+		t.Fatalf("exec exit not durable: %+v", persisted)
+	}
+	for _, id := range []string{lead, job.HolderID} {
+		st, err := c.Status(context.Background(), cutoverRaw(id))
+		// Shutdown may already have closed the observer connection; success itself
+		// is only returned by Core after finalInventory proved every exit acked.
+		if err == nil && !st.Acked {
+			t.Fatalf("unacked %s: %+v", id, st)
+		}
+	}
+	f.close(false)
+	t.Log("HTTP full quit stopped legacy and Core; lead registration and exec terminal row persisted")
 }
 
 func TestProductionCoreMCPExec(t *testing.T) {
- identity := cutoverIdentity(t, "")
- for _, owner := range []string{"lead", "worker"} { t.Run(owner, func(t *testing.T) {
-  root, state := t.TempDir(), t.TempDir()
-  f := newCutoverFixture(t,state,identity,nil)
-  hello := wsdashboard.ProxyHello{Protocol:wsdashboard.ProxyProtocol, Mode:wsdashboard.ProxyModeMCP, Cwd:root, ProjectRoot:root, OwnerPID:os.Getpid(), Harness:"claude", Version:"0.54.2", Conversation:owner,
-   Env:map[string]string{"WS_CACHE_HOME":t.TempDir(), "WS_CONFIG_HOME":t.TempDir(), "WS_MCP_NO_DASHBOARD":"1", "WS_MCP_NO_AGENT":"0", "WS_MCP_ALLOWED_TOOLS":"exec.run,exec.write,exec.list", wsagent.EnvPermissionLevel:"", wsagent.EnvPiToken:"", wsagent.EnvPiEndpoint:""}}
-  agents := &httpTokenAgents{token:"core-exec-token",void:make(chan struct{}),hello:hello}
-  proxy := &proxyHost{logw:io.Discard}; proxy.exec.Store(f.jobs)
-  d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir:t.TempDir(), Port:0, Proxy:proxy, Agents:agents, Log:io.Discard})
-  if err != nil { t.Fatal(err) }; defer d.Close()
-  url := fmt.Sprintf("http://127.0.0.1:%d%s",d.Endpoint().Port,wsdashboard.ProxyHTTPPath)
-  client := &http.Client{Transport:&http.Transport{Proxy:nil},Timeout:30*time.Second}
-  seq := 0
-  post := func(method string, params any) string {
-   t.Helper(); seq++
-   raw, _ := json.Marshal(map[string]any{"jsonrpc":"2.0","id":seq,"method":method,"params":params})
-   req,_ := http.NewRequest("POST",url,bytes.NewReader(raw)); req.Header.Set("Content-Type","application/json"); req.Header.Set("Authorization","Bearer "+agents.token)
-   resp,err := client.Do(req); if err != nil { t.Fatal(err) }; defer resp.Body.Close()
-   raw,err=io.ReadAll(resp.Body); if err != nil { t.Fatal(err) }
-   var decoded struct { Error any; Result struct { IsError bool; Content []struct {Text string} } }
-   if err=json.Unmarshal(raw,&decoded); err != nil || decoded.Error != nil || decoded.Result.IsError { t.Fatalf("MCP %s: %s (%v)",method,raw,err) }
-   var texts []string; for _,c:=range decoded.Result.Content { texts=append(texts,c.Text) }; return strings.Join(texts,"\n")
-  }
-  post("initialize",map[string]any{"protocolVersion":"2025-11-25","capabilities":map[string]any{},"clientInfo":map[string]string{"name":"claude-code","version":"2.1.326"}})
-  call := func(name string,args map[string]any) string { return post("tools/call",map[string]any{"name":name,"arguments":args}) }
-  text:=call("exec.run",map[string]any{"exe":"/bin/sh","args":[]string{"-c","printf 'mcp-sync\n'; exit 7"}})
-  if !strings.Contains(text,"mcp-sync") { t.Fatalf("sync output %s",text) }
-  views,_:=f.jobs.List(owner); if len(views)!=1 || views[0].ExitCode==nil || *views[0].ExitCode!=7 { t.Fatalf("sync %+v",views) }
-  syncID:=views[0].ID
-  text=call("exec.run",map[string]any{"exe":"/bin/sh","args":[]string{"-c","read -r line; printf '%s\n' \"$line\"; exit 3"},"async":true,"stdin_open":true})
-  if !strings.Contains(text,"started async") { t.Fatalf("async response %s",text) }
-  views,_=f.jobs.List(owner); var async execjob.HostedView
-  for _,v:=range views { if v.ID!=syncID { async=v } }
-  if async.ID=="" || !strings.HasPrefix(async.HolderID,"gc-") { t.Fatalf("async %+v",views) }
-  call("exec.write",map[string]any{"exec_id":async.ID,"data":"mcp-async\n","eof":true})
-  wstestutil.Wait(t,"MCP async terminal",func()(bool,string){v,e:=f.jobs.Get(owner,async.ID);return e==nil&&v.Terminal()&&v.ExitCode!=nil&&*v.ExitCode==3,fmt.Sprintf("%+v %v",v,e)})
-  _,tail,err:=f.jobs.Tail(owner,async.ID,4096)
-  if err!=nil || string(tail.Data)!="mcp-async\n" {t.Fatalf("async output %+v %v",tail,err)}
-  t.Log("authenticated token-bound exec.run sync and async plus exec.write use Core")
- }) }
+	identity := cutoverIdentity(t, "")
+	for _, owner := range []string{"lead", "worker"} {
+		t.Run(owner, func(t *testing.T) {
+			root, state := t.TempDir(), t.TempDir()
+			if output, err := exec.Command("git", "init", root).CombinedOutput(); err != nil {
+				t.Fatalf("fixture git init: %s %v", output, err)
+			}
+			f := newCutoverFixture(t, state, identity, nil)
+			hello := wsdashboard.ProxyHello{Protocol: wsdashboard.ProxyProtocol, Mode: wsdashboard.ProxyModeMCP, Cwd: root, ProjectRoot: root, OwnerPID: os.Getpid(), Harness: "claude", Version: "0.54.2", Conversation: owner,
+				Env: map[string]string{"WS_CACHE_HOME": t.TempDir(), "WS_CONFIG_HOME": t.TempDir(), "WS_MCP_NO_DASHBOARD": "1", "WS_MCP_NO_AGENT": "0", "WS_MCP_ALLOWED_TOOLS": "ferrule,exec.run,exec.write,exec.list", wsagent.EnvPermissionLevel: "", wsagent.EnvPiToken: "", wsagent.EnvPiEndpoint: ""}}
+			hello.Env["PATH"] = os.Getenv("PATH")
+			hello.Env["HOME"] = t.TempDir()
+			agents := &httpTokenAgents{token: "core-exec-token", void: make(chan struct{}), hello: hello}
+			proxy := &proxyHost{logw: io.Discard}
+			proxy.exec.Store(f.jobs)
+			d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: t.TempDir(), Port: 0, Version: "0.54.2", Proxy: proxy, Agents: agents, Log: io.Discard})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			url := fmt.Sprintf("http://127.0.0.1:%d%s", d.Endpoint().Port, wsdashboard.ProxyHTTPPath)
+			client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 30 * time.Second}
+			seq := 0
+			post := func(method string, params any) string {
+				t.Helper()
+				seq++
+				raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": seq, "method": method, "params": params})
+				req, _ := http.NewRequest("POST", url, bytes.NewReader(raw))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+agents.token)
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				raw, err = io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var decoded struct {
+					Error  any
+					Result struct {
+						IsError bool
+						Content []struct{ Text string }
+					}
+				}
+				if err = json.Unmarshal(raw, &decoded); err != nil || decoded.Error != nil || decoded.Result.IsError {
+					t.Fatalf("MCP %s: %s (%v)", method, raw, err)
+				}
+				var texts []string
+				for _, c := range decoded.Result.Content {
+					texts = append(texts, c.Text)
+				}
+				return strings.Join(texts, "\n")
+			}
+			post("initialize", map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "claude-code", "version": "2.1.326"}})
+			login := post("tools/call", map[string]any{"name": "ferrule", "arguments": map[string]any{"root": root}})
+			var key string
+			for _, line := range strings.Split(login, string(rune(10))) {
+				if value, ok := strings.CutPrefix(line, "session_key: "); ok {
+					key = strings.TrimSpace(value)
+				}
+			}
+			if key == "" {
+				t.Fatalf("no session key: %s", login)
+			}
+
+			call := func(name string, args map[string]any) string {
+				args["session_key"] = key
+				return post("tools/call", map[string]any{"name": name, "arguments": args})
+			}
+			text := call("exec.run", map[string]any{"exe": "/bin/sh", "args": []string{"-c", "printf 'mcp-sync\n'; exit 7"}})
+			if !strings.Contains(text, "mcp-sync") {
+				t.Fatalf("sync output %s", text)
+			}
+			views, _ := f.jobs.List(owner)
+			if len(views) != 1 || views[0].ExitCode == nil || *views[0].ExitCode != 7 {
+				t.Fatalf("sync %+v", views)
+			}
+			syncID := views[0].ID
+			text = call("exec.run", map[string]any{"exe": "/bin/sh", "args": []string{"-c", "read -r line; printf '%s\n' $line; exit 3"}, "async": true, "stdin_open": true})
+			if !strings.Contains(text, "started async") {
+				t.Fatalf("async response %s", text)
+			}
+			views, _ = f.jobs.List(owner)
+			var async execjob.HostedView
+			for _, v := range views {
+				if v.ID != syncID {
+					async = v
+				}
+			}
+			if async.ID == "" || !strings.HasPrefix(async.HolderID, "gc-") {
+				t.Fatalf("async %+v", views)
+			}
+			call("exec.write", map[string]any{"exec_id": async.ID, "data": "mcp-async\n", "eof": true})
+			wstestutil.Wait(t, "MCP async terminal", func() (bool, string) {
+				v, e := f.jobs.Get(owner, async.ID)
+				return e == nil && v.Terminal() && v.ExitCode != nil && *v.ExitCode == 3, fmt.Sprintf("%+v %v", v, e)
+			})
+			_, tail, err := f.jobs.Tail(owner, async.ID, 4096)
+			if err != nil || string(tail.Data) != "mcp-async\n" {
+				t.Fatalf("async output %+v %v", tail, err)
+			}
+			t.Log("authenticated token-bound exec.run sync and async plus exec.write use Core")
+		})
+	}
 }
