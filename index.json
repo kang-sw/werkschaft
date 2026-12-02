@@ -522,7 +522,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T03:10:56Z"
+        "touched_at": "2026-12-02T03:12:09Z",
+        "impl": {
+          "branch": "impl/develop/cache-yin-goes"
+        }
       }
     },
     "261202-feat-ws-holder-pipe-consumers-go-core-cutover": {
