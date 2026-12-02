@@ -515,7 +515,7 @@
     });
   }
   function pauseDeliveries(m, state) {
-    if (typeof cancelComposerFlush === "function") cancelComposerFlush();
+    cancelComposerFlush();
     m.recoveryState = state;
     outbox.forEach(function (entry) {
       if (entry.acked) return;
@@ -552,7 +552,7 @@
   function outboxPump() {
     if (outboxPosting || draftDetached) return;
     var m = outbox.find(function (x) { return !x.acked && !x.paused; });
-    if (!m) { if (typeof pumpComposerFlush === "function") pumpComposerFlush(); return; }
+    if (!m) { pumpComposerFlush(); return; }
     outboxPosting = true;
     var previous = m.recoveryState, settled = false, wait = null;
     m.recoveryState = "posting";
@@ -662,7 +662,7 @@
     m.pics.forEach(function (p) { if (imgs.indexOf(p) < 0 && imgTrash[p.n] !== p) release(p); });
   }
   function outboxFail(res) {
-    if (typeof cancelComposerFlush === "function") cancelComposerFlush();
+    cancelComposerFlush();
     var saved = outboxReturn(outbox.filter(function (m) { return !m.acked && !m.paused; }));
     noteWarn(wsT("js.send.fail", res));
     if (res === "board-replaced") {
@@ -674,7 +674,7 @@
     m.own.forEach(function (k) { if (!outbox.some(function (o) { return o.own.indexOf(k) >= 0; })) delete boardOwn[k]; });
   }
   function cancelSkewedTextFileEntry(m, id) {
-    if (typeof cancelComposerFlush === "function") cancelComposerFlush();
+    cancelComposerFlush();
     var originRid = typeof rid === "undefined" ? null : rid;
     var url = originRid === null ? "cancel" : "/s/" + originRid + "/cancel";
     m.id = id;
@@ -714,7 +714,7 @@
     return Promise.resolve(saveDraft());
   }
   function outboxCancel(m) {
-    if (typeof cancelComposerFlush === "function") cancelComposerFlush();
+    cancelComposerFlush();
     if (m.acked || m.cancel || outbox.indexOf(m) < 0) return;
     if (m.sent) { m.cancel = true; outboxUnrow(m); return; }
     outboxReturn([m]);

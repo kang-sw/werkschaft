@@ -901,7 +901,7 @@ test('wbhistoryload in dashboard-frames.js and adopted(n)/swap in dashboard-boar
     mountFrames: () => {},
     fmtTimes: () => {},
     sweepOutImgs: () => {},
-    mermaid: () => {},
+    mermaid: () => {}, math: () => {},
     window: {
       WsCards: {
         decorate: el => { callOrder.push('decorate'); return origDecorate(el); },
@@ -940,7 +940,7 @@ test('wbhistoryload in dashboard-frames.js and adopted(n)/swap in dashboard-boar
     bandBoard: () => {},
     restoreOpen: () => {},
     mountFrames: () => {},
-    mermaid: () => {},
+    mermaid: () => {}, math: () => {},
     window: {
       wbHistory: { init: () => {} },
       WsCards: {

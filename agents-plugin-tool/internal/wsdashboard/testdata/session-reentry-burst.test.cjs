@@ -597,6 +597,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     getAttribute(k) {
       return k in this.attrs ? this.attrs[k] : null;
     }
+    addEventListener() {}
     setAttribute(k, v) {
       this.attrs[k] = String(v);
     }
@@ -626,7 +627,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     convoFrameSwap() {}, convoFrameHeights() {},
     boardReturnTimer: 1,
     frameSizes: new Map(),
-    frameSizeFrame: 0,
+    frameSizeFrame: 0, scheduleFrameViewports() {}, frameVpRaf: 0, frameVpEpoch: 0,
     window: {},
     requestAnimationFrame() {
       return 1;

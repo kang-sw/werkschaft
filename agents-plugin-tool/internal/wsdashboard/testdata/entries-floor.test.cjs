@@ -64,7 +64,7 @@ function harness(box) {
       });
       return got;
     },
-    sweepOutImgs() {}, mermaid() {}, evictEntries: () => false, histReset() {}, emitAuditEvent() {},
+    sweepOutImgs() {}, mermaid() {}, math() {}, evictEntries: () => false, histReset() {}, emitAuditEvent() {},
   });
   vm.runInContext(['keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
@@ -190,7 +190,7 @@ function realHarness(box) {
   const ctx = vm.createContext({
     doc: { createElement: tag => new Node(tag) },
     region: () => null, entriesBox: () => box,
-    restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, mermaid() {}, histReset() {},
+    restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, mermaid() {}, math() {}, histReset() {},
     entryRowNode: (html, key) => { const n = parse(html); return n.getAttribute('data-entry') === key ? n : null; },
     // The full path renders the input and parses it back: here the input
     // stands for its own markup, and frag parses its rows into the new box.
