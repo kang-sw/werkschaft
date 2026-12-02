@@ -317,9 +317,11 @@
       const loader = new GLTFLoader();
       loader.register(parser => new VRMLoaderPlugin(parser));
       loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+      // Same S.scene can host overlapping parses; a counter orders them.
       const sceneAtStart = S.scene;
+      const seq = S.parseSeq = (S.parseSeq || 0) + 1;
       const gltf = await loader.parseAsync(buffer.slice(0), "");
-      if (S.disposed || !S.scene || S.scene !== sceneAtStart) {
+      if (S.disposed || !S.scene || S.scene !== sceneAtStart || S.parseSeq !== seq) {
         disposeVrmScene(gltf?.scene, VRMUtils);
         return;
       }

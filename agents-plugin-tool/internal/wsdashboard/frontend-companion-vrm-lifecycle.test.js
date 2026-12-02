@@ -210,3 +210,26 @@ test("explicit pause stays paused across hidden to visible; dispose removes the 
   h.rig.dispose();
   assert.equal(count(), mounted - 1, "dispose removes exactly the rig's listener");
 });
+
+test("overlapping parses: the older parse resolving last is discarded, the newer one wins", async () => {
+  const pending = [], built = [];
+  const h = await makeHarness({ parse: make => new Promise(res => pending.push(() => { const b = make(); built.push(b); res({ scene: b.root, userData: { vrm: b.vrm } }); })) });
+  const container = h.makeEl("div");
+  const mounting = h.rig.mount(container, { width: 340, height: 240, dpr: 1 });
+  while (pending.length < 1) await new Promise(r => setImmediate(r));
+  // A context restore starts parse B while parse A is still in flight.
+  const canvas = container.children[0].children[0];
+  canvas.dispatchEvent?.({ type: "webglcontextlost", preventDefault() {} });
+  for (const fn of [...(canvas.listeners.webglcontextlost || [])]) fn({ preventDefault() {} });
+  for (const fn of [...(canvas.listeners.webglcontextrestored || [])]) fn({});
+  while (pending.length < 2) await new Promise(r => setImmediate(r));
+  pending[1](); // B resolves first and wins
+  while (!h.rig.debugState().loaded) await new Promise(r => setImmediate(r));
+  pending[0](); // A resolves last
+  await mounting;
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  closedOnce(h.calls, built[1].shared, built[1].other); // A's textures (built second) closed
+  assert.equal(h.calls.closed.get(built[0].shared.image), 0, "winning pack stays open");
+  assert.equal(h.rig.debugState().loaded, true);
+  h.rig.dispose();
+});

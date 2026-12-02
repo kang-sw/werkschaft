@@ -183,6 +183,7 @@
     }
 
     function disposeVrmOnly() {
+      S.parseSeq = (S.parseSeq || 0) + 1;
       setScrollBounce(0);
       clipRig?.dispose();
       clipRig = null;
@@ -868,6 +869,7 @@
       dispose() {
         if (S.disposed) return;
         S.disposed = true;
+        S.parseSeq = (S.parseSeq || 0) + 1;
         S.sceneLighting = null;
         rigApi.stopSpeech();
         if (activeVrmRig === rigApi) activeVrmRig = null;
