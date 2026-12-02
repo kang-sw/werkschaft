@@ -536,7 +536,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T18:15:09Z"
+        "touched_at": "2026-12-02T18:17:04Z",
+        "impl": {
+          "branch": "impl/develop/roman-ultra-slang"
+        }
       }
     },
     "261202-refactor-ws-dashboard-board-viewport-controller": {
