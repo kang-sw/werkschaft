@@ -809,6 +809,10 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 }
 
 func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *holderhub.Hub {
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir})
+}
+
+func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
 	var hub *holderhub.Hub
 	onExit := execLink.onExit(persistHolderExit(dir, func() wsholder.Listing {
 		if hub == nil {
@@ -824,7 +828,7 @@ func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *
 		OnExit:       onExit,
 		AuditChannel: true,
 	})
-	coreManager, err := wsholdergo.NewManager(wsholdergo.EnsureOptions{CacheDir: dir})
+	coreManager, err := wsholdergo.NewManager(opts)
 	if err != nil {
 		panic(err)
 	} // dir is the daemon's already resolved absolute state directory.

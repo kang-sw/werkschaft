@@ -455,9 +455,15 @@ func (h *Hosted) sweepExitCopies() {
 // exit copy kept. Without a readable copy the job is lost only when
 // allowLost; otherwise it stays running and endFromExitCopy reports false.
 func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
-	path := h.exitCopyPath(j.row.ID)
+	h.mu.Lock()
+	coreHolder := strings.HasPrefix(j.row.HolderID, "gc-")
+	h.mu.Unlock()
 	var exit wsholder.Exit
-	raw, err := os.ReadFile(path)
+	var raw []byte
+	err := error(os.ErrNotExist)
+	if !coreHolder {
+		raw, err = os.ReadFile(h.exitCopyPath(j.row.ID))
+	}
 	if err == nil {
 		err = json.Unmarshal(raw, &exit)
 	}
@@ -524,7 +530,7 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 		h.endFromExit(j, exit)
 	case j != nil:
 		h.dropExitCopy(j)
-	case !pending:
+	case !pending && !strings.HasPrefix(desc.ID, "gc-"):
 		// The job's row delete succeeded (or no job row ever named it).
 		h.removeExitCopy(execID)
 	}
@@ -637,7 +643,9 @@ func (h *Hosted) stopHolder(id string) {
 // attempt failed.
 func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 	retired := func() {
-		h.removeExitCopy(j.row.ID)
+		if !strings.HasPrefix(holder, "gc-") {
+			h.removeExitCopy(j.row.ID)
+		}
 		h.mu.Lock()
 		j.holderPinned = false
 		h.mu.Unlock()

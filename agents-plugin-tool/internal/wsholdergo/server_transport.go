@@ -221,7 +221,7 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 			event := ch.audit[0]
 			ch.audit[0] = Event{}
 			ch.audit = ch.audit[1:]
-			ch.auditBytes -= len(event.Data) + 128
+			ch.auditBytes -= auditCost(event)
 			event.ChildID = ch.id
 			event.AttachmentEpoch = sub.epoch
 			b, err := encodeFrame(event)

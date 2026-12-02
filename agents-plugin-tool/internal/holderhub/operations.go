@@ -71,7 +71,8 @@ func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
 		return wsholder.AttachInfo{}, err
 	}
 	h.mu.Lock()
-	e.status = st
+	e.updateStatusLocked(st)
+	st = e.status
 	h.mu.Unlock()
 	return wsholder.AttachInfo{Protocol: 1, Child: childStatus(st), FirstSeq: st.FirstSeq, NextSeq: st.NextSeq, Audit: st.Audit, Conn: epoch}, nil
 }

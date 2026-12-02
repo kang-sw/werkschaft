@@ -82,7 +82,8 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			h.mu.Lock()
 			e := h.newEntryLocked(g, st)
 			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0
-			e.status = st
+			e.updateStatusLocked(st)
+			st = e.status
 			from := e.seq + 1
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
@@ -116,7 +117,7 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64)
 		return err
 	}
 	h.mu.Lock()
-	e.status = f.Status
+	e.updateStatusLocked(f.Status)
 	e.attachedClient = c
 	e.attachedNext = f.NextSeq
 	h.mu.Unlock()
@@ -304,4 +305,21 @@ func (h *Hub) persistExit(e *entry) error {
 	}
 	h.mu.Unlock()
 	return err
+}
+
+// A reply can describe the child before events or an Ack handled while that
+// request was in flight. Terminal state and successful acknowledgement persist.
+// The caller holds Hub.mu.
+func (e *entry) updateStatusLocked(st core.Status) {
+	previous := e.status
+	st.Acked = st.Acked || previous.Acked
+	st.AttachmentEpoch = max(st.AttachmentEpoch, previous.AttachmentEpoch)
+	st.NextSeq = max(st.NextSeq, previous.NextSeq)
+	if previous.State == "exited" || e.exitSeen {
+		st.State, st.PID = "exited", 0
+		if previous.Exit != nil {
+			st.Exit = previous.Exit
+		}
+	}
+	e.status = st
 }

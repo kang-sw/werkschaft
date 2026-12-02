@@ -1,6 +1,7 @@
 package holderhub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,15 +37,16 @@ type process struct {
 	done            chan struct{}
 	once            sync.Once
 	unstoppable     atomic.Bool
+	input           *recordedInput
 }
 
 func newProcess() *process {
 	out, w := io.Pipe()
 	stderr, ew := io.Pipe()
-	return &process{out: out, write: w, stderr: stderr, errWrite: ew, done: make(chan struct{})}
+	return &process{out: out, write: w, stderr: stderr, errWrite: ew, done: make(chan struct{}), input: &recordedInput{}}
 }
 func (p *process) PID() int              { return 4321 }
-func (p *process) Stdin() io.WriteCloser { return nopInput{} }
+func (p *process) Stdin() io.WriteCloser { return p.input }
 func (p *process) Stdout() io.ReadCloser { return p.out }
 func (p *process) Stderr() io.ReadCloser { return p.stderr }
 func (p *process) Wait() core.ExitStatus { <-p.done; return core.ExitStatus{Code: 7} }
@@ -399,4 +401,49 @@ func TestFinalInventoryChecksEveryPage(t *testing.T) {
 	if err := finalInventory(ctx, client); err != nil {
 		t.Fatalf("pagination caused false remaining: %v", err)
 	}
+}
+
+func TestLateInventoryCannotUndoTerminalAck(t *testing.T) {
+	exit := &core.ExitStatus{Code: 7}
+	e := &entry{exitSeen: true, status: core.Status{State: "exited", Exit: exit, Acked: true, AttachmentEpoch: 3, NextSeq: 8}}
+	e.updateStatusLocked(core.Status{State: "running", PID: 4321, AttachmentEpoch: 2, NextSeq: 5})
+	if e.status.State != "exited" || !e.status.Acked || e.status.PID != 0 || e.status.Exit != exit || e.status.AttachmentEpoch != 3 || e.status.NextSeq != 8 {
+		t.Fatalf("late inventory rolled child backward: %+v", e.status)
+	}
+}
+
+type recordedInput struct {
+	mu     sync.Mutex
+	data   []byte
+	closed bool
+}
+
+func (in *recordedInput) Write(data []byte) (int, error) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.closed {
+		return 0, io.ErrClosedPipe
+	}
+	in.data = append(in.data, data...)
+	return len(data), nil
+}
+func (in *recordedInput) Close() error { in.mu.Lock(); in.closed = true; in.mu.Unlock(); return nil }
+
+func TestLargeInitialInputStreamsBeforeEOF(t *testing.T) {
+	h, _, _, g, processes, specs := fixture(t, nil)
+	id := reserve(t, h, g, "exec")
+	data := bytes.Repeat([]byte("input"), 150000)
+	if _, err := h.Spawn(id, wsholder.SpawnSpec{Argv: []string{"fixture"}, Mode: "pipe", Env: map[string]string{}, Input: data, InputEOF: true}); err != nil {
+		t.Fatal(err)
+	}
+	p, initial := <-processes, <-specs
+	if len(initial.Input) != core.MaxInputBytes || initial.InputEOF {
+		t.Fatal("spawn did not reserve EOF for the final input chunk")
+	}
+	wstestutil.Wait(t, "all initial input and EOF", func() (bool, string) {
+		p.input.mu.Lock()
+		defer p.input.mu.Unlock()
+		return p.input.closed && bytes.Equal(p.input.data, data), fmt.Sprintf("bytes=%d closed=%v", len(p.input.data), p.input.closed)
+	})
+	p.finish()
 }

@@ -1,9 +1,13 @@
 package execjob
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -51,5 +55,34 @@ func TestHolderGoneDurableWaitsForBindingAndDeletion(t *testing.T) {
 	delete(h.deleting, "job")
 	if err := h.HolderGoneDurable(desc, wsholder.Exit{}); err != nil {
 		t.Fatalf("unowned orphan exit: %v", err)
+	}
+}
+
+func TestHolderGoneDurableIgnoresLegacyCopyForCore(t *testing.T) {
+	fx := newHostedFixture(t, time.Second)
+	v, err := fx.launch(context.Background(), nil, HostedLaunch{Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fx.h.Close()
+	fx.h.mu.Lock()
+	j := fx.h.jobs[v.ID]
+	j.row.HolderID = "gc-0123456789abcdef0123456789abcdef-1"
+	fx.h.mu.Unlock()
+	path := filepath.Join(fx.exitDir, v.ID+".json")
+	if err := os.WriteFile(path, []byte(`{"exit_code":7,"reason":"child_exited"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !fx.h.endFromExitCopy(j, true) {
+		t.Fatal("complete census did not settle missing Core child")
+	}
+	fx.h.mu.Lock()
+	state := j.row.State
+	fx.h.mu.Unlock()
+	if state != HostedLost {
+		t.Fatalf("Core child consumed stale legacy exit: %s", state)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("Core cleanup removed unrelated legacy copy: %v", err)
 	}
 }

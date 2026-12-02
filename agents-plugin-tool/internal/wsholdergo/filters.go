@@ -104,8 +104,8 @@ func (c *frameCapture) close() {
 	}
 }
 func (s *Service) captureNote(id, text string) (bool, error) {
-	if !utf8.ValidString(text) || len(text) > 512 {
-		return false, bad("capture_note text exceeds 512 bytes")
+	if !utf8.ValidString(text) || text == "" {
+		return false, bad("capture_note needs a text string")
 	}
 	s.mu.Lock()
 	ch, err := s.lookupLocked(id)
@@ -121,21 +121,26 @@ func (s *Service) captureNote(id, text string) (bool, error) {
 		return false, nil
 	}
 	text = strings.NewReplacer("\r", " ", "\n", " ").Replace(text)
+	if len(text) > 512 {
+		text = text[:512]
+	}
 	return capture.write(text), nil
 }
+func auditCost(event Event) int { return ((len(event.Data)+2)/3)*4 + 96 }
+
 func (s *Service) queueAuditLocked(c *child, event Event) bool {
-	if c.attachment == nil || c.attachment.conn.closed || len(c.audit) >= 4096 || c.auditBytes+len(event.Data)+128 > 2<<20 {
+	if c.attachment == nil || c.attachment.conn.closed || len(c.audit) >= 4096 || (event.Op == "audit" && c.auditBytes+auditCost(event) > 4<<20) {
 		return false
 	}
 	event.Data = append([]byte(nil), event.Data...)
 	c.audit = append(c.audit, event)
-	c.auditBytes += len(event.Data) + 128
+	c.auditBytes += auditCost(event)
 	s.notifyChildLocked(c)
 	return true
 }
-func (s *Service) auditLineLocked(c *child, data []byte) {
+func (s *Service) auditLineLocked(c *child, data []byte, at int64) {
 	c.index++
-	if s.queueAuditLocked(c, Event{Op: "audit", Anchor: c.anchor, Index: c.index, At: s.opts.Clock.Now().UnixNano(), Data: data}) {
+	if s.queueAuditLocked(c, Event{Op: "audit", Anchor: c.anchor, Index: c.index, At: at, Data: data}) {
 		c.sent++
 	} else {
 		c.dropped++

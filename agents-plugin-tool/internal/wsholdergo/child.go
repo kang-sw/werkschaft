@@ -1,7 +1,6 @@
 package wsholdergo
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -369,65 +368,6 @@ func (s *Service) finishLocked(c *child, exit ExitStatus) {
 	s.scheduleLocked()
 	s.maybeCloseLocked()
 }
-func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
-	defer reader.Close()
-	size := 32 << 10
-	if stream == "stdout" && c.skip != nil {
-		size = min(1<<20, int(c.ring.limit))
-	}
-	r := bufio.NewReaderSize(reader, size)
-	atStart, trace := true, false
-	var head []byte
-	for {
-		data, err := r.ReadSlice('\n')
-		if len(data) > 0 {
-			partial := data[len(data)-1] != '\n'
-			if stream == "stderr" && c.capture != nil {
-				if atStart {
-					trace = http2Prefix.Match(data)
-					head = nil
-				}
-				if trace {
-					room := max(0, 4096-len(head))
-					head = append(head, data[:min(room, len(data))]...)
-					if !partial {
-						if summary := frameSummary(head); summary != "" {
-							c.capture.write(summary)
-						}
-					}
-				}
-			}
-			if !trace {
-				s.mu.Lock()
-				skipped := stream == "stdout" && c.skip != nil && atStart && !partial && c.skip.Match(data)
-				if skipped {
-					s.auditLineLocked(c, data)
-					if c.pulse != "" && (c.pulseAt.IsZero() || s.opts.Clock.Now().Sub(c.pulseAt) >= 5*time.Second) {
-						s.appendOutputLocked(c, stream, []byte(c.pulse+"\n"), false)
-						c.pulseAt = s.opts.Clock.Now()
-					}
-				} else {
-					for len(data) > 32<<10 {
-						s.appendOutputLocked(c, stream, data[:32<<10], true)
-						data = data[32<<10:]
-					}
-					s.appendOutputLocked(c, stream, data, partial)
-				}
-				s.mu.Unlock()
-			}
-			atStart = !partial
-		}
-		if err != nil && err != bufio.ErrBufferFull {
-			if stream == "stdout" && c.skip != nil {
-				s.mu.Lock()
-				s.auditFenceLocked(c, 0, 0, true)
-				s.mu.Unlock()
-			}
-			return
-		}
-	}
-}
-
 func (s *Service) appendOutputLocked(c *child, stream string, data []byte, partial bool) {
 	offset := c.totals.Stdout
 	if stream == "stderr" {
@@ -460,16 +400,6 @@ func (s *Service) appendOutputLocked(c *child, stream string, data []byte, parti
 		c.ring.records = append(c.ring.records, ringRecord{e, s.ordinal, cost})
 		c.ring.bytes += cost
 		s.outputBytes += cost
-	}
-	if stream == "stdout" && c.skip != nil {
-		seq := c.ring.next - 1
-		if c.runFirst == 0 {
-			c.runFirst = seq
-		}
-		if !partial {
-			s.auditFenceLocked(c, c.runFirst, seq, false)
-			c.runFirst = 0
-		}
 	}
 	s.trimOutputLocked(c)
 	s.notifyChildLocked(c)
