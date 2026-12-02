@@ -22,7 +22,7 @@ func (r fixedBadgeResolver) AgentStatus(string) (wswhiteboard.AgentBadge, bool) 
 
 // sseBadgeBrowserSource wraps relationPageFake so each status transition records
 // a real wb:log entry in TopicView while keeping AgentBadge populated, allowing
-// SSE board-topics updates to push live topic changes without agent pills.
+// SSE board-topics updates to push live topic changes with live agent presentation.
 type sseBadgeBrowserSource struct {
 	*relationPageFake
 	mu    sync.Mutex

@@ -23,6 +23,7 @@ func TestTopicAgentBadgesBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
+	history := false
 	badge := AgentBadge{ReplyID: "child123", Role: "review", Label: "Reviewer", Status: "running", Model: "model-1", Tier: "large", Alive: true}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -33,12 +34,18 @@ func TestTopicAgentBadgesBrowser(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/status" {
+			history = r.URL.Query().Get("history") == "1"
 			badge.Status = r.URL.Query().Get("value")
 			badge.Holding = badge.Status == "done"
 			badge.Alive = badge.Status != "closed"
 			return
 		}
-		view := View{Layout: LayoutFull, ReplyID: "owner", Topics: []TopicView{{Name: "work", Label: "Work", Anchor: "topic-work", Agents: []AgentBadge{badge}}}}
+		view := View{Layout: LayoutFull, ReplyID: "owner", Topics: []TopicView{{Name: "work", Label: "Work", Anchor: "topic-work", UpdatedAt: "2026-12-02T07:00:00Z", UpdatedClock: "07:00", Tickets: []TicketBadge{{Stem: "example", Status: "ready"}}, Dependencies: []DependencyView{{}}, Agents: []AgentBadge{badge}}}}
+		if history {
+			for _, id := range []string{"old1", "old2", "old3"} {
+				view.Topics[0].Agents = append(view.Topics[0].Agents, AgentBadge{ReplyID: id, Label: id, Status: "closed"})
+			}
+		}
 		regions, err := RenderRegions(view)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
