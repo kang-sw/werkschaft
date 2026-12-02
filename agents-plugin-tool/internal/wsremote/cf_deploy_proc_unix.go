@@ -5,7 +5,8 @@ package wsremote
 import (
 	"context"
 	"os/exec"
-	"syscall"
+
+	"github.com/kang-sw/devenv/internal/execjob"
 )
 
 func newCFDeployCmd(ctx context.Context, name string, args []string) (*exec.Cmd, error) {
@@ -13,13 +14,11 @@ func newCFDeployCmd(ctx context.Context, name string, args []string) (*exec.Cmd,
 }
 
 func configureCFDeployCmd(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	execjob.ConfigureCommand(cmd)
 }
 
 func killCFDeployProcessTree(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
-		return
+	if cmd != nil && cmd.Process != nil {
+		_ = execjob.KillTree(cmd.Process.Pid)
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	_ = cmd.Process.Kill()
 }

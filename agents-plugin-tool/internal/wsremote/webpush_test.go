@@ -352,3 +352,21 @@ func TestWebPushTransportErrorsAndCancellation(t *testing.T) {
 		t.Fatalf("cancellation = %v, %v", expired, err)
 	}
 }
+
+func TestWebPushDefaultClientRejectsLoopback(t *testing.T) {
+	push, _, _ := webPushFixture(t)
+	for _, endpoint := range []string{"http://127.0.0.1:8123/push", "http://[::1]:8123/push", "https://127.0.0.1/push", "https://localhost/push", "https://[::1]/push"} {
+		t.Run(endpoint, func(t *testing.T) {
+			push.Endpoint = endpoint
+			if _, err := (&WebPushSender{}).Send(context.Background(), push); err == nil || !strings.Contains(err.Error(), "requires HTTPS") {
+				t.Fatalf("default client accepted loopback: %v", err)
+			}
+			if err := validateBridgePush(push, nil); err == nil {
+				t.Fatal("bridge accepted loopback with default client")
+			}
+			if err := validateBridgePush(push, &http.Client{}); err != nil {
+				t.Fatalf("injected test client rejected loopback: %v", err)
+			}
+		})
+	}
+}

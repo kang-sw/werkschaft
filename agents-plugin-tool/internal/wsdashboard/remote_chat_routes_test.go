@@ -823,3 +823,57 @@ func TestRemoteChatStopInterruptsBlockedSocketWriter(t *testing.T) {
 	wstestutil.WaitSignal(t, "blocked socket closed on stop", gated.stopped)
 	wstestutil.WaitSignal(t, "blocked socket reader joined", drawer.done)
 }
+
+func TestRemotePairAndRevokeErrorMappings(t *testing.T) {
+	for _, tc := range []struct {
+		code   string
+		status int
+	}{
+		{"unauthorized", 401}, {"rate_limited", 429}, {"private-relay-error", 502},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/pair/pending") {
+					writeJSON(w, 200, map[string]any{"pending": []any{}})
+					return
+				}
+				writeJSON(w, 503, map[string]any{"error": map[string]any{"code": tc.code, "message": "private-detail", "detail": map[string]string{"secret": "private-detail"}}})
+			}))
+			defer relay.Close()
+			f := remoteFixture(t, nil, func(o *wsremote.BridgeOptions) {
+				c := o.Store.ServeConfig()
+				c.TransportKind = wsremote.TransportDirectRelayWS
+				c.RelayURL = relay.URL
+				c.HostToken = "private-host-token"
+				if err := o.Store.SetServeConfig(c); err != nil {
+					t.Fatal(err)
+				}
+			})
+			w := remoteRequest(t, f.d, "POST", "pair/create", "")
+			code := tc.code
+			if tc.status == 502 {
+				code = "pairing_failed"
+			}
+			remoteError(t, w, tc.status, code)
+			if strings.Contains(w.Body.String(), "private-") {
+				t.Fatal("pairing error reflected relay diagnostics")
+			}
+			key, err := ecdh.X25519().GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			device := wsremote.PairedDevice{DeviceID: "dev-revoke-fail", SlotID: "dev-revoke-fail", PublicKey: key.PublicKey().Bytes()}
+			if err := f.store.UpsertDevice(device); err != nil {
+				t.Fatal(err)
+			}
+			w = remoteRequest(t, f.d, "DELETE", "devices/"+device.DeviceID, "")
+			remoteError(t, w, 502, "revoke_failed")
+			if strings.Contains(w.Body.String(), "private-") {
+				t.Fatal("revoke error reflected relay diagnostics")
+			}
+			if _, ok := f.store.Device(device.DeviceID); !ok {
+				t.Fatal("failed revocation deleted device")
+			}
+		})
+	}
+}
