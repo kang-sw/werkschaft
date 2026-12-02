@@ -9,6 +9,7 @@
 //   node build.mjs --install  first run `npm ci` unless node_modules matches
 //                             package.json, package-lock.json, OS and CPU
 //                             (never with --check)
+//   node build.mjs --target=site  build only the standalone remote chat entry
 //
 // Type checking is `npm run typecheck` (tsc, browser and test configs);
 // esbuild only strips types, so a build never reports type errors by itself.
@@ -21,12 +22,14 @@ import { fileURLToPath } from "node:url";
 
 const frontendDir = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(frontendDir, "src");
-const outDir = path.resolve(frontendDir, "..", "internal", "wsdashboard", "assets", "generated");
-
 const args = new Set(process.argv.slice(2));
-const unknown = [...args].filter((a) => !["--check", "--watch", "--install"].includes(a));
+const siteTarget = args.has("--target=site");
+const outDir = siteTarget
+  ? path.resolve(frontendDir, "..", "..", "site", "remote")
+  : path.resolve(frontendDir, "..", "internal", "wsdashboard", "assets", "generated");
+const unknown = [...args].filter((a) => !["--check", "--watch", "--install", "--target=site"].includes(a));
 if (unknown.length > 0 || (args.has("--check") && args.has("--watch"))) {
-  console.error("usage: node build.mjs [--check | --watch] [--install]");
+  console.error("usage: node build.mjs [--check | --watch] [--install] [--target=site]");
   process.exit(2);
 }
 
@@ -151,9 +154,9 @@ const inlineGuard = {
   },
 };
 
-const entries = entryPoints();
+const entries = siteTarget ? [path.join(srcDir, "remote-chat.ts")] : entryPoints();
 const options = {
-  entryPoints: entries,
+  entryPoints: siteTarget ? { app: entries[0] } : entries,
   outdir: outDir,
   outExtension: { ".js": ".mjs" },
   bundle: true,
@@ -164,7 +167,7 @@ const options = {
   banner: { js: "// Generated from TypeScript sources. DO NOT EDIT." },
   logLevel: "info",
   write: !args.has("--check"),
-  plugins: [workerSource, inlineGuard],
+  plugins: siteTarget ? [] : [workerSource, inlineGuard],
 };
 
 // The legacy dashboard consumes the same typed helpers before its classic bundle.
@@ -189,25 +192,29 @@ const wordNavOptions = {
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
-  pruneStale(entries);
+  if (!siteTarget) pruneStale(entries);
   const ctx = await esbuild.context(options);
-  const classic = await esbuild.context(classicOptions);
-  const wordNav = await esbuild.context(wordNavOptions);
   await ctx.watch();
-  await classic.watch();
-  await wordNav.watch();
+  if (!siteTarget) {
+    const classic = await esbuild.context(classicOptions);
+    const wordNav = await esbuild.context(wordNavOptions);
+    await classic.watch();
+    await wordNav.watch();
+  }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
   if (options.write) {
     fs.mkdirSync(outDir, { recursive: true });
-    pruneStale(entries);
+    if (!siteTarget) pruneStale(entries);
   }
   await esbuild.build(options);
-  await esbuild.build(classicOptions);
-  await esbuild.build(wordNavOptions);
+  if (!siteTarget) {
+    await esbuild.build(classicOptions);
+    await esbuild.build(wordNavOptions);
+  }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + 3} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 2)} bundle(s) in ${ms}ms`);
 }

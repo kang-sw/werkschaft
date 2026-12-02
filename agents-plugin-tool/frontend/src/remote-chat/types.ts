@@ -1,0 +1,280 @@
+import type { RemoteChatBroker } from "./broker.ts";
+
+export type BindingMode = "unbound" | "local_only" | "remote_bound";
+export type DeliveryMode = "auto-wake" | "manual-poll" | "stopped" | "ineligible";
+export type ConversationKind = "dm" | "group";
+export type TurnState = "idle" | "busy" | "stopped";
+export type TransportKind = "local_only" | "cf_oauth" | "direct_relay_ws";
+export type ConnectionState = "disconnected" | "connecting" | "connected" | "error";
+
+export interface SessionDirectoryEntry {
+  session_reply_id: string;
+  session_label: string;
+  dir_name: string;
+  branch_name: string;
+  harness: string;
+  hosted: boolean;
+  binding_mode: BindingMode;
+  delivery_mode: DeliveryMode;
+  turn_state: TurnState;
+  status: string;
+  updated_at: string;
+}
+
+export interface MessageEnvelope {
+  v: 1;
+  type: "message";
+  event_id: string;
+  conv_id: string;
+  conv_kind: ConversationKind;
+  session_reply_id: string;
+  room_title: string;
+  sender: string;
+  members: string;
+  text: string;
+  ts: string;
+}
+
+export interface VapidPrivateJWK {
+  kty: "EC";
+  crv: "P-256";
+  x: string;
+  y: string;
+  d: string;
+}
+
+export interface PushCredentials {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  vapid_public_key: string;
+  vapid_private_jwk: VapidPrivateJWK;
+}
+
+export interface PushSubscribeEnvelope {
+  v: 1;
+  type: "push_subscribe";
+  push: PushCredentials;
+  ts: string;
+}
+
+export interface PushUnsubscribeEnvelope {
+  v: 1;
+  type: "push_unsubscribe";
+  ts: string;
+}
+
+interface ConversationEnvelope {
+  v: 1;
+  event_id: string;
+  conv_id: string;
+  session_reply_id: string;
+  ts: string;
+  seq?: number;
+}
+
+export interface ReplyEnvelope extends ConversationEnvelope {
+  type: "reply";
+  handle: string;
+  text: string;
+}
+
+export type ReceiptStatus = "queued" | "delivered_to_mailbox" | "consumed_by_cli" | "rejected";
+
+export interface ReceiptEnvelope extends ConversationEnvelope {
+  type: "receipt";
+  orig_event_id: string;
+  status: Exclude<ReceiptStatus, "queued">;
+  reason: string;
+}
+
+export interface TurnStatusEnvelope extends ConversationEnvelope {
+  type: "turn_status";
+  status: "turn_busy" | "turn_idle" | "turn_ended_no_reply";
+}
+
+export interface SystemNoticeEnvelope extends ConversationEnvelope {
+  type: "system_notice";
+  text: string;
+}
+
+export interface DirectorySnapshotEnvelope {
+  v: 1;
+  type: "directory_snapshot";
+  entries: SessionDirectoryEntry[];
+  ts: string;
+}
+
+export interface DirectoryDeltaEnvelope {
+  v: 1;
+  type: "directory_delta";
+  upsert: SessionDirectoryEntry[];
+  remove: string[];
+  ts: string;
+}
+
+export type HostEnvelope = DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
+export type DeviceEnvelope = MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
+
+export interface RemoteAPIError {
+  code: string;
+  message: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface ServeStatusView {
+  transport_kind: TransportKind;
+  host_id: string;
+  host_name: string;
+  relay_url: string;
+  has_host_token: boolean;
+  connection_state: ConnectionState;
+  last_error: string;
+  paired_count: number;
+}
+
+export interface ServeConfigInput {
+  transport_kind: TransportKind;
+  relay_url: string;
+  host_token: string;
+  host_name: string;
+}
+
+export interface ServeHealthResult {
+  health_ok: boolean;
+  auth_ok: boolean;
+  protocol: string;
+  error?: RemoteAPIError;
+}
+
+export type CFDeployStep = "preflight" | "oauth" | "deploy" | "secret" | "verify" | "connect" | "";
+export interface CFDeployStatus {
+  job_id: string;
+  state: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  step: CFDeployStep;
+  worker_name?: string;
+  oauth_url?: string;
+  worker_url?: string;
+  error?: {
+    step: CFDeployStep;
+    code: "missing_node_toolchain" | "multiple_accounts_select" | "subdomain_required" | "oauth_timeout" | "cancelled" | "deploy_failed";
+    message: string;
+    accounts?: { id: string; name: string }[];
+  };
+}
+
+export interface PairCreateResult {
+  pairing_code: string;
+  pair_uri: string;
+  qr_svg: string;
+  expires_at: string;
+}
+
+export interface PairedDeviceView {
+  device_id: string;
+  label: string;
+  kind: string;
+  online: boolean;
+  push_enabled: boolean;
+  paired_at: string;
+  last_seen_at: string;
+}
+
+export interface HostRecord {
+  host_id: string;
+  host_name: string;
+  relay_url: string;
+  host_public_key?: string;
+  device_private_key?: string;
+  device_public_key?: string;
+  slot_id?: string;
+  slot_token?: string;
+  last_seq: number;
+  status: "local" | "paired" | "unpaired" | "revoked";
+  is_local: boolean;
+  updated_at: string;
+  paired_at?: string;
+}
+
+export interface MemberRef {
+  host_id: string;
+  session_reply_id: string;
+  muted?: boolean;
+}
+
+export interface ContactSession extends SessionDirectoryEntry {
+  host_id: string;
+}
+
+export interface ConversationRecord {
+  conv_id: string;
+  conv_kind: ConversationKind;
+  room_title: string;
+  members: MemberRef[];
+  hop_count: number;
+  hop_budget: number;
+  hop_paused: boolean;
+  muted: boolean;
+  auto_flush: boolean;
+  pending_flush_event_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemberReceipt extends MemberRef {
+  status: ReceiptStatus;
+  reason?: string;
+  updated_at: string;
+}
+
+export interface ChatMessage {
+  event_id: string;
+  conv_id: string;
+  role: "human" | "agent" | "divider" | "system" | "forward";
+  text: string;
+  ts: string;
+  updated_at: string;
+  host_id?: string;
+  session_reply_id?: string;
+  receipts: MemberReceipt[];
+  fromFlush?: boolean;
+  forwarded_event_ids?: string[];
+}
+
+export interface DragPayload {
+  kind: "workspace" | "branch" | "session";
+  sessionIds: string[];
+  label?: string;
+}
+
+export interface VapidKeyRecord {
+  id: "device";
+  vapid_public_key: string;
+  vapid_private_jwk: VapidPrivateJWK;
+  created_at: string;
+}
+
+export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" | "is_local" | "updated_at">;
+
+export interface ZeroSecretBackupV1 {
+  v: 1;
+  exported_at: string;
+  hosts: BackupHost[];
+  contacts: ContactSession[];
+  conversations: ConversationRecord[];
+  messages: ChatMessage[];
+  seen_events: string[];
+}
+
+export interface MountOptions {
+  broker: RemoteChatBroker;
+  onClose?: () => void;
+  locale?: string;
+}
+
+export interface MountedRemoteChat {
+  readonly mode: "desktop" | "mobile";
+  readonly element: HTMLElement;
+  readonly broker: RemoteChatBroker;
+  destroy(): void;
+}
