@@ -144,9 +144,9 @@ export function fakeThree(float = true) {
   }
   class Target extends Resource {
     texture=new Texture(); depthTexture: Texture | null;
-    width: number; height: number; scissor=new Vec(); scissorTest=false;
-    constructor(width: number,height: number,options: {depthTexture?: Texture} = {}) {
-      super("target"); this.width=width; this.height=height; this.depthTexture=options.depthTexture ?? null; this.texture.isRenderTargetTexture=true;
+    width: number; height: number; scissor=new Vec(); scissorTest=false; samples: number;
+    constructor(width: number,height: number,options: {depthTexture?: Texture; samples?: number} = {}) {
+      super("target"); this.width=width; this.height=height; this.samples=options.samples ?? 0; this.depthTexture=options.depthTexture ?? null; this.texture.isRenderTargetTexture=true;
     }
     setSize(w: number,h: number) {
       if (this.width !== w || this.height !== h) { this.width=w; this.height=h; this.dispose(); }
@@ -183,7 +183,7 @@ export function fakeThree(float = true) {
     setScissorTest(on: boolean) { this.scissorTest=on; }
     clear() {} setPixelRatio() {} setSize() {} resetState() {}
     render() {
-      this.log.push((this.target ? "t" : "c")+(this.target?.scissorTest || (!this.target && this.scissorTest) ? "S" : ""));
+      this.log.push((this.target ? "t" : "c")+(this.target?.scissorTest || (!this.target && this.scissorTest) ? "S" : "")+(this.autoClear ? "" : "n"));
       renders++; this.info.render.calls++;
       this.info.memory.geometries=created.filter(r => r.kind==="geometry" && !r.disposed).length;
       this.info.memory.textures=created.filter(r => r.kind==="texture" && !r.disposed).length;

@@ -31,6 +31,7 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
   const quad = new THREE.Mesh(quadGeo, quadMaterial);
   quad.frustumCulled = false;
   const quadScene = new THREE.Scene();
+  const resolveScene = new THREE.Scene();
   quadScene.add(quad);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -177,6 +178,16 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
       if (wide) { hdr.scissor.set(wide.x, wide.bottom, wide.w, wide.h); hdr.scissorTest = true; }
       renderTo(hdr, scene, camera, false);
     } finally { hdr.scissorTest = false; }
+    // Three resolves an MSAA target (blitFramebuffer, which honors the GL scissor
+    // test) at the end of every render() into the still-scissored target, so
+    // hdr.texture outside the slice would keep stale luminance. Re-resolve the
+    // whole, fully cleared renderbuffer with the scissor off: an empty scene,
+    // autoClear off, draws nothing and only performs the unscissored blit.
+    if (wide && hdr.samples > 0) {
+      const auto = renderer.autoClear;
+      renderer.autoClear = false;
+      try { renderer.setRenderTarget(hdr); renderer.render(resolveScene, camera); } finally { renderer.autoClear = auto; }
+    }
     // Bloom chain.
     M.prefilter.uniforms.tSrc.value = hdr.texture;
     M.prefilter.uniforms.uTexel.value.set(1 / size.W, 1 / size.H);
