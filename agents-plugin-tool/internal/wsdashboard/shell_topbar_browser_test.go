@@ -48,7 +48,7 @@ func TestShellTopbarBrowser(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/shell-topbar.browser.cjs", f.base, shots, mockup).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/shell-topbar.browser.cjs", f.base, shots, mockup, filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(mockup))), "261202", "electron-unified-titlebar", "index.html")).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium shell header strip: %v", err)

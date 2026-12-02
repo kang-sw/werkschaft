@@ -47,16 +47,18 @@ function attach(overrides = {}) {
   const popups = [];
   const menu = { popup(opts) { popups.push(opts); opts.callback(); } };
   const minimized = [];
+  const menuVisibility = [];
+  window.setMenuBarVisibility = (visible) => menuVisibility.push(visible);
   const chrome = attachTitleStrip({
     window, dashboard, WebContentsView: FakeView, ipcMain, platform: 'win32',
     nativeTheme: { shouldUseDarkColors: true }, onMenu: () => menu, onMinimize: (r) => minimized.push(r), ...overrides,
   });
   const strip = chrome && chrome.view.webContents;
-  return { ipcMain, window, dashboard, chrome, strip, popups, minimized, event: strip && senderEvent(strip) };
+  return { ipcMain, window, dashboard, chrome, strip, popups, minimized, menuVisibility, event: strip && senderEvent(strip) };
 }
 
 test('only Windows is frameless and gets a strip', () => {
-  assert.deepEqual(windowOptions({ platform: 'win32' }), { frame: false });
+  assert.deepEqual(windowOptions({ platform: 'win32' }), { titleBarStyle: 'hidden', titleBarOverlay: { height: 34 } });
   assert.deepEqual(windowOptions({ platform: 'darwin' }), {});
   assert.deepEqual(windowOptions({ platform: 'linux' }), {});
   for (const platform of ['darwin', 'linux']) assert.equal(attachTitleStrip({ platform }), null);
@@ -226,9 +228,9 @@ test('Alt, F10 and Alt+letter in either view ask the page to open a menu', () =>
   press(a.dashboard.webContents, { type: 'keyDown', key: 'Alt' });
   assert.equal(press(a.dashboard.webContents, { type: 'keyUp', key: 'Alt' }), true);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'F10' }), true);
-  assert.equal(press(a.strip, { type: 'keyDown', key: 'h', alt: true, code: 'KeyH' }), true);
+  assert.equal(press(a.strip, { type: 'keyDown', key: 'h', alt: true, code: 'KeyH' }), false);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'x' }), false);
-  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.OPEN), ['File', 'File', 'Help']);
+  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.OPEN), ['File', 'File']);
   assert.equal(a.chrome.openMenu('Tools'), false);
 });
 
@@ -245,4 +247,61 @@ test('dispose removes the strip, its channels and its listeners', () => {
   assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 0 });
   // A new strip registers cleanly on the same ipcMain.
   attachTitleStrip({ window: a.window, dashboard: a.dashboard, WebContentsView: FakeView, ipcMain: a.ipcMain, platform: 'win32' }).dispose();
+});
+
+test('document negotiation resets, scales geometry and rejects foreign frames', async () => {
+  const popups = [];
+  const a = attach({ isTitlebarSender: (url) => url.startsWith('http://127.0.0.1:39417/'),
+    Menu: { getApplicationMenu: () => ({ popup: (opts) => popups.push(opts) }) } });
+  assert.deepEqual(a.menuVisibility, [false]);
+  const wc = a.dashboard.webContents;
+  let zoom = 1.5;
+  wc.getZoomFactor = () => zoom;
+  a.window.setTitleBarOverlay = (value) => { a.overlay = value; };
+  const event = senderEvent(wc);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc, {}), true), null);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:report', senderEvent(a.strip), true), null);
+  const answer = await a.ipcMain.invoke('ws:titlebar:report', event, true);
+  assert.equal(answer.inset, 92);
+  assert.equal(a.overlay.height, 54);
+  assert.equal(a.dashboard.bounds.y, 0);
+  assert.equal(a.chrome.view.bounds.height, 0);
+  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 0 });
+  assert.equal(a.chrome.openMenu('File'), true);
+  assert.equal(popups.shift().y, 54);
+  a.ipcMain.deliver('ws:titlebar:anchor', event, { x: 42, y: 36 });
+  assert.equal(a.chrome.openMenu('File'), true);
+  assert.equal(popups[0].x, 63);
+  assert.equal(popups[0].y, 54);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', senderEvent(wc, {}), { x: 42, y: 36 }), false);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', event, { x: NaN, y: 36 }), false);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', event, { x: 42, y: 36 }), true);
+  a.chrome.setTheme('light');
+  assert.equal(a.overlay.color, '#e7e7e2');
+  zoom = 1;
+  a.chrome.syncTitlebar();
+  assert.equal(a.overlay.height, 36);
+  assert.equal(wc.sentOn('ws:titlebar:state').at(-1).inset, 138);
+  wc.emit('did-start-navigation', {}, 'http://127.0.0.1:39417/', false, true);
+  wc.emit('dom-ready');
+  assert.equal(a.dashboard.bounds.y, 34);
+  assert.equal(a.overlay.height, 34);
+  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 34 });
+  await a.ipcMain.invoke('ws:titlebar:report', event, false);
+  assert.equal(a.dashboard.bounds.y, 34);
+  a.chrome.dispose();
+  assert.equal(a.ipcMain.handlers.has('ws:titlebar:report'), false);
+});
+
+test('local titlebar init admits both bundled pages but never foreign or child frames', () => {
+  const a = attach();
+  const wc = a.dashboard.webContents;
+  for (const name of ['index.html', 'python-missing.html']) {
+    wc.navigate(pathToFileURL(path.join(__dirname, '..', 'ui', name)).href);
+    assert.deepEqual(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), { platform: 'win32' });
+    assert.equal(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc, { url: wc.url })), null);
+  }
+  wc.navigate('https://example.com/');
+  assert.equal(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), null);
+  a.chrome.dispose();
 });

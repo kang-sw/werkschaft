@@ -59,17 +59,22 @@ function windowOptions({ main, platform = process.platform, preload, icon, ownTi
     webPreferences: webPreferences({ preload, spellcheck, devTools }),
   };
   if (icon && platform !== 'darwin') options.icon = icon;
-  if (main && platform === 'win32' && ownTitleStrip) options.frame = false;
+  if (main && platform === 'win32' && ownTitleStrip) {
+    Object.assign(options, require('./window-chrome.cjs').windowOptions({ platform }));
+    options.autoHideMenuBar = false;
+  }
   return options;
 }
 
-function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false }) {
+function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false, platform = process.platform }) {
   // No configured updater (empty pubkey / unknown bundle): omit update.v1.
   const features = BASE_FEATURES.filter((f) => update || f !== 'update.v1');
+  if (platform === 'win32') features.push('titlebar.v1');
   if (speech) features.push('speech.v1');
   if (tray) features.push('tray.v1');
   return Object.freeze({
     shell: 'electron',
+    platform,
     apiVersion,
     shellVersion: String(shellVersion),
     features: Object.freeze(features),

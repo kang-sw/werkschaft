@@ -3,6 +3,12 @@
 // sandboxed preload cannot require this file, so preload.cjs repeats the
 // names; test/preload.test.cjs asserts the two lists stay equal.
 const DASHBOARD = Object.freeze({
+  TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
+  TITLEBAR_THEME: 'ws:titlebar:theme',
+  TITLEBAR_REPORT: 'ws:titlebar:report',
+  TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_STATE: 'ws:titlebar:state',
+
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
   BROWSER: 'ws:browser', // send { op, ...fields }

@@ -79,7 +79,7 @@ Before first paint the inline rail.js marks pass restores state and removes
 data-premark to reveal the rows. */}}
 {{define "shell"}}<!DOCTYPE html>
 <html data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script>{{.Assets.CaptureScript}}</script>{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="ws-unified-titlebar" content="1"><script>{{.Assets.CaptureScript}}</script>{{firstPaint}}{{pwa .Theme}}
 <title>{{.Title}}</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
 <style>{{.Assets.CSS}}</style>
@@ -88,7 +88,7 @@ data-premark to reveal the rows. */}}
 <script>{{.Assets.RailScript}}</script></head>
 <body class="dash live shell">{{.Assets.WhiteboardSprite}}{{.Assets.Sprite}}{{.Assets.LucideSprite}}<div class="stage-well-bg" id="stage-well-bg" aria-hidden="true"></div><div class="frames" id="frames"><iframe class="sframe on" src="{{.Src}}" title="{{.Title}}"></iframe></div>
 <div class="dwrap">
-<div class="top{{if .OwnHead}} sh-own{{end}}"><div class="top-left" id="slot-top-left">{{template "railbtn"}}{{region . "head"}}{{template "sse"}}</div><div class="top-center" id="slot-top-center">{{template "shellqs"}}</div><div class="top-right" id="slot-top-right" aria-hidden="true"></div></div>
+<div class="top{{if .OwnHead}} sh-own{{end}}"><div class="top-left" id="slot-top-left"><button type="button" class="desktop-logo" id="desktop-home" aria-label="{{t "nav.sessions"}}">{{.Assets.TitlebarLogo}}</button><button type="button" class="desktop-menu" id="desktop-menu" aria-label="Application menu">{{icon "menu"}}</button>{{template "railbtn"}}{{region . "head"}}{{template "sse"}}</div><div class="top-center" id="slot-top-center">{{template "shellqs"}}</div><div class="top-right" id="slot-top-right" aria-hidden="true"></div></div>
 {{template "account-consent"}}
 {{template "daemon-confirm"}}
 <div class="dbody"><aside id="rail" class="rail" aria-label="{{t "rail.title"}}" data-premark>{{region . "rail"}}</aside><script>(function () {
@@ -141,7 +141,7 @@ window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}</scr
 {{/* The rail button: it opens the session rail where the rail overlays
 the page (narrow windows, beside the pinned column), and on a page the
 iframe shell frames holds the place of the shell's own (data-frame). */}}
-{{define "railbtn"}}<a class="back" id="railbtn" href="/" title="{{t "nav.sessions"}} (Ctrl+`)" aria-label="{{t "nav.sessions"}} (Ctrl+`)" aria-controls="rail" aria-expanded="false">{{icon "menu"}}</a>{{end}}
+{{define "railbtn"}}<a class="back" id="railbtn" href="/" title="{{t "nav.sessions"}} (Ctrl+`)" aria-label="{{t "nav.sessions"}} (Ctrl+`)" aria-controls="rail" aria-expanded="false"><span class="rail-menu-icon">{{icon "menu"}}</span><svg class="li rail-panel-icon" aria-hidden="true"><use href="#l-panel-left"/></svg></a>{{end}}
 
 {{/* The rail's placeholder on a page the iframe shell frames: an empty,
 invisible rail that takes the rail's place in every layout, under the

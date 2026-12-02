@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="{{.Lang}}" data-mode="rig-studio" data-lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
 <head>
-<meta charset="utf-8">
+<meta name="ws-unified-titlebar" content="1"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Werkschaft</title>
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
-<body>
+<body><header class="desktop-fallback"><a href="/" aria-label="Home">{{.TitlebarLogo}}</a><button type="button" id="desktop-menu" aria-label="Application menu">☰</button><span>Werkschaft</span></header>
 <div class="rs-app" id="studioApp" data-right-layout="split" data-right-tab="inspector">
   <header class="rs-topbar">
     <div class="rs-brand">

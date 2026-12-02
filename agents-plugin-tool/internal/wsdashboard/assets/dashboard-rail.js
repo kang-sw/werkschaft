@@ -1,3 +1,8 @@
+  function railHome() {
+    if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
+    railOpen(false);
+    go("/");
+  }
   // --- session rail ------------------------------------------------------------
   // The rail (r-rail) is one render shared by every session page, in the
   // order, tree, and with the stars of the daemon's rail layout (a drag or
@@ -742,9 +747,7 @@
         var home = t.closest && t.closest(".rail-home");
         if (home) {
           e.preventDefault();
-          if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
-          railOpen(false);
-          go("/");
+          railHome();
           return;
         }
         var memo = t.closest && t.closest(".memo-count");
@@ -886,9 +889,7 @@
       var home = t.closest && t.closest(".rail-home");
       if (home) {
         e.preventDefault();
-        if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
-        railOpen(false);
-        go("/");
+        railHome();
         return;
       }
       var revealJump = t.closest && t.closest(".conv-reveal-jump");

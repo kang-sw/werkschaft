@@ -1,0 +1,4 @@
+.local-titlebar { display: none; }
+:root[data-desktop-titlebar] .local-titlebar { display: flex; align-items: center; gap: 8px; position: fixed; inset: 0 0 auto; height: 36px; padding: 0 calc(var(--desktop-caption-inset, 138px) + 8px) 0 8px; box-sizing: border-box; background: #e7e7e2; color: #5f646b; -webkit-app-region: drag; font: 13px system-ui; }
+:root[data-desktop-titlebar] .local-titlebar button { -webkit-app-region: no-drag; border: 0; background: transparent; color: inherit; height: 32px; width: 32px; cursor: pointer; }
+@media(prefers-color-scheme: dark) { :root[data-desktop-titlebar] .local-titlebar { background: #111216; color: #a2a6ad; } }

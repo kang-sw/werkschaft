@@ -63,14 +63,14 @@ test('window options: main shows with the connecting title, secondaries stay hid
   assert.equal(secondary.show, false);
   assert.equal(secondary.icon, '/i.ico');
   assert.equal(secondary.frame, undefined);
-  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).frame, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).titleBarStyle, 'hidden');
   assert.equal(policy.windowOptions({ main: true, platform: 'darwin', ownTitleStrip: true }).frame, undefined);
 });
 
 test('caps: base features, speech only when loaded, frozen', () => {
-  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1 });
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
-    shell: 'electron', apiVersion: 1, shellVersion: '0.1.0',
+    shell: 'electron', platform: 'linux', apiVersion: 1, shellVersion: '0.1.0',
     features: ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'],
   });
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
@@ -90,7 +90,7 @@ test('without a tray, close minimizes to a reachable taskbar window on every pla
 });
 
 test('initAnswer: only the pinned dashboard top frame, secondaries get the marker', () => {
-  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1 });
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' });
   const base = { isMainWindow: true, isSecondaryWindow: false, isMainFrame: true, frameUrl: `${PIN}/s/x`, pin: PIN, caps };
   assert.deepEqual(policy.initAnswer({ ...base, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } }),
     { origin: PIN, caps, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } });
@@ -334,4 +334,14 @@ test('Linux main startup publishes actual tray/speech caps and keeps a no-tray w
     assert.equal(window.calls.at(-1)[0], trayPresent ? 'hide' : 'minimize');
     app.emit('will-quit');
   }
+});
+
+test('titlebar capability is Windows-only in Phase 1 and native menu bar is hidden', () => {
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    const caps = policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 });
+    assert.equal(caps.platform, platform);
+    assert.equal(caps.features.includes('titlebar.v1'), platform === 'win32');
+  }
+  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).autoHideMenuBar, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'linux' }).autoHideMenuBar, false);
 });

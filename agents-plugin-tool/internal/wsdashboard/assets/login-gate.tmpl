@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}} data-login-gate>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{t "login.title"}} · Werkschaft</title><style>{{.CSS}}</style></head>
-<body><div class="lg-page"><main class="lg-card">
+<head><meta name="ws-unified-titlebar" content="1"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{t "login.title"}} · Werkschaft</title><style>{{.CSS}}</style></head>
+<body><header class="desktop-fallback"><a href="/" aria-label="Home">{{.TitlebarLogo}}</a><button type="button" id="desktop-menu" aria-label="Application menu">☰</button><span>Werkschaft</span></header><div class="lg-page"><main class="lg-card">
 <div class="lg-brand" aria-label="Werkschaft">{{.Logo}}</div>
 <div id="lg-form">
 <div class="lg-hd"><h1>{{t "login.title"}}</h1><p>{{t "login.subtitle"}}</p></div>
