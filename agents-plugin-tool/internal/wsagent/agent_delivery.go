@@ -111,6 +111,8 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 // mail). It is computed at each delivery, never stored.
 func (r *Runner) mailRelation(rec Record, sender string) string {
 	switch {
+	case isRemoteSender(sender):
+		return "remote"
 	case sender == "":
 		return ""
 	case rec.Parent != nil && rec.Parent.ReplyID == sender:

@@ -46,6 +46,7 @@ type Store struct {
 	turns       map[string]map[string]bool
 	signal      chan struct{}
 	lastStamp   int64
+	inputs      map[inputKey]stagedInput
 }
 
 func Open(dir string, opts Options) (*Store, error) {
@@ -97,6 +98,9 @@ func Open(dir string, opts Options) (*Store, error) {
 	if _, err = conn.ExecContext(context.Background(), schema); err == nil {
 		err = s.restore()
 	}
+	if err == nil {
+		err = s.restoreInputs()
+	}
 	if err != nil {
 		_ = s.Close()
 		return nil, err
@@ -122,6 +126,9 @@ CREATE TABLE IF NOT EXISTS outbound_outbox(
  conv_id TEXT NOT NULL, handle TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('reply','receipt','turn_status','system_notice')),
  payload_json TEXT NOT NULL, created_at TEXT NOT NULL, acked_at TEXT);
 CREATE INDEX IF NOT EXISTS outbound_pending ON outbound_outbox(client_id,seq) WHERE acked_at IS NULL;
+CREATE TABLE IF NOT EXISTS remote_inputs(
+ session_reply_id TEXT NOT NULL, input_id TEXT NOT NULL, handles_json TEXT NOT NULL, submitted INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(session_reply_id,input_id));
 PRAGMA user_version=1;
 `
 

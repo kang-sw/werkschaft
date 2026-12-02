@@ -163,3 +163,12 @@ type Error struct {
 
 func (e *Error) Error() string                    { return fmt.Sprintf("wsremote: %s: %s", e.Code, e.Detail) }
 func refusal(code ErrorCode, detail string) error { return &Error{Code: code, Detail: detail} }
+
+// DurableInputHooks retains attribution separately from the runner's legacy
+// record. Input IDs are daemon-generated; handles come from trusted mail fields.
+type DurableInputHooks interface {
+	StageInput(sessionReplyID, inputID string, handles []string) error
+	SubmittedInput(sessionReplyID, inputID string) error
+	DiscardInput(sessionReplyID, inputID string) error
+	FinishInputs(sessionReplyID string) error
+}

@@ -2,9 +2,14 @@ package wsdashboard
 
 import (
 	"context"
+	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -206,5 +211,57 @@ func TestWaitForSuccessorHonorsExplicitShortTimeout(t *testing.T) {
 	}
 	if d := <-started; d != nil {
 		d.Close()
+	}
+}
+
+type publicationFailureAgent struct {
+	stubAgentHost
+	stopped atomic.Bool
+}
+
+func (h *publicationFailureAgent) Close() { h.stopped.Store(true) }
+
+func TestPublicationFailureRunsBeforeUnlockAfterAgentsStop(t *testing.T) {
+	dir := t.TempDir()
+	agents := &publicationFailureAgent{}
+	lock := flock.New(filepath.Join(dir, lockFileName))
+	defer lock.Close()
+	calls := 0
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Port: 0, Version: "1.0.0", Log: io.Discard, Agents: agents,
+		OnMetaReady: func(*Daemon, *wsmeta.Store, *wsmeta.Snapshot) {
+			// Create the publication obstacle after startup owns its singleton;
+			// platform-independent rename-over-directory failure.
+			if err := os.Mkdir(filepath.Join(dir, endpointFileName), 0700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		BeforeUnlock: func() {
+			calls++
+			if !agents.stopped.Load() {
+				t.Error("pre-unlock cleanup preceded producer stop")
+			}
+			acquired, err := lock.TryLock()
+			if err != nil {
+				t.Error(err)
+			}
+			if acquired {
+				t.Error("singleton released before cleanup")
+				_ = lock.Unlock()
+			}
+		},
+	})
+	if d != nil || err == nil || !strings.Contains(err.Error(), "write endpoint file") {
+		t.Fatalf("daemon=%v error=%v", d, err)
+	}
+	if calls != 1 {
+		t.Fatalf("pre-unlock cleanup calls=%d", calls)
+	}
+	acquired, err := lock.TryLock()
+	if err != nil || !acquired {
+		t.Fatalf("singleton not released after cleanup: %v %v", acquired, err)
+	}
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
 	}
 }
