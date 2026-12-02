@@ -515,6 +515,9 @@
         }
       }
     },
+    "261202-feat-ws-dashboard-loaf-swap-stream-perf": {
+      "registered_at": "2026-12-02T02:38:23Z"
+    },
     "261202-feat-ws-holder-pipe-consumers-go-core-cutover": {
       "registered_at": "2026-12-02T02:25:20Z"
     },
