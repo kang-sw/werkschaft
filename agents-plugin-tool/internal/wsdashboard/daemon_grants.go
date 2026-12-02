@@ -536,7 +536,8 @@ func (d *Daemon) RevokeDaemonGrantsForSession(replyID string) int {
 		b := &d.daemonBridge
 		type stalePending struct {
 			reqID string
-			tab   *daemonBridgeTab
+			tab   *daemonBridgeStream
+			alive bool
 			ch    chan bridgeReplyOutcome
 		}
 		var stale []stalePending
@@ -544,12 +545,17 @@ func (d *Daemon) RevokeDaemonGrantsForSession(replyID string) int {
 		for id, p := range b.pending {
 			if p.kind == "confirm" && p.callerSessionID == sid {
 				delete(b.pending, id)
-				stale = append(stale, stalePending{reqID: id, tab: p.tabStream, ch: p.ch})
+				stale = append(stale, stalePending{
+					reqID: id,
+					tab:   p.tabStream,
+					alive: p.tabStream != nil && !p.tabStream.closed,
+					ch:    p.ch,
+				})
 			}
 		}
 		b.mu.Unlock()
 		for _, item := range stale {
-			if item.tab != nil && !item.tab.closed {
+			if item.alive {
 				clearData, _ := json.Marshal(map[string]string{"request_id": item.reqID})
 				item.tab.enqueue(DaemonConfirmClearEvent, clearData)
 			}
