@@ -301,6 +301,17 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await blockTerm.click();
  assert.equal(await extras.locator('.wsv-term-popover p').textContent(),'definition');
  assert.equal(await extras.locator('.wsv-term-popover circle').count(),1);
+ await blockTerm.press('Escape');
+ const selfTerm=extras.locator('.wsv-term-chip').filter({hasText:'Bound'});
+ const nextTerm=extras.locator('.wsv-term-chip').filter({hasText:'Next'});
+ assert.equal(await selfTerm.evaluate(n=>n.parentElement.textContent),'Self Bound then Next end');
+ await selfTerm.click();await mathReady(extras,'.wsv-term-popover math');
+ assert.equal(await extras.locator('.wsv-term-pop-title').textContent(),'x > 0');
+ assert.doesNotMatch(await extras.locator('.wsv-term-popover').textContent(),/Second body/);
+ await selfTerm.press('Escape');
+ await nextTerm.click();
+ assert.equal(await extras.locator('.wsv-term-pop-title').textContent(),'p > q');
+ assert.equal(await extras.locator('.wsv-term-popover p').textContent(),'Second body');
  console.log('ARTICLE_EXTRAS steps, metric, camera beats, unknown unwrap and KaTeX/SVG XSS passed');
  for(const width of [880,480,320])for(const theme of ['dark','light']){
   article=await open('orbital',width,theme);await ready(article);await mathReady(article);

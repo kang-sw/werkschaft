@@ -259,8 +259,71 @@
     return attrs;
   }
 
+  function scanTagEnd(src, start) {
+    var quote = "";
+    for (var i = start; i < src.length; i++) {
+      var ch = src.charAt(i);
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === ">") {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function stripNamedAttr(rawAttrs, targetLower) {
+    var out = "", i = 0, n = rawAttrs.length;
+    while (i < n) {
+      var wsStart = i;
+      while (i < n && /\s/.test(rawAttrs.charAt(i))) i++;
+      if (i >= n) { out += rawAttrs.slice(wsStart); break; }
+      var nameStart = i;
+      while (i < n && !/[\s=/>]/.test(rawAttrs.charAt(i))) i++;
+      if (i === nameStart) { out += rawAttrs.slice(wsStart, i + 1); i++; continue; }
+      var attrName = rawAttrs.slice(nameStart, i).toLowerCase();
+      var afterName = i;
+      while (i < n && /\s/.test(rawAttrs.charAt(i))) i++;
+      if (i < n && rawAttrs.charAt(i) === "=") {
+        i++;
+        while (i < n && /\s/.test(rawAttrs.charAt(i))) i++;
+        if (i < n && (rawAttrs.charAt(i) === '"' || rawAttrs.charAt(i) === "'")) {
+          var q = rawAttrs.charAt(i++);
+          while (i < n && rawAttrs.charAt(i) !== q) i++;
+          if (i < n) i++;
+        } else {
+          while (i < n && !/[\s/>]/.test(rawAttrs.charAt(i))) i++;
+        }
+      } else {
+        i = afterName;
+      }
+      if (attrName !== targetLower) out += rawAttrs.slice(wsStart, i);
+    }
+    return out;
+  }
+
   function expandSelfClosing(html) {
-    return html.replace(/<((?:ws|v):[a-z][a-z0-9-]*)(\b[^>]*?)\/>/gi, "<$1$2></$1>");
+    var src = String(html || ""), out = "", pos = 0;
+    var re = /<((?:ws|v):[a-z][a-z0-9-]*)(?=[\s/>])/gi;
+    var m;
+    while ((m = re.exec(src))) {
+      var tagStart = m.index;
+      if (tagStart < pos) continue;
+      var name = m[1];
+      var attrStart = tagStart + 1 + name.length;
+      var end = scanTagEnd(src, attrStart);
+      if (end < 0) break;
+      var rawAttrs = src.slice(attrStart, end);
+      var slash = rawAttrs.replace(/\s+$/, "");
+      if (slash.length && slash.charAt(slash.length - 1) === "/") {
+        out += src.slice(pos, tagStart) + "<" + name + slash.slice(0, -1) + "></" + name + ">";
+        pos = end + 1;
+      }
+      re.lastIndex = end + 1;
+    }
+    return pos === 0 ? src : out + src.slice(pos);
   }
 
   function escapeRegExp(s) {
@@ -283,12 +346,42 @@
   function extractTermBodies(raw, bodies) {
     // Keep block definitions out of the inline term until after HTML parsing:
     // a nested <p> would otherwise close its surrounding prose paragraph.
-    return String(raw || "").replace(/<v:term(\b[^>]*)>([\s\S]*?)<\/v:term>/gi, function (_, attrs, body) {
+    var src = String(raw || ""), out = "", pos = 0;
+    var openRe = /<v:term(?=[\s/>])/gi;
+    var closeRe = /<\/v:term\s*>/gi;
+    var m;
+    while ((m = openRe.exec(src))) {
+      var tagStart = m.index;
+      if (tagStart < pos) continue;
+      var attrStart = tagStart + m[0].length;
+      var end = scanTagEnd(src, attrStart);
+      if (end < 0) break;
+      var rawAttrs = src.slice(attrStart, end);
+      var trimmed = rawAttrs.replace(/\s+$/, "");
+      if (trimmed.length && trimmed.charAt(trimmed.length - 1) === "/") {
+        var cleanSelf = stripNamedAttr(trimmed.slice(0, -1), "data-wsv-term-idx");
+        out += src.slice(pos, tagStart) + "<v:term" + cleanSelf + "/>";
+        pos = end + 1;
+        openRe.lastIndex = pos;
+        continue;
+      }
+      closeRe.lastIndex = end + 1;
+      var closeMatch = closeRe.exec(src);
+      if (!closeMatch) {
+        var cleanUnclosed = stripNamedAttr(rawAttrs, "data-wsv-term-idx");
+        out += src.slice(pos, tagStart) + "<v:term" + cleanUnclosed + ">";
+        pos = end + 1;
+        openRe.lastIndex = pos;
+        continue;
+      }
       var idx = bodies.length;
-      bodies.push(body);
-      attrs = attrs.replace(/\sdata-wsv-term-idx\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-      return '<v:term' + attrs + ' data-wsv-term-idx="' + idx + '"/>';
-    });
+      bodies.push(src.slice(end + 1, closeMatch.index));
+      var cleanAttrs = stripNamedAttr(rawAttrs, "data-wsv-term-idx");
+      out += src.slice(pos, tagStart) + '<v:term' + cleanAttrs + ' data-wsv-term-idx="' + idx + '"></v:term>';
+      pos = closeMatch.index + closeMatch[0].length;
+      openRe.lastIndex = pos;
+    }
+    return pos === 0 ? src : out + src.slice(pos);
   }
 
   function preprocessDsl(rawDsl) {
@@ -1217,6 +1310,15 @@
           depthLockDisabled: el.getAttribute("depth-lock") === "false"
         };
 
+        function docTop(node) {
+          var y = 0;
+          for (var cur = node; cur; cur = cur.offsetParent) {
+            y += cur.offsetTop || 0;
+            if (cur !== node) y += cur.clientTop || 0;
+          }
+          return y;
+        }
+
         function updateSticky(vpTop) {
           if (bar.hidden || !art.isConnected) return;
           if (vpTop === null || vpTop === undefined || rootEl.hasAttribute("data-wb-max")) {
@@ -1228,10 +1330,11 @@
           var barRect = bar.getBoundingClientRect();
           var artRect = art.getBoundingClientRect();
           if (!barRect.height && !artRect.height) return;
-          var scrollY = global.scrollY || (doc.documentElement && doc.documentElement.scrollTop) || 0;
-          var curDy = artCtx.stuckDy || 0;
-          var barNaturalTop = barRect.top + scrollY - curDy;
-          var artBottom = artRect.bottom + scrollY;
+          // Use layout offsets instead of getBoundingClientRect() + window.scrollY
+          // so a transient inner scrollTop (e.g. from opening/closing an inline
+          // card before the host resizes the iframe) never skews barNaturalTop.
+          var barNaturalTop = docTop(bar);
+          var artBottom = docTop(art) + (artRect.height || art.offsetHeight || 0);
           var barH = bar.offsetHeight || barRect.height || 0;
           var maxTop = Math.max(barNaturalTop, artBottom - barH);
           var targetTop = Math.max(barNaturalTop, Math.min(vpTop, maxTop));

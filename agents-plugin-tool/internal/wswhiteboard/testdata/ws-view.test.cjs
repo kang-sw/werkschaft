@@ -185,4 +185,9 @@ test('term block bodies stay outside the HTML parser until compiled as definitio
   assert.match(p.html,/<p>before <v:term label="term" data-wsv-term-idx="0"><\/v:term> after<\/p>/);
   assert.doesNotMatch(p.html,/<svg|definition/);
   assert.match(p.mmdBlocks[0].nodes[0].detailHtml,/<v:term label="nested">detail<\/v:term>/);
+
+  // Self-closing terms and quoted '>' attributes must not swallow following terms or text.
+  const sc=h.ctx.helpers.preprocessDsl('<p>Self <v:term label="a" title="x > 0" formula="x^2" data-wsv-term-idx="0"/> text <v:term label="b" title="p > q"><p>def</p></v:term> end</p>');
+  assert.deepEqual(Array.from(sc.termBodies),['<p>def</p>']);
+  assert.equal(sc.html,'<p>Self <v:term label="a" title="x > 0" formula="x^2"></v:term> text <v:term label="b" title="p > q" data-wsv-term-idx="0"></v:term> end</p>');
 });

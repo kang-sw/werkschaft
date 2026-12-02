@@ -681,7 +681,7 @@
           }
           if (entry.scroll && entry.top > clipTop) clipTop = entry.top;
         }
-        top = Math.max(0, Math.round(clipTop - fr.top));
+        top = Math.min(Math.ceil(fr.height), Math.max(0, Math.round(clipTop - fr.top)));
       }
       if (f.wbLastVpTop !== top) {
         f.wbLastVpTop = top;

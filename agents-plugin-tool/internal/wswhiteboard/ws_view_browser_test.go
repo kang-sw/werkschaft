@@ -107,6 +107,8 @@ $\href{javascript:alert(1)}{bad}\htmlData{x=1}{y}$
 
 <p>before <v:term label="Block definition"><p>definition</p><svg viewBox="0 0 10 10"><circle r="2"/></svg></v:term> after</p>
 
+<p>Self <v:term label="Bound" title="x > 0" formula="x > 0"/> then <v:term label="Next" title="p > q"><p>Second body</p></v:term> end</p>
+
 <v:mermaid height="320">
 flowchart LR
  A-->B

@@ -631,7 +631,7 @@
         if (!frame.isConnected) { replyFrames.delete(frame); continue; }
         if (typeof frame.getBoundingClientRect !== "function") continue;
         const fr = frame.getBoundingClientRect();
-        const top = Math.max(0, Math.round(tr.top - fr.top));
+        const top = Math.min(Math.ceil(fr.height), Math.max(0, Math.round(tr.top + (S.threadEl.clientTop || 0) - fr.top)));
         if (replyVpLast.get(frame) === top) continue;
         replyVpLast.set(frame, top);
         frame.contentWindow?.postMessage({ wbDoc: "viewport", docKey: frame.getAttribute("data-doc-key"), top }, "*");

@@ -2218,6 +2218,11 @@
 :root[data-wb-max] :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])) {
   display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; max-height: none;
 }
+/* Height-sized article frames scroll in the host, not .doc-body; avoid
+   overflow-x:auto promoting .doc-body into a transient vertical scrollport. */
+:root:not([data-wb-max]) .doc-body:has(.wsv-art-root) {
+  overflow: clip;
+}
 :root[data-wb-max] .doc-body:has(.wsv-art-root) {
   overflow-y: auto;
   /* Let the native sticky bar meet the scrollport's visible top edge. */
