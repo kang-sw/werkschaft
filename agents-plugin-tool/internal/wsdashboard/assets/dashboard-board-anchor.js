@@ -33,12 +33,21 @@
     if (!(typeof freeActive !== "undefined" && freeActive)) {
       var lo = 0, hi = list.length;
       while (lo < hi) {
-        var mid = (lo + hi) >>> 1, mr = probe.rect(list[mid]);
-        if (mr.bottom <= line) lo = mid + 1; else hi = mid;
+        var mid = (lo + hi) >>> 1, pivot = mid;
+        // Hidden and maximized cards do not participate in document flow.
+        // Find a valid neighbor before using its rectangle to steer the search.
+        while (pivot < hi && (!boardReadingEligible(list[pivot], col, null, probe) || !(probe.rect(list[pivot]).height > 0))) pivot++;
+        if (pivot === hi) {
+          pivot = mid - 1;
+          while (pivot >= lo && (!boardReadingEligible(list[pivot], col, null, probe) || !(probe.rect(list[pivot]).height > 0))) pivot--;
+        }
+        if (pivot < lo) break;
+        var mr = probe.rect(list[pivot]);
+        if (mr.bottom <= line) lo = pivot + 1; else hi = pivot;
       }
       first = Math.max(0, lo - 1);
     }
-    var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : Math.min(list.length - 1, first + 16);
+    var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : list.length - 1;
     var pick = null, distance = Infinity;
     for (var i = first; i <= last; i++) {
       var card = list[i];
@@ -50,6 +59,7 @@
       var bottom = r.top + r.height;
       var dist = bottom > line ? Math.max(0, r.top - line) : line - bottom;
       if (dist < distance) { pick = item; distance = dist; }
+      if (!(typeof freeActive !== "undefined" && freeActive) && candidates.length >= 17) break;
     }
     if (preferred) {
       for (var c = 0; c < candidates.length; c++) if (candidates[c].node.contains(preferred)) { pick = candidates[c]; break; }
@@ -63,12 +73,9 @@
     if (!node && card.querySelectorAll) {
       var nodes = card.querySelectorAll("[id], [data-entry], [data-key], [data-doc-key], p, pre, img, iframe");
       var best = Infinity;
-      var low = 0, high = nodes.length;
-      while (low < high) {
-        var middle = (low + high) >>> 1, rect = probe.rect(nodes[middle]);
-        if (rect.bottom <= line) low = middle + 1; else high = middle;
-      }
-      for (var j = low; j < nodes.length; j++) {
+      // Descendants may nest, so their bottoms are not ordered. Stop at
+      // the first eligible hit at/below the line without skipping ancestors.
+      for (var j = 0; j < nodes.length; j++) {
         var n = nodes[j];
         if (!boardReadingEligible(n, col, card, probe)) continue;
         var nr = probe.rect(n);

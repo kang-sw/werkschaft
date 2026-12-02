@@ -286,15 +286,21 @@
   }
   function applyRegions(updates) {
     var applies = [];
-    try {
-      updates.forEach(function (ev) {
+    function report(error) {
+      if (typeof console !== "undefined" && console.error) console.error("Dashboard region apply failed", error);
+    }
+    updates.forEach(function (ev) {
+      try {
         var apply = prepareSwap(ev.name, ev.hash, ev.html);
         if (apply) applies.push(apply);
-      });
-      applies.forEach(function (apply) { apply(); });
-    } finally {
-      applies.forEach(function (apply) { apply.dispose(); });
-    }
+      } catch (error) { report(error); }
+    });
+    // Keep the isolation that separate stream messages had: a broken region
+    // cannot discard its neighbors or the event that forced this flush.
+    applies.forEach(function (apply) {
+      try { apply(); } catch (error) { report(error); }
+      finally { try { apply.dispose(); } catch (error) { report(error); } }
+    });
   }
 
   // --- board morph: unchanged topics keep their nodes -------------------------

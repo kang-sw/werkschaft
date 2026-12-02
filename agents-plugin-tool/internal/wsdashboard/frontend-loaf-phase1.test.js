@@ -106,8 +106,8 @@ test("hide/show and reconnect never apply an older pending update after a newer 
   c.tlCount=c.tlShown=()=>{}; c.tlHeld={};
   vm.runInContext(fn("dashboard-session-swap.js","showRegions"),c);
   c.queueRegionApply({name:"sessions",hash:"old",html:"old"});
-  w.setHidden(true);
   c.hiddenRegions.sessions={hash:"new",html:"new"};
+  w.setHidden(true);
   w.setHidden(false); c.showRegions(); w.frame();
   assert.deepEqual(w.applied,[["sessions","new"]]);
   c.queueRegionApply({name:"sessions",hash:"reconnect",html:"reconnect"});
@@ -222,4 +222,46 @@ test("real stream handlers patch every baseline and observe every ask while only
   c.connect();
   assert.match(paths.at(-1),/r4/);
   w.frame();assert.equal(merges.length,3,"old queued callbacks cannot repeat an apply");
+});
+
+test("a failed region prepare/apply does not discard later regions or the event forcing a flush",()=>{
+  const w=queueWorld(),c=w.c,log=[],errors=[];
+  c.console={error(...args){errors.push(args);}};
+  let socket;
+  c.location={protocol:"http:",host:"localhost"};
+  c.WebSocket=function(){socket=this;};
+  c.prepareSwap=(name)=>{
+    if(name==="bad-prepare")throw Error("prepare");
+    const apply=()=>{log.push(name);if(name==="bad-apply")throw Error("apply");};
+    apply.dispose=()=>log.push("dispose:"+name);
+    return apply;
+  };
+  vm.runInContext(fn("dashboard-stream.js","openStream"),c);
+  c.openStream("/events",{events:{tracker(){log.push("tracker");}}});
+  for(const name of ["bad-prepare","bad-apply","good"])c.queueRegionApply({name,hash:"h",html:"x"});
+  assert.doesNotThrow(()=>socket.onmessage({data:JSON.stringify({event:"tracker",data:{}})}));
+  assert.deepEqual(log,["bad-apply","dispose:bad-apply","good","dispose:good","tracker"]);
+  assert.equal(errors.length,2);
+  w.frame();assert.equal(log.at(-1),"tracker");
+});
+
+test("reading capture ignores zero-box/maximized search pivots and preserves nested node selection",()=>{
+  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,left:0,right:500,width:500})};
+  const shared={parentElement:col,hasAttribute:()=>false,tagName:"DIV"};
+  const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",
+    hasAttribute:k=>k==="data-max"&&i===40,getAttribute:()=>null,getClientRects:()=>i>=50?[ ]:[1],contains:n=>n===inner||n===leaf,
+    querySelectorAll:()=>[],getBoundingClientRect:()=>i>=50?{top:0,bottom:0,height:0}:
+      i===40?{top:0,bottom:800,height:800}:{top:(i-45)*100,bottom:(i-44)*100,height:100}}));
+  const inner={parentElement:cards[45],tagName:"DIV",hasAttribute:()=>false,getAttribute:k=>k==="id"?"outer":null,
+    getClientRects:()=>[1],getBoundingClientRect:()=>({top:0,bottom:100,height:100})};
+  const leaf={...inner,parentElement:inner,getAttribute:()=>null,getBoundingClientRect:()=>({top:10,bottom:30,height:20})};
+  cards[45].querySelectorAll=()=>[inner,leaf];
+  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,freeActive:false,
+    anchorId:n=>String(cards.indexOf(n)),freePos:new Map(),doc:{},
+    getComputedStyle:()=>({display:"block",visibility:"visible",position:"static"})};
+  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","boardReadingCapture"])
+    if(source("dashboard-board-anchor.js").includes("function "+n+"("))vm.runInContext(fn("dashboard-board-anchor.js",n),c);
+  const saved=c.boardReadingCapture(col,4500);
+  assert.equal(saved.primary.key,"45");
+  assert.equal(saved.primary.inner,inner);
 });
