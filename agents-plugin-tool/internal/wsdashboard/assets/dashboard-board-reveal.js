@@ -6,9 +6,8 @@
   }
   function boardRevealNow() {
     var col = $("bcol");
-    if (boardRevealHidden() || !col || !window.WsBoardAnchor) return;
-    if (typeof BoardViewport !== "undefined" && BoardViewport.invalidate) BoardViewport.invalidate(41, true);
-    else window.WsBoardAnchor.settle();
+    if (boardRevealHidden() || !col) return; // invalidate() itself ignores a detached controller
+    BoardViewport.invalidate(VP_DIRTY.order | VP_DIRTY.viewport | VP_DIRTY.geometry, true);
     boardRevealWake();
   }
   function boardRevealWake() {
@@ -17,7 +16,7 @@
   }
   function boardRevealSchedule(freeOnly) {
     if (typeof requestAnimationFrame !== "function") return;
-    if (freeOnly && (!window.WsBoardViewport || !window.WsBoardViewport.free())) return;
+    if (freeOnly && !BoardViewport.free()) return;
     if (boardRevealRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(boardRevealRaf);
     boardRevealRaf = requestAnimationFrame(function () {
       boardRevealRaf = 0;

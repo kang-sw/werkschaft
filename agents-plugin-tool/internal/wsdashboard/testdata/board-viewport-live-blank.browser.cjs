@@ -4,8 +4,10 @@
 // 1. Live-dump 37-topic geometry (prefix[23]=53727, prefix[27]=55789, prefix[31]=57950,
 //    scrollTop=55721.2, 58px top inset, stale selection [23]): zero blank viewport pixels
 //    across settle, board update, rapid ResizeObserver bursts, and wheel scroll; zero RO loop errors.
-// 2. Desktop 1440x900 1,000-card A -> B -> A session swap readiness: visible band mounted &
-//    covered immediately without mounting all 1,000 bodies, and zero leaked slot hosts.
+// 2. Desktop 1440x900 1,000-card A -> B -> A session swap across real URL changes: visible
+//    band mounted & covered without mounting all 1,000 bodies, B never inherits A's place,
+//    the swap back restores A's reading card within 0.5px on its own, and no card is
+//    ever re-parented out of the board.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -105,16 +107,33 @@ function bootstrap() {
     function math() {}
     var cleanups = [];
     function sessionScoped(f) { cleanups.push(f); }
+    // The shell's named memory, as shell.js keeps it for the session pages.
+    var memos = {};
+    window.WsShell = { memo: function (name) {
+      var m = memos[name] || (memos[name] = new Map());
+      return { get: function (k) { return m.get(k); }, set: function (k, v) { m.set(k, v); }, delete: function (k) { m.delete(k); },
+        table: function (k) { if (!m.has(k)) m.set(k, new Map()); return m.get(k); } };
+    } };
+    ${['shellMemo', 'boardHeightCache', 'boardOffsetSave', 'boardOffsetTake'].map(n => shipped(WSD, 'dashboard-session-view.js', n)).join('\n')}
     ${shipped(WSD, 'dashboard-lifecycle.js', 'bootSession')}
     bootSession();
     window.__vpTest = {
-      swap(html) {
+      // The in-place swap's order (dashboard-session-swap.js): save the leaving
+      // view, reset, then boot the next session once its URL is final.
+      swap(path, html) {
+        boardOffsetSave();
         BoardViewport.reset();
         resets.forEach(function (f) { f(); });
+        cleanups.splice(0).forEach(function (f) { f(); });
+        history.replaceState(null, '', path);
         var bd = region('board');
         bd.innerHTML = '<div class="board-toolbar"><div class="board-toolbar-face">Toolbar</div></div>' + html;
         bootSession();
-        BoardViewport.flush();
+      },
+      reading() {
+        var col = $('bcol'), snap = BoardViewport.snapshot(), card = snap && anchorNode(snap.key);
+        return { path: location.pathname, key: snap && snap.key, id: card ? card.id : null, idx: anchorCards(true).indexOf(card), scrollTop: col.scrollTop,
+          offset: card ? card.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop : NaN };
       },
       blankOracle() {
         var col = $('bcol'), m = BoardViewport.model();
@@ -154,6 +173,7 @@ function bootstrap() {
           anchorIdx: BoardViewport.windowInfo().anchorIdx,
           mountedCount: BoardViewport.mountedSet().size,
           slotHosts: doc.querySelectorAll('[data-wb-slot-host]').length,
+          reparented: nodes.filter(function (n) { return n.parentNode !== region('board'); }).length,
           missing: missing,
           maxUncoveredGap: Math.round(maxUncoveredGap)
         };
@@ -162,10 +182,16 @@ function bootstrap() {
   })();`;
 }
 
+// Awaits `count` real animation frames inside the page.
 const frames = (page, n = 4) => page.evaluate(count => new Promise(res => {
-  let i = 0;
-  (function tick() { if (++i >= count) res(); else requestAnimationFrame(tick); })();
+  let left = count;
+  const tick = () => { if (--left <= 0) res(); else requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
 }), n);
+
+// The fixture is served from a real origin so a session swap can change
+// location.pathname the way the dashboard's in-place swap does.
+const ORIGIN = 'http://board.test';
 
 async function openBoard(heights, viewport, prefix = 'topic') {
   const browser = await chromium.launch({ headless: true });
@@ -176,7 +202,8 @@ async function openBoard(heights, viewport, prefix = 'topic') {
     page.on('console', msg => {
       if (msg.type() === 'error' || /ResizeObserver loop/i.test(msg.text())) errors.push('console: ' + msg.text());
     });
-    await page.setContent(fixtureHtml(heights, prefix), { waitUntil: 'load' });
+    await page.route(ORIGIN + '/**', route => route.fulfill({ contentType: 'text/html', body: fixtureHtml(heights, prefix) }));
+    await page.goto(ORIGIN + '/s/' + prefix + '/', { waitUntil: 'load' });
     await page.addScriptTag({ content: bootstrap() });
     await frames(page, 6);
     assert.deepEqual(errors, [], 'bootstrap errors');
@@ -215,6 +242,8 @@ test('live-dump 37-topic geometry stays blank-free across stale selection settle
     assert.equal(setup.oracle.anchorIdx, 27);
     assert.deepEqual(setup.oracle.missing, []);
     assert.ok(setup.oracle.maxUncoveredGap <= 18, 'no missing slot gap after initial scroll: ' + setup.oracle.maxUncoveredGap);
+    assert.equal(setup.oracle.slotHosts, 0, 'cards are positioned in place, never wrapped');
+    assert.equal(setup.oracle.reparented, 0, 'every card stays a child of the board');
 
     // 1. Settle with stale selection [23] + board update transaction.
     await page.evaluate(() => {
@@ -247,8 +276,14 @@ test('live-dump 37-topic geometry stays blank-free across stale selection settle
       assert.deepEqual(o.missing, [], 'frame ' + f + ' during RO burst has zero missing visible cards');
       assert.ok(o.maxUncoveredGap <= 18, 'frame ' + f + ' during RO burst gap <= 16px: ' + o.maxUncoveredGap);
     }
+    // The resize reports have been delivered and flushed: one more RO
+    // delivery (after layout) plus the controller frame it schedules.
+    await page.evaluate(() => new Promise(res => {
+      const ro = new ResizeObserver(() => { ro.disconnect(); requestAnimationFrame(() => requestAnimationFrame(res)); });
+      ro.observe(document.getElementById('topic-27'));
+    }));
     const after27Top = await page.evaluate(() => document.getElementById('topic-27').getBoundingClientRect().top);
-    assert.ok(Math.abs(after27Top - before27Top) <= 4, 'above-viewport RO resize compensated cleanly during wheel gesture: ' + before27Top + ' -> ' + after27Top);
+    assert.ok(Math.abs(after27Top - before27Top) <= 0.5, 'above-viewport RO resize compensated exactly during wheel gesture: ' + before27Top + ' -> ' + after27Top);
 
     assert.deepEqual(errors, [], 'zero ResizeObserver loop or uncaught errors');
   } finally {
@@ -256,7 +291,7 @@ test('live-dump 37-topic geometry stays blank-free across stale selection settle
   }
 });
 
-test('desktop 1440x900 1,000-card A -> B -> A session swap reaches READY with covered visible band and zero leaked slot hosts', async () => {
+test('desktop 1440x900 1,000-card A -> B -> A session swap covers the visible band, never re-parents, and restores A automatically', async () => {
   const heightsA = Array.from({ length: 1000 }, (_, i) => 240 + (i % 5) * 40);
   const heightsB = Array.from({ length: 1000 }, (_, i) => 280 + (i % 4) * 50);
   const { browser, page, errors } = await openBoard(heightsA, { width: 1440, height: 900 }, 'sessA');
@@ -268,35 +303,51 @@ test('desktop 1440x900 1,000-card A -> B -> A session swap reaches READY with co
     assert.ok(a1.maxUncoveredGap <= 18, 'session A initial gap <= 16px: ' + a1.maxUncoveredGap);
     assert.ok(a1.mountedCount < 50, '1000-card board only mounts band, not all 1000 bodies: ' + a1.mountedCount);
 
-    // Swap A -> B (1,000 cards).
-    const htmlB = topicsMarkup(heightsB, 'sessB');
-    await page.evaluate(html => window.__vpTest.swap(html), htmlB);
+    // The reader scrolls A mid-board, between card edges, and goes idle.
+    await page.evaluate(() => {
+      var col = document.getElementById('bcol');
+      col.scrollTop = Math.round((col.scrollHeight - col.clientHeight) * 0.45) + 0.5;
+      col.dispatchEvent(new Event('scroll'));
+    });
+    await frames(page, 4);
+    await page.waitForFunction(() => window.WsBoardScroll.state() === 'READING' && !window.WsBoardViewport.scrolling());
+    const readA = await page.evaluate(() => window.__vpTest.reading());
+    assert.equal(readA.path, '/s/sessA/');
+    assert.ok(/^sessA-\d+$/.test(readA.id) && readA.idx > 300, 'A reads mid-board: ' + readA.id);
+
+    // Swap A -> B (1,000 cards) under B's own URL.
+    await page.evaluate(html => window.__vpTest.swap('/s/sessB/', html), topicsMarkup(heightsB, 'sessB'));
     await frames(page, 4);
     const b1 = await page.evaluate(() => window.__vpTest.blankOracle());
+    const readB = await page.evaluate(() => window.__vpTest.reading());
     assert.equal(b1.ready, true);
     assert.equal(b1.free, true);
     assert.ok(b1.gen > a1.gen, 'generation advanced on A -> B swap');
+    assert.equal(readB.path, '/s/sessB/');
+    assert.equal(readB.id, 'sessB-0', 'B starts at its own first card, never at A\'s place');
     assert.deepEqual(b1.missing, []);
     assert.ok(b1.maxUncoveredGap <= 18, 'session B gap <= 16px: ' + b1.maxUncoveredGap);
     assert.ok(b1.mountedCount < 50);
-    assert.equal(b1.slotHosts, b1.mountedCount, 'zero leaked slot hosts from session A');
+    assert.equal(b1.slotHosts, 0, 'cards are positioned in place, never wrapped');
+    assert.equal(b1.reparented, 0, 'every B card stays a child of the board');
 
-    // Swap B -> A (1,000 cards) and jump mid-board to card 450.
-    const htmlA = topicsMarkup(heightsA, 'sessA');
-    await page.evaluate(html => {
-      window.__vpTest.swap(html);
-      window.WsBoardAnchor.select(document.getElementById('sessA-450'));
-    }, htmlA);
+    // Swap B -> A: A's reading card returns to its offset with no select call.
+    await page.evaluate(html => window.__vpTest.swap('/s/sessA/', html), topicsMarkup(heightsA, 'sessA'));
     await frames(page, 4);
     const a2 = await page.evaluate(() => window.__vpTest.blankOracle());
+    const readA2 = await page.evaluate(() => window.__vpTest.reading());
     assert.equal(a2.ready, true);
     assert.equal(a2.free, true);
     assert.ok(a2.gen > b1.gen, 'generation advanced on B -> A swap');
-    assert.equal(a2.anchorIdx, 450);
+    assert.equal(readA2.path, '/s/sessA/');
+    assert.equal(readA2.key, readA.key, 'A restores its reading card automatically');
+    assert.ok(Math.abs(readA2.offset - readA.offset) <= 0.5, 'A restores its offset within 0.5px: ' + readA.offset + ' -> ' + readA2.offset);
+    assert.equal(a2.anchorIdx, readA.idx);
     assert.deepEqual(a2.missing, []);
     assert.ok(a2.maxUncoveredGap <= 18, 'session A return mid-board gap <= 16px: ' + a2.maxUncoveredGap);
     assert.ok(a2.mountedCount < 50);
-    assert.equal(a2.slotHosts, a2.mountedCount, 'zero leaked slot hosts from session B');
+    assert.equal(a2.slotHosts, 0, 'cards are positioned in place, never wrapped');
+    assert.equal(a2.reparented, 0, 'every A card stays a child of the board');
 
     assert.deepEqual(errors, [], 'zero ResizeObserver loop or uncaught errors across 1000-card swaps');
   } finally {

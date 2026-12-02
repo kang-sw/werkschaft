@@ -231,14 +231,12 @@ test('Part 1 & 2: Designated-Y free-canvas variable heights + native #bcol wheel
         const col = document.getElementById('bcol');
         const t0 = document.getElementById('topic-0');
         const t1 = document.getElementById('topic-1');
-        const h0 = t0.parentElement && t0.parentElement.hasAttribute('data-wb-slot-host') ? t0.parentElement : t0;
-        const h1 = t1.parentElement && t1.parentElement.hasAttribute('data-wb-slot-host') ? t1.parentElement : t1;
         return {
           freeAttr: col.hasAttribute('data-board-free'),
           hasWheelObj: !!window.WsBoardAnchor.wheel,
-          t0Pos: getComputedStyle(h0).position,
-          t0Top: parseFloat(h0.style.top || '0'),
-          t1Top: parseFloat(h1.style.top || '0'),
+          t0Pos: getComputedStyle(t0).position,
+          t0Top: parseFloat(t0.style.top || '0'),
+          t1Top: parseFloat(t1.style.top || '0'),
           t0H: Math.round(t0.getBoundingClientRect().height),
           t1H: Math.round(t1.getBoundingClientRect().height),
           t0OverflowY: getComputedStyle(t0).overflowY,

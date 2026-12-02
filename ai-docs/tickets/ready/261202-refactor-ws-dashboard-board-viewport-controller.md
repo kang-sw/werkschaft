@@ -322,6 +322,22 @@ Findings (develop `14ddb7712`):
     - **Compatibility tier T0 unchanged:** client-side assets and tests only;
       legacy scalar `boardOffsetTake` decoding kept as fallback alongside
       complete controller snapshots.
+17. **In-place positioning supersedes slot hosts (review of `c2c4646a9`).**
+    Decision 16's reserved slot hosts re-parented live cards: a wrapped card
+    lost its iframes' documents, focus and inner scroll, and the board
+    MutationObserver saw every wrap as a board mutation. A mounted card is now
+    positioned in place inside the board region (`style.top` at
+    `boardOriginY + topPadding + prefix[i]` under the free-mode
+    `position:absolute` card rule); an off-band card is hidden, or parked
+    `inert` when it holds live state. `BoardViewportDOM` (free-canvas) is the
+    only writer of those tops and markers, `reset()` releases every card it
+    placed, and APPLY drops its own mutation records (`takeRecords()`) before
+    it clears `applying`. Order traversal no longer knows any host. The
+    controller binds `ANCHOR_STORE` and the shell height table on each
+    `bind()` after `reset()` (the session URL is final by then), so
+    A -> B -> A restores each session from its own stores.
+    Rejected: keeping slot hosts with frame re-mounting — every wrap would
+    still reload frames and drop focus.
 
 ## Constraints
 
@@ -395,77 +411,115 @@ Findings (develop `14ddb7712`):
 
 ## Phases
 
-> Superseded under `(2052)=a` (Decision 16): replaced the three-phase Option A
-> wrapper migration with a two-phase Option B cutover.
+### Phase 1: BoardViewport lifecycle, atomic reset/mount and coordinate snapshots
 
-### Phase 1: Atomic Option B owner replacement (prefix-sum virtual list, reserved slot hosts, async RO, retirement)
+Introduce `BoardViewport` with the lifecycle state machine (Decision 2), the
+session cache adapter, the DOM adapter's reset/teardown and scroll funnel,
+and the `WsBoardScroll` / `WsBoardAnchor` / `WsBoardVirtual` façades
+delegating lifecycle and reset to it (Decision 7). Implement atomic
+`reset()` behind the session hold (Decision 3) and the mounting order
+(Decision 4). Replace `anchorBoot*` and `seedReading()` with
+transaction-local snapshots and the single scrollport origin (Decision 6).
+The two window planners and the geometry writes outside boot may remain as
+they are, called through `BoardViewport`, until Phase 2.
 
-Replace the five core board fragments in place with the single-owner
-`BoardViewport` prefix-sum variable-height virtual list, reserved slot hosts,
-generation-bound async RO + shared rAF `MEASURE -> COMPUTE -> APPLY -> PUBLISH`
-pipeline, atomic `reset()` right after `resetBoardCards()`, and stateless
-`WsBoardScroll` / `WsBoardAnchor` / `WsBoardVirtual` façades (Decision 16).
-Retire Designated-Y, the 100k runway/recentering, dual planners, synchronous
-RO writes, `anchorBoot*`/`anchorPhased`, and CSS-as-state reads in one cutover.
-Update `dashboard-board-reveal.js`, `dashboard-frames.js`,
-`dashboard-board-stub.js`, `dashboard-board-dial.js`,
-`dashboard-session-view.js`, `dashboard-session-reset.js`, and
-`dashboard-board.css` to consume `BoardViewport` geometry and slot-host CSS.
+Verification (new tests fail on the develop base):
 
-Verification:
-
-- Byte budget: 5 core JS files combined `<= 86,000 B` (down from 164,161 B);
-  each non-exempt touched/new file `< 40,960 B`; pre-existing oversized files
-  (`dashboard-board.css`, `dashboard-frames.js`, oversized tests) `<= 0 B` net
-  growth; LF-only; zero `:has(` CSS additions.
-- New unit suite `T/board-viewport-model.test.cjs` (`<= 16,000 B`): prefix
-  sums, binary-search visible range, selection independence (`[23]` selected
-  while `[27..31]` visible), above-reference vs below-reference RO
-  compensation, gesture prefix compensation, generation/intent staleness,
-  nonzero board origin, bind-before-history.
-- New live Chromium regression `T/board-viewport-live-blank.browser.cjs`
-  (`<= 20,000 B`) + Go wrapper `P/board_viewport_live_blank_browser_test.go`
-  (`<= 4,000 B`): live-dump reproduction (37 topics, `prefix[23]=53727`,
-  `prefix[27]=55789`, `prefix[31]=57950`, `scrollTop=55721.2`, 58px top inset,
-  stale selection `[23]`, `WsBoardAnchor.settle()` + board update + rapid RO
-  bursts) with 0 missing virtual-slot pixels in usable viewport on every
-  sampled rAF and 0 ResizeObserver loop errors, plus desktop 1440x900
-  1,000-card A -> B -> A mount readiness.
-- Full Node suites (`internal/wsdashboard/*.test.js` and
-  `internal/wsdashboard/testdata/*.test.cjs`), targeted live Chromium browser
-  tests (`TestBoardViewportLiveBlankBrowser`, `TestBoardSnapDeckFeelBrowser`,
+- Node: after an A(free, scrolled) -> reset, `#bcol` has no
+  `data-board-free`, the runway height and card tops are cleared, the board
+  region holds no session content (the cards unmount ran first, saved
+  cards are intact, and the persistent cards toolbar stays attached),
+  scroll is 0, no timer/rAF/observer of generation A fires, and a stale handle is a
+  no-op; repeated reset is idempotent; `MOUNTING` binds `ANCHOR_STORE` and
+  the height cache before the first `kit.keep()`.
+- Extend `T/board-scroll-update-harness.cjs` with a configurable nonzero
+  `#bcol` rect top (scrollport origin) and nonzero board origin; boot
+  restore lands the persisted reading reference within 0.5px at both
+  origins, each reference projected by its own delta.
+- Chromium: `TestSessionSwapBrowser` gains an A -> B -> A warm swap with 1,
+  280 and 1,000 topics where A is in free mode and scrolled: the board is
+  never blank after mount, B starts from its own stored anchor, returning to
+  A restores A's anchor within 0.5px, and the shell/gallery layout does not
+  shift during the fetch gap; during the gap the board region holds no
+  session content (Decision 14), no frame paints the stale board reflowed in flow mode, and
+  the gap's frame cost at 1,000 topics is recorded in the Phase 1 Result
+  for information only (no wall-clock assertion; the gating check is that
+  the region holds no stale node from the reset until the region write). The first boot pass
+  after the swap captures a reading reference and the history `kit.keep()`
+  captures its anchor (no eligibility probe rejects the new board). Hidden
+  cold boot and hidden warm boot reveal correctly. A superseded swap ends
+  with the newest session's board mounted, and a failed fetch navigates
+  (Node or Chromium).
+- Before any Phase 1 change, record the develop-base per-action counts
+  (DOM writes, forced layouts, frames) for one board update, one RO batch
+  and one scroll tick in the Phase 1 Result; Phase 3 compares against
+  them.
+- Existing suites pass with no new failures against the develop base:
+  `env -u WS_PLAYWRIGHT_MODULE node --test internal/wsdashboard/*.test.js`,
+  `env -u WS_PLAYWRIGHT_MODULE node --test internal/wsdashboard/testdata/*.test.cjs`,
+  `npm run --prefix agents-plugin-tool/frontend verify`,
+  `GOOS=windows go vet ./...`, and on w5090
+  `go test ./internal/wsdashboard -run 'TestBoard|TestSessionSwap|TestSwapLayoutPhase|TestAssembleDashboardScripts|TestGeneratedAsset' -count=1`
+  (`TestSwapLayoutPhaseContracts`, which runs
+  `T/session-swap-layout.test.cjs`, is not matched by the former
+  `TestSessionSwap` prefix: `P/swap_layout_phase_test.go#L8`)
+  plus `WS_PLAYWRIGHT_MODULE=<module>` runs of
   `TestBoardScrollStabilityBrowser`, `TestBoardScrollUpdateBoundaryBrowser`,
-  `TestSwapLayoutPhaseContracts`), and `GOOS=windows go vet ./internal/wsdashboard/...`
-  pass cleanly.
+  `TestBoardRevealBrowser`, `TestSessionSwapBrowser`,
+  `TestSwapForcedLayoutsBrowser` (`T/swap-layouts.browser.cjs`, `MAX_FORCED`;
+  `P/warm_switch_reads_browser_test.go#L71`) and
+  `TestBoardSnapDeckFeelBrowser`, none skipped. New Node suites are
+  registered in a Go wrapper so CI runs them.
 
-#### Result
+### Phase 2: unified geometry pipeline and observer migration
 
-Implemented Option B (`(2052)=a`) single-owner `BoardViewport` prefix-sum virtual list across the existing classic script fragments without touching `pages.go` or `dashboard-session-swap.js`, retiring Designated-Y, the 50k/100k runway, deferred rebasing, idle recentering, dual planners, synchronous ResizeObserver writes, and CSS-as-state reads.
+Depends on Phase 1. Implement the geometry model with one window planner
+(retire the second), and route boot, updates, card RO, viewport resize,
+toolbar inset mutation, restore, reveal and Overview resume through
+`PREPARE -> MEASURE -> COMPUTE -> APPLY -> PUBLISH` (Decision 5). The DOM
+adapter becomes the only writer of free-mode attribute, off-window markers,
+owned `inert`, card tops, runway height and native scroll; remove reads of
+those outputs as state. The body store consumes window actions. `SUSPENDED`
+(hidden, Overview) suspends and resumes through the pipeline.
 
-Core 5 byte-budget outcome (before -> after, `-82,647 B`, `-50.3%`, cap `<= 86,000 B`):
+Verification (new tests fail on the develop base):
 
-| File | Before | After | Delta | Cap |
-|---|---:|---:|---:|---:|
-| `dashboard-board-virtual.js` | 37,616 B | 23,376 B | -14,240 B | 24,000 B |
-| `dashboard-board-gesture.js` | 33,547 B | 21,885 B | -11,662 B | 24,000 B |
-| `dashboard-board-free-canvas.js` | 31,385 B | 7,782 B | -23,603 B | 8,000 B |
-| `dashboard-board-scroll.js` | 22,485 B | 9,747 B | -12,738 B | 10,000 B |
-| `dashboard-board-anchor.js` | 39,128 B | 18,724 B | -20,404 B | 20,000 B |
-| **Core 5 Total** | **164,161 B** | **81,514 B** | **-82,647 B** | **86,000 B** |
+- Node counting tests with a fake layout engine (read after write = one
+  forced layout): one RO delivery with anchor and card entries applies once
+  before the callback returns, forces no layout after a write, and its rAF
+  follow-up is a no-op; viewport resize, inset mutation, restore and reveal
+  each run one `MEASURE` and at most one `set`; one window planner decides
+  every window change; no code reads `data-board-free` or runway
+  `minHeight` as state (source check).
+- Overview enter/exit and hide/show preserve the reading reference within
+  0.5px and never pass through `RESET`.
+- The Phase 1 suites and browser runners, plus wheel and momentum, RO
+  growth above/below the reading point, Overview and dock/undock cases in
+  `TestBoardScrollStabilityBrowser` / `TestBoardScrollUpdateBoundaryBrowser`
+  at a nonzero column origin (the fixtures set a nonzero `#bcol` rect top,
+  for example a leading header above the column, if they have none today);
+  snap-deck feel unchanged.
 
-New Phase 1 test files: `board-viewport-model.test.cjs` (11,548 B <= 16,000 B), `board-viewport-live-blank.browser.cjs` (15,467 B <= 20,000 B), and `board_viewport_live_blank_browser_test.go` (204 B <= 4,000 B). All pre-existing oversized files have `<= 0 B` net growth, all non-oversized modified files remain `< 40,960 B`, zero `:has(` CSS additions, LF-only, and clean `git diff --check`.
+### Phase 3: dead state removal and acceptance
+
+Depends on Phase 2. Delete the state and branches the controller replaced
+(`anchorPhased`, duplicated `freeActive`/`freeSuspended` flags, per-fragment
+pin and jump state, unused reset code), leave the façades stateless
+(Decision 7), migrate in-dashboard callers inside the touched fragments,
+and record the byte audit.
 
 Verification:
-- 26 Node viewport test files (`env -u WS_PLAYWRIGHT_MODULE`): 231/231 PASS.
-- Live Chromium suites: `TestBoardViewportLiveBlankBrowser` (2/2 PASS), `TestBoardSnapDeckFeelBrowser` (6/6 PASS), `TestBoardScrollStabilityBrowser` (6/6 PASS), `TestBoardScrollUpdateBoundaryBrowser` (28/28 PASS), `TestSwapLayoutPhaseContracts` (PASS), `TestAsset*` (PASS).
-- `GOOS=windows go vet ./...`: PASS.
 
-### Phase 2: Broad browser acceptance, LoAF/mobile soak, and final audit
-
-Depends on Phase 1. Run the complete cross-layout Chromium acceptance matrix
-(mobile 390x844 and split 1440x900, nonzero column origin, A -> B -> A at
-1/280/1000 topics, hidden cold/warm boot, wheel/momentum/RO/Overview/docking,
-`TestSessionSwapBrowser`, `TestSwapForcedLayoutsBrowser`, `TestBoardRevealBrowser`),
-verify per-action DOM-write / forced-layout / frame budgets and LOOK
-acceptance, and record final symbol-mapping notes for
-`261202-feat-ws-dashboard-loaf-swap-stream-perf`.
+- Source checks: no `anchorBoot*`, `seedReading` or second window planner
+  remains; façade objects hold no state.
+- Full Node matrix and every browser runner listed in Phase 1 pass on
+  w5090, none skipped, at mobile (390x844) and production split (1440x900)
+  layouts, with a nonzero column origin; A -> B -> A at 1/280/1000 topics;
+  hidden cold/warm boot; wheel/momentum/RO/Overview/docking.
+- Per-action DOM-write, forced-layout and frame counts for one board update,
+  one RO batch and one scroll tick are no worse than the develop-base
+  counts recorded in the Phase 1 Result;
+  zero added file operations; touched-file bytes, LF and `:has(` audits.
+- LOOK: warm swaps between large boards never show a blank or shifted
+  panel; restore lands on the same reading line. The Phase 3 Result
+  records the counts, the audits and the LOOK observation.

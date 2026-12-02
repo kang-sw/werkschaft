@@ -286,7 +286,7 @@ async function integrity(page) {
     const list=WsBoardAnchor.windowInfo().list;
     const keys=list.map(n=>n.getAttribute('data-topic')||n.getAttribute('data-card'));
     const visible=WsBoardAnchor.visibleCards();
-    return {keys,invalid:visible.filter(n=>!Number.isFinite(parseFloat((n.parentElement&&n.parentElement.hasAttribute('data-wb-slot-host')?n.parentElement:n).style.top))).map(n=>n.id),
+    return {keys,invalid:visible.filter(n=>!Number.isFinite(parseFloat(n.style.top))).map(n=>n.id),
       mounted:list.filter(n=>!n.hasAttribute('data-wb-offwindow')).length};
   });
   assert.equal(new Set(report.keys).size,report.keys.length,'unique accepted cards');

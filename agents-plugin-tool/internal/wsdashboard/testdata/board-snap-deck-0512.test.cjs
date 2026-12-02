@@ -300,14 +300,15 @@ test('Finding #12: anchorDrainMutations invalidates synchronously on hide/filter
   assert.equal(ctx.anchorCards(), cacheBefore.list, 'inner topic childList does not invalidate anchorCache');
   assert.equal(ctx.anchorCache, cacheBefore, 'anchorCache identity preserved across inner topic mutations');
 
-  // Attribute mutation on a descendant inside section.topic must NOT invalidate anchorCache.
-  pending.push({ type: 'attributes', target: nodes[0].children[0] });
+  // Records carry the attributeName a real MutationObserver reports. An
+  // exemption attribute on a descendant inside section.topic must NOT invalidate anchorCache.
+  pending.push({ type: 'attributes', target: nodes[0].children[0], attributeName: 'aria-pressed' });
   assert.equal(ctx.anchorCurrent(), nodes[0]);
   assert.equal(ctx.anchorCache, cacheBefore, 'descendant attribute mutation does not invalidate anchorCache');
 
   // Hiding or filtering anchorLast invalidates synchronously so anchorCurrent() returns null.
   nodes[0].setAttribute('data-state-filtered', '');
-  pending.push({ type: 'attributes', target: nodes[0] });
+  pending.push({ type: 'attributes', target: nodes[0], attributeName: 'data-state-filtered' });
   assert.equal(ctx.anchorCurrent(), null, 'filtered anchorLast is synchronously dropped from anchorCurrent()');
   assert.notEqual(ctx.anchorCache, cacheBefore, 'board-child attribute mutation invalidates anchorCache');
 

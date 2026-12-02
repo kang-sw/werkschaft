@@ -4,9 +4,10 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource: asset } = require('./asset-source.cjs');
 const { world, landed } = require('./board-scroll-stability.test.cjs');
+const { boardControllerSource } = require('./board-controller-source.cjs');
 
 function clockWorld() {
-  let now = 0, id = 0, actual = 0, reads = 0, cancels = 0;
+  let now = 0, id = 0, actual = 0, reads = 0;
   const timers = new Map(), frames = new Map(), writes = [], hooks = new Map();
   function eventTarget(name) {
     const on = new Map();
@@ -31,9 +32,8 @@ function clockWorld() {
     setTimeout(f, ms) { timers.set(++id, { f, at: now + ms }); return id; },
     clearTimeout(i) { timers.delete(i); },
     requestAnimationFrame(f) { frames.set(++id, f); return id; }, cancelAnimationFrame(i) { frames.delete(i); },
-    anchorCancelNavigation() { cancels++; },
   };
-  vm.createContext(c); vm.runInContext(asset('wsdashboard', 'dashboard-board-gesture.js'), c);
+  vm.createContext(c); vm.runInContext(boardControllerSource(), c);
   const b = win.WsBoardScroll;
   b.bind(col); b.measure(0, 1000);
   function tick() { const fs = [...frames.values()]; frames.clear(); fs.forEach(f => f()); }
@@ -48,7 +48,7 @@ function clockWorld() {
   }
   return { b, col, win, child, doc, writes, hooks, frames, timers, tick, advance,
     native(t) { actual = t; col.fire('scroll'); tick(); },
-    get reads() { return reads; }, get cancels() { return cancels; }, get actual() { return actual; } };
+    get reads() { return reads; }, get cancels() { return c.anchorUserScroll; }, get actual() { return actual; } };
 }
 
 test('one owner clamps/skips writes and consumes coalesced and delayed native attribution', () => {
@@ -140,25 +140,23 @@ test('history tokens close once, reset invalidates handles, and old callbacks ca
 });
 
 for (const scrollend of [false, true]) {
-  test('live gesture preserves displacement across anchorSettle and flushes held work once on settle, scrollend=' + scrollend, () => {
+  test('live gesture preserves displacement across anchorSettle and settles once the gesture ends, scrollend=' + scrollend, () => {
     const w = landed(10, 4), { ctx: c, bcol, nodes } = w;
-    let heldFlushes = 0;
     const from = bcol.scrollTop;
     w.fire('wheel', { deltaY: 10, deltaX: 0 });
-    assert.equal(c.boardGestureHold('after', () => heldFlushes++), true);
+    assert.equal(c.BoardScroll.active(), true);
     bcol.scrollWrites.length = 0;
     c.anchorSettle(null); w.fireMs(150);
     assert.equal(bcol.scrollTop, from); assert.deepEqual(bcol.scrollWrites, []);
     const wi = c.WsBoardAnchor.windowInfo();
     for (let i = wi.start; i <= wi.end; i++) {
-      const host = nodes[i].parentNode;
-      assert.ok(host && host.hasAttribute('data-wb-slot-host'));
-      assert.equal(parseFloat(host.style.top), wi.posOf(nodes[i]));
+      assert.equal(nodes[i].parentNode, c.region('board'), 'cards are positioned in place, never re-parented');
+      assert.equal(parseFloat(nodes[i].style.top), wi.posOf(nodes[i]));
     }
     w.fire('scroll'); w.flushRaf(); w.fireMs(150);
-    assert.equal(heldFlushes, 0, '150ms pause cannot settle momentum');
+    assert.equal(c.BoardScroll.state(), 'GESTURING', '150ms pause cannot settle momentum');
     if (scrollend) { w.fire('scrollend'); w.flushRaf(); } else w.fireMs(280);
-    assert.equal(heldFlushes, 1, 'held work flushes once on settle');
+    assert.equal(c.BoardScroll.state(), 'READING', 'the gesture settles once');
   });
 }
 
@@ -172,10 +170,10 @@ test('ordinary native handlers have zero reads; scroll frame samples top once, m
   assert.equal(reads, 0); w.flushRaf(); assert.equal(reads, 1);
 });
 
-test('completed smooth jump flushes retained work, bottom no-op does not start a jump, suspension stays idle', () => {
-  const w=clockWorld(); let settled=0;
-  w.b.jump(900,{behavior:'smooth'}); w.b.hold('after',()=>settled++);
-  w.native(900); assert.equal(settled,1); assert.equal(w.timers.size,0);
+test('completed smooth jump settles at once, bottom no-op does not start a jump, suspension stays idle', () => {
+  const w=clockWorld();
+  w.b.jump(900,{behavior:'smooth'}); assert.equal(w.b.state(),'JUMPING');
+  w.native(900); assert.equal(w.b.state(),'READING'); assert.equal(w.timers.size,0);
   w.b.jump(2000,{behavior:'smooth',knownTop:1000,max:1000});
   assert.notEqual(w.b.state(),'JUMPING'); assert.equal(w.timers.size,0);
   w.b.suspend(); w.native(100); w.advance(2500);

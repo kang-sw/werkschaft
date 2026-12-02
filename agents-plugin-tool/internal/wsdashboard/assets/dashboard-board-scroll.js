@@ -5,7 +5,8 @@ function createBoardViewportModel(o) {
   o = o || {};
   const opt = (v, d) => vpN(v) ? v : d;
   var gap = opt(o.gap, VP_CARD_GAP), fbH = opt(o.fallbackH, VP_FALLBACK_H), bandM = opt(o.bandMult, 1.5), hystM = opt(o.hystMult, 0.5), eps = opt(o.eps, VP_RESIZE_EPS);
-  var m = { keys: [], heights: [], measured: [], prefix: [0], indexByKey: new Map(), gap, boardOriginY: 0, topPadding: 0, bottomPadding: opt(o.botPad, VP_BOT_PAD), moreHeight: 0, moreVisible: false, railInset: 0, viewH: 0, get count() { return m.keys.length; } };
+  // viewPad: the column's padding-top; the sticky head line is railInset + viewPad below the scrollport top.
+  var m = { keys: [], heights: [], measured: [], prefix: [0], indexByKey: new Map(), gap, boardOriginY: 0, topPadding: 0, bottomPadding: opt(o.botPad, VP_BOT_PAD), moreHeight: 0, moreVisible: false, railInset: 0, viewPad: 0, viewH: 0, get count() { return m.keys.length; } };
   const N = () => m.keys.length, rebuild = from => {
     var n = N(), s = vpMx(0, vpMn(from || 0, n));
     if (m.prefix.length !== n + 1) m.prefix = new Array(n + 1);
@@ -33,7 +34,7 @@ function createBoardViewportModel(o) {
   };
   m.setLayout = l => {
     if (!l) return;
-    for (var k of "boardOriginY topPadding bottomPadding moreHeight railInset viewH".split(" ")) if (vpN(l[k])) m[k] = k === "boardOriginY" ? l[k] : vpMx(0, l[k]);
+    for (var k of "boardOriginY topPadding bottomPadding moreHeight railInset viewPad viewH".split(" ")) if (vpN(l[k])) m[k] = k === "boardOriginY" ? l[k] : vpMx(0, l[k]);
     if (l.moreVisible != null) m.moreVisible = !!l.moreVisible;
   };
   Object.assign(m, {
@@ -67,53 +68,57 @@ function createBoardViewportModel(o) {
     },
     targetTopForIndex: (i, opt) => {
       if (i < 0 || i >= N()) return 0;
-      opt = opt || {}; var y = cardY(i), h = m.heights[i], u = vpMx(0, m.viewH - m.railInset - 6);
-      return clampScroll(vpN(opt.jumpOffset) ? y - opt.jumpOffset : (opt.alignTop || h >= u ? y - m.railInset : y - m.railInset - vpMx(0, (u - h) / 2)));
+      opt = opt || {}; var y = cardY(i), h = m.heights[i], line = m.railInset + m.viewPad, u = vpMx(0, m.viewH - line - 6);
+      return clampScroll(vpN(opt.jumpOffset) ? y - opt.jumpOffset : (opt.alignTop || h >= u ? y - line : y - line - vpMx(0, (u - h) / 2)));
     }
   });
   return m;
 }
-if (typeof window !== "undefined" && window.WsBoardViewport) window.WsBoardViewport.createModel = createBoardViewportModel;
 
-function vpComputeFrame(m, s) {
-  var abs = Math.abs, eps = VP_RESIZE_EPS, dY = 0, nTop = s.sTop, doW = false, beh = "instant", frc = false, why = "geometry", clrJ = false, armJ = false;
-  var rOld = !(s.fl & 4) && s.rdg && m.indexByKey.has(s.rdg.key) ? m.indexByKey.get(s.rdg.key) : -1, refI = rOld >= 0 ? rOld : m.readingIndex(s.sTop, s.vh, s.ins);
-  if (s.pH.size) {
-    var bat = []; s.pH.forEach((r, k) => { if (r && r.gen === s.g) { bat.push({ key: k, height: r.height }); s.hCache.set(k, r.height); } });
-    s.pH.clear(); if (bat.length) dY = m.applyHeightUpdates(bat, refI).deltaY;
+// Pure frame plan; one scroll write: jump > fix > fresh > compensation > clamp.
+function vpComputeFrame(m, input) {
+  var { flags, reading, top: seen, viewH, inset, pending, jump, fix, nextFree, nodes } = input;
+  var eps = VP_RESIZE_EPS, delta = 0, top = seen, write = false, behavior = "instant", force = false, why = "geometry", clearJump = false, armJump = false;
+  const moved = t => Math.abs(t - seen), indexOf = key => (key && m.indexByKey.has(key) ? m.indexByKey.get(key) : -1);
+  if (pending.size) {
+    var batch = [], held = flags & VP_DIRTY.scroll ? -1 : indexOf(reading?.key);
+    pending.forEach((rec, key) => { if (rec.gen === input.gen) { batch.push({ key, height: rec.height }); input.heightCache.set(key, rec.height); } });
+    pending.clear();
+    if (batch.length) delta = m.applyHeightUpdates(batch, held >= 0 ? held : m.readingIndex(seen, viewH, inset)).deltaY;
   }
-  var r = s.rFix, fr = s.nPres === "free";
-  if (s.jmp) {
-    var j = s.jmp, jI = j.key && m.indexByKey.has(j.key) ? m.indexByKey.get(j.key) : -1;
-    if (jI >= 0 || vpN(j.rawTop)) {
-      var dst = jI >= 0 ? m.targetTopForIndex(jI, j) : m.clampScroll(j.rawTop);
-      if (j.smooth && j.go) { if (s.endP) { nTop = dst; doW = abs(nTop - s.sTop) >= eps; why = j.why || "jump"; clrJ = true; } }
-      else { nTop = dst; doW = true; beh = j.smooth ? "smooth" : "instant"; frc = !!j.force; why = j.why || "jump"; j.tT = nTop; if (j.smooth) { j.go = true; armJ = true; } else clrJ = true; }
-    } else clrJ = true;
-  } else if (r && r.idx >= 0) {
-    var tT = m.clampScroll(m.cardY(r.idx) + r.rel - r.off);
-    if (abs(tT - s.sTop) < 1 && r.alt && abs(r.alt) >= 1) tT = m.clampScroll(s.sTop + r.alt);
-    if (abs(tT - s.sTop) >= 1) { nTop = tT; doW = true; why = r.why || "geometry"; }
-  } else if (s.fresh && m.count > 0) { nTop = m.clampScroll(m.cardY(0) - s.ins - (s.pTop || 0)); doW = abs(nTop - s.sTop) >= eps; }
-  else if (fr && !s.skipD && abs(dY) >= eps) { nTop = m.clampScroll(s.sTop + dY); doW = true; }
-  else if (fr && !s.gest) { var cl = m.clampScroll(s.sTop); if (abs(cl - s.sTop) >= 1) { nTop = cl; doW = true; } }
-  var fullR = { start: 0, end: s.ns.length - 1 }, vis = fr ? m.visibleRange(nTop, s.vh, s.ins) : fullR;
-  var mnt = fr ? m.mountRange(nTop, s.vh, s.pres === "free" ? s.mS : 0, s.pres === "free" ? s.mE : -1) : fullR, nSet = new Set(), lvg = new Set();
-  for (var k = mnt.start; k <= mnt.end; k++) if (s.ns[k]) nSet.add(s.ns[k]);
-  s.mSet.forEach(p => { if (!nSet.has(p)) lvg.add(p); });
-  return { nTop, doW, beh, frc, why, clrJ, armJ, vis, mnt, nSet, lvg, tVis: s.ns.length ? m.readingIndex(nTop, s.vh, s.ins) : -1 };
+  if (jump) {
+    var index = indexOf(jump.key), target = index >= 0 ? m.targetTopForIndex(index, jump) : m.clampScroll(jump.rawTop);
+    if (index < 0 && !vpN(jump.rawTop)) clearJump = true;
+    else if (!(jump.smooth && jump.started)) {
+      // A smooth jump already at its target never scrolls, so no scrollend would retire it: land it now.
+      var glide = jump.smooth && moved(target) >= eps;
+      top = jump.targetTop = target; write = true; behavior = glide ? "smooth" : "instant"; force = !!jump.force; why = jump.why || "jump";
+      if (glide) jump.started = armJump = true; else clearJump = true;
+    } else if (input.ended) { top = target; write = moved(top) >= eps; why = jump.why || "jump"; clearJump = true; }
+  } else if (fix && fix.index >= 0) {
+    var fixed = m.clampScroll(m.cardY(fix.index) + fix.relative - fix.offset);
+    if (moved(fixed) < 1 && Math.abs(fix.alt) >= 1) fixed = m.clampScroll(seen + fix.alt);
+    if (moved(fixed) >= 1) { top = fixed; write = true; why = fix.why || "geometry"; }
+  } else if (input.fresh && m.count > 0) { top = m.clampScroll(m.cardY(0) - inset - (input.padTop || 0)); write = moved(top) >= eps; }
+  else if (nextFree && !input.deferred && Math.abs(delta) >= eps) { top = m.clampScroll(seen + delta); write = true; }
+  else if (nextFree && !input.gesturing && moved(m.clampScroll(seen)) >= 1) { top = m.clampScroll(seen); write = true; }
+  var all = { start: 0, end: nodes.length - 1 }, visible = nextFree ? m.visibleRange(top, viewH, inset) : all, mountedSet = new Set(), leaving = new Set();
+  var mount = nextFree ? m.mountRange(top, viewH, input.isFree ? input.mountStart : 0, input.isFree ? input.mountEnd : -1) : all;
+  for (var i = mount.start; i <= mount.end; i++) if (nodes[i]) mountedSet.add(nodes[i]);
+  input.mounted.forEach(n => { if (!mountedSet.has(n)) leaving.add(n); });
+  return { top, write, behavior, force, why, clearJump, armJump, visible, mount, mountedSet, leaving, topVisible: nodes.length ? m.readingIndex(top, viewH, inset) : -1 };
 }
 
 // Thin ResizeObserver adapter: inner cards only; zero DOM writes in RO.
 var vpCardRO = null, vpCardROGen = 0, vpObserved = new Set(), vpColRO = null, vpFaceEl = null, vpReplyEl = null;
-const vpBox = (e, k) => e[k]?.[0]?.blockSize ?? e.contentRect?.height ?? 0;
+const vpBox = e => e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height ?? 0;
 const vpRO = (m, n) => { if (vpCardRO) try { vpCardRO[m](n); } catch {} };
 function vpSyncObserved(set, gen) {
   if (!set?.size) { vpCardRO?.disconnect(); vpObserved.clear(); return; }
   if (typeof ResizeObserver !== "function") return;
   if (!vpCardRO || vpCardROGen !== gen) { vpCardRO?.disconnect(); vpObserved.clear(); vpCardROGen = gen; var g = gen; vpCardRO = new ResizeObserver(es => BoardViewport.recordCardSizes(es, g)); }
   vpObserved.forEach(n => { if (!set.has(n) || !n.isConnected) { vpRO("unobserve", n); vpObserved.delete(n); } });
-  set.forEach(n => { if (n?.isConnected && !vpObserved.has(n) && !vpHas(n, "data-max") && !BoardViewportDOM.isSlotHost(n)) { vpRO("observe", n); vpObserved.add(n); } });
+  set.forEach(n => { if (n?.isConnected && !vpObserved.has(n) && !vpHas(n, "data-max")) { vpRO("observe", n); vpObserved.add(n); } });
 }
 function vpUnobserveNode(n) { if (n && vpObserved.has(n)) { vpRO("unobserve", n); vpObserved.delete(n); } }
 function vpAttachColObserver(col) {
@@ -124,9 +129,9 @@ function vpAttachColObserver(col) {
     if (g !== BoardViewport.generation()) return;
     var p = {}, any = false;
     for (var e of es) {
-      if (e.target === col) { var bw = e.contentBoxSize?.[0]?.inlineSize ?? e.contentRect?.width ?? 0, bh = vpBox(e, "contentBoxSize"); if (bw > 0 && bh > 0) { p.w = bw; p.h = bh; any = true; } }
-      else if (e.target === vpFaceEl) { p.bar = vpBox(e, "borderBoxSize"); any = true; }
-      else if (e.target === vpReplyEl) { p.reply = vpBox(e, "borderBoxSize"); any = true; }
+      if (e.target === col) any = true; // MEASURE reads col.clientHeight
+      else if (e.target === vpFaceEl) { p.bar = vpBox(e); any = true; }
+      else if (e.target === vpReplyEl) { p.reply = vpBox(e); any = true; }
     }
     if (any) BoardViewport.recordViewportSizes(p);
   });

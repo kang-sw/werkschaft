@@ -129,7 +129,7 @@ function world(spec, opt = {}) {
   build(spec, board);
   const store = new Map(Object.entries(opt.store || {}));
   const clock = { now: 1000 };
-  function walk(box, f) { box.children.forEach(n => { if (n.cls.has('closed-page') || n.cls.has('wb-slot-host')) walk(n, f); else f(n); }); }
+  function walk(box, f) { box.children.forEach(n => { if (n.cls.has('closed-page')) walk(n, f); else f(n); }); }
   const spy = {
     snapshot: () => ({ rendered: n => { C.d.rendered.push(n); return true; }, scroller: n => n.closest('.tbody') || n, visible: () => true }),
     own() {}, rendered: n => { C.d.rendered.push(n); return true; },
@@ -282,7 +282,8 @@ test('board-usable clears the toolbar inset and the bottom reserve; unbounded cl
   w.bcol.overflowY = 'auto';
   w.c.anchorSized.bar = 28; // inset = bar + 6 = 34
   w.c.anchorSized.padTop = 2;
-  w.c.BoardViewport.recordViewportSizes({ w: 900, h: 800, bar: 28 });
+  w.bcol.clientHeight = 800; // MEASURE reads the column itself (the one viewH source)
+  w.c.BoardViewport.recordViewportSizes({ bar: 28 });
   w.c.BoardViewport.flush();
   // topSpace = inset 34; bottom reserve 6 => usable = 800 - 34 - 6 = 760
   assert.equal(w.bcol.props.get('--board-usable'), '760px');
@@ -293,7 +294,8 @@ test('board-usable clears the toolbar inset and the bottom reserve; unbounded cl
   // Unbounded document-scrolled board must clear --board-usable and data-board-free
   w.bcol.overflowY = 'visible';
   w.bcol.style.removeProperty = k => w.bcol.props.delete(k);
-  w.c.BoardViewport.recordViewportSizes({ w: 900, h: 5000 });
+  w.bcol.clientHeight = 5000;
+  w.c.BoardViewport.recordViewportSizes({});
   w.c.BoardViewport.flush();
   assert.equal(w.bcol.hasAttribute('data-board-bounded'), false);
   assert.equal(w.bcol.hasAttribute('data-board-free'), false);

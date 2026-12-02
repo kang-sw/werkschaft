@@ -823,7 +823,7 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
   fireClickGesture(document, tall.tname, { flush: flushZero });
   while (rafs.length) rafs.shift()();
   const topAfterReduced = ctx.WsBoardAnchor.windowInfo().posOf(tall.sec);
-  const topClear = ctx.BoardViewport.model().railInset;
+  const vpm = ctx.BoardViewport.model(), topClear = vpm.railInset + vpm.viewPad; // sticky head line: inset below the column padding
   assert.equal(bcol.scrollTop, Math.max(0, Math.round(topAfterReduced - topClear)), 'reduced-motion click aligns already-anchored card top below topClear');
 
   // Smooth animation: pointerdown cancels nav, click launches smooth jump back to card top.

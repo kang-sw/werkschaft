@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readAssetSource: asset } = require('./asset-source.cjs');
 const { world } = require('./board-scroll-stability.test.cjs');
+const { boardControllerSource } = require('./board-controller-source.cjs');
 function fn(source, name) {
   const found = source.match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
   assert.ok(found, name); return found[0];
@@ -35,7 +36,7 @@ test('viewKit adoption retires old keep/jump/off handles without releasing nativ
     var a=topic(board,'a',bcol,100), old=k.owner(bcol), stale=k.keep(a,{offset:100});
     k.jump(a,{behavior:'smooth'});
   `, c);
-  vm.runInContext(dashboard('dashboard-board-gesture.js'), c);
+  vm.runInContext(boardControllerSource(), c);
   vm.runInContext(`
     var b=window.WsBoardScroll;
     b.bind(bcol); b.measure(bcol.scrollTop,3500);
@@ -57,7 +58,7 @@ test('viewKit adoption retires old keep/jump/off handles without releasing nativ
 });
 
 test('shared outer history uses the funnel; inner history navigation moves only its resolved scroller', () => {
-  const c = bridge(); vm.runInContext(dashboard('dashboard-board-gesture.js'), c);
+  const c = bridge(); vm.runInContext(boardControllerSource(), c);
   vm.runInContext(`
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
     var a=topic(board,'a',bcol,100), h=k.keep(a,{offset:100});
@@ -98,7 +99,7 @@ test('cold boot and warm swap bind before the first real history init keep', () 
     restoreOpen() {}, q: () => [], postDoc() {}, scheduleFrameViewports() {}, bindCapsuleNotes() {}, boardBoxes: () => [], mountFramesPaced() {}, mountBoardOverview() {},
     boardRestoreReload() {}, applySent() {}, startDraftRecovery() {}, tlCount() {}, apScan() {}, hostedPage: false, handedPage: false,
     syncBadge() {}, fmtTimes() {}, mermaid() {}, math() {}, ConvoScroll: { pinPhased() {} }, pinConvo() {}, restoreSessionView() {}, nearTop() {},
-    mode: 'live', location: { hash: '' }, swapBoot: true,
+    mode: 'live', location: { hash: '', pathname: '/s/x/', search: '' }, swapBoot: true,
   });
   vm.runInContext(fn(src('wswhiteboard', 'stream-navigation.js'), 'init'), c);
   c.wbForm = () => c.init(c.doc);
@@ -128,14 +129,15 @@ test('free-canvas writer families all attribute their outer writes to BoardScrol
 });
 
 test('toolbar, sheet ancestor and non-free anchor aliases use the outer funnel',()=>{
-  const c=bridge(); vm.runInContext(dashboard('dashboard-board-gesture.js'),c);
+  const c=bridge(); vm.runInContext(boardControllerSource(),c);
   vm.runInContext(`
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
     var a=topic(board,'a',bcol,100);
-    window.WsBoardAnchor={settle(){},free(){return true;},windowInfo(){return {posOf(){return 300;},heightOf(){return 500;}};}};
     var doc=document;
   `+fn(dashboard('cards-toolbar.js'),'restoreFreeNode')+`
-    restoreFreeNode(a,50); assert.equal(b.last,'geometry'); assert.equal(bcol.scrollTop,250);
+    // Outside a board region the card's live top (100 below the column) is the
+    // only geometry: it lands 50 below the column top.
+    restoreFreeNode(a,50); assert.equal(b.last,'geometry'); assert.equal(bcol.scrollTop,50);
     var shrinkNode=function(){},sheetBtn=function(){return null;};
   `+fn(dashboard('cards-sheet.js'),'shrink')+`
     var inner=board.add(new El('inner'));
@@ -148,7 +150,7 @@ test('toolbar, sheet ancestor and non-free anchor aliases use the outer funnel',
   `,c);
 });
 test('host and iframe find resolve inner panes without moving the outer owner; document origin is zero',()=>{
-  const c=bridge(); vm.runInContext(dashboard('dashboard-board-gesture.js'),c);
+  const c=bridge(); vm.runInContext(boardControllerSource(),c);
   vm.runInContext(`
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
     var inner=board.add(new El('inner')); inner.oy='auto'; inner.clientHeight=100; inner.scrollHeight=1500;
@@ -166,7 +168,7 @@ test('host and iframe find resolve inner panes without moving the outer owner; d
   `,c);
 });
 test('history pin facade uses the controller, cancellation and stale pin ends preserve a newer target',()=>{
-  const c=bridge(); vm.runInContext(dashboard('dashboard-board-gesture.js'),c);
+  const c=bridge(); vm.runInContext(boardControllerSource(),c);
   vm.runInContext(`
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
     var a=topic(board,'a',bcol,100), p=k.pin(a);
@@ -187,7 +189,7 @@ test('tail navigation and native smooth cancellation stay in the funnel',()=>{
 });
 
 test('non-free title navigation and frame fallback instrument the actual outer setter',()=>{
-  const c=bridge(); vm.runInContext(dashboard('dashboard-board-gesture.js'),c);
+  const c=bridge(); vm.runInContext(boardControllerSource(),c);
   vm.runInContext(`
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
     var a=topic(board,'a',bcol,100), head={classList:{contains(){return false;}},closest(){return a;}};
@@ -215,7 +217,7 @@ test('non-free title navigation and frame fallback instrument the actual outer s
 });
 
 test('non-free pin observes siblings and the reference parent so growth above it compensates',()=>{
-  const c=bridge(); vm.runInContext(dashboard('dashboard-board-gesture.js'),c);
+  const c=bridge(); vm.runInContext(boardControllerSource(),c);
   vm.runInContext(`
     var observed=[], notify=null;
     var ResizeObserver=function(fn){notify=fn;this.observe=function(n){observed.push(n);};this.disconnect=function(){};};

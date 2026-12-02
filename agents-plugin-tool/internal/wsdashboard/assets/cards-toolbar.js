@@ -622,18 +622,21 @@
       put(n, cur);
     });
   }
-  // Open time putting a card at the head of the unpinned flow.
+  // headTime is an open time that puts a card at the head of the unpinned
+  // flow: now, or just past the newest topic and card where the server's
+  // clock (a topic's time) runs ahead of this browser's.
   function headTime() {
     var t = Date.now();
-    if (board) Array.prototype.forEach.call(board.children, function (n) {
-      if (n.hasAttribute && n.hasAttribute("data-wb-slot-host") && n.firstElementChild) n = n.firstElementChild;
-      var a = isCard(n) ? null : topicAt(n); if (a !== null && a >= t) t = a + 1;
-    });
+    if (board) Array.prototype.forEach.call(board.children, function (n) { var a = isCard(n) ? null : topicAt(n); if (a !== null && a >= t) t = a + 1; });
     units().forEach(function (c) { if (!c.pinned && c.at >= t) t = c.at + 1; });
     return t;
   }
 
-  // --- topics among the units ---
+  // --- topics among the units ---------------------------------------------------
+  // A topic's record: name, pinned (its pin order, 0 when unpinned), at (a
+  // hand-moved topic's place in the flow, 0 for none), bar (its bar time
+  // when it was moved, so its own update ends the move), el (its node: the
+  // last one the board served, kept while pinned).
   function topicRec(name) { return topics[name] || (topics[name] = { name: name, pinned: 0, at: 0, bar: 0, el: null }); }
   function tidy(r) { if (!r.pinned && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
   // units are the cards and the topics that place themselves: pinned, or
@@ -768,7 +771,6 @@
   function arrange(moved) {
     if (!board) return;
     relayout();
-    if (window.WsBoardAnchor && window.WsBoardAnchor.unwrapSlots) window.WsBoardAnchor.unwrapSlots(board);
     if (moved && moved.el && !isCard(moved.el)) leaveSlot(moved.el);
     var base = Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n) && !claimed(n); });
     if (moved && moved.el && !isCard(moved.el) && !claimed(moved.el) && moved.el.parentNode !== board) seat(base, moved.el);

@@ -222,10 +222,10 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await updateAbove(page,kind,'momentum-'+kind,230);
     await updateAbove(page,kind,'visible-'+kind,140,2);
     await frames(page,2);
-    const mid=await page.evaluate(()=>{const t2=document.querySelector('#topic-2'),h=t2&&t2.parentElement&&t2.parentElement.hasAttribute('data-wb-slot-host')?t2.parentElement:t2;return {writes:__writes.length,state:WsBoardScroll.state(),hash:document.querySelector('#r-board').dataset.h,
+    const mid=await page.evaluate(()=>{const t2=document.querySelector('#topic-2');return {writes:__writes.length,state:WsBoardScroll.state(),hash:document.querySelector('#r-board').dataset.h,
       accepted:document.querySelector('#topic-0').dataset.accepted,
       visibleAccepted:t2.dataset.accepted,
-      visibleTop:h.style.top};});
+      visibleTop:t2.style.top};});
     assert.equal(mid.state,'GESTURING');assert.ok(mid.writes<=2,'prefix-sum compensation applies at most one write per update during momentum');
     assert.equal(mid.hash,'visible-'+kind);assert.equal(mid.accepted,'momentum-'+kind,'accepted update survives deferral');
     assert.equal(mid.visibleAccepted,'visible-'+kind,'current visible keyed replacement is admitted during momentum');
@@ -376,8 +376,8 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await page.evaluate(()=>{const t=WsBoardScroll.beginUpdate('restore-maximize');__board.minimize(__sheet);WsBoardScroll.commitUpdate(t);});
     await frames(page,8);close(await top(page),outer,'maximize/restore retains outer offset');
     await page.evaluate(()=>{
-      const n=document.getElementById('topic-2'),t=WsBoardScroll.beginUpdate('dock'),slot=n.parentNode&&n.parentNode.hasAttribute&&n.parentNode.hasAttribute('data-wb-slot-host')?n.parentNode:n;
-      window.__dock={node:n,parent:slot.parentNode,next:slot.nextSibling,offset:__board.capture(n)};
+      const n=document.getElementById('topic-2'),t=WsBoardScroll.beginUpdate('dock');
+      window.__dock={node:n,parent:n.parentNode,next:n.nextSibling,offset:__board.capture(n)};
       window.__gal=document.createElement('aside');__gal.className='bgal';
       __gal.style.cssText='position:fixed;left:0;top:0;width:240px;height:400px;overflow:auto';
       __board.release(n);document.body.appendChild(__gal);__gal.appendChild(n);__fixture.settle();WsBoardScroll.commitUpdate(t);

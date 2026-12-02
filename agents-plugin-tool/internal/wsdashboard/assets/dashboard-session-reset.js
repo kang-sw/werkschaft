@@ -28,7 +28,7 @@
     if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
     resetSessionDoc();
     if (typeof resetBoardCards === "function") resetBoardCards();
-    if (typeof BoardViewport !== "undefined" && BoardViewport.reset) BoardViewport.reset();
+    BoardViewport.reset();
     resetSessionComposer();
     resetSessionCommands();
     resetSessionState();

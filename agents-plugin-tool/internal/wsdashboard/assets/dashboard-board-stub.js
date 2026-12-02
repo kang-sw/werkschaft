@@ -23,17 +23,17 @@
   // selection).
   function stubOrder(names) {
     var st = stubSt(), board = typeof region === "function" ? region("board") : null, at = new Map(), a = 0;
-    var info = typeof BoardViewport !== "undefined" && BoardViewport.windowInfo ? BoardViewport.windowInfo() : null;
-    var all = info && info.list && info.list.length ? info.list : (board && board.querySelectorAll ? board.querySelectorAll("section.topic[data-topic]") : []);
+    var info = BoardViewport.windowInfo(), live = info.active;
+    var all = info.list.length ? info.list : (board && board.querySelectorAll ? board.querySelectorAll("section.topic[data-topic]") : []);
     for (var i = 0; i < all.length; i++) { var tk = topicKey(all[i]); if (tk !== null) at.set(tk, i); }
-    if (info && info.active && typeof info.anchorIdx === "number" && info.anchorIdx >= 0) a = info.anchorIdx;
+    if (live && info.anchorIdx >= 0) a = info.anchorIdx;
     else {
-      var sv = null; try { sv = window.sessionStorage && window.sessionStorage.getItem(ANCHOR_STORE); } catch (e) {}
+      var sv = null; try { sv = window.sessionStorage.getItem(ANCHOR_STORE); } catch (e) { /* storage unavailable */ }
       if (sv && sv.indexOf("t:") === 0 && at.has(sv.slice(2))) a = at.get(sv.slice(2));
     }
     return names.map(function (n, j) {
       var idx = at.has(n) ? at.get(n) : -1;
-      var d = st.want.has(n) ? -4 : idx < 0 ? -3 : (info && info.active && idx >= info.visStart && idx <= info.visEnd) ? -2 : (info && info.active && idx >= info.start && idx <= info.end) ? -1 : Math.abs(idx - a);
+      var d = st.want.has(n) ? -4 : idx < 0 ? -3 : live && idx >= info.visStart && idx <= info.visEnd ? -2 : live && idx >= info.start && idx <= info.end ? -1 : Math.abs(idx - a);
       return { n: n, j: j, d: d };
     }).sort(function (x, y) { return x.d - y.d || x.j - y.j; }).map(function (x) { return x.n; });
   }
@@ -63,14 +63,14 @@
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
-    var vpGen = typeof BoardViewport !== "undefined" && BoardViewport.generation ? BoardViewport.generation() : 0;
+    var vpGen = BoardViewport.generation();
     var url = "/s/" + rid + "/board/topics?" + names.map(function (n) { return "name=" + encodeURIComponent(n); }).join("&");
     st.load = fetch(url, { credentials: "same-origin" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (ans) {
       st.load = null; st.fails = 0;
-      if (vpGen && typeof BoardViewport !== "undefined" && BoardViewport.generation && BoardViewport.generation() !== vpGen) return 0;
+      if (BoardViewport.generation() !== vpGen) return 0; // a swap or reset superseded this answer
       var n = boardStubInstall(ans && ans.topics || []);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
       if (boardStubs().some(function (s) { var k = topicKey(s); return names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);

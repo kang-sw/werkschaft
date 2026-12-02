@@ -5,15 +5,26 @@ const vm = require('node:vm');
 const { readAssetSource: asset } = require('./asset-source.cjs');
 
 const read = name => asset('wsdashboard', name);
+const SCROLLED = 4, SIZES = 2;
 
 function loadModel() {
   const ctx = vm.createContext({
     Math, Map, Set, WeakMap, Array, Object, Number, isFinite, isNaN,
     VP_CARD_GAP: 16, VP_FALLBACK_H: 320, VP_RESIZE_EPS: 0.5, VP_BOT_PAD: 16,
+    VP_DIRTY: { order: 1, sizes: 2, scroll: 4, viewport: 8, nav: 16, geometry: 32 },
     window: {}
   });
   vm.runInContext(read('dashboard-board-scroll.js'), ctx);
   return ctx;
+}
+
+// The input object flush() hands to vpComputeFrame for a bounded free board.
+function frameInput(overrides) {
+  return Object.assign({
+    flags: 0, reading: null, top: 0, viewH: 0, inset: 0, padTop: 0, pending: new Map(), gen: 1,
+    heightCache: new Map(), jump: null, ended: false, fix: null, fresh: false, gesturing: false,
+    deferred: false, nextFree: true, isFree: true, mountStart: 0, mountEnd: -1, nodes: [], mounted: new Set()
+  }, overrides);
 }
 
 function makeLiveDumpHeights() {
@@ -31,6 +42,57 @@ function makeLiveDumpHeights() {
   // 31..36
   for (let i = 31; i < 37; i++) h[i] = 540;
   return h;
+}
+
+// The real controller (gesture.js + scroll.js) over a fake bounded column whose
+// cards report the given heights. The DOM adapter is a recorder: these tests
+// pin the controller's state machine, not the adapter's DOM output.
+function loadController(heights, opts = {}) {
+  const rafs = [], timers = [], stored = [];
+  const viewH = opts.viewH || 700;
+  const docEl = { attributes: {}, hasAttribute(k) { return k in this.attributes; } };
+  const col = {
+    clientWidth: 900, clientHeight: viewH, scrollTop: 0, scrollHeight: 0, style: {},
+    addEventListener() {}, removeEventListener() {}, querySelector() { return null; }, contains() { return false; }
+  };
+  const board = { style: {}, querySelector() { return null; } };
+  const cards = heights.map((h, i) => ({
+    isConnected: true, offsetHeight: h, style: {}, attributes: { 'data-topic': 'topic-' + i },
+    hasAttribute(k) { return k in this.attributes; }, getAttribute(k) { return this.attributes[k] ?? null; },
+    getBoundingClientRect() { return { top: 0, height: h }; }
+  }));
+  const ctx = vm.createContext({
+    Math, Map, Set, WeakMap, WeakSet, Array, Object, Number, Date, isFinite, isNaN, parseFloat,
+    setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {},
+    requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; },
+    cancelAnimationFrame() {},
+    getComputedStyle() { return { overflowY: 'auto', paddingTop: '0px' }; },
+    location: { pathname: '/s/a/', search: '' },
+    ANCHOR_STORE: '', anchorUserScroll: 0,
+    anchorSized: { w: 0, h: 0, bar: 0, reply: 0, padTop: 0, inset: opts.inset || 0, bounded: false },
+    doc: { hidden: false, documentElement: docEl, body: {}, activeElement: null },
+    window: { sessionStorage: { setItem(k, v) { stored.push([k, v]); }, getItem() { return null; } } },
+    anchorStoreKey() { return 'store:' + ctx.location.pathname; },
+    region(name) { return name === 'board' ? board : null; },
+    anchorId(n) { return n.getAttribute('data-topic'); },
+    anchorCards() { return cards; },
+    anchorToolbarFace() { return null; },
+    anchorTakeOrderChange() { return false; },
+    anchorDiscardMutations() {},
+    anchorApplySizes() {},
+    anchorMark() {},
+    virtualReconcile() {},
+    virtualReset() {},
+    freeFlushScrolledOutHeld() {},
+    BoardViewportDOM: {
+      origin() { return 0; },
+      scroll(c, t) { c.scrollTop = t; },
+      measureLayout(b, o, t, m) { return { boardOriginY: m.boardOriginY, topPadding: m.topPadding, more: null, moreHeight: 0 }; },
+      measureMounted() {}, applyFree() {}, applyFlow() {}, reset() {}, release() {}
+    }
+  });
+  vm.runInContext(read('dashboard-board-gesture.js') + '\n' + read('dashboard-board-scroll.js'), ctx);
+  return { ctx, vp: ctx.BoardViewport, col, cards, rafs, stored };
 }
 
 test('prefix-sum model computes exact coordinates, gaps, moreY, maxScroll, and nonzero boardOriginY', () => {
@@ -84,7 +146,7 @@ test('binary-search visibleRange, 1.5*viewH bandRange, and 0.5*viewH mountRange 
   assert.ok(moved.start > band.start, 'cards beyond band + hysteresis unmount cleanly');
 });
 
-test('live-dump 37-topic geometry: stale selection [23] never pulls mounted window or readingIndex off [27..31]', () => {
+test('live-dump 37-topic geometry: a scroll frame holding stale reading [23] still mounts and reads [27..31]', () => {
   const ctx = loadModel();
   const heights = makeLiveDumpHeights();
   const keys = heights.map((_, i) => 'topic-' + i);
@@ -99,23 +161,48 @@ test('live-dump 37-topic geometry: stale selection [23] never pulls mounted wind
   const scrollTop = 55721.2;
   const vis = m.visibleRange(scrollTop, 900, 58);
   const band = m.bandRange(scrollTop, 900);
-  const rdg = m.readingIndex(scrollTop, 900, 58);
-
-  assert.equal(rdg, 27, 'topmost visible topic below 58px inset is 27, never stale 23');
+  assert.equal(m.readingIndex(scrollTop, 900, 58), 27, 'topmost visible topic below 58px inset is 27, never stale 23');
   assert.ok(vis.start <= 27 && vis.end >= 28, 'visibleRange covers active viewport');
   assert.ok(band.start <= 27 && band.end >= 31, 'bandRange covers [27..31]');
 
-  // Pure frame compute with stale reading key on scroll (fl & 4) recomputes tVis=27 and covers [27..31].
-  const ns = keys.map(k => ({ id: k }));
-  const cp = ctx.vpComputeFrame(m, {
-    fl: 4, rdg: { key: 'topic-23', cardOffset: 0 }, sTop: scrollTop, vh: 900, ins: 58,
-    pH: new Map(), g: 1, hCache: new Map(), jmp: null, pinS: null, pTopR: null,
-    keepS: null, kTop: null, orig: 0, nPres: 'free', pres: 'free', mS: 20, mE: 24, ns, mSet: new Set()
-  });
-  assert.equal(cp.tVis, 27);
-  assert.ok(cp.mnt.start <= 27 && cp.mnt.end >= 31);
-  assert.equal(cp.nSet.has(ns[27]), true);
-  assert.equal(cp.nSet.has(ns[31]), true);
+  // The frame the controller computes when the user scrolled away from a stale
+  // reading of [23] with the previous mount window still at [20..24].
+  const nodes = keys.map(k => ({ id: k }));
+  const frame = ctx.vpComputeFrame(m, frameInput({
+    flags: SCROLLED, reading: { key: 'topic-23', cardOffset: 0 }, top: scrollTop, viewH: 900, inset: 58,
+    mountStart: 20, mountEnd: 24, nodes, mounted: new Set(nodes.slice(20, 25))
+  }));
+  assert.equal(frame.write, false, 'a user scroll frame never writes scrollTop');
+  assert.equal(frame.topVisible, 27);
+  assert.ok(frame.mount.start <= 27 && frame.mount.end >= 31);
+  assert.equal(frame.mountedSet.has(nodes[27]), true);
+  assert.equal(frame.mountedSet.has(nodes[31]), true);
+  assert.equal(frame.leaving.has(nodes[20]), true, 'the stale window above the band leaves');
+});
+
+test('controller facade: a stale selection [23] never pulls the mount window or reading off [27..31]', () => {
+  const heights = makeLiveDumpHeights();
+  const { ctx, vp, col } = loadController(heights, { viewH: 900, inset: 58 });
+  vp.bind(col);
+  vp.flush();
+  assert.equal(vp.ready(), true);
+  assert.equal(vp.free(), true);
+  assert.equal(vp.model().prefix[27], 55789);
+
+  // Select [23] in place (no navigation), then the user scrolls to [27].
+  assert.equal(vp.select('topic-23', { still: true }), true);
+  assert.equal(vp.selectedKey(), 'topic-23');
+  col.scrollTop = 55721.2;
+  vp.flush();
+
+  assert.equal(col.scrollTop, 55721.2, 'the user scroll position is never rewritten');
+  assert.equal(vp.reading().key, 'topic-27');
+  assert.equal(vp.selectedKey(), 'topic-27', 'a user scroll moves the selection to the reading card');
+  const info = vp.windowInfo();
+  assert.equal(info.anchorIdx, 27);
+  assert.ok(info.visStart <= 27 && info.visEnd >= 28);
+  assert.ok(info.start <= 27 && info.end >= 31, 'mount window covers [27..31]');
+  assert.equal(ctx.BoardScroll.state(), 'READING');
 });
 
 test('above-reference resize compensation returns exact deltaY for i < refIdx, 0 for i >= refIdx, and runs during GESTURING', () => {
@@ -136,90 +223,52 @@ test('above-reference resize compensation returns exact deltaY for i < refIdx, 0
   assert.equal(res.deltaY, 70);
   assert.equal(m.cardY(6), 1896 + 70);
 
-  // Even during an active user scroll (fl & 4), vpComputeFrame still applies prefix compensation.
-  const ns = keys.map(k => ({ id: k }));
-  const pH = new Map([['k3', { height: 400, gen: 1 }]]); // +100 above ref 6
-  const cp = ctx.vpComputeFrame(m, {
-    fl: 6, rdg: { key: 'k6', cardOffset: 0 }, sTop: m.cardY(6) - 40, vh: 600, ins: 40,
-    pH, g: 1, hCache: new Map(), jmp: null, pinS: null, pTopR: null,
-    keepS: null, kTop: null, orig: 0, nPres: 'free', pres: 'free', mS: 0, mE: 11, ns, mSet: new Set(ns)
-  });
-  assert.equal(cp.doW, true, 'prefix compensation is never suppressed during gesturing');
-  assert.equal(cp.nTop, m.cardY(6) - 40, 'scrollTop shifts by exact +100 so k6 stays visually pinned');
+  // A size frame during an active user gesture still compensates the prefix.
+  const nodes = keys.map(k => ({ id: k }));
+  const frame = ctx.vpComputeFrame(m, frameInput({
+    flags: SCROLLED | SIZES, gesturing: true, reading: { key: 'k6', cardOffset: 0 },
+    top: m.cardY(6) - 40, viewH: 600, inset: 40,
+    pending: new Map([['k3', { height: 400, gen: 1 }]]), // +100 above ref 6
+    mountStart: 0, mountEnd: 11, nodes, mounted: new Set(nodes)
+  }));
+  assert.equal(frame.write, true, 'prefix compensation is never suppressed during gesturing');
+  assert.equal(frame.top, m.cardY(6) - 40, 'scrollTop shifts by exact +100 so k6 stays visually pinned');
 });
 
-test('generation/intent staleness drops old RO callbacks and rAF callbacks across BoardViewport.reset()', () => {
-  const rafs = [];
-  const docEl = { attributes: {}, hasAttribute(k) { return k in this.attributes; } };
-  const col = {
-    clientWidth: 900, clientHeight: 700, scrollTop: 0, scrollHeight: 4000, style: {},
-    attributes: {}, setAttribute(k, v) { this.attributes[k] = String(v); }, removeAttribute(k) { delete this.attributes[k]; },
-    hasAttribute(k) { return k in this.attributes; }, getBoundingClientRect() { return { top: 0, height: 700 }; },
-    addEventListener() {}, removeEventListener() {}, querySelector() { return null; }, contains() { return false; }
-  };
-  const board = { style: {}, children: [], getBoundingClientRect() { return { top: 0 }; }, querySelector() { return null; } };
-  const cards = Array.from({ length: 10 }, (_, i) => ({
-    id: 'c' + i, isConnected: true, offsetHeight: 300, style: {},
-    attributes: { 'data-topic': 'c' + i },
-    hasAttribute(k) { return k in this.attributes; }, getAttribute(k) { return this.attributes[k] || null; },
-    setAttribute(k, v) { this.attributes[k] = String(v); }, removeAttribute(k) { delete this.attributes[k]; },
-    getBoundingClientRect() { return { top: i * 316, height: 300 }; },
-    parentElement: board, classList: { contains() { return false; } }
-  }));
-  const ctx = vm.createContext({
-    Math, Map, Set, WeakMap, Array, Object, Number, Date, isFinite, isNaN, parseFloat,
-    setTimeout, clearTimeout,
-    requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; },
-    cancelAnimationFrame() {},
-    getComputedStyle() { return { overflowY: 'auto', paddingTop: '0px' }; },
-    VP_CARD_GAP: 16, VP_FALLBACK_H: 320, VP_RESIZE_EPS: 0.5, VP_BOT_PAD: 16,
-    ANCHOR_STORE: 'test',
-    anchorSized: { w: 0, h: 0, bar: 0, reply: 0, padTop: 0, inset: 0, bounded: false },
-    doc: { hidden: false, documentElement: docEl, body: {}, activeElement: null },
-    window: { sessionStorage: { setItem() {}, getItem() { return null; } }, addEventListener() {}, removeEventListener() {} },
-    region(name) { return name === 'board' ? board : null; },
-    anchorId(n) { return n.getAttribute('data-topic'); },
-    anchorCards() { return cards; },
-    anchorToolbarFace() { return null; },
-    anchorApplySizes() {},
-    anchorMark() {},
-    boardHeightCache() { return new Map(); },
-    BoardViewportDOM: {
-      origin() { return 0; },
-      scroll(c, t) { c.scrollTop = t; return true; },
-      measureLayout() { return { bY: 0, tPad: 0, mH: 0, more: null }; },
-      applyFree() {},
-      applyFlow() {},
-      reset() {},
-      unwrapSlot() {},
-      clearOffwindow() {},
-      isSlotHost() { return false; }
-    }
-  });
-  vm.runInContext(read('dashboard-board-gesture.js') + '\n' + read('dashboard-board-scroll.js'), ctx);
-
-  const vp = ctx.BoardViewport;
+test('generation staleness drops old RO and rAF callbacks across reset(), and bind() rebinds the stores', () => {
+  const heights = Array.from({ length: 10 }, () => 300);
+  const { vp, col, rafs, stored, ctx } = loadController(heights);
   vp.bind(col);
   vp.flush();
   const gen1 = vp.generation();
   assert.equal(vp.ready(), true);
   assert.equal(vp.model().heights[0], 300);
+  assert.equal(ctx.ANCHOR_STORE, 'store:/s/a/');
 
-  // Queue a stale RO resize with gen1 - 1 => ignored.
-  vp.recordCardSizes([{ target: cards[0], borderBoxSize: [{ blockSize: 777 }] }], gen1 - 1);
+  // A stale-generation RO callback schedules nothing.
+  vp.recordCardSizes([{ target: ctx.anchorCards()[0], borderBoxSize: [{ blockSize: 777 }] }], gen1 - 1);
   assert.equal(rafs.length, 0, 'stale generation RO callback schedules nothing');
 
-  // Queue a valid RO resize for gen1, then reset() before its rAF runs.
-  vp.recordCardSizes([{ target: cards[0], borderBoxSize: [{ blockSize: 650 }] }], gen1);
+  // A valid RO resize for gen1, then reset() before its rAF runs.
+  vp.recordCardSizes([{ target: ctx.anchorCards()[0], borderBoxSize: [{ blockSize: 650 }] }], gen1);
   assert.equal(rafs.length, 1);
   vp.reset();
   assert.equal(vp.generation(), gen1 + 1);
-  assert.equal(vp.lifecycle(), 'RESET');
+  assert.equal(vp.ready(), false);
 
-  // Fire the queued rAF from gen1 => must be a no-op after reset().
+  // The queued gen1 rAF is a no-op against the new generation.
   rafs.shift()();
-  assert.equal(vp.lifecycle(), 'RESET', 'stale rAF callback after reset() never mutates new generation');
+  assert.equal(vp.ready(), false, 'stale rAF callback after reset() never mutates new generation');
   assert.equal(vp.model().count, 0);
+
+  // The next session binds after the URL changed: the anchor store follows it.
+  ctx.location.pathname = '/s/b/';
+  vp.bind(col);
+  vp.flush();
+  assert.equal(vp.ready(), true);
+  assert.equal(ctx.ANCHOR_STORE, 'store:/s/b/');
+  vp.select('topic-4', { still: true });
+  assert.deepEqual(stored.at(-1), ['store:/s/b/', 'topic-4']);
 });
 
 test('bind-before-history and session reset contracts hold in dashboard-lifecycle.js and dashboard-session-reset.js', () => {

@@ -184,7 +184,7 @@ const report = {cases: [], screenshots: [], errors: []};
       const homeWrites = after.setters.slice(before.setters);
       const homeScrolls = after.scrolls.slice(before.scrolls);
       if (freeCanvas) {
-        assert(homeWrites.every(s => s.stack.includes('freeLayout')), 'Designated-Y owns direct home scroll writes');
+        assert(homeWrites.every(s => s.stack.includes('writeTop')), 'BoardViewport owns direct home scroll writes');
         const scroll = homeScrolls[0];
         if (scroll) assert.equal(scroll.args[0].behavior, 'smooth');
         else assert(homeWrites.some(s => s.value === 0), 'the home action reaches the top through the canvas');

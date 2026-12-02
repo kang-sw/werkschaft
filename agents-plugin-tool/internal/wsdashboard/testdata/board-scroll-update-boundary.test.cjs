@@ -16,9 +16,9 @@ function stable(w, node = w.ref, expected = w.before) {
   assert.equal(w.stats.finalReads, 0, 'no geometry reads in the scheduler final write phase');
 }
 function beforeNode(w) { return w.card.querySelector('[data-before]'); }
-function slotTop(n) {
-  const host = n && n.parentNode && n.parentNode.hasAttribute && n.parentNode.hasAttribute('data-wb-slot-host') ? n.parentNode : null;
-  return host ? parseFloat(host.style.top) : NaN;
+// Cards are positioned in place: a placed card is a direct board child with a finite top.
+function placedTop(w, n) {
+  return n && n.parentNode === w.board ? parseFloat(n.style.top) : NaN;
 }
 
 test('nested beginUpdate/commitUpdate handles close synchronously, double commit is inert', () => {
@@ -64,7 +64,7 @@ for (const format of ['full', 'keyed']) for (const end of ['scrollend', 'quiet']
       assert.equal(w.board.querySelector('[data-topic="t9"]').getAttribute('data-th'), rev, 'latest admitted bytes');
       assert.equal(w.board.getAttribute('data-h'), rev);
       const wi = c.WsBoardAnchor.windowInfo();
-      for (const n of c.anchorCards().slice(wi.start, wi.end + 1)) assert.ok(Number.isFinite(slotTop(n)), 'mounted card wrapped in positioned slot host');
+      for (const n of c.anchorCards().slice(wi.start, wi.end + 1)) assert.ok(Number.isFinite(placedTop(w, n)), 'mounted card positioned in place');
       w.fire('wheel', { deltaY: -10 });
     }
     if (end === 'scrollend') w.fire('scrollend'); else w.advance(281);
@@ -84,19 +84,18 @@ test('navigation between a scheduled flush and rAF supersedes older geometry wor
   assert.equal(w.stats.finalReads, 0);
 });
 
-test('a new visible topic is admitted and positioned in a slot host during momentum', () => {
+test('a new visible topic is admitted and positioned in place during momentum', () => {
   const w = reading(), c = w.c;
   w.fire('wheel', { deltaY: 20 });
   const next = w.input(), fresh = w.createCard('inserted', false, 'new');
   next.topics.inserted = fresh; next.order.splice(3, 0, 'inserted');
   w.swap(next); w.drain();
   const live = w.board.querySelector('[data-topic="inserted"]'); assert.ok(live);
-  assert.ok(Number.isFinite(slotTop(live)), 'visible admission receives prefix slot-host top immediately');
-  w.advance(281); w.drain();
-  assert.equal(w.stats.finalReads, 0);
+  assert.ok(Number.isFinite(placedTop(w, live)), 'visible admission receives its prefix-sum top immediately');
+  w.advance(281); w.drain(); stable(w);
 });
 
-test('explicit staged visible replacement gets slot-host coordinates without dropping latest content', () => {
+test('explicit staged visible replacement gets in-place coordinates without dropping latest content', () => {
   const w = reading(), c = w.c;
   w.swap(w.input()); w.drain(); w.resetStats();
   w.fire('wheel', { deltaY: 10 });
@@ -105,9 +104,8 @@ test('explicit staged visible replacement gets slot-host coordinates without dro
   c.boardFlushViewed(true); w.drain();
   const live = w.board.querySelector('[data-topic="t3"]');
   assert.equal(live.getAttribute('data-th'), 'replace-visible');
-  assert.ok(Number.isFinite(slotTop(live)), 'admitted replacement is positioned in a slot host');
-  w.advance(281); w.drain();
-  assert.equal(w.stats.finalReads, 0);
+  assert.ok(Number.isFinite(placedTop(w, live)), 'admitted replacement is positioned in place');
+  w.advance(281); w.drain(); stable(w, live.querySelector('p'));
 });
 
 test('smooth travel cancels cleanly on replacement navigation and retires stale tokens', () => {

@@ -1,125 +1,113 @@
-  // --- DOM & reserved slot-host adapter for BoardViewport (zero layout state) -
-  var vpOwnedInert = typeof WeakSet === "function" ? new WeakSet() : null, vpRm = (e, k) => { if (e && e.style && e.style[k]) e.style[k] = ""; };
-  function vpMoveNode(p, n, ref) {
-    if (!p || !n) return;
-    if (p.moveBefore && n.isConnected && p.isConnected) { try { p.moveBefore(n, ref || null); return; } catch (e) {} }
-    p.insertBefore(n, ref || null);
-  }
+  // --- BoardViewport DOM adapter: the only writer of free-mode output ---------
+  // Cards stay where the board put them (the board region or a closed page).
+  // A mounted card is positioned in place at its prefix-sum Y; an off-band
+  // card is hidden or, when it holds live state, parked by attribute. No live
+  // card is ever re-parented, so frames, focus and inner scroll survive.
+  var vpOwnedInert = new WeakSet();
   function vpSetAttr(e, k, v) { if (e && e.setAttribute && e.getAttribute(k) !== v) e.setAttribute(k, v); }
   function vpDelAttr(e, k) { if (e && e.hasAttribute && e.hasAttribute(k)) e.removeAttribute(k); }
+  function vpSetStyle(e, k, v) { if (e && e.style && e.style[k] !== v) e.style[k] = v; }
+  function vpPx(v) { return Math.round(v * 100) / 100 + "px"; }
+  function vpIsMaximized(e) { return !!(e && e.hasAttribute && e.hasAttribute("data-max")); }
+  // Exempt cards (live widgets, active edits) park instead of hiding.
+  function vpParks(card) { return !card.hasAttribute("data-topic") || virtualIsItemExempt(virtualDescribeNode(card)); }
 
-  var D = {
-    origin: c => c && c.getBoundingClientRect ? c.getBoundingClientRect().top + (c.clientTop || 0) : 0,
-    scroll: (c, top, beh, frc) => {
-      if (!c) return;
+  var BoardViewportDOM = {
+    origin: function (col) { return col && col.getBoundingClientRect ? col.getBoundingClientRect().top + (col.clientTop || 0) : 0; },
+    scroll: function (col, top, behavior, force) {
+      if (!col) return;
       var t = Math.max(0, typeof top === "number" && isFinite(top) ? top : 0);
-      if (c.scrollTo && (beh === "smooth" || frc)) { try { c.scrollTo({ top: t, behavior: beh === "smooth" ? "smooth" : "instant" }); return; } catch (e) {} }
-      c.scrollTop = t;
-    },
-    isSlotHost: e => !!(e && e.nodeType === 1 && e.hasAttribute && e.hasAttribute("data-wb-slot-host")),
-    slotInner: e => D.isSlotHost(e) ? (e.firstElementChild || null) : e,
-    clearOffwindow: c => {
-      if (!c || c.nodeType !== 1) return;
-      vpDelAttr(c, "data-wb-offwindow");
-      if (vpOwnedInert && vpOwnedInert.has(c)) { vpOwnedInert.delete(c); if (c.removeAttribute) c.removeAttribute("inert"); }
-      vpRm(c, "top");
-    },
-    wrapSlot: (c, key, top, h) => {
-      if (!c || c.nodeType !== 1 || !c.parentNode) return null;
-      D.clearOffwindow(c);
-      var p = c.parentNode, host = D.isSlotHost(p) ? p : null;
-      if (!host) {
-        host = doc.createElement("div");
-        if (host.classList && host.classList.add) host.classList.add("wb-slot-host"); else host.className = "wb-slot-host";
-        host.setAttribute("data-wb-slot-host", key || "");
-        p.insertBefore(host, c); vpMoveNode(host, c, null);
-      } else if (key) vpSetAttr(host, "data-wb-slot-host", key);
-      var tPx = Math.round(top * 100) / 100 + "px", hPx = Math.max(1, Math.round(h * 100) / 100) + "px";
-      if (host.style.top !== tPx) host.style.top = tPx;
-      if (host.style.height !== hPx) host.style.height = hPx;
-      vpRm(c, "top"); return host;
-    },
-    unwrapSlot: c => {
-      if (!c || c.nodeType !== 1) return;
-      var h = c.parentNode;
-      if (!D.isSlotHost(h) || !h.parentNode) return;
-      var o = h.parentNode; vpMoveNode(o, c, h);
-      if (!h.firstChild) o.removeChild(h);
-    },
-    unwrapAll: b => {
-      if (!b || !b.querySelectorAll) return;
-      for (var h of Array.prototype.slice.call(b.querySelectorAll("[data-wb-slot-host]"))) {
-        var o = h.parentNode; if (!o) continue;
-        while (h.firstChild) vpMoveNode(o, h.firstChild, h);
-        o.removeChild(h);
+      if (col.scrollTo && (behavior === "smooth" || force)) {
+        try { col.scrollTo({ top: t, behavior: behavior === "smooth" ? "smooth" : "instant" }); return; } catch (e) { /* old engines: fall through */ }
       }
+      col.scrollTop = t;
     },
-    hideSlot: (c, pk) => {
-      if (!c || c.nodeType !== 1) return;
-      D.unwrapSlot(c); vpRm(c, "top");
-      vpSetAttr(c, "data-wb-offwindow", pk ? "parked" : "hidden");
-      if (pk) { if (!c.hasAttribute("inert")) { c.setAttribute("inert", ""); if (vpOwnedInert) vpOwnedInert.add(c); } }
-      else if (vpOwnedInert && vpOwnedInert.has(c)) { vpOwnedInert.delete(c); c.removeAttribute("inert"); }
+    place: function (card, y) {
+      BoardViewportDOM.release(card, true);
+      vpSetStyle(card, "top", vpPx(y));
     },
-    setFreeOutput: (col, b, act, extH, more, mTop) => {
-      if (col) { if (act) vpSetAttr(col, "data-board-free", ""); else vpDelAttr(col, "data-board-free"); }
-      if (b && b.style) { var nh = act && extH > 0 ? Math.ceil(extH) + "px" : ""; if (b.style.minHeight !== nh) b.style.minHeight = nh; }
-      if (more) {
-        if (act && typeof mTop === "number" && isFinite(mTop)) { vpDelAttr(more, "data-wb-offwindow"); var mt = Math.round(mTop) + "px"; if (more.style.top !== mt) more.style.top = mt; }
-        else if (act) { vpSetAttr(more, "data-wb-offwindow", "hidden"); vpRm(more, "top"); }
-        else { vpDelAttr(more, "data-wb-offwindow"); vpRm(more, "top"); }
-      }
+    release: function (card, keepTop) {
+      if (!card || card.nodeType !== 1) return;
+      vpDelAttr(card, "data-wb-offwindow");
+      if (vpOwnedInert.has(card)) { vpOwnedInert.delete(card); card.removeAttribute("inert"); }
+      if (!keepTop) vpSetStyle(card, "top", "");
     },
-    applyFree: (col, b, ns, ks, mnt, mdl, bY, tPad, more, ps, pe, full) => {
-      var showM = !!(more && mnt.end >= ns.length - 1);
-      D.setFreeOutput(col, b, true, mdl.boardHeight(), more, showM ? mdl.moreY() - bY : null);
-      const hide = c => { if (!c || (c.hasAttribute && c.hasAttribute("data-max"))) return; D.hideSlot(c, !c.hasAttribute("data-topic") || (typeof virtualIsItemExempt === "function" && virtualIsItemExempt(virtualDescribeNode(c)))); };
-      if (full || ps === undefined || pe < ps) {
-        for (var i = 0; i < ns.length; i++) {
-          var c = ns[i]; if (!c || (c.hasAttribute && c.hasAttribute("data-max"))) continue;
-          if (i >= mnt.start && i <= mnt.end) D.wrapSlot(c, ks[i], tPad + mdl.prefix[i], mdl.heights[i]); else hide(c);
-        }
+    hide: function (card, parked) {
+      if (!card || card.nodeType !== 1 || vpIsMaximized(card)) return;
+      vpSetStyle(card, "top", "");
+      vpSetAttr(card, "data-wb-offwindow", parked ? "parked" : "hidden");
+      if (parked && !card.hasAttribute("inert")) { card.setAttribute("inert", ""); vpOwnedInert.add(card); }
+      else if (!parked && vpOwnedInert.has(card)) { vpOwnedInert.delete(card); card.removeAttribute("inert"); }
+    },
+    setFreeOutput: function (col, board, active, boardHeight, more, moreTop) {
+      if (active) vpSetAttr(col, "data-board-free", ""); else vpDelAttr(col, "data-board-free");
+      vpSetStyle(board, "minHeight", active && boardHeight > 0 ? Math.ceil(boardHeight) + "px" : "");
+      if (!more) return;
+      if (active && typeof moreTop === "number" && isFinite(moreTop)) { vpDelAttr(more, "data-wb-offwindow"); vpSetStyle(more, "top", Math.round(moreTop) + "px"); }
+      else if (active) { vpSetAttr(more, "data-wb-offwindow", "hidden"); vpSetStyle(more, "top", ""); }
+      else { vpDelAttr(more, "data-wb-offwindow"); vpSetStyle(more, "top", ""); }
+    },
+    // Positions the mount range at prefix-sum Y and takes everything else out
+    // of the band. Incremental calls only touch the previous and next ranges.
+    applyFree: function (col, board, nodes, mount, model, layout, prevStart, prevEnd, full) {
+      var last = nodes.length - 1, showMore = !!(layout.more && mount.end >= last), i;
+      BoardViewportDOM.setFreeOutput(col, board, true, model.boardHeight(), layout.more, showMore ? model.moreY() - layout.boardOriginY : null);
+      var inBand = function (k) { return k >= mount.start && k <= mount.end; };
+      var placeAt = function (k) { if (!vpIsMaximized(nodes[k])) BoardViewportDOM.place(nodes[k], layout.topPadding + model.prefix[k]); };
+      var hideAt = function (k) { if (nodes[k]) BoardViewportDOM.hide(nodes[k], vpParks(nodes[k])); };
+      if (full || !(prevEnd >= prevStart)) {
+        for (i = 0; i <= last; i++) if (inBand(i)) placeAt(i); else hideAt(i);
         return;
       }
-      for (var p = Math.max(0, ps); p <= Math.min(ns.length - 1, pe); p++) if (p < mnt.start || p > mnt.end) hide(ns[p]);
-      for (var k = Math.max(0, mnt.start); k <= Math.min(ns.length - 1, mnt.end); k++) {
-        var n = ns[k]; if (n && !(n.hasAttribute && n.hasAttribute("data-max"))) D.wrapSlot(n, ks[k], tPad + mdl.prefix[k], mdl.heights[k]);
+      for (i = Math.max(0, prevStart); i <= Math.min(last, prevEnd); i++) if (!inBand(i)) hideAt(i);
+      for (i = Math.max(0, mount.start); i <= Math.min(last, mount.end); i++) placeAt(i);
+    },
+    // MEASURE-phase reads of the board frame: origin, toolbar inset, more button.
+    measureLayout: function (board, origin, sampledTop, model, flags, empty, hidden, freeLayout) {
+      var out = { boardOriginY: model.boardOriginY, topPadding: model.topPadding, more: null, moreHeight: model.moreHeight || 36 };
+      if (!freeLayout) { out.moreHeight = 0; return out; }
+      out.more = board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
+      if (!out.more) out.moreHeight = 0;
+      if (hidden || !((flags & (VP_DIRTY.order | VP_DIRTY.viewport)) || empty)) return out;
+      if ((flags & VP_DIRTY.viewport) || empty) {
+        var top = vpTop(board);
+        if (typeof top === "number" && isFinite(top)) out.boardOriginY = Math.max(0, top - origin + sampledTop);
       }
+      var bar = window.WsCards && window.WsCards.toolbar ? window.WsCards.toolbar() : null;
+      if (!bar || !board.contains(bar)) bar = board.querySelector(".board-toolbar");
+      var barH = vpElH(bar);
+      out.topPadding = barH > 0 ? Math.ceil(barH) + model.gap : 0;
+      if (out.more) out.moreHeight = vpElH(out.more) || 36;
+      return out;
     },
-    measureLayout: (bd, orig, sTop, m, fl, empty, hid, frL) => {
-      var bY = m.boardOriginY, tPad = m.topPadding, more = frL ? bd.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])") : null, mH = more ? (m.moreHeight || 36) : 0;
-      if (frL && ((fl & 9) || empty) && !hid) {
-        if ((fl & 8) || empty) { var bt = vpTop(bd); if (typeof bt === "number" && isFinite(bt)) bY = Math.max(0, bt - orig + sTop); }
-        var tb = window.WsCards?.toolbar?.() || bd.querySelector(".board-toolbar");
-        if (tb && bd.contains && !bd.contains(tb)) tb = bd.querySelector(".board-toolbar");
-        var tbh = vpElH(tb); tPad = tbh > 0 ? Math.ceil(tbh) + m.gap : 0;
-        if (more) mH = vpElH(more) || 36;
-      }
-      return { bY, tPad, more, mH };
+    // MEASURE-phase reads of mounted card heights into the pending-height map.
+    measureMounted: function (nodes, keys, mounted, start, end, rescan, pending, generation, keyOf, skip) {
+      var one = function (n, k) { var h = k && !skip(n) && n.isConnected ? vpElH(n) : 0; if (h > 0) pending.set(k, { height: h, gen: generation }); };
+      mounted.forEach(function (n) { one(n, keyOf(n)); });
+      if (rescan) for (var i = start; i <= end && i < nodes.length; i++) one(nodes[i], keys[i]);
     },
-    measureMounted: (ns, ks, mSet, mS, mE, iD, pH, g, kOf, skp) => {
-      const one = (n, k) => { if (!skp(n) && n.isConnected) { var h = k ? vpElH(n) : 0; if (h > 0) pH.set(k, { height: h, gen: g }); } };
-      mSet.forEach(n => one(n, kOf(n)));
-      if (iD) for (var i = mS; i <= mE && i < ns.length; i++) one(ns[i], ks[i]);
+    applyFlow: function (col, board, nodes, more) {
+      BoardViewportDOM.setFreeOutput(col, board, false, 0, more, null);
+      nodes.forEach(function (n) { BoardViewportDOM.release(n); });
     },
-    applyFlow: (col, b, ns, more) => { D.setFreeOutput(col, b, false, 0, more, null); D.unwrapAll(b); ns.forEach(D.clearOffwindow); },
-    reset: (col, b, tb) => {
-      if (b) {
-        D.unwrapAll(b);
-        for (var n of b.querySelectorAll?.("[data-wb-offwindow], [inert]") || []) if (!tb || (n !== tb && !tb.contains?.(n))) D.clearOffwindow(n);
-        var m = b.querySelector?.("button.closed-more");
-        if (m) { vpDelAttr(m, "data-wb-offwindow"); vpRm(m, "top"); }
-        vpRm(b, "minHeight");
+    // Cards are positioned in place, so reset releases every card the controller
+    // placed plus any stray off-window/inert marks outside the toolbar.
+    reset: function (col, board, toolbar, cards) {
+      (cards || []).forEach(function (n) { BoardViewportDOM.release(n); });
+      if (board) {
+        board.querySelectorAll("[data-wb-offwindow], [inert]").forEach(function (n) {
+          if (!toolbar || (n !== toolbar && !toolbar.contains(n))) BoardViewportDOM.release(n);
+        });
+        var more = board.querySelector("button.closed-more");
+        if (more) BoardViewportDOM.release(more);
+        vpSetStyle(board, "minHeight", "");
       }
       vpDelAttr(col, "data-board-free");
     }
   };
-  var BoardViewportDOM = D;
-  function boardUnwrapSlots(e) { D.unwrapAll(e || (typeof region === "function" ? region("board") : null)); }
-  function freeSuspendForOverview() { BoardViewport.suspendForOverview(); }
-  function freeResumeFromOverview() { BoardViewport.resumeFromOverview(); }
-  function freeClearNode(n, o) { BoardViewport.releaseNode(n, o); }
-  function freeLandTarget(n, t, sm, off) { if (typeof t === "number") { var ok = BoardScroll.jump(t, { behavior: sm ? "smooth" : "instant", force: true }); BoardViewport.pin(n, off); return ok || true; } return BoardViewport.select(n, t); }
-  function freeReleasePin() { BoardViewport.endPin(); }
-  function freePinned() { return BoardViewport.pinning(); }
-  function freeEnabled(col, l) { return !!(BoardViewport.bounded() && col && l && l.length && !(doc.documentElement && doc.documentElement.hasAttribute("data-overview"))); }
+  function freeLandTarget(n, t, smooth, off) {
+    if (typeof t !== "number") return BoardViewport.select(n, t);
+    var ok = BoardScroll.jump(t, { behavior: smooth ? "smooth" : "instant", force: true });
+    BoardViewport.pin(n, off);
+    return ok || true;
+  }

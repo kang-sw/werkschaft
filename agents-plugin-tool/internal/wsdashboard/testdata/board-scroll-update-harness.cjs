@@ -67,8 +67,7 @@ function createWorld(count = 24, options = {}) {
     n.actualY = () => {
       if (n === bcol || n === root || n === body || n === board) return 0;
       if (!n.parentNode) return 0;
-      if (n.parentNode === board || n.hasAttribute('data-wb-slot-host')) return parseFloat(n.style.top) || 0;
-      if (n.parentNode && n.parentNode.hasAttribute && n.parentNode.hasAttribute('data-wb-slot-host')) return parseFloat(n.parentNode.style.top) || 0;
+      if (n.parentNode === board || n.style.top && n.matches('section.topic[data-topic], .bcard[data-card]')) return parseFloat(n.style.top) || 0;
       let y = n.parentNode.actualY() - n.parentNode.ownTop;
       for (const ch of n.parentNode.children) { if (ch === n) break; if (!ch.hidden && !ch.classList.contains('doc-frame-next')) y += ch.actualHeight(); }
       return y;
@@ -121,7 +120,7 @@ function createWorld(count = 24, options = {}) {
   const listeners = new Map();
   const listen = (type, f) => { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(f); };
   class RO { constructor(cb) { this.cb = cb; this.targets = new Set(); observers.push(this); } observe(n) { this.targets.add(n); } unobserve(n) { this.targets.delete(n); } disconnect() { this.targets.clear(); } }
-  class MO { constructor(cb) { this.cb = cb; this.targets = new Map(); mutations.push(this); } observe(n, opts) { this.targets.set(n, opts); } disconnect() { this.targets.clear(); } }
+  class MO { constructor(cb) { this.cb = cb; this.targets = new Map(); mutations.push(this); } observe(n, opts) { this.targets.set(n, opts); } disconnect() { this.targets.clear(); } takeRecords() { return []; } }
   const document = { body, documentElement: html, scrollingElement: html, activeElement: body,
     createElement: el, createDocumentFragment: () => el('fragment'), getElementById: id => html.querySelector('#' + id),
     querySelector: s => html.querySelector(s), querySelectorAll: s => html.querySelectorAll(s), contains: n => html.contains(n),

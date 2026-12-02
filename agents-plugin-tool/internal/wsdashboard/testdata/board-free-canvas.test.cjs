@@ -167,8 +167,7 @@ function makeEl(tag, opts = {}) {
     },
     getBoundingClientRect() {
       if (opts.rect) return opts.rect(el);
-      const host = el.parentNode && el.parentNode.hasAttribute && el.parentNode.hasAttribute('data-wb-slot-host') ? el.parentNode : null;
-      const y = parseFloat(host ? host.style.top : el.style.top) || 0;
+      const y = parseFloat(el.style.top) || 0;
       const h = el.hasAttribute('data-wb-offwindow') && el.getAttribute('data-wb-offwindow') === 'hidden' ? 0 : (el.offsetHeight || el.clientHeight || 0);
       return { top: y, bottom: y + h, left: 0, right: 800, width: h ? 800 : 0, height: h };
     },
@@ -999,7 +998,7 @@ test('9. Uncached card entering via scroll reconciles real height without overla
   assert.equal(infoAfter.heightOf(nodes[12]), 900);
   assert.equal(infoAfter.posOf(nodes[12]), pos12Before, 'below-ref card 12 keeps its top');
   assert.equal(infoAfter.posOf(nodes[13]), pos13Before + dh, 'sibling card 13 shifts by exact delta');
-  assert.equal(parseFloat(nodes[13].parentNode.style.top), pos13Before + dh);
+  assert.equal(parseFloat(nodes[13].style.top), pos13Before + dh, 'card 13 is positioned in place');
   assert.equal(infoAfter.posOf(nodes[14]), pos14Before + dh, 'sibling card 14 shifts by exact delta');
   for (let i = infoAfter.start; i < infoAfter.end; i++) {
     const gap = infoAfter.posOf(nodes[i + 1]) - (infoAfter.posOf(nodes[i]) + infoAfter.heightOf(nodes[i]));
@@ -1066,19 +1065,22 @@ test('11. releaseNode({ keepCoords: true }) preserves prefix heights across [dat
   nodes[10].offsetHeight = 2200;
   ctx.WsBoardAnchor.settle();
   assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), y10, 'restore keeps exact prefix Y');
-  assert.equal(parseFloat(nodes[10].parentNode.style.top), y10, 'slot-host top restored');
+  assert.equal(parseFloat(nodes[10].style.top), y10, 'in-place card top restored');
   assert.equal(w.cardRO().observed.has(nodes[10]), true, 'ResizeObserver re-observed after restore');
 });
 
-test('12. BoardViewport.reset unwraps slot hosts, clears attributes, and preserves attached toolbar', () => {
+test('12. BoardViewport.reset releases in-place card positions, clears attributes, and preserves attached toolbar', () => {
   const spec = Array.from({ length: 10 }, (_, i) => ({ topic: `r${i}`, height: 350 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
   const { ctx, bcol, board, nodes } = w;
   assert.equal(bcol.hasAttribute('data-board-free'), true);
-  assert.ok(board.querySelectorAll('[data-wb-slot-host]').length > 0);
+  const placed = nodes.filter(n => n.style.top !== '');
+  assert.ok(placed.length > 0, 'mounted cards carry an in-place top');
+  assert.ok(nodes.every(n => n.parentNode === board), 'cards are never re-parented');
   ctx.BoardViewport.reset();
   assert.equal(bcol.hasAttribute('data-board-free'), false);
-  assert.equal(board.querySelectorAll('[data-wb-slot-host]').length, 0, 'all slot hosts unwrapped');
+  assert.ok(nodes.every(n => n.style.top === ''), 'every card position released');
+  assert.ok(nodes.every(n => n.parentNode === board), 'cards stay children of the board');
   assert.equal(board.style.minHeight, '');
   assert.ok(board.querySelector('.board-toolbar'), 'attached toolbar preserved');
   for (const n of nodes) assert.equal(n.hasAttribute('data-wb-offwindow'), false);

@@ -1,327 +1,572 @@
-// --- single-owner BoardViewport controller & stateless BoardScroll facade ---
-function vpElH(e){return e&&!e.hidden&&typeof e.offsetHeight==="number"?e.offsetHeight:0;}
-function vpTop(e){return e?.getBoundingClientRect?e.getBoundingClientRect().top:null;}
-function vpHas(e,a){return !!e?.hasAttribute?.(a);}
+// --- BoardViewport: single-owner board controller & BoardScroll facade ------
+// One frame: MEASURE (all reads) -> COMPUTE (vpComputeFrame, pure) -> APPLY
+// (all writes) -> PUBLISH (state from the model, zero geometry reads).
+var VP_DIRTY = { order: 1, sizes: 2, scroll: 4, viewport: 8, nav: 16, geometry: 32 };
+var VP_CARD_GAP = 16, VP_FALLBACK_H = 320, VP_RESIZE_EPS = 0.5, VP_BOT_PAD = 48;
+function vpElH(e) { return e && !e.hidden && typeof e.offsetHeight === "number" ? e.offsetHeight : 0; }
+function vpTop(e) { return e && e.getBoundingClientRect ? e.getBoundingClientRect().top : null; }
+function vpHas(e, a) { return !!(e && e.hasAttribute && e.hasAttribute(a)); }
 
-var {viewport:BoardViewport,scroll:BoardScroll}=(()=>{
-var EPS=typeof VP_RESIZE_EPS==="number"?VP_RESIZE_EPS:0.5;
-var F="function",N="number",U="undefined",G="GESTURING",R="READING",J="JUMPING",P="PINNED",S="SUSPENDED",M="MOUNTING",D="DETACHED",I="instant",SM="smooth",FR="free",FL="flow",GM="geometry",RY="READY",ID="IDLE";
-var noop=()=>{},retF=()=>false,abs=Math.abs,mx=Math.max,mn=Math.min;
-var gen=1,intent=0,lc=D,pres=FL,mode=R,col=null,bound=[],model=null;
-var hCache=typeof boardHeightCache===F?boardHeightCache():new Map();
-var nodes=[],nbk=new Map(),kbn=new WeakMap(),mS=0,mE=-1,mSet=new Set(),vS=0,vE=-1;
-var selK=null,rdg=null,tRdg=null,lIn=null,jmp=null,pinS=null,pinRO=null,keepS=null,vpP=null,pH=new Map();
-var sTop=0,lTop=0,maxH=NaN,oTop=NaN,oRaw=NaN,oAt=-Infinity,cS=false,lW=null;
-var dirty=0,raf=0,iT=0,dT=0,pT=0,app=false,upD=0,dU=false,endP=false,needF=false;
-var held=new Map(),keys=new Set(),pIn=new Set(),pAll=new Set(),tch=false;
+var { viewport: BoardViewport, scroll: BoardScroll } = (function () {
+const EPS = VP_RESIZE_EPS, IDLE_MS = 280, DEADMAN_MS = 2000, PIN_MS = 1500, ECHO_MS = 450;
+const { order: ORDER, sizes: SIZES, scroll: SCROLLED, viewport: VIEWPORT, nav: NAV, geometry: GEOMETRY } = VP_DIRTY;
+const READING = "READING", GESTURING = "GESTURING", JUMPING = "JUMPING", PINNED = "PINNED", IDLE = "IDLE";
+const DETACHED = "DETACHED", MOUNTING = "MOUNTING", READY = "READY", SUSPENDED = "SUSPENDED", RESET = "RESET";
 
-const num=v=>typeof v===N&&isFinite(v),clm=(v,hi)=>mx(0,isFinite(hi)?mn(hi,v):v),
-  dmOf=()=>typeof BoardViewportDOM!==U?BoardViewportDOM:null,szOf=()=>typeof anchorSized!==U?anchorSized:null,
-  hidOf=()=>!!(typeof shHidden!==U&&shHidden)||!!(doc?.hidden||vpHas(doc?.documentElement,"data-animation-paused")),
-  mdlOf=()=>(!model&&typeof createBoardViewportModel===F&&(model=createBoardViewportModel()),model),
-  bdOf=()=>typeof region===F?region("board"):null,dead=s=>lc===D||lc==="RESET"||(s&&lc===S),
-  clr=id=>(id&&clearTimeout(id),0),cRaf=()=>{if(raf&&typeof cancelAnimationFrame===F)cancelAnimationFrame(raf);raf=0;},
-  cAll=()=>{cRaf();iT=clr(iT);dT=clr(dT);pT=clr(pT);},
-  on=(t,evs,fn)=>{if(t?.addEventListener)evs.split(" ").forEach(ev=>{t.addEventListener(ev, fn, { passive: true });bound.push([t,ev,fn]);});},
-  unbind=()=>{for(var [t,ev,f] of bound)t?.removeEventListener?.(ev,f,{passive:true});bound=[];},
-  hC=()=>!!(keys.size||pIn.size||tch),cIn=()=>{keys.clear();pIn.clear();pAll.clear();tch=false;},
-  pid=e=>e?.pointerId??"_",kOf=n=>kbn.get(n)||(typeof anchorId===F?anchorId(n):null),
-  oOf=c=>dmOf()?.origin(c)??0,skp=n=>!n||vpHas(n,"data-max")||vpHas(n,"data-wb-offwindow"),
-  iOwn=t=>{for(var p=t;p&&p!==col;p=p.parentElement)if(p.wbScrollOwner||p.classList?.contains("bc-body"))return true;return false;},
-  rHld=()=>{if(!held.size)return;var fs=[...held.values()];held.clear();fs.forEach(f=>{try{f();}catch{}});},
-  maxOf=ov=>{if(num(ov))return mx(0,ov);var m=mdlOf(),mh=!isNaN(maxH)?maxH:(m&&nodes.length?m.maxScroll():Infinity);return isFinite(mh)?mx(0,mh):Infinity;},
-  wr=(t,beh,frc,why,raw)=>{
-    lW=why||lW;var dm=dmOf();
-    if(dm)dm.scroll(col,t,beh,frc);
-    else if(col){if((beh===SM||frc)&&col.scrollTo)col.scrollTo({top:t,behavior:beh||I});else col.scrollTop=t;}
-    if(beh!==SM){sTop=lTop=oTop=t;oRaw=raw??t;oAt=Date.now();}
-  },
-  endPin=()=>{pT=clr(pT);pinRO?.disconnect();pinRO=null;if(pinS){pinS.done=true;pinS=null;}if(mode===P)mode=R;},
-  keyIdx=(k,m)=>((m=m||mdlOf())&&k&&m.indexByKey.has(k)?m.indexByKey.get(k):-1),
-  idxOf=n=>{var i=keyIdx(kOf(n));return i>=0?i:nodes.indexOf(n);},rIdx=()=>{var i=rdg?keyIdx(rdg.key):-1;return i>=0?i:mx(0,vS);},
-  cBnd=()=>{var cs=col&&typeof getComputedStyle===F?getComputedStyle(col):null;return !!(col?.clientHeight>0&&(!cs||/auto|scroll/.test(cs.overflowY)));},
-  fOr=()=>{if(!upD)flush();},mIdl=()=>{if(!hC())aIdl();},act=()=>mode===G||mode===J,
-  capR=(pref,off)=>{
-    var oo=oOf(col),rc=typeof boardReadingCapture===F?boardReadingCapture(col,col.scrollTop,pref,num(off)?oo+off:undefined):null;
-    if(rc?.primary?.inner)lIn=rc.primary.inner;
-    return rc?{key:rc.primary.key,cardOffset:rc.primary.cardOffset-oo,saved:rc,orig:oo,st:col.scrollTop||0}:null;
-  },
-  extS=t=>{sTop=lTop=t;endPin();if(mode!==G)tRdg=null;},
-  aIdl=()=>{
-    iT=clr(iT);var g=gen;
-    iT=setTimeout(()=>{
-      iT=0;if(g!==gen||hC())return;
-      if(mode===G)mode=R;rHld();if(needF)sched();
-      if(typeof freeFlushScrolledOutHeld===F)freeFlushScrolledOutHeld();
-      if(typeof CustomEvent===F)doc?.dispatchEvent?.(new CustomEvent("ws-board-scroll-idle"));
-      try{if(window.parent!==window)window.parent.wsBoardScrollIdle?.();}catch{}
-    },280);
-  },
-  aDed=()=>{dT=clr(dT);var g=gen;dT=setTimeout(()=>{dT=0;if(g===gen){cIn();if(act()){jmp=null;mode=R;rHld();}}},2000);},
-  cNav=u=>{if(jmp?.smooth&&u)cS=true;jmp=null;endPin();if(u&&typeof anchorCancelNavigation===F)anchorCancelNavigation();if(mode===J||mode===P)mode=u?G:R;},
-  onWP=e=>{var id=pid(e);pAll.add(id);if(col&&e?.target&&(e.target===col||col.contains?.(e.target)))pIn.add(id);},
-  onRel=e=>{
-    var t=e?.type,id=pid(e);
-    if(t==="keyup")keys.delete(e.key);
-    else if(t==="pointerup"||t==="pointercancel"){if(e.pointerId!=null){pIn.delete(id);pAll.delete(id);}else{pIn.clear();pAll.clear();}}
-    else if(t==="touchend"||t==="touchcancel")tch=false;else cIn();
-    if(!hC()&&mode===G){dT=clr(dT);aIdl();}
-  };
-function onIn(e){
-  if(!col||dead(true))return false;
-  var t=e?.type;
-  if(t==="wheel"){if(e.ctrlKey||(!e.deltaY&&abs(e.deltaX||0)>0)||iOwn(e.target))return false;}
-  else if(t==="keydown"){
-    if(!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key||""))return false;
-    var tg=e.target,ac=doc?.activeElement;
-    if(tg&&(/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName)||tg.isContentEditable))return false;
-    if(ac&&ac!==doc.body&&ac!==doc.documentElement&&ac!==col&&!col.contains?.(ac))return false;
-    keys.add(e.key);aDed();
-  }else if(t==="pointerdown"||t==="touchstart"){
-    if(iOwn(e.target))return false;
-    if(t==="pointerdown"){var id=pid(e);pIn.add(id);pAll.add(id);}else tch=true;
-    aDed();
-  }
-  intent++;if(typeof anchorUserScroll===N)anchorUserScroll++;
-  var sm=!!jmp?.smooth;oTop=oRaw=NaN;tRdg=null;if(rdg)rdg.saved=null;cNav(true);mode=G;
-  if(sm)sched();mIdl();return true;
+var gen = 1, intent = 0, phase = DETACHED, isFree = false, mode = READING, col = null, listeners = [], model = null;
+var heightCache = new Map(), storedKey = null, nodes = [], nodeByKey = new Map(), keyByNode = new WeakMap();
+var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -1;
+var selected = null, reading = null, txReading = null, lastInner = null, jump = null, pinner = null, pinObserver = null, keeper = null;
+var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
+var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0;
+var frameId = 0, idleTimer = 0, deadman = 0, pinTimer = 0, dragPending = false, scrollEnded = false, needFresh = false;
+var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
+
+const isNum = v => typeof v === "number" && isFinite(v);
+const clampTop = (top, max) => Math.max(0, isFinite(max) ? Math.min(max, top) : top);
+const isDead = orSuspended => phase === DETACHED || phase === RESET || (orSuspended && phase === SUSPENDED);
+const pageHidden = () => !!(typeof shHidden !== "undefined" && shHidden) || !!doc.hidden || vpHas(doc.documentElement, "data-animation-paused");
+const overview = () => vpHas(doc.documentElement, "data-overview");
+const getModel = () => model || (model = createBoardViewportModel());
+const navigating = () => mode === GESTURING || mode === JUMPING;
+const pinActive = () => !!(pinner && !pinner.done);
+const inputHeld = () => !!(keysDown.size || pointersIn.size || touching);
+const clearInput = () => { keysDown.clear(); pointersIn.clear(); pointersAll.clear(); touching = false; };
+const pointerId = e => e?.pointerId ?? "_";
+const keyOf = n => keyByNode.get(n) || anchorId(n);
+const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow");
+const originOf = () => BoardViewportDOM.origin(col);
+const offsetOf = n => { var top = vpTop(n); return top == null ? NaN : top - originOf(); };
+const domMax = () => (col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : NaN);
+const forgetEcho = () => { echo.top = echo.raw = NaN; };
+const stopTimer = id => { if (id) clearTimeout(id); return 0; };
+const keyIndex = key => (key && getModel().indexByKey.has(key) ? model.indexByKey.get(key) : -1);
+const indexOfNode = n => { var i = keyIndex(keyOf(n)); return i >= 0 ? i : nodes.indexOf(n); };
+const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; return i >= 0 ? i : Math.max(0, visStart); };
+const flushNow = () => { if (!depth) runFrame(); };
+const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
+const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
+const freeBoard = () => !!(region("board") && isFree);
+const remount = () => { phase = MOUNTING; mode = READING; };
+
+function cancelFrame() {
+  if (frameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameId);
+  frameId = 0;
 }
-const onScr=()=>{
-  if(!col||dead(true))return;
-  dirty|=4;sched();
-  if(mode===G){oTop=oRaw=NaN;mIdl();return;}
-  if(jmp?.smooth||(!isNaN(oTop)&&Date.now()-oAt<=450))return;
-  mode=G;mIdl();
-};
-const onEnd=e=>{if(!col||dead(true)||(e?.target&&e.target!==col))return;endP=true;dirty|=4;sched();};
-function bind(el){
-  var same=el===col&&!dead(false);
-  if(!same){unbind();col=el||null;if(!col){lc=D;return null;}if(col.wbViewOwner?.off){col.wbViewOwner.off();delete col.wbViewOwner;}}
-  col.wbScrollOwner=true;if(col.style)col.style.overflowAnchor="none";
-  if(same)return col;
-  if(dead(false))lc=M;if(mode===ID)mode=R;
-  on(col,"scroll",onScr);on(col,"scrollend",onEnd);on(col,"wheel touchstart pointerdown",onIn);
-  on(window,"keydown",onIn);on(window,"pointerdown",onWP);on(window,"keyup pointerup pointercancel touchend touchcancel blur",onRel);
+function clearTimers() { cancelFrame(); idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); pinTimer = stopTimer(pinTimer); }
+function listen(target, types, fn) {
+  if (!target?.addEventListener) return; // a non-DOM host window has no event target
+  for (var ev of types.split(" ")) { target.addEventListener(ev, fn, { passive: true }); listeners.push([target, ev, fn]); }
+}
+function unlisten() { listeners.forEach(([target, type, fn]) => target.removeEventListener(type, fn, { passive: true })); listeners = []; }
+function inInnerScroller(t) {
+  for (var p = t; p && p !== col; p = p.parentElement) if (p.wbScrollOwner || p.classList?.contains("bc-body")) return true;
+  return false;
+}
+function maxScroll(override) {
+  if (isNum(override)) return Math.max(0, override);
+  var max = !isNaN(maxHint) ? maxHint : nodes.length ? getModel().maxScroll() : Infinity;
+  return isFinite(max) ? Math.max(0, max) : Infinity;
+}
+function writeTop(top, behavior, force, why, raw) {
+  lastWhy = why || lastWhy;
+  BoardViewportDOM.scroll(col, top, behavior, force);
+  if (behavior !== "smooth") { sampledTop = lastTop = echo.top = top; echo.raw = raw ?? top; echo.at = Date.now(); }
+}
+function nudge(delta, why) { if (Math.abs(delta) >= EPS) writeTop(clampTop(sampledTop + delta, maxScroll()), "instant", false, why); }
+function adoptTop(top) { sampledTop = lastTop = top; endPin(); if (mode !== GESTURING) txReading = null; }
+function endPin() {
+  pinTimer = stopTimer(pinTimer);
+  pinObserver?.disconnect(); pinObserver = null;
+  if (pinner) { pinner.done = true; pinner = null; }
+  if (mode === PINNED) mode = READING;
+}
+// Stores bind once the session URL is final (bind after reset), never before.
+// The shell-backed height table comes from the later session-view fragment.
+function bindStores() {
+  ANCHOR_STORE = anchorStoreKey();
+  heightCache = typeof boardHeightCache === "function" ? boardHeightCache() : new Map();
+  storedKey = null;
+}
+function setSelected(key) {
+  selected = key;
+  if (key === storedKey) return;
+  storedKey = key;
+  try { window.sessionStorage.setItem(ANCHOR_STORE, key); } catch (e) { /* storage unavailable */ }
+}
+
+// --- input attribution ------------------------------------------------------
+function armIdle() {
+  var g = gen;
+  idleTimer = stopTimer(idleTimer);
+  idleTimer = setTimeout(() => {
+    idleTimer = 0;
+    if (g !== gen || inputHeld()) return;
+    mode = READING;
+    if (needFresh) schedule();
+    freeFlushScrolledOutHeld();
+    if (typeof CustomEvent === "function") doc.dispatchEvent(new CustomEvent("ws-board-scroll-idle"));
+    try { if (window.parent !== window) window.parent.wsBoardScrollIdle?.(); } catch (e) { /* cross-origin parent */ }
+  }, IDLE_MS);
+}
+// A lost release (no pointerup/keyup) cannot hold the board forever.
+function armDeadman() {
+  var g = gen;
+  deadman = stopTimer(deadman);
+  deadman = setTimeout(() => { deadman = 0; if (g !== gen) return; clearInput(); if (navigating()) { jump = null; mode = READING; } }, DEADMAN_MS);
+}
+function cancelNavigation(byUser) {
+  if (byUser && jump?.smooth) cancelSmooth = true;
+  jump = null; endPin();
+  if (mode === JUMPING || mode === PINNED) mode = byUser ? GESTURING : READING;
+}
+function onInput(e) {
+  if (!col || isDead(true)) return false;
+  var type = e.type, target = e.target, active = doc.activeElement;
+  if (type === "wheel") {
+    if (e.ctrlKey || (!e.deltaY && e.deltaX) || inInnerScroller(target)) return false;
+  } else if (type === "keydown") {
+    if (!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName) || target?.isContentEditable) return false;
+    if (active && active !== doc.body && active !== doc.documentElement && !col.contains(active)) return false;
+    keysDown.add(e.key); armDeadman();
+  } else {
+    if (inInnerScroller(target)) return false;
+    if (type === "touchstart") touching = true; else { pointersIn.add(pointerId(e)); pointersAll.add(pointerId(e)); }
+    armDeadman();
+  }
+  intent++; anchorUserScroll++;
+  var wasSmooth = !!jump?.smooth;
+  forgetEcho(); txReading = null;
+  if (reading) reading.saved = null;
+  cancelNavigation(true);
+  mode = GESTURING;
+  if (wasSmooth) schedule();
+  idleUnlessHeld();
+  return true;
+}
+function onWindowPointer(e) {
+  pointersAll.add(pointerId(e));
+  if (col.contains(e.target)) pointersIn.add(pointerId(e));
+}
+function onRelease(e) {
+  var type = e.type;
+  if (type === "keyup") keysDown.delete(e.key);
+  else if (type === "pointerup" || type === "pointercancel") {
+    if (e.pointerId != null) { pointersIn.delete(e.pointerId); pointersAll.delete(e.pointerId); } else { pointersIn.clear(); pointersAll.clear(); }
+  } else if (type === "touchend" || type === "touchcancel") touching = false;
+  else clearInput();
+  if (!inputHeld() && mode === GESTURING) { deadman = stopTimer(deadman); armIdle(); }
+}
+function onScroll() {
+  if (!col || isDead(true)) return;
+  dirty |= SCROLLED; schedule();
+  if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); return; }
+  if (jump?.smooth || (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS)) return;
+  mode = GESTURING; idleUnlessHeld();
+}
+function onScrollEnd(e) {
+  if (!col || isDead(true) || e.target !== col) return;
+  scrollEnded = true; dirty |= SCROLLED; schedule();
+}
+function bind(el) {
+  var same = el === col && !isDead(false);
+  if (!same) {
+    unlisten(); col = el || null;
+    if (!col) { phase = DETACHED; return null; }
+    if (col.wbViewOwner?.off) { col.wbViewOwner.off(); delete col.wbViewOwner; }
+  }
+  col.wbScrollOwner = true;
+  col.style.overflowAnchor = "none";
+  if (same) return col;
+  if (isDead(false)) {
+    var swapped = phase === RESET;
+    phase = MOUNTING; bindStores();
+    // A session swapped in place opens at its board's start, as a page load
+    // does, never at the ended session's offset. It is a default, not a
+    // navigation: a stored place, a select or any later scroll replaces it.
+    if (swapped) writeTop(0, "instant", true, "jump");
+  }
+  if (mode === IDLE) mode = READING;
+  listen(col, "scroll", onScroll); listen(col, "scrollend", onScrollEnd); listen(col, "wheel touchstart pointerdown", onInput);
+  listen(window, "keydown", onInput); listen(window, "pointerdown", onWindowPointer);
+  listen(window, "keyup pointerup pointercancel touchend touchcancel blur", onRelease);
   return col;
 }
-const sched=()=>{if(raf||dead(true))return;var g=gen;if(typeof requestAnimationFrame===F)raf=requestAnimationFrame(()=>{raf=0;dU=false;if(g===gen)viewport.flush();});else{dU=false;viewport.flush();}};
-const recordCardSizes=(es,rg)=>{
-  if(rg!==gen||dead(true)||!es)return;
-  var any=false;
-  for(var e of es){var t=e?.target,k=!skp(t)&&kOf(t),h=k&&(e.borderBoxSize?.[0]?.blockSize??e.contentRect?.height??0);if(h>0&&isFinite(h)){pH.set(k,{height:h,gen:rg});any=true;}}
-  if(any){dirty|=2;sched();}
-};
-const invalidate=(fl,sync)=>{
-  if(lc===S&&(fl&8)&&!hidOf()&&!vpHas(doc?.documentElement,"data-overview")){lc=M;mode=R;}
-  if(!dead(true)){dirty|=fl||32;if(sync&&!upD)flush();else sched();}
-};
 
-function flush(){
-  cRaf();dU=false;if(!col||dead(true)||upD>0)return;
-  var g=gen,fl=dirty||32,hid=hidOf();dirty=0;
-  if(cS){cS=false;wr(sTop,I,true,"cancel");if(!bdOf())return;}
+// --- frame ------------------------------------------------------------------
+// Every frame runs through the public flush entry, so a wrapper sees each one.
+function runFrame() { viewport.flush(); }
+function schedule() {
+  if (frameId || isDead(true)) return;
+  var g = gen;
+  if (typeof requestAnimationFrame !== "function") { dragPending = false; runFrame(); return; }
+  frameId = requestAnimationFrame(() => { frameId = 0; dragPending = false; if (g === gen) runFrame(); });
+}
+function invalidate(flags, sync) {
+  if (phase === SUSPENDED && (flags & VIEWPORT) && !pageHidden() && !overview()) remount();
+  if (isDead(true)) return;
+  dirty |= flags || GEOMETRY;
+  if (sync && !depth) runFrame(); else schedule();
+}
+function recordCardSizes(entries, g) {
+  if (g !== gen || isDead(true) || !entries) return;
+  for (var e of entries) {
+    var key = !skipsMeasure(e.target) && keyOf(e.target), h = key && (e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height);
+    if (h > 0 && isFinite(h)) { pending.set(key, { height: h, gen: g }); dirty |= SIZES; }
+  }
+  if (dirty & SIZES) schedule();
+}
+// Native echo of our own (possibly clamped) write is not user motion.
+function isEcho(top) {
+  var max = domMax(), near = v => !isNaN(v) && Math.abs(top - v) <= 1.5;
+  if (!isNaN(max)) maxHint = max;
+  return near(echo.top) || near(clampTop(echo.raw, maxHint));
+}
+
+function flush() {
+  cancelFrame(); dragPending = false;
+  if (!col || isDead(true) || depth > 0) return;
+  if (anchorTakeOrderChange()) dirty |= ORDER | GEOMETRY;
+  var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth;
+  dirty = 0; cancelSmooth = false;
 
   // 1. MEASURE
-  var bd=bdOf(),m=mdlOf(),sz=bd?anchorSized:null;
-  var vw=sz?.w||0,vh=sz?.h||0,bnd=!!sz?.bounded,pTop=sz?.padTop||0;
-  if(bd&&(vpP||(((fl&41)||!sz.h)&&!hid&&col.clientHeight>0&&col.clientWidth!==0))){
-    var cs=typeof getComputedStyle===F?getComputedStyle(col):null;
-    bnd=cs?/auto|scroll/.test(cs.overflowY):(vpP?bnd:true);
-    pTop=(cs&&parseFloat(cs.paddingTop))||(vpP?pTop:0);
-    if(vpP){if(vpP.w>0)vw=vpP.w;if(vpP.h>0)vh=bnd?vpP.h:0;if(num(vpP.bar))sz.bar=vpP.bar;if(num(vpP.reply))sz.reply=vpP.reply;vpP=null;}
-    else{vw=col.clientWidth;vh=bnd?col.clientHeight:0;}
+  var board = region("board"), m = getModel(), sized = anchorSized;
+  var viewH = sized.h, bounded = sized.bounded, padTop = sized.padTop;
+  if (board && !hidden && (viewSizes || (flags & (ORDER | VIEWPORT | GEOMETRY)) || !viewH) && col.clientHeight > 0 && col.clientWidth !== 0) {
+    var style = getComputedStyle(col);
+    bounded = /auto|scroll/.test(style.overflowY);
+    padTop = parseFloat(style.paddingTop) || 0;
+    viewH = bounded ? col.clientHeight : 0; // the one viewport-height source
   }
-  var nRd=!bd||bnd||pres===FR||!!(fl&4)||!!jmp||!!pinS||!!keepS,cTop=nRd?col.scrollTop||0:sTop;
-  if(fl&4){
-    if(jmp?.smooth){sTop=lTop=cTop;if(abs(cTop-jmp.tT)<=2&&!jmp.key){jmp=null;dT=clr(dT);mode=R;rHld();}}
-    else if(!isNaN(oTop)&&Date.now()-oAt<=450&&mode!==G){
-      var dM=col.scrollHeight>col.clientHeight?col.scrollHeight-col.clientHeight:maxH,eq=x=>!isNaN(x)&&abs(cTop-x)<=1.5;
-      if(eq(oTop)||(!isNaN(oRaw)&&(eq(clm(oRaw,maxH))||eq(clm(oRaw,dM))))){if(!isNaN(dM))maxH=dM;oTop=oRaw=NaN;fl&=~4;sTop=lTop=cTop;}
-      else{oTop=oRaw=NaN;extS(cTop);mode=G;mIdl();}
-    }else extS(cTop);
-  }else if(nRd&&abs(cTop-lTop)>=EPS){fl|=4;extS(cTop);}
-  var ep=endP;if(endP){endP=false;if(jmp&&!jmp.key){jmp=null;dT=clr(dT);}if(!hC()){mode=R;iT=clr(iT);dT=clr(dT);rHld();}}
-  if(!bd||!m){if(pinS&&!pinS.done&&mode!==G)pinS.apply();return;}
-
-  var frL=bnd||pres===FR,orig=frL||keepS||pinS||tRdg?oOf(col):0,ins=sz.bar>0?sz.bar+6:sz.inset||0,dm=BoardViewportDOM;
-  if(!sz.bar&&frL){var fh=vpElH(anchorToolbarFace());if(fh>0){sz.bar=fh;ins=fh+6;}}
-  var lo=dm.measureLayout(bd,orig,sTop,m,fl,!nodes.length,hid,frL),ns=(fl&1)||!nodes.length?anchorCards(true):nodes;
-  var pre=!hid&&bnd&&pres===FL&&ns.length?new Map():null;
-  if(pre)for(var pn of ns){var pk=anchorId(pn),ph=pk&&!skp(pn)&&!hCache.has(pk)?vpElH(pn):0;if(ph>0)pre.set(pk,ph);}
-  Object.assign(sz,{w:vw,h:vh,bounded:bnd,padTop:pTop,inset:ins});
-  var nPres=bnd&&vh>0&&ns.length>0&&!vpHas(doc.documentElement,"data-overview")?FR:FL;
-  var iD=!!(fl&1)||ns!==nodes||m.count!==ns.length,ks=m.keys;
-  if(iD){
-    ks=[];nbk=new Map();kbn=new WeakMap();nodes=ns;
-    ns.forEach((n,j)=>{var k=anchorId(n)||"i:"+j;ks.push(k);nbk.set(k,n);kbn.set(n,k);});
-    m.setItems(ks,k=>{var v=pre?.get(k);return v?(hCache.set(k,v),v):(hCache.get(k)||0);});
+  if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; }
+  viewSizes = null;
+  var top = !board || bounded || isFree || (flags & SCROLLED) || jump || pinner || keeper ? col.scrollTop || 0 : sampledTop;
+  if (flags & SCROLLED) {
+    if (jump?.smooth) {
+      sampledTop = lastTop = top;
+      if (Math.abs(top - jump.targetTop) <= 2 && !jump.key) { dropJump(); mode = READING; }
+    } else if (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS && mode !== GESTURING) {
+      var own = isEcho(top);
+      forgetEcho();
+      if (own) { flags &= ~SCROLLED; sampledTop = lastTop = top; } else { adoptTop(top); mode = GESTURING; idleUnlessHeld(); }
+    } else adoptTop(top);
+  } else if (Math.abs(top - lastTop) >= EPS) { flags |= SCROLLED; adoptTop(top); }
+  var ended = scrollEnded;
+  if (ended) {
+    scrollEnded = false;
+    if (jump && !jump.key) dropJump();
+    if (!inputHeld()) { idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); mode = READING; }
   }
-  m.setLayout({boardOriginY:lo.bY,topPadding:lo.tPad,bottomPadding:VP_BOT_PAD,moreHeight:lo.mH,moreVisible:!!lo.more,railInset:ins,viewH:vh});
-  if(nPres===FR&&pres===FR&&!hid&&(iD||tRdg||keepS?.ap))dm.measureMounted(ns,ks,mSet,mS,mE,iD,pH,g,kOf,skp);
-  var rFix=null,fresh=false,isK=!!(keepS?.ap&&keepS.frozen),aTx=!!(isK||tRdg);
-  var src=isK?{saved:keepS.frozen.saved,orig:keepS.orig,why:"history",tx:true,ds:0}:tRdg?{saved:tRdg.saved,orig:tRdg.orig,why:GM,tx:true,ds:sTop-tRdg.st}:(rdg?.saved&&mode!==G&&!(fl&4)&&(fl&3))?{saved:rdg.saved,orig:rdg.orig,why:GM,tx:false,ds:0}:null;
-  const mkF=(c,nd,off,why,res)=>{var i=c?keyIdx(anchorId(c),m):-1,t1=vpTop(nd),t2=vpTop(c);return i>=0&&t1!=null&&t2!=null?{idx:i,rel:t1-t2,off,why,res,alt:isK?t1-orig-off:0}:null;};
-  if(!jmp&&nPres===FR&&!hid){
-    if(!isK&&!(fl&4)&&pinS&&!pinS.done&&pinS.ref?.isConnected&&mode!==G)rFix=mkF(anchorOwner(pinS.ref),pinS.ref,pinS.offset,GM);
-    else if(src&&pres===FR&&(src.tx||!(fl&4))&&(mode!==G||src.tx)){
-      var res=boardReadingResolve(src.saved,col);
-      if(res?.card)rFix=mkF(res.card,res.node,res.offset-src.orig-src.ds,src.why,res);
-      else if(src.tx&&ns.length){if(mode===G)needF=true;else fresh=true;}
+  if (!board) {
+    if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
+    else if (pinActive() && mode !== GESTURING) pinner.apply();
+    return;
+  }
+  var freeLayout = bounded || isFree, origin = freeLayout || keeper || pinner || txReading ? originOf() : 0;
+  if (!sized.bar && freeLayout) sized.bar = vpElH(anchorToolbarFace());
+  var inset = sized.bar > 0 ? sized.bar + 6 : sized.inset || 0;
+  var layout = BoardViewportDOM.measureLayout(board, origin, sampledTop, m, flags, !nodes.length, hidden, freeLayout);
+  var list = (flags & ORDER) || !nodes.length ? anchorCards(true) : nodes;
+  var firstSizes = new Map();
+  if (!hidden && bounded && !isFree) for (var n of list) { var k = anchorId(n), h = k && !skipsMeasure(n) && !heightCache.has(k) ? vpElH(n) : 0; if (h > 0) firstSizes.set(k, h); }
+  Object.assign(sized, { h: viewH, bounded, padTop, inset });
+  var nextFree = bounded && viewH > 0 && list.length > 0 && !overview();
+  var reindex = (flags & ORDER) || list !== nodes || m.count !== list.length, keys = m.keys;
+  if (reindex) {
+    keys = list.map((n, i) => anchorId(n) || "i:" + i); nodes = list; nodeByKey = new Map(); keyByNode = new WeakMap();
+    list.forEach((n, i) => { nodeByKey.set(keys[i], n); keyByNode.set(n, keys[i]); });
+    m.setItems(keys, k => { var h = firstSizes.get(k); if (h) heightCache.set(k, h); return h || heightCache.get(k) || 0; });
+  }
+  m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
+  if (nextFree && isFree && !hidden && (reindex || txReading || keeper?.applied)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
+  // The reading this frame holds: a pin, a keep/update transaction, or the saved reading.
+  var keeping = !!(keeper?.applied && keeper.frozen), fix = null, fresh = false;
+  var source = keeping ? { saved: keeper.frozen.saved, origin: keeper.origin, why: "history", tx: true, drift: 0 }
+    : txReading ? { saved: txReading.saved, origin: txReading.origin, why: "geometry", tx: true, drift: sampledTop - txReading.scrollTop }
+    : reading?.saved && mode !== GESTURING && !(flags & SCROLLED) && (flags & (ORDER | SIZES)) ? { saved: reading.saved, origin: reading.origin, why: "geometry", drift: 0 } : null;
+  const makeFix = (card, node, offset, why, resolved) => {
+    var index = keyIndex(anchorId(card)), nodeTop = vpTop(node), cardTop = vpTop(card);
+    return index < 0 || nodeTop == null || cardTop == null ? null : { index, relative: nodeTop - cardTop, offset, why, resolved, alt: keeping ? nodeTop - origin - offset : 0 };
+  };
+  if (!jump && nextFree && !hidden) {
+    if (!keeping && !(flags & SCROLLED) && pinActive() && pinner.ref.isConnected && mode !== GESTURING) fix = makeFix(anchorOwner(pinner.ref), pinner.ref, pinner.offset, "geometry");
+    else if (source && isFree && (source.tx || !(flags & SCROLLED)) && (mode !== GESTURING || source.tx)) {
+      var resolved = boardReadingResolve(source.saved, col);
+      if (resolved?.card) fix = makeFix(resolved.card, resolved.node, resolved.offset - source.origin - source.drift, source.why, resolved);
+      else if (source.tx && list.length) { if (mode === GESTURING) needFresh = true; else fresh = true; }
     }
-    if(needF&&mode!==G&&ns.length){fresh=true;needF=false;}
+    if (needFresh && mode !== GESTURING && list.length) { fresh = true; needFresh = false; }
   }
-  if(!upD)tRdg=null;if(keepS?.ap)keepS.ap=false;
+  var pinShift = !nextFree && !isFree && pinActive() && mode !== GESTURING ? pinner.delta() : 0;
+  txReading = null;
+  if (keeper) keeper.applied = false;
 
-  // 2. COMPUTE & 3. APPLY
-  var cp=vpComputeFrame(m,{fl,rdg,sTop,vh,ins,pTop,pH,g,hCache,jmp,endP:ep,rFix,fresh,gest:mode===G,skipD:needF,orig,nPres,pres,mS,mE,ns,mSet});
-  if(cp.clrJ){jmp=null;dT=clr(dT);if(mode===J)mode=R;}else if(cp.armJ){mode=J;aDed();}
-  app=true;
-  try{
+  // 2. COMPUTE
+  var frame = vpComputeFrame(m, {
+    flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump, ended, fix, fresh,
+    gesturing: mode === GESTURING, deferred: needFresh, nextFree, isFree, mountStart, mountEnd, nodes: list, mounted
+  });
+  if (frame.clearJump) { dropJump(); if (mode === JUMPING) mode = READING; } else if (frame.armJump) { mode = JUMPING; armDeadman(); }
+
+  // 3. APPLY
+  var wasFree = isFree;
+  applying = true;
+  try {
     anchorApplySizes(col);
-    if(nPres===FR){dm.applyFree(col,bd,ns,ks,cp.mnt,m,lo.bY,lo.tPad,lo.more,mS,mE,pres!==FR||iD);vpSyncObserved(cp.nSet,g);}
-    else if(pres===FR||vpHas(col,"data-board-free")){dm.applyFlow(col,bd,ns,lo.more);vpSyncObserved(null,g);}
-    if(cp.doW&&(cp.frc||abs(cp.nTop-sTop)>=EPS||cp.beh===SM))wr(cp.nTop,cp.beh,cp.frc,cp.why);
-    else if(nPres!==FR&&pinS&&!pinS.done&&mode!==G)pinS.apply();
-    pres=nPres;mS=cp.mnt.start;mE=cp.mnt.end;mSet=cp.nSet;vS=cp.vis.start;vE=cp.vis.end;lc=vh>0?RY:M;
-    if(!ns.length||vh<=0){endPin();mode=ID;}else if(mode===ID)mode=R;
-  }finally{app=false;}
+    if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
+    else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
+    if (frame.write && (frame.force || frame.behavior === "smooth" || Math.abs(frame.top - sampledTop) >= EPS)) writeTop(frame.top, frame.behavior, frame.force, frame.why);
+    else if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
+    else nudge(pinShift, "geometry");
+    isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
+    visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
+    if (!list.length || viewH <= 0) { endPin(); mode = IDLE; } else if (mode === IDLE) mode = READING;
+  } finally {
+    anchorDiscardMutations(); // our own writes are not board mutations
+    applying = false;
+  }
+  if (wasFree && !isFree && pinActive()) schedule();
 
   // 4. PUBLISH
-  var nt=cp.nTop;
-  if(fresh&&ns[0]){rdg=capR(ns[0],ins+pTop)||{key:ks[0],cardOffset:m.cardY(0)-nt};selK=ks[0];anchorMark(ns[0],true);}
-  else if(rFix?.res){var rk0=anchorId(rFix.res.card);if(aTx||!rdg?.saved||rdg.key!==rk0)rdg=capR(rFix.res.node,rFix.off)||{key:rk0,cardOffset:m.cardY(rFix.idx)-nt};}
-  else if(rdg?.saved&&!(fl&4)&&!cp.clrJ&&!jmp&&mode!==G){var rki=keyIdx(rdg.key,m);if(rki>=0)rdg.cardOffset=m.cardY(rki)-nt;}
-  else if(cp.tVis>=0&&ns[cp.tVis]){var rK=ks[cp.tVis];rdg={key:rK,cardOffset:m.cardY(cp.tVis)-nt,saved:null,orig};if(selK===null||((fl&4)&&!(fl&16)))selK=rK;anchorMark((selK&&nbk.get(selK))||ns[cp.tVis],true);}
-  else rdg=null;
-  if(nPres===FR){if(typeof boardDialScroll===F)boardDialScroll(m.fractionalIndex(nt,ins));if(typeof virtualReconcile===F)virtualReconcile({nearSet:mSet,leaving:cp.lvg,full:!!(fl&1)});}
+  top = frame.top;
+  const readingAt = (index, saved) => ({ key: keys[index], cardOffset: m.cardY(index) - top, saved, origin });
+  if (fresh && list[0]) { reading = readingAt(0, null); selected = keys[0]; anchorMark(list[0], true); }
+  else if (fix?.resolved) {
+    if (source.tx || !reading?.saved || reading.key !== keys[fix.index]) {
+      reading = readingAt(fix.index, boardReadingRebase(source.saved, fix.resolved, origin + fix.offset, fix.relative));
+      lastInner = fix.resolved.node;
+    }
+  } else if (reading?.saved && !(flags & SCROLLED) && !frame.clearJump && !jump && mode !== GESTURING) {
+    var index = keyIndex(reading.key);
+    if (index >= 0) reading.cardOffset = m.cardY(index) - top;
+  } else if (list[frame.topVisible]) {
+    reading = readingAt(frame.topVisible, null);
+    if (selected === null || ((flags & SCROLLED) && !(flags & NAV))) selected = reading.key;
+    anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
+  } else reading = null;
+  if (nextFree) {
+    // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
+    if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
+    virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
+  }
 }
 
-const goTop=(raw,cl,sm,frc,why)=>{
-  if(!bdOf()||pres!==FR){
-    if(sm)oTop=oRaw=NaN;wr(cl,sm?SM:I,frc||sm,why,raw);
-    if(sm){jmp={key:null,rawTop:raw,tT:cl,smooth:true,token:intent};mode=J;aDed();}else if(why==="jump"){jmp=null;dT=clr(dT);mode=R;}
-    return true;
+// --- navigation & transactions ------------------------------------------------
+function goTop(rawTop, top, smooth, force, why) {
+  if (!freeBoard()) {
+    if (smooth) forgetEcho();
+    writeTop(top, smooth ? "smooth" : "instant", force || smooth, why, rawTop);
+    if (smooth) { jump = { rawTop, targetTop: top, smooth }; mode = JUMPING; armDeadman(); }
+    else if (why === "jump") { dropJump(); mode = READING; }
+  } else {
+    jump = { rawTop, smooth, force, why };
+    dirty |= NAV; flushNow();
   }
-  jmp={key:null,rawTop:raw,smooth:sm,force:frc,why,token:intent};dirty|=16;fOr();return true;
-};
-function select(t,o={}){
-  var isS=typeof t==="string",n=isS?nbk.get(t):t,k=isS?t:kOf(n);
-  if(!k)return false;
-  selK=k;try{if(typeof ANCHOR_STORE==="string")window.sessionStorage.setItem(ANCHOR_STORE,k);}catch{}
-  if(n&&typeof anchorMark===F)anchorMark(n,true);
-  if(!o.still){
-    intent++;tRdg=null;needF=false;
-    var hasB=!!bdOf(),sz=szOf(),bndN=hasB&&(lc===RY?!!sz?.bounded:cBnd()),nt=vpTop(n);
-    if((!hasB||(pres!==FR&&!bndN))&&col&&nt!=null){
-      var dt=nt-(oOf(col)+(sz?.padTop||0)+(typeof anchorRailInset===F?anchorRailInset():0));
-      if(abs(dt)>=EPS)wr(mx(0,(col.scrollTop||0)+dt),o.smooth?SM:I,true,o.why||"jump");
-    }else{jmp={key:k,alignTop:!!o.alignTop,smooth:!!o.smooth,jumpOffset:num(o.jumpOffset)?o.jumpOffset:undefined,force:!!o.force,why:o.why||"jump",token:intent};dirty|=17;}
-  }else dirty|=1;
-  fOr();return true;
+  return true;
 }
-function jumpRaw(top,o={}){
-  if(!col||dead(true))return false;
-  intent++;var sm=o.behavior===SM,wSm=!!jmp?.smooth,cur=num(o.knownTop)?o.knownTop:sTop;
-  if(o.pin===false)endPin();
-  var gr=col.scrollHeight>col.clientHeight?col.scrollHeight-col.clientHeight:NaN;
-  var cl=clm(top,num(o.max)?mx(0,o.max):(!isNaN(gr)?mx(gr,isNaN(maxH)?0:maxH):maxOf()));
-  if(!o.force&&!wSm&&abs(cl-cur)<=EPS){if(sm){jmp=null;dT=clr(dT);}return false;}
-  return goTop(top,cl,sm,!!(o.force||wSm),"jump");
-}
-const setRaw=(t,r,o={})=>{if(!col||dead(true)||dU)return false;var cl=clm(t,maxOf(o.max));if(!o.force&&abs(cl-sTop)<=EPS)return false;intent++;return goTop(cl,cl,false,!!o.force,r||GM);};
-function keep(n,o={},ins,ref,off){
-  var h=ins||{scroller:col,apply:noop,end:noop},g=gen;
-  if(!col||o.capture===false||dead(true))return h;
-  var fr=!!(bdOf()&&pres===FR),rn=ref||n,oo=oOf(col),eo=num(off)?off:num(o.offset)?o.offset:undefined;
-  if(!keepS){
-    var raw=fr?boardReadingCapture(col,col.scrollTop,rn,eo!=null?oo+eo:undefined):null;
-    if(raw?.primary?.inner)lIn=raw.primary.inner;
-    keepS={d:0,done:false,ap:false,gen:g,fr,rn,orig:oo,bo:eo??(vpTop(rn)||0)-oo,frozen:raw?boardFreezeReading(raw,oo,col.scrollTop):null};
+function select(target, opts = {}) {
+  // Unbound (before bind, after reset) there is no session to select in: a
+  // settle that runs ahead of the next board's bind must not touch its stores.
+  if (isDead(false)) return false;
+  var byKey = typeof target === "string", node = byKey ? nodeByKey.get(target) : target, key = byKey ? target : keyOf(node);
+  if (!key) return false;
+  var was = selected;
+  setSelected(key);
+  if (node) anchorMark(node, true);
+  // A still select moves nothing; re-selecting the current card needs no frame (no geometry reads).
+  if (opts.still) { if (was !== key) { dirty |= ORDER; flushNow(); } return true; }
+  intent++; txReading = null; needFresh = false;
+  var board = region("board"), nodeTop = vpTop(node);
+  const boundedNow = () => (phase === READY ? anchorSized.bounded : col.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(col).overflowY));
+  if (col && nodeTop != null && (!board || (!isFree && !boundedNow()))) {
+    // Unbounded flow: the node's live offset is the only geometry there is.
+    var holdAt = isNum(opts.jumpOffset) ? opts.jumpOffset : anchorSized.padTop + anchorRailInset();
+    var delta = nodeTop - originOf() - holdAt;
+    if (Math.abs(delta) >= EPS) writeTop(Math.max(0, col.scrollTop + delta), opts.smooth ? "smooth" : "instant", true, opts.why || "jump");
+  } else {
+    jump = { key, alignTop: !!opts.alignTop, smooth: !!opts.smooth, jumpOffset: isNum(opts.jumpOffset) ? opts.jumpOffset : undefined, force: !!opts.force, why: opts.why || "jump" };
+    dirty |= ORDER | NAV;
   }
-  var r=keepS,u=false;r.d++;
-  const done=()=>{r.done=true;if(keepS===r)keepS=null;};
-  h.apply=()=>{
-    if(u||r.done||g!==gen)return;u=true;r.ap=true;
-    if(r.fr&&r.frozen)rdg={key:r.frozen.key,cardOffset:r.frozen.cardOffset,saved:r.frozen.saved,orig:r.orig};
-    if(--r.d>0)return;
-    if(r.fr)fOr();else{var nt=vpTop(r.rn),d=nt!=null?nt-oOf(col)-r.bo:0;if(abs(d)>=EPS)wr(clm(sTop+d,maxOf()),I,false,"history");}
-    done();
+  flushNow();
+  return true;
+}
+function jumpTo(top, opts = {}) {
+  if (!col || isDead(true)) return false;
+  intent++;
+  var smooth = opts.behavior === "smooth", wasSmooth = !!jump?.smooth, known = isNum(opts.knownTop) ? opts.knownTop : sampledTop;
+  if (opts.pin === false) endPin();
+  var native = domMax(), max = isNum(opts.max) ? Math.max(0, opts.max) : !isNaN(native) ? Math.max(native, maxHint || 0) : maxScroll();
+  var clamped = clampTop(top, max);
+  if (!opts.force && !wasSmooth && Math.abs(clamped - known) <= EPS) { if (smooth) dropJump(); return false; }
+  return goTop(top, clamped, smooth, opts.force || wasSmooth, "jump");
+}
+function setTop(top, why, opts = {}) {
+  if (!col || isDead(true) || dragPending) return false;
+  var clamped = clampTop(top, maxScroll(opts.max));
+  if (!opts.force && Math.abs(clamped - sampledTop) <= EPS) return false;
+  intent++;
+  return goTop(clamped, clamped, false, !!opts.force, why || "geometry");
+}
+// keep(): hold the reader's place across a content mutation (history, frames).
+// `offset` is the viewport top the caller holds `ref` at (stream-view adds the
+// scroller's own top); without one, the ref stays where it is now.
+function keep(node, opts = {}, inspect, ref, offset) {
+  var handle = inspect || { scroller: col, apply() {}, end() {} }, g = gen;
+  if (!col || opts.capture === false || isDead(true)) return handle;
+  if (!keeper) {
+    var free = freeBoard(), refNode = ref || node, origin = originOf(), top = col.scrollTop;
+    var heldAt = isNum(offset) ? offset : isNum(opts.offset) ? origin + opts.offset : undefined;
+    var raw = free ? boardReadingCapture(col, top, refNode, heldAt) : null;
+    if (raw) lastInner = raw.primary.inner || lastInner;
+    keeper = { depth: 0, applied: false, free, ref: refNode, origin, baseOffset: heldAt != null ? heldAt - origin : offsetOf(refNode), frozen: raw && boardFreezeReading(raw, origin, top) };
+  }
+  var state = keeper, used = false;
+  state.depth++;
+  const finish = () => { state.done = true; if (keeper === state) keeper = null; };
+  handle.apply = () => {
+    if (used || state.done || g !== gen) return;
+    used = state.applied = true;
+    if (state.frozen) reading = { key: state.frozen.key, cardOffset: state.frozen.cardOffset, saved: state.frozen.saved, origin: state.origin };
+    if (--state.depth > 0) return;
+    if (state.free) flushNow(); else nudge(offsetOf(state.ref) - state.baseOffset, "history");
+    finish();
   };
-  h.end=()=>{if(!u){u=true;if(!r.done&&--r.d<=0)done();}};
-  return h;
+  handle.end = () => { if (!used) { used = true; if (!state.done && --state.depth <= 0) finish(); } };
+  return handle;
 }
-function pin(ref,off){
-  endPin();if(!col||!ref||dead(true))return{done:true,apply:noop,end:noop};
-  lIn=ref;var rt=vpTop(ref),g=gen,p={ref,offset:num(off)?off:(rt!=null?rt-oOf(col):0),done:false};
-  p.apply=()=>{if(p.done||g!==gen||mode===G)return;if(bdOf()&&pres===FR){invalidate(32,false);return;}var nt=vpTop(ref),pd=nt!=null?nt-oOf(col)-p.offset:0;if(abs(pd)>=EPS)wr(clm(sTop+pd,maxOf()),I,false,GM);};
-  p.end=()=>{if(pinS===p)endPin();else p.done=true;};
-  pinS=p;mode=P;pT=setTimeout(()=>{if(g===gen)endPin();},1500);
-  if(pres!==FR&&typeof ResizeObserver===F){
-    pinRO=new ResizeObserver(()=>{if(!p.done&&g===gen)sched();});pinRO.observe(ref);
-    var par=ref.parentElement;if(par&&par!==col){pinRO.observe(par);for(var c of col.children||[])if(c!==par)pinRO.observe(c);}
+// pin(): keep a node at its offset while late layout settles.
+function pin(ref, offset) {
+  endPin();
+  if (!col || !ref || isDead(true)) return { done: true, apply() {}, end() {} };
+  lastInner = ref;
+  var g = gen, p = { ref, offset: isNum(offset) ? offset : offsetOf(ref) || 0, done: false };
+  p.delta = () => offsetOf(ref) - p.offset;
+  p.apply = () => {
+    if (p.done || g !== gen || mode === GESTURING) return;
+    if (freeBoard()) invalidate(GEOMETRY, false); else nudge(p.delta(), "geometry");
+  };
+  p.end = () => { if (pinner === p) endPin(); else p.done = true; };
+  pinner = p; mode = PINNED;
+  pinTimer = setTimeout(() => { if (g === gen) endPin(); }, PIN_MS);
+  if (!isFree && typeof ResizeObserver === "function") {
+    pinObserver = new ResizeObserver(() => { if (!p.done && g === gen) schedule(); });
+    pinObserver.observe(ref);
+    var parent = ref.parentElement;
+    if (parent && parent !== col) { pinObserver.observe(parent); for (var c of col.children || []) if (c !== parent) pinObserver.observe(c); }
   }
   return p;
 }
-const cCor=()=>{cAll();endPin();cIn();dU=endP=needF=false;keepS=jmp=tRdg=lIn=null;mode=ID;};
-function reset(){
-  gen++;intent++;vpDisconnectObservers();unbind();
-  var b=bdOf(),dm=dmOf();if((col||b)&&dm)dm.reset(col,b,window.WsCards?.toolbar?.());
-  cCor();pH.clear();held.clear();cS=false;selK=rdg=lW=null;
-  upD=dirty=sTop=lTop=mS=vS=0;mE=vE=-1;oTop=oRaw=maxH=NaN;
-  nodes=[];nbk=new Map();kbn=new WeakMap();mSet=new Set();
-  model=createBoardViewportModel();lc="RESET";pres=FL;
-  if(typeof virtualReset===F)virtualReset();
-  hCache=typeof boardHeightCache===F?boardHeightCache():new Map();
+function clearRuntime() {
+  clearTimers(); endPin(); clearInput();
+  dragPending = scrollEnded = needFresh = false; keeper = jump = txReading = lastInner = null; mode = IDLE;
 }
-function suspend(){
-  if(lc===S)return;lc=S;mode=ID;cAll();endPin();jmp=null;
-  var b=bdOf(),dm=dmOf();if(col&&b&&dm)dm.applyFlow(col,b,nodes,null);
-  if(typeof vpSyncObserved===F)vpSyncObserved(null,gen);pres=FL;
+function reset() {
+  gen++; intent++; vpDisconnectObservers(); unlisten();
+  var board = region("board");
+  if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
+  clearRuntime(); pending.clear(); forgetEcho();
+  cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;
+  depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1;
+  nodes = []; nodeByKey = new Map(); keyByNode = new WeakMap(); mounted = new Set();
+  model = createBoardViewportModel(); phase = RESET; isFree = false;
+  heightCache = new Map(); storedKey = null; // the next bind() adopts the shown session's stores
+  virtualReset();
 }
-var sh={
-  bind,dispose:()=>{gen++;unbind();col=null;lc=D;cCor();},owns:e=>!!col&&e===col,
-  beginUpdate:r=>{
-    if(++upD===1&&!tRdg&&col&&pres===FR&&!dead(true)&&mode!==ID&&bdOf()){var pn=rdg?.saved?.primary?.inner||lIn;tRdg=capR(pn?.isConnected&&col.contains(pn)?pn:null);}
-    return{id:++intent,g:gen,reason:r||"update",done:false};
+function suspend() {
+  if (phase === SUSPENDED) return;
+  phase = SUSPENDED; mode = IDLE; clearTimers(); endPin(); jump = null;
+  var board = region("board");
+  if (col && board) BoardViewportDOM.applyFlow(col, board, nodes, null);
+  vpSyncObserved(null, gen); isFree = false;
+}
+function restore() {
+  if (!col || isDead(true)) return;
+  var current = col.scrollTop;
+  if (current === 0 && sampledTop > EPS) { writeTop(sampledTop, "instant", false, "restore"); invalidate(VIEWPORT | GEOMETRY, false); }
+  else sampledTop = lastTop = current;
+}
+// Legacy window shape read by rail, pill, stream-view and the toolbar.
+function windowInfo() {
+  var m = getModel(), at = (n, fn, fallback) => { var i = indexOfNode(n); return i >= 0 ? fn(i) : fallback; }, chosen = keyIndex(selected);
+  return {
+    active: isFree, start: isFree ? mountStart : 0, end: isFree ? mountEnd : nodes.length - 1, visStart, visEnd,
+    anchorIdx: chosen >= visStart && chosen <= visEnd ? chosen : readingIndex(), list: nodes, railList: nodes, indexOf: indexOfNode, posOf: n => at(n, i => m.cardY(i)), heightOf: n => at(n, i => m.heights[i], 320)
+  };
+}
+function restoreNode(el, offset) {
+  var key = el && keyOf(el), index = keyIndex(key);
+  if (!key || (offset != null && !isNum(offset))) return false;
+  var height = index >= 0 ? model.heights[index] : 320;
+  return select(el, { why: "geometry", jumpOffset: isNum(offset) ? Math.max(-Math.max(0, height - 120), offset) : undefined });
+}
+
+var viewport = {
+  bind, keep, pin, owns: el => !!col && el === col, active: navigating, applying: () => applying,
+  dispose() { gen++; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
+  beginUpdate(reason) {
+    if (++depth === 1 && !txReading && col && isFree && !isDead(true) && mode !== IDLE && region("board")) {
+      var prefer = reading?.saved?.primary?.inner || lastInner, origin = originOf(), top = col.scrollTop;
+      var raw = boardReadingCapture(col, top, prefer?.isConnected && col.contains(prefer) ? prefer : null);
+      if (raw) { txReading = { saved: raw, origin, scrollTop: top }; lastInner = raw.primary.inner || lastInner; }
+    }
+    return { id: ++intent, gen, reason: reason || "update", done: false };
   },
-  commitUpdate:t=>{if(t&&!t.done&&t.g===gen){t.done=true;if(upD>0&&--upD===0){dirty|=32;sched();}}},
-  keep,pin,hold:(k,fn)=>act()?(held.set(k,fn),true):false,active:act,applying:()=>app
+  commitUpdate(token) {
+    if (!token || token.done || token.gen !== gen) return;
+    token.done = true;
+    if (depth > 0 && --depth === 0) { dirty |= GEOMETRY; schedule(); }
+  },
+  reset, flush, invalidate, recordCardSizes, select, endPin, restore, windowInfo, suspendForOverview: suspend,
+  resumeFromOverview() { if (phase === SUSPENDED) { remount(); dirty |= ORDER | VIEWPORT | GEOMETRY; runFrame(); } },
+  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; schedule(); } },
+  releaseNode(n, opts) {
+    if (!n) return;
+    BoardViewportDOM.release(n); vpUnobserveNode(n); mounted.delete(n);
+    if (!opts?.keepCoords) pending.delete(keyOf(n));
+  },
+  isNear(n, slots) {
+    if (!n) return true;
+    var i = indexOfNode(n);
+    return isNum(slots) ? i < 0 || Math.abs(i - readingIndex()) <= slots : !isFree || mounted.has(n);
+  },
+  snapshot() {
+    var i = reading ? keyIndex(reading.key) : -1;
+    return col && reading ? { key: reading.key, cardOffset: i >= 0 ? model.cardY(i) - col.scrollTop : reading.cardOffset, scrollTop: col.scrollTop } : null;
+  },
+  model: getModel, generation: () => gen, free: () => isFree, ready: () => phase === READY, pinning: pinActive,
+  bounded: () => !!anchorSized.bounded, scrolling: () => !!(frameId || idleTimer), selectedKey: () => selected, reading: () => reading, mountedSet: () => mounted,
+  visibleNodes() {
+    if (pageHidden()) return [];
+    if (isFree) return nodes.slice(visStart, visEnd + 1);
+    var current = anchorCurrent();
+    return current ? [current] : [];
+  }
 };
-var viewport=Object.assign({},sh,{
-  reset,flush,invalidate,recordCardSizes,select,endPin,suspendForOverview:suspend,
-  restore:()=>{if(!col||dead(true))return;var c=col.scrollTop||0;if(c===0&&sTop>EPS){wr(sTop,I,false,"restore");invalidate(40,true);}else sTop=lTop=c;},
-  resumeFromOverview:()=>{if(lc===S){lc=M;mode=R;dirty|=41;flush();}},
-  recordViewportSizes:p=>{if(!dead(false)){vpP=Object.assign(vpP||{},p||{});dirty|=8;sched();}},
-  releaseNode:(n,o)=>{if(!n)return;dmOf()?.unwrapSlot(n);dmOf()?.clearOffwindow(n);vpUnobserveNode(n);if(!o?.keepCoords){var k=kOf(n);if(k)pH.delete(k);}mSet.delete(n);},
-  isNear:(n,s)=>{if(!n)return true;var i=idxOf(n);return num(s)?i<0||abs(i-rIdx())<=s:pres!==FR||mSet.has(n);},
-  snapshot:()=>{var m=mdlOf(),i=rdg?keyIdx(rdg.key,m):-1;return col&&rdg&&m?{key:rdg.key,cardOffset:i>=0?m.cardY(i)-col.scrollTop:rdg.cardOffset,scrollTop:col.scrollTop}:null;},
-  windowInfo:()=>{var m=mdlOf(),l=nodes,a=pres===FR,si=keyIdx(selK,m),at=(n,fn,fb)=>{var i=idxOf(n);return m&&i>=0?fn(i):fb;};return{active:a,start:a?mS:0,end:a?mE:l.length-1,visStart:vS,visEnd:vE,anchorIdx:si>=vS&&si<=vE?si:rIdx(),list:l,railBefore:0,railList:l,railTotal:l.length,indexOf:idxOf,posOf:n=>at(n,i=>m.cardY(i)),heightOf:n=>at(n,i=>m.heights[i],320)};},
-  model:mdlOf,generation:()=>gen,lifecycle:()=>lc,presentation:()=>pres,mode:()=>mode,
-  bounded:()=>!!szOf()?.bounded,free:()=>pres===FR,ready:()=>lc===RY,
-  pinning:()=>!!(pinS&&!pinS.done),scrolling:()=>!!(raf||iT),selectedKey:()=>selK,reading:()=>rdg,mountedSet:()=>mSet,
-  visibleNodes:()=>hidOf()?[]:pres===FR?(vE>=vS&&nodes.length?nodes.slice(vS,vE+1):[]):(typeof anchorCurrent===F&&anchorCurrent()?[anchorCurrent()]:[]),
-  notifyResize:c=>{var k=col&&c?kOf(c):null,h=k?vpElH(c):0;if(h>0){pH.set(k,{height:h,gen});dirty|=2;sched();}}
-});
-var scroll=Object.assign({},sh,{
-  jump:jumpRaw,set:setRaw,input:onIn,suspend,transaction:retF,layout:retF,sample:noop,remember:noop,
-  drag:(d,st)=>{if(!col||dead(true)||!d?.on||d.scr!==col||!(d.id!=null?pAll.has(d.id):pAll.size)||dU)return false;dU=true;mode=G;aDed();wr(clm(sTop+st,maxOf()),I,false,"jump");sched();return true;},
-  keeping:()=>(keepS&&!keepS.done)?keepS:(upD>0?scroll:null),state:()=>mode,bounds:m=>{if(num(m))maxH=m;},
-  measure:(t,m)=>{if(lc===S){lc=M;mode=R;}if(num(t))sTop=lTop=t;if(num(m))maxH=m;invalidate(8,false);},
-  applyGeometryDelta:(r,o)=>invalidate(o?.layout?33:32,false),syncGeometry:()=>invalidate(32,false),
-  release:()=>{if(mode===G)invalidate(4,false);},adoptCancel:()=>cNav(true),
-  restoreNode:(el,off)=>{
-    if(!el||(off!=null&&!num(off)))return false;
-    var k=kOf(el),m=mdlOf(),adj=h=>num(off)?mx(-mx(0,h-120),off):undefined;
-    if(!k||!bdOf()){var wi=window.WsBoardAnchor?.windowInfo?.(),py=wi?.posOf?.(el);return num(py)?setRaw(py-(adj(wi.heightOf?.(el)??320)||0),GM):false;}
-    return select(el,{keep:true,why:GM,jumpOffset:adj(keyIdx(k,m)>=0?m.heights[keyIdx(k,m)]:320)});
+var scroll = Object.assign({}, viewport, {
+  jump: jumpTo, set: setTop, input: onInput, suspend, restoreNode, state: () => mode,
+  ready: () => phase === READY && mode === READING,
+  keeping: () => (keeper && !keeper.done ? keeper : depth > 0 ? scroll : null),
+  bounds(max) { if (isNum(max)) maxHint = max; },
+  measure(top, max) {
+    if (phase === SUSPENDED) remount();
+    if (isNum(top)) sampledTop = lastTop = top;
+    this.bounds(max); invalidate(VIEWPORT, false);
   },
-  blocked:()=>mode===G,ready:()=>lc===RY&&mode===R,hasReading:()=>!!rdg
+  applyGeometryDelta: (reason, opts) => invalidate(opts?.layout ? ORDER | GEOMETRY : GEOMETRY, false),
+  release() { if (mode === GESTURING) invalidate(SCROLLED, false); },
+  // Edge autoscroll of a held drag: one step per frame, only for a live pointer.
+  drag(d, step) {
+    if (!col || isDead(true) || !d?.on || d.scr !== col || dragPending || !(d.id != null ? pointersAll.has(d.id) : pointersAll.size)) return false;
+    dragPending = true; mode = GESTURING; armDeadman();
+    nudge(step, "jump"); schedule();
+    return true;
+  }
 });
-Object.defineProperties(scroll,{sampledTop:{get:()=>sTop},last:{get:()=>lW}});
-return{viewport,scroll};
+Object.defineProperty(scroll, "last", { get: () => lastWhy });
+return { viewport, scroll };
 })();
-function boardGestureActive(){return BoardScroll.active();}
-function boardGestureHold(k,f){return BoardScroll.hold(k,f);}
-function boardGestureInit(c){return BoardScroll.bind(c);}
-function boardGestureDispose(){BoardScroll.dispose();}
-window.WsBoardScroll=BoardScroll;window.WsBoardViewport=BoardViewport;
+function boardGestureInit(col) { return BoardScroll.bind(col); }
+function boardGestureDispose() { BoardScroll.dispose(); }
+window.WsBoardScroll = BoardScroll;
+window.WsBoardViewport = BoardViewport;

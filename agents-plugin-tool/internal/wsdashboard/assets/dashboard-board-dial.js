@@ -1,5 +1,11 @@
   // --- right-side board dial --------------------------------------------------
-  // Center-locked rotary vernier dial on #bcol's right edge (bounded layouts).
+  // Center-locked rotary vernier dial straddling #bcol's right edge for bounded
+  // snap-deck layouts (.live, .history, .worktree; never .dgrid.board).
+  // Renders a fixed center reticle over a GPU-translated vertical strip of up
+  // to 18 slotted items (card-kind icons for active & +/-1..+/-2, graduated
+  // vernier ticks for outer items). Freezes the sliding window during pointer
+  // scrub so pointer capture never breaks, throttles scrub aligns to at most
+  // 1 rAF/frame (zero idle rAF), and defers boardFlushViewed until pointerup.
   var DIAL_MAX = 18;
   var DIAL_SLOT = 22;
   var DIAL_SCRUB_STEP = 16;
@@ -377,9 +383,10 @@
       return;
     }
     var cur = anchorCurrent(), idx = cur ? list.indexOf(cur) : 0, frac = NaN;
-    if (typeof BoardViewport !== "undefined" && BoardViewport.free && BoardViewport.free()) {
-      var col = $("bcol"), mdl = BoardViewport.model && BoardViewport.model();
-      if (col && mdl) { frac = mdl.fractionalIndex(col.scrollTop, anchorSized.inset); idx = Math.max(0, Math.min(list.length - 1, Math.round(frac))); }
+    var col = $("bcol");
+    if (col && BoardViewport.free()) {
+      frac = BoardViewport.model().fractionalIndex(col.scrollTop, anchorSized.inset);
+      idx = Math.max(0, Math.min(list.length - 1, Math.round(frac)));
     }
     if (idx < 0) idx = 0;
     dialActive = idx;
@@ -394,6 +401,9 @@
     dialPaintWindow(win.start, win.end, win.moreUp, win.moreDown, idx);
     if (!dialScrubbing && isFinite(frac)) { dialApplyTrack(frac); dialUpdateVtiers(frac, dialVtierPos); }
   }
+
+  // Smooth fractional scroll sync called from free-canvas scroll ticks.
+  // Performs pure GPU translate3d + local vtier updates with zero layout reads.
   function boardDialScroll(pos) {
     if (!dialEl || dialEl.hidden || !dialCards.length || dialScrubbing) return;
     if (typeof pos !== "number" || !isFinite(pos)) return;

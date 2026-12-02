@@ -1,7 +1,9 @@
   // --- board card virtualization & body store --------------------------------
   // Near/mounted membership is owned solely by BoardViewport (dashboard-board-gesture.js).
-  var ANCHOR_STORE = "ws.dashboard.board-card." + location.pathname + location.search.replace(/&anchor=[^&]*/, "");
-  var ANCHOR_BOT = 6, ANCHOR_CARD_GAP_EXTRA = 12, VP_CARD_GAP = 16, VP_FALLBACK_H = 320, VP_RESIZE_EPS = 0.5, VP_BOT_PAD = 48;
+  // The selected-card store follows the shown session; BoardViewport rebinds it on bind().
+  function anchorStoreKey() { return "ws.dashboard.board-card." + location.pathname + location.search.replace(/&anchor=[^&]*/, ""); }
+  var ANCHOR_STORE = anchorStoreKey();
+  var ANCHOR_BOT = 6;
   var anchorSized = { w: 0, h: 0, bar: 0, reply: 0, padTop: 0, inset: 0, bounded: false };
   var anchorCache = null, anchorUserScroll = 0;
 
@@ -90,7 +92,7 @@
   }
   function virtualCaptureForCollapse(s, cold, preTop) {
     return {
-      scrollTop: cold ? 0 : (typeof preTop === "number" ? preTop : (s.scrollTop || 0)),
+      scrollTop: !cold && typeof preTop === "number" ? preTop : 0, // runs in PUBLISH: no layout read
       history: window.wbHistory && window.wbHistory.capture ? window.wbHistory.capture(s) : null,
       answers: typeof readAnswers === "function" ? readAnswers(s) : null,
       frameH: typeof frameHeights === "function" ? frameHeights(s) : null,
@@ -114,7 +116,7 @@
     virtualStore.set(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     vpInvVirtual(k);
     s.setAttribute("data-wb-virtual", "1");
-    if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hideSlot(s, false);
+    if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
     return true;
   }
   function virtualSyncAttrs(live, inc) {
@@ -126,8 +128,8 @@
   }
   function virtualIsNearNode(s, slots) {
     if (!s) return true;
-    var tight = typeof slots === "number", vp = typeof BoardViewport !== "undefined" ? BoardViewport : null;
-    if (vp && vp.free && vp.free()) return vp.isNear(s, tight ? slots : undefined) || (!tight && virtualIsItemExempt(virtualDescribeNode(s)));
+    var tight = typeof slots === "number";
+    if (BoardViewport.free()) return BoardViewport.isNear(s, tight ? slots : undefined) || (!tight && virtualIsItemExempt(virtualDescribeNode(s)));
     var list = typeof anchorCards === "function" ? anchorCards() : [];
     var idx = anchorCache && anchorCache.indexByNode ? anchorCache.indexByNode.get(s) : list.indexOf(s);
     if (idx === undefined || idx < 0) return true;
@@ -135,7 +137,6 @@
     var ci = cur ? (anchorCache && anchorCache.indexByNode ? anchorCache.indexByNode.get(cur) : list.indexOf(cur)) : 0;
     if (ci === undefined || ci < 0) ci = 0;
     if (Math.abs(idx - ci) <= (tight ? Math.max(0, slots) : virtualNearSlots)) return true;
-    if (!tight && anchorSized.bounded && typeof virtualNearSet !== "undefined" && virtualNearSet && virtualNearSet.has(s)) return true;
     return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeNode(s));
   }
   function virtualStashUpdate(live, inc) {
@@ -182,7 +183,7 @@
     if (!s || !s.hasAttribute || !s.hasAttribute("data-wb-virtual")) return false;
     var k = topicKey(s);
     if (s.hasAttribute("data-wb-stub") && (k === null || !virtualStore.has(k))) { if (typeof boardStubWant === "function") boardStubWant(s); return false; }
-    var upd = !(o && o.fromReconcile) && typeof BoardScroll !== "undefined" && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
+    var upd = !(o && o.fromReconcile) && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
       s.removeAttribute("data-wb-virtual");
@@ -301,7 +302,7 @@
   // Applies body hydration/collapse strictly from BoardViewport's mounted set.
   function virtualReconcile(o) {
     if (typeof dialScrubbing !== "undefined" && dialScrubbing && !(o && o.force)) return false;
-    var vp = typeof BoardViewport !== "undefined" ? BoardViewport : null, bnd = vp ? vp.bounded() : !!anchorSized.bounded;
+    var bnd = BoardViewport.bounded();
     var list = typeof anchorCards === "function" ? anchorCards(!!(o && o.full)) : [];
     var cur = typeof anchorCurrent === "function" ? (anchorCurrent() || list[0] || null) : (list[0] || null), chg = false;
     if (!bnd) {
@@ -311,7 +312,7 @@
       if (o && o.full) virtualPrune();
       return chg;
     }
-    var near = (o && o.nearSet) || (vp && vp.free && vp.free() && vp.mountedSet ? vp.mountedSet() : null);
+    var near = (o && o.nearSet) || (BoardViewport.free() ? BoardViewport.mountedSet() : null);
     if (!near) { near = new Set(); for (var ni = 0; ni < list.length; ni++) if (virtualIsNearNode(list[ni])) near.add(list[ni]); }
     var leaving = o && o.leaving, cold = !!(o && o.cold);
     if (leaving && !(o && o.full)) {
@@ -345,7 +346,6 @@
     return chg;
   }
   function virtualReset() {
-    ANCHOR_STORE = "ws.dashboard.board-card." + location.pathname + location.search.replace(/&anchor=[^&]*/, "");
     anchorCache = null; anchorUserScroll = 0;
     virtualStore = new Map(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
   }

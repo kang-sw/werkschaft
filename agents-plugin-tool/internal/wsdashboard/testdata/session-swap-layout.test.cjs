@@ -500,15 +500,11 @@ test('toolbar refits requested during a multi-frame probe run after commit with 
   assert.equal(c.toolbarFit.pending, false);
 });
 
-test('reset drops a queued board settle and clears its dedupe and measurement guards', () => {
+test('reset drops a queued board settle so the next board can schedule its own', () => {
   const w = world(), c = w.ctx;
-  c.anchorPhaseQueued = true; c.anchorBootReady = true; c.virtualPhaseQueued = true;
   c.wsReadPhase(() => assert.fail('old read'));
   c.wsWritePhase(() => assert.fail('old settle'));
   c.lpReset(); c.wsLayoutFlush();
-  assert.equal(c.anchorPhaseQueued, false);
-  assert.equal(c.anchorBootReady, false);
-  assert.equal(c.virtualPhaseQueued, false);
   let settled = false;
   c.wsWritePhase(() => { settled = true; }); c.wsLayoutFlush();
   assert.equal(settled, true, 'the next board can schedule a settle');

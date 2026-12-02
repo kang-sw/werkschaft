@@ -14,6 +14,8 @@ const anchorSrc = [
   'dashboard-board-anchor.js',
 ].map(f => readAssetSource('wsdashboard', f)).join('');
 const scrollSrc = readAssetSource('wsdashboard', 'dashboard-board-scroll.js');
+const gestureSrc = readAssetSource('wsdashboard', 'dashboard-board-gesture.js');
+const vpDirtySrc = gestureSrc.match(/^var VP_DIRTY = [^;]+;$/m)[0];
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const streamViewSrc = readAssetSource('wswhiteboard', 'stream-view.js');
@@ -280,13 +282,14 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
   assert.ok(lastRead < firstWrite, 'all reads must finish before any write begins: ' + JSON.stringify(ops));
   assert.equal(warmNodes.every(n => n.getAttribute('data-wb-virtual') === '1'), true);
 
-  // Standalone virtualCollapse: reads scrollTop BEFORE unmountFrames/removeChild.
+  // Standalone virtualCollapse runs in PUBLISH: it stores the scrollTop the
+  // MEASURE phase handed it and never reads layout after the frame's writes.
   ops.length = 0;
   const solo = makeTopic('solo');
-  ctx.virtualCollapse(solo);
-  const soloRead = ops.indexOf('read:scrollTop:solo');
-  const soloUnmount = ops.indexOf('write:unmountFrames:solo');
-  assert.ok(soloRead >= 0 && soloUnmount > soloRead, 'standalone virtualCollapse reads scrollTop before unmountFrames');
+  ctx.virtualCollapse(solo, null, { preScrollTop: 17 });
+  assert.equal(ops.includes('read:scrollTop:solo'), false, 'standalone virtualCollapse performs no scrollTop read');
+  assert.ok(ops.includes('write:unmountFrames:solo'), 'standalone virtualCollapse unmounts frames');
+  assert.equal(ctx.virtualStore.get('solo').scrollTop, 17, 'the measured scrollTop is stored');
 
   // Cold-load batch: zero scrollTop reads!
   ops.length = 0;
@@ -1015,7 +1018,7 @@ test('terminal rgb() avoids DOM probe for hex/rgb colors, panel-diff layout() an
 // the free-canvas windows when it became visible, leaving the middle viewport blank.
 function makeRevealCtx(over = {}) {
   const rafs = [], docH = {}, winH = {};
-  const calls = { invalidate: [], settle: 0, woke: 0, cancelled: [] };
+  const calls = { invalidate: [], woke: 0, cancelled: [] };
   const col = { clientHeight: 700, clientWidth: 900 };
   const ctx = {
     calls, rafs, docH, winH, col,
@@ -1025,19 +1028,15 @@ function makeRevealCtx(over = {}) {
     $: id => (id === 'bcol' ? col : null),
     q: () => [{ wbNear: true }, { wbNear: false }],
     wakeFrames: () => { calls.woke++; },
-    BoardViewport: { invalidate: (fl, sync) => { calls.invalidate.push([fl, sync]); } },
+    BoardViewport: { invalidate: (fl, sync) => { calls.invalidate.push([fl, sync]); }, free: () => ctx.free },
     requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame: id => { calls.cancelled.push(id); rafs[id - 1] = null; },
     flush() { for (let i = 0; i < 10 && rafs.some(Boolean); i++) rafs.splice(0).forEach(f => f && f()); },
     ...over,
   };
-  ctx.window = {
-    WsBoardAnchor: { settle: () => { calls.settle++; } },
-    WsBoardViewport: { free: () => ctx.free },
-    addEventListener: (t, f) => { winH[t] = f; },
-  };
+  ctx.window = { addEventListener: (t, f) => { winH[t] = f; } };
   vm.createContext(ctx);
-  vm.runInContext(revealSrc + '\nboardRevealInit();', ctx);
+  vm.runInContext(vpDirtySrc + revealSrc + '\nboardRevealInit();', ctx);
   return ctx;
 }
 
@@ -1065,7 +1064,7 @@ test('boardRevealSchedule coalesces repeated calls to one rAF pass and cancels s
   assert.equal(ctx.rafs.filter(Boolean).length, 0, 'idle again: no frames scheduled');
 });
 
-test('visibilitychange, pageshow, and filter/tab transitions schedule a reveal; free-only gates on WsBoardViewport.free()', () => {
+test('visibilitychange, pageshow, and filter/tab transitions schedule a reveal; free-only gates on BoardViewport.free()', () => {
   const ctx = makeRevealCtx();
   ctx.doc.hidden = true;
   docEmit(ctx, 'visibilitychange');
@@ -1090,7 +1089,7 @@ test('visibilitychange, pageshow, and filter/tab transitions schedule a reveal; 
   assert.equal(ctx.calls.invalidate.length, 3, 'a pass that lands while hidden is dropped');
 });
 
-test('vpAttachColObserver ignores a transient hidden 0x0 #bcol report and forwards real sizes to BoardViewport', () => {
+test('vpAttachColObserver only marks the viewport for re-measure: #bcol sizes are never forwarded (col.clientHeight is the one viewH source)', () => {
   const col = { querySelector: () => null };
   const recorded = [];
   let roCb = null;
@@ -1104,10 +1103,12 @@ test('vpAttachColObserver ignores a transient hidden 0x0 #bcol report and forwar
   vm.createContext(ctx);
   vm.runInContext(scrollSrc + '\nvpAttachColObserver(col);', Object.assign(ctx, { col }));
   const rep = (w, h) => [{ target: col, contentBoxSize: [{ inlineSize: w, blockSize: h }], contentRect: { width: w, height: h } }];
+  // MEASURE reads col.clientHeight itself and skips a 0-height (hidden) column,
+  // so a transient 0x0 report and a real box both just request a re-measure.
   roCb(rep(0, 0));
-  assert.equal(recorded.length, 0, 'hidden 0x0 report is ignored');
   roCb(rep(800, 420));
-  assert.deepEqual(JSON.parse(JSON.stringify(recorded)), [{ w: 800, h: 420 }], 'first real box is recorded');
+  assert.deepEqual(JSON.parse(JSON.stringify(recorded)), [{}, {}], 'column reports carry no width/height');
+  assert.match(gestureSrc, /viewH = bounded \? col\.clientHeight : 0;/, 'MEASURE derives viewH from col.clientHeight');
 });
 
 test('session switch (shown:true) schedules a coalesced reveal after showRegions and mountFramesPaced; anchor no longer gates on _skippedHidden', () => {

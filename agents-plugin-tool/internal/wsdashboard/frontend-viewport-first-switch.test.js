@@ -15,6 +15,8 @@ const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
 const virtualSrc = readAssetSource('wsdashboard', 'dashboard-board-virtual.js');
 const termSrc = readAssetSource('wsdashboard', 'terminal.js');
 const bridgeSrc = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
+// The reveal fragment shares the controller's dirty-flag table from gesture.js.
+const vpDirtySrc = readAssetSource('wsdashboard', 'dashboard-board-gesture.js').match(/^var VP_DIRTY = [^;]+;$/m)[0];
 const asset = name => fs.readFileSync(path.join(__dirname, 'assets', name), 'utf8');
 
 function extractFunc(source, name, indent = '  ') {
@@ -39,9 +41,9 @@ function revealCtx() {
     cancelAnimationFrame: id => { rafs[id - 1] = null; },
     flush() { for (let i = 0; i < 10 && rafs.some(Boolean); i++) rafs.splice(0).forEach(f => f && f()); },
   };
-  ctx.window = { WsBoardAnchor: { settle: () => calls.invalidate.push('settle') }, addEventListener() {} };
+  ctx.window = { addEventListener() {} };
   vm.createContext(ctx);
-  vm.runInContext(revealSrc + '\nboardRevealInit();', ctx);
+  vm.runInContext(vpDirtySrc + '\n' + revealSrc + '\nboardRevealInit();', ctx);
   return ctx;
 }
 
@@ -187,10 +189,15 @@ test('frameNear: the free-canvas window is not near; only the band and anchor +-
 // --- 3. virtualIsNearNode / unbounded hydration -------------------------------
 function virtualCtx(over = {}) {
   const list = Array.from({ length: 20 }, (_, i) => ({ i }));
+  // A flow board by default; tests flip `free` to hand the window to the controller.
+  const mounted = new Set();
   const ctx = {
-    list,
+    list, mounted, free: false,
+    BoardViewport: {
+      free: () => ctx.free,
+      isNear: (n, slots) => (typeof slots === 'number' ? Math.abs(n.i - 10) <= slots : mounted.has(n)),
+    },
     anchorSized: { bounded: false },
-    virtualNearSet: new Set(),
     virtualNearSlots: 2,
     anchorCards: () => list,
     anchorCache: null,
@@ -215,13 +222,15 @@ test('virtualIsNearNode never answers true for every topic when #bcol is unbound
   assert.equal(ctx.virtualIsNearNode(null), true, 'a missing node stays permissive');
 });
 
-test('virtualIsNearNode keeps the bounded window, near-set and exemptions; the slots argument narrows to anchor +-slots', () => {
+test('virtualIsNearNode keeps the bounded window and exemptions; a free board asks the controller mount set', () => {
   const ctx = virtualCtx({ virtualNearSlots: 5, anchorSized: { bounded: true } });
   assert.equal(ctx.virtualIsNearNode(ctx.list[15]), true);
   assert.equal(ctx.virtualIsNearNode(ctx.list[16]), false);
-  ctx.virtualNearSet.add(ctx.list[0]);
-  assert.equal(ctx.virtualIsNearNode(ctx.list[0]), true, 'bounded near-set keeps its members');
-  assert.equal(ctx.virtualIsNearNode(ctx.list[0], 1), false, 'a tight query ignores the near-set');
+  ctx.free = true;
+  ctx.mounted.add(ctx.list[0]);
+  assert.equal(ctx.virtualIsNearNode(ctx.list[0]), true, 'a free board keeps its mounted cards near');
+  assert.equal(ctx.virtualIsNearNode(ctx.list[1]), false, 'an unmounted card is not near');
+  assert.equal(ctx.virtualIsNearNode(ctx.list[0], 1), false, 'a tight query ignores the mount set');
   assert.equal(ctx.virtualIsNearNode(ctx.list[11], 1), true);
   assert.equal(ctx.virtualIsNearNode(ctx.list[12], 1), false);
   ctx.virtualIsItemExempt = () => true;
@@ -235,7 +244,8 @@ function reconcileCtx(hidden) {
   const ctx = {
     list, hydrated,
     anchorSized: { bounded: false }, virtualInitialized: true, virtualLastBounded: false, virtualLastNearSlots: 2, virtualNearSlots: 2,
-    virtualNearSet: new Set(), virtualExemptSet: new Set(), virtualExemptDirty: new Set(),
+    BoardViewport: { free: () => false, bounded: () => false },
+    virtualExemptSet: new Set(), virtualExemptDirty: new Set(),
     virtualStore: new Map(list.map(s => [s.i, {}])),
     anchorCards: () => list, anchorCache: null, anchorCurrent: () => list[6],
     virtualFindTopic: k => list[k], virtualIsItemExempt: () => false, virtualDescribeNode: () => ({}),

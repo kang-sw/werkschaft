@@ -69,10 +69,8 @@ function makeEl(tag, opts = {}) {
     removeEventListener(t, fn) { const l = listeners.get(t), i = l ? l.indexOf(fn) : -1; if (i >= 0) l.splice(i, 1); },
     scrollTo(o) { if (o && typeof o.top === 'number') el.scrollTop = o.top; },
     getBoundingClientRect() {
-      const host = el.parentNode && el.parentNode.hasAttribute && el.parentNode.hasAttribute('data-wb-slot-host') ? el.parentNode : null;
-      const y = parseFloat(host ? host.style.top : el.style.top) || 0, h = el.offsetHeight || el.clientHeight || 0;
-      const scr = host ? (host.parentNode && host.parentNode.parentNode) : (el.isCard ? el.parentNode && el.parentNode.parentNode : null);
-      const st = scr ? (scr.scrollTop || 0) : 0;
+      const y = parseFloat(el.style.top) || 0, h = el.offsetHeight || el.clientHeight || 0;
+      const st = el.isCard ? el.parentNode.parentNode.scrollTop : 0;
       return { top: y - st, bottom: y + h - st, left: 0, right: 800, width: h ? 800 : 0, height: h };
     },
     matches(sel) {
@@ -201,39 +199,35 @@ test('A: restore() after a hide reset returns to the last known offset', () => {
   assert.equal(ctx.WsBoardAnchor.pinning(), false);
 });
 
-test('B: gesture hold waits across a >150ms scroll burst and flushes once when the gesture settles', () => {
+test('B: a gesture stays GESTURING across a >150ms scroll burst and settles once the quiet period elapses', () => {
   const w = landed(8, 3);
-  const { ctx, bcol } = w;
-  let flushed = 0;
+  const { ctx } = w;
+  const gesturing = () => ctx.BoardScroll.state() === 'GESTURING';
   w.fire('wheel', { deltaY: 40, deltaX: 0 });
-  assert.equal(ctx.boardGestureActive(), true);
-  assert.equal(ctx.boardGestureHold('after', () => flushed++), true);
+  assert.equal(gesturing(), true);
   w.fire('scroll'); w.flushRaf();
   w.fireMs(150); // momentum pause: looks idle
   w.fire('scroll'); w.flushRaf();
   w.fireMs(150);
-  assert.equal(flushed, 0, 'held work does not flush mid-gesture');
+  assert.equal(gesturing(), true, 'a momentum pause does not end the gesture');
   w.fireMs(280); // quiet period elapsed
-  assert.equal(ctx.boardGestureActive(), false);
-  assert.equal(flushed, 1, 'held work flushed once on settle');
+  assert.equal(ctx.BoardScroll.state(), 'READING');
 });
 
 test('B: scrollend settles the gesture immediately; dispose removes listeners and drops queued work', () => {
   const w = landed(8, 3);
   const { ctx, bcol } = w;
-  let flushed = 0;
+  const gesturing = () => ctx.BoardScroll.state() === 'GESTURING';
   w.fire('wheel', { deltaY: 40, deltaX: 0 });
-  ctx.boardGestureHold('after', () => flushed++);
   w.fire('scroll'); w.flushRaf();
-  assert.equal(flushed, 0);
+  assert.equal(gesturing(), true);
   w.fire('scrollend'); w.flushRaf();
-  assert.equal(ctx.boardGestureActive(), false);
-  assert.equal(flushed, 1, 'flushed by scrollend');
+  assert.equal(ctx.BoardScroll.state(), 'READING', 'settled by scrollend');
   const wheels = bcol.listeners.get('wheel').length;
   w.fire('touchstart');
-  assert.equal(ctx.boardGestureActive(), true);
+  assert.equal(gesturing(), true);
   ctx.WsBoardAnchor.disposeGesture();
-  assert.equal(ctx.boardGestureActive(), false);
+  assert.equal(gesturing(), false);
   assert.equal(bcol.listeners.get('wheel').length, wheels - 1);
   assert.equal(Array.from(w.timers.values()).some(t => t.ms === 280), false, 'quiet timer cleared');
 });

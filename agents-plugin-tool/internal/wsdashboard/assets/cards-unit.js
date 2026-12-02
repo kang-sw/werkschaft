@@ -218,9 +218,7 @@
     if (!n || u.pinned) { c.at = headTime(); return; }
     // Fetched closed topics may be nested in a closed-page. Adopt just the
     // origin into the same ordinary flow, leaving its pagination slot intact.
-    var np = n.parentNode;
-    if (np && np.hasAttribute && np.hasAttribute("data-wb-slot-host")) np = np.parentNode;
-    if (np !== board) {
+    if (n.parentNode !== board) {
       u = topicUnit(n); u.at = -1; u.bar = topicAt(n);
       arrange(u);
     }
@@ -228,7 +226,6 @@
     if (c.at === null) c.at = -1;
     var target = 0, prev = null, count = 0;
     Array.prototype.some.call(board.children, function (peer) {
-      if (peer && peer.hasAttribute && peer.hasAttribute("data-wb-slot-host") && peer.firstElementChild) peer = peer.firstElementChild;
       var other = unitOf(peer), placed = other && !other.loose && other.at;
       if (peer === n) { target = placed ? rank(other) : count; return true; }
       if (peer === c.el || peer === toolbar) return false;
