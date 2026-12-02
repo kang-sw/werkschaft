@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0a9dc578eee2a618
 sage-review-completeness-reviewed: 0a9dc578eee2a618
+completed: 2026-12-02
 ---
 
 # Blind E2E Relay (ws-remote-relay/v1 — Cloudflare Workers DO & Self-Hosted Go Binary)
@@ -115,3 +116,82 @@ Deliver the full `ws-remote-relay/v1` blind relay contract across both the Go im
      - `go test -race ./internal/wsremoterelay/... ./cmd/ws-remote-relay/...` (covering both in-memory and reopened SQLite stores).
      - `node --test` (Node 24 built-in test runner, zero external npm dependencies) in `agents-plugin-tool/deploy/cf-remote-relay/` using an in-memory SQLite-compatible mock `ctx.storage.sql` + Hibernation `ctx` harness exercising the real Worker DO handler directly, plus syntax/type check via Node `--experimental-strip-types` (or repo `tsc --noEmit` if `.ts`).
    - `GOOS=windows go vet ./internal/wsremoterelay/... ./cmd/ws-remote-relay/...` passes cleanly.
+
+### Result (cbbd39e8b) - 2026-12-02
+
+Implemented and committed the complete Phase 1 delivery on
+`impl/develop/kooky-wrist-jab`:
+
+- `afc622abc`: embeddable Go `Server`/`Config` and exported atomic `Store`
+  contract, memory store, cached single-connection WAL/FULL SQLite store,
+  authenticated HTTP/WebSocket transport, and self-hosted CLI.
+- `02b2e2c34`: protocol/API specification, CLI and concurrency/lifecycle tests,
+  and 11 canonical executable cases in `testdata/protocol_vectors.json`.
+  Both memory and genuinely reopened SQLite stores execute every case through
+  real HTTP and masked RFC6455 clients. Forced flush/live orderings, concurrent
+  dedupe/allocation, failed persistence, and joined shutdown have focused tests.
+- `cbbd39e8b`: self-contained Cloudflare template with `RemoteRelayDO`, host-ID
+  routing, SQLite Durable Object migration, hibernation attachment recovery,
+  literal automatic ping/pong, active-only alarms, deployment instructions,
+  and Node 24 parity harness. Its SQL mock independently checks statements and
+  transaction results against built-in SQLite. All 11 shared cases run through
+  the real Worker entrypoint and DO handlers; focused tests cover hibernation,
+  storage failures, async ordering, uint64 precision, and operation counts.
+
+Verification run and full output read by the orchestrating worker, from
+`agents-plugin-tool/` unless otherwise specified:
+
+- `go test -race -count=1 ./internal/wsremoterelay/... ./cmd/ws-remote-relay/...`:
+  pass (8.085s / 1.601s; `exec_modify-bleep-tarot`).
+- `GOOS=windows go vet ./internal/wsremoterelay/... ./cmd/ws-remote-relay/...`:
+  pass, no output (`exec_viral-refract-verse`).
+- `go build -o /private/tmp/ws-remote-relay-integrated ./cmd/ws-remote-relay`:
+  pass (`exec_pecan-dutiful-bust`).
+- In `deploy/cf-remote-relay/`, Node v24.22.3
+  (`/private/tmp/node-v24.22.3-darwin-arm64/bin/node`) `--test`: 29/29 pass,
+  zero failures/skips/cancellations and no stderr warnings
+  (`exec_imaginary-antihero-hatchery`). This includes 11 shared cases,
+  17 focused tests, and the harness module discovery check.
+- Same Node executable `--check src/worker.js` and `--check src/store.js`:
+  pass (`exec_economist-panama-attest`, `exec_gotten-gab-childhood`).
+- Leaf verification also passed the shared
+  `go test -short ./internal/wstestutil -run '^TestTestwaitRatchet$'` guard.
+- `git diff --check 255d951a1..cbbd39e8b`: pass; implementation tree clean.
+
+Implementation decisions and limits:
+
+- The wire/Store spine was fixed before the serial Go and Cloudflare leaves;
+  each runtime consumes the same generic operations and assertions, with no
+  case-name dispatch or replacement vectors. Storage was split into
+  `deploy/cf-remote-relay/src/store.js` to separate persistence from transport.
+- T0 remains isolated: only new relay package/CLI/template files changed.
+  Existing daemon tools, manifests, stores and launchers are untouched. The
+  new CLI owns its separate `relay.sqlite` default and the new store's
+  `relay_records` table (`cmd/ws-remote-relay/main.go`, `store.go:OpenSQLite`).
+- The Cloudflare hibernating WebSocket API provides synchronous `send`, without
+  a documented buffered-amount/drain interface. It uses platform-managed
+  outbound buffering and closes send exceptions with 1013 while retaining
+  replay; no additional wire flow-control protocol was introduced.
+- Structural storage evidence: Go cached reads/auth/ping perform no SQL reads
+  or per-action application file opens/stats. A new envelope uses one granular
+  WAL transaction, not a whole-state rewrite. CF construction loads once and
+  commits changed rows with a durability barrier; unchanged ACK/revoke and
+  automatic heartbeats avoid SQL writes. SQLite VFS syscall counts, Windows
+  antivirus baseline/latency, and deployed Cloudflare scheduler/quota/durability
+  behavior were not measured. No deployment or push was performed.
+
+Independent one-pass lite review by `id:wildlifereconveneaptlyomnivore` read the
+combined implementation and tests and found no Critical or Important defects.
+Full report:
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e23500bf/review-paths/6d917dc5-01-findings.md`.
+Minor observations retained in this review summary as required by lite policy:
+
+- Go treats an ACK missing `up_to_seq` as zero; CF returns `invalid_frame`.
+- An empty slot segment in `DELETE .../slots/` returns 204 in Go and 404 in CF.
+- Go `pair/create` ignores its unused body; CF rejects malformed/oversized JSON.
+- At the uint64 maximum Go's next head allocation wraps, while CF rejects
+  exhaustion; ordinary rate-limited operation cannot reach this boundary.
+
+No unresolved Critical/Important findings or open decisions remain. No visual
+reference was linked. Omitted: live deployment and Windows/platform measurements
+as stated above; no second review (one-pass lite allocation).
