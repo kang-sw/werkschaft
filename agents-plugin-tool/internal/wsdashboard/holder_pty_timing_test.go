@@ -289,7 +289,9 @@ func TestHolderPTYProductionTiming(t *testing.T) {
 	}
 	for i := 0; i < 7; i++ {
 		info := create()
-		f.open(t, info.ID, 0).waitText(t, "READY")
+		client := f.open(t, info.ID, 0)
+		client.waitText(t, "READY")
+		client.conn.Close()
 	}
 	for i := 0; i < count; i++ {
 		var info TerminalInfo
@@ -311,7 +313,12 @@ func TestHolderPTYProductionTiming(t *testing.T) {
 				t.Fatal("incomplete warm census")
 			}
 		})
-		record("terminal_warm_replay", func() { f.open(t, info.ID, 0).waitText(t, "REPLY[payload-42]") })
+		var replayClient *termClient
+		record("terminal_warm_replay", func() {
+			replayClient = f.open(t, info.ID, 0)
+			replayClient.waitText(t, "REPLY[payload-42]")
+		})
+		replayClient.conn.Close()
 		record("terminal_warm_stop", func() {
 			if err := hub.Stop(info.ID); err != nil {
 				t.Fatal(err)
@@ -377,6 +384,8 @@ func TestHolderPTYProductionTiming(t *testing.T) {
 				t.Fatalf("cancel %d %s", code, answer)
 			}
 		})
+		// Close outside both measurements; keep the viewer through cancellation.
+		loginClient.conn.Close()
 	}
 	// Close the actual holder transport and explicitly reconnect the same hub.
 	// This is distinct from first ensure and connected spawn.

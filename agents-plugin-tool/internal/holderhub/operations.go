@@ -30,6 +30,41 @@ func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
 	return e, c, e.status.AttachmentEpoch, nil
 }
 
+// stopTarget keeps Stop's inventory contract separate from consumer detachment.
+func (h *Hub) stopTarget(id string) (*entry, *core.Client, uint64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entries[id]
+	if e == nil {
+		if h.incomplete {
+			return nil, nil, 0, wsholder.ErrUnknownHolderIncomplete
+		}
+		return nil, nil, 0, wsholder.ErrUnknownHolder
+	}
+	c := e.generation.client
+	if c == nil || c.Err() != nil {
+		return nil, nil, 0, wsholder.ErrDetached
+	}
+	return e, c, e.status.AttachmentEpoch, nil
+}
+
+// Only the current, complete inventory can establish that a PTY result is gone.
+// A refusal from an old connection must not retire a rediscovered child.
+func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
+	var protocol *core.Error
+	if IsPTYID(id) && errors.As(err, &protocol) &&
+		(protocol.Code == "not_found" || protocol.Code == "result_expired") {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.incomplete || e.generation.client != c || c.Err() != nil || (h.entries[id] != nil && h.entries[id] != e) {
+			return wsholder.ErrUnknownHolderIncomplete
+		}
+		h.retireEntryLocked(e)
+		return wsholder.ErrUnknownHolder
+	}
+	return consumerError(id, c, err)
+}
+
 // withEpoch runs op with the child's attachment epoch, once more when Core
 // refused it before admission because this hub itself attached the child again
 // on the same connection (resync, a reconnect census) after the epoch was read.
@@ -181,7 +216,7 @@ func (h *Hub) Stop(id string) error {
 	if !isGoID(id) {
 		return h.opts.Legacy.Stop(id)
 	}
-	e, c, epoch, err := h.target(id)
+	e, c, epoch, err := h.stopTarget(id)
 	if err != nil {
 		return err
 	}
@@ -202,7 +237,7 @@ func (h *Hub) Stop(id string) error {
 	ctx, cancel := callContext()
 	defer cancel()
 	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
-		return consumerError(id, c, err)
+		return h.stopError(id, e, c, err)
 	}
 	select {
 	case <-e.exitDelivered:
@@ -211,7 +246,7 @@ func (h *Hub) Stop(id string) error {
 	case <-h.done:
 		return wsholder.ErrDetached
 	}
-	return consumerError(id, c, h.persistExit(e))
+	return h.stopError(id, e, c, h.persistExit(e))
 }
 func (h *Hub) RequestStop(id string) error {
 	if !isGoID(id) {
@@ -296,8 +331,10 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		err := h.Stop(id)
 		h.mu.Lock()
 		acked := e.status.Acked
+		gone := IsPTYID(id) && h.entries[id] == nil &&
+			errors.Is(err, wsholder.ErrUnknownHolder) && !errors.Is(err, wsholder.ErrUnknownHolderIncomplete)
 		h.mu.Unlock()
-		if err != nil && !acked {
+		if err != nil && !acked && !gone {
 			h.mu.Lock()
 			info := h.infoLocked(id, e)
 			h.mu.Unlock()
