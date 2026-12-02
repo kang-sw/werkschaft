@@ -340,7 +340,7 @@ function mergeTreeRows(el,previous,next){
   doc.activeElement=null;treePane.scrollTop=0;log.push("tree-merge");return mergeRows?[row]:null;
 }
 function drawerWait(){log.push("wait");} function agSwapped(){log.push("agents");}
-`+whiteboardBridgeFunctions(t, string(data), "swap", "captureBoardHistory", "boardKeep", "boardReturnApply")+dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")+`
+`+whiteboardBridgeFunctions(t, string(data), "prepareSwap", "swap", "captureBoardHistory", "boardKeep", "boardReturnApply")+dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")+`
 var numericRestore=restoreScroll;
 restoreScroll=function(s){log.push("scroll");numericRestore(s);};
 swap("board","new-board","board-html",true);
