@@ -558,6 +558,9 @@
         }
       }
     },
+    "261202-feat-ws-mailbox-remote-peer": {
+      "registered_at": "2026-12-02T12:17:13Z"
+    },
     "261202-feat-ws-remote-relay-v1": {
       "registered_at": "2026-12-02T12:17:07Z"
     },
