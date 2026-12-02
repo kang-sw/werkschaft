@@ -1,5 +1,12 @@
 ---
 title: "대시보드 제어 액션 N분간 자동 승인(TTL) 및 선제 일괄 권한 요청(daemon.request_permission)"
+sage-review-design: completed
+sage-review-completeness: completed
+related:
+  261128-feat-ws-dashboard-control-mcp-api: extends its one-shot confirmation gate and bridge
+  261127-feat-ws-companion-layered-agents-and-naming: companion-work dispatch approval gate consumer
+sage-review-design-reviewed: e50069590159d5c6
+sage-review-completeness-reviewed: e50069590159d5c6
 ---
 
 # Timed Auto-Approval (TTL) for Dashboard Control Actions and Proactive Permission Requests (`daemon.request_permission`)
@@ -22,6 +29,18 @@ Approved visual reference mockup (commit `752d42d2385990ea070c05b1dc6327dd56ed51
 
 ## Decisions
 
+### (165)=a — Timed Grants Supersede the One-Shot Approval Clause (All Three Scope Kinds)
+
+- Timed grants supersede the one-approval-per-request clause of 261128-feat-ws-dashboard-control-mcp-api (1728)=a and 261127-feat-ws-companion-layered-agents-and-naming (1742)/(1750) for `daemon.curl:`, `daemon.ui:`, and `mcp:` scopes: one explicit user approval may cover one exact scope for one session for up to 30 minutes. The (1742) classification — which calls and tools require approval — is unchanged; every gated call without a matching grant still gets a one-shot request-bound confirmation.
+- Reason: the motivating workflows (Background) chain several gated calls, including companion-work's gated MCP tools; each grant stays exact per scope and per session (147), visible on every surface (158), and revocable in one click.
+- **Rejected:** b) supersede for `daemon.curl:` / `daemon.ui:` only and keep companion-work's `mcp:` tools one-shot (Brain workflows chaining gated tools would still prompt every call).
+
+### (164) — `mcp:` Scopes Only for `companion-work` Callers
+
+- `daemon.request_permission` rejects any `mcp:` scope with `invalid_request` when the caller is not a `companion-work` session, and the reactive single-mode banner offers timed presets for an `mcp:` scope only from `companionWorkApprovalGate` (its sole producer).
+- Rejection over accepting inert grants - only `companionWorkApprovalGate` consults `mcp:` scopes, so a lead's `mcp:` grant would show in the banner and pill while authorizing nothing.
+- **Rejected:** accepting `mcp:` scopes from leads as documented-inert grants.
+
 ### (147)=a — Caller-Session + Exact Normalized Scope Key
 
 Auto-approval grants are keyed strictly by `(callerSessionID, scopeKey)`:
@@ -29,7 +48,7 @@ Auto-approval grants are keyed strictly by `(callerSessionID, scopeKey)`:
 - **Canonical normalized `scopeKey` grammar (NO wildcards, exact match only):**
   - `daemon.curl:<METHOD>:<normalized_path>` — HTTP method uppercased via `normalizeDaemonCurlMethod` (`daemon_curl.go:127-142`), non-`GET`/`HEAD`; path normalized via `validateDaemonCurlPath` (`daemon_curl.go:144-183`, query string stripped). Hard-forbidden paths rejected by `isDaemonCurlForbiddenPath` (`daemon_curl.go:78-125`, extended to also forbid `/api/daemon/grants` and `/api/daemon/grants/*` beside `DaemonBridgeReplyPath`) remain permanently blocked and cannot be requested, granted, or auto-approved.
   - `daemon.ui:<action>` — strictly `daemon.ui:click_ref` or `daemon.ui:fill_ref`.
-  - `mcp:<tool_name>` — exact canonical MCP tool name for non-allowlisted tools gated by `companionWorkApprovalGate` (`agents-plugin-tool/internal/mcp/server_inventory.go:259-285`). Tool names must match non-empty canonical tool syntax with no `*` or whitespace; `daemon.*` tools are rejected under `mcp:` (they must use their dedicated `daemon.curl:` / `daemon.ui:` scope keys).
+  - `mcp:<tool_name>` — exact canonical MCP tool name for non-allowlisted tools gated by `companionWorkApprovalGate` (`agents-plugin-tool/internal/mcp/server_inventory.go:259-285`). Tool names must match non-empty canonical tool syntax with no `*` or whitespace; `daemon.*` tools are rejected under `mcp:` (they must use their dedicated `daemon.curl:` / `daemon.ui:` scope keys); `mcp:` scopes are accepted only from `companion-work` callers (164).
 - **Rejected alternatives:**
   - Global or cross-session auto-approval grants (rejected: one opted-in session must never widen another session's authority).
   - Wildcard scopes such as `daemon.curl:POST:*` or `mcp:*` (rejected: violates explicit least-privilege reviewability).
@@ -47,7 +66,7 @@ Auto-approval grants are keyed strictly by `(callerSessionID, scopeKey)`:
 
 - One unified in-memory TTL grant store owned by `wsdashboard.Daemon` backs both reactive 1-click timed approvals and proactive `daemon.request_permission` batch approvals.
 - **New MCP tool `daemon.request_permission`:**
-  - Registered in `daemonCoreTools()` -> `daemonControlTools()` (`agents-plugin-tool/internal/mcp/daemon_tools.go:50-54`), automatically inheriting `isLeadOnlyTool` (`server_inventory.go:38`), `daemonControlListedFor` (`daemon_guide.go:130`, `server_inventory.go:353`), `sessionToolAccess` (`server_inventory.go:453-460`), and `daemonControlCallRefusal` (`daemon_tools.go:152-188`).
+  - Registered in `daemonCoreTools()` -> `daemonControlTools()` (`agents-plugin-tool/internal/mcp/daemon_tools.go:50-54`), automatically inheriting `isLeadOnlyTool` (`server_inventory.go:38`), `daemonControlListedFor` (`daemon_guide.go:130`, `server_inventory.go:353`), `sessionToolAccess` (`server_inventory.go:434`, daemon-tool branch at `:453-460`), and `daemonControlCallRefusal` (`daemon_tools.go:152-188`).
   - Exposed ONLY to top-level hosted leads with persisted & effective `DashboardControlAccess` and `companion-work` sessions — zero exposure to regular workers or `companion-body`.
   - Input schema:
     ```json
@@ -59,7 +78,7 @@ Auto-approval grants are keyed strictly by `(callerSessionID, scopeKey)`:
           "type": "array",
           "items": { "type": "string" },
           "minItems": 1,
-          "description": "Exact canonical scope keys (no wildcards): daemon.curl:<METHOD>:<normalized_path>, daemon.ui:click_ref, daemon.ui:fill_ref, or mcp:<tool_name>."
+          "description": "Exact canonical scope keys (no wildcards): daemon.curl:<METHOD>:<normalized_path>, daemon.ui:click_ref, daemon.ui:fill_ref, or mcp:<tool_name> (companion-work callers only)."
         },
         "duration_minutes": {
           "type": "integer",
@@ -76,18 +95,18 @@ Auto-approval grants are keyed strictly by `(callerSessionID, scopeKey)`:
     }
     ```
   - Server validation & fast-pass semantics:
-    - Enforces `duration_minutes` within `1..30` (rejects `< 1` or `> 30` with `invalid_request`; rejects non-empty-trimmed `reason` missing or empty `scopes`).
-    - Normalizes and deduplicates `scopes`, rejecting any wildcard (`*`), malformed scope grammar, `GET`/`HEAD` curl scopes (unneeded), or hard-forbidden curl paths (`forbidden_path`).
+    - Enforces `duration_minutes` within `1..30` (rejects `< 1` or `> 30` with `invalid_request`); rejects a missing or whitespace-only `reason` and a missing or empty `scopes` array with `invalid_request`.
+    - Normalizes and deduplicates `scopes`, rejecting any wildcard (`*`), malformed scope grammar, `GET`/`HEAD` curl scopes (unneeded), `mcp:` scopes from a non-`companion-work` caller (`invalid_request`, (164)), or hard-forbidden curl paths (`forbidden_path`).
     - **Fast-pass:** If every requested scope already has an active grant for `callerSessionID` whose remaining TTL is `>= requestedTTL` (i.e. `expires_at >= now + duration_minutes`), returns immediately as approved without showing a confirmation banner.
-    - Otherwise pushes a single `mode: "bundle"` confirmation request over the bridge (`RequestDaemonPermission`), pausing `companionPhone` (`BeginApprovalPause`/`EndApprovalPause`) when called by `companion-work`.
+    - Otherwise pushes a single `mode: "bundle"` confirmation request over the bridge (`Daemon.DaemonRequestPermission`), pausing `companionPhone` (`BeginApprovalPause`/`EndApprovalPause`) when called by `companion-work`.
     - When the user clicks the requested duration (`requested_ttl_sec`) or shorter preset (`shorter_ttl_sec`, e.g., `300` when `duration_minutes > 5`), all requested scopes are atomically granted for the user-selected `ttl_sec` (extending existing grants via `max(existing.expires_at, now + ttl_sec)`), and any queued single-action pending confirmations for that same `callerSessionID` now covered by those grants auto-approve immediately.
 - **Storage (`ai-docs/manuals/performance.md`):** Pure in-memory map protected by mutex — **0 file touches** on grant, check, tick, or revoke; naturally cleared on daemon restart.
 - **Instant revocation triggers (all 4 mandatory):**
   1. UI revoke endpoint `POST /api/daemon/grants/revoke` (behind `accessGuard` + `TrustedWrite` + `!crossSiteFetch`).
   2. `setDashboardControlAccess(false)` (`agents-plugin-tool/internal/wsagent/runner_events.go:701-718`, invoked via `Runner.SetDashboardControlAccess` at `runner_operations.go:955`) immediately revokes all active grants for that session's `ReplyID`.
-  3. Session close/stop (`conv.finishClose` at `agents-plugin-tool/internal/wsagent/runner_finish_close.go:7-34` and process crash/close when conversation ends) immediately revokes all active grants for that session's `ReplyID`.
+  3. Session close/stop (`conv.finishClose` at `agents-plugin-tool/internal/wsagent/runner_finish_close.go:7-34`) and any process exit of the conversation — crash, stop, or exit of a resumable conversation, hooked in the process-exit path beside `conv.notifyProcessCrash` (`runner_events_process.go:90-94`, whose `OnCompanionClose(..., "crash")` fires for companion roles only; the new revoke hook fires for every session) — immediately revokes all active grants for that session's `ReplyID` (161). A resumed conversation starts with no grants.
   4. Explicit user `deny` on a scope invalidates any active grant for `(callerSessionID, scopeKey)` (and for a denied bundle, invalidates any active grants matching the bundle's scopes for that `callerSessionID`).
-- **Companion Brain prompt guidance:** Add one concise bullet line in `companionBrainHeadBody` (`agents-plugin-tool/internal/wsdashboard/companion_brain_prompt.go:47`) informing Brain that before multi-step dashboard control workflows it can call `ws/daemon.request_permission` proactively to request explicit scoped permissions for N minutes in one confirmation.
+- **Companion Brain prompt guidance:** Add one concise bullet line in `companionBrainHeadBody` (`agents-plugin-tool/internal/wsdashboard/companion_brain_prompt.go#L29-L63`, guideline bullets at `#L42-L52`; line 47 is the existing Lead-tools bullet) informing Brain that before multi-step dashboard control workflows it can call `ws/daemon.request_permission` proactively to request explicit scoped permissions for N minutes in one confirmation.
 - **Rejected alternatives:**
   - Persisting TTL grants to disk or SQLite (rejected: violates zero-I/O performance budget and creates stale cross-restart privilege persistence).
   - Exposing `daemon.request_permission` to regular workers or `companion-body` (rejected: violates lead-only dashboard control authority).
@@ -99,26 +118,40 @@ Auto-approval grants are keyed strictly by `(callerSessionID, scopeKey)`:
 - Implementing the unified single/bundle banner and active-TTL grant pill/strip inside the top-level shell controller covers all common chat surfaces — Regular Session (`520px`), Companion Tier-1 Messenger, Companion Tier-2 Brain Messenger (`360px`), and shell fallback — with zero duplicate `tab_id`s or double-prompts.
 - Canonical TTL wire field name across backend and frontend: **`ttl_sec`** (integer seconds; `0` = single-shot approval, `300` = 5m, `900` = 15m, up to `1800` = 30m). Used uniformly across `POST /api/daemon/bridge-reply`, `GET /api/daemon/grants`, and `daemon-grant-state` SSE/WS events.
 
+### (156) — Strict `ttl_sec` Validation; Bundle Approve Requires a Bundle Preset
+
+- `handleDaemonBridgeReply` validates `ttl_sec` on `decision: "approve"` against the pending request's mode, before deleting the pending entry (same pattern as the existing `invalid_decision` rejection): single mode accepts only `0`, `300`, `900`; bundle mode accepts only the request's `requested_ttl_sec` or its non-zero `shorter_ttl_sec`. Any other value — including an omitted/`0` `ttl_sec` on a bundle (e.g. an older cached dashboard page that renders the bundle as a plain Approve card) — returns `400 {"error":"invalid_ttl"}` and leaves the request pending until a valid reply or its normal expiry. No clamping. `deny`/`dismiss` ignore `ttl_sec`.
+- Fail-closed rejection over reading an omitted bundle `ttl_sec` as deny (the user clicked Approve, so a silent deny misreports intent) or as a grant of the requested/shorter duration (the old page never showed duration presets, so the user gave no explicit consent to a timed grant) - consistent with the server-side fail-closed posture of 261128-feat-ws-dashboard-control-mcp-api (1728) (its one-shot clause is superseded by (165), its fail-closed classification is not).
+- **Rejected alternatives:** omitted bundle `ttl_sec` = deny; omitted bundle `ttl_sec` = requested or shorter grant; server-side clamping of out-of-range `ttl_sec`.
+
+### (158)–(163) — Design-Review Clarifications
+
+- **(158) Grant visibility and Revoke-all scope (announced — (148) rejects hidden active grants; approved mockup `app.js:355,500` sends `{ all: true }`):** Every surface (pane pill, messenger strip, shell fallback) shows ALL active grants of every session, not only the surface's own session; the pill/strip count `{N}` and max countdown cover all grants, and the popover lists each grant with its session label. Inline `Revoke` and popover `Revoke all` send `POST /api/daemon/grants/revoke { all: true }` (every session); per-grant `×` sends `{ grant_id }`. `{ all: true, caller_session_id }` stays a valid API shape but the UI does not use it. Grant snapshots and confirm payloads carry an additive `caller_label` (the session's dashboard display title, falling back to its reply ID) so the user can tell which session is asking or holds a grant. The label comes from the same runner-side conversation record the dashboard session list titles the session from, captured once when the confirmation or grant is created (a later title change does not rewrite it; an extend keeps the original). With no session frame and no messenger, the grant indicator docks in the shell-level fallback beside the fallback confirmation card (pill form, popover upward).
+- **(159) Grants require a live tab (technical):** In `RequestDaemonConfirmation` the grant check runs after tab selection, not before: with no visible local dashboard tab the call still fails closed `no_active_tab` even when a grant matches, over grant-before-tab-selection — the latter lets mutations run while no pill or revoke button is visible anywhere ((148)). A grant-covered call pushes no banner and does not pause `companionPhone`.
+- **(160) `daemon.request_permission` result shape (technical):** Success returns JSON via `toolJSONResponse`: `{ approved: true, fast_pass: bool, granted_ttl_sec: int, scopes: [<normalized scope>], expires_at: <unix ms, earliest across the granted scopes> }` — `granted_ttl_sec` is the preset the user clicked (requested or shorter); on fast-pass it is `0` and `expires_at` is the earliest existing expiry. Every failure goes through `daemonControlErrorResponse` as a `DaemonControlError` reusing existing codes: `invalid_request`, `forbidden_path`, `denied` (deny/dismiss/cancelled), `timeout`, `no_active_tab`, `tab_gone`, over a new tool-specific error vocabulary - callers already handle these codes for `daemon.curl`/`daemon.ui`.
+- **(161) Revoke on any process exit (technical):** see revocation trigger 3 — revoking on every process exit over keeping grants across a stop/resume, because a resumed process is a new authority window the user has not seen.
+- **(162) No expiry broadcasts (technical):** The store prunes lazily in `Check`/`List`/`HasAllWithMinTTL`; `daemon-grant-state` fires on grant add/extend and revoke only, not on expiry. Clients count down from `expires_at` and drop expired entries locally. Lazy pruning over an earliest-expiry timer - no background timer, and every client already holds `expires_at`.
+- **(163) Phase landing (technical):** Phase 1 may land on `develop` before Phase 2: until Phase 2 renders bundle presets, a bundle request can only be denied, dismissed, rejected `invalid_ttl` (156), or expire — it fails closed, never grants. Both phases ship in the same release; Phase 1 alone is not released.
+
 ### Compatibility Tier — T0 Transparent (Patch-Safe)
 
 Per `ai-docs/manuals/release-compatibility.md:60-97`:
 - **New MCP tool (`daemon.request_permission`):** Added to `daemonCoreTools()` (`agents-plugin-tool/internal/mcp/daemon_tools.go:54-142`), gated by `daemonControlListedFor` (`agents-plugin-tool/internal/mcp/server_inventory.go:353-358`), and dispatched in `callTool` (`agents-plugin-tool/internal/mcp/server_dispatch.go:487-488`). Legacy callers never call it; existing `daemon.curl` and `daemon.ui` schemas and calls are untouched (**T0**).
-- **Additive `ttl_sec` on `POST /api/daemon/bridge-reply`:** `handleDaemonBridgeReply` decodes `daemonBridgeReplyRequest` with standard `json.Unmarshal` (`agents-plugin-tool/internal/wsdashboard/daemon_bridge.go:709-716,754-758`, no `DisallowUnknownFields`). Omitted `ttl_sec` defaults to `0` (existing one-shot approval); an older daemon ignores an extra `ttl_sec` field if sent by a newer client (**T0**).
+- **Additive `ttl_sec` on `POST /api/daemon/bridge-reply`:** `handleDaemonBridgeReply` decodes `daemonBridgeReplyRequest` with standard `json.Unmarshal` (`agents-plugin-tool/internal/wsdashboard/daemon_bridge.go:709-716,754-758`, no `DisallowUnknownFields`). Omitted `ttl_sec` defaults to `0` (existing one-shot approval) for single-mode requests; bundle-mode requests are new, so no legacy single-approve reply applies to them and an omitted `ttl_sec` on a bundle is rejected per (156); an older daemon ignores an extra `ttl_sec` field if sent by a newer client (**T0**).
 - **Additive local HTTP routes (`GET /api/daemon/grants`, `POST /api/daemon/grants/revoke`):** Registered alongside `DaemonBridgeReplyPath` in `agents-plugin-tool/internal/wsdashboard/daemon_http.go:84`. Older dashboard pages never call them; new pages only talk to the daemon serving their own assets (**T0**).
 - **Additive WS/SSE event (`daemon-grant-state`) & additive fields on `daemon-confirm-request`:** `openStream`'s message handler (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-stream.js:300-301,600`) dispatches strictly via `Object.prototype.hasOwnProperty.call(on.events, m.event)`, silently ignoring unknown event names, and `showDaemonConfirm` (`dashboard-daemon-confirm.js:361-381`) reads only fields it knows (**T0**).
 - **Zero persisted schema changes:** Pure in-memory store (`0` files written or modified). Downgrading or reopening with an older binary loses no stored data and requires no migration (**T0**).
 
 ## Constraints
 
-### Applicable Implementation Convention Manuals (from `AGENTS.md`)
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, ai-docs/assets/mockups/)
 
-Read each matching manual before editing files under its paths:
-- `agents-plugin-tool/` -> `ai-docs/manuals/shipped-surface-boundary.md`
-- `agents-plugin-tool/internal/mcp/` -> `ai-docs/manuals/ws-mcp.md`
-- `agents-plugin-tool/internal/` -> `ai-docs/manuals/release-compatibility.md`
-- `agents-plugin-tool/` -> `ai-docs/manuals/performance.md`
-- `agents-plugin-tool/` -> `ai-docs/manuals/testing.md`
-- `agents-plugin-tool/internal/wsdashboard/assets/` -> `ai-docs/manuals/dashboard-style.md`
+Read each `Convention:` manual above before editing files under its declared paths.
 
 ### Operational, Security & Testing Guardrails
 
@@ -128,7 +161,7 @@ Read each matching manual before editing files under its paths:
    - Every approval, deny, dismiss, and revoke click handler MUST enforce `event.isTrusted === true`.
    - `isDaemonCurlForbiddenPath` (`daemon_curl.go:78-125`) MUST forbid `/api/daemon/grants` and `/api/daemon/grants/` (matching `DaemonBridgeReplyPath` at line 87) so no agent can inspect or mutate grants via `daemon.curl`.
    - `GET /api/daemon/grants` and `POST /api/daemon/grants/revoke` MUST enforce `TrustedWrite`-equivalent local viewer checks (`localViewer` for GET, `localViewer && sameOrigin && !crossSiteFetch` for POST) behind `accessGuard`.
-3. **Preserve Existing Shell CSS & Asset Tests:** Keep non-shell fallback rules verified by `TestIdeShellDaemonConfirmOverlayCSS` (`agents-plugin-tool/internal/wsdashboard/ide_shell_test.go:514-552`), keep `dashboard-daemon-confirm.css` ordered before `dashboard-daemon-guide.css` and `dashboard-ide-shell.css` (`pages.go`, `asset_source_test.go`, `testdata/daemon-guide.test.cjs`), and update `testdata/daemon-confirm-dock.test.cjs` as needed.
+3. **Preserve Existing Shell CSS & Asset Tests:** Keep non-shell fallback rules verified by `TestIdeShellDaemonConfirmOverlayCSS` (`agents-plugin-tool/internal/wsdashboard/ide_shell_test.go:514-552`), keep `dashboard-daemon-confirm.css` ordered before `dashboard-daemon-guide.css` and `dashboard-ide-shell.css` (order at `pages.go#L245-L248`; only the ide-shell ordering is asserted, at `ide_shell_test.go#L523-L527` — a search of `asset_source_test.go` and `testdata/daemon-guide.test.cjs` for these css names returned nothing), and update `testdata/daemon-confirm-dock.test.cjs` as needed.
 4. **11-Locale i18n Parity:** Update all 11 locale tables in `agents-plugin-tool/internal/wsi18n/tables/` (`de.json`, `en.json`, `es.json`, `fr.json`, `it.json`, `ja.json`, `ko.json`, `pt-BR.json`, `ru.json`, `zh-Hans.json`, `zh-Hant.json`) simultaneously for every new `js.dc.*` key (existing keys sit at lines 803–808 in each table).
 5. **Remote `go test` on `w5090`:** Routine `go test` MUST run on `w5090` via `D:/sys_lock.sh remote w5090 run` — never run `go test` locally on Windows (AhnLab V3 interference).
 
@@ -141,7 +174,8 @@ POST /api/daemon/bridge-reply   (TrustedWrite: localViewer && sameOrigin && !cro
   Request:  { request_id, nonce, tab_id, decision: "approve"|"deny"|"dismiss", ttl_sec?: int }
             // Single mode: ttl_sec = 0 (1x) | 300 (5m) | 900 (15m)
             // Bundle mode: ttl_sec = requested_ttl_sec (60..1800) | shorter_ttl_sec (e.g. 300)
-            // Server clamps/validates ttl_sec against allowed presets/requested bounds (max 1800s).
+            // Server validates ttl_sec per (156), no clamping: any other value (incl. omitted on a bundle)
+            // -> 400 { error: "invalid_ttl" }, request stays pending.
   Response: { ok: true, granted_scopes?: string[], auto_approved_ids?: string[] }
 
 GET /api/daemon/grants          (accessGuard + localViewer, Cache-Control: no-store)
@@ -152,6 +186,7 @@ GET /api/daemon/grants          (accessGuard + localViewer, Cache-Control: no-st
       {
         grant_id: "grant-...",
         caller_session_id: "<reply_id>",
+        caller_label: "<session display title, fallback reply_id>",   // (158)
         scope: "daemon.curl:POST:/api/...",
         kind: "curl" | "ui" | "mcp",
         label: "<concise display label>",
@@ -165,6 +200,7 @@ GET /api/daemon/grants          (accessGuard + localViewer, Cache-Control: no-st
 
 POST /api/daemon/grants/revoke  (TrustedWrite: localViewer && sameOrigin && !crossSiteFetch)
   Request:  { grant_id: "grant-..." }  OR  { all: true, caller_session_id?: "<reply_id>" }
+            // UI per (158): per-grant × -> { grant_id }; inline Revoke and Revoke all -> { all: true } (every session)
   Response: { ok: true, revoked_count: int, revoked_scopes: string[] }
 
 WS/SSE event: daemon-confirm-request  (additive fields on confirmPushPayload)
@@ -172,7 +208,7 @@ WS/SSE event: daemon-confirm-request  (additive fields on confirmPushPayload)
     {
       request_id, nonce, tab_id,
       mode: "single",
-      caller_session_id,
+      caller_session_id, caller_label,
       tool, kind: "curl"|"ui"|"mcp",
       method?, path?, action?, target_label?, fill_value?,
       scope, scope_label?,
@@ -182,7 +218,7 @@ WS/SSE event: daemon-confirm-request  (additive fields on confirmPushPayload)
     {
       request_id, nonce, tab_id,
       mode: "bundle",
-      caller_session_id,
+      caller_session_id, caller_label,
       tool: "daemon.request_permission",
       requested_ttl_sec,       // duration_minutes * 60 (60..1800)
       shorter_ttl_sec,         // 300 when duration_minutes > 5, else 0
@@ -191,9 +227,9 @@ WS/SSE event: daemon-confirm-request  (additive fields on confirmPushPayload)
       summary, expires_in_ms
     }
 
-WS/SSE event: daemon-grant-state  (broadcast to connected local bridge tabs on grant add/extend/revoke/expiry)
+WS/SSE event: daemon-grant-state  (broadcast to connected local bridge tabs on grant add/extend/revoke; no expiry broadcast, clients drop expired entries locally per (162))
   {
-    grants: [ { grant_id, caller_session_id, scope, kind, label, source, ttl_sec, created_at, expires_at } ]
+    grants: [ { grant_id, caller_session_id, caller_label, scope, kind, label, source, ttl_sec, created_at, expires_at } ]
   }
 ```
 
@@ -436,57 +472,87 @@ html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
 .dc-pop-item { display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 7px; background: var(--wb-well); }
 ```
 
+## Prior Decisions
+
+- supersedes 261128-feat-ws-dashboard-control-mcp-api (1728)=a and 261127-feat-ws-companion-layered-agents-and-naming (1742)/(1750) one-shot clause ("an approval is one-shot, bound to the request id"): per (165)=a, one approval may cover one exact scope for one session for up to 30 minutes across `daemon.curl:`, `daemon.ui:`, and `mcp:`; the (1742) classification of which calls require approval stays intact.
+
+- 261128-feat-ws-dashboard-control-mcp-api (2026-11-28, Decisions (1728)=a & (1742)): "Shared top-level shell 1-Click Confirmation Gate: server-side fail-closed classification (never model-judged); GET and HEAD on ws/daemon.curl immediate" — bearing: constrains
+- 261128-feat-ws-dashboard-control-mcp-api (2026-11-28, aa6a7ac0): "POST /api/daemon/bridge-reply sits behind outer accessGuard + TrustedWrite + constant-time single-use nonce + foreign-tab check + 8 MiB payload cap" — bearing: constrains
+- 261127-feat-ws-companion-layered-agents-and-naming (2026-11-28, 4ad0e631): "Auto-granted companion-work top-level sessions access to ws/daemon.{curl,tabs,dom,ui,screenshot} ... while keeping companion-body, worker subagents, and non-opt-in leads strictly blocked." — bearing: supports
+- 4ad0e631 (2026-11-28, commit): "Added memory-only CompanionPhoneStore approval pause state (PendingApproval) bridged from RequestDaemonConfirmation(CompanionPause=true) ... (zero disk I/O)." — bearing: constrains
+- 261127-feat-ws-companion-layered-agents-and-naming (2026-11-27, Decisions (1750)): "The (1742) gate is enforced at MCP dispatch for the companion-work session, not only on ws/daemon.curl/ws/daemon.ui." — bearing: constrains
+- 04039f3f (2026-11-28, commit): "/api/config/* blocked for daemon.curl: Tier B screenshot subrequests to /api/config now fail too" — bearing: constrains
+- bc6fa044 (2026-11-23, commit): "The MCP tools take their owner only from the connection's trusted conversation binding (Server.conversation); they are unlisted (filteredTools) unless the runner says that conversation is an open hosted lead." — bearing: supports
+- 752d42d2 (2026-12-02, commit): "Created standalone interactive UI mockup for unified control-action timed approval (Approve / 5m / 15m / Deny), proactive daemon.request_permission bundle card, active TTL countdown pill/strip" — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | wsdashboard/daemon_bridge.go, daemon_curl.go, daemon_dom_ui.go, daemon_http.go, companion_brain_prompt.go; mcp/daemon_tools.go, server_inventory.go, server_dispatch.go; wsagent/runner_events.go, runner_finish_close.go; cmd/ws-mcp/dashboard_runner.go; dashboard-daemon-confirm.js/.css, dashboard-stream.js, wsi18n tables (11) |
+| scope.surface | cross-module | wsdashboard, mcp, wsagent, cmd/ws-mcp, dashboard frontend assets, wsi18n; new MCP tool and HTTP routes |
+| scope.new_public_symbol | yes | daemon.request_permission tool, Daemon.DaemonRequestPermission, Daemon.RevokeDaemonGrantsForSession, GET /api/daemon/grants, POST /api/daemon/grants/revoke (none exist today; search of wsdashboard and mcp found no grant store) |
+| scope.new_type_contract | yes | DaemonControlHost gains DaemonRequestPermission (daemon_tools.go#L25-L32); DaemonConfirmRequest, confirmPushPayload and daemonBridgeReplyRequest gain fields; new daemon-grant-state event |
+| scope.test_surface | existing | wsdashboard/daemon_bridge_test.go, daemon_curl_test.go, ide_shell_test.go#L514-L552, mcp/daemon_tools_test.go, testdata/daemon-confirm-dock.test.cjs; ticket names no new test file |
+| complexity.reuse_points | confirmed | normalizeDaemonCurlMethod, validateDaemonCurlPath, isDaemonCurlForbiddenPath (daemon_curl.go#L78-L183), RequestDaemonConfirmation, BeginApprovalPause/EndApprovalPause, guide.pushTo pattern, dcPlace/showDaemonConfirm all read |
+| complexity.side_effect_risk | high | changes the shared approval path used by daemon.curl, daemon.ui and companion-work gate, plus wsagent close and access-revoke hooks |
+| risk.correctness | high | concurrent pending-queue auto-approval, TTL expiry and four revocation triggers across daemon, runner and UI |
+| risk.fit | moderate | extends existing bridge/confirm design, but touches single-shell dock, 11 locales and spans two phases |
+| risk.test | high | needs remote-only Go runs, browser/visual checks at 360px and 520px, and new JS and i18n coverage |
+| risk.security_or_contract | high | grants authority to mutating dashboard control; scope normalization, session isolation and anti-self-approval must hold |
+
 ## Phases
 
 ### Phase 1: Backend In-Memory TTL Grant Store, `daemon.request_permission` MCP Tool, Revocation Hooks & HTTP/SSE Contract
 
-Implement the full server-side timed approval & proactive permission engine with zero disk I/O:
+Implement the full server-side timed approval & proactive permission engine with zero disk I/O. This phase may land on `develop` before Phase 2 but ships in the same release (163).
 
 1. **Canonical Scope Normalization & In-Memory TTL Grant Store (`internal/wsdashboard/daemon_grants.go`):**
    - Implement exact scope parser/validator supporting ONLY:
      - `daemon.curl:<METHOD>:<normalized_path>` (reusing `normalizeDaemonCurlMethod`, `validateDaemonCurlPath`, and `isDaemonCurlForbiddenPath`; rejecting `GET`/`HEAD`, wildcards, query strings, and all forbidden paths).
      - `daemon.ui:click_ref` and `daemon.ui:fill_ref`.
-     - `mcp:<tool_name>` (non-empty canonical tool name, no wildcards/whitespace, never `daemon.*`).
+     - `mcp:<tool_name>` (non-empty canonical tool name, no wildcards/whitespace, never `daemon.*`; accepted only from `companion-work` callers (164)).
    - Extend `isDaemonCurlForbiddenPath` (`daemon_curl.go:78-125`) to permanently block `/api/daemon/grants` and `/api/daemon/grants/` alongside `DaemonBridgeReplyPath`.
    - Implement pure in-memory `daemonGrantStore` on `Daemon` (mutex-protected map keyed by `(callerSessionID, scopeKey)`, injectable clock for deterministic tests, 0 file touches):
      - `Check(callerSessionID, scopeKey)` (prunes expired entries lazily and checks `expires_at > now`).
      - `HasAllWithMinTTL(callerSessionID, scopes, minTTL)` (fast-pass check for `daemon.request_permission`).
      - `Grant(callerSessionID, items, ttl, source)` (upserts/extends via `max(existing.expires_at, now+ttl)` and broadcasts `daemon-grant-state` to connected bridge tabs).
      - `RevokeGrant(grantID)`, `RevokeScope(callerSessionID, scopeKey)`, `RevokeSession(callerSessionID)`, `RevokeAll()` — each removes matching grants and broadcasts `daemon-grant-state`.
-     - `List(optionalSessionID)` (prunes expired entries and returns sorted active grant snapshots).
+     - `List(optionalSessionID)` (prunes expired entries and returns sorted active grant snapshots, each with `caller_label` (158)).
+     - No expiry timer and no expiry broadcast; pruning is lazy (162).
    - Ensure newly connected local bridge tabs receive an initial `daemon-grant-state` push when active grants exist (`daemon_bridge.go` `newStream`/`handleFrame` analogous to `guide.pushTo`).
 
 2. **Wire `s.conversation` Caller Binding & Reactive/Proactive Confirmation Flow:**
-   - Add `SessionID string` to `DaemonCurlRequest` (`daemon_curl.go`) and `DaemonUIRequest` (`daemon_dom_ui.go`), and `CallerSessionID`, `Scope`, `Kind`, `ScopeLabel`, `Mode`, `RequestedTTLSec`, `ShorterTTLSec`, `Reason`, `Scopes` to `DaemonConfirmRequest` / `confirmPushPayload` (`daemon_bridge.go`).
-   - Populate `SessionID: s.conversation` in `handleDaemonCurl`, `handleDaemonUI`, `handleDaemonRequestPermission`, and `CallerSessionID: s.conversation` in `companionWorkApprovalGate` (`mcp/daemon_tools.go`, `mcp/server_inventory.go`).
+   - Add `SessionID string` to `DaemonCurlRequest` (`daemon_curl.go`) and `DaemonUIRequest` (`daemon_dom_ui.go`), and `CallerSessionID`, `CallerLabel` (158), `Scope`, `Kind`, `ScopeLabel`, `Mode`, `RequestedTTLSec`, `ShorterTTLSec`, `Reason`, `Scopes` to `DaemonConfirmRequest` / `confirmPushPayload` (`daemon_bridge.go`).
+   - Populate `SessionID: s.conversation` in `handleDaemonCurl`, `handleDaemonUI`, `handleDaemonRequestPermission`, and `CallerSessionID: s.conversation` plus `Scope: "mcp:" + <canonical tool name>` in `companionWorkApprovalGate` (`mcp/daemon_tools.go`, `mcp/server_inventory.go`); `handleDaemonCurl`/`handleDaemonUI` set `Scope` to the normalized `daemon.curl:` / `daemon.ui:` key.
    - In `RequestDaemonConfirmation`:
-     - Before pushing a banner, if `req.CallerSessionID != ""` and `req.Scope != ""` and the store holds an active grant for `(req.CallerSessionID, req.Scope)`, return `{Approved: true}` immediately (no banner, no `companionPhone` pause).
+     - After tab selection (a missing tab still fails closed `no_active_tab`, (159)) and before pushing a banner, if `req.CallerSessionID != ""` and `req.Scope != ""` and the store holds an active grant for `(req.CallerSessionID, req.Scope)`, return `{Approved: true}` immediately (no banner, no `companionPhone` pause).
      - On `approve` with validated `ttl_sec > 0` (`300` or `900` for single mode; requested or shorter preset in `60..1800` for bundle mode), record the grant(s) in `daemonGrantStore` and auto-approve any other queued `pending` single-action confirmations for the same `callerSessionID` whose scope is now covered (sending `daemon-confirm-clear` for auto-approved requests).
      - On `deny`, call `RevokeScope` for that `(callerSessionID, scope)` (or each scope in a denied bundle) so explicit denial immediately revokes any pre-existing grant on that scope.
-   - Add `DaemonRequestPermission(ctx, req)` on `wsdashboard.Daemon` (and `DaemonControlHost` interface in `mcp/daemon_tools.go`): validates `1..30` minutes, non-empty `reason`, normalized deduplicated `scopes`, fast-passes if all requested scopes already have `>= duration` remaining TTL, otherwise blocks behind a `mode: "bundle"` confirmation banner (with `CompanionPause` for `companion-work`).
+   - Add `DaemonRequestPermission(ctx, req)` on `wsdashboard.Daemon` (and `DaemonControlHost` interface in `mcp/daemon_tools.go`): validates `1..30` minutes, non-empty `reason`, normalized deduplicated `scopes`, fast-passes if all requested scopes already have `>= duration` remaining TTL, otherwise blocks behind a `mode: "bundle"` confirmation banner (with `CompanionPause` for `companion-work`). The tool returns the (160) result shape: success JSON `{ approved, fast_pass, granted_ttl_sec, scopes, expires_at }`, failures as `DaemonControlError` via `daemonControlErrorResponse`.
 
 3. **MCP Tool Registration (`internal/mcp/daemon_tools.go`, `server_dispatch.go`):**
    - Register `daemon.request_permission` in `daemonCoreTools()` -> `daemonControlTools()` and dispatch it in `handleDaemonTool` / `callTool`.
    - Confirm exposure rules via tests: visible & callable ONLY by opted-in top-level leads (`DashboardControlAccess`) and `companion-work`; hidden and refused for regular workers and `companion-body`.
 
 4. **HTTP Endpoints & Instant Revocation Hooks:**
-   - Extend `daemonBridgeReplyRequest` (`daemon_bridge.go:709-716`) with `TTLSec int` (`json:"ttl_sec,omitempty"`).
+   - Extend `daemonBridgeReplyRequest` (`daemon_bridge.go:709-716`) with `TTLSec int` (`json:"ttl_sec,omitempty"`), validated per (156) before the pending entry is deleted (`400 invalid_ttl`, request stays pending).
    - Register `GET /api/daemon/grants` and `POST /api/daemon/grants/revoke` in `daemon_http.go` beside `DaemonBridgeReplyPath` (strict local-viewer / `TrustedWrite` + `!crossSiteFetch` guards).
    - Wire instant session revocation callbacks from `wsagent.Runner` to `Daemon.RevokeDaemonGrantsForSession(replyID)`:
      - When `setDashboardControlAccess(false)` executes (`wsagent/runner_events.go:701-718`).
-     - When a conversation closes/stops (`wsagent/runner_finish_close.go:7-34` and process crash/close when conversation terminates), wired through `wsagent.Options` in `cmd/ws-mcp/dashboard_runner.go`.
+     - When a conversation closes/stops (`wsagent/runner_finish_close.go:7-34`) and on every process exit of the conversation, including crash and stop of a resumable conversation (161; hook in the process-exit path beside `conv.notifyProcessCrash`, `runner_events_process.go:90-94`, but for every session, not only companion roles, and outside its `compactRecoveryHold`/`quitting`/`closed` guard so every exit — including compaction-recovery and idle restarts — revokes; an occasional re-prompt after compaction is expected and accepted as fail-closed), wired through `wsagent.Options` in `cmd/ws-mcp/dashboard_runner.go`.
 
 5. **Companion Brain Prompt Guidance:**
-   - Add one concise line in `companionBrainHeadBody` (`agents-plugin-tool/internal/wsdashboard/companion_brain_prompt.go:47`) noting that before multi-step dashboard control workflows, Brain may call `ws/daemon.request_permission` to request explicit scoped permissions for N minutes in a single prompt.
+   - Add one concise line in `companionBrainHeadBody` (`agents-plugin-tool/internal/wsdashboard/companion_brain_prompt.go#L29-L63`, guideline bullets at `#L42-L52`) noting that before multi-step dashboard control workflows, Brain may call `ws/daemon.request_permission` to request explicit scoped permissions for N minutes in a single prompt.
 
 **Deferred to Phase 2:** Dashboard frontend UI rendering for single/bundle timed presets, active TTL pill/strip + scope popover, and 11-locale i18n updates.
 
 **Phase 1 Verification Boundary:**
-- Run on `w5090` via `D:/sys_lock.sh remote w5090 run`:
+- Run on `w5090` via `D:/sys_lock.sh remote w5090 run`, from `agents-plugin-tool/`:
   - `go test ./internal/wsdashboard/... -run "TestDaemon.*|TestCompanionBrainPrompt.*"`
   - `go test ./internal/mcp/... -run "TestDaemon.*|TestCompanionWork.*"`
   - `go test ./internal/wsagent/... -run "Test.*DashboardControlAccess.*|Test.*Close.*"`
-- Verify: exact scope normalization & wildcard/forbidden-path rejection (including `/api/daemon/grants*`), caller-session isolation (`sessionA` grant never approves `sessionB`), fast-pass on sufficient remaining TTL, bundle approval granting all listed scopes and auto-approving matching queued confirmations, explicit `deny` revoking existing scope grants, instant revocation on `POST /api/daemon/grants/revoke`, `setDashboardControlAccess(false)`, and session close, and T0 backward-compatibility (omitted `ttl_sec` = 1-shot approval).
+- Verify: exact scope normalization & wildcard/forbidden-path rejection (including `/api/daemon/grants*`), caller-session isolation (`sessionA` grant never approves `sessionB`), fast-pass on sufficient remaining TTL, bundle approval granting all listed scopes and auto-approving matching queued confirmations, explicit `deny` revoking existing scope grants, instant revocation on `POST /api/daemon/grants/revoke`, `setDashboardControlAccess(false)`, session close, and process exit/crash (161), a matching grant with no visible tab still failing `no_active_tab` (159), `caller_label` populated on confirm payloads and grant snapshots with reply-ID fallback (158), the (160) tool result shape for fast-pass, shorter-preset approval and each failure code, and T0 backward-compatibility (omitted `ttl_sec` = 1-shot approval in single mode), and `invalid_ttl` rejection leaving the request pending for out-of-preset `ttl_sec` and for an omitted/`0` `ttl_sec` approve on a bundle.
 
 ### Phase 2: Unified Common-Chat UI, Active-TTL Pill/Strip & Popover, 11-Locale i18n & Visual Verification
 
@@ -504,9 +570,11 @@ Builds on Phase 1's landed HTTP/SSE/MCP contract to port the approved mockup (`7
 2. **Active-TTL Grant Pill/Strip & Upward Popover (`dashboard-stream.js`, `dashboard-daemon-confirm.js`, `dashboard-daemon-confirm.css`, `dashboard-companion-messenger.js`):**
    - Wire `"daemon-grant-state"` in `dashboard-stream.js:600` (`on.events`) and fetch initial `GET /api/daemon/grants` on shell stream open/reconnect so active grants survive page reload within the same daemon lifetime.
    - Render the active grant indicator from the single top-level shell controller across both chat surfaces:
-     - **Regular Session (`520px` pane):** mount `.dc-grant-slot` > `.dc-grant-pill` (`25px` capsule) into the active session frame's `.composer > .cbadges` (or shell fallback when unframed), and set `data-has-grants="1"` on `.dc-pane-host` for `18px` bottom clearance.
+     - **Regular Session (`520px` pane):** mount `.dc-grant-slot` > `.dc-grant-pill` (`25px` capsule) into the active session frame's `.composer > .cbadges` (or, with no session frame and no messenger, the shell-level fallback dock beside the fallback confirmation card, (158)), and set `data-has-grants="1"` on `.dc-pane-host` for `18px` bottom clearance.
      - **Companion Messenger (`360px`):** mount `.dc-grant-strip-wrap` > `.dc-grant-strip` (`32px`, `flex: none`) inside `#companion-messenger` directly above `.ws-cm-composer` (both Tier-1 and Tier-2 Brain modes), with `dcPlace()` inserting `section[data-daemon-confirm]` above `.dc-grant-strip-wrap` when both are visible.
-   - Upward `.dc-grant-pop` (`role="dialog"`, `z-index: 60`, Escape & outside-click dismissal) displaying active scopes, source/label, live in-place 1-second `MM:SS` countdowns (`data-expiring="1"` at `<= 60s`), individual `×` revoke (`POST /api/daemon/grants/revoke { grant_id }`), and `Revoke all` (`{ all: true, caller_session_id }`).
+   - Every surface shows all active grants of every session (158): pill/strip `{N}` and max countdown cover all grants; the popover labels each grant with its `caller_label`, and the confirmation card shows the requesting session's `caller_label`.
+   - Upward `.dc-grant-pop` (`role="dialog"`, `z-index: 60`, Escape & outside-click dismissal) displaying active scopes, source/label, live in-place 1-second `MM:SS` countdowns (`data-expiring="1"` at `<= 60s`), individual `×` revoke (`POST /api/daemon/grants/revoke { grant_id }`), and `Revoke all` plus the inline pill/strip `Revoke` (`{ all: true }`, every session, (158)).
+   - Drop a grant locally when its `expires_at` passes (no server expiry event, (162)).
    - Clear local grant/banner state on stream drop and refresh cleanly on reconnect.
 
 3. **11-Locale i18n Updates (`agents-plugin-tool/internal/wsi18n/tables/*.json`):**
@@ -517,18 +585,20 @@ Builds on Phase 1's landed HTTP/SSE/MCP contract to port the approved mockup (`7
 
 ## Verification
 
-1. **Remote Go & JS Test Suites (run on `w5090` via `D:/sys_lock.sh remote w5090 run`, never local Windows):**
+1. **Remote Go & JS Test Suites (run on `w5090` via `D:/sys_lock.sh remote w5090 run` from `agents-plugin-tool/`, never local Windows):**
    - `go test ./internal/wsdashboard/... -run "TestDaemon.*|TestCompanionBrainPrompt.*|TestIdeShellDaemonConfirmOverlayCSS|TestAsset.*"`
    - `go test ./internal/mcp/... -run "TestDaemon.*|TestCompanionWork.*"`
    - `go test ./internal/wsagent/... -run "Test.*DashboardControlAccess.*|Test.*Close.*"`
    - `go test ./internal/wsi18n/...` (all 11 locale tables key parity and format placeholders)
-   - Node JS unit tests: `daemon-confirm-dock.test.cjs` and `daemon-guide.test.cjs`.
+   - Node JS unit tests: `daemon-confirm-dock.test.cjs` and `daemon-guide.test.cjs`, with new assertions for: bundle-mode rendering and its `ttl_sec` buttons, `daemon-grant-state` handling, local drop of a grant past `expires_at` (162), revoke request shapes (`{ grant_id }`, `{ all: true }`, (158)), and `event.isTrusted !== true` clicks sending nothing.
 2. **Behavioral & Security Assertions:**
    - Exact scope normalization (`daemon.curl:<METHOD>:<normalized_path>`, `daemon.ui:click_ref|fill_ref`, `mcp:<tool_name>`) with zero wildcards; hard-forbidden curl paths (`isDaemonCurlForbiddenPath`, including `/api/daemon/grants` and `/api/daemon/grants/*`) permanently rejected for both `daemon.curl` and `daemon.request_permission`.
    - Strict `(callerSessionID, scopeKey)` isolation bound to `s.conversation` (grants in session A never auto-approve session B).
+   - `daemon.request_permission` from an opted-in lead with an `mcp:` scope fails `invalid_request` (164); from `companion-work` it is accepted.
    - Tool exposure parity: `daemon.request_permission` advertised and callable ONLY to opted-in top-level leads (`DashboardControlAccess`) and `companion-work`; hidden and refused for regular workers and `companion-body`.
-   - Instant revocation verified for all 4 triggers: `POST /api/daemon/grants/revoke` (single & all), `setDashboardControlAccess(false)`, session close/stop, and explicit `deny` on a scope.
-   - Zero file touches on grant/check/tick/revoke (`performance.md`); T0 backward compatibility (omitted `ttl_sec` = 1-shot approval).
+   - Instant revocation verified for all 4 triggers: `POST /api/daemon/grants/revoke` (single & all), `setDashboardControlAccess(false)`, session close/stop and any process exit/crash (161), and explicit `deny` on a scope.
+   - Grants never apply without a visible tab (`no_active_tab`, (159)); every surface lists all sessions' grants with `caller_label`, and UI `Revoke all` clears every session (158).
+   - Zero file touches on grant/check/tick/revoke (`performance.md`); T0 backward compatibility (omitted `ttl_sec` = 1-shot approval in single mode); `400 invalid_ttl` with the request still pending for any out-of-preset `ttl_sec`, including an omitted/`0` `ttl_sec` approve on a bundle (156).
    - Anti-self-approval: `data-ws-dom-exclude="1"` on all banner/pill/strip/popover nodes and `event.isTrusted === true` on all decision/revoke handlers.
 3. **Headless Chrome Side-by-Side Visual Verification (Required):**
    - Capture live dashboard screenshots across all 4 approved mockup scenarios — (1) reactive single-action banner on `520px` Regular Session pane & `360px` Companion Messenger, (2) proactive `daemon.request_permission` bundle banner, (3) active-TTL pill (`.composer > .cbadges`) / slim strip (above `.ws-cm-composer`) + expanded upward `.dc-grant-pop` + 1-click Revoke, and (4) queued `+N` badge — and inspect them side-by-side against the approved visual reference mockup at [index.html](ai-docs/assets/mockups/261202/control-action-timed-approval/index.html) (commit `752d42d2385990ea070c05b1dc6327dd56ed5100`) to confirm layout fidelity, zero clipping or overlap at `360px` and `520px`, `18px` `.dc-pane-host` clearance when grants are active, and `z-index: 60` popover stacking.
