@@ -542,7 +542,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T11:34:52Z"
+        "touched_at": "2026-12-02T11:37:38Z",
+        "impl": {
+          "branch": "impl/develop/boots-omen-trash"
+        }
       }
     },
     "261202-refactor-ws-dashboard-board-viewport-controller": {
