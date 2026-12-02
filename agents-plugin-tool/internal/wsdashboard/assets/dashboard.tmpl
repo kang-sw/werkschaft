@@ -72,6 +72,7 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
 {{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
+{{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 </body></html>
 {{end}}
@@ -395,14 +396,11 @@ holds a dashboard command from no other viewer (sendCommand). */}}
 
 {{define "r-sline"}}{{end}}
 
-{{/* The git region (gitbadge.go): the Git page's live data carrier, no
-markup that shows. Its attributes carry the session root's standing (state:
-ok, pending, failed, or norepo for a root that is no repository), the branch
-and its abbreviation (GitHandle: impl, goal, the stem), the upstream with the
-ahead and behind counts, and the staged, modified and untracked counts; the
-page script patches the strip from them by key and reads the changed files
-again when they move. at carries the read's time, so every read swaps the region. */}}
-{{define "r-git"}}{{with .Git}}<span class="gp-data" id="gitdata" hidden data-state="{{.State}}" data-at="{{.At}}"{{if eq .State "ok"}} data-branch="{{.Branch}}"{{if .Detached}} data-detached=""{{end}}{{with .Handle}} data-short="{{.Text}}"{{if .Goal}} data-goal=""{{end}}{{if .Impl}} data-impl=""{{end}}{{end}} data-upstream="{{.Upstream}}" data-ahead="{{.Ahead}}" data-behind="{{.Behind}}" data-staged="{{.Staged}}" data-modified="{{.Modified}}" data-untracked="{{.Untracked}}"{{with .Ticket}} data-ticket="{{.}}"{{end}}{{else if eq .State "failed"}} data-err="{{.Err}}"{{end}}></span>{{end}}{{end}}
+{{/* The git region (gitbadge.go): a hidden live data carrier of the root's
+read (state ok, pending, failed, norepo), branch (GitHandle), upstream, change
+and line counts and operation; the Git page and topbar-git-diff.ts patch from
+it by key. */}}
+{{define "r-git"}}{{with .Git}}<span class="gp-data" id="gitdata" hidden data-state="{{.State}}" data-at="{{.At}}"{{if eq .State "ok"}} data-branch="{{.Branch}}"{{if .Detached}} data-detached=""{{end}}{{with .Handle}} data-short="{{.Text}}"{{if .Goal}} data-goal=""{{end}}{{if .Impl}} data-impl=""{{end}}{{end}} data-upstream="{{.Upstream}}" data-ahead="{{.Ahead}}" data-behind="{{.Behind}}" data-staged="{{.Staged}}" data-modified="{{.Modified}}" data-untracked="{{.Untracked}}"{{with .Conflicted}} data-conflicted="{{.}}"{{end}}{{with .AddedLines}} data-add="{{.}}"{{end}}{{with .DeletedLines}} data-del="{{.}}"{{end}}{{with .OpState}} data-op="{{.}}"{{end}}{{with .Ticket}} data-ticket="{{.}}"{{end}}{{else if eq .State "failed"}} data-err="{{.Err}}"{{end}}></span>{{end}}{{end}}
 
 {{/* held: a message the session has not received yet. A slash command's
 bubble shows its typed line; its steer control sends that line as steered

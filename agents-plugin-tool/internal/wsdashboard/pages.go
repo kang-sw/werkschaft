@@ -250,6 +250,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-topbar-git-diff.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -714,6 +715,7 @@ type pageAssetsData struct {
 	TextFileScript     template.JS
 	TextFileFile       string
 	WrefHoverFile      string
+	TopbarGitDiffFile  string
 	BoardAuditFile     string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -829,6 +831,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	textFileName, textFileScript := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
 	wrefHoverName, _ := wrefHoverAsset()
+	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
 	settingsTransferName, _ := settingsTransferAsset()
 	lucide, lerr := lucideSprite()
@@ -921,6 +924,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
 			WrefHoverFile:      wrefHoverName,
+			TopbarGitDiffFile:  topbarGitDiffName,
 			BoardAuditFile:     boardAuditName,
 			TransferFile:       settingsTransferName,
 			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
