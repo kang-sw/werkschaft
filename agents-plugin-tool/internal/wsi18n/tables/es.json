@@ -633,6 +633,7 @@
   "js.companion.reload_failed": "No se pudieron recargar los paquetes.",
   "js.companion.reset_size": "Restablecer tamaño",
   "js.companion.resize": "Cambiar tamaño del compañero",
+  "js.companion.resize_bay": "Cambiar altura del fondo",
   "js.companion.return_home": "Volver a casa",
   "js.companion.rig_studio.action_key": "Clave de acción",
   "js.companion.rig_studio.add_snapshot": "Añadir captura",

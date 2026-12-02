@@ -633,6 +633,7 @@
   "js.companion.reload_failed": "Pakete konnten nicht neu geladen werden.",
   "js.companion.reset_size": "Größe zurücksetzen",
   "js.companion.resize": "Begleitergröße ändern",
+  "js.companion.resize_bay": "Hintergrundhöhe ändern",
   "js.companion.return_home": "Zur Startposition",
   "js.companion.rig_studio.action_key": "Aktionsschlüssel",
   "js.companion.rig_studio.add_snapshot": "Snapshot hinzufügen",

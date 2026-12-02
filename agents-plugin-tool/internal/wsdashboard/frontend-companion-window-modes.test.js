@@ -328,9 +328,9 @@ test("window-mode CSS scopes every rule to a pinned mode and hides the right han
         /data-window-mode="(scene-front|menu-slot|menu-full)"/.test(part) ||
         /^\.ws-companion-(window-scrim|crown-resize)\b/.test(part.trim()) ||
         /^:root\[data-shell\]\[data-fdim\] \.ws-companion-crown-resize$/.test(part.trim()) ||
-        /^:root\[data-companion-resizing="1"\] \.ws-companion-crown-resize::after$/.test(part.trim());
+        /ws-companion-(crown-)?resize/.test(part); // throttle knobs exist in every mode
       assert.ok(scoped, "unscoped selector: " + part.trim());
-      assert.doesNotMatch(part, /data-companion-window-mode="bottom"|data-window-mode="bottom"/);
+      if (!/ws-companion-(crown-)?resize/.test(part)) assert.doesNotMatch(part, /data-companion-window-mode="bottom"|data-window-mode="bottom"/);
     }
   }
   const rule = selector => blocks.find(b => b.selector === selector)?.body || "";
@@ -343,8 +343,11 @@ test("window-mode CSS scopes every rule to a pinned mode and hides the right han
   assert.match(css, /contain:\s*layout style paint/);
   assert.match(css, /padding-right:\s*max\(0px, calc\(var\(--gutter, 8px\) - var\(--companion-list-scrollbar, 0px\)\)\)/);
   assert.match(rule('.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rhd'), /background:\s*var\(--wb-card\)/);
-  const rest = blocks.find(b => /:not\(:hover, :focus-visible\)::after$/.test(b.selector));
-  assert.match(rest?.body || "", /opacity:\s*\.28/, "the bay grip's handle shows at rest");
+  const knob = blocks.find(b => b.selector === ".ws-companion .ws-companion-resize,\n.ws-companion .ws-companion-crown-resize");
+  assert.match(knob?.body || "", /opacity:\s*0;\s*pointer-events:\s*none/, "throttle knobs are hidden and click-through at rest");
+  const near = blocks.find(b => /\[data-throttle-near\] \.ws-companion-resize/.test(b.selector));
+  assert.match(near?.body || "", /opacity:\s*1;\s*pointer-events:\s*auto/, "proximity reveals the knobs");
+  assert.doesNotMatch(css, /ws-companion-resize\s*\{[^}]*height:\s*8px/, "no floating horizontal bar remains");
   assert.doesNotMatch(css, /rgb\(28 30 35/, "frosted cards use theme tokens");
   assert.doesNotMatch(css, /@keyframes|animation:/, "no new motion");
 });

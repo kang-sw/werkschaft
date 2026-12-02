@@ -633,6 +633,7 @@
   "js.companion.reload_failed": "Pack reload failed.",
   "js.companion.reset_size": "Reset size",
   "js.companion.resize": "Resize companion",
+  "js.companion.resize_bay": "Resize background",
   "js.companion.return_home": "Return home",
   "js.companion.rig_studio.action_key": "Action key",
   "js.companion.rig_studio.add_snapshot": "Add snapshot",

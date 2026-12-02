@@ -2443,12 +2443,13 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   // Vertical resize handle drag updates --companion-slot (and therefore .rlist bottom padding) in lockstep.
   const initialSlotPx = parseInt(railEl.style.getPropertyValue("--companion-slot"), 10);
   assert.ok(initialSlotPx >= 152 && initialSlotPx <= 256, `initial --companion-slot=${initialSlotPx}`);
+  resizeGrip.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 }); // unlaid-out knob: no track jump
   resizeGrip.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, clientX: 12, clientY: 900, preventDefault() {}, stopPropagation() {} });
-  resizeGrip.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 12, clientY: 840, preventDefault() {}, stopPropagation() {} });
-  resizeGrip.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 12, clientY: 840, preventDefault() {}, stopPropagation() {} });
+  resizeGrip.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 12, clientY: 880, preventDefault() {}, stopPropagation() {} });
+  resizeGrip.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 12, clientY: 880, preventDefault() {}, stopPropagation() {} });
   step(40);
   const resizedSlotPx = parseInt(railEl.style.getPropertyValue("--companion-slot"), 10);
-  assert.equal(resizedSlotPx, initialSlotPx + 60, "vertical drag up by 60px must increase --companion-slot by 60px in lockstep");
+  assert.equal(resizedSlotPx, initialSlotPx + 52, "vertical drag up by 20px moves the throttle: +20 * (360-152)/80 px of --companion-slot");
   assert.equal(stage.debugState().vrmHeight, resizedSlotPx);
 
   // Reset restores default VRM height and clears persisted vrmHeight.
