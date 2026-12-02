@@ -23,7 +23,7 @@ func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__convention_read" {
+	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect" {
 		t.Fatalf("broad allow: %v", args)
 	}
 	got, _ := flagValue(args, "--settings")
@@ -139,7 +139,7 @@ func TestRigStudioCodexIsolatedToolConfig(t *testing.T) {
 		t.Fatal("inherited MCP remains enabled")
 	}
 	tools := servers["ws"].(map[string]any)["tools"].(map[string]any)
-	if len(tools) != 1 || tools["convention.read"] == nil {
+	if len(tools) != len(RigStudioPreapprovedTools) || tools["convention.read"] == nil || tools["studio.inspect"] == nil || tools["studio.unpack"] != nil || tools["fs.write"] != nil {
 		t.Fatalf("broad native MCP approval: %v", tools)
 	}
 }

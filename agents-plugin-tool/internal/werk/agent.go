@@ -1014,7 +1014,7 @@ func (a *Agent) instructions() string {
 			b.WriteString("Run allowlisted read-only shell commands with the ws exec tools (exec_shell, exec_run); read and search files with the file tools.")
 		}
 	} else if a.cfg.RigStudio {
-		b.WriteString("Shell and non-Studio tools are unavailable: use fs_read, fs_list, fs_grep, fs_edit, and fs_write inside this pack.")
+		b.WriteString("Shell and non-Studio tools are unavailable: use fs_read, fs_list, fs_grep, fs_edit, fs_write, and the studio_* tools inside this pack.")
 	} else {
 		b.WriteString("Run shell commands with the ws exec tools (exec_shell, exec_run); read and change files with the file tools.")
 	}

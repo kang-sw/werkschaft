@@ -47,7 +47,7 @@ func TestCompanionStudioValidationRetainsSiblingFailures(t *testing.T) {
 	}
 	companionTestClipV2Put(t, f, "bad_a", companionTestClipV2("bad_a", `["expr","happy",0.4]`))
 	got := f.d.CompanionStudioContext(session.ReplyID)
-	if strings.Contains(got, "bad_a") || !strings.Contains(got, "bad_b") {
+	if strings.Contains(got, "clips-v2/bad_a") || !strings.Contains(got, "clips-v2/bad_b") {
 		t.Fatalf("repair cleared wrong errors: %s", got)
 	}
 	w := f.author(http.MethodDelete, companionTestClipV2Path("bad_b"), f.rev(t), nil)

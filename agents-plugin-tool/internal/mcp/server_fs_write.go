@@ -18,10 +18,7 @@ type FileWriteCall = wsfs.FileCall
 func isFSWriteTool(name string) bool { return name == "fs.edit" || name == "fs.write" }
 
 func (s *Server) fileWriteTools() bool {
-	var hostedEntry sessionEntry
-	if key := s.hostedSessionKey(); key != "" {
-		hostedEntry, _ = s.lookupSession(key)
-	}
+	hostedEntry, _ := s.hostedSessionEntry()
 	return s.fileWriteToolsForRole(hostedEntry)
 }
 
@@ -55,8 +52,10 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		return toolTextResponse(id, "", err)
 	}
 	entry := s.sessionEntryForArgs(args)
-	if entry.companionRole == CompanionRoleRigStudio {
-		if rawKey, hasKey := args["session_key"].(string); hasKey && strings.TrimSpace(rawKey) != "" {
+	rigStudio := entry.companionRole == CompanionRoleRigStudio
+	if rigStudio {
+		if !s.isRigStudioConnection() {
+			// A keyed caller off the Studio connection still proves its key resolves.
 			if _, resolvedEntry, resolveErr := s.resolveToolRootEntry(args, meta); resolveErr != nil {
 				return toolTextResponse(id, "", resolveErr)
 			} else {
@@ -67,44 +66,32 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		if _, err := fsResolveRigStudioPath(entry.root, rawPath, true); err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 		}
-		if s.fileWrites == nil {
-			files := wsfs.Files{
-				Root: entry.root, Cwd: entry.root, Authority: wsfs.AuthorityWorkdirWrite,
-				Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() },
-			}
-			var text string
-			if name == "fs.edit" {
-				text, err = files.Edit(ctx, raw)
-			} else {
-				text, err = files.Write(ctx, raw)
-			}
-			if err != nil {
-				return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
-			}
-			return toolTextResponse(id, text, nil)
+	}
+	files := wsfs.Files{Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() }}
+	if rigStudio && s.fileWrites == nil {
+		// A Studio session without a durable write binding writes directly,
+		// confined to its pack Root.
+		files.Root, files.Cwd, files.Authority = entry.root, entry.root, wsfs.AuthorityWorkdirWrite
+	} else {
+		callID, _ := meta[mcpframe.ToolCallIDMeta].(string)
+		if strings.TrimSpace(callID) == "" {
+			return toolTextResponse(id, "", fmt.Errorf("%s: the active model call identity is required", name))
 		}
-	}
-	callID, _ := meta[mcpframe.ToolCallIDMeta].(string)
-	if strings.TrimSpace(callID) == "" {
-		return toolTextResponse(id, "", fmt.Errorf("%s: the active model call identity is required", name))
-	}
-	binding := s.fileWrites
-	call := FileWriteCall{ID: callID, Tool: name, Arguments: raw}
-	release, err := admitFileWrite(ctx, binding, &call)
-	if err != nil {
-		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
-	}
-	defer release()
-	files := wsfs.Files{
-		Root: binding.Root, Cwd: binding.Cwd, Authority: call.Authority,
-		Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() },
-		RecordMutation: func(ctx context.Context, intent wsfs.FileIntent) error {
+		binding := s.fileWrites
+		call := FileWriteCall{ID: callID, Tool: name, Arguments: raw}
+		release, err := admitFileWrite(ctx, binding, &call)
+		if err != nil {
+			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
+		}
+		defer release()
+		files.Root, files.Cwd, files.Authority = binding.Root, binding.Cwd, call.Authority
+		files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
 			call.Intent = intent
 			return binding.Record(ctx, call)
-		},
-	}
-	if entry.companionRole == CompanionRoleRigStudio {
-		files.Root, files.Cwd = entry.root, entry.root
+		}
+		if rigStudio {
+			files.Root, files.Cwd = entry.root, entry.root
+		}
 	}
 	var text string
 	if name == "fs.edit" {

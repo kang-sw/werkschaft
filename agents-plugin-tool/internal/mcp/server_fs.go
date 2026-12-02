@@ -74,13 +74,14 @@ var errFSBinary = errors.New("binary file (a NUL byte in its first 8 KiB); fs.re
 
 // callFS runs the admitted fs.* read tools for a bound session.
 func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]any) response {
-	root, entry, err := s.resolveToolRootEntry(args, meta)
-	if err != nil && s.isRigStudioConnection() {
-		if hosted, ok := s.lookupSession(s.hostedSessionKey()); ok && hosted.companionRole == CompanionRoleRigStudio {
-			if rawKey, hasKey := args["session_key"].(string); !hasKey || strings.TrimSpace(rawKey) == "" {
-				root, entry, err = hosted.root, hosted, nil
-			}
-		}
+	var root string
+	var entry sessionEntry
+	var err error
+	if hosted, ok := s.hostedSessionEntry(); ok && hosted.companionRole == CompanionRoleRigStudio {
+		// The connection binding alone names a Rig Studio pack root.
+		root, entry = hosted.root, hosted
+	} else {
+		root, entry, err = s.resolveToolRootEntry(args, meta)
 	}
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -134,7 +135,9 @@ func fsResolvePath(root, path string) string {
 }
 
 func fsResolveRigStudioPath(root, raw string, forbidRoot bool) (string, error) {
-	if strings.TrimSpace(raw) == "" || strings.ContainsRune(raw, '\x00') || strings.HasPrefix(raw, "~") || strings.Contains(raw, "://") {
+	// wsfs trims surrounding whitespace before resolving, so a padded path
+	// (" ../x") would be judged here and written there; refuse it outright.
+	if strings.TrimSpace(raw) == "" || raw != strings.TrimSpace(raw) || strings.ContainsRune(raw, '\x00') || strings.HasPrefix(raw, "~") || strings.Contains(raw, "://") {
 		return "", fmt.Errorf("path escapes pack root %s", root)
 	}
 	if !filepath.IsAbs(raw) && (strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) || filepath.VolumeName(raw) != "") {
@@ -176,6 +179,11 @@ func fsEvalWithMissingLeaf(target string) (string, error) {
 		}
 		if !os.IsNotExist(err) {
 			return "", err
+		}
+		// A dangling link resolves nowhere yet; a write through it would
+		// create its target, wherever that is.
+		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s is a dangling symlink", cur)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

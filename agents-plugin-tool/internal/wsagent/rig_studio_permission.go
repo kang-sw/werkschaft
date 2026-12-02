@@ -21,6 +21,17 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude, agy, codex, or werk", backend)
 }
 
+// RigStudioPreapprovedTools are the read-only ws tools a Rig Studio harness
+// runs without a per-call approval prompt.
+var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect"}
+
+// RigStudioToolset names the ws tools a Rig Studio session lists. A held
+// process whose MCP binding predates this list is recycled at attach.
+var RigStudioToolset = []string{
+	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview",
+}
+
 func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 	name := strings.ToLower(strings.TrimSpace(tool))
 	switch {
@@ -58,8 +69,25 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		return "fs.edit", true, true
 	case "fs.write", "fs_write":
 		return "fs.write", true, true
+	case "studio.std_list", "studio_std_list":
+		return "studio.std_list", false, true
+	case "studio.std_read", "studio_std_read":
+		return "studio.std_read", false, true
+	case "studio.inspect", "studio_inspect":
+		return "studio.inspect", false, true
+	case "studio.unpack", "studio_unpack":
+		return "studio.unpack", true, true
+	case "studio.preview", "studio_preview":
+		return "studio.preview", false, true
 	}
 	return "", false, false
+}
+
+// rigStudioPackBound reports a studio.* tool. It names no path: the daemon
+// binds every call to the session's own pack, so no path check applies.
+func rigStudioPackBound(tool string) bool {
+	canonical, _, ok := rigStudioWSMCPTool(tool)
+	return ok && strings.HasPrefix(canonical, "studio.")
 }
 
 func rigStudioTool(tool string) (known, write bool) {
@@ -99,7 +127,7 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			rawInput = parsedInput
 		}
 	}
-	if rigStudioConvention(toolName) {
+	if rigStudioConvention(toolName) || rigStudioPackBound(toolName) {
 		return true
 	}
 	canonicalMCP, mcpWrite, isStudioMCP := rigStudioWSMCPTool(toolName)
@@ -245,17 +273,34 @@ func rigStudioPaths(obj map[string]json.RawMessage) ([]string, bool) {
 				if json.Unmarshal(item, &child) != nil {
 					return nil, false
 				}
-				if hasRigStudioPathKey(child) {
-					more, ok := rigStudioPaths(child)
-					if !ok || len(more) == 0 {
+				if !hasRigStudioPathKey(child) {
+					// A path-less edit inherits its call's own path; with
+					// none to inherit, the edit has no judged target.
+					if !rigStudioHasOwnPath(obj) {
 						return nil, false
 					}
-					paths = append(paths, more...)
+					continue
 				}
+				more, ok := rigStudioPaths(child)
+				if !ok || len(more) == 0 {
+					return nil, false
+				}
+				paths = append(paths, more...)
 			}
 		}
 	}
 	return paths, len(paths) > 0
+}
+
+// rigStudioHasOwnPath reports a direct single-path field on the call itself.
+func rigStudioHasOwnPath(obj map[string]json.RawMessage) bool {
+	for key := range obj {
+		switch strings.ToLower(key) {
+		case "path", "file_path", "filepath", "targetfile", "target_file", "absolute_path", "absolutepath":
+			return true
+		}
+	}
+	return false
 }
 
 func hasRigStudioPathKey(obj map[string]json.RawMessage) bool {

@@ -619,6 +619,16 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
+	rec.MCPToolset = ""
+}
+
+// companionMCPToolset is the tool list a companion role's process is drawn
+// with; "" for roles whose list does not version.
+func companionMCPToolset(role string) string {
+	if role == companionRoleRigStudio {
+		return strings.Join(RigStudioToolset, ",")
+	}
+	return ""
 }
 
 // mcpURL is the HTTP route a process started now is given, or "" when the

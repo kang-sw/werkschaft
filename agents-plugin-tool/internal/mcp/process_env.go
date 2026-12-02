@@ -94,6 +94,8 @@ type ServerOptions struct {
 	// host. When nil and Live implements ConvHost, NewServerWithOptions binds
 	// Live automatically.
 	Conv ConvHost
+	// Studio is the Rig Studio pack host; nil binds Live when it implements StudioHost.
+	Studio StudioHost
 	// ConvHistoryAccess is the process start-time snapshot of the bound hosted
 	// lead's conv_history_access flag (wsdashboard.ProxyHello.ConvHistoryAccess),
 	// gating whether conv.* tools appear in tools/list and agy DirectTools.
@@ -293,6 +295,12 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	if s.conv == nil && opts.Live != nil {
 		if host, ok := opts.Live.(ConvHost); ok {
 			s.conv = host
+		}
+	}
+	s.studio = opts.Studio
+	if s.studio == nil && opts.Live != nil {
+		if host, ok := opts.Live.(StudioHost); ok {
+			s.studio = host
 		}
 	}
 	s.ephemeralPool = opts.EphemeralPool

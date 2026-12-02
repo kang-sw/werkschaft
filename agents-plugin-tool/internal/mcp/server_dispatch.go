@@ -98,6 +98,9 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	if refusal := s.hostedSessionKeyRule(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.rigStudioKeyRefusal(params.Name, params.Arguments); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	var sublead *subleadBoard
 	var caller sessionEntry
 	var callerFound bool
@@ -349,6 +352,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+	case studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool:
+		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":
 		return s.callWebFetch(ctx, req.ID, params.Arguments)
 	case "config.list":
