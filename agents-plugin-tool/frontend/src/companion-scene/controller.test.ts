@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isFixedWindowMode, scrollElevation, scrollLock, type WindowMode } from "../companion-stage/window-geometry.ts";
-import { mount, portraitFov, PORTRAIT_ASPECT, PINNED_PORTRAIT_ASPECT } from "./controller.ts";
+import { mount, portraitFov, PORTRAIT_ASPECT } from "./controller.ts";
 import { fakeClock, fakeThree } from "./test-support.ts";
 import type { SceneInstance, SceneContext, Options, Frame } from "./types.ts";
 import type { SceneLightingSnapshot } from "./tod.ts";
@@ -386,21 +386,37 @@ test("3D mode set before bind applies at bind", async t => {
   assert.deepEqual(f.observers.map(o => o.root),[f.panel]);
 });
 
+test("a scene declaring shiftRefAspect shifts the frustum and the next scene restores symmetry", async t => {
+  const f=fixture(t,{mode:"menu-full",panel:true}); await flush();
+  let seen: Frame["camera"] | undefined;
+  f.setCreate((ctx,id) => {
+    const s=f.makeScene(ctx,id); if (id==="moraine") s.shiftRefAspect=1.0;
+    s.beforeRender=frame => { seen=frame.camera; }; return Promise.resolve(s);
+  });
+  f.handle.setPreset("moraine"); await flush();
+  f.panel.getBoundingClientRect=f.bay.getBoundingClientRect=() => ({width:280,height:898,top:0,bottom:898,left:0});
+  f.handle.refresh(true);
+  assert.equal(seen!.fov,26,"shift lens keeps the base fov");
+  assert.notEqual(seen!.projectionMatrix.elements[9],0);
+  assert.notEqual(seen!.projectionMatrixInverse.elements[13],0);
+  f.handle.setPreset("colosseum"); await flush();
+  f.handle.refresh(true);
+  assert.equal(seen!.projectionMatrix.elements[9],0);
+  assert.equal(seen!.projectionMatrixInverse.elements[13],0);
+  assert.ok(seen!.fov>26,"scene without shiftRefAspect falls back to the portrait fov");
+});
+
 test("tall pinned panels widen the vertical fov to hold the portrait horizontal field", async t => {
   for (const aspect of [PORTRAIT_ASPECT,0.86,1.25,2]) assert.equal(portraitFov(26,aspect),26);
-  for (const aspect of [PINNED_PORTRAIT_ASPECT,1.45,1.6,2]) assert.equal(portraitFov(26,aspect,PINNED_PORTRAIT_ASPECT),26);
-  assert.equal(portraitFov(26,0.1,PINNED_PORTRAIT_ASPECT),95,"capped");
   for (const aspect of [0,NaN,-1]) assert.equal(portraitFov(26,aspect),26);
   const f=fixture(t,{mode:"menu-full",panel:true}); await flush();
   let live!: SceneInstance, fov=0;
   f.setCreate((ctx,id) => { live=f.makeScene(ctx,id); live.beforeRender=frame => { fov=frame.camera.fov; }; return Promise.resolve(live); });
   f.handle.setPreset("moraine"); await flush();
-  f.panel.getBoundingClientRect=f.bay.getBoundingClientRect=() => ({width:320,height:220,top:0,bottom:220,left:0});
-  f.handle.refresh(true);
   assert.equal(fov,26,"landscape docks keep the authored fov");
   f.panel.getBoundingClientRect=f.bay.getBoundingClientRect=() => ({width:300,height:900,top:0,bottom:900,left:0});
   f.handle.refresh(true);
   const half=(deg: number) => Math.tan(deg*Math.PI/360);
-  assert.ok(fov>75 && fov<90,`portrait fov ${fov}`);
-  assert.ok(Math.abs(half(fov)/3-half(26)*PINNED_PORTRAIT_ASPECT)<1e-12,"horizontal field matches the 1.25 aspect dock");
+  assert.ok(fov>40 && fov<50,`portrait fov ${fov}`);
+  assert.ok(Math.abs(half(fov)/3-half(26)*PORTRAIT_ASPECT)<1e-12,"horizontal field matches the 0.6 aspect dock");
 });

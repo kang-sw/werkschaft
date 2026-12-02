@@ -1,7 +1,7 @@
 import { palette } from "./companion-stage/palette.ts";
 import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
 import { dueSlot } from "./companion-stage/cadence.ts";
-import { isFixedWindowMode, projection, scrollElevation, toWindowMode, type WindowMode } from "./companion-stage/window-geometry.ts";
+import { frameHeight, isFixedWindowMode, projection, scrollElevation, toWindowMode, type WindowMode } from "./companion-stage/window-geometry.ts";
 
 interface Options {
   bay: HTMLElement;
@@ -74,10 +74,11 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     state.y = y;
     state.rows = rows;
     state.win[0] = pane.width;
-    state.win[1] = pane.height;
+    const scale = frameHeight(pane.width, pane.height, fixed);
+    state.win[1] = scale;
     state.win[2] = distance;
     state.win[3] = elevation;
-    state.projection = projection(w / dpr, h / dpr, pane.width, pane.height, distance);
+    state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
     return changed;
   }
 

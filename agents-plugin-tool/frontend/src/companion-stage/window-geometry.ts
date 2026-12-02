@@ -7,6 +7,15 @@ export type WindowMode = "bottom" | "scene-front" | "menu-slot" | "menu-full";
 export const isFixedWindowMode = (m: unknown): boolean => m === "scene-front" || m === "menu-slot" || m === "menu-full";
 export const toWindowMode = (m: unknown): WindowMode => isFixedWindowMode(m) ? m as WindowMode : "bottom";
 
+// Shader scenes are framed for a landscape dock and size everything by the
+// pane height. A pinned panel narrower than this aspect keeps the horizontal
+// span of a PANORAMA_ASPECT dock instead, so a tall panel widens the view
+// rather than magnifying it. The scale is uniform in x and y.
+export const PANORAMA_ASPECT = 1.25;
+export function frameHeight(width: number, height: number, fixed: boolean): number {
+  return fixed && width > 0 && height > 0 && width / height < PANORAMA_ASPECT ? width / PANORAMA_ASPECT : height;
+}
+
 export interface ScrollElevation { distance: number; offset: number; elevation: number }
 
 export function projection(width: number, height: number, apertureWidth: number, apertureHeight: number, distance: number): [number, number, number, number] {

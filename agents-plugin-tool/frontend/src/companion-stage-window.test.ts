@@ -233,11 +233,11 @@ test("pinned modes drive uWin.w over the full scroll range and keep the horizon 
     within(h, () => {
       h.bay.box = mode === "menu-full" ? rect(0, 900) : rect(580, 900);
       h.list.scrollHeight = 1700;
-      const ph = h.bay.box.height;
+      const ph = 300 / 1.25; // pinned tall panes keep the 1.25 dock's horizontal span
       for (const [top, elevation] of [[800, 0], [600, 0.25], [400, 0.5], [0, 1], [-30, 1], [830, 0], [400, 0.5]] as const) {
         h.scroll(top);
         assert.deepEqual(h.uniforms.uWin, [300, ph, 0, elevation], `${mode} scrollTop ${top}`);
-        assert.deepEqual(h.uniforms.uProjection, projection(300, ph, 300, ph, 0), "projection uses a zero offset");
+        assert.deepEqual(h.uniforms.uProjection, projection(300, h.bay.box.height, 300, ph, 0), "projection uses a zero offset");
       }
       h.list.scrollHeight = 900;
       h.scroll(0);
@@ -269,7 +269,7 @@ test("pinned modes clip against the bay's panel, so a bay outside the list still
   within(fixedBay, () => {
     shrink(fixedBay);
     fixedBay.stage.bind(fixedBay.list as never);
-    assert.deepEqual(fixedBay.uniforms.uWin, [300, 320, 0, 0.5]);
+    assert.deepEqual(fixedBay.uniforms.uWin, [300, 240, 0, 0.5]);
     assert.equal(fixedBay.observers[0]!.root, fixedBay.panel);
   });
   const fullRail = modes("menu-full", { bind: false });
@@ -277,7 +277,7 @@ test("pinned modes clip against the bay's panel, so a bay outside the list still
     shrink(fullRail);
     fullRail.bay.box = rect(0, 900);
     fullRail.stage.bind(fullRail.list as never);
-    assert.deepEqual(fullRail.uniforms.uWin, [300, 900, 0, 0.5]);
+    assert.deepEqual(fullRail.uniforms.uWin, [300, 240, 0, 0.5]);
     assert.equal(fullRail.observers[0]!.root, fullRail.panel);
   });
   const inline = modes("bottom", { bind: false });
@@ -307,7 +307,7 @@ test("crossing inline and pinned modes rebuilds the observer; pinned-to-pinned k
       h.stage.setOptions({ mode });
       assert.equal(h.observers.length, 2, `${mode} reuses the panel observer`);
     }
-    assert.deepEqual(h.uniforms.uWin, [300, 320, 0, 0.5]);
+    assert.deepEqual(h.uniforms.uWin, [300, 240, 0, 0.5]);
     h.stage.setOptions({ mode: "bottom" });
     assert.deepEqual(h.live().map(o => o.root), [h.list]);
     assert.deepEqual(h.uniforms.uWin, [300, 320, 400, 1]);

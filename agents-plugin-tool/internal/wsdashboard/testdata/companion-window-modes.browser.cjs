@@ -264,18 +264,25 @@ async function checkScene(page, scene, legacy) {
     checkGeometry(g, mode, scene);
     // Grip handles are hidden at rest and reveal on pointer proximity; the
     // full-panel scene never paints through the session header.
-    await page.mouse.move(150, 120); await page.waitForTimeout(250);
     const opac = sel => page.evaluate(s => getComputedStyle(document.querySelector(s)).opacity, sel);
+    // The grips fade on a CSS transition that SwiftShader frame load can stretch,
+    // so wait for the settled computed opacity instead of sleeping a fixed time.
+    const settle = (sel, shown) => page.waitForFunction(([s, shown]) => {
+      const o = parseFloat(getComputedStyle(document.querySelector(s)).opacity);
+      return shown ? o > 0 : o === 0;
+    }, [sel, shown], { timeout: 10000 }).catch(() => {});
+    await page.mouse.move(150, 120);
     for (const sel of ['.ws-companion-resize', '.ws-companion-crown-resize']) {
       if (await page.evaluate(s => getComputedStyle(document.querySelector(s)).display === 'none', sel)) continue;
+      await settle(sel, false);
       assert.equal(await opac(sel), '0', `${scene} ${mode} ${sel} hidden at rest`);
       assert.equal(await page.evaluate(s => getComputedStyle(document.querySelector(s)).pointerEvents, sel), 'none', 'click-through at rest');
       const box = await page.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, sel);
       if (captureDir && sel === '.ws-companion-crown-resize' || captureDir && mode === 'bottom') await page.screenshot({ path: path.join(captureDir, `throttle-rest-${scene}-${mode}.png`) });
-      await page.mouse.move(box.x, box.y - 24); await page.waitForTimeout(350);
+      await page.mouse.move(box.x, box.y - 24); await settle(sel, true);
       if (captureDir && sel === '.ws-companion-crown-resize' || captureDir && mode === 'bottom') await page.screenshot({ path: path.join(captureDir, `throttle-near-${scene}-${mode}.png`) });
       assert.ok(parseFloat(await opac(sel)) > 0, `${scene} ${mode} ${sel} revealed by proximity`);
-      await page.mouse.move(box.x, box.y - 200); await page.waitForTimeout(350);
+      await page.mouse.move(box.x, box.y - 200); await settle(sel, false);
       assert.equal(await opac(sel), '0', `${scene} ${mode} ${sel} hidden after leaving`);
     }
     if (mode === 'menu-full') assert.ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(g.header), `${scene} menu-full header surface ${g.header}`);
