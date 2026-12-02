@@ -42,6 +42,15 @@ function key(target, k, mods) {
 }
 function run(h, el, k, mods) { const e = key(el, k, mods); h.nav.onKeyDown(e); return e; }
 
+// A lone surrogate is a UTF-16 unit whose pair partner is missing.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+// True when UTF-16 index i falls between the two halves of a surrogate pair.
+function splitsPair(text, i) {
+  if (i <= 0 || i >= text.length) return false;
+  const hi = text.charCodeAt(i - 1), lo = text.charCodeAt(i);
+  return hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff;
+}
+
 test("install is a no-op off macOS and registers a capture listener on macOS", () => {
   assert.equal(load("Win32").doc.listeners.length, 0);
   assert.equal(load("Linux x86_64").doc.listeners.length, 0);
@@ -96,22 +105,32 @@ test("textarea ctrl+arrows and shift selection with direction reversal", () => {
   assert.deepEqual([el.selectionStart, el.selectionEnd], [11, 11]);
 });
 
-test("textarea ctrl+backspace/delete use insertText and fall back to setRangeText", () => {
+test("textarea ctrl+backspace/delete use execCommand delete and fall back to setRangeText", () => {
   const h = load("MacIntel");
-  h.doc.apply = (name, val) => { assert.equal(name, "insertText"); assert.equal(val, ""); return true; };
-  let el = field("foo bar baz", 7, 7);
+  let el = null;
+  // Simulates a browser whose execCommand("delete") removes the selection.
+  h.doc.apply = (name, val) => {
+    assert.equal(name, "delete");
+    assert.equal(val, undefined);
+    el.value = el.value.slice(0, el.selectionStart) + el.value.slice(el.selectionEnd);
+    return true;
+  };
+  el = field("foo bar baz", 7, 7);
   run(h, el, "Backspace");
   assert.deepEqual([el.selectionStart, el.selectionEnd], [4, 7]);
-  assert.deepEqual(h.calls[0], ["insertText", ""]);
+  assert.deepEqual(h.calls[0], ["delete", undefined]);
+  assert.equal(el.value, "foo  baz");
   el = field("한글 텍스트\nnext", 0, 0);
   run(h, el, "Delete");
   assert.deepEqual([el.selectionStart, el.selectionEnd], [0, 3]);
+  assert.equal(el.value, "텍스트\nnext");
   el = field("a.b", 3, 3);
   run(h, el, "Backspace");
   assert.deepEqual([el.selectionStart, el.selectionEnd], [2, 3]);
+  assert.equal(el.value, "a.");
   el = field("abcdef", 1, 4);
   run(h, el, "Backspace");
-  assert.deepEqual([el.selectionStart, el.selectionEnd], [1, 4]);
+  assert.equal(el.value, "aef");
   h.doc.execOk = false; h.doc.apply = null;
   el = field("foo bar baz", 7, 7);
   run(h, el, "Backspace");
@@ -119,10 +138,36 @@ test("textarea ctrl+backspace/delete use insertText and fall back to setRangeTex
   assert.ok(el.events.includes("input"));
   el = field("foo bar baz", 4, 4);
   run(h, el, "Delete");
-  assert.equal(el.value, "foo baz".replace("baz", "baz").slice(0, 4) + "baz");
+  assert.equal(el.value, "foo baz");
   el = field("foo bar", 4, 4);
   run(h, el, "Delete", { shiftKey: true });
   assert.equal(el.value, "foo bar");
+});
+
+test("execCommand delete reporting success without a value change falls back to setRangeText", () => {
+  const h = load("MacIntel");
+  h.doc.apply = (name) => { assert.equal(name, "delete"); return true; };
+  let el = field("foo bar baz", 7, 7);
+  run(h, el, "Backspace");
+  assert.deepEqual(h.calls, [["delete", undefined]]);
+  assert.equal(el.value, "foo  baz");
+  assert.deepEqual(el.events, ["input"]);
+  // A throwing execCommand leaves the value untouched, so the fallback must run too.
+  h.calls.length = 0;
+  h.doc.apply = () => { throw new Error("blocked"); };
+  el = field("foo bar baz", 7, 7);
+  run(h, el, "Backspace");
+  assert.equal(el.value, "foo  baz");
+  assert.deepEqual(el.events, ["input"]);
+});
+
+test("execCommand delete that changes the value is trusted without a fallback", () => {
+  const h = load("MacIntel");
+  const el = field("foo bar baz", 7, 7);
+  h.doc.apply = () => { el.value = "foo  baz"; return true; };
+  run(h, el, "Backspace");
+  assert.equal(el.value, "foo  baz");
+  assert.deepEqual(el.events, []);
 });
 
 test("exclusions: modifiers, other keys, composing, readonly, disabled, input types", () => {
@@ -173,4 +218,103 @@ test("contenteditable uses Selection.modify and execCommand delete", () => {
   const noModify = Object.assign({}, sel, { modify: undefined });
   h.doc.sel = noModify;
   assert.equal(run(h, el, "ArrowLeft").prevented, false);
+});
+
+test("NFD combining marks stay inside a word run", () => {
+  const { nav } = load("MacIntel");
+  const t = "café bar"; // "café bar" with a decomposed é
+  assert.equal(nav.wordRight(t, 0), 6);
+  assert.equal(nav.wordRight(t, 5), 6);
+  assert.equal(nav.wordLeft(t, t.length), 6);
+  assert.equal(nav.wordLeft(t, 6), 0);
+  // Decomposed Hangul jamo are letters (Lo), so they already form one run.
+  const jamo = "각 난";
+  assert.equal(nav.wordRight(jamo, 0), 4);
+  assert.equal(nav.wordLeft(jamo, jamo.length), 4);
+  assert.equal(nav.wordLeft(jamo, 4), 0);
+});
+
+test("NFD combining marks delete as one word", () => {
+  const h = load("MacIntel");
+  h.doc.execOk = false; // setRangeText fallback keeps the value observable
+  let el = field("café bar", 9, 9);
+  run(h, el, "Backspace");
+  assert.equal(el.value, "café ");
+  el = field("café bar", 6, 6);
+  run(h, el, "Backspace");
+  assert.equal(el.value, "bar");
+  el = field("café bar", 0, 0);
+  run(h, el, "Delete");
+  assert.equal(el.value, "bar");
+});
+
+test("surrogate pairs count as one code point in word runs", () => {
+  const { nav } = load("MacIntel");
+  const t = "foo 😀 bar"; // "foo 😀 bar"; the emoji spans indices 4 and 5
+  assert.equal(nav.wordRight(t, 0), 4);
+  assert.equal(nav.wordRight(t, 4), 7);
+  assert.equal(nav.wordRight(t, 7), t.length);
+  assert.equal(nav.wordLeft(t, t.length), 7);
+  assert.equal(nav.wordLeft(t, 7), 4);
+  assert.equal(nav.wordLeft(t, 4), 0);
+  // U+1D400 (MATHEMATICAL BOLD CAPITAL A) is a letter, so "a𝐀b" is one run.
+  const astral = "a𝐀b c";
+  assert.equal(nav.wordRight(astral, 0), 5);
+  assert.equal(nav.wordLeft(astral, astral.length), 5);
+});
+
+test("a caret inside a surrogate pair snaps to a whole-pair boundary", () => {
+  const { nav } = load("MacIntel");
+  const t = "foo 😀 bar";
+  assert.equal(nav.wordRight(t, 5), 7); // forward from the pair start
+  assert.equal(nav.wordLeft(t, 5), 4); // backward to just before the emoji
+});
+
+test("surrogate pairs: edits and selections never split a pair, even from a mid-pair caret", () => {
+  const h = load("MacIntel");
+  h.doc.execOk = false; // setRangeText fallback keeps the value observable
+  const t = "foo 😀 bar";
+  let el = field(t, 7, 7);
+  run(h, el, "Backspace");
+  assert.equal(el.value, "foo bar");
+  el = field(t, 5, 5);
+  run(h, el, "Backspace");
+  assert.equal(el.value, "foo  bar");
+  assert.equal(LONE_SURROGATE.test(el.value), false);
+  el = field(t, 5, 5);
+  run(h, el, "Delete");
+  assert.equal(el.value, "foo bar");
+  el = field(t, 5, 5);
+  run(h, el, "ArrowRight", { shiftKey: true });
+  assert.deepEqual([el.selectionStart, el.selectionEnd, el.selectionDirection], [4, 7, "forward"]);
+  el = field(t, 5, 5);
+  run(h, el, "ArrowLeft", { shiftKey: true });
+  assert.deepEqual([el.selectionStart, el.selectionEnd, el.selectionDirection], [4, 6, "backward"]);
+  // A range whose start sits inside a pair widens outward to the pair.
+  el = field(t, 5, 7, "forward");
+  run(h, el, "ArrowRight", { shiftKey: true });
+  assert.deepEqual([el.selectionStart, el.selectionEnd, el.selectionDirection], [4, 10, "forward"]);
+  el = field(t, 5, 7, "forward");
+  run(h, el, "Backspace");
+  assert.equal(el.value, "foo bar");
+});
+
+test("every caret offset keeps edits and selections on pair boundaries", () => {
+  const h = load("MacIntel");
+  h.doc.execOk = false;
+  const texts = ["foo 😀 bar", "😀😀x", "a𝐀b c", "x👍🏽 y"];
+  const moves = [["Backspace"], ["Delete"], ["ArrowLeft"], ["ArrowRight"],
+    ["ArrowLeft", { shiftKey: true }], ["ArrowRight", { shiftKey: true }]];
+  for (const t of texts) {
+    for (let i = 0; i <= t.length; i++) {
+      for (const [k, m] of moves) {
+        const el = field(t, i, i);
+        run(h, el, k, m);
+        const where = JSON.stringify([t, i, k, m || {}]);
+        assert.equal(LONE_SURROGATE.test(el.value), false, where);
+        assert.equal(splitsPair(el.value, el.selectionStart), false, where);
+        assert.equal(splitsPair(el.value, el.selectionEnd), false, where);
+      }
+    }
+  }
 });
