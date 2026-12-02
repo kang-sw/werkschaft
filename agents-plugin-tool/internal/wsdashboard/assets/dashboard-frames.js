@@ -252,8 +252,8 @@
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
       if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
       frameSizeFrame = 0;
-      if (frameVpRaf) cancelAnimationFrame(frameVpRaf);
-      frameVpRaf = 0;
+      if (frameVpRaf > 0) cancelAnimationFrame(frameVpRaf);
+      frameVpRaf = 0; frameVpEpoch++;
       // Finish replacement ownership while both live documents still exist,
       // so a pending next frame never stays behind a hidden shell.
       q("iframe.doc-frame").forEach(function (f) { if (f.wbNext) frameReveal(f); });
@@ -649,15 +649,16 @@
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
   }
-  // rAF-throttled visible-top relay for height-sized frames so in-frame sticky
+  // Batched visible-top relay for height-sized frames so in-frame sticky
   // bars (e.g. <v:article> depth-lock) stay pinned while the host scrolls.
-  var frameVpRaf = 0;
+  var frameVpRaf = 0, frameVpEpoch = 0;
   function flushFrameViewports() {
     frameVpRaf = 0;
     if (shHidden) return;
     var frames = q("iframe.doc-frame");
     if (!frames.length) return;
-    var scrollerCache = new Map();
+    var scrollerCache = new Map(), updates = [], epoch = frameVpEpoch;
+    var current = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i];
       if (!f.isConnected || f.wbParked || f.wbNext || f.hidden) continue;
@@ -683,15 +684,30 @@
         }
         top = Math.min(Math.ceil(fr.height), Math.max(0, Math.round(clipTop - fr.top)));
       }
-      if (f.wbLastVpTop !== top) {
-        f.wbLastVpTop = top;
-        postDoc(f, { wbDoc: "viewport", top: top });
-      }
+      if (f.wbLastVpTop !== top) updates.push({ frame: f, top: top });
     }
+    function apply() {
+      if (epoch !== frameVpEpoch || !current() || shHidden) return;
+      updates.forEach(function (update) {
+        var f = update.frame;
+        if (!f.isConnected || f.wbParked || f.wbNext || f.hidden) return;
+        f.wbLastVpTop = update.top;
+        postDoc(f, { wbDoc: "viewport", top: update.top });
+      });
+    }
+    if (typeof wsWritePhase === "function") wsWritePhase(apply); else apply();
   }
   function scheduleFrameViewports() {
-    if (shHidden || frameVpRaf || typeof requestAnimationFrame !== "function") return;
-    frameVpRaf = requestAnimationFrame(flushFrameViewports);
+    if (shHidden || frameVpRaf) return;
+    var epoch = frameVpEpoch;
+    var current = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
+    function read() {
+      // A discarded session's callback must not clear its successor's flag.
+      if (epoch !== frameVpEpoch || !current()) return;
+      flushFrameViewports();
+    }
+    if (typeof wsReadPhase === "function") { frameVpRaf = -1; wsReadPhase(read); }
+    else if (typeof requestAnimationFrame === "function") frameVpRaf = requestAnimationFrame(read);
   }
   doc.addEventListener("scroll", scheduleFrameViewports, { capture: true, passive: true });
   window.addEventListener("resize", scheduleFrameViewports, { passive: true });
