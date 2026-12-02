@@ -87,7 +87,7 @@ func TestAuditDetailsBoundsAndErrors(t *testing.T) {
 	for _, d := range doc.Details {
 		errs = append(errs, d.Error)
 	}
-	want := []string{"not found", "invalid entry id", "not found", "outside the audited topic", "topic is closed", "unknown kind", "not found", "", "request limit reached"}
+	want := []string{"not found", "invalid entry id", "not found", "outside the audited topic", "outside the audited topic", "unknown kind", "not found", "", "request limit reached"}
 	if !reflect.DeepEqual(errs, want) {
 		t.Fatalf("errors: %q", errs)
 	}

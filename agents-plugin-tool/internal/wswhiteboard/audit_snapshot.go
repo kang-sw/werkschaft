@@ -23,6 +23,8 @@ type auditDocument struct {
 	Mode      string       `json:"mode"`
 	Topics    []auditTopic `json:"topics"`
 	Truncated bool         `json:"truncated,omitempty"`
+	// OmittedTopics counts whole topics shed by enforceCeiling's last resort.
+	OmittedTopics int `json:"omitted_topics,omitempty"`
 }
 type auditTopic struct {
 	Name            string       `json:"name"`
@@ -38,6 +40,7 @@ type auditTopic struct {
 	Logs            []auditEntry `json:"logs,omitempty"`
 	OmittedLogs     int          `json:"omitted_logs,omitempty"`
 	OmittedAnswered int          `json:"omitted_answered,omitempty"`
+	OmittedItems    int          `json:"omitted_items,omitempty"` // open items shed by enforceCeiling
 	Panels          []auditEntry `json:"panels,omitempty"`
 	StatePanel      *auditEntry  `json:"state_panel,omitempty"`
 }
@@ -132,8 +135,9 @@ func (c *auditClipper) entry(e Entry, text string, limit, structural int) auditE
 // Focused mode keeps up to 50 logs, the 20 latest answered items and the state
 // panel body; full mode keeps 15 logs per topic and only open items. Both keep
 // the latest version recap of every panel. Truncated is set exactly when a
-// record was omitted (counted in omitted_logs/omitted_answered) or a field was
-// clipped. This path performs zero file or SQL operations, does not clone full
+// record was omitted (counted in omitted_logs/omitted_answered, or in
+// omitted_items/omitted_topics when the safety ceiling sheds open items or
+// whole topics) or a field was clipped. This path performs zero file or SQL operations, does not clone full
 // panel bodies, and never reopens a store.
 func (b *BoardDB) AuditSnapshot(topic string) ([]byte, uint64, error) {
 	b.mu.Lock()
@@ -208,7 +212,8 @@ func (b *BoardDB) AuditSnapshot(topic string) ([]byte, uint64, error) {
 
 // enforceCeiling is the last-resort bounded fallback: it progressively sheds
 // content until the serialized document fits, so the ceiling is never exceeded.
-// Every shed step marks the document truncated.
+// Every shed step marks the document truncated and counts what it dropped:
+// omitted_logs, omitted_answered, omitted_items (open items) or omitted_topics.
 func enforceCeiling(doc *auditDocument, ceiling int) ([]byte, error) {
 	var data []byte
 	var err error
@@ -316,10 +321,12 @@ func enforceCeiling(doc *auditDocument, ceiling int) ([]byte, error) {
 		}
 		t := &doc.Topics[last]
 		t.Items = t.Items[:len(t.Items)-1]
+		t.OmittedItems++
 		doc.Truncated = true
 	}
 	for !fits() && len(doc.Topics) > 0 {
 		doc.Topics = doc.Topics[:len(doc.Topics)-1]
+		doc.OmittedTopics++
 		doc.Truncated = true
 	}
 	return data, err

@@ -120,20 +120,35 @@ func (s *State) auditDetail(d *auditDetail, r AuditDetailRequest, scope string, 
 		d.Topic, d.Error = "", "not found"
 		return 0
 	}
-	if s.topicClosed(d.Topic) {
-		d.Entries, d.Error = nil, "topic is closed"
-		return 0
-	}
+	// Scope first: an out-of-scope topic's name or state is never revealed.
 	if scope != "" && d.Topic != scope {
 		d.Topic, d.Error = "", "outside the audited topic"
 		return 0
 	}
+	if s.topicClosed(d.Topic) {
+		d.Entries, d.Error = nil, "topic is closed"
+		return 0
+	}
 	if r.Kind != "topic_logs" {
+		// The whole marshaled entry, structural fields included, is charged to
+		// the budget: text shrinks until it fits, else the entry is refused.
 		limit := min(auditDetailText, remaining-auditDetailMinText)
-		e := c.entry(found, found.Text, limit, 1024)
-		d.Entries = []auditEntry{e}
-		raw, _ := json.Marshal(e)
-		return len(raw)
+		for {
+			probe := &auditClipper{}
+			e := probe.entry(found, found.Text, limit, 512)
+			raw, _ := json.Marshal(e)
+			if len(raw) <= remaining {
+				c.truncated = c.truncated || probe.truncated
+				d.Entries = []auditEntry{e}
+				return len(raw)
+			}
+			if limit <= 0 {
+				c.truncated = true
+				d.Error = "detail budget exhausted"
+				return 0
+			}
+			limit = max(0, limit-(len(raw)-remaining)-32)
+		}
 	}
 	var logs []Entry
 	if idx := s.topicDocIndex(d.Topic); idx >= 0 {
