@@ -509,6 +509,16 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     });
   }
 
+  /** Falls back and answers true when text is over SCRIPT_MAX_BYTES; no frame is started. */
+  function oversized(text: string): boolean {
+    if (new TextEncoder().encode(text).length <= SCRIPT_MAX_BYTES) return false;
+    dropFrame();
+    drain(true, "");
+    status = "loading";
+    fallBack("the script exceeds " + SCRIPT_MAX_BYTES + " bytes");
+    return true;
+  }
+
   const host: SandboxHost = {
     load(spec) {
       if (disposed) return Promise.resolve(state());
@@ -536,11 +546,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         settle();
         return Promise.resolve(state());
       }
-      if (new TextEncoder().encode(spec.scriptText).length > SCRIPT_MAX_BYTES) {
-        status = "loading";
-        fallBack("the script exceeds " + SCRIPT_MAX_BYTES + " bytes");
-        return Promise.resolve(state());
-      }
+      if (oversized(spec.scriptText)) return Promise.resolve(state());
       const ready = new Promise<SandboxState>(resolve => waiters.push(resolve));
       start();
       return ready;
@@ -569,6 +575,8 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     retry() {
       if (disposed || !current) return Promise.resolve(state());
       failed.delete(current.packId);
+      // retry restarts the same text, so it honors the same cap as load().
+      if (oversized(current.scriptText)) return Promise.resolve(state());
       const ready = new Promise<SandboxState>(resolve => waiters.push(resolve));
       start();
       return ready;

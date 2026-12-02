@@ -696,6 +696,7 @@
   "js.companion.rig_studio.author.sim.log_stripped": "Проигнорированные поля payload: {0}",
   "js.companion.rig_studio.author.sim.log_superseded": "Скрипт {0} заменён более новой ревизией",
   "js.companion.rig_studio.author.sim.log_updated": "state-machine.js обновлён (etag {0}); перезагрузка",
+  "js.companion.rig_studio.author.sim.no_clip": "Нет клипа для воспроизведения: битов {0}",
   "js.companion.rig_studio.author.sim.no_intent": "Нет намерения (без мнения)",
   "js.companion.rig_studio.author.sim.playing_intent": "Воспроизведение на сцене",
   "js.companion.rig_studio.author.sim.playing_step": "Шаг {0} из {1}",

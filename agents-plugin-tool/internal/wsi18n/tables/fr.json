@@ -696,6 +696,7 @@
   "js.companion.rig_studio.author.sim.log_stripped": "Champs du payload ignorés : {0}",
   "js.companion.rig_studio.author.sim.log_superseded": "Le script {0} a été remplacé par une révision plus récente",
   "js.companion.rig_studio.author.sim.log_updated": "state-machine.js mis à jour (etag {0}) ; rechargement",
+  "js.companion.rig_studio.author.sim.no_clip": "Aucun clip jouable pour {0} temps",
   "js.companion.rig_studio.author.sim.no_intent": "Aucune intention (sans avis)",
   "js.companion.rig_studio.author.sim.playing_intent": "Lecture sur la scène",
   "js.companion.rig_studio.author.sim.playing_step": "Étape {0} sur {1} en cours",

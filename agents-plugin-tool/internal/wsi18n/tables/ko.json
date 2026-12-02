@@ -696,6 +696,7 @@
   "js.companion.rig_studio.author.sim.log_stripped": "무시된 payload 필드: {0}",
   "js.companion.rig_studio.author.sim.log_superseded": "스크립트 {0}이(가) 최신 리비전으로 대체되었습니다",
   "js.companion.rig_studio.author.sim.log_updated": "state-machine.js 업데이트됨 (etag {0}). 다시 불러오는 중",
+  "js.companion.rig_studio.author.sim.no_clip": "재생할 클립이 없는 비트: {0}개",
   "js.companion.rig_studio.author.sim.no_intent": "인텐트 없음 (의견 없음)",
   "js.companion.rig_studio.author.sim.playing_intent": "스테이지에서 재생 중",
   "js.companion.rig_studio.author.sim.playing_step": "{1}단계 중 {0}단계 재생 중",

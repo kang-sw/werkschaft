@@ -6,6 +6,7 @@ import {
   BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type { HostToBridge } from "./types.ts";
+import { SCRIPT_MAX_BYTES } from "./types.ts";
 
 type FakeFrame = FrameHandle & { posts: HostToBridge[]; removed: boolean; src: string };
 type Timer = { due: number; order: number; fn: () => void };
@@ -410,6 +411,19 @@ test("fallback persists per etag and resets on a new etag or retry", async () =>
   fake.send(retryFrame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
   fake.send(retryFrame.window, { type: "ready", generationId: lastPost(retryFrame).generationId, ok: true, durationMs: 0 });
   assert.equal((await retried).status, "active");
+});
+
+test("retry honors the script size cap: an oversized script never starts a Worker", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const big = { ...LOAD, scriptText: "//" + "x".repeat(SCRIPT_MAX_BYTES) };
+  assert.equal((await host.load(big)).status, "fallback");
+  const frames = fake.frames.length;
+  const state = await host.retry();
+  assert.equal(state.status, "fallback");
+  assert.match(state.status === "fallback" ? state.reason : "", /exceeds/);
+  assert.equal(fake.frames.length, frames, "retry starts no new frame for an oversized script");
+  assert.equal((await host.retry()).status, "fallback");
 });
 
 test("the ticker runs every 250 ms and pauses while the document is hidden", async () => {

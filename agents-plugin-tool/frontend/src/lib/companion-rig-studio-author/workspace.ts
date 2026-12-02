@@ -13,6 +13,7 @@ import { renderStudioInspector, studioButton, studioNode, studioText } from "./i
 import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
+import { createStageDriver } from "./sm-stage-driver.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -36,22 +37,23 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const baselines = new Map<string, ClipV2Document>();
   const errors = new Map<string, string>();
   const echoes = createStudioEchoGuard();
-  // The simulator's intents play on the Studio's own 3D stage by selecting and
-  // starting the clip a beat names (pack clip, else std library).
-  const player = createIntentPlayer({
-    resolve: names => names.find(name => state.items.get(name)?.kind === "clip-v2" || state.boot.stdRefs?.includes(name)) ?? null,
-    async start(key) {
-      if (state.items.get(key)?.kind === "clip-v2") await S.selectClip(key); else await previewStd(key);
-      state.playTime = state.v2Total = 0; S.setPlaying(true);
-    },
-    halt: () => S.setPlaying(false),
-    after(ms, fn) { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); },
-  });
+  // The simulator's intents play on the Studio's own 3D stage through its clip
+  // selection and transport; the driver restores the owner's state afterwards.
+  const driver = createStageDriver({
+    has: name => state.items.get(name)?.kind === "clip-v2" || !!state.boot.stdRefs?.includes(name),
+    open: key => state.items.get(key)?.kind === "clip-v2" ? S.selectClip(key) : previewStd(key),
+    snapshot: () => ({ key: state.selectedKey, playTime: state.playTime, v2Total: state.v2Total, playing: state.playing }),
+    selectedKey: () => state.selectedKey,
+    seek(playTime, v2Total) { state.playTime = playTime; state.v2Total = v2Total; S.evaluateCurrentPose(); },
+    play: on => S.setPlaying(on),
+    busy: () => gesture,
+  }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); });
+  const player = createIntentPlayer(driver.deps);
   const simulator = mountStudioSimulator({ ...browserSimDeps(), player });
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
-  let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined;
+  let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
   let eventWork: Promise<void> = Promise.resolve();
   const gestureWaiters: (() => void)[] = [];
   const editable = () => S.isPackAuthorable(state.packInfo).ok;
@@ -88,6 +90,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   function begin() {
     const item = current(); if (!item || item.readOnly) return;
+    // An edit owns the stage: simulator playback must not switch clips under it.
+    // The edit's clip stays selected: nothing is restored over it.
+    driver.manual(); simulator.stop();
     clearTimeout(saveTimer); gesture = true;
     gestureItem = item; gestureBase = item.clip ?? undefined;
     history.beginTx({ kind: "item", key: item.key });
@@ -228,6 +233,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     S.stage?.setAuthorGizmo({ ...binding, ...(item.readOnly ? { mode: "readonly" as const } : {}) }, item.clip.steps[selectedStep]);
   }
   function selection() {
+    if (driver.manual()) simulator.stop();
     const item = current(); selectedStep = -1; selectedSlot = "target";
     byId("studioUnpack").hidden = !editable() || !item?.stdRef;
     if (item?.clip && !baselines.has(item.key)) baselines.set(item.key, item.clip);
@@ -440,7 +446,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
   byId("studioChatCollapse").addEventListener("click", () => byId("studioApp").classList.toggle("rsa-chat-collapsed"));
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-layout]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightLayout = button.dataset.studioLayout; });
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-tab]")) button.addEventListener("click", () => { simulator.stop(); byId("studioApp").dataset.rightTab = button.dataset.studioTab; });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-tab]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightTab = button.dataset.studioTab; });
   const resize = byId("studioChatResize");
   resize.addEventListener("pointerdown", event => {
     resize.setPointerCapture(event.pointerId);
@@ -456,17 +462,20 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       else byId("studioBanner").hidden = true;
     },
     gizmoState(dragging) {
-      const item = current(); if (!item?.clip || item.readOnly || selectedStep < 0) return;
+      // The drag's target is fixed when it starts; the selection may move before it ends.
+      const item = dragging ? current() : dragItem;
+      if (!item?.clip || item.readOnly || (dragging && selectedStep < 0)) return;
       if (dragging) {
+        dragItem = item;
         const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
         drag = createGizmoDrag(item.clip, selectedStep, selectedSlot, S.stage?.getAuthorBasis(binding)); lastEdit = undefined; begin();
       } else {
         if (drag && lastEdit) { const result = drag.finish(lastEdit); install(item, result.document); if (!result.ok) showError(result.error); }
-        drag = undefined; end(); pose();
+        drag = undefined; dragItem = undefined; end(); pose();
       }
     },
     gizmoMove() {
-      const item = current(); const edit = S.stage?.getAuthorEdit();
+      const item = dragItem; const edit = S.stage?.getAuthorEdit();
       if (!item || !drag || !edit) return;
       lastEdit = edit; const result = drag.preview(edit);
       if (result.ok) install(item, result.document); else showError(result.error);

@@ -48,6 +48,8 @@ export type SimDeps = {
 };
 
 /** What is playing on the stage: one intent (row set when it is a sequence row), or the sequence walk. */
+export type SimSkip = { row: number | null; count: number };
+
 export type SimPlayback = { mode: "idle" | "intent" | "sequence"; row: number | null; step: number; total: number };
 
 /**
@@ -80,6 +82,8 @@ export type SimView = {
   rejection: SimReason | null;
   sequence: SequenceReport | null;
   playback: SimPlayback;
+  /** Intents (row null: the last preset or custom event) with beats that named no playable clip. */
+  skips: SimSkip[];
   busy: boolean;
   /** The ctx the next call sees, after buildContext. */
   ctx: StateMachineContext;
@@ -163,7 +167,7 @@ async function responseError(response: Response): Promise<string> {
 
 const IDLE_PLAYBACK: SimPlayback = { mode: "idle", row: null, step: 0, total: 0 };
 
-const freshCtx =(): Rec => ({
+const freshCtx = (): Rec => ({
   lead: { phase: "idle", openAsks: 0, runningSubagents: 0, inactive: false, lastToolKind: "none" },
   rail: { pendingApprovals: 0, failures: 0, completions: 0, activeSessions: 1 },
   ui: { composerTyping: false, scrollVelocity: 0, windowMode: "docked", hover: "none" },
@@ -192,6 +196,7 @@ export function createSimSession(deps: SimDeps): SimSession {
   let sequenceReport: SequenceReport | null = null;
   let playback: SimPlayback = { ...IDLE_PLAYBACK };
   let playGen = 0;
+  let skips: SimSkip[] = [];
   let busy = 0;
   let work: Promise<unknown> = Promise.resolve();
   const listeners = new Set<(view: SimView) => void>();
@@ -204,14 +209,15 @@ export function createSimSession(deps: SimDeps): SimSession {
   function view(): SimView {
     return {
       pack, hasScript, etag: loadedEtag, state: host?.state() ?? { status: "idle" }, log: [...log], last, rejection,
-      sequence: sequenceReport, playback: { ...playback }, busy: busy > 0, ctx: buildContext(rawCtx()),
+      sequence: sequenceReport, playback: { ...playback }, skips: skips.map(skip => ({ ...skip })), busy: busy > 0, ctx: buildContext(rawCtx()),
     };
   }
 
   /** Cancels stage playback and clears the playback state; every new run starts here. */
-  function cancelPlayback(): void {
+  function cancelPlayback(handBack = true): void {
     playGen++;
-    deps.player?.stop();
+    // A new playback takes the stage over as it stands; only a plain stop hands it back.
+    if (handBack) deps.player?.stop();
     if (playback.mode !== "idle") {
       playback = { ...IDLE_PLAYBACK };
       changed();
@@ -220,12 +226,14 @@ export function createSimSession(deps: SimDeps): SimSession {
 
   function playIntent(intent: CompanionIntent, row: number | null): void {
     if (!deps.player) return;
-    cancelPlayback();
+    cancelPlayback(false);
     const gen = playGen;
+    skips = skips.filter(skip => skip.row !== row);
     playback = { mode: "intent", row, step: row ?? 0, total: row === null ? 1 : sequenceReport?.rows.length ?? 1 };
     changed();
-    void deps.player.play(intent).then(() => {
+    void deps.player.play(intent).then(outcome => {
       if (gen !== playGen) return;
+      if (outcome.skipped > 0) skips.push({ row, count: outcome.skipped });
       playback = { ...IDLE_PLAYBACK };
       changed();
     });
@@ -240,7 +248,10 @@ export function createSimSession(deps: SimDeps): SimSession {
       if (gen !== playGen) return;
       playback = { mode: "sequence", row: row.index, step: at + 1, total: rows.length };
       changed();
-      await player.play(row.intent!);
+      const outcome = await player.play(row.intent!, at < rows.length - 1);
+      if (gen !== playGen) return;
+      if (outcome.skipped > 0) skips.push({ row: row.index, count: outcome.skipped });
+      changed();
     }
     if (gen !== playGen) return;
     playback = { ...IDLE_PLAYBACK };
@@ -517,6 +528,7 @@ export function createSimSession(deps: SimDeps): SimSession {
 
     preset(preset) {
       cancelPlayback();
+      skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
         rejection = null;
         patch(preset.ctx);
@@ -533,6 +545,7 @@ export function createSimSession(deps: SimDeps): SimSession {
 
     custom(text) {
       cancelPlayback();
+      skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
         const checked = parseCustomEvent(text, deps.now());
         if (!checked.ok) {
@@ -557,6 +570,7 @@ export function createSimSession(deps: SimDeps): SimSession {
 
     sequence(steps = SMOKE_SEQUENCE) {
       cancelPlayback();
+      skips = [];
       const play = playGen;
       return queue(async () => {
         if (!engine() || !pack) return null;

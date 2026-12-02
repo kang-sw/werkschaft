@@ -696,6 +696,7 @@
   "js.companion.rig_studio.author.sim.log_stripped": "Campi del payload ignorati: {0}",
   "js.companion.rig_studio.author.sim.log_superseded": "Lo script {0} è stato sostituito da una revisione più recente",
   "js.companion.rig_studio.author.sim.log_updated": "state-machine.js aggiornato (etag {0}); ricaricamento",
+  "js.companion.rig_studio.author.sim.no_clip": "Nessuna clip riproducibile per {0} beat",
   "js.companion.rig_studio.author.sim.no_intent": "Nessun intento (nessuna opinione)",
   "js.companion.rig_studio.author.sim.playing_intent": "In riproduzione sul palco",
   "js.companion.rig_studio.author.sim.playing_step": "Passo {0} di {1} in corso",

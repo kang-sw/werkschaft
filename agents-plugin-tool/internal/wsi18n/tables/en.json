@@ -696,6 +696,7 @@
   "js.companion.rig_studio.author.sim.log_stripped": "Ignored payload fields: {0}",
   "js.companion.rig_studio.author.sim.log_superseded": "Script {0} was superseded by a newer revision",
   "js.companion.rig_studio.author.sim.log_updated": "state-machine.js updated (etag {0}); reloading",
+  "js.companion.rig_studio.author.sim.no_clip": "No playable clip for {0} beat(s)",
   "js.companion.rig_studio.author.sim.no_intent": "No intent (no opinion)",
   "js.companion.rig_studio.author.sim.playing_intent": "Playing on stage",
   "js.companion.rig_studio.author.sim.playing_step": "Playing step {0} of {1}",

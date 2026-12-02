@@ -152,6 +152,8 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   const playing = studioNode("span", "rsa-sim-playing");
   playing.setAttribute("role", "status");
   const summary = studioNode("span", "rsa-sim-summary");
+  const skipNote = studioNode("span", "rsa-sim-flag");
+  skipNote.setAttribute("role", "status");
   const table = studioNode("table", "rsa-sim-table");
   const headRow = studioNode("tr");
   for (const key of ["js.companion.rig_studio.author.sim.col_step", "js.companion.rig_studio.author.sim.col_event",
@@ -162,7 +164,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   const tbody = studioNode("tbody");
   table.append(thead, tbody);
   const tools = studioNode("div", "rsa-sim-tools");
-  tools.append(run, stop, verdict, playing, summary);
+  tools.append(run, stop, verdict, playing, skipNote, summary);
   sequence.body.append(tools, table);
   // A row with an intent replays on the stage when clicked (or Enter/Space).
   const replay = (event: Event) => {
@@ -236,6 +238,9 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     playing.textContent = play.mode === "sequence" ? text("js.companion.rig_studio.author.sim.playing_step", play.step, play.total)
       : play.mode === "intent" ? text("js.companion.rig_studio.author.sim.playing_intent") : "";
     root!.dataset.playback = play.mode;
+    const noClip = (count: number) => text("js.companion.rig_studio.author.sim.no_clip", count);
+    const skipOf = (row: number | null) => view.skips.find(skip => skip.row === row)?.count ?? 0;
+    skipNote.textContent = skipOf(null) ? noClip(skipOf(null)) : "";
     tbody.replaceChildren(...(report?.rows ?? []).map(row => {
       const tr = studioNode("tr", row.fallback ? "rsa-sim-row-fallback" : "");
       tr.dataset.kind = row.kind;
@@ -244,10 +249,18 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       if (row.intent) {
         tr.dataset.playable = "true";
         tr.tabIndex = 0;
+        tr.setAttribute("role", "button");
         tr.title = text("js.companion.rig_studio.author.sim.row_replay");
+        tr.setAttribute("aria-label", tr.title);
+      }
+      const unplayed = skipOf(row.index);
+      if (unplayed) {
+        tr.dataset.skipped = "true";
+        tr.title = noClip(unplayed);
+        tr.setAttribute("aria-label", tr.title);
       }
       tr.append(studioNode("td", "", String(row.index)), studioNode("td", "", row.kind),
-        studioNode("td", "", row.summary || "—"), studioNode("td", "", row.durationMs.toFixed(2)),
+        studioNode("td", "", (row.summary || "—") + (unplayed ? " ⚠" : "")), studioNode("td", "", row.durationMs.toFixed(2)),
         studioNode("td", "", row.fallback ? "✕" : ""));
       if (row.warnings.length) tr.title = row.warnings.join("\n");
       return tr;

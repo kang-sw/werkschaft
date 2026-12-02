@@ -696,6 +696,7 @@
   "js.companion.rig_studio.author.sim.log_stripped": "已忽略的 payload 字段：{0}",
   "js.companion.rig_studio.author.sim.log_superseded": "脚本 {0} 已被更新的修订取代",
   "js.companion.rig_studio.author.sim.log_updated": "state-machine.js 已更新（etag {0}）；正在重新加载",
+  "js.companion.rig_studio.author.sim.no_clip": "{0} 个节拍没有可播放的剪辑",
   "js.companion.rig_studio.author.sim.no_intent": "无意图（无意见）",
   "js.companion.rig_studio.author.sim.playing_intent": "正在舞台上播放",
   "js.companion.rig_studio.author.sim.playing_step": "正在播放第 {0}/{1} 步",

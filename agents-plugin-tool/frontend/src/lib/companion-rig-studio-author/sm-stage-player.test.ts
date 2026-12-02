@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { beatsOf, BEAT_DEFAULT_MS, BEAT_MAX_MS, BEAT_MIN_MS, clipNames, createIntentPlayer } from "./sm-stage-player.ts";
 import type { PlayerDeps } from "./sm-stage-player.ts";
 
@@ -35,6 +37,77 @@ test("a single-beat intent resolves clip, then gesture, then pose, and falls bac
     "nod", "std:pose/nod", "std:motion/nod", "std:hand/nod", "wave", "std:pose/wave", "std:motion/wave", "std:hand/wave"]);
   assert.deepEqual(clipNames({ ms: 1, clip: "std:motion/wave" }), ["std:motion/wave"]);
   assert.deepEqual(clipNames({ ms: 1, expression: "happy" }), [], "an expression alone names no clip");
+});
+
+/** The std clips the Studio can open, read from the shipped library. */
+function stdClips(): string[] {
+  const root = fileURLToPath(new URL("../../../../internal/wsdashboard/assets/companion/clip-std/", import.meta.url));
+  const out: string[] = [];
+  for (const kind of readdirSync(root, { withFileTypes: true })) {
+    if (!kind.isDirectory()) continue;
+    for (const file of readdirSync(root + kind.name)) if (file.endsWith(".clip2.json")) out.push(`std:${kind.name}/${file.slice(0, -".clip2.json".length)}`);
+  }
+  return out;
+}
+
+test("every intent of the reference script's smoke run resolves to a shipped std clip", () => {
+  const known = stdClips();
+  assert.ok(known.includes("std:pose/idle-relaxed") && known.includes("std:motion/laptop_work"), "the alias targets exist");
+  const resolve = (names: readonly string[]) => names.find(name => known.includes(name)) ?? null;
+  const intents: [string, string?][] = [["stand"], ["typing"], ["stand", "point"], ["stand"], ["dangle"], ["stand", "headrub"], ["stand", "wave"], ["stand", "cup_hands"]];
+  const keys = intents.map(([pose, gesture]) => resolve(clipNames({ ms: 1, pose, gesture })));
+  assert.ok(keys.every(Boolean), `8/8 play: ${JSON.stringify(keys)}`);
+  assert.equal(keys[0], "std:pose/idle-relaxed");
+  assert.equal(keys[1], "std:motion/laptop_work");
+  assert.equal(keys[7], "std:pose/idle-relaxed", "cup_hands has no std clip: the beat falls through to its pose");
+});
+
+test("a name that is not an alias never reaches the table's prototype", () => {
+  assert.deepEqual(clipNames({ ms: 1, pose: "constructor" }).filter(name => !name.startsWith("std:") && name !== "constructor"), []);
+});
+
+test("an intent with nothing playable never halts the stage", async () => {
+  const { log, player, fire } = rig([]);
+  const done = player.play({ pose: "nope", durationMs: 400 });
+  await fire();
+  assert.deepEqual(await done, { played: 0, skipped: 1, cancelled: false });
+  player.stop();
+  assert.deepEqual(log, [], "the owner's timeline was never touched");
+});
+
+test("stopping while a clip is still loading cancels once and halts once", async () => {
+  const log: string[] = [];
+  let loaded!: () => void;
+  const deps: PlayerDeps = {
+    resolve: names => names[0] ?? null,
+    start(key) { log.push("start " + key); return new Promise<void>(resolve => { loaded = resolve; }); },
+    halt() { log.push("halt"); },
+    after: () => () => undefined,
+  };
+  const player = createIntentPlayer(deps);
+  const done = player.play({ pose: "wave" });
+  await settle();
+  player.stop();
+  loaded();
+  assert.deepEqual(await done, { played: 0, skipped: 0, cancelled: true });
+  assert.deepEqual(log, ["start wave", "halt"]);
+});
+
+test("more keeps the stage for the next playback; a later stop still hands it back", async () => {
+  const { log, player, fire } = rig(["wave"]);
+  const first = player.play({ pose: "wave", durationMs: 400 }, true);
+  await fire();
+  await first;
+  assert.deepEqual(log, ["start wave"], "no halt between consecutive playbacks");
+  const last = player.play({ pose: "wave", durationMs: 400 });
+  await fire();
+  await last;
+  assert.deepEqual(log, ["start wave", "start wave", "halt"]);
+  const again = player.play({ pose: "wave", durationMs: 400 }, true);
+  await settle();
+  player.stop();
+  await again;
+  assert.equal(log.filter(entry => entry === "halt").length, 2, "stop after a held playback halts");
 });
 
 test("beats merge step over top-level fields and clamp ms", () => {

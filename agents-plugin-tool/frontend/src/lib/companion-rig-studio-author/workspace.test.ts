@@ -167,6 +167,21 @@ test("old ACK cannot drain a new active gesture; release resumes and before-send
   assert.equal("last_validation_error" in f.contexts.at(-1)!, false);
 });
 
+test("a gizmo drag keeps writing to the clip it began on, even if the selection changes mid-drag", async () => {
+  const f = await fixture();
+  const other = await asset("other", 0);
+  f.state.items.set("other", { key: "other", kind: "clip-v2", clip: other.document, v2Asset: other, saved: true });
+  f.history.recordSavedItem(f.state.items.get("other")!);
+  f.workspace.pose();
+  const before = JSON.stringify(f.state.items.get("hips")!.clip), otherBefore = JSON.stringify(other.document);
+  f.workspace.gizmoState(true);
+  f.state.selectedKey = "other";
+  f.workspace.gizmoMove();
+  f.workspace.gizmoState(false);
+  assert.notEqual(JSON.stringify(f.state.items.get("hips")!.clip), before, "the drag edited the clip it started on");
+  assert.equal(JSON.stringify(f.state.items.get("other")!.clip), otherBefore, "the newly selected clip is untouched");
+});
+
 test("keyless pack.json event advances the ETag and adopts agent catalog metadata without touching dirty items", async () => {
   const f = await fixture();
   f.state.items.get("hips")!.rawEntry = { key: "hips", description: "", expose: false };

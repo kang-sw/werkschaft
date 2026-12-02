@@ -54,9 +54,16 @@ class FakePlayer {
   plays: CompanionIntent[] = [];
   stops = 0;
   pending: (() => void)[] = [];
-  play(intent: CompanionIntent) {
+  moreFlags: boolean[] = [];
+  /** Outcome the next finished play reports. */
+  skipped = 0;
+  play(intent: CompanionIntent, more = false) {
+    // Like the real player, a new play cancels the one in progress.
+    for (const finish of this.pending.splice(0)) finish();
     this.plays.push(intent);
-    return new Promise<PlayOutcome>(resolve => this.pending.push(() => resolve({ played: 1, skipped: 0, cancelled: false })));
+    this.moreFlags.push(more);
+    const skipped = this.skipped;
+    return new Promise<PlayOutcome>(resolve => this.pending.push(() => resolve({ played: skipped ? 0 : 1, skipped, cancelled: false })));
   }
   stop() {
     this.stops++;
@@ -119,7 +126,7 @@ test("a preset and custom JSON play their intent on the stage, cancelling the pr
 
   await session.custom("{\"kind\":\"lead:state_change\",\"payload\":{\"phase\":\"replying\"}}");
   assert.deepEqual(player.plays.map(intent => intent.id), ["lead:error", "lead:state_change"]);
-  assert.ok(player.stops >= 2, "each new click cancels what was playing");
+  assert.deepEqual(player.moreFlags, [false, false], "a single click is not part of a walk");
   await player.finish();
   assert.equal(session.view().playback.mode, "idle", "a finished playback clears itself");
 
@@ -215,6 +222,25 @@ test("clicking a table row replays that step's intent; a row without one does no
   await player.finish();
   assert.equal(player.plays.length, count, "a single-row replay does not continue the sequence walk");
   assert.equal(session.view().playback.mode, "idle");
+});
+
+test("beats with no playable clip are surfaced per row, and a walk marks all but its last row as followed", async () => {
+  const { session, player, ready } = harness();
+  await ready;
+  player.skipped = 2;
+  await session.preset(preset("error"));
+  await player.finish();
+  assert.deepEqual(session.view().skips, [{ row: null, count: 2 }]);
+
+  player.skipped = 1;
+  const report = await session.sequence();
+  await drain();
+  const rows = report!.rows.filter(row => row.intent);
+  assert.equal(session.view().skips.length, 0, "a new run starts with no skips");
+  for (let i = 0; i < rows.length; i++) await player.finish();
+  assert.deepEqual(session.view().skips.map(skip => skip.row), rows.map(row => row.index));
+  assert.ok(session.view().skips.every(skip => skip.count === 1));
+  assert.deepEqual(player.moreFlags.slice(-rows.length), rows.map((_, i) => i < rows.length - 1));
 });
 
 test("a pack change cancels playback and a session without a player only reports", async () => {
