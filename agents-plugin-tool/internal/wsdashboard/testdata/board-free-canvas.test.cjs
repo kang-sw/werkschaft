@@ -167,19 +167,18 @@ function makeEl(tag, opts = {}) {
     },
     getBoundingClientRect() {
       if (opts.rect) return opts.rect(el);
-      // Client y: the layout y (an in-place top, else after the flowed siblings
-      // before it) less every ancestor's scroll, as a scrolled #bcol draws it.
+      // Client y: own top or flowed siblings, less ancestor scroll.
       let y = 0;
-      for (let n = el; n; n = n.parentNode) {
-        const p = n.parentNode;
+      for (let n = el, p; n; n = p) {
+        p = n.parentNode;
         if (n.style && n.style.top !== '') y += parseFloat(n.style.top) || 0;
         else if (p) for (const s of p.children) { if (s === n) break; if (s.style.top === '' && s.getAttribute('data-wb-offwindow') !== 'hidden') y += s.offsetHeight || 0; }
         if (p) y -= p.scrollTop || 0;
       }
-      const h = el.hasAttribute('data-wb-offwindow') && el.getAttribute('data-wb-offwindow') === 'hidden' ? 0 : (el.offsetHeight || el.clientHeight || 0);
+      const h = el.getAttribute('data-wb-offwindow') === 'hidden' ? 0 : (el.offsetHeight || el.clientHeight || 0);
       return { top: y, bottom: y + h, left: 0, right: 800, width: h ? 800 : 0, height: h };
     },
-    getClientRects() { return el.getBoundingClientRect().height > 0 ? [el.getBoundingClientRect()] : []; },
+    getClientRects() { const r = el.getBoundingClientRect(); return r.height ? [r] : []; },
     matches(sel) {
       return sel.split(',').some(part => {
         part = part.trim();
@@ -460,7 +459,7 @@ test('1. Prefix-sum placement and rAF ResizeObserver 0px viewport shift on k < r
   const stBefore = bcol.scrollTop;
   nodes[8].offsetHeight += 120;
   ro.fire([{ target: nodes[8], borderBoxSize: [{ blockSize: nodes[8].offsetHeight }], contentRect: { height: nodes[8].offsetHeight } }]);
-  assert.equal(bcol.scrollTop, stBefore + 120, 'above-ref growth shifts scrollTop by +120 inside the RO delivery, before paint');
+  assert.equal(bcol.scrollTop, stBefore + 120, 'above-ref growth shifts scrollTop +120 in the RO');
   w.flushRaf();
   const afterUp = ctx.WsBoardAnchor.windowInfo();
   assert.equal(bcol.scrollTop, stBefore + 120, 'the next animation frame adds nothing');
@@ -530,10 +529,10 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
     assert.equal(w.cardRO().observed.has(nodes[idx]), false, `parked node[${idx}] unobserved by ResizeObserver`);
   }
 
-  // VIRTUAL_KEEP_ATTRS preserves data-wb-offwindow across stashed SSE header sync.
+  // VIRTUAL_KEEP_ATTRS keeps offwindow across SSE header sync.
   assert.equal(ctx.VIRTUAL_KEEP_ATTRS['data-wb-offwindow'], true);
 
-  // releaseNode strips data-wb-offwindow, inert, style.top (used on #bgal dock & [data-max] maximize).
+  // releaseNode strips offwindow, inert, style.top (#bgal dock, [data-max]).
   ctx.WsBoardAnchor.releaseNode(nodes[1]);
   assert.equal(nodes[1].hasAttribute('data-wb-offwindow'), false);
   assert.equal(nodes[1].inert, false);
@@ -546,7 +545,7 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.equal(nodes[2].hasAttribute('data-wb-offwindow'), false);
   assert.equal(nodes[2].inert, false);
 
-  // suspendForOverview strips data-board-free, board.style.minHeight, all inline style.top, offwindow & inert.
+  // suspendForOverview strips data-board-free, minHeight, style.top, offwindow, inert.
   ctx.WsBoardAnchor.select(nodes[15], { smooth: false });
   ctx.WsBoardAnchor.suspendForOverview();
   assert.equal(bcol.hasAttribute('data-board-free'), false);
@@ -570,7 +569,7 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.equal(bcol.hasAttribute('data-board-free'), false);
   assert.equal(ctx.WsBoardAnchor.windowInfo().active, false);
 
-  // Cross-module call-site contracts in overview.js, cards.js, dashboard-conversation.js.
+  // Cross-module call-site contracts.
   assert.match(overviewSrc, /WsBoardAnchor\.suspendForOverview/);
   assert.match(overviewSrc, /WsBoardAnchor\.resumeFromOverview/);
   assert.match(overviewSrc, /WsBoardAnchor\.releaseNode/);
@@ -639,13 +638,13 @@ test('5a. stream-view.js wbHistory.keep skips compensation for above-anchor buff
   vm.runInContext(streamViewSrc, ctx);
   const kit = ctx.viewKit(ctx);
 
-  // Above-anchor buffer card (k=0 < anchor=1): keep returns no-op and never modifies bcol.scrollTop.
+  // Above-anchor buffer card (k=0 < anchor=1): keep is a no-op.
   const hAbove = kit.keep(itemAbove, { scroller: bcol, offset: 100 });
   hAbove.apply();
   hAbove.end();
   assert.equal(bcol.scrollTop, 50000, 'above-anchor buffer card skips wbHistory.keep compensation');
 
-  // Anchor card (k=1 === anchor=1): keep compensates bcol.scrollTop when item shifts down by +150px.
+  // Anchor card (k=1 === anchor=1): keep compensates a +150px shift.
   const hAnchor = kit.keep(itemAnchor, { scroller: bcol, offset: 200 });
   anchorShift = 150;
   hAnchor.apply();
@@ -748,7 +747,7 @@ test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, draws t
     const idx = i;
     t.getBoundingClientRect = () => {
       rectReads.set(idx, (rectReads.get(idx) || 0) + 1);
-      // Window is [7..13]: place t7, t8 above viewport; t9 current spanning top; t10 visible; t11..t13 below bottom line.
+      // Window [7..13]: t7, t8 above; t9 spans the top; t10 visible; t11..t13 below.
       const top = (idx - 9) * 420 - 40;
       return { top, bottom: top + 400, height: 400, left: 0, right: 800, width: 800 };
     };
@@ -805,7 +804,7 @@ test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, draws t
   vm.runInContext(railSrc, ctx);
   while (rafs.length) rafs.shift()();
 
-  // Only mounted window cards [7..13] had getBoundingClientRect called (0 reads on [0..6] and [14..19]).
+  // Only window cards [7..13] are read.
   for (let i = 0; i < 20; i++) {
     const reads = rectReads.get(i) || 0;
     if (i >= 7 && i <= 13) assert.ok(reads > 0, `mounted topic ${i} measured`);
@@ -819,7 +818,7 @@ test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, draws t
   assert.equal(topics[9].children[0].style.getPropertyValue('--wb-rail-top'), '0px', 'mounted window head sticks at the rail line');
   assert.equal(topics[2].children[0].style.getPropertyValue('--wb-rail-top'), '', 'off-window head gets no offset');
 
-  // ResizeObserver callback for #r-board height-only change in free-canvas kicks.
+  // A #r-board height-only RO change kicks.
   const ro = railROs[0];
   assert.ok(ro, 'rail ResizeObserver registered');
   const rafBefore = rafs.length;
@@ -851,10 +850,8 @@ test('5c. pill.js classifies open asks inside data-wb-offwindow topics via WsBoa
   t2.getBoundingClientRect = () => ({ top: 100, bottom: 500, height: 400, left: 0, right: 800, width: 800 });
   const t3 = makeTopic('t3'); t3.setAttribute('data-wb-offwindow', 'parked');
 
-  const ask0 = makeEl('div', { cls: ['card', 'policy'], attrs: { id: 'item-0', 'data-state': 'open' }, rect: () => ({ top: 0, bottom: 0, height: 0, width: 0 }) });
-  const ask1 = makeEl('div', { cls: ['card', 'policy'], attrs: { id: 'item-1', 'data-state': 'open' }, rect: () => ({ top: 0, bottom: 0, height: 0, width: 0 }) });
-  const ask2 = makeEl('div', { cls: ['card', 'policy'], attrs: { id: 'item-2', 'data-state': 'open' }, rect: () => ({ top: 200, bottom: 300, height: 100, width: 600 }) });
-  const ask3 = makeEl('div', { cls: ['card', 'policy'], attrs: { id: 'item-3', 'data-state': 'open' }, rect: () => ({ top: 0, bottom: 0, height: 0, width: 0 }) });
+  const ask = (i, r) => makeEl('div', { cls: ['card', 'policy'], attrs: { id: 'item-' + i, 'data-state': 'open' }, rect: () => r || ({ top: 0, bottom: 0, height: 0, width: 0 }) });
+  const ask0 = ask(0), ask1 = ask(1), ask2 = ask(2, { top: 200, bottom: 300, height: 100, width: 600 }), ask3 = ask(3);
   t0.appendChild(ask0); t1.appendChild(ask1); t2.appendChild(ask2); t3.appendChild(ask3);
   [t0, t1, t2, t3].forEach(t => board.appendChild(t));
 
@@ -1026,7 +1023,7 @@ test('10. Multi-entry RO batch, tall straddling reading card, duplicate batch en
   const y12Before = info.posOf(nodes[12]);
   bcol.scrollTop = y12Before + 120;
   ctx.BoardViewport.invalidate(4, true);
-  // The 50% line lies in card 13: it is the anchor; card 12 straddles the top edge above it.
+  // The 50% line lies in card 13, the anchor.
   const visBefore = info.posOf(nodes[13]) - bcol.scrollTop;
   assert.equal(ctx.boardReadingCapture(bcol).key, 't:m13');
 
@@ -1043,7 +1040,7 @@ test('10. Multi-entry RO batch, tall straddling reading card, duplicate batch en
   w.flushRaf();
 
   const afterBatch = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(afterBatch.posOf(nodes[13]) - bcol.scrollTop, visBefore, 'the card on the line keeps its exact visual offset across the multi-entry batch');
+  assert.equal(afterBatch.posOf(nodes[13]) - bcol.scrollTop, visBefore, 'line card keeps exact visual offset');
   assert.equal(afterBatch.posOf(nodes[11]) + 900 + 16, afterBatch.posOf(nodes[12]));
   assert.equal(afterBatch.posOf(nodes[12]) + 700 + 16, afterBatch.posOf(nodes[13]));
   assert.equal(afterBatch.posOf(nodes[13]) + 800 + 16, afterBatch.posOf(nodes[14]));
