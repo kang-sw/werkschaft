@@ -1,0 +1,383 @@
+---
+title: 대시보드 LoAF 성능: 세션 스왑·스트림 강제 리플로우 제거와 점진적 비동기 채움
+related:
+  261123-bug-ws-dashboard-webview-idle-cpu: follow-up to its Phase 2 stream-handler work and pending owner trace bar (1412); not a prerequisite
+  261113-feat-ws-whiteboard-board-frontend-performance: prior art (lazy frame placeholders, paced mounts, keyed frame reuse, shared visibility observer, scripts/board-perf.mjs)
+  261201-feat-ws-board-single-scroll-controller: constrains Decision 6 (BoardScroll is the single scroll writer); done
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: a43d312a527adf71
+sage-review-completeness-reviewed: a43d312a527adf71
+---
+
+# Dashboard LoAF performance: remove session-swap and stream forced reflows, then fill progressively
+
+## Background
+
+An owner jank capture (`wsdashboard.jank.v1`, `thresholdMs: 400`, a 15m21s
+window) recorded 10 major stalls and 263 minor Long Animation Frames. The owner
+confirmed `(2007)=b` on 2026-12-02: fix the hotspots below in two phases.
+Priority 1 is removing unnecessary computation and synchronous forced
+reflows. Priority 2 is progressive rendering: a placeholder with a spinner
+first, then a time-sliced asynchronous fill, including a fill on reaching
+the bottom or on viewport reveal. The owner explicitly welcomes Priority 2.
+
+Hotspots, attributed by the capture (script and forced style/layout are the
+recorder's per-frame splits; `file:line` here is evidence from the capture's
+source map, not an edit target):
+
+- **P0 — session swap.** `dashboard-session-swap.js` `applySwapContent`,
+  through `boardSeed` (`dashboard-board.js`), `bootSession`
+  (`dashboard-lifecycle.js`) and `boardReadingCapture`
+  (`dashboard-board-anchor.js`). Three major stalls (`kg5qqx-26`, `-25`,
+  `-22`): 1,900.6 ms script and 1,583.3 ms forced style/layout. The worst
+  single stall: 938.7 ms script, 822.2 ms forced style, 951.2 ms
+  `blockingMs`.
+- **P1 — WebSocket stream.** `dashboard-stream.js` `ws.onmessage` into
+  `swap` (`dashboard-board.js`). 107 of 263 minor frames (40.7%), 17,484.1 ms
+  in total, max 375.7 ms, max forced style 230.6 ms. 14 hits (291.1 ms) fall
+  inside 4 major stalls. One 329 KB rail region swap took 54.9 ms.
+- **P2 — topic history hydration.** `window.wbHistoryFetch`
+  (`dashboard-board.js`) into the whiteboard history stream
+  (`wswhiteboard/assets/stream.js` `progressBatch`, `hydrateWith`).
+  `kg5qqx-23`: 305.8 ms, 254.2 ms forced style. The shared
+  `Response.json.then` invoker pool: 60 frames, 12,812.7 ms, max forced
+  style 244.9 ms.
+- **P3 — initial load and resize cascades.** Initial boot `kg5qqx-24`:
+  348.5 ms, 244.1 ms forced style. `anchorSize` + `freeOnCardResize`
+  (`dashboard-board-scroll.js`) with `freePinSync` / `freeOffset`
+  (`dashboard-board-free-canvas.js`): 181.7 ms, 157.7 ms forced style.
+  `wsLayoutFlush` (`dashboard-layout-phase.js`): 18 minor LoAFs, 2,464.9 ms.
+- **P4 — compositor/background (non-goal).** Five stalls `kg5qqx-17`..`-21`
+  with `blockingMs: 0`; no script cause.
+
+Source verification (2026-12-02, develop `074669fb9`) refined the capture:
+
+- In the swap, `applySwapContent` writes each region's `innerHTML`, then
+  `bindSession` ends with `boardSeed()`. `boardSeed` serializes the board's
+  live `innerHTML` (just written from `a.regions.board.html`) and re-parses it
+  through `boardInputFull` → `frag`. That is one serialization and one extra
+  parse of the largest region per swap. `bootSession` then runs `bootBoard`
+  (`restoreOpen`, `boardGestureInit`, `wbForm`, `bandBoard`,
+  `mountFramesPaced`, `mountBoardOverview`, `boardRestoreReload`),
+  `bootComposer`, `bootFormat` (`fmtTimes`, `mermaid`) and `bootScroll`. Then
+  about 18 `onSessionBoot` hooks run (19 `onSessionBoot(` matches in 17
+  `assets/dashboard-*.js` files, plus the definition in
+  `dashboard-session-scope.js`; for example `auBootRows`, board-virtual,
+  ticketmap, gitpage, workpanel, exec-hud, conv-motion), then
+  `wbHistory.sweep`, then `wsLayoutFlush(true)`.
+- `boardReadingCapture` reads `getBoundingClientRect` across a window of up
+  to 17 cards (`first` through `first + 16` outside the free canvas, else
+  `freeWinStart`..`freeWinEnd`; `dashboard-board-anchor.js#L22-L25`). Its fallback runs a broad `querySelectorAll` with one rect per
+  hit plus `elementsFromPoint`. `boardReadingEligible` calls
+  `getComputedStyle` per ancestor, with no memo across the cards of one pass.
+- In `swap`, the only synchronous rail geometry read is `railScrollTop()`
+  (`#rlist.scrollTop`); `railScrollTo` is already rAF-deferred. `apScan` is a
+  DOM query cost (attributes, `textContent`, `closest`), not a geometry read,
+  and returns early on framed pages. The `frag(WsRail.rowInputHTML(...))`
+  re-parse in `receiveRegion` runs only on the baseline (no `fastRailRows`)
+  or for a companion rail observer. `swap`'s own `rowInputHTML` runs only
+  when `WsRail.mergeRows` declines.
+- Every `*-rows` event applies its region to the DOM synchronously in
+  `receiveRegion` → `swap`. Only the hidden-page path keeps the newest update
+  per region (`hiddenRegions`) and applies it on show (`showRegions`).
+- `progressBatch` already batches reads across topics per round. It still
+  inserts rows speculatively for every active topic (offscreen ones
+  included), forces one layout per round, and undoes the surplus.
+- `anchorSize` already takes `contentBoxSize`/`borderBoxSize`. Its remaining
+  cost is `getComputedStyle(col)` plus the `scrollTop`/`scrollHeight` reads
+  after other observers' writes. `anchorRO` and `freeCardRO` are separate
+  ResizeObservers, so one's writes can force the other's reads.
+  `freePinSync` reads `scrollTop` and `freeOffset` (two
+  `getBoundingClientRect`s), then writes `scrollTop` synchronously.
+
+## Decisions
+
+1. **Phasing.** Phase 1 = P0 + P1; Phase 2 = P2 + P3, per `(2007)=b`. Within
+   each phase the Priority-1 fixes land and are counted first; the
+   Priority-2 progressive fill comes second. Phase 2 is measured on top of
+   Phase 1. One boundary adjustment from source: page load and swap share
+   `bootSession`, so Phase 1 delivers the after-first-paint deferral of
+   `mountBoardOverview`, `auBootRows` and offscreen `mermaid` for both paths
+   (a P3 item); Phase 2 does not rebuild it.
+2. **One board parse per swap.** A swap parses the incoming board HTML at
+   most once and never serializes the live board's `innerHTML` for the seed.
+   The canonical board input stays an immutable incoming snapshot, never the
+   live DOM (commit `d67107d5`). On page load the seed may run lazily, before
+   the first board event needs it.
+3. **Coalesced region applies.** Input baselines (`railInput`, `boardInput`,
+   `entryInput`, `treeInput`, `panelInput` patches) still advance
+   synchronously per event, and per-event observers stay per event
+   (`railAttention.observe`, the baseline `apScan`, the companion relay).
+   Only the DOM apply (`swap`) is coalesced: the newest update per region,
+   applied in arrival order in one session-scoped rAF, with the
+   `hiddenRegions` semantics. A `mode` event and every non-region event that
+   reads region DOM flush the pending applies first. Session reset drops
+   pending applies. The hidden-page path is unchanged, and the two queues
+   never reorder updates: when the page hides, pending applies move into
+   `hiddenRegions` (a newer held update replaces a pending one), so
+   `showRegions` and no stale rAF apply the region after the show. Before
+   `connect()` rebuilds its baselines (`hiddenRegions.board || boardLatest`)
+   and advertises applied hashes, pending applies flush, so `held()` and the
+   new baselines see them.
+   Rejected: per-message apply with internal read/write phasing only — it
+   leaves one layout per message under bursts.
+4. **Progressive fill.** Deferred work is session-scoped (`sessionRaf` /
+   `sessionTimeout`, or `requestIdleCallback` with a timeout, after first
+   paint) and stops on session reset. A placeholder reuses the existing
+   `.spin` spinner and the history `data-loading` state, and reserves the
+   last-known height so reveal causes no scroll jump. Viewport reveal reuses
+   the shared visibility observer, `viewKit.watch` in
+   `wswhiteboard/assets/stream-view.js#L6-L17` (the history stream in
+   `stream.js` consumes it; viewport mount/unmount per 261113); no second
+   observer and no scroll-position detector. "Reveal" is the existing
+   `fillLater` band (`stream-navigation.js`: `kit.watch` within 800px →
+   `hydrateTopic` → fill), which Phase 2 extends rather than replaces.
+   "Bottom reach" is the same band reaching the board's trailing lazy
+   placeholders: deferred or capped topic templates and closed pages enter
+   the band as the reader scrolls down. Within a topic, history keeps
+   filling bottom-up over the newest `WINDOW_PX` (`fill`, direction `up`);
+   this ticket only time-slices that fill. Older rows beyond `WINDOW_PX`
+   still load only on the owner's load above/below, and auto-fold still
+   returns them; automatic older-history loading is not part of this ticket.
+   A deferred `template[data-history-topic][data-lazy]` renders no box, so
+   the band watches its rendered host (the closed page or summary, or a
+   sized placeholder inserted for it), never the template itself. A topic never filled
+   has no last-known height; its placeholder keeps the served height, and
+   any residual change is compensated through `kit.keep` / BoardScroll
+   (261201).
+5. **One probe snapshot per pass.** `boardReadingCapture` memoizes ancestor
+   computed style and visibility within one capture pass
+   (`ai-docs/manuals/performance.md` rule 4).
+6. **Resize cascades.** Within one ResizeObserver delivery no geometry read
+   follows a layout-affecting write: sizes come from the entry's box sizes,
+   and the remaining reads run in a read phase before the writes. The anchor
+   and free-canvas card observers may merge into one delivery. `freePinSync`
+   reads before it writes. BoardScroll stays the single scroll writer
+   (261201): while it holds a reading, `freePinSync` and `freePinLayout`
+   delegate to it (`BoardScroll.syncGeometry` /
+   `BoardScroll.applyGeometryDelta`), so the read-before-write split lands in
+   that geometry path; the no-reading fallback in `freePinSync` /
+   `freePinLayout` follows the same split and still writes through
+   `BoardScroll.set` when BoardScroll owns the column. `wsLayoutFlush` steps
+   stay attributable through WsJank per-step names.
+7. **Acceptance.** The gate is deterministic Node counting tests modeled on
+   `wsdashboard/frontend-stream-message.test.js` (a fake layout engine that
+   counts forced layouts per read-after-write), each new test failing on the
+   develop base; the browser swap budget `MAX_FORCED` in
+   `wsdashboard/testdata/swap-layouts.browser.cjs`; and no new failures in
+   the existing frontend suites compared with the develop base (261123
+   recorded failures already present at base; the Result lists the base and
+   post counts). The swap budget: `MAX_FORCED` drops strictly below 6 and is
+   set to the measured count, target at most 2; a count above 2 is explained
+   in the Result. The recorded post-landing owner capture target, modeled on
+   `(1412)` of 261123: the swap and `ws.onmessage` invoker totals at least
+   50% lower than this ticket's capture, with no major stall from P0–P3. The
+   capture is owner-run and does not gate the merge. This ticket does not
+   wait for 261123's pending trace; a capture taken after this ticket's
+   Phase 1 lands may be reported against both bars, naming both tickets'
+   landed commits, since 261123's bar is a threshold, not an attribution.
+8. **Compatibility T0.** Client-only asset changes: no MCP tool, `/mcp`
+   hello, route, fragment payload, store or event-type change
+   (`ai-docs/manuals/release-compatibility.md`). A worker that finds a server
+   or payload change necessary stops and reports.
+
+## Constraints
+
+- **Performance rules.** Follow `ai-docs/manuals/performance.md`
+  `## Frontend Minimal Updates`: idle screens stay frame-free, invalidation
+  stays contained, invisible motion pauses, DOM writes batch before layout
+  reads with one probe snapshot per pass, patches stay keyed, and update
+  costs are counted in regression tests.
+- **Frontend language.** Follow `ai-docs/manuals/frontend-typescript.md`.
+  Edits stay in the existing classic-script fragments under
+  `agents-plugin-tool/internal/wsdashboard/assets/` and
+  `agents-plugin-tool/internal/wswhiteboard/assets/`; they are not converted
+  to TypeScript as a side effect. A new independent module is TypeScript
+  under `agents-plugin-tool/frontend/src/`. A new dashboard script fragment
+  is registered in the script list of `pages.go` (where
+  `dashboard-session-swap.js`, `dashboard-board-anchor.js` and
+  `dashboard-layout-phase.js` are listed at `pages.go#L43`, `#L61`, `#L112`);
+  `jank_sourcemap_test.go` lists only the whiteboard frame scripts
+  (`#L178-L187`) and needs an entry for a new `wswhiteboard/assets/` script.
+- **Visual style.** Placeholder and spinner states follow
+  `ai-docs/manuals/dashboard-style.md` tonal surfaces and reuse existing
+  tokens and classes (`.spin`, `.dskel`, `data-loading`); they honor
+  `:root[data-animation-paused]` and reduced motion. No other visual change.
+- **Tests.** Follow `ai-docs/manuals/testing.md`: event-driven
+  synchronization, no wall-clock assertions in correctness tests; timing
+  measurements only behind the `timing` build tag. Never run `go test`
+  locally on Windows; Go tests run remotely on w5090.
+- **Shipped surface.** Assets under `agents-plugin-tool/` ship;
+  `ai-docs/manuals/shipped-surface-boundary.md` applies to any string an
+  agent reads.
+- **Out of scope.** P4 compositor/background stalls (`kg5qqx-17`..`-21`),
+  beyond checking that new rAF and idle work stops when the page is hidden
+  or `data-animation-paused` applies. Daemon-side CPU. The 261123 idle
+  animation work.
+- **Shared files with other ready tickets.** 261202-ws-view-readable-articles-and-math
+  (frame viewport relay in `dashboard-frames.js` / board mount and staging,
+  KaTeX hydration beside `mermaid`), 261202-companion-3d-scene-views-and-scroll
+  (`#rlist` scroll reads) and 261202-daemon-control-timed-approval (a new
+  non-region stream event) touch the same files without conflicting. Keep
+  the read/write split in shared code; if math hydration lands first, defer
+  offscreen math like offscreen `mermaid`; a new non-region event that reads
+  region DOM flushes pending applies (Decision 3).
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/)
+- Convention: ai-docs/manuals/frontend-typescript.md (declared for agents-plugin-tool/frontend/)
+
+## Prior Art
+
+- 261123 Phase 2 Result (`9589e6261`): memoized the stream-view snapshot,
+  made `boardKeep` two-phase, and added
+  `wsdashboard/frontend-stream-message.test.js`. It names batching
+  `boardRead`/`boardSpots`/`captureBoardHistory` in `swap` as the next step.
+- `538818b2` (`(1835)=a`): flight-recorder precision and session-swap /
+  initial-boot forced-layout elimination through one read/write phase
+  across swap, boot, scroll, board, toolbar, composer and navigation.
+- `0fe2f453`: one persistent session iframe with SSR fragment swap
+  (`(1743)=a`); the lead accepted `MAX_FORCED=6` forced layouts per swap,
+  leaving a target of at most 2 as a follow-up.
+- 261113 (done): lazy frame placeholders, `mountFramesPaced` 8 ms slices,
+  batched heights, `data-th` topic hashes, keyed frame reuse, the shared
+  visibility observer, and the Playwright + CDP harness
+  `scripts/board-perf.mjs`.
+- `dashboard-session-swap.js` defers the tree (`treeIdle`, 2 s plus
+  `requestIdleCallback`): prior art for after-paint deferral.
+
+## Prior Decisions
+
+- 0fe2f453 (2026-11-30, commit): "Lead explicitly accepts MAX_FORCED=6 forced layouts per swap (reduced from 8) for this cycle ... initial <=2 target stays a future follow-up." — bearing: supports
+- 538818b2 (2026-11-30, commit): "Decision (1835)=a: P0 flight recorder precision ... P1 session-swap & initial-boot forced-layout elimination" — bearing: supports
+- b77933c1 (2026-11-30, commit): "B now loads its own older-history page after a swap ... nearTop is deferred to the read phase, and swap-layouts holds /history answers" — bearing: constrains
+- 261201-feat-ws-board-single-scroll-controller (2026-12-02, commit 0a70c87d): "single-write BoardScroll controller, explicit state machine, outer-write migration" (touches dashboard-board-anchor.js) — bearing: constrains
+- 261123-bug-ws-dashboard-webview-idle-cpu (2026-11-23, Result 9589e6261): "Test wsdashboard/frontend-stream-message.test.js (fake layout engine: a DOM write dirties it, a read while dirty is one forced layout)." — bearing: supports
+- 4ccb25cc (2026-11-17, commit): "Owner (1274)=a after trace 1 (scroll on ~81k-node board): fix localized forced layouts now; content-visibility containment and history/frame-height admission stay a separate ticket." — bearing: constrains
+- 19f8e848 (2026-11-15, commit): "Restart the reused 3px nudge asynchronously to avoid forced whole-board layout during synchronous stream admission" — bearing: supports
+- 77978d4f (2026-11-30, commit): "Fixes Batch 0 warm session-swap regressions ... ConvoScroll forced-layout read, and wswhiteboard stream-view.js viewKit.owner leak." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | dashboard-session-swap.js, dashboard-board.js, dashboard-stream.js, dashboard-lifecycle.js, dashboard-board-anchor.js, dashboard-board-scroll.js, dashboard-board-free-canvas.js, wswhiteboard/assets/stream.js |
+| scope.surface | internal | client-only classic-script assets; no exported Go symbol or payload change (Decision 8) |
+| scope.new_public_symbol | unknown | the ticket allows a new script fragment or TypeScript module but names none |
+| scope.new_type_contract | no | no signature or type change named; coalesced-apply queue is module-private |
+| scope.test_surface | new-files | new Node counting tests beside existing frontend-stream-message.test.js and testdata/swap-layouts.browser.cjs |
+| complexity.reuse_points | confirmed | sessionRaf/sessionTimeout (dashboard-session-scope.js), hiddenRegions, wsReadPhase (dashboard-layout-phase.js), viewKit.watch (stream-view.js), .spin and data-loading all read in the tree |
+| complexity.side_effect_risk | high | reorders swap, stream apply and scroll-anchor reads/writes across about 18 boot hooks and the BoardScroll controller |
+| risk.correctness | high | coalesced applies must preserve per-region order, mode flush, session-reset drop, hide/show hand-off and pre-connect flush semantics |
+| risk.fit | moderate | freePinSync and freePinLayout delegate to the BoardScroll controller when it holds a reading (dashboard-board-free-canvas.js#L418-L420, #L446); Decision 6 places the read/write split there and in the fallback |
+| risk.test | moderate | fake layout engine exists, but forced-layout budgets and owner jank capture need a real browser |
+| risk.security_or_contract | low | client-only T0 assets; no MCP, route, payload or store change (Decision 8) |
+
+## Phases
+
+### Phase 1: session swap and stream apply (P0 + P1)
+
+Priority 1 first:
+
+- Seed the board record from one parse of the incoming board HTML per swap
+  (Decision 2); drop the `innerHTML` serialization in `boardSeed`'s swap
+  path.
+- Audit `bootSession` and the `onSessionBoot` hooks for reads that follow
+  writes before `wsLayoutFlush(true)`; move each such read into the layout
+  read phase (`wsReadPhase`) or a deferred step. Lower the swap's
+  forced-layout budget `MAX_FORCED` (now 6, asserted in
+  `wsdashboard/testdata/swap-layouts.browser.cjs#L17`) per Decision 7:
+  strictly below 6, set to the measured count, target at most 2.
+- Memoize the probe snapshot in `boardReadingCapture` and
+  `boardReadingEligible` (Decision 5). The `querySelectorAll` fallback
+  already runs inside the one picked card; limit its per-node rects to
+  nodes near the reading line, stopping at the first eligible hit below it.
+  Outside the free canvas the candidate window is cards 0..16 from the top
+  of the list (`anchorCards()` returns every unhidden card), not from the
+  scroll position; start it at the card nearest the reading line. This
+  also corrects which card is picked on a board scrolled past card 17, so
+  locate the start without a forced read after a write (`viewKit.seen`, or
+  a read-phase binary search over card offsets; the implementer picks by
+  measuring, and either meets the selection test).
+- Coalesce region DOM applies per rAF (Decision 3), including the hide/show
+  hand-off and the pre-`connect()` flush. In `swap`, take `railScrollTop()`
+  in the read phase with the board captures; avoid the rail `rowInputHTML`
+  re-parse where the parsed fragment already exists.
+
+Priority 2:
+
+- Defer boot work for regions outside the viewport (`mountBoardOverview`,
+  `auBootRows`, offscreen `mermaid`) until after first paint, in
+  session-scoped time slices (Decision 4). `bootSession` is shared, so this
+  covers both the swap and the initial page load (Decision 1).
+
+Verification:
+
+- New Node counting tests, each failing on the develop base: one swap of a
+  recorded-size fragment performs at most one board parse and no live-board
+  `innerHTML` serialization; N `*-rows` messages in one frame produce at most
+  one DOM apply per region and one forced layout for the batch; a `mode`
+  event flushes pending applies before it reads; a session reset drops
+  pending applies; a pending apply across a hide/show, and across a
+  reconnect, never lands an older update after a newer one; with a fake
+  scheduler, `mountBoardOverview`, `auBootRows` and offscreen `mermaid` have
+  not run when `bootSession` returns, run after the first-paint frame and
+  idle slice, and never run after a session reset that precedes them;
+  `boardReadingCapture` on a board scrolled past card 17 picks the card at
+  the reading line with no forced layout after a write.
+- Browser budget: `swap-layouts.browser.cjs` passes with the lowered
+  `MAX_FORCED` where Playwright Chromium is available (w5090).
+- No new failures compared with the develop base (counts in the Result):
+  `npm run --prefix agents-plugin-tool/frontend verify`, the
+  `wsdashboard/frontend-*.test.js` and `testdata/*.test.cjs` Node tests,
+  `GOOS=windows go vet`, and the Go tests on w5090 (including
+  `jank_sourcemap_test.go`).
+- LOOK: a session swap and a burst of rail/board updates render the same
+  content as before; deferred regions show the spinner placeholder briefly
+  and then their content, without layout shift of the visible board.
+
+### Phase 2: topic history and resize cascades (P2 + P3)
+
+Priority 1 first:
+
+- In `progressBatch`, stop speculative row insertion for offscreen topics;
+  only revealed topics take rows, and one round forces at most one layout.
+- Separate reads from writes in `anchorSize`, `freeOnCardResize`,
+  `freePinSync` and BoardScroll's geometry path (Decision 6); use box sizes
+  from the entries instead of post-write reads.
+
+Priority 2:
+
+- Extend `fillLater` (`stream-navigation.js`) rather than adding a path: a
+  topic's history fills on reveal or on bottom reach as Decision 4 defines
+  them, with a spinner placeholder at the reserved height. Spread
+  `hydrateWith` (one full-topic template parse per topic) and the
+  `progressBatch` rounds over session-scoped time slices, at most one
+  topic's parse per slice.
+
+Verification:
+
+- New Node counting tests, each failing on the develop base:
+  `progressBatch` with offscreen topics inserts no rows for them and forces
+  one layout per round; one ResizeObserver delivery with anchor and
+  free-canvas entries forces no layout after a write; `freePinSync` and
+  BoardScroll's geometry path read before they write; several topics
+  revealed in one frame parse their `hydrateWith` templates in separate
+  slices, not in one task; a trailing lazy topic placeholder hydrates only
+  when its rendered host enters the band as the reader scrolls down, and
+  once, triggered by the band and not by an existing path such as the
+  closed-page toggle; a topic's
+  `WINDOW_PX` fill spreads its rounds over slices without loading rows
+  beyond `WINDOW_PX`.
+- No new failures compared with the develop base, as in Phase 1;
+  `scripts/board-perf.mjs` scenarios a–e show no regression against
+  develop.
+- LOOK: topic history placeholders show the spinner at the reserved height
+  and fill without a scroll jump; regression recheck of Phase 1's deferral:
+  the initial load still paints the board before the overview and audit
+  rows.
+- Recorded owner target (Decision 7): a post-landing jank capture, compared
+  against this ticket's numbers.
