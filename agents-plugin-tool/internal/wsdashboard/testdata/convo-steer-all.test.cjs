@@ -32,17 +32,20 @@ function createHarness(opts) {
   const lbl = {
     textContent: "전부 즉시 보내기",
   };
+  const kbd = { textContent: "" };
+  const attrs = {};
   const steerAllBtn = {
     id: "convo-steer-all-btn",
     hidden: true,
     disabled: false,
-    querySelector(sel) { return sel === ".d-convo-steer-all-lbl" ? lbl : null; },
+    querySelector(sel) { return sel === ".d-convo-steer-all-lbl" ? lbl : kbd; },
+    setAttribute(key, value) { attrs[key] = value; },
     get offsetHeight() { layoutReads++; return 28; },
     getBoundingClientRect() { layoutReads++; return { width: 120, height: 28 }; },
   };
   const convlive = { id: "r-convlive" };
 
-  const i18n = {
+  const i18n = options.table || {
     "js.steer_all": "전부 즉시 보내기",
     "js.steer_all.count": "전부 즉시 보내기 ({0})",
     "js.steer_all.ok": "전부 전환됨: 세션이 다음 도구 호출 시점에 모두 받습니다.",
@@ -62,6 +65,7 @@ function createHarness(opts) {
   }
 
   const sandbox = {
+    isMacPlatform: options.isMacPlatform || false,
     liveMode: options.liveMode !== false,
     $: (id) => (id === "convo-steer-all-btn" ? steerAllBtn : id === "r-convlive" ? convlive : null),
     doc: {
@@ -90,6 +94,8 @@ function createHarness(opts) {
     api: sandbox.__api,
     btn: steerAllBtn,
     lbl,
+    kbd,
+    attrs,
     posts,
     okNotes,
     warnNotes,
@@ -294,4 +300,23 @@ for (const outcome of ["saved", "abort", "switch", "exec"]) {
     assert.equal(sent, outcome === "abort" || outcome === "switch" ? 0 : 1);
     if (outcome !== "switch") assert.equal(accepted, outcome === "saved");
   });
+}
+
+for (const locale of ["en", "ko"]) {
+  for (const isMacPlatform of [false, true]) {
+    test("steer-all shortcut and tooltip: " + locale + " macOS=" + isMacPlatform, () => {
+      const table = JSON.parse(fs.readFileSync(path.join(__dirname, "../../wsi18n/tables", locale + ".json"), "utf8"));
+      const h = createHarness({ table, isMacPlatform });
+      const shortcut = isMacPlatform ? "⌘⇧↵" : "Ctrl+Shift+↵";
+      assert.equal(h.kbd.textContent, shortcut);
+      assert.equal(h.btn.title, table["js.steer_all.title"] + " (" + shortcut + ")");
+      assert.equal(h.attrs["aria-keyshortcuts"], isMacPlatform ? "Meta+Shift+Enter" : "Control+Shift+Enter");
+      h.setHeldButtons([{}, {}]);
+      h.api.syncSteerAll();
+      assert.equal(h.lbl.textContent, table["js.steer_all.count"].replace("{0}", "2"));
+      assert.equal(h.kbd.textContent, shortcut, "count updates preserve hint");
+      assert.ok(tmplSrc.includes('<kbd class="d-convo-steer-all-kbd" aria-hidden="true">Ctrl+Shift+↵</kbd>'));
+      assert.match(convoCss, /d-convo-steer-all-kbd[^}]*--wb-muted-fg/);
+    });
+  }
 }
