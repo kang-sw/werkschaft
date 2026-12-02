@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,5 +164,39 @@ func TestGroupRecommendedTier(t *testing.T) {
 	}
 	if err := requirePlaybookSize("p", "design", "small"); err != nil {
 		t.Error(err)
+	}
+}
+
+// The inline spawn path resolves <group>:<size> through loadPlaybook.
+func TestInlinePlaybookLoadHonorsGroup(t *testing.T) {
+	load := func(tier string) func(string) (wsrsrc.LoadedPlaybook, error) {
+		return func(string) (wsrsrc.LoadedPlaybook, error) {
+			return wsrsrc.LoadedPlaybook{Meta: wsrsrc.PlaybookMeta{Role: "worker", Tier: tier, TierRole: "probe"}}, nil
+		}
+	}
+	for _, tc := range []struct {
+		group, size, metaTier, wantTier, wantErr string
+	}{
+		{"", "", "small", "probe:small", ""},
+		{"design", "", "small", "design:small", ""},
+		{"design", "large", "small", "design:large", ""},
+		{"design", "", "", "", "size is required"},
+		{"", "", "", "", "declares no tier"},
+	} {
+		var asked string
+		r := inlinePlaybookRender{group: tc.group, resolve: func(tier string) (string, error) {
+			asked = tier
+			return "codex", nil
+		}}
+		_, _, size, err := r.loadPlaybook("probe", "codex", tc.size, load(tc.metaTier))
+		if tc.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("%+v: err = %v", tc, err)
+			}
+			continue
+		}
+		if err != nil || asked != tc.wantTier || size == "" {
+			t.Errorf("%+v: asked %q size %q err %v", tc, asked, size, err)
+		}
 	}
 }

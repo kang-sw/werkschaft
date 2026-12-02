@@ -101,7 +101,7 @@ verdict line. The worker implements and verifies; you edit no source.
    deliverable is UI, visual, or interactive behavior (a mixed ticket counts
    when that behavior dominates), insert the `design` group:
    `ticket-worker:design:<size>` or `ticket-worker-elevated:design:<size>`.
-   Pure logic, backend, and data tickets keep the default `implement` group.
+   Pure logic, backend, and data tickets keep each playbook's default group.
    On a capability miss use the workflow manual's bundled launch fallback.
    <!-- ws:hosted-only:end -->
 
