@@ -88,8 +88,9 @@ func eligible(class SessionClass) error {
 
 // AdmitInbound persists prepared intent before calling Enqueue without locks.
 // The admission linearizes its binding/eligibility check at preparation. A
-// retry of a completed event never re-enqueues, even after mailbox history is
-// evicted. Prepared retries require Enqueue's durable witness reconciliation.
+// completed event retry does not re-enqueue while retained in inbound_dedupe
+// (7 days, capped at 10,000 completed entries), even after mailbox eviction.
+// Prepared retries require Enqueue's durable witness reconciliation.
 func (s *Store) AdmitInbound(ctx context.Context, r InboundRequest) (AdmitResult, error) {
 	if err := validateRequest(r); err != nil {
 		return AdmitResult{}, err

@@ -88,7 +88,7 @@ func TestSweepDeadlineSurvivesChurnAndPrunesIdleState(t *testing.T) {
 	}
 	s.allow("redeem/randomhost", 10, 10.0/60)
 	clock.Advance(61)
-	if err := store.SavePair("hostaaaa", Pair{PairingCode: "expired", ExpiresAt: clock.Now().Add(-time.Second)}); err != nil {
+	if err := store.SavePair("hostaaaa", Pair{PairingCode: "expired", ExpiresAt: clock.Now().Add(-pairTombstoneGrace - time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	s.Sweep()
@@ -200,8 +200,11 @@ func TestRelayHTTPErrorPaths(t *testing.T) {
 func TestPairOnlyMaintenancePreservesExpiredBeforeSweep(t *testing.T) {
 	clock := &fakeClock{at: time.Now()}
 	store := NewMemoryStore()
-	defer store.Close()
-	s := &Server{store: store, token: "host-secret", now: clock.Now, devices: map[deviceKey]*peer{}, buckets: map[string]*bucket{}, hosts: map[string]*peer{}, wake: make(chan struct{}, 1)}
+	s, err := NewServer(Config{Store: store, HostToken: "host-secret", Now: clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/hosts/hostaaaa/pair/create", nil)
 	req.Header.Set("Authorization", "Bearer host-secret")
@@ -227,6 +230,20 @@ func TestPairOnlyMaintenancePreservesExpiredBeforeSweep(t *testing.T) {
 		t.Fatal("pair-only maintenance stopped")
 	}
 	s.Sweep()
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/v1/hosts/hostaaaa/pair/redeem", strings.NewReader(`{"pairing_code":"`+pairs[0].PairingCode+`","client_blob":"blob"}`))
+	s.ServeHTTP(w, req)
+	if w.Code != 410 {
+		t.Fatalf("during grace %d", w.Code)
+	}
+	clock.Advance(pairTombstoneGrace.Seconds())
+	s.Sweep()
+	req = httptest.NewRequest("GET", "/v1/hosts/hostaaaa/pair/status?code="+pairs[0].PairingCode, nil)
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	if w.Code != 404 {
+		t.Fatalf("after grace %d", w.Code)
+	}
 	if _, ok, err := store.Pair("hostaaaa", pairs[0].PairingCode); err != nil || ok {
 		t.Fatalf("prune ok=%v err=%v", ok, err)
 	}

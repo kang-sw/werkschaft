@@ -18,6 +18,8 @@ import (
 	"golang.org/x/net/websocket"
 )
 
+const pairTombstoneGrace = 10 * time.Minute
+
 type Config struct {
 	HostToken string
 	Store     Store
@@ -89,8 +91,8 @@ func NewServer(c Config) (*Server, error) {
 	s := &Server{store: c.Store, token: c.HostToken, now: c.Now, maxBytes: c.MaxEnvelopeBytes,
 		hosts: map[string]*peer{}, devices: map[deviceKey]*peer{}, peers: map[*peer]bool{}, buckets: map[string]*bucket{},
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
-	// Recovered pairs expire within PairTTL; keep maintenance alive through it.
-	s.pairExpiry = s.now().Add(PairTTL)
+	// Recovered pairs expire within PairTTL; retain maintenance through tombstone cleanup.
+	s.pairExpiry = s.now().Add(PairTTL + pairTombstoneGrace)
 	go s.liveness()
 	return s, nil
 }
