@@ -15,7 +15,7 @@ import (
 // This host makes Stop's wait visible, so tests can prove the holder reader
 // stays available for the stop reply and that close shares the same flight.
 type reapTestHost struct {
-	*wsholder.Manager
+	TerminalHost
 	mu       sync.Mutex
 	info     *wsholder.Info
 	calls    int
@@ -51,7 +51,7 @@ func (h *reapTestHost) Stop(string) error {
 	h.info = nil
 	return nil
 }
-func (h *reapTestHost) Client(string) *wsholder.Client { return nil }
+
 func (h *reapTestHost) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()

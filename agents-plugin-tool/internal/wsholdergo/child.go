@@ -36,6 +36,7 @@ type child struct {
 	expires                                       time.Time
 	proc                                          Process
 	pid                                           int
+	pty                                           bool
 	epoch                                         uint64
 	attachment                                    *subscription
 	attachedAt, terminalAt                        uint64
@@ -57,12 +58,39 @@ type child struct {
 }
 
 func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
+	return normalizeSpecForKind(spec, holderCore)
+}
+func normalizeSpecForKind(spec SpawnSpec, kind holderType) (SpawnSpec, [32]byte, int, error) {
 	var zero [32]byte
-	if spec.Kind != "lead" && spec.Kind != "worker" && spec.Kind != "exec" {
-		return spec, zero, 0, bad("unsupported child kind")
-	}
-	if spec.Mode != "" && spec.Mode != "pipe" {
-		return spec, zero, 0, bad("Core supports pipe mode only")
+	if kind.isPTY() {
+		if spec.Kind != "terminal" && spec.Kind != "pi-login" {
+			return spec, zero, 0, bad("unsupported PTY child kind")
+		}
+		if spec.Mode != modePTY {
+			return spec, zero, 0, bad("PTY holder requires pty mode")
+		}
+		if spec.Rows == 0 {
+			spec.Rows = 24
+		}
+		if spec.Cols == 0 {
+			spec.Cols = 80
+		}
+		if err := validateSize(spec.Rows, spec.Cols); err != nil {
+			return spec, zero, 0, err
+		}
+		if spec.HTTP2Capture != nil || spec.RingSkip != "" || spec.RingPulse != "" || spec.Coalesce {
+			return spec, zero, 0, bad("pipe output filters are unsupported for PTY")
+		}
+	} else {
+		if spec.Rows != 0 || spec.Cols != 0 {
+			return spec, zero, 0, bad("Core does not support terminal dimensions")
+		}
+		if spec.Kind != "lead" && spec.Kind != "worker" && spec.Kind != "exec" {
+			return spec, zero, 0, bad("unsupported child kind")
+		}
+		if spec.Mode != "" && spec.Mode != "pipe" {
+			return spec, zero, 0, bad("Core supports pipe mode only")
+		}
 	}
 	if spec.Coalesce && spec.Kind != "exec" {
 		return spec, zero, 0, bad("coalesce requires exec kind")
@@ -85,7 +113,9 @@ func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
 		}
 		spec.HTTP2Capture = &cfg
 	}
-	spec.Mode = "pipe"
+	if kind == holderCore {
+		spec.Mode = "pipe"
+	}
 	if spec.Env == nil {
 		return spec, zero, 0, bad("explicit complete env is required")
 	}
@@ -162,7 +192,7 @@ func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
 // compare a normalized digest and join the same launch; they never take over an
 // existing attachment or retain another copy of its environment.
 func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (Status, error) {
-	spec, digest, launchBytes, err := normalizeSpec(raw)
+	spec, digest, launchBytes, err := normalizeSpecForKind(raw, holderKind(s.endpoint.Kind))
 	if err != nil {
 		return Status{}, err
 	}
@@ -216,6 +246,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	}
 	c.state = "pending"
 	c.kind = spec.Kind
+	c.pty = spec.Mode == modePTY
 	c.session = spec.Session
 	c.digest = digest
 	c.metadata = metadata
@@ -301,6 +332,9 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 		exit.Reason = "tree_cleanup_failed"
 	}
 	p.Stdin().Close()
+	if finisher, ok := p.(ProcessOutputFinisher); ok {
+		finisher.FinishOutput()
+	}
 	cutoff := make(chan struct{})
 	timer := s.opts.Clock.AfterFunc(2*time.Second, func() { close(cutoff) })
 	select {
@@ -424,7 +458,9 @@ func (s *Service) inputLoop(c *child) {
 			closed := c.inputClosed
 			s.mu.Unlock()
 			if closed {
-				c.proc.Stdin().Close()
+				if !c.pty {
+					c.proc.Stdin().Close()
+				}
 				return
 			}
 			<-c.inputWake
@@ -435,6 +471,9 @@ func (s *Service) inputLoop(c *child) {
 		c.input = c.input[1:]
 		s.mu.Unlock()
 		err := writeFull(c.proc.Stdin(), chunk.data)
+		if err == nil && chunk.eof && c.pty {
+			err = writeFull(c.proc.Stdin(), terminalEOF())
+		}
 		s.mu.Lock()
 		// Cleanup may already have released the whole queue, including in-flight
 		// bytes. Subtract only the still-accounted portion.
@@ -447,7 +486,9 @@ func (s *Service) inputLoop(c *child) {
 		}
 		s.mu.Unlock()
 		if err != nil || chunk.eof {
-			c.proc.Stdin().Close()
+			if !c.pty {
+				c.proc.Stdin().Close()
+			}
 			return
 		}
 	}
@@ -472,6 +513,10 @@ func (s *Service) stdin(conn *serverConn, id string, epoch uint64, data []byte, 
 	if err != nil {
 		return 0, err
 	}
+	return s.queueInputLocked(c, data, eof)
+}
+
+func (s *Service) queueInputLocked(c *child, data []byte, eof bool) (int, error) {
 	if c.inputClosed {
 		if eof && len(data) == 0 {
 			return 0, nil
@@ -493,7 +538,8 @@ func (s *Service) stdin(conn *serverConn, id string, epoch uint64, data []byte, 
 	return len(data), nil
 }
 func (s *Service) signal(conn *serverConn, id string, epoch uint64, signal string) error {
-	if err := validateSignal(signal); err != nil {
+	data, err := signalInput(holderKind(s.endpoint.Kind).isPTY(), signal)
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -504,13 +550,20 @@ func (s *Service) signal(conn *serverConn, id string, epoch uint64, signal strin
 	}
 	p := c.proc
 	state := c.state
-	s.mu.Unlock()
 	if state == "exited" {
+		s.mu.Unlock()
 		return nil
 	}
 	if p == nil {
+		s.mu.Unlock()
 		return refusal("pending", "child has not started")
 	}
+	if len(data) != 0 {
+		_, err = s.queueInputLocked(c, data, false)
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
 	return p.SignalTree(signal)
 }
 func (s *Service) stop(conn *serverConn, id string, epoch uint64) error {

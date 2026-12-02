@@ -28,7 +28,7 @@ func TestColdInitStagingBrowser(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	SetDevAssets(nil)
-	f := startPageFixture(t, withHolders(wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})), func(o *DaemonOptions) {
+	f := startPageFixture(t, withHolders(newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)), func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"

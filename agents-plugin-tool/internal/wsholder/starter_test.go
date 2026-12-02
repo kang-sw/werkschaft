@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 
 func runStarter(dir, python string) {
 	m := New(Options{Dir: dir, Python: python, holderArgs: []string{"--idle-exit-seconds", "60", "--stop-grace-seconds", "1"}})
-	id, err := m.Launch(nil)
+	id, err := m.historicalLaunch(nil)
 	if err == nil {
 		_, err = m.Client(id).Spawn(SpawnSpec{Argv: []string{python, "-c", tickChild}, Mode: "pipe"})
 	}

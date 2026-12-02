@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -68,7 +69,7 @@ type hostedExecFixture struct {
 	root     string
 	key      string
 	hosted   *execjob.Hosted
-	manager  *wsholder.Manager
+	manager  *wsholdertest.Host
 	sessions *execTestSessions
 }
 
@@ -94,13 +95,13 @@ func newHostedExecFixture(t *testing.T, window time.Duration) *hostedExecFixture
 	initGit(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	state := t.TempDir()
-	m := wsholder.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python})
+	m := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python})
 	store, err := execjob.OpenHostedStore(filepath.Join(state, "exec-jobs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sessions := &execTestSessions{seen: map[string]bool{}}
-	hosted, err := execjob.NewHosted(execjob.HostedOptions{Holders: execjob.HolderManager{Manager: m}, Store: store, Sessions: sessions, ExitDir: filepath.Join(state, "exec-exits"), Window: window})
+	hosted, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: sessions, ExitDir: filepath.Join(state, "exec-exits"), Window: window})
 	if err != nil {
 		t.Fatal(err)
 	}

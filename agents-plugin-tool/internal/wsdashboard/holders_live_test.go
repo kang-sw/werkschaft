@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 )
 
 // holderOutput is a wsholder.Sink that keeps each holder's output bytes.
@@ -78,7 +79,7 @@ func TestDaemonRestartReattachesToARunningHolder(t *testing.T) {
 	holdersDir := filepath.Join(t.TempDir(), wsholder.DirName)
 	// Whatever the test leaves running is stopped by a last manager.
 	t.Cleanup(func() {
-		last := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+		last := wsholdertest.New(wsholder.Options{Dir: holdersDir, Python: python})
 		defer last.Close()
 		last.Scan()
 		for _, h := range last.List().Holders {
@@ -87,7 +88,7 @@ func TestDaemonRestartReattachesToARunningHolder(t *testing.T) {
 	})
 	const ticker = "import time\nfor n in range(1, 1200):\n    print('tick %d' % n, flush=True)\n    time.sleep(0.05)\n"
 
-	first := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	first := wsholdertest.New(wsholder.Options{Dir: holdersDir, Python: python})
 	f1 := startPageFixture(t, withHolders(first))
 	id, err := first.Launch(json.RawMessage(`{"label":"restart check"}`))
 	if err != nil {
@@ -111,7 +112,7 @@ func TestDaemonRestartReattachesToARunningHolder(t *testing.T) {
 	waitFor(t, "the closed daemon to clear the holder's attach", func() bool { return first.Client(id) == nil })
 
 	sink := &holderOutput{}
-	second := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python, Sink: sink})
+	second := wsholdertest.New(wsholder.Options{Dir: holdersDir, Python: python, Sink: sink})
 	f2 := startPageFixture(t, withHolders(second))
 	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + strconv.Itoa(f2.d.Endpoint().Port), localCookie: true}
 	var listed wsholder.Info

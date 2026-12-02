@@ -24,8 +24,7 @@ type Options struct {
 	// Dir is the holders directory (DirName under the dashboard state
 	// directory); it is created when absent.
 	Dir string
-	// Python is the interpreter that runs a holder (PythonEnv's value);
-	// empty means python3 on PATH.
+	// Python is unused and retained for source compatibility.
 	Python string
 	// Log receives diagnostics; nil discards them.
 	Log io.Writer
@@ -46,11 +45,9 @@ type Options struct {
 	// that predates the channel ignores the offer and attaches as before.
 	AuditChannel bool
 
-	// holderArgs are extra holder arguments, so a test shortens its
-	// periods. startTimeout bounds the wait for a started holder's
-	// descriptor; zero means defaultStartTimeout. The rest replace OS
-	// calls: lookPath (exec.LookPath), start (startDetached), breakaway
-	// (breakawayApplies), procStart (processStartTime), procTicks
+	// Historical launch fixtures alone read holderArgs, startTimeout,
+	// lookPath, start and breakaway; production admission never reads them.
+	// Drain hooks replace procStart (processStartTime), procTicks
 	// (processStartTicks), alive (processAlive), and kill (killHolder).
 	holderArgs   []string
 	startTimeout time.Duration
@@ -64,7 +61,6 @@ type Options struct {
 }
 
 const (
-	defaultStartTimeout = 20 * time.Second
 	// startTimeTolerance is how far a holder's recorded start may sit from
 	// the OS creation time of its PID for a guarded kill to proceed.
 	startTimeTolerance = 2 * time.Second
@@ -164,7 +160,7 @@ type entry struct {
 	exitDelivered bool
 }
 
-// Manager finds, starts, attaches to, and stops session holders for one
+// Manager discovers, attaches to, and stops retained session holders for one
 // holders directory. The daemon never ends a live holder on its own: only
 // Stop does.
 type Manager struct {
@@ -187,29 +183,17 @@ type Manager struct {
 	stopping bool
 	stop     chan struct{}
 	stopOnce sync.Once
+	runWake  chan struct{}
 }
 
 // New returns a manager for opts.Dir. It touches nothing until Scan, Run,
-// or Launch.
+// or explicit discovery.
 func New(opts Options) *Manager {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
 	if opts.RescanInterval <= 0 {
 		opts.RescanInterval = DefaultRescanInterval
-	}
-	if opts.startTimeout <= 0 {
-		opts.startTimeout = defaultStartTimeout
-	}
-	if opts.lookPath == nil {
-		opts.lookPath = exec.LookPath
-	}
-	if opts.start == nil {
-		opts.start = startDetached
-	}
-	if opts.breakaway == nil {
-		applies := breakawayApplies
-		opts.breakaway = &applies
 	}
 	if opts.procStart == nil {
 		opts.procStart = processStartTime
@@ -223,7 +207,7 @@ func New(opts Options) *Manager {
 	if opts.kill == nil {
 		opts.kill = killHolder
 	}
-	m := &Manager{opts: opts, entries: map[string]*entry{}, stop: make(chan struct{})}
+	m := &Manager{opts: opts, entries: map[string]*entry{}, stop: make(chan struct{}), runWake: make(chan struct{}, 1)}
 	if opts.Sink != nil {
 		m.sinks = []Sink{opts.Sink}
 	}
@@ -246,20 +230,54 @@ func (m *Manager) logf(format string, args ...any) {
 	fmt.Fprintf(m.opts.Log, "holders: "+format+"\n", args...)
 }
 
-// Run scans at once, removes the staged scripts no live holder runs, and
-// then rescans every RescanInterval until Close.
-func (m *Manager) Run() {
+// Run scans and prunes once at startup, then rescans while legacy holders
+// remain or the census is incomplete. Empty state parks without a timer or
+// filesystem work. An explicit Scan wakes it after later discovery.
+func (m *Manager) Run() { m.run(nil) }
+
+// onWait is a test barrier after the next wait's state is settled.
+func (m *Manager) run(onWait func(bool)) {
 	m.Scan()
 	m.PruneScripts()
-	ticker := time.NewTicker(m.opts.RescanInterval)
-	defer ticker.Stop()
+	select {
+	case <-m.runWake:
+	default:
+	}
 	for {
+		m.mu.Lock()
+		active := len(m.entries) != 0 || m.incomplete
+		m.mu.Unlock()
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if active {
+			timer = time.NewTimer(m.opts.RescanInterval)
+			tick = timer.C
+		}
+		if onWait != nil {
+			onWait(active)
+		}
 		select {
 		case <-m.stop:
+			if timer != nil {
+				timer.Stop()
+			}
 			return
-		case <-ticker.C:
-			m.Scan()
+		case <-m.runWake:
+			if timer != nil {
+				timer.Stop()
+			}
+		case <-tick:
+			m.opMu.Lock()
+			m.scan()
+			m.opMu.Unlock()
 		}
+	}
+}
+
+func (m *Manager) wakeRun() {
+	select {
+	case m.runWake <- struct{}{}:
+	default:
 	}
 }
 

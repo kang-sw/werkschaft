@@ -18,7 +18,7 @@ import (
 // mounts it, and into no other page, so a LAN viewer's page carries no
 // terminal code at all.
 func TestTerminalCardScriptRidesOnlyAPageThatOffersTerminals(t *testing.T) {
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, lanMode, withHolders(manager))
 	port := strconv.Itoa(f.d.Endpoint().Port)
 	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + port, localCookie: true}

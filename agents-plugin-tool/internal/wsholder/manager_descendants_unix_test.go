@@ -44,7 +44,7 @@ func TestDescendantsOfAHeldChildSurviveAManagerReplace(t *testing.T) {
 	dir := testHoldersDir(t)
 	first := newCollector()
 	m1 := testManager(t, dir, first)
-	id, err := m1.Launch(json.RawMessage(`{"kind":"test","label":"grandchildren"}`))
+	id, err := m1.historicalLaunch(json.RawMessage(`{"kind":"test","label":"grandchildren"}`))
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}

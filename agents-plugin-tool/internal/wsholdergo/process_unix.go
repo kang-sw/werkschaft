@@ -29,6 +29,9 @@ func (nativeStarter) Start(ctx context.Context, spec SpawnSpec) (Process, error)
 	if err := prepareReaping(); err != nil {
 		return nil, err
 	}
+	if spec.Mode == modePTY {
+		return startPTY(ctx, spec)
+	}
 	exe, err := executableFor(spec)
 	if err != nil {
 		return nil, err
@@ -120,7 +123,9 @@ func (p *unixProcess) Close() error {
 	}
 	p.in.Close()
 	p.out.Close()
-	p.errout.Close()
+	if p.errout != nil {
+		p.errout.Close()
+	}
 	// Reaping can block until the group is empty. Do not hold the handle
 	// fence while waiting: a concurrent Stop must still be able to kill it.
 	if err := reapGroup(p.PID()); err != nil {
@@ -131,7 +136,13 @@ func (p *unixProcess) Close() error {
 	p.mu.Unlock()
 	return nil
 }
-func platformSignal(string) error                    { return nil }
+func platformSignal(string) error { return nil }
+
+func terminalEOF() []byte { return []byte{4} }
+
+func signalInput(pty bool, name string) ([]byte, error) {
+	return nil, validateSignal(name)
+}
 func (p *unixProcess) CleanupReady() <-chan struct{} { return retryCleanupEvent() }
 func unixSignal(name string) syscall.Signal {
 	switch name {

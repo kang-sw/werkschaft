@@ -36,7 +36,20 @@ func (o Observer) emit(category, operation string) {
 // an on-disk replacement so Ensure can report the replacement without killing it.
 type ExecutableIdentity struct{ Path, Hash string }
 
-func (e ExecutableIdentity) Generation() string { return "core-v1-" + e.Hash }
+func (e ExecutableIdentity) Generation(kind ...string) string {
+	// Retain the exported no-argument Core call shape for existing clients.
+	if len(kind) > 1 {
+		panic("Generation accepts at most one holder kind")
+	}
+	k := holderCore
+	if len(kind) == 1 {
+		k = holderKind(kind[0])
+	}
+	return e.generation(k)
+}
+func (e ExecutableIdentity) generation(kind holderType) string {
+	return string(kind) + "-v1-" + e.Hash
+}
 func HashExecutable(path string, observe Observer) (ExecutableIdentity, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -102,7 +115,7 @@ func (r Record) Generation() string {
 	return fmt.Sprintf("%s-v%d-%s", r.Kind, r.ProtocolVersion, r.BinaryHash)
 }
 func (r Record) Validate(filename string) error {
-	if r.Schema != 1 || r.Kind != "core" || r.ProtocolVersion != ProtocolVersion {
+	if r.Schema != 1 || !validKind(r.Kind) || r.ProtocolVersion != ProtocolVersion {
 		return refusal("unsupported_record", "unsupported holder record schema, kind or protocol")
 	}
 	if !validHex(r.ID, 32) || !validHex(r.Token, 64) || !validHex(r.BinaryHash, 64) || r.PID <= 0 || int64(r.PID) > int64(1<<32-1) || r.Port < 1 || r.Port > 65535 {
@@ -126,15 +139,16 @@ func (r Record) Endpoint() (Endpoint, error) {
 	}
 	return Endpoint{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(r.Port)), ID: r.ID, Kind: r.Kind, ProtocolVersion: r.ProtocolVersion, BinaryHash: r.BinaryHash, Token: r.Token}, nil
 }
-func Attach(ctx context.Context, r Record) (*Client, error) {
+func Attach(ctx context.Context, r Record, opts ...ClientOptions) (*Client, error) {
 	e, err := r.Endpoint()
 	if err != nil {
 		return nil, err
 	}
-	return Dial(ctx, e)
+	return Dial(ctx, e, opts...)
 }
 
 type DiscoveryOptions struct {
+	Kind     string
 	CacheDir string
 	Observe  Observer
 }
@@ -148,7 +162,11 @@ type Discovered struct {
 	Err                      error
 }
 
-func discoveryDir(root string) (string, error) {
+func discoveryDir(root string) (string, error) { return discoveryDirForKind(root, holderCore) }
+func discoveryDirForKind(root string, k holderType) (string, error) {
+	if !validKind(string(k)) {
+		return "", bad("unsupported holder kind")
+	}
 	if root == "" {
 		var err error
 		root, err = wsstate.CacheRoot(wsstate.Options{})
@@ -160,7 +178,11 @@ func discoveryDir(root string) (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", bad("cache directory must be absolute")
 	}
-	return filepath.Join(filepath.Clean(root), "holders-go"), nil
+	dir := filepath.Join(filepath.Clean(root), "holders-go")
+	if k.isPTY() {
+		dir = filepath.Join(dir, "pty")
+	}
+	return dir, nil
 }
 func initializeDir(dir string, observe Observer) (string, error) {
 	observe.emit("state", "mkdir")
@@ -199,7 +221,7 @@ func readRecord(path string, observe Observer) (Record, error) {
 // authentication, unknown formats and uncertain OS identities are preserved.
 // Manager retains this result in memory; recovery is explicit, not a heartbeat.
 func Discover(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
-	dir, err := discoveryDir(o.CacheDir)
+	dir, err := discoveryDirForKind(o.CacheDir, holderKind(o.Kind))
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +242,9 @@ func Discover(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
 			continue
 		}
 		r, err := readRecord(filepath.Join(dir, f.Name()), o.Observe)
+		if err == nil && holderKind(r.Kind) != holderKind(o.Kind) {
+			err = refusal("unsupported_record", "holder record is outside its kind namespace")
+		}
 		e := Discovered{Name: f.Name(), Record: r, Supported: err == nil, Err: err}
 		if err == nil {
 			c, dialErr := Attach(ctx, r)

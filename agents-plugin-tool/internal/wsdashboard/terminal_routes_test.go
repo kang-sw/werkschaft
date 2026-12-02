@@ -57,7 +57,7 @@ var terminalRoutes = []struct{ method, path, body string }{
 // this machine that names another origin gets 403, the WebSocket handshake
 // included.
 func TestTerminalRoutesAnswerOnlyTheDaemonsOwnLocalPage(t *testing.T) {
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, lanMode, withHolders(manager))
 	token := readLANToken(t, f.dir)
 	port := strconv.Itoa(f.d.Endpoint().Port)
@@ -149,7 +149,7 @@ func TestTerminalsAreOfferedToALocalViewerOnly(t *testing.T) {
 			t.Errorf("%s is not the emulator's MIT license: %v", file, err)
 		}
 	}
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, lanMode, withHolders(manager))
 	port := strconv.Itoa(f.d.Endpoint().Port)
 	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + port, localCookie: true}
@@ -195,7 +195,7 @@ func TestTerminalSymbolsFont(t *testing.T) {
 	if raw, err := termSymbolsLicense.ReadFile("assets/nerdfont/LICENSE"); err != nil || !strings.Contains(string(raw), "Ryan L McIntyre") || !strings.Contains(string(raw), "Permission is hereby granted, free of charge") {
 		t.Errorf("assets/nerdfont/LICENSE is not the Nerd Fonts MIT license: %v", err)
 	}
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, lanMode, withHolders(manager))
 	port := strconv.Itoa(f.d.Endpoint().Port)
 	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + port, localCookie: true}
@@ -370,7 +370,7 @@ func TestTerminalFolder(t *testing.T) {
 // holdersDir. The test is skipped where no holder can run one.
 type termFixture struct {
 	*pageFixture
-	manager *wsholder.Manager
+	manager TerminalHost
 }
 
 func termTestShell() terminalShell {
@@ -402,7 +402,7 @@ func termHoldersDir(t *testing.T) (dir, python string) {
 
 func startTermFixture(t *testing.T, holdersDir, python string, ringBytes int) *termFixture {
 	t.Helper()
-	manager := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python, RingBytes: ringBytes})
+	manager := newTermGoHub(t, holdersDir, ringBytes)
 	f := startPageFixture(t, withHolders(manager), func(o *DaemonOptions) { o.terminalShell = termTestShell })
 	return &termFixture{pageFixture: f, manager: manager}
 }
@@ -748,13 +748,13 @@ func TestTerminalLateJoinerReplaysFromItsOwnSequence(t *testing.T) {
 // with the sequence after its last is told which records left the holder's
 // ring meanwhile and then takes the rest in order, and a page that asks for
 // everything starts at the ring's first record without being told of a gap.
-func TestTerminalSurvivesADaemonRestartAndReportsAGap(t *testing.T) {
+func TestTerminalFrozenLegacySurvivesADaemonRestartAndReportsAGap(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
 	holdersDir, python := termHoldersDir(t)
-	f1 := startTermFixture(t, holdersDir, python, 2048)
+	f1 := startFrozenLegacyTermFixture(t, holdersDir, python, 2048)
 	info := f1.create(t, `{}`)
 	a := f1.open(t, info.ID, 0)
 	a.typeLine(t, "echo one-$((1+0))")
@@ -767,7 +767,7 @@ func TestTerminalSurvivesADaemonRestartAndReportsAGap(t *testing.T) {
 	a.conn.Close()
 	f1.d.Close()
 
-	f2 := startTermFixture(t, holdersDir, python, 2048)
+	f2 := startFrozenLegacyTermFixture(t, holdersDir, python, 2048)
 	var listed TerminalInfo
 	termWait(t, "the second daemon to list the terminal", func() bool {
 		list := f2.list(t, "livesession")

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -41,9 +42,9 @@ func TestCodexInstalledAcceptance(t *testing.T) {
 	environ = func() []string {
 		return append(os.Environ(), "WS_CACHE_HOME="+h.opts.Config.CacheHome, "WS_CONFIG_HOME="+h.opts.Config.ConfigHome)
 	}
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(h.dir, "holders"), Log: h.log})
+	manager := wsholdertest.New(wsholder.Options{Dir: filepath.Join(h.dir, "holders"), Log: h.log})
 	t.Cleanup(manager.Close)
-	capture := &codexLiveCapture{ManagerHost: ManagerHost{Manager: manager}}
+	capture := &codexLiveCapture{Host: manager}
 	manager.AddSink(capture)
 	h.opts.Holders = capture
 	h.opts.Backends[BackendCodex] = BackendRegistration{
@@ -225,7 +226,7 @@ func TestCodexInstalledAcceptance(t *testing.T) {
 
 // codexLiveCapture observes the real holder wire, not environment/credentials.
 type codexLiveCapture struct {
-	ManagerHost
+	*wsholdertest.Host
 	mu    sync.Mutex
 	lines []string
 }
@@ -238,7 +239,7 @@ func (c *codexLiveCapture) Input(id string, data []byte, eof bool) error {
 		}
 	}
 	c.mu.Unlock()
-	return c.ManagerHost.Input(id, data, eof)
+	return c.Host.Input(id, data, eof)
 }
 
 func (c *codexLiveCapture) HolderEvent(_ string, event wsholder.Event) {

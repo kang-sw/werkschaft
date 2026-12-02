@@ -17,6 +17,10 @@ func (h *Hub) Scan() {
 }
 
 func (h *Hub) scanCore() {
+	h.scanCoreWithBudget(30 * time.Second)
+}
+
+func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
 	h.mu.Lock()
@@ -25,15 +29,32 @@ func (h *Hub) scanCore() {
 	if closed {
 		return
 	}
-	ctx, cancel := callContext()
+	ctx, cancel := h.scanContext(budget)
 	defer cancel()
-	records, err := h.opts.Core.Discover(ctx)
+	h.mu.Lock()
+	h.incomplete = false
+	h.mu.Unlock()
+	h.scanManager(ctx, h.opts.Core, "core")
+	h.scanManager(ctx, h.opts.PTY, "pty")
+}
+
+func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind string) {
+	if manager == nil {
+		return
+	}
+	records, err := manager.Discover(ctx)
 	completeDiscovery := err == nil
 	h.mu.Lock()
-	h.incomplete = err != nil
+	h.incomplete = h.incomplete || err != nil
 	h.mu.Unlock()
 	seen := map[string]bool{}
 	for _, d := range records {
+		if ctx.Err() != nil {
+			h.mu.Lock()
+			h.incomplete = true
+			h.mu.Unlock()
+			return
+		}
 		id := d.Record.ID
 		if id == "" {
 			id = d.Name
@@ -47,7 +68,11 @@ func (h *Hub) scanCore() {
 			}
 			g := h.generations[id]
 			if g == nil {
-				g = &generation{record: d.Record}
+				record := d.Record
+				if record.Kind == "" {
+					record.Kind = kind
+				}
+				g = &generation{record: record}
 				h.generations[id] = g
 			}
 			g.err = d.Err
@@ -79,6 +104,9 @@ func (h *Hub) scanCore() {
 	if completeDiscovery {
 		h.mu.Lock()
 		for id, g := range h.generations {
+			if g.record.Kind != kind {
+				continue
+			}
 			if !seen[id] && (g.client == nil || g.client.Err() != nil) {
 				delete(h.generations, id)
 				for _, e := range h.entries {
@@ -127,15 +155,19 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 				h.mu.Lock()
 				e = h.newEntryLocked(g, st)
 			}
-			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0
+			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
+			reattach := e.needsReattach
 			e.updateStatusLocked(st)
 			st = e.status
 			from := e.seq + 1
+			if e.replay != nil && e.replay.reset {
+				from = e.replay.from
+			}
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
 			// it may have queued records still draining through the existing sink.
 			if !st.Acked && !owned {
-				if err := h.attach(ctx, e, c, from, false); err != nil {
+				if err := h.attach(ctx, e, c, from, reattach); err != nil {
 					h.mu.Lock()
 					g.err, h.incomplete = err, true
 					h.mu.Unlock()
@@ -143,7 +175,7 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 				}
 			}
 			h.mu.Lock()
-			retry := e.exitSeen && !st.Acked
+			retry := e.generation.record.Kind != "pty" && e.exitSeen && !st.Acked
 			h.mu.Unlock()
 			if retry {
 				_ = h.persistExit(e)
@@ -164,14 +196,18 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64, reattach bool) error {
 	e.transportMu.Lock()
 	defer e.transportMu.Unlock()
+	h.mu.Lock()
 	if !reattach {
-		h.mu.Lock()
-		owned := e.attachedClient == c && e.status.AttachmentEpoch != 0
-		h.mu.Unlock()
+		owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
 		if owned {
+			h.mu.Unlock()
 			return nil
 		}
 	}
+	if e.replay != nil && e.replay.reset {
+		from = e.replay.from
+	}
+	h.mu.Unlock()
 	f, err := c.Attach(ctx, e.raw, from)
 	if err != nil {
 		return err
@@ -180,6 +216,18 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.updateStatusLocked(f.Status)
 	e.attachedClient = c
 	e.attachedNext = f.NextSeq
+	e.needsReattach = false
+	if e.replay != nil {
+		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+			e.replay.epoch = 0
+			e.replay.fence = 0
+			e.replay.order = 0
+		} else {
+			e.replay.epoch = f.AttachmentEpoch
+			e.replay.fence = f.NextSeq
+			e.replay.order = f.ReplyOrder
+		}
+	}
 	// overflowClient/overflowEpoch stay: frames of the overflowed epoch may
 	// still be in flight on c, and the new, higher epoch passes the filter.
 	h.mu.Unlock()
@@ -203,15 +251,24 @@ func (e *entry) enqueueLocked(d delivery) bool {
 		return false
 	}
 }
+// dispatchEvent runs synchronously on c's reader goroutine via SetEventHandler.
+// It must stay strictly non-blocking and must never call sinks, acquire
+// transportMu, or perform RPCs.
+func (h *Hub) dispatchEvent(g *generation, c *core.Client, ev core.Event) {
+	h.mu.Lock()
+	e := h.entries[h.rawIDs[ev.ChildID]]
+	if e != nil && g.client == c {
+		e.enqueueLocked(delivery{event: ev, client: c})
+	}
+	h.mu.Unlock()
+}
+
 func (h *Hub) demux(g *generation, c *core.Client) {
 	defer h.wg.Done()
+	// With SetEventHandler installed, c.Events() stays empty until c's reader
+	// finishes and closes it; draining any residual event preserves FIFO order.
 	for ev := range c.Events() {
-		h.mu.Lock()
-		e := h.entries[h.rawIDs[ev.ChildID]]
-		if e != nil && g.client == c {
-			e.enqueueLocked(delivery{ev, c})
-		}
-		h.mu.Unlock()
+		h.dispatchEvent(g, c, ev)
 	}
 	h.mu.Lock()
 	if h.closed || g.client != c {
@@ -219,9 +276,11 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 		return
 	}
 	g.err = c.Err()
-	// Mark old epochs unavailable, so the next census reattaches every child.
+	// Mark every child on this generation for reattach; status refreshes cannot
+	// clear needsReattach until a fresh Attach succeeds.
 	for _, e := range h.entries {
 		if e.generation == g {
+			e.needsReattach = true
 			e.status.AttachmentEpoch = 0
 		}
 	}
@@ -302,18 +361,27 @@ func (h *Hub) resync(e *entry) {
 	}
 	e.resyncPending = false
 	from := e.seq + 1
+	if e.replay != nil && e.replay.reset {
+		from = e.replay.from
+	}
 	h.mu.Unlock()
 	ctx, cancel := callContext()
-	err := h.attach(ctx, e, c, from, true)
+	attachFn := h.attachForResync
+	var err error
+	if attachFn != nil {
+		err = attachFn(ctx, e, c, from)
+	} else {
+		err = h.attach(ctx, e, c, from, true)
+	}
 	cancel()
 	if err == nil {
 		return
 	}
 	h.mu.Lock()
 	if e.generation.client == c && c.Err() == nil {
-		// The next census attaches this child again (it is no longer owned);
-		// until then a listing cannot vouch for its stream.
-		e.status.AttachmentEpoch = 0
+		// Mark needsReattach so neither Status refreshes nor census's
+		// updateStatusLocked can hide the failed resync behind the old epoch.
+		e.needsReattach = true
 		h.incomplete = true
 	}
 	h.mu.Unlock()
@@ -328,15 +396,30 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		return
 	}
 	ev := d.event
-	if ev.Seq != 0 && ev.Seq <= e.seq {
-		if e.replayPending == 0 || ev.AttachmentEpoch != e.replayEpoch {
+	if e.generation.record.Kind == "pty" {
+		if ev.AttachmentEpoch != e.status.AttachmentEpoch {
 			h.mu.Unlock()
 			return
 		}
-		// The first record at or before the cursor after a Replay request
-		// starts that replay: deliver it and the records after it.
-		e.replayPending--
-		e.seq = ev.Seq - 1
+		if r := e.replay; r != nil && r.epoch == ev.AttachmentEpoch && r.reset {
+			e.seq = 0
+			if r.from > 0 {
+				e.seq = r.from - 1
+			}
+			r.reset = false
+		}
+	}
+	if ev.Seq != 0 && ev.Seq <= e.seq {
+		if r := e.replay; r != nil && r.epoch != 0 && r.epoch == ev.AttachmentEpoch && ev.StreamOrder >= r.order {
+			// Core replay rewind: allow rewinding e.seq on events decoded
+			// after the active replay's RPC reply (including coalesced
+			// replays) until the matching replay_done fence arrives.
+			r.reset = false
+			e.seq = ev.Seq - 1
+		} else {
+			h.mu.Unlock()
+			return
+		}
 	}
 	sinks := append([]wsholder.Sink(nil), h.sinks...)
 	audit := e.status.Audit
@@ -381,8 +464,22 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 			close(e.exitDelivered)
 		}
 	}
+	if ev.Op == "replay_done" && e.replay != nil {
+		if e.generation.record.Kind == "pty" {
+			if e.replay.epoch == ev.AttachmentEpoch {
+				close(e.replay.done)
+				e.replay = nil
+			}
+		} else if e.replay.epoch != 0 && e.replay.epoch == ev.AttachmentEpoch && ev.StreamOrder >= e.replay.order && ev.ToSeq >= e.replay.fence {
+			// Clear at the matching replay_done fence decoded after this
+			// replay's RPC reply, even for empty/forward or coalesced replays,
+			// while ignoring earlier queued replay_done frames with the same
+			// (epoch, fence).
+			e.replay = nil
+		}
+	}
 	h.mu.Unlock()
-	if ev.Op == "exit" {
+	if ev.Op == "exit" && e.generation.record.Kind != "pty" {
 		_ = h.persistExit(e)
 	}
 }
@@ -430,7 +527,7 @@ func (h *Hub) persistExit(e *entry) error {
 		durable.Reason = exit.Signal
 	}
 	var err error
-	if h.opts.OnExit != nil {
+	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
 	}
 	if err == nil {

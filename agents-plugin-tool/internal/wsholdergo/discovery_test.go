@@ -48,7 +48,7 @@ func TestFrozenDiscoveryRecordV1(t *testing.T) {
 	for _, mutation := range []func(*Record){
 		func(r *Record) { r.Schema = 2 }, func(r *Record) { r.ID = "short" }, func(r *Record) { r.Token = strings.ToUpper(r.Token) },
 		func(r *Record) { r.BinaryHash = "../record" }, func(r *Record) { r.PID = 0 }, func(r *Record) { r.Port = 65536 },
-		func(r *Record) { r.Kind = "pty" }, func(r *Record) { r.ProtocolVersion = 2 }, func(r *Record) { r.StartedAt = "2026-12-02T00:00:00+00:00" },
+		func(r *Record) { r.Kind = "future" }, func(r *Record) { r.ProtocolVersion = 2 }, func(r *Record) { r.StartedAt = "2026-12-02T00:00:00+00:00" },
 	} {
 		changed := r
 		mutation(&changed)

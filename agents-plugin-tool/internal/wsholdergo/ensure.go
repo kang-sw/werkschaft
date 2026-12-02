@@ -17,7 +17,10 @@ func (e *ErrBinaryReplaced) Error() string {
 	return fmt.Sprintf("holder binary replaced: expected %s, observed %s", e.ExpectedGeneration, e.ObservedGeneration)
 }
 func binaryReplacementError(expected, observed string) *ErrBinaryReplaced {
-	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).Generation(), ObservedGeneration: (ExecutableIdentity{Hash: observed}).Generation()}
+	return binaryReplacementErrorForKind(expected, observed, holderCore)
+}
+func binaryReplacementErrorForKind(expected, observed string, kind holderType) *ErrBinaryReplaced {
+	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).generation(kind), ObservedGeneration: (ExecutableIdentity{Hash: observed}).generation(kind)}
 }
 
 type ErrHolderDraining struct {
@@ -30,6 +33,7 @@ func (e *ErrHolderDraining) Error() string {
 }
 
 type EnsureOptions struct {
+	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
 	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
@@ -58,10 +62,20 @@ func validateStartup(idle, unconsumed, timeout time.Duration, e ExecutableIdenti
 // EnsureCoreHolder authenticates before returning. It never automatically
 // replays child operations and never kills an authenticated existing service.
 func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
+	o.Kind = "core"
+	return EnsureHolder(ctx, o)
+}
+
+// EnsureHolder authenticates and owns exactly one kind and generation.
+func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
+	o.Kind = string(holderKind(o.Kind))
+	if !validKind(o.Kind) {
+		return nil, bad("unsupported holder kind")
+	}
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return nil, err
 	}
-	dir, err := discoveryDir(o.CacheDir)
+	dir, err := discoveryDirForKind(o.CacheDir, holderKind(o.Kind))
 	if err != nil {
 		return nil, err
 	}
@@ -83,29 +97,32 @@ func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	gen := o.Executable.Generation()
+	gen := o.Executable.generation(holderKind(o.Kind))
 	for {
 		start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
 		if err != nil {
 			return nil, err
 		}
-		c, waitOwner, err := ensureLocked(ctx, dir, o)
+		c, waitOwner, waitErr := ensureLocked(ctx, dir, o)
 		start.Close()
 		if !waitOwner {
-			return c, err
+			return c, waitErr
 		}
 		// Retirement needs startup too. Release it BEFORE waiting for the
 		// owner, then reacquire and reread once; never wait with both held.
 		owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), true, o.Observe)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(waitErr, err)
 		}
 		owner.Close()
 	}
 }
 func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, error) {
-	gen := o.Executable.Generation()
+	gen := o.Executable.generation(holderKind(o.Kind))
 	r, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe)
+	if readErr == nil && holderKind(r.Kind) != holderKind(o.Kind) {
+		return nil, false, refusal("identity", "holder kind does not match namespace")
+	}
 	var attachErr error
 	if readErr == nil {
 		c, err := Attach(ctx, r)
@@ -141,9 +158,12 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 			return nil, false, attachErr
 		}
 		if attachErr != nil && !errors.Is(attachErr, os.ErrNotExist) {
-			// A live listener can transiently refuse connections. Retry only
-			// sockets against the retained record, without rereading files or
-			// waiting for a healthy owner to release its lifetime lock.
+			// A live listener can transiently refuse connections. Retry sockets
+			// against the retained record first; if a busy owner still refuses
+			// after bounded retries (for example in an abnormal-exit or
+			// listener-closed retirement window while Cleanup waits for
+			// start.lock), release startup and wait for owner exit while
+			// preserving the dial error if startup times out.
 			c, err := retryBusyOwnerAttach(ctx, wallClock{}, attachErr, func() (*Client, error) { return Attach(ctx, r) })
 			if err == nil {
 				err = checkAccepting(ctx, c)
@@ -151,8 +171,12 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 					c.Close()
 					return nil, emptyDraining(err), err
 				}
+				return c, false, nil
 			}
-			return c, false, err
+			if ctx.Err() == nil && retryOwnerAttach(err) {
+				return nil, true, err
+			}
+			return nil, false, err
 		}
 		return nil, true, nil
 	}
@@ -178,6 +202,9 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 	ready, err := launchCore(ctx, dir, o)
 	if err != nil {
 		return nil, false, err
+	}
+	if holderKind(ready.Kind) != holderKind(o.Kind) {
+		return nil, false, refusal("identity", "bootstrap holder kind does not match request")
 	}
 	if ready.BinaryHash != o.Executable.Hash {
 		replaced := &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: ready.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: ready.Generation()}
@@ -271,6 +298,10 @@ type Manager struct {
 }
 
 func NewManager(o EnsureOptions) (*Manager, error) {
+	o.Kind = string(holderKind(o.Kind))
+	if !validKind(o.Kind) {
+		return nil, bad("unsupported holder kind")
+	}
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return nil, err
 	}
@@ -333,7 +364,7 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 			return nil, err
 		}
 	}
-	c, err = EnsureCoreHolder(ctx, m.opts)
+	c, err = EnsureHolder(ctx, m.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +382,7 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 	return c, nil
 }
 func (m *Manager) Discover(ctx context.Context) ([]Discovered, error) {
-	entries, err := Discover(ctx, DiscoveryOptions{CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})
+	entries, err := Discover(ctx, DiscoveryOptions{Kind: m.opts.Kind, CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})
 	if err == nil {
 		m.mu.Lock()
 		m.index = append([]Discovered(nil), entries...)

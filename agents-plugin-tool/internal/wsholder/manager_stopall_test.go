@@ -37,12 +37,12 @@ func TestStopAllEndsEveryHolderAndThenRefusesLaunches(t *testing.T) {
 	left, leftChild := launchWithChild(t, dir)
 
 	m := testManager(t, dir, nil)
-	a, err := m.Launch(nil)
+	a, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 	childA := spawnTicker(t, m, a)
-	b, err := m.Launch(nil)
+	b, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestStopAllEndsEveryHolderAndThenRefusesLaunches(t *testing.T) {
 	if rest := m.List().Holders; len(rest) != 0 {
 		t.Errorf("listing after the full stop = %+v, want none", rest)
 	}
-	if _, err := m.Launch(nil); !errors.Is(err, ErrStopping) {
+	if _, err := m.historicalLaunch(nil); !errors.Is(err, ErrStopping) {
 		t.Fatalf("Launch after a complete full stop = %v, want ErrStopping", err)
 	}
 	if again := m.StopAll(); len(again.Stopped) != 0 || len(again.Remaining) != 0 {
@@ -88,7 +88,7 @@ func TestStopAllCountsAHolderWhoseCleanupFailedAsStopped(t *testing.T) {
 	m := testManager(t, dir, nil, func(o *Options) {
 		o.OnExit = func(Descriptor, Exit) error { return errors.New("exit store unavailable") }
 	})
-	id, err := m.Launch(nil)
+	id, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestStopAllReportsTheHoldersItCouldNotStop(t *testing.T) {
 			return real, err
 		}
 	})
-	ok, err := m.Launch(nil)
+	ok, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestStopAllReportsTheHoldersItCouldNotStop(t *testing.T) {
 	if _, err := ReadDescriptor(filepath.Join(dir, refused.ID)); err != nil {
 		t.Errorf("the refused holder's descriptor is gone: %v", err)
 	}
-	if _, err := m.Launch(nil); err != nil {
+	if _, err := m.historicalLaunch(nil); err != nil {
 		t.Fatalf("Launch after an incomplete full stop = %v, want launches allowed again", err)
 	}
 }
@@ -181,7 +181,7 @@ func TestStopAllStopsTheHolderOfARunningLaunch(t *testing.T) {
 	}
 	first := make(chan launched, 1)
 	go func() {
-		id, err := m.Launch(nil)
+		id, err := m.historicalLaunch(nil)
 		first <- launched{id, err}
 	}()
 	<-entered
@@ -192,7 +192,7 @@ func TestStopAllStopsTheHolderOfARunningLaunch(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	second := make(chan launched, 1)
 	go func() {
-		id, err := m.Launch(nil)
+		id, err := m.historicalLaunch(nil)
 		second <- launched{id, err}
 	}()
 	time.Sleep(50 * time.Millisecond)
