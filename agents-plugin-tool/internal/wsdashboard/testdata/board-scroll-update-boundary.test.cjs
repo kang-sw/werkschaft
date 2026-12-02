@@ -207,9 +207,11 @@ for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 'd
   });
 }
 
-for (const side of ['next', 'previous']) test('removed topic uses ' + side + ' surviving keyed neighbor and that neighbor\'s own offset through the update transaction', () => {
-  const w = reading(), c = w.c, b = c.BoardScroll, saved = c.boardReadingCapture(w.bcol, w.top, w.ref, w.before);
-  const neighbor = side === 'next' ? saved.next[0] : saved.previous[0]; assert.ok(neighbor);
+for (const o of ORIGINS) for (const side of ['next', 'previous']) test('removed topic uses ' + side + ' surviving keyed neighbor and that neighbor\'s own offset through the update transaction' + at(o), () => {
+  // Capture offsets include the scrollport origin; w.offset() is origin-relative.
+  const org = (o.originY || 0) + (o.clientTop || 0), w = reading(24, 3, o), c = w.c, b = c.BoardScroll, saved = c.boardReadingCapture(w.bcol, w.top, w.ref, org + w.before);
+  const found = side === 'next' ? saved.next[0] : saved.previous[0]; assert.ok(found);
+  const neighbor = { ...found, offset: found.offset - org };
   const token = b.beginUpdate('neighbor');
   w.card.remove();
   if (side === 'previous') for (const n of saved.next) n.node.remove();
@@ -370,4 +372,93 @@ test('restore clamps a wholly hidden card to retain its last 120 pixels', () => 
   assert.equal(w.top, wi.posOf(w.card) + Math.max(0, height - 120));
   assert.equal(w.writes.length, 1);
   assert.equal(w.stats.finalReads, 0);
+});
+
+// Post-navigation bounce regressions: a navigation owns the place it lands.
+const near = (a, b, why) => assert.ok(Math.abs(a - b) <= 0.5, why + ': ' + a + ' vs ' + b);
+function navTo(w, i) { const n = w.c.anchorCards()[i]; w.c.WsBoardAnchor.select(n, { smooth: false }); w.drain(); return n; }
+
+test('#1 navigation closes a leaked keep: later frame heights and updates never snap back', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll, leaked = c.kit.keep(w.ref, { scroller: w.bcol });
+  assert.ok(b.keeping(), 'an unfinished keep is open');
+  const target = navTo(w, 12), landed = w.offset(target);
+  assert.equal(b.keeping(), null, 'select closes the open keep');
+  const f = w.frame(target); w.resize(target); w.drain();
+  w.height(f, 300); w.tick(); w.drain(); w.resize(target); w.drain();
+  const t = b.beginUpdate('sse'); dirty(w, 'sse', true); b.commitUpdate(t); w.drain();
+  leaked.apply(); leaked.end(); w.drain();
+  near(w.offset(target), landed, 'target stays where navigation landed it');
+  const k = c.kit.keep(target, { scroller: w.bcol }); b.jump(w.top + 30, { force: true }); w.drain();
+  assert.equal(b.keeping(), null, 'jumpTo closes an open keep'); k.apply();
+  c.kit.keep(target, { scroller: w.bcol }); w.fire('wheel', { deltaY: 5 });
+  assert.equal(b.keeping(), null, 'user input closes an open keep');
+});
+
+test('#2 land pins the target at its landed offset, instant and smooth', () => {
+  for (const smooth of [false, true]) {
+    const w = reading(), c = w.c, card = c.anchorCards()[5], n = card.querySelector('p'), from = w.top, off = w.offset(n), t = from + off - 300;
+    c.WsBoardAnchor.land(n, t, smooth, off); w.drain();
+    if (smooth) { w.native(t); w.fire('scrollend'); w.drain(); }
+    near(w.offset(n), 300, 'landed centered (' + (smooth ? 'smooth' : 'instant') + ')');
+    assert.ok(c.WsBoardAnchor.pinning(), 'landing pin holds');
+    card.querySelector('[data-before]').h += 120; w.resize(card); w.drain();
+    near(w.offset(n), 300, 'geometry frame keeps the landed offset, never the pre-jump ' + off);
+  }
+});
+
+test('#3 select drops the left topic as an anchor; capture honors a preference only in view', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll, t0 = b.beginUpdate('prime'); b.commitUpdate(t0); w.drain();
+  const target = navTo(w, 5);
+  assert.equal(c.BoardViewport.reading().key, 't:t5'); assert.equal(c.BoardViewport.reading().saved, null);
+  const landed = w.offset(target), t = b.beginUpdate('sse');
+  w.card.querySelector('[data-after]').h += 45; dirty(w, 'sse', true); b.commitUpdate(t); w.drain();
+  near(w.offset(target), landed, 'growth in the left topic above the view is compensated');
+  assert.notEqual(c.boardReadingCapture(w.bcol, w.top, w.ref).primary.key, 't:t3', 'off-view preference ignored');
+  assert.equal(c.boardReadingCapture(w.bcol, w.top, w.ref, 10).primary.key, 't:t3', 'an explicit hold offset still anchors');
+});
+
+test('#4 a landed key jump reads at its card: the partly visible card above is compensated; a user scroll reads the view', () => {
+  const w = reading(), c = w.c, target = navTo(w, 8), above = c.anchorCards()[7];
+  assert.ok(w.offset(above) < 0 && w.offset(above) + above.actualHeight() > 0, 'card above is partly visible');
+  assert.equal(c.BoardViewport.reading().key, 't:t8');
+  const landed = w.offset(target);
+  above.h += 400; w.resize(above); w.drain();
+  near(w.offset(target), landed, 'lazy growth above the target is compensated');
+  w.fire('wheel', { deltaY: 900 }); w.native(w.top + 1500); w.drain(); w.advance(281); w.drain();
+  assert.notEqual(c.BoardViewport.reading().key, 't:t8', 'a user scroll past the selection reads the scrolled-to card');
+});
+
+test('a glide landing keeps its anchor through the native tail and past the pin window; user input releases it', () => {
+  const w = reading(), c = w.c, card = c.anchorCards()[5], n = card.querySelector('p'), off = w.offset(n), t = w.top + off - 300;
+  c.WsBoardAnchor.land(n, t, true, off); w.drain();
+  w.native(t - 2); w.drain(); w.native(t); w.drain(); w.fire('scrollend'); w.drain();
+  assert.ok(c.WsBoardAnchor.pinning(), 'the glide\'s own last steps and still scrollend are no user motion');
+  w.advance(1600); w.drain();
+  assert.ok(!c.WsBoardAnchor.pinning() && c.BoardViewport.reading().saved, 'the expired pin hands its place to the saved reading');
+  card.querySelector('[data-before]').h += 120; w.resize(card); w.drain();
+  near(w.offset(n), 300, 'geometry after the pin window keeps the landed offset');
+  w.fire('wheel', { deltaY: 5 }); w.native(w.top + 5); w.drain();
+  assert.equal(c.BoardViewport.reading().saved, null, 'user input releases the navigation anchor');
+});
+
+test('item navigation then topic navigation: later frames, observer heights and updates never drag back to the item', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll, item = c.anchorCards()[5].querySelector('p'), off = w.offset(item);
+  c.WsBoardAnchor.land(item, w.top + off - 300, false, off); w.drain();
+  const leaked = c.kit.keep(item, { scroller: w.bcol });
+  const target = navTo(w, 12), landed = w.offset(target);
+  assert.ok(!c.WsBoardAnchor.pinning() && b.keeping() === null, 'the topic navigation ends the item pin and keep');
+  const f = w.frame(target); w.height(f, 260); w.tick(); w.drain(); w.resize(target); w.drain();
+  c.anchorCards()[11].querySelector('[data-after]').h += 300; w.resize(c.anchorCards()[11]); w.drain();
+  const t = b.beginUpdate('sse'); dirty(w, 'sse', true); b.commitUpdate(t); w.drain();
+  leaked.apply(); w.advance(1600); w.drain();
+  near(w.offset(target), landed, 'the second navigation holds; the item never pulls back');
+});
+
+test('#5 kit.idle reads the board owner pin state', () => {
+  const w = reading(), c = w.c;
+  assert.equal(c.kit.idle(w.bcol), true, 'a settled board is idle');
+  const p = c.BoardViewport.pin(w.ref);
+  assert.equal(c.kit.idle(w.bcol), false, 'a landing pin holds the board busy');
+  p.end(); w.drain();
+  assert.equal(c.kit.idle(w.bcol), true);
 });

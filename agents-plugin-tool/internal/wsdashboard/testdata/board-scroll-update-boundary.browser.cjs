@@ -137,6 +137,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     // correction. It must land in Frame 2 (paint[1]'s rAF), not later, and
     // every sample from Frame 3 on stays balanced with no further correction.
     const stamps=mermaid.paint.map(p=>p.stamp);
+    assert.ok(mermaid.writes.length>0,'the growth is corrected (Frame 2 checks are not vacuous)');
     assert.ok(mermaid.writes.every(f=>f===stamps[1]),'correction lands in Frame 2: '+JSON.stringify({writes:mermaid.writes,stamps:stamps.slice(0,4)}));
     mermaid.paint.slice(2).forEach(p=>close(p.y,base,'paint opportunity remains balanced'));
     assert.ok(mermaid.writes.length<=1,'RO plus scheduled settlement correct once');

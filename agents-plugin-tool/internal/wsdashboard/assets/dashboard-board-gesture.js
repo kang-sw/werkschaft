@@ -16,7 +16,7 @@ const DETACHED = "DETACHED", MOUNTING = "MOUNTING", READY = "READY", SUSPENDED =
 var gen = 1, intent = 0, phase = DETACHED, isFree = false, mode = READING, col = null, listeners = [], model = null;
 var heightCache = new Map(), storedKey = null, nodes = [], nodeByKey = new Map(), keyByNode = new WeakMap();
 var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -1;
-var selected = null, reading = null, txReading = null, lastInner = null, jump = null, pinner = null, pinObserver = null, keeper = null;
+var selected = null, reading = null, txReading = null, lastInner = null, jump = null, pinner = null, pinObserver = null, keeper = null, landedKey = null, glideTail = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0;
 var frameId = 0, idleTimer = 0, deadman = 0, pinTimer = 0, dragPending = false, scrollEnded = false, needFresh = false;
@@ -39,6 +39,7 @@ const originOf = () => BoardViewportDOM.origin(col);
 const offsetOf = n => { var top = vpTop(n); return top == null ? NaN : top - originOf(); };
 const domMax = () => (col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : NaN);
 const forgetEcho = () => { echo.top = echo.raw = NaN; };
+const inGlideTail = () => !!glideTail && Date.now() - glideTail.at <= ECHO_MS;
 const stopTimer = id => { if (id) clearTimeout(id); return 0; };
 const keyIndex = key => (key && getModel().indexByKey.has(key) ? model.indexByKey.get(key) : -1);
 const indexOfNode = n => { var i = keyIndex(keyOf(n)); return i >= 0 ? i : nodes.indexOf(n); };
@@ -46,6 +47,8 @@ const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; retur
 const flushNow = () => { if (!depth) runFrame(); };
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
 const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
+// A navigation owns the place: an open keep (its handle may never finish) must not pull it back.
+const dropKeeper = () => { if (keeper) { keeper.done = true; keeper = null; } };
 const freeBoard = () => !!(region("board") && isFree);
 const remount = () => { phase = MOUNTING; mode = READING; };
 
@@ -119,7 +122,7 @@ function armDeadman() {
 }
 function cancelNavigation(byUser) {
   if (byUser && jump?.smooth) cancelSmooth = true;
-  jump = null; endPin();
+  jump = landedKey = glideTail = null; endPin(); dropKeeper();
   if (mode === JUMPING || mode === PINNED) mode = byUser ? GESTURING : READING;
 }
 function onInput(e) {
@@ -163,7 +166,7 @@ function onScroll() {
   if (!col || isDead(true)) return;
   dirty |= SCROLLED; schedule();
   if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); return; }
-  if (jump?.smooth || (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS)) return;
+  if (jump?.smooth || inGlideTail() || (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS)) return;
   mode = GESTURING; idleUnlessHeld();
 }
 function onScrollEnd(e) {
@@ -229,7 +232,7 @@ function flush() {
   cancelFrame(); dragPending = false;
   if (!col || isDead(true) || depth > 0) return;
   if (anchorTakeOrderChange()) dirty |= ORDER | GEOMETRY;
-  var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth;
+  var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth, wasJump = jump;
   dirty = 0; cancelSmooth = false;
 
   // 1. MEASURE
@@ -247,13 +250,17 @@ function flush() {
   if (flags & SCROLLED) {
     if (jump?.smooth) {
       sampledTop = lastTop = top;
-      if (Math.abs(top - jump.targetTop) <= 2 && !jump.key) { dropJump(); mode = READING; }
+      if (Math.abs(top - jump.targetTop) <= 2 && !jump.key) { glideTail = { top: jump.targetTop, at: Date.now() }; dropJump(); mode = READING; }
+    } else if (inGlideTail() && Math.abs(top - glideTail.top) <= 1.5) {
+      flags &= ~SCROLLED; sampledTop = lastTop = top; // the landed glide's last native steps are no user motion
     } else if (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS && mode !== GESTURING) {
       var own = isEcho(top);
       forgetEcho();
       if (own) { flags &= ~SCROLLED; sampledTop = lastTop = top; } else { adoptTop(top); mode = GESTURING; idleUnlessHeld(); }
-    } else adoptTop(top);
-  } else if (Math.abs(top - lastTop) >= EPS) { flags |= SCROLLED; adoptTop(top); }
+    } else if (scrollEnded && Math.abs(top - lastTop) <= 1) flags &= ~SCROLLED; // a still scrollend (a landed glide's) is no motion
+    else adoptTop(top);
+    // Without a scroll event, the native rounding of our fractional write is no motion.
+  } else if (Math.abs(top - lastTop) > 1) { flags |= SCROLLED; adoptTop(top); }
   var ended = scrollEnded;
   if (ended) {
     scrollEnded = false;
@@ -265,6 +272,7 @@ function flush() {
     else if (pinActive() && mode !== GESTURING) pinner.apply();
     return;
   }
+  if (wasJump && !jump) dropKeeper();
   var freeLayout = bounded || isFree, origin = freeLayout || keeper || pinner || txReading ? originOf() : 0;
   if (!sized.bar && freeLayout) sized.bar = vpElH(anchorToolbarFace());
   var inset = sized.bar > 0 ? sized.bar + 6 : sized.inset || 0;
@@ -309,7 +317,10 @@ function flush() {
     flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump, ended, fix, fresh,
     gesturing: mode === GESTURING, deferred: needFresh, nextFree, isFree, mountStart, mountEnd, nodes: list, mounted
   });
+  // A landed key jump reads at its card, not the card above it, until a user scroll.
+  if (frame.clearJump && keyIndex(jump?.key) >= 0) { landedKey = jump.key; lastInner = null; } else if ((flags & SCROLLED) && !jump) landedKey = null;
   if (frame.clearJump) { dropJump(); if (mode === JUMPING) mode = READING; } else if (frame.armJump) { mode = JUMPING; armDeadman(); }
+  if (wasJump && !jump) { dropKeeper(); if (pinActive()) armPin(pinner); } // a keep opened before the landing holds a place it left
 
   // 3. APPLY
   var wasFree = isFree;
@@ -343,7 +354,8 @@ function flush() {
     var index = keyIndex(reading.key);
     if (index >= 0) reading.cardOffset = m.cardY(index) - top;
   } else if (list[frame.topVisible]) {
-    reading = readingAt(frame.topVisible, null);
+    var held = keyIndex(landedKey);
+    reading = readingAt(held >= frame.visible.start && held <= frame.visible.end ? held : frame.topVisible, null);
     if (selected === null || ((flags & SCROLLED) && !(flags & NAV))) selected = reading.key;
     anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
   } else reading = null;
@@ -356,6 +368,9 @@ function flush() {
 
 // --- navigation & transactions ------------------------------------------------
 function goTop(rawTop, top, smooth, force, why) {
+  // A new place: no earlier card's inner node or saved reading anchors the next update.
+  lastInner = landedKey = glideTail = null;
+  if (reading) reading.saved = null;
   if (!freeBoard()) {
     if (smooth) forgetEcho();
     writeTop(top, smooth ? "smooth" : "instant", force || smooth, why, rawTop);
@@ -378,7 +393,10 @@ function select(target, opts = {}) {
   if (node) anchorMark(node, true);
   // A still select moves nothing; re-selecting the current card needs no frame (no geometry reads).
   if (opts.still) { if (was !== key) { dirty |= ORDER; flushNow(); } return true; }
-  intent++; txReading = null; needFresh = false;
+  intent++; txReading = null; needFresh = false; dropKeeper(); endPin();
+  // The target is the reading now: the topic (or item pin) left behind anchors nothing.
+  reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0, saved: null, origin: 0 };
+  lastInner = landedKey = null;
   var board = region("board"), nodeTop = vpTop(node);
   const boundedNow = () => (phase === READY ? anchorSized.bounded : col.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(col).overflowY));
   if (col && nodeTop != null && (!board || (!isFree && !boundedNow()))) {
@@ -395,7 +413,7 @@ function select(target, opts = {}) {
 }
 function jumpTo(top, opts = {}) {
   if (!col || isDead(true)) return false;
-  intent++;
+  intent++; dropKeeper();
   var smooth = opts.behavior === "smooth", wasSmooth = !!jump?.smooth, known = isNum(opts.knownTop) ? opts.knownTop : sampledTop;
   if (opts.pin === false) endPin();
   var native = domMax(), max = isNum(opts.max) ? Math.max(0, opts.max) : !isNaN(native) ? Math.max(native, maxHint || 0) : maxScroll();
@@ -437,6 +455,21 @@ function keep(node, opts = {}, inspect, ref, offset) {
   handle.end = () => { if (!used) { used = true; if (!state.done && --state.depth <= 0) finish(); } };
   return handle;
 }
+// The pin's window runs from its landing: a glide re-arms it as it lands.
+function armPin(p) {
+  var g = gen;
+  pinTimer = stopTimer(pinTimer);
+  pinTimer = setTimeout(() => { if (g === gen && pinner === p) settlePin(p); }, PIN_MS);
+}
+// An expired pin (no user input) hands its place to the saved reading, which
+// holds it against later geometry until the user scrolls.
+function settlePin(p) {
+  var top = col.scrollTop || 0, origin = originOf();
+  var raw = freeBoard() && mode !== GESTURING && p.ref.isConnected ? boardReadingCapture(col, top, p.ref) : null;
+  var frozen = raw && boardFreezeReading(raw, origin, top);
+  endPin();
+  if (frozen) { reading = { key: frozen.key, cardOffset: frozen.cardOffset, saved: frozen.saved, origin }; lastInner = p.ref; }
+}
 // pin(): keep a node at its offset while late layout settles.
 function pin(ref, offset) {
   endPin();
@@ -449,8 +482,7 @@ function pin(ref, offset) {
     if (freeBoard()) invalidate(GEOMETRY, false); else nudge(p.delta(), "geometry");
   };
   p.end = () => { if (pinner === p) endPin(); else p.done = true; };
-  pinner = p; mode = PINNED;
-  pinTimer = setTimeout(() => { if (g === gen) endPin(); }, PIN_MS);
+  pinner = p; mode = PINNED; armPin(p);
   if (!isFree && typeof ResizeObserver === "function") {
     pinObserver = new ResizeObserver(() => { if (!p.done && g === gen) schedule(); });
     pinObserver.observe(ref);
@@ -461,7 +493,7 @@ function pin(ref, offset) {
 }
 function clearRuntime() {
   clearTimers(); endPin(); clearInput();
-  dragPending = scrollEnded = needFresh = false; keeper = jump = txReading = lastInner = null; mode = IDLE;
+  dragPending = scrollEnded = needFresh = false; keeper = jump = txReading = lastInner = glideTail = null; mode = IDLE;
 }
 function reset() {
   gen++; intent++; vpDisconnectObservers(); unlisten();
@@ -508,7 +540,7 @@ var viewport = {
   dispose() { gen++; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
   beginUpdate(reason) {
     if (++depth === 1 && !txReading && col && isFree && !isDead(true) && mode !== IDLE && region("board")) {
-      var prefer = reading?.saved?.primary?.inner || lastInner, origin = originOf(), top = col.scrollTop;
+      var prefer = reading?.saved?.primary?.inner || lastInner || nodeByKey.get(landedKey), origin = originOf(), top = col.scrollTop;
       var raw = boardReadingCapture(col, top, prefer?.isConnected && col.contains(prefer) ? prefer : null);
       if (raw) { txReading = { saved: raw, origin, scrollTop: top }; lastInner = raw.primary.inner || lastInner; }
     }

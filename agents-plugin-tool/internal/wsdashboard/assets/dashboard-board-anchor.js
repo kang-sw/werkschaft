@@ -57,7 +57,11 @@ function boardFreezeReading(r, o, t) {
       else if (!above || r.top > above.offset) above = it;
     }
     pick = pick || above;
-    if (pref) pick = cands.find(x => x.node.contains(pref)) || pick;
+    // A preferred node anchors only while its card is in view (or held at an
+    // explicit offset): an off-view card of a topic left behind is no reading.
+    var viewEnd = cr.top + (col.clientTop || 0) + col.clientHeight;
+    const inView = x => x === pick || (x.offset < viewEnd && x.offset + pr.rect(x.node).height > line);
+    if (pref) pick = cands.find(x => x.node.contains(pref) && (offset != null || inView(x))) || pick;
     if (!pick) return null;
     var cn = pick.node, node = pref && cn.contains(pref) ? pref : null;
     if (!node && doc.elementsFromPoint) {

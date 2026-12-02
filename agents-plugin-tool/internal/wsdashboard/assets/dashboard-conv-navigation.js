@@ -72,7 +72,6 @@
               if (card && anchor.land) anchor.land(target);
             }
           }
-          if (window.wbHistory && window.wbHistory.keep) window.wbHistory.keep(target);
           // Entry/item flashes belong to loadTarget; topic-only navigation
           // (including an absent element's fallback) uses the existing pulse.
           if (target === topic || !window.wbHistory || !window.wbHistory.loadTarget) {
