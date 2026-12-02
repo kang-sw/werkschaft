@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>티어 라우팅 · 플레이북 호버 설명 UI 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <header class="mk-topbar">
+      <div class="mk-brand">
+        <span class="mk-crumb">
+          <span class="mk-crumb-dim">Werkschaft 설정 › 에이전트 ›</span> 티어 라우팅
+        </span>
+      </div>
+
+      <div class="mk-opt-seg" role="group" aria-label="호버 UI 안 선택">
+        <button type="button" data-opt="a" aria-pressed="true">안 A · 경량 호버 툴팁</button>
+        <button type="button" data-opt="b" aria-pressed="false">안 B · 요약 호버 카드</button>
+        <button type="button" data-opt="c" aria-pressed="false">안 C · 호버 + 인스펙터 통합</button>
+      </div>
+
+      <div class="mk-topbar-right">
+        <span class="mk-guide-pill">
+          <i class="mk-guide-dot" aria-hidden="true"></i>
+          <span>호버: 설명 · 클릭: 인스펙터 · 오른쪽 포트 드래그: 라우팅</span>
+        </span>
+        <button type="button" class="mk-theme-btn" id="themeToggle" aria-label="테마 전환">
+          <span id="themeIcon" aria-hidden="true">☾</span>
+          <span id="themeLabel">다크</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="mk-opt-banner" id="optBanner">
+      <span class="mk-opt-badge" id="optBadge">안 A</span>
+      <span id="optSummary"></span>
+      <button type="button" class="mk-reset-pin" id="resetPreviewBtn">미리보기 상태 복원</button>
+    </div>
+
+    <main class="mk-stage">
+      <section class="sgroup tr-card" id="trCard" aria-label="티어 라우팅 편집기">
+        <div class="tr-head">
+          <div class="title-line">
+            <span class="title">티어 라우팅</span>
+            <span class="status ok" id="dagStatus">DAG 유효 · 깊이 2 · 최대 8홉</span>
+          </div>
+
+          <div class="bar" aria-label="범위 설정">
+            <div class="scope-box">
+              <span class="blbl">범위</span>
+              <div class="seg" role="group" aria-label="범위">
+                <button type="button" aria-pressed="true"><span>전역</span></button>
+                <button type="button" aria-pressed="false"><span>devenv</span></button>
+              </div>
+            </div>
+            <span class="scope-badge glob"><i></i><span>전역 · 모든 워크트리에 그래프 하나</span></span>
+            <span class="prec" title="위 항목이 아래 항목을 통째로 대체합니다: 프로젝트 > 전역 > 패키지 기본값">
+              <span class="prec-step">프로젝트</span>
+              <span class="prec-arr">›</span>
+              <span class="prec-step on">전역</span>
+              <span class="prec-arr">›</span>
+              <span class="prec-step base on">패키지 기본값</span>
+            </span>
+            <span class="sp"></span>
+            <button type="button" class="btn ghost reset-scope" id="resetAllBtn" title="편집한 테스트 라우팅을 초기 목업 상태로 되돌립니다">초기 목업 상태로</button>
+          </div>
+
+          <div class="bar" aria-label="시뮬레이션 및 범례">
+            <div class="caller" id="callerBar" title="트레이스는 선택한 호출자 하네스 기준으로 계산됩니다.">
+              <span class="blbl">호출자</span>
+              <div class="seg" role="group" aria-label="호출자">
+                <button type="button" data-caller="claude" aria-pressed="false">claude</button>
+                <button type="button" data-caller="codex" aria-pressed="true">codex</button>
+                <button type="button" data-caller="agy" aria-pressed="false">agy</button>
+                <button type="button" data-caller="werk" aria-pressed="false">werk</button>
+                <button type="button" data-caller="pi-rpc" aria-pressed="false">pi-rpc</button>
+              </div>
+            </div>
+
+            <div class="caller lead" title="@lead는 호출자와 동일하거나 선택한 루트 리드 하네스로 미리 봅니다.">
+              <span class="blbl">루트 리드 하네스</span>
+              <div class="seg" role="group" aria-label="루트 리드 하네스">
+                <button type="button" aria-pressed="true">호출자와 동일</button>
+                <button type="button" aria-pressed="false">claude</button>
+                <button type="button" aria-pressed="false">codex</button>
+              </div>
+            </div>
+
+            <div class="legend" aria-label="연결선 범례">
+              <span class="lg default"><i></i><span>기본 포인터</span></span>
+              <span class="lg user"><i></i><span>내 포인터</span></span>
+              <span class="lg exc"><i></i><span>크기 예외</span></span>
+              <span class="lg bundle"><i></i><span>번들</span></span>
+              <span class="lg fall"><i></i><span>호출자로 넘김</span></span>
+              <span class="lg explicit-caller"><i></i><span>호출자 하네스</span></span>
+              <span class="lg explicit-lead"><i></i><span>루트 리드 하네스</span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="body" id="graphBody">
+          <div class="stage-wrap" id="stageWrap">
+            <div class="main">
+              <div class="gscroll" id="gscroll">
+                <div class="frame" id="frame">
+                  <svg class="wires" id="wiresSvg" aria-hidden="true"></svg>
+                  <div class="graph" id="graphGrid"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock" id="dock">
+          <div class="trace" id="traceBar"></div>
+          <div class="dirty">
+            <span class="dinfo" id="dirtyInfo">
+              <span class="dim">저장됨 · 전역 · 리비전 42</span>
+            </span>
+            <span class="sp"></span>
+            <button type="button" class="btn ghost" disabled>실행 취소</button>
+            <button type="button" class="btn ghost" disabled>되돌리기 취소</button>
+            <button type="button" class="btn pri" disabled>저장</button>
+          </div>
+        </div>
+
+        <div class="pb-tip" id="pbTip" role="tooltip" hidden></div>
+        <aside class="insp" id="inspPanel" aria-label="노드 인스펙터" hidden></aside>
+
+        <div class="rubber" id="rubber">
+          <svg id="rubberSvg">
+            <path class="rubber-path" id="rubberPath"></path>
+            <circle class="rubber-dot" id="rubberDot" r="4"></circle>
+          </svg>
+          <div class="dragtip" id="dragTip"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
