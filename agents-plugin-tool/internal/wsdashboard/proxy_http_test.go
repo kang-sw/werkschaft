@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // tokenAgents is a test AgentHost that issues per-session MCP tokens.
@@ -980,11 +981,7 @@ func TestProxyHTTPRecoveryWaitReadinessAndCorrelation(t *testing.T) {
 	}
 
 	restoreCh := post(context.Background(), tokRestore)
-	select {
-	case <-pRestore.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("pending restore request did not enter recovery wait")
-	}
+	wstestutil.WaitSignal(t, "pending restore recovery wait entry", pRestore.entered)
 
 	// (b) Unknown token fails 401 immediately while pending restore is still waiting.
 	begin := time.Now()
@@ -1015,11 +1012,7 @@ func TestProxyHTTPRecoveryWaitReadinessAndCorrelation(t *testing.T) {
 	// (c) Failed recovery wakes waiter and returns 401 with correlation headers.
 	pFail := a.addPending(tokFail, "rec-fail02")
 	failCh := post(context.Background(), tokFail)
-	select {
-	case <-pFail.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("failed recovery request did not enter recovery wait")
-	}
+	wstestutil.WaitSignal(t, "failed recovery wait entry", pFail.entered)
 	a.failPending(tokFail)
 	gotFail := <-failCh
 	if gotFail.err != nil || gotFail.status != http.StatusUnauthorized {
@@ -1058,11 +1051,7 @@ func TestProxyHTTPRecoveryWaitReadinessAndCorrelation(t *testing.T) {
 	pCancel := a.addPending(tokCancel, "rec-cancel04")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancelCh := post(ctx, tokCancel)
-	select {
-	case <-pCancel.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("cancel recovery request did not enter recovery wait")
-	}
+	wstestutil.WaitSignal(t, "cancel recovery wait entry", pCancel.entered)
 	cancel()
 	gotCancel := <-cancelCh
 	if gotCancel.err == nil {

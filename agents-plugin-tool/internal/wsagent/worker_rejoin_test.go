@@ -916,12 +916,8 @@ func TestPendingMCPTokenSurvivesStartupPublicationWhileReattachIncomplete(t *tes
 	if c == nil || !c.do(c.heartbeat) {
 		t.Fatal("worker conversation unavailable for recovery heartbeat")
 	}
-	select {
-	case got := <-done:
-		if got.reason != "" || got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
-			t.Fatalf("post-publication restored token = %+v, want success with rec- attempt ID", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("pending token request did not resolve after post-publication reattach")
+	got := waitValue(t, "post-publication pending token resolution", done)
+	if got.reason != "" || got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
+		t.Fatalf("post-publication restored token = %+v, want success with rec- attempt ID", got)
 	}
 }

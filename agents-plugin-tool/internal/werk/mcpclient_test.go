@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -233,6 +234,94 @@ func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
 		}
 	})
 
+	t.Run("retries_503_during_initialize_and_initialized_notification", func(t *testing.T) {
+		var initAttempts, initedAttempts, callAttempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Method string          `json:"method"`
+				ID     json.RawMessage `json:"id"`
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read request body: %v", err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Errorf("unmarshal request %q: %v", body, err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			switch req.Method {
+			case "initialize":
+				if initAttempts.Add(1) == 1 {
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, req.ID)
+			case "notifications/initialized":
+				if initedAttempts.Add(1) == 1 {
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				w.WriteHeader(http.StatusAccepted)
+			case "tools/call":
+				callAttempts.Add(1)
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"initialized-then-ok"}],"isError":false}}`, req.ID)
+			default:
+				t.Errorf("unexpected JSON-RPC method %q", req.Method)
+				http.Error(w, "unexpected method", http.StatusBadRequest)
+			}
+		}))
+		defer srv.Close()
+		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 3 * time.Second}
+		res, err := m.Call(context.Background(), "tickets.query", nil)
+		if err != nil {
+			t.Fatalf("Call with uninitialized 503 retries failed: %v", err)
+		}
+		if res.Text != "initialized-then-ok" || res.IsError {
+			t.Fatalf("Call result = %+v, want initialized-then-ok", res)
+		}
+		if initAttempts.Load() != 2 || initedAttempts.Load() != 2 || callAttempts.Load() != 1 {
+			t.Fatalf("attempts initialize=%d initialized=%d call=%d, want 2 / 2 / 1",
+				initAttempts.Load(), initedAttempts.Load(), callAttempts.Load())
+		}
+	})
+
+	t.Run("retries_positive_retry_after_to_success", func(t *testing.T) {
+		var attempts atomic.Int32
+		var firstAt, secondAt time.Time
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := attempts.Add(1)
+			if n == 1 {
+				firstAt = time.Now()
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			secondAt = time.Now()
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"delayed-ok"}],"isError":false}}`)
+		}))
+		defer srv.Close()
+		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 3 * time.Second}
+		m.inited = true
+		res, err := m.Call(context.Background(), "tickets.query", nil)
+		if err != nil {
+			t.Fatalf("Call after positive Retry-After failed: %v", err)
+		}
+		if res.Text != "delayed-ok" || res.IsError {
+			t.Fatalf("Call result = %+v, want delayed-ok", res)
+		}
+		if attempts.Load() != 2 {
+			t.Fatalf("attempts = %d, want 2", attempts.Load())
+		}
+		if elapsed := secondAt.Sub(firstAt); elapsed < 900*time.Millisecond {
+			t.Fatalf("retry delay = %v, expected >= 900ms honoring Retry-After: 1 rather than 250ms base backoff", elapsed)
+		}
+	})
+
 	t.Run("exhausted_503_does_not_fire_premature_extra_post", func(t *testing.T) {
 		var attempts atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +330,9 @@ func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		}))
 		defer srv.Close()
-		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 30 * time.Millisecond}
+		// ConnectWait (400ms) > base backoff (250ms) but < Retry-After (1s), so
+		// stopping at 1 attempt proves Retry-After rather than 250ms governed the wait.
+		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 400 * time.Millisecond}
 		m.inited = true
 		_, err := m.Call(context.Background(), "tickets.query", nil)
 		if !errors.Is(err, ErrNotDelivered) {
@@ -251,7 +342,7 @@ func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
 			t.Fatalf("pre-dispatch 503 must not be classified as ErrDeliveryUnknown: %v", err)
 		}
 		if got := attempts.Load(); got != 1 {
-			t.Fatalf("attempts = %d, want exact 1 (Retry-After 1s exceeds 30ms ConnectWait)", got)
+			t.Fatalf("attempts = %d, want exact 1 (Retry-After 1s exceeds 400ms ConnectWait)", got)
 		}
 	})
 
