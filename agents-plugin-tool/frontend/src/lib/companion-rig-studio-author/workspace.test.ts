@@ -256,3 +256,25 @@ test("before-chat promotes an active autosave and preserves conflict reload thro
   assert.equal((frame.messages.at(-1) as { ok: boolean }).ok, false);
   assert.equal(f.bannerOptions.at(-1)!.reload, true);
 });
+
+test("state-machine SSE moves the pack revision and drives the simulator: update -> load(new etag) -> smoke -> POST -> stage", async () => {
+  const f = await fixture(), base = globalThis.fetch, urls: string[] = [], posted: unknown[] = [];
+  class Channel { static sent: unknown[] = []; postMessage(data: unknown) { Channel.sent.push(data); } close() {} }
+  Object.assign(globalThis, { BroadcastChannel: Channel, fetch: async (url: string, options?: RequestInit) => {
+    if (url.includes("/state-machine?rev=")) { urls.push(url); return new Response("no script", { status: 404 }); }
+    if (url === "/api/companion/studio/state-machine-validation") { urls.push(url); posted.push(JSON.parse(String(options!.body))); return new Response(null, { status: 204 }); }
+    return base(url as never, options as never);
+  } });
+  f.event().emit("state-machine-updated", { pack_id: "one", key: "state-machine", path: "state-machine.js", etag: "sm1", source: "agent" });
+  assert.equal(f.state.rev, "sm1");
+  for (let i = 0; i < 8 && Channel.sent.length === 0; i++) await tick();
+  assert.deepEqual(urls, ["/api/companion/packs/one/state-machine?rev=sm1", "/api/companion/studio/state-machine-validation"]);
+  assert.deepEqual((posted[0] as { packId: string; etag: string; ok: boolean }), { ...(posted[0] as object), packId: "one", etag: "sm1", ok: true });
+  assert.deepEqual(Channel.sent, [{ type: "script", packId: "one", etag: "sm1" }]);
+  f.event().emit("state-machine-error", { pack_id: "one", key: "state-machine", etag: "sm2", error: "state-machine.js: syntax error" });
+  assert.equal(f.state.rev, "sm2", "a rejected file still moved the revision");
+  f.event().emit("state-machine-updated", { pack_id: "other", etag: "x" });
+  assert.equal(f.state.rev, "sm2", "another pack's script is ignored");
+  await tick();
+  assert.equal(urls.length, 2, "an error does not reload the running script");
+});

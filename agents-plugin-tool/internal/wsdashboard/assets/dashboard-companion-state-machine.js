@@ -14,7 +14,10 @@
   // direct() and the co-lead path are never touched.
   //
   // A per-pack "Use built-in engine" preference (localStorage, synced over
-  // BroadcastChannel) detaches the script without a reload.
+  // BroadcastChannel) detaches the script without a reload. Rig Studio posts
+  // { type: "script", packId, etag } on the same channel when a pack's script
+  // changes; the stage then loads that revision at once (no polling), also
+  // for a pack that had no script when it was attached.
 
   const C = window.WsCompanion || (window.WsCompanion = {});
   const CHANNEL = "ws-companion-state-machine";
@@ -23,6 +26,9 @@
   let modulePromise = null;
   let host = null;
   let current = null;
+  // The attached pack that had no script, so a Studio "script" message can
+  // start one without a pack reload.
+  let dormant = null;
   let channel = null;
   let last = { packId: "", status: "none", reason: "" };
   const boundStages = new WeakSet();
@@ -227,7 +233,7 @@
 
   function onDiagnostic(diagnostic) {
     const att = current;
-    if (!att || diagnostic.packId !== att.pack.id || diagnostic.etag !== att.pack.rev) return;
+    if (!att || diagnostic.packId !== att.pack.id || diagnostic.etag !== revOf(att)) return;
     if (diagnostic.kind === "fallback") report(att.S, att.pack.id, "fallback", diagnostic.message);
     else if (diagnostic.kind === "ready") report(att.S, att.pack.id, "active", "");
     else if (diagnostic.message) warnOnce(diagnostic.kind + ": " + diagnostic.message);
@@ -245,12 +251,18 @@
     host = null;
   }
 
+  // The script revision an attachment runs: the pack's, or a newer one Studio announced.
+  function revOf(att) {
+    return att.etag || att.pack.rev;
+  }
+
   async function start(att) {
     report(att.S, att.pack.id, "loading", "");
     let lib, scriptText;
+    const rev = revOf(att);
     try {
       lib = await loadLib();
-      const url = "/api/companion/packs/" + encodeURIComponent(att.pack.id) + "/state-machine?rev=" + encodeURIComponent(att.pack.rev);
+      const url = "/api/companion/packs/" + encodeURIComponent(att.pack.id) + "/state-machine?rev=" + encodeURIComponent(rev);
       const response = await fetch(url, { credentials: "same-origin", signal: att.S.cancel?.signal });
       if (!response.ok) throw new Error("the script could not be fetched (HTTP " + response.status + ")");
       scriptText = await response.text();
@@ -258,7 +270,7 @@
       if (current === att) report(att.S, att.pack.id, "fallback", String(error?.message || error));
       return;
     }
-    if (current !== att || att.wrap || prefersBuiltin(att.pack.id)) return;
+    if (current !== att || att.wrap || revOf(att) !== rev || prefersBuiltin(att.pack.id)) return;
     const table = lib.mergeScenarioTable(window.WsCompanionBuiltins?.scenarios || {}, att.pack.manifest?.scenarios);
     const { catalog, clipKeys } = catalogOf(att.pack, table);
     if (!host) {
@@ -282,7 +294,7 @@
       return att.wrap?.ctx() || {};
     }, intent => att.wrap?.onTick(intent));
     try {
-      reportState(att, await host.load({ packId: att.pack.id, etag: att.pack.rev, scriptText, builtinScenarios: table, ctx: att.wrap.ctx() }));
+      reportState(att, await host.load({ packId: att.pack.id, etag: rev, scriptText, builtinScenarios: table, ctx: att.wrap.ctx() }));
     } catch (error) {
       if (current === att) report(att.S, att.pack.id, "fallback", String(error?.message || error));
     }
@@ -291,6 +303,23 @@
   function detach() {
     if (current) stop(current);
     current = null;
+    dormant = null;
+  }
+
+  // Studio announced a new script revision for packId: reload it in place.
+  // A pack attached without a script starts one (the stage's pack object is
+  // unchanged, so its runner and ticker bookkeeping stay valid).
+  function scriptChanged(packId, etag) {
+    if (current && current.pack.id === packId) {
+      const att = current;
+      if (revOf(att) === etag) return;
+      att.etag = etag;
+      if (prefersBuiltin(packId)) return;
+      stop(att);
+      start(att);
+    } else if (dormant && dormant.pack.id === packId && dormant.S.model === dormant.pack && !dormant.S.cancel?.signal?.aborted) {
+      activate(dormant.S, dormant.pack, etag);
+    }
   }
 
   function bindStage(S) {
@@ -312,10 +341,16 @@
     bindStage(S);
     if (!eligible(pack)) {
       disposeHost();
+      dormant = pack?.id ? { S, pack } : null;
       report(S, pack?.id, "none", "");
       return;
     }
-    const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null };
+    activate(S, pack, "");
+  }
+
+  function activate(S, pack, etag) {
+    dormant = null;
+    const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag };
     if (prefersBuiltin(pack.id)) {
       disposeHost();
       report(S, pack.id, "builtin", "");
@@ -357,6 +392,7 @@
         if (!data || typeof data !== "object") return;
         if (data.type === "engine" && typeof data.packId === "string") engineChanged(data.packId, data.builtin === true);
         else if (data.type === "retry" && typeof data.packId === "string") retry(data.packId);
+        else if (data.type === "script" && typeof data.packId === "string" && typeof data.etag === "string" && data.etag) scriptChanged(data.packId, data.etag);
         else if (data.type === "status-request" && current) post({ type: "status", ...last });
       });
     } catch (_) { channel = null; }

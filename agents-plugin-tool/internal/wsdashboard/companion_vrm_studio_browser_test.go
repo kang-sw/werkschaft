@@ -21,6 +21,7 @@ type companionVrmBrowserFixture struct {
 	packs  string
 	vrm0ID string
 	vrm1ID string
+	d      *Daemon
 }
 
 // startCompanionVrmBrowserFixture skips unless WS_PLAYWRIGHT_MODULE is set and
@@ -141,6 +142,7 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...f
 		return ok
 	})
 	fx.base = f.base
+	fx.d = f.d
 	return fx
 }
 
