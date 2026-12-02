@@ -317,10 +317,19 @@
       const loader = new GLTFLoader();
       loader.register(parser => new VRMLoaderPlugin(parser));
       loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+      // Same S.scene can host overlapping parses; a counter orders them.
+      const sceneAtStart = S.scene;
+      const seq = S.parseSeq = (S.parseSeq || 0) + 1;
       const gltf = await loader.parseAsync(buffer.slice(0), "");
-      if (S.disposed || !S.scene) return;
+      if (S.disposed || !S.scene || S.scene !== sceneAtStart || S.parseSeq !== seq) {
+        disposeVrmScene(gltf?.scene, VRMUtils);
+        return;
+      }
       const loaded = gltf.userData?.vrm;
-      if (!loaded) throw new Error("Asset does not contain a valid VRM payload");
+      if (!loaded) {
+        disposeVrmScene(gltf.scene, VRMUtils);
+        throw new Error("Asset does not contain a valid VRM payload");
+      }
 
       VRMUtils.removeUnnecessaryVertices(gltf.scene);
       VRMUtils.combineSkeletons(gltf.scene);
@@ -733,8 +742,37 @@
     };
   }
 
+  // deepDispose frees GPU buffers but not CPU-side ImageBitmaps from GLTFLoader.
+  // Close each unique bitmap once; disposal must never mask the caller's error.
+  function disposeVrmScene(scene, VRMUtils) {
+    if (!scene) return;
+    const seen = new Set();
+    const closeImage = tex => {
+      if (!tex || typeof tex !== "object" || seen.has(tex)) return;
+      seen.add(tex);
+      try {
+        const img = tex.image;
+        if (img && typeof img.close === "function") img.close();
+      } catch (_) { /* ignore */ }
+    };
+    try {
+      scene.traverse?.(obj => {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat || typeof mat !== "object") continue;
+          for (const key of Object.keys(mat)) {
+            const v = mat[key];
+            if (v && typeof v === "object" && v.isTexture) closeImage(v);
+          }
+        }
+      });
+    } catch (_) { /* ignore */ }
+    try { VRMUtils?.deepDispose?.(scene); } catch (_) { /* ignore */ }
+  }
+
   C.vrmAvatar = {
     create,
+    disposeVrmScene,
     followEyeAngles,
     createDeskArmLock: (...args) => C.vrmDeskMotion.createDeskArmLock(...args),
     BASE_BONES,
