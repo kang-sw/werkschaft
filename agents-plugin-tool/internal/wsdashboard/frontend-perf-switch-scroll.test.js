@@ -210,9 +210,9 @@ function makeEl(tag, opts = {}) {
   return el;
 }
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 // 1. Batched off-window virtualization: read-before-write & cold-load skip
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 test('freeApplyOffWindow and virtualCollapse batch all reads before writes and skip scrollTop on cold load', () => {
   const ops = [];
   const root = makeEl('html');
@@ -291,10 +291,10 @@ test('freeApplyOffWindow and virtualCollapse batch all reads before writes and s
   assert.equal(coldNodes.every(n => n.getAttribute('data-wb-virtual') === '1'), true);
 });
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 // 2. #bcol free-canvas active scroll: cached heights, single scrollTop read,
 //    rAF scrollend, hysteresis deferral & idle flush
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF scrollend, and scroll hysteresis', () => {
   const root = makeEl('html');
   const bcol = makeEl('div', { attrs: { id: 'bcol' }, overflowY: 'auto', clientHeight: 600 });
@@ -434,9 +434,9 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
   assert.equal(idleEvents >= 1, true, 'ws-board-scroll-idle dispatched on scroll idle');
 });
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 // 3. cards.js:floatToolbar skips #bcol scroll events when !overviewOn
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 test('cards.js floatToolbar ignores #bcol scroll events outside Overview and updates when overview toggles', () => {
   const bcol = makeEl('div', { attrs: { id: 'bcol' } });
   bcol.wbScrollOwner = true;
@@ -517,10 +517,10 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   assert.ok(rectReads > 0, 'floatToolbar measures when overview is active');
 });
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 // 4. stream-view.js: owner() scroll listener zero reads in user-scrolling &
 //    scrollerOf() #bcol fast-path
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 test('stream-view owner() scroll listener skips scrollTop reads during user-scrolling and scrollerOf fast-paths #bcol', () => {
   let now = 1000;
   let scrollTopReads = 0;
@@ -589,9 +589,9 @@ test('stream-view owner() scroll listener skips scrollTop reads during user-scro
   assert.equal(scrollTopReads, 1, 'owner() scroll listener reads scrollTop at most once when waking from idle');
 });
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 // 5. Part A & Item 10: shShow reveal, rgb(), layout(), measure(), admission, railGate
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------
 test('shell reveals frame early on ready+head without waiting for iframe load and stays idempotent on load', () => {
   const sentToA = [], sentToB = [], swaps = [];
   const makeFrame = (rid, sent, initialClass) => {
@@ -798,7 +798,7 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
     },
     q: (sel, el) => (el || htmlRoot).querySelectorAll(sel),
     convoFramesSync() {}, convoFrameSwap() {},
-    frameNear: () => true,
+    frameNear: () => true, scheduleFrameViewports() {},
   };
   vm.createContext(fCtx);
   vm.runInContext(stageBlock[0] + '\n' + frameFuncs, fCtx);

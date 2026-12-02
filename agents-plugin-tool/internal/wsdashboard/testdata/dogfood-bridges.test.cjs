@@ -33,7 +33,7 @@ test('companion view hydration uses server HTML, mounts sandbox before insertion
   addEventListener(){}};
  const placeholder={getAttribute:k=>attrs[k],replaceWith(f){assert.equal(f.attrs.sandbox,'allow-scripts');assert.equal(f.attrs.srcdoc,'trusted doc');installed=f;f.isConnected=true;}};
  const bubble={isConnected:true,ownerDocument:{createElement:()=>frame},querySelectorAll:()=>[placeholder]};
- const context={S:{},docRef:()=>({documentElement:{getAttribute:()=> 'dark'}}),
+ const context={global:{},S:{},docRef:()=>({documentElement:{getAttribute:()=> 'dark'}}),
   fetchImpl:()=>async url=>{requests.push(url);return {ok:true,json:async()=>({html:'server rendered'})};}};
  vm.runInNewContext(code+'\n globalThis.api={hydrateReply,replyMessage,replyFrames};',context);
  context.api.hydrateReply(bubble,{id:'u1',sender:'user',text:'<ws:view></ws:view>'});

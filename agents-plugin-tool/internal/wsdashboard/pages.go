@@ -226,6 +226,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
 	"dashboard-webcard-native.css",
+	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
 	"dashboard-drawer.css",

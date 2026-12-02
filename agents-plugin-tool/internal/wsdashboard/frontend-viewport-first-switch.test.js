@@ -109,7 +109,7 @@ function framesCtx(opts = {}) {
   const ctx = {
     posts, bands, mounted, shHidden: false, topicNear: {},
     mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(),
-    clearTimeout() {}, cancelAnimationFrame() {},
+    clearTimeout() {}, cancelAnimationFrame() {}, frameVpRaf: 0, frameVpEpoch: 0, scheduleFrameViewports() {},
     frameInOverviewPreview: () => false,
     root: { hasAttribute: () => false },
     window: {
