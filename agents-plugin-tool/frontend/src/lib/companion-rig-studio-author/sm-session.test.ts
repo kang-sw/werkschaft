@@ -77,12 +77,22 @@ const BUILTINS: BuiltinScenarioTable = {
   oops: { on: "session.error", priority: 50, expression: "sad", durationMs: 900 },
 };
 
-function harness(options: { scripts?: Map<string, string>; behave?: (spec: SandboxLoad) => "active" | "fallback" } = {}) {
+/** The daemon's X-Companion-Script-Digest stand-in. */
+const digestOf = (text: string) => "d" + text.length + ":" + text.slice(0, 8);
+
+/**
+ * moved maps a stale rev to the pack's current one: a GET at the stale rev
+ * answers 409 with X-Companion-Current-Rev, as after a clip or pack.json save.
+ */
+function harness(options: {
+  scripts?: Map<string, string>; moved?: Map<string, string>; behave?: (spec: SandboxLoad) => "active" | "fallback";
+} = {}) {
   const log: string[] = [];
   const requests: Request[] = [];
   const hosts: FakeHost[] = [];
   const broadcasts: Rec[] = [];
   const scripts = options.scripts ?? new Map<string, string>();
+  const moved = options.moved ?? new Map<string, string>();
   let nextRev = 1;
   const deps: SimDeps = {
     async fetch(url, init = {}) {
@@ -102,8 +112,11 @@ function harness(options: { scripts?: Map<string, string>; behave?: (spec: Sandb
       if (get) {
         const rev = decodeURIComponent(get[1]!);
         if (rev === "gone") return new Response("superseded", { status: 409 });
+        const current = moved.get(rev);
+        if (current) return new Response("stale", { status: 409, headers: { "X-Companion-Current-Rev": current } });
         const text = scripts.get(rev);
-        return text === undefined ? new Response("no script", { status: 404 }) : new Response(text, { status: 200 });
+        return text === undefined ? new Response("no script", { status: 404 })
+          : new Response(text, { status: 200, headers: { "X-Companion-Script-Digest": digestOf(text) } });
       }
       return new Response("unexpected", { status: 500 });
     },
@@ -235,6 +248,61 @@ test("a script-less pack answers presets with the built-in engine; custom JSON r
   const report = await h.session.sequence();
   assert.equal(report?.ok, true, "the built-in engine passes the smoke sequence");
   assert.equal(report?.rows.length, SMOKE_SEQUENCE.length);
+});
+
+test("a clip save during the script fetch is followed: the served rev is loaded, reported with its digest, and announced", async () => {
+  const text = "export const v = 1;";
+  // r1 announced the script; a clip save moved the pack to c2 before the GET.
+  const h = harness({ scripts: new Map([["r0", "ok"], ["c2", text]]), moved: new Map([["r1", "c2"]]) });
+  await h.session.pack(scripted());
+  h.log.length = 0;
+  await h.session.scriptUpdated("r1");
+  assert.deepEqual(h.log, [
+    "GET /api/companion/packs/fork/state-machine?rev=r1", "GET /api/companion/packs/fork/state-machine?rev=c2",
+    "load c2", "POST " + VALIDATION_URL, "broadcast c2",
+  ]);
+  const body = h.requests.find(r => r.url === VALIDATION_URL)!.body as ValidationPayload;
+  assert.equal(body.etag, "c2");
+  assert.equal(body.digest, digestOf(text), "the report is keyed by the served script, not only the pack rev");
+  assert.equal(h.session.view().etag, "c2");
+  assert.equal(h.session.view().pack?.rev, "c2", "the next PUT matches the served rev");
+  h.log.length = 0;
+  await h.session.scriptUpdated("r1");
+  assert.deepEqual(h.log, [], "the announced revision is settled");
+});
+
+test("a pack that keeps moving gives up after a bounded number of reads", async () => {
+  const h = harness({ scripts: new Map([["r0", "ok"]]), moved: new Map([["r1", "c2"], ["c2", "c3"], ["c3", "c4"], ["c4", "c5"]]) });
+  await h.session.pack(scripted());
+  h.log.length = 0;
+  await h.session.scriptUpdated("r1");
+  assert.equal(h.log.filter(line => line.startsWith("GET ")).length, 3);
+  assert.equal(h.log.some(line => line.startsWith("load ") || line.startsWith("POST ") || line.startsWith("broadcast ")), false);
+  assert.equal(h.session.view().log.at(-1)!.key, "js.companion.rig_studio.author.sim.log_superseded");
+});
+
+test("the smoke report carries the served digest, so a rev bump during the run cannot drop it", async () => {
+  // The daemon accepts a digest-keyed report whatever the pack rev became
+  // meanwhile (TestCompanionStateMachineValidationDigest); the session only
+  // has to send the digest of the script it smoked.
+  const h = harness({ scripts: new Map([["r0", "ok"], ["r1", "export const v = 1;"]]) });
+  await h.session.pack(scripted());
+  await h.session.scriptUpdated("r1");
+  const validations = h.requests.filter(r => r.url === VALIDATION_URL).map(r => r.body as ValidationPayload);
+  assert.equal(validations.length, 1);
+  assert.equal(validations[0]!.etag, "r1");
+  assert.equal(validations[0]!.digest, digestOf("export const v = 1;"));
+});
+
+test("Start from built-in matches the live pack rev after a clip save moved it", async () => {
+  const h = harness();
+  let live = "r0";
+  await h.session.pack({ ...plain("r0"), liveRev: () => live });
+  live = "c7";
+  await h.session.startFromBuiltin();
+  await drain();
+  const put = h.requests.find(r => r.method === "PUT")!;
+  assert.equal(put.headers["If-Match"], "\"c7\"");
 });
 
 test("switching packs discards the old host and drops late results", async () => {

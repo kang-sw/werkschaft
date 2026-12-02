@@ -8,7 +8,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { STATE_MACHINE_CHANNEL, studioCatalog } from "../companion-rig-studio-author/sm-session.ts";
 import { BEAT_FIELDS, mergeScenarioTable } from "./builtin.ts";
+import { scriptCatalog } from "./catalog.ts";
 import { CLASSIC_EVENT_MAP, createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds } from "./classic-map.ts";
 import { buildContext, sanitizeEvent } from "./dto.ts";
 import { shouldDropScriptIntent, validateIntent } from "./intent.ts";
@@ -36,7 +38,7 @@ function clockAt(hour: number): number {
 }
 
 /** One vm realm holding the classic runner and the stage state-machine module. */
-function realm(storage: { [key: string]: string } = {}) {
+function realm(storage: { [key: string]: string } = {}, globals: { [key: string]: unknown } = {}) {
   const C: { [key: string]: Any } = {
     own: (o: Any, k: string) => (o && Object.hasOwn(o, k) ? o[k] : undefined),
     record: (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v),
@@ -58,7 +60,7 @@ function realm(storage: { [key: string]: string } = {}) {
     },
     dispatchEvent() { return true; },
   };
-  const sandbox = { window, Date: FakeDate, console, performance, queueMicrotask, WeakSet, Set, Map };
+  const sandbox = { window, Date: FakeDate, console, performance, queueMicrotask, WeakSet, Set, Map, ...globals };
   runInNewContext(SCENARIOS_SRC, sandbox);
   runInNewContext(STATE_MACHINE_SRC, sandbox);
   return { C, clock, storage };
@@ -359,11 +361,102 @@ test("wrapper: a host that is not active leaves every kind on the classic path",
   assert.equal(host.events.length, 0);
 });
 
+test("wrapper: ctx counters follow the stage's unread count and rail tally, down to 0", async () => {
+  const { C } = realm();
+  const S: Any = stageOf(C);
+  let rail: { openAsks: number; pendingApprovals: number } | null = null;
+  S.railEvents = { counts: () => rail };
+  const host = fakeHost(() => ({ intent: null }));
+  const wrap = C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
+  S.unreadCount = 2;
+  rail = { openAsks: 3, pendingApprovals: 1 };
+  S.runner.fire("mail.recv", 0, GUARDS);
+  await flush();
+  assert.deepEqual(host.events.at(-1).payload, { unreadCount: 2 });
+  let ctx = wrap.ctx();
+  assert.deepEqual([ctx.messenger.unreadCount, ctx.lead.openAsks, ctx.rail.pendingApprovals], [2, 3, 1]);
+  S.unreadCount = 0;
+  rail = { openAsks: 0, pendingApprovals: 0 };
+  ctx = wrap.ctx();
+  assert.deepEqual([ctx.messenger.unreadCount, ctx.lead.openAsks, ctx.rail.pendingApprovals], [0, 0, 0], "read and resolved state decrements");
+  // A new ask announced before the rail read reflects it still counts once.
+  S.runner.fire("ask.open", 10, GUARDS, { token: "ask:r1:7" });
+  await flush();
+  assert.deepEqual(host.events.at(-1).payload, { openAsks: 1, pendingApprovals: 0 });
+  assert.equal(wrap.ctx().lead.openAsks, 0, "the next rail read wins");
+});
+
+test("rail counts: the stage's live open asks and approvals, falling back to 0", () => {
+  const C: Any = { clamp: (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x)), mix: (a: number) => a };
+  runInNewContext(readFileSync(new URL("dashboard-companion-stage-signals.js", ASSETS), "utf8"), { window: { WsCompanion: C } });
+  const snapshot = (...rows: Array<[string, { asks?: string; approval?: boolean; ended?: boolean }]>) => ({
+    querySelectorAll: () => rows.map(([rid, x]) => ({
+      dataset: { rid, asks: x.asks ?? "", busy: "", active: "" },
+      matches: () => !!x.ended,
+      hasAttribute: (key: string) => key === "data-ap" && !!x.approval,
+      querySelector: () => null,
+      closest: () => null,
+    })),
+  });
+  const rail = C.railSignals();
+  assert.equal(rail.counts(), null, "no tally before the first read");
+  rail.read(snapshot(["a", { asks: "3 4" }], ["b", { approval: true, asks: "9" }], ["c", { approval: true }]), "a", true);
+  assert.deepEqual({ ...rail.counts() }, { openAsks: 3, pendingApprovals: 2 });
+  rail.read(snapshot(["a", { asks: "4" }], ["b", {}], ["c", { ended: true, approval: true }]), "a", false);
+  assert.deepEqual({ ...rail.counts() }, { openAsks: 1, pendingApprovals: 0 });
+  rail.read(snapshot(["a", {}], ["b", {}]), "a", false);
+  assert.deepEqual({ ...rail.counts() }, { openAsks: 0, pendingApprovals: 0 });
+});
+
+test("fetchScript: a non-script rev bump answers 409 and the read follows the current rev", async () => {
+  const urls: string[] = [];
+  let current = "r2";
+  const fetch = async (url: string) => {
+    urls.push(url);
+    const rev = new URL(url, "http://x").searchParams.get("rev");
+    if (rev !== current) {
+      const stale = { "X-Companion-Current-Rev": current };
+      return { ok: false, status: 409, headers: { get: (k: string) => (stale as Any)[k] ?? null }, text: async () => "" };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => "export default {}" };
+  };
+  const { C } = realm({}, { fetch });
+  assert.deepEqual({ ...await C.stateMachine.fetchScript("p", "r1") }, { text: "export default {}", rev: "r2" });
+  assert.deepEqual(urls, ["/api/companion/packs/p/state-machine?rev=r1", "/api/companion/packs/p/state-machine?rev=r2"]);
+  // A pack that keeps changing gives up after three reads instead of looping.
+  urls.length = 0;
+  let n = 0;
+  const churn = async (url: string) => { current = "c" + ++n; return fetch(url); };
+  const { C: C2 } = realm({}, { fetch: churn });
+  await assert.rejects(C2.stateMachine.fetchScript("p", "r1"), /kept changing/);
+  assert.equal(urls.length, 3);
+});
+
+test("the channel and preference names are one contract across the stage, Settings and Rig Studio", () => {
+  const { C } = realm();
+  const settings = readFileSync(new URL("dashboard-settings-companion-packs.js", ASSETS), "utf8");
+  assert.equal(C.stateMachine.CHANNEL, STATE_MACHINE_CHANNEL);
+  assert.ok(settings.includes("var SM_CHANNEL = " + JSON.stringify(C.stateMachine.CHANNEL) + ";"));
+  assert.ok(settings.includes("var SM_PREF = " + JSON.stringify(C.stateMachine.PREF) + ";"));
+});
+
+test("the stage and Rig Studio build the intent catalog through one builder", () => {
+  const table = { a: { on: "x", expression: "smirk", steps: [{ ms: 1, gesture: "nod" }] } } as unknown as BuiltinScenarioTable;
+  const clipCatalog = { actions: { wave: {} }, sentinels: { idle: {} } };
+  assert.deepEqual(studioCatalog(clipCatalog, { expressionMap: { joy: {} } }, table),
+    scriptCatalog({ clipCatalog, expressions: ["joy"] }, table));
+  assert.deepEqual(scriptCatalog({ clipCatalog, expressions: ["joy"], gestures: ["bow"] }, table),
+    { clips: ["wave", "idle"], expressions: ["joy", "smirk"], gestures: ["bow", "nod"] });
+});
+
 test("attach: no wrapping without a usable script or with the built-in engine preferred", () => {
+  const lastGood = { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 9, error: "bad" } };
+  const { C: probe } = realm();
+  assert.equal(probe.stateMachine.eligible(lastGood), true, "a broken disk copy still serves the last good script");
   const cases: Array<[string, Any, { [key: string]: string }, string | undefined]> = [
     ["no script", { id: "p", rev: "r", manifest: {} }, {}, undefined],
     ["missing script", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 0, missing: true } }, {}, undefined],
-    ["script error", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 9, error: "bad" } }, {}, undefined],
+    ["script error", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 0, error: "bad" } }, {}, undefined],
     ["built-in preferred", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 9 } },
       { "ws.companion.stateMachine.builtin.p": "1" }, "builtin"],
   ];

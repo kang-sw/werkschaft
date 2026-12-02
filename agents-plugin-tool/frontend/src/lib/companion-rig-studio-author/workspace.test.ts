@@ -279,6 +279,28 @@ test("state-machine SSE moves the pack revision and drives the simulator: update
   assert.equal(urls.length, 2, "an error does not reload the running script");
 });
 
+test("Start from built-in matches the pack revision a clip-v2 SSE moved, not the one the simulator opened with", async () => {
+  const f = await fixture(), base = globalThis.fetch, puts: RequestInit[] = [];
+  Object.assign(globalThis, { fetch: async (url: string, options?: RequestInit) => {
+    if (url === "/api/companion/state-machine/reference.js") return new Response("export function onEvent() { return null; }\n");
+    if (url === "/api/companion/packs/one/state-machine" && options?.method === "PUT") {
+      puts.push(options);
+      return new Response(JSON.stringify({ error: "stop here" }), { status: 412 });
+    }
+    return base(url as never, options as never);
+  } });
+  f.event().emit("clip-v2-updated", { pack_id: "one", key: "other", etag: "\"c1\"" });
+  assert.equal(f.state.rev, "c1");
+  const find = (node: Element): Element | undefined =>
+    (node.dataset as { simAction?: string }).simAction === "start-builtin" ? node : node.children.map(find).find(Boolean);
+  const start = find(f.nodes.get("studioSim")!);
+  assert.ok(start, "the simulator panel renders Start from built-in");
+  start.listeners.get("click")!({});
+  for (let i = 0; i < 8 && puts.length === 0; i++) await tick();
+  assert.equal(puts.length, 1);
+  assert.equal((puts[0]!.headers as Record<string, string>)["If-Match"], "\"c1\"");
+});
+
 test("context always posts for an active pack: none on deselect, VRM and playback state, cleared on pack switch", async () => {
   const f = await fixture();
   f.state.vrmMeta = { name: "Avatar", metaVersion: "1", bones: ["hips", "spine"], expressions: ["happy"] };

@@ -3,10 +3,13 @@ package wsdashboard
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"mime"
 	"net/http"
 	"regexp"
@@ -121,13 +124,32 @@ func (d *Daemon) handleCompanionStateMachine(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	d.serveCompanionPackData(w, r, companionStateMachineType, true, func(pack *companionPack) ([]byte, bool) {
-		sm := pack.info.StateMachine
-		if sm == nil {
-			return nil, false
+		data, ok := companionServedScript(pack)
+		if ok {
+			// Studio keys its smoke report on these bytes: the pack rev also
+			// moves on clip and pack.json saves that leave the script alone.
+			w.Header().Set(companionScriptDigestHeader, companionScriptDigest(data))
 		}
-		data, ok := pack.assets[sm.Path]
 		return data, ok
 	})
+}
+
+// companionScriptDigestHeader names the served script's content digest.
+const companionScriptDigestHeader = "X-Companion-Script-Digest"
+
+// companionServedScript is the script bytes a GET serves: the last good copy
+// while the disk copy is broken.
+func companionServedScript(pack *companionPack) ([]byte, bool) {
+	if pack == nil || pack.info.StateMachine == nil {
+		return nil, false
+	}
+	data, ok := pack.assets[pack.info.StateMachine.Path]
+	return data, ok
+}
+
+func companionScriptDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func (d *Daemon) handleCompanionStateMachinePut(w http.ResponseWriter, r *http.Request) {
@@ -246,16 +268,32 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 		return nil, companionClipRefuse(http.StatusConflict, companionDriftMsg)
 	}
 	perm |= 0o600
+	manifestChanged := !bytes.Equal(manifest, pack.manifest)
+	// A pack.json failure rolls the script back to what was on disk before:
+	// a file the manifest did not reference yet (or a broken copy behind the
+	// last good one in memory) is restored byte for byte, and only a script
+	// this call created is removed. Unreadable prior state refuses up front.
+	var prior []byte
+	var priorPerm fs.FileMode
+	priorExists := false
+	if manifestChanged {
+		s.fsop("read")
+		old, oldPerm, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionStateMachineFile, companionVrmPackCap)
+		switch {
+		case err == nil:
+			prior, priorPerm, priorExists = old, oldPerm|0o600, true
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, companionClipRefuse(http.StatusConflict, "%s on disk is not a readable plain file; move it aside and retry", companionStateMachineFile)
+		}
+	}
 	if err := s.writeFileAt(dir, companionStateMachineFile, data, perm, false); err != nil {
 		return nil, companionClipRefuse(http.StatusInternalServerError, "cannot write %s", companionStateMachineFile)
 	}
-	if !bytes.Equal(manifest, pack.manifest) {
+	if manifestChanged {
 		if err := s.writeFileAt(dir, companionManifestName, manifest, perm, false); err != nil {
-			// Put the previous script back from memory, or remove the new one,
-			// so the disk matches the unchanged snapshot.
 			msg := "cannot write pack.json; the change was rolled back"
-			if prev, ok := pack.assets[companionStateMachineFile]; ok {
-				err = s.writeFileAt(dir, companionStateMachineFile, prev, perm, false)
+			if priorExists {
+				err = s.writeFileAt(dir, companionStateMachineFile, prior, priorPerm, false)
 			} else {
 				err = s.removeAt(dir, companionStateMachineFile)
 			}
@@ -272,18 +310,33 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 	return next, nil
 }
 
+// companionStateMachineReport is Studio's smoke-run result. Digest is the
+// X-Companion-Script-Digest of the script it ran; an older client omits it
+// and is matched on the pack rev alone.
 type companionStateMachineReport struct {
 	PackID string            `json:"packId"`
 	ETag   string            `json:"etag"`
+	Digest string            `json:"digest,omitempty"`
 	OK     *bool             `json:"ok"`
 	Steps  json.RawMessage   `json:"steps"`
 	Errors []json.RawMessage `json:"errors"`
 }
 
+// current reports whether the report describes the script pack serves now.
+// The rev is pack-wide, so a clip or pack.json save during the smoke run
+// moves it without changing the script; the digest keeps that report.
+func (report companionStateMachineReport) current(pack *companionPack) bool {
+	if report.Digest == "" {
+		return report.ETag == pack.info.Rev
+	}
+	data, ok := companionServedScript(pack)
+	return ok && report.Digest == companionScriptDigest(data)
+}
+
 // handleCompanionStateMachineValidation records the browser Worker's smoke
 // run in the Studio binding, so the co-author sees a failure as
-// last_validation_error on its next turn. A report for an older revision is
-// accepted and dropped: a newer script has superseded it.
+// last_validation_error on its next turn. A report for a script the pack no
+// longer serves is accepted and dropped: a newer script has superseded it.
 func (d *Daemon) handleCompanionStateMachineValidation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !configRouteMethod(w, r, http.MethodPost) {
@@ -303,21 +356,26 @@ func (d *Daemon) handleCompanionStateMachineValidation(w http.ResponseWriter, r 
 		companionWriteError(w, http.StatusBadRequest, "expected {packId, etag, ok, steps, errors}")
 		return
 	}
+	// The snapshot check and the write share state.mu: PUT and Notify store a
+	// new snapshot before publishing under it, so a superseding publish either
+	// lands after this write (and clears it) or is seen by the check.
+	state := &d.companionStudio
+	state.mu.Lock()
 	snapshot := d.companionPacks.active.Load()
 	var pack *companionPack
 	if snapshot != nil {
 		pack = snapshot.byID[report.PackID]
 	}
 	if err := companionStudioAuthorable(pack); err != nil {
+		state.mu.Unlock()
 		companionClipFail(w, err)
 		return
 	}
-	if report.ETag != pack.info.Rev {
+	if !report.current(pack) {
+		state.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	state := &d.companionStudio
-	state.mu.Lock()
 	binding := state.byPack[report.PackID]
 	if binding != nil {
 		if *report.OK {

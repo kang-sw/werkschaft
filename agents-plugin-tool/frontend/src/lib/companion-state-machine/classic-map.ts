@@ -124,28 +124,60 @@ function phase(value: LeadPhase | undefined): LeadPhase {
   return value && LEAD_PHASES.includes(value) ? value : "idle";
 }
 
-export function createClassicTranslator(): ClassicTranslator {
+/**
+ * Reads authoritative counter values (the stage's unread count, the rail's
+ * open asks and approvals). A finite field it returns replaces the internal
+ * tally on every translate()/counters() call, so it can fall back to 0; the
+ * translator never bumps a sourced counter itself.
+ */
+export type ClassicCounterSource = () => Partial<ClassicCounters> | null | undefined;
+
+export function createClassicTranslator(source?: ClassicCounterSource): ClassicTranslator {
   let state = zero();
   let activeSessions = 0;
+  let sourced = new Set<keyof ClassicCounters>();
+
+  function pull(): void {
+    sourced = new Set();
+    let snap: Partial<ClassicCounters> | null | undefined;
+    try { snap = source?.(); } catch { snap = null; }
+    if (!snap || typeof snap !== "object") return;
+    for (const key of Object.keys(state) as (keyof ClassicCounters)[]) {
+      const value = snap[key];
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
+      state[key] = count(value);
+      sourced.add(key);
+    }
+  }
 
   function bump(counter: keyof ClassicCounters, delta: number): void {
     state[counter] = count(state[counter] + delta);
+  }
+
+  // An arrival signal can precede the authoritative read that reflects it:
+  // a sourced counter announced by its own event is at least 1.
+  function arrive(counter: keyof ClassicCounters): void {
+    if (sourced.has(counter)) state[counter] = Math.max(state[counter], 1);
+    else bump(counter, 1);
   }
 
   function translate(kind: string, atMs: number, input: ClassicInput = {}): StateMachineEvent | null {
     if (typeof kind !== "string" || !Object.hasOwn(CLASSIC_EVENT_MAP, kind)) return null;
     const row = CLASSIC_EVENT_MAP[kind]!;
     const at = Number.isFinite(atMs) ? atMs : 0;
+    pull();
     if (input.activeSessions !== undefined) activeSessions = count(input.activeSessions);
-    if (row.counter && row.delta) bump(row.counter, row.delta);
+    if (row.counter && row.delta) {
+      if (row.event === "messenger:unread") arrive(row.counter);
+      else if (!sourced.has(row.counter)) bump(row.counter, row.delta);
+    }
     switch (row.event) {
       case "lead:state_change":
         return { kind: row.event, atMs: at, payload: { phase: phase(row.phase), inactive: input.inactive === true } };
       case "lead:turn_done":
         return { kind: row.event, atMs: at, payload: { phase: phase(row.phase) } };
       case "lead:permission_wait":
-        if (typeof input.token === "string" && input.token.startsWith("perm:")) bump("pendingApprovals", 1);
-        else bump("openAsks", 1);
+        arrive(typeof input.token === "string" && input.token.startsWith("perm:") ? "pendingApprovals" : "openAsks");
         return { kind: row.event, atMs: at, payload: { openAsks: state.openAsks, pendingApprovals: state.pendingApprovals } };
       case "lead:error":
         return { kind: row.event, atMs: at, payload: { failures: state.failures } };
@@ -175,7 +207,7 @@ export function createClassicTranslator(): ClassicTranslator {
         if (snapshot[key] !== undefined) state[key] = count(snapshot[key]);
       }
     },
-    counters() { return { ...state }; },
-    reset() { state = zero(); activeSessions = 0; },
+    counters() { pull(); return { ...state }; },
+    reset() { state = zero(); activeSessions = 0; sourced = new Set(); },
   };
 }

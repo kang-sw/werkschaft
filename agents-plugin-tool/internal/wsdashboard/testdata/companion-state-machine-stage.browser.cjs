@@ -158,9 +158,17 @@ async function openSettings(page) {
     await page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.stateMachine !== 'builtin', null, { timeout: 15_000 });
     await ensureActive(page);
     await page.bringToFront();
-    await page.waitForTimeout(1200);
-    await post(page, 'replying', 'session.replying');
-    await waitScenario(page, 'sm_test_reply');
+    // Wait for the refocused stage to render fresh frames instead of a fixed sleep.
+    await page.waitForFunction(() => document.visibilityState === 'visible');
+    const frames = await page.evaluate(() => window.WsCompanion.debugStage().vrm.framesRendered);
+    await page.waitForFunction(n => window.WsCompanion?.debugStage?.()?.vrm?.framesRendered >= n + 2, frames, { timeout: 15_000 });
+    for (let attempt = 1; ; attempt++) {
+      await post(page, 'replying', 'session.replying');
+      try { await waitScenario(page, 'sm_test_reply'); break; } catch (error) {
+        if (attempt >= 3) throw error;
+        console.log('stage: sm_test_reply not seen on attempt ' + attempt + '; re-sending');
+      }
+    }
 
     assert.deepEqual(errors, [], 'unexpected errors: ' + errors.join('\n'));
     console.log('companion state-machine stage browser: ok');

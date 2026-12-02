@@ -436,5 +436,6 @@ Legacy 2D companion packs (`ws-companion/v1`) and the built-in 2D `default` pack
 | `persona` | Optional untrusted character voice `{ "name", "voice", "quipLanguage", "voice_by_lang" }`. |
 | `expressionMap` | Optional map (≤ 16 entries) from expression ID to `{ "preset" | "custom", "weight"? }` (`weight` in `0..1`). |
 | `animations` | Optional map (≤ 16 entries) from animation ID to plain `.vrma` filename (GLB v2 with `VRMC_vrm_animation`, ≤ 4 MiB). |
+| `stateMachine` | Optional plain `.js` filename in the pack directory (canonically `state-machine.js`; ≤ 64 KiB, UTF-8, no NUL). The daemon only checks those limits and never executes it; the script runs only in the dashboard's browser Worker sandbox. A missing or invalid file is a non-fatal diagnostic: the last-good script stays served. Local forks author it through the Studio simulator or `PUT /api/companion/packs/{id}/state-machine`, which also adds `"props": []` when absent so an older binary treats the pack as authored and never replaces it. |
 
 

@@ -76,3 +76,28 @@ test("sync, reset, and translated events are already sanitized", () => {
   tr.reset();
   assert.equal(tr.counters().unreadCount, 0);
 });
+
+test("sourced counters follow the authoritative state up and back down to 0", () => {
+  let live: { unreadCount?: number; openAsks?: number; pendingApprovals?: number } | null = null;
+  const tr = createClassicTranslator(() => live);
+  // No source yet: the internal tally still counts arrivals.
+  assert.deepEqual(tr.translate("mail.recv", 1)?.payload, { unreadCount: 1 });
+  live = { unreadCount: 3, openAsks: 2, pendingApprovals: 1 };
+  assert.deepEqual(tr.translate("mail.recv", 2)?.payload, { unreadCount: 3 }, "sourced counter is not bumped");
+  assert.deepEqual(tr.translate("ask.open", 3, { token: "perm:r" })?.payload, { openAsks: 2, pendingApprovals: 1 });
+  live = { unreadCount: 0, openAsks: 0, pendingApprovals: 0 };
+  const after = tr.counters();
+  assert.equal(after.unreadCount, 0);
+  assert.equal(after.openAsks, 0);
+  assert.equal(after.pendingApprovals, 0);
+  // An arrival ahead of the authoritative read floors its own counter at 1.
+  assert.deepEqual(tr.translate("ask.open", 4, { token: "ask:r:1" })?.payload, { openAsks: 1, pendingApprovals: 0 });
+  assert.deepEqual(tr.translate("mail.recv", 5)?.payload, { unreadCount: 1 });
+  assert.equal(tr.counters().openAsks, 0, "the next read wins again");
+  // Unsourced counters keep the classic tally; a throwing source is ignored.
+  assert.deepEqual(tr.translate("session.error", 6)?.payload, { failures: 1 });
+  live = { unreadCount: Number.NaN };
+  assert.deepEqual(tr.translate("mail.recv", 7)?.payload, { unreadCount: 1 }, "non-finite fields stay internal");
+  const broken = createClassicTranslator(() => { throw new Error("boom"); });
+  assert.deepEqual(broken.translate("mail.recv", 1)?.payload, { unreadCount: 1 });
+});

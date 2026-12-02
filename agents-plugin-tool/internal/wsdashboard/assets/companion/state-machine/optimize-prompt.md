@@ -1,19 +1,11 @@
 Optimize the active avatar animation behavior for the user’s goal. Inspect the active catalog and existing state-machine.js, preserve useful behavior, and make focused improvements with bounded deterministic state and cooldowns. Use only catalog asset IDs. Keep handlers under 5ms and script size at most 65,536 bytes. No network, DOM, storage, timers or nested workers are available. Priority is clamped to 1..55; urgent permission/error postures retain authority. Speech is limited to 140 code points.
 
-Use harness-native file tools to edit state-machine.js directly in the pack root given below (the session Record.Root). If absent, start from the self-contained reference port at GET /api/companion/state-machine/reference.js and add "stateMachine": "state-machine.js" to pack.json, preserving other fields. Do not execute pack JavaScript in the daemon. Save triggers Studio SSE -> browser Worker smoke dry-run -> POST /api/companion/studio/state-machine-validation -> <ws-studio-context> last_validation_error. Inspect that feedback and correct failures before reporting completion.
+Use harness-native file tools to edit state-machine.js directly in the pack directory given below. If absent, start from the self-contained reference port at GET /api/companion/state-machine/reference.js and add "stateMachine": "state-machine.js" to pack.json, preserving other fields. Do not execute pack JavaScript in the daemon. Save triggers Studio SSE -> browser Worker smoke dry-run -> POST /api/companion/studio/state-machine-validation -> <ws-studio-context> last_validation_error. Inspect that feedback and correct failures before reporting completion.
 
 Export onEvent(event, ctx) and tick(dtMs, ctx), returning CompanionIntent or null to fall through to the built-in engine. ctx.builtin supplies Worker-local helpers. Only the following allowlisted metadata is available; payload keys outside each event kind are stripped. No conversation prose, paths, secrets or message text is supplied. Harness/model identifiers are bounded identifiers, scrollVelocity is clamped -100..100, counts are nonnegative, and windowMode defaults to docked.
 
 Contract (TypeScript notation):
 ```ts
-
-
-
-
-
-
-
-
 export type LeadPhase = "thinking" | "tool" | "replying" | "permission" | "error" | "idle";
 export type ToolKind = "none" | "read" | "edit" | "exec" | "search" | "mcp" | "other";
 export type HoverZone = "none" | "stage" | "rail" | "composer" | "whiteboard";
@@ -23,7 +15,6 @@ export const LEAD_PHASES: readonly LeadPhase[] = ["thinking", "tool", "replying"
 export const TOOL_KINDS: readonly ToolKind[] = ["none", "read", "edit", "exec", "search", "mcp", "other"];
 export const HOVER_ZONES: readonly HoverZone[] = ["none", "stage", "rail", "composer", "whiteboard"];
 export const TIMES_OF_DAY: readonly TimeOfDay[] = ["morning", "afternoon", "evening", "night"];
-
 
 export type CompanionPropSpec = {
   id: string;
@@ -47,19 +38,15 @@ export type CompanionIntentStep = {
 };
 
 export type CompanionIntent = {
-  
   id?: string;
   pose?: string;
   expression?: string;
   gesture?: string;
   gaze?: string;
   fx?: string;
-  
   clip?: string;
   durationMs?: number;
-  
   speech?: string;
-  
   priority?: number;
   stage?: string;
   prop?: CompanionProp;
@@ -101,7 +88,6 @@ export type StateMachineContext = {
     gestures: string[];
   };
   rngSeed: number;
-  
   builtin?: StateMachineModule;
 };
 
@@ -118,6 +104,4 @@ export type StateMachineEvent =
   | { kind: "ui:idle"; atMs: number; payload: { idleMs: number } }
   | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
   | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
-
-
 ```

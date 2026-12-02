@@ -150,7 +150,8 @@ func TestCompanionStateMachineScriptRoute(t *testing.T) {
 	h := w.Header()
 	if w.Code != http.StatusOK || w.Body.String() != companionSMTestScript || h.Get("ETag") != `"`+rev+`"` ||
 		h.Get("Content-Type") != companionStateMachineType || h.Get("X-Content-Type-Options") != "nosniff" ||
-		h.Get("Content-Security-Policy") != "default-src 'none'; sandbox" || !strings.Contains(h.Get("Cache-Control"), "immutable") {
+		h.Get("Content-Security-Policy") != "default-src 'none'; sandbox" || !strings.Contains(h.Get("Cache-Control"), "immutable") ||
+		h.Get(companionScriptDigestHeader) != companionScriptDigest([]byte(companionSMTestScript)) {
 		t.Fatalf("script GET: %d %v %q", w.Code, h, w.Body)
 	}
 	if w := companionTestRequest(f.d, f.cookie, "GET", path+"?rev=stale", ""); w.Code != http.StatusConflict || w.Header().Get("X-Companion-Current-Rev") != rev {
@@ -427,6 +428,91 @@ func TestCompanionStateMachineValidationReport(t *testing.T) {
 	if ctx := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(ctx, "last_validation_error: (none)") {
 		t.Fatalf("ok report did not clear:\n%s", ctx)
 	}
+
+	// A pack that is no longer authorable refuses the report outright.
+	origin, _ := json.Marshal(companionSidecar{Source: "https://example.invalid/packs.zip", Kind: "zip", Version: "1"})
+	companionTestWriteFile(t, f.dir, companionSidecarName, origin)
+	f.d.companionPacks.reload(f.opts())
+	if w := f.author("POST", path, "", report(f.rev(t), false, `,"steps":[],"errors":["upstream"]`)); w.Code != http.StatusConflict {
+		t.Fatalf("upstream pack report: %d %s", w.Code, w.Body)
+	}
+}
+
+// A clip or pack.json save moves the pack-wide rev while the script is
+// unchanged: a report keyed by the served script's digest still lands, and a
+// digest of another script is dropped.
+func TestCompanionStateMachineValidationDigest(t *testing.T) {
+	f := newCompanionClipFixture(t, companionSMManifestExtra(companionStateMachineFile))
+	companionTestWriteFile(t, f.dir, companionStateMachineFile, []byte(companionSMTestScript))
+	session := companionStudioBind(t, f)
+	served := f.rev(t)
+	w := companionTestRequest(f.d, f.cookie, "GET", companionPacksRoute+"/studio/state-machine?rev="+served, "")
+	digest := w.Header().Get(companionScriptDigestHeader)
+	if w.Code != http.StatusOK || digest != companionScriptDigest([]byte(companionSMTestScript)) || len(digest) != 64 {
+		t.Fatalf("script GET digest %d %q", w.Code, digest)
+	}
+	companionTestWriteFile(t, f.dir, companionManifestName, append(f.file(t, companionManifestName), '\n'))
+	f.d.companionPacks.reload(f.opts())
+	if f.rev(t) == served {
+		t.Fatal("the pack.json edit did not move the pack rev")
+	}
+	report := func(digest, message string) []byte {
+		raw, _ := json.Marshal(map[string]any{"packId": "studio", "etag": served, "digest": digest, "ok": false, "steps": []any{}, "errors": []string{message}})
+		return raw
+	}
+	path := companionStateMachineValidationRoute
+	if w := f.author("POST", path, "", report(strings.Repeat("0", 64), "other script")); w.Code != http.StatusNoContent {
+		t.Fatalf("foreign digest: %d %s", w.Code, w.Body)
+	}
+	if ctx := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(ctx, "last_validation_error: (none)") {
+		t.Fatalf("a report for another script was recorded:\n%s", ctx)
+	}
+	legacy, _ := json.Marshal(map[string]any{"packId": "studio", "etag": served, "ok": false, "steps": []any{}, "errors": []string{"legacy"}})
+	if w := f.author("POST", path, "", legacy); w.Code != http.StatusNoContent {
+		t.Fatalf("legacy stale report: %d", w.Code)
+	}
+	if ctx := f.d.CompanionStudioContext(session.ReplyID); strings.Contains(ctx, "legacy") {
+		t.Fatalf("a digest-less report at an old rev was recorded:\n%s", ctx)
+	}
+	if w := f.author("POST", path, "", report(digest, "kept after the rev bump")); w.Code != http.StatusNoContent {
+		t.Fatalf("digest report: %d %s", w.Code, w.Body)
+	}
+	if ctx := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(ctx, "kept after the rev bump") {
+		t.Fatalf("the digest-keyed report was dropped by a non-script rev bump:\n%s", ctx)
+	}
+}
+
+// A PUT whose pack.json write fails restores a state-machine.js that was on
+// disk before (unreferenced by the manifest) instead of deleting it.
+func TestCompanionStateMachinePutRollbackRestoresPriorScript(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	stray := []byte("// the agent's draft, not referenced yet\n")
+	companionTestWriteFile(t, f.dir, companionStateMachineFile, stray)
+	before := f.file(t, companionManifestName)
+	f.d.companionPacks.fault = func(op, name string) error {
+		if op == "rename" && name == companionManifestName {
+			return errors.New("injected pack.json failure")
+		}
+		return nil
+	}
+	if w := companionSMPut(f, "studio", f.rev(t), "text/javascript", []byte(companionSMTestScript)); w.Code != http.StatusInternalServerError ||
+		!strings.Contains(w.Body.String(), "rolled back") {
+		t.Fatalf("PUT with a failing pack.json: %d %s", w.Code, w.Body)
+	}
+	if got := f.file(t, companionStateMachineFile); !bytes.Equal(got, stray) {
+		t.Fatalf("prior script not restored: %q", got)
+	}
+	if !bytes.Equal(f.file(t, companionManifestName), before) {
+		t.Fatal("pack.json changed")
+	}
+
+	// Without a prior file the new script is removed again.
+	clean := newCompanionClipFixture(t, "")
+	clean.d.companionPacks.fault = f.d.companionPacks.fault
+	if w := companionSMPut(clean, "studio", clean.rev(t), "text/javascript", []byte(companionSMTestScript)); w.Code != http.StatusInternalServerError {
+		t.Fatalf("PUT with a failing pack.json: %d %s", w.Code, w.Body)
+	}
+	clean.absent(t, companionStateMachineFile)
 }
 
 func TestCompanionStudioEventNameIsExplicit(t *testing.T) {

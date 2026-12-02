@@ -16,6 +16,8 @@ export {
   CLASSIC_EVENT_MAP, createClassicTranslator, isUrgentClassicKind, PASSTHROUGH_KINDS, URGENT_CLASSIC_KINDS,
   urgentClassicKinds,
 } from "./classic-map.ts";
-export type { ClassicCounters, ClassicInput, ClassicMapping, ClassicTranslator } from "./classic-map.ts";
+export type { ClassicCounterSource, ClassicCounters, ClassicInput, ClassicMapping, ClassicTranslator } from "./classic-map.ts";
 export { BEAT_FIELDS, createBuiltinEngine, mergeScenarioTable, scenarioSteps } from "./builtin.ts";
+export { scriptCatalog } from "./catalog.ts";
+export type { ScriptCatalog, ScriptCatalogSources } from "./catalog.ts";
 export type { BuiltinEngine } from "./builtin.ts";
