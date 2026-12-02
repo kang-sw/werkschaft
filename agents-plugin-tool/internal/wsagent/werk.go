@@ -64,6 +64,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 		PermissionLevels: LeadPermissionLevels(),
 		PermissionModes:  []string{werkModeReadOnly, werkModeWorkspaceWrite, werkModeFullAccess},
 		Permission:       werkPermissionPolicy(),
+		ManualHarness:    BackendWerk,
 		PlaybookCommands: true,
 		WorkerCapable:    true,
 		WorkerProfile:    AgentWorkerProfile(BackendWerk),
