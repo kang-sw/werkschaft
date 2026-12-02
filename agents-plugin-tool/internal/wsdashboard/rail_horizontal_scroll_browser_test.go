@@ -15,6 +15,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+// railScrollWorktrees is the browser fixture's worktree list: no git runs.
+type railScrollWorktrees []RepoWorktree
+
+func (w railScrollWorktrees) ReadWorktrees(Registration) (WorktreePool, error) {
+	return WorktreePool{}, nil
+}
+
+func (w railScrollWorktrees) ReadRepoWorktrees(string, []Registration) (RepoWorktrees, error) {
+	return RepoWorktrees{Worktrees: w}, nil
+}
+
 func TestRailHorizontalScrollBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -115,7 +126,7 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.Agents = &sessionRowAgents{}
-		o.Worktrees = sessionRowWorktrees{
+		o.Worktrees = railScrollWorktrees{
 			{Path: repoMain, Branch: "develop"},
 			{Path: repoWT, Branch: "impl/develop/extremely-long-worktree-branch-name-feature-scale"},
 		}

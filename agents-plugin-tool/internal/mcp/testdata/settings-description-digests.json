@@ -43,6 +43,7 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.companion_stage_scene_quality": "22dc000920380f3b",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.companion_stage_scene_tod": "81b9e7b6ccba3bea",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.companion_stage_scene_view": "4eb5d4d9b32bd547",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.companion_window_mode": "8db505f34193f773",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.companion_work_tier": "e1c60f451996cb85",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.enabled": "c3124db07b520596",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.lan_enabled": "cd05a6b51944142e",

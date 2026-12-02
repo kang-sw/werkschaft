@@ -27,6 +27,29 @@ func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
 	}
 	return e, c, e.status.AttachmentEpoch, nil
 }
+
+// withEpoch runs op with the child's attachment epoch, once more when Core
+// refused it before admission because this hub itself attached the child again
+// on the same connection (resync, a reconnect census) after the epoch was read.
+// An epoch taken over by any other attachment still fails.
+func (h *Hub) withEpoch(e *entry, c *core.Client, epoch uint64, op func(uint64) error) error {
+	err := op(epoch)
+	var refused *core.Error
+	if !errors.As(err, &refused) || refused.Code != "detached" || !refused.PreAdmission {
+		return err
+	}
+	// An attach in flight holds transportMu until its new epoch is recorded.
+	e.transportMu.Lock()
+	h.mu.Lock()
+	current := e.status.AttachmentEpoch
+	ours := e.generation.client == c && e.attachedClient == c
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	if !ours || current <= epoch {
+		return err
+	}
+	return op(current)
+}
 func (h *Hub) Input(id string, data []byte, eof bool) error {
 	if !IsCoreID(id) {
 		c := h.opts.Legacy.Client(id)
@@ -41,16 +64,21 @@ func (h *Hub) Input(id string, data []byte, eof bool) error {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
+	write := func(chunk []byte, eof bool) error {
+		return h.withEpoch(e, c, epoch, func(current uint64) error {
+			epoch = current
+			_, err := c.Stdin(ctx, e.raw, current, chunk, eof)
+			return err
+		})
+	}
 	// Legacy accepts large writes; Core caps each accepted input operation.
 	for len(data) > core.MaxInputBytes {
-		_, err = c.Stdin(ctx, e.raw, epoch, data[:core.MaxInputBytes], false)
-		if err != nil {
+		if err = write(data[:core.MaxInputBytes], false); err != nil {
 			return err
 		}
 		data = data[core.MaxInputBytes:]
 	}
-	_, err = c.Stdin(ctx, e.raw, epoch, data, eof)
-	return err
+	return write(data, eof)
 }
 func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
 	if !IsCoreID(id) {
@@ -93,8 +121,16 @@ func (h *Hub) Replay(id string) error {
 	defer cancel()
 	// Replay is explicitly requested for a newly installed sink. Offset-aware
 	// consumers deduplicate their own output; allow this delivery from the start.
+	// Records queued before the replay keep their order and advance the cursor;
+	// the replay's first record (at or before it) then rewinds it once
+	// (deliverOne), so no replayed record is discarded. A failed request keeps
+	// its allowance: the holder may still have replayed, and an unused
+	// allowance can only repeat records, never drop one.
 	h.mu.Lock()
-	e.seq = 0
+	if e.replayEpoch != epoch {
+		e.replayEpoch, e.replayPending = epoch, 0
+	}
+	e.replayPending++
 	h.mu.Unlock()
 	_, err = c.Replay(ctx, e.raw, epoch, 0)
 	return err
@@ -146,7 +182,7 @@ func (h *Hub) Stop(id string) error {
 	} // No owned process; the remote reservation expires.
 	ctx, cancel := callContext()
 	defer cancel()
-	if err = c.Stop(ctx, e.raw, epoch); err != nil {
+	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
 		return err
 	}
 	select {
@@ -172,7 +208,7 @@ func (h *Hub) RequestStop(id string) error {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	return c.RequestStop(ctx, e.raw, epoch)
+	return h.withEpoch(e, c, epoch, func(current uint64) error { return c.RequestStop(ctx, e.raw, current) })
 }
 func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
 	st := e.status

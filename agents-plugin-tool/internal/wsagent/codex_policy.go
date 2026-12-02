@@ -1,6 +1,11 @@
 package wsagent
 
-import "github.com/kang-sw/devenv/internal/wsdashboard"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
 
 // codexConnectionPolicy: a Codex client names itself.
 func codexConnectionPolicy() ConnectionPolicy { return ConnectionPolicy{NamedClient: true} }
@@ -26,8 +31,49 @@ func codexPermissionPolicy() PermissionPolicy {
 			"workspace-write":    PermissionWorkdirWrite,
 			"danger-full-access": PermissionFull,
 		},
-		LiveModeProjection: true,
+		LiveModeProjection:        true,
+		RigStudioMode:             "workspace-write",
+		ParseRigStudioMCPApproval: parseCodexRigStudioMCPApproval,
 	}
+}
+
+func parseCodexRigStudioMCPApproval(a ApprovalRequest) (string, json.RawMessage, bool) {
+	if !strings.EqualFold(strings.TrimSpace(a.Tool), "mcpServer/elicitation/request") {
+		return "", nil, false
+	}
+	var p struct {
+		ServerName string `json:"serverName"`
+		Message    string `json:"message"`
+		Tool       string `json:"tool"`
+		ToolName   string `json:"toolName"`
+		Meta       struct {
+			ApprovalKind string          `json:"codex_approval_kind"`
+			ToolName     string          `json:"tool_name"`
+			ToolParams   json.RawMessage `json:"tool_params"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(a.Input, &p) != nil || p.Meta.ApprovalKind != "mcp_tool_call" {
+		return "", nil, true
+	}
+	if p.ServerName != ReservedMCPServer && p.ServerName != "wsflow" {
+		return "", nil, true
+	}
+	name := strings.TrimSpace(p.ToolName)
+	if name == "" {
+		name = strings.TrimSpace(p.Tool)
+	}
+	if name == "" {
+		name = strings.TrimSpace(p.Meta.ToolName)
+	}
+	if name == "" {
+		if idx := strings.LastIndex(p.Message, `tool "`); idx >= 0 {
+			rest := p.Message[idx+len(`tool "`):]
+			if end := strings.IndexByte(rest, '"'); end > 0 {
+				name = rest[:end]
+			}
+		}
+	}
+	return name, p.Meta.ToolParams, true
 }
 
 var _ auditSource = (*codexMapper)(nil)

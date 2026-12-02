@@ -235,11 +235,11 @@ func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig
 	var daemonPtr atomic.Pointer[wsdashboard.Daemon]
 
 	keys := mcp.NewAgentKeyStore()
-	claudeReg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
-	claudeReg.Backend = wsagent.WrapDurableBackend(f.backend)
-	claudeReg.ProcessKind = wsagent.ProcessDurable
-	regs := map[string]wsagent.BackendRegistration{
-		wsagent.BackendClaude: claudeReg,
+	regs := wsagent.BuiltinBackendRegistrations()
+	for name, reg := range regs {
+		reg.Backend = wsagent.WrapDurableBackend(f.backend)
+		reg.ProcessKind = wsagent.ProcessDurable
+		regs[name] = reg
 	}
 	logw := &testLogWriter{t: t}
 	agents := wsagent.NewRunner(wsagent.Options{

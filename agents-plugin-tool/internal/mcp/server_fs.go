@@ -74,7 +74,14 @@ var errFSBinary = errors.New("binary file (a NUL byte in its first 8 KiB); fs.re
 
 // callFS runs the admitted fs.* read tools for a bound session.
 func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]any) response {
-	root, err := s.resolveToolRoot(args, meta)
+	root, entry, err := s.resolveToolRootEntry(args, meta)
+	if err != nil && s.isRigStudioConnection() {
+		if hosted, ok := s.lookupSession(s.hostedSessionKey()); ok && hosted.companionRole == CompanionRoleRigStudio {
+			if rawKey, hasKey := args["session_key"].(string); !hasKey || strings.TrimSpace(rawKey) == "" {
+				root, entry, err = hosted.root, hosted, nil
+			}
+		}
+	}
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -83,6 +90,16 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		return toolTextResponse(id, "", fmt.Errorf("%s: path is required", name))
 	}
 	path := fsResolvePath(root, raw)
+	grepRoot := root
+	if entry.companionRole == CompanionRoleRigStudio {
+		path, err = fsResolveRigStudioPath(root, raw, false)
+		if err != nil {
+			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
+		}
+		if eval, err := filepath.EvalSymlinks(filepath.Clean(root)); err == nil {
+			grepRoot = eval
+		}
+	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
 		if _, err := filepath.Match(glob, ""); err != nil {
@@ -95,7 +112,7 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 		text, err = fsRead(path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], fsReadDefaultLines))
 	case "fs.grep":
 		pattern, _ := args["pattern"].(string)
-		text, err = fsGrep(root, path, pattern, glob)
+		text, err = fsGrep(grepRoot, path, pattern, glob)
 	case "fs.list":
 		text, err = fsList(path, glob)
 	default:
@@ -114,6 +131,59 @@ func fsResolvePath(root, path string) string {
 		return filepath.Clean(path)
 	}
 	return filepath.Join(root, path)
+}
+
+func fsResolveRigStudioPath(root, raw string, forbidRoot bool) (string, error) {
+	if strings.TrimSpace(raw) == "" || strings.ContainsRune(raw, '\x00') || strings.HasPrefix(raw, "~") || strings.Contains(raw, "://") {
+		return "", fmt.Errorf("path escapes pack root %s", root)
+	}
+	if !filepath.IsAbs(raw) && (strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) || filepath.VolumeName(raw) != "") {
+		return "", fmt.Errorf("path escapes pack root %s", root)
+	}
+	realRoot, err := filepath.EvalSymlinks(filepath.Clean(root))
+	if err != nil {
+		return "", fmt.Errorf("resolve pack root: %w", err)
+	}
+	realRoot = filepath.Clean(realRoot)
+	candidate := fsResolvePath(realRoot, raw)
+	if filepath.IsAbs(raw) {
+		candidate = filepath.Clean(raw)
+	}
+	resolved, err := fsEvalWithMissingLeaf(candidate)
+	if err != nil {
+		return "", fmt.Errorf("path escapes pack root %s: %w", root, err)
+	}
+	rel, err := filepath.Rel(realRoot, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path escapes pack root %s", root)
+	}
+	if forbidRoot && rel == "." {
+		return "", fmt.Errorf("cannot write pack root directory itself: %s", root)
+	}
+	return resolved, nil
+}
+
+func fsEvalWithMissingLeaf(target string) (string, error) {
+	cur := filepath.Clean(target)
+	var suffix []string
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // fsBudget collects one reply's text up to fsResultBudget bytes.

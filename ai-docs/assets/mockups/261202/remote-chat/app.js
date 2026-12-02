@@ -1,17 +1,43 @@
-/* ==========================================================================
-   Werkschaft Companion Remote Chat — Interactive Mockup UI & Shared Core
-   ========================================================================== */
+/**
+ * app.js — Werkschaft Remote Chat v2 Interactive UI
+ *
+ * Implements:
+ *   - Dual Viewport (Desktop #slot-top-right Drawer + Left Session Rail / Mobile PWA 390x844) + Dark/Light theme
+ *   - 3-Column Drawer (52px slim rail | 260px list/directory | 1fr chat timeline)
+ *   - Authentic Left Session Rail with Hosted green fill (remote_bound only), right-click context menu,
+ *     and real HTML5 drag-and-drop into 1:N group rooms (local_only without turning remote Serve ON)
+ *   - Serve tab (Cloudflare / wrangler guide + /v1/health + ws-pair://v1 QR + 1.5s hold-to-revoke)
+ *   - Address Book (m PC : n Session, Host #0 collapsed on Desktop / expanded on Mobile, QR/JSON backup modal)
+ *   - Group Loop Guard (max_hops = 4), Manual-Poll mailbox.recv, 1:1 neutral turn-end, Reconnect Flush bar
+ */
 (function () {
   'use strict';
 
-  const api = window.WsRemoteMockApi;
+  var api = window.WsRemoteMockApi;
   if (!api) return;
 
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  var ui = {
+    viewport: 'desktop', // 'desktop' | 'mobile'
+    theme: 'dark',       // 'dark' | 'light'
+    mobileFrame: 'phone', // 'phone' | 'full'
+    drawerOpen: true,
+    desktopTab: 'chats', // 'chats' | 'addressbook' | 'serve'
+    mobileTab: 'chats',  // 'chats' | 'addressbook' (Serve hidden on mobile)
+    mobilePane: 'list',  // 'list' | 'chat'
+    expandedHosts: {
+      'desktop': { 'host-0': false }, // Desktop: Host #0 collapsed by default; remote hosts expanded
+      'mobile': {}                    // Mobile: all expanded by default
+    },
+    composerDrafts: {},
+    draggingSessionId: null,
+    ctxMenuSessionId: null,
+    modal: null // null | { kind: 'pair' | 'create-group' | 'add-member' | 'snapshot', ... }
+  };
+
+  var countdownTimer = null;
 
   function esc(str) {
-    return String(str ?? '')
+    return String(str == null ? '' : str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -19,1316 +45,1530 @@
       .replace(/'/g, '&#39;');
   }
 
-  // Inline Vector Icons (Zero external URLs)
-  const ICONS = {
-    chat: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.2l-3.2 2.3v-2.3h-.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></svg>',
-    serve: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M3 4.2h10a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1Zm0 5.6h10a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-1a1 1 0 0 1 1-1Zm2-3.6h.01M5 11.3h.01"/></svg>',
-    chevron: '<svg class="i hl-fold" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="m4.2 6.2 3.8 3.8 3.8-3.8"/></svg>',
-    back: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M9.8 3.5 5.2 8l4.6 4.5"/></svg>',
-    search: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="m10.3 10.3 3.2 3.2"/></svg>',
-    plus: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 3.2v9.6M3.2 8h9.6"/></svg>',
-    lock: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.2" width="9" height="6.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M5.5 7.2V5.4a2.5 2.5 0 0 1 5 0v1.8"/></svg>',
-    send: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2.2 2.4 14 8 2.2 13.6l1.7-4.5L9.5 8 3.9 6.9 2.2 2.4Z"/></svg>',
-    bell: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 2.2a3.6 3.6 0 0 0-3.6 3.6v2.3c0 .8-.3 1.5-.8 2.1l-.6.7h10l-.6-.7a3.2 3.2 0 0 1-.8-2.1V5.8A3.6 3.6 0 0 0 8 2.2Zm-1.5 10a1.6 1.6 0 0 0 3 0"/></svg>',
-    close: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="m4 4 8 8M12 4l-8 8"/></svg>',
-    copy: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H4.4A1.4 1.4 0 0 0 3 3.9v6.2a1.4 1.4 0 0 0 1.4 1.4h1.1"/></svg>',
-    qr: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M2.5 2.5h4v4h-4zm7 0h4v4h-4zm-7 7h4v4h-4z"/><path fill="currentColor" d="M9.5 9.5h1.5V11H9.5zm2.5 0h1.5V11H12zm-2.5 2.5h1.5v1.5H9.5zm2.5 0h1.5v1.5H12z"/></svg>',
-    cloud: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M4.6 12.2h7.1a2.6 2.6 0 0 0 .4-5.1A3.6 3.6 0 0 0 5.1 6a2.8 2.8 0 0 0-.5 6.2Z"/></svg>',
-    info: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M8 7.3v3.4M8 5.2h.01"/></svg>',
-    check: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="m3.5 8.2 3 3 6-6.2"/></svg>'
-  };
-
-  // UI View State (separate from domain data in mock-api.js)
-  const ui = {
-    host: 'desktop', // 'desktop' | 'mobile'
-    drawerOpen: true,
-    desktopTab: 'chat', // 'chat' | 'serve'
-    mobileWidth: 'phone', // 'phone' | 'full'
-    mobileScreen: 'list', // 'list' | 'thread'
-    pushEnabled: true,
-    simulateNoReply: false,
-    pcFilter: 'all',
-    searchQuery: '',
-    activeSessionId: 's-rc-lead',
-    drafts: {},
-    guidedSetupOpen: false,
-    guidedDraftUrl: 'wss://ws-remote.kang-sw.workers.dev',
-    guidedMode: 'cloudflare',
-    guidedTestResult: null,
-    guidedTesting: false,
-    pairModalTab: 'paste', // 'paste' | 'qr'
-    pairInputUri: '',
-    pairError: null,
-    pairSubmitting: false
-  };
-
-  // DOM References
-  const elDesktopHost = $('#desktop-host');
-  const elMobileHost = $('#mobile-host');
-  const elSlotTopRight = $('#slot-top-right');
-  const elDrawer = $('#tk-drawer');
-  const elSheet = $('#tk-dr-sheet');
-  const elStageBg = $('#ws-stage-bg');
-  const elMobileMount = $('#mobile-core-mount');
-  const elPwaFrame = $('#pwa-frame');
-  const elModalBackdrop = $('#modal-backdrop');
-  const elModalBox = $('#modal-box');
-  const elPushHost = $('#push-host');
-  const elTooltip = $('#ws-tooltip');
-  const elToastHost = $('#toast-host');
-
-  // Snapshot cache
-  let snap = api.getState().data;
-
-  // ========================================================================
-  // Toast, Push Preview & Tooltip Helpers
-  // ========================================================================
-  function showToast(msg, tone = 'info') {
-    const el = document.createElement('div');
-    el.className = 'ws-toast';
-    const dotColor = tone === 'ok' ? 'var(--wb-ok)' : tone === 'warn' ? 'var(--wb-warn)' : tone === 'fail' ? 'var(--wb-fail)' : 'var(--wb-primary)';
-    el.innerHTML = `<span class="ws-dot" style="background:${dotColor}"></span><span>${esc(msg)}</span>`;
-    elToastHost.appendChild(el);
-    setTimeout(() => {
-      el.style.opacity = '0';
-      el.style.transform = 'translateY(4px)';
-      el.style.transition = 'opacity .15s, transform .15s';
-      setTimeout(() => el.remove(), 160);
-    }, 2600);
-  }
-
-  function showPushNotification(payload) {
-    const card = document.createElement('div');
-    card.className = 'ws-push-card';
-    card.setAttribute('role', 'status');
-    card.innerHTML = `
-      <div class="ws-push-icon">${ICONS.bell}</div>
-      <div class="ws-push-txt">
-        <div class="ws-push-hd">
-          <strong>${esc(payload.title)}</strong>
-          <span>지금 · Web Push</span>
-        </div>
-        <div class="ws-push-body">${esc(payload.body)}</div>
-        <div class="ws-push-meta">${esc(payload.meta)}</div>
-      </div>
-    `;
-    card.addEventListener('click', () => {
-      if (payload.sessionId) {
-        ui.activeSessionId = payload.sessionId;
-        api.markSessionRead(payload.sessionId);
-        if (ui.host === 'mobile') ui.mobileScreen = 'thread';
-        else {
-          ui.drawerOpen = true;
-          ui.desktopTab = 'chat';
-        }
-        render();
-      }
-      card.remove();
-    });
-    elPushHost.appendChild(card);
-    setTimeout(() => {
-      if (!card.isConnected) return;
-      card.style.opacity = '0';
-      card.style.transform = 'translateY(-6px)';
-      card.style.transition = 'opacity .16s, transform .16s';
-      setTimeout(() => card.remove(), 180);
-    }, 4400);
-  }
-
-  api.onPush(payload => {
-    showPushNotification(payload);
-  });
-
-  // Floating Borderless Tooltip
-  let tipTarget = null;
-  document.addEventListener('mouseover', e => {
-    const t = e.target.closest('[data-tip]');
-    if (!t) return;
-    tipTarget = t;
-    elTooltip.textContent = t.getAttribute('data-tip');
-    elTooltip.hidden = false;
-    const r = t.getBoundingClientRect();
-    const tw = elTooltip.offsetWidth || 200;
-    const th = elTooltip.offsetHeight || 32;
-    let left = r.left + r.width / 2 - tw / 2;
-    left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
-    let top = r.bottom + 7;
-    if (top + th > window.innerHeight - 8) top = r.top - th - 7;
-    elTooltip.style.left = `${Math.round(left)}px`;
-    elTooltip.style.top = `${Math.round(top)}px`;
-  });
-
-  document.addEventListener('mouseout', e => {
-    if (tipTarget && !e.relatedTarget?.closest('[data-tip]')) {
-      tipTarget = null;
-      elTooltip.hidden = true;
+  function harnessShort(h) {
+    switch (h) {
+      case 'claude': return 'Cl';
+      case 'codex': return 'Co';
+      case 'pi-rpc': return 'Pi';
+      case 'agy': return 'Ag';
+      case 'werk': return 'Wk';
+      default: return 'Ws';
     }
-  });
-
-  // ========================================================================
-  // 1.5s Hold-to-Confirm (Pointer + Space/Enter + Escape/Blur/Leave Cancel)
-  // ========================================================================
-  const activeHoldCleanups = new Set();
-
-  function clearAllHoldTimers() {
-    activeHoldCleanups.forEach(fn => fn());
   }
 
-  window.addEventListener('blur', clearAllHoldTimers);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearAllHoldTimers();
-  });
+  function showToast(msg) {
+    var host = document.getElementById('toast-host');
+    if (!host) return;
+    var el = document.createElement('div');
+    el.className = 'toast-pill';
+    el.textContent = msg;
+    host.appendChild(el);
+    setTimeout(function () {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 3200);
+  }
 
+  function showPushPreview() {
+    var host = document.getElementById('push-host');
+    if (!host) return;
+    host.classList.remove('is-hidden');
+    host.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+        '<strong style="font-size:12px;">Werkschaft 원격 알림</strong>' +
+        '<button type="button" class="rc-chip-btn" id="btn-close-push">닫기</button>' +
+      '</div>' +
+      '<div style="font-size:12px;color:var(--wb-muted-fg);">새 원격 응답이 도착했습니다 · 탭하여 PWA 열기</div>' +
+      '<div style="font-size:10.5px;color:var(--wb-subtle-fg);">보안 정책: 프롬프트·코드 원문은 잠금화면에 노출되지 않음</div>';
+    var closeBtn = document.getElementById('btn-close-push');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function () {
+        host.classList.add('is-hidden');
+      });
+    }
+  }
+
+  function getActiveTab(isDesktop) {
+    if (isDesktop) return ui.desktopTab;
+    return ui.mobileTab === 'serve' ? 'chats' : ui.mobileTab;
+  }
+
+  function setActiveTab(isDesktop, tab) {
+    if (isDesktop) {
+      ui.desktopTab = tab;
+    } else {
+      ui.mobileTab = tab === 'serve' ? 'chats' : tab;
+      ui.mobilePane = 'list';
+    }
+  }
+
+  function isHostExpanded(isDesktop, hostId) {
+    var map = ui.expandedHosts[isDesktop ? 'desktop' : 'mobile'];
+    if (Object.prototype.hasOwnProperty.call(map, hostId)) {
+      return Boolean(map[hostId]);
+    }
+    if (isDesktop && hostId === 'host-0') return false;
+    return true;
+  }
+
+  function toggleHostExpanded(isDesktop, hostId) {
+    var key = isDesktop ? 'desktop' : 'mobile';
+    var cur = isHostExpanded(isDesktop, hostId);
+    ui.expandedHosts[key][hostId] = !cur;
+  }
+
+  /* ========================================================================
+     1.5s Hold-to-Revoke Control (dashboard-style.md compliant)
+     ======================================================================== */
   function attachHoldConfirm(btn, onConfirm) {
-    let timer = null;
-    let keyHolding = false;
-    let pointerHolding = false;
+    if (!btn || typeof onConfirm !== 'function') return;
+    var durationMs = 1500;
+    var rafId = null;
+    var startTs = 0;
+    var active = false;
+    var fill = btn.querySelector('.hold-btn-fill');
+    var labelEl = btn.querySelector('.hold-btn-label');
+    var defaultLabel = btn.getAttribute('data-label') || '길게 눌러 연결 해제 (1.5s)';
 
-    const cancel = () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
+    function resetHold() {
+      active = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
       }
-      keyHolding = false;
-      pointerHolding = false;
-      btn.classList.remove('holding', 'd-hold-ready');
-      btn.setAttribute('aria-pressed', 'false');
-    };
+      if (fill) fill.style.width = '0%';
+      if (labelEl) labelEl.textContent = defaultLabel;
+    }
 
-    const start = () => {
-      if (timer !== null) return;
-      btn.classList.remove('d-hold-ready');
-      // Force reflow so repeat holds restart transition cleanly
-      void btn.offsetWidth;
-      btn.classList.add('holding');
-      btn.setAttribute('aria-pressed', 'true');
-      timer = setTimeout(() => {
-        timer = null;
-        keyHolding = false;
-        pointerHolding = false;
-        btn.classList.remove('holding');
-        btn.classList.add('d-hold-ready');
+    function step(now) {
+      if (!active) return;
+      var elapsed = now - startTs;
+      var pct = Math.min(100, (elapsed / durationMs) * 100);
+      if (fill) fill.style.width = pct.toFixed(1) + '%';
+      if (elapsed >= durationMs) {
+        resetHold();
         onConfirm();
-      }, 1500);
-    };
+        return;
+      }
+      var rem = ((durationMs - elapsed) / 1000).toFixed(1);
+      if (labelEl) labelEl.textContent = '해제 중... ' + rem + 's';
+      rafId = requestAnimationFrame(step);
+    }
 
-    activeHoldCleanups.add(cancel);
-
-    btn.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
-      pointerHolding = true;
-      start();
-    });
-    btn.addEventListener('pointerup', () => {
-      if (pointerHolding) cancel();
-    });
-    btn.addEventListener('pointerleave', () => {
-      if (pointerHolding) cancel();
-    });
-    btn.addEventListener('pointercancel', cancel);
-
-    btn.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        if (timer !== null) {
-          e.preventDefault();
-          cancel();
+    function beginHold(e) {
+      if (active) return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        e.preventDefault();
+        if (window.confirm('이 페어링 기기의 접근 권한을 즉시 해제할까요?')) {
+          onConfirm();
         }
         return;
       }
+      active = true;
+      startTs = performance.now();
+      rafId = requestAnimationFrame(step);
+    }
+
+    btn.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      beginHold(e);
+    });
+    btn.addEventListener('pointerup', resetHold);
+    btn.addEventListener('pointerleave', resetHold);
+    btn.addEventListener('pointercancel', resetHold);
+    btn.addEventListener('blur', resetHold);
+    btn.addEventListener('keydown', function (e) {
       if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
         e.preventDefault();
-        keyHolding = true;
-        start();
+        beginHold(e);
+      } else if (e.key === 'Escape') {
+        resetHold();
       }
     });
-
-    btn.addEventListener('keyup', e => {
-      if ((e.key === ' ' || e.key === 'Enter') && keyHolding) {
-        e.preventDefault();
-        cancel();
+    btn.addEventListener('keyup', function (e) {
+      if (e.key === ' ' || e.key === 'Enter') {
+        resetHold();
       }
     });
-
-    btn.addEventListener('blur', cancel);
   }
 
-  // ========================================================================
-  // Shared Core Component (RemoteChatCore)
-  // Reused identically by Desktop Drawer ('split') & Mobile PWA ('stack')
-  // ========================================================================
-  function getLastMessageMeta(sessionId) {
-    const list = snap.messagesBySession[sessionId] || [];
-    if (!list.length) return { preview: '대화 내역이 없습니다', time: '' };
-    const last = list[list.length - 1];
-    return {
-      preview: last.text,
-      time: last.time || ''
-    };
-  }
+  /* ========================================================================
+     Left Session Rail (Faithful Werkschaft Layout + Green Hosted Fill + DnD)
+     ======================================================================== */
+  function renderDesktopRail(state) {
+    var rail = document.getElementById('desktop-rail');
+    if (!rail) return;
 
-  function renderDeliveryLabel(status) {
-    if (status === 'encrypting') return '암호화 전송';
-    if (status === 'relayed') return '릴레이 전달';
-    if (status === 'delivered') return '메일박스 도착';
-    return '';
-  }
-
-  function renderRemoteChatCore(container, { layout }) {
-    const bound = snap.boundSessions;
-    // Ensure activeSessionId points to a bound session if available
-    if (!bound.some(s => s.id === ui.activeSessionId) && bound.length) {
-      ui.activeSessionId = bound[0].id;
-    }
-
-    const activeSess = bound.find(s => s.id === ui.activeSessionId) || null;
-    const activePc = activeSess ? snap.pcs.find(p => p.id === activeSess.pcId) : null;
-    const q = ui.searchQuery.trim().toLowerCase();
-
-    // Filter sessions by PC chip & search text
-    const visiblePcs = snap.pcs.filter(pc => ui.pcFilter === 'all' || pc.id === ui.pcFilter);
-    const filteredSessions = bound.filter(s => {
-      if (ui.pcFilter !== 'all' && s.pcId !== ui.pcFilter) return false;
-      if (!q) return true;
-      const pc = snap.pcs.find(p => p.id === s.pcId);
-      return (
-        s.title.toLowerCase().includes(q) ||
-        s.kind.toLowerCase().includes(q) ||
-        s.wakeLabel.toLowerCase().includes(q) ||
-        (pc && pc.name.toLowerCase().includes(q))
-      );
+    var localSessions = state.sessions.filter(function (s) {
+      return s.hostId === state.localHostId;
     });
 
-    const pcGroupsHtml = visiblePcs.map(pc => {
-      const pcSessions = filteredSessions.filter(s => s.pcId === pc.id);
-      if (!pcSessions.length) return '';
-      const rowsHtml = pcSessions.map(s => {
-        const meta = getLastMessageMeta(s.id);
-        const isActive = activeSess && activeSess.id === s.id;
-        const wakeClass = s.wakeMode === 'auto' ? 'auto' : s.wakeMode === 'manual' ? 'manual' : 'none';
-        return `
-          <button type="button" class="rc-session-row ${isActive ? 'active' : ''} ${s.unread > 0 ? 'unread' : ''}"
-            data-rc-action="select-session" data-session-id="${esc(s.id)}">
-            <span class="rc-sess-av ${esc(s.av)}">
-              ${esc(s.initials)}
-              <span class="pdot ${s.online ? '' : 'off'}"></span>
-            </span>
-            <span class="rc-sess-main">
-              <span class="rc-sess-r1">
-                <span class="rc-sess-name">${esc(s.title)}</span>
-                <span class="rc-sess-time">${esc(meta.time)}</span>
-              </span>
-              <span class="rc-sess-r2">
-                <span class="rc-kind-badge">${esc(s.kind)}</span>
-                <span class="wake-badge ${wakeClass}">${esc(s.wakeLabel)}</span>
-              </span>
-              <span class="rc-sess-preview-row">
-                <span class="rc-sess-preview">${esc(meta.preview)}</span>
-                ${s.unread > 0 ? `<span class="sb-pill">${s.unread}</span>` : ''}
-              </span>
-            </span>
-          </button>
-        `;
-      }).join('');
-
-      return `
-        <div class="rc-pc-group-hd">
-          <span class="rc-pc-tag">
-            <span class="ws-dot ${pc.online ? 'ok' : 'off'}"></span>
-            <span>${esc(pc.name)}</span>
-          </span>
-          <span>${esc(pc.tag)}</span>
-        </div>
-        ${rowsHtml}
-      `;
-    }).join('');
-
-    const pcFilterChipsHtml = `
-      <div class="pc-filter-row" role="tablist" aria-label="PC 필터">
-        <button type="button" class="pc-chip ${ui.pcFilter === 'all' ? 'active' : ''}"
-          data-rc-action="filter-pc" data-pc-id="all">전체</button>
-        ${snap.pcs.map(pc => `
-          <button type="button" class="pc-chip ${ui.pcFilter === pc.id ? 'active' : ''}"
-            data-rc-action="filter-pc" data-pc-id="${esc(pc.id)}">
-            <span class="pc-chip-dot ${pc.online ? '' : 'off'}"></span>
-            <span>${esc(pc.name)}</span>
-          </button>
-        `).join('')}
-      </div>
-    `;
-
-    const mobileHeaderHtml = layout === 'stack' ? `
-      <div class="rc-mobile-top">
-        <div class="rc-mobile-brand">
-          <span class="rc-mobile-brand-ic">${ICONS.chat}</span>
-          <span class="rc-mobile-brand-txt">
-            <strong>Werkschaft Remote</strong>
-            <small>${snap.pcs.length} PC · ${bound.length} 세션 · E2E</small>
-          </span>
-        </div>
-        <div class="rc-mobile-actions">
-          <button type="button" class="push-bell-btn ${ui.pushEnabled ? 'on' : ''}" data-rc-action="toggle-push"
-            data-tip="VAPID Web Push 중립 알림 켜기/끄기">
-            ${ICONS.bell}
-            <span>${ui.pushEnabled ? 'Push 켜짐' : '꺼짐'}</span>
-          </button>
-          <button type="button" class="btn-tonal" style="height:26px;padding:0 9px;font-size:11px" data-rc-action="open-pair-modal">
-            ${ICONS.plus}
-            <span>연결</span>
-          </button>
-        </div>
-      </div>
-    ` : `
-      <div class="rc-sb-head">
-        <span class="rc-sb-title">${snap.pcs.length} PC : ${bound.length} 세션</span>
-        <span class="e2e-pill" title="종단간 암호화">${ICONS.lock}<span>E2E</span></span>
-      </div>
-    `;
-
-    const sidebarFooterHtml = layout === 'split' ? `
-      <div class="rc-sb-foot">
-        <button type="button" class="rc-add-btn" data-rc-action="open-pair-modal">
-          ${ICONS.plus}
-          <span>기기/PC 추가</span>
-        </button>
-      </div>
-    ` : '';
-
-    // Thread Pane
-    let threadHtml = '';
-    if (!activeSess) {
-      threadHtml = `
-        <div class="empty-state">
-          <div>원격으로 공개된 세션이 없습니다.</div>
-          <div style="font-size:12px">Serve 탭에서 로컬 세션을 원격 공개하거나 새 PC를 페어링하세요.</div>
-        </div>
-      `;
-    } else {
-      const msgs = snap.messagesBySession[activeSess.id] || [];
-      const timelineHtml = msgs.map(m => {
-        const divider = m.unreadDividerBefore
-          ? `<div class="unread-div"><span>여기까지 읽음 · 새 원격 응답</span></div>`
-          : '';
-
-        if (m.sender === 'system-turn') {
-          return divider + `
-            <div class="turn-notice">
-              <span class="turn-notice-left">
-                ${ICONS.info}
-                <span>${esc(m.text)}</span>
-              </span>
-              <span class="turn-notice-time">${esc(m.time)}</span>
-            </div>
-          `;
-        }
-
-        const isMine = m.sender === 'user';
-        const avCls = isMine ? 'av-me' : activeSess.av;
-        const avTxt = isMine ? '나' : activeSess.initials;
-        const deliveryPill = isMine && m.deliveryStatus
-          ? `<span class="delivery-pill ${esc(m.deliveryStatus)}">${esc(renderDeliveryLabel(m.deliveryStatus))}</span>`
-          : '';
-        const curatedPill = m.curated
-          ? `<span class="curated-pill" title="mailbox.send(to: ${esc(m.curatedTarget || activeSess.mailboxId)})">mailbox.send 큐레이션 응답</span>`
-          : '';
-
-        return divider + `
-          <div class="msg ${isMine ? 'mine' : ''}">
-            <div class="msg-av ${esc(avCls)}">${esc(avTxt)}</div>
-            <div class="msg-body">
-              <div class="msg-head">
-                <span class="msg-author">${esc(m.author)}</span>
-                <span class="msg-role">${esc(m.role)}</span>
-                <span class="msg-time">${esc(m.time)}</span>
-                ${deliveryPill}
-                ${curatedPill}
-              </div>
-              <div class="msg-text">${esc(m.text)}</div>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      const wakeClass = activeSess.wakeMode === 'auto' ? 'auto' : activeSess.wakeMode === 'manual' ? 'manual' : 'none';
-      const draftVal = ui.drafts[activeSess.id] || '';
-      const relayOk = snap.relay.status === 'connected';
-      const typingText = activeSess.typing
-        ? (activeSess.wakeMode === 'manual'
-          ? '메일박스 대기열에 전달됨 · 다음 수동 수신 턴 대기 중...'
-          : `${activeSess.title} 세션이 턴을 실행 중...`)
-        : '';
-
-      threadHtml = `
-        <header class="ch-header">
-          <div class="ch-hd-left">
-            ${layout === 'stack' ? `
-              <button type="button" class="back-btn" data-rc-action="mobile-back" aria-label="목록으로 돌아가기">
-                ${ICONS.back}
-              </button>
-            ` : ''}
-            <div class="ch-title-col">
-              <div class="ch-title-r1">
-                <span class="ch-title">${esc(activeSess.title)}</span>
-                <span class="wake-badge ${wakeClass}">${esc(activeSess.wakeLabel)}</span>
-              </div>
-              <div class="ch-prov-row">
-                <span>${esc(activePc ? `${activePc.name} · ${activePc.tag}` : '')}</span>
-                <span>·</span>
-                <span>${esc(activeSess.kind)}</span>
-                <span class="e2e-pill">${ICONS.lock}<span>E2E · ${esc(activeSess.mailboxId)}</span></span>
-              </div>
-            </div>
-          </div>
-          <div class="ch-hd-right">
-            ${layout === 'split' ? `
-              <span class="dr-pill ${relayOk ? 'ok' : 'warn'}">
-                <span class="ws-dot ${relayOk ? 'ok' : 'warn'}"></span>
-                <span>${relayOk ? '릴레이 연결' : '릴레이 끊김'}</span>
-              </span>
-            ` : ''}
-          </div>
-        </header>
-
-        <div class="timeline" id="rc-timeline-${layout}">
-          ${timelineHtml}
-        </div>
-
-        <div class="composer-wrap">
-          <div class="typing-row">
-            ${activeSess.typing ? `
-              <span class="typing-dots"><i></i><i></i><i></i></span>
-              <span>${esc(typingText)}</span>
-            ` : ''}
-          </div>
-          <div class="composer-well">
-            <textarea class="comp-input" id="rc-composer-${layout}" rows="2"
-              placeholder="${relayOk ? `${esc(activeSess.title)}에게 E2E 메시지 보내기... (Enter 전송)` : '릴레이 연결이 끊어져 메시지를 보낼 수 없습니다'}"
-              ${relayOk ? '' : 'disabled'}>${esc(draftVal)}</textarea>
-            <div class="comp-bar">
-              <span class="comp-hint">
-                ${ui.simulateNoReply
-                  ? '시뮬레이션: 다음 턴은 mailbox.send 없이 종료됩니다'
-                  : `수신자: ${esc(activeSess.mailboxId)} · ${activeSess.wakeMode === 'auto' ? '자동 기상 즉시 응답' : '수동 수신 대기열'}`}
-              </span>
-              <button type="button" class="comp-send" data-rc-action="send-msg" data-layout="${layout}" ${relayOk ? '' : 'disabled'}>
-                <span>전송</span>
-                ${ICONS.send}
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    container.innerHTML = `
-      <div class="rc-core layout-${layout}" data-screen="${layout === 'stack' ? ui.mobileScreen : 'split'}">
-        <aside class="pane rc-sidebar" aria-label="PC 및 세션 목록">
-          ${mobileHeaderHtml}
-          <label class="rc-search-well">
-            ${ICONS.search}
-            <input type="search" class="rc-search-input" id="rc-search-${layout}"
-              value="${esc(ui.searchQuery)}" placeholder="PC·세션 이름 검색...">
-          </label>
-          ${pcFilterChipsHtml}
-          <div class="rc-session-list">
-            ${pcGroupsHtml || '<div class="empty-state" style="font-size:12px">조건에 맞는 세션이 없습니다.</div>'}
-          </div>
-          ${sidebarFooterHtml}
-        </aside>
-
-        <section class="pane rc-thread-pane" aria-label="활성 원격 대화">
-          ${threadHtml}
-        </section>
-      </div>
-    `;
-
-    // Auto-scroll timeline to bottom
-    const tl = $(`#rc-timeline-${layout}`, container);
-    if (tl) tl.scrollTop = tl.scrollHeight;
-  }
-
-  // ========================================================================
-  // Desktop Serve Tab (Relay + Guided Setup, Local Sessions, QR & Devices)
-  // ========================================================================
-  function formatCountdown(expiresAt, used) {
-    if (used) return '사용 완료 (1회용)';
-    const rem = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
-    if (rem <= 0) return '만료됨';
-    const mm = String(Math.floor(rem / 60)).padStart(2, '0');
-    const ss = String(rem % 60).padStart(2, '0');
-    return `유효 ${mm}:${ss}`;
-  }
-
-  function renderServeTab(container) {
-    const relay = snap.relay;
-    const localSessions = snap.sessions.filter(s => s.pcId === 'pc-home');
-    const pair = snap.pairing;
-    const qrSvg = pair ? api.buildQrSvg(pair.uri) : '';
-    const isExpired = pair && !pair.used && Date.now() >= pair.expiresAt;
-    const countdownTxt = pair ? formatCountdown(pair.expiresAt, pair.used) : '';
-
-    const guidedHtml = ui.guidedSetupOpen ? `
-      <div class="guided-box">
-        <div class="guided-steps">
-          <div class="guided-step">
-            <div class="guided-step-num">1. Deploy to Cloudflare 원클릭</div>
-            <p>Google 로그인만으로 즉시 배포됩니다 (카드·도메인 불필요, 무료 티어 WS Hibernation 지원).</p>
-            <div>
-              <button type="button" class="btn-tonal" data-serve-action="sim-deploy">
-                ${ICONS.cloud}
-                <span>원클릭 배포 흐름 보기</span>
-              </button>
-            </div>
-          </div>
-          <div class="guided-step">
-            <div class="guided-step-num">2. 릴레이 URL 입력 및 연결 테스트</div>
-            <p>배포된 <code>*.workers.dev</code> 또는 자체 호스팅 릴레이 주소를 검증합니다.</p>
-            <div class="mk-seg" style="align-self:flex-start">
-              <button type="button" class="mk-seg-btn ${ui.guidedMode === 'cloudflare' ? 'active' : ''}"
-                data-serve-action="guided-mode" data-mode="cloudflare">Cloudflare Workers</button>
-              <button type="button" class="mk-seg-btn ${ui.guidedMode === 'custom' ? 'active' : ''}"
-                data-serve-action="guided-mode" data-mode="custom">자체 호스팅 URL</button>
-            </div>
-          </div>
-          <div class="guided-step">
-            <div class="guided-step-num">3. 아웃바운드 연결 완료</div>
-            <p>PC 데몬이 릴레이로 아웃바운드 WSS를 유지하고, VAPID Web Push를 기기로 직발송합니다.</p>
-            <div style="font-size:11px;color:var(--wb-ok);font-weight:600">
-              ✓ 인바운드 포트 개방 불필요 · X25519 블라인드 중계
-            </div>
-          </div>
-        </div>
-        <div class="guided-url-row">
-          <input type="text" class="well-input mono" id="guided-relay-url" style="flex:1 1 260px"
-            value="${esc(ui.guidedDraftUrl)}" placeholder="wss://your-worker.workers.dev">
-          <button type="button" class="btn-tonal" data-serve-action="test-relay" ${ui.guidedTesting ? 'disabled' : ''}>
-            ${ui.guidedTesting ? '연결 확인 중...' : '연결 테스트'}
-          </button>
-          <button type="button" class="btn-primary" data-serve-action="save-relay">
-            ${ICONS.check}
-            <span>저장 및 적용</span>
-          </button>
-        </div>
-        ${ui.guidedTestResult ? `
-          <div style="font-size:11.5px;color:${ui.guidedTestResult.ok ? 'var(--wb-ok)' : 'var(--wb-fail)'}">
-            ${esc(ui.guidedTestResult.text)}
-          </div>
-        ` : ''}
-      </div>
-    ` : '';
-
-    const localSessionRowsHtml = localSessions.map(s => {
-      const wakeClass = s.wakeMode === 'auto' ? 'auto' : s.wakeMode === 'manual' ? 'manual' : 'none';
-      const statusHint = s.stopped
-        ? '종료됨 · 원격 연결 대기 불가'
-        : !s.canBind
-          ? (s.bindReason || '어댑터 미지원')
-          : `${s.kind} · ${s.mailboxId} · 브랜치 ${s.branch}`;
-
-      return `
-        <div class="serve-sess-row">
-          <div class="serve-sess-info">
-            <span class="rc-sess-av ${esc(s.av)}">
-              ${esc(s.initials)}
-              <span class="pdot ${s.online ? '' : 'off'}"></span>
-            </span>
-            <div class="serve-sess-text">
-              <div class="serve-sess-name">
-                <span>${esc(s.title)}</span>
-                <span class="wake-badge ${wakeClass}">${esc(s.wakeLabel)}</span>
-                ${s.stopped ? '<span class="rc-kind-badge">종료됨</span>' : ''}
-              </div>
-              <div class="serve-sess-sub">${esc(statusHint)}</div>
-            </div>
-          </div>
-          <div class="serve-sess-ctrl">
-            <span style="font-size:11px;color:${s.bound ? 'var(--wb-ok)' : 'var(--wb-dim-fg)'};font-weight:600">
-              ${s.bound ? '공개 중' : s.canBind ? '비공개' : '불가'}
-            </span>
-            <button type="button" class="ws-switch-ctrl" role="switch"
-              aria-checked="${s.bound ? 'true' : 'false'}"
-              aria-label="${esc(s.title)} 원격 공개 전환"
-              data-serve-action="toggle-bind" data-session-id="${esc(s.id)}"
-              ${s.canBind ? '' : `disabled data-tip="${esc(s.bindReason || '원격 공개를 지원하지 않는 세션입니다')}"`}>
-            </button>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    const devicesHtml = snap.devices.map(d => `
-      <div class="device-row">
-        <div class="device-info">
-          <div class="device-name">
-            <span>${esc(d.name)}</span>
-            <span class="meta-pill ${d.pushOk ? 'ok' : 'warn'}">${esc(d.pushStatus)}</span>
-          </div>
-          <div class="device-meta">
-            <span>${esc(d.platform)}</span>
-            <span>·</span>
-            <span class="fp-mono">${esc(d.fingerprint)}</span>
-            <span>·</span>
-            <span>최근 활동 ${esc(d.lastActive)}</span>
-          </div>
-        </div>
-        <button type="button" class="d-hold-btn" data-revoke-device="${esc(d.id)}"
-          aria-pressed="false"
-          data-tip="실수 방지를 위해 1.5초 동안 길게 눌러 기기 인증을 해제합니다 (Space/Enter 가능)">
-          <span>1.5초 길게 눌러 해제</span>
-        </button>
-      </div>
-    `).join('');
-
-    container.innerHTML = `
-      <div class="serve-pane">
-        <!-- 1. Relay Status & Guided Setup -->
-        <section class="serve-card">
-          <div class="serve-card-hd">
-            <div class="serve-card-title">
-              <h3>${ICONS.cloud} <span>릴레이 연결 상태 &amp; Guided Setup</span></h3>
-              <p>릴레이 서버는 암호문만 중계하는 블라인드 프록시이며, Web Push는 PC 데몬이 VAPID로 직접 발송합니다.</p>
-            </div>
-            <div class="serve-actions">
-              <button type="button" class="btn-tonal ${ui.guidedSetupOpen ? 'active' : ''}" data-serve-action="toggle-guided">
-                <span>Guided Setup ${ui.guidedSetupOpen ? '접기' : '열기'}</span>
-              </button>
-              <button type="button" class="btn-tonal" data-serve-action="toggle-relay-link">
-                <span>${relay.status === 'connected' ? '연결 일시 끊기' : '릴레이 다시 연결'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="relay-status-box">
-            <div>
-              <div class="relay-url-line">
-                <span class="ws-dot ${relay.status === 'connected' ? 'ok' : 'warn'}"></span>
-                <span class="relay-url-mono">${esc(relay.url)}</span>
-                <span class="meta-pill ${relay.status === 'connected' ? 'ok' : 'warn'}">
-                  ${relay.status === 'connected' ? `연결됨 · ${relay.latencyMs}ms` : '연결 끊김'}
-                </span>
-              </div>
-              <div class="relay-meta-row">
-                <span class="meta-pill">${esc(relay.tierLabel)}</span>
-                <span class="meta-pill">${esc(relay.transportLabel)}</span>
-                <span class="meta-pill">${esc(relay.pushLabel)}</span>
-              </div>
-            </div>
-            <span style="font-size:11px;color:var(--wb-dim-fg)" class="tnum">최종 점검: ${esc(relay.lastCheckedAt)}</span>
-          </div>
-
-          ${guidedHtml}
-        </section>
-
-        <!-- 2. Local Session Remote Exposure ("어느 채팅이든 연결") -->
-        <section class="serve-card">
-          <div class="serve-card-hd">
-            <div class="serve-card-title">
-              <h3>${ICONS.chat} <span>로컬 세션 원격 공개 ("어느 채팅이든 연결")</span></h3>
-              <p>Home Mac에서 실행 중인 세션을 선택적으로 원격 공개합니다. 전환 즉시 채팅 탭과 모바일 PWA 목록에 반영됩니다.</p>
-            </div>
-            <span class="dr-pill ok tnum">공개 중 ${localSessions.filter(s => s.bound).length} / ${localSessions.length}</span>
-          </div>
-          <div class="serve-session-list">
-            ${localSessionRowsHtml}
-          </div>
-        </section>
-
-        <!-- 3. New Device Pairing (QR + Text Copy) & Registered Devices -->
-        <section class="serve-card">
-          <div class="serve-card-hd">
-            <div class="serve-card-title">
-              <h3>${ICONS.qr} <span>새 기기 페어링 &amp; 등록 기기 목록</span></h3>
-              <p>1회용 X25519 공개키 페어링 토큰을 생성해 모바일 PWA나 다른 PC 대시보드를 연결합니다.</p>
-            </div>
-            <button type="button" class="btn-primary" data-serve-action="new-pairing">
-              ${ICONS.plus}
-              <span>새 페어링 생성</span>
-            </button>
-          </div>
-
-          ${pair ? `
-            <div class="pair-layout">
-              <div class="qr-frame" id="serve-qr-frame">${qrSvg}</div>
-              <div class="pair-details">
-                <div class="pair-meta-line">
-                  <span class="countdown-pill ${isExpired || pair.used ? 'expired' : ''}" id="pair-countdown">${esc(countdownTxt)}</span>
-                  <span class="fp-mono">${esc(pair.fingerprint)}</span>
-                  <span class="meta-pill">1회용 · 카메라 불가 시 메신저로 복사 전달</span>
-                </div>
-                <div class="pair-uri-box" id="pair-uri-text">${esc(pair.uri)}</div>
-                <div class="serve-actions">
-                  <button type="button" class="btn-tonal" data-serve-action="copy-pairing">
-                    ${ICONS.copy}
-                    <span>페어링 코드 복사</span>
-                  </button>
-                  <span class="pair-note">모바일 PWA → <strong>+ 연결</strong> → 붙여넣기 탭에서 바로 테스트할 수 있습니다.</span>
-                </div>
-              </div>
-            </div>
-          ` : ''}
-
-          <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px">
-            <span style="font-size:12px;font-weight:700;color:var(--wb-muted-fg)">등록된 기기 (${snap.devices.length}대)</span>
-            <span style="font-size:11px;color:var(--wb-dim-fg)">해제 버튼은 실수 방지를 위해 1.5초 홀드 확인이 필요합니다</span>
-          </div>
-          <div class="device-list">
-            ${devicesHtml || '<div class="empty-state" style="padding:14px">등록된 원격 기기가 없습니다.</div>'}
-          </div>
-        </section>
-      </div>
-    `;
-
-    // Bind 1.5s hold-to-confirm handlers on each device revoke button
-    $$('[data-revoke-device]', container).forEach(btn => {
-      const devId = btn.getAttribute('data-revoke-device');
-      attachHoldConfirm(btn, () => {
-        const res = api.revokeDevice(devId);
-        if (res.ok) {
-          showToast(`"${res.data.removed.name}" 기기의 원격 접근 권한이 해제되었습니다`, 'warn');
-        }
-      });
-    });
-  }
-
-  // ========================================================================
-  // Add / Pair Modal (Shared by Desktop Sidebar & Mobile PWA '+ 연결')
-  // ========================================================================
-  function openPairModal() {
-    ui.pairError = null;
-    if (!ui.pairInputUri && snap.pairing && !snap.pairing.used) {
-      ui.pairInputUri = '';
-    }
-    renderPairModal();
-    elModalBackdrop.hidden = false;
-  }
-
-  function closeModal() {
-    elModalBackdrop.hidden = true;
-    ui.pairError = null;
-  }
-
-  function renderPairModal() {
-    const activeTokenAvailable = snap.pairing && !snap.pairing.used && Date.now() < snap.pairing.expiresAt;
-    const sampleRemoteUri = `ws-remote://pair?v=1&relay=${encodeURIComponent(snap.relay.url)}&pub=x25519_lablinux904a&nonce=${Date.now().toString(16)}`;
-
-    elModalBox.innerHTML = `
-      <div class="modal-hd">
-        <h2 id="modal-title">새 기기 · 원격 PC 페어링</h2>
-        <button type="button" class="ibtn ibtn-sm" data-modal-action="close" aria-label="닫기">${ICONS.close}</button>
-      </div>
-      <div class="modal-body">
-        <div class="mk-seg" style="align-self:flex-start" role="tablist">
-          <button type="button" class="mk-seg-btn ${ui.pairModalTab === 'paste' ? 'active' : ''}"
-            data-modal-action="tab" data-tab="paste">페어링 코드 붙여넣기</button>
-          <button type="button" class="mk-seg-btn ${ui.pairModalTab === 'qr' ? 'active' : ''}"
-            data-modal-action="tab" data-tab="qr">QR 스캔</button>
-        </div>
-
-        ${ui.pairModalTab === 'qr' ? `
-          <div class="qr-scanner-sim">
-            <div class="qr-viewfinder">
-              <div style="opacity:.35;width:96px;height:96px">${api.buildQrSvg(snap.pairing ? snap.pairing.uri : sampleRemoteUri)}</div>
-              <div class="qr-scan-line"></div>
-            </div>
-            <div style="font-size:12.5px;font-weight:700;color:var(--wb-fg)">Serve 탭의 1회용 QR 코드를 카메라에 비추세요</div>
-            <div style="font-size:11.5px;color:var(--wb-muted-fg)">카메라 사용이 어려운 환경에서는 <strong>페어링 코드 붙여넣기</strong> 탭을 이용할 수 있습니다.</div>
-            <button type="button" class="btn-primary" data-modal-action="sim-qr-scan" ${ui.pairSubmitting ? 'disabled' : ''}>
-              ${ui.pairSubmitting ? 'X25519 키 교환 중...' : '시뮬레이션 QR 스캔 완료'}
-            </button>
-          </div>
-        ` : `
-          <div style="font-size:12px;color:var(--wb-muted-fg)">
-            데스크톱 <strong>Serve</strong> 탭에서 복사한 <code>ws-remote://pair?...</code> 1회용 코드를 붙여넣거나, 아래 빠른 입력 버튼을 사용하세요.
-          </div>
-          <textarea class="modal-textarea" id="pair-uri-input"
-            placeholder="ws-remote://pair?v=1&relay=wss://...&pub=x25519_...&nonce=...">${esc(ui.pairInputUri)}</textarea>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            ${activeTokenAvailable ? `
-              <button type="button" class="btn-tonal" data-modal-action="fill-serve-uri">
-                Serve 탭 최신 코드 불러오기
-              </button>
-            ` : ''}
-            <button type="button" class="btn-tonal" data-modal-action="fill-sample-uri" data-sample="${esc(sampleRemoteUri)}">
-              샘플 코드 입력 (원격 Lab Linux PC)
-            </button>
-          </div>
-        `}
-
-        ${ui.pairError ? `<div class="modal-error">${esc(ui.pairError)}</div>` : ''}
-      </div>
-      <div class="modal-foot">
-        <button type="button" class="btn-ghost" data-modal-action="close">취소</button>
-        ${ui.pairModalTab === 'paste' ? `
-          <button type="button" class="btn-primary" data-modal-action="submit-pair" ${ui.pairSubmitting ? 'disabled' : ''}>
-            ${ui.pairSubmitting ? '핸드셰이크 중...' : '페어링 연결'}
-          </button>
-        ` : ''}
-      </div>
-    `;
-  }
-
-  async function submitPairingUri(uri, customLabel) {
-    ui.pairSubmitting = true;
-    ui.pairError = null;
-    renderPairModal();
-
-    const res = await api.redeemPairingUri(uri, customLabel);
-    ui.pairSubmitting = false;
-
-    if (!res.ok) {
-      ui.pairError = res.error.message;
-      renderPairModal();
-      return;
-    }
-
-    ui.pairInputUri = '';
-    closeModal();
-    if (res.data.addedSession) {
-      ui.activeSessionId = res.data.addedSession.id;
-      if (ui.host === 'mobile') ui.mobileScreen = 'thread';
-      showToast(`원격 PC "${res.data.device.name}" 및 새 세션이 연결되었습니다`, 'ok');
-    } else {
-      showToast(`"${res.data.device.name}" 기기 페어링 완료 (등록 기기 목록 반영)`, 'ok');
-    }
-    render();
-  }
-
-  // ========================================================================
-  // Desktop Chrome & Drawer Render
-  // ========================================================================
-  function renderDesktopShell() {
-    const relayOk = snap.relay.status === 'connected';
-    const unread = snap.totalUnread;
-
-    elDesktopHost.classList.toggle('drawer-open', ui.drawerOpen);
-    elDrawer.classList.toggle('open', ui.drawerOpen);
-
-    // Single Top-Right Handle (#slot-top-right)
-    elSlotTopRight.innerHTML = `
-      <button type="button" class="tk-handle ${ui.drawerOpen ? 'on' : ''}" id="btn-remote-handle"
-        aria-expanded="${ui.drawerOpen ? 'true' : 'false'}"
-        data-tip="Companion Remote Chat 드로어 열기/접기">
-        <span class="hl-ic">${ICONS.chat}</span>
-        <span>원격 채팅</span>
-        <span class="hl-dot ${relayOk ? '' : 'warn'}" title="${relayOk ? '릴레이 연결됨' : '릴레이 끊김'}"></span>
-        ${unread > 0 ? `<span class="tk-badge">${unread}</span>` : ''}
-        ${ICONS.chevron}
-      </button>
-    `;
-
-    // Bottom Status Bar & Left Rail Foot
-    const railFoot = $('#rail-relay-foot');
-    if (railFoot) {
-      railFoot.textContent = relayOk ? '블라인드 E2E 릴레이 연결됨' : '릴레이 연결 끊김';
-    }
-    const botRelay = $('#bot-relay-status');
-    if (botRelay) {
-      botRelay.textContent = relayOk ? `릴레이 연결됨 · ${snap.relay.latencyMs}ms` : '릴레이 끊김';
-    }
-    const botSummary = $('#bot-bound-summary');
-    if (botSummary) {
-      botSummary.textContent = `원격 공개 세션 ${snap.boundSessions.length}개 · 페어링 기기 ${snap.devices.length}대`;
-    }
-
-    // Drawer Sheet Structure
-    elSheet.innerHTML = `
-      <header class="dr-header">
-        <div class="dr-hd-left">
-          <span class="dr-icon-badge">${ICONS.chat}</span>
-          <span class="dr-title">원격 채팅</span>
-          <span class="dr-pill ${relayOk ? 'ok' : 'warn'}">
-            <span class="ws-dot ${relayOk ? 'ok' : 'warn'}"></span>
-            <span>${relayOk ? 'E2E 릴레이 연결됨' : '릴레이 끊김'}</span>
-          </span>
-          <span class="dr-pill mono">${esc(snap.relay.url)}</span>
-        </div>
-        <div class="dr-hd-right">
-          <span class="dr-pill tnum">${snap.pcs.length} PC · ${snap.boundSessions.length} 세션</span>
-          <button type="button" class="ibtn" id="btn-fold-drawer" aria-label="드로어 접기" data-tip="드로어 접기 (Esc)">
-            ${ICONS.chevron}
-          </button>
-        </div>
-      </header>
-
-      <div class="dr-body">
-        <nav class="nav-rail" aria-label="원격 채팅 탭">
-          <button type="button" class="nav-btn ${ui.desktopTab === 'chat' ? 'active' : ''}" data-desktop-tab="chat">
-            ${ICONS.chat}
-            <span class="nav-lbl">채팅</span>
-            ${unread > 0 ? `<span class="nav-badge">${unread}</span>` : ''}
-          </button>
-          <button type="button" class="nav-btn ${ui.desktopTab === 'serve' ? 'active' : ''}" data-desktop-tab="serve"
-            data-tip="데스크톱 호스트 전용 · 릴레이/로컬 세션 공개/페어링 관리">
-            ${ICONS.serve}
-            <span class="nav-lbl">Serve</span>
-          </button>
-        </nav>
-
-        <div class="dr-content" id="dr-tab-content"></div>
-      </div>
-    `;
-
-    const tabContent = $('#dr-tab-content', elSheet);
-    if (ui.desktopTab === 'chat') {
-      renderRemoteChatCore(tabContent, { layout: 'split' });
-    } else {
-      renderServeTab(tabContent);
-    }
-  }
-
-  // ========================================================================
-  // Master Render (Preserves active input focus & cursor position)
-  // ========================================================================
-  function captureFocusState() {
-    const ae = document.activeElement;
-    if (!ae || !ae.id) return null;
-    if (ae.id.startsWith('rc-composer-') || ae.id.startsWith('rc-search-') || ae.id === 'guided-relay-url' || ae.id === 'pair-uri-input') {
-      return {
-        id: ae.id,
-        start: ae.selectionStart,
-        end: ae.selectionEnd
-      };
-    }
-    return null;
-  }
-
-  function restoreFocusState(focusInfo) {
-    if (!focusInfo) return;
-    const el = document.getElementById(focusInfo.id);
-    if (!el || el.disabled) return;
-    el.focus();
-    if (typeof focusInfo.start === 'number' && typeof el.setSelectionRange === 'function') {
-      try {
-        el.setSelectionRange(focusInfo.start, focusInfo.end);
-      } catch (_) { /* ignore */ }
-    }
-  }
-
-  function render() {
-    const focusInfo = captureFocusState();
-
-    // Sync harness bar controls
-    $$('#host-switcher .mk-seg-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.getAttribute('data-host') === ui.host);
-    });
-    const noReplyBtn = $('#btn-noreply-sim');
-    if (noReplyBtn) {
-      noReplyBtn.classList.toggle('active', ui.simulateNoReply);
-      noReplyBtn.setAttribute('aria-pressed', ui.simulateNoReply ? 'true' : 'false');
-    }
-
-    if (ui.host === 'desktop') {
-      elDesktopHost.hidden = false;
-      elMobileHost.hidden = true;
-      renderDesktopShell();
-    } else {
-      elDesktopHost.hidden = true;
-      elMobileHost.hidden = false;
-      elPwaFrame.classList.toggle('full-width', ui.mobileWidth === 'full');
-      $$('#mobile-width-toggle .mk-seg-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.getAttribute('data-width') === ui.mobileWidth);
-      });
-      renderRemoteChatCore(elMobileMount, { layout: 'stack' });
-    }
-
-    restoreFocusState(focusInfo);
-  }
-
-  // Subscribe to mock-api updates
-  api.subscribe(nextSnap => {
-    snap = nextSnap;
-    render();
-  });
-
-  // Live 1-second countdown updater for Pairing QR in Serve tab (DOM-only, avoids full re-render)
-  setInterval(() => {
-    if (ui.host !== 'desktop' || !ui.drawerOpen || ui.desktopTab !== 'serve') return;
-    const el = $('#pair-countdown');
-    if (!el || !snap.pairing) return;
-    const txt = formatCountdown(snap.pairing.expiresAt, snap.pairing.used);
-    el.textContent = txt;
-    const expired = snap.pairing.used || Date.now() >= snap.pairing.expiresAt;
-    el.classList.toggle('expired', expired);
-  }, 1000);
-
-  // ========================================================================
-  // Event Delegation
-  // ========================================================================
-  // 1. Top Preview Harness Bar
-  $('#host-switcher').addEventListener('click', e => {
-    const btn = e.target.closest('[data-host]');
-    if (!btn) return;
-    ui.host = btn.getAttribute('data-host');
-    render();
-  });
-
-  $('#btn-noreply-sim').addEventListener('click', () => {
-    ui.simulateNoReply = !ui.simulateNoReply;
-    showToast(
-      ui.simulateNoReply
-        ? '답신 없는 턴 시뮬레이션 ON: 다음 전송은 별도 답신 없이 턴을 종료합니다'
-        : '답신 없는 턴 시뮬레이션 OFF: mailbox.send 큐레이션 응답을 시뮬레이션합니다',
-      ui.simulateNoReply ? 'warn' : 'ok'
-    );
-    render();
-  });
-
-  $('#btn-preview-push').addEventListener('click', () => {
-    api.triggerPreviewPush();
-  });
-
-  // 2. Mobile Width Switcher
-  $('#mobile-width-toggle').addEventListener('click', e => {
-    const btn = e.target.closest('[data-width]');
-    if (!btn) return;
-    ui.mobileWidth = btn.getAttribute('data-width');
-    render();
-  });
-
-  // 3. Desktop Topbar & Stage Background Click
-  elSlotTopRight.addEventListener('click', e => {
-    if (e.target.closest('#btn-remote-handle')) {
-      ui.drawerOpen = !ui.drawerOpen;
-      render();
-    }
-  });
-
-  elStageBg.addEventListener('click', () => {
-    if (ui.drawerOpen) {
-      ui.drawerOpen = false;
-      render();
-    }
-  });
-
-  // 4. Shared Core + Serve Interactions (both Desktop Sheet and Mobile Mount)
-  function handleDelegatedClick(e) {
-    // Fold drawer button
-    if (e.target.closest('#btn-fold-drawer')) {
-      ui.drawerOpen = false;
-      render();
-      return;
-    }
-
-    // Desktop rail tab
-    const tabBtn = e.target.closest('[data-desktop-tab]');
-    if (tabBtn) {
-      ui.desktopTab = tabBtn.getAttribute('data-desktop-tab');
-      render();
-      return;
-    }
-
-    // Shared Core Actions
-    const rcBtn = e.target.closest('[data-rc-action]');
-    if (rcBtn) {
-      const action = rcBtn.getAttribute('data-rc-action');
-      if (action === 'select-session') {
-        const sid = rcBtn.getAttribute('data-session-id');
-        ui.activeSessionId = sid;
-        api.markSessionRead(sid);
-        if (ui.host === 'mobile') ui.mobileScreen = 'thread';
-        render();
-      } else if (action === 'mobile-back') {
-        ui.mobileScreen = 'list';
-        render();
-      } else if (action === 'filter-pc') {
-        ui.pcFilter = rcBtn.getAttribute('data-pc-id');
-        render();
-      } else if (action === 'toggle-push') {
-        ui.pushEnabled = !ui.pushEnabled;
-        showToast(ui.pushEnabled ? '모바일 Web Push 알림이 켜졌습니다' : '모바일 Web Push 알림이 일시정지되었습니다');
-        render();
-      } else if (action === 'open-pair-modal') {
-        openPairModal();
-      } else if (action === 'send-msg') {
-        const layout = rcBtn.getAttribute('data-layout');
-        submitComposer(layout);
+    // Group by repo -> worktreeLabel + branch
+    var repoMap = {};
+    var repoOrder = [];
+    localSessions.forEach(function (s) {
+      if (!repoMap[s.repo]) {
+        repoMap[s.repo] = { repo: s.repo, repoPath: s.repoPath, worktrees: {}, wtOrder: [] };
+        repoOrder.push(s.repo);
       }
-      return;
+      var wtKey = s.branch + '::' + s.worktreeLabel;
+      if (!repoMap[s.repo].worktrees[wtKey]) {
+        repoMap[s.repo].worktrees[wtKey] = {
+          branch: s.branch,
+          worktreeLabel: s.worktreeLabel,
+          sessions: []
+        };
+        repoMap[s.repo].wtOrder.push(wtKey);
+      }
+      repoMap[s.repo].worktrees[wtKey].sessions.push(s);
+    });
+
+    var currentSession = localSessions.find(function (s) { return s.current; }) || localSessions[0];
+    var stageLabel = document.getElementById('stage-active-session-label');
+    if (stageLabel && currentSession) {
+      stageLabel.textContent = '활성 세션: ' + currentSession.name +
+        (currentSession.isHosted ? ' (Hosted)' : ' (CLI)') +
+        ' · ' + api.BINDING_LABELS[currentSession.bindingMode];
     }
 
-    // Serve Tab Actions
-    const serveBtn = e.target.closest('[data-serve-action]');
-    if (serveBtn) {
-      const action = serveBtn.getAttribute('data-serve-action');
-      if (action === 'toggle-guided') {
-        ui.guidedSetupOpen = !ui.guidedSetupOpen;
-        render();
-      } else if (action === 'guided-mode') {
-        ui.guidedMode = serveBtn.getAttribute('data-mode');
-        ui.guidedDraftUrl = ui.guidedMode === 'cloudflare'
-          ? 'wss://ws-remote.kang-sw.workers.dev'
-          : snap.relay.customUrl;
-        ui.guidedTestResult = null;
-        render();
-      } else if (action === 'sim-deploy') {
-        showToast('Cloudflare Workers 원클릭 배포 템플릿이 준비되었습니다 (무료 티어 · 카드 불필요)', 'ok');
-      } else if (action === 'test-relay') {
-        const inp = $('#guided-relay-url');
-        const url = inp ? inp.value : ui.guidedDraftUrl;
-        ui.guidedDraftUrl = url;
-        ui.guidedTesting = true;
-        ui.guidedTestResult = null;
-        render();
-        api.testRelayConnection(url).then(res => {
-          ui.guidedTesting = false;
-          if (res.ok) {
-            ui.guidedTestResult = {
-              ok: true,
-              text: `연결 테스트 성공: ${res.data.url} (${res.data.latencyMs}ms · WS Hibernation · E2E 블라인드 확인)`
-            };
-          } else {
-            ui.guidedTestResult = { ok: false, text: res.error.message };
-          }
-          render();
+    var html =
+      '<div class="rail-head">' +
+        '<span class="rail-head-title">세션 레일</span>' +
+        '<span class="rail-legend-pill" title="초록 채움 / 점 = remote_bound 원격 노출 ON">' +
+          '<span class="rail-legend-dot"></span>원격 노출' +
+        '</span>' +
+      '</div>';
+
+    repoOrder.forEach(function (repoKey) {
+      var grp = repoMap[repoKey];
+      var count = grp.wtOrder.reduce(function (acc, k) { return acc + grp.worktrees[k].sessions.length; }, 0);
+      html += '<section class="rws">';
+      html +=
+        '<div class="wsbar">' +
+          '<div class="wstog">' +
+            '<span class="wsi"><svg class="i" viewBox="0 0 16 16"><use href="#i-repo"/></svg></span>' +
+            '<span class="nm">' + esc(grp.repo) + '</span>' +
+            '<span class="pp">' + esc(grp.repoPath) + '</span>' +
+          '</div>' +
+          '<span class="ct">' + count + '</span>' +
+        '</div>';
+
+      grp.wtOrder.forEach(function (wtKey) {
+        var wt = grp.worktrees[wtKey];
+        html += '<div class="rwt">';
+        html +=
+          '<div class="wthd">' +
+            '<svg class="i" viewBox="0 0 16 16"><use href="#i-branch"/></svg>' +
+            '<span class="wt-label"><span class="br">' + esc(wt.branch) + '</span><span class="wf">· ' + esc(wt.worktreeLabel) + '</span></span>' +
+          '</div>';
+        html += '<div class="rsessions">';
+
+        wt.sessions.forEach(function (ses) {
+          var isRemote = ses.bindingMode === 'remote_bound';
+          var isLocalOnly = ses.bindingMode === 'local_only';
+          var cls = 'rs' +
+            (ses.current ? ' cur' : '') +
+            (ses.status === 'stopped' ? ' stopped' : '') +
+            (ses.isHosted ? ' hosted-row' : '');
+
+          var hostedMarkup = ses.isHosted
+            ? '<span class="hosted' + (isRemote ? ' remote-on' : '') + '" title="' +
+                (isRemote ? 'Hosted · 원격 노출 ON (remote_bound)' : 'Hosted · 원격 노출 OFF (' + ses.bindingMode + ')') +
+              '"><svg class="i" viewBox="0 0 16 16"><use href="#i-hosted"/></svg></span>'
+            : '';
+
+          var nonHostedBadge = (!ses.isHosted && isRemote)
+            ? '<span class="nonhost-remote-badge" title="비-Hosted · 원격 노출 ON (remote_bound)"></span>'
+            : '';
+
+          var localOnlyChip = isLocalOnly
+            ? '<span class="rail-mode-chip" title="단톡방 로컬 전용 (Serve 원격 노출 OFF)">로컬전용</span>'
+            : '';
+
+          html +=
+            '<div class="' + cls + '" draggable="true" data-rail-session-id="' + esc(ses.id) + '" tabindex="0" title="드래그해 단톡방 추가 / 우클릭으로 원격 노출 설정">' +
+              '<span class="drgrip" aria-hidden="true"><svg class="i" viewBox="0 0 16 16"><use href="#i-grip"/></svg></span>' +
+              '<div class="drbody">' +
+                '<div class="s1">' +
+                  '<div class="rl">' +
+                    '<span class="hiw">' +
+                      '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
+                      nonHostedBadge +
+                    '</span>' +
+                    '<span class="rid lbl">' + esc(ses.name) + '</span>' +
+                    hostedMarkup +
+                    localOnlyChip +
+                  '</div>' +
+                  '<div class="drtail">' +
+                    '<span class="drslot"><time class="when">' + esc(ses.when) + '</time></span>' +
+                    '<span class="dracts">' +
+                      '<button type="button" class="rail-more-btn" data-open-ctx="' + esc(ses.id) + '" aria-label="' + esc(ses.name) + ' 원격 메뉴 열기">⋯</button>' +
+                    '</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="drmsg"><span class="s2">' + esc(ses.preview) + '</span></div>' +
+              '</div>' +
+            '</div>';
         });
-      } else if (action === 'save-relay') {
-        const inp = $('#guided-relay-url');
-        const url = inp ? inp.value : ui.guidedDraftUrl;
-        ui.guidedDraftUrl = url;
-        const res = api.saveRelayConfig({ url, mode: ui.guidedMode });
-        if (res.ok) {
-          ui.guidedTestResult = { ok: true, text: `릴레이 주소가 적용되었습니다 (${res.data.relay.url})` };
-          showToast('릴레이 설정이 저장되고 아웃바운드 연결이 갱신되었습니다', 'ok');
-        } else {
-          ui.guidedTestResult = { ok: false, text: res.error.message };
-        }
-        render();
-      } else if (action === 'toggle-relay-link') {
-        const res = api.toggleRelayConnection();
-        if (res.ok) {
-          showToast(
-            res.data.relay.status === 'connected' ? '릴레이 아웃바운드 연결이 복구되었습니다' : '릴레이 연결이 일시 중지되었습니다',
-            res.data.relay.status === 'connected' ? 'ok' : 'warn'
-          );
-        }
-      } else if (action === 'toggle-bind') {
-        const sid = serveBtn.getAttribute('data-session-id');
-        const target = snap.sessions.find(s => s.id === sid);
-        if (!target) return;
-        const res = api.toggleLocalSessionBinding(sid, !target.bound);
-        if (res.ok) {
-          const s = res.data.session;
-          showToast(
-            s.bound ? `"${s.title}" 원격 공개 켜짐 (공유 코어에 즉시 반영)` : `"${s.title}" 원격 공개 꺼짐`,
-            s.bound ? 'ok' : 'info'
-          );
-        } else {
-          showToast(res.error.message, 'warn');
-        }
-      } else if (action === 'new-pairing') {
-        api.createPairingToken();
-        showToast('새 1회용 페어링 QR 및 URI가 생성되었습니다 (유효시간 5분)', 'ok');
-      } else if (action === 'copy-pairing') {
-        const uri = snap.pairing ? snap.pairing.uri : '';
-        if (uri && navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(uri).catch(() => {});
-        }
-        ui.pairInputUri = uri;
-        showToast('1회용 페어링 URI를 클립보드에 복사했습니다', 'ok');
-      }
-    }
-  }
 
-  function submitComposer(layout) {
-    const inp = $(`#rc-composer-${layout}`);
-    const text = inp ? inp.value : (ui.drafts[ui.activeSessionId] || '');
-    if (!text.trim()) return;
-    const res = api.sendMessage({
-      sessionId: ui.activeSessionId,
-      text,
-      simulateNoReply: ui.simulateNoReply,
-      hostOrigin: ui.host,
-      pushEnabled: ui.pushEnabled
+        html += '</div></div>';
+      });
+      html += '</section>';
     });
-    if (!res.ok) {
-      showToast(res.error.message, 'warn');
-      return;
-    }
-    ui.drafts[ui.activeSessionId] = '';
-    render();
+
+    rail.innerHTML = html;
+
+    // Bind row interactions: select, contextmenu, ⋯ button, HTML5 dragstart/dragend
+    rail.querySelectorAll('[data-rail-session-id]').forEach(function (row) {
+      var sid = row.getAttribute('data-rail-session-id');
+
+      row.addEventListener('click', function (e) {
+        if (e.target.closest('[data-open-ctx]')) return;
+        api.selectSessionInRail(sid);
+        renderAll();
+      });
+
+      row.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        openRailContextMenu(sid, e.clientX, e.clientY);
+      });
+
+      row.addEventListener('dragstart', function (e) {
+        ui.draggingSessionId = sid;
+        row.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('text/ws-session-id', sid);
+          e.dataTransfer.setData('text/plain', sid);
+        }
+      });
+
+      row.addEventListener('dragend', function () {
+        ui.draggingSessionId = null;
+        row.classList.remove('is-dragging');
+        document.querySelectorAll('.drop-target-active').forEach(function (el) {
+          el.classList.remove('drop-target-active');
+        });
+      });
+    });
+
+    rail.querySelectorAll('[data-open-ctx]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var sid = btn.getAttribute('data-open-ctx');
+        var rect = btn.getBoundingClientRect();
+        openRailContextMenu(sid, rect.right + 6, rect.top);
+      });
+    });
   }
 
-  elSheet.addEventListener('click', handleDelegatedClick);
-  elMobileMount.addEventListener('click', handleDelegatedClick);
+  function openRailContextMenu(sessionId, x, y) {
+    var session = api.getSession(sessionId);
+    var menu = document.getElementById('rail-ctx-menu');
+    if (!session || !menu) return;
 
-  // Input & Keydown listeners (Composer, Search, Guided URL)
-  function handleDelegatedInput(e) {
-    if (e.target.id.startsWith('rc-composer-')) {
-      if (ui.activeSessionId) ui.drafts[ui.activeSessionId] = e.target.value;
-    } else if (e.target.id.startsWith('rc-search-')) {
-      ui.searchQuery = e.target.value;
-      render();
-    } else if (e.target.id === 'guided-relay-url') {
-      ui.guidedDraftUrl = e.target.value;
+    ui.ctxMenuSessionId = sessionId;
+    var isRemote = session.bindingMode === 'remote_bound';
+    var state = api.getState();
+    var groups = state.conversations.filter(function (c) { return c.kind === 'group'; });
+    var targetGroup = groups[0];
+
+    var html =
+      '<div class="ctx-header">' + esc(session.name) + ' · ' + esc(api.BINDING_LABELS[session.bindingMode]) + '</div>' +
+      '<button type="button" class="ctx-item" id="ctx-toggle-remote">' +
+        '<span>원격 채팅 노출 (Remote Serve)</span>' +
+        '<span class="switch-pill' + (isRemote ? ' is-on' : '') + '"></span>' +
+      '</button>' +
+      '<div class="ctx-divider"></div>';
+
+    if (targetGroup) {
+      html +=
+        '<button type="button" class="ctx-item" data-ctx-add-group="' + esc(targetGroup.conv_id) + '">' +
+          '<span>단톡방에 추가 (' + esc(targetGroup.title) + ')</span>' +
+          '<span style="font-size:10.5px;color:var(--wb-muted-fg);">+ 추가</span>' +
+        '</button>';
     }
+
+    menu.innerHTML = html;
+    menu.classList.remove('is-hidden');
+
+    var left = Math.min(window.innerWidth - 252, Math.max(8, x));
+    var top = Math.min(window.innerHeight - 160, Math.max(8, y));
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+
+    var toggleBtn = document.getElementById('ctx-toggle-remote');
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        var nextOn = !isRemote;
+        api.setSessionRemoteExposure(sessionId, nextOn);
+        closeRailContextMenu();
+        showToast(nextOn
+          ? session.name + ': 원격 채팅 노출 ON (remote_bound)'
+          : session.name + ': 원격 채팅 노출 OFF');
+        renderAll();
+      });
+    }
+
+    menu.querySelectorAll('[data-ctx-add-group]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var cid = btn.getAttribute('data-ctx-add-group');
+        var res = api.addSessionToGroup(cid, sessionId, false);
+        closeRailContextMenu();
+        if (res.ok) {
+          api.selectConversation(cid);
+          showToast(res.toastMessage || '단톡방에 추가했습니다.');
+          renderAll();
+        }
+      });
+    });
   }
 
-  function handleDelegatedKeydown(e) {
-    if (e.target.id.startsWith('rc-composer-') && e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      const layout = e.target.id.replace('rc-composer-', '');
-      submitComposer(layout);
-    }
+  function closeRailContextMenu() {
+    var menu = document.getElementById('rail-ctx-menu');
+    if (menu) menu.classList.add('is-hidden');
+    ui.ctxMenuSessionId = null;
   }
 
-  elSheet.addEventListener('input', handleDelegatedInput);
-  elMobileMount.addEventListener('input', handleDelegatedInput);
-  elSheet.addEventListener('keydown', handleDelegatedKeydown);
-  elMobileMount.addEventListener('keydown', handleDelegatedKeydown);
+  /* ========================================================================
+     Shared 3-Column Drawer / Mobile Stacked Renderer
+     ======================================================================== */
+  function renderChatListCol(state, isDesktop) {
+    var viewportKey = isDesktop ? 'desktop' : 'mobile';
+    var visible = api.getVisibleConversations(viewportKey);
+    var activeConvs = visible.filter(function (c) { return !c.readOnly; });
+    var stoppedConvs = visible.filter(function (c) { return Boolean(c.readOnly); });
 
-  // 5. Modal Interactions
-  elModalBackdrop.addEventListener('click', e => {
-    if (e.target === elModalBackdrop) {
-      closeModal();
-      return;
-    }
-    const actBtn = e.target.closest('[data-modal-action]');
-    if (!actBtn) return;
-    const act = actBtn.getAttribute('data-modal-action');
-    if (act === 'close') {
-      closeModal();
-    } else if (act === 'tab') {
-      ui.pairModalTab = actBtn.getAttribute('data-tab');
-      ui.pairError = null;
-      renderPairModal();
-    } else if (act === 'fill-serve-uri') {
-      if (snap.pairing) ui.pairInputUri = snap.pairing.uri;
-      ui.pairError = null;
-      renderPairModal();
-    } else if (act === 'fill-sample-uri') {
-      ui.pairInputUri = actBtn.getAttribute('data-sample');
-      ui.pairError = null;
-      renderPairModal();
-    } else if (act === 'submit-pair') {
-      const inp = $('#pair-uri-input', elModalBox);
-      const uri = inp ? inp.value : ui.pairInputUri;
-      ui.pairInputUri = uri;
-      submitPairingUri(uri);
-    } else if (act === 'sim-qr-scan') {
-      const targetUri = (snap.pairing && !snap.pairing.used)
-        ? snap.pairing.uri
-        : `ws-remote://pair?v=1&relay=${encodeURIComponent(snap.relay.url)}&pub=x25519_qrscan_${Date.now().toString(16)}&nonce=${Date.now().toString(16)}`;
-      submitPairingUri(targetUri, 'iPhone 16 Pro (QR 스캔 연결)');
-    }
-  });
+    var html =
+      '<div class="rc-mid-header">' +
+        '<h2 class="rc-mid-title">채팅 (' + activeConvs.length + ')</h2>' +
+        '<div class="rc-mid-actions">' +
+          '<button type="button" class="rc-chip-btn is-primary" data-action="open-create-group">+ 새 단톡방</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rc-mid-scroll">';
 
-  elModalBox.addEventListener('input', e => {
-    if (e.target.id === 'pair-uri-input') {
-      ui.pairInputUri = e.target.value;
-    }
-  });
+    activeConvs.forEach(function (conv) {
+      var isSelected = conv.conv_id === state.selectedConvId;
+      var lastMsg = conv.messages[conv.messages.length - 1];
+      var preview = lastMsg ? lastMsg.text : '대화 없음';
+      var members = conv.memberSessionIds.map(function (id) {
+        return state.sessions.find(function (s) { return s.id === id; });
+      }).filter(Boolean);
 
-  // Escape key closes modal or folds drawer
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      if (!elModalBackdrop.hidden) {
-        closeModal();
-      } else if (ui.host === 'desktop' && ui.drawerOpen) {
-        ui.drawerOpen = false;
-        render();
+      var hasLocalOnly = members.some(function (m) { return m.bindingMode === 'local_only'; });
+      var hostTags = [];
+      members.forEach(function (m) {
+        var h = state.hosts.find(function (x) { return x.id === m.hostId; });
+        var label = h ? h.shortName : m.hostId;
+        if (hostTags.indexOf(label) === -1) hostTags.push(label);
+      });
+
+      html +=
+        '<button type="button" class="rc-conv-item' + (isSelected ? ' is-selected' : '') + '" data-select-conv="' + esc(conv.conv_id) + '" data-drop-conv="' + esc(conv.conv_id) + '">' +
+          '<div class="rc-conv-top">' +
+            '<span class="rc-conv-name">' + esc(conv.title) + '</span>' +
+            '<span class="rc-conv-badges">' +
+              (conv.unreadCount > 0 ? '<span class="badge-chip badge-unread">' + conv.unreadCount + '</span>' : '') +
+              (conv.muted ? '<span class="badge-chip badge-mute" title="음소거">Mute</span>' : '') +
+            '</span>' +
+          '</div>' +
+          '<div class="rc-conv-sub">' +
+            (conv.kind === 'group'
+              ? '<span class="badge-chip">단톡방 ' + members.length + '명</span>'
+              : '<span class="badge-chip">1:1</span>') +
+            (conv.kind === 'group' && conv.autoFlush
+              ? '<span class="badge-chip badge-flush">Auto-Flush</span>'
+              : '') +
+            (conv.loopPaused
+              ? '<span class="badge-chip badge-loop">max_hops=4</span>'
+              : '') +
+            (hasLocalOnly ? '<span class="badge-chip">로컬전용 포함</span>' : '') +
+            '<span>' + esc(hostTags.join(' · ')) + '</span>' +
+          '</div>' +
+          '<div class="rc-conv-preview">' + esc(preview) + '</div>' +
+        '</button>';
+    });
+
+    if (stoppedConvs.length) {
+      html += '<div class="rc-section-label">종료됨 (읽기 전용)</div>';
+      stoppedConvs.forEach(function (conv) {
+        var isSelected = conv.conv_id === state.selectedConvId;
+        var lastMsg = conv.messages[conv.messages.length - 1];
+        html +=
+          '<button type="button" class="rc-conv-item is-stopped' + (isSelected ? ' is-selected' : '') + '" data-select-conv="' + esc(conv.conv_id) + '">' +
+            '<div class="rc-conv-top">' +
+              '<span class="rc-conv-name">' + esc(conv.title) + '</span>' +
+              '<span class="badge-chip">종료됨</span>' +
+            '</div>' +
+            '<div class="rc-conv-preview">' + esc(lastMsg ? lastMsg.text : '') + '</div>' +
+          '</button>';
+      });
+    }
+
+    html += '</div>';
+    return html;
+  }
+
+  function renderAddressBookCol(state, isDesktop) {
+    var hostCount = state.hosts.length;
+    var sessionCount = state.sessions.filter(function (s) {
+      return isDesktop ? true : s.bindingMode === 'remote_bound';
+    }).length;
+
+    var html =
+      '<div class="rc-mid-header">' +
+        '<h2 class="rc-mid-title">주소록</h2>' +
+        '<div class="rc-mid-actions">' +
+          '<button type="button" class="rc-chip-btn" data-action="open-snapshot" title="주소록 백업 및 가져오기 (QR·텍스트)">백업/가져오기</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rc-mid-scroll">' +
+        '<div class="ab-summary">' + hostCount + ' PC : ' + sessionCount + ' Session (m PC : n Session)</div>';
+
+    state.hosts.forEach(function (host) {
+      var hostSessions = state.sessions.filter(function (s) {
+        if (s.hostId !== host.id) return false;
+        return isDesktop ? true : s.bindingMode === 'remote_bound';
+      });
+      var expanded = isHostExpanded(isDesktop, host.id);
+
+      html +=
+        '<div class="ab-host-card">' +
+          '<button type="button" class="ab-host-toggle" data-toggle-host="' + esc(host.id) + '" aria-expanded="' + String(expanded) + '">' +
+            '<div class="ab-host-meta">' +
+              '<span class="ab-host-name">' + esc(host.name) + '</span>' +
+              '<span class="ab-host-sub">' + esc(host.os) + ' · ' + hostSessions.length + '세션' +
+                (host.isLocal && isDesktop && !expanded ? ' (클릭해 펼치기)' : '') +
+              '</span>' +
+            '</div>' +
+            '<span class="badge-chip' + (host.online ? ' badge-ok' : '') + '">' + (expanded ? '▾' : '▸') + '</span>' +
+          '</button>';
+
+      if (expanded) {
+        html += '<div class="ab-host-list">';
+        if (!hostSessions.length) {
+          html += '<div style="font-size:11px;color:var(--wb-subtle-fg);padding:4px 8px;">노출된 원격 세션이 없습니다.</div>';
+        }
+        hostSessions.forEach(function (ses) {
+          html +=
+            '<button type="button" class="ab-session-row" data-ab-open-session="' + esc(ses.id) + '">' +
+              '<span class="ab-session-left">' +
+                '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
+                '<span class="ab-session-title">' + esc(ses.name) + '</span>' +
+              '</span>' +
+              '<span class="badge-chip' + (ses.bindingMode === 'remote_bound' ? ' badge-ok' : '') + '">' +
+                esc(api.BINDING_LABELS[ses.bindingMode]) +
+              '</span>' +
+            '</button>';
+        });
+        html += '</div>';
       }
-    }
-  });
+      html += '</div>';
+    });
 
-  // Initial Mount
-  render();
+    html += '</div>';
+    return html;
+  }
+
+  function renderServeCol(state) {
+    var serve = state.serve;
+    var remainingSec = Math.max(0, Math.floor((serve.pairToken.expiresAt - Date.now()) / 1000));
+    var mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+    var ss = String(remainingSec % 60).padStart(2, '0');
+    var qrFg = ui.theme === 'light' ? '#141518' : '#141518';
+    var qrBg = ui.theme === 'light' ? '#ffffff' : '#e7e7e4';
+    var qrSvg = api.buildQrSvg(serve.pairToken.uri, { size: 132, fg: qrFg, bg: qrBg });
+
+    var localSessions = state.sessions.filter(function (s) {
+      return s.hostId === state.localHostId && s.status !== 'stopped';
+    });
+
+    var healthBadge = serve.healthStatus === 'ok'
+      ? '<span class="badge-chip badge-ok">200 OK · ' + serve.healthLatencyMs + 'ms</span>'
+      : '<span class="badge-chip badge-loop">연결 오류 · 401</span>';
+
+    var html =
+      '<div class="rc-mid-header">' +
+        '<h2 class="rc-mid-title">Serve 설정</h2>' +
+        '<span class="badge-chip badge-ok">릴레이 활성</span>' +
+      '</div>' +
+      '<div class="rc-mid-scroll">' +
+        // 1. Deploy to Cloudflare / npx wrangler deploy guide + /v1/health
+        '<div class="serve-card">' +
+          '<h3 class="serve-card-title">Cloudflare Worker 릴레이 ' + healthBadge + '</h3>' +
+          '<div class="serve-subtabs">' +
+            '<button type="button" class="serve-subtab' + (serve.deployTab === 'button' ? ' is-active' : '') + '" data-serve-tab="button">Deploy to Cloudflare</button>' +
+            '<button type="button" class="serve-subtab' + (serve.deployTab === 'cli' ? ' is-active' : '') + '" data-serve-tab="cli">wrangler CLI</button>' +
+          '</div>' +
+          (serve.deployTab === 'button'
+            ? '<div style="font-size:11px;color:var(--wb-muted-fg);">개인 Cloudflare 계정에 Durable Object 릴레이를 1클릭 배포한 뒤 아래 URL과 토큰을 입력하세요.</div>'
+            : '<div class="serve-code-box">npx wrangler deploy --name ws-relay-seoul</div>') +
+          '<div>' +
+            '<label class="serve-field-label" for="serve-worker-url">Worker URL</label>' +
+            '<input id="serve-worker-url" class="serve-input" type="text" value="' + esc(serve.workerUrl) + '" />' +
+          '</div>' +
+          '<div>' +
+            '<label class="serve-field-label" for="serve-host-token">HOST_TOKEN</label>' +
+            '<input id="serve-host-token" class="serve-input" type="password" value="' + esc(serve.hostToken) + '" />' +
+          '</div>' +
+          '<div class="serve-health-row">' +
+            '<span style="font-size:10.5px;color:var(--wb-subtle-fg);">GET /v1/health</span>' +
+            '<button type="button" class="rc-chip-btn is-primary" data-action="check-health">연결 테스트</button>' +
+          '</div>' +
+        '</div>' +
+
+        // 2. One-time ws-pair://v1 QR + copyable URI + 5m timer
+        '<div class="serve-card">' +
+          '<h3 class="serve-card-title">1회용 기기 페어링 <span class="badge-chip" id="serve-qr-countdown">' + mm + ':' + ss + '</span></h3>' +
+          '<div class="qr-wrap">' +
+            '<div class="qr-frame">' + qrSvg + '</div>' +
+            '<div class="serve-code-box">' + esc(serve.pairToken.uri) + '</div>' +
+            '<div style="display:flex;gap:6px;width:100%;justify-content:center;">' +
+              '<button type="button" class="rc-chip-btn" data-action="copy-pair-uri">URI 복사</button>' +
+              '<button type="button" class="rc-chip-btn is-primary" data-action="regen-pair-uri">재발급</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        // 3. Paired devices with 1.5s hold-to-revoke
+        '<div class="serve-card">' +
+          '<h3 class="serve-card-title">페어링된 기기 (' + state.pairedDevices.length + ')</h3>' +
+          state.pairedDevices.map(function (dev) {
+            return (
+              '<div class="serve-device-row">' +
+                '<div class="serve-device-top">' +
+                  '<span class="serve-device-name">' + esc(dev.name) + '</span>' +
+                  '<span class="badge-chip">' + esc(dev.kind) + '</span>' +
+                '</div>' +
+                '<div class="serve-device-sub">' + esc(dev.lastSeen) + '</div>' +
+                '<button type="button" class="hold-btn" data-hold-revoke="' + esc(dev.id) + '" data-label="길게 눌러 연결 해제 (1.5s)">' +
+                  '<span class="hold-btn-fill"></span>' +
+                  '<span class="hold-btn-label">길게 눌러 연결 해제 (1.5s)</span>' +
+                '</button>' +
+              '</div>'
+            );
+          }).join('') +
+        '</div>' +
+
+        // 4. Local Session Remote Exposure list synchronized with Rail
+        '<div class="serve-card">' +
+          '<h3 class="serve-card-title">로컬 세션 원격 노출</h3>' +
+          localSessions.map(function (ses) {
+            var isOn = ses.bindingMode === 'remote_bound';
+            return (
+              '<div class="serve-expose-row">' +
+                '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
+                  '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
+                  '<span style="font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(ses.name) + '</span>' +
+                '</div>' +
+                '<button type="button" data-serve-toggle-session="' + esc(ses.id) + '" aria-pressed="' + String(isOn) + '" title="원격 채팅 노출 토글">' +
+                  '<span class="switch-pill' + (isOn ? ' is-on' : '') + '"></span>' +
+                '</button>' +
+              '</div>'
+            );
+          }).join('') +
+        '</div>' +
+      '</div>';
+
+    return html;
+  }
+
+  function renderChatTimelineCol(state, isDesktop) {
+    var conv = state.conversations.find(function (c) { return c.conv_id === state.selectedConvId; }) ||
+      api.getVisibleConversations(isDesktop ? 'desktop' : 'mobile')[0];
+
+    if (!conv) {
+      return '<div class="rc-chat-col" style="align-items:center;justify-content:center;color:var(--wb-muted-fg);">표시할 대화가 없습니다.</div>';
+    }
+
+    var members = conv.memberSessionIds.map(function (sid) {
+      return state.sessions.find(function (s) { return s.id === sid; });
+    }).filter(Boolean);
+
+    var hostNames = [];
+    members.forEach(function (m) {
+      var h = state.hosts.find(function (x) { return x.id === m.hostId; });
+      if (h && hostNames.indexOf(h.shortName) === -1) hostNames.push(h.shortName);
+    });
+
+    var headerHtml =
+      '<div class="rc-chat-header">' +
+        '<div class="rc-chat-head-top">' +
+          '<div class="rc-chat-title-wrap">' +
+            '<button type="button" class="rc-mobile-back" data-action="mobile-back">← 목록</button>' +
+            '<h3 class="rc-chat-title">' + esc(conv.title) + '</h3>' +
+            '<span class="badge-chip">' + esc(hostNames.join(' · ')) + '</span>' +
+          '</div>' +
+          '<div class="rc-chat-controls">' +
+            '<button type="button" class="rc-toggle-pill' + (conv.muted ? ' is-warn' : '') + '" data-action="toggle-mute">' +
+              (conv.muted ? '음소거 ON' : '음소거') +
+            '</button>' +
+            (conv.kind === 'group'
+              ? '<button type="button" class="rc-toggle-pill' + (conv.autoFlush ? ' is-on' : '') + '" data-action="toggle-autoflush">Auto-Flush: ' +
+                  (conv.autoFlush ? 'ON' : 'OFF') +
+                '</button>' +
+                '<button type="button" class="rc-chip-btn is-primary" data-action="open-add-member">+ 멤버 추가</button>'
+              : '') +
+          '</div>' +
+        '</div>';
+
+    if (conv.kind === 'group') {
+      headerHtml += '<div class="rc-member-bar">';
+      members.forEach(function (m) {
+        var h = state.hosts.find(function (x) { return x.id === m.hostId; });
+        var isLocalOnly = m.bindingMode === 'local_only';
+        headerHtml +=
+          '<span class="member-pill">' +
+            '<span class="hb" data-h="' + esc(m.harness) + '" style="width:18px;height:13px;font-size:8.5px;">' + esc(harnessShort(m.harness)) + '</span>' +
+            '<strong>' + esc(m.name) + '</strong>' +
+            '<span class="member-pill-host">' + esc(h ? h.shortName : '') + '</span>' +
+            '<span class="member-pill-mode' + (isLocalOnly ? ' is-local' : '') + '">' +
+              (isLocalOnly ? '로컬 전용' : '원격 ON') +
+            '</span>' +
+            '<button type="button" class="member-pill-remove" data-remove-member="' + esc(m.id) + '" title="멤버 제외" aria-label="' + esc(m.name) + ' 제외">×</button>' +
+          '</span>';
+      });
+      if (isDesktop) {
+        headerHtml +=
+          '<div class="rc-drop-zone" data-drop-conv="' + esc(conv.conv_id) + '">' +
+            '+ 여기에 드래그해 단톡방 추가' +
+          '</div>';
+      }
+      headerHtml += '</div>';
+    }
+    headerHtml += '</div>';
+
+    // Reconnect Flush 1-tap confirmation bar
+    var flushHtml = '';
+    if (conv.pendingFlushEvents && conv.pendingFlushEvents.length > 0) {
+      flushHtml =
+        '<div class="rc-flush-bar">' +
+          '<span class="rc-flush-text">오프라인 중 도착한 ' + conv.pendingFlushEvents.length + '건의 응답을 단톡방 멤버에게 전달할까요?</span>' +
+          '<div class="rc-flush-actions">' +
+            '<button type="button" class="btn-solid" data-flush-action="deliver">전달하기</button>' +
+            '<button type="button" class="btn-tonal" data-flush-action="skip">건너뛰기</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // Group loop guard banner (max_hops = 4)
+    var loopHtml = '';
+    if (conv.kind === 'group' && conv.loopPaused) {
+      loopHtml =
+        '<div class="rc-loop-banner">' +
+          '<div>' +
+            '<div class="rc-loop-title">max_hops = ' + conv.maxHops + ' 도달 · 에이전트 연속 응답 자동 일시정지</div>' +
+            '<div class="rc-loop-sub">무한 릴레이 루프 방지를 위해 사람 확인 전까지 자동 연쇄 호출이 멈춰 있습니다.</div>' +
+          '</div>' +
+          '<div class="rc-flush-actions">' +
+            '<button type="button" class="btn-solid" data-action="continue-hops">+4 hops 계속</button>' +
+            '<button type="button" class="btn-tonal" data-action="toggle-mute">' + (conv.muted ? '음소거 해제' : '음소거') + '</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // Messages
+    var msgHtml = '<div class="rc-messages" data-msg-scroll="1">';
+    conv.messages.forEach(function (msg) {
+      if (msg.senderType === 'system') {
+        msgHtml += '<div class="msg-row is-system"><div class="msg-system-pill">' + esc(msg.text) + '</div></div>';
+        return;
+      }
+
+      var senderSession = msg.sessionId
+        ? state.sessions.find(function (s) { return s.id === msg.sessionId; })
+        : null;
+      var host = state.hosts.find(function (h) { return h.id === msg.hostId; });
+      var isUser = msg.senderType === 'user';
+
+      msgHtml +=
+        '<div class="msg-row ' + (isUser ? 'is-user' : 'is-agent') + '">' +
+          '<div class="msg-meta">' +
+            '<strong>' + esc(isUser ? msg.senderName : (senderSession ? senderSession.name : '에이전트')) + '</strong>' +
+            (host ? '<span>· ' + esc(host.shortName) + '</span>' : '') +
+            '<span>· ' + esc(msg.ts) + '</span>' +
+            '<span>· <code>' + esc(msg.event_id) + '</code></span>' +
+          '</div>' +
+          '<div class="msg-bubble">' + esc(msg.text) + '</div>';
+
+      // Manual-poll pending vs CLI received indicator
+      if (isUser && msg.consumed_by_cli && msg.consumed_by_cli !== 'n/a') {
+        if (msg.consumed_by_cli === 'pending') {
+          msgHtml +=
+            '<div class="msg-poll-footer">' +
+              '<span class="poll-badge is-pending">대기열 보관 · 미수신</span>' +
+              '<button type="button" class="poll-recv-btn" data-simulate-recv="' + esc(msg.event_id) + '">mailbox.recv 시뮬레이션</button>' +
+            '</div>';
+        } else {
+          msgHtml +=
+            '<div class="msg-poll-footer">' +
+              '<span class="poll-badge is-received">CLI 수신 확인' + (msg.receivedAt ? ' (' + esc(msg.receivedAt) + ')' : '') + '</span>' +
+            '</div>';
+        }
+      }
+
+      msgHtml += '</div>';
+    });
+
+    // Neutral 1:1 Turn-End Status Divider ((1556)=a) — never shown in groups
+    if (conv.kind === 'dm' && conv.turnNotice) {
+      msgHtml +=
+        '<div class="turn-end-divider">' +
+          '<span>' + esc(conv.turnNotice.text) + ' (' + esc(conv.turnNotice.ts) + ')</span>' +
+        '</div>';
+    }
+    msgHtml += '</div>';
+
+    var draft = ui.composerDrafts[conv.conv_id] || '';
+    var composerHtml =
+      '<div class="rc-composer">' +
+        '<textarea class="rc-composer-input" rows="1" data-composer-conv="' + esc(conv.conv_id) + '"' +
+          (conv.readOnly ? ' disabled placeholder="종료된 세션은 읽기 전용입니다."' : ' placeholder="메시지를 입력하세요 (@세션명으로 특정 에이전트 호출 · Enter 전송)"') +
+        '>' + esc(draft) + '</textarea>' +
+        '<button type="button" class="rc-send-btn" data-action="send-msg"' + (conv.readOnly ? ' disabled' : '') + '>전송</button>' +
+      '</div>';
+
+    return (
+      '<section class="rc-chat-col" data-drop-conv="' + esc(conv.conv_id) + '" aria-label="대화 타임라인">' +
+        headerHtml +
+        flushHtml +
+        loopHtml +
+        msgHtml +
+        composerHtml +
+      '</section>'
+    );
+  }
+
+  function renderRemoteChatCore(mountEl, isDesktop) {
+    if (!mountEl) return;
+    var state = api.getState();
+    var activeTab = getActiveTab(isDesktop);
+    var visibleConvs = api.getVisibleConversations(isDesktop ? 'desktop' : 'mobile');
+    var totalUnread = visibleConvs.reduce(function (sum, c) { return sum + (c.unreadCount || 0); }, 0);
+
+    var midHtml = '';
+    if (activeTab === 'chats') {
+      midHtml = renderChatListCol(state, isDesktop);
+    } else if (activeTab === 'addressbook') {
+      midHtml = renderAddressBookCol(state, isDesktop);
+    } else if (activeTab === 'serve' && isDesktop) {
+      midHtml = renderServeCol(state);
+    }
+
+    var chatHtml = renderChatTimelineCol(state, isDesktop);
+    var paneAttr = !isDesktop ? ' data-mobile-pane="' + esc(ui.mobilePane) + '"' : '';
+
+    var coreHtml =
+      '<div class="rc-shell"' + paneAttr + '>' +
+        '<nav class="rc-icon-rail" aria-label="원격 채팅 내비게이션">' +
+          '<div class="rc-rail-group">' +
+            '<button type="button" class="rc-rail-btn' + (activeTab === 'chats' ? ' is-active' : '') + '" data-nav-tab="chats">' +
+              (totalUnread > 0 ? '<span class="rc-unread-pill">' + totalUnread + '</span>' : '') +
+              '<span class="rc-rail-glyph" aria-hidden="true">💬</span>' +
+              '<span class="rc-rail-label">채팅</span>' +
+            '</button>' +
+            '<button type="button" class="rc-rail-btn' + (activeTab === 'addressbook' ? ' is-active' : '') + '" data-nav-tab="addressbook">' +
+              '<span class="rc-rail-glyph" aria-hidden="true">📒</span>' +
+              '<span class="rc-rail-label">주소록</span>' +
+            '</button>' +
+          '</div>' +
+          '<div class="rc-rail-group">' +
+            '<button type="button" class="rc-rail-btn" data-action="open-pair-modal" title="새 PC 페어링 추가 (ws-pair://v1)">' +
+              '<span class="rc-rail-glyph" aria-hidden="true">＋</span>' +
+              '<span class="rc-rail-label">PC 추가</span>' +
+            '</button>' +
+            (isDesktop
+              ? '<button type="button" class="rc-rail-btn' + (activeTab === 'serve' ? ' is-active' : '') + '" data-nav-tab="serve" title="이 PC 원격 Serve 설정">' +
+                  '<span class="rc-serve-dot" aria-hidden="true"></span>' +
+                  '<span class="rc-rail-glyph" aria-hidden="true">📡</span>' +
+                  '<span class="rc-rail-label">Serve</span>' +
+                '</button>'
+              : '') +
+          '</div>' +
+        '</nav>' +
+        '<div class="rc-mid-col">' + midHtml + '</div>' +
+        chatHtml +
+      '</div>';
+
+    mountEl.innerHTML = coreHtml;
+
+    // Bind navigation
+    mountEl.querySelectorAll('[data-nav-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setActiveTab(isDesktop, btn.getAttribute('data-nav-tab'));
+        renderAll();
+      });
+    });
+
+    // Conversation select
+    mountEl.querySelectorAll('[data-select-conv]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var cid = btn.getAttribute('data-select-conv');
+        api.selectConversation(cid);
+        if (!isDesktop) ui.mobilePane = 'chat';
+        renderAll();
+      });
+    });
+
+    // Mobile back button
+    mountEl.querySelectorAll('[data-action="mobile-back"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.mobilePane = 'list';
+        renderAll();
+      });
+    });
+
+    // Address book host expand/collapse + session click
+    mountEl.querySelectorAll('[data-toggle-host]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        toggleHostExpanded(isDesktop, btn.getAttribute('data-toggle-host'));
+        renderAll();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-ab-open-session]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sid = btn.getAttribute('data-ab-open-session');
+        var ses = api.getSession(sid);
+        if (!ses) return;
+        if (ses.bindingMode === 'unbound') {
+          api.setSessionRemoteExposure(sid, true);
+          showToast(ses.name + ': 원격 채팅 노출을 ON으로 전환하고 대화를 열었습니다.');
+        } else {
+          var st = api.getState();
+          var dm = st.conversations.find(function (c) {
+            return c.kind === 'dm' && c.memberSessionIds[0] === sid;
+          });
+          if (dm) api.selectConversation(dm.conv_id);
+        }
+        setActiveTab(isDesktop, 'chats');
+        if (!isDesktop) ui.mobilePane = 'chat';
+        renderAll();
+      });
+    });
+
+    // Modals from core actions
+    mountEl.querySelectorAll('[data-action="open-pair-modal"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.modal = { kind: 'pair' };
+        renderModal();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-action="open-create-group"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.modal = { kind: 'create-group' };
+        renderModal();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-action="open-add-member"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.modal = { kind: 'add-member', convId: api.getState().selectedConvId };
+        renderModal();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-action="open-snapshot"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.modal = { kind: 'snapshot' };
+        renderModal();
+      });
+    });
+
+    // Group & DM toggles
+    mountEl.querySelectorAll('[data-action="toggle-mute"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var conv = api.toggleMute(api.getState().selectedConvId);
+        if (conv) showToast(conv.muted ? '대화 음소거가 켜졌습니다.' : '대화 음소거가 해제되었습니다.');
+        renderAll();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-action="toggle-autoflush"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var conv = api.toggleAutoFlush(api.getState().selectedConvId);
+        if (conv) showToast('Auto-Flush ' + (conv.autoFlush ? 'ON (재접속 시 자동 전달)' : 'OFF (재접속 시 1탭 확인)'));
+        renderAll();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-action="continue-hops"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var res = api.continueGroupHops(api.getState().selectedConvId);
+        if (res.ok) {
+          showToast('max_hops 상한을 +4 hops 연장했습니다.');
+          renderAll();
+        }
+      });
+    });
+
+    mountEl.querySelectorAll('[data-flush-action]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var act = btn.getAttribute('data-flush-action');
+        var res = api.resolvePendingFlush(api.getState().selectedConvId, act);
+        if (res.ok) {
+          showToast(act === 'deliver' ? '대기 응답을 단톡방 멤버에게 전달했습니다.' : '재접속 전달을 건너뛰었습니다.');
+          renderAll();
+        }
+      });
+    });
+
+    mountEl.querySelectorAll('[data-remove-member]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sid = btn.getAttribute('data-remove-member');
+        var res = api.removeSessionFromGroup(api.getState().selectedConvId, sid);
+        if (!res.ok) showToast(res.error);
+        else renderAll();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-simulate-recv]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var eid = btn.getAttribute('data-simulate-recv');
+        var res = api.simulateMailboxRecv(api.getState().selectedConvId, eid);
+        if (res.ok) {
+          showToast('CLI가 mailbox.recv로 메시지를 수신했습니다.');
+          renderAll();
+        }
+      });
+    });
+
+    // Composer input & send
+    mountEl.querySelectorAll('[data-composer-conv]').forEach(function (textarea) {
+      var cid = textarea.getAttribute('data-composer-conv');
+      textarea.addEventListener('input', function () {
+        ui.composerDrafts[cid] = textarea.value;
+      });
+      textarea.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendFromComposer(cid);
+        }
+      });
+    });
+
+    mountEl.querySelectorAll('[data-action="send-msg"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        sendFromComposer(api.getState().selectedConvId);
+      });
+    });
+
+    // Serve view bindings
+    if (activeTab === 'serve' && isDesktop) {
+      mountEl.querySelectorAll('[data-serve-tab]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          api.updateServeConfig({ deployTab: btn.getAttribute('data-serve-tab') });
+          renderAll();
+        });
+      });
+
+      var urlInput = mountEl.querySelector('#serve-worker-url');
+      if (urlInput) {
+        urlInput.addEventListener('change', function () {
+          api.updateServeConfig({ workerUrl: urlInput.value });
+        });
+      }
+
+      var tokInput = mountEl.querySelector('#serve-host-token');
+      if (tokInput) {
+        tokInput.addEventListener('change', function () {
+          api.updateServeConfig({ hostToken: tokInput.value });
+        });
+      }
+
+      var healthBtn = mountEl.querySelector('[data-action="check-health"]');
+      if (healthBtn) {
+        healthBtn.addEventListener('click', function () {
+          if (urlInput) api.updateServeConfig({ workerUrl: urlInput.value });
+          if (tokInput) api.updateServeConfig({ hostToken: tokInput.value });
+          var res = api.checkServeHealth();
+          showToast(res.ok ? '/v1/health 200 OK (' + res.latencyMs + 'ms)' : res.error);
+          renderAll();
+        });
+      }
+
+      var copyBtn = mountEl.querySelector('[data-action="copy-pair-uri"]');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+          var uri = api.getState().serve.pairToken.uri;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(uri).catch(function () {});
+          }
+          showToast('ws-pair://v1 1회용 URI를 클립보드에 복사했습니다.');
+        });
+      }
+
+      var regenBtn = mountEl.querySelector('[data-action="regen-pair-uri"]');
+      if (regenBtn) {
+        regenBtn.addEventListener('click', function () {
+          api.regeneratePairToken();
+          showToast('새 1회용 페어링 QR/URI를 발급했습니다 (유효시간 5분).');
+          renderAll();
+        });
+      }
+
+      mountEl.querySelectorAll('[data-hold-revoke]').forEach(function (btn) {
+        var devId = btn.getAttribute('data-hold-revoke');
+        attachHoldConfirm(btn, function () {
+          var res = api.revokePairedDevice(devId);
+          if (res.ok) {
+            showToast(res.removed.name + ' 기기 페어링이 해제되었습니다.');
+            renderAll();
+          }
+        });
+      });
+
+      mountEl.querySelectorAll('[data-serve-toggle-session]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var sid = btn.getAttribute('data-serve-toggle-session');
+          var cur = api.getSession(sid);
+          if (!cur) return;
+          var nextOn = cur.bindingMode !== 'remote_bound';
+          api.setSessionRemoteExposure(sid, nextOn);
+          showToast(cur.name + ': 원격 채팅 노출 ' + (nextOn ? 'ON' : 'OFF'));
+          renderAll();
+        });
+      });
+    }
+
+    // HTML5 Drag & Drop targets onto conversations & group drop-zone
+    if (isDesktop) {
+      mountEl.querySelectorAll('[data-drop-conv]').forEach(function (dropEl) {
+        var targetConvId = dropEl.getAttribute('data-drop-conv');
+
+        dropEl.addEventListener('dragover', function (e) {
+          if (!ui.draggingSessionId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+          dropEl.classList.add('drop-target-active');
+        });
+
+        dropEl.addEventListener('dragleave', function (e) {
+          if (e.relatedTarget && dropEl.contains(e.relatedTarget)) return;
+          dropEl.classList.remove('drop-target-active');
+        });
+
+        dropEl.addEventListener('drop', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropEl.classList.remove('drop-target-active');
+          var sid = (e.dataTransfer && e.dataTransfer.getData('text/ws-session-id')) || ui.draggingSessionId;
+          if (!sid) return;
+          var res = api.addSessionToGroup(targetConvId, sid, true);
+          ui.draggingSessionId = null;
+          if (res.ok) {
+            if (res.conversation) api.selectConversation(res.conversation.conv_id);
+            showToast(res.alreadyMember
+              ? '이미 이 단톡방에 참여 중인 세션입니다.'
+              : (res.toastMessage || '단톡방에 세션을 추가했습니다.'));
+            renderAll();
+          }
+        });
+      });
+    }
+
+    // Scroll timeline to bottom
+    var msgScroll = mountEl.querySelector('[data-msg-scroll]');
+    if (msgScroll) {
+      msgScroll.scrollTop = msgScroll.scrollHeight;
+    }
+  }
+
+  function sendFromComposer(convId) {
+    var text = ui.composerDrafts[convId] || '';
+    if (!text.trim()) return;
+    var res = api.sendMessage(convId, text);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    ui.composerDrafts[convId] = '';
+    renderAll();
+  }
+
+  /* ========================================================================
+     Modals: Inbound Pair (ws-pair://v1), Create Group, Add Member, Address Book Snapshot
+     ======================================================================== */
+  function renderModal() {
+    var backdrop = document.getElementById('modal-backdrop');
+    if (!backdrop) return;
+
+    if (!ui.modal) {
+      backdrop.classList.add('is-hidden');
+      backdrop.innerHTML = '';
+      return;
+    }
+
+    backdrop.classList.remove('is-hidden');
+    var state = api.getState();
+
+    if (ui.modal.kind === 'pair') {
+      var sampleUri = 'ws-pair://v1?relay=wss%3A%2F%2Fws-relay-home.workers.dev&name=Home-MacStudio&tok=otk_49a20b&fp=sha256:88f10d22';
+      backdrop.innerHTML =
+        '<div class="modal-card">' +
+          '<div class="modal-head">' +
+            '<h3 class="modal-title" id="modal-title">+ PC 추가 (ws-pair://v1)</h3>' +
+            '<button type="button" class="modal-close" data-modal-close aria-label="닫기">×</button>' +
+          '</div>' +
+          '<p style="margin:0;font-size:12px;color:var(--wb-muted-fg);">원격 PC의 Serve 탭에서 발급한 <code>ws-pair://v1</code> 1회용 URI를 붙여넣거나 QR 스캔을 시뮬레이션하세요.</p>' +
+          '<div>' +
+            '<label class="serve-field-label" for="pair-uri-input">ws-pair://v1 URI</label>' +
+            '<textarea id="pair-uri-input" class="modal-textarea">' + esc(sampleUri) + '</textarea>' +
+          '</div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn-tonal" id="btn-sim-qr-scan">카메라 QR 스캔 시뮬레이션</button>' +
+            '<button type="button" class="btn-solid" id="btn-redeem-pair">페어링 연결</button>' +
+          '</div>' +
+        '</div>';
+
+      document.getElementById('btn-sim-qr-scan').addEventListener('click', function () {
+        var inp = document.getElementById('pair-uri-input');
+        inp.value = 'ws-pair://v1?relay=wss%3A%2F%2Fws-relay-gpu.workers.dev&name=GPU-Rig-Ubuntu&os=Ubuntu+24.04&tok=otk_' + Math.random().toString(36).slice(2, 7);
+        showToast('QR 코드 인식을 시뮬레이션했습니다. 아래 "페어링 연결"을 누르세요.');
+      });
+
+      document.getElementById('btn-redeem-pair').addEventListener('click', function () {
+        var val = document.getElementById('pair-uri-input').value;
+        var res = api.redeemPairingUri(val);
+        if (!res.ok) {
+          showToast(res.error);
+          return;
+        }
+        ui.modal = null;
+        if (ui.viewport === 'mobile') ui.mobilePane = 'chat';
+        showToast(res.host.name + ' PC가 주소록과 채팅에 연결되었습니다.');
+        renderAll();
+      });
+    } else if (ui.modal.kind === 'create-group') {
+      var selectable = state.sessions.filter(function (s) { return s.status !== 'stopped'; });
+      backdrop.innerHTML =
+        '<div class="modal-card">' +
+          '<div class="modal-head">' +
+            '<h3 class="modal-title" id="modal-title">+ 새 단톡방 만들기</h3>' +
+            '<button type="button" class="modal-close" data-modal-close aria-label="닫기">×</button>' +
+          '</div>' +
+          '<div>' +
+            '<label class="serve-field-label" for="new-group-title">단톡방 이름</label>' +
+            '<input id="new-group-title" class="serve-input" type="text" placeholder="예: 릴리스 검증 브리지" />' +
+          '</div>' +
+          '<div class="serve-field-label">참여 멤버 선택 (로컬 미노출 세션은 local_only로 합류)</div>' +
+          '<div class="modal-pick-list">' +
+            selectable.map(function (ses) {
+              var host = state.hosts.find(function (h) { return h.id === ses.hostId; });
+              return (
+                '<label class="modal-pick-item">' +
+                  '<span style="display:flex;align-items:center;gap:6px;">' +
+                    '<input type="checkbox" data-group-pick="' + esc(ses.id) + '" />' +
+                    '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
+                    '<strong>' + esc(ses.name) + '</strong>' +
+                    '<span style="font-size:11px;color:var(--wb-subtle-fg);">' + esc(host ? host.shortName : '') + '</span>' +
+                  '</span>' +
+                  '<span class="badge-chip">' + esc(api.BINDING_LABELS[ses.bindingMode]) + '</span>' +
+                '</label>'
+              );
+            }).join('') +
+          '</div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn-tonal" data-modal-close>취소</button>' +
+            '<button type="button" class="btn-solid" id="btn-confirm-create-group">단톡방 생성</button>' +
+          '</div>' +
+        '</div>';
+
+      document.getElementById('btn-confirm-create-group').addEventListener('click', function () {
+        var title = document.getElementById('new-group-title').value;
+        var ids = [];
+        backdrop.querySelectorAll('[data-group-pick]:checked').forEach(function (cb) {
+          ids.push(cb.getAttribute('data-group-pick'));
+        });
+        var res = api.createGroupConversation(title, ids);
+        if (!res.ok) {
+          showToast(res.error);
+          return;
+        }
+        ui.modal = null;
+        if (ui.viewport === 'mobile') ui.mobilePane = 'chat';
+        showToast('단톡방을 생성했습니다.' + (res.promotedLocalOnly.length ? ' (원격 노출 OFF 유지)' : ''));
+        renderAll();
+      });
+    } else if (ui.modal.kind === 'add-member') {
+      var targetConv = api.getConversation(ui.modal.convId);
+      var existing = targetConv ? targetConv.memberSessionIds : [];
+      var candidates = state.sessions.filter(function (s) {
+        return s.status !== 'stopped' && existing.indexOf(s.id) === -1;
+      });
+
+      backdrop.innerHTML =
+        '<div class="modal-card">' +
+          '<div class="modal-head">' +
+            '<h3 class="modal-title" id="modal-title">+ 멤버 추가 (드래그 대체)</h3>' +
+            '<button type="button" class="modal-close" data-modal-close aria-label="닫기">×</button>' +
+          '</div>' +
+          '<p style="margin:0;font-size:12px;color:var(--wb-muted-fg);">미노출 로컬 세션을 추가하면 <code>local_only</code>로 합류하며 Serve 원격 노출은 OFF를 유지합니다.</p>' +
+          '<div class="modal-pick-list">' +
+            (candidates.length
+              ? candidates.map(function (ses) {
+                  var host = state.hosts.find(function (h) { return h.id === ses.hostId; });
+                  return (
+                    '<div class="modal-pick-item">' +
+                      '<span style="display:flex;align-items:center;gap:6px;">' +
+                        '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
+                        '<strong>' + esc(ses.name) + '</strong>' +
+                        '<span style="font-size:11px;color:var(--wb-subtle-fg);">' + esc(host ? host.shortName : '') + ' · ' + esc(api.BINDING_LABELS[ses.bindingMode]) + '</span>' +
+                      '</span>' +
+                      '<button type="button" class="btn-solid" data-pick-add-member="' + esc(ses.id) + '">추가</button>' +
+                    '</div>'
+                  );
+                }).join('')
+              : '<div style="padding:10px;color:var(--wb-subtle-fg);font-size:12px;">추가 가능한 활성 세션이 모두 이미 참여 중입니다.</div>') +
+          '</div>' +
+          '<div class="modal-actions"><button type="button" class="btn-tonal" data-modal-close>닫기</button></div>' +
+        '</div>';
+
+      backdrop.querySelectorAll('[data-pick-add-member]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var sid = btn.getAttribute('data-pick-add-member');
+          var res = api.addSessionToGroup(ui.modal.convId, sid, false);
+          if (res.ok) {
+            ui.modal = null;
+            showToast(res.toastMessage || '멤버를 추가했습니다.');
+            renderAll();
+          }
+        });
+      });
+    } else if (ui.modal.kind === 'snapshot') {
+      var snapshotText = api.exportAddressBookSnapshot();
+      var qrSvg = api.buildQrSvg('ws-ab://' + state.hosts.length + '-hosts', {
+        size: 112,
+        fg: '#141518',
+        bg: ui.theme === 'light' ? '#ffffff' : '#e7e7e4'
+      });
+      backdrop.innerHTML =
+        '<div class="modal-card">' +
+          '<div class="modal-head">' +
+            '<h3 class="modal-title" id="modal-title">주소록 백업 / 가져오기 (QR · 텍스트)</h3>' +
+            '<button type="button" class="modal-close" data-modal-close aria-label="닫기">×</button>' +
+          '</div>' +
+          '<div class="qr-wrap" style="flex-direction:row;justify-content:flex-start;gap:12px;">' +
+            '<div class="qr-frame">' + qrSvg + '</div>' +
+            '<div style="font-size:11.5px;color:var(--wb-muted-fg);line-height:1.5;">' +
+              '현재 페어링된 <strong>' + state.hosts.length + '개 PC</strong>의 릴레이 엔드포인트와 지문(Fingerprint)을 스냅샷으로 내보내거나 다른 기기 스냅샷 JSON을 붙여넣어 복원합니다.' +
+            '</div>' +
+          '</div>' +
+          '<div>' +
+            '<label class="serve-field-label" for="snapshot-json-box">주소록 스냅샷 JSON</label>' +
+            '<textarea id="snapshot-json-box" class="modal-textarea">' + esc(snapshotText) + '</textarea>' +
+          '</div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn-tonal" id="btn-copy-snapshot">텍스트 복사</button>' +
+            '<button type="button" class="btn-tonal" id="btn-sample-import">샘플 백업 채우기</button>' +
+            '<button type="button" class="btn-solid" id="btn-import-snapshot">스냅샷 가져오기</button>' +
+          '</div>' +
+        '</div>';
+
+      document.getElementById('btn-copy-snapshot').addEventListener('click', function () {
+        var box = document.getElementById('snapshot-json-box');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(box.value).catch(function () {});
+        }
+        showToast('주소록 스냅샷 JSON을 복사했습니다.');
+      });
+
+      document.getElementById('btn-sample-import').addEventListener('click', function () {
+        document.getElementById('snapshot-json-box').value = JSON.stringify({
+          schema: 'ws-address-book/v1',
+          hosts: [
+            {
+              id: 'host-macmini',
+              name: 'Build-MacMini',
+              os: 'macOS Sequoia',
+              isLocal: false,
+              relayUrl: 'wss://ws-relay-mini.workers.dev',
+              fingerprint: 'sha256:aa12bc90'
+            }
+          ]
+        }, null, 2);
+      });
+
+      document.getElementById('btn-import-snapshot').addEventListener('click', function () {
+        var raw = document.getElementById('snapshot-json-box').value;
+        var res = api.importAddressBookSnapshot(raw);
+        if (!res.ok) {
+          showToast(res.error);
+          return;
+        }
+        ui.modal = null;
+        showToast(res.addedCount > 0
+          ? res.addedHosts.join(', ') + ' 호스트를 주소록에 복원했습니다.'
+          : '이미 최신 주소록 상태입니다 (신규 호스트 0건).');
+        renderAll();
+      });
+    }
+
+    backdrop.querySelectorAll('[data-modal-close]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.modal = null;
+        renderModal();
+      });
+    });
+  }
+
+  /* ========================================================================
+     Master Render & Global Shell Controls
+     ======================================================================== */
+  function renderAll() {
+    document.documentElement.setAttribute('data-theme', ui.theme);
+
+    var desktopHost = document.getElementById('desktop-host');
+    var mobileHost = document.getElementById('mobile-host');
+    if (desktopHost) desktopHost.classList.toggle('is-hidden', ui.viewport !== 'desktop');
+    if (mobileHost) mobileHost.classList.toggle('is-hidden', ui.viewport !== 'mobile');
+
+    document.querySelectorAll('[data-viewport]').forEach(function (btn) {
+      var active = btn.getAttribute('data-viewport') === ui.viewport;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    document.querySelectorAll('[data-theme-val]').forEach(function (btn) {
+      var active = btn.getAttribute('data-theme-val') === ui.theme;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    var drawer = document.getElementById('slot-top-right-drawer');
+    var drawerBtn = document.getElementById('btn-toggle-drawer');
+    if (drawer) drawer.classList.toggle('is-open', ui.drawerOpen);
+    if (drawerBtn) drawerBtn.setAttribute('aria-expanded', String(ui.drawerOpen));
+
+    var phoneBezel = document.getElementById('mobile-phone-bezel');
+    if (phoneBezel) phoneBezel.classList.toggle('is-full', ui.mobileFrame === 'full');
+    document.querySelectorAll('[data-frame]').forEach(function (btn) {
+      btn.classList.toggle('is-active', btn.getAttribute('data-frame') === ui.mobileFrame);
+    });
+
+    var state = api.getState();
+    renderDesktopRail(state);
+    renderRemoteChatCore(document.getElementById('desktop-core-mount'), true);
+    renderRemoteChatCore(document.getElementById('mobile-core-mount'), false);
+    renderModal();
+  }
+
+  function startCountdownTick() {
+    if (countdownTimer) clearInterval(countdownTimer);
+    countdownTimer = setInterval(function () {
+      var els = document.querySelectorAll('#serve-qr-countdown');
+      if (!els.length) return;
+      var pair = api.getState().serve.pairToken;
+      var remainingSec = Math.max(0, Math.floor((pair.expiresAt - Date.now()) / 1000));
+      var mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+      var ss = String(remainingSec % 60).padStart(2, '0');
+      els.forEach(function (el) { el.textContent = mm + ':' + ss; });
+    }, 1000);
+  }
+
+  function init() {
+    // Viewport switcher
+    document.querySelectorAll('[data-viewport]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.viewport = btn.getAttribute('data-viewport');
+        renderAll();
+      });
+    });
+
+    // Theme switcher
+    document.querySelectorAll('[data-theme-val]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.theme = btn.getAttribute('data-theme-val');
+        renderAll();
+      });
+    });
+
+    // Mobile frame size switcher
+    document.querySelectorAll('[data-frame]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.mobileFrame = btn.getAttribute('data-frame');
+        renderAll();
+      });
+    });
+
+    // Drawer toggle & Alt+R
+    var drawerToggle = document.getElementById('btn-toggle-drawer');
+    if (drawerToggle) {
+      drawerToggle.addEventListener('click', function () {
+        ui.drawerOpen = !ui.drawerOpen;
+        renderAll();
+      });
+    }
+
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        ui.drawerOpen = !ui.drawerOpen;
+        renderAll();
+      } else if (e.key === 'Escape') {
+        closeRailContextMenu();
+        if (ui.modal) {
+          ui.modal = null;
+          renderModal();
+        }
+      }
+    });
+
+    document.addEventListener('click', function (e) {
+      var menu = document.getElementById('rail-ctx-menu');
+      if (menu && !menu.classList.contains('is-hidden') && !menu.contains(e.target)) {
+        closeRailContextMenu();
+      }
+      var backdrop = document.getElementById('modal-backdrop');
+      if (backdrop && e.target === backdrop) {
+        ui.modal = null;
+        renderModal();
+      }
+    });
+
+    // Simulation triggers (shared between top demo bar and Mobile PWA bar)
+    function triggerReconnectFlush() {
+      var curId = api.getState().selectedConvId;
+      var res = api.simulateReconnectFlush(curId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setActiveTab(ui.viewport === 'desktop', 'chats');
+      if (ui.viewport === 'mobile') ui.mobilePane = 'chat';
+      showToast(res.autoForwarded
+        ? 'Auto-Flush ON: 2건의 오프라인 응답을 즉시 전달했습니다.'
+        : '재접속 완료: 상단 확인 바에서 2건 전달 여부를 1탭으로 선택하세요.');
+      renderAll();
+    }
+
+    document.getElementById('btn-sim-reconnect').addEventListener('click', triggerReconnectFlush);
+    document.getElementById('btn-mobile-reconnect').addEventListener('click', triggerReconnectFlush);
+
+    document.getElementById('btn-sim-turn-end').addEventListener('click', function () {
+      var state = api.getState();
+      var cur = state.conversations.find(function (c) { return c.conv_id === state.selectedConvId; });
+      var targetId = (cur && cur.kind === 'dm') ? cur.conv_id : 'conv-dm-main';
+      var res = api.simulateTurnEndNoReply(targetId);
+      api.selectConversation(targetId);
+      setActiveTab(ui.viewport === 'desktop', 'chats');
+      if (ui.viewport === 'mobile') ui.mobilePane = 'chat';
+      showToast(res.silentGroup ? res.toastMessage : '1:1 DM에 중립 턴 종료 구분선을 표시했습니다.');
+      renderAll();
+    });
+
+    document.getElementById('btn-sim-push').addEventListener('click', showPushPreview);
+    document.getElementById('btn-mobile-push').addEventListener('click', showPushPreview);
+
+    startCountdownTick();
+    renderAll();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 })();
