@@ -1,0 +1,408 @@
+exec_id: exec_nucleus-constant-herald
+status: exited 1
+command: bash D:/sys_lock.sh remote w5090 run holder-child-c-acceptance 30 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\chowder-pectin-wince' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout=15m ./internal/wsholdergo ./internal/holderhub ./internal/wsholder ./internal/wsagent ./internal/execjob ./internal/wsdashboard ./cmd/ws-mcp && env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify && env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh lite all && env -u WS_MCP_NAMESPACE GOOS=windows go vet ./... && python3 -m unittest discover -s internal/wsholder/tests && scripts/smoke-ws-mcp.sh .. && git diff --check'
+cwd: D:\Workspace\Repos\.ws-worktrees\devenv\chowder-pectin-wince
+pid: 23844
+elapsed: 42m8.2s
+output_bytes: 32593 (stdout 32495, stderr 98)
+========== output [0, 32593) ==========
+sys_lock remote: sync changed=12 deleted=0 recovery=False
+sys_lock remote: job=73b7ff1bf53345e1af51b0d2ac4198c9
+--- FAIL: TestParityLegacyReadBatches (0.06s)
+    filter_parity_test.go:96: batch parity: Core records=5 audit=[{Op:audit Anchor:0 Index:1 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:0 Index:0 Next:1 Through:2 Sent:1 Dropped:0 LostBefore:0 Final:false} {Op:audit Anchor:2 Index:1 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:2 Index:0 Next:3 Through:3 Sent:1 Dropped:0 LostBefore:0 Final:false} {Op:audit Anchor:3 Index:1 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:3 Index:0 Next:4 Through:4 Sent:1 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:4 Index:0 Next:5 Through:5 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:5 Index:0 Next:0 Through:5 Sent:0 Dropped:0 LostBefore:0 Final:true}]; legacy records=5 audit=[{Op:audit Anchor:0 Index:1 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:0 Index:0 Next:1 Through:2 Sent:1 Dropped:0 LostBefore:0 Final:false} {Op:audit Anchor:2 Index:1 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:2 Index:0 Next:3 Through:3 Sent:1 Dropped:0 LostBefore:0 Final:false} {Op:audit Anchor:3 Index:1 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:3 Index:0 Next:4 Through:4 Sent:1 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:4 Index:0 Next:5 Through:5 Sent:0 Dropped:0 LostBefore:0 Final:false} {Op:audit_fence Anchor:5 Index:0 Next:0 Through:0 Sent:0 Dropped:0 LostBefore:0 Final:true}]
+--- FAIL: TestNativeTargetedStopAndRootExitDescendantCleanup (10.01s)
+    process_test.go:436: waiting for ordered exit event: effective budget 5s (CI scale 1); last observed: [{0 0 0 0 0 0 0 false 0 replay_done 0123456789abcdef0123456789abcdef:3 1 0  [] 0 0 false 1 1 <nil> <nil>} {0 0 0 0 0 0 0 false 0 output 0123456789abcdef0123456789abcdef:3 1 1 stdout [100 101 115 99 101 110 100 97 110 116 58 55 51 51 51 48 49 10] 0 0 false 0 0 <nil> <nil>} {0 0 0 0 0 0 0 false 0 output 0123456789abcdef0123456789abcdef:3 1 2 stdout [114 101 97 100 121 10] 18 18 false 0 0 <nil> <nil>}]
+    child_test.go:195: waiting for service cleanup: effective budget 5s (CI scale 1); last observed: signal not received
+--- FAIL: TestReplayGapExitOnlyAndAck (0.01s)
+    protocol_test.go:190: fence={Status:{StartedAt:2026-12-02T04:37:52.408682933Z Audit:0 Acked:false ChildID:0123456789abcdef0123456789abcdef:1 Kind:exec Session:[110 117 108 108] State:exited PID:42 AttachmentEpoch:2 InputClosed:true FirstSeq:8 NextSeq:9 Totals:{Stdout:3 Stderr:4 Combined:7} Exit:0xc0002d0200} FirstSeq:8 NextSeq:9 AttachmentEpoch:2}
+FAIL
+FAIL	github.com/kang-sw/devenv/internal/wsholdergo	91.487s
+ok  	github.com/kang-sw/devenv/internal/holderhub	3.718s
+ok  	github.com/kang-sw/devenv/internal/wsholder	21.986s
+ok  	github.com/kang-sw/devenv/internal/wsagent	362.605s
+ok  	github.com/kang-sw/devenv/internal/execjob	55.844s
+--- FAIL: TestBoardTopicsClientHiddenAndRecovery (0.19s)
+    board_topics_client_test.go:78: board hidden patches and recovery cases failed:
+        recovery omits board hash but keeps head and mode and opt-in: got "ws://localhost:1234/s/rid1/events?h=head.head-hash%2Cmode.m1&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1", want "ws://localhost:1234/s/rid1/events?h=head.head-hash%2Cmode.m1&topics=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"
+--- FAIL: TestDocFrameDesktopModifiedClickGoesToHost (0.00s)
+    desktop_link_test.go:106: doc-frame.js lacks the span from "  var desktop = " to "  d.addEventListener(\"keydown\""
+--- FAIL: TestEntryRowsClientRecovery (0.17s)
+    entry_rows_client_test.go:13: entry delta dispatch and hidden recovery cases failed:
+        session opts in: got "ws://localhost:1234/s/rid1/events?h=entries.old%2Chead.kept&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1", want "ws://localhost:1234/s/rid1/events?h=entries.old%2Chead.kept&topics=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"
+        frame opts in without rail rows: got "ws://localhost:1234/s/rid1/events?h=entries.old%2Chead.kept&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&display=1", want "ws://localhost:1234/s/rid1/events?h=entries.old%2Chead.kept&frame=1&topics=1&treerows=1&entryrows=1&panelrows=1&display=1"
+        worktree excludes entry rows: got "ws://localhost:1234/events?h=entries.old%2Chead.kept&topics=1&itemstates=1&railrows=1&display=1", want "ws://localhost:1234/events?h=entries.old%2Chead.kept&topics=1&railrows=1&display=1"
+--- FAIL: TestPanelRowsClientRecovery (0.17s)
+    panel_rows_client_test.go:54: panel delta dispatch and recovery cases failed:
+        session opts in: got "ws://localhost:1234/s/rid1/events?h=panels.old%2Chead.kept&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1", want "ws://localhost:1234/s/rid1/events?h=panels.old%2Chead.kept&topics=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"
+        frame opts in without rail: got "ws://localhost:1234/s/rid1/events?h=panels.old%2Chead.kept&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&display=1", want "ws://localhost:1234/s/rid1/events?h=panels.old%2Chead.kept&frame=1&topics=1&treerows=1&entryrows=1&panelrows=1&display=1"
+        worktree excludes panels: got "ws://localhost:1234/events?h=panels.old%2Chead.kept&topics=1&itemstates=1&railrows=1&display=1", want "ws://localhost:1234/events?h=panels.old%2Chead.kept&topics=1&railrows=1&display=1"
+panic: test timed out after 15m0s
+	running tests:
+		TestPlanUsageWerkHistoryBucketsSingleTxFlushRetryAndAccountIsolation (0s)
+
+goroutine 99224 [running]:
+testing.(*M).startAlarm.func1()
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2802 +0x605
+created by time.goFunc
+	/home/sw.kang-libhbs/sdk/go/src/time/sleep.go:215 +0x45
+
+goroutine 1 [chan receive]:
+testing.(*T).Run(0xc00023d448, {0x35d12d9, 0x44}, 0x46db7b0)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2109 +0xb3e
+testing.runTests.func1(0xc00023d448)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2585 +0x85
+testing.tRunner(0xc00023d448, 0xc00081fad0)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2036 +0x21d
+testing.runTests({0x350741a, 0x19}, {0x3588ef6, 0x2e}, 0xc00034ebd0, {0x63be4a0, 0x9cb, 0x9cb}, {0xc2bc06e015a4d570, 0xd1923b6bc7, ...})
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2583 +0x9ea
+testing.(*M).Run(0xc0004a9180)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2443 +0xf4c
+main.main()
+	_testmain.go:5064 +0x165
+
+goroutine 98590 [select]:
+modernc.org/sqlite.interruptOnDone.func1()
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/sqlite.go:785 +0xba
+created by modernc.org/sqlite.interruptOnDone in goroutine 99220
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/sqlite.go:784 +0x19d
+
+goroutine 98588 [select]:
+database/sql.(*DB).connectionOpener(0xc00d527e10, {0x4709798, 0xc005a20690})
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1261 +0xed
+created by database/sql.OpenDB in goroutine 99220
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:841 +0x287
+
+goroutine 99220 [runnable]:
+modernc.org/sqlite/lib._btreeNext(0xc00356e210, 0x72f089907ab0)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:51706 +0x456
+modernc.org/sqlite/lib._sqlite3BtreeNext(0xc00356e210, 0x72f089907ab0, 0x0?)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:51752 +0x387
+modernc.org/sqlite/lib._sqlite3VdbeExec(0xc00356e210, 0x72f089907558)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:72797 +0x9b78
+modernc.org/sqlite/lib._sqlite3Step(0xc00356e210, 0x72f089907558)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:65163 +0x1be
+modernc.org/sqlite/lib.Xsqlite3_step(0xc00356e210, 0x72f089907558)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:65226 +0x1cb
+modernc.org/sqlite/lib.Xsqlite3_exec(0xc00356e210, 0x72f0f0efc428, 0x72f08990bac8, 0x46e1658, 0x72f078a00668, 0x0)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:111653 +0xae5
+modernc.org/sqlite/lib._sqlite3InitOne(0xc00356e210, 0x72f0f0efc428, 0x0, 0x72f0f0ee3c28, 0x0)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:117221 +0x23a5
+modernc.org/sqlite/lib._sqlite3Init(0xc00356e210, 0x72f0f0efc428, 0x72f0f0ee3c28)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:117293 +0x285
+modernc.org/sqlite/lib._sqlite3ReadSchema(0xc00356e210, 0x72f0f0ee3c20)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:117334 +0xe5
+modernc.org/sqlite/lib._sqlite3Pragma(0xc00356e210, 0x72f0f0ee3c20, 0x72f06ec01080, 0x72f06ec01098, 0x72f06ec010c8, 0x0)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:113943 +0xa8c
+modernc.org/sqlite/lib._yy_reduce(0xc00356e210, 0x72f06ec01028, 0xfe, 0x0?, {0x72f06ec01023?, 0x0?}, 0x72f0f0ee3c20)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:157728 +0x1420a
+modernc.org/sqlite/lib._sqlite3Parser(0xc00356e210, 0x72f06ec01028, 0x1, {0x0?, 0x4a1fc7?})
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:158221 +0x1fd
+modernc.org/sqlite/lib._sqlite3RunParser(0xc00356e210, 0x72f0f0ee3c20, 0x72f0f12ffe80)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:160890 +0xe51
+modernc.org/sqlite/lib._sqlite3Prepare(0xc00356e210, 0x72f0f0efc428, 0x72f0f12ffe80, 0xffffffff, 0x80, 0x0, 0x72f0774000d0, 0x72f0774000e0)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:117665 +0xb12
+modernc.org/sqlite/lib._sqlite3LockAndPrepare(0xc00356e210, 0x72f0f0efc428, 0x72f0f12ffe80, 0xffffffff, 0x80, 0x0, 0x72f0774000d0, 0x72f0774000e0)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:117724 +0x305
+modernc.org/sqlite/lib.Xsqlite3_prepare_v2(...)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/lib/sqlite_linux_amd64.go:117816
+modernc.org/sqlite.(*conn).prepareV2(0xc005041740, 0xc003d210b8)
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/sqlite.go:1292 +0x2d1
+modernc.org/sqlite.(*stmt).exec(0xc0081aa080, {0x47097d0, 0xc0035472d0}, {0x63f4e40, 0x0, 0x0})
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/sqlite.go:524 +0x3cf
+modernc.org/sqlite.(*conn).exec(0xc005041740, {0x47097d0, 0xc0035472d0}, {0x34fb976, 0x17}, {0x63f4e40, 0x0, 0x0})
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/sqlite.go:1686 +0x17a
+modernc.org/sqlite.(*conn).ExecContext(0xc005041740, {0x47097d0, 0xc0035472d0}, {0x34fb976, 0x17}, {0x63f4e40, 0x0, 0x0})
+	/home/sw.kang-libhbs/go/pkg/mod/modernc.org/sqlite@v1.30.2/sqlite_go18.go:53 +0x95
+database/sql.ctxDriverExec({0x47097d0, 0xc0035472d0}, {0x72f0f1767a00, 0xc005041740}, {0x0, 0x0}, {0x34fb976, 0x17}, {0x63f4e40, 0x0, ...})
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/ctxutil.go:31 +0xeb
+database/sql.(*DB).execDC.func2()
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1713 +0x266
+database/sql.withLock({0x4703660, 0xc0082c2080}, 0xc003d21758)
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:3572 +0xa3
+database/sql.(*DB).execDC(0x4e1101?, {0x47097d0, 0xc0035472d0}, 0xc0082c2080, 0xc003d21870, {0x34fb976, 0x17}, {0x0, 0x0, 0x0})
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1708 +0x405
+database/sql.(*DB).exec(0xc00d527e10, {0x47097d0, 0xc0035472d0}, {0x34fb976, 0x17}, {0x0, 0x0, 0x0}, 0x1)
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1693 +0x15e
+database/sql.(*DB).ExecContext.func1(0x1)
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1672 +0xd6
+database/sql.(*DB).retry(0xc003d21a10?, 0xc003d219f0)
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1576 +0x4b
+database/sql.(*DB).ExecContext(0xc00d527e10, {0x47097d0, 0xc0035472d0}, {0x34fb976, 0x17}, {0x0, 0x0, 0x0})
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1671 +0x185
+github.com/kang-sw/devenv/internal/wsmeta.Open.func1()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsmeta/store.go:153 +0x73
+github.com/kang-sw/devenv/internal/wsmeta.retry({0x47097d0, 0xc0035472d0}, 0xc003d21d70)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsmeta/store.go:728 +0xa2
+github.com/kang-sw/devenv/internal/wsmeta.Open({0xc008bcd980, 0x5c}, {0x46dec30, 0x0, 0x0, 0x0, 0x46dfbc8, 0xffffffffffffffff})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsmeta/store.go:153 +0x994
+github.com/kang-sw/devenv/internal/wsdashboard.TestPlanUsageWerkHistoryBucketsSingleTxFlushRetryAndAccountIsolation(0xc003707d48)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/plan_usage_werk_test.go:307 +0x261b
+testing.tRunner(0xc003707d48, 0x46db7b0)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2036 +0x21d
+created by testing.(*T).Run in goroutine 1
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2101 +0xb13
+FAIL	github.com/kang-sw/devenv/internal/wsdashboard	900.198s
+2026/12/02 04:37:16 workflow package wsflow: explicit WS_RSRC_DEV_CHECKOUT dev override: /storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-wsflow
+{"outcome":"running","pid":0,"port":0,"version":""}
+{"outcome":"running","pid":0,"port":0,"version":""}
+{"outcome":"running","pid":731585,"port":33025,"version":"0.54.3-dev"}
+{"outcome":"running","pid":0,"port":0,"version":""}
+{"outcome":"running","pid":0,"port":0,"version":""}
+panic: test timed out after 15m0s
+	running tests:
+		TestDashboardHostedAudit (14m28s)
+		TestDashboardHostedAudit/live_capture (14m28s)
+
+goroutine 3167 [running]:
+testing.(*M).startAlarm.func1()
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2802 +0x605
+created by time.goFunc
+	/home/sw.kang-libhbs/sdk/go/src/time/sleep.go:215 +0x45
+
+goroutine 1 [chan receive, 14 minutes]:
+testing.(*T).Run(0xc00082a008, {0x2f6171c, 0x18}, 0x4014ee8)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2109 +0xb3e
+testing.runTests.func1(0xc00082a008)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2585 +0x85
+testing.tRunner(0xc00082a008, 0xc0008ad848)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2036 +0x21d
+testing.runTests({0x2f64bcd, 0x19}, {0x2f880d7, 0x24}, 0xc000016378, {0x592b760, 0xe8, 0xe8}, {0xc2bc06e015a4c4b9, 0xd1924c1c8c, ...})
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2583 +0x9ea
+testing.(*M).Run(0xc0005fd4a0)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2443 +0xf4c
+github.com/kang-sw/devenv/cmd/ws-mcp.runTestMain(0xc0005fd4a0)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/cmd/ws-mcp/main_test.go:82 +0x717
+github.com/kang-sw/devenv/cmd/ws-mcp.TestMain(0xc0005fd4a0)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/cmd/ws-mcp/main_test.go:33 +0x185
+main.main()
+	_testmain.go:514 +0x172
+
+goroutine 3158 [syscall, 14 minutes]:
+os/signal.signal_recv()
+	/home/sw.kang-libhbs/sdk/go/src/runtime/sigqueue.go:152 +0x98
+os/signal.loop()
+	/home/sw.kang-libhbs/sdk/go/src/os/signal/signal_unix.go:23 +0x1d
+created by os/signal.Notify.func1.1 in goroutine 3191
+	/home/sw.kang-libhbs/sdk/go/src/os/signal/signal.go:152 +0x47
+
+goroutine 3050 [select, 14 minutes]:
+github.com/kang-sw/devenv/internal/wsdashboard.(*Daemon).cacheGCLoop(0xc004672008, {0x1, 0xa7a358200, 0x13a52453c000, 0x0, 0x4e94914f0000, 0x3, 0x2260ff9290000, 0x5, 0x2260ff9290000, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/cache_gc.go:507 +0x2a5
+created by github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:490 +0x90eb
+
+goroutine 3176 [select, 5 minutes]:
+github.com/kang-sw/devenv/internal/wsmailbox.wakeLoop(0xc000a078f0, {0x0, 0x0, 0x0, 0x0, 0x5936190, 0x0, 0xc0060b9340}, 0x4015800, 0x45d964b800, ...)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsmailbox/wait.go:297 +0x72c
+github.com/kang-sw/devenv/internal/wsmailbox.waitLoop(0xc000a078f0, {0x0, 0x0, 0x0, 0x0, 0x5936190, 0x0, 0xc0060b9340})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsmailbox/wait.go:210 +0x32f
+github.com/kang-sw/devenv/internal/wsmailbox.Wait({0x1, {0xc0057b4420, 0x19}, {0xc006038dc0, 0x37}, {0x0, 0x0}, {{{0xc0072f313e, 0x37}, {0xc0072f318f, ...}, ...}, ...}, ...}, ...)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsmailbox/wait.go:166 +0x3f3
+github.com/kang-sw/devenv/internal/mcp.(*LeadMailbox).watch(0xc0065ba870, 0xc004689770, {0xc006038dc0, 0x37}, 0xc0031d6f30)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/mcp/lead_mail.go:141 +0x79e
+created by github.com/kang-sw/devenv/internal/mcp.(*LeadMailbox).Watch in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/mcp/lead_mail.go:103 +0x325
+
+goroutine 3325 [select, 14 minutes]:
+github.com/kang-sw/devenv/internal/wsdashboard.(*companionMessengerRing).run(0xc0046363c0)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/companion_messenger_ring.go:286 +0x185
+created by github.com/kang-sw/devenv/internal/wsdashboard.openCompanionMessengerRingCap in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/companion_messenger_ring.go:163 +0x94b
+
+goroutine 3397 [select]:
+github.com/kang-sw/devenv/internal/wsauditstore.(*Store).run(0xc0046109a0)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsauditstore/store_writer.go:27 +0x34f
+created by github.com/kang-sw/devenv/internal/wsauditstore.Open in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsauditstore/store.go:316 +0x1377
+
+goroutine 3402 [select]:
+github.com/kang-sw/devenv/internal/wsagent.(*Runner).startParkSweeper.func1()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_park.go:489 +0x225
+created by github.com/kang-sw/devenv/internal/wsagent.(*Runner).startParkSweeper in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_park.go:483 +0xa5
+
+goroutine 3007 [select, 14 minutes]:
+github.com/kang-sw/devenv/internal/wsagent.(*conv).do(...)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_conv.go:618
+github.com/kang-sw/devenv/internal/wsagent.(*Runner).act(_, {_, _}, _)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_operations.go:1084 +0x439
+github.com/kang-sw/devenv/internal/wsagent.(*Runner).closeOne(_, {_, _})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_operations.go:927 +0x1a5
+github.com/kang-sw/devenv/internal/wsagent.(*Runner).closeCascade(_, {_, _}, {_, _, _})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_operations.go:905 +0x3cc
+github.com/kang-sw/devenv/internal/wsagent.(*Runner).closeConversation(_, {_, _})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_operations.go:653 +0x48e
+github.com/kang-sw/devenv/internal/wsagent.(*Runner).CloseConversation(...)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_operations.go:633
+github.com/kang-sw/devenv/cmd/ws-mcp.TestDashboardHostedAudit.func1.1()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/cmd/ws-mcp/dashboard_audit_test.go:69 +0x85
+testing.(*common).Cleanup.func1()
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:1317 +0x169
+testing.(*common).runCleanup(0xc00481c908, 0x0)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:1667 +0x226
+testing.tRunner.func2()
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2030 +0x4d
+runtime.Goexit()
+	/home/sw.kang-libhbs/sdk/go/src/runtime/panic.go:694 +0x5e
+testing.(*common).FailNow(0xc00481c908)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:1022 +0x7b
+testing.(*common).Fatalf(0xc00481c908, {0x2fcc380, 0x49}, {0xc004871ba8, 0x1, 0x1})
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:1228 +0x99
+github.com/kang-sw/devenv/cmd/ws-mcp.TestDashboardHostedAudit.func1(0xc00481c908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/cmd/ws-mcp/dashboard_audit_test.go:78 +0x992
+testing.tRunner(0xc00481c908, 0xc00268d480)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2036 +0x21d
+created by testing.(*T).Run in goroutine 3006
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2101 +0xb13
+
+goroutine 3048 [select, 5 minutes]:
+github.com/kang-sw/devenv/internal/wsdashboard.(*Daemon).hireLoop(0xc004672008)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/session_hire.go:277 +0x39e
+created by github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:479 +0x8d35
+
+goroutine 3049 [select]:
+github.com/kang-sw/devenv/internal/wsdashboard.(*webRegistry).run(0xc0006e0540, 0xdf8475800)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/webcard_proxy.go:214 +0x177
+created by github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:486 +0x8f6b
+
+goroutine 3051 [chan receive, 14 minutes]:
+github.com/kang-sw/devenv/internal/holderhub.(*Hub).Run(0xc0033a8280)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/holderhub/hub.go:86 +0xfd
+github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon.func10()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:500 +0x9e
+created by github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:495 +0x918b
+
+goroutine 3006 [chan receive, 14 minutes]:
+testing.(*T).Run(0xc00481c6c8, {0x2f3a77e, 0xc}, 0xc00268d480)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2109 +0xb3e
+github.com/kang-sw/devenv/cmd/ws-mcp.TestDashboardHostedAudit(0xc00481c6c8)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/cmd/ws-mcp/dashboard_audit_test.go:53 +0x173
+testing.tRunner(0xc00481c6c8, 0x4014ee8)
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2036 +0x21d
+created by testing.(*T).Run in goroutine 1
+	/home/sw.kang-libhbs/sdk/go/src/testing/testing.go:2101 +0xb13
+
+goroutine 3328 [select, 14 minutes]:
+github.com/kang-sw/devenv/internal/wspricingcache.(*Manager).Run(0xc00460a990, {0x4036b70, 0xc00030be00})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wspricingcache/catalog.go:113 +0x1c5
+github.com/kang-sw/devenv/internal/wsdashboard.(*planUsageStore).startPricing.func1()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/plan_usage_pricing.go:39 +0xcb
+created by github.com/kang-sw/devenv/internal/wsdashboard.(*planUsageStore).startPricing in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/plan_usage_pricing.go:37 +0x3ab
+
+goroutine 3398 [select, 14 minutes]:
+database/sql.(*DB).connectionOpener(0xc00467ab60, {0x4036b70, 0xc004656280})
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1261 +0xed
+created by database/sql.OpenDB in goroutine 3007
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:841 +0x287
+
+goroutine 3175 [chan receive, 14 minutes]:
+github.com/kang-sw/devenv/internal/wsholdergo.launchCore({0x4036be0, 0xc0006e15e0}, {0xc006062be0, 0x4c}, {{0xc0072f31d0, 0x41}, {{0xc005cf9650, 0x28}, {0xc0048b8b40, 0x40}}, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholdergo/bootstrap.go:101 +0xfe5
+github.com/kang-sw/devenv/internal/wsholdergo.ensureLocked({0x4036be0, 0xc0006e15e0}, {0xc006062be0, 0x4c}, {{0xc0072f31d0, 0x41}, {{0xc005cf9650, 0x28}, {0xc0048b8b40, 0x40}}, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholdergo/ensure.go:178 +0xa8b
+github.com/kang-sw/devenv/internal/wsholdergo.EnsureCoreHolder({0x4036be0, 0xc0006e1500}, {{0xc0072f31d0, 0x41}, {{0xc005cf9650, 0x28}, {0xc0048b8b40, 0x40}}, 0x0, 0x0, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholdergo/ensure.go:92 +0x745
+github.com/kang-sw/devenv/internal/wsholdergo.(*Manager).Ensure(0xc0042eb290, {0x4036be0, 0xc0006e1500})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholdergo/ensure.go:336 +0x7e7
+github.com/kang-sw/devenv/internal/holderhub.(*Hub).ensure(0xc0033a8280, {0x4036be0, 0xc0006e1500})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/holderhub/hub.go:115 +0x86
+github.com/kang-sw/devenv/internal/holderhub.(*Hub).LaunchWith(0xc0033a8280, {{0xc0032aa780, 0x9b, 0xa0}, 0x2000000, 0x40000000, {0x2feb3f0, 0x89}, {0x0, 0x0}, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/holderhub/hub.go:193 +0x2fb
+github.com/kang-sw/devenv/internal/wsagent.(*holderChild).start(0xc000eab600, 0xc0048cfe10, 0xc000c9cd00)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/holder.go:232 +0x3a6
+github.com/kang-sw/devenv/internal/wsagent.startChild({{0x0, 0x0}, {0xc006038dc0, 0x37}, {0xc005389440, 0x60}, {{0xc0077bd600, 0x77}, {0xc00494662a, 0x6}, ...}, ...}, ...)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/stream.go:136 +0x4d4
+github.com/kang-sw/devenv/internal/wsagent.ClaudeBackend.Start({{_, _}}, {_, _}, {{0x0, 0x0}, {0xc006038dc0, 0x37}, {0xc005389440, 0x60}, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/claude.go:671 +0xaaf
+github.com/kang-sw/devenv/internal/wsagent.(*conv).startBackend(_, {{0x0, 0x0}, {0xc006038dc0, 0x37}, {0xc005389440, 0x60}, {{0xc0077bd600, 0x77}, {0xc00494662a, ...}, ...}, ...})
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_create.go:597 +0xa3b
+github.com/kang-sw/devenv/internal/wsagent.(*conv).startLead(_, {{0x0, 0x0}, 0x0, {0xc0070be798, 0x15}, {0xc0057b434e, 0xb}, 0x0, {0xc0077a79aa, ...}, ...}, ...)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_lead_start.go:320 +0x6466
+github.com/kang-sw/devenv/internal/wsagent.(*conv).startProcessOnce(0xc000c7d908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_process.go:160 +0x13c5
+github.com/kang-sw/devenv/internal/wsagent.(*conv).startProcess(0xc000c7d908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_process.go:78 +0x2f
+github.com/kang-sw/devenv/internal/wsagent.(*conv).kickInput(0xc000c7d908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_conv_input.go:582 +0x1055
+github.com/kang-sw/devenv/internal/wsagent.(*conv).kick(0xc000c7d908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_conv_input.go:479 +0x24b
+github.com/kang-sw/devenv/internal/wsagent.(*conv).inboxChanged(0xc000c7d908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_conv_input.go:297 +0x16f
+github.com/kang-sw/devenv/internal/wsagent.(*conv).loop(0xc000c7d908)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_conv.go:763 +0x121d
+created by github.com/kang-sw/devenv/internal/wsagent.(*Runner).startConvWithCursor in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsagent/runner_conversation.go:404 +0x5eb2
+
+goroutine 3401 [select, 14 minutes]:
+github.com/kang-sw/devenv/internal/wsdashboard.(*Daemon).convDeltaLoop(0xc004672008)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/conv_host.go:317 +0x22d
+created by github.com/kang-sw/devenv/internal/wsdashboard.(*Daemon).openConvIndex in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/conv_host.go:229 +0x5bd
+
+goroutine 3047 [IO wait, 14 minutes]:
+internal/poll.runtime_pollWait(0x73ea48152800, 0x72)
+	/home/sw.kang-libhbs/sdk/go/src/runtime/netpoll.go:351 +0x85
+internal/poll.(*pollDesc).wait(0xc001f919a0, 0x72, 0x0)
+	/home/sw.kang-libhbs/sdk/go/src/internal/poll/fd_poll_runtime.go:84 +0xb1
+internal/poll.(*pollDesc).waitRead(...)
+	/home/sw.kang-libhbs/sdk/go/src/internal/poll/fd_poll_runtime.go:89
+internal/poll.(*FD).Accept(0xc001f91980)
+	/home/sw.kang-libhbs/sdk/go/src/internal/poll/fd_unix.go:613 +0x4ea
+net.(*netFD).accept(0xc001f91980)
+	/home/sw.kang-libhbs/sdk/go/src/net/fd_unix.go:150 +0x45
+net.(*TCPListener).accept(0xc006470740)
+	/home/sw.kang-libhbs/sdk/go/src/net/tcpsock_posix.go:159 +0x4e
+net.(*TCPListener).Accept(0xc006470740)
+	/home/sw.kang-libhbs/sdk/go/src/net/tcpsock.go:387 +0x65
+github.com/kang-sw/devenv/internal/wsdashboard.(*servingListener).Accept(0xc0077a2ff0)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:519 +0x6d
+net/http.(*Server).Serve(0xc0016e3700, {0x4034440, 0xc0077a2ff0})
+	/home/sw.kang-libhbs/sdk/go/src/net/http/server.go:3434 +0x610
+github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon.func9()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:474 +0x68
+created by github.com/kang-sw/devenv/internal/wsdashboard.StartDaemon in goroutine 3007
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsdashboard/daemon_start.go:473 +0x8cbd
+
+goroutine 3408 [syscall, 14 minutes]:
+syscall.Syscall6(0xf7, 0x3, 0x15, 0xc007c43d98, 0x4, 0xc0058d4510, 0x0)
+	/home/sw.kang-libhbs/sdk/go/src/syscall/syscall_linux.go:96 +0x45
+internal/syscall/unix.Waitid(0x3, 0x15, 0xc007c43d98, 0x4, 0xc0058d4510)
+	/home/sw.kang-libhbs/sdk/go/src/internal/syscall/unix/waitid_linux.go:18 +0x70
+os.(*Process).pidfdWait.func1(...)
+	/home/sw.kang-libhbs/sdk/go/src/os/pidfd_linux.go:108
+os.ignoringEINTR(...)
+	/home/sw.kang-libhbs/sdk/go/src/os/file_posix.go:256
+os.(*Process).pidfdWait(0xc001cde840)
+	/home/sw.kang-libhbs/sdk/go/src/os/pidfd_linux.go:107 +0x365
+os.(*Process).wait(0xc001cde840)
+	/home/sw.kang-libhbs/sdk/go/src/os/exec_unix.go:25 +0x47
+os.(*Process).Wait(...)
+	/home/sw.kang-libhbs/sdk/go/src/os/exec.go:346
+os/exec.(*Cmd).Wait(0xc000c9d040)
+	/home/sw.kang-libhbs/sdk/go/src/os/exec/exec.go:930 +0xb0
+github.com/kang-sw/devenv/internal/wsholdergo.launchCore.func6()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholdergo/bootstrap.go:74 +0x34
+created by github.com/kang-sw/devenv/internal/wsholdergo.launchCore in goroutine 3175
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholdergo/bootstrap.go:74 +0xb13
+
+goroutine 3008 [select, 14 minutes]:
+database/sql.(*DB).connectionOpener(0xc004860ea0, {0x4036b70, 0xc0065ba910})
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:1261 +0xed
+created by database/sql.OpenDB in goroutine 3007
+	/home/sw.kang-libhbs/sdk/go/src/database/sql/sql.go:841 +0x287
+
+goroutine 3404 [select, 3 minutes]:
+github.com/kang-sw/devenv/internal/wsholder.(*Manager).Run(0xc0000212c0)
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/wsholder/manager.go:257 +0x1a5
+github.com/kang-sw/devenv/internal/holderhub.(*Hub).Run.func1()
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/holderhub/hub.go:83 +0x8b
+created by github.com/kang-sw/devenv/internal/holderhub.(*Hub).Run in goroutine 3051
+	/storage/sys-lock/src/0365b7891813638e49762f6f/agents-plugin-tool/internal/holderhub/hub.go:83 +0xcb
+FAIL	github.com/kang-sw/devenv/cmd/ws-mcp	900.239s
+FAIL
+sys_lock remote: command exit=1 reason=EXIT group_dead=True job=73b7ff1bf53345e1af51b0d2ac4198c9
+sys_lock remote: released slot+directory; measurement queued key=0365b7891813638e49762f6f

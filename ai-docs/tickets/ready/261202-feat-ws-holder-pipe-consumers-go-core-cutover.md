@@ -595,3 +595,64 @@ daemon restart. Compare Python-per-child (before) with Core (after), and
 label each source separately. Use a Windows host with heavy AV for the
 primary claim; if that host is unavailable, record the gap and make no AV
 speedup claim.
+
+## Blocked implementation checkpoint (2026-12-02)
+
+Implementation checkpoints are `1401c7e268debd08f41e9ebefc86903fe8422331`,
+`02ed7b1b82018437606db7d8e30427d20074ff2b`,
+`d6c6ecd5bdc839ed68c42ec39647b72ac80f1b19`, and
+`6b4f7de8a31662c86bba14dc9d272fc3d0af0523`. Neither phase is accepted.
+The ticket remains ready; independent review and closure have not run.
+
+Remote acceptance on w5090, `exec_nucleus-constant-herald`, exited 1 after
+42m8.2s. The complete command and all 32,593 output bytes are preserved in
+[the remote verification log](../../ref/261202-holder-pipe-cutover-remote-verification.txt).
+The worktree stayed frozen throughout synchronization and execution.
+
+The original `TestNativeTargetedStopAndRootExitDescendantCleanup` failure
+recurred: `process_test.go:436` timed out after 5s waiting for ordered exit
+and `child_test.go:195` timed out after 5s waiting for service cleanup.
+This is the second occurrence in this run. Per Worker Protocol
+non-convergence and the lead's 04:10:27 UTC instruction, stop with
+`status: blocked`, `next: retry`; no further worker retry is authorized.
+The diagnostic established PID 1 is `sshd`, but did not establish the root
+cause of descendant cleanup failure.
+
+Other unresolved failures from the same command:
+
+- `TestParityLegacyReadBatches`: final audit fence has Core `Through:5`
+  versus legacy `Through:0`; the preceding records and audit fields match.
+- `TestReplayGapExitOnlyAndAck`: replay-ring fence assertion failed
+  (`FirstSeq:8 NextSeq:9`).
+- Dashboard board/entry/panel recovery tests disagree on `itemstates=1`;
+  the desktop doc-frame test cannot find its expected source span.
+- Dashboard `TestPlanUsageWerkHistoryBucketsSingleTxFlushRetryAndAccountIsolation`
+  reached the 15m package timeout in SQLite schema preparation.
+- Command `TestDashboardHostedAudit/live_capture` reached the 15m package
+  timeout. Its stack shows Core bootstrap waiting at `bootstrap.go:101`
+  and conversation cleanup blocked. These distinct failures need diagnosis;
+  they are not attributed to the host without evidence.
+
+Exact package results from the race command:
+
+```text
+FAIL github.com/kang-sw/devenv/internal/wsholdergo 91.487s
+ok   github.com/kang-sw/devenv/internal/holderhub 3.718s
+ok   github.com/kang-sw/devenv/internal/wsholder 21.986s
+ok   github.com/kang-sw/devenv/internal/wsagent 362.605s
+ok   github.com/kang-sw/devenv/internal/execjob 55.844s
+FAIL github.com/kang-sw/devenv/internal/wsdashboard 900.198s
+FAIL github.com/kang-sw/devenv/cmd/ws-mcp 900.239s
+```
+
+The chained shard verification, lite suite, Windows vet, Python suite, smoke
+test and remote diff check did not run after the failed race command.
+Earlier selected race tests passed for Core, holderhub and execjob at
+`d6c6ecd5`, but command tests failed to compile then; that fixture wrapper
+was corrected in `6b4f7de8`. This does not establish phase acceptance.
+
+Remaining acceptance includes the production scenario matrix, multi-generation
+and legacy drain evidence, scoped before/after file-operation and latency
+measurements for at least 64 exec bursts, and allocated lite review.
+Native Windows tests and heavy-AV performance measurements remain unexecuted;
+no Windows readiness or AV speedup is claimed.
