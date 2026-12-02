@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Lingua della conversazione",
   "js.settings.key.workflow.prefer_diagram.description": "Preferisci diagrammi concisi e tabelle comparative compatte per le spiegazioni sulla lavagna. Disattivato per impostazione predefinita.",
   "js.settings.key.workflow.prefer_diagram.label": "Preferisci i diagrammi",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Emoji del registro della lavagna",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Anteponi un emoji di stato a ogni riga wb:log. Solo nei registri della lavagna, non nella chat. Disattivato per impostazione predefinita.",
   "js.settings.key.workflow.prefer_subagent.description": "Dà priorità alla delega di ricerche, diagnosi e bozze con un ambito definito.",
   "js.settings.key.workflow.prefer_subagent.label": "Preferenza di delega",
   "js.settings.key.workflow.profile.description": "Sceglie il manuale diretto o orchestrato per il responsabile.",

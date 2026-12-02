@@ -322,6 +322,19 @@ var configRegistry = []configKeyEntry{
 		ResolverBacked: true,
 	},
 	{
+		Key:            wsconfig.ItemWorkflowWhiteboardLogEmoji,
+		WriterTool:     "config.tune",
+		ResetTool:      "config.tune",
+		SelectorFields: []tuningField{{Name: "scope", Description: "Storage scope; defaults to global.", Enum: wsconfig.ScopeSchemaEnum()}},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "Desired mode: on or off. Omit when reset is true.",
+			Enum:        onOffEnum,
+		}},
+		NoAgentVisible: true,
+		ResolverBacked: true,
+	},
+	{
 		Key:        wsconfig.ItemWorkflowWhiteboardEnabled,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",

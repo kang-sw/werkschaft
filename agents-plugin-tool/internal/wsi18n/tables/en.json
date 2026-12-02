@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Conversation language",
   "js.settings.key.workflow.prefer_diagram.description": "Prefer concise diagrams and compact comparison tables for whiteboard explanations. Off by default.",
   "js.settings.key.workflow.prefer_diagram.label": "Prefer diagrams",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Whiteboard log emoji",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Prefix each wb:log line with one status emoji. Applies only to whiteboard logs, not chat prose. Off by default.",
   "js.settings.key.workflow.prefer_subagent.description": "Prefer delegating bounded research, diagnosis and drafting tasks.",
   "js.settings.key.workflow.prefer_subagent.label": "Default delegation preference",
   "js.settings.key.workflow.profile.description": "Choose the direct or orchestration lead playbook.",

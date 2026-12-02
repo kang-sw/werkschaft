@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Idioma de la conversación",
   "js.settings.key.workflow.prefer_diagram.description": "Priorizar diagramas concisos y tablas comparativas compactas en las explicaciones de la pizarra. Desactivado por defecto.",
   "js.settings.key.workflow.prefer_diagram.label": "Preferir diagramas",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Emoji del registro de pizarra",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Añade un emoji de estado a cada línea wb:log. Solo para registros de pizarra, no para el chat. Desactivado por defecto.",
   "js.settings.key.workflow.prefer_subagent.description": "Prioriza delegar investigaciones, diagnósticos y borradores con alcance definido.",
   "js.settings.key.workflow.prefer_subagent.label": "Preferencia de delegación",
   "js.settings.key.workflow.profile.description": "Elige el manual de ejecución directa u orquestada para el responsable.",

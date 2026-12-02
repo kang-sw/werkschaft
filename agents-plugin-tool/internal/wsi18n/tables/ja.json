@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "会話の言語",
   "js.settings.key.workflow.prefer_diagram.description": "ホワイトボードでの説明には簡潔な図やコンパクトな比較表を優先します。既定ではオフです。",
   "js.settings.key.workflow.prefer_diagram.label": "図を優先",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "ホワイトボードログの絵文字",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "各 wb:log 行の先頭に状態を示す絵文字を1つ付けます。チャット文ではなくホワイトボードログのみに適用します。既定ではオフです。",
   "js.settings.key.workflow.prefer_subagent.description": "範囲が明確な調査、診断、下書きは委任を優先します。",
   "js.settings.key.workflow.prefer_subagent.label": "委任の既定方針",
   "js.settings.key.workflow.profile.description": "直接実行とオーケストレーションのプレイブックを選びます。",

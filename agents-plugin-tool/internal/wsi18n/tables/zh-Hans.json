@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "对话语言",
   "js.settings.key.workflow.prefer_diagram.description": "在白板上讲解时优先使用简洁的图示和紧凑的对比表。默认关闭。",
   "js.settings.key.workflow.prefer_diagram.label": "优先使用图表",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "白板日志表情符号",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "在每行 wb:log 开头添加一个状态表情符号。仅适用于白板日志，不适用于聊天正文。默认关闭。",
   "js.settings.key.workflow.prefer_subagent.description": "优先委派范围明确的调研、诊断与起草工作。",
   "js.settings.key.workflow.prefer_subagent.label": "默认委派偏好",
   "js.settings.key.workflow.profile.description": "选择直接执行或编排版操作手册。",
