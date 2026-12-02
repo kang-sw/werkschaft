@@ -460,132 +460,124 @@ Verification:
   panel; restore lands on the same reading line. The Phase 3 Result
   records the counts, the audits and the LOOK observation.
 
-## Execution Checkpoint (823747d43) - 2026-12-02
+## Incomplete Execution Checkpoint (4f782d1) - 2026-12-02
 
-Incomplete Phase 1 implementation is preserved in commit
-`823747d43ad9e774fe71b5dc6743331160d5dddc` on
-`impl/develop/herbs-elude-power`, based on
-`dac036c769da3a0bb4ac068364e93f77bd8a12c3`. No phase has passed its
-acceptance contract; Phases 2 and 3 have not started. The retained worktree is
+Phase 1 remains incomplete on `impl/develop/herbs-elude-power`, based on
+`dac036c769da3a0bb4ac068364e93f77bd8a12c3`. Implementation HEAD is
+`4f782d1a87a2520c1f6532c6eb666f2cb6eeedb6`; this checkpoint supersedes the
+older temporary execution notes preserved in git. No phase Result is claimed.
+Phases 2 and 3 have not started. The lead narrowed this handoff to Phase 1
+and required a clean stop before 19:14 KST. Retain the worktree at
 `D:\Workspace\Repos\.ws-worktrees\devenv\flyaway-fifteen-judgingly`.
 
-The run stopped under the worker non-convergence rule after the known
-`testdata/session-reentry-burst.test.cjs:319` failure (expected 1, got 0)
-was accidentally reproduced in a broad local command after the pre-edit
-remote baseline had already failed there. The lead plans to grant a baseline
-exception on retry; that exception was not granted during this run.
+Runtime changes through da0309d cover lifecycle/reset, immutable coordinates,
+boot/reveal, smooth landing, pending first-frame restore and native-clamp
+reconciliation during MEASURE. Existing planners remain for Phases 2–3.
 
-Checkpoint: lifecycle/reset, early cache binding, immutable coordinate
-snapshots, three registered controller/geometry/DOM fragments, six new Node
-contracts and unexecuted real-session browser scenarios. The existing planners,
-`anchorPhased` and ordinary geometry ownership remain for later phases.
-The commit records the 42-file checkpoint and implementation rationale.
+Current verification evidence (runtime unchanged since `da0309d`):
 
-Verification evidence and gaps:
+- Affected Node contracts: 185/185 pass, zero skips. Full outputs read:
+  `/tmp/board-viewport-native-final-green.log` (86: coordinates 32 and boundary
+  54) and `/tmp/board-viewport-native-final-affected.log` (99).
+- Remote lifecycle/coordinate wrappers: 38/38 pass, 0.597s.
+  `TestSwapForcedLayoutsBrowser`: 5/5/5 forced layouts, each <= 6, 8.68s
+  (`exec_culpable-undamaged-spirited`). Budgets were not relaxed.
+- Normal `TestSessionSwapBrowser` passed five of six new A/B/A cases twice:
+  1/280/1000 cards at 390x844 (origins 92,2), and 1/280 at 1440x900
+  (origins 48,2). These cover hidden warm reveal, own-anchor offsets within
+  0.5px, empty gaps, and exact newest-B topic identities after supersession.
+  Desktop 1000 never completed. Neither the default invocation nor the
+  selected desktop-1000 invocation passes; partial coverage is not acceptance.
+- `exec_custard-unfounded-robust`: Reveal passed (3.91s), UpdateBoundary
+  28/28 passed at both sizes (47.66s), Stability 6/6 passed (17.36s).
+  Feel passed 5/6 and failed the tail case described below.
+- The same broad 236-file Node run reported 2,370 tests: 2,349 pass, two
+  failures, 19 skips (4.755s), not a pass. The authorized baseline
+  `dashboard-whiteboard-only deduplicates merge+observer, skips non-fold mutations, and keeps unchanged turns`
+  still executed despite the CLI skip pattern and failed at
+  `session-reentry-burst.test.cjs:319` (0 versus 1). The other failure,
+  `textfile_classic.test.js:29`, globally rejects `type="module"` in
+  `dashboard.tmpl`; that template is unchanged from the base and already
+  contains optional WrefHoverFile module loading. Do not attribute it to
+  this diff or weaken it without separate diagnosis. History cache passed 6/6.
+- Remote generation and gofmt checks passed. No local Go build/test/vet ran.
+  No complete current frontend/vet/Go acceptance matrix or visual LOOK is
+  claimed.
 
-- The implementer verified all six new contracts red against the starting
-  assets through a read-only git-blob overlay and green against the checkpoint.
-  Its last local broad Node command passed 2,278 tests, failed zero and skipped
-  30 of 2,308, including the exact known baseline failure and existing opt-ins:
-  `node --test --test-skip-pattern '^dashboard-whiteboard-only deduplicates merge\+observer, skips non-fold mutations, and keeps unchanged turns$' agents-plugin-tool/internal/wsdashboard/*.test.js agents-plugin-tool/internal/wsdashboard/testdata/*.test.cjs`.
-- Remote checkpoint batch `exec_engorge-tableware-broadways` exited 2 after
-  frontend bundle build and `python3 scripts/generate-package-assets.py`.
-  `gofmt -d internal/wsdashboard/warm_switch_reads_browser_test.go internal/wsdashboard/board_viewport_contract_test.go`
-  found an introduced unterminated quoted string at
-  `warm_switch_reads_browser_test.go:75–77`: the `strings.Repeat` argument
-  contains literal newlines. Correct it to an escaped newline sequence first.
-  Subsequent remote Node, frontend verify, vet, Go and Chromium commands were
-  never reached. No phase acceptance or LOOK observation is claimed.
-- Pre-edit remote baseline `exec_playroom-tissue-spoiled` exited 1:
-  `python` was unavailable, preventing preparation and the first JS glob.
-  CJS recorded 1,404 pass, one failure and 18 skips of 1,423. The Go selector
-  also found existing `TestBoardTopicsClientHiddenAndRecovery` (URL fixture
-  omits `itemstates=1`) and `TestBoardOverviewShortcutTargets` (extracted
-  fixture lacks `window`) failures. Frontend verify recorded 256 pass;
-  Windows vet exited zero. No baseline repairs were included.
-- Pre-edit local measurement on the unchanged 24-card update harness:
-  select index 3, place its paragraph at 20px, settle wheel quiet for 281ms,
-  remember the paragraph and reset counters. A keyed t0 revision update used
-  33 DOM writes, zero native writes, three modeled layout flushes and one
-  rAF round. One RO delivery growing card 2 by 100px used five DOM writes,
-  one native write, two flushes and one rAF round; correction was synchronous
-  and its follow-up added no writes/flushes. A native +20px scroll tick used
-  zero writes, one flush and one rAF round, with one outer-top read and zero
-  card-height reads. Each action used a fresh world. Compare the same fixture
-  in Phase 3; these are fake-layout counts, including the harness's initially
-  dirty flush, not Chromium trace counts.
-- Starting bytes: virtual 37,565; anchor 37,331; gesture 33,547; free-canvas
-  31,385; scroll 22,485; pages.go 37,203. Checkpoint counterparts: 37,322;
-  35,431; 32,887; 31,492; 22,492; 37,294. The implementer audited all 42
-  touched files as LF, new files below 40,960 bytes, existing oversized
-  fixtures with no net growth, and no added `:has(`. Phase 3 must still meet
-  the existing-fragment no-growth requirement.
-- No local Go build/test/vet, merge, push or worktree release occurred.
-  Independent lite review, phase Results and closure were omitted because
-  the run stopped before acceptance.
+Two unresolved browser failures:
 
-Runner update authorized by the lead: use
-`bash D:/sys_lock.sh remote w5090 parallel-run board-viewport 20 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\flyaway-fifteen-judgingly' -- '<batch>'`
-for subsequent remote runs, with `python3`. Keep the worktree frozen for the
-entire pending/running sync job and await completion notifications without
-polling loops. Set remote PATH to
-`$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH`; Chromium requires
-`WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright` and
-`PLAYWRIGHT_BROWSERS_PATH=/home/sw.kang-libhbs/.cache/ms-playwright`
-because the browser wrapper replaces HOME.
+1. Desktop 1000: first B `mounted()` waits 30s for matching `data-rid` and
+   controller READY/SUSPENDED, then times out. It reproduces in isolation.
+   Default run `exec_lantern-chef-blitz` failed at 216.36s; isolated
+   `exec_custard-unfounded-robust` failed at 130.48s. This is distinct from
+   the earlier two-minute wrapper kill; only the Session script's process
+   ceiling was raised to four minutes, with per-wait assertions unchanged.
+2. Feel `board-snap-deck-feel.browser.cjs:372`: “the short tail is measured
+   while the reversal is pending”, expected true, actual false. The fixture
+   assigns native top 1100 and reverses by 300 in the first rAF after
+   scrollend; it does not send a trusted wheel for that setup.
 
-Resume after the lead's retry authorization: repair the Go string, complete
-Phase 1 remote acceptance and allocated review, record its Result, then execute
-Phases 2 and 3 and close only after their contracts pass.
+Final bounded diagnostic `exec_carefully-unwelcome-mystify` exited 1 after
+2m47.2s; its complete 9,714-byte output was read. The remote job
+`eea01caf6d5f4e92966b87b570a159f1` released its slot/directory. Session
+again timed out (142.62s), but the intended explicit mount-state JSON was
+absent. Sync reported one changed file although two diagnostics were intended;
+inspect probe replacement/sync before trusting future mount instrumentation.
+Feel captured native top 0, owner READING, sampled top 0, window 0..8,
+anchor 0, free true, and runway height 100002. Topic positions were
+66,122,178,234,290,346,402,458,514px; topic 9 was hidden with no top.
+Thus its intended 1100-to-800 tail setup was not present at observation;
+the cause is unproven. The smooth resize control still passed: native end
+1147, corrected top 1287, preserved offset 222. Both temporary diagnostic
+files were restored exactly after comparing saved originals to HEAD.
+Independent git status confirmed clean `4f782d1`; no remote job remains.
 
-### Resumed retry checkpoint (194541cdd) - 2026-12-02
+Independent lite review covered base..`da0309d` and returned zero Critical,
+one Important and five Minor findings. Full artifact:
+`C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@202653e7/review-paths/c34bf888-01-findings.md`.
+The Important history fixture defect was repaired in `4f782d1`: explicit
+measured origin 47, raw memo `t:A\n167`, and consumed round-trip 167.
+It failed first, then passed 6/6 locally and remotely; the parent inspected
+the full repair. Lite is one pass, so no re-review was requested.
+The shell memo keeps its key/string shape, but offsets now include board
+origin. An old bundle's one-shot RAM memo consumed by the new bundle can
+therefore be displaced by that old origin; no persisted migration was added.
 
-This supersedes the pending baseline-exception and Go parse-defect status
-above. The lead explicitly resumed the worker: the exact session-reentry
-Node title may be skipped, along with pre-existing Go tests
-`TestBoardTopicsClientHiddenAndRecovery`, `TestEntryRowsClientRecovery`,
-`TestPanelRowsClientRecovery` and
-`TestDocFrameDesktopModifiedClickGoesToHost`. Neither targeted remote run
-included these excluded tests. The Go string was repaired in `2003f7fa1`;
-the Overview extraction fixture now supplies `window` and passes.
+Five Minor items remain for continuation: add pagehide saver-before-reset and
+persisted-event-skip coverage (current source order is safe); test the latent
+flow-capture-to-free-layout runway case (no production trigger identified);
+audit cached-origin freshness before pagehide; remove timing-affecting trace
+wrappers/debug scaffolding before closure; and record or strengthen the
+tail-reversal fixture's move from the native handler to the next owned frame.
+The last item now also intersects the actual failing tail prerequisite.
 
-Incomplete Phase 1 corrections are committed in
-`194541cdd7ab729f1f91b6bfa788bc6650765828`: bounded boot preparation before
-history, measured boot heights, unchanged-RO fast path, no-op document restore,
-hidden zero-height suspension and source-backed browser fixture repairs.
-The previous broad Node matrix predates these corrections. Current affected
-Node evidence is 88/88, lifecycle/coordinate/boundary 64/64, cache 4/4.
-New boot-height, unchanged-RO and no-op restore regressions failed first.
+Integration is deferred. Read-only
+`git merge-tree --write-tree 4f782d1a87a2520c1f6532c6eb666f2cb6eeedb6 039dfc046`
+reported these five content conflicts against develop's LoAF Phase 1:
 
-Resumed remote run 2, `exec_gondola-neglector-spoiled`, exited 1 after
-8m6.6s; its full 79,861-byte output was read by the implementer. Generation
-and gofmt succeeded. Sixteen targeted Go tests passed in 3.508s, including
-ten new lifecycle/coordinate contracts and cold/warm one-flush checks.
-Chromium boundary tests passed 28/28 at both required sizes.
-`TestSwapForcedLayoutsBrowser` passed: A/B/A counts 5/5/5, limit 6.
-Required reset teardown followed by native scroll zero was preserved.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-anchor.js`
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-session-swap.js`
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-session-view.js`
+- `agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-ownership.test.cjs`
+- `agents-plugin-tool/internal/wsdashboard/testdata/session-swap-layout.test.cjs`
 
-The resumed audit stopped for non-convergence: Reveal's wheel-input root
-failed a second time. No further fixes or runs followed. Browser failures:
+No actual merge, push or worktree release occurred. The lead owns branch
+publication and later integration. Resume with a fresh bounded diagnosis of
+the two failures, prove a failing-first mechanism, then run the default
+Session matrix and affected browser contracts without weakening assertions.
+Only after acceptance and review disposition should Phase 1 receive its
+Result. Phases 2–3 and final closure remain later work.
 
-- `testdata/board-reveal.browser.cjs:100`: timeout waiting for
-  `userScroll > 0 && bcol.scrollTop > 0`.
-- `board-snap-deck-feel.browser.cjs:278,405,474`: selected neighbor topic
-  3 instead of 4; post-smooth correction false; Overview topic 5 instead of 6.
-  Three of six cases passed, including the tail/runway/reversal case.
-- `board-scroll-stability.browser.cjs:263`: inner navigation expected
-  outer top 0, actual 47204 at both sizes. Four of six cases passed; these
-  two production cases passed resumed run 1, so this regression remains open.
-- `session-swap.browser.cjs:496`: first hidden reveal never reaches
-  free/READY. The new 1/280/1000 A/B/A, origin, gap, own-anchor restore and
-  superseded-swap matrix was not reached; the older A/B/A resource logs
-  do not establish that acceptance.
+Resume remote checks with the assigned w5090 parallel-run board-viewport
+runner, python3, node/go PATH and Playwright paths recorded in commit AI
+Context. Freeze the whole tree during pending/running sync, await completion
+notifications, and unset diagnostics for acceptance. The optional
+WS_SESSION_VIEWPORT_CASE=1440:1000 is for diagnosis only.
 
-Retry the six browser selectors from Phase 1 using the existing
-`parallel-run`/sync/freeze rules after diagnosing these failures. No
-screenshots were captured. No independent review, phase Result or closure
-is claimed; Phases 2 and 3 remain untouched. The clean retained branch was
-confirmed at `194541cdd`. Runtime files remain below 40,960 bytes and LF;
-free-canvas and scroll still need Phase 3's no-growth audit. A transient
-ws read-command holder-start timeout was bypassed with the Git Bash read
-tool; it is outside this ticket's implementation scope.
+Phase 3 pre-edit fake-layout baseline (fresh 24-card world, select 3,
+paragraph 20px, wheel quiet 281ms, remember/reset counters): keyed update
+DOM33/native0/layout3/frame1; card-2 RO +100 DOM5/native1/layout2/frame1,
+synchronous correction and follow-up no-op; native +20 DOM0/native0/layout1/
+frame1/top1/height0. Includes initial dirty flush. Starting fragment bytes
+virtual37565/anchor37331/gesture33547/free31385/scroll22485; current
+37322/35583/35283/32146/23521. Final no-growth audit remains Phase 3.
