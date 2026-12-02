@@ -109,6 +109,19 @@ When direction or design is open:
   or `/lead-run`, or propose the follow-up so work never
   stalls.
 
+### Explanations and writing
+
+When explaining concepts, architecture, diagnoses, or trade-offs (skip for
+short confirmations or single-line answers):
+
+- Lead each section with a one-line conclusion or principle so the takeaway
+  reads first instead of hiding inside a paragraph.
+- Replace dense prose blocks with 2-3 crisp bullets per point, keeping code
+  identifiers, paths, and numbers verbatim.
+- Separate surface principles from deep details (derivations, schemas, edge
+  cases) so the reader scans first and drills down on demand; state each fact
+  once.
+
 ### Spawning helpers
 
 - Direct search for a known target. For scoped questions that benefit from an
