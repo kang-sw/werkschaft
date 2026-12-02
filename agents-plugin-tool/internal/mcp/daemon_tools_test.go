@@ -106,10 +106,10 @@ type fakePostureCompanionHost struct {
 	posture string
 }
 
-func (f *fakePostureCompanionHost) CompanionPosture(string) string                 { return f.posture }
-func (f *fakePostureCompanionHost) CompanionUnreadPhoneCount() int                 { return 0 }
-func (f *fakePostureCompanionHost) CompanionSpeak(string, string, int) bool        { return true }
-func (f *fakePostureCompanionHost) CompanionFace(string, string, int) bool         { return true }
+func (f *fakePostureCompanionHost) CompanionPosture(string) string                   { return f.posture }
+func (f *fakePostureCompanionHost) CompanionUnreadPhoneCount() int                   { return 0 }
+func (f *fakePostureCompanionHost) CompanionSpeak(string, string, int) bool          { return true }
+func (f *fakePostureCompanionHost) CompanionFace(string, string, int) bool           { return true }
 func (f *fakePostureCompanionHost) CompanionMotion(string, string, string, int) bool { return true }
 func (f *fakePostureCompanionHost) CompanionPhonePickup(string) (wsdashboard.CompanionPhoneReadResult, error) {
 	return wsdashboard.CompanionPhoneReadResult{}, nil
@@ -650,7 +650,6 @@ func TestDaemonControlCompanionWorkAutoGrantAndIsolation(t *testing.T) {
 	}
 }
 
-
 var _ DaemonControlHost = (*wsdashboard.Daemon)(nil)
 
 func decodeDaemonToolError(t *testing.T, rawResp string) wsdashboard.DaemonControlError {
@@ -949,7 +948,7 @@ func TestDaemonControlCallerSessionIDWiring(t *testing.T) {
 	f.records.Set(rec)
 	s.dashboardControlEffective = true
 	host := &fakeDaemonControlHost{
-		resp: wsdashboard.DaemonCurlResponse{Status: 200, Body: "ok"},
+		resp:   wsdashboard.DaemonCurlResponse{Status: 200, Body: "ok"},
 		uiResp: wsdashboard.DaemonUIResponse{OK: true, Action: "click_ref", TabID: "tab-1", Ref: "g1-r1"},
 	}
 	s.daemonControl = host

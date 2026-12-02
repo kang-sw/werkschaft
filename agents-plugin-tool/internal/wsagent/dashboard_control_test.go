@@ -359,7 +359,6 @@ func TestDashboardControlEffectiveSnapshotAndLiveToggle(t *testing.T) {
 	}
 }
 
-
 func TestDaemonGrantRevocationHooksAndAgentRecordLabel(t *testing.T) {
 	h := newLeadHarness(t)
 	var muRevoke sync.Mutex

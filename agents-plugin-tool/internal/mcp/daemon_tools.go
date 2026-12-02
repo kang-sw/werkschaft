@@ -57,7 +57,7 @@ func daemonCoreTools() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        daemonCurlTool,
-			"description": "Issue an authenticated local loopback HTTP request to the dashboard daemon itself (opted-in top-level hosted leads only). GET and HEAD execute immediately; all other HTTP verbs block up to 120s behind a 1-click user confirmation banner in the active local dashboard shell tab. Credential-bearing routes, auth routes, /settings, /shutdown, and /api/daemon/bridge-reply are always forbidden.",
+			"description": "Issue an authenticated local loopback HTTP request to the dashboard daemon itself (opted-in top-level hosted leads only). GET and HEAD execute immediately; all other HTTP verbs block up to 120s behind a 1-click user confirmation banner in the active local dashboard shell tab. Credential-bearing routes, auth routes, /settings, /shutdown, /api/daemon/bridge-reply, and /api/daemon/grants* are always forbidden.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{

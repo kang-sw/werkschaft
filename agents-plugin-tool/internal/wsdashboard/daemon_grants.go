@@ -522,13 +522,43 @@ func (d *Daemon) resolveCallerLabel(replyID string) string {
 }
 
 // RevokeDaemonGrantsForSession revokes every active timed grant held by
-// replyID and broadcasts the updated grant state to connected bridge tabs when
-// at least one grant was removed.
+// replyID, cancels any still-pending confirmation belonging to replyID so a
+// stale banner cannot mint a grant after session exit/revocation, and
+// broadcasts the updated grant state to connected bridge tabs when at least
+// one grant was removed.
 func (d *Daemon) RevokeDaemonGrantsForSession(replyID string) int {
 	if d == nil {
 		return 0
 	}
-	n, _ := d.daemonBridge.grants.RevokeSession(replyID)
+	sid := strings.TrimSpace(replyID)
+	n, _ := d.daemonBridge.grants.RevokeSession(sid)
+	if sid != "" {
+		b := &d.daemonBridge
+		type stalePending struct {
+			reqID string
+			tab   *daemonBridgeTab
+			ch    chan bridgeReplyOutcome
+		}
+		var stale []stalePending
+		b.mu.Lock()
+		for id, p := range b.pending {
+			if p.kind == "confirm" && p.callerSessionID == sid {
+				delete(b.pending, id)
+				stale = append(stale, stalePending{reqID: id, tab: p.tabStream, ch: p.ch})
+			}
+		}
+		b.mu.Unlock()
+		for _, item := range stale {
+			if item.tab != nil && !item.tab.closed {
+				clearData, _ := json.Marshal(map[string]string{"request_id": item.reqID})
+				item.tab.enqueue(DaemonConfirmClearEvent, clearData)
+			}
+			select {
+			case item.ch <- bridgeReplyOutcome{Decision: "dismiss"}:
+			default:
+			}
+		}
+	}
 	if n > 0 {
 		d.broadcastDaemonGrantState()
 	}

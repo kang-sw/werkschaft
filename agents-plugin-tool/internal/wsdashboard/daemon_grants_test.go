@@ -46,10 +46,10 @@ type stubAgentLabelHost struct {
 	records map[string]AgentRecordSnapshot
 }
 
-func (s *stubAgentLabelHost) Handler() http.Handler        { return http.NotFoundHandler() }
-func (s *stubAgentLabelHost) Start(func(string, string))   {}
-func (s *stubAgentLabelHost) InboxChanged(string)          {}
-func (s *stubAgentLabelHost) Close()                       {}
+func (s *stubAgentLabelHost) Handler() http.Handler      { return http.NotFoundHandler() }
+func (s *stubAgentLabelHost) Start(func(string, string)) {}
+func (s *stubAgentLabelHost) InboxChanged(string)        {}
+func (s *stubAgentLabelHost) Close()                     {}
 func (s *stubAgentLabelHost) AgentRecord(replyID string) (AgentRecordSnapshot, bool) {
 	rec, ok := s.records[replyID]
 	return rec, ok
@@ -1153,5 +1153,61 @@ func TestDaemonGrantsCurlAndUIEndToEnd(t *testing.T) {
 	brResp.Body.Close()
 	if gotUI := <-uiCh; gotUI.err != nil || !gotUI.resp.OK {
 		t.Fatalf("auto-approved click_ref = (%+v, %v), want ok", gotUI.resp, gotUI.err)
+	}
+}
+
+func TestDaemonRevokeSessionCancelsPendingConfirmation(t *testing.T) {
+	f := startPageFixture(t)
+	tab := openWS(t, f.base, "/rail/events?bridge=1&tab_id=tab-revpend&display=1", f.base, true)
+	waitDaemonTabsReady(t, f.d, "tab-revpend visible", func(tabs []DaemonTabInfo) bool { return len(tabs) == 1 })
+
+	resCh := make(chan DaemonConfirmResult, 1)
+	go func() {
+		resCh <- f.d.RequestDaemonConfirmation(context.Background(), DaemonConfirmRequest{
+			TabID:           "tab-revpend",
+			CallerSessionID: "dead-sess",
+			Tool:            "daemon.ui",
+			Kind:            "ui",
+			Action:          "click_ref",
+			Scope:           "daemon.ui:click_ref",
+			ScopeLabel:      "daemon.ui · click_ref",
+			Summary:         "click button",
+		})
+	}()
+
+	ev := waitWSEventWithBudget(t, tab.events, DaemonConfirmRequestEvent)
+	var pushed struct {
+		RequestID string `json:"request_id"`
+		Nonce     string `json:"nonce"`
+	}
+	if err := json.Unmarshal([]byte(ev.data), &pushed); err != nil {
+		t.Fatal(err)
+	}
+
+	// Revoking the session cancels its pending confirmation immediately.
+	f.d.RevokeDaemonGrantsForSession("dead-sess")
+
+	clearEv := waitWSEventWithBudget(t, tab.events, DaemonConfirmClearEvent)
+	if !strings.Contains(clearEv.data, pushed.RequestID) {
+		t.Fatalf("clear event = %s, want request_id %s", clearEv.data, pushed.RequestID)
+	}
+	if res := <-resCh; res.Approved || res.Reason != "dismissed" {
+		t.Fatalf("cancelled confirm result = %+v, want dismissed", res)
+	}
+
+	// A late approve with ttl_sec=900 must get 409 Conflict and mint zero grants.
+	lateResp := postBridgeReply(t, f, map[string]any{
+		"request_id": pushed.RequestID,
+		"nonce":      pushed.Nonce,
+		"tab_id":     "tab-revpend",
+		"decision":   "approve",
+		"ttl_sec":    900,
+	})
+	lateResp.Body.Close()
+	if lateResp.StatusCode != http.StatusConflict {
+		t.Fatalf("late approve status = %d, want 409", lateResp.StatusCode)
+	}
+	if got := f.d.daemonBridge.grants.List("dead-sess"); len(got) != 0 {
+		t.Fatalf("late approve minted %d grants for revoked session, want 0", len(got))
 	}
 }
