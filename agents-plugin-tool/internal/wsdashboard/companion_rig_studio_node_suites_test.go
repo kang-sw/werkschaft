@@ -16,6 +16,7 @@ func TestRigStudioClassicNodeSuites(t *testing.T) {
 		"frontend-companion-rig-studio-pip.test.js",
 		"frontend-companion-rig-studio-save.test.js",
 		"frontend-companion-rig-studio-v2.test.js",
+		"frontend-companion-rig-studio-sentinel.test.js",
 		"frontend-companion-phone-grip.test.js",
 		"frontend-companion-vrm-lifecycle.test.js",
 	} {

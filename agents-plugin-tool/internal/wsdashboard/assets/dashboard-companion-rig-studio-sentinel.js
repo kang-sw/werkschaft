@@ -9,29 +9,39 @@
   const S = C._rigStudio;
   const { SENTINEL_STD_SEED, isReadOnlyClip } = C.rigStudio;
   const { state, history } = S;
-  const base = () => "/api/companion/packs/" + encodeURIComponent(state.packInfo.id);
+  let inFlight = false;
 
   async function seedSentinelFromStd(item) {
     const key = item?.key;
     const ref = SENTINEL_STD_SEED[key];
-    if (!ref || !item.isSentinel || item.kind !== "builtin") return false;
+    const packId = state.packInfo?.id;
+    if (!ref || !packId || inFlight || !item.isSentinel || item.kind !== "builtin") return false;
+    inFlight = true;
+    const stale = () => state.packInfo?.id !== packId;
+    const base = "/api/companion/packs/" + encodeURIComponent(packId);
     history.flushPendingTx();
     try {
-      const resp = await fetch(base() + "/clips-v2/unpack", {
+      const resp = await fetch(base + "/clips-v2/unpack", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refs: [ref], sentinel: key, overwrite: false })
       });
       const data = await resp.json().catch(() => null);
-      if (!resp.ok) throw new Error(data?.error || "Seed failed (" + resp.status + ")");
-      if (data.skipped?.length) throw new Error(data.skipped[0].reason || "Seed skipped");
-      if (data.pack?.rev) state.rev = data.pack.rev;
-      if (data.pack) state.packInfo = data.pack;
-      const mresp = await fetch(base() + "/pack.json?rev=" + encodeURIComponent(state.rev), { credentials: "same-origin" });
+      if (!resp.ok || !data || typeof data !== "object") {
+        throw new Error(typeof data?.error === "string" ? data.error : "Seed failed (" + resp.status + ")");
+      }
+      if (data.skipped?.length) throw new Error(String(data.skipped[0].reason || "Seed skipped"));
+      const pack = data.pack && typeof data.pack === "object" ? data.pack : null;
+      const rev = pack?.rev || state.rev;
+      const mresp = await fetch(base + "/pack.json?rev=" + encodeURIComponent(rev), { credentials: "same-origin" });
       if (!mresp.ok) throw new Error("Failed to load pack.json");
-      state.manifest = await mresp.json();
-      C.rigStudio.mergeManifestIntoItems(state.items, state.manifest, { preserveDirty: true, replaceKey: key });
+      const manifest = await mresp.json();
+      if (stale()) return false;
+      state.rev = rev;
+      if (pack) state.packInfo = pack;
+      state.manifest = manifest;
+      C.rigStudio.mergeManifestIntoItems(state.items, manifest, { preserveDirty: true, replaceKey: key });
       history.pruneKey(key);
       for (const it of state.items.values()) {
         if (isReadOnlyClip(it)) history.pruneKey(it.key);
@@ -40,8 +50,10 @@
       await S.selectClip(key);
       return true;
     } catch (err) {
-      S.showBanner(err?.message || String(err), { error: true });
+      if (!stale()) S.showBanner(typeof err?.message === "string" && !(err instanceof TypeError) ? err.message : "Seed failed", { error: true });
       return false;
+    } finally {
+      inFlight = false;
     }
   }
 

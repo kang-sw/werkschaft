@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -64,10 +66,10 @@ func TestCompanionStudioUnpackSentinelRefusals(t *testing.T) {
 			t.Fatalf("%s: %d", body, w.Code)
 		}
 	}
-	for _, id := range []string{"default", "builtin", "nope"} {
+	for id, code := range map[string]int{"default": http.StatusNotFound, "builtin": http.StatusNotFound, "nope": http.StatusNotFound} {
 		w := f.author("POST", companionStudioUnpackPath(id), "", []byte(`{"refs":["std:motion/laptop_work"],"sentinel":"laptop_work"}`))
-		if w.Code == http.StatusOK {
-			t.Fatalf("pack %s must not be seedable", id)
+		if w.Code != code {
+			t.Fatalf("pack %s: %d, want %d", id, w.Code, code)
 		}
 	}
 	f.absent(t, companionClipV2File("laptop_work"))
@@ -94,4 +96,43 @@ func TestCompanionStudioUnpackSentinelKeepsV1Override(t *testing.T) {
 	if _, ok := f.pack(t, companionClipTestPack).catalog.sentinels["laptop_work"]; !ok {
 		t.Fatal("v1 sentinel override lost")
 	}
+}
+
+func TestCompanionStudioUnpackSentinelNeverClobbers(t *testing.T) {
+	t.Run("orphan file needs overwrite", func(t *testing.T) {
+		f := newCompanionClipFixture(t, "")
+		companionTestClipV2Put(t, f, "nod", companionTestClipV2("nod", `["expr","happy",0.8]`))
+		orphan := []byte(companionTestClipV2("laptop_work", `["expr","happy",0.8]`))
+		if err := os.WriteFile(filepath.Join(f.dir, "clips-v2", companionClipV2File("laptop_work")[len("clips-v2/"):]), orphan, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		result := companionStudioUnpack(t, f, `{"refs":["std:motion/laptop_work"],"sentinel":"laptop_work"}`)
+		if len(result.Unpacked) != 0 || len(result.Skipped) != 1 {
+			t.Fatalf("orphan seed: %+v", result)
+		}
+		if string(f.file(t, companionClipV2File("laptop_work"))) != string(orphan) {
+			t.Fatal("orphan file changed without overwrite")
+		}
+	})
+	t.Run("overwrite replaces an orphan and drops sentinel-named actions", func(t *testing.T) {
+		f := newCompanionClipFixture(t, `,"clips_v2":{"actions":[{"key":"laptop_work","expose":false}]}`)
+		clip := []byte(companionTestClipV2("laptop_work", `["expr","happy",0.8]`))
+		if err := os.MkdirAll(filepath.Join(f.dir, "clips-v2"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.dir, "clips-v2", "laptop_work.clip2.json"), clip, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.pack(t, companionClipTestPack)
+		// The catalog drops a sentinel-named action, so no action can own the
+		// file; an explicit overwrite replaces the orphan and binds the sentinel.
+		result := companionStudioUnpack(t, f, `{"refs":["std:motion/laptop_work"],"sentinel":"laptop_work","overwrite":true}`)
+		if len(result.Unpacked) != 1 || string(f.file(t, companionClipV2File("laptop_work"))) != string(companionClipV2Std()["std:motion/laptop_work"]) {
+			t.Fatalf("overwrite seed: %+v", result)
+		}
+		pack := f.pack(t, companionClipTestPack)
+		if _, ok := pack.catalog.v2.sentinels["laptop_work"]; !ok || companionTestHasAction(pack, "laptop_work") {
+			t.Fatal("sentinel must be bound without an action entry")
+		}
+	})
 }

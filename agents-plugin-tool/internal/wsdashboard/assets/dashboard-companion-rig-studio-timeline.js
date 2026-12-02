@@ -452,7 +452,7 @@
       return true;
     }
     history.runTx({ kind: "item", key: item.key }, () => {
-      const clip = C.rigStudio.makeSentinelSeedClip(item.key, S.stage?.getPoseSnapshot?.());
+      const clip = makeDefaultClip(item.key);
       item.kind = "clip";
       item.file = "clips/" + item.key + ".clip.json";
       item.clip = clip;

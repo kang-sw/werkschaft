@@ -27,16 +27,13 @@ test("sentinel std seeds map only real std clips and every key is a sentinel", (
   }
 });
 
-test("unmapped sentinel seed falls back to the default skeleton or adopts a stage pose snapshot", () => {
+test("unmapped sentinels seed the default procedural v1 skeleton", () => {
   const rs = load().window.WsCompanion.rigStudio;
-  assert.deepEqual(JSON.parse(JSON.stringify(rs.makeSentinelSeedClip("phone_hold"))), JSON.parse(JSON.stringify(rs.makeDefaultClip("phone_hold"))));
-  const clip = rs.makeSentinelSeedClip("phone_hold", { head: { yaw_deg: 9, pitch_deg: 0, roll_deg: 0, lean_deg: 0, turn_deg: 0 }, hands: { right: { ik: [0.1, 0.2, 0.3] } } });
+  assert.equal(rs.makeSentinelSeedClip, undefined);
+  const clip = rs.makeDefaultClip("phone_hold");
   assert.equal(clip.schema, "ws-companion-clip/v1");
-  for (const kf of clip.keyframes) {
-    assert.equal(kf.head.yaw_deg, 9);
-    assert.deepEqual([...kf.hands.right.ik], [0.1, 0.2, 0.3]);
-    assert.ok(kf.hands.left.ik);
-  }
+  assert.equal(clip.key, "phone_hold");
+  assert.equal(clip.keyframes.length, 2);
 });
 
 test("a clips_v2 sentinel shows as saved override and opens as clip-v2 (v1 file ignored)", () => {
@@ -106,4 +103,31 @@ test("unmapped sentinels never call the daemon seed", async () => {
   const h = seedHarness({ id: "demo", renderer: "vrm" }, async () => ok({}));
   assert.equal(await h.S.seedSentinelFromStd({ key: "phone_hold", isSentinel: true, kind: "builtin" }), false);
   assert.equal(h.calls.length, 0);
+});
+
+test("double clicks send one request and a pack switch drops the stale result", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const h = seedHarness({ id: "demo", renderer: "vrm" }, async url => {
+    if (url.includes("/pack.json")) { await gate; return ok({ clips_v2: { sentinels: { laptop_work: {} } } }); }
+    return ok({ unpacked: ["laptop_work"], skipped: [], pack: { id: "demo", rev: "r2" } });
+  });
+  const item = h.state.items.get("laptop_work");
+  const first = h.S.seedSentinelFromStd(item);
+  assert.equal(await h.S.seedSentinelFromStd(item), false);
+  await new Promise(resolve => setImmediate(resolve));
+  h.state.packInfo = { id: "other", renderer: "vrm" };
+  release();
+  assert.equal(await first, false);
+  assert.equal(h.calls.filter(c => c.url.endsWith("/unpack")).length, 1);
+  assert.equal(h.state.rev, "r1");
+  assert.equal(h.state.items.get("laptop_work").kind, "builtin");
+  assert.deepEqual(h.selected, []);
+  assert.deepEqual(h.banners, []);
+});
+
+test("a non-JSON daemon reply reports a concise failure", async () => {
+  const h = seedHarness({ id: "demo", renderer: "vrm" }, async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("x"); } }));
+  assert.equal(await h.S.seedSentinelFromStd(h.state.items.get("laptop_work")), false);
+  assert.deepEqual(h.banners, ["Seed failed (200)"]);
 });

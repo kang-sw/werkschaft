@@ -110,12 +110,12 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, 200, result)
 }
 
-// companionStudioUnpackRef copies one validated embedded ref into the pack. A
-// non-empty targetKey renames the local key; reason reports a refused ref and
-// gone a pack that disappeared mid-transaction.
 // companionUnpackExistsReason is the refusal for an owned key without overwrite.
 const companionUnpackExistsReason = "existing clips-v2 file or catalog entry; overwrite is false"
 
+// companionStudioUnpackRef copies one validated embedded ref into the pack. A
+// non-empty targetKey renames the local key; reason reports a refused ref and
+// gone a pack that disappeared mid-transaction.
 func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite bool, seen map[string]bool) (key, reason string, gone bool) {
 	return d.companionStudioUnpackRefAs(id, ref, targetKey, overwrite, seen, false)
 }
@@ -168,6 +168,14 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 	}
 	if !overwrite && pack.catalog.v2.owns(key) {
 		return key, companionUnpackExistsReason, false
+	}
+	if sentinel {
+		// overwrite must never clobber a same-named v2 action's file.
+		for _, action := range pack.catalog.v2.actions {
+			if action.Key == key {
+				return key, "a v2 action already uses this key", false
+			}
+		}
 	}
 	if companionSentinelKey(key) != sentinel {
 		return key, "sentinel keys cannot be unpacked into actions", false
