@@ -24,6 +24,7 @@ var companionKeys = []string{
 	wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey, wsdashboard.CompanionStageSceneViewKey, wsdashboard.CompanionStageSceneTodKey, wsdashboard.CompanionStageSceneQualityKey, wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey,
 	wsdashboard.CompanionEyesKey, wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,
 	wsdashboard.CompanionAgentCooldownKey, wsdashboard.CompanionAgentHourlyCapKey, wsdashboard.CompanionSourcesKey,
+	wsdashboard.CompanionSoulKey, wsdashboard.CompanionSoulDirKey,
 }
 
 func TestCompanionConfigTypedValues(t *testing.T) {

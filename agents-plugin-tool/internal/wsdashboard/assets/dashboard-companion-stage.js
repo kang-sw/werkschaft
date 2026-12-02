@@ -105,7 +105,11 @@
     grip.setAttribute("role", "slider");
     grip.setAttribute("aria-orientation", "vertical");
     grip.setAttribute("aria-label", wsT("js.companion.resize"));
+    // Initial range mirrors the layout control (152..360, starting height 240);
+    // the layout pass refreshes it against the live cap.
     grip.setAttribute("aria-valuemin", "152");
+    grip.setAttribute("aria-valuemax", "360");
+    grip.setAttribute("aria-valuenow", "240");
     const gear = doc.createElement("button");
     gear.type = "button";
     gear.className = "ws-companion-gear";

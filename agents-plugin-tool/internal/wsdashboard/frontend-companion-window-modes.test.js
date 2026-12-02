@@ -177,7 +177,7 @@ function layoutContext() {
   for (const name of ["stage-signals", "stage-layout", "stage-bay"]) {
     vm.runInContext(asset(`dashboard-companion-${name}.js`), context);
   }
-  return { C, data, observers, frame() { const fn = raf; raf = null; fn?.(); } };
+  return { C, data, observers, win: context.window, frame() { const fn = raf; raf = null; fn?.(); } };
 }
 
 function grip(name) {
@@ -312,6 +312,101 @@ test("the grip drives the bay in scene-front and menu-slot only; the crown shows
   delete f.rail.dataset.companionWindowMode;
   f.observers[0].fn();
   assert.equal(f.S.node.dataset.windowMode, undefined);
+});
+
+// Direct coverage of the bay's knob helpers: gripNear (proximity reveal),
+// setKnob (--v throttle position) and labelGrip (per-mode aria-label).
+function knobFixture(mode) {
+  const ctx = layoutContext();
+  const docListeners = {}, frames = [];
+  const doc = {
+    addEventListener(type, fn) { docListeners[type] = fn; },
+    defaultView: { requestAnimationFrame: fn => { frames.push(fn); return frames.length; } }
+  };
+  const styled = (name, rect) => {
+    const el = grip(name);
+    el.style = { props: {}, setProperty(k, v) { this.props[k] = v; } };
+    el.getBoundingClientRect = () => rect;
+    el.setAttribute = (k, v) => { el.attrs[k] = v; };
+    return el;
+  };
+  const rail = { dataset: {}, style: { getPropertyValue: () => "", setProperty() {}, removeProperty() {} } };
+  if (mode) rail.dataset.companionWindowMode = mode;
+  const S = {
+    rail, doc, node: { dataset: {}, style: { getPropertyValue: () => "", setProperty() {} } }, options: {},
+    grip: styled("grip", { left: 100, right: 120, top: 100, bottom: 180, width: 20, height: 80 }),
+    crown: styled("crown", { left: 400, right: 420, top: 100, bottom: 180, width: 20, height: 80 })
+  };
+  S.grip.hidden = false; S.crown.hidden = false;
+  const bay = ctx.C.stageBay.create(S, { docked: () => true, changed() {} });
+  const move = (x, y) => { docListeners.pointermove({ clientX: x, clientY: y }); frames.shift()(); };
+  return { ...ctx, S, bay, rail, docListeners, frames, move };
+}
+
+test("gripNear reveals the throttle pod within 64px of a visible knob and hides it past that", () => {
+  const f = knobFixture("bottom");
+  f.move(100 - 64, 140);
+  assert.equal(f.S.node.dataset.throttleNear, "1", "the 64px margin is inclusive");
+  f.move(100 - 65, 140);
+  assert.equal(f.S.node.dataset.throttleNear, undefined, "just outside the margin hides it");
+  f.move(420 + 30, 100 - 30);
+  assert.equal(f.S.node.dataset.throttleNear, "1", "the crown reveals it too");
+  f.S.crown.hidden = true;
+  f.move(420 + 30, 100 - 30);
+  assert.equal(f.S.node.dataset.throttleNear, undefined, "a hidden crown never reveals the pod");
+  f.move(110, 140);
+  assert.equal(f.S.node.dataset.throttleNear, "1");
+  f.docListeners.mouseout({ relatedTarget: null });
+  f.frames.shift()();
+  assert.equal(f.S.node.dataset.throttleNear, undefined, "leaving the window clears the pointer");
+  f.S.grip.getBoundingClientRect = () => ({ left: 100, right: 100, top: 100, bottom: 180, width: 0, height: 80 });
+  f.move(100, 140);
+  assert.equal(f.S.node.dataset.throttleNear, undefined, "a zero-size rect is not a target");
+  f.S.doc.defaultView.requestAnimationFrame(() => {});
+  f.docListeners.pointermove({ clientX: 0, clientY: 0 });
+  f.docListeners.pointermove({ clientX: 1, clientY: 1 });
+  assert.equal(f.frames.length, 2, "pointer moves coalesce into one scheduled frame");
+});
+
+test("setKnob writes a clamped 0..1 --v only when it changes", () => {
+  const f = knobFixture("scene-front");
+  f.bay.layout({ height: 900 });
+  assert.equal(f.S.grip.style.props["--v"], "0.459", "320 of 184..480 on the bay track");
+  f.S.vrmHeight = 360;
+  f.bay.layout({ height: 900 });
+  assert.equal(f.S.crown.style.props["--v"], "1.000", "crown at its max");
+  f.S.vrmHeight = 100;
+  f.bay.layout({ height: 900 });
+  assert.equal(f.S.crown.style.props["--v"], "0.000", "below the minimum clamps to 0");
+  let writes = 0;
+  const original = f.S.crown.style.setProperty.bind(f.S.crown.style);
+  f.S.crown.style.setProperty = (k, v) => { writes++; original(k, v); };
+  f.bay.layout({ height: 900 });
+  assert.equal(writes, 0, "an unchanged position writes nothing");
+  f.rail.dataset.companionWindowMode = "bottom";
+  f.observers[0].fn();
+  f.S.vrmHeight = 256;
+  f.bay.layout({ height: 900 });
+  assert.equal(f.S.grip.style.props["--v"], "0.500", "bottom drives the grip from the character height");
+});
+
+test("labelGrip names the grip for the bay in scene-front and menu-slot, else for the character", () => {
+  const f = knobFixture("bottom");
+  f.win.wsT = key => "t:" + key;
+  const label = () => f.S.grip.attrs["aria-label"];
+  const switchTo = mode => { f.rail.dataset.companionWindowMode = mode; f.observers[0].fn(); };
+  switchTo("scene-front");
+  assert.equal(label(), "t:js.companion.resize_bay");
+  switchTo("menu-slot");
+  assert.equal(label(), "t:js.companion.resize_bay");
+  switchTo("menu-full");
+  assert.equal(label(), "t:js.companion.resize");
+  switchTo("scene-front");
+  delete f.rail.dataset.companionWindowMode; f.observers[0].fn();
+  assert.equal(label(), "t:js.companion.resize", "back to bottom restores the character label");
+  f.win.wsT = undefined;
+  switchTo("scene-front");
+  assert.equal(label(), "t:js.companion.resize", "without wsT the label is left alone");
 });
 
 // ---------------------------------------------------------------------------
