@@ -74,8 +74,14 @@ func validateCompanionVRMManifest(obj companionObject, id string) (companionMani
 		"id": &m.ID, "name": &m.Name, "schema": &m.Schema,
 		"model": &model, "thumbnail": &thumbnail, "vroidSourceUrl": &vroidURL,
 		"autoMatch": &auto, "expressionMap": &exprMap, "animations": &anims,
+		"stateMachine": &m.StateMachine,
 	}); err != nil {
 		return m, nil, err
+	}
+	// The script is deliberately not a validator file: a missing script is a
+	// non-fatal diagnostic, so the loader reads it separately.
+	if _, present := obj["stateMachine"]; present && !validCompanionStateMachineFile(m.StateMachine) {
+		return m, nil, fmt.Errorf("stateMachine must be a plain .js filename")
 	}
 	if m.Schema != companionPackVRMSchema {
 		return m, nil, fmt.Errorf("schema must be %s", companionPackVRMSchema)

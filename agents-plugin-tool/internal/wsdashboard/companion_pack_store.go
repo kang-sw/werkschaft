@@ -69,6 +69,9 @@ type companionPackInfo struct {
 	// ClipWarnings lists dropped actions/sentinels entries, disabled clips
 	// and ignored reserved fields of a VRM pack; the pack still loads.
 	ClipWarnings []string `json:"clipWarnings,omitempty"`
+	// StateMachine describes the pack's optional sandboxed script; nil when
+	// pack.json declares none.
+	StateMachine *companionStateMachineInfo `json:"stateMachine,omitempty"`
 }
 
 type companionPackError struct {
@@ -325,6 +328,14 @@ func loadCompanionPackWithValidator(
 		pack.size += len(data)
 		pack.assets[name] = data
 	}
+	var script *companionStateMachineInfo
+	if name := manifest.StateMachine; name != "" {
+		data, err := readWithinBudget(name, companionStateMachineCap, pack.size)
+		if script = companionLoadedStateMachine(name, data, err); script.usable() {
+			pack.size += len(data)
+			pack.assets[name] = data
+		}
+	}
 
 	auto := manifest.AutoMatch
 	if auto.Harnesses == nil {
@@ -336,7 +347,7 @@ func loadCompanionPackWithValidator(
 	pack.info = companionPackInfo{
 		ID: id, Name: manifest.Name, Schema: manifest.Schema, Renderer: companionPackRendererVRM, Source: source,
 		Rev: companionPackRevision(raw, files, pack.assets, nil), Presets: []string{}, AutoMatch: auto,
-		Persona: manifest.Persona,
+		Persona: manifest.Persona, StateMachine: script,
 	}
 	// The validator accepted the manifest, so it is a JSON object.
 	if obj, err := parseCompanionObject(raw); err == nil {
