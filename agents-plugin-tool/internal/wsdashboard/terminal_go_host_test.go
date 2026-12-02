@@ -49,7 +49,24 @@ func newTermGoHub(t *testing.T, legacyDir string, ringBytes int, transports ...*
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		go func() { defer close(done); _ = svc.Serve(ctx, ln) }()
-		t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "native PTY service joined", done) })
+		t.Cleanup(func() {
+			// Interactive shells ignore SIGTERM, so the default 5s shutdown
+			// grace + 2s SIGKILL wait exceeds WaitSignal's 5s local budget.
+			// Use a short test grace and an explicit deadline covering grace+kill.
+			deadline := wstestutil.Deadline(t, 10*time.Second)
+			stopCtx, stopCancel := context.WithDeadline(context.Background(), deadline)
+			defer stopCancel()
+			grace := int64(200)
+			_, _ = svc.Shutdown(stopCtx, core.ShutdownOptions{GraceMS: &grace})
+			cancel()
+			timer := time.NewTimer(time.Until(deadline))
+			defer timer.Stop()
+			select {
+			case <-done:
+			case <-timer.C:
+				t.Fatalf("waiting for native PTY service joined: state=%s", svc.State())
+			}
+		})
 		wstestutil.WaitSignal(t, "native PTY service ready", ready)
 		_, portText, _ := net.SplitHostPort(svc.Endpoint().Address)
 		port, _ := strconv.Atoi(portText)

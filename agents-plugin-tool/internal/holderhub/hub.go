@@ -17,10 +17,11 @@ import (
 )
 
 type Options struct {
-	Legacy *wsholder.Manager
-	Core   *core.Manager
-	PTY    *core.Manager
-	OnExit func(wsholder.Descriptor, wsholder.Exit) error
+	Legacy             *wsholder.Manager
+	Core               *core.Manager
+	PTY                *core.Manager
+	OnExit             func(wsholder.Descriptor, wsholder.Exit) error
+	InitialScanTimeout time.Duration
 }
 type Hub struct {
 	opts             Options
@@ -33,8 +34,13 @@ type Hub struct {
 	sinks            []wsholder.Sink
 	incomplete       bool
 	stopping, closed bool
+	ctx              context.Context
+	cancel           context.CancelFunc
 	done             chan struct{}
 	wg               sync.WaitGroup
+	// attachForResync is a test seam for failing resync attach without closing
+	// the shared client connection. Nil uses h.attach(..., true).
+	attachForResync func(context.Context, *entry, *core.Client, uint64) error
 }
 type generation struct {
 	record core.Record
@@ -65,11 +71,13 @@ type entry struct {
 	overflowClient *core.Client
 	overflowEpoch  uint64
 	resyncPending  bool
-	// replayEpoch/replayPending fence Replay against deliver: each requested
-	// replay of that attachment may rewind the delivered cursor once, at the
-	// first record at or before it, so already-queued pre-replay records
-	// cannot make deliver discard the replayed ones.
-	replayEpoch    uint64
+	// needsReattach marks an attachment that must be re-established on the next
+	// census (for example after a failed resync or connection drop). Status
+	// refreshes must never clear it.
+	needsReattach bool
+	// replayPending counts Core Replay requests awaiting their rewind record in
+	// deliverOne. Paired with the epoch-independent replay barrier, replays
+	// requested while overflowed survive resync onto a newer attachment epoch.
 	replayPending  int
 	spawnAttempted bool
 	generation     *generation
@@ -88,7 +96,8 @@ type entry struct {
 }
 
 func New(o Options) *Hub {
-	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
@@ -102,6 +111,16 @@ func mappedKind(kind, raw string) string {
 }
 func callContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
+	if budget <= 0 {
+		budget = 30 * time.Second
+	}
+	base := h.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(base, budget)
 }
 func (h *Hub) AddSink(s wsholder.Sink) {
 	h.mu.Lock()
@@ -122,7 +141,11 @@ func (h *Hub) Run() {
 	if closed {
 		return
 	}
-	h.scanCore()
+	budget := h.opts.InitialScanTimeout
+	if budget <= 0 {
+		budget = 10 * time.Second
+	}
+	h.scanCoreWithBudget(budget)
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -142,6 +165,9 @@ func (h *Hub) Close() {
 	}
 	h.closed = true
 	close(h.done)
+	if h.cancel != nil {
+		h.cancel()
+	}
 	var clients []*core.Client
 	for _, g := range h.generations {
 		if g.client != nil {
@@ -195,23 +221,39 @@ func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind str
 }
 func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	g := h.generations[r.ID]
 	if g == nil {
 		g = &generation{record: r}
 		h.generations[r.ID] = g
 	}
 	if h.closed {
+		h.mu.Unlock()
 		c.Close()
 		return g
 	}
 	if g.client == c {
+		h.mu.Unlock()
+		return g
+	}
+	h.mu.Unlock()
+	// Install the non-blocking per-child dispatcher outside h.mu (maintaining
+	// strict client.eventMu -> h.mu lock order) before exposing g.client.
+	c.SetEventHandler(func(ev core.Event) { h.dispatchEvent(g, c, ev) })
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		c.Close()
+		return g
+	}
+	if g.client == c {
+		h.mu.Unlock()
 		return g
 	}
 	old := g.client
 	g.client = c
 	g.err = nil
 	h.wg.Add(1)
+	h.mu.Unlock()
 	go h.demux(g, c)
 	if old != nil {
 		go old.Close()
@@ -445,6 +487,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e.updateStatusLocked(st)
 	e.attachedClient = c
 	e.attachedNext = st.NextSeq
+	e.needsReattach = false
 	h.mu.Unlock()
 	if len(rest) > 0 {
 		if err := h.Input(id, rest, spec.InputEOF); err != nil {

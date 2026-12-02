@@ -58,17 +58,26 @@ func (p *ptyProcess) Resize(rows, cols int) error {
 // for queue, overflow and exit-ordering tests.
 func installPTY(t *testing.T, h *Hub, cache string, digit string, starter core.Starter, observers ...core.Observer) (*core.Service, *generation, *core.Manager) {
 	t.Helper()
-	ready, ended := make(chan struct{}), make(chan struct{})
-	var recordPath string
 	var observe core.Observer
 	if len(observers) > 0 {
 		observe = observers[0]
 	}
+	return installPTYWithOptions(t, h, cache, digit, starter, observe)
+}
+
+func installPTYWithOptions(t *testing.T, h *Hub, cache string, digit string, starter core.Starter, observe core.Observer, configure ...func(*core.Options)) (*core.Service, *generation, *core.Manager) {
+	t.Helper()
+	ready, ended := make(chan struct{}), make(chan struct{})
+	var recordPath string
 	endpoint := core.Endpoint{ID: strings.Repeat(digit, 32), Kind: "pty", ProtocolVersion: 1, BinaryHash: strings.Repeat(digit, 64), Token: strings.Repeat("a", 64)}
-	svc, err := core.NewService(core.Options{Endpoint: endpoint, Starter: starter, Hooks: core.Hooks{
+	options := core.Options{Endpoint: endpoint, Starter: starter, Hooks: core.Hooks{
 		Ready:   func(context.Context, core.Endpoint) error { close(ready); return nil },
 		Cleanup: func(context.Context, core.Endpoint) error { return os.Remove(recordPath) },
-	}})
+	}}
+	for _, change := range configure {
+		change(&options)
+	}
+	svc, err := core.NewService(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +125,7 @@ func installPTY(t *testing.T, h *Hub, cache string, digit string, starter core.S
 	return svc, g, manager
 }
 
-func ptyHub(t *testing.T) (*Hub, *generation, chan *ptyProcess, chan core.SpawnSpec, *atomic.Int32) {
+func ptyHub(t *testing.T, configure ...func(*core.Options)) (*Hub, *generation, chan *ptyProcess, chan core.SpawnSpec, *atomic.Int32) {
 	t.Helper()
 	exits := &atomic.Int32{}
 	h, _, _, _, _, _ := fixture(t, func(wsholder.Descriptor, wsholder.Exit) error { exits.Add(1); return nil })
@@ -124,7 +133,7 @@ func ptyHub(t *testing.T) (*Hub, *generation, chan *ptyProcess, chan core.SpawnS
 	specs := make(chan core.SpawnSpec, 32)
 	var mu sync.Mutex
 	var all []*ptyProcess
-	_, g, _ := installPTY(t, h, t.TempDir(), "4", core.StartFunc(func(_ context.Context, spec core.SpawnSpec) (core.Process, error) {
+	_, g, _ := installPTYWithOptions(t, h, t.TempDir(), "4", core.StartFunc(func(_ context.Context, spec core.SpawnSpec) (core.Process, error) {
 		p := &ptyProcess{process: newProcess()}
 		mu.Lock()
 		all = append(all, p)
@@ -132,7 +141,7 @@ func ptyHub(t *testing.T) (*Hub, *generation, chan *ptyProcess, chan core.SpawnS
 		processes <- p
 		specs <- spec
 		return p, nil
-	}))
+	}), nil, configure...)
 	t.Cleanup(func() {
 		mu.Lock()
 		for _, p := range all {

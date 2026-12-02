@@ -45,16 +45,23 @@ func (s *recordGate) snapshot() []wsholder.Event {
 	defer s.mu.Unlock()
 	return append([]wsholder.Event(nil), s.events...)
 }
-func writeRecord(t *testing.T, h *Hub, id string, p *ptyProcess, text string) {
+func writeRecord(t *testing.T, h *Hub, id string, p *ptyProcess, text string) uint64 {
 	t.Helper()
+	before, err := h.Status(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeq := before.NextSeq
 	if _, err := p.write.Write([]byte(text)); err != nil {
 		t.Fatal(err)
 	}
-	// Status is published only once this output has entered the service ring.
-	wstestutil.Wait(t, "service output published", func() (bool, string) {
+	// Status is published only once this specific output record has entered the
+	// service ring.
+	wstestutil.Wait(t, fmt.Sprintf("service output seq %d published", wantSeq), func() (bool, string) {
 		st, err := h.Status(id)
-		return err == nil && st.NextSeq > 0, fmt.Sprintf("%+v %v", st, err)
+		return err == nil && st.NextSeq > wantSeq, fmt.Sprintf("want NextSeq>%d got %+v %v", wantSeq, st, err)
 	})
+	return wantSeq
 }
 
 func TestPTYReplayFromQueuedLiveWaitsForSink(t *testing.T) {
@@ -290,23 +297,47 @@ func TestPTYReplayEmptyExitAndCloseUnblock(t *testing.T) {
 
 func TestPTYReplayGapAndExitReturnBarrier(t *testing.T) {
 	// The service ring can evict early records, but the replay gap and retained
-	// exit must both pass the sinks before ReplayFrom returns.
-	h, g, processes, specs, _ := ptyHub(t)
+	// exit must both pass the sinks before ReplayFrom returns. Configure a small
+	// aggregate output limit on the test service so real ring eviction happens
+	// deterministically well within the local non-CI test budget.
+	h, g, processes, specs, _ := ptyHub(t, func(o *core.Options) {
+		o.Limits.OutputBytes = 128 << 10
+	})
 	id := launchPTY(t, h, "terminal")
-	// A 32 MiB ring is the hub's terminal policy. Bounded 64 KiB writes push
-	// through that real policy rather than modifying service internals.
 	spawnPTY(t, h, id)
 	p := <-processes
 	<-specs
-	data := strings.Repeat("x", 64<<10)
-	for i := 0; i < 520; i++ {
-		if _, err := p.write.Write([]byte(data)); err != nil {
-			t.Fatal(err)
-		}
+	data := strings.Repeat("x", 16<<10)
+	for i := 0; i < 16; i++ {
+		writeRecord(t, h, id, p, data)
 	}
+	wstestutil.Wait(t, "ring evicted early records", func() (bool, string) {
+		st, err := h.Status(id)
+		return err == nil && st.FirstSeq > 1, fmt.Sprintf("FirstSeq=%d NextSeq=%d err=%v", st.FirstSeq, st.NextSeq, err)
+	})
 	p.finish()
 	e := entryOf(h, id)
-	wstestutil.WaitSignal(t, "ring fixture exit delivered", e.exitDelivered)
+	wstestutil.Wait(t, "ring fixture exit delivered", func() (bool, string) {
+		select {
+		case <-e.exitDelivered:
+			return true, ""
+		default:
+		}
+		h.mu.Lock()
+		seq := e.seq
+		queued := len(e.queue)
+		resync := e.resyncPending
+		needsReattach := e.needsReattach
+		exitSeen := e.exitSeen
+		client := g.client
+		h.mu.Unlock()
+		var clientErr error
+		if client != nil {
+			clientErr = client.Err()
+		}
+		return false, fmt.Sprintf("seq=%d queued=%d resync=%v needsReattach=%v exitSeen=%v clientErr=%v",
+			seq, queued, resync, needsReattach, exitSeen, clientErr)
+	})
 	s := &sink{}
 	h.AddSink(s)
 	if err := h.ReplayFrom(id, 1); err != nil {

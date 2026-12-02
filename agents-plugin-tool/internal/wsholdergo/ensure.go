@@ -103,16 +103,16 @@ func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		c, waitOwner, err := ensureLocked(ctx, dir, o)
+		c, waitOwner, waitErr := ensureLocked(ctx, dir, o)
 		start.Close()
 		if !waitOwner {
-			return c, err
+			return c, waitErr
 		}
 		// Retirement needs startup too. Release it BEFORE waiting for the
 		// owner, then reacquire and reread once; never wait with both held.
 		owner, err := acquireLock(ctx, filepath.Join(dir, gen+".owner.lock"), true, o.Observe)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(waitErr, err)
 		}
 		owner.Close()
 	}
@@ -158,9 +158,12 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 			return nil, false, attachErr
 		}
 		if attachErr != nil && !errors.Is(attachErr, os.ErrNotExist) {
-			// A live listener can transiently refuse connections. Retry only
-			// sockets against the retained record, without rereading files or
-			// waiting for a healthy owner to release its lifetime lock.
+			// A live listener can transiently refuse connections. Retry sockets
+			// against the retained record first; if a busy owner still refuses
+			// after bounded retries (for example in an abnormal-exit or
+			// listener-closed retirement window while Cleanup waits for
+			// start.lock), release startup and wait for owner exit while
+			// preserving the dial error if startup times out.
 			c, err := retryBusyOwnerAttach(ctx, wallClock{}, attachErr, func() (*Client, error) { return Attach(ctx, r) })
 			if err == nil {
 				err = checkAccepting(ctx, c)
@@ -168,8 +171,12 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 					c.Close()
 					return nil, emptyDraining(err), err
 				}
+				return c, false, nil
 			}
-			return c, false, err
+			if ctx.Err() == nil && retryOwnerAttach(err) {
+				return nil, true, err
+			}
+			return nil, false, err
 		}
 		return nil, true, nil
 	}

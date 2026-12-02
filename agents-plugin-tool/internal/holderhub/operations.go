@@ -160,22 +160,59 @@ func (h *Hub) replayCore(id string, from uint64) error {
 		_, _, err := c.Replay(from)
 		return legacyError(c, err)
 	}
-	e, c, epoch, err := h.target(id)
+	e, c, _, err := h.target(id)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	// Replay is explicitly requested for a newly installed sink. Offset-aware
-	// consumers deduplicate their own output; allow this delivery from the start.
-	// Records queued before the replay keep their order and advance the cursor;
-	// the replay's first record (at or before it) then rewinds it once
-	// (deliverOne), so no replayed record is discarded. A failed request keeps
-	// its allowance: the holder may still have replayed, and an unused
-	// allowance can only repeat records, never drop one.
+	// Serialize with attach/resync on transportMu and record an
+	// epoch-independent replay barrier:
+	// - When the child is overflowed (or awaiting resync), frames on the old
+	//   epoch would be dropped by enqueueLocked, so arming e.replay lets resync
+	//   reattach from the requested sequence on a fresh epoch and rewind e.seq.
+	// - When needsReattach is set (e.g. after a failed resync), reattach
+	//   immediately from the requested sequence.
+	// - Otherwise keep the existing attachment and call Replay on it; queued
+	//   pre-replay records keep their order and the first replayed record
+	//   at or before e.seq rewinds the cursor once in deliverOne.
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
 	h.mu.Lock()
-	if e.replayEpoch != epoch {
-		e.replayEpoch, e.replayPending = epoch, 0
+	if e.generation.client != c || c.Err() != nil {
+		h.mu.Unlock()
+		return wsholder.ErrDetached
+	}
+	epoch := e.status.AttachmentEpoch
+	if e.replay == nil || !e.replay.reset {
+		e.replay = &replayBarrier{epoch: epoch, from: from, reset: true}
+	} else if from < e.replay.from {
+		e.replay.from = from
+	}
+	needsReattach := e.needsReattach
+	overflowed := (e.overflowClient == c && epoch <= e.overflowEpoch) || e.resyncPending
+	if overflowed && !needsReattach {
+		e.replay.epoch = 0
+		h.mu.Unlock()
+		return nil
+	}
+	if needsReattach {
+		replayFrom := e.replay.from
+		h.mu.Unlock()
+		f, err := c.Attach(ctx, e.raw, replayFrom)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		e.updateStatusLocked(f.Status)
+		e.attachedClient = c
+		e.attachedNext = f.NextSeq
+		e.needsReattach = false
+		if e.replay != nil {
+			e.replay.epoch = f.AttachmentEpoch
+		}
+		h.mu.Unlock()
+		return nil
 	}
 	e.replayPending++
 	h.mu.Unlock()
@@ -189,7 +226,7 @@ func (h *Hub) AuditAttach(id string) (wsholder.Event, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := h.entries[id]
-	if e == nil || e.status.Audit == 0 || e.status.AttachmentEpoch == 0 {
+	if e == nil || e.status.Audit == 0 || e.status.AttachmentEpoch == 0 || e.needsReattach {
 		return wsholder.Event{}, false
 	}
 	return wsholder.Event{Event: wsholder.EventAuditAttached, Next: e.status.NextSeq, Conn: e.status.AttachmentEpoch}, true
@@ -272,7 +309,7 @@ func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
 	if st.State == "exited" {
 		pid = 0
 	}
-	attached := e.generation.client != nil && e.generation.client.Err() == nil && st.AttachmentEpoch != 0
+	attached := e.generation.client != nil && e.generation.client.Err() == nil && st.AttachmentEpoch != 0 && !e.needsReattach
 	return wsholder.Info{ID: id, PID: pid, Attached: attached, Protocol: 1, StartedAt: started.UnixMilli(), RestartSafe: e.generation.record.IsRestartSafe(), Session: st.Session, Child: &child}
 }
 func (h *Hub) Snapshot() wsholder.Listing { return h.list(false) }
@@ -478,6 +515,7 @@ func (h *Hub) replayPTY(id string, from uint64) error {
 	h.mu.Lock()
 	e.updateStatusLocked(f.Status)
 	e.attachedClient, e.attachedNext = c, f.NextSeq
+	e.needsReattach = false
 	e.replay = r
 	h.mu.Unlock()
 	e.transportMu.Unlock()

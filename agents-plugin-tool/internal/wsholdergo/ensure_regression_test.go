@@ -150,7 +150,8 @@ func TestManagerEmptyDrainingRelaunches(t *testing.T) {
 }
 
 // A missing record can mean retirement. A retained record with a refused
-// listener gets bounded socket retries and preserves the dial error.
+// listener gets bounded socket retries and then yields to owner-lock waiting
+// while preserving the dial error (snazzy-safely-chapter).
 func TestEnsureBusyOwnerRetriesRetiringEndpoint(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing-record=%t", missing), func(t *testing.T) {
@@ -183,11 +184,131 @@ func TestEnsureBusyOwnerRetriesRetiringEndpoint(t *testing.T) {
 			if c != nil {
 				c.Close()
 			}
-			if c != nil || (missing && (!wait || err != nil)) || (!missing && (wait || !connectionRefused(err))) {
+			if c != nil || (missing && (!wait || err != nil)) || (!missing && (!wait || !connectionRefused(err))) {
 				t.Fatalf("retirement outcome: client=%v wait=%t err=%v", c != nil, wait, err)
 			}
 		})
 	}
+}
+
+// Regression for snazzy-safely-chapter: in a listener-closed / abnormal-exit
+// window where the retiring owner holds owner.lock and needs start.lock to
+// finish Cleanup before exiting, EnsureHolder must release start.lock, wait on
+// owner.lock, and launch the replacement rather than surfacing ECONNREFUSED.
+func TestEnsureBusyOwnerWaitsForRetiringOwnerAndRelaunches(t *testing.T) {
+	identity := holderBinary(t)
+	t.Run("recovers-after-owner-release", func(t *testing.T) {
+		root := t.TempDir()
+		t.Cleanup(func() { cleanupCore(t, root) })
+		dir, err := initializeDir(filepath.Join(root, "holders-go"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ownerPath := filepath.Join(dir, identity.Generation()+".owner.lock")
+		owner, err := acquireLock(testContext(t), ownerPath, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record Record
+		e := endpoint()
+		e.BinaryHash = identity.Hash
+		s := testService(t, Options{Endpoint: e, Hooks: Hooks{
+			Ready: publishTestCore(t, dir, &record),
+		}})
+		client := testClient(t, s)
+		s.mu.Lock()
+		ln := s.listener
+		s.mu.Unlock()
+		ln.Close()
+		client.Close()
+		wstestutil.WaitSignal(t, "retiring service closed", s.Done())
+
+		done := make(chan struct{})
+		var next *Client
+		var ensureErr error
+		go func() {
+			defer close(done)
+			next, ensureErr = EnsureHolder(integrationContext(t), EnsureOptions{CacheDir: root, Executable: identity})
+		}()
+		t.Cleanup(func() {
+			owner.Close()
+			wstestutil.WaitSignal(t, "EnsureHolder joined", done)
+			if next != nil {
+				next.Close()
+			}
+		})
+		// Wait until EnsureHolder finishes its bounded socket retries, releases
+		// start.lock, and registers as a waiter on owner.lock.
+		wstestutil.Wait(t, "EnsureHolder waiting on owner.lock", func() (bool, string) {
+			select {
+			case <-done:
+				return true, fmt.Sprintf("returned early: err=%v", ensureErr)
+			default:
+			}
+			localLocks.Lock()
+			defer localLocks.Unlock()
+			entry := localLocks.entries[ownerPath]
+			return entry != nil && entry.refs == 2, "owner waiter not registered"
+		})
+		select {
+		case <-done:
+			t.Fatalf("EnsureHolder failed instead of waiting on owner.lock: %v", ensureErr)
+		default:
+		}
+		// Simulate the retiring owner completing Cleanup (which needs start.lock)
+		// and releasing owner.lock.
+		start, err := acquireLock(testContext(t), filepath.Join(dir, identity.Generation()+".start.lock"), false, nil)
+		if err != nil {
+			t.Fatalf("EnsureHolder held start.lock while waiting on owner.lock: %v", err)
+		}
+		if err := guardedUnlink(dir, record, nil); err != nil {
+			start.Close()
+			t.Fatal(err)
+		}
+		start.Close()
+		owner.Close()
+
+		wstestutil.WaitSignal(t, "EnsureHolder relaunched replacement", done)
+		if ensureErr != nil || next == nil || next.Endpoint().ID == record.ID {
+			t.Fatalf("replacement failed: client=%v err=%v", next != nil, ensureErr)
+		}
+	})
+
+	t.Run("timeout-preserves-dial-error", func(t *testing.T) {
+		root := t.TempDir()
+		dir, err := initializeDir(filepath.Join(root, "holders-go"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner, err := acquireLock(testContext(t), filepath.Join(dir, identity.Generation()+".owner.lock"), false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Close()
+		var record Record
+		e := endpoint()
+		e.BinaryHash = identity.Hash
+		s := testService(t, Options{Endpoint: e, Hooks: Hooks{Ready: publishTestCore(t, dir, &record)}})
+		client := testClient(t, s)
+		s.mu.Lock()
+		ln := s.listener
+		s.mu.Unlock()
+		ln.Close()
+		client.Close()
+		wstestutil.WaitSignal(t, "retiring service closed", s.Done())
+
+		c, err := EnsureHolder(testContext(t), EnsureOptions{
+			CacheDir:       root,
+			Executable:     identity,
+			StartupTimeout: 500 * time.Millisecond,
+		})
+		if c != nil {
+			c.Close()
+		}
+		if !connectionRefused(err) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("timeout lost dial error or deadline: %v", err)
+		}
+	})
 }
 
 func TestOwnerAttachRetryClassification(t *testing.T) {

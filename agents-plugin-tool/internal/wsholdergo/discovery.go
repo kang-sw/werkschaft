@@ -139,12 +139,12 @@ func (r Record) Endpoint() (Endpoint, error) {
 	}
 	return Endpoint{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(r.Port)), ID: r.ID, Kind: r.Kind, ProtocolVersion: r.ProtocolVersion, BinaryHash: r.BinaryHash, Token: r.Token}, nil
 }
-func Attach(ctx context.Context, r Record) (*Client, error) {
+func Attach(ctx context.Context, r Record, opts ...ClientOptions) (*Client, error) {
 	e, err := r.Endpoint()
 	if err != nil {
 		return nil, err
 	}
-	return Dial(ctx, e)
+	return Dial(ctx, e, opts...)
 }
 
 type DiscoveryOptions struct {

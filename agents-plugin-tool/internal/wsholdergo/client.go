@@ -13,12 +13,18 @@ type ClientOptions struct {
 	// DialContext is the transport seam; nil uses net.Dialer. Identity and
 	// authentication checks still run on an injected connection.
 	DialContext func(context.Context, string, string) (net.Conn, error)
+	// OnEvent, when non-nil, handles each decoded server event synchronously on
+	// the reply/event reader instead of buffering it in the 32-frame Events
+	// channel. The callback must be non-blocking and must not invoke Client
+	// RPCs, Close, or acquire locks held across RPCs.
+	OnEvent func(Event)
 }
 
-// Client is the frozen v1 adapter. Calls may run concurrently. Events never
-// invoke a callback on the reply reader. Consume Events promptly; overflowing
-// its bounded 32-frame queue closes the connection and requires explicit replay
-// from the last delivered sequence. No mutation is automatically retried.
+// Client is the frozen v1 adapter. Calls may run concurrently. Without OnEvent
+// (or SetEventHandler), events never invoke a callback on the reply reader and
+// overflowing the bounded 32-frame Events queue closes the connection and
+// requires explicit replay from the last delivered sequence. No mutation is
+// automatically retried.
 type Client struct {
 	features   []string
 	endpoint   Endpoint
@@ -30,6 +36,8 @@ type Client struct {
 	write      chan struct{}
 	slots      chan struct{}
 	events     chan Event
+	eventMu    sync.Mutex
+	onEvent    func(Event)
 	done       chan struct{}
 	readerDone chan struct{}
 	once       sync.Once
@@ -98,7 +106,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		return nil, ctx.Err()
 	}
 	conn.SetDeadline(time.Time{})
-	c := &Client{features: h.Features, endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), done: make(chan struct{}), readerDone: make(chan struct{})}
+	c := &Client{features: h.Features, endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), onEvent: o.OnEvent, done: make(chan struct{}), readerDone: make(chan struct{})}
 	ok = true
 	go c.read(r)
 	return c, nil
@@ -107,6 +115,31 @@ func (c *Client) Endpoint() Endpoint    { return c.endpoint }
 func (c *Client) Events() <-chan Event  { return c.events }
 func (c *Client) Done() <-chan struct{} { return c.done }
 func (c *Client) Err() error            { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
+
+// SetEventHandler installs (or clears, when nil) a synchronous event dispatcher
+// on the reply/event reader, bypassing the 32-frame Events buffer. Any events
+// already buffered in Events are delivered to fn in FIFO order before returning.
+// fn must be non-blocking and must not invoke Client RPCs, Close, or acquire
+// locks held across RPCs.
+func (c *Client) SetEventHandler(fn func(Event)) {
+	c.eventMu.Lock()
+	defer c.eventMu.Unlock()
+	c.onEvent = fn
+	if fn == nil {
+		return
+	}
+	for {
+		select {
+		case ev, ok := <-c.events:
+			if !ok {
+				return
+			}
+			fn(ev)
+		default:
+			return
+		}
+	}
+}
 func (c *Client) fail(err error) {
 	c.once.Do(func() { c.mu.Lock(); c.err = err; close(c.done); c.mu.Unlock(); c.conn.Close() })
 }
@@ -155,9 +188,17 @@ func (c *Client) read(r *bufio.Reader) {
 			c.fail(refusal("malformed", "invalid event"))
 			return
 		}
+		c.eventMu.Lock()
+		if fn := c.onEvent; fn != nil {
+			fn(event)
+			c.eventMu.Unlock()
+			continue
+		}
 		select {
 		case c.events <- event:
+			c.eventMu.Unlock()
 		default:
+			c.eventMu.Unlock()
 			c.fail(uncertain("slow_consumer", "event queue full; reconnect and replay", event.ChildID))
 			return
 		}
