@@ -1,5 +1,5 @@
 // Run by TestBoardRevealBrowser: a framed whiteboard page the shell loads
-// hidden (display:none, so #bcol lays out at 0px), then shows with
+// hidden (visibility:hidden), then shows with
 // shown:true, must fill the middle of #bcol with topic cards without any user
 // scroll, also when a board swap was held while it was hidden.
 const assert = require('node:assert/strict');
@@ -93,12 +93,48 @@ async function until(fn, label, ms = 8000) {
     // 3. Cached frame returning with stale scroll: scroll, hide, show again.
     // The reader scrolls once before leaving (real wheel input); the hide/show
     // round trip itself then needs no input.
-    // Use the scrollport gutter: a topic iframe handles wheel input in its own document.
-    const box = await f.locator('#bcol').boundingBox();
-    await tab.mouse.move(box.x + 1, box.y + box.height / 2);
+    const target = await f.evaluate(() => {
+      const col = document.getElementById('bcol'), r = col.getBoundingClientRect();
+      for (const dx of [0.5, 0.25, 0.75, 0.02, 0.98]) for (const dy of [0.5, 0.3, 0.7, 0.1, 0.9]) {
+        const x = r.left + r.width * dx, y = r.top + r.height * dy, hit = document.elementFromPoint(x, y);
+        if (!hit || !col.contains(hit) || hit.closest('iframe')) continue;
+        let inner = false;
+        for (let n = hit; n && n !== col; n = n.parentElement) {
+          if (/auto|scroll/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight + 1) inner = true;
+        }
+        if (!inner) return { x, y, hit: hit.tagName + '.' + hit.className, top: col.scrollTop };
+      }
+      return null;
+    });
+    assert.ok(target, 'a hit-tested outer-board wheel target exists');
+    const host = await tab.locator('#f').boundingBox();
+    await tab.mouse.move(host.x + target.x, host.y + target.y);
     await tab.mouse.wheel(0, 1500);
-    await f.waitForFunction(() => window.userScroll > 0 && document.getElementById('bcol').scrollTop > 0);
+    try {
+      await f.waitForFunction(() => window.userScroll > 0 && document.getElementById('bcol').scrollTop > 0);
+    } catch (error) {
+      console.error('wheel diagnostics', target, await f.evaluate(() => ({ top: document.getElementById('bcol').scrollTop, input: window.userScroll, phase: window.WsBoardViewport.phase(), owner: window.WsBoardScroll.state() })));
+      throw error;
+    }
     await frames(f);
+    if (process.env.WS_VIEWPORT_DIAGNOSTIC) console.log('DIAGNOSTIC Reveal geometry', await f.evaluate(() => {
+      const col = document.getElementById('bcol'), r = col.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = document.elementFromPoint(x, y), a = window.WsBoardAnchor;
+      return { center: [x, y], hit: hit && [hit.tagName, hit.id, hit.className], top: col.scrollTop, runway: document.getElementById('r-board').style.minHeight,
+        key: a.key(), window: a.windowInfo(), reading: window.WsBoardScroll.hasReading(), owner: window.WsBoardScroll.state(),
+        cards: a.cards().map((n, i) => { const b = n.getBoundingClientRect(); return { i, key: n.getAttribute('data-topic'), top: b.top, bottom: b.bottom, h: b.height, model: n.style.top, off: n.getAttribute('data-wb-offwindow') }; }).filter(n => n.off !== 'hidden') };
+    }));
+    if (!(await middle()).card) {
+      const gap = await f.evaluate(() => {
+        const col = document.getElementById('bcol'), box = col.getBoundingClientRect(), y = box.top + box.height / 2;
+        const cards = window.WsBoardAnchor.cards().map((n, i) => ({ i, r: n.getBoundingClientRect(), off: n.getAttribute('data-wb-offwindow') })).filter(n => !n.off);
+        const before = cards.filter(n => n.r.bottom <= y).pop(), after = cards.find(n => n.r.top > y);
+        return before && after ? { adjacent: after.i === before.i + 1, h: after.r.top - before.r.bottom, wheel: after.r.top + Math.min(64, after.r.height / 2) - y } : null;
+      });
+      assert.ok(gap && gap.adjacent && gap.h <= 16.5 && gap.wheel > 0 && gap.wheel <= 81, 'the center may only miss in the normal adjacent card gap: ' + JSON.stringify(gap));
+      await tab.mouse.wheel(0, gap.wheel);
+      await frames(f);
+    }
     assert.ok((await middle()).card, 'middle viewport cards after the reader scrolled: ' + JSON.stringify(await middle()));
     const reading = await middle(), scrolled = reading.userScroll;
     const readingOffset = () => f.evaluate(key => {

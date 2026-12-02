@@ -5,6 +5,7 @@
     if (!col || !board || !list.length || freeWinEnd < freeWinStart) return;
     // Initial RO delivery repeats the boot's measured window. Compare the
     // delivered sizes first, so an unchanged delivery cannot force layout.
+    var bootDuplicate = BoardViewport.consumeBootResize(entries);
     var changed = entries.some(function (e) {
       var n = e && e.target, idx = n && anchorCache && anchorCache.indexByNode.get(n);
       if (!n || !anchorCache || idx === undefined || idx < freeWinStart || idx > freeWinEnd || n.hasAttribute("data-wb-offwindow") || n.hasAttribute("data-max")) return false;
@@ -15,7 +16,7 @@
       if (h > 0 && delta < FREE_RESIZE_EPS && key !== null && !freeHeightCache.has(key)) freeHeightCache.set(key, h);
       return h > 0 && delta >= FREE_RESIZE_EPS;
     });
-    if (!changed) return;
+    if (!changed && bootDuplicate) return;
     var controlledResize = typeof BoardScroll !== "undefined" && BoardScroll.hasReading();
     if (controlledResize) { BoardScroll.beforeResize(); BoardScroll.applyGeometryDelta("card-resize"); }
     var viewTopY = col.scrollTop + anchorSized.padTop + anchorRailInset(col);

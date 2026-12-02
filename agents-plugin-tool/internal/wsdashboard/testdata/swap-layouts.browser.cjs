@@ -79,6 +79,19 @@ function forced(events, from, to) {
     const tab = await context.newPage();
     const errors = [];
     tab.on('pageerror', e => errors.push(e.message));
+    if (process.env.WS_VIEWPORT_DIAGNOSTIC) {
+      tab.on('console', m => { if (m.text().startsWith('DIAGNOSTIC frame')) console.log(m.text()); });
+      await context.addInitScript(() => {
+        if (location.href !== 'about:srcdoc') return;
+        const rect = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () {
+          const r = rect.call(this);
+          if (this === document.body) console.log('DIAGNOSTIC frame size ' + JSON.stringify({ t: performance.now(), h: r.height, stack: new Error().stack }));
+          return r;
+        };
+        addEventListener('message', e => { if (e.data && ['size', 'pause', 'theme'].includes(e.data.wbDoc)) console.log('DIAGNOSTIC frame message ' + JSON.stringify({ t: performance.now(), data: e.data })); });
+      });
+    }
     await tab.route('**/__host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>host</title><body></body>' }));
     // The next session's older history page is its own read, not the swap's:
     // answered after the window (between swaps), its merge and pin never

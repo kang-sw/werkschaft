@@ -338,7 +338,7 @@ function swapWorld() {
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const reply = (i, rid) => requests[i].resolve({ ok: true, json: async () => ({ v: 1, kind: 'live', boot: { rid } }) });
   const swap = rid => c.swapSession({ rid, path: '/s/' + rid, hash: '' });
-  return { c, requests, messages, fallbacks, events, settle, reply, swap };
+  return Object.assign(w, { c, requests, messages, fallbacks, events, settle, reply, swap });
 }
 
 test('superseded responses never apply or unlock the current swap; loading and companion reset precede fetch', async () => {
@@ -530,4 +530,35 @@ test('initial module failure releases boot flags and flushes pending work on its
   let flushed = 0; c.lpReads = []; c.wsLayoutFlush = () => flushed++;
   frames.shift()();
   assert.equal(c.swapBoot, false); assert.equal(c.wsDashboardBooting, false); assert.equal(flushed, 1);
+});
+
+
+test('only the current successful swap queues fresh header and title before its single layout flush', async () => {
+  const w = swapWorld(), c = w.c, sent = [];
+  Object.assign(c, {
+    SWAP_ROOT: [], bindSession(boot) { c.rid = boot.rid; },
+    bootSession() { w.write('boot'); c.wsReadPhase(() => { w.read('board'); c.wsWritePhase(() => w.write('board-apply')); }); },
+    sessionBootHooks: [() => w.write('hook')], sessionRun: list => list.forEach(f => f()),
+    wbHistory: { sweep() { w.write('history-sweep'); } }, connect() { w.log.push('connect'); },
+  });
+  for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
+  function resync() {
+    assert.ok(w.log.includes('w:history-sweep'));
+    sent.push(c.doc.title);
+    c.wsReadPhase(() => { w.read('fresh-header'); c.wsWritePhase(() => w.write('header-post')); });
+  }
+  const request = rid => c.swapSession({ rid, path: '/s/' + rid }, resync);
+  request('stale'); await w.settle();
+  request('fresh'); await w.settle();
+  w.reply(0, 'stale'); await w.settle();
+  assert.deepEqual(sent, [], 'superseded response never resyncs');
+  w.requests[1].resolve({ ok: true, json: async () => ({ v: 1, kind: 'live', boot: { rid: 'fresh', title: 'Fresh session' } }) });
+  await w.settle(); w.scheduler.tick();
+  assert.deepEqual(sent, ['Fresh session']);
+  assert.equal(w.flushes, 1, w.log.join(String.fromCharCode(10)));
+  assert.ok(w.log.indexOf('r:fresh-header') < w.log.indexOf('w:board-apply'));
+  assert.ok(w.log.indexOf('w:header-post') < w.log.indexOf('connect'));
+  request('cancelled'); await w.settle(); c.swapSession({ rid: '' });
+  w.reply(2, 'cancelled'); await w.settle();
+  assert.deepEqual(sent, ['Fresh session'], 'cancelled response never resyncs');
 });

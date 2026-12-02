@@ -446,6 +446,7 @@
   // read phase left, its heights the cached ones (freeLaidHeight).
   var anchorPhaseQueued = false, anchorPhased = false;
   function anchorSettle(before) {
+    if (BoardViewport.restorePending()) return;
     if (typeof BoardScroll !== "undefined" && BoardScroll.layout()) return;
     if (typeof swapBoot !== "undefined" && swapBoot && typeof wsWritePhase === "function") {
       BoardViewport.settle();
@@ -482,7 +483,7 @@
     if (!next && before && anchorLast) next = anchorFallback(before, anchorLast);
     // Restoring a saved jump may pin it. A missing card's automatic fallback
     // leaves the former target's pin released.
-    anchorSelect(next || list[0], { keep: true, still: (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) || anchorKey === null && !next, pin: key !== null && !!next, fullVirtual: true, jumpOffset: next && typeof boardOffsetTake === "function" ? boardOffsetTake(key) : null });
+    anchorSelect(next || list[0], { keep: true, still: (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) || anchorKey === null && !next, pin: key !== null && !!next, fullVirtual: true, jumpOffset: next ? BoardViewport.restoreOffset(key) : null });
   }
   // jump resolves a board topic or card to its containing card, then lets the
   // caller scroll inside it.

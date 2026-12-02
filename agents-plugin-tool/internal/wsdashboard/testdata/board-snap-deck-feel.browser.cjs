@@ -27,6 +27,7 @@ const galleryJs = readAssetSource('wsdashboard', 'gallery.js');
 const cardsJs = readAssetSource('wsdashboard', 'cards.js');
 const overviewJs = readAssetSource('wsdashboard', 'overview.js');
 const anchorJs = [
+  'dashboard-layout-phase.js',
   'dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
@@ -114,6 +115,18 @@ function buildScripts() {
       function postTheme() {}
       function convoFrameHeights() {} // This fixture has no conversation frames.
       ${anchorJs}
+      var mark = anchorMark, capture = boardReadingCapture;
+      window.__selectionTrace = [];
+      function trace(value) { window.__selectionTrace.push(value); if (window.__selectionTrace.length > 24) window.__selectionTrace.shift(); }
+      anchorMark = function (n, opt) {
+        if (anchorId(n) !== anchorKey) trace({ mark: anchorId(n), top: BoardScroll.sampledTop, pin: freePin && anchorId(freePin.card), offset: freePin && freePin.offset, stack: new Error().stack });
+        return mark(n, opt);
+      };
+      boardReadingCapture = function () {
+        var saved = capture.apply(this, arguments);
+        if (saved) trace({ capture: saved.primary.key, offset: saved.primary.offset, top: saved.top, pin: freePin && anchorId(freePin.card) });
+        return saved;
+      };
       ${dialJs}
       window.__anchorInit = anchorInit;
       window.__queueFrameHeight = (function () {
@@ -272,10 +285,10 @@ test('Part 1 & 2: Designated-Y free-canvas variable heights + native #bcol wheel
       });
       await waitFrames(page, 4);
       const jumped = await page.evaluate(() => ({
-        key: window.WsBoardAnchor.key(),
+        key: window.WsBoardAnchor.key(), trace: window.__selectionTrace,
         off: document.getElementById('topic-4').getAttribute('data-wb-offwindow'),
       }));
-      assert.equal(jumped.key, 't:topic-4', 'synchronous jump selects target card');
+      assert.equal(jumped.key, 't:topic-4', 'synchronous jump selects target card: ' + JSON.stringify(jumped));
       assert.equal(jumped.off, null, 'jumped target card is mounted in active window');
       await page.evaluate(() => {
         const col = document.getElementById('bcol');
@@ -373,6 +386,17 @@ test('a smooth topic jump holds its resting offset when a frame resizes in fligh
     async function jump(grow) {
       const { ctx, page } = await setupPage(browser, { width: 1440, height: 900 }, { topics: 12 });
       try {
+        if (process.env.WS_VIEWPORT_DIAGNOSTIC) await page.evaluate(() => {
+          const col = document.getElementById('bcol'), owner = window.WsBoardScroll;
+          window.__motionTrace = [];
+          const record = (event, extra) => window.__motionTrace.push({ event, top: col.scrollTop, mode: owner.state(), why: owner.last, ...extra });
+          let proto = col; while (proto && !Object.getOwnPropertyDescriptor(proto, 'scrollTop')) proto = Object.getPrototypeOf(proto);
+          const d = Object.getOwnPropertyDescriptor(proto, 'scrollTop');
+          Object.defineProperty(col, 'scrollTop', { configurable: true, get() { return d.get.call(this); }, set(value) { record('write', { value }); d.set.call(this, value); } });
+          const scroll = col.scrollTo; col.scrollTo = function (opt) { record('scrollTo', opt); return scroll.call(this, opt); };
+          col.addEventListener('scroll', () => record('scroll'));
+          col.addEventListener('scrollend', () => record('scrollend'));
+        });
         const nativeEnd = await page.evaluate(grow => new Promise(resolve => {
           const col = document.getElementById('bcol');
           const target = document.getElementById('topic-1');
@@ -393,16 +417,17 @@ test('a smooth topic jump holds its resting offset when a frame resizes in fligh
             offset: target.getBoundingClientRect().top - col.getBoundingClientRect().top,
           };
         });
-        return { nativeEnd, ...final };
+        return { nativeEnd, ...final, trace: process.env.WS_VIEWPORT_DIAGNOSTIC ? await page.evaluate(() => window.__motionTrace) : undefined };
       } finally {
         await ctx.close();
       }
     }
     const control = await jump(false);
     const resized = await jump(true);
+    if (process.env.WS_VIEWPORT_DIAGNOSTIC) console.log('DIAGNOSTIC smooth ordering', JSON.stringify({ control, resized }));
     assert.ok(control.nativeEnd > 200, 'the control reaches a distinct target');
     assert.ok(Math.abs(control.nativeEnd - resized.nativeEnd) <= 3, 'layout leaves the in-flight native destination alone');
-    assert.ok(resized.top > resized.nativeEnd + 130, 'layout correction runs after the smooth scroll finishes');
+    assert.ok(resized.top > resized.nativeEnd + 130, 'layout correction runs after the smooth scroll finishes: ' + JSON.stringify({ control, resized }));
     assert.ok(Math.abs(control.offset - resized.offset) <= 3, 'the topic holds the original resting offset');
   } finally {
     await browser.close();
@@ -464,14 +489,14 @@ test('Part 3: Overview fast exit (0 data-overview-motion tags) + 0 idle rAF whil
         return {
           active: window.WsOverview.active(),
           hasAttr: document.documentElement.hasAttribute('data-overview'),
-          key: window.WsBoardAnchor.key(),
+          key: window.WsBoardAnchor.key(), trace: window.__selectionTrace,
           motionTagged: window.__motionTagged,
           topDelta: +(cardRect.top - top - centerOffset).toFixed(2)
         };
       });
       assert.equal(afterExit.active, false);
       assert.equal(afterExit.hasAttr, false);
-      assert.equal(afterExit.key, 't:topic-6');
+      assert.equal(afterExit.key, 't:topic-6', JSON.stringify(afterExit));
       assert.equal(afterExit.motionTagged, 0, 'snap-deck Overview exit must never tag cards with data-overview-motion');
       assert.ok(Math.abs(afterExit.topDelta) <= 2, 'card must land centered in the unobscured free canvas after fast Overview exit: ' + JSON.stringify(afterExit));
     } finally {

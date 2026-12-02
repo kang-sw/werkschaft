@@ -383,8 +383,10 @@
     var moving = !!(smooth && col.scrollTo && Math.abs(from - top) > 1);
     if (pin && pin.offset === undefined) pin.offset = typeof anchorPhased !== "undefined" && anchorPhased && pin.node === pin.card && freePos.has(pin.card)
       ? freePos.get(pin.card) + BoardViewport.plan().boardOffset - from : freeOffset(pin.node, col);
+    var landing = moving && pin && !phased ? boardReadingCapture(col, from, pin.node, undefined, pin.card) : null;
+    if (landing) landing = boardProjectReading(landing, new Map(), top);
     if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) {
-      BoardScroll.jump(top, { behavior: moving ? "smooth" : "instant", knownTop: from, max: Math.max(0, freeStageWant - anchorSized.h), pin: !!pin, freeLanding: true, force: !!(freeJump && freeJump.moving) });
+      BoardScroll.jump(top, { behavior: moving ? "smooth" : "instant", knownTop: from, max: Math.max(0, freeStageWant - anchorSized.h), pin: !!pin, freeLanding: true, reading: landing, force: !!(freeJump && freeJump.moving) });
     } else if (moving) col.scrollTo({ top: top, behavior: "smooth" });
     else {
       if (freeJump && freeJump.moving && col.scrollTo) col.scrollTo({ top: top, behavior: "instant" });

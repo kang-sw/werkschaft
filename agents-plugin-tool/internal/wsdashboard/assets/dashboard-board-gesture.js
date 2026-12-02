@@ -22,7 +22,8 @@
     }
     function capture(ref, offset) {
       if (!col || !measured || typeof boardReadingCapture !== "function") return null;
-      return boardReadingCapture(col, top, ref, offset);
+      var pin = !ref && typeof freePinned === "function" ? freePinned() : null;
+      return boardReadingCapture(col, top, ref || pin && pin.node, offset);
     }
     function remember(ref, offset) {
       if (mode === "IDLE" || api.blocked() || batch || applying) return;
@@ -103,7 +104,7 @@
         if (p.restoreOffset < 0 && -p.restoreOffset >= restoreHeight - 1) p.restoreOffset = -Math.max(0, restoreHeight - 120);
       }
       if (resolved) {
-        p.publish = boardReadingCapture(col, top, resolved.node);
+        p.publish = b.restore ? boardReadingCapture(col, top, null, undefined, resolved.card) : boardReadingCapture(col, top, resolved.node);
         if (!p.publish || p.publish.primary.key !== anchorId(resolved.card)) {
           p.publish = { primary: { key: anchorId(resolved.card), node: resolved.card, inner: resolved.node,
             offset: resolved.node.getBoundingClientRect().top - p.scrollportOriginY, cardOffset: resolved.card.getBoundingClientRect().top - p.scrollportOriginY,
@@ -334,7 +335,7 @@
         timer = 0; attributed = true; flush();
       }
       if (jump && jump.intent === intent) {
-        if (Math.abs(t - jump.top) <= 1) {
+        if (Math.abs(t - jump.top) <= 0.5 && (!jump.waitEnd || endPending)) {
           mode = !measured ? "IDLE" : jump.pin ? "PINNED" : "READING"; endJump("landed");
           if (timer) clearTimeout(timer);
           timer = 0; flush();
@@ -381,7 +382,7 @@
       if (!opt.anchorAlign && typeof anchorProg !== "undefined") anchorProg = null;
       if (replacing) opt = Object.assign({}, opt, { force: true });
       intent++; held = {}; drag = null;
-      reading = null; if (batch) { batch.reading = null; batch.intent = intent; batch.generation = ++generation; }
+      reading = opt.reading || null; if (batch) { batch.reading = reading; batch.intent = intent; batch.generation = ++generation; }
       if (pinHandle) pinHandle.end();
       if (timer) clearTimeout(timer);
       timer = 0; mode = "READING";
@@ -390,7 +391,7 @@
       set(t, "jump", opt);
       if (smooth && Math.abs(from - t) > 1) {
         mode = "JUMPING";
-        jump = { top: Math.max(0, Math.min(max, t)), low: Math.min(from, t), high: Math.max(from, t), intent: intent, until: now() + 2000, pin: opt.pin !== false, onEnd: opt.onEnd };
+        jump = { top: Math.max(0, Math.min(max, t)), low: Math.min(from, t), high: Math.max(from, t), intent: intent, until: now() + 2000, pin: opt.pin !== false, waitEnd: !!opt.freeLanding, onEnd: opt.onEnd };
         arm(2000);
       } else { mode = !measured ? "IDLE" : opt.pin === false ? "READING" : "PINNED"; flush(); if (opt.onEnd) opt.onEnd("landed"); }
       return true;
@@ -398,7 +399,7 @@
     function scrollEnd(e) {
       if (e && e.target !== col) return;
       // Settlement happens in a frame: scrollend itself cannot read geometry.
-      if (mode === "GESTURING" && !holding()) { endPending = true; schedule(); }
+      if ((mode === "GESTURING" && !holding()) || mode === "JUMPING") { endPending = true; schedule(); }
     }
     function dispose() {
       endJump("reset");

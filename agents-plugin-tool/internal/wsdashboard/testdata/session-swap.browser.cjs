@@ -491,6 +491,7 @@ async function viewportSwaps(browser, viewport) {
           const frame = document.getElementById('viewport'); frame.style.display = show ? 'block' : 'none';
           frame.contentWindow.postMessage({ wsShell: 'shown', shown: show }, location.origin);
         }, show);
+        if (show) await f.evaluate(() => document.querySelector('#tabbar [data-tab="board"]').click());
       };
       await shown(true);
       await f.waitForFunction(() => window.WsBoardAnchor.free() && window.WsBoardViewport.phase() === 'READY');
@@ -528,11 +529,18 @@ async function viewportSwaps(browser, viewport) {
         while (held.length === n) await wait(10);
         held[n].shellBefore = before; return held[n];
       };
-      const mounted = id => f.waitForFunction(id => document.documentElement.getAttribute('data-rid') === id &&
-        ['READY', 'SUSPENDED'].includes(window.WsBoardViewport.phase()), id);
+      const mounted = async id => {
+        await f.waitForFunction(id => document.documentElement.getAttribute('data-rid') === id &&
+          ['READY', 'SUSPENDED'].includes(window.WsBoardViewport.phase()), id);
+        if (await page.locator('#viewport').evaluate(n => n.style.display !== 'none')) {
+          await f.evaluate(() => document.querySelector('#tabbar [data-tab="board"]').click());
+          await f.waitForFunction(() => window.WsBoardViewport.phase() === 'READY');
+          await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        } else assert.equal(await f.evaluate(() => window.WsBoardViewport.phase()), 'SUSPENDED', 'hidden warm boot');
+      };
       const gap = async route => {
-        const before = route.shellBefore, after = await shell();
-        after.forEach((r, i) => r.forEach((n, j) => assert.ok(Math.abs(n - before[i][j]) <= 0.5, "retained shell bounds")));
+        const before = route.shellBefore, after = await shell(), state = await f.evaluate(() => [document.documentElement.dataset.rid, document.querySelector(".dgrid")?.dataset.tab, window.WsBoardViewport.phase()]);
+        after.forEach((r, i) => r.forEach((n, j) => assert.ok(Math.abs(n - before[i][j]) <= 0.5, JSON.stringify({ count, viewport, i, j, before, after, state }))));
         const sample = await f.evaluate(async () => {
           const board = document.getElementById('r-board'), col = document.getElementById('bcol'), toolbar = window.WsCards.toolbar();
           const stale = [...board.childNodes].filter(n => n !== toolbar).length;
@@ -557,7 +565,7 @@ async function viewportSwaps(browser, viewport) {
         const current = await f.evaluate(() => {
           const a = window.WsBoardAnchor, col = document.getElementById('bcol'), n = document.querySelector('[data-current]');
           return { offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop,
-            reading: window.WsBoardScroll.hasReading(), visible: n.getClientRects().length > 0 };
+            reading: window.WsBoardScroll.hasReading(), visible: n.getClientRects().length > 0, phase: window.WsBoardViewport.phase(), h: col.clientHeight, free: a.free() };
         });
         assert.ok(Math.abs(current.offset - saved.offset) <= 0.5, JSON.stringify({ saved, current }));
         assert.ok(current.reading && current.visible, 'first mounted pass publishes an eligible reading reference');

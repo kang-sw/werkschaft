@@ -3,7 +3,7 @@
   var BoardViewport = (function () {
     var generation = 0, phase = "DETACHED", engine = null, plan = null, prepared = false;
     var frames = new Set(), timers = new Set(), disposals = [];
-    var viewport = null, presentation = "flow", boundKey = null, boundCol = null, preparedNodes = [];
+    var viewport = null, pendingRestore = null, presentation = "flow", boundKey = null, boundCol = null, preparedNodes = [], bootResizeNodes = new Set();
     function guard(fn) {
       var current = generation;
       return function () { if (current === generation) return fn.apply(this, arguments); };
@@ -20,7 +20,7 @@
     }
     function reset() {
       if (phase === "RESET") return;
-      generation++; plan = viewport = null; prepared = false; preparedNodes = [];
+      generation++; plan = viewport = pendingRestore = null; prepared = false; preparedNodes = []; bootResizeNodes.clear();
       frames.forEach(cancelAnimationFrame); timers.forEach(clearTimeout); frames.clear(); timers.clear();
       disposals.splice(0).forEach(function (off) { off(); });
       if (engine) engine.dispose();
@@ -95,6 +95,8 @@
             if (snapshot.reading && freeActive && engine) engine.publishReading(boardProjectReading(snapshot.reading, freePos, BoardScroll.sampledTop));
             if (!freeActive) virtualReconcile({ full: true });
             viewport = Object.freeze({ scrollportOriginY: snapshot.scrollportOriginY, boardOriginY: snapshot.boardOffset, height: anchorSized.h });
+            bootResizeNodes.clear();
+            if (freeActive) preparedNodes.forEach(function (n) { if (freePos.has(n)) bootResizeNodes.add(n); });
             presentation = freeActive ? "free" : "flow";
             phase = anchorSized.bounded && !anchorSized.h ? "SUSPENDED" : "READY";
           } finally { anchorPhased = false; }
@@ -119,7 +121,26 @@
       ready: function () { presentation = typeof freeActive !== "undefined" && freeActive ? "free" : "flow"; phase = anchorSized.bounded && !anchorSized.h ? "SUSPENDED" : "READY"; },
       mount: mount, reset: reset, guard: guard, generation: function () { return generation; }, phase: function () { return phase; },
       plan: function () { return plan; }, withPlan: withPlan, settle: settle,
-      cancelPlans: function () { prepared = false; plan = null; preparedNodes = []; },
+      cancelPlans: function () { prepared = false; plan = null; preparedNodes = []; bootResizeNodes.clear(); },
+      consumeBootResize: function (entries) {
+        var duplicate = phase === "READY" && !!engine && !engine.transaction() && !engine.blocked();
+        entries.forEach(function (e) { if (!bootResizeNodes.delete(e.target)) duplicate = false; });
+        return duplicate;
+      },
+      restoreOffset: function (key) {
+        if (anchorSized.bounded && !anchorSized.h) { pendingRestore = key; return null; }
+        pendingRestore = null;
+        return typeof boardOffsetTake === "function" ? boardOffsetTake(key) : null;
+      },
+      restorePending: function () {
+        if (pendingRestore === null || anchorSized.bounded && !anchorSized.h) return false;
+        var key = pendingRestore, node = anchorNode(key);
+        pendingRestore = null;
+        if (!node) return false;
+        var offset = this.restoreOffset(key);
+        if (engine && typeof offset === "number" && engine.restoreNode(node, offset)) return true;
+        return anchorSelect(node, { keep: true, pin: true, fullVirtual: true, jumpOffset: offset });
+      },
       prepare: prepare, prepared: function () { return prepared; },
       measured: function () { if (phase !== "MOUNTING") phase = "READY"; },
       suspend: function () { if (phase !== "RESET") phase = "SUSPENDED"; },
