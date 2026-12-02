@@ -42,19 +42,17 @@ FakeView.made = [];
 function attach(overrides = {}) {
   const ipcMain = new FakeIpcMain();
   const window = new FakeWindow(new FakeWebContents('http://127.0.0.1:39417/'));
-  const dashboard = new FakeView({});
-  dashboard.webContents = new FakeWebContents('http://127.0.0.1:39417/');
   const popups = [];
   const menu = { popup(opts) { popups.push(opts); opts.callback(); } };
   const minimized = [];
   const menuVisibility = [];
   window.setMenuBarVisibility = (visible) => menuVisibility.push(visible);
   const chrome = attachTitleStrip({
-    window, dashboard, WebContentsView: FakeView, ipcMain, platform: 'win32',
+    window, WebContentsView: FakeView, ipcMain, platform: 'win32',
     nativeTheme: { shouldUseDarkColors: true }, onMenu: () => menu, onMinimize: (r) => minimized.push(r), ...overrides,
   });
   const strip = chrome && chrome.view.webContents;
-  return { ipcMain, window, dashboard, chrome, strip, popups, minimized, menuVisibility, event: strip && senderEvent(strip) };
+  return { ipcMain, window, chrome, strip, popups, minimized, menuVisibility, event: strip && senderEvent(strip) };
 }
 
 test('only Windows is frameless and gets a strip', () => {
@@ -151,17 +149,18 @@ test('the preload exposes the strip API on the same channels', () => {
   loaded.push(STRIP_CHANNELS.STATE, {});
 });
 
-test('attaching builds a hardened strip view and lays both views out', () => {
+test('fallback attaches only for a legacy document and resizes without a dashboard child', () => {
   FakeView.made = [];
   const a = attach();
   const opts = a.chrome.view.options.webPreferences;
   assert.deepEqual([opts.preload, opts.contextIsolation, opts.sandbox, opts.nodeIntegration, opts.devTools],
     [PRELOAD, true, true, false, false]);
   assert.equal(a.strip.loaded, PAGE);
+  assert.deepEqual(a.window.children, [], 'no draggable child at startup');
+  assert.equal(FakeView.made.length, 1, 'only the fallback view is constructed');
+  a.window.webContents.emit('dom-ready');
   assert.deepEqual(a.window.children, [a.chrome.view]);
   assert.deepEqual(a.chrome.view.bounds, { x: 0, y: 0, width: 1200, height: STRIP_HEIGHT });
-  assert.deepEqual(a.dashboard.bounds, { x: 0, y: STRIP_HEIGHT, width: 1200, height: 800 - STRIP_HEIGHT });
-  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: STRIP_HEIGHT });
   assert.deepEqual(a.chrome.view.colors, [BACKGROUND.dark]);
   assert.deepEqual(a.strip.openHandler(), { action: 'deny' });
   assert.deepEqual(a.strip.limits, [1, 1]);
@@ -172,8 +171,7 @@ test('attaching builds a hardened strip view and lays both views out', () => {
   assert.deepEqual(a.strip.zoom, [0]);
   a.window.bounds = { x: 0, y: 0, width: 900, height: 20 };
   a.window.emit('resize');
-  assert.deepEqual(a.chrome.view.bounds, { x: 0, y: 0, width: 900, height: 20 });
-  assert.deepEqual(a.dashboard.bounds, { x: 0, y: STRIP_HEIGHT, width: 900, height: 0 });
+  assert.deepEqual(a.chrome.view.bounds, { x: 0, y: 0, width: 900, height: STRIP_HEIGHT });
 });
 
 test('window state reaches the page as patches; a reload gets the whole state', () => {
@@ -207,7 +205,7 @@ test('commands are accepted from the strip only', async () => {
   a.ipcMain.deliver(STRIP_CHANNELS.CLOSE, a.event);
   assert.deepEqual(a.window.calls.map(([n]) => n), ['minimize', 'maximize', 'unmaximize', 'close']);
   assert.deepEqual(a.minimized, ['minimized'], 'speech is torn down on minimize');
-  assert.ok(a.dashboard.webContents.focused >= 3);
+  assert.ok(a.window.webContents.focused >= 3);
 });
 
 test('a popup opens the named menu under the window and resolves when it closes', async () => {
@@ -225,8 +223,8 @@ test('a popup opens the named menu under the window and resolves when it closes'
 test('Alt, F10 and Alt+letter in either view ask the page to open a menu', () => {
   const a = attach();
   const press = (contents, input) => { const e = { prevented: false, preventDefault() { this.prevented = true; } }; contents.emit('before-input-event', e, input); return e.prevented; };
-  press(a.dashboard.webContents, { type: 'keyDown', key: 'Alt' });
-  assert.equal(press(a.dashboard.webContents, { type: 'keyUp', key: 'Alt' }), true);
+  press(a.window.webContents, { type: 'keyDown', key: 'Alt' });
+  assert.equal(press(a.window.webContents, { type: 'keyUp', key: 'Alt' }), true);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'F10' }), true);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'h', alt: true, code: 'KeyH' }), false);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'x' }), false);
@@ -241,12 +239,11 @@ test('dispose removes the strip, its channels and its listeners', () => {
   assert.equal(a.ipcMain.handlers.size, 0);
   for (const channel of [STRIP_CHANNELS.MINIMIZE, STRIP_CHANNELS.TOGGLE_MAXIMIZE, STRIP_CHANNELS.CLOSE]) assert.equal(a.ipcMain.listenerCount(channel), 0);
   assert.equal(a.window.listenerCount('resize'), 0);
-  assert.equal(a.dashboard.webContents.listenerCount('before-input-event'), 0);
+  assert.equal(a.window.webContents.listenerCount('before-input-event'), 0);
   assert.deepEqual(a.window.children, []);
   assert.equal(a.strip.destroyed, true);
-  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 0 });
   // A new strip registers cleanly on the same ipcMain.
-  attachTitleStrip({ window: a.window, dashboard: a.dashboard, WebContentsView: FakeView, ipcMain: a.ipcMain, platform: 'win32' }).dispose();
+  attachTitleStrip({ window: a.window, WebContentsView: FakeView, ipcMain: a.ipcMain, platform: 'win32' }).dispose();
 });
 
 test('document negotiation resets, scales geometry and rejects foreign frames', async () => {
@@ -254,7 +251,7 @@ test('document negotiation resets, scales geometry and rejects foreign frames', 
   const a = attach({ isTitlebarSender: (url) => url.startsWith('http://127.0.0.1:39417/'),
     Menu: { getApplicationMenu: () => ({ popup: (opts) => popups.push(opts) }) } });
   assert.deepEqual(a.menuVisibility, [false]);
-  const wc = a.dashboard.webContents;
+  const wc = a.window.webContents;
   let zoom = 1.5;
   wc.getZoomFactor = () => zoom;
   a.window.setTitleBarOverlay = (value) => { a.overlay = value; };
@@ -264,9 +261,7 @@ test('document negotiation resets, scales geometry and rejects foreign frames', 
   const answer = await a.ipcMain.invoke('ws:titlebar:report', event, true);
   assert.equal(answer.inset, 92);
   assert.equal(a.overlay.height, 54);
-  assert.equal(a.dashboard.bounds.y, 0);
-  assert.equal(a.chrome.view.bounds.height, 0);
-  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 0 });
+  assert.deepEqual(a.window.children, [], 'unified report keeps fallback detached');
   assert.equal(a.chrome.openMenu('File'), true);
   assert.equal(popups.shift().y, 54);
   a.ipcMain.deliver('ws:titlebar:anchor', event, { x: 42, y: 36 });
@@ -275,10 +270,9 @@ test('document negotiation resets, scales geometry and rejects foreign frames', 
   assert.equal(popups[0].y, 54);
   assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', senderEvent(wc, {}), { x: 42, y: 36 }), false);
   assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', event, { x: NaN, y: 36 }), false);
-  a.dashboard.getBounds = () => ({ x: 7, y: 11 });
   assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', event, { x: 42, y: 36 }), true);
-  assert.equal(popups.at(-1).x, 70);
-  assert.equal(popups.at(-1).y, 65);
+  assert.equal(popups.at(-1).x, 63);
+  assert.equal(popups.at(-1).y, 54);
   a.chrome.setTheme('light');
   assert.equal(a.overlay.color, '#e7e7e2');
   zoom = 1;
@@ -287,18 +281,23 @@ test('document negotiation resets, scales geometry and rejects foreign frames', 
   assert.equal(wc.sentOn('ws:titlebar:state').at(-1).inset, 138);
   wc.emit('did-navigate', {}, 'http://127.0.0.1:39417/', 200, 'OK');
   wc.emit('dom-ready');
-  assert.equal(a.dashboard.bounds.y, 34);
+  assert.deepEqual(a.window.children, [a.chrome.view]);
   assert.equal(a.overlay.height, 34);
-  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 34 });
   await a.ipcMain.invoke('ws:titlebar:report', event, false);
-  assert.equal(a.dashboard.bounds.y, 34);
+  await a.ipcMain.invoke('ws:titlebar:report', event, false);
+  assert.deepEqual(a.window.children, [a.chrome.view]);
+  assert.deepEqual(a.chrome.view.bounds, { x: 0, y: 0, width: 1200, height: 34 });
+  await a.ipcMain.invoke('ws:titlebar:report', event, true);
+  await a.ipcMain.invoke('ws:titlebar:report', event, true);
+  a.window.emit('resize');
+  assert.deepEqual(a.window.children, [], 'unified removes the child rather than hiding it');
   a.chrome.dispose();
   assert.equal(a.ipcMain.handlers.has('ws:titlebar:report'), false);
 });
 
 test('local titlebar init admits both bundled pages but never foreign or child frames', () => {
   const a = attach();
-  const wc = a.dashboard.webContents;
+  const wc = a.window.webContents;
   for (const name of ['index.html', 'python-missing.html']) {
     wc.navigate(pathToFileURL(path.join(__dirname, '..', 'ui', name)).href);
     assert.deepEqual(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), { platform: 'win32' });
@@ -311,26 +310,26 @@ test('local titlebar init admits both bundled pages but never foreign or child f
 
 test('provisional, in-page and subframe navigation preserve the live unified document', async () => {
   const a = attach({ isTitlebarSender: () => true });
-  const wc = a.dashboard.webContents;
+  const wc = a.window.webContents;
   const oldFrame = wc.mainFrame;
   await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true);
   for (const status of ['cancelled redirect', 'download', '204']) {
     wc.emit('did-start-navigation', {}, 'http://127.0.0.1:39417/next', false, true);
     wc.emit('did-stop-loading');
-    assert.equal(a.dashboard.bounds.y, 0, status);
+    assert.deepEqual(a.window.children, [], status);
   }
   wc.emit('did-start-navigation', {}, wc.url + '#hash', true, true);
   wc.emit('did-navigate-in-page', {}, wc.url + '#hash', true);
   wc.emit('did-frame-navigate', {}, wc.url, 200, 'OK', false, 1, 2);
-  assert.equal(a.dashboard.bounds.y, 0);
+  assert.deepEqual(a.window.children, []);
   wc.mainFrame = { url: wc.url };
   wc.emit('did-navigate', {}, wc.url, 200, 'OK');
-  assert.equal(a.dashboard.bounds.y, 34);
+  assert.deepEqual(a.window.children, [], 'wait for the new document report');
   assert.equal(await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc, oldFrame), true), null);
   wc.emit('dom-ready');
-  assert.equal(a.dashboard.bounds.y, 34, 'no new report keeps legacy');
+  assert.deepEqual(a.window.children, [a.chrome.view], 'no new report keeps legacy');
   await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true);
-  assert.equal(a.dashboard.bounds.y, 0);
+  assert.deepEqual(a.window.children, []);
   wc.isDestroyed = () => { throw new Error('disposed'); };
   assert.equal(await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true), null);
   a.chrome.dispose();
@@ -340,9 +339,8 @@ test('unified Alt tap, F10 and menu initials open the whole menu at measured CSS
   const popups = [];
   const a = attach({ isTitlebarSender: () => true,
     Menu: { getApplicationMenu: () => ({ popup: (opts) => popups.push(opts) }) } });
-  const wc = a.dashboard.webContents;
+  const wc = a.window.webContents;
   wc.getZoomFactor = () => 1.5;
-  a.dashboard.getBounds = () => ({ x: 3, y: 5 });
   await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true);
   a.ipcMain.deliver('ws:titlebar:anchor', senderEvent(wc), { x: 42, y: 36 });
   const press = (type, key, extra = {}) => {
@@ -358,8 +356,8 @@ test('unified Alt tap, F10 and menu initials open the whole menu at measured CSS
   assert.equal(press('keyDown', 'h', { alt: true, code: 'KeyH' }), false);
   assert.equal(popups.length, 3);
   for (const popup of popups) {
-    assert.equal(popup.x, 66);
-    assert.equal(popup.y, 59);
+    assert.equal(popup.x, 63);
+    assert.equal(popup.y, 54);
   }
   assert.equal(a.strip.sentOn(STRIP_CHANNELS.OPEN).length, 0);
   a.chrome.dispose();

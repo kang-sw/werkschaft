@@ -799,7 +799,9 @@
 :root[data-desktop-titlebar] .rail-panel-icon { display: block; }
 :root[data-shell][data-desktop-titlebar] .dwrap > .top {
   padding-right: calc(8px + var(--desktop-caption-inset, 0px)); -webkit-app-region: drag;
+  pointer-events: auto;
 }
+:root[data-shell][data-desktop-titlebar] .dwrap > .top > .top-center { pointer-events: auto; }
 :root[data-desktop-titlebar] .top :is(button, a, input, select, textarea, [role="button"], [contenteditable]) { -webkit-app-region: no-drag; }
 /* Keep the client island content-sized: its unused grid track remains a drag
    target. Avoid clipping a pointer-transparent ancestor of no-drag buttons;
@@ -814,7 +816,9 @@
 }
 :root[data-shell][data-desktop-titlebar] .top-left * { -webkit-app-region: no-drag; }
 /* Preserve frame dimming even though the client island accepts pointer input. */
-:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-left { pointer-events: none; }
+:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top,
+:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-left,
+:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-center { pointer-events: none; }
 /* OS drag hit testing ignores stacking: reserve the frame-owned handles. */
 :root[data-shell][data-desktop-titlebar] .top-right { position: relative; -webkit-app-region: drag; }
 :root[data-shell][data-desktop-titlebar] .top-right::after {

@@ -107,7 +107,7 @@ function applicationSubmenu(Menu, name) {
 }
 
 function attachTitleStrip({
-  window, dashboard, WebContentsView, ipcMain, Menu, platform = process.platform, nativeTheme,
+  window, WebContentsView, ipcMain, Menu, platform = process.platform, nativeTheme,
   isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
 } = {}) {
   if (platform !== 'win32') return null;
@@ -118,6 +118,7 @@ function attachTitleStrip({
   const pageUrl = pathToFileURL(page).href;
   const dark = () => { try { return !!(nativeTheme && nativeTheme.shouldUseDarkColors); } catch { return false; } };
   let unified = false;
+  let attached = false;
   let reported = false;
   let menuAnchor = null;
   let theme = null;
@@ -136,8 +137,8 @@ function attachTitleStrip({
     },
   });
   const strip = view.webContents;
-  require('./companion-shortcut.cjs').attachCompanionShortcut(strip, (dashboard && dashboard.webContents) || window.webContents, platform);
-  const dashboardContents = () => (dashboard && dashboard.webContents) || window.webContents || null;
+  require('./companion-shortcut.cjs').attachCompanionShortcut(strip, window.webContents, platform);
+  const dashboardContents = () => window.webContents || null;
   const focusDashboard = () => {
     try { const contents = dashboardContents(); if (contents && !contents.isDestroyed()) contents.focus(); } catch {}
   };
@@ -152,17 +153,24 @@ function attachTitleStrip({
     if (patch) send(STRIP_CHANNELS.STATE, patch);
   };
 
-  // Layout: the strip across the top, the dashboard below it.
+  // A hidden child can still contribute a native Windows drag region. Keep
+  // the fallback detached until a document needs it, and remove it entirely
+  // for unified chrome. The dashboard stays in the window's own webContents.
   function layout() {
+    const fallback = !unified && reported;
+    try {
+      if (fallback && !attached) {
+        window.contentView.addChildView(view);
+        attached = true;
+      } else if (!fallback && attached) {
+        window.contentView.removeChildView(view);
+        attached = false;
+      }
+    } catch (error) { say(`Could not update the title strip: ${error && error.message ? error.message : error}`); }
+    if (!attached) return;
     let bounds;
     try { bounds = window.getContentBounds(); } catch { return; }
-    const offset = unified ? 0 : STRIP_HEIGHT;
-    const width = Math.max(0, bounds.width);
-    const height = Math.max(0, bounds.height);
-    try { view.setBounds({ x: 0, y: 0, width, height: unified ? 0 : Math.min(STRIP_HEIGHT, height) }); } catch {}
-    if (dashboard && typeof dashboard.setBounds === 'function') {
-      try { dashboard.setBounds({ x: 0, y: offset, width, height: Math.max(0, height - offset) }); } catch {}
-    }
+    try { view.setBounds({ x: 0, y: 0, width: Math.max(0, bounds.width), height: STRIP_HEIGHT }); } catch {}
   }
 
   const titlebarState = () => {
@@ -263,9 +271,8 @@ function attachTitleStrip({
     if (!menu) return false;
     let zoom = 1;
     try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
-    const origin = dashboard && dashboard.getBounds ? dashboard.getBounds() : { x: 0, y: 0 };
     focusDashboard();
-    menu.popup({ window, x: Math.round(payload.x * zoom + origin.x), y: Math.round(payload.y * zoom + origin.y) });
+    menu.popup({ window, x: Math.round(payload.x * zoom), y: Math.round(payload.y * zoom) });
     return true;
   });
   // did-navigate is main-frame, cross-document commit only. A provisional
@@ -283,7 +290,7 @@ function attachTitleStrip({
     syncTitlebar();
   });
   listen(dash, 'dom-ready', () => {
-    if (!reported) { unified = false; layout(); }
+    if (!reported) { unified = false; reported = true; layout(); }
     syncTitlebar();
   });
   listen(nativeTheme, 'updated', () => syncTitlebar());
@@ -356,15 +363,13 @@ function attachTitleStrip({
       if (!menu) return false;
       focusDashboard();
       const anchor = menuAnchor || { x: 0, y: 36 };
-      const origin = dashboard && dashboard.getBounds ? dashboard.getBounds() : { x: 0, y: 0 };
       const zoom = dashboardContents().getZoomFactor?.() || 1;
-      menu.popup({ window, x: Math.round(anchor.x * zoom + origin.x), y: Math.round(anchor.y * zoom + origin.y) });
+      menu.popup({ window, x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) });
       return true;
     }
     return send(STRIP_CHANNELS.OPEN, name);
   }
 
-  try { window.contentView.addChildView(view); } catch (error) { say(`Could not add the title strip: ${error && error.message ? error.message : error}`); }
   layout();
   syncTitlebar();
   try { strip.loadFile(page); } catch (error) { say(`Could not load the title strip: ${error && error.message ? error.message : error}`); }
@@ -376,7 +381,6 @@ function attachTitleStrip({
     layout,
     openMenu,
     syncTitlebar,
-    contentOffset: () => ({ x: 0, y: disposed || unified ? 0 : STRIP_HEIGHT }),
     setTitle: (text) => { if (typeof text === 'string') update((s) => { s.title = text; }); },
     setTheme: (next) => {
       const value = next === 'light' || next === 'dark' ? next : null;
@@ -398,7 +402,8 @@ function attachTitleStrip({
       for (const [emitter, name, fn] of listeners) {
         try { (emitter.removeListener || emitter.off).call(emitter, name, fn); } catch {}
       }
-      try { window.contentView.removeChildView(view); } catch {}
+      try { if (attached) window.contentView.removeChildView(view); } catch {}
+      attached = false;
       try { if (!strip.isDestroyed()) strip.close(); } catch {}
     },
   };
