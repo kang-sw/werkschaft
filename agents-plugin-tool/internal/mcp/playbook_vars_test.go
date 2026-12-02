@@ -247,7 +247,7 @@ func TestReservedNamespaceVarsDoNotRequireFrontmatter(t *testing.T) {
 kind: print
 delegates: false
 ---
-Call {{.McpNamespace}}/tickets.query and {{.SkillNamespace}}:lead-discuss.
+Call {{.McpNamespace}}/tickets.query and {{.SkillNamespace}}:lead-ticket.
 Actual tool: ws.ferrule.
 `,
 	})
@@ -261,7 +261,7 @@ Actual tool: ws.ferrule.
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
-	for _, want := range []string{"wsflow/tickets.query", "wsflow:lead-discuss", "ferrule"} {
+	for _, want := range []string{"wsflow/tickets.query", "wsflow:lead-ticket", "ferrule"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rendered body missing %q:\n%s", want, body)
 		}
@@ -278,7 +278,7 @@ func TestPlaybookReservedNamespaceVarsFullWs(t *testing.T) {
 kind: print
 delegates: false
 ---
-Call {{.McpNamespace}}/tickets.query and {{.SkillNamespace}}:lead-discuss.
+Call {{.McpNamespace}}/tickets.query and {{.SkillNamespace}}:lead-ticket.
 `,
 	})
 	s := newTestServerWithHarness(t, "codex")
@@ -287,7 +287,7 @@ Call {{.McpNamespace}}/tickets.query and {{.SkillNamespace}}:lead-discuss.
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
-	for _, want := range []string{"ws/tickets.query", "ws:lead-discuss"} {
+	for _, want := range []string{"ws/tickets.query", "ws:lead-ticket"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rendered body missing %q:\n%s", want, body)
 		}

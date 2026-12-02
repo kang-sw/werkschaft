@@ -181,9 +181,10 @@ topics: document-layer retirement, stop conditions
 ```
 
 `anchor` names the ticket a lead must read before answering or editing when a
-target touches one of the `topics`. `lead-discuss` reads it directly, and the
-routed run path injects it through the generic binding-anchor hook rather than
-naming this repository's anchor in shipped text. Both keys are required: a
+target touches one of the `topics`. The workflow manual's `### Discussion`
+posture reads it directly, and the routed run path injects it through the
+generic binding-anchor hook rather than naming this repository's anchor in
+shipped text. Both keys are required: a
 project that declares no such section (or only one key) has no binding-anchor
 gate, and the
 proceed fact normalizes to `n/a`.

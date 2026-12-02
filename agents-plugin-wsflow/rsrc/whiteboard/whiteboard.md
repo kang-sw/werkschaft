@@ -58,6 +58,7 @@ catalog, Mermaid targets, state expressions, and compact responsive authoring ex
   `interactive-mock` mockups through `mockup-writer`.
 - Confirmed decisions reach a ticket only through
   `{{.SkillNamespace}}:lead-ticket`, once the user moves to capture.
+  Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion.
 
 ## Calls
 

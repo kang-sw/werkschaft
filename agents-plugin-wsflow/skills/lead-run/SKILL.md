@@ -1,6 +1,6 @@
 ---
 name: lead-run
-description: Use when the user moves to execution on a ready or directly-named ticket. The worker explores, implements, verifies, runs independent review, records the result, and commits. Route work without such a ticket to lead-ticket to capture it, or to lead-delegate when it is bounded and reversible; route direction-setting to lead-discuss.
+description: Use when the user moves to execution on a ready or directly-named ticket. The worker explores, implements, verifies, runs independent review, records the result, and commits. Route work without such a ticket to lead-ticket to capture it, or to lead-delegate when it is bounded and reversible; use the workflow manual's Discussion posture for direction-setting.
 ---
 
 <ws-preload playbook="lead-run">

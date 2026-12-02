@@ -24,12 +24,6 @@ const (
 		"  compaction. When a ticket queue you have read has a last-ID line above the\n" +
 		"  store's highest ID, send it as `<wb:floor id=\"...\"/>`."
 
-	lineDiscussNotPersisted = "No block format and no queue;\n  nothing here is persisted."
-	// whiteboardCaptureLine is shared word for word by the whiteboard
-	// playbook (as `{{.SkillNamespace}}:lead-ticket`) and the knob-on
-	// lead-discuss variant; a test pins the two together.
-	whiteboardCaptureLine = "Confirmed decisions reach a ticket only through `{{ns}}:lead-ticket`, once the user moves to capture. Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion."
-
 	lineTicketQueueBoard = "- When you open or resume a queue, put its open items on the whiteboard:\n" +
 		"  `{{ns}}/whiteboard.query` with `ids` set to the queue's item IDs, then in one\n" +
 		"  `{{ns}}/whiteboard.update` `wb:add` each open queue item\n" +
@@ -123,8 +117,6 @@ func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabl
 			return "", err
 		}
 		body = strings.TrimRight(body, "\n") + "\n\n" + section
-	case "lead-discuss":
-		body = replaceOrAppend(body, lineDiscussNotPersisted, "No block format and no queue.\n  "+s.namespaced(whiteboardCaptureLine))
 	}
 	return body, nil
 }
