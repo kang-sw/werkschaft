@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -552,5 +553,85 @@ func TestPairingRejectsUndecryptableRedeemedBlob(t *testing.T) {
 	}
 	if len(store.ListDevices()) != 0 {
 		t.Fatal("invalid blob authorized a device")
+	}
+}
+
+func TestPairingRotationCleanupAfterRetry(t *testing.T) {
+	for _, loseResponse := range []bool{false, true} {
+		for _, failRevoke := range []bool{false, true} {
+			t.Run(fmt.Sprintf("lost=%t/revokeFailure=%t", loseResponse, failRevoke), func(t *testing.T) {
+				store := testBridgeStore(t)
+				var approvals, revocations atomic.Int64
+				f := newPairingFixture(t, store, func(next http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/slots/") {
+							revocations.Add(1)
+							if failRevoke {
+								w.WriteHeader(http.StatusBadGateway)
+								return
+							}
+						}
+						if strings.HasSuffix(r.URL.Path, "/pair/approve") && approvals.Add(1) == 3 && loseResponse {
+							committed := httptest.NewRecorder()
+							next.ServeHTTP(committed, r)
+							if committed.Code != http.StatusOK {
+								t.Errorf("retry did not commit: %d", committed.Code)
+							}
+							w.WriteHeader(http.StatusGatewayTimeout)
+							return
+						}
+						next.ServeHTTP(w, r)
+					})
+				})
+				var warnings []string
+				f.manager.warn = func(message string) { warnings = append(warnings, message) }
+				first, blob, _, _ := f.redeem(t)
+				old, err := f.manager.Approve(context.Background(), first.PairingCode, blob)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next, blob, private, client := f.redeem(t)
+				device, err := f.manager.Approve(context.Background(), next.PairingCode, blob)
+				if (err != nil) != loseResponse {
+					t.Fatalf("approval error = %v", err)
+				}
+				if revocations.Load() != 1 {
+					t.Fatalf("revocations = %d", revocations.Load())
+				}
+				if device.DeviceID != old.DeviceID || device.SlotID == old.SlotID {
+					t.Fatal("credentials not rotated")
+				}
+				if devices := store.ListDevices(); len(devices) != 1 || !reflect.DeepEqual(devices[0], device) {
+					t.Fatal("replacement not retained")
+				}
+				host := store.HostIdentity()
+				pair, ok, err := f.data.Pair(host.HostID, next.PairingCode)
+				if err != nil || !ok {
+					t.Fatalf("pair: %v", err)
+				}
+				reply, err := OpenHostReplyBlob(private, host.PublicKey, host.HostID, next.PairingCode, client.Nonce, pair.HostReplyBlob)
+				if err != nil || reply.SlotID != device.SlotID || reply.SlotToken != device.SlotToken {
+					t.Fatalf("committed credentials: %v", err)
+				}
+				slots, err := f.data.Slots(host.HostID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantSlots := 1
+				if failRevoke {
+					wantSlots = 2
+				}
+				if len(slots) != wantSlots {
+					t.Fatalf("slots = %d, want %d", len(slots), wantSlots)
+				}
+				if failRevoke {
+					if !reflect.DeepEqual(warnings, []string{"remote superseded pairing slot cleanup failed"}) {
+						t.Fatalf("warnings = %v", warnings)
+					}
+				} else if len(warnings) != 0 {
+					t.Fatalf("unexpected warnings: %v", warnings)
+				}
+			})
+		}
 	}
 }

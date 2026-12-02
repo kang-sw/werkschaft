@@ -329,6 +329,7 @@ type PairingManager struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	codes map[string]*pairApproval
+	warn  func(string)
 }
 
 func (*PairingManager) String() string     { return "PairingManager{redacted}" }
@@ -467,8 +468,10 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 			return d, err
 		}
 		err = p.relay.PairApprove(ctx, code, d.SlotID, SlotTokenHash(d.SlotToken), reply)
-		if err == nil {
-			_ = p.relay.RevokeSlot(ctx, oldSlot)
+		// The persisted replacement supersedes the old slot even when the
+		// retry response is lost after the relay commits approval.
+		if revokeErr := p.relay.RevokeSlot(ctx, oldSlot); revokeErr != nil && p.warn != nil {
+			p.warn("remote superseded pairing slot cleanup failed")
 		}
 	}
 	return d, err

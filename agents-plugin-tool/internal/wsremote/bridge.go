@@ -310,6 +310,7 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	b.remote, b.relay = remote, relay
 	if relay != nil {
 		b.pairing = NewPairingManager(b.opts.Store, relay)
+		b.pairing.warn = b.warn
 	}
 	b.mu.Unlock()
 	return nil
