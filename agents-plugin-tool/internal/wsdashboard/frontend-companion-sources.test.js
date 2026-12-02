@@ -151,6 +151,7 @@ function setup({
   for (const file of [
     "hold-confirm.js",
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
+    "dashboard-vrm-discovery.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",

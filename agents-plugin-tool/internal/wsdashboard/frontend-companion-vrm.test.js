@@ -482,6 +482,7 @@ test("companion settings section renders clean empty-state when companion_pack i
   });
   for (const file of [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
+    "dashboard-vrm-discovery.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",

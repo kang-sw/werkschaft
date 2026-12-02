@@ -297,6 +297,6 @@ async function flush(rounds) {
   for (let i = 0; i < (rounds || 12); i++) await new Promise((r) => setImmediate(r));
 }
 
-const ONBOARDING_FILES = ["shell.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js", "dashboard-onboarding.js"];
+const ONBOARDING_FILES = ["shell.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-vrm-discovery.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js", "dashboard-onboarding.js"];
 
 module.exports = { El, Doc, h, page, flush, read, matches, ONBOARDING_FILES };
