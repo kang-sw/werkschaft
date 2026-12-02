@@ -72,6 +72,7 @@
     }
 
     function clear() {
+      delete rail.dataset.companionWindowMode;
       resetStage();
       if (list) delete list.dataset.companionWindow;
       list = null;
@@ -86,8 +87,12 @@
       if (!target || !Object.hasOwn(tints, next) || rail.dataset.companionDock !== "rail-slot" ||
           !(parseFloat(rail.style.getPropertyValue("--companion-slot")) > 0)) {
         if (bay) clear();
+        delete rail.dataset.companionWindowMode;
         return;
       }
+      const MODES = ["bottom", "scene-front", "menu-slot", "menu-full"];
+      const mode = extra.windowMode?.();
+      rail.dataset.companionWindowMode = MODES.includes(mode) ? mode : "bottom";
       const nextBackend = is3d(next) ? "3d" : "legacy";
       if (bay && (backend !== nextBackend || (nextBackend === "3d" && (stage || pending) && !urls[next]))) resetStage();
       backend = nextBackend;

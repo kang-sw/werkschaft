@@ -11,6 +11,7 @@ function deferred() {
 }
 
 function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer } = {}) {
+  let windowMode = "bottom";
   let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
   const doc = { createElement: tag => element(tag) };
@@ -65,10 +66,11 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
-    tod: () => tod, quality: () => quality, view: () => view, setLighting: snap => lighting.push(snap)
+    windowMode: () => windowMode, tod: () => tod, quality: () => quality, view: () => view, setLighting: snap => lighting.push(snap)
   });
   return {
     stage, rail, list, imports, mounts, lighting, THREE,
+    mode(next) { windowMode = next; stage.sync(); },
     select(next) { preset = next; stage.sync(); },
     options(t, q, v = view) { tod = t; quality = q; view = v; stage.sync(); },
     get canvas() { return list.children[0]?.children[0]; },
@@ -280,5 +282,27 @@ test("view changed during mount is forwarded before binding", async () => {
   f.options("auto", "balanced", "facade");
   gate.resolve(f.mounts[0].handle); await flush();
   assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "facade" }]);
+  f.stage.dispose();
+});
+
+test("rail window mode follows active bay guards and normalizes unknown modes", () => {
+  const f = fixture();
+  f.mode("menu-full");
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.select("ocean");
+  for (const mode of ["bottom", "scene-front", "menu-slot", "menu-full"]) {
+    f.mode(mode);
+    assert.equal(f.rail.dataset.companionWindowMode, mode);
+  }
+  f.mode("future-mode");
+  assert.equal(f.rail.dataset.companionWindowMode, "bottom");
+  f.select("off");
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.select("ocean");
+  f.rail.dataset.companionDock = "free"; f.stage.sync();
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.rail.dataset.companionDock = "rail-slot"; f.stage.sync();
+  f.rail.style.getPropertyValue = () => "0px"; f.stage.sync();
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
   f.stage.dispose();
 });

@@ -317,6 +317,7 @@
         tod: () => S.currentConfig.stageSceneTod || "auto",
         quality: () => S.currentConfig.stageSceneQuality || "balanced",
         view: () => S.currentConfig.stageSceneView || "",
+        windowMode: () => S.currentConfig.windowMode || "bottom",
         setLighting: snapshot => S.rig?.setSceneLighting?.(snapshot)
       });
     function markVrmActivity(fromWindowScroll = false) {
