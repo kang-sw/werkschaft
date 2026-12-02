@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const anchorSrc = [
   'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -233,18 +234,25 @@ function loadVirtualWorld(nodes = []) {
   return { ctx, board, bcol, calls };
 }
 
-test('Finding #12: steady-state anchorMark navigation is strictly O(1) across N=12 and N=60 with zero prunes', () => {
+test('Finding #12: steady-state delta reconcile navigation is strictly O(1) across N=12 and N=60 with zero prunes', () => {
   function measureSingleSteps(n) {
     const nodes = Array.from({ length: n }, (_, i) => makeTopic(`t${i}`));
     const { ctx } = loadVirtualWorld(nodes);
+    const win = idx => new Set(nodes.slice(Math.max(0, idx - 2), Math.min(n, idx + 3)));
     // Initial full reconcile at slot 0.
+    let prev = win(0);
     ctx.anchorMark(nodes[0]);
+    ctx.WsBoardVirtual.reconcile({ nearSet: prev, full: true });
     assert.equal(ctx.WsBoardVirtual.collapsedCount(), n - 3, `initial collapse leaves ±2 near window for N=${n}`);
 
     // Measure 5 consecutive single-slot steps in steady state (slots 1..5).
     ctx.WsBoardVirtual.resetStats();
     for (let step = 1; step <= 5; step++) {
+      const next = win(step);
+      const leaving = new Set([...prev].filter(x => !next.has(x)));
       ctx.anchorMark(nodes[step]);
+      ctx.WsBoardVirtual.reconcile({ nearSet: next, leaving });
+      prev = next;
     }
     const stats = ctx.WsBoardVirtual.stats();
     // Verify window invariants still hold at slot 5 (slots 3..7 mounted, all others collapsed).
@@ -292,14 +300,15 @@ test('Finding #12: anchorDrainMutations invalidates synchronously on hide/filter
   assert.equal(ctx.anchorCards(), cacheBefore.list, 'inner topic childList does not invalidate anchorCache');
   assert.equal(ctx.anchorCache, cacheBefore, 'anchorCache identity preserved across inner topic mutations');
 
-  // Attribute mutation on a descendant inside section.topic must NOT invalidate anchorCache.
-  pending.push({ type: 'attributes', target: nodes[0].children[0] });
+  // Records carry the attributeName a real MutationObserver reports. An
+  // exemption attribute on a descendant inside section.topic must NOT invalidate anchorCache.
+  pending.push({ type: 'attributes', target: nodes[0].children[0], attributeName: 'aria-pressed' });
   assert.equal(ctx.anchorCurrent(), nodes[0]);
   assert.equal(ctx.anchorCache, cacheBefore, 'descendant attribute mutation does not invalidate anchorCache');
 
   // Hiding or filtering anchorLast invalidates synchronously so anchorCurrent() returns null.
   nodes[0].setAttribute('data-state-filtered', '');
-  pending.push({ type: 'attributes', target: nodes[0] });
+  pending.push({ type: 'attributes', target: nodes[0], attributeName: 'data-state-filtered' });
   assert.equal(ctx.anchorCurrent(), null, 'filtered anchorLast is synchronously dropped from anchorCurrent()');
   assert.notEqual(ctx.anchorCache, cacheBefore, 'board-child attribute mutation invalidates anchorCache');
 
@@ -314,9 +323,15 @@ test('Finding #12: anchorDrainMutations invalidates synchronously on hide/filter
 test('Finding #12: virtualExemptSet tracks far exempt topics and collapses them once exemption clears, and virtualPrune removes dead keys', () => {
   const nodes = Array.from({ length: 12 }, (_, i) => makeTopic(`t${i}`, { withTerm: i === 1 }));
   const { ctx, board } = loadVirtualWorld(nodes);
+  const win = idx => new Set(nodes.slice(Math.max(0, idx - 2), Math.min(nodes.length, idx + 3)));
+  let prev = win(0);
   ctx.anchorMark(nodes[0]);
+  ctx.WsBoardVirtual.reconcile({ nearSet: prev, full: true });
   // Step to slot 5: t1 leaves near window but has .xterm so it stays exempt and mounted.
+  let next = win(5);
   ctx.anchorMark(nodes[5]);
+  ctx.WsBoardVirtual.reconcile({ nearSet: next, leaving: new Set([...prev].filter(x => !next.has(x))) });
+  prev = next;
   assert.equal(nodes[1].hasAttribute('data-wb-virtual'), false, 'far topic with .xterm remains mounted');
 
   // Remove the .xterm from t1 and mark it dirty (as anchorBoardMO does on childList mutation),
@@ -325,7 +340,9 @@ test('Finding #12: virtualExemptSet tracks far exempt topics and collapses them 
   term.parentNode.removeChild(term);
   ctx.WsBoardVirtual.markExemptDirty(nodes[1]);
   ctx.WsBoardVirtual.resetStats();
+  next = win(6);
   ctx.anchorMark(nodes[6]);
+  ctx.WsBoardVirtual.reconcile({ nearSet: next, leaving: new Set([...prev].filter(x => !next.has(x))) });
   assert.equal(nodes[1].hasAttribute('data-wb-virtual'), true, 'previously exempt far topic collapses once exemption clears');
   assert.equal(ctx.WsBoardVirtual.stats().describes, 2, 'only leaving slot + 1 dirtied previously exempt slot described');
 
@@ -346,6 +363,7 @@ test('Finding #10: WsBoardVirtual.searchRoots / detachedNodes returns detached c
   }));
   const { ctx } = loadVirtualWorld(nodes);
   ctx.anchorMark(nodes[0]);
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(0, 3)), full: true });
 
   // Near topic t0 is mounted => searchRoots returns empty array.
   assert.equal(ctx.WsBoardVirtual.searchRoots('t0').length, 0);
@@ -386,7 +404,10 @@ test('Important #4: entering SSE-updated stashed topic stays O(1) across board s
       makeTopic(`t${i}`, { withDraft: exemptIndices.has(i) })
     );
     const { ctx, calls } = loadVirtualWorld(nodes);
+    const win = idx => new Set(nodes.slice(Math.max(0, idx - 2), Math.min(totalTopics, idx + 3)));
+    const w0 = win(0);
     ctx.anchorMark(nodes[0]);
+    ctx.WsBoardVirtual.reconcile({ nearSet: w0, full: true });
 
     // Verify target topic is collapsed and stash an SSE update onto it.
     assert.equal(nodes[targetIdx].hasAttribute('data-wb-virtual'), true);
@@ -402,7 +423,9 @@ test('Important #4: entering SSE-updated stashed topic stays O(1) across board s
     calls.applySent.length = 0;
     ctx.WsBoardVirtual.resetStats();
 
+    const wt = win(targetIdx);
     ctx.anchorMark(nodes[targetIdx]);
+    ctx.WsBoardVirtual.reconcile({ nearSet: wt, leaving: new Set([...w0].filter(x => !wt.has(x))) });
     const stats = ctx.WsBoardVirtual.stats();
 
     assert.equal(nodes[targetIdx].hasAttribute('data-wb-virtual'), false, 'stashed target hydrated on navigation');

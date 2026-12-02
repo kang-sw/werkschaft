@@ -228,6 +228,8 @@ function assertSingleRow(m, label) {
           const toolbar = page.locator('.board-toolbar');
           if (mode === 'tight') await toolbar.evaluate(el => { el.style.maxWidth = '175px'; });
           await resetScroll(page);
+          // The phased fitter walks one mode per frame from the widest, so wait for it rather than a fixed frame count.
+          if (mode === 'tight') await page.waitForFunction(() => document.querySelector('.board-toolbar').getAttribute('data-toolbar-fit') === 'tight', null, { timeout: 3000 });
           const resting = await measureToolbar(page);
           assert.equal(resting.mode, mode);
           assert.equal(resting.floating, false);

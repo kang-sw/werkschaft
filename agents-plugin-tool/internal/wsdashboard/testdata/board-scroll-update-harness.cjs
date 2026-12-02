@@ -120,7 +120,7 @@ function createWorld(count = 24, options = {}) {
   const listeners = new Map();
   const listen = (type, f) => { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(f); };
   class RO { constructor(cb) { this.cb = cb; this.targets = new Set(); observers.push(this); } observe(n) { this.targets.add(n); } unobserve(n) { this.targets.delete(n); } disconnect() { this.targets.clear(); } }
-  class MO { constructor(cb) { this.cb = cb; this.targets = new Map(); mutations.push(this); } observe(n, opts) { this.targets.set(n, opts); } disconnect() { this.targets.clear(); } }
+  class MO { constructor(cb) { this.cb = cb; this.targets = new Map(); mutations.push(this); } observe(n, opts) { this.targets.set(n, opts); } disconnect() { this.targets.clear(); } takeRecords() { return []; } }
   const document = { body, documentElement: html, scrollingElement: html, activeElement: body,
     createElement: el, createDocumentFragment: () => el('fragment'), getElementById: id => html.querySelector('#' + id),
     querySelector: s => html.querySelector(s), querySelectorAll: s => html.querySelectorAll(s), contains: n => html.contains(n),
@@ -161,7 +161,7 @@ function createWorld(count = 24, options = {}) {
   // frame batching remain shipped; live frame documents belong to Chromium.
   c.mountFrames = () => {}; c.mountFramesPaced = () => {}; c.unmountFrames = () => {};
   const morph = c.morphBoard; c.morphBoard = (...args) => { log.push('morph'); return morph(...args); };
-  const layout = c.freeLayout; c.freeLayout = (...args) => { stats.layouts++; log.push('layout'); return layout(...args); };
+  const layout = c.BoardViewport.flush; c.BoardViewport.flush = (...args) => { stats.layouts++; log.push('layout'); return layout(...args); };
   const begin = c.BoardScroll.beginUpdate; c.BoardScroll.beginUpdate = (...args) => { log.push('begin:' + args[0]); return begin(...args); };
   const capture = c.boardReadingCapture; c.boardReadingCapture = (...args) => { stats.captures++; log.push('capture'); return capture(...args); };
   const hydrate = c.virtualHydrate; c.virtualHydrate = (...args) => { stats.hydrate++; return hydrate(...args); };

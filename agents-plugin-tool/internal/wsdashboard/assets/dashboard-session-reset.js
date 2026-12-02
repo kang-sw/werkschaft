@@ -28,6 +28,7 @@
     if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
     resetSessionDoc();
     if (typeof resetBoardCards === "function") resetBoardCards();
+    BoardViewport.reset();
     resetSessionComposer();
     resetSessionCommands();
     resetSessionState();
@@ -130,8 +131,6 @@
     boardPending = Object.create(null); boardOwn = Object.create(null); boardImmediate = Object.create(null);
     boardPaged = Object.create(null); swapDotPending = Object.create(null);
     boardAfterApply = []; boardChanges = []; boardRelease = boardReturnFresh = false;
-    // Its queued settle went with the layout phases' queue (lpReset).
-    if (typeof anchorPhaseQueued !== "undefined") anchorPhaseQueued = false;
     deferred = headHeld = boardOverviewHeld = boardDragHeld = null;
     openState = {};
     tlHeld = {}; tlPill = 0; tlAsks = -1; tlPerm = 0; tlN = -1; tlBase = null;

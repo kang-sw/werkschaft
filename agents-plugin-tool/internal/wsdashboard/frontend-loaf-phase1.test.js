@@ -192,8 +192,9 @@ test("reading capture finds the card beyond 17 and memoizes ancestor probes",()=
   const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",
     hasAttribute:()=>false,getAttribute:()=>null,getClientRects:()=>[1],contains:()=>false,
     querySelectorAll:()=>[],getBoundingClientRect(){rects.set(i,(rects.get(i)||0)+1);return {top:(i-45)*100,bottom:(i-44)*100,height:100};}}));
-  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,freeActive:false,
-    anchorId:n=>String(cards.indexOf(n)),freePos:new Map(),doc:{},
+  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,
+    BoardViewport:{windowInfo:()=>({active:false,start:0,end:-1,list:cards,posOf:()=>undefined})},
+    anchorId:n=>String(cards.indexOf(n)),doc:{},
     getComputedStyle(n){styles.set(n,(styles.get(n)||0)+1);return {display:"block",visibility:"visible",position:"static"};}};
   vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","boardReadingCapture"])if(source("dashboard-board-anchor.js").includes("function "+n+"("))vm.runInContext(fn("dashboard-board-anchor.js",n),c);
   const saved=c.boardReadingCapture(col,4500);
@@ -276,8 +277,9 @@ test("reading capture ignores zero-box/maximized search pivots and preserves nes
     getClientRects:()=>[1],getBoundingClientRect:()=>({top:0,bottom:100,height:100})};
   const leaf={...inner,parentElement:inner,getAttribute:()=>null,getBoundingClientRect:()=>({top:10,bottom:30,height:20})};
   cards[45].querySelectorAll=()=>[inner,leaf];
-  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,freeActive:false,
-    anchorId:n=>String(cards.indexOf(n)),freePos:new Map(),doc:{},
+  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,
+    BoardViewport:{windowInfo:()=>({active:false,start:0,end:-1,list:cards,posOf:()=>undefined})},
+    anchorId:n=>String(cards.indexOf(n)),doc:{},
     getComputedStyle:()=>({display:"block",visibility:"visible",position:"static"})};
   vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","boardReadingCapture"])
     if(source("dashboard-board-anchor.js").includes("function "+n+"("))vm.runInContext(fn("dashboard-board-anchor.js",n),c);

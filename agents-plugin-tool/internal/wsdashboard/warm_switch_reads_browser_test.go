@@ -2,8 +2,11 @@ package wsdashboard
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +30,7 @@ func TestWarmSwitchReadsBrowser(t *testing.T) {
 // one it ended left behind (A -> B -> A), and that the shell switches
 // sessions in its one frame. livepeer is a second live session of
 // livesession's kind; boardsession, of another kind, loads in the same frame.
+// Its board-restore subtests swap boards of 1, 280 and 1,000 topics.
 func TestSessionSwapBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -62,6 +66,39 @@ func TestSessionSwapBrowser(t *testing.T) {
 		}
 		f.d.Index().Refresh()
 	})
+	// The board's reading place survives A -> B -> A on its own: the swap back
+	// lands A's reading card at the same offset with no caller selecting it.
+	for _, n := range []int{1, 280, 1000} {
+		t.Run(fmt.Sprintf("board-restore-%d", n), func(t *testing.T) {
+			t.Setenv("WS_BOARD_TOPICS", strconv.Itoa(n))
+			runPageBrowser(t, "testdata/session-swap-board.browser.cjs", func(f *pageFixture) {
+				addLivePeer(t, f)
+				for _, id := range []string{"livesession", "livepeer"} {
+					page := f.src.page(id)
+					page.HasBoard = true
+					page.Board = sessionBoardOf(t, id, n)
+					f.src.setPage(id, page)
+				}
+				f.d.Index().Refresh()
+			})
+		})
+	}
+}
+
+// sessionBoardOf renders n topics of varied height, named after the session so
+// the two boards never share a card key.
+func sessionBoardOf(t *testing.T, id string, n int) wswhiteboard.Regions {
+	t.Helper()
+	state := &wswhiteboard.State{Seq: 1}
+	for i := 0; i < n; i++ {
+		body := strings.Repeat(fmt.Sprintf("%s paragraph %d.\n\n", id, i), 1+i%5)
+		state.Topics = append(state.Topics, wswhiteboard.TopicDoc{Name: fmt.Sprintf("%s topic %d", id, i), Body: body, Changed: 1})
+	}
+	regions, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return regions
 }
 
 // TestPhase1ProgressiveLookBrowser observes the real deferred diagram's loading

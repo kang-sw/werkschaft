@@ -10,6 +10,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const G = require('../assets/gallery.js');
 const anchorSrc = [
   'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -37,17 +38,7 @@ function vars(source, names) {
     return found[0];
   }).join('');
 }
-const shipped = vars(anchorSrc, ['ANCHOR_STORE', 'ANCHOR_BOT', 'anchorKey', 'anchorLast', 'anchorCap0', 'anchorProg', 'anchorPhaseQueued',
-    'FREE_RUNWAY_MID', 'FREE_RUNWAY_HEIGHT', 'FREE_RUNWAY_MARGIN', 'FREE_IDLE_RECENTER_MS', 'FREE_BASE_WINDOW', 'FREE_MAX_WINDOW', 'FREE_VIEWPORT_COVERAGE', 'FREE_CARD_GAP', 'FREE_RESIZE_EPS', 'FREE_FALLBACK_H', 'FREE_BOT_PAD',
-    'freeActive', 'freeWinStart', 'freePos', 'freeCardRO', 'freeScrollRaf', 'FREE_PIN_MS', 'freePin']) +
-  funcs(anchorSrc, ['anchorIsBounded', 'anchorScroller', 'anchorToolbarFace', 'anchorRailInset', 'anchorBotReserve', 'anchorLandingTop',
-    'anchorId', 'anchorCards', 'anchorNode', 'anchorCurrent', 'anchorStore', 'anchorMark',
-    'freeEnabled', 'freeTopPad', 'freeMeasureHeight', 'freeCachedHeight', 'freeLaidHeight', 'freeSetOffWindow', 'freeClearNode', 'freeCancelTimers', 'freeSuspend', 'freeSuspendForOverview', 'freeResumeFromOverview',
-    'freeComputeWindow', 'freeSyncRO', 'freeFindTopVisibleIdx', 'freeApplyOffWindow', 'freeUpdateMoreAndStage', 'freeShiftScroll', 'freeLayout', 'freeOnCardResize', 'freeFlushScrolledOutHeld', 'freeFinishJump', 'freeScrollTick', 'freeIdleRecenter', 'freeScheduleIdle', 'freeOnScroll', 'freeWindowInfo', 'anchorVisibleCards',
-    'freeReleasePin', 'freePinned', 'freeStartPinWindow', 'freeOffset', 'freeLand', 'freeLandTarget', 'freePinLayout', 'freePinSync', 'anchorRestore',
-    'anchorAlign', 'anchorWaitFrames', 'anchorSelect', 'anchorStep', 'anchorFallback',
-    'anchorSlotCaps', 'anchorSettle', 'anchorOwner', 'anchorView', 'anchorExposed', 'anchorSetVar', 'anchorApplySizes', 'anchorObserveAux', 'anchorRealign',
-    'anchorSize', 'anchorCancelProg', 'anchorOnWheel', 'anchorOnKey', 'anchorScrollEnd', 'anchorInit']) +
+const shipped = anchorSrc + '\n' +
   vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged']) +
   funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardWithSnap', 'boardExposed', 'boardLivePanels', 'boardPanelNodes', 'boardPanelKey', 'boardPanelMap',
     'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
@@ -108,9 +99,10 @@ function world(spec, opt = {}) {
     scrollTo(o) { C.d.scrollTo++; if (o && typeof o.top === 'number') this.st = o.top; }
     getBoundingClientRect() { C.d.rect[kind(this)]++; return { top: 0, bottom: 600, left: 0, right: 800, height: 600, width: 800 }; }
     checkVisibility() { C.d.vis++; return true; }
+    get nextSibling() { const p = this.parentNode; if (!p) return null; const i = p.children.indexOf(this); return i >= 0 ? p.children[i + 1] || null : null; }
   }
-  const topic = (k, rev) => {
-    const n = new El('section', { cls: ['topic'], attrs: { 'data-topic': k, 'data-th': rev || 'r1' }, name: 't:' + k });
+    const topic = (k, rev) => {
+    const n = new El('section', { cls: ['topic'], attrs: { 'data-topic': k, 'data-th': rev || 'r1', 'data-rail': '1' }, name: 't:' + k });
     const body = new El('div', { cls: ['tbody'], name: 'body:' + k }), f = new El('iframe', { name: 'frame:' + k });
     f.style.height = '40px'; body.appendChild(f); n.appendChild(body);
     n.appendChild(new El('div', { cls: ['entry-panel'], attrs: { id: 'p-' + k, 'data-th': rev || 'r1' }, name: 'panel:' + k }));
@@ -144,7 +136,7 @@ function world(spec, opt = {}) {
     keep: (n, o) => { C.d.keep.push(n); return { scroller: (o && o.scroller) || n, apply() {}, end() {} }; },
   };
   const g = {
-    console, Map, Set, scheduleFrameViewports() {}, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
+    console, Map, Set, WeakMap, WeakSet, scheduleFrameViewports() {}, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
     window: { sessionStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
       WsGallery: G, WsCards: { toolbar: () => bar }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
     doc: { body: new El('body'), documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },
@@ -154,15 +146,11 @@ function world(spec, opt = {}) {
       (function w(n) { n.children.forEach(ch => { if (parts.some(p => simple(ch, p))) out.push(ch); w(ch); }); })(box);
       return out;
     },
-    boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {},
+    boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, scheduleFrameViewports() {}, frameVpRaf: 0,
     shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
-    virtualExemptSet: new Set(), virtualExemptDirty: new Set(), virtualNearSet: new Set(), virtualInitialized: false, virtualLastBounded: false,
-    virtualDescribeNode: n => ({ isTopic: n && n.tagName === 'SECTION', collapsed: false }),
-    virtualIsItemExempt: d => !(d && d.isTopic),
-    virtualCollapse() {}, virtualHydrate() {},
     requestAnimationFrame(fn) { g.raf.push(fn); return g.raf.length; },
     cancelAnimationFrame(id) { g.raf[id - 1] = () => {}; },
-    getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible' }; },
+    getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible', paddingTop: '0px' }; },
     applyBoard(staged) {
       staged.order.forEach(k => {
         let live = null; walk(board, n => { if (n.attrs['data-topic'] === k) live = n; });
@@ -184,6 +172,7 @@ function world(spec, opt = {}) {
   c = vm.createContext(g);
   c.root = root;
   vm.runInContext(shipped, c);
+  c.BoardViewport.bind(bcol);
   const srcs = {};
   walk(board, n => { if (n.attrs['data-topic'] !== undefined) srcs[n.attrs['data-topic']] = topic(n.attrs['data-topic'], n.attrs['data-th']); });
   c.boardRendered = { topics: srcs, order: Object.keys(srcs) }; c.boardLatest = { hash: 'h0', html: c.boardRendered };
@@ -193,7 +182,7 @@ function world(spec, opt = {}) {
     c, g, C, topic, card, board, bcol, bar, store, clock,
     node: key => { let r = null; walk(board, n => { if ((n.attrs['data-topic'] !== undefined ? 't:' + n.attrs['data-topic'] : n.attrs['data-card'] !== undefined ? 'c:' + n.attrs['data-card'] : null) === key) r = n; }); return r; },
     keys: () => Array.from(c.anchorCards(), c.anchorId),
-    cur: () => c.anchorKey,
+    cur: () => c.BoardViewport.selectedKey() || (c.BoardViewport.reading() && c.BoardViewport.reading().key) || null,
     // update a set of topic revisions; the result has the shape the stream hands swap
     update(revs) {
       const topics = Object.assign({}, c.boardLatest.html.topics);
@@ -248,11 +237,11 @@ test('Designated-Y free-canvas board: no snap-deck slot height caps or wheel int
   assert.match(cssSrc, /\[data-has-panel-max\]/);
   assert.match(cssSrc, /\[data-wb-offwindow="hidden"\]:not\(\[data-max\]\)/);
   assert.match(cssSrc, /\[data-wb-offwindow="parked"\]:not\(\[data-max\]\)/);
-  assert.match(cssSrc, /:root\[data-overview\][\s\S]*?#r-board/);
+  assert.match(cssSrc, /:root\[data-overview\][\s\S]*?\.r-board/);
   assert.match(cssSrc, /\.overview-preview-stage/);
   assert.doesNotMatch(cssSrc, /scroll-padding-top:/);
   assert.doesNotMatch(cssSrc, /\.board-step\b/);
-  assert.match(anchorSrc, /addEventListener\("wheel", anchorOnWheel, \{ passive: true \}\)/);
+  assert.match(anchorSrc, /addEventListener\(ev, fn, \{ passive: true \}\)/);
   assert.doesNotMatch(anchorSrc, /WsBoardWheel/);
   const w = world([T('A'), T('B')]);
   w.c.anchorInit();
@@ -288,14 +277,14 @@ test('WsBoardAnchor.step navigates both ways across an interleaved sequence and 
   assert.equal(w.node('t:C').hasAttribute('data-current'), false);
 });
 
-test('board-usable clears the toolbar inset and the bottom reserve; unbounded clears data-board-bounded and free canvas', () => {
+test('board-usable clears the toolbar inset and the bottom reserve; unbounded clears data-board-bounded and free presentation', () => {
   const w = world([T('A'), T('B'), T('C')]);
   w.bcol.overflowY = 'auto';
-  w.bcol.style.setProperty('--wb-rail-inset', '34px');
+  w.c.anchorSized.bar = 28; // inset = bar + 6 = 34
   w.c.anchorSized.padTop = 2;
-  w.c.anchorSize([
-    { target: w.bcol, contentBoxSize: [{ inlineSize: 900, blockSize: 800 }], contentRect: { width: 900, height: 800 } },
-  ]);
+  w.bcol.clientHeight = 800; // MEASURE reads the column itself (the one viewH source)
+  w.c.BoardViewport.recordViewportSizes({ bar: 28 });
+  w.c.BoardViewport.flush();
   // topSpace = inset 34; bottom reserve 6 => usable = 800 - 34 - 6 = 760
   assert.equal(w.bcol.props.get('--board-usable'), '760px');
   assert.equal(w.bcol.props.get('--board-h'), '800px');
@@ -305,29 +294,30 @@ test('board-usable clears the toolbar inset and the bottom reserve; unbounded cl
   // Unbounded document-scrolled board must clear --board-usable and data-board-free
   w.bcol.overflowY = 'visible';
   w.bcol.style.removeProperty = k => w.bcol.props.delete(k);
-  w.c.anchorSize([{ target: w.bcol, contentBoxSize: [{ inlineSize: 900, blockSize: 5000 }], contentRect: { width: 900, height: 5000 } }]);
+  w.bcol.clientHeight = 5000;
+  w.c.BoardViewport.recordViewportSizes({});
+  w.c.BoardViewport.flush();
   assert.equal(w.bcol.hasAttribute('data-board-bounded'), false);
   assert.equal(w.bcol.hasAttribute('data-board-free'), false);
   assert.equal(w.bcol.props.has('--board-usable'), false);
   assert.equal(w.bcol.props.has('--board-runway'), false);
 });
 
-test('anchorSelect aligns to rail landing line and shields programmatic jump from short preceding card snap-back', () => {
+test('anchorSelect aligns target card in prefix coordinates and keeps selection across scrollend', () => {
   const w = world([T('A'), T('B'), T('C')]);
   w.bcol.overflowY = 'auto';
-  w.bcol.style.setProperty('--wb-rail-inset', '34px');
   w.bcol.clientHeight = 800; w.bcol.scrollHeight = 2000;
-  w.bcol.getBoundingClientRect = () => ({ top: 100, bottom: 900, left: 0, right: 800, height: 800, width: 800 });
-  w.node('t:A').getBoundingClientRect = () => ({ top: 20, bottom: 70, height: 50, left: 0, right: 800, width: 800 });
-  // Folded/short preceding card B sits near the landing line; target C is at 900 before scrollTo
-  w.node('t:B').getBoundingClientRect = () => ({ top: 110, bottom: 148, height: 38, left: 0, right: 800, width: 800 });
-  w.node('t:C').getBoundingClientRect = () => ({ top: 900 - w.bcol.st, bottom: 1300 - w.bcol.st, height: 400, left: 0, right: 800, width: 800 });
-  w.c.anchorSelect(w.node('t:C'), { smooth: false });
-  // Target top = col.top(100) + inset(34) = 134 => st = 900 - 134 = 766
+  w.c.anchorSized.bar = 28; // inset = 34
+  w.node('t:A').offsetHeight = 500;
+  w.node('t:B').offsetHeight = 500;
+  w.node('t:C').offsetHeight = 900;
+  w.c.anchorInit();
+  w.c.anchorSelect(w.node('t:C'), { smooth: false, alignTop: true });
+  const expectedY = w.c.BoardViewport.windowInfo().posOf(w.node('t:C'));
   assert.equal(w.cur(), 't:C');
-  assert.equal(w.bcol.st, 766);
-  // Fire scrollend right away: guard preserves t:C instead of snapping back to short card B
-  w.c.anchorScrollEnd({ target: w.bcol });
+  assert.equal(w.bcol.st, expectedY - 34);
+  w.bcol.listeners.scrollend({ target: w.bcol });
+  while (w.g.raf.length) w.g.raf.shift()();
   assert.equal(w.cur(), 't:C');
 });
 
@@ -421,7 +411,8 @@ test('counts: board updates read nothing outside the current card', () => {
   assert.equal(w.g.raf.length, 1, 'one frame callback for the batch');
   w.g.raf.shift()();
   assert.equal(frame('t:T05').style.height, '300px'); assert.equal(frame('t:T35').style.height, '300px');
-  w.c.anchorSize([{ target: last, borderBoxSize: [{ blockSize: 250 }], contentRect: { height: 250 } }]);
+  w.c.BoardViewport.recordCardSizes([{ target: last, borderBoxSize: [{ blockSize: 250 }], contentRect: { height: 250 } }], w.c.BoardViewport.generation());
+  while (w.g.raf.length) w.g.raf.shift()();
   assert.equal(w.cur(), 't:T20');
   assert.deepEqual([w.C.d.rect.outer, w.C.d.top.outer, w.C.d.vis, w.C.d.rect.other, w.C.d.rect.cur], [0, 0, 0, 0, 0]);
   assert.equal(w.C.d.keep.length, 0, 'frames of other cards are never captured'); assert.equal(w.C.d.rendered.length, 0);
@@ -451,15 +442,16 @@ test('step past the last card scrolls #bcol to its end, key unchanged', () => {
   assert.equal(w.c.anchorStep(-1), false); assert.equal(to, null, 'past the first card nothing scrolls');
 });
 
-test('native scroll end re-selects the nearest active card', () => {
+test('native scroll updates reading card via BoardViewport flush', () => {
   const w = world([T('A'), T('B'), T('C')]);
+  w.bcol.overflowY = 'auto'; w.bcol.clientHeight = 600;
+  w.node('t:A').offsetHeight = 500; w.node('t:B').offsetHeight = 500; w.node('t:C').offsetHeight = 500;
+  w.c.anchorInit();
   w.select('t:A');
-  const tops = { 't:A': [-700, -100], 't:B': [10, 500], 't:C': [700, 1200] };
-  Object.keys(tops).forEach(k => { w.node(k).getBoundingClientRect = () => ({ top: tops[k][0], bottom: tops[k][1], height: tops[k][1] - tops[k][0] }); });
-  w.bcol.getBoundingClientRect = () => ({ top: 0 });
-  w.c.anchorScrollEnd({ target: w.board });
-  assert.equal(w.cur(), 't:A', 'other targets are ignored');
-  w.c.anchorScrollEnd({ target: w.bcol });
+  const yB = w.c.BoardViewport.windowInfo().posOf(w.node('t:B'));
+  w.bcol.st = yB + 10;
+  w.bcol.listeners.scroll({ target: w.bcol });
+  while (w.g.raf.length) w.g.raf.shift()();
   assert.equal(w.cur(), 't:B'); assert.ok(w.node('t:B').hasAttribute('data-current')); assert.ok(!w.node('t:A').hasAttribute('data-current'));
 });
 
@@ -513,16 +505,16 @@ test('anchorSlotCaps isolates data-anchor-last to the trailing non-rail .bcard',
 });
 
 test('free-canvas viewport-wide boardGuards and anchorExposed hold updates for all visible cards and flush on scroll-out', () => {
-  const w = world([T('A'), T('B'), T('C'), T('D')]);
+  const w = world([T('A'), T('B'), T('C'), T('D'), T('E'), T('F')]);
   w.bcol.overflowY = 'auto';
   w.bcol.clientHeight = 700;
   w.bcol.getBoundingClientRect = () => ({ top: 0, bottom: 700, left: 0, right: 800, height: 700, width: 800 });
-  const heights = { 't:A': 250, 't:B': 250, 't:C': 250, 't:D': 250 };
+  const heights = { 't:A': 250, 't:B': 250, 't:C': 250, 't:D': 250, 't:E': 250, 't:F': 250 };
   for (const [k, h] of Object.entries(heights)) {
     const node = w.node(k);
     node.offsetHeight = h;
     node.getBoundingClientRect = () => {
-      const y = w.c.freePos.get(node) || 0;
+      const y = w.c.BoardViewport.windowInfo().posOf(node) || 0;
       return { top: y - w.bcol.st, bottom: y + h - w.bcol.st, left: 0, right: 800, height: h, width: 800 };
     };
   }
@@ -541,7 +533,8 @@ test('free-canvas viewport-wide boardGuards and anchorExposed hold updates for a
 
   // Scrolling past B so B leaves the visible viewport triggers freeFlushScrolledOutHeld -> boardFlushViewed(false).
   w.bcol.st = 600;
-  w.c.freeScrollTick();
+  w.c.BoardViewport.flush();
+  w.c.freeFlushScrolledOutHeld();
   assert.equal(w.node('t:B').attrs['data-th'], 'b2', 'held update on B flushed once B scrolled out of viewport');
   assert.equal(Object.keys(w.c.boardPending).length, 0);
 });
