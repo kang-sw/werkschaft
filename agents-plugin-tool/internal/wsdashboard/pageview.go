@@ -100,6 +100,7 @@ type SessionView struct {
 	HasBoard         bool
 	Seq              int
 	BoardIncarnation string
+	BoardItemStates  map[string]BoardItemState
 	// CountPolicy and CountAcks are the board's open items: policy and
 	// check items, then technical and announced ones.
 	CountPolicy, CountAcks int
