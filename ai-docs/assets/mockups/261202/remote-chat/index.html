@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — Companion Remote Chat 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- ===== Mockup Preview Harness Bar (outside simulated hosts) ===== -->
+  <aside class="mk-controls" aria-label="목업 프리뷰 제어 바">
+    <div class="mk-ctrl-group mk-ctrl-brand">
+      <span class="mk-tag">MOCKUP PREVIEW</span>
+      <span class="mk-ctrl-title">Companion Remote Chat · 공유 코어 + Serve</span>
+    </div>
+
+    <div class="mk-ctrl-group" role="group" aria-label="호스트 뷰 전환">
+      <span class="mk-ctrl-lbl">호스트</span>
+      <div class="mk-seg" id="host-switcher">
+        <button type="button" class="mk-seg-btn active" data-host="desktop">대시보드 우상단 드로어</button>
+        <button type="button" class="mk-seg-btn" data-host="mobile">모바일 PWA</button>
+      </div>
+    </div>
+
+    <div class="mk-ctrl-group" role="group" aria-label="원격 응답 시뮬레이션">
+      <button type="button" class="mk-toggle-btn" id="btn-noreply-sim" aria-pressed="false"
+        data-tip="활성화하면 세션이 mailbox.send 없이 조용히 턴을 마치는 경우를 시뮬레이션합니다">
+        <span class="mk-dot"></span>
+        <span>답신 없는 턴 시뮬레이션</span>
+      </button>
+      <button type="button" class="mk-action-btn" id="btn-preview-push"
+        data-tip="PC 데몬 VAPID Web Push 직발송 시 OS 알림 미리보기 (E2E 본문 비노출)">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+            d="M8 2.2a3.6 3.6 0 0 0-3.6 3.6v2.3c0 .8-.3 1.5-.8 2.1l-.6.7h10l-.6-.7a3.2 3.2 0 0 1-.8-2.1V5.8A3.6 3.6 0 0 0 8 2.2Zm-1.5 10a1.6 1.6 0 0 0 3 0"/>
+        </svg>
+        <span>중립 Web Push 미리보기</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ===== Host 1: Simulated Werkschaft Desktop Dashboard Shell ===== -->
+  <div class="ws-shell drawer-open" id="desktop-host">
+    <!-- 36px Continuous Topbar -->
+    <header class="ws-topbar">
+      <div class="ws-top-left">
+        <div class="ws-brand" title="Werkschaft Desktop Dashboard">
+          <svg class="i" viewBox="0 0 18 18" aria-hidden="true">
+            <rect x="2" y="2" width="6" height="6" rx="1.6" fill="currentColor" opacity=".95"/>
+            <rect x="10" y="2" width="6" height="6" rx="1.6" fill="currentColor" opacity=".45"/>
+            <rect x="2" y="10" width="6" height="6" rx="1.6" fill="currentColor" opacity=".45"/>
+            <rect x="10" y="10" width="6" height="6" rx="1.6" fill="currentColor" opacity=".75"/>
+          </svg>
+          <span>Werkschaft</span>
+        </div>
+        <span class="ws-sep" aria-hidden="true">/</span>
+        <span class="ws-ctx-pill">
+          <span class="ws-dot ok"></span>
+          <span>devenv · develop</span>
+        </span>
+        <span class="ws-crumb">컴패니언 원격 채팅 · 종단간 암호화</span>
+      </div>
+
+      <!-- Single Top-Right Remote Chat Handle (#slot-top-right) -->
+      <div class="tk-handles" id="slot-top-right" role="toolbar" aria-label="우상단 드로어 슬롯"></div>
+    </header>
+
+    <!-- Shell Body: Left Session Rail + Inset 12px-Rounded Stage Well -->
+    <div class="ws-main">
+      <aside class="ws-rail" aria-label="세션 레일 (배경)">
+        <div class="ws-rail-hd">
+          <span>로컬 세션</span>
+          <span class="ws-rail-cnt" id="rail-session-count">6</span>
+        </div>
+        <div class="ws-rail-item cur">
+          <div class="ws-rail-r1">
+            <span class="ws-phase ph-reply">응답</span>
+            <span class="ws-rail-name">devenv · remote-chat 리드</span>
+          </div>
+          <div class="ws-rail-r2">develop · 자동 기상</div>
+        </div>
+        <div class="ws-rail-item">
+          <div class="ws-rail-r1">
+            <span class="ws-phase ph-think">대기</span>
+            <span class="ws-rail-name">컴패니언 (Brain)</span>
+          </div>
+          <div class="ws-rail-r2">brain · 상시 응답</div>
+        </div>
+        <div class="ws-rail-item">
+          <div class="ws-rail-r1">
+            <span class="ws-phase ph-tool">도구</span>
+            <span class="ws-rail-name">devenv · 메인 리드</span>
+          </div>
+          <div class="ws-rail-r2">track/ws-ext · 3분 전</div>
+        </div>
+        <div class="ws-rail-foot">
+          <span class="ws-dot ok"></span>
+          <span id="rail-relay-foot">블라인드 E2E 릴레이 연결됨</span>
+        </div>
+      </aside>
+
+      <!-- Inset 12px-Rounded Stage Well -->
+      <main class="ws-stage-well" id="ws-stage-well">
+        <div class="ws-stage-bg" id="ws-stage-bg" title="배경 스테이지를 클릭하면 드로어를 접습니다">
+          <article class="ws-stage-card">
+            <div class="ws-stage-tbar">화이트보드 · Companion Remote Chat 아키텍처 요약</div>
+            <div class="ws-stage-body">
+              <p class="ws-stage-lead">
+                단일 공유 PWA 코어(<code>RemoteChatCore</code>)가 데스크톱 대시보드의 우상단 드로어(<code>#slot-top-right</code>)와
+                모바일 PWA에서 동일하게 동작합니다. 데스크톱 호스트만 <strong>Serve</strong> 탭을 추가로 노출해
+                Cloudflare Workers 블라인드 릴레이, 로컬 세션 공개, 1회용 페어링 QR/코드 및 기기 해제를 관리합니다.
+              </p>
+              <div class="ws-stage-grid">
+                <div class="ws-stage-mini">
+                  <div class="ws-stage-mini-h">m PC : n Session</div>
+                  <div class="ws-stage-mini-p">
+                    여러 PC(Home Mac, Office ThinkPad)의 원격 공개 세션을 하나의 메신저 타임라인으로 통합합니다.
+                  </div>
+                </div>
+                <div class="ws-stage-mini">
+                  <div class="ws-stage-mini-h">E2E 블라인드 릴레이</div>
+                  <div class="ws-stage-mini-p">
+                    X25519 키 교환으로 암호화된 페이로드만 중계하며, Web Push 알림도 본문 없이 중립 문구로 직발송됩니다.
+                  </div>
+                </div>
+                <div class="ws-stage-mini">
+                  <div class="ws-stage-mini-h">mailbox.send 큐레이션</div>
+                  <div class="ws-stage-mini-p">
+                    에이전트 내부 도구 로그 대신 <code>mailbox.send</code>로 선별된 응답만 전달하며, 무응답 턴도 깔끔히 구분합니다.
+                  </div>
+                </div>
+              </div>
+              <div class="ws-stage-hint">
+                우상단의 <strong>원격 채팅</strong> 핸들을 클릭해 드로어를 다시 열 수 있습니다.
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Drop-Down Stage-Overlay Drawer -->
+        <section class="tk-drawer open" id="tk-drawer" aria-label="원격 채팅 드로어">
+          <div class="tk-dr-clip">
+            <div class="tk-dr-sheet" id="tk-dr-sheet"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- 26px Bottom Status Bar -->
+    <footer class="ws-botbar">
+      <div class="ws-bot-left">
+        <span class="ws-bot-item"><span class="ws-dot ok"></span> ws-mcp 연결됨</span>
+        <span class="ws-bot-item" id="bot-relay-status">릴레이 연결됨 · 24ms</span>
+        <span class="ws-bot-item" id="bot-bound-summary">원격 공개 세션 5개 · 페어링 기기 3대</span>
+      </div>
+      <div class="ws-bot-right">
+        <span class="ws-bot-item">VAPID Web Push 직발송</span>
+        <span class="ws-bot-item">X25519 E2E · Dark Tonal</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ===== Host 2: Mobile PWA Full-Page Host ===== -->
+  <div class="mobile-host" id="mobile-host" hidden>
+    <div class="mobile-toolbar">
+      <span class="mobile-tb-note">동일한 <strong>RemoteChatCore</strong> 컴포넌트를 스택 내비게이션 모드로 렌더링 중 (Serve 탭 제외)</span>
+      <div class="mk-seg" id="mobile-width-toggle" role="group" aria-label="모바일 뷰포트 너비 전환">
+        <button type="button" class="mk-seg-btn active" data-width="phone">390px 프레임</button>
+        <button type="button" class="mk-seg-btn" data-width="full">전체 너비</button>
+      </div>
+    </div>
+    <div class="mobile-stage">
+      <div class="pwa-frame" id="pwa-frame">
+        <div class="pwa-status-bar" aria-hidden="true">
+          <span class="tnum">20:26</span>
+          <span class="pwa-notch"></span>
+          <span class="pwa-sys-icons">
+            <span>5G</span>
+            <span>E2E</span>
+          </span>
+        </div>
+        <div class="pwa-app-root" id="mobile-core-mount"></div>
+        <div class="pwa-home-bar" aria-hidden="true"><span></span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Modal Overlay -->
+  <div class="ws-modal-backdrop" id="modal-backdrop" hidden>
+    <div class="ws-modal" id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  </div>
+
+  <!-- OS-Style Neutral Web Push Preview Host -->
+  <div class="ws-push-host" id="push-host" aria-live="polite"></div>
+
+  <!-- Floating Tooltip & Toast -->
+  <div class="ws-tooltip" id="ws-tooltip" hidden role="tooltip"></div>
+  <div class="ws-toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
