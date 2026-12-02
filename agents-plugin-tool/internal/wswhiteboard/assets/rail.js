@@ -35,7 +35,7 @@
   // dashboard's board header row): the current head sticks below it. Cache it
   // between size/input changes; the host can publish it after the rail has
   // started.
-  var topics = [], found = [], dirty = true, fresh = false, last = "", stuck = null, raf = 0, inset = 0, insetDirty = true;
+  var topics = [], found = [], dirty = true, fresh = false, last = "", stuck = null, raf = 0, inset = 0, insetDirty = true, stopped = false;
   function readInset() {
     if (!insetDirty) return;
     var cs = getComputedStyle(host);
@@ -57,6 +57,7 @@
   var freeWinKey = "", freeWinChanged = false;
   function run() {
     raf = 0;
+    if (stopped) return;
     readInset();
     var freeInfo = (host.hasAttribute && host.hasAttribute("data-board-free") && window.WsBoardAnchor && window.WsBoardAnchor.windowInfo) ? window.WsBoardAnchor.windowInfo() : null;
     if (freeInfo && !freeInfo.active) freeInfo = null;
@@ -137,7 +138,19 @@
     });
   }
 
+  var drawState = null, drawQueued = false;
   function draw(s) {
+    // Measurements above share the session's read pass; sticky classes and
+    // offsets publish only after the remaining geometry readers have run.
+    drawState = s;
+    if (drawQueued) return;
+    drawQueued = true;
+    (window.wsWritePhase || function (f) { f(); })(function () {
+      drawQueued = false;
+      if (!stopped) publish(drawState);
+    });
+  }
+  function publish(s) {
     var key = s ? [inset, s.stuck, names([s.cur])].join("|") : "" + inset;
     var nextH = inset + (s ? (s.barOff || 0) + (s.barH || 0) : 0) + "px";
     // A re-queried board can hold heads that never got the offset, and the
@@ -189,7 +202,11 @@
   // added above) redraws even when the indices match.
   function names(list) { return list.map(function (i) { return topics[i] ? keyOf(topics[i]) : ""; }).join("\u0000"); }
 
-  function kick() { if (!raf) raf = requestAnimationFrame(run); }
+  function kick() {
+    if (stopped || raf) return;
+    if (window.wsReadPhase) { raf = -1; window.wsReadPhase(run); }
+    else raf = requestAnimationFrame(run);
+  }
   // A size change inside the board (a topic swapped, a body or settled list
   // opened, closed topics fetched in) can change the topic list and every
   // position; the box's own size changes when its tab shows or the window
@@ -227,8 +244,10 @@
 
   st.refresh = function () { last = null; kick(); };
   st.off = function () {
+    if (stopped) return;
+    stopped = true;
     st.refresh = null;
-    if (raf) cancelAnimationFrame(raf);
+    if (raf > 0) cancelAnimationFrame(raf);
     raf = 0;
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();

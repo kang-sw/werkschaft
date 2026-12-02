@@ -326,3 +326,68 @@ test("swap view restore skips unchanged numeric scroll assignments using the rea
   assert.deepEqual(placed,[['changed',19]]);
   assert.equal(c.sessionViewReady,true);
 });
+
+test("shell resync joins the final boot read pass with the incoming title before writes",()=>{
+  const log=[],frames=[];
+  const c={window:{},doc:{title:'old'},root:{},SWAP_ROOT:[],region:()=>null,
+    swapSlot(){},$:()=>null,bindSession(){},sessionBootHooks:[],
+    requestAnimationFrame:f=>(frames.push(f),frames.length),cancelAnimationFrame(){},
+    swapStep:(_name,f)=>f(),setTimeout(){throw Error('phase error');},
+    bootSession(){log.push('boot');c.wsWritePhase(()=>log.push('write'));},
+    sessionRun(){log.push('hooks');},connect(){log.push('connect');}};
+  c.window=c;vm.createContext(c);
+  vm.runInContext(source('dashboard-layout-phase.js'),c);
+  vm.runInContext(fn('dashboard-session-swap.js','applySwapContent'),c);
+  c.applySwapContent({boot:{title:'incoming'},regions:{}},()=>{
+    log.push('resync:'+c.doc.title);
+    c.wsReadPhase(()=>log.push('header read'));
+  });
+  assert.deepEqual(log,['boot','hooks','resync:incoming','header read','write','connect']);
+});
+
+test("hosted rail measurements and stopped callbacks cannot publish during later geometry reads",()=>{
+  const reads=[],writes=[];
+  const go=fs.readFileSync(path.join(__dirname,'../wswhiteboard/rail_offsets_test.go'),'utf8');
+  const prelude=go.match(/const railPrelude = `([\s\S]*?)\n`/)[1];
+  const c=vm.createContext({});vm.runInContext(prelude,c);
+  c.window.wsReadPhase=f=>reads.push(f);c.window.wsWritePhase=f=>writes.push(f);
+  vm.runInContext(source('rail.js',true),c);
+  c.writes.length=0;
+  while(reads.length)reads.shift()();
+  assert.equal(c.writes.length,0,'sticky offsets wait behind geometry readers');
+  assert.ok(writes.length);
+  while(writes.length)writes.shift()();
+  assert.ok(c.writes.length,'measured offsets publish');
+  c.window.wbRail.refresh();while(reads.length)reads.shift()();
+  c.window.wbRail.off();const afterOff=c.writes.length;
+  while(writes.length)writes.shift()();
+  assert.equal(c.writes.length,afterOff,'retained writes cannot touch the retired board');
+  vm.runInContext(source('rail.js',true),c);
+  c.window.wbRail.off();while(reads.length)reads.shift()();
+  assert.equal(writes.length,0,'retained setup observes cancellation');
+});
+
+test("hosted pill measurements publish after readers and retained steps stop at teardown",()=>{
+  const reads=[],writes=[];
+  const go=fs.readFileSync(path.join(__dirname,'../wswhiteboard/pill_segments_test.go'),'utf8');
+  const prelude=go.match(/const pillSegPrelude = `([\s\S]*?)\n`/)[1];
+  const c=vm.createContext({});vm.runInContext(prelude,c);
+  vm.runInContext(`
+    Object.defineProperty(E.prototype,'parentNode',{get:function(){return this.parent;}});
+    E.prototype.removeChild=function(n){this.children.splice(this.children.indexOf(n),1);n.parent=null;};
+  `,c);
+  c.window.wsReadPhase=f=>reads.push(f);c.window.wsWritePhase=f=>writes.push(f);
+  vm.runInContext(source('pill.js',true),c);
+  while(reads.length)reads.shift()();
+  const before=vm.runInContext('JSON.stringify(shown(pill(0)))',c);
+  assert.equal(before,'null','initial pill labels have not published in the read phase');
+  while(writes.length)writes.shift()();
+  assert.notEqual(vm.runInContext('JSON.stringify(shown(pill(0)))',c),before);
+  c.window.wbPill.update();while(reads.length)reads.shift()();
+  c.window.wbPill.off();while(writes.length)writes.shift()();
+  assert.equal(c.host.children.length,0,'queued publication cannot resurrect removed wrappers');
+  vm.runInContext(source('pill.js',true),c);
+  c.window.wbPill.off();while(reads.length)reads.shift()();
+  assert.equal(c.host.children.length,0,'retained setup observes cancellation');
+  assert.equal(writes.length,0);
+});

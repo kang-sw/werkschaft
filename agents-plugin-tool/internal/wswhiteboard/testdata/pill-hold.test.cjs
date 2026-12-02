@@ -168,6 +168,7 @@ function makePillHarness(itemSpecs, opts = {}) {
   };
   const win = {
     wsReadPhase: opts.wsReadPhase,
+    wsWritePhase: opts.wsWritePhase,
     localStorage: storage,
     fetch: fetchImpl,
     IntersectionObserver: function () { this.observe = () => {}; this.disconnect = () => {}; },
@@ -975,9 +976,9 @@ test('in-card find keeps a frame as one capped index segment whatever count it r
 });
 
 test('dashboard pill boot captures its scroll root in the shared read phase and cancels obsolete setup', () => {
-  const reads = [];
+  const reads = [], writes = [];
   let styles = 0;
-  const h = makePillHarness([{id: 1, top: -100}], {wsReadPhase: f => reads.push(f), onStyle: () => styles++});
+  const h = makePillHarness([{id: 1, top: -100}], {wsReadPhase: f => reads.push(f), wsWritePhase: f => writes.push(f), onStyle: () => styles++});
   assert.equal(styles, 0);
   h.run(); // a second wbForm supersedes the queued first setup
   assert.equal(reads.length, 2);
@@ -985,6 +986,9 @@ test('dashboard pill boot captures its scroll root in the shared read phase and 
   assert.equal(styles, 0);
   reads.shift()();
   assert.equal(styles, 1);
+  while (reads.length) reads.shift()();
+  assert.equal(h.shown(h.pill(0)), null, 'labels wait until geometry readers finish');
+  while (writes.length) writes.shift()();
   h.flush();
   assert.deepEqual(h.shown(h.pill(0)), [['open', 'js.pill.open', '1']]);
 });

@@ -506,6 +506,7 @@
     return false;
   }
   function update() {
+    if (stopped) return;
     var rt = 0, rb = window.innerHeight, boardVisible = true;
     if (root) { var rr = root.getBoundingClientRect(); rt = rr.top; rb = rr.bottom; boardVisible = !!(rr.width || rr.height); }
     var freeInfo = (host.hasAttribute && host.hasAttribute("data-board-free") && window.WsBoardAnchor && window.WsBoardAnchor.windowInfo) ? window.WsBoardAnchor.windowInfo() : null;
@@ -541,12 +542,15 @@
     var botGoal = pills.bot.wbMeasure ? pills.bot.wbMeasure.offsetWidth : 0;
     // Write phase: sync server-rendered holds (and clear any newly answered),
     // update topic header open/answered/held chips, then update pills.
-    applyHoldDOM();
-    syncTopicBars();
-    show("top", above, topWidth, home, topGoal);
-    show("bot", below, botWidth, home, botGoal);
-    retitle();
-    if (wraps.bot.style.bottom !== bottom) wraps.bot.style.bottom = bottom;
+    (window.wsWritePhase || function (f) { f(); })(function () {
+      if (stopped) return;
+      applyHoldDOM();
+      syncTopicBars();
+      show("top", above, topWidth, home, topGoal);
+      show("bot", below, botWidth, home, botGoal);
+      retitle();
+      if (wraps.bot.style.bottom !== bottom) wraps.bot.style.bottom = bottom;
+    });
   }
 
   // Watch topic positions, not every far control's rendered visibility.
@@ -576,7 +580,12 @@
   // keystroke.
   function redraw() { redrawSoon(); }
   var typed = 0;
-  function redrawSoon() { if (!stopped && !typed) typed = requestAnimationFrame(function () { typed = 0; update(); }); }
+  function redrawSoon() {
+    if (stopped || typed) return;
+    var read = function () { typed = 0; if (!stopped) update(); };
+    if (window.wsReadPhase) { typed = -1; window.wsReadPhase(read); }
+    else typed = requestAnimationFrame(read);
+  }
   function onHostClick(e) {
     var t = e && e.target;
     var btn = t && t.closest ? t.closest(".wb-hold-toggle") : null;
@@ -663,7 +672,7 @@
     io.disconnect();
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
-    if (typed) cancelAnimationFrame(typed);
+    if (typed > 0) cancelAnimationFrame(typed);
     typed = 0;
     [pills.top, pills.bot].forEach(function (p) {
       if (p.wbGrow) p.wbGrow.cancel();

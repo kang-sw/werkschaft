@@ -512,7 +512,7 @@
       editorEl.appendChild(frag);
     }
 
-    function reconcile(force) {
+    function reconcile(force, initialSelection) {
       if (detached || reconciling || isComposing() || hasVoiceSpan(editorEl)) return;
       reconciling = true;
       try {
@@ -530,7 +530,21 @@
         // Fast no-op when content + metadata + DOM are already up to date.
         if (!force && !domDirty && sig === lastSig) return;
 
-        var wasFocused = isEditorFocused();
+        // Clearing a persistent composer can queue reconciliation while the
+        // next session mounts. An already empty DOM needs no replacement or
+        // caret restoration, so do not probe native selection for this no-op.
+        if (!st.text && !st.capsules.length && !editorEl.childNodes.length) {
+          lastSig = sig;
+          lastWasBang = bang;
+          domDirty = false;
+          if (typeof opts.onReconciled === "function") opts.onReconciled();
+          return;
+        }
+
+        // A newly created capsule editor has no native selection yet. Its
+        // caller supplies the logical caret for this initial render only;
+        // reattachment and every subsequent edit retain live selection reads.
+        var wasFocused = initialSelection ? false : isEditorFocused();
         var savedSel = wasFocused ? readSelectionOffsets() : null;
         var existingNodes = collectCapsuleNodes(editorEl);
 
@@ -673,8 +687,12 @@
     editorEl._wsmdReconcile = forceReconcileAfterVoice;
 
     // Seed initial history baseline and perform initial reconcile if non-empty.
-    undoStack.push(captureSnapshot());
-    if (readState().text.length) reconcile(true);
+    var initial = opts.initialSelection, initialState = readState();
+    if (Array.isArray(initial) && initial.length === 2 && initial.every(Number.isFinite)) {
+      initial = initial.map(function (at) { return Math.max(0, Math.min(initialState.text.length, at)); });
+      undoStack.push({ text: initialState.text, capsules: initialState.capsules, sel: initial });
+    } else { initial = null; undoStack.push(captureSnapshot()); }
+    if (initialState.text.length) reconcile(true, initial);
 
     function detach() {
       if (detached) return;

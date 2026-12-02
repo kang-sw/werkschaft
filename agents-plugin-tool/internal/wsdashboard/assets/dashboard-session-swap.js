@@ -126,18 +126,17 @@
       }
       if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
       history.replaceState(history.state, "", src);
-      applySwap(a);
+      applySwap(a, resync);
       swapReset = false;
       swapping = false;
-      if (resync) resync();
       shPost("swapped", { ok: true, rid: m.rid });
       swapShown();
     }).catch(fail);
   }
   // applySwap writes fragment a over the page and boots it.
-  function applySwap(a) {
+  function applySwap(a, beforeFlush) {
     var jTok = swapStepBegin("applySwap");
-    try { applySwapContent(a); } finally { if (jTok) WsJank.end(jTok); }
+    try { applySwapContent(a, beforeFlush); } finally { if (jTok) WsJank.end(jTok); }
   }
   // WsJank spans use performance.now() differences and write only to its
   // in-memory breadcrumb ring: measuring a step never probes the DOM.
@@ -148,7 +147,7 @@
     var tok = swapStepBegin(op);
     try { return fn(); } finally { if (tok) WsJank.end(tok); }
   }
-  function applySwapContent(a) {
+  function applySwapContent(a, beforeFlush) {
     var boot = a.boot, attrs = boot.root || {}, boardSeedInput;
     swapStep("fragmentWrites", function () {
       SWAP_ROOT.forEach(function (k) {
@@ -180,6 +179,9 @@
     } finally {
       swapBoot = false;
     }
+    // The new title and header are now bound. Queue the shell's fresh header
+    // snapshot with these boot reads, before any of their final writes.
+    if (beforeFlush) beforeFlush();
     swapStep("layoutFlush", function () { wsLayoutFlush(true); });
     connect();
   }
