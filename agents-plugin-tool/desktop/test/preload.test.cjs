@@ -144,7 +144,7 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
   assert.deepEqual({ ...caps, features: [...caps.features] }, CAPS);
   assert.equal(h.exposed.werkschaftThemeBridge, true);
   assert.ok(Object.isFrozen(h.exposed.werkschaftDesktop));
-  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'runtimeUpdate', 'update']);
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'onCompanionShortcut', 'runtimeUpdate', 'update']);
   assert.ok(h.window.dispatched.includes('werkschaft-update-ready'));
   for (const name of ['ws-daemon-native-capture-ready', 'ws-daemon-native-drag-ready', 'ws-daemon-native-browser-ready']) {
     assert.ok(h.document.dispatched.includes(name), name);
@@ -155,7 +155,7 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
 
 test('an unconfigured updater (update null) exposes no update API', () => {
   const h = load({ init: { origin: ORIGIN, caps: CAPS, update: null } });
-  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'runtimeUpdate']);
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'onCompanionShortcut', 'runtimeUpdate']);
   assert.ok(!h.window.dispatched.includes('werkschaft-update-ready'));
 });
 
