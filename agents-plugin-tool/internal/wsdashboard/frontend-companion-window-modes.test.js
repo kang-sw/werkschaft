@@ -339,7 +339,8 @@ test("window-mode CSS scopes every rule to a pinned mode and hides the right han
   const shown = blocks.find(b => /\.ws-companion-crown-resize:not\(\[hidden\]\)/.test(b.selector));
   assert.doesNotMatch(shown.selector, /"bottom"/);
   assert.match(shown.body, /display:\s*block/);
-  assert.match(css, /backdrop-filter:\s*blur\(8px\)/);
+  assert.doesNotMatch(css, /backdrop-filter/, "no live backdrop blur over the animated WebGL scene");
+  assert.match(css, /color-mix\(in srgb, var\(--wb-card\) 82%, transparent\)/, "blur-free translucent card tint");
   assert.match(css, /contain:\s*layout style paint/);
   assert.match(css, /padding-right:\s*max\(0px, calc\(var\(--gutter, 8px\) - var\(--companion-list-scrollbar, 0px\)\)\)/);
   assert.match(rule('.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rhd'), /background:\s*var\(--wb-card\)/);

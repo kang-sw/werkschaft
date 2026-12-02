@@ -156,16 +156,28 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     schedule();
   }
 
+  // Scroll events arrive at the input rate (120Hz+). The measurement and draw
+  // are coalesced into one animation frame; the altitude is read from scrollTop
+  // inside that frame, so parity with the list is unchanged. Draws stay at least
+  // MIN_SCROLL_DRAW_MS apart, capping a 120Hz display near 70 draws per second.
+  const MIN_SCROLL_DRAW_MS = 14;
+  let scrollFrame = 0, scrollWake = false;
+  function scrollTick(now: number) {
+    scrollFrame = 0;
+    if (lifetime.signal.aborted) return;
+    if (Number.isFinite(lastDraw) && now - lastDraw < MIN_SCROLL_DRAW_MS) { scrollFrame = requestAnimationFrame(scrollTick); return; }
+    const wake = scrollWake;
+    scrollWake = false;
+    if (wake) stop();
+    refresh(wake);
+  }
   function onScroll() {
     if (list && list.scrollTop !== lastScrollTop) {
       lastScrollTop = list.scrollTop;
-      const idle = isIdle();
+      if (isIdle()) scrollWake = true;
       activity();
-      if (idle) stop();
-      refresh(idle);
-      return;
     }
-    refresh();
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollTick);
   }
 
   const size = new ResizeObserver(() => refresh());
@@ -247,6 +259,8 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     },
     dispose() {
       stop();
+      if (scrollFrame) cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
       lifetime.abort();
       listListeners?.abort();
       intersection?.disconnect();

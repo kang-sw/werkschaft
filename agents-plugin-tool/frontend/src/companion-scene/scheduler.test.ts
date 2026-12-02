@@ -22,6 +22,37 @@ test("scheduler paces 30 active / 6 idle, removes hidden work, and draws one red
   scheduler.stop(); assert.equal(clock.pending,0);
 });
 
+test("poke coalesces a scroll burst into one draw per frame, caps the rate, and ramps an idle timer back up", () => {
+  const clock=fakeClock(); let idle=true, draws=0;
+  const scheduler=createScheduler(clock,() => draws++,() => idle);
+  scheduler.poke(false); assert.equal(draws,1,"a stopped scheduler starts with one draw");
+  clock.advance(20);
+  const base=draws;
+  for (let i=0;i<500;i++) scheduler.poke(false);
+  assert.equal(draws,base,"no synchronous draw");
+  idle=false; clock.advance(1); assert.equal(draws,base+1,"one draw for the whole burst, past the idle wait");
+  // A 1ms-frame clock (1000Hz) is still capped by the minimum draw spacing.
+  const before=draws;
+  for (let ms=0;ms<100;ms++) { scheduler.poke(false); clock.advance(1); }
+  assert.ok(draws-before<=100/14+4+3,"capped near 70/s, got "+(draws-before)+" in 100ms (incl. 30fps ticks)");
+  scheduler.stop(); assert.equal(clock.pending,0);
+  const reduced=createScheduler(clock,() => draws++,() => false);
+  reduced.refresh(true,true); const r=draws;
+  for (let i=0;i<50;i++) reduced.poke(true);
+  clock.advance(20); assert.equal(draws,r+1); assert.equal(clock.pending,0);
+});
+
+test("a poke inside the 14ms spacing window lands exactly one trailing draw after it", () => {
+  const clock=fakeClock(); let draws=0;
+  const scheduler=createScheduler(clock,() => draws++,() => false);
+  scheduler.poke(false); assert.equal(draws,1);
+  clock.advance(5); scheduler.poke(false); assert.equal(draws,1,"too soon: nothing synchronous");
+  scheduler.poke(false);
+  clock.advance(7); assert.equal(draws,1,"still inside the spacing window");
+  clock.advance(13); assert.equal(draws,2,"exactly one trailing draw once the window passed");
+  scheduler.stop(); assert.equal(clock.pending,0);
+});
+
 test("scheduler shares the guarded slot math: bad intervals, non-finite and backward timestamps never draw", () => {
   for (const interval of [0, -1, NaN, Infinity]) assert.equal(dueSlot(0, 100, interval), null, String(interval));
   let draws = 0;

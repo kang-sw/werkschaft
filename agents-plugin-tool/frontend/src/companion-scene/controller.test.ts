@@ -208,7 +208,9 @@ for (const id of ["colosseum", "moraine"] as const) test(id + " scroll matches l
         const frames=f.handle.debugState().frames;
         f.list.dispatchEvent(new Event("scroll"));
         const expected=scrollLock(f.list.scrollHeight,f.list.clientHeight,f.list.scrollTop,280).elevation;
-        assert.equal(f.handle.debugState().frames,frames+1,"scroll renders synchronously without advancing the clock");
+        assert.equal(f.handle.debugState().scroll,expected,"altitude follows scrollTop at once, before any draw");
+        f.clock.advance(16);
+        assert.ok(f.handle.debugState().frames>frames,"the scroll draw lands in the next scheduler frame");
         assert.equal(samples.at(-1),expected,"scene receives exact legacy elevation even at dt=0");
         assert.equal(f.handle.debugState().scroll,expected);
         f.clock.advance(200);
@@ -320,6 +322,25 @@ test("controller defers changing GPU targets until resize drag ends", async t =>
   assert.ok(f.gl.created.filter(r => r.kind === "target").length > before);
 });
 
+test("a burst of scroll events coalesces into scheduler frames instead of one render each", async t => {
+  const f=fixture(t); await flush();
+  f.list.scrollHeight=f.list.clientHeight+2800;
+  f.clock.advance(100);
+  const frames=f.handle.debugState().frames, passes=f.gl.renders;
+  for (let i=1;i<=120;i++) { f.list.scrollTop=i*10; f.list.dispatchEvent(new Event("scroll")); }
+  assert.equal(f.handle.debugState().frames,frames,"no synchronous draw from the burst");
+  assert.equal(f.handle.debugState().scroll,scrollLock(f.list.scrollHeight,f.list.clientHeight,1200,280).elevation,"altitude is current");
+  f.clock.advance(16);
+  assert.ok(f.handle.debugState().frames-frames<=2,"120 events drew "+(f.handle.debugState().frames-frames)+" frames");
+  assert.ok(f.gl.renders-passes>=1);
+  // Reduced motion has no ticks: the burst still lands exactly one draw.
+  f.motion.matches=true; f.motion.dispatchEvent(new Event("change")); f.clock.advance(100);
+  const still=f.handle.debugState().frames;
+  for (let i=1;i<=120;i++) { f.list.scrollTop=i*5; f.list.dispatchEvent(new Event("scroll")); }
+  f.clock.advance(100);
+  assert.equal(f.handle.debugState().frames-still,1);
+});
+
 const scroll=(f: ReturnType<typeof fixture>, top: number) => { f.list.scrollTop=top; f.list.dispatchEvent(new Event("scroll")); };
 for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) test(mode+" scroll elevation follows its mode curve immediately without inertia", async t => {
   const f=fixture(t,{mode,panel:true}); await flush();
@@ -330,7 +351,9 @@ for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) te
       const frames=f.handle.debugState().frames;
       scroll(f,Math.max(0,maxScroll-distance));
       const expected=scrollElevation(f.list.scrollHeight,f.list.clientHeight,f.list.scrollTop,280,fixed).elevation;
-      assert.equal(f.handle.debugState().frames,frames+1,"scroll renders synchronously");
+      assert.equal(f.handle.debugState().scroll,expected,"altitude is immediate");
+      f.clock.advance(16);
+      assert.ok(f.handle.debugState().frames>frames,"scroll draws in the next scheduler frame");
       assert.equal(f.handle.debugState().scroll,expected);
       f.clock.advance(200);
       assert.equal(f.handle.debugState().scroll,expected,"no spring tail after scrolling stops");

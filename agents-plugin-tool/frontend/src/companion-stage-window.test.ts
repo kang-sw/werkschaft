@@ -184,7 +184,8 @@ function modes(mode: WindowMode | undefined, { bind = true } = {}) {
   bay.box = rect(580, 900);
   const canvas = { width: 0, height: 0, getContext: () => { contexts++; return gl; }, addEventListener() {} };
   const observers: { root: unknown; disconnected: boolean }[] = [];
-  let id = 0;
+  let id = 0, frameTime = 2000;
+  const queue = new Map<number, (t: number) => void>();
   const stubs = {
     matchMedia: (query: string) => ({ matches: query.includes("min-width"), addEventListener() {} }),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -195,7 +196,8 @@ function modes(mode: WindowMode | undefined, { bind = true } = {}) {
       observe() {} disconnect() { this.record.disconnected = true; }
     },
     devicePixelRatio: 1,
-    requestAnimationFrame: () => ++id, cancelAnimationFrame() {}, clearTimeout() {},
+    requestAnimationFrame: (cb: (t: number) => void) => { queue.set(++id, cb); return id; },
+    cancelAnimationFrame: (key: number) => { queue.delete(key); }, clearTimeout() {},
     window: { setTimeout: () => ++id },
     performance: { now: () => 1000 },
   };
@@ -210,7 +212,14 @@ function modes(mode: WindowMode | undefined, { bind = true } = {}) {
     stage, panel, list, bay, observers, uniforms,
     get contexts() { return contexts; },
     live: () => observers.filter(o => !o.disconnected),
-    scroll(top: number) { list.scrollTop = top; list.dispatchEvent(new Event("scroll")); },
+    // A scroll event only schedules one animation frame; `scroll` runs it, as the next browser frame would.
+    scrollEvent(top: number) { list.scrollTop = top; list.dispatchEvent(new Event("scroll")); },
+    get pendingFrames() { return queue.size; },
+    flush() {
+      frameTime += 20;
+      for (const [key, cb] of [...queue]) { queue.delete(key); cb(frameTime); }
+    },
+    scroll(top: number) { this.scrollEvent(top); this.flush(); },
     dispose() {
       try { stage.dispose(); } finally {
         for (const [name, descriptor] of saved) {
@@ -258,6 +267,23 @@ test("the inline bottom window keeps the legacy aperture curve and horizon offse
       }
     });
   }
+});
+
+test("a burst of scroll events schedules one animation frame and draws the latest altitude once", () => {
+  const h = modes("menu-slot");
+  within(h, () => {
+    h.list.scrollHeight = 1700;
+    h.flush();
+    let draws = 0;
+    const before = h.uniforms.uWin;
+    for (let top = 800; top >= 400; top -= 4) { h.scrollEvent(top); draws++; }
+    assert.ok(draws > 90, "a long burst");
+    assert.equal(h.pendingFrames, 1, "one frame for the whole burst");
+    assert.equal(h.uniforms.uWin, before, "no synchronous draw from scroll events");
+    h.flush();
+    assert.deepEqual(h.uniforms.uWin, [300, 300 / 1.25, 0, 0.5], "the frame reads the latest scrollTop");
+    assert.equal(h.pendingFrames <= 1, true);
+  });
 });
 
 test("pinned modes clip against the bay's panel, so a bay outside the list still renders", () => {

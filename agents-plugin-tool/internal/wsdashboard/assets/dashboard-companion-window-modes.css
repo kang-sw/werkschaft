@@ -102,24 +102,24 @@
   padding-bottom: calc(var(--companion-slot, 0px) + 16px);
   scroll-padding-bottom: calc(var(--companion-slot, 0px) + 16px);
 }
-/* Frosted cards: tonal surface tokens at 72%, so light and dark themes both
-   read; paint containment keeps the 8px blur from re-rasterizing neighbours
-   over the live scene canvas. Card spacing comes from the list gap. */
+/* Translucent cards: tonal surface tokens at 82% with no backdrop filter, so
+   light and dark themes both read while the live scene breathes behind them.
+   A backdrop blur over an animated WebGL canvas forces a backdrop copy and a
+   blur pass per frame; the tint keeps the contrast without that GPU cost.
+   Paint containment keeps repaints local. Card spacing comes from the list gap. */
 .rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) :is(.rws, details.rws-unreg) {
   flex: none;
   margin-top: 0;
   border-radius: 10px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--wb-card) 72%, transparent);
+  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
   box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   contain: layout style paint;
 }
 .rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .wsbar {
-  background: color-mix(in srgb, var(--wb-topic) 84%, transparent);
+  background: color-mix(in srgb, var(--wb-topic) 88%, transparent);
 }
-/* The rail and shell hover grounds mix into an opaque card; on a frosted card
+/* The rail and shell hover grounds mix into an opaque card; on a translucent card
    they would punch a solid hole, so they mix into transparency instead. */
 .rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rs:hover {
   background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
@@ -140,9 +140,8 @@
   z-index: 5;
   width: 30px; height: 116px;
   border-radius: 10px;
-  background-color: color-mix(in srgb, var(--wb-card) 72%, transparent);
+  background-color: color-mix(in srgb, var(--wb-card) 92%, transparent);
   background-repeat: no-repeat; background-position: center bottom 6px; background-size: 14px 14px;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   color: var(--wb-muted-fg);
   cursor: ns-resize; touch-action: none;
   opacity: 0; pointer-events: none;
