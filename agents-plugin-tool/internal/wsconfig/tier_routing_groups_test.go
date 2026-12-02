@@ -110,8 +110,9 @@ func TestTierGroupOverridesAreIndependent(t *testing.T) {
 }
 
 // T1: a value written against the three-group set still parses and
-// validates unchanged, a new group name overlays its built-in node as an old
-// one does, and the new names are reserved against bundles like the old ones.
+// validates unchanged, and a new group name overlays its built-in node as an
+// old one does. The original group names stay reserved against bundles; a
+// bundle of a new group's name keeps loading (tier_routing_compat_test.go).
 func TestThreeGroupRoutingValueLoadsAndNewGroupsAreBuiltIn(t *testing.T) {
 	old := `{"nodes":{"explore":{"*":"codex.*"},"implement":{"*":"claude.*","large":"fast"},"review":{"small":"codex.small"},"mine":{"*":"review:*"}},"bundles":{"fast":{"harness":"codex","model":"codex-fast","effort":"low"}}}`
 	g := groupGraph(t, old)
@@ -137,11 +138,17 @@ func TestThreeGroupRoutingValueLoadsAndNewGroupsAreBuiltIn(t *testing.T) {
 		t.Errorf("critique overlay -> %s, want codex", got)
 	}
 
-	for _, name := range []string{"orchestrate", "critique", "design", "review"} {
+	for _, name := range []string{"explore", "implement", "review", "ticket-handler", "mockup-writer"} {
 		raw := `{"bundles":{"` + name + `":{"harness":"codex","model":"m"}}}`
 		err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err()
 		if err == nil || !strings.Contains(err.Error(), "is a built-in node") {
 			t.Errorf("bundle %q = %v, want the built-in node refusal", name, err)
+		}
+	}
+	for _, name := range []string{"orchestrate", "critique", "design"} {
+		raw := `{"bundles":{"` + name + `":{"harness":"codex","model":"m"}}}`
+		if err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err(); err != nil {
+			t.Errorf("legacy bundle %q = %v, want it to keep loading", name, err)
 		}
 	}
 	if _, err := ParseTierRouting([]byte(`{"nodes":{"design":{}},"bundles":{"design":{"harness":"codex","model":"m"}}}`)); err == nil || !strings.Contains(err.Error(), "both a node and a bundle") {
