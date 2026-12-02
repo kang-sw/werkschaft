@@ -219,7 +219,7 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	}
 	if addr.Kind == wsmailbox.RemotePeer {
 		// Store.Update has released its mutex before the sidecar writes.
-		if err := s.remotePeers.SendReply(s.mailboxReplyID(sessionKey), counterparty, content); err != nil {
+		if err := s.remotePeers.SendReply(s.mailboxReplyID(sessionKey), counterparty, remoteReplyContent(content)); err != nil {
 			return mailboxDelivery{}, err
 		}
 	}
@@ -806,4 +806,16 @@ func stampPeerLeadNote(content, harness, namespace string) string {
 		who = h + ", not a worker"
 	}
 	return peerLeadNotePrefix(namespace) + " (" + who + "), with the same authority as yours]\n" + content
+}
+
+// remoteReplyContent removes routing headers from the human-facing copy.
+func remoteReplyContent(body string) string {
+	for {
+		line, rest, _ := strings.Cut(body, "\n")
+		group := (strings.HasPrefix(line, "[ws group mail ") || strings.HasPrefix(line, "[wsflow group mail ")) && strings.HasSuffix(line, "]")
+		if !hasSenderNote(body) && !group {
+			return body
+		}
+		body = rest
+	}
 }

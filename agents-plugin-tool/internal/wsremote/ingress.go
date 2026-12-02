@@ -99,6 +99,16 @@ func (s *Store) AdmitInbound(ctx context.Context, r InboundRequest) (AdmitResult
 		return AdmitResult{}, err
 	}
 	defer s.release(key)
+	s.mu.Lock()
+	prior, found := s.admissions[key]
+	s.mu.Unlock()
+	if found && prior.Status == "delivered" {
+		if prior.Request != r {
+			return AdmitResult{}, refusal(InvalidRequest, "event ID reused with different content")
+		}
+		s.finalize(ctx, prior.Delivery)
+		return AdmitResult{Handle: prior.Delivery.Handle, DeliveryKey: key, Duplicate: true, Class: prior.Delivery.Class}, nil
+	}
 	class := s.opts.Classify(r.SessionReplyID) // Live owner callback, outside locks.
 	if err := eligible(class); err != nil {
 		return AdmitResult{}, err

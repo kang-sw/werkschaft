@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -24,11 +23,8 @@ type DurableRemoteMailHooks interface {
 }
 
 func isRemoteSender(sender string) bool {
-	if !strings.HasPrefix(sender, wsmailbox.ReplyIDPrefix) {
-		sender = wsmailbox.ReplyIDPrefix + sender
-	}
-	addr, err := wsmailbox.ParseAddress(sender)
-	return err == nil && addr.Kind == wsmailbox.RemotePeer
+	_, remote := wsmailbox.RemoteHandle(sender)
+	return remote
 }
 
 func (c *conv) submittedRemoteMail(texts ...string) {

@@ -422,8 +422,7 @@ func formatAgentRouting(b *strings.Builder, r *wsagent.AgentRouting) {
 // the mailbox waits. A failed post is logged to log.
 func AgentWakeRefused(log io.Writer) func(from, id, reason string) {
 	return func(from, id, reason string) {
-		address := wsagent.AgentAddress(id)
-		content := fmt.Sprintf("The wake of agent %s was refused: %s\nYour message stays queued for it and reaches it when it next wakes.", address, reason)
+		content := AgentWakeRefusedText(id, reason)
 		if err := (wsmailbox.Paths{}).Store().PostSystem(from, "agent:"+id, content, time.Now()); err != nil {
 			if log != nil {
 				fmt.Fprintf(log, "agent %s: wake refusal to %s: %v\n", id, from, err)
@@ -437,7 +436,7 @@ func AgentWakeRefused(log io.Writer) func(from, id, reason string) {
 // AgentWakeUndeliverable reports a permanently refused worker wake.
 func AgentWakeUndeliverable(log io.Writer) func(from, id, reason string) {
 	return func(from, id, reason string) {
-		content := fmt.Sprintf("Your message did not reach agent %s because its wake was permanently refused: %s", wsagent.AgentAddress(id), reason)
+		content := AgentWakeUndeliverableText(id, reason)
 		if err := (wsmailbox.Paths{}).Store().PostSystem(from, "agent:"+id, content, time.Now()); err != nil {
 			if log != nil {
 				fmt.Fprintf(log, "agent %s: undeliverable message to %s: %v\n", id, from, err)
@@ -454,11 +453,7 @@ func AgentWakeUndeliverable(log io.Writer) func(from, id, reason string) {
 // worktree, and wakes the mailbox waits. A failed post is logged to log.
 func AgentCheckoutReleased(log io.Writer) func(from, id, checkout, reason string) {
 	return func(from, id, checkout, reason string) {
-		address := wsagent.AgentAddress(id)
-		if strings.TrimSpace(reason) == "" {
-			reason = fmt.Sprintf("its worktree %s was released after it was bound there", checkout)
-		}
-		content := fmt.Sprintf("Your message did not reach agent %s and will not: %s.\nReleased worktree: %s", address, strings.TrimSuffix(strings.TrimSpace(reason), "."), checkout)
+		content := AgentCheckoutReleasedText(id, checkout, reason)
 		if err := (wsmailbox.Paths{}).Store().PostSystem(from, "agent:"+id, content, time.Now()); err != nil {
 			if log != nil {
 				fmt.Fprintf(log, "agent %s: checkout release refusal to %s: %v\n", id, from, err)
@@ -604,3 +599,21 @@ func orDash(v string) string {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// AgentWakeRefusedText formats the shared local and remote sender notice.
+func AgentWakeRefusedText(id, reason string) string {
+	return fmt.Sprintf("The wake of agent %s was refused: %s\nYour message stays queued for it and reaches it when it next wakes.", wsagent.AgentAddress(id), reason)
+}
+
+// AgentWakeUndeliverableText formats the shared local and remote sender notice.
+func AgentWakeUndeliverableText(id, reason string) string {
+	return fmt.Sprintf("Your message did not reach agent %s because its wake was permanently refused: %s", wsagent.AgentAddress(id), reason)
+}
+
+// AgentCheckoutReleasedText formats the shared local and remote sender notice.
+func AgentCheckoutReleasedText(id, checkout, reason string) string {
+	if strings.TrimSpace(reason) == "" {
+		reason = fmt.Sprintf("its worktree %s was released after it was bound there", checkout)
+	}
+	return fmt.Sprintf("Your message did not reach agent %s and will not: %s.\nReleased worktree: %s", wsagent.AgentAddress(id), strings.TrimSuffix(strings.TrimSpace(reason), "."), checkout)
+}
