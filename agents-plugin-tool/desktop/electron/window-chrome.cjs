@@ -202,10 +202,20 @@ function attachTitleStrip({
   };
   try { strip.setWindowOpenHandler(() => ({ action: 'deny' })); } catch {}
   // Electron's setVisualZoomLevelLimits resolves against RenderFrameMain and
-  // rejects asynchronously if the frame is swapped or disposed first; swallow
-  // transient rejections and re-apply once the strip finishes loading.
+  // rejects asynchronously if the frame is swapped or disposed first; suppress
+  // only expected transient disposal/destroyed errors and re-apply on load.
+  const isTransientZoomError = (error) => {
+    try { if (strip.isDestroyed()) return true; } catch { return true; }
+    const message = String(error && error.message ? error.message : error || '');
+    return /render frame was disposed|frame.*disposed|object has been destroyed|was destroyed/i.test(message);
+  };
+  const reportZoomError = (error) => {
+    if (isTransientZoomError(error)) return;
+    say(`Could not lock the title strip zoom: ${error && error.message ? error.message : error}`);
+  };
   const applyZoomLimits = () => {
-    try { Promise.resolve(strip.setVisualZoomLevelLimits(1, 1)).catch(() => {}); } catch {}
+    try { if (strip.isDestroyed()) return; } catch { return; }
+    try { Promise.resolve(strip.setVisualZoomLevelLimits(1, 1)).catch(reportZoomError); } catch (error) { reportZoomError(error); }
   };
   applyZoomLimits();
   listen(strip, 'will-navigate', (event, url) => {
