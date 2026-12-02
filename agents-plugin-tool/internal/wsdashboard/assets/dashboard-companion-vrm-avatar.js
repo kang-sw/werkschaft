@@ -331,6 +331,7 @@
         throw new Error("Asset does not contain a valid VRM payload");
       }
 
+      C.vrmTextures?.downscaleVrmTextures(gltf.scene, { vrm: loaded });
       VRMUtils.removeUnnecessaryVertices(gltf.scene);
       VRMUtils.combineSkeletons(gltf.scene);
       VRMUtils.rotateVRM0(loaded);
