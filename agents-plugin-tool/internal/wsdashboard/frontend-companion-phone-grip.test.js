@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
 
 const assets = path.join(__dirname, "assets");
@@ -10,7 +11,7 @@ const engineReady = fs.existsSync(generated) ? {} : { skip: process.env.WS_REQUI
 const clipFile = path.join(assets, "companion/clip-std/motion/phone_check.clip2.json");
 
 async function loadGrip() {
-  const { THREE } = await import(path.join(assets, "companion-vrm-runtime.mjs"));
+  const { THREE } = await import(pathToFileURL(path.join(assets, "companion-vrm-runtime.mjs")).href);
   const C = {};
   const file = path.join(assets, "dashboard-companion-vrm-props-models.js");
   vm.runInContext(fs.readFileSync(file, "utf8"), vm.createContext({ window: { WsCompanion: C } }), { filename: file });
@@ -53,7 +54,7 @@ test("phone_check holds Live's reading pose with FK arm bones and leaves the rig
     assert.ok(step.slice(2, 5).every(Number.isFinite), name);
   }
   assert.equal(data.steps.some(s => s[0] === "ik" && s[1] === "hand_r"), false, "right hand must not arch over the phone");
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   const read = (kind, ref) => kind === "std"
     ? fs.readFileSync(path.join(assets, "companion/clip-std", ref.slice(4) + ".clip2.json"), "utf8") : undefined;
   const asset = await engine.loadClipClosure("std:motion/phone_check", read);
@@ -62,8 +63,8 @@ test("phone_check holds Live's reading pose with FK arm bones and leaves the rig
 });
 
 test("clip rig fits the phone to the palm and restores its rest scale on release", engineReady, async () => {
-  const engine = await import(generated);
-  const { THREE } = await import(path.join(assets, "companion-vrm-runtime.mjs"));
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(assets, "companion-vrm-runtime.mjs")).href);
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C } });
   for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"]) {

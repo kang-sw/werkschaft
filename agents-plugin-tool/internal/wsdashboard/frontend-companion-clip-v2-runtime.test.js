@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
 
 const generated = path.join(__dirname, "assets/generated/companion-clip-v2.mjs");
@@ -21,7 +22,7 @@ function loadModules(fetch) {
 }
 
 test("runtime fetches a single pinned clip dependency closure and never falls back from declared v2", engineReady, async () => {
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   const root = raw("root", [["blend", "other"]]);
   const child = raw("other", [["bone", "head", 10, 0, 0]]);
   const seen = [];
@@ -50,7 +51,7 @@ test("runtime fetches a single pinned clip dependency closure and never falls ba
 });
 
 test("built-in action is fully loaded before activation on the shared player", engineReady, async () => {
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   let finish;
   const calls = [];
   const C = loadModules(url => {
@@ -99,8 +100,8 @@ test("live default never selects stock arm clips; non-arm stock and pack clips s
 
 test("world rig evaluates a published IK target and follows a moving chest on both rig versions", engineReady, async () => {
   const C = loadModules();
-  const engine = await import(generated);
-  const { THREE } = await import(path.join(__dirname, "assets/companion-vrm-runtime.mjs"));
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
   const data = raw("root", [["ik", "hand_r", ["rel", "chest", -0.25, -0.15, 0.3], { avoid: false }]]);
   const asset = await engine.loadClipClosure("root", source => source === "v2" ? data : undefined);
   const playback = engine.createPlayback(engine.compileClosure(asset));
@@ -150,7 +151,7 @@ test("world rig evaluates a published IK target and follows a moving chest on bo
 });
 
 test("pose-selected VRMA takes precedence over the built-in laptop_work overlay", engineReady, async () => {
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   const requests = [];
   const C = loadModules(async url => {
     requests.push(url);
@@ -167,7 +168,7 @@ test("pose-selected VRMA takes precedence over the built-in laptop_work overlay"
 });
 
 async function makeThreeRig() {
-  const { THREE } = await import(path.join(__dirname, "assets/companion-vrm-runtime.mjs"));
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
   const scene = new THREE.Scene(), root = new THREE.Group(), nodes = {};
   scene.add(root);
   function bone(name, parent, position) {
@@ -191,7 +192,7 @@ async function makeThreeRig() {
 
 test("clip host uses live phase carriers and distinct deterministic scrub clocks", engineReady, async () => {
   const C = loadModules();
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   const { THREE, scene, vrm } = await makeThreeRig();
   const rig = C.createClipRig(engine, { THREE, scene, vrm });
   const wanted = ["typing", "breath", "idle"];
@@ -211,7 +212,7 @@ test("clip host uses live phase carriers and distinct deterministic scrub clocks
 
 test("Studio look scrubbing restores neutral gaze and applies a partial look once per sample", engineReady, async () => {
   const C = loadModules();
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   const { THREE, scene, vrm } = await makeThreeRig();
   const lookTarget = new THREE.Object3D();
   scene.add(lookTarget);
@@ -254,7 +255,7 @@ test("native desk modes follow fingertip clearance and lock an authored world wr
 
 test("a mixer's saccade-off state removes Co-Lead eye motion while keeping its gaze", engineReady, async () => {
   const C = loadModules();
-  const engine = await import(generated);
+  const engine = await import(pathToFileURL(generated).href);
   const { THREE, scene, vrm } = await makeThreeRig();
   const eye = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 };
   let result;
