@@ -97,7 +97,7 @@ func TestTopicReferencesDBQueryAndView(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(regions.Board)
-	if !strings.Contains(html, `href="#`+topicAnchor("future")+`"`) || !strings.Contains(html, ">Future work</a>") || strings.Contains(html, `class="dw"`) {
+	if !strings.Contains(html, `href="#`+topicAnchor("future")+`"`) || !strings.Contains(html, ">Future work</span>") || !strings.Contains(html, `class="st wb-topic-ref-role">design</span>`) || !strings.Contains(html, `class="dw wb-topic-refs"`) || strings.Contains(html, `class="dw"`) {
 		t.Fatal("reference rendering missing or mixed with waiting dependencies")
 	}
 }

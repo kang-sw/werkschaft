@@ -275,7 +275,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	}
 	writeLegacyAgentRecord(t, dir, wsagent.Record{
 		ReplyID: childAtStoreID, Profile: "tracker-child-writer", Backend: wsagent.BackendClaude,
-		Root: meDir, WSKey: childAtStoreKey, Parent: &wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: leadWithPermID}, CreatedAt: oldStamp,
+		Root: meDir, WSKey: childAtStoreKey, Parent: &wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: leadWithPermID}, CreatedAt: oldStamp, LastActiveAt: nowStr,
 	})
 
 	// 8. Seed childLaterProfile (open parented child at meDir with plain-child,

@@ -5417,6 +5417,7 @@
   "wb.stream.older": "さらに前を表示",
   "wb.stream.owner": "オーナーの回答",
   "wb.stream.panels": "パネル",
+  "wb.topics.related": "関連トピック: {0}",
   "wb.tickets": "関連チケット {0} 件",
   "wb.tickets.done": "完了",
   "wb.tickets.open": "未完了",

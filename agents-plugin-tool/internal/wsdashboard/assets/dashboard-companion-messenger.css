@@ -20,28 +20,28 @@
 
 :root:not([data-theme="light"]) {
   --ws-cm-bg: #181a1f;
-  --ws-cm-header: #202329;
+  --ws-cm-header: var(--wb-card);
   --ws-cm-bubble-ai: #272a32;
   --ws-cm-bubble-ai-fg: #e7e7e4;
   --ws-cm-bubble-user: #3c3222;
   --ws-cm-bubble-user-fg: #f4ead6;
   --ws-cm-bubble-shadow: 0 2px 6px rgb(0 0 0 / .24);
-  --ws-cm-elev: 0 1px 2px rgb(0 0 0 / .6), 0 8px 20px rgb(0 0 0 / .5), 0 24px 64px rgb(0 0 0 / .62), 0 0 90px 12px rgb(0 0 0 / .34);
-  --ws-cm-rim-a: color-mix(in srgb, var(--wb-primary) 75%, transparent);
+  --ws-cm-elev: var(--wb-shadow-hi);
+  --ws-cm-rim-a: transparent;
   --ws-cm-rim-b: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --ws-cm-rim-c: color-mix(in srgb, var(--wb-primary) 30%, transparent);
 }
 
 :root[data-theme="dark"] {
   --ws-cm-bg: #181a1f;
-  --ws-cm-header: #202329;
+  --ws-cm-header: var(--wb-card);
   --ws-cm-bubble-ai: #272a32;
   --ws-cm-bubble-ai-fg: #e7e7e4;
   --ws-cm-bubble-user: #3c3222;
   --ws-cm-bubble-user-fg: #f4ead6;
   --ws-cm-bubble-shadow: 0 2px 6px rgb(0 0 0 / .24);
-  --ws-cm-elev: 0 1px 2px rgb(0 0 0 / .6), 0 8px 20px rgb(0 0 0 / .5), 0 24px 64px rgb(0 0 0 / .62), 0 0 90px 12px rgb(0 0 0 / .34);
-  --ws-cm-rim-a: color-mix(in srgb, var(--wb-primary) 75%, transparent);
+  --ws-cm-elev: var(--wb-shadow-hi);
+  --ws-cm-rim-a: transparent;
   --ws-cm-rim-b: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --ws-cm-rim-c: color-mix(in srgb, var(--wb-primary) 30%, transparent);
 }
@@ -680,3 +680,7 @@
 }
 #companion-messenger[data-settings-docked] .ws-cm-caret,
 #companion-messenger[data-settings-docked] .ws-cm-grip { display: none; }
+
+/* Matte dark popup elevation. */
+:root[data-theme="dark"] .ws-cm-popup::after { display: none; }
+:root:not([data-theme="light"]) .ws-cm-popup::after { display: none; }

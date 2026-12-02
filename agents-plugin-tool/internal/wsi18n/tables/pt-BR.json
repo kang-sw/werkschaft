@@ -5417,6 +5417,7 @@
   "wb.stream.older": "Carregar anteriores",
   "wb.stream.owner": "Resposta do proprietário",
   "wb.stream.panels": "Painéis",
+  "wb.topics.related": "Tópicos relacionados: {0}",
   "wb.tickets": "Tickets vinculados: {0}",
   "wb.tickets.done": "Concluído",
   "wb.tickets.open": "Aberto",

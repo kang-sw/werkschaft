@@ -362,3 +362,75 @@ test('unified Alt tap, F10 and menu initials open the whole menu at measured CSS
   assert.equal(a.strip.sentOn(STRIP_CHANNELS.OPEN).length, 0);
   a.chrome.dispose();
 });
+
+test('transient initial zoom rejection recovers on did-finish-load and loadFile rejection is logged', async () => {
+  const rejected = [];
+  const onUnhandled = (reason) => rejected.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const zoomOutcomes = [];
+    let attempt = 0;
+    class RecoveringView extends FakeView {
+      constructor(options) {
+        super(options);
+        this.webContents.setVisualZoomLevelLimits = (...limits) => {
+          attempt += 1;
+          if (attempt === 1) {
+            const pending = Promise.reject(new Error('Render frame was disposed before WebFrameMain could be accessed'));
+            zoomOutcomes.push({ limits, outcome: 'rejected' });
+            return pending;
+          }
+          zoomOutcomes.push({ limits, outcome: 'resolved' });
+          return Promise.resolve();
+        };
+        this.webContents.loadFile = (file) => {
+          this.webContents.loaded = file;
+          return Promise.reject(new Error('ERR_ABORTED'));
+        };
+      }
+    }
+    const logs = [];
+    const a = attach({ WebContentsView: RecoveringView, log: (line) => logs.push(line) });
+    assert.deepEqual(zoomOutcomes, [{ limits: [1, 1], outcome: 'rejected' }]);
+    a.strip.emit('did-finish-load');
+    assert.deepEqual(zoomOutcomes, [
+      { limits: [1, 1], outcome: 'rejected' },
+      { limits: [1, 1], outcome: 'resolved' },
+    ]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(rejected, []);
+    assert.equal(logs.filter((line) => line.includes('zoom')).length, 0);
+    assert.ok(logs.some((line) => line.includes('ERR_ABORTED')));
+    a.chrome.dispose();
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+});
+
+test('unexpected post-load setVisualZoomLevelLimits rejection is reported via chrome log', async () => {
+  const rejected = [];
+  const onUnhandled = (reason) => rejected.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let attempt = 0;
+    class PostLoadFailView extends FakeView {
+      constructor(options) {
+        super(options);
+        this.webContents.setVisualZoomLevelLimits = () => {
+          attempt += 1;
+          if (attempt === 1) return Promise.resolve();
+          return Promise.reject(new Error('unexpected zoom failure'));
+        };
+      }
+    }
+    const logs = [];
+    const a = attach({ WebContentsView: PostLoadFailView, log: (line) => logs.push(line) });
+    a.strip.emit('did-finish-load');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(rejected, []);
+    assert.ok(logs.some((line) => line.includes('Could not lock the title strip zoom: unexpected zoom failure')));
+    a.chrome.dispose();
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+});
