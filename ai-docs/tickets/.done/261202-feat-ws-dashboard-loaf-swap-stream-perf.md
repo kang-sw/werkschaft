@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a43d312a527adf71
 sage-review-completeness-reviewed: a43d312a527adf71
+completed: 2026-12-03
 ---
 
 # Dashboard LoAF performance: remove session-swap and stream forced reflows, then fill progressively
@@ -1032,3 +1033,18 @@ Resolved the two remaining `codex.large` delta-review Important findings on
   `TestHistoryItemTextWidthBrowser` PASS (`1.45s`, `violations: []`),
   `TestViewedPerformanceBrowser` PASS (`0.98s`, `violations: []`),
   `ok github.com/kang-sw/devenv/internal/wswhiteboard 3.029s`.
+
+
+## Resolution (2026-12-03)
+
+Both planned phases landed on `develop` and were accepted live by the owner (`(61)=ok`, `(62)=a`, 2026-12-03):
+
+- **Phase 1 (P0 + P1):** Canonical incoming board parsing, per-frame coalesced region DOM applies, reading-line probe memoization, and after-paint boot deferral (`210336cbf`).
+- **Phase 2 (P2 + P3):** Board-side P3 resize cascades superseded on `develop` by `BoardViewport Option B` (`582fba9e1`); stream-history progressive fill (`progressBatch` offscreen skip + `WINDOW_PX` slicing + deferred host reveal) merged in `f7ebceb88`.
+
+**Decision 7 live capture (`wsdashboard.jank.v1`, 2026-12-03 07:41:13–07:42:43 KST, 90.1s retained span, bundle `4da43569721ed5941eafadfa`):**
+
+- Forced layout on major LoAFs dropped to **3.3%** of script time (`86.3 ms` total / `23.8 ms` max vs baseline P0 worst `822.2 ms`, `-97.1%`).
+- Minor LoAFs: **7** (`1,220.9 ms` total, max `381.0 ms`; `Response.json.then` 5 frames / `968.4 ms`, max `381.0 ms` / `208.9 ms` forced layout).
+- P0 session swap, P3 resize/layout-flush, and P4 compositor (`blockingMs: 0`) signatures: **0** observed.
+- Newly exposed pure-JS bottleneck (5 pairs of ~`497.6–548.0 ms` synchronous `board` region swaps, including 1 triggered by a 39-byte `execjobs` WS message calling `flushRegionApplies()` at `dashboard-stream.js:302`) split into follow-up ticket `261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing` per owner `(63)=a`.
