@@ -76,8 +76,8 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .rail .wsbar .ct { font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
 .rail .rws.col .wsbody { display: none; }
-/* the + buttons (a worktree row's new session among them), forget, and a
-   worktree row's delete: quiet until their line is hovered or they are
+/* the + buttons (a worktree row's new session among them) and forget:
+   quiet until their line is hovered or they are
    focused (faint always on touch screens), full on hover and while their
    popover is open */
 .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: 0; cursor: pointer; transition: opacity .12s; }
@@ -89,7 +89,8 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rpwt.on, .rail .rpwt[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
 .rail .rpwt.on:hover, .rail .rpwt[aria-pressed="true"]:hover { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 24%, transparent); }
 .rail .rpwt:disabled { cursor: progress; }
-.rail .rdel:hover { color: var(--wb-fail); }
+.rail .wthd .rdel { opacity: .6; color: var(--wb-muted-fg); }
+.rail .wthd .rdel:hover, .rail .wthd .rdel:focus-visible { opacity: 1; color: var(--wb-fail); background: var(--wb-muted); }
 .rail .rforget:disabled { cursor: progress; }
 /* A plain folder's way forward stays visible even before hover. */
 .rail .rgit { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: .6; cursor: pointer; transition: opacity .12s; }
@@ -108,8 +109,11 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wthd .i { width: 12px; height: 12px; }
 .rail .wthd .wtroot { display: inline-flex; flex: 0 0 auto; }
 .rail .wthd .wtroot .i { width: 10px; height: 10px; }
-.rail .wthd .br { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+/* Bound labels separately so actions never compete with folder text. */
+.rail .wthd .wt-label { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.rail .wthd > .i { flex: none; }
+.rail .wthd .br { flex: 0 0 auto; max-width: 100%; font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 .rail .wthd .gs { margin-left: auto; font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rail .wthd .rficons { margin-left: auto; }
 .rail .wthd .rpwt { opacity: .7; }
