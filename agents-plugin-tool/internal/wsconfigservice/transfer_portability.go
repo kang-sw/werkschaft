@@ -80,6 +80,7 @@ var transferPortableKeys = map[string]string{
 	"dashboard.audit_session_cap_mib":            "adapters",
 	"dashboard.audit_total_cap_mib":              "adapters",
 	"dashboard.audit_body_cap_kib":               "adapters",
+	"dashboard.session_retention_days":           "adapters",
 	"dashboard.audit_retention_days":             "adapters",
 	"dashboard.voice_model":                      "adapters",
 	"dashboard.voice_openrouter_model":           "adapters",

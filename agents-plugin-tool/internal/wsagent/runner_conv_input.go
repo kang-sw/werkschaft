@@ -848,13 +848,13 @@ func (c *conv) kickInput() {
 		c.syncAwake()
 		c.passiveTook = nil
 		if cmd == nil {
-			err = c.proc.Send(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n"), whiteboard))
+			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n"), whiteboard))
 		} else if text, ok := c.playbookTurn(*cmd); ok {
 			// The runner expands a playbook command itself: the harness
 			// has no such command, and the turn carries the playbook's
 			// body.
 			ordinary = true
-			err = c.proc.Send(c.turnInput(text, whiteboard))
+			err = c.sendNativePrompt(c.turnInput(text, whiteboard))
 		} else {
 			err = c.runCommand(*cmd)
 		}

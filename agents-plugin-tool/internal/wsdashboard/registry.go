@@ -58,7 +58,7 @@ const (
 	LiveWindow = 5 * time.Minute
 	// RegistryRetention is how long an ended session's directory is kept
 	// before a ws-mcp prunes it.
-	RegistryRetention = 7 * 24 * time.Hour
+	RegistryRetention = 30 * 24 * time.Hour
 )
 
 // replyIDPattern bounds which strings may become a registry path. A reply-id

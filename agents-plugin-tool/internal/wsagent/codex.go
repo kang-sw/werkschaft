@@ -345,6 +345,9 @@ func (p *codexProcess) open(ctx context.Context, spec StartSpec) error {
 		method = "thread/resume"
 	}
 	if _, err := p.callContext(ctx, "open", method, params); err != nil {
+		if method == "thread/resume" && missingCodexSession(err) {
+			err = &missingNativeSessionError{cause: err}
+		}
 		return fmt.Errorf("%s: %w", method, err)
 	}
 	if spec.Ephemeral {

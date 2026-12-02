@@ -117,6 +117,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 			}
 		}
 		in := cached.input
+		in.Retention = d.sessionRetention()
 		// Heartbeat-only handoffs raise no revision or wake. Age the cached
 		// snapshot using the index's latest in-memory clock, never a stat.
 		if in.Snapshot != nil && !s.SnapshotUpdatedAt.IsZero() && s.SnapshotUpdatedAt.UnixMilli() > in.Snapshot.UpdatedAt {

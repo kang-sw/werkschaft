@@ -3,10 +3,8 @@ package wsagent
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
-	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -33,10 +31,7 @@ func (c *conv) rememberDeadACP(proc Process) {
 }
 
 func (c *conv) queueACPRecoveryRestore() {
-	c.queueRestore(RestoreRestart)
-	if c.r.opts.RestoreBundle == nil {
-		c.compactNote = fmt.Sprintf("<ws-restore cause=\"restart\">Your ws session key is `%s`. The ACP session process exited. Keep using this key and recover hosted state through workflow_state.</ws-restore>", wscompact.EscapeFramingCloseTags(c.rec.WSKey))
-	}
+	c.queueNativeRecoveryRestore()
 }
 
 // handleACPDeadSession retires the invalid binding before any input can drain.
@@ -99,8 +94,8 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		return true
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: dead ACP session: %v\n", c.rec.ReplyID, dead)
-	c.queueACPRecoveryRestore()
 	if c.closed || c.quitting || !c.turn || c.interruptAsked || c.acpRecoveryRetried {
+		c.queueACPRecoveryRestore()
 		diagnostic := dead.Error()
 		if c.acpRecoveryRetried {
 			diagnostic += "; automatic ACP session recovery exhausted (one retry per turn)"
@@ -121,32 +116,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	// Forced batch closure precedes Fatal but no logical TurnEnd follows to
 	// flush the live tool gap. Commit that evidence before building the dialog.
 	c.live.write(wslive.Result{Ring: c.live.st.FlushTools()}, nil, wslive.RingTools, false)
-	// A fresh native session has none of the context retained by native
-	// compaction. Project the bounded pinned history across those cuts, and
-	// carry worker task metadata even when its original ring rows are gone.
-	var dialog string
-	var history []wslive.RingRecord
-	if page, ringErr := wslive.ReadRingPage(filepath.Join(c.dir, "ring"), "", wslive.RingHistoryCap); ringErr == nil {
-		history = make([]wslive.RingRecord, 0, len(page.Records))
-		for _, rec := range page.Records {
-			if rec.Kind != wslive.RingCompact {
-				history = append(history, rec)
-			}
-		}
-		dialog = wscompact.BuildRingDialog(history, "ring").Dialog
-	}
-	if !boundary.Lead {
-		initial, latest := boundary.InitialPrompt, boundary.LatestInstruction
-		if initial == "" {
-			initial, latest = workerTaskFromRing(history)
-			if boundary.LatestInstruction != "" {
-				latest = boundary.LatestInstruction
-			}
-		}
-		dialog = wscompact.BuildCheckpoint(wscompact.CheckpointInput{
-			InitialPrompt: initial, LatestInstruction: latest, Dialog: dialog,
-		})
-	}
+	c.queueACPRecoveryRestore()
 	recoveryErr := c.retireCompactionProcess()
 	if recoveryErr == nil {
 		c.eventSeq, c.lineOpen = 0, 0
@@ -156,7 +126,6 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	}
 	afterRotation(recoveryErr, func(recoveryErr error) error {
 		if recoveryErr == nil {
-			c.compactNote += "\n\n" + dialog
 			prompt := "[system] The process serving your previous ACP session died. Continue the interrupted task from the restored state. Check completed actions and tool results before acting; do not repeat completed actions."
 			if accepted := dead.acceptedInput(); len(accepted) > 0 {
 				prompt += " The accepted input below belongs to this same unfinished turn:\n\n" + strings.Join(accepted, "\n\n")

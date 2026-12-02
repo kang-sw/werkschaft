@@ -327,6 +327,8 @@ type Daemon struct {
 	audit     *auditState
 	companion companionState
 
+	registryRetention time.Duration
+
 	// Board export serialization and test hooks.
 	boardExportMu       sync.Mutex
 	boardExportNow      func() time.Time

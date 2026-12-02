@@ -375,6 +375,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.index = NewIndex(idxOpts)
 	}
+	d.loadSessionRetention()
 	d.openAudit(logw)
 	d.openConvIndex(logw)
 	d.server = &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}

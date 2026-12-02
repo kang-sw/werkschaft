@@ -76,14 +76,16 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 // recorded backend session.
 func (c *conv) startProcess() error {
 	err := c.startProcessOnce()
-	var dead *acpDeadSessionError
-	if !errors.As(err, &dead) {
+	if err == nil {
+		return nil
+	}
+	handled, recoveryErr := c.recoverMissingNativeSession(err)
+	if !handled {
 		return err
 	}
-	// A daemon may have missed the invalidating response. A dead persisted
-	// resume binding gets one fresh launch, never another resume of that sid.
-	c.update(func(rec *Record) { rec.SessionID, rec.SessionFile = "", "" })
-	c.queueACPRecoveryRestore()
+	if recoveryErr != nil {
+		return recoveryErr
+	}
 	return c.startProcessOnce()
 }
 
@@ -161,6 +163,7 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
+	c.sessionConfirmed, c.resumeInputs = false, nil
 	durable := c.r.durableProcess(rec.Backend)
 	if durable && attach {
 		return errors.New("a durable process cannot attach to a holder")
@@ -251,6 +254,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
 		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
 		SessionID:        rec.SessionID,
+		SessionFile:      rec.SessionFile,
 		Cwd:              rec.Cwd,
 		Instructions:     instructions,
 		// The child's authority, which a backend that sandboxes its worker

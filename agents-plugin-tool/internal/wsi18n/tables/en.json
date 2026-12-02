@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "Stored size of each tool input or output; longer bodies keep their first and last halves.",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "Audit size per body",
   "js.settings.key.dashboard.audit_retention_days.description": "Days a session's audit record is kept after the session was last seen.",
+  "js.settings.key.dashboard.session_retention_days.label": "Session retention",
+  "js.settings.key.dashboard.session_retention_days.description": "Days closed or deleted sessions and their conversation history are kept after their last activity. Applies globally when the daemon starts; checked hourly.",
   "js.settings.key.dashboard.audit_retention_days.label": "Audit retention",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "Disk space one hosted session's audit record may use before its oldest records go.",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "Audit size per session",

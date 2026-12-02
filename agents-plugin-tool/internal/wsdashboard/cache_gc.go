@@ -518,6 +518,6 @@ func (d *Daemon) cacheGCLoop(cfg CacheGCConfig) {
 // the same one a ws-mcp startup requests. PruneRegistrationsFor refuses while
 // the daemon drains.
 func (d *Daemon) pruneSessionsTick(now time.Time) int {
-	pruned, _ := d.PruneRegistrationsFor(d.dir, now, RegistryRetention)
+	pruned, _ := d.PruneRegistrationsFor(d.dir, now, d.sessionRetention())
 	return pruned
 }

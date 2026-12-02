@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "도구 입력·출력 하나를 저장하는 최대 크기. 더 긴 본문은 앞뒤 절반만 남깁니다.",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "본문당 감사 기록 크기",
   "js.settings.key.dashboard.audit_retention_days.description": "세션이 마지막으로 확인된 뒤 감사 기록을 보관하는 일수.",
+  "js.settings.key.dashboard.session_retention_days.label": "세션 보관 기간",
+  "js.settings.key.dashboard.session_retention_days.description": "종료되거나 삭제된 세션과 대화 기록을 마지막 활동 이후 보관할 일수입니다. 데몬 시작 시 전역 값이 적용되며 매시간 확인합니다.",
   "js.settings.key.dashboard.audit_retention_days.label": "감사 기록 보존 기간",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "호스팅된 세션 하나의 감사 기록이 쓸 수 있는 디스크 공간. 넘으면 오래된 기록부터 지웁니다.",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "세션당 감사 기록 크기",

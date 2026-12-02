@@ -316,7 +316,7 @@ func (c *conv) sendRestoredSlotContinuation(prompt string) error {
 		if c.rec.Lead {
 			prompt = c.appendAmbient(prompt, c.rec.WhiteboardOnly)
 		}
-		return c.proc.Send(prompt)
+		return c.sendNativePrompt(prompt)
 	}); err != nil {
 		return err
 	}

@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "Gespeicherte Größe jeder Tool-Ein- oder -Ausgabe; längere Inhalte behalten Anfang und Ende.",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "Audit-Größe pro Inhalt",
   "js.settings.key.dashboard.audit_retention_days.description": "Tage, die das Audit-Protokoll einer Sitzung nach ihrer letzten Aktivität erhalten bleibt.",
+  "js.settings.key.dashboard.session_retention_days.label": "Aufbewahrung von Sitzungen",
+  "js.settings.key.dashboard.session_retention_days.description": "Anzahl der Tage, für die geschlossene oder gelöschte Sitzungen samt Gesprächsverlauf nach der letzten Aktivität aufbewahrt werden. Der globale Wert wird beim Daemonstart geladen und stündlich geprüft.",
   "js.settings.key.dashboard.audit_retention_days.label": "Audit-Aufbewahrung",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "Speicherplatz, den das Audit-Protokoll einer gehosteten Sitzung belegen darf, bevor die ältesten Einträge entfernt werden.",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "Audit-Größe pro Sitzung",

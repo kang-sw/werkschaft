@@ -39,6 +39,7 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:    true,
 		Permission:       claudePermissionPolicy(),
 		Lifecycle: LifecyclePolicy{
+			AsyncResumeErrors:        true,
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,
 			// Without a route a Claude lead runs the same server over stdio

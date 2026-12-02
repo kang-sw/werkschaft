@@ -1118,7 +1118,7 @@ func (d *Daemon) ConvRevealSession(ctx context.Context, req ConvRevealRequest) (
 	}
 	snap, hasSnap := d.agentRecord(sessionID)
 	if !hasSess && !hasSnap {
-		return ConvRevealResponse{}, fmt.Errorf("session %q not found (it may have been pruned after 7 days)", sessionID)
+		return ConvRevealResponse{}, fmt.Errorf("session %q not found (it may have expired under the session retention policy)", sessionID)
 	}
 	isChild := (hasSnap && (!snap.Lead || snap.Parent != nil)) ||
 		(!hasSnap && hasSess && sess.Agent) ||
