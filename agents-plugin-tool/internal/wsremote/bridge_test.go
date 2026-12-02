@@ -1649,3 +1649,25 @@ func TestBridgeDurableNoReplyTurnStatusOfflineWebPush(t *testing.T) {
 	default:
 	}
 }
+
+func TestLocalReplayRejectsStaleAttachmentGeneration(t *testing.T) {
+	transport := NewLocalDirectTransport()
+	defer transport.Close()
+	// Model Attach occurring after a drain snapshots its generation.
+	generation := transport.attachmentGeneration()
+	out, detach := transport.Attach("drawer")
+	defer detach()
+	env := TransportEnvelope{Ciphertext: "replay", Seq: 1, ConvID: "backlog"}
+	if err := transport.sendGeneration(context.Background(), env, generation); err == nil {
+		t.Fatal("stale drain delivered to new attachment")
+	}
+	if len(out) != 0 {
+		t.Fatal("stale drain queued a replay")
+	}
+	if err := transport.sendGeneration(context.Background(), env, transport.attachmentGeneration()); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(transportValue(t, out)); got != "replay" {
+		t.Fatalf("replay=%q", got)
+	}
+}
