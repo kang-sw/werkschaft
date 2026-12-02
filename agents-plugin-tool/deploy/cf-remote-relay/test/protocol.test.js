@@ -395,8 +395,8 @@ test("ciphertext stays in SQLite across cold reload; replay is lazy and bounded 
   await device.close();
   host.receive();
   const ciphertext = Buffer.alloc(65536, 97).toString("base64url");
-  const changes = [["head", "device/phone", "35"]];
-  for (let seq = 1; seq <= 35; seq++) {
+  const changes = [["head", "device/phone", "280"]];
+  for (let seq = 1; seq <= 280; seq++) {
     changes.push(["envelope", "device/phone/" + String(seq).padStart(20, "0"),
       { queue: "device/phone", slot_id: "phone", envelope_id: "large" + seq,
         seq: String(seq), at: h.now, ciphertext }]);
@@ -410,6 +410,9 @@ test("ciphertext stays in SQLite across cold reload; replay is lazy and bounded 
   checkCache();
   await h.hibernate();
   checkCache();
+  const coldPages = ctx.storage.sql.queries.filter(q => q.sql.includes("WHERE (kind,id)>(?,?)"));
+  assert.ok(coldPages.some(q => q.count === 256), "cold load fills the first metadata page");
+  assert.ok(coldPages.some(q => q.args[0] === "envelope" && q.args[1] !== ""), "cold load continues past the metadata cursor");
   const store = ctx.runtime().store;
   const startReads = ctx.storage.sql.reads;
   const drain = store.drain("device/phone", 16n);
@@ -418,11 +421,11 @@ test("ciphertext stays in SQLite across cold reload; replay is lazy and bounded 
   assert.equal(ctx.storage.sql.reads, startReads + 1);
   drain.return();
   const { socket } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=16", "device-token", "protocol");
-  for (let seq = 17; seq <= 35; seq++) {
+  for (let seq = 17; seq <= 280; seq++) {
     assert.deepEqual(socket.receive(), { type: "envelope", seq, envelope_id: "large" + seq,
       ciphertext, created_at: new Date(h.now).toISOString().replace(".000Z", "Z") });
   }
-  assert.deepEqual(socket.receive(), { type: "flush_complete", head_seq: 35 });
+  assert.deepEqual(socket.receive(), { type: "flush_complete", head_seq: 280 });
   const pages = ctx.storage.sql.queries.filter(q => q.sql.startsWith("SELECT id,value"));
   assert.ok(pages.length >= 3);
   assert.ok(pages.every(q => q.count <= 16));
@@ -447,7 +450,7 @@ test("pair cleanup removes expired created, redeemed and approved rows; code loo
   const pending = await h.http(prefix + "/pair/status?code=" + created.body.pairing_code);
   assert.equal(pending.status, 401);
   store.list.mock.restore();
-  h.now += 300001;
+  h.now += 900001;
   assert.equal((await h.http(prefix + "/pair/pending", { token: "host-secret" })).status, 200);
   assert.equal(store.list("pair").length, 0);
   await h.hibernate();
@@ -459,7 +462,7 @@ test("idle pair-only alarm survives hibernation and prunes unredeemed and unfetc
   const h = new Harness(t);
   const prefix = "/v1/hosts/hostaaaa";
   await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
-  const firstExpiry = h.now + 300000;
+  const firstExpiry = h.now + 900000;
   h.now += 1000;
   const created = await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
   await h.http(prefix + "/pair/redeem", { method: "POST",
@@ -490,7 +493,7 @@ test("pair maintenance preserves an earlier device sweep and terminal fetch disa
   assert.equal(ctx.storage.alarm, sweepAt);
   const isolated = new Harness(t);
   const { pairing_code, ticket } = await isolated.pair();
-  assert.equal(isolated.ctx().storage.alarm, isolated.now + 300000);
+  assert.equal(isolated.ctx().storage.alarm, isolated.now + 900000);
   const status = await isolated.http("/v1/hosts/hostaaaa/pair/status?code=" + pairing_code, { token: ticket });
   assert.equal(status.status, 200);
   assert.equal(isolated.ctx().storage.alarm, null);
@@ -533,4 +536,26 @@ test("CORS availability, storage failures and health allocation", async t => {
     check(failed);
     store.get.mock.restore();
   }
+});
+
+test("expired pair tombstone returns 410 until the bounded grace ends", async t => {
+ const h = new Harness(t);
+ const prefix = "/v1/hosts/hostaaaa";
+ const created = await h.http(prefix + "/pair/create", {method: "POST", token: "host-secret"});
+ const code = created.body.pairing_code;
+ const redeemed = await h.http(prefix + "/pair/redeem", {method: "POST", body: {pairing_code: code, client_blob: "sealed"}});
+ h.now += 300000;
+ await h.sweep();
+ for (const route of ["status?code=" + code, "redeem", "approve"]) {
+  const response = await h.http(prefix + "/pair/" + route, route.startsWith("status") ? {token: redeemed.body.redeem_ticket} : {
+   method: "POST", token: route === "approve" ? "host-secret" : undefined,
+   body: {pairing_code: code, client_blob: "sealed", slot_id: "phone", device_token_hash: "a".repeat(64), sealed_credentials: "sealed"}
+  });
+  assert.equal(response.status, 410, route);
+ }
+ await h.hibernate();
+ h.now += 600000;
+ await h.sweep();
+ assert.equal((await h.http(prefix + "/pair/status?code=" + code)).status, 404);
+ assert.equal(h.ctx().storage.alarm, null);
 });

@@ -1,5 +1,7 @@
 // Type 2 pair/slot/bucket records and Type 3 queues share the DO's held SQLite
 // connection. Cache envelope metadata only; replay reads bounded SQL pages.
+export const PAIR_TOMBSTONE_GRACE_MS = 10 * 60 * 1000;
+
 export class RelayStore {
   constructor(storage) {
     this.storage = storage;
@@ -59,14 +61,14 @@ export class RelayStore {
   nextPairExpiry() {
     let next = null;
     for (const expires of this.pairs.values()) {
-      if (next === null || expires < next) next = expires;
+      if (next === null || expires + PAIR_TOMBSTONE_GRACE_MS < next) next = expires + PAIR_TOMBSTONE_GRACE_MS;
     }
     return next;
   }
   async prunePairs(now) {
     const changes = [];
     for (const [id, expires] of this.pairs) {
-      if (expires <= now) changes.push(["pair", id, undefined]);
+      if (expires + PAIR_TOMBSTONE_GRACE_MS <= now) changes.push(["pair", id, undefined]);
     }
     await this.commit(changes);
   }
