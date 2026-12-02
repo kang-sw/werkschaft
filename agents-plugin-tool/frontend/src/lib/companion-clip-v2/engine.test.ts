@@ -396,8 +396,9 @@ test("phone_check and laptop_work retain their initial touched weights across wr
     return playback.eval(time, empty, { release }).sources[0]!.tracks;
   };
   const phone = (time: number) => trackWeights("phone_check", time).then(tracks =>
-    tracks.find(({ cue }) => cue.kind === "ik" && cue.effector === "hand_r")?.maskWeight);
-  assert.equal(await phone(0.85), 0);
+    tracks.find(({ cue }) => cue.kind === "bone" && cue.name === "leftHand")?.maskWeight);
+  // The held-arm FK track starts before the loop and stays fully weighted across wraps.
+  assert.equal(await phone(0.85), 1);
   assert.equal(await phone(2.2), 1);
   assert.equal(await phone(3.55), 1);
   const laptop = async (time: number) => (await trackWeights("laptop_work", time))

@@ -45,17 +45,63 @@ test("shared phone grip mirrors palm_l onto palm_r and scales with the hand", as
   assert.ok(Math.abs(grip.solve(frame(THREE, "left"), 0.5, L) - sl * 0.5) < 1e-12);
 });
 
-test("phone_check carries a left-wrist rot and elbow pole and evaluates", engineReady, async () => {
+test("phone_check holds Live's reading pose with FK arm bones and leaves the right hand relaxed", engineReady, async () => {
   const data = JSON.parse(fs.readFileSync(clipFile, "utf8"));
-  const carry = data.steps.find(s => s[0] === "ik" && s[1] === "hand_l" && Array.isArray(s[2]) && s[2][0] === "rel");
-  assert.ok(carry, "left hand carry step");
-  assert.equal(carry[3].rot.length, 3);
-  assert.ok(carry[3].rot.every(Number.isFinite));
-  assert.equal(carry[3].pole[0], "rel");
+  for (const name of ["leftUpperArm", "leftLowerArm", "leftHand"]) {
+    const step = data.steps.find(s => s[0] === "bone" && s[1] === name);
+    assert.ok(step, name);
+    assert.ok(step.slice(2, 5).every(Number.isFinite), name);
+  }
+  assert.equal(data.steps.some(s => s[0] === "ik" && s[1] === "hand_r"), false, "right hand must not arch over the phone");
   const engine = await import(generated);
   const read = (kind, ref) => kind === "std"
     ? fs.readFileSync(path.join(assets, "companion/clip-std", ref.slice(4) + ".clip2.json"), "utf8") : undefined;
   const asset = await engine.loadClipClosure("std:motion/phone_check", read);
   const playback = engine.createPlayback(engine.compileClosure(asset));
   assert.ok(playback);
+});
+
+test("clip rig fits the phone to the palm and restores its rest scale on release", engineReady, async () => {
+  const engine = await import(generated);
+  const { THREE } = await import(path.join(assets, "companion-vrm-runtime.mjs"));
+  const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
+  const context = vm.createContext({ window: { WsCompanion: C } });
+  for (const name of ["vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"]) {
+    const file = path.join(assets, "dashboard-companion-" + name + ".js");
+    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+  }
+  const scene = new THREE.Scene(), root = new THREE.Group();
+  scene.add(root);
+  const nodes = {};
+  const bone = (name, parent, x, y, z) => {
+    const node = new THREE.Bone();
+    node.position.set(x, y, z);
+    parent.add(node);
+    nodes[name] = node;
+    return node;
+  };
+  const hips = bone("hips", root, 0, 1, 0), chest = bone("chest", hips, 0, 0.25, 0);
+  const upper = bone("leftUpperArm", chest, 0.2, 0, 0), lower = bone("leftLowerArm", upper, 0.25, 0, 0);
+  const hand = bone("leftHand", lower, 0.25, 0, 0);
+  bone("leftIndexProximal", hand, 0.08, 0, 0.02);
+  bone("leftMiddleProximal", hand, 0.085, 0, 0);
+  bone("leftLittleProximal", hand, 0.07, 0, -0.025);
+  bone("head", chest, 0, 0.23, 0);
+  const vrm = { scene: root, meta: { metaVersion: "1" }, humanoid: { humanBones: nodes, getNormalizedBoneNode: key => nodes[key] } };
+  const phone = new THREE.Object3D();
+  phone.name = "ws-colead-phone";
+  phone.scale.setScalar(2);
+  scene.add(phone);
+  const rig = C.createClipRig(engine, { THREE, scene, vrm, getProps: () => [phone], phoneScale: () => 1 });
+  rig.frame(() => [], { total: 0, dt: 0, scrub: true });
+  const { host } = rig.authorFrame();
+  scene.updateMatrixWorld(true);
+  const target = { name: "phone", socket: "palm_l", transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1] } };
+  host.prop(target, 1, 1);
+  assert.ok(Math.abs(phone.scale.x - 2) > 1e-3, "grip resizes the phone from the hand");
+  assert.ok(phone.visible);
+  host.prop({ ...target, socket: "desk#spot" }, 1, 0);
+  assert.equal(phone.scale.x, 2, "release restores the rest scale");
+  assert.equal(phone.visible, false);
+  rig.dispose();
 });
