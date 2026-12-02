@@ -239,7 +239,7 @@
 /* ===== Seamless 36px 3-column IDE topbar (Per-Session Left / Centered Search / Global Right) =====
    Background stays transparent so iframe-owned Top-Right handles sit visibly
    on the outer chrome (--d-shell-bg painted behind .frames) and receive clicks
-   straight through .top-right (pointer-events: none). */
+   straight through empty .top-right space (pointer-events: none). */
 :root[data-shell] .dwrap > .top {
   margin: 0;
   padding: 0 8px;
@@ -272,6 +272,11 @@
   gap: 6px;
 }
 :root[data-shell] .dwrap > .top > .top-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: calc(var(--sh-right-w, 0px) + 6px);
+  box-sizing: border-box;
   grid-column: 3;
   justify-self: end;
   width: 100%;

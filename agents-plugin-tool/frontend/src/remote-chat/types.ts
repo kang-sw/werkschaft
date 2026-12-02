@@ -291,6 +291,7 @@ export interface MountedRemoteChat {
   readonly element: HTMLElement;
   readonly broker: RemoteChatBroker;
   setRailDragState(payload: DragPayload | null): void;
+  setVisible(visible: boolean): void;
   focusLatestUnread(): void;
   openTab(tab: "chats" | "addressbook" | "serve"): void;
   refreshServe(): Promise<void>;

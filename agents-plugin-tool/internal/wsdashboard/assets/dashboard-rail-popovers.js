@@ -393,7 +393,7 @@
     else if (rp.kind === "holders") found = botBarEl && botBarEl.querySelector(".hd-trigger");
     else if (rp.kind === "row" || rp.kind === "confirm") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
-      found = row && row.querySelector(".rl");
+      found = row && row.querySelector(rp.more ? ".rc-rail-more" : ".rl");
     } else if (rp.kind === "fold") {
       if (r) q(".rfh", r).forEach(function (b) { if (rpKey("fold", b) === rp.ws) found = b; });
     } else if (r) q(rp.kind === "lead" ? ".rnew" : '.radd[data-add="' + rp.kind + '"]', r).forEach(function (b) {
@@ -455,7 +455,7 @@
       a = { top: a.top, bottom: a.bottom, left: rail.left + 6, right: rail.right - 6 };
     } else if (rp.kind === "row") {
       var rr = b.closest(".rs").getBoundingClientRect(), o = rp.at;
-      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + el.offsetWidth } : rr;
+      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + el.offsetWidth } : rp.more ? a : rr;
     } else if (rp.kind === "usage") {
       // plan usage hangs centered under the header's center handle and clamps height to viewport space
       var uGap = 4, uMargin = 8;
@@ -487,7 +487,7 @@
       if (!b) { railPopClose(false); return; }
       dirty = true;
     }
-    if (rp.kind !== "row" && rp.kind !== "confirm" && b.getAttribute("aria-expanded") !== "true") {
+    if ((rp.more || (rp.kind !== "row" && rp.kind !== "confirm")) && b.getAttribute("aria-expanded") !== "true") {
       b.setAttribute("aria-expanded", "true");
     }
     if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "ephemeral" || rp.kind === "holders" || rp.kind === "lead")) return;
@@ -504,7 +504,7 @@
     P.el.hidden = true;
     rp = { P: null, kind: "", ws: "", btn: null, placeClean: false };
     if (b) {
-      if (!row) b.setAttribute("aria-expanded", "false");
+      if (!row || b.classList.contains("rc-rail-more")) b.setAttribute("aria-expanded", "false");
       if (refocus) b.focus();
     }
   }
@@ -906,7 +906,7 @@
       return b;
     }
     function items(box) {
-      return Array.prototype.filter.call(box.children, function (b) { return b.getAttribute("role") === "menuitem" && !b.hidden; });
+      return Array.prototype.filter.call(box.children, function (b) { return (b.getAttribute("role") === "menuitem" || b.getAttribute("role") === "menuitemcheckbox") && !b.hidden; });
     }
     function subShow(on) {
       sub.hidden = !on;
@@ -958,6 +958,17 @@
         railPopClose(true);
         if (c) copyText(c.getAttribute("data-copy") || "");
       });
+      if (shell && !row.classList.contains("stopped") && !row.classList.contains("ended") && !row.classList.contains("archived")) {
+        var remoteOn = remoteBindingByRid.get(id) === "remote_bound";
+        var remoteToggle = item(list, "chat", wsT("js.remote.rail.toggle"), function (r) {
+          railPopClose(true);
+          rcToggleBinding(r);
+        });
+        remoteToggle.setAttribute("role", "menuitemcheckbox");
+        remoteToggle.setAttribute("aria-checked", String(remoteOn));
+        var pill = remoteToggle.appendChild(mk("span", "rc-rail-switch", remoteOn ? "ON" : "OFF"));
+        pill.setAttribute("data-on", String(remoteOn));
+      }
       if (row.hasAttribute("data-star")) {
         var on = WsRail.starred(row);
         var favorite = item(list, "pin", wsT(on ? "js.rail.menu.unstar" : "js.rail.menu.star"), function (r) {
@@ -1020,6 +1031,15 @@
       } else if (P.sess) P.sess.close();
       idDraw(id, row);
     };
+    P.remoteSync = function () {
+      var toggle = list.querySelector('[role="menuitemcheckbox"]');
+      if (!toggle) return;
+      var on = remoteBindingByRid.get(P.rid) === "remote_bound";
+      toggle.setAttribute("aria-checked", String(on));
+      var pill = toggle.querySelector(".rc-rail-switch");
+      pill.textContent = on ? "ON" : "OFF";
+      pill.setAttribute("data-on", String(on));
+    };
     // back closes a layer the session's cards have open (a list, a tip),
     // else the open "move under" list, the focus back on its item; false
     // when none is open.
@@ -1050,7 +1070,7 @@
   // none, under the row. On the row whose menu is open it only moves it to
   // pt: a long touch and the contextmenu event a browser sends for it, or
   // Shift+F10 and the one some browsers send after it, open it once.
-  function railRowMenu(row, pt) {
+  function railRowMenu(row, pt, anchor) {
     var id = row.getAttribute("data-rid") || "", link = row.querySelector(".rl");
     if (!id || !link) return;
     var rr = row.getBoundingClientRect(), at = pt ? { dx: pt.x - rr.left, dy: pt.y - rr.top } : null;
@@ -1061,7 +1081,8 @@
     railPopClose(false);
     var P = rpRow || (rpRow = rpRowMake());
     if (!P.el.parentNode) doc.body.appendChild(P.el);
-    rp = { P: P, kind: "row", ws: id, btn: link, at: at, placeClean: false };
+    rp = { P: P, kind: "row", ws: id, btn: anchor || link, more: !!anchor, at: at, placeClean: false };
+    if (anchor) anchor.setAttribute("aria-expanded", "true");
     railPopRootState(true);
     P.open(id, row);
     P.el.hidden = false;
@@ -1075,6 +1096,12 @@
     rmHold = null;
   }
   if (railEl && WsRail) {
+    railEl.addEventListener("click", function (e) {
+      var button = e.target.closest && e.target.closest(".rc-rail-more");
+      if (!button) return;
+      e.preventDefault(); e.stopPropagation();
+      railRowMenu(button.closest(".rs"), null, button);
+    });
     // A right click on a row opens its menu at the pointer (one the
     // keyboard sends, with no point in the row, under the row). A press on
     // a grip is the drag's (its long touch opens nothing).

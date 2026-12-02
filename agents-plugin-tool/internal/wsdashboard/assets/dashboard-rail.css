@@ -477,3 +477,11 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 
 :root[data-companion-resizing="1"] { cursor: ns-resize; user-select: none; }
 :root[data-companion-resizing="1"] :is(.frames, #rlist, .ws-companion-character) { pointer-events: none; }
+
+/* Remote binding marks survive region swaps through the shell's directory map. */
+.rail .rs[data-remote-binding="remote_bound"] { --rc-remote-green: #56d364; }
+:root[data-theme="light"] .rail .rs[data-remote-binding="remote_bound"] { --rc-remote-green: #2ea043; }
+.rail .rs[data-remote-binding="remote_bound"] .hosted { --hosted-fill: var(--rc-remote-green); color: var(--rc-remote-green); }
+.rail .rs:not(.hosted-row)[data-remote-binding="remote_bound"] .hiw::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--rc-remote-green); box-shadow: 0 0 0 1.5px var(--rs-ground); }
+.rail .rs:has(.rc-rail-more) .drslot { min-width: 66px; }
+.rail .rs.hosted-row:has(.rc-rail-more) .drslot { min-width: 88px; }

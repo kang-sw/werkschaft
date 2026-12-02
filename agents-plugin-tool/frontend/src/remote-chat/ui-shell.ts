@@ -29,6 +29,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const heading = el(doc, "header", "rc-mid-header"); const title = el(doc, "h2", "rc-mid-title"); const controls = el(doc, "div", "rc-row"); heading.append(title, controls);
   const scroller = el(doc, "div", "rc-mid-scroll"); middle.append(heading, scroller);
   let tab: "chats" | "addressbook" | "serve" = "chats";
+  let visible = !element.closest("[hidden]");
   let selected: string | undefined; let destroyed = false; let renderQueued = false;
   let drag: DragPayload | null = null; let dragging = false; let hover: HTMLElement | undefined;
   const messages = new Map<string, ChatMessage>();
@@ -38,7 +39,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   function run(task: () => Promise<unknown>) { void task().catch(report); }
   function select(id: string) {
     selected = id; shell.dataset.pane = "chat";
-    if (!doc.hidden) broker.setActiveConversation(id);
+    if (visible && !doc.hidden) broker.setActiveConversation(id);
     openTab("chats", false); render(); chat.input.focus();
   }
   const modals = createModals(root, options, mode, t, select);
@@ -63,7 +64,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const unread = el(doc, "span", "rc-unread-pill"); unread.hidden = true; chatsButton.append(unread);
   navButtons.set("addressbook", nav("주소록", "▤", railTop, () => openTab("addressbook")));
   nav("PC 추가", "+", railBottom, () => modals.pair());
-  if (serve) { const btn = nav("Serve", "◉", railBottom, () => openTab("serve")); btn.append(serveDot); navButtons.set("serve", btn); }
+  if (serve) { const btn = nav("Serve", "◉", railBottom, () => openTab("serve")); btn.dataset.rcTab = "serve"; btn.append(serveDot); navButtons.set("serve", btn); }
   const newRoom = button(doc, t("+ 새 단톡방"), () => modals.picker(), "rc-primary");
   const backup = button(doc, t("백업/가져오기"), () => modals.backup());
   const push = button(doc, t("알림"), () => run(async () => {
@@ -90,7 +91,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     setText(title, t(tab === "chats" ? "채팅" : tab === "addressbook" ? "주소록" : "Serve"));
     newRoom.hidden = tab !== "chats"; backup.hidden = tab !== "addressbook";
     listPane.hidden = tab !== "chats"; directory.element.hidden = tab !== "addressbook";
-    if (serve) { serve.element.hidden = tab !== "serve"; serve.setVisible(tab === "serve"); if (changed && tab === "serve") run(serve.refresh); }
+    if (serve) { serve.element.hidden = tab !== "serve"; serve.setVisible(visible && tab === "serve"); if (changed && tab === "serve") run(serve.refresh); }
     navButtons.forEach((btn, key) => btn.setAttribute("aria-pressed", String(key === tab)));
   }
   function render() {
@@ -99,7 +100,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     if (selected && !rooms.some((c) => c.conv_id === selected)) { selected = undefined; broker.setActiveConversation(); }
     if (!selected && mode === "desktop") {
       selected = rooms[0]?.conv_id;
-      if (selected && !doc.hidden) broker.setActiveConversation(selected);
+      if (visible && selected && !doc.hidden) broker.setActiveConversation(selected);
     }
     const data = { contacts: broker.listContacts(), hosts: broker.listHosts() };
     const previews = new Map<string, string>();
@@ -171,11 +172,16 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   }, { signal });
   doc.addEventListener("dragend", () => setRailDragState(null), { signal });
   doc.addEventListener("visibilitychange", () => {
-    broker.setActiveConversation(!doc.hidden && selected && (mode === "desktop" || shell.dataset.pane === "chat") ? selected : undefined);
+    broker.setActiveConversation(visible && !doc.hidden && selected && (mode === "desktop" || shell.dataset.pane === "chat") ? selected : undefined);
   }, { signal });
   openTab("chats"); render();
   run(async () => { await broker.ready; await loadMessages(); options.onUnreadChange?.(broker.getTotalUnreadCount()); await refreshPush(); await serve?.refresh(); });
   return { mode, element, broker, setRailDragState, openTab,
+    setVisible(value: boolean) {
+      visible = value;
+      serve?.setVisible(visible && tab === "serve");
+      broker.setActiveConversation(visible && !doc.hidden && selected ? selected : undefined);
+    },
     refreshServe: async () => { await serve?.refresh(); },
     focusLatestUnread() {
       const rooms = broker.listConversations(); const room = rooms.find((c) => broker.getUnreadCount(c.conv_id) > 0) ?? rooms[0];
