@@ -321,16 +321,26 @@ process.stdout.write(bad.join("\n"));`
 	}
 }
 
-// TestPillRedrawsTypingOnceAFrame pins that pill.js redraws on typing in
-// the next frame, not inside the input event right after form.js grew the
-// note, and drops a waiting redraw when torn down.
+// TestPillRedrawsTypingOnceAFrame pins the input wiring, deduplication, shared
+// read phase and standalone frame fallback. Retained shared callbacks must
+// stop after teardown, while standalone frame IDs are cancelled. Behavioral
+// coverage lives in pill-layout.test.cjs and frontend-loaf-phase1.test.js.
 func TestPillRedrawsTypingOnceAFrame(t *testing.T) {
 	data, err := assetFS.ReadFile("assets/pill.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	js := string(data)
-	for _, want := range []string{`host.addEventListener("input", redrawSoon);`, `host.removeEventListener("input", redrawSoon);`, `requestAnimationFrame(function () { typed = 0; update(); })`, `if (typed) cancelAnimationFrame(typed);`} {
+	for _, want := range []string{
+		`host.addEventListener("input", redrawSoon);`,
+		`host.removeEventListener("input", redrawSoon);`,
+		`if (stopped || typed) return;`,
+		`var read = function () { typed = 0; if (!stopped) update(); };`,
+		`if (window.wsReadPhase) { typed = -1; window.wsReadPhase(read); }`,
+		`else typed = requestAnimationFrame(read);`,
+		`stopped = true;`,
+		`if (typed > 0) cancelAnimationFrame(typed);`,
+	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("pill.js lacks %q", want)
 		}
