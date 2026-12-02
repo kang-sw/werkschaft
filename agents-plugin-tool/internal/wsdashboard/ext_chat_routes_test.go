@@ -2,16 +2,19 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func chatBlobRouteFixture(t *testing.T) (*Daemon, *http.ServeMux) {
@@ -147,6 +150,7 @@ for line in sys.stdin:
     elif method=="test/count": result={"count":count}
     elif method=="blob/fetch":
         count+=1
+        if params["ext_ref"] == "concurrent": rpc("test/blob_gate",{})
         data=b"\x89PNG\r\n\x1a\npayload"
         prep=rpc("blob/prepare",{"ext_ref":params["ext_ref"],"mime":"image/png","filename":"image.png","size_hint":len(data),"purpose":params["purpose"]})
         with open(prep["path"],"wb") as f: f.write(data)
@@ -200,5 +204,97 @@ func TestExtChatBlobResolveLazySupervisorAndCache(t *testing.T) {
 	}
 	if w := chatBlobRequest(mux, http.MethodGet, "chat-test", "cookie-gated", "thumbnail", ""); w.Code != 503 {
 		t.Fatal(w.Code)
+	}
+}
+
+// Done is observed only at Supervisor.BlobFetch's wait boundary in this
+// fixture: the route has no metadata lookup and the supervisor is already
+// initialized. This proves every caller joined before the producer is released.
+type chatBlobWaitContext struct {
+	context.Context
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *chatBlobWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
+func TestExtChatBlobResolveConcurrentInFlightDedup(t *testing.T) {
+	requirePython3InDashboardTest(t)
+	d, mux := chatBlobRouteFixture(t)
+	cache := d.extCache
+	// Keep metadata attached to the actual BlobStore/Supervisor but bypass
+	// route cache reads so every concurrent caller reaches the in-flight map.
+	d.extCache = nil
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "adapter.py"), []byte(chatBlobAdapter), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gateEntered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	sup, err := wsext.NewSupervisor(wsext.SupervisorOptions{
+		Cache: cache, Blobs: d.extBlobs, StateStore: wsext.NewStateStore(filepath.Join(cache.Dir(), wsext.StateFileName)),
+		OnRequest: func(ctx context.Context, plugin, method string, params json.RawMessage) (any, error) {
+			if method == "test/blob_gate" {
+				close(gateEntered)
+				select {
+				case <-release:
+					return map[string]any{}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return nil, &wsext.RPCError{Code: wsext.JSONRPCMethodNotFound, Message: "not found"}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sup.Close(context.Background()) })
+	d.extSupervisor = sup
+	if _, err := sup.Register(wsext.PluginSpec{ID: "chat-test", Dir: dir, Runtime: wsext.RuntimePython, Entrypoint: "adapter.py", RunMode: wsext.RunModeOnDemand, TrustConsentValid: true}, true); err != nil {
+		t.Fatal(err)
+	}
+	var count struct {
+		Count int `json:"count"`
+	}
+	if err := sup.Call(context.Background(), "chat-test", "test/count", nil, &count); err != nil {
+		t.Fatal(err)
+	}
+	const callers = 4
+	responses := make([]*httptest.ResponseRecorder, callers)
+	contexts := make([]*chatBlobWaitContext, callers)
+	var wg sync.WaitGroup
+	finished := make(chan struct{})
+	t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "concurrent blob routes joined", finished) })
+	for i := 0; i < callers; i++ {
+		contexts[i] = &chatBlobWaitContext{Context: context.Background(), entered: make(chan struct{})}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/ext/chat/plugins/chat-test/blobs/resolve?ext_ref=concurrent", nil).WithContext(contexts[i])
+			r.RemoteAddr = "127.0.0.1:12345"
+			responses[i] = httptest.NewRecorder()
+			mux.ServeHTTP(responses[i], r)
+		}(i)
+	}
+	go func() { wg.Wait(); close(finished) }()
+	wstestutil.WaitSignal(t, "adapter blob producer entered", gateEntered)
+	for i := 0; i < callers; i++ {
+		wstestutil.WaitSignal(t, "route joined blob flight", contexts[i].entered)
+	}
+	unblock()
+	wstestutil.WaitSignal(t, "concurrent blob routes completed", finished)
+	for _, w := range responses {
+		if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || !strings.HasSuffix(w.Body.String(), "payload") {
+			t.Fatalf("%d %v %q", w.Code, w.Header(), w.Body.String())
+		}
+	}
+	if err := sup.Call(context.Background(), "chat-test", "test/count", nil, &count); err != nil || count.Count != 1 {
+		t.Fatalf("dedup count=%+v %v", count, err)
 	}
 }

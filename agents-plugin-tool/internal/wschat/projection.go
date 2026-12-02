@@ -211,7 +211,7 @@ func (p *Projector) OnUpsert(ctx context.Context, tx *sql.Tx, pluginID string, r
 			values["sort_key"] = SynthesizeSortKey(int64Data(data["ts_ms"]), int64Data(data["seq"]))
 		}
 		markup := ParseWsextMarkup(stringData(data["text_md"]), stringData(data["plain_fallback"]))
-		values["text_md"] = sanitizeMarkupText(markupPrefix(stringData(data["text_md"]), maxMarkupJSON))
+		values["text_md"] = sanitizeMarkupText(stringData(data["text_md"]))
 		values["plain_fallback"] = markup.PlainFallback
 		values["ext_tags_json"] = markup.JSON()
 		names := []string{}

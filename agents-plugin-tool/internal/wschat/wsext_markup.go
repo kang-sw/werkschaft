@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	maxMarkupTags  = 64
-	maxMarkupJSON  = 64 << 10
-	maxMarkupToken = 20 << 10
+	maxMarkupTags   = 64
+	maxMarkupJSON   = 64 << 10
+	maxMarkupToken  = 20 << 10
+	markupTruncated = "\n[Message preview truncated]"
 )
 
 // Markup is the versioned display projection. Textual fields are HTML-escaped;
@@ -48,9 +49,9 @@ type MarkupNode struct {
 	Body     string `json:"body,omitempty"`
 }
 
-// SafeMarkupURL strips ASCII controls before enforcing the explicit allowlist.
+// SafeMarkupURL validates a decoded URL. Entity decoding belongs only at the
+// markup boundary; decoding twice would corrupt literal ampersand query keys.
 func SafeMarkupURL(raw string) string {
-	raw = html.UnescapeString(raw)
 	raw = strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 {
 			return -1
@@ -80,11 +81,34 @@ func SafeMarkupURL(raw string) string {
 	return raw
 }
 
+// decodeMarkupEntities recognizes only terminated references. Go's HTML
+// decoder also accepts legacy bare names, which would corrupt URL query keys
+// such as &region= or &section=. Each boundary decodes exactly once.
+func decodeMarkupEntities(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == '&' {
+			j := i + 1
+			for j < len(s) && (s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z' || s[j] >= '0' && s[j] <= '9' || s[j] == '#') {
+				j++
+			}
+			if j < len(s) && s[j] == ';' {
+				b.WriteString(html.UnescapeString(s[i : j+1]))
+				i = j + 1
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
 // Goldmark resolves inline, reference and autolinks before checking destinations.
 // A segment with an unsafe link becomes literal Markdown. Markdown images also
 // become literal: image bytes must be resolved by the daemon via blob/fetch.
 func sanitizeMarkupText(raw string) string {
-	raw = strings.ToValidUTF8(raw, "\uFFFD")
+	raw = decodeMarkupEntities(strings.ToValidUTF8(raw, "\uFFFD"))
 	source := []byte(raw)
 	doc := goldmark.DefaultParser().Parse(text.NewReader(source))
 	literal := false
@@ -108,7 +132,6 @@ func sanitizeMarkupText(raw string) string {
 		}
 		return ast.WalkContinue, nil
 	})
-	raw = html.EscapeString(raw)
 	if literal {
 		var b strings.Builder
 		for _, r := range raw {
@@ -117,15 +140,19 @@ func sanitizeMarkupText(raw string) string {
 			}
 			b.WriteRune(r)
 		}
-		return b.String()
+		return html.EscapeString(b.String())
 	}
-	return raw
+	return html.EscapeString(raw)
 }
 
 // ParseWsextMarkup degrades bad syntax to escaped text without rejecting a
 // record. The display projection is bounded; ext_records retains the source.
 func ParseWsextMarkup(source, suppliedFallback string) Markup {
-	source = markupPrefix(source, maxMarkupJSON)
+	if len(source) > maxMarkupJSON {
+		source = markupPrefix(source, maxMarkupJSON-len(markupTruncated)) + markupTruncated
+	} else {
+		source = strings.ToValidUTF8(source, "\uFFFD")
+	}
 	result := Markup{Version: 1, Nodes: []MarkupNode{}}
 	var fallback strings.Builder
 	appendText := func(raw string) {
@@ -182,7 +209,7 @@ func ParseWsextMarkup(source, suppliedFallback string) Markup {
 	lo, hi := 0, len(preview)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		s := markupPrefix(preview, mid)
+		s := markupPrefix(preview, mid) + markupTruncated
 		m := Markup{Version: 1, Nodes: []MarkupNode{{Kind: "text", Text: s}}, PlainFallback: s}
 		if len(m.JSON()) <= maxMarkupJSON {
 			lo = mid
@@ -190,7 +217,7 @@ func ParseWsextMarkup(source, suppliedFallback string) Markup {
 			hi = mid - 1
 		}
 	}
-	preview = markupPrefix(preview, lo)
+	preview = markupPrefix(preview, lo) + markupTruncated
 	return Markup{Version: 1, Nodes: []MarkupNode{{Kind: "text", Text: preview}}, PlainFallback: preview}
 }
 func (m Markup) JSON() string { b, _ := json.Marshal(m); return string(b) }
@@ -280,7 +307,7 @@ func scanMarkupTag(s string, start int) (end int, name string, attrs map[string]
 		if i >= end-1 || i-begin > 2048 {
 			return end, name, attrs, false, false
 		}
-		value := html.UnescapeString(s[begin:i])
+		value := decodeMarkupEntities(s[begin:i])
 		i++
 		attrCount++
 		if _, exists := attrs[key]; exists || attrCount > 8 || !utf8.ValidString(value) {

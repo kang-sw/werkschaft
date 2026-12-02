@@ -138,9 +138,10 @@ func TestMarkupProjectionAndUpgrade(t *testing.T) {
 	cache := chatTestCache(t, NewProjector(nil, nil, nil))
 	store := NewStore(cache)
 	source := `hello <wsext:mention user="user" label="searchable"/> <script>x</script>`
+	wantJSON := Markup{Version: 1, Nodes: []MarkupNode{{Kind: "text", Text: "hello "}, {Kind: "mention", User: "user", Label: "searchable"}, {Kind: "text", Text: " &lt;script&gt;x&lt;/script&gt;"}}, PlainFallback: "hello @searchable &lt;script&gt;x&lt;/script&gt;"}.JSON()
 	chatUpsert(t, cache, "test-chat", chatRecord("chat.message", "m", map[string]any{"ts_ms": 1, "text_md": source, "ext_tags_json": "malicious"}))
 	msg, found, err := store.Message(ctx, "test-chat", "w", "c", "m")
-	if err != nil || !found || msg.ExtTagsJSON != ParseWsextMarkup(source, "").JSON() || !strings.Contains(msg.PlainFallback, "@searchable") || strings.Contains(msg.TextMD, "<script>") {
+	if err != nil || !found || msg.ExtTagsJSON != wantJSON || !strings.Contains(msg.PlainFallback, "@searchable") || strings.Contains(msg.TextMD, "<script>") {
 		t.Fatalf("%+v %v %v", msg, found, err)
 	}
 	hits, err := store.Search(ctx, SearchQuery{Query: "searchable"})
@@ -152,7 +153,7 @@ func TestMarkupProjectionAndUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, _, _ = store.Message(ctx, "test-chat", "w", "c", "m")
-	if msg.ExtTagsJSON != ParseWsextMarkup(source, "").JSON() {
+	if msg.ExtTagsJSON != wantJSON {
 		t.Fatal(msg)
 	}
 	chatUpsert(t, cache, "test-chat", chatRecord("chat.message", "m", map[string]any{"deleted_at_ms": 2}))
@@ -178,6 +179,7 @@ func TestMarkupProjectionAndUpgrade(t *testing.T) {
 func TestMarkupOptimisticSend(t *testing.T) {
 	service, r := serviceFixture(t)
 	source := `Hello <wsext:image ref="img" alt="view"/>`
+	wantJSON := Markup{Version: 1, Nodes: []MarkupNode{{Kind: "text", Text: "Hello "}, {Kind: "image", Ref: "img", Alt: "view"}}, PlainFallback: "Hello [Image: view]"}.JSON()
 	observed := false
 	r.handle = func(method string, p, out any) error {
 		if method == "msg/send" {
@@ -186,7 +188,7 @@ func TestMarkupOptimisticSend(t *testing.T) {
 				t.Fatalf("%+v %v", page, err)
 			}
 			m := page.Messages[0]
-			if m.ExtTagsJSON != ParseWsextMarkup(source, "").JSON() || m.PlainFallback != "Hello [Image: view]" {
+			if m.ExtTagsJSON != wantJSON || m.PlainFallback != "Hello [Image: view]" {
 				t.Fatal(m)
 			}
 			observed = true
@@ -203,7 +205,7 @@ func TestMarkupOptimisticSend(t *testing.T) {
 }
 
 func FuzzParseWsextMarkup(f *testing.F) {
-	for _, s := range []string{"", `<wsext:image ref="r"/>`, `<wsext:card title="x"><wsext:image/></wsext:card>`, `<wsext:image ref="`, `[x](javascript:x)`, strings.Repeat("<wsext:", 70)} {
+	for _, s := range []string{"", `<wsext:image ref="r"/>`, `<wsext:card title="x"><wsext:image/></wsext:card>`, `<wsext:image ref="`, `[x](javascript:x)`, `<wsext:card title="x" url="https://x.test/?a=1&amp;region=us"/>`, strings.Repeat("<wsext:", 70)} {
 		f.Add(s, "")
 	}
 	f.Fuzz(func(t *testing.T, source, fallback string) {
@@ -232,4 +234,45 @@ func FuzzParseWsextMarkup(f *testing.F) {
 			t.Fatal("nondeterministic")
 		}
 	})
+}
+
+func TestMarkupURLQueryEntitiesAndLiteralQuotes(t *testing.T) {
+	for _, tt := range []struct{ input, want string }{
+		{"https://x.test/?a=1&amp;region=us", "https://x.test/?a=1&region=us"},
+		{"https://x.test/?a=1&region=us&section=body", "https://x.test/?a=1&region=us&section=body"},
+		{"https://x.test/?a=1&amp;amp;region=us", "https://x.test/?a=1&amp;region=us"},
+		{"https://x.test/?times=1&not=2&copy=3&para=4&sect=5&reg=6", "https://x.test/?times=1&not=2&copy=3&para=4&sect=5&reg=6"},
+	} {
+		m := ParseWsextMarkup(`<wsext:card title="query" url="`+tt.input+`"/>`, "")
+		if len(m.Nodes) != 1 || m.Nodes[0].URL != tt.want || SafeMarkupURL(m.Nodes[0].URL) != tt.want {
+			t.Fatalf("%q => %+v, want %q", tt.input, m, tt.want)
+		}
+	}
+	for _, dest := range []string{"https://x.test/?a=1&region=us", "https://x.test/?a=1&section=body", "https://x.test/?a=1&amp;region=us"} {
+		source := "[safe](" + dest + ")"
+		m := ParseWsextMarkup(source, "")
+		want := html.EscapeString(decodeMarkupEntities(source))
+		if m.PlainFallback != want {
+			t.Fatalf("%q => %q, want %q", source, m.PlainFallback, want)
+		}
+	}
+	m := ParseWsextMarkup(`don't "click" [x](javascript:alert%281%29)`, "")
+	if strings.Contains(m.PlainFallback, `&\#`) || !strings.Contains(m.PlainFallback, "&#39;") || !strings.Contains(m.PlainFallback, "&#34;") {
+		t.Fatal(m.PlainFallback)
+	}
+}
+func TestMarkupLargeMessageKeepsFullTextAndSearchTail(t *testing.T) {
+	ctx := context.Background()
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	source := strings.Repeat("prefix ", 12000) + "distincttailword"
+	chatUpsert(t, cache, "test-chat", chatRecord("chat.message", "large", map[string]any{"ts_ms": 1, "text_md": source}))
+	store := NewStore(cache)
+	msg, found, err := store.Message(ctx, "test-chat", "w", "c", "large")
+	if err != nil || !found || msg.TextMD != source || len(msg.ExtTagsJSON) > maxMarkupJSON || !strings.Contains(msg.ExtTagsJSON, "Message preview truncated") {
+		t.Fatalf("text=%d AST=%d %v %v", len(msg.TextMD), len(msg.ExtTagsJSON), found, err)
+	}
+	hits, err := store.Search(ctx, SearchQuery{Query: "distincttailword"})
+	if err != nil || len(hits.Hits) != 1 {
+		t.Fatalf("tail search=%+v %v", hits, err)
+	}
 }
