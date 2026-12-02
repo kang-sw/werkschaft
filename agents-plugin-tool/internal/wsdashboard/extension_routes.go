@@ -18,8 +18,8 @@ import (
 const extensionsRoutePrefix = "/api/extensions"
 
 const (
-	extensionAPIReadLimit   = 128 << 10
-	extensionEnableWaitMax  = 1500 * time.Millisecond
+	extensionAPIReadLimit  = 128 << 10
+	extensionEnableWaitMax = 1500 * time.Millisecond
 )
 
 func (d *Daemon) registerExtensionRoutes(mux *http.ServeMux) {
@@ -798,13 +798,19 @@ func (d *Daemon) handleExtensionBlobServe(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
-	id := r.PathValue("id")
-	blobID := r.PathValue("blob_id")
+	d.serveExtensionBlob(w, r, r.PathValue("id"), r.PathValue("blob_id"), false)
+}
+
+func (d *Daemon) serveExtensionBlob(w http.ResponseWriter, r *http.Request, id, blobID string, download bool) {
 	meta, path, err := d.extBlobs.OpenBlob(r.Context(), id, blobID)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	serveExtensionBlobContent(w, r, meta, path, download)
+}
+
+func serveExtensionBlobContent(w http.ResponseWriter, r *http.Request, meta wsext.BlobMeta, path string, download bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		http.NotFound(w, r)
@@ -813,7 +819,7 @@ func (d *Daemon) handleExtensionBlobServe(w http.ResponseWriter, r *http.Request
 	defer f.Close()
 
 	contentType := safeInlineBlobImageMIME(meta.Mime)
-	if contentType == "" {
+	if contentType == "" || download {
 		contentType = "application/octet-stream"
 		w.Header().Set("Content-Disposition", "attachment")
 	}

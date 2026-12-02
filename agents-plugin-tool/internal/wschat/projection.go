@@ -96,8 +96,8 @@ func (p *Projector) Migrate(ctx context.Context, tx *sql.Tx) error {
 			p.log("chat backfill skipped %s/%s: invalid normalized key", s.plugin, s.kind)
 			continue
 		}
-		// Existing rows include local and authoritative state. Re-registration may
-		// fill missing projections but must never overwrite one already present.
+		// Fill absent projections and upgrade Phase 1 live message displays from
+		// retained raw data. Host preferences remain in their separate table.
 		spec, _ := recordSpec(s.kind)
 		where, args := identityWhere(s.plugin, spec, key)
 		var exists int
@@ -105,7 +105,16 @@ func (p *Projector) Migrate(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if exists != 0 {
-			continue
+			if s.kind != "chat.message" {
+				continue
+			}
+			var needsMarkup bool
+			if err := tx.QueryRowContext(ctx, "SELECT ext_tags_json='' AND deleted_at_ms=0 AND tombstone=0 FROM chat_messages WHERE "+where, args...).Scan(&needsMarkup); err != nil {
+				return err
+			}
+			if !needsMarkup {
+				continue
+			}
 		}
 		if s.tomb {
 			if _, err := p.OnTombstone(ctx, tx, s.plugin, s.kind, key, s.updated); err != nil {
@@ -201,10 +210,10 @@ func (p *Projector) OnUpsert(ctx context.Context, tx *sql.Tx, pluginID string, r
 		if values["sort_key"] == "" {
 			values["sort_key"] = SynthesizeSortKey(int64Data(data["ts_ms"]), int64Data(data["seq"]))
 		}
-		if values["plain_fallback"] == "" {
-			values["plain_fallback"] = values["text_md"]
-		}
-		values["ext_tags_json"] = "" // The bounded markup parser belongs to Phase 2.
+		markup := ParseWsextMarkup(stringData(data["text_md"]), stringData(data["plain_fallback"]))
+		values["text_md"] = sanitizeMarkupText(stringData(data["text_md"]))
+		values["plain_fallback"] = markup.PlainFallback
+		values["ext_tags_json"] = markup.JSON()
 		names := []string{}
 		if arr, ok := data["attachments"].([]any); ok {
 			for _, v := range arr {
@@ -262,7 +271,7 @@ func projectionValue(field string, value any) any {
 }
 
 func clearSearchText(values map[string]any) {
-	for _, field := range []string{"plain_fallback", "text_md", "mail_subject", "attachment_names"} {
+	for _, field := range []string{"plain_fallback", "text_md", "mail_subject", "attachment_names", "ext_tags_json"} {
 		values[field] = ""
 	}
 }
@@ -312,7 +321,7 @@ func (p *Projector) OnTombstone(ctx context.Context, tx *sql.Tx, pluginID, recor
 	if recordType == "chat.message" {
 		columns = append(columns, "sort_key")
 		args = append(args, SynthesizeSortKey(0, 0))
-		for _, col := range []string{"plain_fallback", "text_md", "mail_subject", "attachment_names"} {
+		for _, col := range []string{"plain_fallback", "text_md", "mail_subject", "attachment_names", "ext_tags_json"} {
 			updates = append(updates, col+"=''")
 		}
 	}

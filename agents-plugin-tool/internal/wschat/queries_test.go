@@ -34,8 +34,8 @@ func TestQueryTimelineThreadsFTSAndWorkspaceVisibility(t *testing.T) {
 	if !reflect.DeepEqual(ids, []string{"a", "b", "d", "e"}) {
 		t.Fatalf("timeline=%v", ids)
 	}
-	if page.Messages[0].PlainFallback != "root baseline" || page.Messages[0].ExtTagsJSON != "" {
-		t.Fatalf("phase1 fields=%+v", page.Messages[0])
+	if page.Messages[0].PlainFallback != "root baseline" || page.Messages[0].ExtTagsJSON != `{"version":1,"nodes":[{"kind":"text","text":"root baseline"}],"plain_fallback":"root baseline"}` {
+		t.Fatalf("sanitized fields=%+v", page.Messages[0])
 	}
 	if page.Messages[3].PlainFallback != "supplied" {
 		t.Fatalf("adapter fallback lost: %+v", page.Messages[3])
