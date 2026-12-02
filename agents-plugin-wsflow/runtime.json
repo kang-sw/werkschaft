@@ -119,6 +119,7 @@
     "daemon.dom": ">=0.54.1-dev <0.55.0",
     "daemon.ui": ">=0.54.1-dev <0.55.0",
     "daemon.screenshot": ">=0.54.1-dev <0.55.0",
+    "daemon.request_permission": ">=0.54.1-dev <0.55.0",
     "daemon.highlight": ">=0.54.1-dev <0.55.0",
     "daemon.monitor": ">=0.54.1-dev <0.55.0",
     "conv.sessions": ">=0.54.1-dev <0.55.0",
