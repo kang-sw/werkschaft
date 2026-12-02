@@ -157,8 +157,8 @@ the same tags for discovery and execution and rejects caller `-tags` overrides.
 Use direct Go commands for the opt-in elapsed-time measurement lane:
 
 ```bash
-env -u WS_MCP_NAMESPACE go test -tags timing -count=1 -timeout 15m ./internal/wsagent ./cmd/ws-mcp ./internal/wsdashboard ./internal/execjob
-env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./internal/wsagent ./cmd/ws-mcp ./internal/wsdashboard ./internal/execjob
+env -u WS_MCP_NAMESPACE go test -tags timing -count=1 -timeout 15m ./internal/wsagent ./cmd/ws-mcp ./internal/wsdashboard ./internal/execjob ./internal/werk
+env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./internal/wsagent ./cmd/ws-mcp ./internal/wsdashboard ./internal/execjob ./internal/werk
 ```
 
 `-tags timing` adds timing tests to ordinary tests; it is not a timing-only
@@ -195,6 +195,7 @@ timing; the AST guard checks that implication independently of filenames.
 | TestCompanionLeadNudgeRealWindow | internal/wsdashboard/companion_lead_nudge_timing_test.go / timing | Production 350ms debounce window; injected-window/flush coalescing and cancellation tests remain default in companion_lead_nudge_test.go. |
 | TestTerminalReapBoundsAStalledViewer | internal/wsdashboard/terminal_reap_timing_test.go / timing; TestTerminalReapStalledViewerDrainBudget | Real stall-window lower/upper bounds; original test retains eventual disconnect and exactly one Stop. |
 | TestTerminalRealHolderLastViewerLeavesAfterExit | internal/wsdashboard/terminal_reap_timing_test.go / timing; TestTerminalRealHolderLastViewerLeaveDrainBudget | Real holder departure-to-reap budget; original test retains holder alive before viewer departure and reaped afterward. |
+| TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401 | internal/werk/mcpclient_timing_test.go / timing; TestMCPRetryAfterDelayTiming | Real `Retry-After: 1` elapsed delay (`>= 900ms`); default `TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401` (`retries_positive_retry_after_to_success`) retains attempt count and success via shared `runPositiveRetryAfterCall`. |
 
 The timing tag enables the extracted composer probes directly; their former
 WS_COMPOSER_PERF gate is unnecessary. Existing short-mode and platform fixture

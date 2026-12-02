@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func seedInstalledPiRuntime(t *testing.T, mgr *wspiruntime.Manager) {
@@ -938,10 +939,21 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 
 type piLoginStopTestHost struct {
 	TerminalHost
-	mu      sync.Mutex
-	calls   int
-	listing wsholder.Listing
-	stopFn  func(id string, call int) error
+	mu       sync.Mutex
+	calls    int
+	listing  wsholder.Listing
+	stopFn   func(id string, call int) error
+	launchFn func(session json.RawMessage) (string, error)
+}
+
+func (h *piLoginStopTestHost) Launch(session json.RawMessage) (string, error) {
+	if h.launchFn != nil {
+		return h.launchFn(session)
+	}
+	if h.TerminalHost != nil {
+		return h.TerminalHost.Launch(session)
+	}
+	return "", errors.New("launch disabled in unit fixture")
 }
 
 func (h *piLoginStopTestHost) List() wsholder.Listing {
@@ -972,10 +984,18 @@ func newPiLoginFinalizeFixture(t *testing.T, stopFn func(id string, call int) er
 	t.Helper()
 	var logBuf bytes.Buffer
 	host := &piLoginStopTestHost{stopFn: stopFn}
+	runtimeMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
+	seedInstalledPiRuntime(t, runtimeMgr)
+	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
+	t.Cleanup(slotsReg.Close)
 	d := &Daemon{
-		dir:  t.TempDir(),
-		log:  &logBuf,
-		stop: make(chan struct{}),
+		dir:          t.TempDir(),
+		log:          &logBuf,
+		stop:         make(chan struct{}),
+		endpoint:     Endpoint{Port: 43210, Token: "endpoint-secret"},
+		holders:      host,
+		piRuntime:    runtimeMgr,
+		accountSlots: slotsReg,
 	}
 	d.piLogin.daemon = d
 	att := &piLoginAttempt{
@@ -1041,13 +1061,16 @@ func TestPiLoginFinalizeDistinguishesUnknownHolderIncompleteAndDefinite(t *testi
 		}
 	})
 
-	t.Run("incomplete_exhausted_preserves_retryable_state", func(t *testing.T) {
+	t.Run("incomplete_exhausted_retried_by_login_start", func(t *testing.T) {
 		d, att, host, _ := newPiLoginFinalizeFixture(t, func(_ string, call int) error {
 			if call <= 3 {
 				return wsholder.ErrUnknownHolderIncomplete
 			}
 			return wsholder.ErrUnknownHolder
 		})
+		host.launchFn = func(json.RawMessage) (string, error) {
+			return "", errors.New("abort_after_retry_hook")
+		}
 		d.piLogin.finalMu.Lock()
 		_ = d.finalizePiLoginLocked(att, "cancelled", "", nil, true, false)
 		pending := len(d.piLogin.pendingStop)
@@ -1066,20 +1089,243 @@ func TestPiLoginFinalizeDistinguishesUnknownHolderIncompleteAndDefinite(t *testi
 			t.Fatal("controller remained active/locked after finalization")
 		}
 
-		d.piLogin.retryPendingStops()
+		code, body := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/start", `{"label":"Retry Hook"}`)
+		if code != http.StatusInternalServerError || !strings.Contains(body, "login_start_failed") {
+			t.Fatalf("start retry hook = %d (%s), want 500 login_start_failed", code, body)
+		}
 		if host.stopCount() != 4 {
-			t.Fatalf("Stop calls after retryPendingStops = %d, want 4", host.stopCount())
+			t.Fatalf("Stop calls after handleAccountPiLoginStart = %d, want 4", host.stopCount())
 		}
 		if !att.isHolderStopped() {
-			t.Fatal("expected retryPendingStops to mark holder stopped on definite ErrUnknownHolder")
+			t.Fatal("expected handleAccountPiLoginStart to mark holder stopped on definite ErrUnknownHolder")
 		}
 		d.piLogin.finalMu.Lock()
 		pendingAfter := len(d.piLogin.pendingStop)
 		d.piLogin.finalMu.Unlock()
 		if pendingAfter != 0 {
-			t.Fatalf("pendingStop after retry = %d, want 0", pendingAfter)
+			t.Fatalf("pendingStop after handleAccountPiLoginStart = %d, want 0", pendingAfter)
 		}
 	})
+
+	t.Run("incomplete_exhausted_retried_by_controller_stop", func(t *testing.T) {
+		d, att, host, _ := newPiLoginFinalizeFixture(t, func(_ string, call int) error {
+			if call <= 3 {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return nil
+		})
+		d.piLogin.finalMu.Lock()
+		_ = d.finalizePiLoginLocked(att, "cancelled", "", nil, true, false)
+		pending := len(d.piLogin.pendingStop)
+		d.piLogin.finalMu.Unlock()
+
+		if host.stopCount() != 3 || pending != 1 || att.isHolderStopped() {
+			t.Fatalf("unexpected pre-stop state (calls=%d, pending=%d, stopped=%v)", host.stopCount(), pending, att.isHolderStopped())
+		}
+
+		d.piLogin.stop()
+		if host.stopCount() != 4 {
+			t.Fatalf("Stop calls after piLogin.stop() = %d, want 4", host.stopCount())
+		}
+		if !att.isHolderStopped() {
+			t.Fatal("expected piLogin.stop() to mark pending holder stopped")
+		}
+		d.piLogin.finalMu.Lock()
+		pendingAfter := len(d.piLogin.pendingStop)
+		d.piLogin.finalMu.Unlock()
+		if pendingAfter != 0 {
+			t.Fatalf("pendingStop after piLogin.stop() = %d, want 0", pendingAfter)
+		}
+	})
+}
+
+func TestPiLoginFinalizeReleasesFinalMuAcrossStopIOAndSerializesCallers(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	unblock := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+
+	d, att, host, _ := newPiLoginFinalizeFixture(t, func(string, int) error {
+		enterOnce.Do(func() { close(entered) })
+		<-release
+		return nil
+	})
+	stagingDir, err := wscred.CreateManagedSlotDirUnder(d.dir, piRPCHarnessName, "slot-release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	att.existing = false
+	att.slotID = "slot-release"
+	att.dir = stagingDir
+	att.releaseTempDeny = wscred.RegisterTempSlotDir(stagingDir)
+	d.slotAuthPreflight = func(string, string) error { return nil }
+
+	finalizeDone := make(chan struct{})
+	var finalizeSt piLoginStatus
+	go func() {
+		defer close(finalizeDone)
+		d.piLogin.finalMu.Lock()
+		finalizeSt = d.finalizePiLoginLocked(att, "cancelled", "user_cancel", nil, false, false)
+		d.piLogin.finalMu.Unlock()
+	}()
+	t.Cleanup(func() {
+		unblock()
+		<-finalizeDone
+	})
+
+	wstestutil.WaitSignal(t, "finalize entered stopHolder", entered)
+
+	// finalMu must not be held across stopHolder I/O: concurrent callers acquire finalMu immediately.
+	retryDone := make(chan struct{})
+	go func() {
+		d.piLogin.retryPendingStops()
+		close(retryDone)
+	}()
+	wstestutil.WaitSignal(t, "retryPendingStops acquires finalMu while stopHolder is blocked", retryDone)
+
+	// Concurrent complete and cancel must release finalMu to wait on finalizedCh rather than
+	// committing a slot or returning stale running state.
+	var waitHits atomic.Int32
+	bothWaiting := make(chan struct{})
+	d.piLogin.onWaitFinalized = func() {
+		if waitHits.Add(1) == 2 {
+			close(bothWaiting)
+		}
+	}
+
+	type httpRes struct {
+		code int
+		body string
+	}
+	completeCh := make(chan httpRes, 1)
+	cancelCh := make(chan httpRes, 1)
+	go func() {
+		c, b := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/complete", `{"attempt":"att-1"}`)
+		completeCh <- httpRes{c, b}
+	}()
+	go func() {
+		c, b := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/cancel", `{"attempt":"att-1"}`)
+		cancelCh <- httpRes{c, b}
+	}()
+
+	wstestutil.WaitSignal(t, "both complete and cancel entered finalizedCh wait", bothWaiting)
+
+	// Even with concurrent complete/cancel waiting on finalizedCh, finalMu stays unblocked.
+	retryDone2 := make(chan struct{})
+	go func() {
+		d.piLogin.retryPendingStops()
+		close(retryDone2)
+	}()
+	wstestutil.WaitSignal(t, "retryPendingStops acquires finalMu with waiting complete/cancel", retryDone2)
+
+	unblock()
+
+	<-finalizeDone
+	if finalizeSt.State != "cancelled" || finalizeSt.Reason != "user_cancel" {
+		t.Fatalf("finalize status = %+v, want cancelled/user_cancel", finalizeSt)
+	}
+	compRes := <-completeCh
+	if compRes.code != http.StatusConflict || !strings.Contains(compRes.body, "login_not_active") {
+		t.Fatalf("concurrent complete = %d (%s), want 409 login_not_active", compRes.code, compRes.body)
+	}
+	cancRes := <-cancelCh
+	if cancRes.code != http.StatusOK || !strings.Contains(cancRes.body, `"cancelled"`) {
+		t.Fatalf("concurrent cancel = %d (%s), want 200 cancelled", cancRes.code, cancRes.body)
+	}
+	if _, ok := d.accountSlots.ResolveSlot(piRPCHarnessName, att.slotID); ok {
+		t.Fatalf("concurrent complete committed slot %q during in-flight cancel", att.slotID)
+	}
+	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+		t.Fatalf("staging dir %q remained after finalize: %v", stagingDir, err)
+	}
+	if host.stopCount() != 1 || !att.isHolderStopped() {
+		t.Fatalf("unexpected stop state (calls=%d, stopped=%v)", host.stopCount(), att.isHolderStopped())
+	}
+}
+
+func TestPiLoginQueuedChildExitSkipsReadyAndAddSlotWhenAlreadyFinalizing(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	unblock := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+
+	d, att, host, _ := newPiLoginFinalizeFixture(t, func(string, int) error {
+		enterOnce.Do(func() { close(entered) })
+		<-release
+		return nil
+	})
+	stagingDir, err := wscred.CreateManagedSlotDirUnder(d.dir, piRPCHarnessName, "slot-queued-exit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	att.existing = false
+	att.slotID = "slot-queued-exit"
+	att.dir = stagingDir
+	att.releaseTempDeny = wscred.RegisterTempSlotDir(stagingDir)
+
+	var preflightCalls atomic.Int32
+	d.slotAuthPreflight = func(string, string) error {
+		preflightCalls.Add(1)
+		return nil
+	}
+
+	type httpRes struct {
+		code int
+		body string
+	}
+	cancelDone := make(chan struct{})
+	var cancRes httpRes
+	go func() {
+		defer close(cancelDone)
+		c, b := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/cancel", `{"attempt":"att-1"}`)
+		cancRes = httpRes{c, b}
+	}()
+	t.Cleanup(func() {
+		unblock()
+		<-cancelDone
+	})
+
+	wstestutil.WaitSignal(t, "cancel entered stopHolder", entered)
+
+	// Simulate a queued handlePiLoginChildExit arriving after cancel claimed finalization
+	// and released finalMu across stopHolder(). It must bail out without running
+	// readiness checks or registering a dangling slot.
+	exitDone := make(chan struct{})
+	go func() {
+		d.handlePiLoginChildExit(att)
+		close(exitDone)
+	}()
+	wstestutil.WaitSignal(t, "queued child exit bails out while stopHolder is blocked", exitDone)
+
+	if preflightCalls.Load() != 0 {
+		t.Fatalf("queued child exit checked slot readiness during cancel (%d calls)", preflightCalls.Load())
+	}
+	if _, ok := d.accountSlots.ResolveSlot(piRPCHarnessName, att.slotID); ok {
+		t.Fatalf("queued child exit committed dangling slot %q while cancel was finalizing", att.slotID)
+	}
+
+	unblock()
+
+	<-cancelDone
+	if cancRes.code != http.StatusOK || !strings.Contains(cancRes.body, `"cancelled"`) {
+		t.Fatalf("cancel = %d (%s), want 200 cancelled", cancRes.code, cancRes.body)
+	}
+	if preflightCalls.Load() != 0 {
+		t.Fatalf("unexpected readiness check after cancel (%d calls)", preflightCalls.Load())
+	}
+	if _, ok := d.accountSlots.ResolveSlot(piRPCHarnessName, att.slotID); ok {
+		t.Fatalf("slot %q registered after cancel completed", att.slotID)
+	}
+	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+		t.Fatalf("staging dir %q remained after cancel: %v", stagingDir, err)
+	}
+	if host.stopCount() != 1 || !att.isHolderStopped() {
+		t.Fatalf("unexpected stop state (calls=%d, stopped=%v)", host.stopCount(), att.isHolderStopped())
+	}
 }
 
 func TestPiLoginSweepOrphanLogsIncompleteCensusError(t *testing.T) {

@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 72aaf22dd5a5e3d0
 sage-review-completeness-reviewed: 72aaf22dd5a5e3d0
+completed: 2026-12-03
 ---
 
 # PTY consumers onto the Go multiplexed holder (Child D)
@@ -868,3 +869,8 @@ sufficiency. Preserve the failures for diagnosis. Some early `exec.tail`
 entries expired with "job not found"; the leaf recovered their exact,
 previously read output from its Codex transcript into the evidence directory.
 This tool-retention surprise was reported to the lead, not fixed in this scope.
+
+
+## Resolution (2026-12-03)
+
+Phase 1 (independent Go PTY holder service under holders-go/pty/, Unix PTY and Windows ConPTY) and Phase 2 (production terminal and pi-login cutover onto id-addressed holderhub operations and unconditional refusal of new production holder.py spawns while permanently retaining isolated legacy v1 drain) landed across a4a364cfd, 97283ca72, 847150a7d, and Sweep 7 cleanup. Verified across macOS arm64, Linux amd64, and native Windows amd64 (with accepted nested-Job globally-uncontained gap and owner-deferred office V3 canary recorded). Closed to .done/ on owner acceptance (60)=ok.
