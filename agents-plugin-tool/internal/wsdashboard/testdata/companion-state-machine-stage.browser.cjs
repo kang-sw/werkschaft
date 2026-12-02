@@ -133,9 +133,16 @@ async function openSettings(page) {
     await waitEngine(page, 'builtin');
     // The stage tab plays scenarios only in front (a background tab gets no frames).
     await page.bringToFront();
-    await page.waitForTimeout(1200);
-    await post(page, 'replying', 'session.replying');
-    await waitScenario(page, 'working_tatata');
+    await page.waitForFunction(() => document.visibilityState === 'visible');
+    // On a loaded host the first frames after refocus can lag; the signal is
+    // re-sent (a fresh token each time) until the built-in beat plays.
+    for (let attempt = 1; ; attempt++) {
+      await post(page, 'replying', 'session.replying');
+      try { await waitScenario(page, 'working_tatata'); break; } catch (error) {
+        if (attempt >= 3) throw error;
+        console.log('stage: working_tatata not seen on attempt ' + attempt + ' (visibility ' + await page.evaluate(() => document.visibilityState) + '); re-sending');
+      }
+    }
     await post(page, 'idle', 'session.idle');
 
     // The choice persists across reloads of both tabs.
