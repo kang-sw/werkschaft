@@ -1,4 +1,4 @@
-// Package wsholdergo implements the independent v1 multiplexed pipe holder.
+// Package wsholdergo implements the independent v1 multiplexed holders.
 // All child state is volatile. A client disconnect never stops a child.
 package wsholdergo
 
@@ -33,6 +33,26 @@ type Endpoint struct {
 	Token           string `json:"-"`
 }
 
+type holderType string
+
+const (
+	holderCore holderType = "core"
+	holderPTY  holderType = "pty"
+	modePTY               = "pty"
+)
+
+func holderKind(kind string) holderType {
+	if kind == "" {
+		return holderCore
+	}
+	return holderType(kind)
+}
+func (k holderType) isPTY() bool { return k == holderPTY }
+func validKind(kind string) bool {
+	k := holderType(kind)
+	return k == holderCore || k == holderPTY
+}
+
 func validHex(s string, n int) bool {
 	if len(s) != n {
 		return false
@@ -42,7 +62,7 @@ func validHex(s string, n int) bool {
 }
 
 func (e Endpoint) validate(address bool) error {
-	if !validHex(e.ID, 32) || !validHex(e.BinaryHash, 64) || !validHex(e.Token, 64) || e.Kind != "core" || e.ProtocolVersion != ProtocolVersion {
+	if !validHex(e.ID, 32) || !validHex(e.BinaryHash, 64) || !validHex(e.Token, 64) || !validKind(e.Kind) || e.ProtocolVersion != ProtocolVersion {
 		return refusal("identity", "invalid holder identity")
 	}
 	if address {
@@ -143,6 +163,14 @@ type Process interface {
 	SignalTree(string) error
 	Close() error
 }
+
+// ProcessResizer is optional; pipe-only Process implementations need not resize.
+type ProcessResizer interface{ Resize(rows, cols int) error }
+
+// ProcessOutputFinisher closes the producer after root exit while readers drain.
+// ConPTY requires this before its output pipe can reach EOF.
+type ProcessOutputFinisher interface{ FinishOutput() }
+
 type Starter interface {
 	Start(context.Context, SpawnSpec) (Process, error)
 }
@@ -183,6 +211,8 @@ type Options struct {
 // environment and encodes as []; nil encodes as null and is rejected. Env is a
 // complete KEY=value block, never inherited from the shared holder process.
 type SpawnSpec struct {
+	Rows         int             `json:"rows,omitempty"`
+	Cols         int             `json:"cols,omitempty"`
 	ChildID      string          `json:"child_id"`
 	Kind         string          `json:"kind"`
 	Session      json.RawMessage `json:"session,omitempty"`
@@ -236,6 +266,12 @@ type Fence struct {
 	FirstSeq        uint64 `json:"first_seq"`
 	NextSeq         uint64 `json:"next_seq"`
 	AttachmentEpoch uint64 `json:"attachment_epoch"`
+	// ReplyOrder is a client-local monotonic counter incremented each time
+	// Client reads an RPC reply frame from the wire (never serialized). Since
+	// the server activates a subscription only after writing the Attach/Replay
+	// reply, events from this call arrive with Event.StreamOrder >= ReplyOrder,
+	// whereas earlier events arrive with Event.StreamOrder < ReplyOrder.
+	ReplyOrder uint64 `json:"-"`
 }
 type Event struct {
 	At              int64       `json:"at,omitempty"`
@@ -260,6 +296,9 @@ type Event struct {
 	ToSeq           uint64      `json:"to_seq,omitempty"`
 	Totals          *Totals     `json:"totals,omitempty"`
 	Exit            *ExitStatus `json:"exit,omitempty"`
+	// StreamOrder is the client-local ReplyOrder at the moment Client decoded
+	// this event from the wire (never serialized).
+	StreamOrder uint64 `json:"-"`
 }
 type ListOptions struct {
 	After string `json:"after,omitempty"`

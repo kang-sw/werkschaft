@@ -6,7 +6,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
-const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm"];
+const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm"];
 
 function makeEl(tag, doc) {
   const el = {
@@ -14,7 +14,12 @@ function makeEl(tag, doc) {
     offsetWidth: 160, offsetHeight: 32, children: [], dataset: {}, attrs: {}, listeners: {},
     classList: { add() {}, remove() {}, contains: () => false },
     ownerDocument: doc,
-    style: { setProperty() {}, getPropertyValue: () => "", removeProperty() {} },
+    styleVars: {},
+    style: {
+      setProperty(k, v) { el.styleVars[k] = String(v); },
+      getPropertyValue(k) { return el.styleVars[k] ?? ""; },
+      removeProperty(k) { delete el.styleVars[k]; }
+    },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return this.attrs[k] ?? null; },
     hasAttribute(k) { return Object.hasOwn(this.attrs, k); },
@@ -45,7 +50,7 @@ function makeEl(tag, doc) {
 
 async function makeHarness({ parse }) {
   const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets", "companion-vrm-runtime.mjs")).href);
-  const calls = { rendered: 0, updates: 0, dts: [], deepDispose: 0, raf: [], cancelled: [], closed: new Map() };
+  const calls = { pixelRatios: [], rendered: 0, updates: 0, dts: [], deepDispose: 0, raf: [], cancelled: [], closed: new Map() };
   const doc = { hidden: false, listeners: {}, createElement: tag => makeEl(tag, doc),
     documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: () => true, addEventListener() {} },
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
@@ -64,7 +69,7 @@ async function makeHarness({ parse }) {
   const C = context.window.WsCompanion;
   class StubRenderer {
     constructor() { this.shadowMap = { enabled: true }; this.info = { render: { calls: 1, triangles: 12 } }; }
-    setClearColor() {} setPixelRatio() {} setSize() {} dispose() {} forceContextLoss() {}
+    setClearColor() {} setPixelRatio(r) { calls.pixelRatios.push(r); } setSize() {} dispose() {} forceContextLoss() {}
     render() { calls.rendered++; }
   }
   const image = () => { const img = { close() { calls.closed.set(img, (calls.closed.get(img) || 0) + 1); } }; calls.closed.set(img, 0); return img; };
@@ -231,5 +236,94 @@ test("overlapping parses: the older parse resolving last is discarded, the newer
   closedOnce(h.calls, built[1].shared, built[1].other); // A's textures (built second) closed
   assert.equal(h.calls.closed.get(built[0].shared.image), 0, "winning pack stays open");
   assert.equal(h.rig.debugState().loaded, true);
+  h.rig.dispose();
+});
+
+test("dashboard VRM stage caps renderer DPR at 1.5 across mount, overlay setViewport, resize, syncFxCanvasSize, and syncSlotStyleVars", async () => {
+  const seen = {};
+  for (const dpr of [1, 1.25, 2, 3]) {
+    const h = await makeHarness({ parse: async make => { const b = make(); return { scene: b.root, userData: { vrm: b.vrm } }; } });
+    const container = h.makeEl("div");
+    await h.rig.mount(container, { width: 340, height: 240, dpr });
+    seen[dpr] = Math.max(...h.calls.pixelRatios);
+    const fxCanvas = container.all().find(el => el.tagName === "CANVAS" && String(el.className).includes("fx"));
+    assert.ok(fxCanvas, "fxCanvas should exist");
+    fxCanvas.hidden = false;
+    h.rig.resize(300, 220, 2.5);
+    assert.equal(h.calls.pixelRatios.at(-1), 1.5);
+    assert.equal(fxCanvas.width, 450);
+    assert.equal(fxCanvas.height, 330);
+    h.rig.dispose();
+  }
+  assert.deepEqual(seen, { 1: 1, 1.25: 1.25, 2: 1.5, 3: 1.5 });
+
+  // Overlay mode: mount viewport, setViewport, resize, syncFxCanvasSize, and syncSlotStyleVars.
+  const ov = await makeHarness({ parse: async make => { const b = make(); return { scene: b.root, userData: { vrm: b.vrm } }; } });
+  const ovContainer = ov.makeEl("div");
+  await ov.rig.mount(ovContainer, {
+    width: 240, height: 280,
+    anchorRect: { left: 10.3, top: 20, width: 240, height: 280 },
+    viewport: { width: 800, height: 600, dpr: 2.5 }
+  });
+  assert.equal(ov.rig.getRenderMetrics().viewport.dpr, 1.5);
+  assert.equal(ov.calls.pixelRatios.at(-1), 1.5);
+  // 10.3 snapped to 1.5 DPR = Math.round(10.3 * 1.5) / 1.5 = 10px (whereas 2.5 DPR would give 10.4px).
+  assert.equal(ovContainer.style.getPropertyValue("--vrm-slot-left"), "10px");
+
+  const ovFx = ovContainer.all().find(el => el.tagName === "CANVAS" && String(el.className).includes("fx"));
+  assert.ok(ovFx);
+  ovFx.hidden = false;
+  ov.rig.setViewport(1000, 700, 3);
+  assert.equal(ov.rig.getRenderMetrics().viewport.dpr, 1.5);
+  assert.equal(ov.calls.pixelRatios.at(-1), 1.5);
+  assert.equal(ovFx.width, 1500);
+  assert.equal(ovFx.height, 1050);
+
+  ov.rig.resize(260, 300, 2.25);
+  assert.equal(ov.rig.getRenderMetrics().viewport.dpr, 1.5);
+  assert.equal(ov.calls.pixelRatios.at(-1), 1.5);
+  assert.equal(ovFx.width, 1500);
+  assert.equal(ovFx.height, 1050);
+  ov.rig.dispose();
+});
+
+test("parseVrmBuffer invokes downscaleVrmTextures: shrinks >1024px mesh maps, closes old bitmaps, preserves vrm.meta.thumbnailImage", async () => {
+  let texMesh, texThumb, texSmall, imgMesh, imgThumb, imgSmall;
+  const h = await makeHarness({
+    parse: async make => {
+      const b = make();
+      const mkImg = (w, height) => {
+        const img = { width: w, height, close() { h.calls.closed.set(img, (h.calls.closed.get(img) || 0) + 1); } };
+        h.calls.closed.set(img, 0);
+        return img;
+      };
+      imgMesh = mkImg(2048, 1024);
+      imgThumb = mkImg(2048, 2048);
+      imgSmall = mkImg(512, 512);
+      texMesh = new b.vrm.scene.children[2].material.map.constructor();
+      texMesh.image = imgMesh;
+      texThumb = new texMesh.constructor();
+      texThumb.image = imgThumb;
+      texSmall = new texMesh.constructor();
+      texSmall.image = imgSmall;
+      b.vrm.scene.children[2].material.map = texMesh;
+      b.vrm.scene.children[2].material.alphaMap = texSmall;
+      b.vrm.scene.children[3].material.map = texThumb;
+      b.vrm.meta.thumbnailImage = imgThumb;
+      return { scene: b.root, userData: { vrm: b.vrm } };
+    }
+  });
+  await h.rig.mount(h.makeEl("div"), { width: 340, height: 240, dpr: 1 });
+  assert.equal(h.rig.debugState().loaded, true);
+  assert.notEqual(texMesh.image, imgMesh);
+  assert.equal(texMesh.image.width, 1024);
+  assert.equal(texMesh.image.height, 512);
+  assert.equal(h.calls.closed.get(imgMesh), 1, "unshared oversized mesh bitmap is closed after downscale");
+  assert.notEqual(texThumb.image, imgThumb);
+  assert.equal(texThumb.image.width, 1024);
+  assert.equal(texThumb.image.height, 1024);
+  assert.equal(h.calls.closed.get(imgThumb), 0, "vrm.meta.thumbnailImage stays open");
+  assert.equal(texSmall.image, imgSmall);
+  assert.equal(h.calls.closed.get(imgSmall), 0, "<=1024px texture is untouched");
   h.rig.dispose();
 });

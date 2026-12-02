@@ -858,7 +858,6 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 
 	holders := wsholder.New(wsholder.Options{
 		Dir:          filepath.Join(dir, wsholder.DirName),
-		Python:       os.Getenv(wsholder.PythonEnv),
 		Log:          logw,
 		OnExit:       onExit,
 		AuditChannel: true,
@@ -867,7 +866,13 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	} // dir is the daemon's already resolved absolute state directory.
-	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, OnExit: onExit})
+	ptyOpts := opts
+	ptyOpts.Kind = "pty"
+	ptyManager, err := wsholdergo.NewManager(ptyOpts)
+	if err != nil {
+		panic(err)
+	}
+	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit})
 	hub.AddSink(execLink)
 	return hub
 }

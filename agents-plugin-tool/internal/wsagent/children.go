@@ -161,6 +161,7 @@ func (r *Runner) revokeToken(id string) {
 	}
 	// The hosted ws-mcp session token ends with the same process.
 	r.voidMCPLocked(id)
+	r.clearPendingMCPRecoveryByIDLocked(id)
 	r.mu.Unlock()
 }
 

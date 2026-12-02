@@ -47,6 +47,22 @@ func (l *lineSplitter) flush() []outputPiece {
 
 func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 	defer reader.Close()
+	if c.pty {
+		// Leave room for ringRecord's metadata allowance so a single read
+		// cannot immediately evict itself from a small child ring.
+		buffer := make([]byte, min(64<<10, max(1, int(c.ring.limit)-256)))
+		for {
+			n, err := reader.Read(buffer)
+			if n > 0 {
+				s.mu.Lock()
+				s.appendOutputLocked(c, stream, buffer[:n], false)
+				s.mu.Unlock()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
 	// Bound raw pieces so base64 and metadata fit the existing frame cap.
 	splitter := lineSplitter{limit: min(MaxFrameBytes/2, int(c.ring.limit))}
 	if splitter.limit <= 0 {

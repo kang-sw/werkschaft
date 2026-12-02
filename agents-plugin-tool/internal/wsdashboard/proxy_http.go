@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,23 @@ import (
 
 // ProxyHTTPPath is the HTTP hosting route.
 const ProxyHTTPPath = "/mcp/session"
+
+const (
+	// HeaderProxyRequestID is a non-secret correlation identifier attached to
+	// /mcp/session recovery-wait responses and structured logs.
+	HeaderProxyRequestID = "X-WS-Request-ID"
+	// HeaderProxyRecoveryAttemptID is a non-secret startup-recovery correlation
+	// identifier attached when /mcp/session waited on pending token recovery.
+	HeaderProxyRecoveryAttemptID = "X-WS-Recovery-Attempt-ID"
+)
+
+func newProxyRequestID() string {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "req-0"
+	}
+	return "req-" + hex.EncodeToString(raw)
+}
 
 const (
 	// httpMCPReplayProtocol is the protocol version of a replayed initialize.
@@ -80,6 +99,12 @@ func (d *Daemon) refuseProxyHTTP(w http.ResponseWriter, reason string) {
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 }
 
+func (d *Daemon) unavailableProxyHTTP(w http.ResponseWriter, reason string) {
+	fmt.Fprintf(d.log, "dashboard: %s 503: %s\n", ProxyHTTPPath, reason)
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+}
+
 // handleProxyHTTP is the HTTP hosting route.
 func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	if !loopbackPeer(r.RemoteAddr) {
@@ -105,7 +130,11 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	var hello ProxyHello
 	var void <-chan struct{}
 	var reason string
-	if diagnostics, ok := tokens.(AgentMCPTokenDiagnostics); ok {
+	var recoveryAttemptID string
+	var transient bool
+	if resolver, ok := tokens.(agentMCPTokenContextResolver); ok {
+		hello, void, reason, recoveryAttemptID, transient = resolver.ResolveMCPTokenContext(r.Context(), token)
+	} else if diagnostics, ok := tokens.(AgentMCPTokenDiagnostics); ok {
 		hello, void, reason = diagnostics.ResolveMCPTokenWithReason(token)
 	} else {
 		var ok bool
@@ -121,9 +150,29 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
+	corr := ""
+	if recoveryAttemptID != "" {
+		requestID := newProxyRequestID()
+		w.Header().Set(HeaderProxyRequestID, requestID)
+		w.Header().Set(HeaderProxyRecoveryAttemptID, recoveryAttemptID)
+		corr = fmt.Sprintf(" request_id=%s recovery_attempt_id=%s", requestID, recoveryAttemptID)
+	}
 	if reason != "" {
-		d.refuseProxyHTTP(w, reason)
+		if r.Context().Err() != nil && transient {
+			if corr != "" {
+				fmt.Fprintf(d.log, "dashboard: %s recovery-wait canceled: reason=%s%s\n", ProxyHTTPPath, reason, corr)
+			}
+			return
+		}
+		if transient {
+			d.unavailableProxyHTTP(w, reason+corr)
+			return
+		}
+		d.refuseProxyHTTP(w, reason+corr)
 		return
+	}
+	if corr != "" {
+		fmt.Fprintf(d.log, "dashboard: %s recovery-wait resolved:%s\n", ProxyHTTPPath, corr)
 	}
 	if r.Method != http.MethodPost {
 		// A client asks GET for a server stream and DELETE at exit; this

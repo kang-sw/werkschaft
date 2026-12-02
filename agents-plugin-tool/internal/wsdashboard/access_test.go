@@ -282,7 +282,7 @@ func TestLANModeGuardsEveryRoute(t *testing.T) {
 		o.Worktrees = &fakeWorktrees{}
 		// A real manager over an empty directory: it starts no holder, and
 		// with it the daemon serves the terminal routes.
-		o.Holders = wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+		o.Holders = newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 		o.Agents = &startOrderAgents{}
 	})
 	if err := os.WriteFile(filepath.Join(f.project, "shot.png"), []byte("png"), 0o644); err != nil {

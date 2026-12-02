@@ -24,6 +24,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -34,7 +35,7 @@ type cutoverFixture struct {
 	dir    string
 	host   wsagent.HolderHost
 	hub    *holderhub.Hub
-	legacy *wsholder.Manager
+	legacy *wsholdertest.Host
 	jobs   *execjob.Hosted
 	events *cutoverEvents
 	closed bool
@@ -71,10 +72,10 @@ func newCutoverFixture(t *testing.T, dir string, identity core.ExecutableIdentit
 	link := &hostedExecLink{}
 	var hostedHolders execjob.HostedHolders
 	if identity.Path == "" {
-		f.legacy = wsholder.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName), OnExit: link.onExit(persistHolderExit(dir))})
+		f.legacy = wsholdertest.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName), OnExit: link.onExit(persistHolderExit(dir))})
 		f.legacy.AddSink(link)
-		f.host = wsagent.ManagerHost{Manager: f.legacy}
-		hostedHolders = execjob.HolderManager{Manager: f.legacy}
+		f.host = f.legacy
+		hostedHolders = f.legacy
 		go f.legacy.Run()
 	} else {
 		f.hub = newDashboardHoldersWithCore(dir, io.Discard, link, core.EnsureOptions{CacheDir: dir, Executable: identity, Observe: observe})

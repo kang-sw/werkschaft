@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -404,7 +405,7 @@ for line in sys.stdin:
 	t.Cleanup(slotsReg.Close)
 
 	var invalidations atomic.Int32
-	holderMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	holderMgr := newTermGoHub(t, holdersDir, 0)
 	f := startPageFixture(t,
 		withHolders(holderMgr),
 		func(o *DaemonOptions) {
@@ -597,7 +598,7 @@ for line in sys.stdin:
 		t.Fatalf("Daemon.Close() left uncommitted staging dir behind: %v", err)
 	}
 	// Verify no pi-login holder remains running.
-	checkMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	checkMgr := newTermGoHub(t, holdersDir, 0)
 	defer checkMgr.Close()
 	checkMgr.Scan()
 	for _, h := range checkMgr.List().Holders {
@@ -615,8 +616,9 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 
 	holdersDir, python := termHoldersDir(t)
 
-	// Simulate a crash-orphaned pi-login holder left behind by a prior daemon.
-	preMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	legacyID := frozenLegacyPiOrphan(t, holdersDir, python)
+	// Simulate a crash-orphaned Go pi-login left by a prior daemon.
+	preMgr := newTermGoHub(t, holdersDir, 0)
 	meta, _ := json.Marshal(piLoginHolderSession{
 		Kind:    piLoginHolderKind,
 		Attempt: "orphan-attempt-1",
@@ -627,7 +629,7 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch orphan holder: %v", err)
 	}
-	if _, err := preMgr.Client(orphanID).Spawn(wsholder.SpawnSpec{
+	if _, err := preMgr.Spawn(orphanID, wsholder.SpawnSpec{
 		Argv: []string{python, "-c", "import time; time.sleep(60)"},
 		Mode: "pty",
 		Rows: 24,
@@ -636,20 +638,28 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 		t.Fatalf("Spawn orphan child: %v", err)
 	}
 	// Disconnect manager without stopping the holder (simulates daemon crash).
+	terminalID, err := preMgr.Launch(json.RawMessage(`{"kind":"terminal"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := terminalNativeShell(t)
+	terminal, err := preMgr.Spawn(terminalID, wsholder.SpawnSpec{Argv: shell.Argv, Env: shell.Env, Mode: "pty", Rows: 24, Cols: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
 	preMgr.Close()
 
 	// Start a fresh daemon pointing at the same holdersDir -> startup sweeps the orphan.
-	nextMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	nextMgr := newTermGoHub(t, holdersDir, 0)
 	_ = startPageFixture(t, withHolders(nextMgr))
 
-	termWait(t, "startup sweeps orphan pi-login holder", func() bool {
-		for _, h := range nextMgr.List().Holders {
-			if h.ID == orphanID {
-				return false
-			}
-		}
-		return true
+	termWait(t, "startup sweeps Go and frozen legacy login while retaining terminal", func() bool {
+		list := nextMgr.List().Holders
+		return len(list) == 1 && list[0].ID == terminalID && list[0].ID != orphanID && list[0].ID != legacyID && list[0].Child != nil
 	})
+	if got := terminalChild(t, nextMgr, terminalID); got.PID != terminal.PID || got.State != "running" {
+		t.Fatalf("orphan sweep harmed terminal: %+v", got)
+	}
 }
 
 func TestPiLoginEnvScrubsParentHarnessVars(t *testing.T) {
@@ -738,8 +748,8 @@ func TestSettingsPageEmitsXtermAssetAndAccountFlagForPiRuntime(t *testing.T) {
 	}
 
 	// 2. With holders attached on a local request, data-term and FrameXtermFile stylesheet are emitted.
-	holdersDir, python := termHoldersDir(t)
-	mgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	holdersDir, _ := termHoldersDir(t)
+	mgr := newTermGoHub(t, holdersDir, 0)
 	defer mgr.Close()
 	d.holders = mgr
 
@@ -785,7 +795,7 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(slotsReg.Close)
 
-	holderMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	holderMgr := newTermGoHub(t, holdersDir, 0)
 	var launchGateMu sync.Mutex
 	var launchEntered chan struct{}
 	var releaseLaunch chan struct{}
@@ -923,5 +933,183 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 	}
 	if f.d.piLogin.isRunning() {
 		t.Fatal("controller remained running after stopped start cleanup")
+	}
+}
+
+type piLoginStopTestHost struct {
+	TerminalHost
+	mu      sync.Mutex
+	calls   int
+	listing wsholder.Listing
+	stopFn  func(id string, call int) error
+}
+
+func (h *piLoginStopTestHost) List() wsholder.Listing {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.listing
+}
+
+func (h *piLoginStopTestHost) Stop(id string) error {
+	h.mu.Lock()
+	h.calls++
+	n := h.calls
+	fn := h.stopFn
+	h.mu.Unlock()
+	if fn != nil {
+		return fn(id, n)
+	}
+	return nil
+}
+
+func (h *piLoginStopTestHost) stopCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.calls
+}
+
+func newPiLoginFinalizeFixture(t *testing.T, stopFn func(id string, call int) error) (*Daemon, *piLoginAttempt, *piLoginStopTestHost, *bytes.Buffer) {
+	t.Helper()
+	var logBuf bytes.Buffer
+	host := &piLoginStopTestHost{stopFn: stopFn}
+	d := &Daemon{
+		dir:  t.TempDir(),
+		log:  &logBuf,
+		stop: make(chan struct{}),
+	}
+	d.piLogin.daemon = d
+	att := &piLoginAttempt{
+		attempt:  "att-1",
+		holderID: "gp-pilogin-1",
+		slotID:   "slot-1",
+		label:    "Slot 1",
+		existing: true,
+		host:     host,
+		viewers:  map[*termViewer]struct{}{},
+	}
+	d.piLogin.active = att
+	return d, att, host, &logBuf
+}
+
+func TestPiLoginFinalizeDistinguishesUnknownHolderIncompleteAndDefinite(t *testing.T) {
+	t.Run("definite_unknown_holder_marks_stopped", func(t *testing.T) {
+		d, att, host, logBuf := newPiLoginFinalizeFixture(t, func(string, int) error {
+			return wsholder.ErrUnknownHolder
+		})
+		d.piLogin.finalMu.Lock()
+		st := d.finalizePiLoginLocked(att, "cancelled", "", nil, true, false)
+		pending := len(d.piLogin.pendingStop)
+		d.piLogin.finalMu.Unlock()
+
+		if st.State != "cancelled" {
+			t.Fatalf("status = %+v, want cancelled", st)
+		}
+		if host.stopCount() != 1 {
+			t.Fatalf("Stop calls = %d, want 1", host.stopCount())
+		}
+		if !att.isHolderStopped() || pending != 0 {
+			t.Fatalf("definite ErrUnknownHolder did not mark stopped cleanly (stopped=%v, pending=%d)", att.isHolderStopped(), pending)
+		}
+		if err := att.stopHolder(); err != nil || host.stopCount() != 1 {
+			t.Fatalf("repeat stopHolder = (%v, calls=%d), want (nil, 1)", err, host.stopCount())
+		}
+		if logBuf.Len() != 0 {
+			t.Fatalf("unexpected error log on definite ErrUnknownHolder: %s", logBuf.String())
+		}
+	})
+
+	t.Run("incomplete_retries_and_succeeds", func(t *testing.T) {
+		d, att, host, logBuf := newPiLoginFinalizeFixture(t, func(_ string, call int) error {
+			if call == 1 {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return nil
+		})
+		d.piLogin.finalMu.Lock()
+		_ = d.finalizePiLoginLocked(att, "cancelled", "", nil, true, false)
+		pending := len(d.piLogin.pendingStop)
+		d.piLogin.finalMu.Unlock()
+
+		if host.stopCount() != 2 {
+			t.Fatalf("Stop calls = %d, want 2", host.stopCount())
+		}
+		if !att.isHolderStopped() || pending != 0 {
+			t.Fatalf("expected stopped after retry (stopped=%v, pending=%d)", att.isHolderStopped(), pending)
+		}
+		if !strings.Contains(logBuf.String(), "incomplete") {
+			t.Fatalf("expected incomplete census warning log, got %q", logBuf.String())
+		}
+	})
+
+	t.Run("incomplete_exhausted_preserves_retryable_state", func(t *testing.T) {
+		d, att, host, _ := newPiLoginFinalizeFixture(t, func(_ string, call int) error {
+			if call <= 3 {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return wsholder.ErrUnknownHolder
+		})
+		d.piLogin.finalMu.Lock()
+		_ = d.finalizePiLoginLocked(att, "cancelled", "", nil, true, false)
+		pending := len(d.piLogin.pendingStop)
+		d.piLogin.finalMu.Unlock()
+
+		if host.stopCount() != 3 {
+			t.Fatalf("Stop calls = %d, want 3", host.stopCount())
+		}
+		if att.isHolderStopped() {
+			t.Fatal("ErrUnknownHolderIncomplete falsely marked pi-login holder stopped")
+		}
+		if pending != 1 {
+			t.Fatalf("pendingStop = %d, want 1 preserved for retry", pending)
+		}
+		if d.piLogin.isRunning() {
+			t.Fatal("controller remained active/locked after finalization")
+		}
+
+		d.piLogin.retryPendingStops()
+		if host.stopCount() != 4 {
+			t.Fatalf("Stop calls after retryPendingStops = %d, want 4", host.stopCount())
+		}
+		if !att.isHolderStopped() {
+			t.Fatal("expected retryPendingStops to mark holder stopped on definite ErrUnknownHolder")
+		}
+		d.piLogin.finalMu.Lock()
+		pendingAfter := len(d.piLogin.pendingStop)
+		d.piLogin.finalMu.Unlock()
+		if pendingAfter != 0 {
+			t.Fatalf("pendingStop after retry = %d, want 0", pendingAfter)
+		}
+	})
+}
+
+func TestPiLoginSweepOrphanLogsIncompleteCensusError(t *testing.T) {
+	var logBuf bytes.Buffer
+	meta1, _ := json.Marshal(piLoginHolderSession{Kind: piLoginHolderKind, Attempt: "a1", SlotID: "s1"})
+	meta2, _ := json.Marshal(piLoginHolderSession{Kind: piLoginHolderKind, Attempt: "a2", SlotID: "s2"})
+	host := &piLoginStopTestHost{
+		listing: wsholder.Listing{
+			Holders: []wsholder.Info{
+				{ID: "gp-definite", Session: meta1},
+				{ID: "gp-incomplete", Session: meta2},
+			},
+		},
+		stopFn: func(id string, _ int) error {
+			if id == "gp-incomplete" {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return wsholder.ErrUnknownHolder
+		},
+	}
+	d := &Daemon{
+		log:     &logBuf,
+		holders: host,
+	}
+	d.sweepOrphanPiLoginHolders()
+	out := logBuf.String()
+	if !strings.Contains(out, "swept orphan pi-login holder gp-definite\n") {
+		t.Fatalf("expected definite ErrUnknownHolder logged as swept, got:\n%s", out)
+	}
+	if !strings.Contains(out, "sweep orphan pi-login holder gp-incomplete: ") || strings.Contains(out, "swept orphan pi-login holder gp-incomplete") {
+		t.Fatalf("expected ErrUnknownHolderIncomplete logged as error (not swept), got:\n%s", out)
 	}
 }

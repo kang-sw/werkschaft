@@ -20,10 +20,18 @@ func PrepareServiceProcess() (restartSafe bool, err error) {
 		return inJob != 0, nil
 	}, func() error {
 		r, _, err := serviceKernel.NewProc("FreeConsole").Call()
-		if r != 0 || errors.Is(err, windows.ERROR_INVALID_HANDLE) {
-			return nil
+		if r == 0 && !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+			return err
 		}
-		return err
+		// CREATE_NEW_PROCESS_GROUP disables Ctrl+C with an inheritable process
+		// attribute. Detaching resets the handler table, not that attribute.
+		// Clear it in the detached holder so ordinary ConPTY descendants need
+		// no application-specific reset. The holder has no console to signal.
+		r, _, err = serviceKernel.NewProc("SetConsoleCtrlHandler").Call(0, 0)
+		if r == 0 {
+			return err
+		}
+		return nil
 	})
 }
 

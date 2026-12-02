@@ -282,7 +282,7 @@ test('toolbar height changes do not rearm fitting, while new widths and content 
   resize(600, 34); resize(600, 50);
   assert.equal(frames.length, 0, 'our fitting mode height changes do not request another fit');
   resize(400, 34); frames.shift()();
-  mutated([{ target: {} }]);
+  mutated([{ target: { closest: () => null } }]);
   resize(0, 0); frames.shift()();
   resize(400, 34); frames.shift()();
   assert.deepEqual(c.fits, [false, false, true, false, false], 'width, content and hidden-to-shown transitions still invalidate');
@@ -500,27 +500,52 @@ test('toolbar refits requested during a multi-frame probe run after commit with 
   assert.equal(c.toolbarFit.pending, false);
 });
 
-test('reset drops a queued board settle and clears its dedupe and measurement guards', () => {
+test('reset drops a queued board settle so the next board can schedule its own', () => {
   const w = world(), c = w.ctx;
-  c.anchorPhaseQueued = true; c.anchorBootReady = true; c.virtualPhaseQueued = true;
   c.wsReadPhase(() => assert.fail('old read'));
   c.wsWritePhase(() => assert.fail('old settle'));
   c.lpReset(); c.wsLayoutFlush();
-  assert.equal(c.anchorPhaseQueued, false);
-  assert.equal(c.anchorBootReady, false);
-  assert.equal(c.virtualPhaseQueued, false);
   let settled = false;
   c.wsWritePhase(() => { settled = true; }); c.wsLayoutFlush();
   assert.equal(settled, true, 'the next board can schedule a settle');
 });
 
-test('phased free-canvas rebasing uses the measured scroll offset after writes', () => {
-  const c = { anchorPhased: true, anchorBootScrollTop: 210, freeJump: { moving: false, top: 210 }, freeLastShift: 0, Math };
-  vm.createContext(c); vm.runInContext(fn('dashboard-board-free-canvas.js', 'freeShiftScroll'), c);
-  let result;
-  const col = { get scrollTop() { assert.fail('apply must reuse the scroll snapshot'); }, set scrollTop(v) { result = v; } };
-  c.freeShiftScroll(col, 75);
-  assert.equal(result, 285); assert.equal(c.freeLastShift, 75); assert.equal(c.freeJump.top, 285);
+test('BoardViewport flush writes scrollTop once in APPLY with zero post-write geometry reads', () => {
+  const w = world(), c = w.ctx;
+  const col = w.node('bcol'), board = w.node('r-board');
+  col.clientHeight = 600; col.clientWidth = 800;
+  col.getBoundingClientRect = () => { w.read('bcol:rect'); return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 }; };
+  board.getBoundingClientRect = () => { w.read('board:rect'); return { top: 0, bottom: 1200, left: 0, right: 800, width: 800, height: 1200 }; };
+  // Real topic shape (a .tophead plus body) on a board taller than the band, so
+  // PUBLISH reaches the dial sync and virtualReconcile's off-band collapse.
+  const topics = Array.from({ length: 24 }, (_, i) => {
+    const t = w.node('t' + i), head = w.node('h' + i), body = w.node('b' + i);
+    t.tagName = 'SECTION'; t.nodeType = head.nodeType = body.nodeType = 1; t.setAttribute('data-topic', 't' + i); t.classList = { contains: k => k === 'topic', add() {}, remove() {} };
+    t.childNodes = [head, body]; head.parentNode = body.parentNode = t;
+    t.querySelector = s => (s === ':scope > .tophead' && t.childNodes.includes(head) ? head : null); t.querySelectorAll = () => []; t.closest = () => null;
+    t.removeChild = ch => { t.childNodes.splice(t.childNodes.indexOf(ch), 1); ch.parentNode = null; w.write(t.id + ':removeChild'); return ch; };
+    t.offsetHeight = 320; t.parentNode = board; board.children.push(t); return t;
+  });
+  const dial = [];
+  Object.assign(c, {
+    location: { pathname: '/s/test', search: '' }, topicKey: n => n && n.getAttribute && n.getAttribute('data-topic'),
+    getComputedStyle: () => { w.read('bcol:style'); return { overflowY: 'auto', paddingTop: '0px' }; },
+    doc: { hidden: false, body: w.node('body'), documentElement: w.node('root'), createElement: tag => w.node(tag) },
+    Map, Set, WeakMap, boardDialScroll: at => dial.push(at),
+  });
+  for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
+    vm.runInContext(asset(f), c);
+  }
+  c.BoardViewport.bind(col);
+  c.BoardViewport.select(topics[3], { smooth: false });
+  const lastWrite = w.log.findLastIndex(x => x.startsWith('w:'));
+  assert.ok(lastWrite >= 0, 'apply wrote layout/scroll');
+  assert.ok(w.log.slice(lastWrite + 1).every(x => !x.startsWith('r:')), 'zero geometry reads after APPLY writes');
+  assert.equal(c.BoardViewport.free(), true, 'the board is in free mode, so PUBLISH runs its free branch');
+  assert.ok(dial.length > 0 && dial.every(Number.isFinite), 'PUBLISH syncs the dial: ' + dial);
+  const collapsed = topics.filter(t => t.hasAttribute('data-wb-virtual'));
+  assert.ok(collapsed.length > 0 && collapsed.every(t => !c.BoardViewport.mountedSet().has(t)), 'PUBLISH collapses off-band topics only');
+  assert.ok(collapsed.every(t => t.childNodes.length === 1 && t.querySelector(':scope > .tophead')), 'collapse keeps each head');
 });
 
 test('initial module failure releases boot flags and flushes pending work on its first frame', () => {

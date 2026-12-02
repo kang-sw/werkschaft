@@ -322,6 +322,8 @@ function buildDialContext(cardSpecs, opts = {}) {
     region: name => (name === 'board' ? board : null),
     wsT: k => k,
     anchorSized: { bounded: opts.bounded !== false },
+    // Snap-deck (non-free) boards: the dial follows the anchor card, not the model.
+    BoardViewport: { free: () => false },
     anchorCards: () => cards.slice(),
     anchorCurrent: () => curCard,
     anchorSelect: (n, o) => {

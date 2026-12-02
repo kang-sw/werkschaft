@@ -22,7 +22,7 @@ type holderArguments struct {
 
 func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) {
 	usage := func() {
-		fmt.Fprintln(stderr, "Usage: ws-mcp holder serve --kind=core|pty --cache-dir=<absolute-path> [--idle-grace=10m] [--unconsumed-grace=24h]\nCore is an independent pipe holder. PTY holder is not implemented.")
+		fmt.Fprintln(stderr, "Usage: ws-mcp holder serve --kind=core|pty --cache-dir=<absolute-path> [--idle-grace=10m] [--unconsumed-grace=24h]\nCore and PTY are independent multiplexed holders.")
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		usage()
@@ -69,9 +69,6 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	if !explicit {
 		*unconsumed = max(*unconsumed, *idle)
 	}
-	if *kind == "pty" {
-		return holderArguments{}, 2, errors.New("PTY holder is not implemented")
-	}
 	return holderArguments{*kind, *cache, *idle, *unconsumed}, 0, nil
 }
 func holderMain(args []string, stderr io.Writer) int {
@@ -92,7 +89,7 @@ func holderMain(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = wsholdergo.ServeCoreHolder(ctx, wsholdergo.ServeOptions{CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
+	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {
 		fmt.Fprintf(stderr, "ws-mcp holder: %v\n", err)
 		return 1

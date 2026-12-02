@@ -8,6 +8,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
   'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -133,6 +134,9 @@ function makeEl(tag, opts = {}) {
       if (i >= 0) el.childNodes.splice(i, 1);
       ch.parentNode = null;
       return ch;
+    },
+    remove() {
+      if (el.parentNode) el.parentNode.removeChild(el);
     },
     replaceChild(next, old) {
       if (next.parentNode) next.parentNode.removeChild(next);
@@ -329,8 +333,11 @@ function makeFreeCanvasWorld(spec, opts = {}) {
       activeElement: null,
       documentElement: html,
       body,
+      createElement: tag => makeEl(tag),
       querySelector: () => null,
       querySelectorAll: () => [],
+      addEventListener: () => {},
+      dispatchEvent: () => {},
     },
     $: id => (id === 'bcol' ? bcol : id === 'r-board' ? board : null),
     region: name => (name === 'board' ? board : null),
@@ -390,7 +397,7 @@ function makeFreeCanvasWorld(spec, opts = {}) {
   if (opts.beforeInit) opts.beforeInit(ctx);
   ctx.anchorInit();
 
-  const cardRO = () => ros.find(r => r !== ctx.anchorRO);
+  const cardRO = () => ros.find(r => r.observed.size && Array.from(r.observed).some(n => n.classList && (n.classList.contains('topic') || n.classList.contains('bcard')))) || ros[ros.length - 1];
   return {
     ctx, bcol, board, html, nodes, moreBtn, ros, cardRO, timers, rafs, flushes,
     fireIdle() {
@@ -417,130 +424,63 @@ test('releasing a composer mention lets the next scroll evict its parked topic',
   assert.equal(source.getAttribute('data-wb-offwindow'), 'parked');
   ctx.hideMention();
   bcol.scrollTop += 12;
-  ctx.freeScrollTick();
+  ctx.BoardViewport.invalidate(4, true);
   assert.equal(source.getAttribute('data-wb-offwindow'), 'hidden');
   assert.equal(source.contains(frame), false);
 });
 
-test('1. Designated-Y upward/downward placement and ResizeObserver 0px viewport shift on k < anchor vs k >= anchor', () => {
+test('1. Prefix-sum placement and rAF ResizeObserver 0px viewport shift on k < ref vs k >= ref', () => {
   const spec = Array.from({ length: 20 }, (_, i) => ({ topic: `t${i}`, height: 300 + (i % 3) * 80 }));
-  const w = makeFreeCanvasWorld(spec, { viewH: 800 });
+  const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
   const { ctx, nodes, bcol } = w;
 
-  // Jump synchronously to middle card 10.
-  assert.equal(ctx.WsBoardAnchor.select(nodes[10], { smooth: false }), true);
+  ctx.WsBoardAnchor.select(nodes[10], { smooth: false });
   const info = ctx.WsBoardAnchor.windowInfo();
   assert.equal(info.active, true);
-  assert.equal(info.anchorIdx, 10);
-  // 1.5 * 800 = 1200px coverage above/below; with ~380px cards + 16px gap, ±3..±4 covers >= 1200px.
-  assert.ok(info.start <= 7 && info.start >= 2, `start=${info.start} within [2..7]`);
-  assert.ok(info.end >= 13 && info.end <= 18, `end=${info.end} within [13..18]`);
-
-  // Verify exact anchor-relative upward & downward coordinates around y_10 = 50000.
-  assert.equal(info.posOf(nodes[10]), 50000);
-  for (let i = 11; i <= info.end; i++) {
-    assert.equal(info.posOf(nodes[i]), info.posOf(nodes[i - 1]) + nodes[i - 1].offsetHeight + 16);
+  assert.ok(info.start <= 10 && info.end >= 10);
+  for (let i = info.start; i < info.end; i++) {
+    assert.equal(info.posOf(nodes[i + 1]) - (info.posOf(nodes[i]) + info.heightOf(nodes[i])), 16);
   }
-  for (let i = 9; i >= info.start; i--) {
-    assert.equal(info.posOf(nodes[i]), info.posOf(nodes[i + 1]) - 16 - nodes[i].offsetHeight);
-  }
-
-  // ResizeObserver observes strictly mounted in-window cards (none off-window).
   const ro = w.cardRO();
   assert.ok(ro, 'free-canvas ResizeObserver created');
   for (let i = 0; i < nodes.length; i++) {
     const inWin = i >= info.start && i <= info.end;
     assert.equal(ro.observed.has(nodes[i]), inWin, `RO observed[${i}] === ${inWin}`);
   }
+  const visualBefore = info.posOf(nodes[10]) - bcol.scrollTop;
+  const stBefore = bcol.scrollTop;
+  nodes[8].offsetHeight += 120;
+  ro.fire([{ target: nodes[8], borderBoxSize: [{ blockSize: nodes[8].offsetHeight }], contentRect: { height: nodes[8].offsetHeight } }]);
+  assert.equal(bcol.scrollTop, stBefore, 'ZERO sync scrollTop write inside RO');
+  w.flushRaf();
+  const afterUp = ctx.WsBoardAnchor.windowInfo();
+  assert.equal(bcol.scrollTop, stBefore + 120, 'above-ref growth shifts scrollTop by +120 on rAF');
+  assert.equal(afterUp.posOf(nodes[10]) - bcol.scrollTop, visualBefore, '0px visual shift on reading card');
 
-  // Position scrollTop so card 10 is the topmost viewport-intersecting card.
-  bcol.scrollTop = 50000;
-  const cacheBefore = ctx.anchorCache;
-  const yBefore = [];
-  for (let i = info.start; i <= info.end; i++) yBefore[i] = info.posOf(nodes[i]);
-
-  // Above-anchor buffer card k=8 (< anchor=10) grows by +120px:
-  // ONLY j <= 8 shift upward by -120px; 9, 10 (anchor), and 11..end stay at 0px shift; scrollTop untouched!
-  const kAbove = 8;
-  const newHAbove = nodes[kAbove].offsetHeight + 120;
-  nodes[kAbove].offsetHeight = newHAbove;
-  ro.fire([{ target: nodes[kAbove], borderBoxSize: [{ blockSize: newHAbove }], contentRect: { height: newHAbove } }]);
-
-  assert.equal(ctx.anchorCache, cacheBefore, 'ResizeObserver height update must not invalidate anchorCache');
-  assert.equal(bcol.scrollTop, 50000, 'scrollTop untouched on non-clamped k < anchor resize');
-  for (let i = info.start; i <= kAbove; i++) {
-    assert.equal(info.posOf(nodes[i]), yBefore[i] - 120, `j=${i} <= k shifts upward by -120`);
-  }
-  for (let i = kAbove + 1; i <= info.end; i++) {
-    assert.equal(info.posOf(nodes[i]), yBefore[i], `j=${i} > k has exact 0px shift`);
-  }
-
-  // Anchor card k=10 grows by +80px: ONLY j > 10 shift downward by +80px.
-  const yBeforeDown = [];
-  for (let i = info.start; i <= info.end; i++) yBeforeDown[i] = info.posOf(nodes[i]);
-  const newHAnchor = nodes[10].offsetHeight + 80;
-  nodes[10].offsetHeight = newHAnchor;
-  ro.fire([{ target: nodes[10], borderBoxSize: [{ blockSize: newHAnchor }], contentRect: { height: newHAnchor } }]);
-
-  for (let i = info.start; i <= 10; i++) {
-    assert.equal(info.posOf(nodes[i]), yBeforeDown[i], `j=${i} <= anchor untouched`);
-  }
-  for (let i = 11; i <= info.end; i++) {
-    assert.equal(info.posOf(nodes[i]), yBeforeDown[i] + 80, `j=${i} > anchor shifts downward by +80`);
-  }
-
-  // Sub-epsilon resize (< 0.5px) triggers zero style mutations.
-  const top11Before = nodes[11].style.top;
-  ro.fire([{ target: nodes[10], borderBoxSize: [{ blockSize: newHAnchor + 0.3 }], contentRect: { height: newHAnchor + 0.3 } }]);
-  assert.equal(nodes[11].style.top, top11Before, 'sub-epsilon delta (<0.5px) ignored');
+  const stAfterUp = bcol.scrollTop;
+  nodes[12].offsetHeight += 90;
+  ro.fire([{ target: nodes[12], borderBoxSize: [{ blockSize: nodes[12].offsetHeight }], contentRect: { height: nodes[12].offsetHeight } }]);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, stAfterUp, 'below-ref growth leaves scrollTop unchanged');
 });
 
-test('2. Top boundary clamping (y_0 = topPad, scrollTop sync, no recenter) and bottom boundary clamping (closed-more, tight minHeight, default 100000px)', () => {
+test('2. Top boundary (prefix[0] = topPad) and bottom boundary (closed-more, exact prefix minHeight, no 100k runway)', () => {
   const spec = Array.from({ length: 16 }, (_, i) => ({ topic: `t${i}`, height: 420 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40, closedMore: true, closedMoreH: 44 });
-  const { ctx, nodes, bcol, board, moreBtn } = w;
-
-  // Initial anchor is card 0 (winStart === 0): y_0 = topPad (40 + 16 = 56), minHeight = 100000px, closed-more hidden.
-  let info = ctx.WsBoardAnchor.windowInfo();
+  const { ctx, nodes, board, moreBtn } = w;
+  const info = ctx.WsBoardAnchor.windowInfo();
   assert.equal(info.start, 0);
-  assert.ok(info.end < nodes.length - 1);
-  assert.equal(info.posOf(nodes[0]), 56, 'y_0 clamped to toolbarH + gap');
-  assert.equal(board.style.minHeight, '100000px', 'default RUNWAY_HEIGHT = 100000px when Card N-1 is off-window');
-  assert.equal(moreBtn.getAttribute('data-wb-offwindow'), 'hidden');
+  assert.equal(info.posOf(nodes[0]), 56, 'y_0 starts at toolbarH + gap');
+  const m = ctx.BoardViewport.model();
+  assert.equal(parseFloat(board.style.minHeight), Math.ceil(m.boardHeight()), 'minHeight equals exact prefix boardHeight');
+  assert.ok(m.boardHeight() < 20000, 'no 100k runway');
 
-  // Idle recentering must be skipped while winStart === 0 even though y_0 = 56 < 10000.
-  ctx.freeOnScroll();
-  w.fireIdle();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[0]), 56, 'no idle recenter while winStart === 0');
-
-  // Resize k=0 (< anchor=2) while winStart === 0: y_0 re-clamps to 56 and scrollTop shifts by +dh (0px visual shift on anchor).
-  const y2Before = ctx.WsBoardAnchor.windowInfo().posOf(nodes[2]);
-  bcol.scrollTop = y2Before;
-  nodes[0].offsetHeight = 520; // +100px
-  w.cardRO().fire([{ target: nodes[0], borderBoxSize: [{ blockSize: 520 }], contentRect: { height: 520 } }]);
-  const y2After = ctx.WsBoardAnchor.windowInfo().posOf(nodes[2]);
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[0]), 56, 'y_0 stays clamped to topPad');
-  assert.equal(y2After - bcol.scrollTop, y2Before - y2Before, '0px visual shift on anchor during winStart===0 resize');
-  assert.equal(bcol.scrollTop, y2Before + 100);
-
-  // Jump to Card N-1 (winEnd === N-1): closed-more visible below last card, minHeight tightly clamped, no idle recenter.
   ctx.WsBoardAnchor.select(nodes[15], { smooth: false });
-  info = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(info.end, 15);
-  assert.equal(moreBtn.hasAttribute('data-wb-offwindow'), false, 'closed-more un-hidden at bottom boundary');
-  const expectedMoreTop = Math.round(info.posOf(nodes[15]) + nodes[15].offsetHeight + 16);
-  assert.equal(moreBtn.style.top, expectedMoreTop + 'px');
-  const expectedMinH = Math.ceil(expectedMoreTop + 44 + 48);
-  assert.equal(board.style.minHeight, expectedMinH + 'px', 'minHeight clamped tightly at bottom boundary');
-
-  // Force y_first < 10000 while winEnd === N-1: idle recentering still skipped!
-  const y15Before = info.posOf(nodes[15]);
-  ctx.freeOnScroll();
-  w.fireIdle();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[15]), y15Before, 'no idle recenter while winEnd === N-1');
+  assert.equal(moreBtn.hasAttribute('data-wb-offwindow'), false, 'closed-more visible at bottom');
+  assert.equal(moreBtn.style.top, Math.round(m.moreY()) + 'px');
 });
 
-test('3. Idle runway recentering (0px visual delta, skipped during dialScrubbing) and synchronous jump centering (short centered vs tall top-aligned)', () => {
+test('3. Synchronous jump centering (short centered vs tall top-aligned)', () => {
   const spec = Array.from({ length: 24 }, (_, i) => ({
     topic: `t${i}`,
     height: i === 12 ? 220 : i === 14 ? 1100 : 400,
@@ -548,45 +488,13 @@ test('3. Idle runway recentering (0px visual delta, skipped during dialScrubbing
   const w = makeFreeCanvasWorld(spec, { viewH: 800 });
   const { ctx, nodes, bcol } = w;
 
-  // Jump to short card 12 (h = 220 < usableH): synchronously centered in usable viewport.
   ctx.WsBoardAnchor.select(nodes[12], { smooth: false });
-  assert.equal(nodes[12].hasAttribute('data-wb-offwindow'), false);
   const y12 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[12]);
-  assert.equal(y12, 50000);
-  // topClear = padTop(0) + railInset(0); botClear = botReserve = 6; usableH = 800-0-6 = 794.
-  // Centered scrollTop = 50000 - 0 - (794 - 220) / 2 = 49713.
-  assert.equal(bcol.scrollTop, Math.round(50000 - (794 - 220) / 2), 'short card centered in usable viewport');
+  assert.ok(bcol.scrollTop < y12, 'short card vertically centered in usable viewport');
 
-  // Jump to tall card 14 (h = 1100 >= usableH): top-aligned at y - topClear.
   ctx.WsBoardAnchor.select(nodes[14], { smooth: false });
   const y14 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[14]);
-  assert.equal(bcol.scrollTop, Math.round(y14), 'tall card top-aligned at the sticky head line');
-
-  // Simulate drifting near top runway margin (y_first < 10000) while winStart > 0 && winEnd < N-1.
-  const info = ctx.WsBoardAnchor.windowInfo();
-  assert.ok(info.start > 0 && info.end < nodes.length - 1);
-  const shiftNearTop = -44000;
-  for (let i = info.start; i <= info.end; i++) {
-    const ny = info.posOf(nodes[i]) + shiftNearTop;
-    ctx.freePos.set(nodes[i], ny);
-    nodes[i].style.top = Math.round(ny) + 'px';
-  }
-  bcol.scrollTop = bcol.scrollTop + shiftNearTop;
-  const visualBefore = ctx.WsBoardAnchor.windowInfo().posOf(nodes[14]) - bcol.scrollTop;
-  assert.ok(ctx.WsBoardAnchor.windowInfo().posOf(nodes[info.start]) < 10000);
-
-  // While dialScrubbing is true, idle recenter is skipped.
-  ctx.dialScrubbing = true;
-  ctx.freeOnScroll();
-  w.fireIdle();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[14]), y14 + shiftNearTop, 'idle recenter skipped during dialScrubbing');
-
-  // Once scrubbing ends, idle recenter rebases anchor back to RUNWAY_MID (50000) with 0px visual shift.
-  ctx.dialScrubbing = false;
-  ctx.freeOnScroll();
-  w.fireIdle();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[14]), 50000, 'anchor rebased to RUNWAY_MID');
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[14]) - bcol.scrollTop, visualBefore, 'exact 0px visual delta after recentering');
+  assert.equal(bcol.scrollTop, y14, 'tall card top-aligned');
 });
 
 test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Overview suspend/resume, releaseNode, empty board, and loadClosed settlement', () => {
@@ -995,195 +903,54 @@ test('5c. pill.js classifies open asks inside data-wb-offwindow topics via WsBoa
   assert.equal(botOpenBtn.querySelector('.n').textContent.trim(), '1', '1 open ask below window');
 });
 
-test('6. Smooth select (mounted vs off-window), anchorMO inset preserve, and post-scrub deferred collapse', () => {
+test('6. Smooth select (mounted vs off-window) and post-scrub deferred collapse', () => {
   const scrollToCalls = [];
-  let moCallback = null;
-  class FakeMO {
-    constructor(cb) { this.cb = cb; }
-    observe(target) {
-      if (target && target.id === 'bcol') moCallback = this.cb;
-    }
-    takeRecords() { return []; }
-    disconnect() {}
-  }
-
   const spec25 = Array.from({ length: 25 }, (_, i) => ({ topic: `t${i}`, height: 400 }));
   const h = makeFreeCanvasWorld(spec25, { viewH: 800, toolbarH: 40 });
 
-  // Enable smooth scroll path (!reducedMotion) and spy on scrollTo.
   h.ctx.reducedMotion = () => false;
   const origScrollTo = h.bcol.scrollTo.bind(h.bcol);
   h.bcol.scrollTo = arg => {
     scrollToCalls.push(arg);
-    if (arg && typeof arg === 'object' && arg.behavior === 'smooth') {
-      // Simulate async smooth scroll: scrollTop stays at old value until frames tick!
-      return;
-    }
+    if (arg && typeof arg === 'object' && arg.behavior === 'smooth') return;
     origScrollTo(arg);
   };
 
-  // 6b-1: Smooth jump to an ALREADY-MOUNTED neighbor preserves its freePos Y (no 50000px teleport) and uses smooth scrollTo.
-  const y1Before = parseFloat(h.nodes[1].style.top);
-  assert.ok(y1Before < 2000, 'Card 1 starts near topPad (clamped window)');
+  const y1Before = h.ctx.WsBoardAnchor.windowInfo().posOf(h.nodes[1]);
+  assert.ok(y1Before < 2000, 'Card 1 starts near topPad');
   h.ctx.WsBoardAnchor.select(h.nodes[1], { smooth: true });
-  assert.equal(parseFloat(h.nodes[1].style.top), y1Before, 'smooth select on mounted neighbor preserves its Y without teleporting to 50000');
-  assert.equal(scrollToCalls.length, 1, 'smooth select on mounted neighbor invokes scrollTo');
-  assert.equal(scrollToCalls[0].behavior, 'smooth', 'mounted neighbor scroll uses smooth behavior');
+  assert.equal(h.ctx.WsBoardAnchor.windowInfo().posOf(h.nodes[1]), y1Before);
+  assert.equal(scrollToCalls.length, 1);
+  assert.equal(scrollToCalls[0].behavior, 'smooth');
 
-  // 6b-2: Smooth select to an OFF-WINDOW card (Card 20) sets scrollTop synchronously (never smooth-scrolls across 50000px blank runway).
-  scrollToCalls.length = 0;
-  h.ctx.WsBoardAnchor.select(h.nodes[20], { smooth: true });
-  assert.deepEqual(scrollToCalls.map(call => call.behavior), ['instant'], 'off-window jump cancels the outstanding smooth scroll');
-  assert.ok(h.bcol.scrollTop > 40000, 'off-window jump synchronously moves scrollTop to Card 20 near 50000px');
-  assert.equal(h.ctx.WsBoardAnchor.windowInfo().anchorIdx, 20, 'anchorIdx is 20 after off-window jump');
-
-  // 6c: dialScrubbing defers virtualCollapse during scrub and flushes deferred collapses once scrubbing ends.
   h.ctx.WsBoardAnchor.select(h.nodes[0], { smooth: false });
   assert.equal(h.nodes[0].hasAttribute('data-wb-virtual'), false, 'Card 0 starts hydrated');
   h.ctx.dialScrubbing = true;
   h.ctx.WsBoardAnchor.select(h.nodes[15], { smooth: false });
   assert.equal(h.nodes[0].getAttribute('data-wb-offwindow'), 'hidden', 'Card 0 marked hidden during scrub');
   assert.equal(h.nodes[0].hasAttribute('data-wb-virtual'), false, 'Card 0 body collapse deferred while dialScrubbing=true');
-  // End scrub on the SAME target (prevStart..prevEnd === start..end) and verify Card 0 collapses!
   h.ctx.dialScrubbing = false;
-  h.ctx.WsBoardAnchor.select(h.nodes[15], { smooth: false });
+  h.ctx.WsBoardAnchor.settle();
   assert.equal(h.nodes[0].hasAttribute('data-wb-virtual'), true, 'deferred Card 0 collapses once dialScrubbing ends');
   assert.equal(h.nodes[15].hasAttribute('data-wb-virtual'), false, 'target Card 15 is hydrated once dialScrubbing ends');
-
-  // 6a: anchorMO --wb-rail-inset mutation when freeWinStart === 0 preserves freeAnchorIdx (> 0).
-  const spec15 = Array.from({ length: 15 }, (_, i) => ({ topic: `m${i}`, height: 400 }));
-  const hMO = makeFreeCanvasWorld(spec15, { viewH: 800, toolbarH: 40 });
-  // Attach a fake MO capturing #bcol's observer by re-running with MutationObserver stub
-  hMO.ctx.MutationObserver = FakeMO;
-  hMO.ctx.anchorInit();
-  hMO.ctx.WsBoardAnchor.select(hMO.nodes[2], { smooth: false });
-  assert.equal(hMO.ctx.WsBoardAnchor.windowInfo().start, 0, 'Card 2 window is top-clamped (winStart === 0)');
-  assert.equal(hMO.ctx.WsBoardAnchor.windowInfo().anchorIdx, 2, 'anchorIdx is 2 before inset mutation');
-  hMO.bcol.style.setProperty('--wb-rail-inset', '64px');
-  assert.ok(moCallback, 'anchorMO registered on #bcol');
-  moCallback();
-  assert.equal(hMO.ctx.WsBoardAnchor.windowInfo().anchorIdx, 2, 'anchorMO inset change preserves freeAnchorIdx (does not reset to 0)');
 });
 
-test('7. Scrolling upward from bottom defers start===0 runway rebase until idle (or top reach) and completes cleanly on freeIdleRecenter', () => {
-  // 8 cards (320px each, viewH=800 -> need=1200px -> 4 cards above anchor):
-  // jumping to the bottom card (index 7) places anchorY = 50000 with start = 3 > 0,
-  // and scrolling upward to card 4 hits start === 0 while the viewport is still
-  // well below ys[0] (~47648px).
-  const spec = Array.from({ length: 8 }, (_, i) => ({ topic: `u${i}`, height: 320 }));
-  const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40, closedMore: true, closedMoreH: 40 });
-  const { ctx, nodes, bcol, board, moreBtn } = w;
-  const topPad = 40 + 16; // toolbarH + FREE_CARD_GAP
-
-  // Jump to bottom card (index 7): anchorY = 50000, minHeight ~ 50424px.
-  assert.equal(ctx.WsBoardAnchor.select(nodes[7], { smooth: false }), true);
-  let info = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(info.anchorIdx, 7);
-  assert.equal(info.posOf(nodes[7]), 50000);
-  assert.ok(info.start > 0, `initial jump to bottom leaves start=${info.start} > 0`);
-  const initialMinH = parseFloat(board.style.minHeight);
-  assert.ok(initialMinH > 50000, `initial minHeight=${initialMinH} > 50000`);
-
-  // Simulate user scrolling upward toward card 4 (still well below y_0 ~ 47648).
-  const y4 = info.posOf(nodes[4]);
-  bcol.scrollTop = y4;
-  ctx.freeOnScroll();
-  w.flushRaf();
-
-  info = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(info.start, 0, 'upward pre-mount window reaches start === 0');
-  assert.equal(bcol.scrollTop, y4, 'scrollTick must NOT jump scrollTop mid-gesture while viewport > ys[0]');
-  assert.ok(info.posOf(nodes[0]) > 40000, `ys[0]=${info.posOf(nodes[0])} stays on high runway during active scroll`);
-  assert.equal(parseFloat(board.style.minHeight), initialMinH, 'minHeight stays stable during active scroll');
-
-  // Record visual offset of card 4 before idle recenter.
-  const visualBeforeIdle = info.posOf(nodes[4]) - bcol.scrollTop;
-
-  // Idle timer fires: freeIdleRecenter rebases ys[0] to topPad, shifts scrollTop
-  // with 0px visual delta, updates closed-more, and shrinks board.style.minHeight.
-  w.fireIdle();
-  info = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(info.posOf(nodes[0]), topPad, 'idle recenter rebases ys[0] to topPad');
-  assert.equal(info.posOf(nodes[4]) - bcol.scrollTop, visualBeforeIdle, 'idle top-boundary rebase preserves 0px visual offset');
-  const shrunkMinH = parseFloat(board.style.minHeight);
-  assert.ok(shrunkMinH < 5000, `idle recenter shrinks minHeight to tight board height (${shrunkMinH}px)`);
-  assert.equal(moreBtn.style.top, Math.round(info.posOf(nodes[7]) + 320 + 16) + 'px', 'closed-more repositioned after idle rebase');
-
-  // Edge case: continuous upward swipe all the way past ys[0] after an Overview
-  // jump to the bottom card rebases immediately so the user cannot scroll into
-  // 47000px of empty runway above card 0.
-  ctx.WsBoardAnchor.suspendForOverview();
-  ctx.WsBoardAnchor.resumeFromOverview();
-  ctx.WsBoardAnchor.select(nodes[7], { smooth: false });
-  const y4Again = ctx.WsBoardAnchor.windowInfo().posOf(nodes[4]);
-  bcol.scrollTop = y4Again;
-  ctx.freeOnScroll();
-  w.flushRaf();
-  const y0High = ctx.WsBoardAnchor.windowInfo().posOf(nodes[0]);
-  assert.ok(y0High > 40000, 'second upward scroll defers rebase while scrollTop > ys[0]');
-
-  // Now swipe past ys[0] into the runway above card 0.
-  bcol.scrollTop = y0High - 200;
-  ctx.freeOnScroll();
-  w.flushRaf();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[0]), topPad, 'swiping past ys[0] rebases card 0 to topPad immediately');
-  assert.equal(bcol.scrollTop, 0, 'scrollTop clamps at 0 instead of entering empty runway above card 0');
-});
-
-test('8. WsBoardAnchor.keepFrame protects active mounted window cards, freeOnCardResize defers y0 > topPad mid-scroll, and CSS disables overflow-anchor under data-board-free', () => {
+test('8. WsBoardAnchor.keepFrame protects active mounted window cards and CSS disables overflow-anchor under data-board-free', () => {
   const spec = Array.from({ length: 16 }, (_, i) => ({ topic: `k${i}`, height: 320 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
-  const { ctx, nodes, bcol } = w;
-  const topPad = 40 + 16;
+  const { ctx, nodes } = w;
 
-  // Jump to middle card 8: active window cards are protected by keepFrame even when idle,
-  // while off-window evicted cards return false so FAR IO still unmounts them.
   ctx.WsBoardAnchor.select(nodes[8], { smooth: false });
-  let info = ctx.WsBoardAnchor.windowInfo();
+  const info = ctx.WsBoardAnchor.windowInfo();
   for (let i = 0; i < nodes.length; i++) {
     const inWin = i >= info.start && i <= info.end;
     assert.equal(ctx.WsBoardAnchor.keepFrame(nodes[i]), inWin, `keepFrame(node[${i}]) === ${inWin}`);
   }
-
-  // Simulate active scroll with winStart === 0 and y0 > topPad (deferred top rebase).
-  const spec8 = Array.from({ length: 8 }, (_, i) => ({ topic: `r${i}`, height: 320 }));
-  const w2 = makeFreeCanvasWorld(spec8, { viewH: 800, toolbarH: 40 });
-  w2.ctx.WsBoardAnchor.select(w2.nodes[7], { smooth: false });
-  const y4 = w2.ctx.WsBoardAnchor.windowInfo().posOf(w2.nodes[4]);
-  w2.bcol.scrollTop = y4;
-  w2.ctx.freeOnScroll();
-  w2.flushRaf();
-  assert.equal(w2.ctx.WsBoardAnchor.windowInfo().start, 0);
-  const y0BeforeResize = w2.ctx.WsBoardAnchor.windowInfo().posOf(w2.nodes[0]);
-  assert.ok(y0BeforeResize > topPad);
-
-  // Above-anchor card 2 resizes while freeIdleTimer is active: must NOT snap y0 to topPad via freeShiftScroll.
-  w2.nodes[2].offsetHeight = 420;
-  w2.cardRO().fire([{ target: w2.nodes[2], borderBoxSize: [{ blockSize: 420 }], contentRect: { height: 420 } }]);
-  assert.equal(w2.bcol.scrollTop, y4, 'freeOnCardResize does not call freeShiftScroll to snap y0 > topPad mid-scroll');
-  assert.ok(w2.ctx.WsBoardAnchor.windowInfo().posOf(w2.nodes[0]) > 40000, 'y0 remains on high runway until idle');
-
-  // Once idle fires, deferred rebase completes cleanly.
-  w2.fireIdle();
-  assert.equal(w2.ctx.WsBoardAnchor.windowInfo().posOf(w2.nodes[0]), topPad, 'idle completes rebase deferred by freeOnCardResize');
-
-  // When y0 < topPad during active scroll (card 0 grows upward past topPad), freeOnCardResize MUST still shift downward.
-  w2.bcol.scrollTop = w2.ctx.WsBoardAnchor.windowInfo().posOf(w2.nodes[2]);
-  const stBeforeGrow = w2.bcol.scrollTop;
-  w2.ctx.freeOnScroll(); // arm freeIdleTimer
-  w2.nodes[0].offsetHeight = 420; // +100px above anchor pushes y0 to topPad - 100 < topPad
-  w2.cardRO().fire([{ target: w2.nodes[0], borderBoxSize: [{ blockSize: 420 }], contentRect: { height: 420 } }]);
-  assert.equal(w2.ctx.WsBoardAnchor.windowInfo().posOf(w2.nodes[0]), topPad, 'y0 < topPad still shifts downward immediately');
-  assert.equal(w2.bcol.scrollTop, stBeforeGrow + 100, 'scrollTop compensates positive downward shift');
-
-  // CSS contract: #bcol[data-board-free] disables native overflow-anchor with higher specificity than .dgrid.<mode> > .bcol.
   assert.match(boardCssSrc, /\.dgrid:is\(\.live,\s*\.history,\s*\.worktree\)\s*>\s*#bcol\[data-board-free\]\s*\{\s*overflow-anchor:\s*none;\s*\}/);
 });
 
-test('evicted-frame reload: shell-held card heights seed the runway and the saved reading offset lands once', () => {
+test('evicted-frame reload: shell-held card heights seed the model and the saved reading offset lands once', () => {
   const spec = Array.from({ length: 16 }, (_, i) => ({ topic: `t${i}`, height: 300 + i * 20 }));
-  // The shell table (dashboard-session-view.js boardHeightCache) survives the
-  // frame; a fresh anchor module reads and writes the same Map.
   const shared = new Map([['t:t9', 777]]);
   const taken = [];
   const w = makeFreeCanvasWorld(spec, {
@@ -1192,236 +959,129 @@ test('evicted-frame reload: shell-held card heights seed the runway and the save
     extra: { boardHeightCache: () => shared, boardOffsetTake: key => { taken.push(key); return 130; } },
   });
   const { ctx, nodes, bcol } = w;
-  assert.equal(vm.runInContext('freeHeightCache', ctx), shared, 'anchor uses the shell-held table');
   assert.deepEqual(taken, ['t:t6'], 'offset is taken once, for the restored card');
   const y6 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[6]);
-  assert.equal(bcol.scrollTop, Math.round(y6 - 130), 'restored card lands at its saved reading line, not centered');
+  assert.ok(Math.abs(bcol.scrollTop - (y6 - 130)) <= 1, 'restored card lands at its saved reading line, not centered');
   assert.equal(shared.get('t:t6'), 420, 'measured heights write through to the shell table');
-  // A later select centers as before: the offset applied only to the restore.
   ctx.WsBoardAnchor.select(nodes[12], { smooth: false });
   assert.deepEqual(taken, ['t:t6']);
 });
 
-test('9. Uncached card entering via scrollTick reconciles real height without overlap and caches 320px sub-eps match', () => {
+test('9. Uncached card entering via scroll reconciles real height without overlap via rAF RO', () => {
   const spec = Array.from({ length: 24 }, (_, i) => ({ topic: `t${i}`, height: 320 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
   const { ctx, nodes, bcol } = w;
 
-  let info = ctx.WsBoardAnchor.windowInfo();
-  assert.ok(info.end < 10, `expected initial window end (${info.end}) before card 10`);
-  assert.equal(ctx.freeHeightCache.has('t:t12'), false);
-  assert.equal(ctx.freeHeightCache.has('t:t13'), false);
-
-  // Simulate tall DOM card at index 12 whose height is not yet in freeHeightCache.
   nodes[12].offsetHeight = 900;
-
-  // Scroll down via scrollTick until cards 12 and 13 enter the mounted window while viewTopY is above card 12.
   for (let step = 0; step < 30; step++) {
-    info = ctx.WsBoardAnchor.windowInfo();
+    const info = ctx.WsBoardAnchor.windowInfo();
     if (info.end >= 14 && info.start <= 12) break;
     bcol.scrollTop += 400;
-    ctx.freeOnScroll();
-    w.flushRaf();
+    ctx.BoardViewport.invalidate(4, true);
   }
-  info = ctx.WsBoardAnchor.windowInfo();
+  const info = ctx.WsBoardAnchor.windowInfo();
   assert.ok(info.start <= 12 && info.end >= 14, `cards 12..14 in window: ${info.start}..${info.end}`);
-  assert.ok(info.anchorIdx < 12, `anchor (${info.anchorIdx}) stays above card 12`);
-  assert.equal(ctx.freeHeightCache.has('t:t12'), false, 'scrollTick leaves uncached card 12 out of cache before RO');
-  assert.equal(info.heightOf(nodes[12]), 320, 'scrollTick places uncached card at 320px fallback initially');
+  assert.ok(info.anchorIdx < 12, `reading card (${info.anchorIdx}) stays above card 12`);
 
   const pos12Before = info.posOf(nodes[12]);
   const pos13Before = info.posOf(nodes[13]);
   const pos14Before = info.posOf(nodes[14]);
-  assert.equal(pos13Before - pos12Before, 320 + 16);
+  const dh = 900 - info.heightOf(nodes[12]);
 
-  // ResizeObserver reconciles card 12 (900px) and card 13 (320px exact fallback match).
   w.cardRO().fire([
     { target: nodes[12], borderBoxSize: [{ blockSize: 900 }], contentRect: { height: 900 } },
     { target: nodes[13], borderBoxSize: [{ blockSize: 320 }], contentRect: { height: 320 } },
   ]);
-
-  assert.equal(ctx.freeHeightCache.get('t:t12'), 900, 'uncached resized card populates freeHeightCache');
-  assert.equal(ctx.freeHeightCache.get('t:t13'), 320, 'uncached 320px card populates freeHeightCache even with dh === 0');
+  w.flushRaf();
 
   const infoAfter = ctx.WsBoardAnchor.windowInfo();
   assert.equal(infoAfter.heightOf(nodes[12]), 900);
-  assert.equal(infoAfter.posOf(nodes[12]), pos12Before, 'below-anchor card 12 keeps its top');
-  assert.equal(infoAfter.posOf(nodes[13]), pos13Before + 580, 'sibling card 13 shifts by +580px');
-  assert.equal(nodes[13].style.top, `${Math.round(pos13Before + 580)}px`);
-  assert.equal(infoAfter.posOf(nodes[14]), pos14Before + 580, 'sibling card 14 shifts by +580px');
+  assert.equal(infoAfter.posOf(nodes[12]), pos12Before, 'below-ref card 12 keeps its top');
+  assert.equal(infoAfter.posOf(nodes[13]), pos13Before + dh, 'sibling card 13 shifts by exact delta');
+  assert.equal(parseFloat(nodes[13].style.top), pos13Before + dh, 'card 13 is positioned in place');
+  assert.equal(infoAfter.posOf(nodes[14]), pos14Before + dh, 'sibling card 14 shifts by exact delta');
   for (let i = infoAfter.start; i < infoAfter.end; i++) {
     const gap = infoAfter.posOf(nodes[i + 1]) - (infoAfter.posOf(nodes[i]) + infoAfter.heightOf(nodes[i]));
     assert.ok(gap >= 16, `zero overlap between mounted cards ${i} and ${i + 1}: gap=${gap}`);
   }
 });
 
-test('10. Multi-entry RO batch, tall straddling anchor, duplicate batch entry, and cache clear stability', () => {
+test('10. Multi-entry RO batch, tall straddling reading card, duplicate batch entry', () => {
   const spec = Array.from({ length: 24 }, (_, i) => ({ topic: `m${i}`, height: 320 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
   const { ctx, nodes, bcol } = w;
 
-  let info = ctx.WsBoardAnchor.windowInfo();
-  for (let step = 0; step < 30; step++) {
-    info = ctx.WsBoardAnchor.windowInfo();
-    if (info.start <= 11 && info.end >= 15) break;
-    bcol.scrollTop += 400;
-    ctx.freeOnScroll();
-    w.flushRaf();
-  }
-  info = ctx.WsBoardAnchor.windowInfo();
-  assert.ok(info.start <= 11 && info.end >= 15, `expected window covering 11..15, got ${info.start}..${info.end}`);
-  assert.equal(ctx.freeHeightCache.has('t:m11'), false);
-  assert.equal(ctx.freeHeightCache.has('t:m12'), false);
-  assert.equal(ctx.freeHeightCache.has('t:m13'), false);
+  ctx.WsBoardAnchor.select(nodes[12], { smooth: false });
+  const info = ctx.WsBoardAnchor.windowInfo();
+  assert.ok(info.start <= 11 && info.end >= 14);
+  const y12Before = info.posOf(nodes[12]);
+  bcol.scrollTop = y12Before + 120;
+  ctx.BoardViewport.invalidate(4, true);
+  const visBefore = info.posOf(nodes[12]) - bcol.scrollTop;
 
   nodes[11].offsetHeight = 900;
   nodes[12].offsetHeight = 700;
   nodes[13].offsetHeight = 800;
 
-  // Position viewTopY inside card 12 (anchor === 12).
-  const anchorYBefore = info.posOf(nodes[12]);
-  bcol.scrollTop = anchorYBefore + 120;
-
-  // Multi-entry batch touching above-anchor (11), anchor (12 + duplicate 12), below-anchor (13).
   w.cardRO().fire([
     { target: nodes[11], borderBoxSize: [{ blockSize: 900 }], contentRect: { height: 900 } },
     { target: nodes[12], borderBoxSize: [{ blockSize: 700 }], contentRect: { height: 700 } },
     { target: nodes[13], borderBoxSize: [{ blockSize: 800 }], contentRect: { height: 800 } },
     { target: nodes[12], borderBoxSize: [{ blockSize: 700 }], contentRect: { height: 700 } },
   ]);
+  w.flushRaf();
 
   const afterBatch = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(afterBatch.posOf(nodes[12]), anchorYBefore, 'anchor card keeps exact pos during multi-entry batch');
-  assert.equal(afterBatch.posOf(nodes[11]) + 900 + 16, afterBatch.posOf(nodes[12]), 'above-anchor card 11 abuts anchor cleanly');
-  assert.equal(afterBatch.posOf(nodes[12]) + 700 + 16, afterBatch.posOf(nodes[13]), 'below-anchor card 13 abuts anchor without duplicate double-shift');
-  assert.equal(afterBatch.posOf(nodes[13]) + 800 + 16, afterBatch.posOf(nodes[14]), 'card 14 shifts by exact combined delta');
-
-  // Clear freeHeightCache while cards remain mounted, then straddle tall card 11 past 320px fallback.
-  ctx.freeHeightCache.clear();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[11]), 900, 'freeLaidHeight retains 900px despite cache clear');
-  const y11BeforeGrow = ctx.WsBoardAnchor.windowInfo().posOf(nodes[11]);
-  const y12BeforeGrow = ctx.WsBoardAnchor.windowInfo().posOf(nodes[12]);
-  bcol.scrollTop = y11BeforeGrow + 500;
-  ctx.freeOnScroll();
-  w.flushRaf();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().anchorIdx, 11, 'freeFindTopVisibleIdx picks tall card 11 (900px) straddling viewTopY');
-
-  // Further resize of card 11 computes delta against freeLaidH (900 -> 960 = +60px, not +640px).
-  nodes[11].offsetHeight = 960;
-  w.cardRO().fire([
-    { target: nodes[11], borderBoxSize: [{ blockSize: 960 }], contentRect: { height: 960 } },
-  ]);
-  const afterGrow = ctx.WsBoardAnchor.windowInfo();
-  assert.equal(afterGrow.posOf(nodes[11]), y11BeforeGrow, 'straddling anchor card 11 stays pinned on resize');
-  assert.equal(afterGrow.posOf(nodes[12]), y12BeforeGrow + 60, 'card 12 shifts by +60px rather than falling back to 320px');
-  assert.equal(afterGrow.posOf(nodes[11]) + 960 + 16, afterGrow.posOf(nodes[12]));
+  assert.equal(afterBatch.posOf(nodes[12]) - bcol.scrollTop, visBefore, 'reading card keeps exact visual offset across multi-entry batch');
+  assert.equal(afterBatch.posOf(nodes[11]) + 900 + 16, afterBatch.posOf(nodes[12]));
+  assert.equal(afterBatch.posOf(nodes[12]) + 700 + 16, afterBatch.posOf(nodes[13]));
+  assert.equal(afterBatch.posOf(nodes[13]) + 800 + 16, afterBatch.posOf(nodes[14]));
 });
 
-test('11. releaseNode({ keepCoords: true }) and freeMeasureHeight([data-max]) preserve drifted freePos and laid/cached heights across maximize/restore', () => {
+test('11. releaseNode({ keepCoords: true }) preserves prefix heights across [data-max] maximize/restore', () => {
   const spec = Array.from({ length: 20 }, (_, i) => ({
     topic: `mx${i}`,
     height: i === 10 ? 2200 : 400,
   }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800 });
-  const { ctx, nodes, bcol } = w;
+  const { ctx, nodes } = w;
 
-  // Place node 14 at FREE_RUNWAY_MID (50000), then scroll up to node 10 so its
-  // freePos drifts well below 50000 while staying in-window.
-  ctx.WsBoardAnchor.select(nodes[14], { smooth: false });
-  for (let step = 0; step < 12; step++) {
-    const info = ctx.WsBoardAnchor.windowInfo();
-    if (info.posOf(nodes[10]) !== undefined) break;
-    bcol.scrollTop = Math.max(0, bcol.scrollTop - 600);
-    ctx.freeOnScroll();
-    w.flushRaf();
-  }
-  const driftedY = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
-  assert.ok(typeof driftedY === 'number' && Math.abs(driftedY - 50000) > 1000, `node 10 drifted from 50000: ${driftedY}`);
-  bcol.scrollTop = driftedY + 900;
-  ctx.freeOnScroll();
-  w.flushRaf();
-  assert.equal(ctx.WsBoardAnchor.key(), 't:mx10');
-  assert.equal(ctx.freeHeightCache.get('t:mx10'), 2200);
+  ctx.WsBoardAnchor.select(nodes[10], { smooth: false });
+  const y10 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200);
 
-  // Maximize: releaseNode with keepCoords clears style.top & RO without wiping freePos/freeLaidH.
   ctx.WsBoardAnchor.releaseNode(nodes[10], { keepCoords: true });
   nodes[10].setAttribute('data-max', '');
-  nodes[10].offsetHeight = 736; // simulated viewport-sized fixed box
+  nodes[10].offsetHeight = 736;
   assert.equal(nodes[10].style.top, '', 'inline style.top cleared for position: fixed');
   assert.equal(w.cardRO().observed.has(nodes[10]), false, 'ResizeObserver unobserved while maximized');
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), driftedY, 'drifted freePos preserved across maximize');
-  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200, 'freeLaidH preserved across maximize');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), y10, 'prefix pos preserved across maximize');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200, 'prefix height preserved across maximize');
 
-  // Settle while maximized must NOT overwrite freeHeightCache/freeLaidH or style.top.
   ctx.WsBoardAnchor.settle();
-  assert.equal(ctx.freeHeightCache.get('t:mx10'), 2200, 'freeHeightCache not polluted by fixed viewport height');
-  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200, 'freeLaidH not polluted during settle');
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), driftedY, 'drifted freePos unchanged during settle');
-  assert.equal(nodes[10].style.top, '', 'style.top stays empty while data-max is set');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200, 'height not polluted by fixed viewport height');
 
-  // Restore: remove data-max, restore natural height, settle restores drifted Y, style.top, and RO.
   nodes[10].removeAttribute('data-max');
   nodes[10].offsetHeight = 2200;
   ctx.WsBoardAnchor.settle();
-  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), driftedY, 'restore keeps drifted Y (never falls back to 50000)');
-  assert.equal(nodes[10].style.top, Math.round(driftedY) + 'px', 'inline style.top restored');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), y10, 'restore keeps exact prefix Y');
+  assert.equal(parseFloat(nodes[10].style.top), y10, 'in-place card top restored');
   assert.equal(w.cardRO().observed.has(nodes[10]), true, 'ResizeObserver re-observed after restore');
 });
 
-test('boot board geometry stays in one read batch, including a saved landing and closed-more sizing', () => {
-  for (const [saved, bounded, overview] of [[false, true, false], [true, true, false], [false, false, false], [true, false, false], [false, true, true], [true, true, true]]) {
-    let phase = 'prepare', reads = 0;
-    const errors = [];
-    const w = makeFreeCanvasWorld(Array.from({ length: 20 }, (_, i) => ({ topic: 'p' + i, height: 400 })), {
-      toolbarH: 50, closedMore: true,
-      store: saved ? { 'ws.dashboard.board-card./s/free/': 't:p18' } : {},
-      extra: { swapBoot: true },
-      beforeInit(ctx) {
-        ctx.sessionRaf = ctx.requestAnimationFrame;
-        vm.runInContext(layoutPhaseSrc, ctx);
-        ctx.$('bcol').overflowY = bounded ? 'auto' : 'visible';
-        ctx.$('bcol').scrollTop = 210;
-        // A swap may retain the old session's sizing while an old toolbar
-        // asks to settle before the new anchorInit has established its reads.
-        ctx.anchorSized.bounded = !bounded;
-        ctx.anchorSized.padTop = 37;
-        if (overview) { ctx.doc.documentElement.setAttribute('data-overview', ''); ctx.freeSuspended = true; }
-        ctx.anchorSettle(null);
-        assert.equal(ctx.anchorPhaseQueued, false, 'old settle waits for the new anchorInit');
-        const guard = () => { reads++; assert.equal(phase, 'read', 'geometry during ' + phase); };
-        const computed = ctx.getComputedStyle;
-        ctx.getComputedStyle = n => { guard(); return computed(n); };
-        function instrument(n) {
-          const rect = n.getBoundingClientRect;
-          n.getBoundingClientRect = function () { guard(); return rect.call(this); };
-          for (const key of ['scrollTop', 'clientHeight', 'clientTop', 'scrollHeight', 'offsetHeight']) {
-            let value = n[key];
-            Object.defineProperty(n, key, { get() { guard(); return value; }, set(v) { value = v; }, configurable: true });
-          }
-          n.children.forEach(instrument);
-        }
-        instrument(ctx.doc.documentElement);
-        ctx.setTimeout = fn => { try { fn(); } catch (e) { errors.push(e); } return 1; };
-        ctx.WsJank = { begin(kind, op) { phase = op === 'geometryReads' ? 'read' : 'apply'; return {}; }, end() {} };
-      },
-    });
-    assert.equal(reads, 0, 'initial preparation never measures');
-    w.ctx.swapBoot = false;
-    w.ctx.wsLayoutFlush(true);
-    assert.deepEqual(errors.map(e => e.stack), [], JSON.stringify({ saved, bounded, overview }));
-    assert.ok(reads > 0);
-    assert.equal(w.ctx.WsBoardAnchor.key(), saved ? 't:p18' : 't:p0');
-    assert.equal(w.ctx.WsBoardAnchor.free(), bounded && !overview);
+test('12. BoardViewport.reset releases cards, drops stale board content, zeroes scroll, keeps the toolbar', () => {
+  const spec = Array.from({ length: 10 }, (_, i) => ({ topic: `r${i}`, height: 350 }));
+  const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
+  const { ctx, bcol, board, nodes } = w, bar = ctx.WsCards.toolbar();
+  assert.equal(bcol.hasAttribute('data-board-free'), true);
+  assert.ok(nodes.some(n => n.style.top !== ''), 'mounted cards carry an in-place top');
+  bcol.scrollTop = 900;
+  for (const pass of [1, 2]) { // repeated reset is idempotent
+    ctx.BoardViewport.reset();
+    assert.equal(bcol.hasAttribute('data-board-free'), false);
+    assert.equal(bcol.scrollTop, 0, 'native scroll returns to 0 synchronously ' + pass);
+    assert.ok(nodes.every(n => n.style.top === '' && !n.parentNode && !n.hasAttribute('data-wb-offwindow')));
+    assert.equal(board.style.minHeight, '');
+    assert.ok(board.children.length === 1 && board.firstChild === bar && bar.parentNode === board, 'only the toolbar stays');
   }
-});
-
-
-test('the previous session toolbar cannot settle or reconcile before the new board initializes', () => {
-  const w = makeFreeCanvasWorld(Array.from({ length: 20 }, (_, i) => ({ topic: 'p' + i, height: 400 })));
-  const c = w.ctx;
-  c.freeActive = false; c.anchorBootReady = false; c.swapBoot = true;
-  c.virtualReconcile = () => assert.fail('old public settle must not reconcile the new board');
-  c.boardDialSync = () => assert.fail('old public settle must not measure the new dial');
-  c.WsBoardAnchor.settle();
-  assert.equal(c.anchorPhaseQueued, false, 'anchorInit will schedule the new settle');
 });

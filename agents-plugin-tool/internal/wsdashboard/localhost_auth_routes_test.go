@@ -200,7 +200,7 @@ func TestLocalhostAuthWebSocketNeverExchangesNavigationCode(t *testing.T) {
 // authTerminalHost supplies a synthetic, attached terminal for upgrade tests.
 // No holder process, shell, harness or network peer is launched.
 type authTerminalHost struct {
-	*wsholder.Manager
+	TerminalHost
 	listing wsholder.Listing
 }
 
@@ -232,7 +232,7 @@ func rawAuthHandshake(t *testing.T, base, path, cookie string) int {
 
 func TestLocalhostAuthRealStreamUpgradeBoundaries(t *testing.T) {
 	meta, _ := json.Marshal(terminalSession{Kind: terminalKind, ReplyID: "livesession", Cwd: t.TempDir()})
-	host := &authTerminalHost{Manager: wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)}),
+	host := &authTerminalHost{TerminalHost: newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0),
 		listing: wsholder.Listing{Holders: []wsholder.Info{{ID: "hauthprobe", Attached: true, Session: meta}}}}
 	f := startPageFixture(t, withHolders(host))
 	client := rawAuthClient(t)

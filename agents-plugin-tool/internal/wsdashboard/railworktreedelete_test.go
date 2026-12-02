@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
-	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -498,9 +497,9 @@ func TestWorktreeDeleteRefusesARunningTerminal(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	holders, python := termHoldersDir(t)
+	holders, _ := termHoldersDir(t)
 	base, root := worktreeRepo(t)
-	manager := wsholder.New(wsholder.Options{Dir: holders, Python: python})
+	manager := newTermGoHub(t, holders, 0)
 	tf := &termFixture{manager: manager, pageFixture: startPageFixture(t, withHolders(manager), withWorkspaces(t),
 		func(o *DaemonOptions) { o.terminalShell = termTestShell; o.Worktrees = gitWorktreeSource{} })}
 	if _, err := tf.d.workspaces.add(root, false); err != nil {

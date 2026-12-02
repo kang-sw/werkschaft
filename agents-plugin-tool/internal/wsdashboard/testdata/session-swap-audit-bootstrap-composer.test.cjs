@@ -549,6 +549,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   const resetSource = source('dashboard-session-reset');
   h.run(resetSource.slice(resetSource.indexOf('  function resetSession()'), resetSource.indexOf('  function resetSessionCommands()')));
   c.resetSessionDoc = c.resetSessionCommands = c.resetSessionState = () => {};
+  c.BoardViewport = { reset() {} };
   c.resetSessionComposer = () => {
     assert.equal(c.mpend, null); assert.equal(c.mnote, null); assert.equal(c.mcomposing, false);
     assert.equal(note.value, ''); assert.equal(editor.isConnected, false);

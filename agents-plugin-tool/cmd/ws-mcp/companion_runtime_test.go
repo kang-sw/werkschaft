@@ -641,6 +641,108 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	}
 }
 
+// TestCompanionEnsureReusesStateDirFallbackBrain covers the ensure/reuse path
+// of EnsureBrainSession: a companion-work Brain recorded at the state-dir
+// launchRoot fallback is settled, not handed off, while the dedicated workspace
+// is missing or blocked by a file. The raw companionRootStale check flags that
+// Brain, so an ensure that used it would relaunch at the same fallback forever.
+func TestCompanionEnsureReusesStateDirFallbackBrain(t *testing.T) {
+	for name, blockWorkspace := range map[string]func(t *testing.T, state string){
+		"missing": func(*testing.T, string) {},
+		"blocked": func(t *testing.T, state string) {
+			// A regular file where the companion home belongs: the workspace can
+			// never be created, so launchRoot falls back to the state dir.
+			if err := os.WriteFile(filepath.Join(state, companionHomeDir), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("WS_CACHE_HOME", t.TempDir())
+			t.Setenv("WS_CONFIG_HOME", t.TempDir())
+			state := t.TempDir()
+			backend := &companionTestBackend{}
+			keys := mcp.NewAgentKeyStore()
+			claudeReg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+			claudeReg.Backend = wsagent.WrapDurableBackend(backend)
+			claudeReg.ProcessKind = wsagent.ProcessDurable
+			agents := wsagent.NewRunner(wsagent.Options{
+				Dir:      state,
+				Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: claudeReg},
+				Keys:     keys,
+				LeadKeys: keys,
+				Log:      &testLogWriter{t: t},
+				WSMCP:    func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "/unused/ws-mcp"}, nil },
+				DaemonMCP: func(string) (wsagent.MCPCommand, error) {
+					return wsagent.MCPCommand{}, nil
+				},
+			})
+			t.Cleanup(func() { agents.Close() })
+			// Start opens the durable agent record store the Brain is written to.
+			agents.Start(nil)
+
+			rtLog := &lockedBuffer{}
+			rt := newCompanionRuntime(state, "", agents, nil, io.MultiWriter(&testLogWriter{t: t}, rtLog))
+			rt.resolveLaunch = func(string) (companionLaunchSpec, bool) {
+				return companionLaunchSpec{Backend: wsagent.BackendClaude}, true
+			}
+			t.Cleanup(rt.Close)
+
+			// A current persona-first prompt: an obsolete one would take the
+			// obsolete handoff and hide the root check this test covers.
+			prompt := wsdashboard.BuildCompanionBrainSystemPrompt(wsdashboard.CharacteristicSheet{}, "", "")
+			if wsdashboard.CompanionBrainPromptObsolete(prompt) {
+				t.Fatal("the seed prompt must carry the persona head")
+			}
+			seeded, err := agents.CreateLead(wsagent.BackendClaude, state, wsagent.LeadOptions{CompanionRole: mcp.CompanionRoleWork, CompanionSystemPrompt: prompt})
+			if err != nil {
+				t.Fatalf("seed state-dir Brain: %v", err)
+			}
+			rec, ok := agents.CompanionRecord(seeded.ID)
+			if !ok || rec.WSKey == "" {
+				t.Fatalf("seed Brain %s has no record or key", seeded.ID)
+			}
+			if companionCanonicalPath(rec.Root) != companionCanonicalPath(state) {
+				t.Fatalf("seed Brain Root=%q, want the state-dir fallback %q", rec.Root, state)
+			}
+
+			blockWorkspace(t, state)
+			workspace := filepath.Join(state, companionHomeDir, companionWorkspaceDir)
+			if _, err := os.Stat(workspace); err == nil {
+				t.Fatal("the precondition is a workspace that cannot be used")
+			}
+			// The raw check still flags the fallback Brain, so this test covers
+			// the bug the settled check fixes.
+			if !companionRootStale(rec.Root, rt.workspaceRoot()) {
+				t.Fatal("the state-dir Brain must be stale to the raw root check")
+			}
+			if rt.brainMisplaced(seeded.ID) {
+				t.Fatal("a state-dir Brain whose workspace cannot be used must be settled")
+			}
+
+			info, err := rt.EnsureBrainSession(nil)
+			if err != nil || !info.Ready || info.ReplyID != seeded.ID {
+				t.Fatalf("EnsureBrainSession = %+v, %v; want reuse of the state-dir Brain %s", info, err, seeded.ID)
+			}
+			if logs := rtLog.String(); strings.Contains(logs, "handing off") {
+				t.Fatalf("the settled state-dir Brain was handed off:\n%s", logs)
+			}
+			// The reuse repeats on the next ensure: no relaunch loop.
+			again, err := rt.EnsureBrainSession(nil)
+			if err != nil || again.ReplyID != seeded.ID {
+				t.Fatalf("second EnsureBrainSession = %+v, %v; want reuse of %s", again, err, seeded.ID)
+			}
+			if !agents.IsConversationOpen(seeded.ID) {
+				t.Fatal("the settled state-dir Brain must stay open")
+			}
+			// Reuse never launches, so the ensure does not create the workspace.
+			if _, err := os.Stat(workspace); err == nil {
+				t.Fatal("the ensure created the workspace it never launched into")
+			}
+		})
+	}
+}
+
 func TestCompanionWorkApprovalBannerAndPauseEchoEndToEnd(t *testing.T) {
 	f := newCompanionFixture(t, "agent")
 	workID, err := f.rt.ensureWorkSession(f.daemon)

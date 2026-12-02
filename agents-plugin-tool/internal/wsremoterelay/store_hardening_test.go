@@ -28,7 +28,7 @@ func TestStoreIndexesRetentionAndSingleCiphertext(t *testing.T) {
 		}
 	}
 	for _, status := range []string{"created", "redeemed", "approved", "rejected"} {
-		if err := store.SavePair("hostaaaa", Pair{PairingCode: status, Status: status, ExpiresAt: now}); err != nil {
+		if err := store.SavePair("hostaaaa", Pair{PairingCode: status, Status: status, ExpiresAt: now.Add(-pairTombstoneGrace)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,6 +54,14 @@ func TestStoreIndexesRetentionAndSingleCiphertext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	pairs, err = store.Pairs("hostaaaa")
+	if err != nil || len(pairs) != 0 {
+		t.Fatalf("pairs after recovery: %v %v", pairs, err)
+	}
+	pairs, err = store.Pairs("hostbbbb")
+	if err != nil || len(pairs) != 1 || pairs[0] != live {
+		t.Fatalf("live pairs after recovery: %v %v", pairs, err)
+	}
 	slots, err := store.Slots("hostaaaa")
 	if err != nil || len(slots) != 1 || slots[0].TokenHash != tokenHash("hostaaaa") {
 		t.Fatalf("slots after recovery: %v %v", slots, err)

@@ -2,13 +2,13 @@ package wsremote
 
 import (
 	"context"
-	"crypto/ecdh"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -117,15 +117,16 @@ type Bridge struct {
 	workers                        sync.WaitGroup
 
 	// Event-loop-owned state, never accessed by cached views.
-	flights       map[string]bridgeFlight
-	retries       map[int64]bridgeRetry
-	localSent     map[int64]bool
-	pushed        map[int64]bool
-	pushPending   []bridgePush
-	inbound       []TransportEvent
-	lastDirectory []SessionDirectoryEntry
-	recoverPairs  bool
-	inboundRetry  time.Time
+	flights         map[string]bridgeFlight
+	retries         map[int64]bridgeRetry
+	localSent       map[int64]bool
+	localGeneration uint64
+	pushed          map[int64]bool
+	pushPending     []bridgePush
+	inbound         []TransportEvent
+	lastDirectory   []SessionDirectoryEntry
+	recoverPairs    bool
+	inboundRetry    time.Time
 }
 
 func NewBridge(opts BridgeOptions) (*Bridge, error) {
@@ -374,7 +375,6 @@ func (b *Bridge) run() {
 		case <-outbox:
 		case <-b.wake:
 		case <-b.localWake:
-			b.localSent = map[int64]bool{}
 		case <-b.directoryWake:
 			b.publishDirectory()
 		case result := <-b.pushResults:
@@ -785,7 +785,7 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		}
 		push := DevicePushRecord{Endpoint: p.Push.Endpoint, P256DH: p.Push.P256DH, Auth: p.Push.Auth,
 			VAPIDPublicKey: p.Push.VAPIDPublicKey, VAPIDPrivateKey: string(p.Push.VAPIDPrivateJWK)}
-		if validateBridgePush(push) != nil {
+		if validateBridgePush(push, b.opts.HTTPClient) != nil {
 			return true
 		}
 		d.Push = &push
@@ -803,25 +803,15 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 	return true
 }
 
-func validateBridgePush(p DevicePushRecord) error {
-	if _, _, err := webPushEndpoint(p.Endpoint); err != nil {
+func validateBridgePush(p DevicePushRecord, client *http.Client) error {
+	if _, _, err := webPushEndpoint(p.Endpoint, client != nil); err != nil {
 		return err
 	}
 	if _, _, err := webPushVAPIDKey(p); err != nil {
 		return err
 	}
-	pub, err := base64.RawURLEncoding.Strict().DecodeString(p.P256DH)
-	if err != nil {
-		return errors.New("wsremote: invalid push public key")
-	}
-	if _, err = ecdh.P256().NewPublicKey(pub); err != nil {
-		return errors.New("wsremote: invalid push public key")
-	}
-	auth, err := base64.RawURLEncoding.Strict().DecodeString(p.Auth)
-	if err != nil || len(auth) != 16 {
-		return errors.New("wsremote: invalid push auth secret")
-	}
-	return nil
+	_, _, err := webPushSubscriptionKeys(p)
+	return err
 }
 
 func (b *Bridge) scheduleRetry(seq int64) {
@@ -844,6 +834,11 @@ func (b *Bridge) expireFlights() {
 	}
 }
 func (b *Bridge) drain() {
+	if generation := b.local.attachmentGeneration(); generation != b.localGeneration {
+		b.localGeneration = generation
+		b.localSent = map[int64]bool{}
+	}
+
 	localRows, err := b.opts.Mailbox.ListPendingOutbox(LocalDrawerClientID, 0)
 	if err == nil && b.local.ConnectedCount() > 0 {
 		for _, row := range localRows {
@@ -858,9 +853,10 @@ func (b *Bridge) drain() {
 			if conv == "" {
 				conv = "_system"
 			}
-			if b.local.Send(b.ctx, TransportEnvelope{Ciphertext: string(raw), Seq: uint64(row.Seq), ConvID: conv}) == nil {
-				b.localSent[row.Seq] = true
+			if b.local.sendGeneration(b.ctx, TransportEnvelope{Ciphertext: string(raw), Seq: uint64(row.Seq), ConvID: conv}, b.localGeneration) != nil {
+				break // Durable replay resumes on delivery ACK or the retry tick.
 			}
+			b.localSent[row.Seq] = true
 		}
 	}
 	if b.remote == nil || b.remote.Status().State != ConnConnected {
@@ -880,8 +876,19 @@ func (b *Bridge) drain() {
 				continue
 			}
 			raw, err := encodeOutbox(row, false)
+			encodeErr := err != nil
 			if err == nil {
 				err = b.sendEncrypted(d, NormalizeWireEnvelopeID(row.EventID), raw)
+			}
+			if encodeErr || errors.Is(err, errEnvelopeTooLarge) {
+				// Keep the durable row until the relay accepts its compact
+				// replacement. A reconnect can safely replay the same wire ID.
+				raw, _ = json.Marshal(SystemNoticeEnvelope{V: 1, Type: "system_notice",
+					EventID: row.EventID, ConvID: row.ConvID,
+					Text: "A reply or notice could not be delivered because it exceeded the wire envelope cap or was invalid.",
+					TS:   stamp(bridgeNonzeroTime(row.CreatedAt, time.Time{}))})
+				err = b.sendEncrypted(d, NormalizeWireEnvelopeID(row.EventID), raw)
+				row.Kind = "system_notice"
 			}
 			if err != nil {
 				b.scheduleRetry(row.Seq)
@@ -1007,9 +1014,28 @@ func (b *Bridge) ServeStatus() ServeStatusView {
 	}
 	return ServeStatusView{c.TransportKind, h.HostID, h.HostName, c.RelayURL, c.HostToken != "", state, last, len(b.opts.Store.ListDevices())}
 }
+func relayOrigin(raw string) string {
+	base, err := RelayHTTPBaseURL(raw)
+	if err != nil {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" || (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		return u.Scheme + "://" + host
+	}
+	return u.Scheme + "://" + host + ":" + port
+}
 func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (ServeStatusView, error) {
 	err := b.call(ctx, func() error {
 		c := b.opts.Store.ServeConfig()
+		if u.HostToken == "" && relayOrigin(c.RelayURL) != relayOrigin(u.RelayURL) {
+			c.HostToken = ""
+		}
 		c.TransportKind, c.RelayURL = u.TransportKind, u.RelayURL
 		if u.HostToken != "" {
 			c.HostToken = u.HostToken
@@ -1075,13 +1101,34 @@ func (b *Bridge) RevokeDevice(ctx context.Context, deviceID string) error {
 		if !ok {
 			return refusal(PeerUnavailable, "unknown device")
 		}
-		if d.SlotID == "" || d.SlotID == LocalDrawerClientID || !relayIDPattern.MatchString(d.SlotID) {
-			return errors.New("wsremote: invalid slot ID")
+		if d.SlotID != "" {
+			if d.SlotID == LocalDrawerClientID || !relayIDPattern.MatchString(d.SlotID) {
+				return errors.New("wsremote: invalid slot ID")
+			}
+			if b.relay == nil {
+				return errors.New("wsremote: relay is not configured; relay slot revocation cannot be confirmed")
+			}
+			if err := b.relay.RevokeSlot(ctx, d.SlotID); err != nil {
+				return err
+			}
+		}
+		if err := b.opts.Mailbox.RevokeClient(deviceID); err != nil {
+			return err
+		}
+		rows, err := b.opts.Mailbox.ListPendingOutbox(deviceID, 0)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := b.opts.Mailbox.AckOutbox(row.Seq); err != nil {
+				return err
+			}
+			delete(b.retries, row.Seq)
+			delete(b.pushed, row.Seq)
 		}
 		if err := b.opts.Store.DeleteDevice(deviceID); err != nil {
 			return err
 		}
-		err := b.opts.Mailbox.RevokeClient(deviceID)
 		b.mu.Lock()
 		delete(b.online, d.SlotID)
 		b.mu.Unlock()
@@ -1090,10 +1137,7 @@ func (b *Bridge) RevokeDevice(ctx context.Context, deviceID string) error {
 				delete(b.flights, key)
 			}
 		}
-		if b.relay != nil {
-			err = errors.Join(err, b.relay.RevokeSlot(ctx, d.SlotID))
-		}
-		return err
+		return nil
 	})
 }
 

@@ -680,10 +680,14 @@
   // Size against the docked 280 CSS px height, retaining authored ratios until
   // the 1.1..1.5 device-pixel safety clamp. Studio scales proportionally.
   const normalizedOutlines = new WeakSet();
-  function normalizeOutline(mat) {
+  function normalizeOutline(mat, renderer) {
     if (!mat.isOutline || mat.outlineWidthMode === "none" || normalizedOutlines.has(mat)) return false;
     normalizedOutlines.add(mat);
-    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const rawDpr = renderer?.getPixelRatio?.();
+    const maxDpr = C.MAX_STAGE_DPR || 1.5;
+    const dpr = Number.isFinite(rawDpr) && rawDpr > 0
+      ? rawDpr
+      : Math.min(maxDpr, Math.max(1, window.devicePixelRatio || 1));
     const ratio = Number.isFinite(mat.outlineWidthFactor) ? mat.outlineWidthFactor / 0.0008 : 1;
     mat.outlineWidthFactor = clamp(1.5 * ratio, 1.1, 1.5) / (140 * dpr);
     // The MToon setter itself increments material.version (needsUpdate).
@@ -717,7 +721,7 @@
       if (!mat || seenMats.has(mat)) return;
       seenMats.add(mat);
       if (mat.isOutline) {
-        if (normalizeOutline(mat)) stats.outlinesNormalized++;
+        if (normalizeOutline(mat, renderer)) stats.outlinesNormalized++;
         return;
       }
       if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {

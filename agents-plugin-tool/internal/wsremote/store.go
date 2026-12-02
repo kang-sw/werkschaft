@@ -398,7 +398,8 @@ func (s *Store) write(delta func(*sql.Tx) error, outbound []OutboxRow) error {
 		}
 		added = append(added, marker)
 	}
-	// Acknowledgements remain recoverable for at least 24 hours. Maintenance is
+	// Acknowledgements expire after 24 hours or beyond the global 10,000-row
+	// acknowledged tail cap. Maintenance is
 	// piggybacked on writes and never makes a reader touch the database.
 	if _, err = tx.Exec("DELETE FROM outbound_outbox WHERE acked_at IS NOT NULL AND julianday(acked_at)<julianday(?)", stamp(s.opts.Now().Add(-24*time.Hour))); err != nil {
 		return err
@@ -467,7 +468,8 @@ func (g *gapPayload) include(r OutboxRow) {
 }
 
 // retentionCandidates runs only on amortized writes. Active attribution and
-// prepared deliveries remain recoverable regardless of age or terminal cap.
+// prepared deliveries and unclaimed manual polls remain recoverable regardless
+// of age or terminal cap.
 func (s *Store) retentionCandidates() []string {
 	const cap = 10000
 	protected := map[string]bool{}
@@ -483,7 +485,7 @@ func (s *Store) retentionCandidates() []string {
 	}
 	var keys []string
 	for key, a := range s.admissions {
-		if a.Status == "delivered" && !protected[a.Delivery.Handle] {
+		if a.Status == "delivered" && (a.Delivery.Class != ManualPoll || a.Consumed) && !protected[a.Delivery.Handle] {
 			if _, busy := s.flights[key]; !busy {
 				keys = append(keys, key)
 			}

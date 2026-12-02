@@ -19,7 +19,7 @@ function loadMotionModules() {
     performance: { now: () => 1000 }
   });
   ctx.globalThis = ctx;
-  for (const name of ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead"]) {
+  for (const name of ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"]) {
     const src = fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
   }

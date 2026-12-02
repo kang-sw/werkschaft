@@ -274,6 +274,70 @@ Findings (develop `14ddb7712`):
     Rejected: deriving `PINNED` from `freePin` — keeps two pin sources
     (today `state()` reports `READING` whenever `freePin` is null,
     `D/dashboard-board-gesture.js#L559`).
+16. **Option B supersession (`(2052)=a`).** The owner abandoned Option A's
+    wrapper-around-runway approach (`origin/impl/develop/herbs-elude-power` @
+    `030f69fbf`) and confirmed **Option B**: a genuinely single-owner,
+    prefix-sum variable-height virtual list (`BoardViewport`) that replaces
+    the existing classic fragments in place (no `pages.go` or
+    `dashboard-session-swap.js` churn), superseding Decisions 5 (sync RO),
+    8 (new fragments), 9 (100,000px runway / Designated-Y / bounded
+    ±3..8 anchor-centric window) and 13/15's multi-phase bridge plan:
+    - **Prefix-sum geometry:** ordered height array (`height[i]` = committed
+      measured height else `320` estimate; `gap = 16`; `prefix[0] = 0`,
+      `prefix[i+1] = prefix[i] + height[i] + applicableGap`) with binary
+      search for visible range and floating-point coordinates throughout.
+      Toolbar and closed-more control are modeled explicitly in real content
+      extent (`cardY(i) = boardOriginY + topPadding + prefix[i]`). Native
+      `scrollHeight` is the real content extent. The 50k origin, 100k runway,
+      runway margins, deferred rebasing, idle recentering, and delayed runway
+      shrinking are deleted. CSS `overflow-anchor: none` stays.
+    - **Always-covered band & selection independence:** on every committed
+      layout, `band = [scrollTop - 1.5*viewH, scrollTop + viewH + 1.5*viewH]`
+      intersected with real content is fully covered by visible mounted hosts
+      or visible reserved placeholders; hysteresis delays eviction only, never
+      coverage. Selection is never a geometry input; jump state never disables
+      window calculation.
+    - **Reserved slot hosts & async RO anchoring:** cards are wrapped in
+      reserved slot hosts positioned at `prefix[i]` with committed height
+      while the inner card keeps natural height and only the inner card is
+      observed by RO. Order traversal treats slot hosts as transparent
+      (alongside `.closed-page`) and unwraps cleanly on Overview / presentation
+      change. Card RO callbacks only record entry box sizes into a
+      generation-bound map and schedule ONE shared rAF (zero DOM writes, zero
+      hydration, zero geometry probes, zero synchronous compensation inside RO
+      callbacks). The shared frame runs `MEASURE -> COMPUTE -> APPLY -> PUBLISH`
+      with at most one composed native scroll write and zero post-write
+      geometry reads. Surviving reading slot `r` compensates prefix height
+      deltas (`deltaY = sum(newHeight[i] - oldHeight[i]) for i < r`) without
+      blanket wheel/touch gesture suppression (user takeover cancels only
+      jump/navigation assistance).
+    - **In-place retirement & hard byte budget:** the 5 core JS fragments
+      (`dashboard-board-free-canvas.js`, `dashboard-board-scroll.js`,
+      `dashboard-board-gesture.js`, `dashboard-board-anchor.js`,
+      `dashboard-board-virtual.js`) drop from 164,161 B combined to
+      `<= 86,000 B` (replacing legacy engines in place with no dual planners
+      and no CSS-as-state reads). Pure primitives salvaged from `030f69fbf`
+      are limited to immutable reading projection helpers, DOM origin/scroll/
+      reset primitives, and generation guard / rAF / timer disposal helpers.
+    - **Compatibility tier T0 unchanged:** client-side assets and tests only;
+      legacy scalar `boardOffsetTake` decoding kept as fallback alongside
+      complete controller snapshots.
+17. **In-place positioning supersedes slot hosts (review of `c2c4646a9`).**
+    Decision 16's reserved slot hosts re-parented live cards: a wrapped card
+    lost its iframes' documents, focus and inner scroll, and the board
+    MutationObserver saw every wrap as a board mutation. A mounted card is now
+    positioned in place inside the board region (`style.top` at
+    `boardOriginY + topPadding + prefix[i]` under the free-mode
+    `position:absolute` card rule); an off-band card is hidden, or parked
+    `inert` when it holds live state. `BoardViewportDOM` (free-canvas) is the
+    only writer of those tops and markers, `reset()` releases every card it
+    placed, and APPLY drops its own mutation records (`takeRecords()`) before
+    it clears `applying`. Order traversal no longer knows any host. The
+    controller binds `ANCHOR_STORE` and the shell height table on each
+    `bind()` after `reset()` (the session URL is final by then), so
+    A -> B -> A restores each session from its own stores.
+    Rejected: keeping slot hosts with frame re-mounting — every wrap would
+    still reload frames and drop focus.
 
 ## Constraints
 
@@ -459,3 +523,36 @@ Verification:
 - LOOK: warm swaps between large boards never show a blank or shifted
   panel; restore lands on the same reading line. The Phase 3 Result
   records the counts, the audits and the LOOK observation.
+
+### Result (33b6a7643) - 2026-12-03
+
+Delivered as Option B: a single-owner prefix-sum `BoardViewport` controller
+replaces the legacy board viewport. The legacy free-canvas, scroll, reveal and
+anchor-phase state were retired or reduced to stateless facades; `anchorPhased`,
+`anchorBoot*` and the duplicated free flags no longer exist. Merged with
+`origin/develop` (`04d23177f`); `scheduleFrameViewports`/`frameVpRaf`/`frameVpEpoch`
+harness updates from develop are kept alongside the BoardViewport harness edits.
+Review polish: `virtualReset` releases old-session anchor DOM refs; `anchorSelect`
+skips virtual hydration during dial scrubs; stale session-view comment corrected.
+
+Byte audit vs `04d23177f` (touched board fragments): anchor 39128 -> 18921,
+free-canvas 31385 -> 7165, scroll 22485 -> 10150, virtual 37616 -> 23086,
+reveal 4662 -> 1789, gesture 33547 -> 31964, frames 44061 -> 43862; no
+non-exempt file over 40960 bytes; pre-existing oversized files all shrank;
+LF-only, `git diff --check` clean, zero added `:has(`.
+
+Verification: frontend build `--install`/`--check`, `npm run verify` (444 pass),
+package-asset generate/`--check`, `GOOS=windows go vet ./...`, and all 225 Node
+board tests pass (including board-anchor, viewport-first-switch, perf-switch-scroll,
+loaf-phase1, board-viewport-model). The develop-side `session-swap-layout` toolbar
+test needed a `closest` stub on its MutationObserver target. Go
+`TestDashboardAssetSourceAssembly` passes. At merge (`582fba9e1`) the Chromium
+runners ran live headless with `WS_PLAYWRIGHT_MODULE` and passed: SnapDeckP2,
+ToolbarCollapse, BoardViewportLiveBlank and SessionSwap
+board-restore-1/280/1000. The w5090 acceptance matrix, per-action counts and
+LOOK observation remain outstanding.
+
+Sweep 6 followups: `BoardViewportDOM.reset` drops stale board content except
+the toolbar and zeroes `#bcol` scroll in the same task (Decisions 3, 14);
+`boardOffsetSave` writes ANCHOR_STORE through `BoardViewport.storeKey`;
+fallback, nonzero-origin, Frame-2 and session-swap gap coverage restored.

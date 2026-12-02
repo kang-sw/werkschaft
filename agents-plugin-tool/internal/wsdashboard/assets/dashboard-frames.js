@@ -611,11 +611,9 @@
     if (batch.size && typeof BoardScroll !== "undefined") update = BoardScroll.beginUpdate("frames");
     convoFrameHeights(batch);
     kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
-    var pinLayout = false;
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
       f.style.height = to + "px";
-      if (from !== to && typeof freePin !== "undefined" && freePin && freePin.col.contains(f)) pinLayout = true;
       var wbUnmounted = !!f.wbUnmounted;
       if (wbUnmounted) f.wbUnmounted = false;
       // A frame the bands mounted (wbFirst, mountFrame) resizes its topic
@@ -639,8 +637,7 @@
       postTheme(f);
     });
     if (kept) kept.h.apply();
-    if (update) BoardScroll.applyGeometryDelta("frames", { layout: true });
-    else if (pinLayout) freePinLayout();
+    if (update) BoardScroll.applyGeometryDelta("frames");
     jCount = batch.size;
     if (batch.size) scheduleFrameViewports();
     } finally {

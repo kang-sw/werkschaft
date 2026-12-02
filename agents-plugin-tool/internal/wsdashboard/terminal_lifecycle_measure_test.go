@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -46,7 +47,7 @@ func TestTerminalLifecycleMeasurement(t *testing.T) {
 	for _, action := range []string{"exit", "detach", "close", "restart"} {
 		t.Run(action, func(t *testing.T) {
 			dir, python := termHoldersDir(t)
-			f := startTermFixture(t, dir, python, 0)
+			f := startFrozenLegacyTermFixture(t, dir, python, 0)
 			info := f.create(t, "{}")
 			c := f.open(t, info.ID, 0)
 			c.typeLine(t, "echo ready-$((1+1))")
@@ -82,7 +83,7 @@ func TestTerminalLifecycleMeasurement(t *testing.T) {
 			case "restart":
 				c.conn.Close()
 				f.d.Close()
-				f = startTermFixture(t, dir, python, 0)
+				f = startFrozenLegacyTermFixture(t, dir, python, 0)
 				c = f.open(t, info.ID, 0)
 				c.waitText(t, "ready-2")
 				c.typeLine(t, "echo resumed-$((3+3))")
@@ -107,7 +108,7 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 	}
 	dir, python := termHoldersDir(t)
 	entered, release := make(chan struct{}), make(chan struct{})
-	m := wsholder.New(wsholder.Options{Dir: dir, Python: python, OnExit: func(_ wsholder.Descriptor, _ wsholder.Exit) error {
+	m := wsholdertest.New(wsholder.Options{Dir: dir, Python: python, OnExit: func(_ wsholder.Descriptor, _ wsholder.Exit) error {
 		select {
 		case <-entered:
 		default:
@@ -181,7 +182,7 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 // Observe ordinary holder shutdown as well as the deliberately slow callback
 // experiment above. The host only timestamps Stop; Manager still owns opMu.
 type terminalMeasureStopHost struct {
-	*wsholder.Manager
+	frozenLegacyTerminalHost
 	entered  chan struct{}
 	finished chan time.Duration
 	once     sync.Once
@@ -202,9 +203,9 @@ func TestTerminalLifecycleNaturalReapContention(t *testing.T) {
 		t.Skip("current opt-in reap measurement")
 	}
 	dir, python := termHoldersDir(t)
-	m := wsholder.New(wsholder.Options{Dir: dir, Python: python})
+	m := wsholdertest.New(wsholder.Options{Dir: dir, Python: python})
 	defer m.Close()
-	h := &terminalMeasureStopHost{Manager: m, entered: make(chan struct{}), finished: make(chan time.Duration, 1)}
+	h := &terminalMeasureStopHost{frozenLegacyTerminalHost: m, entered: make(chan struct{}), finished: make(chan time.Duration, 1)}
 	ts := newTerminals(h, io.Discard)
 	m.AddSink(ts)
 	ts.firstScan()

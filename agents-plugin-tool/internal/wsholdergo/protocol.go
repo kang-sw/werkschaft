@@ -18,6 +18,8 @@ type hello struct {
 	BinaryHash      string   `json:"binary_hash"`
 }
 type request struct {
+	Rows            int        `json:"rows,omitempty"`
+	Cols            int        `json:"cols,omitempty"`
 	RequestOnly     bool       `json:"request_only,omitempty"`
 	Text            string     `json:"text,omitempty"`
 	Op              string     `json:"op"`
@@ -78,10 +80,11 @@ func (r *request) UnmarshalJSON(b []byte) error {
 }
 
 type reply struct {
-	RequestID uint64          `json:"request_id"`
-	OK        bool            `json:"ok"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Error     *Error          `json:"error,omitempty"`
+	RequestID   uint64          `json:"request_id"`
+	OK          bool            `json:"ok"`
+	Result      json.RawMessage `json:"result,omitempty"`
+	Error       *Error          `json:"error,omitempty"`
+	streamOrder uint64
 }
 
 func response(id uint64, v any, err error) reply {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -557,14 +558,14 @@ func runRealHolderCapture(t *testing.T, lines []string, kept int) *memSink {
 		t.Skip("python3 older than 3.10")
 	}
 	var table holderTable
-	m := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName), Python: python, AuditChannel: true})
+	m := wsholdertest.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName), Python: python, AuditChannel: true})
 	m.AddSink(&table)
 	t.Cleanup(m.Close)
 	sink := &memSink{}
 	mapper := newClaudeMapper(leadSpec())
 	p := newStreamProcess(mapper, claudeProtocol{})
 	p.prepareAudit(StartSpec{audit: &auditTap{Session: wsaudit.Session{ID: "s1", Class: wsaudit.SessionHostedLead}, Sink: sink}}, mapper)
-	h := &holderChild{host: ManagerHost{m}, table: &table, session: holderSession{Kind: holderKindLead, ReplyID: "s1"}, ringSkip: claudeRingSkip}
+	h := &holderChild{host: m, table: &table, session: holderSession{Kind: holderKindLead, ReplyID: "s1"}, ringSkip: claudeRingSkip}
 	script := "import sys, time\nfor l in sys.argv[1:]:\n    if l.startswith('SPLIT'):\n        l = l[5:].replace('FILL', 'x' * (3 << 19))\n        h = len(l) * 3 // 4\n        sys.stdout.write(l[:h])\n        sys.stdout.flush()\n        time.sleep(0.3)\n        l = l[h:]\n    sys.stdout.write(l + '\\n')\n    sys.stdout.flush()\nsys.stdin.read()\n"
 	cmd := exec.Command(python, append([]string{"-c", script}, lines...)...)
 	if err := h.start(p, cmd); err != nil {

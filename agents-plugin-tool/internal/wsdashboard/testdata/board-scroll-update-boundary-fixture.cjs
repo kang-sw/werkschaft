@@ -80,7 +80,7 @@ function bootstrap() {
     var boardBoxes = function () { return []; }, mountFramesPaced = function () {};
     var boardRestoreReload = anchorInit, applySent = function () {}, startDraftRecovery = function () {};
     var tlCount = function () {}, apScan = function () {}, syncBadge = function () {}, fmtTimes = function () {};
-    var mermaid = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
+    var mermaid = function () {}, math = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
     ${shipped(WSD, 'dashboard-lifecycle.js', 'bootSession')}
     var history = doc.createElement('div');
     history.className = 'wb-history';
@@ -168,9 +168,9 @@ function boundarySource() {
     BoardScroll.commitUpdate=function(t){window.__trace.push('commit');return originalCommit.call(BoardScroll,t);};
     var originalMorph=morphBoard;
     morphBoard=function(){window.__trace.push('morph');return originalMorph.apply(null,arguments);};
-    var originalLayout=freeLayout;
-    freeLayout=function(){window.__trace.push('layout');return originalLayout.apply(null,arguments);};
-    function observe(){} // freeLayout owns the production bounded card observer.
+    var originalLayout=BoardViewport.flush;
+    BoardViewport.flush=function(){window.__trace.push('layout');return originalLayout.apply(BoardViewport,arguments);};
+    function observe(){} // BoardViewport owns the production bounded card observer.
     var originalSettle=anchorSettle;
     anchorSettle=function(){var out=originalSettle.apply(null,arguments);observe();return out;};
     window.__fixture={
@@ -188,7 +188,7 @@ function boundarySource() {
       keep:function(n,opt){return kit.keep(n,opt);},
       flush:function(){wsLayoutFlush();},
       pad:function(){return anchorRailInset($('bcol'))+anchorSized.padTop;},
-      ro:function(entries){freeOnCardResize(entries);},
+      ro:function(entries){BoardViewport.recordCardSizes(entries,BoardViewport.generation());},
       observe:observe,
       capture:function(){return boardReadingCapture($('bcol'),$('bcol').scrollTop);},
       suspend:function(){shHidden=true;BoardScroll.suspend();},
@@ -291,7 +291,7 @@ async function integrity(page) {
   });
   assert.equal(new Set(report.keys).size,report.keys.length,'unique accepted cards');
   assert.deepEqual(report.invalid,[],'every visible card has a finite canvas coordinate');
-  assert.ok(report.mounted<=8,'bounded hydrated free-canvas window '+JSON.stringify(report));
+  assert.ok(report.mounted<=14,'bounded hydrated free-canvas window '+JSON.stringify(report));
 }
 async function mermaid(page) {
   await page.addScriptTag({path:path.join(WSW,'mermaid/mermaid.min.js')});

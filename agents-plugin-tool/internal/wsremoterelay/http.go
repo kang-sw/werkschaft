@@ -217,8 +217,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			httpError(w, 500, "store_error")
 			return
 		}
-		if p.ExpiresAt.After(s.pairExpiry) {
-			s.pairExpiry = p.ExpiresAt
+		if p.ExpiresAt.Add(pairTombstoneGrace).After(s.pairExpiry) {
+			s.pairExpiry = p.ExpiresAt.Add(pairTombstoneGrace)
 		}
 		s.wakeSweep()
 		writeJSON(w, 201, map[string]any{"pairing_code": code, "expires_at": p.ExpiresAt})

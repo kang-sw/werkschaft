@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const anchorSrc = [
   'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -230,78 +231,62 @@ function loadVirtualWorld(nodes = []) {
   return { ctx, board, bcol, calls };
 }
 
-test('planBoardVirtualWindow enforces ±2 near window around active slot', () => {
+test('BoardViewport model computes visibleRange and mountRange from scrollTop and viewH without selection input', () => {
   const { ctx } = loadVirtualWorld();
-  const items = Array.from({ length: 12 }, (_, i) => ({
-    key: `t:t${i}`,
-    isTopic: true,
-    collapsed: false,
-  }));
+  const m = ctx.createBoardViewportModel();
+  const keys = Array.from({ length: 12 }, (_, i) => `t:t${i}`);
+  m.setItems(keys, () => 300);
+  m.setLayout({ boardOriginY: 0, topPadding: 0, bottomPadding: 48, moreHeight: 0, moreVisible: false, railInset: 0, viewH: 600 });
 
-  const p0 = ctx.WsBoardVirtual.plan(items, 0, { nearSlots: 2, enabled: true, scrubbing: false });
-  assert.equal(p0.skip, false);
-  assert.deepEqual(
-    p0.actions.map(a => a.action),
-    ['keep', 'keep', 'keep', 'collapse', 'collapse', 'collapse', 'collapse', 'collapse', 'collapse', 'collapse', 'collapse', 'collapse'],
-  );
+  const v0 = m.visibleRange(0, 600, 0);
+  assert.equal(v0.start, 0);
+  assert.ok(v0.end >= 1 && v0.end <= 2);
+  const m0 = m.mountRange(0, 600, 0, -1);
+  assert.equal(m0.start, 0);
+  assert.ok(m0.end >= v0.end && m0.end < 11, 'mounted range covers viewport + overscan band without mounting all 12');
 
-  // Move to slot 6: slots 4..8 are near; if previously collapsed they hydrate, slots 0..3 & 9..11 collapse/stay collapsed.
-  const itemsMid = items.map((it, idx) => ({ ...it, collapsed: idx > 2 }));
-  const p6 = ctx.WsBoardVirtual.plan(itemsMid, 6, { nearSlots: 2, enabled: true, scrubbing: false });
-  assert.deepEqual(
-    p6.actions.map(a => a.action),
-    ['collapse', 'collapse', 'collapse', 'keep-collapsed', 'hydrate', 'hydrate', 'hydrate', 'hydrate', 'hydrate', 'keep-collapsed', 'keep-collapsed', 'keep-collapsed'],
-  );
+  const top6 = m.cardY(6);
+  const v6 = m.visibleRange(top6, 600, 0);
+  assert.equal(v6.start, 6);
+  const m6 = m.mountRange(top6, 600, m0.start, m0.end);
+  assert.ok(m6.start <= 6 && m6.end >= 7, 'mounted range shifts to cover scrolled viewport');
+  assert.ok(m6.start > 0, 'far above slots leave mounted range');
 });
 
-test('planBoardVirtualWindow strictly exempts bcards, docked, overview-live, maximized, terminals, active edits, and held selections', () => {
-  const { ctx } = loadVirtualWorld();
-  const items = [
-    { key: 't:active', isTopic: true, collapsed: false },
-    { key: 't:near1', isTopic: true, collapsed: false },
-    { key: 't:near2', isTopic: true, collapsed: false },
-    { key: 'c:term-1', isTopic: false, collapsed: false },
-    { key: 't:docked', isTopic: true, collapsed: false, docked: true },
-    { key: 't:ov', isTopic: true, collapsed: true, overviewLive: true },
-    { key: 't:max', isTopic: true, collapsed: false, maximized: true },
-    { key: 't:pty', isTopic: true, collapsed: false, hasTerminal: true },
-    { key: 't:edit', isTopic: true, collapsed: false, hasActiveEdit: true },
-    { key: 't:sel', isTopic: true, collapsed: false, hasSelection: true },
-    { key: 't:far-normal', isTopic: true, collapsed: false },
+test('WsBoardVirtual.reconcile strictly exempts bcards, docked, overview-live, maximized, terminals, active edits, and held selections', () => {
+  const nodes = [
+    makeTopic('active'),
+    makeTopic('near1'),
+    makeTopic('near2'),
+    makeCard('term-1', 'terminal'),
+    (() => { const n = makeTopic('docked'); n.setAttribute('data-test-docked', '1'); return n; })(),
+    (() => { const n = makeTopic('ov'); n.setAttribute('data-overview-live', '1'); return n; })(),
+    (() => { const n = makeTopic('max'); n.setAttribute('data-max', '1'); return n; })(),
+    makeTopic('pty', { withTerm: true }),
+    (() => { const n = makeTopic('edit'); const ta = makeEl('textarea'); ta.value = 'draft'; n.appendChild(ta); return n; })(),
+    (() => { const n = makeTopic('sel'); const f = makeEl('iframe', { class: 'doc-frame' }); f.wbHoldSelection = true; n.appendChild(f); return n; })(),
+    makeTopic('far-normal'),
   ];
-
-  const plan = ctx.WsBoardVirtual.plan(items, 0, { nearSlots: 2, enabled: true, scrubbing: false });
-  assert.deepEqual(plan.actions.map(a => a.action), [
-    'keep',
-    'keep',
-    'keep',
-    'exempt',
-    'keep',
-    'hydrate',
-    'keep',
-    'keep',
-    'keep',
-    'keep',
-    'collapse',
-  ]);
+  const { ctx } = loadVirtualWorld(nodes);
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(0, 3)), full: true });
+  for (let i = 0; i < 10; i++) assert.equal(nodes[i].hasAttribute('data-wb-virtual'), false, `exempt or near slot ${i} stays hydrated`);
+  assert.equal(nodes[10].hasAttribute('data-wb-virtual'), true, 'far normal topic collapses');
 });
 
-test('planBoardVirtualWindow defers during scrubbing and hydrates all when unbounded', () => {
-  const { ctx } = loadVirtualWorld();
-  const items = [
-    { key: 't:0', isTopic: true, collapsed: false },
-    { key: 't:1', isTopic: true, collapsed: true },
-    { key: 't:2', isTopic: true, collapsed: true },
-    { key: 't:3', isTopic: true, collapsed: true },
-  ];
+test('WsBoardVirtual.reconcile defers during scrubbing and hydrates all when unbounded', () => {
+  const nodes = Array.from({ length: 6 }, (_, i) => makeTopic(`t${i}`));
+  const { ctx } = loadVirtualWorld(nodes);
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(0, 2)), full: true });
+  assert.equal(nodes[5].hasAttribute('data-wb-virtual'), true);
 
-  const scrub = ctx.WsBoardVirtual.plan(items, 3, { nearSlots: 2, enabled: true, scrubbing: true });
-  assert.equal(scrub.skip, true);
-  assert.equal(scrub.actions.length, 0);
+  ctx.dialScrubbing = true;
+  assert.equal(ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(4, 6)), full: true }), false);
+  assert.equal(nodes[5].hasAttribute('data-wb-virtual'), true, 'reconcile deferred while dialScrubbing');
+  ctx.dialScrubbing = false;
 
-  const unbounded = ctx.WsBoardVirtual.plan(items, 0, { nearSlots: 2, enabled: false, scrubbing: false });
-  assert.equal(unbounded.skip, false);
-  assert.deepEqual(Array.from(unbounded.actions, a => a.action), ['keep', 'hydrate', 'hydrate', 'hydrate']);
+  ctx.anchorSized.bounded = false;
+  ctx.WsBoardVirtual.reconcile({ full: true });
+  for (const n of nodes) assert.equal(n.hasAttribute('data-wb-virtual'), false, 'unbounded hydrates all topics');
 });
 
 test('virtualCollapse, virtualStashUpdate, and virtualHydrate preserve details[open], history, scrollTop, and reconcile stashed revisions', () => {
@@ -310,7 +295,9 @@ test('virtualCollapse, virtualStashUpdate, and virtualHydrate preserve details[o
     ...Array.from({ length: 8 }, (_, i) => makeTopic(`t${i}`, { detailOpen: i === 6 })),
   ];
   const { ctx, calls } = loadVirtualWorld(nodes);
-  ctx.anchorMark(nodes[0]); // slot 0 active => slots 0..2 near, slots 3..8 far
+  const near = idx => new Set(nodes.slice(Math.max(0, idx - 2), Math.min(nodes.length, idx + 3)));
+  ctx.anchorMark(nodes[0]);
+  ctx.WsBoardVirtual.reconcile({ nearSet: near(0), full: true }); // slots 0..2 near, slots 3..8 far
 
   // .bcard at slot 0 is never collapsed; topics t0, t1 (slots 1, 2) stay hydrated; t2..t7 (slots 3..8) collapse.
   assert.equal(nodes[0].hasAttribute('data-wb-virtual'), false);
@@ -330,8 +317,9 @@ test('virtualCollapse, virtualStashUpdate, and virtualHydrate preserve details[o
   assert.equal(nodes[7].children[0].getAttribute('data-rev'), 'v2', '.tophead updated in place');
   assert.equal(nodes[7].getAttribute('data-th'), 'v2', 'data-th updated in place');
 
-  // Re-entering ±2 window (selecting t6) hydrates stashed revision v2 and restores details[open] + history + answers.
+  // Re-entering window (t6) hydrates stashed revision v2 and restores details[open] + history + answers.
   ctx.anchorMark(nodes[7]);
+  ctx.WsBoardVirtual.reconcile({ nearSet: near(7), leaving: near(0) });
   assert.equal(nodes[7].hasAttribute('data-wb-virtual'), false);
   assert.equal(ctx.WsBoardVirtual.hasStashed('t6'), false);
   assert.equal(nodes[7].children.length, 2, 'body mounted on hydrate');

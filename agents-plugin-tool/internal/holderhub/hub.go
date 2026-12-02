@@ -1,4 +1,4 @@
-// Package holderhub joins permanent legacy draining with multiplexed Core pipe children.
+// Package holderhub joins permanent legacy draining with multiplexed Go children.
 package holderhub
 
 import (
@@ -17,9 +17,11 @@ import (
 )
 
 type Options struct {
-	Legacy *wsholder.Manager
-	Core   *core.Manager
-	OnExit func(wsholder.Descriptor, wsholder.Exit) error
+	Legacy             *wsholder.Manager
+	Core               *core.Manager
+	PTY                *core.Manager
+	OnExit             func(wsholder.Descriptor, wsholder.Exit) error
+	InitialScanTimeout time.Duration
 }
 type Hub struct {
 	opts             Options
@@ -32,8 +34,13 @@ type Hub struct {
 	sinks            []wsholder.Sink
 	incomplete       bool
 	stopping, closed bool
+	ctx              context.Context
+	cancel           context.CancelFunc
 	done             chan struct{}
 	wg               sync.WaitGroup
+	// attachForResync is a test seam for failing resync attach without closing
+	// the shared client connection. Nil uses h.attach(..., true).
+	attachForResync func(context.Context, *entry, *core.Client, uint64) error
 }
 type generation struct {
 	record core.Record
@@ -44,7 +51,18 @@ type delivery struct {
 	event  core.Event
 	client *core.Client
 }
+type replayBarrier struct {
+	epoch uint64
+	from  uint64
+	fence uint64
+	order uint64
+	reset bool
+	done  chan struct{}
+}
+
 type entry struct {
+	replayMu         sync.Mutex
+	replay           *replayBarrier
 	id               string
 	done, workerDone chan struct{}
 	// overflowClient/overflowEpoch name the attachment whose event did not fit
@@ -55,12 +73,10 @@ type entry struct {
 	overflowClient *core.Client
 	overflowEpoch  uint64
 	resyncPending  bool
-	// replayEpoch/replayPending fence Replay against deliver: each requested
-	// replay of that attachment may rewind the delivered cursor once, at the
-	// first record at or before it, so already-queued pre-replay records
-	// cannot make deliver discard the replayed ones.
-	replayEpoch    uint64
-	replayPending  int
+	// needsReattach marks an attachment that must be re-established on the next
+	// census (for example after a failed resync or connection drop). Status
+	// refreshes must never clear it.
+	needsReattach  bool
 	spawnAttempted bool
 	generation     *generation
 	raw            string
@@ -78,12 +94,31 @@ type entry struct {
 }
 
 func New(o Options) *Hub {
-	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
+func IsPTYID(id string) bool   { return strings.HasPrefix(id, "gp-") }
+func isGoID(id string) bool    { return IsCoreID(id) || IsPTYID(id) }
+func mappedKind(kind, raw string) string {
+	if kind == "pty" {
+		return "gp-" + strings.ReplaceAll(raw, ":", "-")
+	}
+	return mapped(raw)
+}
 func callContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
+	if budget <= 0 {
+		budget = 30 * time.Second
+	}
+	base := h.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(base, budget)
 }
 func (h *Hub) AddSink(s wsholder.Sink) {
 	h.mu.Lock()
@@ -104,7 +139,11 @@ func (h *Hub) Run() {
 	if closed {
 		return
 	}
-	h.scanCore()
+	budget := h.opts.InitialScanTimeout
+	if budget <= 0 {
+		budget = 10 * time.Second
+	}
+	h.scanCoreWithBudget(budget)
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -124,6 +163,9 @@ func (h *Hub) Close() {
 	}
 	h.closed = true
 	close(h.done)
+	if h.cancel != nil {
+		h.cancel()
+	}
 	var clients []*core.Client
 	for _, g := range h.generations {
 		if g.client != nil {
@@ -135,7 +177,12 @@ func (h *Hub) Close() {
 		c.Close()
 	}
 	h.opts.Legacy.Close()
-	_ = h.opts.Core.Close()
+	if h.opts.Core != nil {
+		_ = h.opts.Core.Close()
+	}
+	if h.opts.PTY != nil {
+		_ = h.opts.PTY.Close()
+	}
 	h.scanMu.Lock()
 	h.scanMu.Unlock()
 	h.opMu.Lock()
@@ -143,12 +190,18 @@ func (h *Hub) Close() {
 	h.wg.Wait()
 }
 func (h *Hub) ensure(ctx context.Context) (*generation, error) {
-	c, err := h.opts.Core.Ensure(ctx)
+	return h.ensureManager(ctx, h.opts.Core, "core")
+}
+func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
+	if manager == nil {
+		return nil, errors.New(kind + " holder manager is unavailable")
+	}
+	c, err := manager.Ensure(ctx)
 	if err != nil {
 		return nil, err
 	}
-	r := core.Record{ID: c.Endpoint().ID, Kind: "core"}
-	for _, d := range h.opts.Core.Index() {
+	r := core.Record{ID: c.Endpoint().ID, Kind: kind}
+	for _, d := range manager.Index() {
 		if d.Record.ID == r.ID {
 			r = d.Record
 			break
@@ -166,23 +219,39 @@ func (h *Hub) ensure(ctx context.Context) (*generation, error) {
 }
 func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	g := h.generations[r.ID]
 	if g == nil {
 		g = &generation{record: r}
 		h.generations[r.ID] = g
 	}
 	if h.closed {
+		h.mu.Unlock()
 		c.Close()
 		return g
 	}
 	if g.client == c {
+		h.mu.Unlock()
+		return g
+	}
+	h.mu.Unlock()
+	// Install the non-blocking per-child dispatcher outside h.mu (maintaining
+	// strict client.eventMu -> h.mu lock order) before exposing g.client.
+	c.SetEventHandler(func(ev core.Event) { h.dispatchEvent(g, c, ev) })
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		c.Close()
+		return g
+	}
+	if g.client == c {
+		h.mu.Unlock()
 		return g
 	}
 	old := g.client
 	g.client = c
 	g.err = nil
 	h.wg.Add(1)
+	h.mu.Unlock()
 	go h.demux(g, c)
 	if old != nil {
 		go old.Close()
@@ -192,7 +261,7 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 	id := h.rawIDs[st.ChildID]
 	if id == "" {
-		id = mapped(st.ChildID)
+		id = mappedKind(g.record.Kind, st.ChildID)
 	}
 	e := h.entries[id]
 	if e == nil {
@@ -215,6 +284,21 @@ func (h *Hub) retireEntryLocked(e *entry) {
 	close(e.done)
 }
 func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
+	return h.launch(spec, h.opts.Core, "core")
+}
+func (h *Hub) Launch(session json.RawMessage) (string, error) {
+	var v struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(session, &v); err != nil {
+		return "", err
+	}
+	if v.Kind != "terminal" && v.Kind != "pi-login" {
+		return "", errors.New("PTY session kind must be terminal or pi-login")
+	}
+	return h.launch(wsholder.LaunchSpec{Session: session}, h.opts.PTY, "pty")
+}
+func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind string) (string, error) {
 	h.mu.Lock()
 	stopping := h.stopping || h.closed
 	h.mu.Unlock()
@@ -235,7 +319,7 @@ func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	g, err := h.ensure(ctx)
+	g, err := h.ensureManager(ctx, manager, kind)
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +334,7 @@ func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
 	e.launch = spec
 	h.mu.Unlock()
-	return mapped(raw), nil
+	return e.id, nil
 }
 
 // normalizeEnvironment follows os/exec's last-entry-wins rule, dropping the
@@ -278,12 +362,13 @@ func normalizeEnvironment(env []string, windows bool) []string {
 	return out
 }
 func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildStatus, spawnErr error) {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return wsholder.ChildStatus{}, wsholder.ErrDetached
 		}
-		return c.Spawn(spec)
+		st, err := c.Spawn(spec)
+		return st, legacyError(c, err)
 	}
 	h.opMu.Lock()
 	defer h.opMu.Unlock()
@@ -295,6 +380,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e := h.entries[id]
 	if e == nil {
 		h.mu.Unlock()
+		if IsPTYID(id) {
+			return wsholder.ChildStatus{}, wsholder.ErrDetached
+		}
 		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
 	}
 	launch, c := e.launch, e.generation.client
@@ -302,6 +390,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e.spawnAttempted = true
 	submitted := false
 	h.mu.Unlock()
+	defer func() { spawnErr = consumerError(id, c, spawnErr) }()
 	defer func() {
 		if spawnErr == nil {
 			return
@@ -317,6 +406,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		}
 		h.mu.Unlock()
 	}()
+	if c == nil {
+		return wsholder.ChildStatus{}, wsholder.ErrDetached
+	}
 	var session struct {
 		Kind string `json:"kind"`
 	}
@@ -325,6 +417,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	}
 	kind := "worker"
 	if session.Kind == "lead" || session.Kind == "exec" {
+		kind = session.Kind
+	}
+	if IsPTYID(id) {
 		kind = session.Kind
 	}
 	env := os.Environ()
@@ -356,7 +451,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	if len(initial) > core.MaxInputBytes {
 		initial, rest = initial[:core.MaxInputBytes], initial[core.MaxInputBytes:]
 	}
-	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
+	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Rows: spec.Rows, Cols: spec.Cols, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
 	if spec.HTTP2Capture != nil {
 		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
 	}
@@ -390,6 +485,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e.updateStatusLocked(st)
 	e.attachedClient = c
 	e.attachedNext = st.NextSeq
+	e.needsReattach = false
 	h.mu.Unlock()
 	if len(rest) > 0 {
 		if err := h.Input(id, rest, spec.InputEOF); err != nil {
@@ -403,7 +499,11 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 	if state == "cleanup_pending" || state == "pending" {
 		state = "running"
 	}
-	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: "pipe", InputClosed: &st.InputClosed}
+	mode := "pipe"
+	if st.Kind == "terminal" || st.Kind == "pi-login" {
+		mode = "pty"
+	}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: mode, InputClosed: &st.InputClosed}
 	if st.Exit != nil {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code

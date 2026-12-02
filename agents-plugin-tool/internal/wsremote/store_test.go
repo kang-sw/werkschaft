@@ -754,6 +754,10 @@ func TestDeliveredRetryAfterStoppedAndUnbound(t *testing.T) {
 	first := admit(t, s, req)
 	class = Stopped
 	bind(t, s, "session", Unbound)
+	changed := req
+	changed.Content += "changed"
+	_, err := s.AdmitInbound(context.Background(), changed)
+	code(t, err, InvalidRequest)
 	again := admit(t, s, req)
 	if !again.Duplicate || again.Handle != first.Handle {
 		t.Fatalf("%+v", again)
@@ -802,7 +806,7 @@ func TestRetentionCountAndPreparedProtection(t *testing.T) {
 	defer s.mu.Unlock()
 	for i := 0; i < 10005; i++ {
 		key := fmt.Sprint(i)
-		s.admissions[key] = admission{Status: "delivered", Delivery: Delivery{Handle: key, Envelope: wsmailbox.Envelope{SentAt: stamp(testTime.Add(time.Duration(i) * time.Nanosecond))}}}
+		s.admissions[key] = admission{Status: "delivered", Consumed: true, Delivery: Delivery{Handle: key, Envelope: wsmailbox.Envelope{SentAt: stamp(testTime.Add(time.Duration(i) * time.Nanosecond))}}}
 	}
 	s.admissions["prepared"] = admission{Status: "prepared"}
 	s.flights["0"] = make(chan struct{})
@@ -912,5 +916,46 @@ func TestRetentionProtectsNewStagingAndCapsAcknowledgedTail(t *testing.T) {
 	}
 	if acked != 10000 || pending != 1 || version != 1 {
 		t.Fatalf("acked=%d pending=%d version=%d", acked, pending, version)
+	}
+}
+
+func TestRetentionPreservesUnclaimedManualPoll(t *testing.T) {
+	now := testTime
+	opts := options(newMailbox())
+	opts.Now = func() time.Time { return now }
+	opts.Classify = func(string) SessionClass { return ManualPoll }
+	s := openTest(t, t.TempDir(), opts)
+	bind(t, s, "session", RemoteBound)
+	a := admit(t, s, request("session", "dm", "unclaimed"))
+	now = now.Add(8 * 24 * time.Hour)
+	for i := 0; i < 2; i++ {
+		s.mu.Lock()
+		s.maintenance = 63
+		err := s.write(nil, nil)
+		_, ok := s.admissions[a.DeliveryKey]
+		s.mu.Unlock()
+		if err != nil || !ok {
+			t.Fatalf("unclaimed retention: ok=%v err=%v", ok, err)
+		}
+	}
+	var count int
+	if err := s.conn.QueryRowContext(context.Background(), "SELECT count(*) FROM inbound_dedupe WHERE delivery_key=?", a.DeliveryKey).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("durable admission count=%d err=%v", count, err)
+	}
+	d := s.admissions[a.DeliveryKey].Delivery
+	if err := s.Claimed("session", []wsmailbox.Envelope{d.Envelope}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.admissions[a.DeliveryKey].Consumed {
+		t.Fatal("claim did not consume retained admission")
+	}
+	found := false
+	for _, row := range pending(t, s, "dev-test") {
+		if status(t, row) == "consumed_by_cli" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing consumed_by_cli receipt")
 	}
 }

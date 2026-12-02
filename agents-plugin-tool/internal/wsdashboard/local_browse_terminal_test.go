@@ -14,7 +14,7 @@ import (
 )
 
 func TestTerminalLocalBrowseAnchorGuards(t *testing.T) {
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, lanMode, withHolders(manager))
 	local, lan := fsViewers(t, f)
 	base := "/s/" + LocalBrowseAnchor + "/terminals"

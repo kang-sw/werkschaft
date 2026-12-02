@@ -27,22 +27,27 @@
     if (!host && window.WsShell && window.WsShell.memo) host = window.WsShell;
     return host ? host.memo(name, maxEntries, maxSize) : null;
   }
-  // The free canvas's measured card heights (dashboard-board-anchor.js
-  // freeHeightCache) live in a shell-made table per session page, so a
-  // reloaded frame lays its runway out with real heights rather than
-  // FREE_FALLBACK_H. Called while the anchor module initializes.
+  // The board's measured card heights (BoardViewport's height cache) live in
+  // a shell-made table per session page, so a reloaded frame sizes its
+  // BoardViewport cards with real heights rather than the fallback. BoardViewport binds it
+  // when it mounts a session (bind after reset).
   function boardHeightCache() {
     var m = shellMemo("ws.board-heights", 32, 0), t = m ? m.table(location.pathname) : new Map();
     if (t.size > 4096) t.clear();
     return t;
   }
-  // The current card's offset from the board's scroll edge, kept beside the
-  // card key (ANCHOR_STORE) for one reload: anchorSettle lands the restored
-  // card at the same reading line (boardOffsetTake).
+  // The reading card's offset from the board's scroll edge, kept beside the
+  // card key ("<key>\n<offset>", read by the shell's srcAnchor too) for one
+  // reload: anchorSettle lands the restored card at the same reading line
+  // (boardOffsetTake). The reading key, not the selection, also goes to
+  // ANCHOR_STORE, the restore source, so the restored card and the offset
+  // match; it is written through BoardViewport, whose stored-key cache stays
+  // current, so a later select of the previous card writes it again.
   function boardOffsetSave() {
-    var m = shellMemo("ws.board-offset", 32, 0), col = $("bcol");
-    if (!m || !col || anchorKey === null || !anchorLast || !freeActive || !freePos.has(anchorLast)) return;
-    m.set(location.pathname, anchorKey + "\n" + Math.round(freePos.get(anchorLast) - col.scrollTop));
+    var m = shellMemo("ws.board-offset", 32, 0), snap = BoardViewport.snapshot();
+    if (!m || !snap || !snap.key) return;
+    BoardViewport.storeKey(snap.key);
+    m.set(location.pathname, snap.key + "\n" + Math.round(snap.cardOffset * 100) / 100);
   }
   function boardOffsetTake(key) {
     var m = shellMemo("ws.board-offset", 32, 0), v = m ? m.get(location.pathname) : undefined;

@@ -24,6 +24,7 @@ type LocalDirectTransport struct {
 	closeOnce   sync.Once
 	closed      bool
 	connectedAt time.Time
+	generation  uint64
 }
 
 func NewLocalDirectTransport() *LocalDirectTransport {
@@ -103,6 +104,7 @@ func (t *LocalDirectTransport) Attach(connID string) (<-chan []byte, func()) {
 	}
 	t.detach(connID)
 	t.conns[connID] = conn
+	t.generation++
 	return conn.out, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -110,6 +112,14 @@ func (t *LocalDirectTransport) Attach(connID string) (<-chan []byte, func()) {
 			t.detach(connID)
 		}
 	}
+}
+
+// attachmentGeneration lets replay observe an attach even if another wake
+// reaches the bridge before NotifyLocalAttached.
+func (t *LocalDirectTransport) attachmentGeneration() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.generation
 }
 
 func (t *LocalDirectTransport) ConnectedCount() int {
@@ -144,17 +154,47 @@ func (t *LocalDirectTransport) Send(ctx context.Context, env TransportEnvelope) 
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.sendLocked(env)
+}
+
+// sendGeneration admits replay only while the drain's attachment snapshot is current.
+func (t *LocalDirectTransport) sendGeneration(ctx context.Context, env TransportEnvelope, generation uint64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.generation != generation {
+		return fmt.Errorf("wsremote: local attachment changed during replay")
+	}
+	return t.sendLocked(env)
+}
+
+func (t *LocalDirectTransport) sendLocked(env TransportEnvelope) error {
 	if t.closed {
 		return ErrClosed
 	}
 	if env.Kind != "" && env.Kind != TransportSendEnvelope {
 		return fmt.Errorf("wsremote: local transport only sends envelopes")
 	}
-	if env.Seq > 0 && env.ConvID != "" {
-		t.pending[env.Seq] = env.ConvID
+	if len(t.conns) == 0 {
+		return fmt.Errorf("wsremote: no local connection")
+	}
+	if env.Seq > 0 {
+		for _, conn := range t.conns {
+			if len(conn.out) == cap(conn.out) {
+				return fmt.Errorf("wsremote: local replay waiting for delivery ACK")
+			}
+		}
 	}
 	for id := range t.conns {
 		t.sendRaw(id, []byte(env.Ciphertext))
+	}
+	if len(t.conns) == 0 {
+		return fmt.Errorf("wsremote: no local connection accepted the envelope")
+	}
+	if env.Seq > 0 && env.ConvID != "" {
+		t.pending[env.Seq] = env.ConvID
 	}
 	return nil
 }

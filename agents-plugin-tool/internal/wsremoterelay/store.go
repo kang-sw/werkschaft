@@ -477,7 +477,7 @@ func (s *MemoryStore) PrunePairs(now time.Time) error {
 			if err != nil {
 				return err
 			}
-			if !p.ExpiresAt.After(now) {
+			if !p.ExpiresAt.Add(pairTombstoneGrace).After(now) {
 				changes[k] = nil
 			}
 		}

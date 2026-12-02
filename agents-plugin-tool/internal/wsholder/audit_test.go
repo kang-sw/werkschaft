@@ -26,7 +26,7 @@ func runAuditHolder(t *testing.T, offer bool) []Event {
 	dir := testHoldersDir(t)
 	sink := newCollector()
 	m := testManager(t, dir, sink, func(o *Options) { o.AuditChannel = offer })
-	id, err := m.LaunchWith(LaunchSpec{RingSkip: "^drop"})
+	id, err := m.historicalLaunchWith(LaunchSpec{RingSkip: "^drop"})
 	if err != nil {
 		t.Fatalf("LaunchWith: %v", err)
 	}

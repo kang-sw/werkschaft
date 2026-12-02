@@ -262,7 +262,7 @@ func AttachWith(ctx context.Context, desc Descriptor, opts AttachOptions, onEven
 	}
 	if !supportedProtocol(hello.Protocol) {
 		_ = conn.Close()
-		return fail(CauseProtocol, hello.Protocol, fmt.Errorf("the holder speaks protocol %d, this daemon %d and the one before it", hello.Protocol, protocolVersion))
+		return fail(CauseProtocol, hello.Protocol, fmt.Errorf("unsupported legacy holder protocol %d; supported wire version: 1", hello.Protocol))
 	}
 	attach := map[string]any{"op": "attach", "id": 0, "token": desc.Token, "protocol": hello.Protocol}
 	if opts.Audit > 0 {
