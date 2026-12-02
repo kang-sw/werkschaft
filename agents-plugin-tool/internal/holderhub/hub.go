@@ -54,6 +54,7 @@ type delivery struct {
 type replayBarrier struct {
 	epoch uint64
 	from  uint64
+	fence uint64
 	reset bool
 	done  chan struct{}
 }
@@ -74,11 +75,7 @@ type entry struct {
 	// needsReattach marks an attachment that must be re-established on the next
 	// census (for example after a failed resync or connection drop). Status
 	// refreshes must never clear it.
-	needsReattach bool
-	// replayPending counts Core Replay requests awaiting their rewind record in
-	// deliverOne. Paired with the epoch-independent replay barrier, replays
-	// requested while overflowed survive resync onto a newer attachment epoch.
-	replayPending  int
+	needsReattach  bool
 	spawnAttempted bool
 	generation     *generation
 	raw            string

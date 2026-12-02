@@ -218,7 +218,13 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.attachedNext = f.NextSeq
 	e.needsReattach = false
 	if e.replay != nil {
-		e.replay.epoch = f.AttachmentEpoch
+		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+			e.replay.epoch = 0
+			e.replay.fence = 0
+		} else {
+			e.replay.epoch = f.AttachmentEpoch
+			e.replay.fence = f.NextSeq
+		}
 	}
 	// overflowClient/overflowEpoch stay: frames of the overflowed epoch may
 	// still be in flight on c, and the new, higher epoch passes the filter.
@@ -402,18 +408,11 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	if ev.Seq != 0 && ev.Seq <= e.seq {
-		if r := e.replay; r != nil && r.reset {
-			// Epoch-independent replay rewind: survives resync onto a fresh
-			// attachment epoch when Replay was requested during overflow.
+		if r := e.replay; r != nil && r.epoch != 0 && r.epoch == ev.AttachmentEpoch {
+			// Core replay rewind: allow rewinding e.seq on the active replay
+			// epoch (including coalesced replays) until the matching
+			// replay_done fence arrives.
 			r.reset = false
-			if e.replayPending > 0 {
-				e.replayPending--
-			}
-			e.seq = ev.Seq - 1
-		} else if e.replayPending > 0 {
-			// The first record at or before the cursor after a Replay request
-			// starts that replay: deliver it and the records after it.
-			e.replayPending--
 			e.seq = ev.Seq - 1
 		} else {
 			h.mu.Unlock()
@@ -469,7 +468,9 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 				close(e.replay.done)
 				e.replay = nil
 			}
-		} else if (e.replay.epoch == 0 || e.replay.epoch == ev.AttachmentEpoch) && e.replayPending == 0 && (!e.replay.reset || e.seq == 0) {
+		} else if e.replay.epoch != 0 && e.replay.epoch == ev.AttachmentEpoch && ev.ToSeq >= e.replay.fence {
+			// Clear at the matching replay_done fence even when the replay was
+			// empty/forward (no rewind record <= e.seq) or coalesced on the server.
 			e.replay = nil
 		}
 	}

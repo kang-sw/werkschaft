@@ -25,17 +25,23 @@ import (
 // such as a rejoined worker waiting for post-scan replay admission: while
 // block is set, the child's first output event waits on gate.
 type gatedSink struct {
-	id      string
-	block   atomic.Bool
-	gate    chan struct{}
-	blocked chan struct{}
-	once    sync.Once
-	mu      sync.Mutex
-	out     map[string]*strings.Builder
+	id          string
+	block       atomic.Bool
+	gate        chan struct{}
+	blocked     chan struct{}
+	once        sync.Once
+	releaseOnce sync.Once
+	mu          sync.Mutex
+	out         map[string]*strings.Builder
 }
 
 func newGatedSink(id string) *gatedSink {
 	return &gatedSink{id: id, gate: make(chan struct{}), blocked: make(chan struct{}), out: map[string]*strings.Builder{}}
+}
+
+func (s *gatedSink) release() {
+	s.block.Store(false)
+	s.releaseOnce.Do(func() { close(s.gate) })
 }
 
 func (s *gatedSink) HolderEvent(id string, e wsholder.Event) {
@@ -124,6 +130,7 @@ func TestStalledChildOverflowSurvivesScanWithoutClosingConnection(t *testing.T) 
 	h, _, client, g, processes, _ := fixture(t, nil)
 	id := reserve(t, h, g, "agent-worker")
 	s := newGatedSink(id)
+	t.Cleanup(s.release)
 	s.block.Store(true)
 	h.AddSink(s)
 	spawn(t, h, id)
@@ -138,7 +145,7 @@ func TestStalledChildOverflowSurvivesScanWithoutClosingConnection(t *testing.T) 
 		t.Fatal("a stalled consumer made the census incomplete")
 	}
 
-	close(s.gate)
+	s.release()
 	s.waitOutput(t, "stalled child's stream resumes in order", id, want)
 	requireSharedConnection(t, h, g, client)
 }
@@ -147,6 +154,7 @@ func TestStalledChildOverflowDoesNotDisconnectSibling(t *testing.T) {
 	h, _, client, g, processes, _ := fixture(t, nil)
 	stalled := reserve(t, h, g, "agent-worker")
 	s := newGatedSink(stalled)
+	t.Cleanup(s.release)
 	s.block.Store(true)
 	h.AddSink(s)
 	spawn(t, h, stalled)
@@ -162,7 +170,7 @@ func TestStalledChildOverflowDoesNotDisconnectSibling(t *testing.T) {
 	s.waitOutput(t, "sibling keeps receiving", sibling, "sibling\n")
 	requireSharedConnection(t, h, g, client)
 
-	close(s.gate)
+	s.release()
 	s.waitOutput(t, "stalled child resumes", stalled, want)
 	if _, err := pl.write.Write([]byte("after\n")); err != nil {
 		t.Fatal(err)
@@ -177,6 +185,7 @@ func TestReplayAfterQueuedRecordsDeliversReplay(t *testing.T) {
 	h, _, _, g, processes, _ := fixture(t, nil)
 	id := reserve(t, h, g, "agent-worker")
 	s := newGatedSink(id)
+	t.Cleanup(s.release)
 	h.AddSink(s)
 	spawn(t, h, id)
 	p := <-processes
@@ -204,7 +213,7 @@ func TestReplayAfterQueuedRecordsDeliversReplay(t *testing.T) {
 	if err := h.Replay(id); err != nil {
 		t.Fatal(err)
 	}
-	close(s.gate)
+	s.release()
 	s.waitOutput(t, "queued records then the full replay", id, "1\n2\n3\n4\n5\n1\n2\n3\n4\n5\n")
 	if _, err := p.write.Write([]byte("6\n")); err != nil {
 		t.Fatal(err)
@@ -408,6 +417,7 @@ func TestFailedResyncNeedsReattachSurvivesStatusRefreshAndRecoversOnScan(t *test
 	h, _, client, g, processes, _ := fixture(t, nil)
 	id := reserve(t, h, g, "agent-worker")
 	s := newGatedSink(id)
+	t.Cleanup(s.release)
 	s.block.Store(true)
 	h.AddSink(s)
 	spawn(t, h, id)
@@ -426,7 +436,7 @@ func TestFailedResyncNeedsReattachSurvivesStatusRefreshAndRecoversOnScan(t *test
 
 	want := floodGated(t, h, p, id, 150)
 	initialEpoch := epochOf(h, e)
-	close(s.gate)
+	s.release()
 	wstestutil.WaitSignal(t, "resync attach failed once", failedOnce)
 	wstestutil.Wait(t, "needsReattach recorded after failed resync", func() (bool, string) {
 		h.mu.Lock()
@@ -477,6 +487,7 @@ func TestCoreReplayDuringOverflowDeliversRequestedRangeAfterResync(t *testing.T)
 	h, _, client, g, processes, _ := fixture(t, nil)
 	id := reserve(t, h, g, "agent-worker")
 	s := newGatedSink(id)
+	t.Cleanup(s.release)
 	s.block.Store(true)
 	h.AddSink(s)
 	spawn(t, h, id)
@@ -497,7 +508,7 @@ func TestCoreReplayDuringOverflowDeliversRequestedRangeAfterResync(t *testing.T)
 	// TestReplayAfterQueuedRecordsDeliversReplay, already-queued live records
 	// drain first, followed by the complete replayed range (including line-000
 	// which predated the late sink).
-	close(s.gate)
+	s.release()
 	wstestutil.Wait(t, "late sink received full replayed range after overflow resync", func() (bool, string) {
 		got := late.output(id)
 		return strings.HasSuffix(got, want), fmt.Sprintf("got %d bytes (want suffix %d): %q", len(got), len(want), tail(got))
@@ -515,6 +526,66 @@ func TestCoreReplayDuringOverflowDeliversRequestedRangeAfterResync(t *testing.T)
 		defer h.mu.Unlock()
 		return e.replay == nil, fmt.Sprintf("replay=%+v", e.replay)
 	})
+	requireSharedConnection(t, h, g, client)
+}
+
+// Regression for empty/forward Core ReplayFrom: when ReplayFrom requests the
+// next unseen sequence (no record <= e.seq emitted), replay_done must clear the
+// replay barrier so a later queue overflow resumes from last-delivered+1
+// instead of rewinding and duplicating already-delivered output.
+func TestCoreEmptyForwardReplayClearsBarrierBeforeSubsequentOverflow(t *testing.T) {
+	h, _, client, g, processes, _ := fixture(t, nil)
+	id := reserve(t, h, g, "agent-worker")
+	s := newGatedSink(id)
+	t.Cleanup(s.release)
+	h.AddSink(s)
+	spawn(t, h, id)
+	p := <-processes
+	e := entryOf(h, id)
+
+	var initial strings.Builder
+	for i := 0; i < 100; i++ {
+		line := fmt.Sprintf("init-%03d\n", i)
+		initial.WriteString(line)
+		if _, err := p.write.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.waitOutput(t, "initial 100 lines delivered", id, initial.String())
+	h.mu.Lock()
+	deliveredSeq := e.seq
+	h.mu.Unlock()
+	if deliveredSeq == 0 {
+		t.Fatal("expected non-zero delivered sequence after initial output")
+	}
+
+	// Request an empty/forward replay starting right after the last delivered
+	// sequence. No rewind record <= e.seq will be emitted; replay_done alone
+	// must clear e.replay.
+	if err := h.ReplayFrom(id, deliveredSeq+1); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "empty forward replay barrier cleared at replay_done", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return e.replay == nil, fmt.Sprintf("replay=%+v", e.replay)
+	})
+
+	// Emit and deliver newer live output past deliveredSeq+1, then stall and
+	// trigger a queue overflow. Resync must resume from last-delivered+1 with
+	// zero rewind or duplication of afterLive.
+	afterLive := "after-empty-1\nafter-empty-2\nafter-empty-3\n"
+	if _, err := p.write.Write([]byte(afterLive)); err != nil {
+		t.Fatal(err)
+	}
+	s.waitOutput(t, "live output after empty replay delivered", id, initial.String()+afterLive)
+
+	s.block.Store(true)
+	flooded := floodGated(t, h, p, id, 150)
+	s.release()
+
+	want := initial.String() + afterLive + flooded
+	s.waitOutput(t, "overflow after empty replay resumes without rewind or duplication", id, want)
 	requireSharedConnection(t, h, g, client)
 }
 
@@ -625,6 +696,10 @@ func TestRunInitialScanCancelsOnHubCloseAndRespectsTimeout(t *testing.T) {
 		}
 		legacyRan := make(chan struct{})
 		var once sync.Once
+		scanTimeout := time.Until(wstestutil.Deadline(t, 250*time.Millisecond))
+		if scanTimeout < 50*time.Millisecond {
+			scanTimeout = 50 * time.Millisecond
+		}
 		h := New(Options{
 			Legacy: wsholder.New(wsholder.Options{Dir: legacyDir, OnExit: func(d wsholder.Descriptor, _ wsholder.Exit) error {
 				if d.ID == desc.ID {
@@ -633,7 +708,7 @@ func TestRunInitialScanCancelsOnHubCloseAndRespectsTimeout(t *testing.T) {
 				return nil
 			}}),
 			Core:               mgr,
-			InitialScanTimeout: 50 * time.Millisecond,
+			InitialScanTimeout: scanTimeout,
 		})
 		ran := make(chan struct{})
 		go func() { defer close(ran); h.Run() }()
