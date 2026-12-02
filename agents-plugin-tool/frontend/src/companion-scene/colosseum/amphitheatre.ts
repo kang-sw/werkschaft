@@ -145,7 +145,6 @@ export async function createAmphitheatre(THREE: Three, engineApi: EngineApi, sce
   // ---- ruin profiles (world clip height at a bay boundary)
   const zOut = (k: number) => P(T[k]!, 0).z;
   const ptAt = (k: number, d: number) => P(T[k]!, d);
-  const slotBay = (k: number) => k === 79 || k === 0 || k === 1;
   const clipFns = {
     R0: (k: number) => { const z = zOut(k); if (z < 6) return INTACT; const p = ptAt(k, 0); return 0.5 + 1.6 * (0.5 + 0.5 * n1(p.x, p.z, 0.2)); },
     R1: (k: number) => { const z = zOut(k); if (z < 14) return INTACT; const p = ptAt(k, 6.9); return 22.3 + 2.6 * n1(p.x, p.z, 0.05); },
@@ -168,10 +167,9 @@ export async function createAmphitheatre(THREE: Three, engineApi: EngineApi, sce
     return m;
   }
   function ringWidth(d: number) { return (E.total - 2 * Math.PI * d) / NB; }
-  function instanceRing({ proto, d, y0, W, clip, skip, lamp = 0, filter }: { proto: { geo: BufferGeometry; arch: number[]; H: number }; d: number; y0: number; W: number; clip?: (k: number) => number; skip?: (k: number) => boolean; lamp?: number; filter?: (k: number) => boolean }) {
+  function instanceRing({ proto, d, y0, W, clip, lamp = 0, filter }: { proto: { geo: BufferGeometry; arch: number[]; H: number }; d: number; y0: number; W: number; clip?: (k: number) => number; lamp?: number; filter?: (k: number) => boolean }) {
     const mats = []; const bays = [];
     for (let k = 0; k < NB; k++) {
-      if (skip && skip(k)) continue;
       if (filter && !filter(k)) continue;
       let c0 = clip ? clip(k) : INTACT; let c1 = clip ? clip((k + 1) % NB) : INTACT;
       const top = y0 + proto.H;
@@ -217,11 +215,11 @@ export async function createAmphitheatre(THREE: Three, engineApi: EngineApi, sce
   instanceRing({ proto: protoRing(THREE, W2, { T: 1.8, H: 10.5, ground: { y0: 0, w: 3.4, spring: 4.2 }, band: 0.6 }), d: 12.5, y0: 0, W: W2, clip: clipFns.R2 });
   instanceRing({ proto: protoRing(THREE, W2, { T: 1.8, H: 11.8, holes: [{ w: 3.2, y0: 0.4, spring: 5.0 }], band: 0.6 }), d: 12.5, y0: 10.5, W: W2, clip: clipFns.R2 });
   instanceRing({ proto: protoRing(THREE, W2, { T: 1.8, H: 7.7, holes: [{ w: 2.6, y0: 0.5, spring: 3.8 }], band: 0.5 }), d: 12.5, y0: 22.3, W: W2, clip: clipFns.R2 });
-  // R3-R5: brick-faced radial-cavea rings (open slot for the elevator)
+  // R3-R5: brick-faced radial-cavea rings
   const W3 = ringWidth(19), W4 = ringWidth(28), W5 = ringWidth(38);
-  instanceRing({ proto: protoRing(THREE, W3, { T: 1.6, H: 25.5, ground: { y0: 0, w: 3.0, spring: 4.0 }, holes: [{ w: 2.4, y0: 10.5, spring: 13 }, { w: 1.5, y0: 18.5, spring: 20.3 }], part: 2, string: 9.9 }), d: 19, y0: 0, W: W3, clip: clipFns.R3, skip: slotBay });
-  instanceRing({ proto: protoRing(THREE, W4, { T: 1.3, H: 19, ground: { y0: 0, w: 2.8, spring: 3.6 }, holes: [{ w: 2.2, y0: 9.6, spring: 11.6 }], part: 2, string: 9.0 }), d: 28, y0: 0, W: W4, clip: clipFns.R4, skip: slotBay });
-  instanceRing({ proto: protoRing(THREE, W5, { T: 1.1, H: 12, ground: { y0: 0, w: 2.4, spring: 3.0 }, holes: [{ w: 1.6, y0: 7.0, spring: 8.6 }], part: 2 }), d: 38, y0: 0, W: W5, clip: clipFns.R5, skip: slotBay });
+  instanceRing({ proto: protoRing(THREE, W3, { T: 1.6, H: 25.5, ground: { y0: 0, w: 3.0, spring: 4.0 }, holes: [{ w: 2.4, y0: 10.5, spring: 13 }, { w: 1.5, y0: 18.5, spring: 20.3 }], part: 2, string: 9.9 }), d: 19, y0: 0, W: W3, clip: clipFns.R3 });
+  instanceRing({ proto: protoRing(THREE, W4, { T: 1.3, H: 19, ground: { y0: 0, w: 2.8, spring: 3.6 }, holes: [{ w: 2.2, y0: 9.6, spring: 11.6 }], part: 2, string: 9.0 }), d: 28, y0: 0, W: W4, clip: clipFns.R4 });
+  instanceRing({ proto: protoRing(THREE, W5, { T: 1.1, H: 12, ground: { y0: 0, w: 2.4, spring: 3.0 }, holes: [{ w: 1.6, y0: 7.0, spring: 8.6 }], part: 2 }), d: 38, y0: 0, W: W5, clip: clipFns.R5 });
   // Podium (arena wall) with marble cap + veneer, and a buried hypogeum ring.
   const WP = ringWidth(49.5);
   {

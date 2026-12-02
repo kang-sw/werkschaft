@@ -382,5 +382,3 @@ export function groundHeight(x: number, z: number): number {
   h += ridged(noise, x * 0.00026 + 3.1, z * 0.00026 - 1.7, 6) * 430 * smoothstep(4300, 7200, r);
   return h * smoothstep(150, 270, r);
 }
-
-export const GLARE_SNIPPET = "  // Front-lit docked views put the sun behind the lens: the curved front pane\n  // then mirrors it as a full-height vertical smear across the vista. Keep the\n  // glint for side/back light, fade it (and the sun-side sky reflection) when\n  // the sun sits behind the viewer.\n  float retro = smoothstep(0.05, 0.6, dot(uSunDir, v));\n  glint *= 1.0 - retro;\n  // the reflected ray then points back into the HDR sun glow: cap its luminance\n  float eL = dot(env, vec3(0.2126, 0.7152, 0.0722));\n  env *= mix(1.0, min(1.0, 0.35 / max(eL, 1e-3)), retro);\n  vec3 c = env * F * (1.0 - 0.5 * retro) + uSunColor * glint * sh * (1.0 - uNight * 0.8);\n";

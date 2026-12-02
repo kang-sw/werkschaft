@@ -11,9 +11,8 @@ import * as tod from "../tod.ts";
 import { createResources, sceneResources, disposeObject } from "../resources.ts";
 import { reflectionSize } from "../quality.ts";
 import { SCENE_VIEWS } from "../views.ts";
-import { createElevator, MULLIONS_OPEN } from "./elevator.ts";
-import { VIEWPOINTS, curve, groundHeight, GLARE_SNIPPET } from "./reference.ts";
-import { elevatorShaders } from "./elevator-shaders.ts";
+import { createLiftRig } from "./elevator.ts";
+import { VIEWPOINTS, curve, groundHeight } from "./reference.ts";
 import { masonryShaders } from "./masonry-shaders.ts";
 import type { ShaderMaterial, Object3D } from "../three-types.ts";
 import type { EngineApi, Frame } from "../types.ts";
@@ -25,49 +24,16 @@ function near(actual: number, expected: number, message = "") {
   assert.ok(Math.abs(actual - expected) < 1e-10, `${message}: ${actual} ~= ${expected}`);
 }
 
-function fixture(t: test.TestContext, abortAt = Infinity, failConsole = false) {
+function fixture(t: test.TestContext, abortAt = Infinity) {
   const fake = fakeThree(), THREE = fake.THREE;
-  let vectors = 0, worldUpdates = 0, scopes = 0;
+  let vectors = 0, scopes = 0, yields = 0;
   THREE.Vector3 = new Proxy(THREE.Vector3, { construct(C, args) { vectors++; return Reflect.construct(C, args); } });
   THREE.Vector4 = new Proxy(THREE.Vector4, { construct(C, args) { vectors++; return Reflect.construct(C, args); } });
-  // The shared fake ignores rotation; add Y transforms for the rotated shafts.
-  for (const key of ["Group", "Object3D"] as const) THREE[key] = new Proxy(THREE[key], {
-    construct(C, args) {
-      const o = Reflect.construct(C, args) as Object3D;
-      o.localToWorld = function(v) {
-        const c = Math.cos(this.rotation.y), s = Math.sin(this.rotation.y), x = v.x, z = v.z;
-        v.set(c * x + s * z + this.position.x, v.y + this.position.y, -s * x + c * z + this.position.z);
-        return this.parent ? this.parent.localToWorld(v) : v;
-      };
-      o.worldToLocal = function(v) {
-        this.parent?.worldToLocal(v);
-        const c = Math.cos(this.rotation.y), s = Math.sin(this.rotation.y), x = v.x - this.position.x, z = v.z - this.position.z;
-        return v.set(c * x - s * z, v.y - this.position.y, s * x + c * z);
-      };
-      o.updateWorldMatrix = (parents, children) => { assert.equal(parents, true); assert.equal(children, false); worldUpdates++; };
-      return o;
-    },
-  });
-  const boxes: Parameters<typeof geom.boxPart>[] = [];
   const engine = createEngine(THREE, {} as HTMLCanvasElement, "low");
   t.after(() => engine.dispose());
   const signal = new AbortController();
-  let yields = 0, draws = 0;
-  const context = {
-    fillRect() { draws++; }, fillText() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, fill() {},
-  };
-  let consoleFails = failConsole;
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
-  Object.defineProperty(globalThis, "document", { configurable: true, value: {
-    createElement: () => ({ getContext: () => consoleFails ? null : context }),
-  } });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, "document", previous);
-    else Reflect.deleteProperty(globalThis, "document");
-  });
   const api: EngineApi = {
-    ...engine, glsl, sky, particles, tod, reflectionSize, createResources, disposeObject,
-    geom: { ...geom, boxPart(...args) { boxes.push(args); return geom.boxPart(...args); } },
+    ...engine, glsl, sky, particles, tod, reflectionSize, createResources, disposeObject, geom,
     sceneResources(runtime) { scopes++; return sceneResources(runtime); },
     async yieldBuild(s) {
       s.throwIfAborted();
@@ -76,9 +42,8 @@ function fixture(t: test.TestContext, abortAt = Infinity, failConsole = false) {
     },
   };
   const baseline = fake.created.length;
-  return { fake, THREE, api, signal, baseline, boxes,
-    setFailConsole: (next: boolean) => { consoleFails = next; },
-    draws: () => draws, vectors: () => vectors, worldUpdates: () => worldUpdates, yields: () => yields, scopes: () => scopes };
+  return { fake, THREE, api, signal, baseline,
+    vectors: () => vectors, yields: () => yields, scopes: () => scopes };
 }
 
 test("Colosseum rejects an already aborted build without allocating", async t => {
@@ -96,15 +61,17 @@ for (const abortAt of [1, 2, 3, 4, 5, 6, 7, 8]) test("Colosseum abort cleans par
   assert.deepEqual(allocated.filter(r => r.disposed !== 1), []);
 });
 
-test("Colosseum disposal frees all prototype, sky, console and instance allocations exactly once", async t => {
+test("Colosseum disposal frees sky and instance allocations exactly once", async t => {
   const f = fixture(t);
   const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "high" });
   assert.deepEqual(scene.dock, { dist: 1.7, height: 1.38, fov: 26 });
   assert.equal(scene.shiftRefAspect, 0.75);
   assert.equal(scene.anchor.parent?.name, "cabin");
   assert.equal(scene.anchor.parent?.position.y, 15);
-  assert.equal(scene.interiorLight?.parent, scene.anchor.parent);
-  assert.deepEqual(scene.interiorLight?.color, [1, 0.86, 0.7]);
+  // Open air: no cabin lamp, roof shade or petal bubble remain without a glass cabin.
+  assert.equal(scene.interiorLight, undefined);
+  assert.equal(scene.sunVisibility, undefined);
+  assert.equal(scene.exclude, undefined);
   assert.equal(scene.cascades?.length, 2);
   assert.ok(scene.sky!.puffCount > 100);
   scene.dispose(); scene.dispose(); scene.sky!.dispose();
@@ -112,18 +79,12 @@ test("Colosseum disposal frees all prototype, sky, console and instance allocati
   assert.equal(scene.scene.children.length, 0);
 });
 
-test("Colosseum cleans the cabin's partial build when Canvas2D is unavailable", async t => {
-  const f = fixture(t, Infinity, true);
-  await assert.rejects(createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "low" }), /Canvas2D/);
-  assert.deepEqual(f.fake.created.slice(f.baseline).filter(r => r.disposed !== 1), []);
-});
-
 function frameFor(f: ReturnType<typeof fixture>): Frame {
   return { dt: 0.1, time: 0, idle: false, reducedMotion: false, scroll: 0, view: "", quality: "balanced",
     camera: new f.THREE.PerspectiveCamera(), sunDir: new f.THREE.Vector3(0, 1, 0), preset: tod.DEFAULT_PRESETS.day };
 }
 
-for (const [index, view] of SCENE_VIEWS.colosseum.entries()) test(view.id + " matches approved curves, shaft, shadows and cabin exclusion", async t => {
+for (const [index, view] of SCENE_VIEWS.colosseum.entries()) test(view.id + " matches approved curves, shaft, shadows and an unrendered lift", async t => {
   const f = fixture(t), vp = reference.VIEWPOINTS[index]!;
   const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "balanced", view: view.id });
   t.after(() => scene.dispose());
@@ -132,20 +93,19 @@ for (const [index, view] of SCENE_VIEWS.colosseum.entries()) test(view.id + " ma
   const cabin = scene.anchor.parent!, shaft = cabin.parent!;
   near(shaft.position.x, vp.shaft.x); near(shaft.position.z, vp.shaft.z);
   near(shaft.rotation.y, -(vp.psiRef * Math.PI) / 180 - 0.58);
-  // The camera docks inside this cabin, so no lift part (shaft, cabin, cables, counterweight) is emitted into the scene graph.
+  // The lift is only a transform chain: no lift geometry, and nothing of it reaches the scene graph.
+  assert.equal(shaft.parent, null, "lift rig is not attached to the scene");
+  assert.deepEqual(shaft.children.map(c => c.name), ["cabin"]);
+  assert.deepEqual(cabin.children.map(c => c.name), ["companion-anchor"]);
   const emitted = new Set<Object3D>(); scene.scene.traverse(o => { emitted.add(o); });
-  assert.ok(!emitted.has(shaft), "lift group is not attached to the scene");
-  shaft.traverse(o => { assert.ok(!emitted.has(o), "lift part must not be emitted"); });
-  const foundation = f.boxes.find(([, w, h, d]) => w === 4.4 && h === 2.5 && d === 2.6)!;
-  near(foundation[5]!, referenceGroundHeight(vp.shaft.x, vp.shaft.z) - 1);
-  near(foundation[6]!, 2.25);
+  shaft.traverse(o => { assert.ok(!o.isMesh && !emitted.has(o), "lift part must not be drawn"); });
   assert.deepEqual(scene.cascades![0]!.center.toArray(), vp.cascade?.center ?? [0, 8, 12]);
   assert.equal(scene.cascades![0]!.radius, vp.cascade?.radius ?? 128);
   assert.equal(scene.cascades![0]!.range, 1200); assert.equal(scene.cascades![0]!.bias, 0.12);
   assert.deepEqual(scene.cascades![1]!.center.toArray(), [0, 0, 0]);
   assert.equal(scene.cascades![1]!.radius, 1500);
-  const frame = frameFor(f), pose = scene.pose!, sphere = scene.exclude!()!;
-  const vectors = f.vectors(), allocations = f.fake.created.length, updates = f.worldUpdates();
+  const frame = frameFor(f), pose = scene.pose!;
+  const vectors = f.vectors(), allocations = f.fake.created.length;
   let previousY = -Infinity;
   for (let i = 0; i <= 200; i++) {
     const s = i / 200; frame.scroll = s;
@@ -157,25 +117,15 @@ for (const [index, view] of SCENE_VIEWS.colosseum.entries()) test(view.id + " ma
     near(pose.pitch, (-reference.curve(vp.keys.tilt, s) * Math.PI) / 180, "pitch");
     near(pose.fov, reference.curve(vp.keys.fov, s), "fov");
     assert.ok(cabin.position.y >= previousY, "monotone ascent has no overshoot"); previousY = cabin.position.y;
-    assert.equal(scene.exclude!(), sphere);
-    near(sphere.x, vp.shaft.x + Math.sin(shaft.rotation.y) * 0.1);
-    near(sphere.y, cabin.position.y + 1.2);
-    near(sphere.z, vp.shaft.z + Math.cos(shaft.rotation.y) * 0.1);
-    assert.equal(sphere.w, 1.45);
   }
-  assert.equal(f.worldUpdates() - updates, 201);
   for (const s of [2, 1, 0.5, -1, 0]) {
     frame.scroll = s; scene.update!(frame);
     near(cabin.position.y, reference.curve(vp.keys.y, Math.min(1, Math.max(0, s))));
   }
-  const draws = f.draws(), y = cabin.position.y, restingPose = { ...pose };
-  for (let i = 0; i < 600; i++) { frame.time += 0.1; scene.update!(frame); scene.exclude!(); }
+  const y = cabin.position.y, restingPose = { ...pose };
+  for (let i = 0; i < 600; i++) { frame.time += 0.1; scene.update!(frame); }
   assert.equal(cabin.position.y, y); assert.deepEqual(pose, restingPose);
-  assert.equal(f.draws(), draws, "zero scroll never drifts or redraws the console");
   assert.equal(f.fake.created.length, allocations); assert.equal(f.vectors(), vectors, "ticks allocate no vectors");
-  const head = cabin.localToWorld(new f.THREE.Vector3(-0.55, 1.4, -0.55));
-  assert.equal(scene.sunVisibility!(head, new f.THREE.Vector3(0, 1, 0)), 0);
-  assert.equal(scene.sunVisibility!(head, new f.THREE.Vector3(0, -1, 0)), 1);
 });
 
 for (const view of [undefined, "", "unknown", "outlook"]) test("Colosseum initial fallback: " + String(view), async t => {
@@ -186,37 +136,30 @@ for (const view of [undefined, "", "unknown", "outlook"]) test("Colosseum initia
   assert.equal(anchor.parent!.position.y, 15);
   for (const id of ["", "unknown", "outlook", "grand-rim"]) assert.equal(scene.setView!(id), false);
   assert.equal(scene.anchor, anchor); assert.equal(scene.cascades, cascades);
-  assert.equal(f.fake.created.length, n); assert.equal(f.scopes(), 2);
+  assert.equal(f.fake.created.length, n); assert.equal(f.scopes(), 1, "only the world scope exists");
 });
 
-test("view switches replace only their child scope, apply current scroll immediately, and dispose exactly once", async t => {
+test("view switches reposition the lift, apply current scroll immediately, and dispose exactly once", async t => {
   const f = fixture(t);
   const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "high" });
   t.after(() => scene.dispose());
   const frame = frameFor(f); frame.scroll = 0.63; scene.update!(frame);
-  const pose = scene.pose, light = scene.interiorLight;
-  const world = scene.scene.children.filter(o => o !== scene.anchor.parent!.parent);
+  const pose = scene.pose, world = scene.scene.children.slice();
   const order = [1, 2, 3, 4, 0];
   for (const index of order) {
     const view = SCENE_VIEWS.colosseum[index]!;
-    const oldCabin = scene.anchor.parent!, oldShaft = oldCabin.parent!, oldShade = scene.sunVisibility;
-    const oldResources: { disposed: number }[] = [];
-    oldShaft.traverse(o => {
-      if (o.geometry) oldResources.push(o.geometry as unknown as { disposed: number });
-      if (o.material) {
-        assert.ok(!Array.isArray(o.material)); oldResources.push(o.material as unknown as { disposed: number });
-      }
-    });
+    const oldLift = scene.anchor.parent!.parent!, oldCascades = scene.cascades;
     assert.equal(scene.setView!(view.id), true);
-    assert.equal(oldShaft.parent, null); assert.ok(!scene.scene.children.includes(oldShaft));
-    assert.equal(scene.anchor.parent!.parent!.parent, null, "replacement lift stays out of the scene graph");
-    assert.ok(oldResources.every(r => r.disposed === 1));
-    assert.notEqual(scene.anchor.parent, oldCabin); assert.notEqual(scene.sunVisibility, oldShade);
-    assert.equal(scene.pose, pose); assert.equal(scene.interiorLight, light);
-    assert.equal(light!.parent, scene.anchor.parent);
+    assert.notEqual(scene.anchor.parent!.parent, oldLift);
+    assert.equal(oldLift.parent, null);
+    assert.ok(!scene.scene.children.includes(scene.anchor.parent!.parent!), "replacement lift stays out of the scene graph");
     const vp = reference.VIEWPOINTS[index]!;
+    const lift = scene.anchor.parent!.parent!;
+    near(lift.position.x, vp.shaft.x); near(lift.position.z, vp.shaft.z);
     near(scene.anchor.parent!.position.y, reference.curve(vp.keys.y, frame.scroll));
     near(scene.pose!.fov, reference.curve(vp.keys.fov, frame.scroll));
+    assert.equal(scene.pose, pose);
+    assert.notEqual(scene.cascades, oldCascades);
     assert.deepEqual(scene.cascades![0]!.center.toArray(), vp.cascade?.center ?? [0, 8, 12]);
     assert.equal(scene.cascades![0]!.radius, vp.cascade?.radius ?? 128);
     assert.ok(world.every(o => scene.scene.children.includes(o)), "world/sky are retained");
@@ -226,9 +169,9 @@ test("view switches replace only their child scope, apply current scroll immedia
     assert.equal(f.fake.created.length, count);
   }
   assert.equal(scene.setView!("foreign"), false);
-  assert.equal(f.scopes(), 7, "one main scope plus one child per effective view");
+  assert.equal(f.scopes(), 1, "switches open no per-view resource scope");
   scene.dispose(); scene.dispose(); scene.sky!.dispose();
-  assert.equal(scene.exclude!(), null); assert.equal(scene.setView!("sunbeam"), false);
+  assert.equal(scene.setView!("sunbeam"), false);
   assert.deepEqual(f.fake.created.slice(f.baseline).filter(r => r.disposed !== 1), []);
   assert.equal(scene.scene.children.length, 0);
 });
@@ -265,44 +208,16 @@ test("landmark meshes, flame cypresses and extra umbrella pines are built and re
   assert.deepEqual(f.fake.created.slice(f.baseline).filter(r => r.disposed !== 1), []);
 });
 
-test("elevator console redraws only on nearest-level/direction changes and selects the nearest level", t => {
+test("lift rig is a clamped kinematic chain with no visual geometry", t => {
   const f = fixture(t), scope = sceneResources(f.THREE);
   t.after(() => scope.dispose());
-  const lift = createElevator(scope.THREE, f.api, { levels: [4, 19, 34], name: "test-lift" });
-  assert.equal(lift.group.name, "test-lift");
-  assert.deepEqual(MULLIONS_OPEN, [Math.PI / 2, Math.PI, (3 * Math.PI) / 2]);
-  const material = lift.group.children[0]!.material as ShaderMaterial;
-  const check = (y: number, dir: number, redraw: boolean, level: number) => {
-    const before = f.draws(); lift.update(y, dir);
-    assert.equal(f.draws() > before, redraw);
-    assert.equal(material.uniforms.uLevelSel!.value, level);
-  };
-  check(4, 0, false, 0); check(5, 2, true, 0); check(6, 1, false, 0);
-  check(6, -2, true, 0); check(7, -1, false, 0); check(12, -1, true, 1);
-  check(19, 1, true, 1); check(19, -1, false, 1); check(34, 0, true, 2);
-  check(100, 0, false, 2); assert.equal(lift.cabin.position.y, 34);
-  check(-100, 0, true, 0); assert.equal(lift.cabin.position.y, 4);
-});
-
-test("glass retro-glare suppression stays verbatim with the approved shader", () => {
-  assert.ok(elevatorShaders(glsl).GLASS_FRAG.includes(GLARE_SNIPPET));
-});
-
-test("setView preserves the active elevator on build failure and recovers on retry", async t => {
-  const f = fixture(t);
-  const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "low", view: "grand-rim" });
-  t.after(() => scene.dispose());
-  const prevAnchor = scene.anchor, prevCascades = scene.cascades, prevLightParent = scene.interiorLight!.parent;
-  const beforeFail = f.fake.created.length;
-  f.setFailConsole(true);
-  assert.throws(() => scene.setView!("sunbeam"), /Canvas2D/);
-  assert.equal(scene.anchor, prevAnchor, "previous elevator stays active after failed switch");
-  assert.equal(scene.cascades, prevCascades);
-  assert.equal(scene.interiorLight!.parent, prevLightParent);
-  assert.deepEqual(f.fake.created.slice(beforeFail).filter(r => r.disposed !== 1), [], "failed scope resources disposed");
-  f.setFailConsole(false);
-  assert.equal(scene.setView!("sunbeam"), true, "retry of target view succeeds");
-  assert.notEqual(scene.anchor, prevAnchor);
-  scene.dispose();
-  assert.deepEqual(f.fake.created.slice(f.baseline).filter(r => r.disposed !== 1), []);
+  const lift = createLiftRig(scope.THREE, { x: 3, z: -4, heading: 0.5, levels: [4, 19, 34] });
+  assert.equal(lift.group.name, "elevator");
+  near(lift.group.position.x, 3); near(lift.group.position.z, -4); near(lift.group.rotation.y, 0.5);
+  assert.deepEqual(lift.group.children.map(c => c.name), ["cabin"]);
+  assert.deepEqual(lift.cabin.children.map(c => c.name), ["companion-anchor"]);
+  assert.equal(lift.cabin.position.y, 4);
+  lift.update(12); assert.equal(lift.cabin.position.y, 12);
+  lift.update(100); assert.equal(lift.cabin.position.y, 34);
+  lift.update(-100); assert.equal(lift.cabin.position.y, 4);
 });
