@@ -60,12 +60,13 @@ type piLoginController struct {
 	// finalMu -> mu -> attempt.mu.
 	finalMu sync.Mutex
 
-	mu          sync.Mutex
-	closed      bool
-	starting    bool
-	active      *piLoginAttempt
-	state       piLoginStatus
-	pendingStop []*piLoginAttempt // guarded by finalMu
+	mu              sync.Mutex
+	closed          bool
+	starting        bool
+	active          *piLoginAttempt
+	state           piLoginStatus
+	pendingStop     []*piLoginAttempt // guarded by finalMu
+	onWaitFinalized func()            // test hook invoked right before waiting on finalizedCh
 }
 
 type piLoginAttempt struct {
@@ -670,30 +671,10 @@ func (d *Daemon) handleAccountPiLoginComplete(w http.ResponseWriter, r *http.Req
 	c.finalMu.Lock()
 	defer c.finalMu.Unlock()
 
-	var att *piLoginAttempt
-	var st piLoginStatus
-	for {
-		c.mu.Lock()
-		starting := c.starting
-		att = c.active
-		st = clonePiLoginStatus(c.state)
-		var finalizingDone <-chan struct{}
-		if att != nil {
-			finalizingDone = att.finalizedCh
-		}
-		c.mu.Unlock()
-
-		if starting {
-			accountError(w, http.StatusConflict, "login_in_progress")
-			return
-		}
-		if finalizingDone != nil {
-			c.finalMu.Unlock()
-			<-finalizingDone
-			c.finalMu.Lock()
-			continue
-		}
-		break
+	starting, att, st := c.activeOrWaitFinalizingLocked()
+	if starting {
+		accountError(w, http.StatusConflict, "login_in_progress")
+		return
 	}
 	if att == nil {
 		if attempt != "" && st.Attempt == attempt && st.State == "succeeded" {
@@ -740,6 +721,32 @@ func (d *Daemon) handleAccountPiLoginComplete(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, finalStatus)
 }
 
+func (c *piLoginController) activeOrWaitFinalizingLocked() (starting bool, att *piLoginAttempt, st piLoginStatus) {
+	for {
+		c.mu.Lock()
+		starting = c.starting
+		att = c.active
+		st = clonePiLoginStatus(c.state)
+		var finalizingDone <-chan struct{}
+		var waitHook func()
+		if att != nil {
+			finalizingDone = att.finalizedCh
+			waitHook = c.onWaitFinalized
+		}
+		c.mu.Unlock()
+
+		if starting || finalizingDone == nil {
+			return starting, att, st
+		}
+		c.finalMu.Unlock()
+		if waitHook != nil {
+			waitHook()
+		}
+		<-finalizingDone
+		c.finalMu.Lock()
+	}
+}
+
 func (d *Daemon) handleAccountPiLoginCancel(w http.ResponseWriter, r *http.Request) {
 	attempt, ok := decodeOptionalPiAttempt(w, r)
 	if !ok {
@@ -750,30 +757,10 @@ func (d *Daemon) handleAccountPiLoginCancel(w http.ResponseWriter, r *http.Reque
 	c.finalMu.Lock()
 	defer c.finalMu.Unlock()
 
-	var att *piLoginAttempt
-	var st piLoginStatus
-	for {
-		c.mu.Lock()
-		starting := c.starting
-		att = c.active
-		st = clonePiLoginStatus(c.state)
-		var finalizingDone <-chan struct{}
-		if att != nil {
-			finalizingDone = att.finalizedCh
-		}
-		c.mu.Unlock()
-
-		if starting {
-			accountError(w, http.StatusConflict, "login_in_progress")
-			return
-		}
-		if finalizingDone != nil {
-			c.finalMu.Unlock()
-			<-finalizingDone
-			c.finalMu.Lock()
-			continue
-		}
-		break
+	starting, att, st := c.activeOrWaitFinalizingLocked()
+	if starting {
+		accountError(w, http.StatusConflict, "login_in_progress")
+		return
 	}
 	if att == nil {
 		if attempt != "" && st.Attempt != "" && st.Attempt != attempt {
@@ -801,7 +788,7 @@ func (d *Daemon) handlePiLoginChildExit(att *piLoginAttempt) {
 	defer c.finalMu.Unlock()
 
 	c.mu.Lock()
-	if c.active != att || c.starting {
+	if c.active != att || c.starting || att.finalizedCh != nil {
 		c.mu.Unlock()
 		return
 	}
@@ -838,7 +825,7 @@ func (d *Daemon) onPiLoginTimeout(att *piLoginAttempt, reason string) {
 	defer c.finalMu.Unlock()
 
 	c.mu.Lock()
-	if c.active != att {
+	if c.active != att || att.finalizedCh != nil {
 		c.mu.Unlock()
 		return
 	}
@@ -853,7 +840,7 @@ func (d *Daemon) onPiLoginDisconnectTimeout(att *piLoginAttempt) {
 	defer c.finalMu.Unlock()
 
 	c.mu.Lock()
-	if c.active != att {
+	if c.active != att || att.finalizedCh != nil {
 		c.mu.Unlock()
 		return
 	}
@@ -884,8 +871,12 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 	}
 	if att.finalizedCh != nil {
 		done := att.finalizedCh
+		waitHook := c.onWaitFinalized
 		c.mu.Unlock()
 		c.finalMu.Unlock()
+		if waitHook != nil {
+			waitHook()
+		}
 		<-done
 		c.finalMu.Lock()
 		c.mu.Lock()

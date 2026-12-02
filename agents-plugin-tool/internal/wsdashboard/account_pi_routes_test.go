@@ -1187,6 +1187,14 @@ func TestPiLoginFinalizeReleasesFinalMuAcrossStopIOAndSerializesCallers(t *testi
 
 	// Concurrent complete and cancel must release finalMu to wait on finalizedCh rather than
 	// committing a slot or returning stale running state.
+	var waitHits atomic.Int32
+	bothWaiting := make(chan struct{})
+	d.piLogin.onWaitFinalized = func() {
+		if waitHits.Add(1) == 2 {
+			close(bothWaiting)
+		}
+	}
+
 	type httpRes struct {
 		code int
 		body string
@@ -1201,6 +1209,8 @@ func TestPiLoginFinalizeReleasesFinalMuAcrossStopIOAndSerializesCallers(t *testi
 		c, b := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/cancel", `{"attempt":"att-1"}`)
 		cancelCh <- httpRes{c, b}
 	}()
+
+	wstestutil.WaitSignal(t, "both complete and cancel entered finalizedCh wait", bothWaiting)
 
 	// Even with concurrent complete/cancel waiting on finalizedCh, finalMu stays unblocked.
 	retryDone2 := make(chan struct{})
@@ -1229,6 +1239,89 @@ func TestPiLoginFinalizeReleasesFinalMuAcrossStopIOAndSerializesCallers(t *testi
 	}
 	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
 		t.Fatalf("staging dir %q remained after finalize: %v", stagingDir, err)
+	}
+	if host.stopCount() != 1 || !att.isHolderStopped() {
+		t.Fatalf("unexpected stop state (calls=%d, stopped=%v)", host.stopCount(), att.isHolderStopped())
+	}
+}
+
+func TestPiLoginQueuedChildExitSkipsReadyAndAddSlotWhenAlreadyFinalizing(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	unblock := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+
+	d, att, host, _ := newPiLoginFinalizeFixture(t, func(string, int) error {
+		enterOnce.Do(func() { close(entered) })
+		<-release
+		return nil
+	})
+	stagingDir, err := wscred.CreateManagedSlotDirUnder(d.dir, piRPCHarnessName, "slot-queued-exit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	att.existing = false
+	att.slotID = "slot-queued-exit"
+	att.dir = stagingDir
+	att.releaseTempDeny = wscred.RegisterTempSlotDir(stagingDir)
+
+	var preflightCalls atomic.Int32
+	d.slotAuthPreflight = func(string, string) error {
+		preflightCalls.Add(1)
+		return nil
+	}
+
+	type httpRes struct {
+		code int
+		body string
+	}
+	cancelDone := make(chan struct{})
+	var cancRes httpRes
+	go func() {
+		defer close(cancelDone)
+		c, b := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/cancel", `{"attempt":"att-1"}`)
+		cancRes = httpRes{c, b}
+	}()
+	t.Cleanup(func() {
+		unblock()
+		<-cancelDone
+	})
+
+	wstestutil.WaitSignal(t, "cancel entered stopHolder", entered)
+
+	// Simulate a queued handlePiLoginChildExit arriving after cancel claimed finalization
+	// and released finalMu across stopHolder(). It must bail out without running
+	// readiness checks or registering a dangling slot.
+	exitDone := make(chan struct{})
+	go func() {
+		d.handlePiLoginChildExit(att)
+		close(exitDone)
+	}()
+	wstestutil.WaitSignal(t, "queued child exit bails out while stopHolder is blocked", exitDone)
+
+	if preflightCalls.Load() != 0 {
+		t.Fatalf("queued child exit checked slot readiness during cancel (%d calls)", preflightCalls.Load())
+	}
+	if _, ok := d.accountSlots.ResolveSlot(piRPCHarnessName, att.slotID); ok {
+		t.Fatalf("queued child exit committed dangling slot %q while cancel was finalizing", att.slotID)
+	}
+
+	unblock()
+
+	<-cancelDone
+	if cancRes.code != http.StatusOK || !strings.Contains(cancRes.body, `"cancelled"`) {
+		t.Fatalf("cancel = %d (%s), want 200 cancelled", cancRes.code, cancRes.body)
+	}
+	if preflightCalls.Load() != 0 {
+		t.Fatalf("unexpected readiness check after cancel (%d calls)", preflightCalls.Load())
+	}
+	if _, ok := d.accountSlots.ResolveSlot(piRPCHarnessName, att.slotID); ok {
+		t.Fatalf("slot %q registered after cancel completed", att.slotID)
+	}
+	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+		t.Fatalf("staging dir %q remained after cancel: %v", stagingDir, err)
 	}
 	if host.stopCount() != 1 || !att.isHolderStopped() {
 		t.Fatalf("unexpected stop state (calls=%d, stopped=%v)", host.stopCount(), att.isHolderStopped())
