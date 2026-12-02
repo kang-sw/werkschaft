@@ -60,10 +60,12 @@ type peer struct {
 	stop       chan struct{}
 	once       sync.Once
 	closeCode  int
+	done       chan struct{}
 }
 
 var hostPattern = regexp.MustCompile(`^[a-z0-9_-]{8,64}$`)
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var ciphertextPattern = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 var hashPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 
 func NewServer(c Config) (*Server, error) {
@@ -122,6 +124,12 @@ func (s *Server) emit(p *peer, v any) {
 func (s *Server) presence(host, slot, event string) {
 	s.emit(s.hosts[host], Frame{Type: event, SlotID: slot})
 }
+func (s *Server) wakeSweep() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
 func (s *Server) detach(p *peer) {
 	if p.slot == "" {
 		if s.hosts[p.host] == p {
@@ -131,6 +139,7 @@ func (s *Server) detach(p *peer) {
 		key := deviceKey{p.host, p.slot}
 		if s.devices[key] == p {
 			delete(s.devices, key)
+			s.wakeSweep()
 			s.presence(p.host, p.slot, "device_offline")
 		}
 	}
@@ -174,6 +183,7 @@ func (s *Server) Sweep() {
 	for key, p := range s.devices {
 		if now.Sub(p.lastSeen) > 90*time.Second {
 			delete(s.devices, key)
+			s.wakeSweep()
 			s.presence(p.host, p.slot, "device_offline")
 			p.shutdown(1001)
 		}
@@ -272,7 +282,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, host, role strin
 			http.Error(w, "store", 500)
 			return
 		}
-		if !supported || !ok || !equal(tokenHash(tok), row.TokenHash) {
+		if !supported || tok == "" || !ok || !equal(tokenHash(tok), row.TokenHash) {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
@@ -301,7 +311,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, host, role strin
 		},
 		Handler: func(ws *websocket.Conn) {
 			ws.MaxPayloadBytes = MaxFrameBytes
-			p := &peer{ws: ws, host: host, slot: slot, lastSeen: s.now(), out: make(chan any, QueueCapacity+128), stop: make(chan struct{})}
+			p := &peer{ws: ws, host: host, slot: slot, lastSeen: s.now(), out: make(chan any, QueueCapacity+128), stop: make(chan struct{}), done: make(chan struct{})}
 			s.peers[p] = true
 			if slot == "" {
 				if old := s.hosts[host]; old != nil {
@@ -343,6 +353,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, host, role strin
 			s.mu.Unlock()
 			defer s.wg.Done()
 			s.readLoop(p)
+			<-p.done
 		},
 	}
 	handler.ServeHTTP(w, r)
@@ -369,6 +380,7 @@ var textCodec = websocket.Codec{Unmarshal: func(data []byte, kind byte, v any) e
 
 func (s *Server) writeLoop(p *peer) {
 	defer s.wg.Done()
+	defer close(p.done)
 	defer func() {
 		_ = p.ws.Close()
 		s.mu.Lock()
@@ -476,6 +488,10 @@ func (s *Server) process(p *peer, f Frame) {
 		}
 		if !ok {
 			fail("unknown_slot")
+			return
+		}
+		if !ciphertextPattern.MatchString(f.Ciphertext) {
+			fail("invalid_ciphertext")
 			return
 		}
 		decoded, err := base64.RawURLEncoding.Strict().DecodeString(f.Ciphertext)

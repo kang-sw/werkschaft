@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsremoterelay"
 )
@@ -36,11 +37,14 @@ func parseOptions(args []string, getenv func(string) string, output io.Writer) (
 	fs := flag.NewFlagSet("ws-remote-relay", flag.ContinueOnError)
 	fs.SetOutput(output)
 	fs.StringVar(&o.listen, "listen", env("LISTEN_ADDR", ":8080"), "HTTP listen address")
-	fs.StringVar(&o.token, "host-token", getenv("HOST_TOKEN"), "host bearer secret (prefer HOST_TOKEN)")
+	fs.StringVar(&o.token, "host-token", "", "host bearer secret (prefer HOST_TOKEN)")
 	fs.StringVar(&o.db, "db", env("DB_PATH", "relay.sqlite"), "SQLite database path")
 	fs.IntVar(&o.max, "max-envelope-bytes", max, "maximum decoded ciphertext bytes (1..65536)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	if o.token == "" {
+		o.token = getenv("HOST_TOKEN")
 	}
 	if fs.NArg() != 0 {
 		return o, errors.New("unexpected positional arguments")
@@ -69,7 +73,7 @@ func serve(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: relay, ReadHeaderTimeout: 10 * 1e9}
+	server := &http.Server{Handler: relay, ReadHeaderTimeout: 10 * time.Second}
 	finished := make(chan error, 1)
 	go func() { finished <- server.Serve(listener) }()
 	select {

@@ -159,6 +159,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		key := deviceKey{host, slot}
 		if p := s.devices[key]; p != nil {
 			delete(s.devices, key)
+			s.wakeSweep()
 			s.presence(host, slot, "device_offline")
 			p.shutdown(4001)
 		}

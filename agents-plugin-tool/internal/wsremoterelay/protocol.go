@@ -1,7 +1,10 @@
 // Package wsremoterelay implements the blind ws-remote-relay/v1 transport.
 package wsremoterelay
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	Protocol                = "ws-remote-relay.v1"
@@ -60,3 +63,15 @@ type Pair struct {
 }
 
 func sequence(n uint64) *uint64 { return &n }
+
+// MarshalJSON retains the required ciphertext field even for an empty envelope.
+func (f Frame) MarshalJSON() ([]byte, error) {
+	type wire Frame
+	if f.Type == "envelope" {
+		return json.Marshal(struct {
+			wire
+			Ciphertext string `json:"ciphertext"`
+		}{wire(f), f.Ciphertext})
+	}
+	return json.Marshal(wire(f))
+}
