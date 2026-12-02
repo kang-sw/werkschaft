@@ -41,6 +41,8 @@ Capture, so a fresh worker invents no product, API, or verification decision:
 - constraints
 - verification expectations
 - the manuals that apply
+- for refactoring or replacement work, what obsolete code to retire
+  (preferring structural fixes over patchwork)
 - an approved visual reference: prefer text (HTML, SVG); link mockups at their
   tracked `ai-docs/assets/mockups/YYMMDD/<topic name>/` location, store
   binaries in `<ticket root>/assets/<stem>/`; verification compares a result

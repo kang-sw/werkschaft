@@ -67,28 +67,6 @@ Deliverables stay grouped by package:
 Do not add loose root-level `cmd/`, `internal/`, `scripts/`, or language module
 files for plugin or tooling code unless a ticket changes the layout.
 
-## Code Standards
-
-1. **Simplicity.** Write the simplest complete implementation that satisfies the
-   ticket's contract.
-2. **Surgical changes.** Change only what the task requires; follow existing
-   style.
-3. **Responsibility check.** Keep module roles clean; split when responsibility
-   drifts.
-4. **Testability.** Prefer explicit dependencies, minimal hidden state, and pure
-   logic over side effects.
-5. **Skill/agent authoring.** Before editing skills, agents, prompts, or
-   convention docs, read `ai-docs/manuals/skill-authoring.md`
-   and apply its invariant checklist to every changed Invariants/Constraints
-   line.
-6. **File-touch budget.** Targets are Windows PCs with heavy antivirus, where
-   every file touch is scanned. Keep live state in memory, persist only
-   appended deltas for recovery, and keep interactive paths off file I/O;
-   follow `ai-docs/manuals/performance.md` and count file operations per action.
-   Before adding or changing persisted data, pick its storage type in that
-   manual's `## Storage Types`.
-7. **Frontend update budget.** Follow `## Frontend Minimal Updates` in `ai-docs/manuals/performance.md`.
-
 ## Workflow
 
 ### Approval Protocol
@@ -207,12 +185,9 @@ proceed fact normalizes to `n/a`.
 Each row's manual is read before editing a file its `paths` cover. This is a
 live obligation, not a pointer list: the worker playbook reads every matching
 row's manual before editing, and ticket fact population copies matching rows
-into a ticket's `## Constraints`. `skill-authoring.md` and
-`wsflow-mirroring.md` were already required - the first by `## Code Standards`
-above, the second by its own `summary:` - and declaring them here is what
-makes that requirement reach a path-scoped reader. Adding a row binds every
-future edit under its `paths`, so add one only for a manual whose rules a
-change to those paths must not contradict.
+into a ticket's `## Constraints`. Adding a row binds every future edit under its
+`paths`, so add one only for a manual whose rules a change to those paths must
+not contradict.
 
 ### Commit Rules
 
@@ -384,4 +359,4 @@ ai-docs/tickets/.dropped/
      `## Project Orientation` section or the `repo` note layer; a procedure
      goes in `ai-docs/manuals/`; process goes in skills. -->
 
-<!-- Template Version: v0050 -->
+<!-- Template Version: v0052 -->
