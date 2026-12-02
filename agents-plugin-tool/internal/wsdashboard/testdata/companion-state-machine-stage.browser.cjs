@@ -48,21 +48,13 @@ async function waitEngine(page, want) {
     });
 }
 
-// ensureActive waits for the attached script. Each sandbox generation starts a
-// fresh Worker inside the binding 200 ms init window, which a loaded CI host
-// can miss; that fallback is the designed outcome, so a bounded number of
-// Retry presses (the same path as the Settings Retry button) is allowed and
-// logged. Any other fallback reason fails at once.
+// ensureActive waits for the attached script. The 200 ms init window opens
+// only when the sandbox Worker has booted, so frame and Worker startup on a
+// loaded host is not charged to the script; any fallback fails at once.
 async function ensureActive(page) {
-  for (let attempt = 0; ; attempt++) {
-    await page.waitForFunction(() => ['active', 'fallback'].includes(document.querySelector('.ws-companion')?.dataset.stateMachine), null, { timeout: 15_000 });
-    const status = await page.evaluate(() => window.WsCompanion.stateMachine.status());
-    if (status.status === 'active') return;
-    if (attempt >= 4 || !/did not initialize within/.test(status.reason)) throw new Error('script fell back: ' + JSON.stringify(status));
-    console.log('init window missed on a loaded host; retrying: ' + status.reason);
-    await page.evaluate(id => window.WsCompanion.stateMachine.retry(id), packID);
-    await page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.stateMachine !== 'fallback', null, { timeout: 5_000 }).catch(() => {});
-  }
+  await page.waitForFunction(() => ['active', 'fallback'].includes(document.querySelector('.ws-companion')?.dataset.stateMachine), null, { timeout: 15_000 });
+  const status = await page.evaluate(() => window.WsCompanion.stateMachine.status());
+  if (status.status !== 'active') throw new Error('script fell back: ' + JSON.stringify(status));
 }
 
 async function waitScenario(page, want) {
@@ -139,6 +131,8 @@ async function openSettings(page) {
     // Toggling on detaches the script live on the stage tab.
     await builtin.check();
     await waitEngine(page, 'builtin');
+    // The stage tab plays scenarios only in front (a background tab gets no frames).
+    await page.bringToFront();
     await page.waitForTimeout(1200);
     await post(page, 'replying', 'session.replying');
     await waitScenario(page, 'working_tatata');
@@ -156,6 +150,7 @@ async function openSettings(page) {
     await row.locator('input[data-companion-pack-builtin="' + packID + '"]').uncheck();
     await page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.stateMachine !== 'builtin', null, { timeout: 15_000 });
     await ensureActive(page);
+    await page.bringToFront();
     await page.waitForTimeout(1200);
     await post(page, 'replying', 'session.replying');
     await waitScenario(page, 'sm_test_reply');

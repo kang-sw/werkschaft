@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BRIDGE_LOAD_TIMEOUT_MS, createSandboxHost } from "./host.ts";
+import { createSandboxHost } from "./host.ts";
 import type { FrameHandle, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxResult } from "./host.ts";
-import { CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, STRIKE_LIMIT, TICK_INTERVAL_MS } from "./types.ts";
+import {
+  BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
+} from "./types.ts";
 import type { HostToBridge } from "./types.ts";
 
 type FakeFrame = FrameHandle & { posts: HostToBridge[]; removed: boolean; src: string };
@@ -56,11 +58,14 @@ function fakeEnv() {
         }
         if (!next) break;
         timers.delete(next[0]);
-        now = next[1].due;
+        // An overdue timer (after a stall) fires late, at the current time.
+        now = Math.max(now, next[1].due);
         next[1].fn();
       }
       now = target;
     },
+    /** A main-thread stall: the clock moves and no timer fires until the next advance. */
+    stall(ms: number) { now += ms; },
     send(source: unknown, data: unknown) { handler?.(source, data); },
     setHidden(value: boolean) {
       hidden = value;
@@ -99,6 +104,7 @@ async function activeHost(fake: Fake = fakeEnv(), load = LOAD) {
   fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
   const init = lastPost(frame);
   assert.equal(init.type, "init");
+  fake.send(frame.window, { type: "booted", generationId: init.generationId });
   fake.send(frame.window, { type: "ready", generationId: init.generationId, ok: true, durationMs: 1 });
   assert.equal((await loaded).status, "active");
   return { fake, host, frame, generationId: init.generationId, diagnostics };
@@ -243,32 +249,112 @@ test("a 250 ms hard stall terminates at once", async () => {
   assert.equal(queued.result?.fallback, true);
 });
 
-test("init timeout and init failure fall back; the bridge stand-in falls back at once", async () => {
+const reasonOf = (s: { status: string; reason?: string }) => s.status === "fallback" ? s.reason ?? "" : "";
+
+test("the 200 ms init window starts at the Worker's booted report, not at frame creation", async () => {
   const fake = fakeEnv();
   const host = createSandboxHost({ env: fake.env });
   const loaded = host.load(LOAD);
-  fake.send(fake.frames[0]!.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const frame = fake.frames[0]!;
+  // A slow host: the bridge hello and the Worker spawn take far longer than 200 ms.
+  fake.advance(INIT_TIMEOUT_MS * 3);
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const { generationId } = lastPost(frame);
+  fake.advance(INIT_TIMEOUT_MS * 3);
+  assert.equal(host.state().status, "loading", "startup is not charged to the script");
+  // A booted report from another generation does not open the window.
+  fake.send(frame.window, { type: "booted", generationId: generationId + 1 });
+  fake.send(frame.window, { type: "booted", generationId });
   fake.advance(INIT_TIMEOUT_MS - 1);
   assert.equal(host.state().status, "loading");
+  // A second booted does not restart the window.
+  fake.send(frame.window, { type: "booted", generationId });
   fake.advance(1);
+  await flush();
   const state = await loaded;
   assert.equal(state.status, "fallback");
-  assert.match(state.status === "fallback" ? state.reason : "", /did not initialize/);
+  assert.match(reasonOf(state), /did not initialize within 200 ms/);
+});
+
+test("a booted script that answers inside 200 ms goes active even after a slow startup", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const loaded = host.load(LOAD);
+  const frame = fake.frames[0]!;
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS / 2);
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const { generationId } = lastPost(frame);
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS / 2 - 1);
+  fake.send(frame.window, { type: "booted", generationId });
+  fake.advance(INIT_TIMEOUT_MS - 1);
+  fake.send(frame.window, { type: "ready", generationId, ok: true, durationMs: 150 });
+  assert.equal((await loaded).status, "active");
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS * 2);
+  assert.equal(host.state().status, "active", "no startup timer survives the boot");
+});
+
+test("the bridge-startup deadline falls back when the bridge or the Worker never starts", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const noBridge = host.load(LOAD);
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS - 1);
+  assert.equal(host.state().status, "loading");
+  fake.advance(1);
+  assert.match(reasonOf(await noBridge), /bridge did not load within 2000 ms/);
+  assert.equal(fake.frames[0]!.removed, true);
+
+  // The hello arrived and init was posted, but the Worker never booted.
+  const noWorker = host.load({ ...LOAD, etag: "rev-2" });
+  const frame = fake.frames[1]!;
+  fake.advance(100);
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS - 101);
+  assert.equal(host.state().status, "loading", "the startup clock runs from frame creation");
+  fake.advance(1);
+  assert.match(reasonOf(await noWorker), /Worker did not start within 2000 ms/);
+});
+
+test("the bridge-startup clock does not charge a main-thread stall", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const stalled = host.load(LOAD);
+  // The page parses a model for 5 s; the overdue slice counts 100 ms only.
+  fake.stall(BRIDGE_STARTUP_TIMEOUT_MS * 2.5);
+  fake.advance(0);
+  assert.equal(host.state().status, "loading", "a stall is not startup time");
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS - 101);
+  assert.equal(host.state().status, "loading");
+  // Responsive time still runs out: a bridge that never loads falls back.
+  fake.advance(1);
+  assert.match(reasonOf(await stalled), /bridge did not load within 2000 ms/);
+
+  // After a stall, a bridge that does load goes active as usual.
+  const late = host.load({ ...LOAD, etag: "rev-2" });
+  const frame = fake.frames[1]!;
+  fake.stall(BRIDGE_STARTUP_TIMEOUT_MS * 2);
+  fake.advance(0);
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const { generationId } = lastPost(frame);
+  fake.send(frame.window, { type: "booted", generationId });
+  fake.send(frame.window, { type: "ready", generationId, ok: true, durationMs: 3 });
+  assert.equal((await late).status, "active");
+});
+
+test("init failure falls back; the bridge stand-in falls back at once", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
 
   const second = host.load({ ...LOAD, etag: "rev-2" });
-  const frame = fake.frames[1]!;
+  const frame = fake.frames[0]!;
   fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  fake.send(frame.window, { type: "booted", generationId: lastPost(frame).generationId });
   fake.send(frame.window, { type: "ready", generationId: lastPost(frame).generationId, ok: false, error: "SyntaxError: x", durationMs: 2 });
   const failed = await second;
-  assert.match(failed.status === "fallback" ? failed.reason : "", /failed to load: SyntaxError/);
+  assert.match(reasonOf(failed), /failed to load: SyntaxError/);
 
   const third = host.load({ ...LOAD, etag: "rev-3" });
-  fake.send(fake.frames[2]!.window, { type: "ready", generationId: 0, ok: false, durationMs: 0 });
-  assert.match((s => s.status === "fallback" ? s.reason : "")(await third), /bridge is unavailable/);
-
-  const fourth = host.load({ ...LOAD, etag: "rev-4" });
-  fake.advance(BRIDGE_LOAD_TIMEOUT_MS);
-  assert.match((s => s.status === "fallback" ? s.reason : "")(await fourth), /did not load/);
+  fake.send(fake.frames[1]!.window, { type: "ready", generationId: 0, ok: false, durationMs: 0 });
+  assert.match(reasonOf(await third), /bridge is unavailable/);
 });
 
 test("a protocol violation falls back at once; an unknown asset is only a warning", async () => {

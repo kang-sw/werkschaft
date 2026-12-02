@@ -173,7 +173,18 @@ export const SCRIPT_PRIORITY_MAX = 55;
 export const DIRECTED_PRIORITY = 62;
 export const QUIP_LIMIT = 140;
 export const SELF_BUDGET_MS = 5;
+/**
+ * The pack script's own init window: from the Worker's "booted" report (its
+ * bootstrap ran and the script import is next) to its "ready".
+ */
 export const INIT_TIMEOUT_MS = 200;
+/**
+ * Sandbox startup before that window opens: the bridge frame's load and hello
+ * plus the Worker spawn and bootstrap, which is host and browser work the
+ * script does not control, so it is never charged to the script; missing it
+ * still falls back. The host counts responsive main-thread time against it.
+ */
+export const BRIDGE_STARTUP_TIMEOUT_MS = 2000;
 export const CALL_TIMEOUT_MS = 50;
 export const HARD_STALL_MS = 250;
 export const STRIKE_LIMIT = 3;
@@ -212,6 +223,11 @@ export type BridgeToHost =
    * module is unavailable (ok: false). The host posts "init" only after it.
    */
   | { type: "ready"; generationId: number; ok: boolean; error?: string; durationMs: number }
+  /**
+   * The Worker's bootstrap is running and about to import the pack script;
+   * the host starts the INIT_TIMEOUT_MS window here.
+   */
+  | { type: "booted"; generationId: number }
   /**
    * error: the handler threw (a strike). protocolError: the Worker could not
    * hand the return value over (for example it is not structured-cloneable),

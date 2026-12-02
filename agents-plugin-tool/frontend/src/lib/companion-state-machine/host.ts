@@ -11,6 +11,15 @@
 //   call in flight; everything else is dropped.
 // - Calls run one at a time (a queued tick is coalesced), so a call's 50 ms
 //   window never includes time spent behind another call.
+// - Startup is two clocks. BRIDGE_STARTUP_TIMEOUT_MS (2 s) bounds the host's
+//   own work: framing the bridge, its hello, the Worker spawn and bootstrap.
+//   It counts responsive time only (100 ms slices; a late slice counts its
+//   scheduled length), since the same-origin bridge frame shares the main
+//   thread with whatever else the page is doing, such as a VRM parse.
+//   The 200 ms init window starts only when the Worker reports "booted" (just
+//   before it imports the pack script), so a loaded host does not charge
+//   frame and Worker startup to the script, while a script whose top level
+//   hangs still falls back at 200 ms.
 // - Watchdog: 200 ms for init, 50 ms per call, 250 ms hard stall. Before any
 //   deadline counts, the host yields one macrotask so a reply that was
 //   already queued behind the timer (a main-thread stall delays both) is
@@ -30,15 +39,16 @@
 import { buildContext, sanitizeEvent } from "./dto.ts";
 import { validateIntent } from "./intent.ts";
 import {
-  CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
+  BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS,
+  STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type {
   BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, StateMachineContext, WorkerProbe,
 } from "./types.ts";
 
 export const SANDBOX_ROUTE = "/companion/state-machine-sandbox";
-/** Bound on the bridge page load (its hello); generous, it is a same-origin fetch. */
-export const BRIDGE_LOAD_TIMEOUT_MS = 5000;
+/** The startup clock's sampling step; see responsiveDeadline. */
+export const STARTUP_SLICE_MS = 100;
 /** Calls waiting behind the one in flight; more resolve at once with no intent. */
 export const CALL_QUEUE_MAX = 32;
 
@@ -191,6 +201,8 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   let generationId = 0;
   let frame: FrameHandle | null = null;
   let initPosted = false;
+  /** The Worker reported "booted": the startup clock ended and the init window runs. */
+  let booted = false;
   let lifecycleTimers: TimerHandle[] = [];
   let strikes = 0;
   let nextSeq = 1;
@@ -247,6 +259,27 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     }, ms));
   }
 
+  /**
+   * deadline for the startup clock, counted in STARTUP_SLICE_MS slices of
+   * responsive time: a slice that fired late (the main thread, which the
+   * same-origin bridge frame shares, was busy elsewhere) counts only its
+   * scheduled length, so a page busy parsing a model is not charged.
+   */
+  function responsiveDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
+    let spent = 0;
+    const slice = (): void => {
+      const length = Math.min(STARTUP_SLICE_MS, ms - spent);
+      const at = env.now();
+      timers.push(env.setTimer(() => {
+        if (!stillMissing()) return;
+        spent += Math.min(Math.max(env.now() - at, 0), length);
+        if (spent < ms) slice();
+        else deadline(timers, 0, stillMissing, expire);
+      }, length));
+    };
+    slice();
+  }
+
   function dropFrame(): void {
     clearTimers(lifecycleTimers);
     if (frame) {
@@ -256,6 +289,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     frame = null;
     generationId = 0;
     initPosted = false;
+    booted = false;
   }
 
   function drain(fallback: boolean, warning: string): void {
@@ -293,20 +327,30 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     generationId = ++lastGeneration;
     const generation = generationId;
     frame = env.createFrame(src);
-    deadline(lifecycleTimers, BRIDGE_LOAD_TIMEOUT_MS,
-      () => generationId === generation && !initPosted,
-      () => fallBack("the sandbox bridge did not load"));
+    // Startup clock: bridge load and hello, init post, Worker spawn and
+    // bootstrap, ending at "booted".
+    responsiveDeadline(lifecycleTimers, BRIDGE_STARTUP_TIMEOUT_MS,
+      () => generationId === generation && status === "loading" && !booted,
+      () => fallBack(initPosted
+        ? "the sandbox Worker did not start within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"
+        : "the sandbox bridge did not load within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"));
   }
 
   function postInit(): void {
     if (!frame || !current || initPosted) return;
     initPosted = true;
-    clearTimers(lifecycleTimers);
-    const generation = generationId;
     frame.post({
-      type: "init", generationId: generation, scriptText: current.scriptText,
+      type: "init", generationId, scriptText: current.scriptText,
       initialCtx: current.initialCtx, builtinScenarios: current.builtinScenarios,
     });
+  }
+
+  /** The Worker is about to import the script: the startup clock ends and the init window opens. */
+  function onBooted(): void {
+    if (status !== "loading" || !initPosted || booted) return;
+    booted = true;
+    clearTimers(lifecycleTimers);
+    const generation = generationId;
     deadline(lifecycleTimers, INIT_TIMEOUT_MS,
       () => generationId === generation && status === "loading",
       () => fallBack("the state machine did not initialize within " + INIT_TIMEOUT_MS + " ms"));
@@ -403,6 +447,10 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       return;
     }
     if (generation !== generationId || generation === 0) return;
+    if (type === "booted") {
+      onBooted();
+      return;
+    }
     if (type === "ready") {
       if (status !== "loading" || !initPosted) return;
       clearTimers(lifecycleTimers);

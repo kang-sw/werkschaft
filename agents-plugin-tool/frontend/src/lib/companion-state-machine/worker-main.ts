@@ -84,6 +84,8 @@ function probe(): WorkerProbe {
 
 async function init(msg: Extract<HostToBridge, { type: "init" }>): Promise<void> {
   generationId = msg.generationId;
+  // The script's init window starts now: startup up to here is the host's.
+  post({ type: "booted", generationId });
   const started = now();
   const engine = createBuiltinEngine(msg.builtinScenarios ?? ({} as BuiltinScenarioTable));
   builtin = { onEvent: (event, ctx) => engine.onEvent(event, ctx), tick: (dtMs, ctx) => engine.tick(dtMs, ctx) };

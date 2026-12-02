@@ -130,7 +130,9 @@ async function scenarios({ builtinScenarios }) {
 
     const { initHang } = out;
     assert.equal(initHang.state.status, 'fallback', 'a top-level hang past 200ms falls back');
-    assert.match(initHang.state.reason, /init|200/i);
+    // The 200 ms window opens at the Worker's "booted" report, so the hang is
+    // charged to the script's top level, not to frame or Worker startup.
+    assert.match(initHang.state.reason, /did not initialize within 200 ms/);
     assert.equal(initHang.frames, 0);
 
     const { strikes } = out;

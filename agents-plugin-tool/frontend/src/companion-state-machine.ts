@@ -4,7 +4,7 @@
 
 export * from "./lib/companion-state-machine/index.ts";
 export {
-  BRIDGE_LOAD_TIMEOUT_MS, browserEnv, CALL_QUEUE_MAX, createSandboxHost, SANDBOX_ROUTE,
+  browserEnv, CALL_QUEUE_MAX, createSandboxHost, SANDBOX_ROUTE,
 } from "./lib/companion-state-machine/host.ts";
 export type {
   FrameHandle, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxHostOptions, SandboxLoad, SandboxResult, SandboxState,

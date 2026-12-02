@@ -26,7 +26,7 @@
 import WORKER_SOURCE from "worker-source:./lib/companion-state-machine/worker-main.ts";
 import type { BridgeToHost, HostToBridge } from "./lib/companion-state-machine/types.ts";
 
-const REPLY_TYPES = new Set(["ready", "result", "probe"]);
+const REPLY_TYPES = new Set(["booted", "ready", "result", "probe"]);
 
 let worker: Worker | null = null;
 let workerUrl = "";
