@@ -1382,6 +1382,82 @@ ticket, merge, or push.
      only for `png/jpeg/webp/gif`, `attachment` for every other MIME,
      `X-Content-Type-Options: nosniff`, and the sandbox CSP header.
 
+
+### Result (250d36dd3) - 2026-12-02
+
+Implemented Phase 2 in `250d36dd3846de1a4678d64a615684e08cf54785` and
+`0bd5d37ca7f8587a7fdde55cf76b4dd569508aea`.
+
+- Added the six read-only tags, version-1 AST, deterministic fallback, strict
+  quoted-attribute scanner, 64-tag/one-level/8-attribute/2048-byte value limits,
+  per-field bounds, and 64 KiB serialized-AST budget. Invalid, reserved, nested,
+  and oversized syntax becomes escaped display text. Oversized ASTs become
+  explicitly marked text previews; the full sanitized `text_md` remains in the
+  projection and FTS, and raw adapter data remains unchanged in `ext_records`.
+- Validate decoded URLs through `net/url` with only HTTP, HTTPS and mailto.
+  Decode only terminated entities once at the markup boundary, preserving literal
+  query parameters such as `&region=`. Goldmark identifies inline/reference/
+  autolink destinations; unsafe-link segments and direct Markdown images degrade
+  to literal Markdown. Ordinary safe Markdown remains available.
+- Parse committed projection rows and optimistic sends, ignore adapter-supplied
+  ASTs, sanitize supplied fallback, upgrade live Phase 1 rows whose AST is empty,
+  and clear derived ASTs on soft deletion and tombstones. Host-owned preference
+  tables and the schema-version-1 cache contract remain unchanged (T0).
+- Registered the local-only GET/HEAD blob-resolve route in
+  `ext_chat_routes.go`. It reuses `Supervisor.BlobFetch` in-flight dedup,
+  purpose-scoped metadata cache reads, and plugin-owned `BlobStore.OpenBlob`.
+  Cached and committed `blob:<id>` refs work offline. The shared byte-serving
+  helper preserves the existing four-raster MIME allowlist, attachment fallback,
+  `nosniff`, sandbox CSP and private/no-store headers; `download=1` forces an
+  attachment even for raster bytes.
+
+Verification (Go commands ran only on `w5090`, through an admitted
+`parallel-run` slot with `--sync` inside the slot):
+
+- Final job `exec_duration-recycling-bartender` exited 0:
+  - `go test -short -count=1 ./internal/wschat -run "Test(ParseWsext|Markup)"`:
+    passed, 0.136s.
+  - `go test -short -count=1 ./internal/wsdashboard -run "TestExtChatBlob"`:
+    passed, 0.138s. Tests include local-viewer refusal, safe/unsafe MIME,
+    forced download, ownership, HEAD, offline/purpose-scoped cache, real lazy
+    adapter staging, and four concurrent route callers sharing one fetch.
+  - `go test ./internal/wschat -run "^$" -fuzz "^FuzzParseWsextMarkup$"
+    -fuzztime=10s -parallel=2`: passed, 43,248 executions, 89 new interesting
+    inputs, 11.032s.
+  - `go vet ./internal/wsext ./internal/wschat ./internal/wsdashboard`: passed.
+  - `go test -race -count=1 ./internal/wsext ./internal/wschat`: passed
+    (`wsext` 5.585s, `wschat` 5.574s).
+  - `go test -race -count=1 ./internal/wsdashboard -run
+    "Test(Daemon(Chat|ExtCache)|Extension|ExtChatBlob)"`: passed, 4.960s.
+  - `GOOS=windows GOARCH=amd64 go build ./...` and
+    `GOOS=windows GOARCH=amd64 go test -c -o /dev/null
+    ./internal/wschat ./internal/wsdashboard`: passed.
+  - Package assets were generated before dashboard tests; the frontend bundles
+    were built before the full Windows build. Ignored assets were not committed.
+- Earlier targeted job `exec_attitude-unfair-stinging` passed. The initial
+  compile-only test-fixture failure (promoted fields in a `SendParams` literal)
+  was diagnosed as a test mistake and corrected before that passing run.
+- Gofmt, LF byte checks (`crlf=0` for all nine changed Go files), commit trailer
+  checks (no co-author trailer), and `git diff --check` passed. This phase adds
+  no UI; the approved drawer mockup comparison belongs to Phase 3.
+- Storage reuses Type 4 metadata on the held SQLite connection and Type 5 blob
+  files. A cache hit adds no application-state file opens: byte serving retains
+  one `Lstat`, one open and one close, with no duplicate validation `Lstat`.
+  These are source-level operation counts; Windows security-software tracing
+  and visible-latency measurements were not performed.
+
+Independent `code-review-lite` artifact `065c80a3-01-findings.md` found no
+Critical issues and one Important issue (double/legacy entity decoding in URLs).
+The Important issue and Minor fallback-entity, full-text truncation, concurrent
+route dedup and parser-derived-expectation observations were fixed in
+`0bd5d37ca` and verified by the final gate. An unterminated attribute quote may
+literalize later tags within the bounded 20 KiB scanner window; this safe,
+bounded degradation is retained. Per the lite allocation there was no re-review.
+The previously recorded Phase 1 timer-ratchet baseline was not rerun or changed.
+
+Phases 3-4 remain unresolved and out of scope. Keep the implementation branch
+and this ticket in `ready/`; do not close, merge, or push.
+
 ### Phase 3: Generalized Top-Right Drawer Strip, Dashboard HTTP/SSE API & Unified Chat/Mail UI
 
 *Depends on Phase 1 and Phase 2.*
