@@ -1,0 +1,75 @@
+{
+  "device_private_key": "XasIfmJKikt54X-Lg4AO5m87sSkmGLb9HC-LJ_-I4Os",
+  "device_public_key": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08",
+  "encoding": "All keys and nonces are unpadded base64url unless suffixed _hex. Private keys are public test fixtures from RFC 7748 section 6.1.",
+  "envelope_id": "0123456789abcdef0123456789abcdef",
+  "envelopes": [
+    {
+      "aad": "{\"v\":1,\"host_id\":\"host-vector\",\"slot_id\":\"dev-0123456789abcdef01234567\",\"direction\":\"h2d\",\"envelope_id\":\"0123456789abcdef0123456789abcdef\"}",
+      "ciphertext": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3gTyiXkgCrwqkPBpUkumCFTsEt0_-xE01WjRbeTFDep5aDISVbVMyarYff5d1HFkVcbJwgnG4NJD12ykiA_4F_JLcfMGYo-obKymtruB1kpqDZg",
+      "direction": "h2d",
+      "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3",
+      "plaintext": "{\"v\":1,\"kind\":\"reply\",\"event_id\":\"reply-1\",\"body\":\"Hello, 세계\"}"
+    },
+    {
+      "aad": "{\"v\":1,\"host_id\":\"host-vector\",\"slot_id\":\"dev-0123456789abcdef01234567\",\"direction\":\"d2h\",\"envelope_id\":\"0123456789abcdef0123456789abcdef\"}",
+      "ciphertext": "ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PeNa12btbQRhQQ_Wryk-B97ZJX4kkjj2-x2QxalD-yfyWhNeUSVzAky1pyTvw8PGjkWSRsD-Bcbw",
+      "direction": "d2h",
+      "nonce": "ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5P",
+      "plaintext": "{\"v\":1,\"kind\":\"message\",\"body\":\"Hi, PC\"}"
+    }
+  ],
+  "host_id": "host-vector",
+  "host_private_key": "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo",
+  "host_public_key": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo",
+  "keys": {
+    "d2h": "hAWuWg0rq35vZB_6agzTL9ChqQh0iGolOobjlsyzR2c",
+    "h2d": "pXIHcpofTuzYYJ9uP-pI44rTcBtqAt0bxQ4ludvKTvs"
+  },
+  "normalizations": [
+    {
+      "envelope_id": "reply-1",
+      "event_id": "reply-1"
+    },
+    {
+      "envelope_id": "73085a55575522bf6c62470acd1fe078d0e41f554f4dccc607616e8368857337",
+      "event_id": "gap:dev-0123456789abcdef01234567:18446744073709551615"
+    },
+    {
+      "envelope_id": "9537c5fdf120482f7d58d25e9ed583f52c02b4e304ea814db1633ad565aed7e9",
+      "event_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "envelope_id": "64e01d9df382cb8f36dac21feb177fb7e293cb24f61b961101d2ed9dfed366e6",
+      "event_id": "gap:devicedevicedevicedevicedevicedevicedevicedevicedevicedevicedevicedevice:999"
+    },
+    {
+      "envelope_id": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "event_id": ""
+    }
+  ],
+  "pairing": {
+    "client_aad": "ws-remote-pair-v1/client-blob:host-vector:pair-vector-code",
+    "client_blob": "eyJ2IjoxLCJlcGhfcHViIjoiajBERnJiYVBKV0pLNWJJVTZuWjZic2xOZ3AwOWUxNGEwYnB2UGlFNEtGOCIsImN0IjoiY0hGeWMzUjFkbmQ0ZVhwN2ZIMS1mNENCZ29PRWhZYUhpaWJGRWZVdHc1RzZYajNfaFlRZ1ZXVV9zRUo1N1hQakFEakJFWkdSaW44U3FTYjZ4b2pqWmdHZE5xOXNQUkRmeEhxUHU5TG5FejlxdGw1ZkhFYUVHd2xSY2dwUGRObHMtRnNmWTl4UFRmWV9xNFlLMGlCN0d0LU1PSHUxS3NuenViZjd0c2FTQVNnTndiSGJRd29ReUtRbXZXRzFBbHMzRkpuS1FVNHYzR21QS1A5djFNZ2c0SERjbVJIUUx1WUdNcGZTbmJ0ejhxOGpOM19CNHYyZVV4S29sZzZfIn0",
+    "client_blob_nonce": "cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaH",
+    "client_key": "Gcdu_5fiMKxXavKUSidetOM_noqgqJTn207BbeGwTwI",
+    "client_nonce": "YGFiY2RlZmdoaWprbG1ubw",
+    "client_plaintext": "{\"v\":1,\"device_pub\":\"3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08\",\"device_label\":\"Phone 세계\",\"device_kind\":\"pwa\",\"nonce\":\"YGFiY2RlZmdoaWprbG1ubw\"}",
+    "device_kind": "pwa",
+    "device_label": "Phone 세계",
+    "ephemeral_private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "ephemeral_public_key": "j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8",
+    "host_name": "Work PC",
+    "host_reply_blob": "iImKi4yNjo-QkZKTlJWWl5iZmpucnZ6fbaTH4eYec4b8JWGxf6NuI2zV_Aylz_5VlXzDXw990EJEYvf7bJ16N1O0ZN1nU7WgOKefPENxzZf39c6m1n9d1kGeg58oIaqg2hokO-N8jB3Zu0cb-2drbvrT9cL82GKXjPlLQu-TG-XkH2GjDX-J6XEpjMxZjy2GicUYsxuw29K8XXIEM2aAK9SJqt2v8gY9MbTFYPOuDDo64u8QMHcXyR9J9hbp667Xtw",
+    "pairing_code": "pair-vector-code",
+    "reply_aad": "ws-remote-pair-v1/host-reply:host-vector:pair-vector-code:YGFiY2RlZmdoaWprbG1ubw",
+    "reply_blob_nonce": "iImKi4yNjo-QkZKTlJWWl5iZmpucnZ6f",
+    "reply_key": "BNfAZBWRtLEQRhVa1xzJZidFOTm1ZAcTKXs5gL-ZVyw",
+    "reply_plaintext": "{\"v\":1,\"host_id\":\"host-vector\",\"host_name\":\"Work PC\",\"slot_id\":\"dev-0123456789abcdef01234567\",\"slot_token\":\"oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8\"}",
+    "slot_token": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8",
+    "slot_token_hash": "63df81ba993d73b5f3b5771babada7eb75f1573054ed995da264441e2e7fbb6b"
+  },
+  "shared_secret_hex": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+  "slot_id": "dev-0123456789abcdef01234567",
+  "v": 1
+}
