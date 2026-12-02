@@ -89,8 +89,8 @@ func KaTeXAsset() (name string, data []byte) {
 // markdown holds a page's goldmark pipelines; all resolve item references
 // and link targets against that page.
 type markdown struct {
-	block, inline                  goldmark.Markdown
-	inlineText                     goldmark.Markdown
+	block, inline goldmark.Markdown
+	inlineText    goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
 	raw, panel, reply              goldmark.Markdown
