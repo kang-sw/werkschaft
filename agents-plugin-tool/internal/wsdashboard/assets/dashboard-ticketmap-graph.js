@@ -1,7 +1,7 @@
   // --- ticket map View C: the constellation, Keyword Soup and Ego Ring -----
   // A view on the ticket map's host contract (dashboard-ticketmap.js), its
-  // math in ticketMap.geom (dashboard-ticketmap-geom.js, right before this
-  // file). One deterministic, seeded star layout per payload, grouped into
+  // math in ticketMap.geom (-geom.js), date filter in ticketMap.date
+  // (-date.js). One deterministic, seeded star layout per payload, grouped into
   // cluster hulls, under a camera {x, y, k} with a 3-stage semantic zoom:
   // far, each cluster's Keyword Soup at its tickets' centroid and no ticket
   // title; mid, the soup fades as hub titles fade in; close, borderless
@@ -45,9 +45,8 @@
       return e;
     }
     function cl(id) { return G && G.byCluster[id]; }
-    // vis is View C's filter: status and cluster. A search fades the rest
-    // (.d-tm-qh) and a keyword highlights (.d-tm-kwh); neither hides.
-    function vis(n) { return !!n && !!S.st[n.status] && !S.cl.has(n.cluster); }
+    // vis hides by status, cluster, date; search (.d-tm-qh), keyword only dim.
+    function vis(n) { return !!n && !!S.st[n.status] && !S.cl.has(n.cluster) && tm.date.ok(n); }
     function shownI(i) { return vis(G.nodes[i]) && (!E || E.set.has(i)); }
     function tr(p) { return "translate(" + p.x.toFixed(1) + "," + p.y.toFixed(1) + ")"; }
     function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
@@ -112,9 +111,9 @@
       var spec = ST_ICON[s] || ST_ICON.todo;
       return sv("path", { "class": "d-tm-cico " + spec.cls + " d-tm-cico-" + s, d: spec.d, transform: iconScale(r, cx, cy), "aria-hidden": "true" });
     }
-    // tools builds the overlay controls: the toolbar (edge toggles, the
-    // similarity threshold and edge count, the Ego Ring button, the keyword
-    // chip), the hint, the ego bar, the legend and the zoom control.
+    // tools builds the overlay controls: the 2-row toolbar (edge toggles,
+    // similarity and edge count; Ego Ring, date filter, keyword chip), the
+    // hint, the ego bar, the legend and the zoom control.
     function tools() {
       var t = U.tool = mk(box, "div", "d-tm-ctool", null, "tmctool");
       t.setAttribute("role", "toolbar");
@@ -146,13 +145,14 @@
       });
       U.tho = mk(t, "output", "d-tm-cout");
       U.simn = mk(mk(t, "span", "d-tm-ccnt", wsT("js.tmap.c.edges")), "b", "", "0", "tmsimn");
-      mk(t, "span", "d-tm-csep");
+      tm.date.row(t);
       U.ego = btn(t, "btn d-tm-btn", "◎ " + wsT("js.tmap.focus.ego"), "tmegob", null, function () { if (S.sel !== null) enterEgo(S.sel); });
       U.ego.title = wsT("js.tmap.c.ego.tip") + " (E)";
       U.ego.appendChild(tm.kbd("E"));
       U.ego.disabled = true;
       U.mention = tm.mentionButton(function () { return G && G.nodes[S.sel]; }, "d-tm-cmention");
       if (U.mention) { U.mention.disabled = true; t.appendChild(U.mention); }
+      tm.date.radio(t, filter);
       // The keyword chip: "<prefix> <term> (n) ×", the × its clear button.
       U.kw = mk(t, "span", "d-tm-ckw", null, "tmckw");
       U.kw.hidden = true;
