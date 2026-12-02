@@ -388,11 +388,13 @@ func TestDaemonGrantRevocationHooksAndAgentRecordLabel(t *testing.T) {
 	// 1. AgentRecord populates Label from Record.Label.
 	lead := h.lead(BackendClaude, LeadOptions{DashboardControlAccess: true})
 	leadConv := h.runner.conv(lead.ID)
+	var err error
 	leadConv.do(func() {
-		if err := leadConv.update(func(rec *Record) { rec.Label = "Control Lead" }); err != nil {
-			t.Fatal(err)
-		}
+		err = leadConv.update(func(rec *Record) { rec.Label = "Control Lead" })
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if snap, ok := h.runner.AgentRecord(lead.ID); !ok || snap.Label != "Control Lead" {
 		t.Fatalf("AgentRecord(%s) = %+v (ok=%v), want Label=%q", lead.ID, snap, ok, "Control Lead")
 	}
@@ -452,11 +454,13 @@ func TestDaemonGrantRevocationHooksAndAgentRecordLabel(t *testing.T) {
 	clearRevoked()
 	comp := h.lead(BackendClaude, LeadOptions{CompanionRole: companionRoleWork})
 	compConv := h.runner.conv(comp.ID)
+	err = nil
 	compConv.do(func() {
-		if err := compConv.update(func(rec *Record) { rec.Label = "Companion Brain" }); err != nil {
-			t.Fatal(err)
-		}
+		err = compConv.update(func(rec *Record) { rec.Label = "Companion Brain" })
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if snap, ok := h.runner.AgentRecord(comp.ID); !ok || snap.Label != "Companion Brain" {
 		t.Fatalf("companion AgentRecord(%s) = %+v (ok=%v), want Label=%q", comp.ID, snap, ok, "Companion Brain")
 	}
