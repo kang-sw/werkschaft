@@ -866,3 +866,18 @@
     await loadPackAndBoot(state.boot.packId || "");
   })();
 })(window.WsCompanion);
+
+
+(function () {
+  var root = document.documentElement, menu = document.getElementById("desktop-menu");
+  if (menu) menu.addEventListener("click", function () {
+    if (!root.hasAttribute("data-desktop-titlebar") || !window.__wsDesktopTitlebar) return;
+    var r = menu.getBoundingClientRect();
+    window.__wsDesktopTitlebar.popup({ x: r.left, y: r.bottom });
+  });
+  window.addEventListener("ws-titlebar-change", function (e) {
+    if (!root.hasAttribute("data-desktop-titlebar")) return;
+    var inset = Number((e.detail || {}).inset), value = inset + "px";
+    if (Number.isFinite(inset) && inset >= 0 && root.style.getPropertyValue("--desktop-caption-inset") !== value) root.style.setProperty("--desktop-caption-inset", value);
+  });
+})();

@@ -1,23 +1,5 @@
 'use strict';
-// strip.rs / strip_msg.rs / accelerator.rs port: the Windows title strip.
-//
-// On Windows the main window is frameless (windowOptions). A bundled page
-// (ui/strip.html) in its own WebContentsView across the top 34 px draws the
-// icon, the title, the menu labels and the caption buttons; the dashboard view
-// fills the rest. This module builds that view, lays both out, pushes window
-// state into the page and answers its few commands (STRIP_CHANNELS), from the
-// strip's own webContents only. macOS and Linux keep the native title bar.
-//
-// Differences from the WebView2 strip: the window is dragged by CSS
-// `-webkit-app-region: drag` (a native caption, so double-click maximizes and
-// Aero Snap work), and the maximize button is page DOM, so the Windows 11
-// Snap Layouts flyout on hover is not available.
-//
-// attachTitleStrip({ window, dashboard, WebContentsView, ipcMain, Menu,
-//   platform, nativeTheme, onMenu, onMinimize, log, preload?, page? })
-//   -> null (not Windows) | { view, setTitle, setTheme, openMenu,
-//      contentOffset, layout, state, dispose }
-
+// Windows OS overlay with a legacy strip fallback, negotiated per document.
 const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { safeSend, logger } = require('./bridge-util.cjs');
@@ -26,7 +8,7 @@ const STRIP_HEIGHT = 34;
 const CAPTION_WIDTH = 46;
 const COORD_MAX = 16384;
 // The menu labels, in strip order. F10 and a lone Alt open the first.
-const MENUS = Object.freeze(['File', 'Edit', 'Window', 'Help', 'Connection', 'View']);
+const MENUS = Object.freeze(['File', 'Edit', 'Window', 'Connection', 'View']);
 const BACKGROUND = Object.freeze({ dark: '#141518', light: '#f3f3f0' });
 const STRIP_CHANNELS = Object.freeze({
   POPUP: 'ws:strip:popup',
@@ -42,7 +24,7 @@ const PRELOAD = nodePath.join(__dirname, 'strip-preload.cjs');
 
 // The BrowserWindow options the main window needs for the strip.
 function windowOptions({ platform = process.platform } = {}) {
-  return platform === 'win32' ? { frame: false } : {};
+  return platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { height: STRIP_HEIGHT } } : {};
 }
 
 // The menu Alt plus `letter` opens: each menu's first letter, all distinct.
@@ -126,13 +108,19 @@ function applicationSubmenu(Menu, name) {
 
 function attachTitleStrip({
   window, dashboard, WebContentsView, ipcMain, Menu, platform = process.platform, nativeTheme,
-  onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
+  isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
 } = {}) {
   if (platform !== 'win32') return null;
   if (!window || !WebContentsView || !ipcMain) throw new TypeError('attachTitleStrip needs window, WebContentsView and ipcMain');
   const say = logger(log);
+  // Suppress the native menu row without enabling Electron's Alt auto-hide path.
+  try { window.setMenuBarVisibility(false); } catch {}
   const pageUrl = pathToFileURL(page).href;
   const dark = () => { try { return !!(nativeTheme && nativeTheme.shouldUseDarkColors); } catch { return false; } };
+  let unified = false;
+  let reported = false;
+  let menuAnchor = null;
+  let theme = null;
   let title = 'Werkschaft';
   try { title = window.getTitle() || title; } catch {}
   const state = new StripState(title);
@@ -168,12 +156,32 @@ function attachTitleStrip({
   function layout() {
     let bounds;
     try { bounds = window.getContentBounds(); } catch { return; }
+    const offset = unified ? 0 : STRIP_HEIGHT;
     const width = Math.max(0, bounds.width);
     const height = Math.max(0, bounds.height);
-    try { view.setBounds({ x: 0, y: 0, width, height: Math.min(STRIP_HEIGHT, height) }); } catch {}
+    try { view.setBounds({ x: 0, y: 0, width, height: unified ? 0 : Math.min(STRIP_HEIGHT, height) }); } catch {}
     if (dashboard && typeof dashboard.setBounds === 'function') {
-      try { dashboard.setBounds({ x: 0, y: STRIP_HEIGHT, width, height: Math.max(0, height - STRIP_HEIGHT) }); } catch {}
+      try { dashboard.setBounds({ x: 0, y: offset, width, height: Math.max(0, height - offset) }); } catch {}
     }
+  }
+
+  const titlebarState = () => {
+    let zoom = 1;
+    try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+    return { inset: 3 * CAPTION_WIDTH / zoom, height: 36, maximized: state.value.maximized };
+  };
+  function syncTitlebar() {
+    const value = titlebarState();
+    let zoom = 1;
+    try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+    const tone = theme || (dark() ? 'dark' : 'light');
+    try { window.setTitleBarOverlay({
+      height: unified ? Math.round(36 * zoom) : STRIP_HEIGHT,
+      color: unified ? (tone === 'dark' ? '#111216' : '#e7e7e2') : BACKGROUND[tone],
+      symbolColor: tone === 'dark' ? '#a2a6ad' : '#5f646b',
+    }); } catch {}
+    if (unified) safeSend(dashboardContents(), 'ws:titlebar:state', value);
+    return value;
   }
 
   // Hardening: a fixed bundled document. No navigation away, no new windows,
@@ -208,12 +216,77 @@ function attachTitleStrip({
   if (dash && dash !== strip) listen(dash, 'before-input-event', onKey);
 
   listen(window, 'resize', layout);
-  listen(window, 'maximize', () => { update((s) => { s.maximized = true; }); layout(); });
-  listen(window, 'unmaximize', () => { update((s) => { s.maximized = false; }); layout(); });
+  listen(window, 'maximize', () => { update((s) => { s.maximized = true; }); layout(); syncTitlebar(); });
+  listen(window, 'unmaximize', () => { update((s) => { s.maximized = false; }); layout(); syncTitlebar(); });
   listen(window, 'focus', () => update((s) => { s.focused = true; }));
   listen(window, 'blur', () => update((s) => { s.focused = false; }));
   listen(window, 'enter-full-screen', layout);
   listen(window, 'leave-full-screen', layout);
+
+  // A report is accepted only from this view's current top frame. Local
+  // pages use a separate init channel; the dashboard is pinned by ws:init.
+  const fromDashboard = (event) => {
+    try {
+      const wc = dashboardContents();
+      return !!wc && !wc.isDestroyed() && !!event && event.sender === wc && event.senderFrame === wc.mainFrame &&
+        (localUrls.includes(event.senderFrame.url) || isTitlebarSender(event.senderFrame.url));
+    } catch { return false; }
+  };
+  const localUrls = ['index.html', 'python-missing.html'].map((name) => pathToFileURL(nodePath.join(UI_DIR, name)).href);
+  const localInit = (event) => {
+    event.returnValue = fromDashboard(event) && localUrls.includes(event.senderFrame.url) ? { platform } : null;
+  };
+  ipcMain.on('ws:titlebar:local-init', localInit);
+  const anchorReport = (event, point) => {
+    if (fromDashboard(event) && unified && point && [point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v <= COORD_MAX)) menuAnchor = { x: point.x, y: point.y };
+  };
+  const themeReport = (event, value) => {
+    if (!fromDashboard(event) || !['dark', 'light'].includes(value)) return;
+    theme = value;
+    paint(value);
+    update((s) => { s.theme = value; });
+    syncTitlebar();
+  };
+  ipcMain.on('ws:titlebar:anchor', anchorReport);
+  ipcMain.on('ws:titlebar:theme', themeReport);
+  ipcMain.handle('ws:titlebar:report', (event, marker) => {
+    if (!fromDashboard(event)) return null;
+    reported = true;
+    unified = marker === true;
+    layout();
+    return { platform, unified, ...syncTitlebar() };
+  });
+  ipcMain.handle('ws:titlebar:popup', (event, payload) => {
+    if (!fromDashboard(event) || !unified) return false;
+    if (!payload || ![payload.x, payload.y].every((v) => Number.isFinite(v) && v >= 0 && v <= COORD_MAX)) return false;
+    const menu = Menu && Menu.getApplicationMenu();
+    if (!menu) return false;
+    let zoom = 1;
+    try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+    const origin = dashboard && dashboard.getBounds ? dashboard.getBounds() : { x: 0, y: 0 };
+    focusDashboard();
+    menu.popup({ window, x: Math.round(payload.x * zoom + origin.x), y: Math.round(payload.y * zoom + origin.y) });
+    return true;
+  });
+  // did-navigate is main-frame, cross-document commit only. A provisional
+  // navigation may be cancelled, become a download, or return 204: in those
+  // cases the current document and its unified attribute remain alive.
+  // The preload reports at DOMContentLoaded, after this commit notification.
+  // BrowserCards are closed by wireContents on cross-document navigation
+  // start, so no surviving cards need an offset update here.
+  listen(dash, 'did-navigate', () => {
+    unified = false;
+    reported = false;
+    menuAnchor = null;
+    theme = null;
+    layout();
+    syncTitlebar();
+  });
+  listen(dash, 'dom-ready', () => {
+    if (!reported) { unified = false; layout(); }
+    syncTitlebar();
+  });
+  listen(nativeTheme, 'updated', () => syncTitlebar());
 
   // Commands, from the strip's own webContents only.
   const fromStrip = (event) => {
@@ -278,11 +351,22 @@ function attachTitleStrip({
   // the popup like a click does.
   function openMenu(name) {
     if (!MENUS.includes(name)) return false;
+    if (unified) {
+      const menu = Menu && Menu.getApplicationMenu();
+      if (!menu) return false;
+      focusDashboard();
+      const anchor = menuAnchor || { x: 0, y: 36 };
+      const origin = dashboard && dashboard.getBounds ? dashboard.getBounds() : { x: 0, y: 0 };
+      const zoom = dashboardContents().getZoomFactor?.() || 1;
+      menu.popup({ window, x: Math.round(anchor.x * zoom + origin.x), y: Math.round(anchor.y * zoom + origin.y) });
+      return true;
+    }
     return send(STRIP_CHANNELS.OPEN, name);
   }
 
   try { window.contentView.addChildView(view); } catch (error) { say(`Could not add the title strip: ${error && error.message ? error.message : error}`); }
   layout();
+  syncTitlebar();
   try { strip.loadFile(page); } catch (error) { say(`Could not load the title strip: ${error && error.message ? error.message : error}`); }
 
   let disposed = false;
@@ -291,16 +375,24 @@ function attachTitleStrip({
     state,
     layout,
     openMenu,
-    contentOffset: () => ({ x: 0, y: disposed ? 0 : STRIP_HEIGHT }),
+    syncTitlebar,
+    contentOffset: () => ({ x: 0, y: disposed || unified ? 0 : STRIP_HEIGHT }),
     setTitle: (text) => { if (typeof text === 'string') update((s) => { s.title = text; }); },
-    setTheme: (theme) => {
-      const value = theme === 'light' || theme === 'dark' ? theme : null;
+    setTheme: (next) => {
+      const value = next === 'light' || next === 'dark' ? next : null;
+      theme = value;
       update((s) => { s.theme = value; });
       paint(value);
+      syncTitlebar();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      ipcMain.removeListener('ws:titlebar:local-init', localInit);
+      ipcMain.removeListener('ws:titlebar:anchor', anchorReport);
+      ipcMain.removeListener('ws:titlebar:theme', themeReport);
+      ipcMain.removeHandler('ws:titlebar:report');
+      ipcMain.removeHandler('ws:titlebar:popup');
       for (const [channel, fn] of Object.entries(onCommand)) { try { ipcMain.removeListener(channel, fn); } catch {} }
       try { ipcMain.removeHandler(STRIP_CHANNELS.POPUP); } catch {}
       for (const [emitter, name, fn] of listeners) {

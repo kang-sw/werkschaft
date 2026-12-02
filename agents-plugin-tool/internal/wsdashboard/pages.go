@@ -740,7 +740,8 @@ type pageAssetsData struct {
 	// Logo is the Werkschaft lockup the index page centres (the landing):
 	// both theme variants inline, the stylesheet showing the one that reads
 	// on the page's theme (dlogo-d on dark, dlogo-l on light).
-	Logo template.HTML
+	Logo         template.HTML
+	TitlebarLogo template.HTML
 	// ID is the assets' identity (assetID), which the page roots carry
 	// (data-assets) and every stream sends first (sse.go), so an open page
 	// can tell that the daemon now serves different assets than it runs.
@@ -928,6 +929,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			WebScript:          template.JS(webJoined),
 			XtermCSS:           xtermStyle(),
 			LucideSprite:       lucide,
+			TitlebarLogo:       desktopTitlebarLogo(get("brand/werkschaft-light.svg")),
 			Logo:               template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
 			WhiteboardCSS:      wb.CSS,
 			WhiteboardSprite:   wb.Sprite,

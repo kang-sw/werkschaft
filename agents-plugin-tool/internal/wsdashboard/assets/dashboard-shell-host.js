@@ -13,6 +13,29 @@
   var shFrames = [], shOn = null, shWant = null, shLeaving = null, shHeadHtml = null, shSeq = 0, shTrackerRev = null;
   var shIndex = 0, shRestoring = null, shRestoreNav = null, shRestoreTimer = null;
   var shTop = doc.querySelector(".dwrap > .top"), shBody = doc.querySelector(".dwrap > .dbody");
+  var shCaptionInset = 0;
+  if (shell) {
+    var desktopHome = $("desktop-home"), desktopMenu = $("desktop-menu");
+    if (desktopHome) desktopHome.addEventListener("click", function () {
+      if (root.hasAttribute("data-desktop-titlebar")) railHome();
+    });
+    if (desktopMenu) desktopMenu.addEventListener("click", function () {
+      if (!root.hasAttribute("data-desktop-titlebar") || !window.__wsDesktopTitlebar) return;
+      var r = desktopMenu.getBoundingClientRect();
+      window.__wsDesktopTitlebar.popup({ x: r.left, y: r.bottom });
+    });
+    window.addEventListener("ws-titlebar-change", function (e) {
+      if (!root.hasAttribute("data-desktop-titlebar")) return;
+      var inset = Number((e.detail || {}).inset);
+      if (!Number.isFinite(inset) || inset < 0 || inset === shCaptionInset) return;
+      shCaptionInset = inset;
+      root.style.setProperty("--desktop-caption-inset", inset + "px");
+      if (shTop) shTop.style.transform = "";
+      root.removeAttribute("data-fscrolled");
+      shFrames.forEach(shSettings);
+      if (shSettingsEntry) shSettings(shSettingsEntry);
+    });
+  }
   var shSettingsDialog = $("workflow-settings"), shSettingsEntry = null;
   // shCompanion is the avatar level's stage (the only one that targets a
   // frame: relay, focus, reflex); shCompanionHost is the messenger level's
@@ -693,7 +716,9 @@
   // document starts without the inset, and every float change already
   // reaches each frame in shFrames (shCompanionEntryPlace), cached ones too.
   function shSettings(ent) {
-    shSend(ent, "settings", { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion });
+    var settings = { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion };
+    if (root.hasAttribute("data-desktop-titlebar")) settings.titlebarInset = shCaptionInset;
+    shSend(ent, "settings", settings);
     if (shCompanionFloat) shCompanionEntrySend(ent);
   }
   function shReload() {
@@ -741,6 +766,11 @@
   // as a whole, as its own would move: the header scrolls away, and the
   // rail rises with it until it stands at the wrap's top padding.
   function shScroll(ent) {
+    if (root.hasAttribute("data-desktop-titlebar")) {
+      if (shTop.style.transform) shTop.style.transform = "";
+      if (root.hasAttribute("data-fscrolled")) root.removeAttribute("data-fscrolled");
+      return;
+    }
     var y = Math.max(0, ent.y || 0);
     shTop.style.transform = y ? "translateY(" + -y + "px)" : "";
     if (y > 2) root.setAttribute("data-fscrolled", "");

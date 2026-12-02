@@ -80,3 +80,5 @@ body { font-family: var(--wb-sans); }
 .unfocused .strip { box-shadow: var(--wb-shadow); }
 .unfocused .title, .unfocused .menu:not(:hover, .is-open), .unfocused .cap:not(:hover, :active, .is-hover, .is-pressed) { color: color-mix(in srgb, var(--wb-muted-fg) 62%, transparent); }
 .unfocused .app img { opacity: .5; }
+
+.caps { visibility: hidden; min-width: 138px; }
