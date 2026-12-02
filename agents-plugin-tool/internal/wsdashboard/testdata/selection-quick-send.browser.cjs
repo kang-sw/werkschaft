@@ -60,6 +60,47 @@ const [base] = process.argv.slice(2);
     await bundleCount(0);
     await pop.waitFor({ state: 'hidden' });
 
+    // 2b. A press on non-focusable page whitespace commits the live bundle,
+    // keeps its chip and closes the popover, and a new selection can follow.
+    await quote.click({ clickCount: 3 });
+    await input.waitFor({ state: 'visible' });
+    await input.fill('outside memo');
+    await bundleCount(1);
+    await input.type(' more');
+    assert.equal(await pop.isVisible(), true, 'typing keeps the popover open');
+    assert.equal(await input.evaluate(el => el.closest('[data-wbmention-pop]').contains(document.activeElement)), true, 'typing keeps focus in the popover');
+    await page.locator('body').click({ position: { x: 2, y: 2 }, force: true });
+    await pop.waitFor({ state: 'hidden' });
+    assert.equal(await bundles.count(), 1, 'the outside press keeps the auto-tagged chip');
+    await quote.click({ clickCount: 3 });
+    await input.waitFor({ state: 'visible' });
+    assert.equal(await pop.isVisible(), true, 'a new selection opens a fresh popover right after');
+    await input.fill('second memo');
+    await bundleCount(2);
+    await page.locator('body').click({ position: { x: 2, y: 2 }, force: true });
+    await pop.waitFor({ state: 'hidden' });
+    assert.equal(await bundles.count(), 2, 'both chips survive');
+
+    // 2c. Editing a bundle and clearing its memo, then the chord, sends the
+    // cleared memo and closes the popover. Hidden aria-modal elements are no
+    // modal: neither a CSS-hidden nor an aria-hidden one blocks the chord.
+    await bundles.first().click();
+    await input.waitFor({ state: 'visible' });
+    await input.fill('');
+    await page.evaluate(() => {
+      const css = document.createElement('div'); css.setAttribute('aria-modal', 'true'); css.style.display = 'none';
+      const aria = document.createElement('div'); aria.setAttribute('aria-modal', 'true'); aria.setAttribute('aria-hidden', 'true');
+      document.body.append(css, aria);
+    });
+    req = message();
+    await tab.keyboard.press('Control+Shift+Enter');
+    body = (await req).postDataJSON();
+    assert.ok(!/<wb:comment>outside memo/.test(body.text), 'the cleared memo is not sent stale');
+    assert.match(body.text, /<wb:comment>second memo<\/wb:comment>/);
+    await pop.waitFor({ state: 'hidden' });
+    await bundleCount(0);
+    await page.evaluate(() => { document.querySelectorAll('[aria-modal="true"]').forEach(el => el.remove()); });
+
     // 3. Focus on a board option, not a text field: the chord still sends the answer.
     const options = page.locator('#bcol .opt[data-opt]');
     await options.first().waitFor({ state: 'attached' });

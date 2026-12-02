@@ -332,8 +332,22 @@
     if (at >= 0) dropSelection(at); else hideMention();
     releaseSelection(p);
   }
-  // commitOpenMention saves an open popover's memo before a send reads it.
-  function commitOpenMention() { if (mpend && mnote.value.trim()) addMention(); }
+  // commitOpenMention saves an open popover before a send reads it: a bundle
+  // under edit or holding images saves even with its memo cleared, so the
+  // send carries the cleared memo and the popover closes with the send.
+  function commitOpenMention() { if (mpend && (mpend.edit || mpend.images.length || mnote.value.trim())) addMention(); }
+  // leaveMention takes a press anywhere on the page (capture phase). A press
+  // on non-focusable text or background moves focus to the body with no
+  // focusout target, which the popover's focusout handler cannot tell from
+  // the editor's own handover; the press itself says the user left. A live
+  // bundle commits and closes, so the press can start a new selection. A
+  // frame-borne selection is dropped. The popover and its suggestion list
+  // are not "outside".
+  function leaveMention(e) {
+    if (!mpend || (e.target.closest && e.target.closest("[data-wbmention-pop], .wsm-pop"))) return;
+    if (mpend.edit) addMention(true);
+    else if (!mpend.locked && mpend.frame) hideMention();
+  }
   if (inlineEditor()) inlineEditor().editor.addEventListener("click", function (e) {
     var cap = e.target.closest && e.target.closest(".wsc-capsule");
     if (!cap) return;
@@ -362,9 +376,7 @@
       if (!mraf) mraf = requestAnimationFrame(syncHostMention);
     });
     // A press anywhere on this page leaves a frame's selection behind.
-    doc.addEventListener("mousedown", function (e) {
-      if (mpend && !mpend.locked && mpend.frame && !(e.target.closest && e.target.closest("[data-wbmention-pop]"))) hideMention();
-    }, true);
+    doc.addEventListener("mousedown", leaveMention, true);
     doc.addEventListener("keydown", function (e) {
       if (e.defaultPrevented) return;
       if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !mcomposing && mpend) hideMention();

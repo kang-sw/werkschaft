@@ -45,7 +45,15 @@
   // the composer's own handler and IME composition keep their behavior.
   var chordModal = 'dialog[open], [aria-modal="true"], [role="alertdialog"], .gal-overlay';
   // Dialogs may stay mounted while hidden; only a shown one blocks the chord.
-  function modalOpen() { return Array.prototype.some.call(doc.querySelectorAll(chordModal), function (m) { return !m.closest("[hidden]"); }); }
+  // Shown means not [hidden] or aria-hidden, and not CSS-hidden (display or
+  // visibility), as the native-browser relay judges it.
+  function modalOpen() {
+    return Array.prototype.some.call(doc.querySelectorAll(chordModal), function (m) {
+      if (m.closest("[hidden], [aria-hidden='true']")) return false;
+      var s = window.getComputedStyle(m);
+      return s.display !== "none" && s.visibility !== "hidden";
+    });
+  }
   function chordScope(t) {
     if (!rid || !t) return false;
     if (t === doc.body || t === doc.documentElement) return true;

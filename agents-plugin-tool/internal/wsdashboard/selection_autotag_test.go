@@ -27,6 +27,18 @@ placeMention(src()); typeMemo("again");
 mbtn.dispatchEvent(new Event("keydown",{key:"Escape"}));
 check("Escape removes an automatic bundle and closes", [bselections.length,cchips.children.length,mpend,mbtn.hidden], [0,0,null,true]);
 
+placeMention(src()); typeMemo("outside");
+var board = element("p", "board-text"), outside = leaveMention;
+var press0 = {target: mbtn};
+outside(press0);
+check("a press inside the popover keeps it open", [!!mpend, mbtn.hidden], [true, false]);
+outside({target: board});
+check("a press on non-focusable page text commits the chip and closes", [bselections.length,bselections[0].comment,cchips.children.length,mpend,mbtn.hidden], [1,"outside",1,null,true]);
+dropSelection(0);
+placeMention(src());
+check("a fresh popover opens right after the outside press", [!!mpend,mbtn.hidden], [true,false]);
+hideMention();
+
 placeMention(src()); typeMemo("kept");
 addMention();
 check("the tag button on an automatic bundle commits without a duplicate", [bselections.length,bselections[0].comment,cchips.children.length,mpend,mbtn.hidden], [1,"kept",1,null,true]);
@@ -113,7 +125,29 @@ modal.parentNode.removeChild(modal);
 var overlay = element("div", "prompt"); overlay.setAttribute("aria-modal", "true");
 press(radio, {shiftKey:true});
 check("an aria-modal overlay blocks the chord", steered, 7);
+overlay.setAttribute("aria-hidden", "true");
+press(tnote, {});
+check("an aria-hidden aria-modal element does not block", plain, 1);
+overlay.removeAttribute("aria-hidden");
+overlay.style.display = "none";
+getComputedStyle = function(el){ return {display: el.style.display || "block", visibility: "visible"}; };
+press(tnote, {});
+check("a CSS-hidden aria-modal element does not block", plain, 2);
+overlay.style.display = "block";
+press(tnote, {});
+check("the same element shown blocks again", plain, 2);
 overlay.parentNode.removeChild(overlay);
+plain = 0;
+
+placeMention({ms:[{topic:"plan",entry:"e5",text:"edited"}],x:1,y:1});
+mnote.value = "to clear"; mnote.dispatchEvent(new Event("input"));
+addMention(); editSelection(0);
+mnote.value = "";
+steered = 7;
+press(mnote, {shiftKey:true});
+check("clearing an edited bundle's memo commits it and closes before the send", [steered,bselections.length,bselections[0].comment,mpend,mbtn.hidden], [8,1,"",null,true]);
+dropSelection(0);
+steered = 7;
 
 e = press(tnote, {});
 check("Mod+Enter from a topic note sends normally", [plain,steered,e.defaultPrevented], [1,7,true]);
