@@ -21,7 +21,7 @@ const (
 
 // SameOwner reports whether two triples are the same owner.
 func SameOwner(a, b Owner) bool {
-	return sameEmail(a.Email, b.Email) && a.CloneID == b.CloneID && a.Track == b.Track && a.Track != ""
+	return sameEmail(a.Email, b.Email) && a.CloneID != "" && a.CloneID == b.CloneID && a.Track == b.Track && a.Track != ""
 }
 
 func sameEmail(a, b string) bool {
@@ -29,12 +29,12 @@ func sameEmail(a, b string) bool {
 }
 
 // Relate classifies holder against caller by the owner-conflict matrix rows.
-// A caller with no resolvable track never matches a lease.
+// A missing clone ID is remote; a caller without a track never matches a lease.
 func Relate(holder, caller Owner) Relation {
 	switch {
 	case !sameEmail(holder.Email, caller.Email):
 		return RelDifferentEmail
-	case holder.CloneID != caller.CloneID:
+	case holder.CloneID == "" || caller.CloneID == "" || holder.CloneID != caller.CloneID:
 		return RelSameEmailDifferentClone
 	case holder.Track != caller.Track || caller.Track == "":
 		return RelSameCloneDifferentTrack

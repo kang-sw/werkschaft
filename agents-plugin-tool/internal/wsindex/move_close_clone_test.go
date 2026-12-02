@@ -35,3 +35,35 @@ func TestMoveCloseRemoteOverride(t *testing.T) {
 		}
 	}
 }
+
+// Unknown clone identities must never grant self/local ownership.
+func TestMoveCloseEmptyCloneID(t *testing.T) {
+	for _, clones := range [][2]string{{"", ""}, {"", "ca"}, {"ca", ""}} {
+		for _, track := range []string{"develop", "track/other"} {
+			holder, caller := ownerA, ownerA
+			holder.CloneID, caller.CloneID = clones[0], clones[1]
+			caller.Track = track
+			if SameOwner(holder, caller) || SameOwner(caller, holder) {
+				t.Fatalf("empty clone matched: holder=%+v caller=%+v", holder, caller)
+			}
+			if got := Relate(holder, caller); got != RelSameEmailDifferentClone {
+				t.Fatalf("relation=%v for holder=%+v caller=%+v", got, holder, caller)
+			}
+			for _, op := range []string{OpRegister, OpClose, OpAcquire} {
+				if !NeedsOverride(op, holder, caller) {
+					t.Fatalf("%s bypassed remote guard", op)
+				}
+				for _, replay := range []bool{false, true} {
+					idx := leased(holder, PhaseActive)
+					out := (&Applier{Now: t0}).apply(idx, PendingEntry{Op: op, Stem: stemX, Owner: caller}, replay)
+					if out.Refusal == nil {
+						t.Fatalf("%s replay=%v accepted unknown clone", op, replay)
+					}
+					if holderOf(t, idx) != holder || idx.Registrations[stemX].Lease.Phase != PhaseActive {
+						t.Fatal("refusal changed lease")
+					}
+				}
+			}
+		}
+	}
+}
