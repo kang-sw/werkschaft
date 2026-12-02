@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reconcileKeyedChildren } from "./ui-dom.ts";
-import { createTimeline, receiptText } from "./ui-chat.ts";
+import { createChat, createTimeline, receiptText } from "./ui-chat.ts";
+import type { ConversationView, RemoteChatBroker } from "./broker.ts";
 import { memberContext, metadata, roomTitle, translator } from "./ui-strings.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, HostRecord } from "./types.ts";
 
@@ -15,8 +16,27 @@ class StubNode {
   updates = 0;
   removals = 0;
   moves = 0;
+  listeners = new Map<string, ((event: unknown) => void)[]>();
+  hidden = false;
+  disabled = false;
+  type = "";
+  value = "";
+  title = "";
+  rows = 0;
+  placeholder = "";
   get firstChild(): StubNode | null { return this.children[0] ?? null; }
   get nextSibling(): StubNode | null { return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null; }
+  append(...nodes: (StubNode | string)[]): void {
+    for (const node of nodes) if (typeof node !== "string") this.insertBefore(node, null);
+  }
+  addEventListener(event: string, listener: (e: unknown) => void): void {
+    const list = this.listeners.get(event) ?? [];
+    list.push(listener);
+    this.listeners.set(event, list);
+  }
+  click(): void {
+    for (const listener of this.listeners.get("click") ?? []) listener({});
+  }
   insertBefore(node: StubNode, cursor: StubNode | null): void {
     if (node === cursor) return;
     if (node.parent) { const old = node.parent.children; old.splice(old.indexOf(node), 1); this.moves++; }
@@ -118,4 +138,37 @@ test("timeline headers show local HH:MM, retain the exact timestamp tooltip and 
   assert.equal((rows[0] as HTMLElement).dataset.meta, `나 · ${expected}`);
   assert.equal((rows[0] as HTMLElement).title, iso);
   assert.equal((rows[1] as HTMLElement).dataset.meta, "나 · unparseable timestamp");
+});
+
+test("switching between groups that share a member removes from the currently selected group", () => {
+  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const removed: { convId: string; member: string }[] = [];
+  const broker = {
+    removeMemberFromConversation: async (convId: string, member: { host_id: string; session_reply_id: string }) => {
+      removed.push({ convId, member: `${member.host_id}::${member.session_reply_id}` });
+    },
+  } as unknown as RemoteChatBroker;
+  const chat = createChat(doc, broker, t, {
+    back() {},
+    add() {},
+    run(task) { void task(); },
+  });
+  const secondContact: ContactSession = { ...contact, session_reply_id: "b", session_label: "Peer B" };
+  const shared = { host_id: "desk", session_reply_id: "a" };
+  const other = { host_id: "desk", session_reply_id: "b" };
+  const groupA: ConversationView = { ...room, conv_id: "group-a", conv_kind: "group", room_title: "Group A", members: [shared, other], read_only: false, section: "active" };
+  const groupB: ConversationView = { ...room, conv_id: "group-b", conv_kind: "group", room_title: "Group B", members: [shared, other], read_only: false, section: "active" };
+  const data = { contacts: [contact, secondContact], hosts: [host] };
+
+  chat.update(groupA, [], data);
+  chat.update(groupB, [], data);
+
+  const findAll = (node: StubNode, cls: string): StubNode[] => [
+    ...(node.className.split(" ").includes(cls) ? [node] : []),
+    ...node.children.flatMap((child) => findAll(child, cls)),
+  ];
+  const removeButtons = findAll(chat.element as unknown as StubNode, "rc-member-remove");
+  assert.equal(removeButtons.length, 2);
+  removeButtons[0]!.click();
+  assert.deepEqual(removed, [{ convId: "group-b", member: "desk::a" }]);
 });

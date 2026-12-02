@@ -68,8 +68,10 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       const file = el(doc, "input", "rc-input"); file.type = "file"; file.accept = "image/*"; file.setAttribute("aria-label", t("QR 이미지 업로드"));
       file.addEventListener("change", () => { void view.run(async () => {
         const blob = file.files?.[0]; if (!blob) return;
-        const value = await decodeQRFromImageBlob(blob); view.signal.throwIfAborted();
-        if (!value) throw new Error(t("QR 코드를 찾을 수 없습니다")); uri.value = value;
+        try {
+          const value = await decodeQRFromImageBlob(blob); view.signal.throwIfAborted();
+          if (!value) throw new Error(t("QR 코드를 찾을 수 없습니다")); uri.value = value;
+        } finally { file.value = ""; }
       }); });
       const connect = view.action(t("페어링 연결"), async () => {
         const host = await redeemPairingURI(uri.value.trim(), { deviceLabel: label.value.trim(), deviceKind: mode === "mobile" ? "pwa" : "desktop", signal: view.signal });
@@ -117,7 +119,10 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       view.cleanups.push(() => { if (downloadURL) URL.revokeObjectURL(downloadURL); });
       const download = el(doc, "a", "rc-modal-download", t("JSON 다운로드")); download.download = "remote-chat-backup.json"; download.hidden = true;
       const file = el(doc, "input", "rc-input"); file.type = "file"; file.accept = "application/json,.json"; file.setAttribute("aria-label", t("백업 파일 가져오기"));
-      file.addEventListener("change", () => { void view.run(async () => { const selected = file.files?.[0]; if (selected) input.value = await selected.text(); }); });
+      file.addEventListener("change", () => { void view.run(async () => {
+        const selected = file.files?.[0]; if (!selected) return;
+        try { input.value = await selected.text(); } finally { file.value = ""; }
+      }); });
       const summary = el(doc, "p", "rc-modal-notice"); summary.setAttribute("role", "status");
       view.card.append(el(doc, "p", "rc-modal-notice", t("비밀키와 토큰은 백업에 포함되지 않습니다. 새 기기에서는 PC를 다시 페어링하세요.")), output,
         view.action(t("텍스트 복사"), () => doc.defaultView!.navigator.clipboard.writeText(output.value)), download, input, file,

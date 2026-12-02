@@ -132,10 +132,10 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
       label: [memberContact(member, data.contacts)?.session_label, memberContext(member, data.contacts, data.hosts, true)].filter(Boolean).join(" · "),
       harness: memberContact(member, data.contacts)?.harness ?? "",
       tooltip: [memberContact(member, data.contacts)?.session_label, memberContext(member, data.contacts, data.hosts)].filter(Boolean).join(" · "), readOnly: room.read_only, convId: room.conv_id })) : [];
-    reconcileKeyedChildren(pills, members, (x) => memberKey(x.member), (item) => {
+    reconcileKeyedChildren(pills, members, (x) => `${x.convId}::${memberKey(x.member)}`, (item) => {
       const pill = el(doc, "span", "rc-member-pill"); const label = el(doc, "span", "rc-member-text"); const badge = el(doc, "span", "rc-hb");
-      const member: MemberRef = item.member; const id = item.convId;
-      const remove = button(doc, "×", () => actions.run(() => broker.removeMemberFromConversation(id, member)), "rc-member-remove");
+      const member: MemberRef = item.member;
+      const remove = button(doc, "×", () => { if (current) actions.run(() => broker.removeMemberFromConversation(current!.conv_id, member)); }, "rc-member-remove");
       pill.append(badge, label, remove); pillViews.set(pill, { badge, label, remove }); return pill;
     }, (pill, item) => { const v = pillViews.get(pill)!; setText(v.badge, harnessShort(item.harness)); setText(v.label, item.label); pill.title = item.tooltip; v.remove.disabled = item.readOnly; v.remove.setAttribute("aria-label", `${item.label} ${t("제외")}`); });
     setText(flushText, `${room.pending_flush_event_ids.length}${t("건의 응답 전달 확인")}`);
