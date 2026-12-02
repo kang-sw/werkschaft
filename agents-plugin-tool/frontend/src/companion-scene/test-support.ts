@@ -144,7 +144,7 @@ export function fakeThree(float = true) {
   }
   class Target extends Resource {
     texture=new Texture(); depthTexture: Texture | null;
-    width: number; height: number;
+    width: number; height: number; scissor=new Vec(); scissorTest=false;
     constructor(width: number,height: number,options: {depthTexture?: Texture} = {}) {
       super("target"); this.width=width; this.height=height; this.depthTexture=options.depthTexture ?? null; this.texture.isRenderTargetTexture=true;
     }
@@ -178,8 +178,12 @@ export function fakeThree(float = true) {
       this.clearColor = typeof c === "number" ? { r: c >> 16 & 255, g: c >> 8 & 255, b: c & 255 } : { r: c.r, g: c.g, b: c.b };
       this.clearAlpha = a;
     }
+    scissorTest=false; scissor=new Vec(); log: string[]=[];
+    setScissor(x: number,y: number,w: number,h: number) { this.scissor.set(x,y,w,h); }
+    setScissorTest(on: boolean) { this.scissorTest=on; }
     clear() {} setPixelRatio() {} setSize() {} resetState() {}
     render() {
+      this.log.push((this.target ? "t" : "c")+(this.target?.scissorTest || (!this.target && this.scissorTest) ? "S" : ""));
       renders++; this.info.render.calls++;
       this.info.memory.geometries=created.filter(r => r.kind==="geometry" && !r.disposed).length;
       this.info.memory.textures=created.filter(r => r.kind==="texture" && !r.disposed).length;

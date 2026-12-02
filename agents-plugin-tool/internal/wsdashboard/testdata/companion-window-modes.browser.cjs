@@ -140,14 +140,17 @@ function checkGeometry(g, mode, label) {
   }
 }
 
-// Scrolls #rlist so `distance` px remain below, dispatching the scroll event
-// synchronously, and reports the elevation the stage consumed.
+// Scrolls #rlist so `distance` px remain below, dispatching the scroll event,
+// then waits for the coalesced draw (scroll draws land in a later animation
+// frame, never synchronously) and reports the elevation the stage consumed.
 function scrollTo(page, distance) {
-  return page.evaluate(distance => {
+  return page.evaluate(async distance => {
     const list = document.getElementById('rlist');
     const max = list.scrollHeight - list.clientHeight;
     list.scrollTop = Math.max(0, max - distance);
     list.dispatchEvent(new Event('scroll'));
+    for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    await new Promise(resolve => setTimeout(resolve, 60));
     const state = modeQA.windows.at(-1).debugState();
     return { max, distance: max - list.scrollTop, win: modeQA.win && [...modeQA.win], scroll: state.scroll,
       bayHeight: document.querySelector('.rail-companion-window').getBoundingClientRect().height };
@@ -344,7 +347,7 @@ async function checkResize(page) {
   checkGeometry(await geometry(page), 'bottom', 'resized');
 }
 
-// Frosted cards resolve the theme's own card token at 72%, never a fixed color.
+// Translucent cards resolve the theme's own card token at 82%, never a fixed color, with no backdrop blur.
 async function checkThemes(page) {
   await apply(page, 'meadow', 'menu-slot');
   const seen = {};
@@ -368,8 +371,8 @@ async function checkThemes(page) {
     }, theme);
     assert.deepEqual(s.card.rgb, s.token.rgb, theme + ' card uses --wb-card');
     assert.deepEqual(s.unreg.rgb, s.token.rgb, theme + ' unregistered card uses --wb-card');
-    near(s.card.alpha, 0.72, 0.005, theme + ' card alpha');
-    assert.deepEqual([s.blur, s.unregBlur, s.radius], ['blur(8px)', 'blur(8px)', '10px'], theme);
+    near(s.card.alpha, 0.82, 0.005, theme + ' card alpha');
+    assert.deepEqual([s.blur, s.unregBlur, s.radius], ['none', 'none', '10px'], theme);
     // Computed style serializes `layout style paint` as its `content` shorthand.
     assert.ok(s.contain === 'content' || ['layout', 'style', 'paint'].every(k => s.contain.includes(k)), s.contain);
     seen[theme] = s.card.rgb.join();

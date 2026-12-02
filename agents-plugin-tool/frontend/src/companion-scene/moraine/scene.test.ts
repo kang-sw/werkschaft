@@ -154,6 +154,31 @@ for (const quality of ["low", "balanced", "high"] as const) test(quality + " ref
   assert.equal(f.engine.renderTargets, before - (quality === "low" ? 0 : 1));
 });
 
+test("balanced refreshes the reflection every 3rd draw, high every draw, and both at once on movement", t => {
+  const counts: Record<string, number> = {};
+  for (const quality of ["balanced", "high"] as const) {
+    const f = fixture(t, quality), resources = sceneResources(f.THREE), T = resources.THREE;
+    const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), quality);
+    t.after(() => { water.dispose(); resources.dispose(); });
+    water.resize({ w: 240, h: 280, pr: 1, W: 240, H: 280 }, quality);
+    const camera = new T.PerspectiveCamera(); camera.position.y = 20;
+    const frame: BeforeRender = { dt: 0, time: 0, idle: false, reducedMotion: false, scroll: 0, view: "", quality,
+      camera, sunDir: new T.Vector3(0, 1, 0), preset: tod.DEFAULT_PRESETS.day, renderer: f.api.renderer, engineApi: f.api };
+    let draws = 0; const renderTo = f.api.renderTo;
+    f.api.renderTo = (...args) => { draws++; renderTo(...args); };
+    for (let i = 0; i < 9; i++) water.beforeRender(frame);
+    counts[quality] = draws;
+    const steady = draws; camera.position.y = 30; water.beforeRender(frame);
+    assert.equal(draws, steady + 1, quality + ": a scroll-sized camera move refreshes at once");
+    if (quality === "balanced") {
+      const idleFrame = { ...frame, idle: true }, before = draws;
+      for (let i = 0; i < 3; i++) water.beforeRender(idleFrame);
+      assert.equal(draws - before, 3, "sparse idle draws always refresh");
+    }
+  }
+  assert.deepEqual(counts, { balanced: 3, high: 9 });
+});
+
 test("reflection restores water, clip uniform and renderer state even if the reflection draw throws", t => {
   const f = fixture(t), resources = sceneResources(f.THREE), T = resources.THREE;
   const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), "balanced");

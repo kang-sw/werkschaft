@@ -1,6 +1,7 @@
 import type { Three, Scene, RenderTarget } from "../three-types.ts";
 import type { EngineApi, BeforeRender, SceneSize, Quality } from "../types.ts";
 import type { createShaders } from "./shaders.ts";
+import { QUALITY, createReflectionGate } from "../quality.ts";
 
 // The scene owns this target; the engine counts it with its other GPU targets.
 // Size changes occur only on resize/quality changes, never on render ticks.
@@ -21,13 +22,31 @@ export function createWater(THREE: Three, api: EngineApi, scene: Scene, shaders:
   const clearColor = new THREE.Color();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
+  let tier = quality;
+  const gate = createReflectionGate();
+  const last = { px: 0, py: 0, pz: 0, fx: 0, fy: 0, fz: 0, sx: 0, sy: 0, sz: 0 };
+  const POS_EPS = 0.3, DOT_EPS = Math.cos(1 * Math.PI / 180);
+  function moved(source: BeforeRender["camera"], sun: { x: number; y: number; z: number }) {
+    forward.set(0, 0, -1).applyQuaternion(source.quaternion);
+    const p = source.position;
+    const shift = Math.hypot(p.x - last.px, p.y - last.py, p.z - last.pz) > POS_EPS;
+    const look = forward.x * last.fx + forward.y * last.fy + forward.z * last.fz < DOT_EPS;
+    const sunMoved = sun.x * last.sx + sun.y * last.sy + sun.z * last.sz < DOT_EPS;
+    if (shift || look || sunMoved) {
+      Object.assign(last, { px: p.x, py: p.y, pz: p.z, fx: forward.x, fy: forward.y, fz: forward.z, sx: sun.x, sy: sun.y, sz: sun.z });
+      return true;
+    }
+    return false;
+  }
   function release() {
     if (target) api.releaseRenderTarget(target);
-    target = null; U.uRefl.value = null; U.uReflOn.value = 0;
+    target = null; U.uRefl.value = null; U.uReflOn.value = 0; gate.reset();
   }
-  function resize(size: Readonly<SceneSize>, tier: Quality) {
+  function resize(size: Readonly<SceneSize>, next: Quality) {
     if (disposed) return;
-    const dimensions = api.reflectionSize(size.W, size.H, tier);
+    tier = next;
+    gate.reset();
+    const dimensions = api.reflectionSize(size.W, size.H, next);
     // Without float color buffers the engine uses direct tone mapping. The
     // analytic sky/turquoise body remains usable without an HDR reflection.
     if (!dimensions || !api.hdr) { release(); return; }
@@ -41,6 +60,12 @@ export function createWater(THREE: Three, api: EngineApi, scene: Scene, shaders:
   function beforeRender(frame: BeforeRender) {
     if (disposed || !target || frame.camera.position.y < 0.05) { U.uReflOn.value = 0; return; }
     const source = frame.camera, renderer = frame.renderer;
+    // Throttle: re-render the mirror every Nth draw (balanced: 3rd), or at once
+    // when the camera, sun or target moved past an epsilon (scroll altitude,
+    // resize, time of day). Skipped draws keep the previous texture AND matrix,
+    // which stay mutually consistent; idle draws are already sparse, so they refresh.
+    const every = frame.idle ? 1 : QUALITY[tier].reflectionEvery;
+    if (!gate.shouldRender(every, moved(source, frame.sunDir))) return;
     camera.projectionMatrix.copy(source.projectionMatrix);
     camera.projectionMatrixInverse.copy(source.projectionMatrixInverse);
     camera.near = source.near; camera.far = source.far;

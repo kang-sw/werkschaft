@@ -45,7 +45,8 @@ export function mount(opts: Options, initial: Initial): Handle {
   let disposed = false, lost = false, unavailable = false, visible = false;
   let time = 0, lastTime = -Infinity, frames = 0, blend = 0;
   let width = 1, height = 1, px = 0, py = 0, tx = 0, ty = 0;
-  let lightingActive = false;
+  let lightingActive = false, scrollDirty = false, clipped = false;
+  const clip = { x: 0, y: 0, w: 1, h: 1 };
   const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 14000);
   camera.layers.enable(particles.FX_LAYER);
   const point = new THREE.Vector3(), target = new THREE.Vector3(), head = new THREE.Vector3();
@@ -74,6 +75,10 @@ export function mount(opts: Options, initial: Initial): Handle {
     const clipBottom = fixed ? viewport.bottom : viewport.top + list.clientHeight;
     if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= clipBottom) return false;
     visible = true;
+    // Visible slice inside the clip viewport (CSS px, top-left origin in the bay).
+    const sliceTop = Math.max(pane.top, viewport.top), sliceBottom = Math.min(pane.bottom, clipBottom);
+    clip.y = sliceTop - pane.top; clip.h = sliceBottom - sliceTop; clip.w = pane.width;
+    clipped = clip.h < pane.height - 0.5;
     const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
     if (doc.documentElement.hasAttribute?.("data-companion-resizing")) return false;
     const changed = width !== pane.width || height !== pane.height || pr !== engine.size.pr;
@@ -94,6 +99,9 @@ export function mount(opts: Options, initial: Initial): Handle {
     if (disposed || lost || unavailable || !visible || !scene) return;
     // visibilitychange normally handles this; guard races before the next event.
     if (doc.hidden) { visible = false; stop(); return; }
+    // A coalesced scroll draw re-measures once: visibility and the clip slice
+    // move with scrollTop, while the altitude itself is read below every draw.
+    if (scrollDirty) { scrollDirty = false; measure(); if (!visible) { stop(); return; } }
     try {
       const idle = opts.isIdle(), reduced = motion.matches;
       const dt = Number.isFinite(lastTime) ? Math.min(0.2, Math.max(0, now - lastTime) / 1000) : 0;
@@ -141,7 +149,7 @@ export function mount(opts: Options, initial: Initial): Handle {
       engine.post.sunVis = facing > 0 ? (1 - geom.smoothstep(1, 1.6, Math.max(Math.abs(sunScreen.x), Math.abs(sunScreen.y)))) * geom.smoothstep(-0.02, 0.05, sun.y) * geom.smoothstep(0, 0.25, facing) : 0;
       Object.assign(before, frame);
       scene.beforeRender?.(before);
-      engine.render(scene.scene, camera, reduced ? 0 : time);
+      engine.render(scene.scene, camera, reduced ? 0 : time, clipped ? clip : null);
       head.set(0, d.height + 0.09, 0); scene.anchor.localToWorld(head);
       studioSun.copy(sun).transformDirection(camera.matrixWorldInverse);
       lighting.preset = preset; lighting.visibility = scene.sunVisibility?.(head, sun) ?? 1;
@@ -219,7 +227,9 @@ export function mount(opts: Options, initial: Initial): Handle {
     const pane = bay.getBoundingClientRect();
     tx = geom.clamp(((event.clientX - pane.left) / pane.width) * 2 - 1, -1, 1);
     ty = geom.clamp(-(((event.clientY - pane.top) / pane.height) * 2 - 1), -1, 1);
+    const wasIdle = opts.isIdle();
     opts.activity();
+    if (wasIdle) scheduler.wake();
   }, { passive: true, ...listeners });
   pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
 
@@ -240,9 +250,16 @@ export function mount(opts: Options, initial: Initial): Handle {
       const current = list;
       listEvents = new AbortController();
       current.addEventListener("scroll", () => {
+        // Altitude follows scrollTop at once; only the GPU draw is coalesced into
+        // one scheduler frame, so a 120Hz scroll burst cannot force 120 renders.
         scrollTarget = readScrollTarget();
         scrollCur = scrollTarget;
-        opts.activity(); refresh(true);
+        const wasIdle = opts.isIdle();
+        opts.activity();
+        scrollDirty = true;
+        if (visible && scene) scheduler.poke(motion.matches);
+        else refresh();
+        if (wasIdle) scheduler.wake();
       }, { passive: true, signal: listEvents.signal });
       size.observe(current);
       intersection = new IntersectionObserver(entries => {
