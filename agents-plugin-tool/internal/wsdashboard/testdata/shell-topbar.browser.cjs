@@ -87,11 +87,15 @@ function checkStrip(label, g) {
     if (titlebarMockup && shots) {
       const reference = await browser.newPage({viewport: {width: 1920, height: 1200}});
       await reference.goto(pathToFileURL(titlebarMockup).href);
-      for (const theme of ['dark', 'light']) {
-        await reference.locator('[data-ctl="theme"][data-val="' + theme + '"]').click();
-        for (const width of [1680, 1280, 960, 800]) {
-          await reference.locator('[data-ctl="width"][data-val="' + width + '"]').click();
-          await shot(reference, 'titlebar-reference-' + theme + '-' + width);
+      for (const surface of ['shell', 'fallback']) {
+        await reference.locator('[data-ctl="surface"][data-val="' + surface + '"]').click();
+        for (const theme of ['dark', 'light']) {
+          await reference.locator('[data-ctl="theme"][data-val="' + theme + '"]').click();
+          for (const width of [1680, 1280, 960, 800]) {
+            await reference.locator('[data-ctl="width"][data-val="' + width + '"]').click();
+            const prefix = surface === 'shell' ? 'titlebar-reference-' : 'titlebar-fallback-reference-';
+            await shot(reference, prefix + theme + '-' + width);
+          }
         }
       }
       await reference.close();
@@ -161,11 +165,14 @@ function checkStrip(label, g) {
         const headerlessControls = await page.evaluate(() => {
           const top = document.querySelector('.dwrap > .top'), own = top.classList.contains('sh-own');
           top.classList.add('sh-own');
-          const shown = ['desktop-home', 'desktop-menu'].map(id => getComputedStyle(document.getElementById(id)).display);
+          const shown = ['desktop-home', 'desktop-menu'].map(id => {
+            const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
+            return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+          });
           top.classList.toggle('sh-own', own);
           return shown;
         });
-        assert.deepEqual(headerlessControls, ['inline-flex', 'inline-flex'], 'headerless Home keeps unified app controls visible');
+        assert.deepEqual(headerlessControls, [true, true], 'headerless Home keeps unified app controls visible');
         await page.locator('#desktop-home').click();
         await page.waitForURL(url => url.pathname === '/');
 
