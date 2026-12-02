@@ -91,7 +91,8 @@ async function installRigTrace(page) {
         const clip = trace.rig?.debugState().activeClip;
         if (clip?.key === watch.key && clip.time >= watch.wrap && !clip.fadingOut) {
           watch.weights = sources.flatMap(source => source.tracks.filter(({ cue }) => (
-            watch.key === "phone_check" ? cue.kind === "ik" && cue.effector === "hand_r"
+            // phone_check holds the Live FK arm: its only leftHand bone track has no hand_r IK.
+            watch.key === "phone_check" ? cue.kind === "bone" && cue.name === "leftHand"
               : cue.kind === "look" || cue.kind === "expr" && cue.name === "focused"
           )).map(({ maskWeight }) => maskWeight));
         }
