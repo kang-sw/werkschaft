@@ -65,12 +65,20 @@ func isShellRequest(a ApprovalRequest) bool {
 //
 // Any other role value is refused.
 func companionApprovalAllows(rec Record, a ApprovalRequest) bool {
+	var policy PermissionPolicy
+	if reg, ok := BuiltinBackendRegistrations()[rec.Backend]; ok {
+		policy = reg.Permission
+	}
+	return companionApprovalAllowsWithPolicy(policy, rec, a)
+}
+
+func companionApprovalAllowsWithPolicy(policy PermissionPolicy, rec Record, a ApprovalRequest) bool {
 	if isShellRequest(a) {
 		return false
 	}
 	switch rec.CompanionRole {
 	case companionRoleRigStudio:
-		return rigStudioApprovalAllows(rec, a)
+		return rigStudioApprovalAllows(policy, rec, a)
 	case companionRoleBody:
 		return isWSMCPTool(a.Tool) || slices.Contains(companionReadOnlyKinds, strings.ToLower(strings.TrimSpace(a.Kind)))
 	case companionRoleWork:
@@ -89,7 +97,7 @@ func companionApprovalAllows(rec Record, a ApprovalRequest) bool {
 // overwriting it with errNoApprovalAnswer.
 func (c *conv) settleCompanionApproval(a ApprovalRequest) error {
 	rec := c.record()
-	allow := companionApprovalAllows(rec, a)
+	allow := companionApprovalAllowsWithPolicy(c.r.permissionPolicy(rec.Backend), rec, a)
 	answerer := controlsFor(c.proc).approval
 	if answerer == nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: companion permission request %s (%s) has no answerer; dropped\n", rec.ReplyID, a.ID, a.Tool)

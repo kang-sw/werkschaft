@@ -106,7 +106,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 		}
 		return ""
 	case CompanionRoleRigStudio:
-		if name != "convention.read" {
+		if !rigStudioAllowsTool(name) {
 			return fmt.Sprintf("tool not available in rig-studio %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -346,7 +346,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
-		if permanentlyHiddenTool(name) && !s.cutoverListed(name) {
+		if permanentlyHiddenTool(name) && !s.cutoverListedForRole(name, markerEntry) {
 			continue
 		}
 		if userCommandTool(name) && !s.userCommandsListed() {
