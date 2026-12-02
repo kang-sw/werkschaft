@@ -206,10 +206,15 @@ async function knobPoint(page, selector) {
   return { x: box.x + box.width / 2, top: box.y + 8, knob: box.y + 8 + (1 - v) * 80 };
 }
 
+// The pod only has a hit area once the stage flags the pointer as near it.
+function throttleRevealed(page) {
+  return page.waitForFunction(() => !!document.querySelector('[data-throttle-near="1"]'), null, { timeout: 5000 });
+}
+
 async function drag(page, selector, dy) {
   const p = await knobPoint(page, selector);
   await page.mouse.move(p.x, p.knob);
-  await page.waitForTimeout(250);
+  await throttleRevealed(page);
   await page.mouse.down();
   await page.mouse.move(p.x, p.knob + dy, { steps: 8 });
   await page.mouse.up();
@@ -218,7 +223,7 @@ async function drag(page, selector, dy) {
 async function clickTrack(page, selector, fraction) {
   const p = await knobPoint(page, selector);
   await page.mouse.move(p.x, p.top + 80 * (1 - fraction));
-  await page.waitForTimeout(250);
+  await throttleRevealed(page);
   await page.mouse.down();
   await page.mouse.up();
 }

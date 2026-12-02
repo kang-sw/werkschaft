@@ -2154,6 +2154,10 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   const gearEl = dockEl?.children.find(el => el.className === "ws-companion-gear");
   const charBtn = rootNode.all().find(el => el.className === "ws-companion-character");
   assert.ok(hitEl && charBtn && dockEl && gripEl && laptopHitEl && unreadEl && gearEl);
+  const ariaOf = name => Number(gripEl.attrs?.[name] ?? gripEl.getAttribute?.(name));
+  assert.ok(ariaOf("aria-valuemin") <= ariaOf("aria-valuenow") && ariaOf("aria-valuenow") <= ariaOf("aria-valuemax"),
+    "resize grip exposes a complete aria slider range");
+  assert.equal(ariaOf("aria-valuemin"), 152);
   assert.equal(dockEl.children.some(el => el.className === "ws-companion-unread"), false, "no dock unread badge");
   assert.equal(rootNode.all().some(c => c.id === "companion-chat-btn"), false, "no dock chat button");
   assert.equal(hitEl.children.some(c => c.className === "ws-companion-unread" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
