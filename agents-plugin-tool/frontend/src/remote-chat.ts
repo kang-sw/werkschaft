@@ -85,7 +85,24 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     }
     cleanups.push(broker.subscribe(() => { if (focusRequested && broker.listConversations().length) focus(); }));
     const serviceWorker = element.ownerDocument.defaultView?.navigator.serviceWorker;
-    const onMessage = (event: MessageEvent) => { if (event.data?.type === "remote_focus_latest") focus(); };
+    const disconnected = new Set<string>();
+    cleanups.push(broker.subscribe((event) => {
+      if (event.type === "adapter" && event.event.type === "state") {
+        if (event.event.state === "connected" || event.event.state === "connecting") disconnected.delete(event.hostId);
+        else disconnected.add(event.hostId);
+      }
+    }));
+    const reconnect = () => {
+      for (const host of broker.listHosts()) {
+        const adapter = broker.getAdapter(host.host_id);
+        if (adapter && !adapter.isLocal && disconnected.has(host.host_id)) adapter.disconnect();
+      }
+      void broker.connect().catch(() => { /* Adapter state exposes reconnect failures. */ });
+    };
+    const onMessage = (event: MessageEvent) => { if (event.data?.type === "remote_focus_latest") { reconnect(); focus(); } };
+    const onVisible = () => { if (element.ownerDocument.visibilityState === "visible") reconnect(); };
+    element.ownerDocument.addEventListener("visibilitychange", onVisible);
+    cleanups.push(() => element.ownerDocument.removeEventListener("visibilitychange", onVisible));
     serviceWorker?.addEventListener("message", onMessage);
     cleanups.push(() => serviceWorker?.removeEventListener("message", onMessage));
     if (focusRequested) focus();
