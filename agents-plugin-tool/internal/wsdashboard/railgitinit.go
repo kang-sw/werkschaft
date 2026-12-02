@@ -72,27 +72,51 @@ func (d *Daemon) carryPlainBootstrapDismissal(ctx context.Context, canonical str
 		return
 	}
 	at, dismissed := d.bootstrap.dismissedAt(plainKey)
-	if !dismissed {
+	staleVers := d.bootstrap.staleDismissalsFor(plainKey)
+	if !dismissed && len(staleVers) == 0 {
 		return
 	}
 	gitKey := bootstrapRepoKey(Registration{GitCommonDir: filepath.Join(canonical, ".git")}, canonical)
 	if gitKey == "" {
 		return
 	}
-	if d.meta != nil {
-		if err := d.meta.PutBootstrapDismissal(ctx, gitKey, at); err != nil {
-			fmt.Fprintf(d.log, "dashboard: carry bootstrap dismissal: %v\n", err)
-			return
+	if dismissed {
+		if d.meta != nil {
+			if err := d.meta.PutBootstrapDismissal(ctx, gitKey, at); err != nil {
+				fmt.Fprintf(d.log, "dashboard: carry bootstrap dismissal: %v\n", err)
+				return
+			}
 		}
+		d.bootstrap.mu.Lock()
+		if d.bootstrap.dismissed == nil {
+			d.bootstrap.dismissed = map[string]int64{}
+		}
+		if _, kept := d.bootstrap.dismissed[gitKey]; !kept {
+			d.bootstrap.dismissed[gitKey] = at
+		}
+		d.bootstrap.mu.Unlock()
 	}
-	d.bootstrap.mu.Lock()
-	if d.bootstrap.dismissed == nil {
-		d.bootstrap.dismissed = map[string]int64{}
+	for ver, staleAt := range staleVers {
+		if d.meta != nil {
+			if err := d.meta.PutBootstrapStaleDismissal(ctx, gitKey, ver, staleAt); err != nil {
+				fmt.Fprintf(d.log, "dashboard: carry stale bootstrap dismissal: %v\n", err)
+				return
+			}
+		}
+		d.bootstrap.mu.Lock()
+		if d.bootstrap.staleDismissed == nil {
+			d.bootstrap.staleDismissed = map[string]map[int]int64{}
+		}
+		byVer := d.bootstrap.staleDismissed[gitKey]
+		if byVer == nil {
+			byVer = map[int]int64{}
+			d.bootstrap.staleDismissed[gitKey] = byVer
+		}
+		if _, kept := byVer[ver]; !kept {
+			byVer[ver] = staleAt
+		}
+		d.bootstrap.mu.Unlock()
 	}
-	if _, kept := d.bootstrap.dismissed[gitKey]; !kept {
-		d.bootstrap.dismissed[gitKey] = at
-	}
-	d.bootstrap.mu.Unlock()
 }
 
 // handleWorkspaceGitInit is an additive, local-only write with the same gate

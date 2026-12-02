@@ -228,7 +228,8 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 		LoadAuditLimits: func() (wsauditstore.Limits, []string, error) {
 			return dashboardAuditLimits(opts)
 		},
-		LoadSessionRetention: func() time.Duration { return dashboardSessionRetention(opts) },
+		LoadSessionRetention:  func() time.Duration { return dashboardSessionRetention(opts) },
+		LoadBootstrapAlarmOff: func() bool { return dashboardBootstrapAlarmOff(opts) },
 		Session:              src.settingsSession,
 		IsLead:               src.settingsLead,
 		OrchestrateWarning:   orchestrateWhitelistWarning,
@@ -406,4 +407,11 @@ func dashboardSessionRetention(opts wsconfig.Options) time.Duration {
 		return wsdashboard.RegistryRetention
 	}
 	return time.Duration(days) * 24 * time.Hour
+}
+
+// dashboardBootstrapAlarmOff reads the global bootstrap_alarm override once at
+// daemon start and after global config changes.
+func dashboardBootstrapAlarmOff(opts wsconfig.Options) bool {
+	overrides, err := wsconfig.GlobalOverrides(opts)
+	return err == nil && overrides[wsconfig.ItemBootstrapAlarm] == "off"
 }

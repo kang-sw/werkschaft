@@ -111,7 +111,7 @@ func (d *Daemon) handleConfigTransfer(w http.ResponseWriter, r *http.Request) {
 			for _, id := range request.Selection {
 				selected[id] = true
 			}
-			companionChanged, agentChanged := false, false
+			companionChanged, agentChanged, bootstrapChanged := false, false, false
 			for _, record := range bundle.Records {
 				if !selected[record.ID] {
 					continue
@@ -124,7 +124,11 @@ func (d *Daemon) handleConfigTransfer(w http.ResponseWriter, r *http.Request) {
 					d.config.Changed(record.Key)
 				}
 				agentChanged = agentChanged || isAgentGlobalConfigKey(record.Key)
+				bootstrapChanged = bootstrapChanged || record.Key == wsconfig.ItemBootstrapAlarm
 				companionChanged = companionChanged || IsCompanionConfigKey(record.Key) || record.Key == wsconfig.ItemWorkflowLang
+			}
+			if bootstrapChanged {
+				d.loadBootstrapAlarm()
 			}
 			if agentChanged {
 				d.reloadAgentGlobalConfig()

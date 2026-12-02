@@ -48,7 +48,7 @@ function setup({ answers = [], hosted = true, stored = {}, dismissStatus = 200 }
     doc: { createElement: (t) => new Element(t), addEventListener() {}, hidden: false },
     $: (id) => (id === 'convo' ? convo : id === 'qcbox' ? qcbox : id === 'r-entries' ? entries : id === 'r-convlive' ? live : null),
     region: () => null,
-    wsT: (k, a) => (a ? k + ':' + a : k),
+    wsT: (k, ...a) => (a.length ? k + ':' + a.join(':') : k),
     noteWarn: (t) => calls.warn.push(t),
     setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout() {},
     window: {
@@ -98,19 +98,39 @@ test('does nothing on a page that is not a hosted lead', async () => {
   assert.equal(h.ctx.bpState.card, null);
 });
 
-test('Later hides for this tab only and never calls the daemon to persist', async () => {
-  const h = setup({ answers: [SHOW_CMD] });
+test('Later hides missing prompts for this tab only and leaves stale visible', async () => {
+  const STALE_V52 = {
+    show: true, kind: 'stale', installed_version: 50, shipped_version: 52,
+    mode: 'command', command: 'lead-bootstrap',
+  };
+  const h = setup({ answers: [SHOW_CMD, SHOW_CMD, STALE_V52] });
   h.ctx.bpCheck(false);
   await h.tick();
   h.ctx.bpState.card.find('bp-later').click();
   assert.equal(h.ctx.bpState.card, null);
-  assert.equal(h.storage['wsBootstrapPrompt:leadsession'], '1');
-  const fetches = h.calls.fetch.length;
+  assert.equal(h.storage['wsBootstrapPrompt:leadsession'], 'missing');
   h.ctx.bpCheck(false);
   await h.tick();
-  assert.equal(h.calls.fetch.length, fetches, 'a muted tab asks nothing');
+  assert.equal(h.ctx.bpState.card, null, 'missing mute suppresses later missing check');
   assert.equal(h.calls.fetch.filter((c) => c.method === 'POST').length, 0);
-  assert.equal(setup({ answers: [SHOW_CMD], stored: { 'wsBootstrapPrompt:leadsession': '1' } }).ctx.bpState.card, null);
+
+  // If the repo gets bootstrapped into a stale state in the same tab, the card surfaces.
+  h.ctx.bpCheck(false);
+  await h.tick();
+  assert.ok(h.ctx.bpState.card, 'missing mute does not hide a later stale prompt in the same tab');
+  assert.equal(h.ctx.bpState.card.attrs['data-kind'], 'stale');
+
+  // Legacy "1" value in sessionStorage behaves identically to "missing".
+  const legacyMissing = setup({ answers: [SHOW_CMD], stored: { 'wsBootstrapPrompt:leadsession': '1' } });
+  legacyMissing.ctx.bpCheck(false);
+  await legacyMissing.tick();
+  assert.equal(legacyMissing.ctx.bpState.card, null);
+
+  const legacyToStale = setup({ answers: [STALE_V52], stored: { 'wsBootstrapPrompt:leadsession': '1' } });
+  legacyToStale.ctx.bpCheck(false);
+  await legacyToStale.tick();
+  assert.ok(legacyToStale.ctx.bpState.card, 'legacy "1" mute does not block stale prompts');
+
   const other = setup({ answers: [SHOW_CMD], stored: { 'wsBootstrapPrompt:othersession': '1' } });
   other.ctx.bpCheck(false);
   await other.tick();
@@ -306,4 +326,76 @@ test('the composer exposes both start paths and the card CSS avoids :has(', () =
   const css = fs.readFileSync(__dirname + '/assets/dashboard-bootstrap-prompt.css', 'utf8');
   assert.ok(!css.includes(':has('));
   assert.ok(css.includes('@media (max-width: 520px)'));
+});
+
+test('stale-version card displays versions, supports version-scoped Later and Dismiss, and sends lead-bootstrap CTA', async () => {
+  const STALE_V52 = {
+    show: true, kind: 'stale', installed_version: 50, shipped_version: 52,
+    mode: 'command', command: 'lead-bootstrap',
+  };
+  const STALE_V53 = {
+    show: true, kind: 'stale', installed_version: 50, shipped_version: 53,
+    mode: 'command', command: 'lead-bootstrap',
+  };
+  const STALE_V0 = {
+    show: true, kind: 'stale', installed_version: 0, shipped_version: 52,
+    mode: 'command', command: 'lead-bootstrap',
+  };
+
+  // Renders v0000 properly when installed_version is 0.
+  const z = setup({ answers: [STALE_V0] });
+  z.ctx.bpCheck(false);
+  await z.tick();
+  assert.equal(z.ctx.bpState.card.find('bpb').textContent, 'js.bootstrap.stale.body:v0000:v0052');
+
+  // Renders stale copy with installed/shipped version formatting and CTA sends /lead-bootstrap.
+  const h = setup({ answers: [STALE_V52] });
+  h.ctx.bpCheck(false);
+  await h.tick();
+  const card = h.ctx.bpState.card;
+  assert.ok(card && card.parentNode === h.convo);
+  assert.equal(card.attrs['data-kind'], 'stale');
+  assert.equal(card.find('bph').textContent, 'js.bootstrap.stale.title');
+  assert.equal(card.find('bpb').textContent, 'js.bootstrap.stale.body:v0050:v0052');
+  assert.deepEqual(
+    card.querySelectorAll('button').map((b) => b.textContent),
+    ['js.bootstrap.stale.start', 'js.bootstrap.later', 'js.bootstrap.stale.dismiss:v0052'],
+  );
+  card.find('bp-go').click();
+  await h.tick();
+  assert.deepEqual(h.calls.command, ['lead-bootstrap']);
+  assert.equal(h.storage['wsBootstrapPrompt:leadsession'], 'stale:52');
+  assert.equal(h.ctx.bpState.card, null);
+
+  // Version-scoped Later: stays hidden on reload for v0052, surfaces again when shipped advances to v0053.
+  const later = setup({ answers: [STALE_V52, STALE_V52, STALE_V53] });
+  later.ctx.bpCheck(false);
+  await later.tick();
+  later.ctx.bpState.card.find('bp-later').click();
+  assert.equal(later.storage['wsBootstrapPrompt:leadsession'], 'stale:52');
+  later.ctx.bpCheck(false);
+  await later.tick();
+  assert.equal(later.ctx.bpState.card, null, 'same shipped version stays muted after Later');
+
+  const reloadedSame = setup({ answers: [STALE_V52], stored: { 'wsBootstrapPrompt:leadsession': 'stale:52' } });
+  reloadedSame.ctx.bpCheck(false);
+  await reloadedSame.tick();
+  assert.equal(reloadedSame.ctx.bpState.card, null, 'reload keeps stale:52 muted in sessionStorage');
+
+  const reloadedNewer = setup({ answers: [STALE_V53], stored: { 'wsBootstrapPrompt:leadsession': 'stale:52' } });
+  reloadedNewer.ctx.bpCheck(false);
+  await reloadedNewer.tick();
+  assert.ok(reloadedNewer.ctx.bpState.card, 'newer shipped version v0053 unmutes after v0052 Later');
+  assert.equal(reloadedNewer.ctx.bpState.card.find('bpb').textContent, 'js.bootstrap.stale.body:v0050:v0053');
+
+  // Version-scoped permanent dismissal POSTs kind=stale + shipped_version.
+  const dis = setup({ answers: [STALE_V52] });
+  dis.ctx.bpCheck(false);
+  await dis.tick();
+  dis.ctx.bpState.card.find('bp-hide').click();
+  await dis.tick();
+  const post = dis.calls.fetch.find((c) => c.method === 'POST');
+  assert.equal(post.url, '/s/leadsession/bootstrap-prompt/dismiss');
+  assert.deepEqual(JSON.parse(post.body), { kind: 'stale', shipped_version: 52 });
+  assert.equal(dis.ctx.bpState.card, null);
 });

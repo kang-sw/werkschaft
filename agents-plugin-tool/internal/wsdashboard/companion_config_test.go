@@ -154,7 +154,7 @@ func TestGlobalConfigNotificationReloadsTheAgentHost(t *testing.T) {
 	if !d.NotifyCompanionConfigChange(d.dir, path) || agents.reloads != 2 {
 		t.Fatalf("in-process notification: reloads %d", agents.reloads)
 	}
-	for _, key := range []string{CompanionEnabledKey, CompanionDirectorKey, wsconfig.ItemAgentKeepAwakeDuringTurns} {
+	for _, key := range []string{CompanionEnabledKey, CompanionDirectorKey, wsconfig.ItemAgentKeepAwakeDuringTurns, wsconfig.ItemBootstrapAlarm} {
 		if !IsDaemonGlobalConfigKey(key) {
 			t.Errorf("%s is not a daemon global key", key)
 		}

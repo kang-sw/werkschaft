@@ -94,7 +94,7 @@ func IsCompanionConfigKey(key string) bool {
 // SendCompanionConfigChange) after committing a change: the companion keys
 // and the runner's global keys. The wire route keeps its companion name.
 func IsDaemonGlobalConfigKey(key string) bool {
-	return IsCompanionConfigKey(key) || isAgentGlobalConfigKey(key) || key == wsconfig.ItemWorkflowLang
+	return IsCompanionConfigKey(key) || isAgentGlobalConfigKey(key) || key == wsconfig.ItemWorkflowLang || key == wsconfig.ItemBootstrapAlarm
 }
 
 func isAgentGlobalConfigKey(key string) bool {
@@ -301,6 +301,7 @@ func (d *Daemon) refreshMatchingCompanion(configID string) error {
 		return nil
 	}
 	// The notification names no key: every in-memory global value rereads.
+	d.loadBootstrapAlarm()
 	d.reloadAgentGlobalConfig()
 	return d.refreshCompanion()
 }
