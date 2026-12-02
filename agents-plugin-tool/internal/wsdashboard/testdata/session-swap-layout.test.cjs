@@ -39,6 +39,7 @@ function world(extra = {}) {
       style: new Proxy({ getPropertyValue: k => props.get(k) || '', setProperty(k, v) { props.set(k, v); write(id + ':style:' + k); } }, { set(o, k, v) { o[k] = v; write(id + ':style:' + k); return true; } }),
       getBoundingClientRect() { read(id + ':rect'); return { left: 100, top: 40, bottom: 540, width: 500, height: 500 }; },
       getClientRects() { read(id + ':visible'); return shown ? [1] : []; },
+      replaceChildren() { write(id + ":html"); },
       querySelector: () => null, closest: () => nodes.wrap,
     };
     Object.defineProperties(el, {
@@ -88,6 +89,8 @@ test('initial boot and swap complete all real pane/preview preparation before on
       bandBoard() {}, boardRestoreReload() { c.wsReadPhase(() => { w.read('board-size'); c.wsWritePhase(() => write('board-apply')); }); },
       applySent() { write('sent'); }, startDraftRecovery() {}, tlCount() { write('timeline'); }, apScan() {}, syncBadge() { write('badge'); },
       fmtTimes() { write('times'); }, mermaid() {}, restoreSessionView() {}, entryJumpFromHash() {},
+      frag() { return { cloneNode() { return {}; } }; }, boardInputFull: () => ({}),
+      sessionAfterPaint() {},
       bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
       connect() { assert.equal(w.flushes, 1); assert.ok(w.log.includes('w:board-apply')); },
     });

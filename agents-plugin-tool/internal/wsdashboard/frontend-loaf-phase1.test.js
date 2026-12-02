@@ -1,0 +1,225 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const test = require("node:test");
+const { execFileSync } = require("node:child_process");
+const base = process.env.WS_LOAF_BASE;
+function source(file, whiteboard = false) {
+  const rel = "agents-plugin-tool/internal/" + (whiteboard ? "wswhiteboard" : "wsdashboard") + "/assets/" + file;
+  return base ? execFileSync("git", ["show", base + ":" + rel], {encoding:"utf8"}) :
+    fs.readFileSync(path.join(__dirname, "..", whiteboard ? "wswhiteboard" : "wsdashboard", "assets", file), "utf8");
+}
+function fn(file, name) {
+  const m = source(file).match(new RegExp("^(  +)function " + name + "\\([^\\n]*\\{[\\s\\S]*?^\\1\\}", "m"));
+  assert.ok(m, name); return m[0];
+}
+function scheduler(extra = {}) {
+  let seq = 0, hidden = false, paused = false;
+  const frames = new Map(), idle = new Map(), listeners = new Map();
+  const c = {
+    doc: { get hidden() { return hidden; }, addEventListener(n, f) { listeners.set(n,f); } },
+    root: {hasAttribute: () => paused, getAttribute: () => null},
+    requestAnimationFrame(f) { frames.set(++seq,f); return seq; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    requestIdleCallback(f) { idle.set(++seq,f); return seq; },
+    cancelIdleCallback(id) { idle.delete(id); },
+    setTimeout() { throw Error("unexpected timer"); }, clearTimeout() {},
+    ...extra
+  };
+  c.doc ||= {}; c.doc.addEventListener = (n,f) => listeners.set(n,f);
+  c.window = c; vm.createContext(c);
+  vm.runInContext(source("dashboard-session-scope.js"), c);
+  const tick = map => { const due = [...map.values()]; map.clear(); due.forEach(f => f()); };
+  if (!c.sessionAfterPaint) c.sessionAfterPaint=f=>f();
+  return {c, frames, idle, frame: () => tick(frames), slice: () => tick(idle),
+    reset() { vm.runInContext("sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks);", c); },
+    hidden(v) { hidden = v; listeners.get("visibilitychange")(); },
+    paused(v) { paused = v; c.afterPaintWake(); }
+  };
+}
+test("recorded-size swap parses board once and seeds an immutable incoming snapshot", () => {
+  let parses = 0, serialized = 0, canonical;
+  function topic(key) { return {nodeType:1, tagName:"SECTION", children:[], classList:{contains:x=>x==="topic"},
+    getAttribute:k=>k==="data-topic"?key:k==="data-th"?"hash":null, hasAttribute:k=>k==="data-topic",
+    cloneNode() { return topic(key); }}; }
+  const board = {children:[], setAttribute(){}, getAttribute:()=>"b1",
+    set innerHTML(v) { parses++; this.children=[topic("one")]; },
+    get innerHTML() { serialized++; return "<section>live modified</section>"; },
+    replaceChildren(f) {this.children=f.childNodes;}};
+  const c = {region:()=>board, root:{setAttribute(){},removeAttribute(){}}, SWAP_ROOT:[], doc:{title:""},
+    swapStep:(_op,f)=>f(), frag(html) {parses++; return {childNodes:[topic("one")], cloneNode(){return {childNodes:this.childNodes.map(n=>n.cloneNode())};}};},
+    q:()=>[], $:()=>null, bindSession(_boot,input) {c.boardSeed(input); canonical=c.boardRendered;},
+    bootSession(){board.children[0].changed=true;}, sessionRun(){}, sessionBootHooks:[],
+    wsLayoutFlush(){}, connect(){}, swapBoot:false, window:{}, syncSpinnerPhases(){},
+    boardSeen:{}, boardLatest:null, boardRendered:null};
+  vm.createContext(c);
+  for (const n of ["topicKey","topicSeen","boardInputFull","boardSeed"]) vm.runInContext(fn("dashboard-board.js",n),c);
+  vm.runInContext(fn("dashboard-session-swap.js","applySwapContent"),c);
+  c.applySwapContent({boot:{root:{}},regions:{board:{html:"x".repeat(329*1024),h:"b1"}}});
+  assert.equal(parses,1); assert.equal(serialized,0);
+  assert.notEqual(canonical.topics.one,board.children[0]);
+  assert.equal(canonical.topics.one.changed,undefined);
+});
+function queueWorld() {
+  let hidden = false, dirty = true, forced = 0;
+  const applied = [], reads = [], hashes = {}, dom = {};
+  const read = n => {reads.push(n); if(dirty){forced++;dirty=false;}};
+  const c = {hiddenRegions:{}, pageHidden:()=>hidden, tlHold(){},
+    region(name) {return dom[name] ||= {getAttribute:()=>hashes[name], setAttribute(k,v){hashes[name]=v; dirty=true;}, set innerHTML(v){dirty=true;applied.push([name,v]);}};},
+    window:{}, WsJank:null, boardReturnTimer:0, deferred:null, railGate:null, WsRail:null,
+    labelEditing:()=>false, headHeld:null, scrollState(){read("scroll");return {};},
+    restoreScroll(){}, doc:{activeElement:null}, pinned:()=>false, boardRead:f=>f(),
+    syncSpinnerPhases(){}, restoreOpen(){}, fmtTimes(){}, sweepOutImgs(){},
+    live:false, TAB:{}, TL_REGIONS:{}, sseOn:true, labelSwapped(){}, leadSwapped(){}, gpSwapped(){}, apScan(){},
+    boardPending:{}, treeRendered:null, entryRendered:null, panelRendered:null,
+  };
+  const s=scheduler(c); Object.assign(c,s.c); // use the scope's context directly below
+  const ctx=s.c;
+  for(const n of ["prepareSwap","swap","applyRegions"]) if (source("dashboard-board.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard-board.js",n),ctx);
+  const stream=source("dashboard-stream.js");
+  const start=stream.indexOf("  var pendingRegions =");
+  if(start>=0) vm.runInContext(stream.slice(start,stream.indexOf("  var ASSETS_TRIED",start)),ctx);
+  else {ctx.queueRegionApply=ev=>ctx.swap(ev.name,ev.hash,ev.html);ctx.flushRegionApplies=()=>{};ctx.pendingVisibility=()=>{};}
+  return {...s, applied, reads, hashes, setHidden(v){hidden=v;ctx.pendingVisibility();},
+    get forced(){return forced;}};
+}
+test("burst keeps latest per region, prepares all reads before writes, and preserves last-arrival order",()=>{
+  const w=queueWorld(),c=w.c;
+  for(let i=0;i<40;i++){c.queueRegionApply({name:"sessions",hash:"s"+i,html:"s"+i});c.queueRegionApply({name:"git",hash:"g"+i,html:"g"+i});}
+  assert.equal(w.applied.length,0); assert.equal(w.frames.size,1);
+  w.frame();
+  assert.deepEqual(w.applied,[["sessions","s39"],["git","g39"]]);
+  assert.equal(w.forced,1);
+});
+test("mode flush observes latest region DOM; reset drops queued work",()=>{
+  const w=queueWorld(),c=w.c;
+  c.queueRegionApply({name:"sessions",hash:"new",html:"new"});
+  c.flushRegionApplies(); assert.equal(w.hashes.sessions,"new");
+  c.queueRegionApply({name:"sessions",hash:"obsolete",html:"obsolete"});
+  w.reset(); w.frame(); assert.equal(w.hashes.sessions,"new");
+  assert.match(fn("dashboard-stream.js","connect"),/flushRegionApplies\(\);[\s\S]*var boardHeld/);
+  assert.match(source("dashboard-stream.js"),/ev.name === "mode"\) \{\s*flushRegionApplies\(\)/);
+});
+test("hide/show and reconnect never apply an older pending update after a newer held one",()=>{
+  const w=queueWorld(),c=w.c;
+  c.tlCount=c.tlShown=()=>{}; c.tlHeld={};
+  vm.runInContext(fn("dashboard-session-swap.js","showRegions"),c);
+  c.queueRegionApply({name:"sessions",hash:"old",html:"old"});
+  w.setHidden(true);
+  c.hiddenRegions.sessions={hash:"new",html:"new"};
+  w.setHidden(false); c.showRegions(); w.frame();
+  assert.deepEqual(w.applied,[["sessions","new"]]);
+  c.queueRegionApply({name:"sessions",hash:"reconnect",html:"reconnect"});
+  c.flushRegionApplies(); // actual connect calls this before held()/baseline capture
+  c.queueRegionApply({name:"sessions",hash:"after",html:"after"}); w.frame();
+  assert.deepEqual(w.applied.slice(-2),[["sessions","reconnect"],["sessions","after"]]);
+});
+test("boot overview, audit, and diagrams wait for paint and separate idle slices; reset cancels them",()=>{
+  const log=[], w=scheduler({swapStep:(_n,f)=>f(),cardBoard:{},WsCards:{bound:()=>true},live:false,gmenu:null,worktree:false});
+  const c=w.c;
+  for(const n of ["setLayout","setInput","setExtraMotion","setTab","setCtab","revealPanes",
+    "restoreOpen","postDoc","boardGestureInit","bindCapsuleNotes","bandBoard","mountFramesPaced",
+    "boardRestoreReload","applySent","startDraftRecovery","tlCount","apScan","syncBadge","fmtTimes",
+    "pinConvo","restoreSessionView","nearTop"]) c[n]=()=>{};
+  Object.assign(c,{q:()=>[],$:()=>null,boardBoxes:()=>[],hostedPage:false,handedPage:false,
+    region:()=>null,mode:"live",swapBoot:true,ConvoScroll:{pinPhased(){}},location:{hash:""},
+    mountBoardOverview:()=>log.push("overview"),rid:"new",
+    auRowsRid:"",auScheduleReconcile:()=>log.push("audit"),auReconcileRows:()=>log.push("audit"),auInitialSync:()=>{}});
+  vm.runInContext(fn("dashboard-audit-rows.js","auBootRows"),c);
+  c.wbMermaidFile="/mermaid.js";
+  let reveal;
+  const attrs=new Map();
+  const pre={isConnected:true,matches:()=>true,style:{},textContent:"graph TD",
+    hasAttribute:k=>attrs.has(k),setAttribute:(k,v)=>attrs.set(k,v),replaceChildren(){}};
+  c.doc.createElement=()=>({setAttribute(){}});
+  c.q=(selector,r)=>r===c.doc?[pre]:[];
+  c.doc.querySelector=()=>pre;
+  c.IntersectionObserver=function(){};
+  c.wbHistory={watch(_node,o){reveal=o.onChange;return {unwatch(){}};}};
+  c.mermaid={};c.wbMermaid=()=>log.push("mermaid");
+  const nav=source("dashboard-conv-navigation.js");
+  vm.runInContext(nav.slice(nav.indexOf("  var mermaidLoading"),nav.indexOf("  // --- closed topics")),c);
+  vm.runInContext(fn("dashboard-lifecycle.js","bootSession"),c);
+  c.bootSession(); c.auBootRows();
+  assert.deepEqual(log,[]);
+  w.frame();assert.deepEqual(log,[]);w.frame();w.slice();assert.deepEqual(log,["overview"]);
+  w.frame();w.frame();w.slice();assert.deepEqual(log,["overview"]);
+  reveal({visible:false});assert.deepEqual(log,["overview"]);
+  reveal({visible:true,rect:{height:80}});
+  assert.equal(attrs.has("data-loading"),true);
+  w.frame();w.frame();w.slice();assert.deepEqual(log,["overview","audit"]);
+  w.frame();w.frame();w.slice();assert.deepEqual(log,["overview","audit","mermaid"]);
+  c.bootSession();c.auBootRows();w.reset();w.frame();w.slice();
+  assert.deepEqual(log,["overview","audit","mermaid"]);
+});
+test("deferred tasks suspend while hidden or paused, resume on signals, and leave no frame loop",()=>{
+  const log=[],w=scheduler();
+  w.c.sessionAfterPaint(()=>log.push("overview"));
+  w.c.sessionAfterPaint(()=>log.push("audit"));
+  assert.deepEqual(log,[]); w.frame(); assert.deepEqual(log,[]); w.frame();
+  assert.equal(w.idle.size,1); w.slice(); assert.deepEqual(log,["overview"]);
+  w.paused(true); w.frame(); w.frame(); assert.equal(w.idle.size,0);
+  w.paused(false); w.frame();w.frame();w.slice(); assert.deepEqual(log,["overview","audit"]);
+  w.c.sessionAfterPaint(()=>log.push("obsolete")); w.reset(); w.frame();w.slice();
+  assert.deepEqual(log,["overview","audit"]);assert.equal(w.frames.size,0);assert.equal(w.idle.size,0);
+  w.hidden(true);w.c.sessionAfterPaint(()=>log.push("shown"));assert.equal(w.frames.size,0);
+  w.hidden(false);w.frame();w.frame();w.slice();assert.equal(log.at(-1),"shown");
+});
+test("reading capture finds the card beyond 17 and memoizes ancestor probes",()=>{
+  const styles=new Map(),rects=new Map();
+  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,left:0,right:500,width:500})};
+  const shared={parentElement:col,hasAttribute:()=>false,tagName:"DIV"};
+  const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",
+    hasAttribute:()=>false,getAttribute:()=>null,getClientRects:()=>[1],contains:()=>false,
+    querySelectorAll:()=>[],getBoundingClientRect(){rects.set(i,(rects.get(i)||0)+1);return {top:(i-45)*100,bottom:(i-44)*100,height:100};}}));
+  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,freeActive:false,
+    anchorId:n=>String(cards.indexOf(n)),freePos:new Map(),doc:{},
+    getComputedStyle(n){styles.set(n,(styles.get(n)||0)+1);return {display:"block",visibility:"visible",position:"static"};}};
+  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","boardReadingCapture"])if(source("dashboard-board-anchor.js").includes("function "+n+"("))vm.runInContext(fn("dashboard-board-anchor.js",n),c);
+  const saved=c.boardReadingCapture(col,4500);
+  assert.equal(saved.primary.key,"45");assert.equal(styles.get(shared),1);
+  assert.ok([...rects.values()].every(n=>n===1));assert.ok(rects.size<30);
+});
+
+
+test("real stream handlers patch every baseline and observe every ask while only the final rail reaches DOM",()=>{
+  const w=queueWorld(),c=w.c,observed=[],merges=[],paths=[];
+  let events;
+  Object.assign(c,{shell:false,framed:false,shHidden:false,worktree:false,mode:"live",rid:"s1",
+    boardLatest:null,railRendered:null,railAttention:{observe(rows,_rid,baseline){observed.push([rows.slice(),baseline]);}},
+    railMinGen:0,railHoverUpdates:null,wsAdmissionCapture(){},railScrollTop:()=>12,railFocus:()=>null,
+    railMarks(){},railScrollTo(){},railRefocus(){},tlHold(){},boardReturnTimer:0,
+    connected(){},trackerLost(){},syncBadge(){},liveMode:true,boardInputFull:()=>null,
+    held:()=>JSON.stringify(w.hashes),location:{pathname:"/s/s1"},
+    openStream(path,on){events=on.events;paths.push(path);return {close(){}};},
+    WsRail:{
+      staleRail:()=>false,
+      rowInputFull:html=>({rows:[html],parsed:{rows:[html]}}),
+      rowInputPatch(base,ev){return {rows:base.rows.concat(ev.rows)};},
+      rowInputAttentionRows:input=>input.rows,
+      mergeRows(_el,_old,next){merges.push(next.rows.slice());return true;},
+      rowInputHTML:input=>JSON.stringify(input.rows)
+    },
+    q:(_selector,fragment)=>fragment.rows,
+    apScan(){},modeChanged(){assert.equal(w.hashes.rail,"r3");}
+  });
+  c.WebSocket=function(){};
+  const stream=source("dashboard-stream.js"),start=stream.indexOf("  var ASSETS_TRIED");
+  vm.runInContext(stream.slice(start),c);
+  c.connect();
+  events.region({name:"rail",hash:"r0",html:"baseline"});
+  events["rail-rows"]({hash:"r1",rows:["ask-open"]});
+  events["rail-rows"]({hash:"r2",rows:["ask-close"]});
+  assert.equal(merges.length,0);
+  assert.deepEqual(observed.map(x=>Array.from(x[0])),[["baseline"],["baseline","ask-open"],["baseline","ask-open","ask-close"]]);
+  assert.equal(observed[0][1],true);
+  w.frame();assert.deepEqual(merges,[["baseline","ask-open","ask-close"]]);
+  events["rail-rows"]({hash:"r3",rows:["mode-before"]});
+  events.region({name:"mode",hash:"m1",html:"session"});
+  assert.equal(w.hashes.rail,"r3");
+  events["rail-rows"]({hash:"r4",rows:["reconnect-before"]});
+  c.connect();
+  assert.match(paths.at(-1),/r4/);
+  w.frame();assert.equal(merges.length,3,"old queued callbacks cannot repeat an apply");
+});

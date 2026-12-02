@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const MAX_FORCED = 6;
+const MAX_FORCED = 5;
 // The trace events script runs in (DevTools' JS invocation events).
 const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule', 'XHRReadyStateChange', 'XHRLoad']);
 

@@ -533,19 +533,69 @@
   // a failed load (daemon restarting) is retried by the next call. roots
   // (an element or a list of them: what a swap just inserted) limits the
   // look for undrawn blocks to them; omitted, the whole page is looked at.
-  var mermaidLoading = false;
-  function mermaid(roots) {
-    var list = roots == null ? [doc] : Array.isArray(roots) ? roots : [roots];
-    if (!window.wbMermaidFile || !list.some(function (r) { return !!r.querySelector("pre.mermaid:not([data-processed])"); })) return;
+  var mermaidLoading = false, mermaidPending = new WeakSet(), mermaidAdmitted = new WeakSet();
+  function mermaidDraw(pre) {
+    mermaidPending.delete(pre);
+    if (!pre.isConnected) return;
+    mermaidAdmitted.add(pre);
     if (window.mermaid) { window.wbMermaid(); return; }
     if (mermaidLoading) return;
     mermaidLoading = true;
-    var s = doc.createElement("script");
-    s.src = window.wbMermaidFile; // relative: the server serves it beside the page
-    s.onload = function () { window.wbMermaid(); };
-    s.onerror = function () { mermaidLoading = false; s.parentNode.removeChild(s); };
+    var current = sessionCurrent(), s = doc.createElement("script");
+    s.src = window.wbMermaidFile;
+    s.onload = function () {
+      mermaidLoading = false;
+      if (current()) window.wbMermaid();
+    };
+    s.onerror = function () { mermaidLoading = false; s.remove(); };
     doc.head.appendChild(s);
   }
+  // The renderer consults this for both its scan and async completions.
+  window.wbMermaidAllowed = function (pre) {
+    if (!mermaidAdmitted.has(pre)) { mermaid(pre); return false; }
+    if (afterPaintPaused()) {
+      if (!mermaidPending.has(pre)) {
+        mermaidPending.add(pre);
+        sessionAfterPaint(function () { mermaidDraw(pre); });
+      }
+      return false;
+    }
+    return true;
+  };
+  function mermaid(roots) {
+    var list = roots == null ? [doc] : Array.isArray(roots) ? roots : [roots];
+    if (!window.wbMermaidFile) return;
+    list.forEach(function (r) {
+      var nodes = r.matches && r.matches("pre.mermaid") ? [r] : q("pre.mermaid:not([data-processed])", r);
+      nodes.forEach(function (pre) {
+        if (mermaidPending.has(pre)) return;
+        mermaidPending.add(pre);
+        var current = sessionCurrent();
+        sessionAfterPaint(function () {
+          if (!pre.isConnected) return;
+          var watch = window.wbHistory && window.wbHistory.watch;
+          if (!watch || !window.IntersectionObserver) { mermaidDraw(pre); return; }
+          var handle = watch(pre, { margin: "800px", onChange: function (report) {
+            if (!current() || !report.visible) return;
+            if (handle) handle.unwatch();
+            if (!pre.hasAttribute("data-wb-src")) pre.setAttribute("data-wb-src", pre.textContent);
+            if (!pre.hasAttribute("data-loading")) {
+              pre.setAttribute("data-loading", "");
+              pre.style.minHeight = Math.max(0, report.rect && report.rect.height || 0) + "px";
+              var spinner = doc.createElement("span");
+              spinner.className = "spin"; spinner.setAttribute("aria-hidden", "true");
+              pre.replaceChildren(spinner);
+            }
+            sessionAfterPaint(function () { mermaidDraw(pre); });
+          } });
+          sessionScoped(function () { handle.unwatch(); });
+        });
+      });
+    });
+  }
+  onSessionReset(function () {
+    mermaidPending = new WeakSet(); mermaidAdmitted = new WeakSet(); mermaidLoading = false;
+  });
 
   // --- closed topics past the board's cap: fetched on request ---------------
   // The board renders the most recently closed topics up to its cap, then a

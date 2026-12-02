@@ -103,7 +103,7 @@ test('hooks outlive resets, and a check holds only until the next one', () => {
   api.onSessionBoot(() => ran.push('boot'));
   api.onSessionBoot('not a function');
   const [resets, boots] = api.hooks();
-  assert.equal(resets.length, 3);
+  assert.equal(resets.length, 4);
   assert.equal(boots.length, 1);
   api.sessionRun(resets);
   api.sessionRun(resets);

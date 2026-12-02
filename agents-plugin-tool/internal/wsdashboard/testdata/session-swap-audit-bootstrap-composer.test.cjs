@@ -180,6 +180,9 @@ function rowsHarness() {
   const h = harness();
   h.ctx.WsAudit = { syncSelection() {} };
   h.run(source('dashboard-audit-plan') + '\n' + source('dashboard-audit-rows'));
+  h.flushFrames(); h.flushFrames(); h.flushTimers();
+  const boot = h.boot;
+  h.boot = rid => { boot(rid); h.flushFrames(); h.flushFrames(); h.flushTimers(); };
   return h;
 }
 

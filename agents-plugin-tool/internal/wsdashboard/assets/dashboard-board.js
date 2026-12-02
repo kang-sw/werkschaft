@@ -52,7 +52,7 @@
   };
   // A deferred board swap lands still (no board motion), so the board never
   // moves under a just-blurred input.
-  function swap(name, hash, html, still) {
+  function prepareSwap(name, hash, html, still) {
     var el = region(name);
     if (!el) return;
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
@@ -60,12 +60,12 @@
     if (board && boardReturnTimer) still = true;
     if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
-    var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: typeof name === "string" ? name : "" }) : null;
     try {
     if (board && window.WsOverview && window.WsOverview.holding()) {
       boardOverviewHeld = { hash: hash, html: html };
-      patchOverviewPreview(html);
-      return;
+      var preview = function () { patchOverviewPreview(html); };
+      preview.dispose = function () {};
+      return preview;
     }
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     // A rail render from before the layout change this page saw applied
@@ -76,23 +76,6 @@
     // a row's rename is open, and while a layout change posts (railGate),
     // and lands when that ends (railRelease).
     if (name === "rail" && railGate && railGate.offer({ hash: hash, html: html })) return;
-    if (name === "rail" && WsRail && typeof html !== "string") {
-      var rowTop = railScrollTop(), rowFocus = railFocus();
-      var railMerged = WsRail.mergeRows(el, railRendered, html);
-      railRendered = html;
-      if (railMerged !== null) {
-        railHoverUpdates = null;
-        el.setAttribute("data-h", hash);
-        if (railMerged) { syncSpinnerPhases(el); fmtTimes(el); railMarks(); railScrollTo(rowTop); railRefocus(rowFocus); apScan(el, "rail"); window.WsCompanion?.railRowsChanged?.(); }
-        return;
-      }
-      html = WsRail.rowInputHTML(html);
-      railHoverUpdates = null;
-    }
-    if (name === "rail" && railHoverUpdates && railHoverUpdates(html)) {
-      el.setAttribute("data-h", hash);
-      return;
-    }
     if (name === "head") {
       if (labelEditing()) { headHeld = { hash: hash, html: html }; return; }
       headHeld = null;
@@ -119,148 +102,198 @@
     // the current card's inner scroller (and the docked panes) is captured.
     var anchored = board ? anchorCards() : null;
     kept = board ? boardKeep() : null;
-    // The entries merge and the board morph prepare only the nodes they
-    // insert; tree and panel row merges prepare only changed units too.
-    // A finished reply's mermaid
-    // fences draw once merged; the streaming reply (convlive) keeps them
-    // code blocks.
-    var ins = null, convoRegion = name === "entries" || name === "convlive";
-    var wbBatch = (board || name === "convlive") && typeof wbUpdateBeginBatch === "function";
-    if (wbBatch) wbUpdateBeginBatch();
-    try {
-      if (convoRegion) convoSwapping++;
-      try {
-        if (name === "entries") {
-          var entryNext = typeof html === "string" ? entryInputFull(html) : html;
-          mergeEntriesRegion(el, entryNext || html, pin, entryRendered);
-          entryRendered = entryNext;
-          if (typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
-        }
-        else if (name === "tree") {
-          var treeNext = typeof html === "string" ? treeInputFull(html) : html;
-          ins = treeNext && mergeTreeRows(el, treeRendered, treeNext);
-          treeRendered = treeNext;
-          if (!ins) {
-            el.innerHTML = treeNext ? treeInputHTML(treeNext) : html;
-            restoreOpen(el); fmtTimes(el); sweepOutImgs(el);
-          } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
-        }
-        else if (name === "panels") {
-          var panelNext = typeof html === "string" ? panelInputFull(html) : html;
-          ins = panelNext && mergePanelRows(el, panelRendered, panelNext);
-          panelRendered = panelNext;
-          if (!ins) {
-            el.innerHTML = panelNext ? panelInputHTML(panelNext) : html;
-            restoreOpen(el); fmtTimes(el); sweepOutImgs(el);
-          } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
-        }
-        else if (board) {
-          ins = morphBoard(el, html, boardPrev);
-          if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
-          ins.forEach(bandBoard);
-          ins.forEach(function (n) {
-            var taken = n && n.__wbVirtualTaken || null;
-            if (taken) delete n.__wbVirtualTaken;
-            // Materialize the reader's older pages before restoring disclosures
-            // and frame heights, including immutable panel versions off the tail.
-            if (window.wbHistory) {
-              window.wbHistory.init(n);
-              window.wbHistory.restore(n, history);
-              if (taken && taken.history) window.wbHistory.restore(n, taken.history);
-            }
-            watchBoard(n);
-            if (taken && taken.openDetails && typeof virtualRestoreOpen === "function") virtualRestoreOpen(n, taken.openDetails, { stashed: true });
-            restoreOpen(n);
-            fmtTimes(n);
-            sweepOutImgs(n);
-            if (taken && taken.frameH) setFrameHeights(n, taken.frameH);
-            setFrameHeights(n, frameH);
-            mountFrames(n);
-            if (taken && taken.answers) writeAnswers(n, taken.answers);
-            writeAnswers(n, answers);
-            if (taken && taken.scrollTop) n.scrollTop = taken.scrollTop;
-            if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
-            // A placeholder a swap brought (the viewport bands mount it later)
-            // takes the mark too, and its frame takes it once mounted.
-            q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });
-          });
-          // The morph retains unchanged topic nodes, including hydrated closed
-          // pages. Their image frames still follow the board's external-file stamp.
-          if (window.wbHistory && window.wbHistory.refreshImages) window.wbHistory.refreshImages(doc);
-        } else if (name === "convlive") {
-          swapConvLive(el, html);
-          var wbModeApplied = typeof wbSyncFromServer === "function" && wbSyncFromServer();
-          if (!wbModeApplied && typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
-        } else {
-          el.innerHTML = html;
-          if (name === "rail" && WsRail) railHoverUpdates = WsRail.hoverUpdates(el);
-          restoreOpen(el);
-          fmtTimes(el);
-          sweepOutImgs(el);
-        }
-      } finally {
-        if (convoRegion) convoSwapping--;
-      }
-      syncSpinnerPhases(el);
-      el.setAttribute("data-h", hash);
-      if (board) {
-        indexFrames();
-        if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
-        if (window.wbForm) window.wbForm();
-        bindCapsuleNotes();
-        mermaid(ins);
-        syncChips();
-        // The notes came back with their markers (writeAnswers); their image
-        // rows go back after them, and a note the swap took drops its images.
-        if (ctext) { syncMarkers(); renderImgs(); }
-        // An input-held selection is already a value snapshot, even when its
-        // source frame leaves the board during an update.
-        if (mpend && !mpend.locked && mpend.frame && !doc.contains(mpend.frame)) hideMention();
-      }
-      if (board || name === "convlive") {
-        applySent(board);
-        if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
-      }
-    } finally {
-      if (wbBatch && typeof wbUpdateEndBatch === "function") wbUpdateEndBatch();
-    }
-    if (name === "convlive" || name === "entries") outboxSync();
-    if (name === "panels") { wpSync(); restorePanelReader(el, panelReader); }
-    if (name === "git") gpSwapped();
-    if (treeFocus && treeFocus.isConnected && doc.activeElement !== treeFocus) treeFocus.focus({ preventScroll: true });
-    restoreScroll(scroll);
-    if (board) {
-      anchorSettle(anchored);
-      boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
-      if (typeof boardDialSync === "function") boardDialSync();
-      if (!boardRelease) boardReturnApply();
-      boardApplied();
-    }
-    if (kept) kept.h.apply();
-    if (ctok) ConvoScroll.restoreAnchor(ctok); // FOLLOW re-pins; READING keeps its anchor still
-    if (live && TAB[name]) queueSwapDot(TAB[name]);
-    if (name === "tree" || name === "convlive") drawerWait();
-    if (name === "tree") agSwapped();
-    if (TL_REGIONS[name]) { delete tlHeld[name]; tlCount(); }
-    if (name === "convlive") {
-      syncBadge();
-    }
-    if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
-    // A list that arrives while a / waits in the box opens the picker.
-    if (name === "cmds" && slash) slash.sync();
-    if (name === "entries") syncChead();
-    if (name === "head" && !sseOn) connected(false);
-    if (name === "head") labelSwapped();
-    if (name === "rail") {
-      window.WsCompanion?.railSwapped?.();
-      railMarks(); railScrollTo(railTop); railRefocus(railFoc);
-    }
-    if (name === "head" || name === "convlive") leadSwapped(name);
-    if (name === "rail" || name === "sessions") apScan(el, name);
-    } finally {
+    var ended = false;
+    function finish() {
+      if (ended) return;
+      ended = true;
       if (kept && kept.h.end) kept.h.end();
       if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);
-      if (jTok) WsJank.end(jTok);
+    }
+    var apply = function () {
+      var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: name }) : null;
+      try {
+        if (name === "rail" && WsRail && typeof html !== "string") {
+          var railMerged = WsRail.mergeRows(el, railRendered, html);
+          railRendered = html;
+          if (railMerged !== null) {
+            railHoverUpdates = null;
+            el.setAttribute("data-h", hash);
+            if (railMerged) { syncSpinnerPhases(el); fmtTimes(el); railMarks(); railScrollTo(railTop); railRefocus(railFoc); apScan(el, "rail"); window.WsCompanion?.railRowsChanged?.(); }
+            return;
+          }
+          html = html.parsed ? html.parsed.cloneNode(true) : WsRail.rowInputHTML(html);
+          railHoverUpdates = null;
+        }
+        if (name === "rail" && railHoverUpdates && railHoverUpdates(html)) {
+          el.setAttribute("data-h", hash);
+          return;
+        }
+        // The entries merge and the board morph prepare only the nodes they
+        // insert; tree and panel row merges prepare only changed units too.
+        // A finished reply's mermaid
+        // fences draw once merged; the streaming reply (convlive) keeps them
+        // code blocks.
+        var ins = null, convoRegion = name === "entries" || name === "convlive";
+        var wbBatch = (board || name === "convlive") && typeof wbUpdateBeginBatch === "function";
+        if (wbBatch) wbUpdateBeginBatch();
+        try {
+          if (convoRegion) convoSwapping++;
+          try {
+            if (name === "entries") {
+              var entryNext = typeof html === "string" ? entryInputFull(html) : html;
+              mergeEntriesRegion(el, entryNext || html, pin, entryRendered);
+              entryRendered = entryNext;
+              if (typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
+            }
+            else if (name === "tree") {
+              var treeNext = typeof html === "string" ? treeInputFull(html) : html;
+              ins = treeNext && mergeTreeRows(el, treeRendered, treeNext);
+              treeRendered = treeNext;
+              if (!ins) {
+                el.innerHTML = treeNext ? treeInputHTML(treeNext) : html;
+                restoreOpen(el); fmtTimes(el); sweepOutImgs(el);
+              } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
+            }
+            else if (name === "panels") {
+              var panelNext = typeof html === "string" ? panelInputFull(html) : html;
+              ins = panelNext && mergePanelRows(el, panelRendered, panelNext);
+              panelRendered = panelNext;
+              if (!ins) {
+                el.innerHTML = panelNext ? panelInputHTML(panelNext) : html;
+                restoreOpen(el); fmtTimes(el); sweepOutImgs(el);
+              } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
+            }
+            else if (board) {
+              ins = morphBoard(el, html, boardPrev);
+              if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+              ins.forEach(bandBoard);
+              ins.forEach(function (n) {
+                var taken = n && n.__wbVirtualTaken || null;
+                if (taken) delete n.__wbVirtualTaken;
+                // Materialize the reader's older pages before restoring disclosures
+                // and frame heights, including immutable panel versions off the tail.
+                if (window.wbHistory) {
+                  window.wbHistory.init(n);
+                  window.wbHistory.restore(n, history);
+                  if (taken && taken.history) window.wbHistory.restore(n, taken.history);
+                }
+                watchBoard(n);
+                if (taken && taken.openDetails && typeof virtualRestoreOpen === "function") virtualRestoreOpen(n, taken.openDetails, { stashed: true });
+                restoreOpen(n);
+                fmtTimes(n);
+                sweepOutImgs(n);
+                if (taken && taken.frameH) setFrameHeights(n, taken.frameH);
+                setFrameHeights(n, frameH);
+                mountFrames(n);
+                if (taken && taken.answers) writeAnswers(n, taken.answers);
+                writeAnswers(n, answers);
+                if (taken && taken.scrollTop) n.scrollTop = taken.scrollTop;
+                if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
+                // A placeholder a swap brought (the viewport bands mount it later)
+                // takes the mark too, and its frame takes it once mounted.
+                q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });
+              });
+              // The morph retains unchanged topic nodes, including hydrated closed
+              // pages. Their image frames still follow the board's external-file stamp.
+              if (window.wbHistory && window.wbHistory.refreshImages) window.wbHistory.refreshImages(doc);
+            } else if (name === "convlive") {
+              swapConvLive(el, html);
+              var wbModeApplied = typeof wbSyncFromServer === "function" && wbSyncFromServer();
+              if (!wbModeApplied && typeof wbOnlyOn === "function" && wbOnlyOn()) wbFoldSync();
+            } else {
+              if (name === "rail" && typeof html !== "string") el.replaceChildren.apply(el, Array.from(html.childNodes));
+              else el.innerHTML = html;
+              if (name === "rail" && WsRail) railHoverUpdates = WsRail.hoverUpdates(el);
+              restoreOpen(el);
+              fmtTimes(el);
+              sweepOutImgs(el);
+            }
+          } finally {
+            if (convoRegion) convoSwapping--;
+          }
+          syncSpinnerPhases(el);
+          el.setAttribute("data-h", hash);
+          if (board) {
+            indexFrames();
+            if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
+            if (window.wbForm) window.wbForm();
+            bindCapsuleNotes();
+            mermaid(ins);
+            syncChips();
+            // The notes came back with their markers (writeAnswers); their image
+            // rows go back after them, and a note the swap took drops its images.
+            if (ctext) { syncMarkers(); renderImgs(); }
+            // An input-held selection is already a value snapshot, even when its
+            // source frame leaves the board during an update.
+            if (mpend && !mpend.locked && mpend.frame && !doc.contains(mpend.frame)) hideMention();
+          }
+          if (board || name === "convlive") {
+            applySent(board);
+            if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+          }
+        } finally {
+          if (wbBatch && typeof wbUpdateEndBatch === "function") wbUpdateEndBatch();
+        }
+        if (name === "convlive" || name === "entries") outboxSync();
+        if (name === "panels") { wpSync(); restorePanelReader(el, panelReader); }
+        if (name === "git") gpSwapped();
+        if (treeFocus && treeFocus.isConnected && doc.activeElement !== treeFocus) treeFocus.focus({ preventScroll: true });
+        restoreScroll(scroll);
+        if (board) {
+          anchorSettle(anchored);
+          boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
+          if (typeof boardDialSync === "function") boardDialSync();
+          if (!boardRelease) boardReturnApply();
+          boardApplied();
+        }
+        if (kept) kept.h.apply();
+        if (ctok) ConvoScroll.restoreAnchor(ctok); // FOLLOW re-pins; READING keeps its anchor still
+        if (live && TAB[name]) queueSwapDot(TAB[name]);
+        if (name === "tree" || name === "convlive") drawerWait();
+        if (name === "tree") agSwapped();
+        if (TL_REGIONS[name]) { delete tlHeld[name]; tlCount(); }
+        if (name === "convlive") {
+          syncBadge();
+        }
+        if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
+        // A list that arrives while a / waits in the box opens the picker.
+        if (name === "cmds" && slash) slash.sync();
+        if (name === "entries") syncChead();
+        if (name === "head" && !sseOn) connected(false);
+        if (name === "head") labelSwapped();
+        if (name === "rail") {
+          window.WsCompanion?.railSwapped?.();
+          railMarks(); railScrollTo(railTop); railRefocus(railFoc);
+        }
+        if (name === "head" || name === "convlive") leadSwapped(name);
+        if (name === "rail" || name === "sessions") apScan(el, name);
+        } finally {
+          finish();
+          if (jTok) WsJank.end(jTok);
+          }
+    };
+    apply.dispose = finish;
+    return apply;
+    } catch (e) {
+      if (kept && kept.h.end) kept.h.end();
+      if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);
+      throw e;
+    }
+  }
+  function swap(name, hash, html, still) {
+    var apply = prepareSwap(name, hash, html, still);
+    if (apply) apply();
+  }
+  function applyRegions(updates) {
+    var applies = [];
+    try {
+      updates.forEach(function (ev) {
+        var apply = prepareSwap(ev.name, ev.hash, ev.html);
+        if (apply) applies.push(apply);
+      });
+      applies.forEach(function (apply) { apply(); });
+    } finally {
+      applies.forEach(function (apply) { apply.dispose(); });
     }
   }
 
@@ -315,10 +348,10 @@
   }
   // boardSeed takes the board as served: at the page load, and again for
   // the board a swap writes in (bindSession, dashboard-session-reset.js).
-  function boardSeed() {
+  function boardSeed(input) {
     var b = region("board");
     if (b) {
-      boardRendered = boardInputFull(b.innerHTML);
+      boardRendered = input === undefined ? boardInputFull(b.innerHTML) : input;
       boardLatest = { hash: b.getAttribute("data-h"), html: boardRendered };
       Array.prototype.forEach.call(b.children, function (n) { var k = topicKey(n); if (k !== null) boardSeen["t:" + k] = topicSeen(n); });
     }
@@ -481,7 +514,7 @@
   // must include all earlier changes even though none has reached morphBoard.
   // Canonical nodes are parsed once, then cloned only for changed sections.
   function boardInputFull(html) {
-    var nodes = Array.prototype.slice.call(frag(html).childNodes), topics = Object.create(null), order = [], before = [], after = [], past = false;
+    var nodes = Array.prototype.slice.call((typeof html === "string" ? frag(html) : html).childNodes), topics = Object.create(null), order = [], before = [], after = [], past = false;
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i], key = topicKey(n);
       if (key === null) { (order.length ? after : before).push(n); if (order.length && n.nodeType === 1) past = true; continue; }

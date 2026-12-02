@@ -451,7 +451,7 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     'wbUpdateInvalidateVirtual', 'wbUpdateBeginBatch', 'wbUpdateEndBatch',
   ].map(n => extractFn(convSrc, n)).join('\n');
 
-  const swapFn = extractFn(boardSrc, 'swap');
+  const swapFn = extractFn(boardSrc, 'prepareSwap') + '\n' + extractFn(boardSrc, 'swap');
   const t0 = makeEl('section', { className: 'topic' });
   const t1 = makeEl('section', { className: 'topic' });
   const timers = makeTimerHarness();
@@ -664,7 +664,7 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
   const tabShownFn = extractFn(dashSrc, 'tabShown');
   const convoVisFn = extractFn(readAssetSource('wsdashboard', 'dashboard-convo-scroll.js'), 'convoVisible');
   const queueDotFns = boardSrc.match(/\n  var swapDotFrame[\s\S]*?\n  function queueSwapDot\([\s\S]*?\n  \}\n/)[0];
-  const swapFn = extractFn(boardSrc, 'swap');
+  const swapFn = extractFn(boardSrc, 'prepareSwap') + '\n' + extractFn(boardSrc, 'swap');
 
   const ctx = vm.createContext({
     Object, Array, String,

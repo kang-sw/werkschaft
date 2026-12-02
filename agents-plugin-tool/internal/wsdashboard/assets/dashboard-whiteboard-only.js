@@ -94,7 +94,19 @@
     if (row.hasAttribute("data-wb-folded") || row.hasAttribute("data-wb-clustered")) return false;
     return typeof getComputedStyle === "function" && getComputedStyle(row).display === "none";
   }
-  function wbFoldSync() {
+  function wbFoldSnapshot(box, live) {
+      var tailRows = [];
+      // Only the final two visible rows can be the reply and its own closing
+      // host. Older rows cannot affect eligibility, so avoid probing them.
+      for (var t = box.children.length - 1; t >= 0 && tailRows.length < 2; t--) {
+        var row = box.children[t];
+        if (!row.matches("." + WB_CLUSTER) && !wbTailHidden(row)) tailRows.push(row);
+      }
+
+      var liveResult = live && Array.prototype.some.call(live.querySelectorAll(".msg.fromlead.streaming, .permwait"), function (row) { return !wbTailHidden(row); });
+    return { tail: tailRows[0], beforeTail: tailRows[1], liveResult: liveResult };
+  }
+  function wbFoldSync(snapshot) {
     wbCancelScheduledFold();
     var box = entriesBox();
     if (!box) return;
@@ -115,15 +127,8 @@
         if (r.matches(".msg.fromlead[data-entry], .reply-batch[data-entry]")) replies[r.getAttribute("data-entry")] = r;
         if (r.matches(".turn-with-summary[data-entry], .turnline[data-entry]")) closings[r.getAttribute("data-entry")] = r;
       });
-      var tailRows = [];
-      // Only the final two visible rows can be the reply and its own closing
-      // host. Older rows cannot affect eligibility, so avoid probing them.
-      for (var t = box.children.length - 1; t >= 0 && tailRows.length < 2; t--) {
-        var row = box.children[t];
-        if (!row.matches("." + WB_CLUSTER) && !wbTailHidden(row)) tailRows.push(row);
-      }
-      var tail = tailRows[0], beforeTail = tailRows[1];
-      var liveResult = live && Array.prototype.some.call(live.querySelectorAll(".msg.fromlead.streaming, .permwait"), function (row) { return !wbTailHidden(row); });
+      var visibility = snapshot || wbFoldSnapshot(box, live);
+      var tail = visibility.tail, beforeTail = visibility.beforeTail, liveResult = visibility.liveResult;
       var turns = [];
       roots.forEach(function (host) { host.querySelectorAll("[data-conv-turn][data-replies]").forEach(function (turn) { turns.push(turn); }); });
       // During the entries/convlive SSE handoff, completed ownership wins
@@ -477,7 +482,14 @@
     var tok = live ? ConvoScroll.captureAnchor() : null;
     b.setAttribute("aria-pressed", on ? "true" : "false");
     root.toggleAttribute("data-wb-only", on);
-    wbFoldSync();
+    if (!live && typeof swapBoot !== "undefined" && swapBoot) {
+      var current = sessionCurrent(), box = entriesBox();
+      wsReadPhase(function () {
+        if (!current() || box !== entriesBox()) return;
+        var snapshot = wbFoldSnapshot(box, region("convlive"));
+        wsWritePhase(function () { if (current() && box === entriesBox()) wbFoldSync(snapshot); });
+      });
+    } else wbFoldSync();
     if (tok) ConvoScroll.restoreAnchor(tok, true);
   }
   function wbSyncFromServer() {

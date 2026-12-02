@@ -21,6 +21,7 @@ function loadAuditRowsHelpers() {
       return key;
     }
   };
+  ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
   const ctrlIdx = rowsSrc.indexOf('  // Controller active only');
   assert.ok(ctrlIdx > 0, 'helper slice marker exists');
@@ -188,6 +189,7 @@ test('controller executes (607)/(681) paging, open-below oldest, 410 reset, 503 
     visibleRows() { return dom.centries.querySelectorAll('.au-row[data-call], .au-hid[data-event-id], .au-sysrow .au-hid[data-event-id]'); },
     syncSelection() {}
   };
+  ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
   vm.runInContext(rowsSrc, ctx);
 
@@ -263,6 +265,7 @@ function raceRowsHarness(fetchFn) {
     window: { fetch: fetchFn, localStorage: { getItem() { return null; }, setItem() {} },
       WsAudit: { syncSelection() {}, fmtBytes(n) { return String(n); } } }
   };
+  ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
   vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
   return { ctx, dom };

@@ -79,3 +79,54 @@
     }
     return list.length;
   }
+
+
+  var afterPaintWork = [], afterPaintScheduled = false, afterPaintGeneration = 0, afterPaintObserver = null;
+  function afterPaintPaused() {
+    return (typeof pageHidden === "function" ? pageHidden() : !!doc.hidden) ||
+      !!(root && root.hasAttribute("data-animation-paused"));
+  }
+  function sessionAfterPaint(fn) {
+    afterPaintWork.push({ run: fn, current: sessionCurrent() });
+    if (!afterPaintObserver && typeof MutationObserver === "function") {
+      afterPaintObserver = new MutationObserver(afterPaintWake);
+      afterPaintObserver.observe(root, { attributes: true, attributeFilter: ["data-animation-paused"] });
+    }
+    afterPaintWake();
+  }
+  function afterPaintWake() {
+    if (!afterPaintWork.length && afterPaintObserver) { afterPaintObserver.disconnect(); afterPaintObserver = null; }
+    if (!afterPaintWork.length || afterPaintScheduled || afterPaintPaused()) return;
+    afterPaintScheduled = true;
+    var generation = afterPaintGeneration;
+    sessionRaf(function () {
+      if (generation !== afterPaintGeneration) return;
+      if (afterPaintPaused()) { afterPaintScheduled = false; return; }
+      sessionRaf(function () {
+        if (generation !== afterPaintGeneration) return;
+        if (afterPaintPaused()) { afterPaintScheduled = false; return; }
+        var dispose;
+        function slice() {
+          if (dispose) { dispose(); sessionUnscope(dispose); }
+          if (generation !== afterPaintGeneration) return;
+          afterPaintScheduled = false;
+          if (afterPaintPaused()) return;
+          var task = afterPaintWork.shift();
+          try { if (task && task.current()) task.run(); }
+          finally { afterPaintWake(); }
+        }
+        if (typeof requestIdleCallback === "function") {
+          var id = requestIdleCallback(slice, { timeout: 200 });
+          dispose = sessionScoped(function () { cancelIdleCallback(id); });
+        } else sessionTimeout(slice, 0);
+      });
+    });
+  }
+  onSessionReset(function () {
+    afterPaintWork = []; afterPaintScheduled = false; afterPaintGeneration++;
+    if (afterPaintObserver) { afterPaintObserver.disconnect(); afterPaintObserver = null; }
+  });
+  if (typeof doc !== "undefined") {
+    doc.addEventListener("visibilitychange", afterPaintWake);
+    doc.addEventListener("ws-page-visibility", afterPaintWake);
+  }
