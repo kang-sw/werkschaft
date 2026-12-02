@@ -1,0 +1,391 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Harness, VectorRunner, matchSubset } from "./harness.js";
+
+const vectors = JSON.parse(readFileSync(new URL("../../../internal/wsremoterelay/testdata/protocol_vectors.json", import.meta.url)));
+assert.equal(vectors.version, 1);
+assert.equal(vectors.cases.length, 11);
+for (const scenario of vectors.cases) {
+  test("canonical vector: " + scenario.name, async t => {
+    const harness = new Harness(t, vectors.initial_time);
+    await new VectorRunner(harness, vectors.variables).steps(scenario.steps);
+  });
+}
+
+async function online(t, slot = "phone") {
+  const h = new Harness(t);
+  await h.pair(slot);
+  const { socket: host } = await h.connect("/v1/hosts/hostaaaa/ws/host");
+  assert.deepEqual(host.receive(), { type: "flush_complete", head_seq: 0 });
+  const { socket: device } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=" + slot, "device-token", "protocol");
+  assert.deepEqual(device.receive(), { type: "flush_complete", head_seq: 0 });
+  assert.deepEqual(host.receive(), { type: "device_online", slot_id: slot });
+  return { h, host, device, ctx: h.ctx() };
+}
+const send = (socket, id, slot) => socket.send(JSON.stringify({
+  type: "send", envelope_id: id, ciphertext: "YQ", ...(slot ? { slot_id: slot } : {}),
+}));
+
+test("hibernation retains attached identities, sequence, dedupe and exhausted directional buckets", async t => {
+  const { h, host, device, ctx } = await online(t);
+  for (let i = 1; i <= 20; i++) {
+    await send(host, "out-" + i, "phone");
+    assert.equal(host.receive().seq, i);
+    assert.equal(device.receive().seq, i);
+  }
+  const writes = ctx.storage.sql.writes;
+  const messages = ctx.messages;
+  await h.hibernate();
+  h.now += 30000;
+  await device.send("ping");
+  assert.equal(device.take().text, "pong");
+  assert.equal(ctx.instance, null, "heartbeat does not wake a hibernating object");
+  assert.equal(ctx.messages, messages);
+  assert.equal(ctx.storage.sql.writes, writes);
+  // Exactly 20 refilled tokens are available after the 30-second interval.
+  for (let i = 21; i <= 40; i++) {
+    await send(host, "out-" + i, "phone");
+    assert.equal(host.receive().seq, i);
+    assert.equal(device.receive().seq, i);
+  }
+  await h.hibernate();
+  await send(host, "out-40", "phone");
+  assert.equal(host.receive().code, "rate_limited", "hibernation does not replenish burst");
+  await send(device, "incoming");
+  assert.equal(device.receive().seq, 1, "opposite direction remains independent");
+  assert.equal(host.receive().slot_id, "phone");
+  h.now += 1000;
+  await h.hibernate();
+  await send(host, "out-40", "phone");
+  assert.equal(host.receive().seq, 40, "retained dedupe survives reconstruction");
+  assert.equal(device.frames.length, 0);
+  assert.equal(ctx.getWebSockets().length, 2);
+  assert.deepEqual(Object.keys(device.peer.deserializeAttachment()).sort(), ["closed", "connected", "role", "slot"]);
+});
+
+test("hibernated liveness uses automatic timestamps, >90s boundary and active-only alarms", async t => {
+  const { h, host, device, ctx } = await online(t);
+  assert.equal(ctx.storage.alarm, h.now + 60000);
+  await h.hibernate();
+  h.now += 80000;
+  await device.send("ping");
+  assert.equal(device.take().text, "pong");
+  h.now += 90000;
+  await h.sweep();
+  assert.equal(device.frames.length, 0);
+  assert.equal(ctx.runtime().devices.size, 1);
+  h.now += 1;
+  await h.sweep();
+  assert.deepEqual(host.receive(), { type: "device_offline", slot_id: "phone" });
+  assert.deepEqual(device.take(), { code: 1001 });
+  assert.equal(ctx.storage.alarm, null);
+  const writes = ctx.storage.alarmWrites;
+  await h.hibernate();
+  await host.send(JSON.stringify({ type: "ack", up_to_seq: 0 }));
+  assert.equal(ctx.storage.alarmWrites, writes, "idle host messages never arm alarms");
+  await h.sweep();
+  assert.equal(host.frames.length, 0, "offline emitted once");
+});
+
+test("connection fallback, replacement and delayed close/error preserve current presence", async t => {
+  const { h, host, device, ctx } = await online(t);
+  const { socket: next } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol");
+  assert.deepEqual(device.take(), { code: 1000 });
+  assert.equal(next.receive().type, "flush_complete");
+  assert.equal(host.frames.length, 0, "replacement stays online");
+  await ctx.runtime().webSocketClose(device.peer, 1000, "", true);
+  await ctx.runtime().webSocketError(device.peer);
+  await h.hibernate();
+  assert.equal(ctx.runtime().devices.get("phone"), next.peer);
+  h.now += 90000;
+  await h.sweep();
+  assert.equal(next.frames.length, 0);
+  h.now += 1;
+  await h.sweep();
+  assert.deepEqual(next.take(), { code: 1001 });
+  assert.equal(host.receive().type, "device_offline");
+  assert.equal(ctx.storage.alarm, null);
+});
+
+test("partial SQL failure rolls back envelope, head and bucket without delivery or accepted", async t => {
+  const { h, host, device, ctx } = await online(t);
+  const before = structuredClone(ctx.storage.sql.tables);
+  ctx.storage.sql.failAfter = 1;
+  await send(host, "failed", "phone");
+  assert.equal(host.receive().code, "store_error");
+  assert.equal(device.frames.length, 0);
+  assert.deepEqual(ctx.storage.sql.tables, before);
+  await h.hibernate();
+  await send(host, "failed", "phone");
+  assert.equal(host.receive().seq, 1);
+  assert.equal(device.receive().seq, 1);
+});
+
+test("failed slot approval is atomic with its pairing status", async t => {
+  const h = new Harness(t);
+  const prefix = "/v1/hosts/hostaaaa";
+  const created = await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
+  const pairing_code = created.body.pairing_code;
+  await h.http(prefix + "/pair/redeem", { method: "POST", body: { pairing_code, client_blob: "sealed" } });
+  h.ctx().storage.sql.failAfter = 1;
+  const result = await h.http(prefix + "/pair/approve", {
+    method: "POST", token: "host-secret",
+    body: { pairing_code, slot_id: "phone", slot_token_hash: "a".repeat(64), host_reply_blob: "sealed" },
+  });
+  assert.deepEqual(result.body, { error: "store_error" });
+  assert.equal(result.status, 500);
+  await h.hibernate();
+  const pending = await h.http(prefix + "/pair/pending", { token: "host-secret" });
+  assert.equal(pending.body.pending.length, 1);
+  const slots = await h.http(prefix + "/slots", { token: "host-secret" });
+  assert.deepEqual(slots.body.slots, []);
+});
+
+test("unconfirmed durability never publishes receipt or delivery and poisons further writes", async t => {
+  const { host, device, ctx } = await online(t);
+  ctx.storage.failSync = true;
+  await send(host, "uncertain", "phone");
+  assert.equal(host.receive().code, "store_error");
+  assert.equal(device.frames.length, 0);
+  await send(host, "another", "phone");
+  assert.equal(host.receive().code, "store_error");
+  assert.equal(device.frames.length, 0);
+});
+
+test("durability gate serializes send, reconnect flush, ACK and revocation", async t => {
+  const { h, host, device, ctx } = await online(t);
+  await device.close();
+  assert.equal(host.receive().type, "device_offline");
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const sync = ctx.storage.sync.bind(ctx.storage);
+  let first = true;
+  t.mock.method(ctx.storage, "sync", async () => {
+    if (first) { first = false; entered.resolve(); await release.promise; }
+    return sync();
+  });
+  const sending = send(host, "one", "phone");
+  await entered.promise;
+  let upgraded = false;
+  const connecting = h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol")
+    .then(result => { upgraded = true; return result; });
+  const ack = host.send(JSON.stringify({ type: "ack", up_to_seq: 999 }));
+  const revoking = h.http("/v1/hosts/hostaaaa/slots/phone", { method: "DELETE", token: "host-secret" });
+  assert.equal(host.frames.length, 0, "no receipt before storage sync");
+  assert.equal(upgraded, false);
+  release.resolve();
+  await sending;
+  const { socket: next } = await connecting;
+  await ack;
+  assert.equal((await revoking).status, 204);
+  assert.equal(host.receive().type, "accepted");
+  assert.equal(host.receive().type, "device_online");
+  assert.equal(host.receive().type, "device_offline");
+  assert.equal(next.receive().type, "envelope");
+  assert.equal(next.receive().type, "flush_complete", "live delivery never overtakes replay");
+  assert.deepEqual(next.take(), { code: 4001 });
+  assert.equal(ctx.storage.alarm, null);
+  await h.hibernate();
+  assert.equal((await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol")).response.status, 401);
+});
+
+test("async authentication and following revocation cannot leave a revoked socket registered", async t => {
+  const { h, host, device } = await online(t);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  let first = true;
+  t.mock.method(crypto.subtle, "digest", async (...args) => {
+    if (first) { first = false; entered.resolve(); await release.promise; }
+    return digest(...args);
+  });
+  // Auth already in flight is serialized before revoke; it is then closed.
+  const connecting = h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol");
+  await entered.promise;
+  const revoking = h.http("/v1/hosts/hostaaaa/slots/phone", { method: "DELETE", token: "host-secret" });
+  release.resolve();
+  const { socket: next } = await connecting;
+  await revoking;
+  assert.equal(next.receive().type, "flush_complete");
+  assert.deepEqual(next.take(), { code: 4001 });
+  assert.deepEqual(device.take(), { code: 1000 });
+  assert.equal(host.receive().type, "device_offline");
+  assert.equal((await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol")).response.status, 401);
+});
+
+test("HTTP and WS reject malformed input, bad credentials and unsupported methods before upgrade", async t => {
+  const h = new Harness(t);
+  await h.pair();
+  assert.equal((await h.http("/v1/health", { method: "POST" })).status, 405);
+  assert.equal((await h.http("/v1/hosts/short/slots", { token: "host-secret" })).status, 404);
+  assert.equal((await h.http("/v1/hosts/hostaaaa/slots", { method: "POST", token: "host-secret" })).status, 405);
+  for (const body of ["{", "[]", "{}", '{"pairing_code":2}', "x".repeat(98305)]) {
+    const result = await h.http("/v1/hosts/hostaaaa/pair/redeem", { method: "POST", body });
+    assert.ok([400, 404].includes(result.status));
+  }
+  for (const raw of ["-1", "1.5", "18446744073709551616", "wat"]) {
+    assert.equal((await h.connect("/v1/hosts/hostaaaa/ws/host?after_seq=" + raw)).response.status, 400);
+  }
+  for (const protocol of ["ws-auth.ZGV2aWNlLXRva2Vu", "ws-remote-relay.v1, ws-auth.ZGV2aWNlLXRva2Vu=", "ws-remote-relay.v1, ws-auth.ZGV2aWNlLXRva2Vv"]) {
+    const response = await h.request("/v1/hosts/hostaaaa/ws/device?slot=phone", {
+      headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": protocol },
+    });
+    assert.equal(response.status, 401);
+  }
+  assert.equal((await h.request("/v1/hosts/hostaaaa/ws/host", { token: "host-secret" })).status, 426);
+  assert.equal((await h.connect("/v1/hosts/hostaaaa/ws/host?after_seq=18446744073709551615")).response.status, 101);
+});
+
+test("binary application frames close and nonfatal frame validation preserves host multiplexing", async t => {
+  const { host, device, ctx } = await online(t);
+  for (const text of ["{", "null", "[]", '{"type":"other"}', '{"type":"ack","up_to_seq":-1}']) {
+    await host.send(text);
+    assert.equal(host.receive().code, "invalid_frame");
+  }
+  await host.send(JSON.stringify({ type: "send", slot_id: "phone", envelope_id: "valid" }));
+  assert.equal(host.receive().code, "invalid_ciphertext");
+  await host.send(JSON.stringify({ type: "send", slot_id: "phone", envelope_id: "", ciphertext: "" }));
+  assert.equal(host.receive().code, "invalid_envelope_id");
+  await device.send(new ArrayBuffer(1));
+  assert.deepEqual(device.take(), { code: 1003 });
+  assert.equal(host.receive().type, "device_offline");
+  assert.equal(ctx.storage.alarm, null);
+  await send(host, "still-alive", "phone");
+  assert.equal(host.receive().type, "accepted");
+});
+
+test("routing, deploy config and dependency-free package stay aligned", async t => {
+  const h = new Harness(t);
+  await h.http("/v1/health");
+  assert.deepEqual(h.routes, [], "health bypasses DO allocation");
+  await h.http("/v1/hosts/hostaaaa/slots", { token: "host-secret" });
+  await h.http("/v1/hosts/hostbbbb/slots", { token: "host-secret" });
+  assert.deepEqual(h.routes, ["hostaaaa", "hostbbbb"]);
+  assert.notEqual(h.ctx("hostaaaa"), h.ctx("hostbbbb"));
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /main = "src\/worker.js"/);
+  assert.match(config, /name = "RELAY_DO"/);
+  assert.match(config, /class_name = "RemoteRelayDO"/);
+  assert.match(config, /new_sqlite_classes = \["RemoteRelayDO"\]/);
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+  assert.equal(Object.keys(pkg.dependencies ?? {}).length, 0);
+  assert.equal(Object.keys(pkg.devDependencies ?? {}).length, 0);
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const button = /https:\/\/deploy.workers.cloudflare.com\/\?url=([^)]*)/.exec(readme);
+  assert.ok(button);
+  assert.equal(decodeURIComponent(button[1]), "https://github.com/kang-sw/werkschaft/tree/main/agents-plugin-tool/deploy/cf-remote-relay");
+  assert.match(readme, /wrangler secret put HOST_TOKEN/);
+  assert.match(readme, /wrangler deploy/);
+  assert.match(readme, /\/v1\/health/);
+});
+
+test("vector interpreter rejects missing/empty fields, unknown variables and unknown ops", async t => {
+  const runner = new VectorRunner(new Harness(t), { n: 3 });
+  assert.equal(runner.expand("$" + "{n}"), 3);
+  assert.equal(runner.expand("id-$" + "{n}"), "id-3");
+  assert.throws(() => runner.expand("$" + "{missing}"));
+  assert.throws(() => matchSubset({ ciphertext: "" }, {}));
+  assert.throws(() => matchSubset([], [1]));
+  await assert.rejects(runner.steps([{ op: "unknown" }]));
+});
+
+test("uint64 sequences, cursors and ACKs remain exact beyond Number precision", async t => {
+  const { h, host, device, ctx } = await online(t);
+  const base = 9007199254740991n;
+  await ctx.runtime().store.commit([["head", "device/phone", base.toString()]]);
+  const exact = socket => JSON.parse(socket.take().text, (key, value, context) =>
+    ["seq", "head_seq", "earliest_seq"].includes(key) ? BigInt(context.source) : value);
+  await send(host, "one", "phone");
+  assert.equal(exact(host).seq, base + 1n);
+  assert.equal(exact(device).seq, base + 1n);
+  await send(host, "two", "phone");
+  assert.equal(exact(host).seq, base + 2n);
+  assert.equal(exact(device).seq, base + 2n);
+  await device.send('{"type":"ack","up_to_seq":9007199254740992}');
+  await h.hibernate();
+  const { socket: next } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=9007199254740992", "device-token", "protocol");
+  assert.equal(exact(next).seq, base + 2n);
+  assert.equal(exact(next).head_seq, base + 2n);
+  for (const ack of ["18446744073709551616", "1e2", "1.0"]) {
+    await next.send('{"type":"ack","up_to_seq":' + ack + '}');
+    assert.equal(next.receive().code, "invalid_frame");
+  }
+  await next.send('{"type":"ack","up_to_seq":9007199254740993}');
+  await h.hibernate();
+  const { socket: last } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=9007199254740993", "device-token", "protocol");
+  assert.deepEqual(exact(last), { type: "flush_complete", head_seq: base + 2n });
+  assert.equal(ctx.runtime().store.list("envelope").length, 0);
+});
+
+test("uint64 allocation reaches its maximum once and cannot wrap", async t => {
+  const { host, device, ctx } = await online(t);
+  const max = 18446744073709551615n;
+  await ctx.runtime().store.commit([["head", "device/phone", (max - 1n).toString()]]);
+  await send(host, "last", "phone");
+  assert.match(host.take().text, /"seq":18446744073709551615[,}]/);
+  assert.match(device.take().text, /"seq":18446744073709551615[,}]/);
+  await send(host, "overflow", "phone");
+  assert.equal(host.receive().code, "store_error");
+  assert.equal(device.frames.length, 0);
+  assert.equal(ctx.runtime().store.get("head", "device/phone"), max.toString());
+});
+
+test("send exceptions close with 1013, disarm idle alarm and retain replay", async t => {
+  const { h, host, device, ctx } = await online(t);
+  t.mock.method(device.peer, "send", () => { throw new Error("injected transport failure"); });
+  await send(host, "retained", "phone");
+  assert.equal(host.receive().type, "accepted");
+  assert.equal(host.receive().type, "device_offline");
+  assert.deepEqual(device.take(), { code: 1013 });
+  assert.equal(ctx.storage.alarm, null);
+  await h.hibernate();
+  const { socket: next } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol");
+  assert.equal(next.receive().envelope_id, "retained");
+  assert.equal(next.receive().type, "flush_complete");
+});
+
+test("streamed HTTP body holds ordering until paired state and auth complete", async t => {
+  const h = new Harness(t);
+  const prefix = "/v1/hosts/hostaaaa";
+  const created = await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
+  const pairing_code = created.body.pairing_code;
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const stream = new ReadableStream({
+    async pull(controller) {
+      entered.resolve();
+      await release.promise;
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ pairing_code, client_blob: "sealed" })));
+      controller.close();
+    },
+  });
+  const request = new Request("https://relay.test" + prefix + "/pair/redeem", {
+    method: "POST", body: stream, duplex: "half",
+  });
+  const redeeming = h.ctx().runtime().fetch(request);
+  await entered.promise;
+  const rejecting = h.http(prefix + "/pair/reject", {
+    method: "POST", token: "host-secret", body: { pairing_code },
+  });
+  release.resolve();
+  assert.equal((await redeeming).status, 202);
+  assert.equal((await rejecting).status, 200);
+  const oversized = await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret", body: "x".repeat(98305) });
+  assert.equal(oversized.status, 400);
+});
+
+test("unchanged ACK and revoke avoid transactions; heartbeat has zero SQL reads or writes", async t => {
+  const { h, host, device, ctx } = await online(t);
+  const { transactions, syncs } = ctx.storage;
+  const { reads, writes } = ctx.storage.sql;
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await h.http("/v1/hosts/hostaaaa/slots/absent", { method: "DELETE", token: "host-secret" })).status, 204);
+  }
+  await host.send(JSON.stringify({ type: "ack", up_to_seq: 0 }));
+  await host.send("ping");
+  assert.equal(host.take().text, "pong");
+  await device.send("ping");
+  assert.equal(device.take().text, "pong");
+  assert.equal(ctx.storage.transactions, transactions);
+  assert.equal(ctx.storage.syncs, syncs);
+  assert.equal(ctx.storage.sql.reads, reads);
+  assert.equal(ctx.storage.sql.writes, writes);
+});
