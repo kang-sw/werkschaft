@@ -13,8 +13,8 @@ const { pathToFileURL } = require("node:url");
 // The module lives outside vrm-ik.js (shared with the rig studio, 24 KiB cap).
 
 const ASSETS = path.join(__dirname, "..", "assets");
-const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
-const TAP_MODS = ["vrm-pose", "vrm-ik", "vrm-phone-tap"];
+const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const TAP_MODS = ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-phone-tap"];
 const DEG = Math.PI / 180;
 
 let runtimePromise = null;
@@ -171,7 +171,7 @@ test("pose.js: no right-arm phone-typing Euler constants; FK right arm stays ins
   const src = fs.readFileSync(path.join(ASSETS, "dashboard-companion-vrm-pose.js"), "utf8");
   assert.doesNotMatch(src, /\br(Upper|Lower|Hand)Type\b/, "stale right-arm phone-typing Euler arrays removed");
   assert.doesNotMatch(src, /\b2\.52\b/, "the rLowerType.y = 2.52 singularity constant is gone");
-  const { C } = loadModules(["vrm-pose"]);
+  const { C } = loadModules(["vrm-pose-beats", "vrm-pose"]);
   const P = C.vrmCoLeadPose;
   for (const w of [0, 0.5, 1]) {
     for (const t of [0, 0.37, 1.9]) {

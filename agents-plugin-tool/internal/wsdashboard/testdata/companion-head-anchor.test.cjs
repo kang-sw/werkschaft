@@ -15,7 +15,7 @@ const { pathToFileURL } = require("node:url");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const RIG_MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-clip-solvers", "vrm-avatar", "vrm"];
+const RIG_MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-clip-solvers", "vrm-avatar", "vrm"];
 const loadThree = async () => (await import(pathToFileURL(path.join(assets, "companion-vrm-runtime.mjs")).href)).THREE;
 
 function load(modules, globals = {}) {

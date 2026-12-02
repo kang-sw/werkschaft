@@ -14,7 +14,7 @@ const ASSETS = path.join(__dirname, "..", "assets");
 const CLIPS = path.join(ASSETS, "companion", "clip-std");
 const GENERATED = path.join(ASSETS, "generated", "companion-clip-v2.mjs");
 const engineSkip = fs.existsSync(GENERATED) ? false : (process.env.WS_REQUIRE_FRONTEND_BUILD === "1" ? false : "clip-v2 bundle not built; run node frontend/build.mjs");
-const RIG_MODULES = ["vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"];
+const RIG_MODULES = ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"];
 const DIGITS = { Thumb: ["Metacarpal", "Proximal", "Distal"], Index: ["Proximal", "Intermediate", "Distal"], Middle: ["Proximal", "Intermediate", "Distal"], Ring: ["Proximal", "Intermediate", "Distal"], Little: ["Proximal", "Intermediate", "Distal"] };
 const FINGER_BONES = Object.entries(DIGITS).flatMap(([digit, segs]) => segs.map(seg => digit + seg));
 const SAMPLE_TIMES = [0.1, 0.5, 0.9, 1.5, 2.3];
@@ -126,7 +126,7 @@ function loadWsCompanion(names) {
 }
 
 test("procedural phone targets: 30 finger bones, all finite across a hold/typing/time grid", () => {
-  const P = loadWsCompanion(["vrm-pose"]).vrmCoLeadPose;
+  const P = loadWsCompanion(["vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   let count = 0;
   for (const base of [NEUTRAL, HOLD, TYPING]) {
     for (const t of [0, 0.37, 1.3, 2.9]) {
@@ -139,7 +139,7 @@ test("procedural phone targets: 30 finger bones, all finite across a hold/typing
 });
 
 test("procedural mirror convention: at neutral every left bone is the sign-flipped right partner", () => {
-  const P = loadWsCompanion(["vrm-pose"]).vrmCoLeadPose;
+  const P = loadWsCompanion(["vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   // Spread into a host-realm array: vm-context arrays fail strict prototype checks.
   assert.deepEqual([...P.mirrorLR(1, 2, 3)], [1, -2, -3]);
   for (const t of SAMPLE_TIMES) {
@@ -154,7 +154,7 @@ test("procedural mirror convention: at neutral every left bone is the sign-flipp
 });
 
 test("procedural grip: the left fingers hold the phone identically while typing", () => {
-  const P = loadWsCompanion(["vrm-pose"]).vrmCoLeadPose;
+  const P = loadWsCompanion(["vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   for (const t of SAMPLE_TIMES) {
     const hold = P.computeCoLeadTargets({ elapsed: t, ...HOLD });
     const typing = P.computeCoLeadTargets({ elapsed: t, ...TYPING });
@@ -166,7 +166,7 @@ test("procedural grip: the left fingers hold the phone identically while typing"
 });
 
 test("procedural typing: the right index is extended and the other right fingers curl", () => {
-  const P = loadWsCompanion(["vrm-pose"]).vrmCoLeadPose;
+  const P = loadWsCompanion(["vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   for (const t of SAMPLE_TIMES) {
     const hold = P.computeCoLeadTargets({ elapsed: t, ...HOLD });
     const typing = P.computeCoLeadTargets({ elapsed: t, ...TYPING });
