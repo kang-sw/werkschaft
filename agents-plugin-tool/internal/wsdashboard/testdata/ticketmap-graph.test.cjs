@@ -280,6 +280,15 @@ test('date parsers read the stem YYMMDD and the closed YYYY-MM-DD, NaN otherwise
   for (const bad of ['', '12/03/2026', undefined]) assert.ok(Number.isNaN(d.closedDay(bad)), String(bad));
 });
 
+test('impossible and malformed dates never parse; a real leap day does', () => {
+  const d = loadDate();
+  for (const bad of ['2026-11-33', '2026-02-29', '2026-00-10', '2026-01-00', '2026-13-01', '2026-12-03abc', ' 2026-12-03']) assert.ok(Number.isNaN(d.closedDay(bad)), bad);
+  for (const bad of ['261133-feat-x', '260229-feat-x', '260010-feat-x', '260100-feat-x']) assert.ok(Number.isNaN(d.stemDay(bad)), bad);
+  assert.ok(Number.isFinite(d.closedDay('2024-02-29')));
+  assert.ok(Number.isFinite(d.stemDay('240229-feat-x')));
+  assert.equal(d.match({ stem: '261133-feat-x', closed: '2026-11-33' }, '1d', NOW), false);
+});
+
 test('1d / 7d / 30d match by creation day or close day; all matches every node', () => {
   const d = loadDate();
   const mk = (stem, closed) => ({ stem, closed });

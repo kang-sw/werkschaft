@@ -11,7 +11,10 @@
     var range = "all", btns = {};
 
     // day maps year, month (1-12) and day to a UTC day number.
-    function day(y, m, d) { return Date.UTC(y, m - 1, d) / DAY; }
+    function day(y, m, d) {
+      var t = new Date(Date.UTC(y, m - 1, d));
+      return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.getTime() / DAY : NaN;
+    }
     // stemDay is the creation day of a YYMMDD-prefixed stem, NaN without one.
     function stemDay(stem) {
       var m = /^(\d\d)(\d\d)(\d\d)/.exec(stem || "");
@@ -19,7 +22,7 @@
     }
     // closedDay is the day of a YYYY-MM-DD string, NaN otherwise.
     function closedDay(s) {
-      var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s || "");
+      var m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || "");
       return m ? day(+m[1], +m[2], +m[3]) : NaN;
     }
     // today is the local calendar day of now (ms).
