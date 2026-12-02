@@ -80,7 +80,7 @@
         if (typeof requestAnimationFrame !== "function") {
           freeUpdateMoreAndStage(board, list, freeWinEnd, yEnd, freeLaidHeight(lastCard), !!freeIdleTimer);
         } else if (!freeStageRaf) {
-          freeStageRaf = requestAnimationFrame(function () {
+          freeStageRaf = BoardViewport.raf(function () {
             freeStageRaf = 0;
             if (!freeActive || freeSuspended) return;
             var curBoard = region("board"), curList = anchorCards();
@@ -246,9 +246,9 @@
     }
   }
   function freeScheduleIdle() {
-    if (freeIdleTimer) clearTimeout(freeIdleTimer);
+    if (freeIdleTimer) BoardViewport.clearTimer(freeIdleTimer);
     var gen = ++freeScrollGen, generation = anchorUserScroll;
-    freeIdleTimer = setTimeout(function () {
+    freeIdleTimer = BoardViewport.timeout(function () {
       freeIdleTimer = 0;
       if (gen === freeScrollGen && generation === anchorUserScroll) freeIdleRecenter();
     }, FREE_IDLE_RECENTER_MS);
@@ -257,7 +257,7 @@
     if (!freeActive || freeSuspended) return;
     freeScheduleIdle();
     if (!freeScrollRaf && typeof requestAnimationFrame === "function") {
-      freeScrollRaf = requestAnimationFrame(freeScrollTick);
+      freeScrollRaf = BoardViewport.raf(freeScrollTick);
     }
   }
   function freeWindowInfo() {
@@ -419,7 +419,7 @@
   }
   function anchorScrollEnd(e) {
     if (typeof BoardScroll !== "undefined" && !freeActive && !e.boardFrame) {
-      requestAnimationFrame(function () { anchorScrollEnd({ target: e.target, boardFrame: true }); });
+      BoardViewport.raf(function () { anchorScrollEnd({ target: e.target, boardFrame: true }); });
       return;
     }
     var col = $("bcol");
@@ -428,7 +428,7 @@
       if (e.target === col) {
         freePendingScrollEnd = true;
         if (typeof requestAnimationFrame === "function") {
-          if (!freeScrollRaf) freeScrollRaf = requestAnimationFrame(freeScrollTick);
+          if (!freeScrollRaf) freeScrollRaf = BoardViewport.raf(freeScrollTick);
         } else {
           freeScrollTick();
         }

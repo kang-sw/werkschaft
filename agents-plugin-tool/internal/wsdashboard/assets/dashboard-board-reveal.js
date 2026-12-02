@@ -28,13 +28,14 @@
   }
   function boardRevealNow() {
     var col = $("bcol");
-    if (boardRevealHidden() || !col || !window.WsBoardAnchor) return;
+    if (BoardViewport.phase() === "RESET" || boardRevealHidden() || !col || !window.WsBoardAnchor) return;
     var update = typeof BoardScroll !== "undefined" ? BoardScroll.beginUpdate("reveal") : null;
     try {
     if (typeof freeHeightCache !== "undefined") freeHeightCache._skippedHidden = false;
     boardRevealRemeasure(col);
     window.WsBoardAnchor.settle();
     boardRevealWake();
+    BoardViewport.ready();
     } finally { if (update) BoardScroll.commitUpdate(update); }
   }
   // boardRevealWake is the show's IO-independent backstop: pauseDocFrames(false)
@@ -56,16 +57,17 @@
       var col = $("bcol");
       if (!col || !window.WsBoardAnchor || !freeEnabled(col, anchorCards())) return;
     }
-    if (boardRevealRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(boardRevealRaf);
-    boardRevealRaf = requestAnimationFrame(function () {
-      boardRevealRaf = requestAnimationFrame(function () {
+    if (boardRevealRaf && typeof cancelAnimationFrame === "function") BoardViewport.cancelFrame(boardRevealRaf);
+    boardRevealRaf = BoardViewport.raf(function () {
+      boardRevealRaf = BoardViewport.raf(function () {
         boardRevealRaf = 0;
         boardRevealNow();
       });
     });
   }
   function boardRevealVisible() {
-    if (!boardRevealHidden()) boardRevealSchedule();
+    if (boardRevealHidden()) BoardViewport.suspend();
+    else boardRevealSchedule();
   }
   function boardRevealInit() {
     // Once per page: a swapped-in board (anchorInit again) keeps these.

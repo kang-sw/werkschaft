@@ -11,7 +11,7 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
-const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
+const revealSrc = ['dashboard-board-viewport.js', 'dashboard-board-reveal.js'].map(f => readAssetSource('wsdashboard', f)).join('');
 const virtualSrc = readAssetSource('wsdashboard', 'dashboard-board-virtual.js');
 const termSrc = readAssetSource('wsdashboard', 'terminal.js');
 const bridgeSrc = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');

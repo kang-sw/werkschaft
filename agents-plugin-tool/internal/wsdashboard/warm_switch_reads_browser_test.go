@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"os"
 	"os/exec"
 	"testing"
@@ -59,6 +61,29 @@ func TestSessionSwapBrowser(t *testing.T) {
 			page := f.src.page(row.id)
 			page.Board = board
 			f.src.setPage(row.id, page)
+		}
+		// Real served boards exercise reset and mount at both bounded and large sizes.
+		for _, count := range []int{1, 280, 1000} {
+			for _, side := range []string{"a", "b"} {
+				id := fmt.Sprintf("viewport-%s-%d", side, count)
+				now := time.Now()
+				register(t, f.dir, id, f.project, now)
+				state := &wswhiteboard.State{Seq: 1}
+				for i := 0; i < count; i++ {
+					state.Topics = append(state.Topics, wswhiteboard.TopicDoc{
+						Name: fmt.Sprintf("Viewport %s %d", side, i),
+						Body: strings.Repeat("A readable board paragraph.
+
+", 40),
+					})
+				}
+				board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: board})
+				writeSnapshot(t, f.dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "claude", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000})
+			}
 		}
 		f.d.Index().Refresh()
 	})

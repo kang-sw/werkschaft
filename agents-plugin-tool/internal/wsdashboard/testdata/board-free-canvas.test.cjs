@@ -1,12 +1,14 @@
-// Offline unit tests for the Designated-Y free-canvas virtual scroll engine
-// and its cross-module integrations (stream-view.js, rail.js, pill.js,
-// overview.js, cards.js, dashboard-conversation.js).
+// Free-canvas geometry and cross-module integration contracts.
+
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
+  'dashboard-board-geometry.js',
+  'dashboard-board-dom.js',
+  'dashboard-board-viewport.js',
   'dashboard-board-virtual.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
@@ -1419,7 +1421,7 @@ test('boot board geometry stays in one read batch, including a saved landing and
 test('the previous session toolbar cannot settle or reconcile before the new board initializes', () => {
   const w = makeFreeCanvasWorld(Array.from({ length: 20 }, (_, i) => ({ topic: 'p' + i, height: 400 })));
   const c = w.ctx;
-  c.freeActive = false; c.anchorBootReady = false; c.swapBoot = true;
+  c.freeActive = false; c.BoardViewport.cancelPlans(); c.swapBoot = true;
   c.virtualReconcile = () => assert.fail('old public settle must not reconcile the new board');
   c.boardDialSync = () => assert.fail('old public settle must not measure the new dial');
   c.WsBoardAnchor.settle();

@@ -1,22 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Playwright Chromium tests for Main Board Snap Deck Phase 4:
-// 1. Windowed O(1) topic slot virtualization (±2 snap slots around anchorCurrent)
-//    with bounded mounted DOM nodes and bounded mounted iframe.doc-frame count.
-// 2. SSE / morphBoard update to a collapsed far topic stashes latest revision
-//    without mounting its body, updating .tophead in place, and hydrates cleanly
-//    when scrolled/jumped into view.
-// 3. Preserved inner invariants across collapse -> re-hydration (both without
-//    and with stashed SSE revision): loaded history rows, details[open], lazy
-//    history gaps (.history-gap[data-lazy]).
-// 4. Strict exemptions: unpinned .bcard widgets (terminal, web, preview,
-//    explorer), #bgal-docked panes, active Overview Quick Look previewed far
-//    topic, and .xterm/.tm-host PTYs are NEVER evicted.
-// 5. Zero layout shift (scrollTop / anchor stability) across rapid dial scrub
-//    (WsBoardAnchor.scrubbing() deferral + reconcile on settle) and fast wheel
-//    flicks, plus zero idle rAF after settle.
-// 6. Phase 1 dead-code cleanup: no .bdrop, no --board-runway (while .bc-grip is restored for variable-height cards).
+// Chromium virtualization, stashed revisions, history and exemption contracts.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -237,7 +222,10 @@ function buildBootstrapScript(opts = {}) {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
   const anchorJs = [
-    'dashboard-board-virtual.js',
+    'dashboard-board-geometry.js',
+  'dashboard-board-dom.js',
+  'dashboard-board-viewport.js',
+  'dashboard-board-virtual.js',
     'dashboard-board-free-canvas.js',
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',

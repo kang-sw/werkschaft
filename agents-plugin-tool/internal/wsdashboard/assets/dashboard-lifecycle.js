@@ -2,6 +2,7 @@
   // again in place for each session a swap brings in (dashboard-session-swap.js),
   // after resetSession has ended the one before.
   function bootSession() {
+    if (typeof BoardViewport !== "undefined") BoardViewport.mount($("bcol"));
     function step(op, fn) { return swapStep(op, fn); }
     if (cardBoard && !window.WsCards.bound()) {
       var wasBooting = window.wsDashboardBooting;
@@ -70,6 +71,12 @@
   }
   bootSession();
   if (framed) shFrameInit();
+  window.addEventListener("pagehide", function (event) {
+    if (!event.persisted && typeof BoardViewport !== "undefined") {
+      if (typeof resetBoardCards === "function") resetBoardCards();
+      BoardViewport.reset();
+    }
+  });
   if (shell && window.WsShell) {
     shShellInit();
     doc.addEventListener("ws-companion-config", function (event) { shCompanionConfigure(event.detail); });

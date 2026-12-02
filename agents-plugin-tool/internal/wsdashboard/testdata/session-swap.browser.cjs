@@ -364,6 +364,8 @@ const probe = () => {
     assert.equal(await tab.evaluate(() => document.querySelectorAll('iframe').length), 1);
     assert.deepEqual(errors, []);
 
+    await viewportSwaps(browser);
+
     // The real shell: a session switch swaps in its one frame.
     const shell = await context.newPage();
     await shell.addInitScript(() => {
@@ -464,3 +466,105 @@ const probe = () => {
     await browser.close();
   }
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// A separate real-page matrix keeps the large-board load out of the leak counts.
+async function viewportSwaps(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => { window.WebSocket = undefined; });
+  const page = await ctx.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/__viewport', r => r.fulfill({ contentType: 'text/html', body: '<body></body>' }));
+  try {
+    for (const count of [1, 280, 1000]) {
+      await page.goto(base + '/__viewport');
+      const a = 'viewport-a-' + count, b = 'viewport-b-' + count;
+      await page.evaluate(a => {
+        const frame = document.createElement('iframe'); frame.id = 'viewport';
+        frame.style.cssText = 'display:none;width:100vw;height:100vh;border:0';
+        frame.src = '/s/' + a + '?frame=1'; document.body.append(frame);
+      }, a);
+      const f = await (await page.locator('#viewport').elementHandle()).contentFrame();
+      await f.waitForFunction(() => !!window.WsBoardViewport && document.readyState === 'complete');
+      assert.equal(await f.evaluate(() => window.WsBoardViewport.phase()), 'SUSPENDED', 'hidden cold boot');
+      const shown = async show => {
+        await page.evaluate(show => {
+          const frame = document.getElementById('viewport'); frame.style.display = show ? 'block' : 'none';
+          frame.contentWindow.postMessage({ wsShell: 'shown', shown: show }, location.origin);
+        }, show);
+      };
+      await shown(true);
+      await f.waitForFunction(() => window.WsBoardAnchor.free() && window.WsBoardViewport.phase() === 'READY');
+      const target = Math.min(count - 1, Math.floor(count / 2));
+      const saveReading = async index => {
+        await f.evaluate(index => {
+          const anchor = window.WsBoardAnchor, col = document.getElementById('bcol'), node = anchor.cards()[index];
+          anchor.select(node, { smooth: false, pin: false });
+          window.WsBoardScroll.jump(col.scrollTop + 180, { knownTop: col.scrollTop, max: col.scrollHeight - col.clientHeight, pin: false });
+          window.wsSaveSessionView();
+        }, index);
+        return f.evaluate(() => {
+          const a = window.WsBoardAnchor, col = document.getElementById('bcol'), n = a.owner(document.querySelector('[data-current]'));
+          return { key: a.key(), offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop };
+        });
+      };
+      const savedA = await saveReading(target);
+      const held = [];
+      await page.route(/\/fragment\?.*&kind=/, route => { held.push(route); });
+      const request = async id => {
+        const n = held.length;
+        await page.evaluate(id => document.getElementById('viewport').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, anchor: '', hash: '' }, location.origin), id);
+        await page.waitForFunction(() => {
+          const w = document.getElementById('viewport').contentWindow;
+          return w.WsBoardViewport.phase() === 'RESET';
+        });
+        while (held.length === n) await wait(10);
+        return held[n];
+      };
+      const mounted = id => f.waitForFunction(id => document.documentElement.getAttribute('data-rid') === id &&
+        ['READY', 'SUSPENDED'].includes(window.WsBoardViewport.phase()), id);
+      const gap = async route => {
+        const sample = await f.evaluate(async () => {
+          const board = document.getElementById('r-board'), col = document.getElementById('bcol'), toolbar = window.WsCards.toolbar();
+          const stale = [...board.childNodes].filter(n => n !== toolbar).length;
+          const times = [];
+          for (let i = 0; i < 3; i++) {
+            const start = performance.now();
+            await new Promise(window.parent.requestAnimationFrame.bind(window.parent)); times.push(performance.now() - start);
+            if ([...board.childNodes].some(n => n !== toolbar)) throw Error('stale session node painted');
+          }
+          return { stale, free: col.hasAttribute('data-board-free'), runway: board.style.minHeight, top: col.scrollTop,
+            toolbar: toolbar.isConnected, held: document.getElementById('bgal').hasAttribute('data-session-hold'), times };
+        });
+        assert.deepEqual([sample.stale, sample.free, sample.runway, sample.top, sample.toolbar, sample.held], [0, false, '', 0, true, true]);
+        console.log('VIEWPORT GAP ' + count + ' ' + JSON.stringify(sample.times));
+        await route.continue();
+      };
+      let r = await request(b); await gap(r); await mounted(b);
+      const savedB = await saveReading(Math.min(count - 1, target + 1));
+      r = await request(a); await gap(r); await mounted(a);
+      const restored = async saved => {
+        await f.waitForFunction(saved => window.WsBoardAnchor.key() === saved.key, saved);
+        const current = await f.evaluate(() => {
+          const a = window.WsBoardAnchor, col = document.getElementById('bcol'), n = document.querySelector('[data-current]');
+          return { offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop,
+            reading: window.WsBoardScroll.hasReading(), visible: n.getClientRects().length > 0 };
+        });
+        assert.ok(Math.abs(current.offset - saved.offset) <= 0.5, JSON.stringify({ saved, current }));
+        assert.ok(current.reading && current.visible, 'first mounted pass publishes an eligible reading reference');
+      };
+      await restored(savedA);
+      await shown(false);
+      r = await request(b); await gap(r); await mounted(b);
+      await shown(true);
+      await f.waitForFunction(() => window.WsBoardViewport.phase() === 'READY');
+      await restored(savedB);
+      // Supersede A while its fragment is held; B is the newest mount.
+      const stale = await request(a), latest = await request(b);
+      await stale.continue(); await latest.continue(); await mounted(b);
+      assert.equal(await f.locator('#r-board [data-topic]').count(), count);
+      await page.unroute(/\/fragment\?.*&kind=/);
+      console.log('PASS VIEWPORT A/B/A ' + count);
+    }
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+}

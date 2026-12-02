@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const src = [
-  'dashboard-board-virtual.js',
+  'dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js',
   'dashboard-board-stub.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',

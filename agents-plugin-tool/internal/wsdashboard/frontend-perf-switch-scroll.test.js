@@ -1,5 +1,5 @@
-// Focused regression tests for session-switch cold-boot latency and #bcol
-// free-canvas virtual-scroll performance (Part A & Part B).
+// Session-switch boot and free-canvas scroll performance contracts.
+
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -7,6 +7,9 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const anchorSrc = [
+  'dashboard-board-geometry.js',
+  'dashboard-board-dom.js',
+  'dashboard-board-viewport.js',
   'dashboard-board-virtual.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
@@ -23,7 +26,7 @@ const railSrc = readAssetSource('wsdashboard', 'rail.js');
 const dashRailSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
 const shellSrc = readAssetSource('wsdashboard', 'shell.js');
 const lifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
-const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
+const revealSrc = ['dashboard-board-viewport.js', 'dashboard-board-reveal.js'].map(f => readAssetSource('wsdashboard', f)).join('');
 
 function extractFunc(source, name) {
   const re = new RegExp('\\n  function ' + name + '\\([^\\n]*\\{[^\\n]*\\}\\n|\\n  function ' + name + '\\([\\s\\S]*?\\n  \\}\\n');
@@ -210,9 +213,7 @@ function makeEl(tag, opts = {}) {
   return el;
 }
 
-// ---------------------------------------------------------------------------
-// 1. Batched off-window virtualization: read-before-write & cold-load skip
-// ---------------------------------------------------------------------------
+// Geometry and update costs use the fixture counters below.
 test('freeApplyOffWindow and virtualCollapse batch all reads before writes and skip scrollTop on cold load', () => {
   const ops = [];
   const root = makeEl('html');

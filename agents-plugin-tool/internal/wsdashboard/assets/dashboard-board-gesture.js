@@ -16,7 +16,7 @@
       if (readingMO) readingMO.disconnect();
       readingCard = card;
       if (!card || typeof MutationObserver !== "function") return;
-      if (!readingMO) readingMO = new MutationObserver(function () { applyGeometryDelta("render", { layout: true }); });
+      if (!readingMO) readingMO = new MutationObserver(current(function () { applyGeometryDelta("render", { layout: true }); }));
       readingMO.observe(card, { subtree: true, childList: true, characterData: true,
         attributes: true, attributeFilter: ["src", "open", "hidden", "id", "data-entry", "data-key", "data-doc-key"] });
     }
@@ -41,10 +41,10 @@
         var target = anchorNode(b.restore.key);
         if (target && col.contains(target) && !target.hidden && !target.hasAttribute("data-max")) {
           resolved = { node: target, card: target, fresh: true,
-            offset: col.getBoundingClientRect().top + (typeof b.restore.offset === "number" ? b.restore.offset : anchorRailInset(col)) };
+            offset: typeof b.restore.offset === "number" ? b.restore.offset : anchorRailInset(col) };
         }
       }
-      var p = { batch: b, intent: intent, generation: b.generation, resolved: resolved, top: top, delta: 0, synchronous: synchronous };
+      var p = { scrollportOriginY: BoardViewportDOM.origin(col), batch: b, intent: intent, generation: b.generation, resolved: resolved, top: top, delta: 0, synchronous: synchronous };
       // Hydrate entering slots before the shared geometry probe. Final writes
       // consume their prepared bodies and collapse snapshots without reads.
       if (b.layout && typeof freeComputeWindow === "function" && typeof freeActive !== "undefined") {
@@ -79,8 +79,8 @@
       }
       if (resolved && !resolved.fresh) {
         p.actual = synchronous && typeof freePin !== "undefined" && freePin && resolved.node === freePin.node && typeof freeOffset === "function"
-          ? freeOffset(resolved.node, col) + col.getBoundingClientRect().top + (col.clientTop || 0)
-          : resolved.node.getBoundingClientRect().top;
+          ? freeOffset(resolved.node, col)
+          : resolved.node.getBoundingClientRect().top - p.scrollportOriginY;
         p.y = resolved.y;
         p.delta = p.actual - resolved.offset;
       }
@@ -106,12 +106,12 @@
         p.publish = boardReadingCapture(col, top, resolved.node);
         if (!p.publish || p.publish.primary.key !== anchorId(resolved.card)) {
           p.publish = { primary: { key: anchorId(resolved.card), node: resolved.card, inner: resolved.node,
-            offset: resolved.node.getBoundingClientRect().top, cardOffset: resolved.card.getBoundingClientRect().top,
-            relative: 0, refs: [], y: resolved.y }, next: [], previous: [], top: top };
+            offset: resolved.node.getBoundingClientRect().top - p.scrollportOriginY, cardOffset: resolved.card.getBoundingClientRect().top - p.scrollportOriginY,
+            relative: 0, refs: [], y: resolved.y }, next: [], previous: [], top: top, scrollportOriginY: p.scrollportOriginY, boardOriginY: p.boardOffset };
         }
       }
-      if (p.publish && resolved && typeof p.y === "number") p.publish.primary.y = p.y;
-      if (p.publish && resolved && resolved.fresh) p.publish.primary.y = p.publish.primary.cardOffset + top - p.boardOffset;
+      if (p.publish && resolved && typeof p.y === "number") p.publish = boardMapReading(p.publish, function (ref) { return ref === p.publish.primary ? Object.assign({}, ref, { y: p.y }) : ref; }, top);
+      if (p.publish && resolved && resolved.fresh) p.publish = boardMapReading(p.publish, function (ref) { return ref === p.publish.primary ? Object.assign({}, ref, { y: ref.cardOffset + top - p.boardOffset }) : ref; }, top);
       p.max = Math.max(0, col.scrollHeight - col.clientHeight);
       return p;
     }
@@ -121,56 +121,46 @@
       if (depth || api.blocked() || mode === "IDLE") return;
       var b = batch, r = p.resolved, priorPhased = typeof anchorPhased !== "undefined" && anchorPhased;
       applying = true; projection = p;
-      try {
-        if (b.layout && typeof anchorSettle === "function") {
-          anchorPhased = true; anchorBootScrollTop = p.top; anchorBootTopPad = p.topPad;
-          anchorBootBoardOffset = p.boardOffset; anchorBootMoreHeight = p.moreHeight;
-          if (r && freeEnabled(col, anchorCards())) {
-            if (r.fresh) { if (typeof freeReleasePin === "function") freeReleasePin(); freeJump = null; }
-            anchorMark(r.card, { skipVirtual: true });
-            var list = anchorCards(), idx = anchorCache && anchorCache.indexByNode.has(r.card) ? anchorCache.indexByNode.get(r.card) : -1;
-            freeLayout({ anchorIdx: idx, anchorY: r.fresh ? (idx === 0 ? p.topPad : FREE_RUNWAY_MID) : p.y,
-              forceFull: !!b.structural || !!r.fresh, list: list, collapseSnapshots: p.collapse, preparedDepartures: p.departing });
-          } else anchorSettle(null);
-        }
-        var destination = p.top + (p.shift || 0) + p.delta;
-        if (r && typeof freePos !== "undefined" && freeActive) {
-          var y = freePos.get(r.card);
-          if (b.restore && typeof p.restoreOffset === "number" && typeof y === "number") destination = y - p.restoreOffset;
-          else if (r.fresh && typeof y === "number") destination = y + p.boardOffset - r.offset;
-          else if (typeof y === "number" && typeof p.y === "number") destination = p.top + p.delta + y - p.y;
-        }
-        // Shrink only the unused runway. The retained reading point may need
-        // trailing viewport space after its last following card was removed.
-        if (r && typeof freeActive !== "undefined" && freeActive && destination > freeStageWant - anchorSized.h) {
-          freeStageWant = Math.ceil(destination + anchorSized.h);
-        }
-        var bound = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeStageWant - anchorSized.h) : p.max;
-        set(destination, "geometry", { knownTop: p.top, max: bound });
-        if (typeof freeJump !== "undefined" && freeJump && !freeJump.moving) freeJump.top = top;
-        // Publish measured references projected through planned positions and
-        // the single write. Fallback landings retain this baseline for late work.
-        reading = p.publish || null;
-        if (reading) {
-          [reading.primary].concat(reading.next, reading.previous).forEach(function (ref) {
-            var currentY = freePos.get(ref.node), originalY = ref.y;
-            var shift = (typeof currentY === "number" && typeof originalY === "number" ? currentY - originalY : 0) - (top - p.top);
-            ref.offset += shift;
-            if (typeof ref.cardOffset === "number") ref.cardOffset += shift;
-            if (ref.refs) ref.refs.forEach(function (key) { key.offset += shift; });
-            ref.y = currentY;
-          });
-          reading.top = top;
-        }
-        if (typeof freeActive !== "undefined" && freeActive && freeStagePending && !api.blocked()) {
-          var board = region("board");
-          if (board && board.style.minHeight !== freeStageWant + "px") board.style.minHeight = freeStageWant + "px";
-          freeStagePending = false; max = Math.max(0, freeStageWant - anchorSized.h);
-        }
-        if (queued === b) queued = false;
-        batch = null; dirty = false;
-      } finally { projection = null; applying = false; if (typeof anchorPhased !== "undefined") anchorPhased = priorPhased; }
-      observeReading();
+      return BoardViewport.withPlan(p, function () {
+        try {
+          if (b.layout && typeof anchorSettle === "function") {
+            anchorPhased = true;
+            if (r && freeEnabled(col, anchorCards())) {
+              if (r.fresh) { if (typeof freeReleasePin === "function") freeReleasePin(); freeJump = null; }
+              anchorMark(r.card, { skipVirtual: true });
+              var list = anchorCards(), idx = anchorCache && anchorCache.indexByNode.has(r.card) ? anchorCache.indexByNode.get(r.card) : -1;
+              freeLayout({ anchorIdx: idx, anchorY: r.fresh ? (idx === 0 ? p.topPad : FREE_RUNWAY_MID) : p.y,
+                forceFull: !!b.structural || !!r.fresh, list: list, collapseSnapshots: p.collapse, preparedDepartures: p.departing });
+            } else anchorSettle(null);
+          }
+          var destination = p.top + (p.shift || 0) + p.delta;
+          if (r && typeof freePos !== "undefined" && freeActive) {
+            var y = freePos.get(r.card);
+            if (b.restore && typeof p.restoreOffset === "number" && typeof y === "number") destination = y - p.restoreOffset;
+            else if (r.fresh && typeof y === "number") destination = y + p.boardOffset - r.offset;
+            else if (typeof y === "number" && typeof p.y === "number") destination = p.top + p.delta + y - p.y;
+          }
+          // Shrink only the unused runway. The retained reading point may need
+          // trailing viewport space after its last following card was removed.
+          if (r && typeof freeActive !== "undefined" && freeActive && destination > freeStageWant - anchorSized.h) {
+            freeStageWant = Math.ceil(destination + anchorSized.h);
+          }
+          var bound = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeStageWant - anchorSized.h) : p.max;
+          set(destination, "geometry", { knownTop: p.top, max: bound });
+          if (typeof freeJump !== "undefined" && freeJump && !freeJump.moving) freeJump.top = top;
+          // Publish measured references projected through planned positions and
+          // the single write. Fallback landings retain this baseline for late work.
+          reading = boardProjectReading(p.publish, freePos, top);
+          if (typeof freeActive !== "undefined" && freeActive && freeStagePending && !api.blocked()) {
+            var board = region("board");
+            if (board && board.style.minHeight !== freeStageWant + "px") board.style.minHeight = freeStageWant + "px";
+            freeStagePending = false; max = Math.max(0, freeStageWant - anchorSized.h);
+          }
+          if (queued === b) queued = false;
+          batch = null; dirty = false;
+        } finally { projection = null; applying = false; if (typeof anchorPhased !== "undefined") anchorPhased = priorPhased; }
+        observeReading();
+      });
     }
     function scheduleBatch() {
       if (depth || !batch || queued === batch || !col || mode === "IDLE" || api.blocked()) return;
@@ -200,19 +190,24 @@
       writeBatch(p);
     }
     function now() { return Date.now(); }
+    function current(fn) {
+      var session = epoch;
+      return BoardViewport.guard(function () { if (session === epoch) return fn.apply(this, arguments); });
+    }
     function listen(el, type, fn, opt) {
+      fn = current(fn);
       if (!el || !el.addEventListener) return;
       el.addEventListener(type, fn, opt);
       listeners.push(function () { el.removeEventListener(type, fn, opt); });
     }
-    function raf(fn) { return requestAnimationFrame(fn); }
+    function raf(fn) { return requestAnimationFrame(current(fn)); }
     function schedule() {
       if (typeof freeActive !== "undefined" && freeActive && !freeSuspended && typeof freeOnScroll === "function") freeOnScroll();
       else if (!frame) frame = raf(function () { frame = 0; if (col) sample(col.scrollTop); });
     }
     function arm(ms) {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(quiet, ms === undefined ? BOARD_GESTURE_QUIET_MS : ms);
+      timer = setTimeout(current(quiet), ms === undefined ? BOARD_GESTURE_QUIET_MS : ms);
     }
     function holding() { return Object.keys(held).length > 0; }
     function flush() {
@@ -326,19 +321,10 @@
         attributed = own(t);
       }
       pending = false;
-      var displacement = t - top;
       if (moved && !attributed && !jump) {
-        var baselines = new Set([reading, batch && batch.reading]);
-        baselines.forEach(function (saved) {
-          if (!saved) return;
-          var refs = [saved.primary].concat(saved.next, saved.previous);
-          refs.forEach(function (r) {
-            r.offset -= displacement;
-            if (typeof r.cardOffset === "number") r.cardOffset -= displacement;
-            if (r.refs) r.refs.forEach(function (k) { k.offset -= displacement; });
-          });
-          saved.top = t;
-        });
+        var prior = reading;
+        reading = boardProjectReading(reading, new Map(), t);
+        if (batch && batch.reading) batch.reading = batch.reading === prior ? reading : boardProjectReading(batch.reading, new Map(), t);
       }
       top = t;
       if (cancelNative) { cancelNative = false; set(t, "cancel", { force: true, knownTop: t }); attributed = true; }
@@ -375,8 +361,7 @@
       expected.push({ top: t, at: now(), why: why, session: epoch, intent: intent });
       if (expected.length > 8) expected.shift();
       api.last = why;
-      if (opt.behavior === "smooth" || opt.force) col.scrollTo({ top: t, behavior: opt.behavior === "smooth" ? "smooth" : "instant" });
-      else col.scrollTop = t;
+      BoardViewportDOM.scroll(col, t, opt.behavior, opt.force);
       if (opt.behavior !== "smooth") top = t;
       api.sampledTop = top;
       return true;
@@ -543,9 +528,10 @@
       cap = setTimeout(h.end, 1500);
       return h;
     }
-    api.measure = function (t, bound) { top = api.sampledTop = t; max = Math.max(0, bound); measured = true; if (mode === "IDLE") mode = "READING"; };
+    api.measure = function (t, bound) { top = api.sampledTop = t; max = Math.max(0, bound); measured = true; BoardViewport.measured(); if (mode === "IDLE") mode = "READING"; };
     api.bounds = function (bound) { max = Math.max(0, bound); };
     api.suspend = function () {
+      BoardViewport.suspend();
       if (readingMO) readingMO.disconnect();
       readingCard = null; batch = null; queued = false; generation++;
       handles.clear(); depth = 0;
@@ -575,21 +561,13 @@
       var p = reading.primary, y = freePos.get(p.node);
       var styled = parseFloat(p.node.style.top);
       if (typeof y === "number" && isFinite(styled) && Math.abs(y - styled) > 0.5) {
-        var shift = y - styled;
-        p.offset += shift; p.cardOffset += shift;
-        p.refs.forEach(function (r) { r.offset += shift; });
+        reading = boardMapReading(reading, function (r) {
+          return r === p ? boardShiftReference(r, y - styled, y) : r;
+        }, reading.top);
       }
     };
     api.hasReading = function () { return !!reading || !!(batch && batch.reading); };
-    api.seedReading = function (saved, shift) {
-      if (!saved || batch) return;
-      [saved.primary].concat(saved.next, saved.previous).forEach(function (r) {
-        r.offset += shift;
-        if (typeof r.cardOffset === "number") r.cardOffset += shift;
-        if (r.refs) r.refs.forEach(function (k) { k.offset += shift; });
-      });
-      saved.top = top; reading = saved; observeReading();
-    };
+    api.publishReading = function (saved) { if (!batch) { reading = boardFreezeReading(saved); observeReading(); } };
     api.transaction = function () { return !!batch || applying; };
     api.applying = function () { return applying || preparing; };
     api.projectShift = function (delta) { if (!projection) return !!batch; projection.shift = (projection.shift || 0) + delta; return true; };
@@ -612,7 +590,7 @@
     api.adoptCancel = function () { cancelNative = true; pending = true; schedule(); };
     return api;
   }
-  var BoardScroll = createBoardScroll();
+  var BoardScroll = BoardViewport.scroll(createBoardScroll());
   window.WsBoardScroll = BoardScroll;
   function boardGestureActive() { return BoardScroll.active(); }
   function boardGestureHold(key, fn) { return BoardScroll.hold(key, fn); }

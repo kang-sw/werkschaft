@@ -65,14 +65,15 @@ function createWorld(count = 24, options = {}) {
     }
     n.actualHeight = height;
     n.actualY = () => {
-      if (n === bcol || n === root || n === body || n === board) return 0;
+      if (n === bcol || n === root || n === body) return 0;
+      if (n === board) return options.boardOriginY || 0;
       if (!n.parentNode) return 0;
-      if (n.parentNode === board || n.style.top && n.matches('section.topic[data-topic], .bcard[data-card]')) return parseFloat(n.style.top) || 0;
+      if (n.parentNode === board || n.style.top && n.matches('section.topic[data-topic], .bcard[data-card]')) return board.actualY() + (parseFloat(n.style.top) || 0);
       let y = n.parentNode.actualY() - n.parentNode.ownTop;
       for (const ch of n.parentNode.children) { if (ch === n) break; if (!ch.hidden && !ch.classList.contains('doc-frame-next')) y += ch.actualHeight(); }
       return y;
     };
-    n.getBoundingClientRect = () => { read((n.id || tag) + ':rect'); stats.rect++; const h = n === bcol ? 800 : height(), y = n.actualY() - (board.contains(n) ? top : 0); return { x: 0, y, top: y, bottom: y + h, left: 0, right: 1000, width: 1000, height: h }; };
+    n.getBoundingClientRect = () => { read((n.id || tag) + ':rect'); stats.rect++; const h = n === bcol ? 800 : height(), y = (options.colTop || 0) + (options.clientTop || 0) + n.actualY() - (board.contains(n) || n === board ? top : 0); return { x: 0, y, top: y, bottom: y + h, left: 0, right: 1000, width: 1000, height: h }; };
     n.checkVisibility = () => { read((n.id || tag) + ':visibility'); for (let p = n; p; p = p.parentNode) if (p.hidden || p.style.display === 'none' || p !== n && p.tagName === 'DETAILS' && !p.open || p.getAttribute('data-wb-offwindow') === 'hidden' || p.getAttribute('data-wb-offwindow') === 'parked') return false; return n.isConnected; };
     n.getClientRects = () => { read((n.id || tag) + ':rects'); return n.checkVisibility() ? [n.getBoundingClientRect()] : []; };
     Object.defineProperties(n, {
@@ -106,7 +107,8 @@ function createWorld(count = 24, options = {}) {
   root.appendChild(html); html.appendChild(body); body.appendChild(bcol); bcol.appendChild(board);
   Object.defineProperty(bcol, 'scrollTop', { get() { stats.top++; read('outer:top'); return top; }, set(v) { top = Math.max(0, Math.min(Math.max(0, (parseFloat(board.style.minHeight) || 100000) - 800), v)); writes.push({ top, wanted: v, phase, why: c?.BoardScroll?.last }); log.push('outer:' + top); } });
   Object.defineProperty(bcol, 'scrollHeight', { get() { read('outer:scrollHeight'); return Math.max(800, parseFloat(board.style.minHeight) || 100000); } });
-  bcol.getBoundingClientRect = () => { read('outer:rect'); stats.rect++; return { top: 0, bottom: 800, left: 0, right: 1000, width: 1000, height: 800 }; };
+  bcol.clientTop = options.clientTop || 0;
+  bcol.getBoundingClientRect = () => { read('outer:rect'); stats.rect++; return { top: options.colTop || 0, bottom: (options.colTop || 0) + 800, left: 0, right: 1000, width: 1000, height: 800 }; };
   bcol.scrollTo = o => { events.push(['scrollTo', o.top, o.behavior]); if (o.behavior !== 'smooth') bcol.scrollTop = o.top; };
   function card(key, widget = false, rev = 'r1') {
     const n = el(widget ? 'div' : 'section', { cls: [widget ? 'bcard' : 'topic'], attrs: widget ? { 'data-card': key, id: 'widget-' + key } : { 'data-topic': key, 'data-th': rev, id: 'topic-' + key }, offsetHeight: options.cardHeight ? options.cardHeight - 280 : 60 });
@@ -131,7 +133,7 @@ function createWorld(count = 24, options = {}) {
     requestAnimationFrame(f) { frames.set(++next, f); return next; }, cancelAnimationFrame: id => frames.delete(id),
     addEventListener: listen, removeEventListener(t, f) { listeners.get(t)?.delete(f); }, ResizeObserver: RO, MutationObserver: MO,
     getComputedStyle(n) { read((n.id || n.tagName) + ':style'); return { overflowY: n.oy, position: n.style.position || 'static', display: n.hidden ? 'none' : 'block', paddingTop: '0px', marginTop: '0px' }; },
-    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, matchMedia: () => ({ matches: true, addEventListener() {} }),
+    sessionStorage: { getItem: () => options.anchorKey || null, setItem() {}, removeItem() {} }, matchMedia: () => ({ matches: true, addEventListener() {} }),
     $: id => document.getElementById(id), q: (s, box = document) => [...box.querySelectorAll(s)], region: name => name === 'board' ? board : name === 'aux' ? aux : null,
     live: false, worktree: false, mode: 'live', rid: 'x', framed: false, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null,
     boardReturnTimer: 0, boardRelease: false, boardSnap: null, dialScrubbing: false, ctext: null, mpend: null, TAB: {}, TL_REGIONS: {},
@@ -145,9 +147,10 @@ function createWorld(count = 24, options = {}) {
   const aux = el('div', { attrs: { id: 'r-aux' } }); body.appendChild(aux);
   vm.createContext(c);
   function load(file, pkg = 'wsdashboard') { vm.runInContext(source(pkg, file), c, { filename: file }); }
+  load('dashboard-session-scope.js');
   load('dashboard-layout-phase.js');
   const lpRun = c.lpRun; c.lpRun = (list, op, timed) => { const prev = phase; phase = op; try { return lpRun(list, op, timed); } finally { phase = prev; } };
-  for (const file of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board.js', 'dashboard-board-staging.js', 'dashboard-frames.js']) load(file);
+  for (const file of ['dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board.js', 'dashboard-board-staging.js', 'dashboard-frames.js']) load(file);
   load('stream-view.js', 'wswhiteboard');
   c.kit = c.viewKit(c);
   const history = { ...c.kit, init() {}, restore() {}, capture: () => [], prepare() {}, refreshImages() {} };
@@ -156,7 +159,10 @@ function createWorld(count = 24, options = {}) {
   c.WsCards = { toolbar: () => null, isDocked: n => !!n?.closest('.gal-pbody'), docked: () => [], dragging: () => false, decorate() {},
     weave: want => ({ board: want, pins: [] }), settle: (n, p) => c.settle(n, p.board, () => false),
   };
+  c.swapBoot = !!options.phasedBoot;
+  if (typeof options.anchorOffset === 'number') c.boardOffsetTake = () => options.anchorOffset;
   c.anchorInit();
+  c.swapBoot = false;
   // Keep frame mounting out of this offline DOM adapter. Height messages and
   // frame batching remain shipped; live frame documents belong to Chromium.
   c.mountFrames = () => {}; c.mountFramesPaced = () => {}; c.unmountFrames = () => {};

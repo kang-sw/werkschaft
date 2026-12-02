@@ -1,21 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Playwright Chromium regression tests for 0.51.2 release-gate Important findings:
-// #8:  Folded frame-backed Quick Look preview preserves data-overview-live, unfolded
-//      body visibility, typed draft value, active focus, and caret selection across
-//      an independent SSE update to an unrelated row in the same topic.
-// #9:  Conversation effect links hydrate collapsed far topics before target lookup
-//      and lazy-history loadTarget so BOTH detached live stream rows AND detached
-//      lazy history targets land with exact === true.
-// #10: Board search indexes detached far topics (body + stream) AND stashed SSE
-//      revisions on collapsed far topics without mutating live DOM, and selecting a
-//      match hydrates the topic and jumps to the target.
-// #11: Switching Quick Look from Topic A to Topic B after a held revision for Topic B
-//      arrived in boardOverviewHeld immediately renders the held revision on Topic B
-//      without waiting for another SSE event or Overview exit.
-// #12: Steady-state anchorMark / step navigation performs strictly bounded O(1)
-//      virtualDescribeNode work with zero virtualStore prunes.
+// Chromium release regressions: Quick Look, history targets and detached search.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -219,7 +205,10 @@ function buildBootstrapScript(savedCards) {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
   const anchorJs = [
-    'dashboard-board-virtual.js',
+    'dashboard-board-geometry.js',
+  'dashboard-board-dom.js',
+  'dashboard-board-viewport.js',
+  'dashboard-board-virtual.js',
     'dashboard-board-free-canvas.js',
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',

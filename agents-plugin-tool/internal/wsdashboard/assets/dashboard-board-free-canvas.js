@@ -6,7 +6,7 @@
   }
   function freeTopPad(board) {
     if (!board) return 0;
-    if (typeof anchorPhased !== "undefined" && anchorPhased) return anchorBootTopPad;
+    if (typeof anchorPhased !== "undefined" && anchorPhased) return BoardViewport.plan().topPad;
     var tb = window.WsCards && window.WsCards.toolbar && window.WsCards.toolbar();
     if (!tb || !board.contains || !board.contains(tb)) {
       tb = board.querySelector ? board.querySelector(".board-toolbar") : null;
@@ -98,9 +98,9 @@
   }
   function freeCancelTimers() {
     var wasScrolling = !!(freeScrollRaf || freeIdleTimer);
-    if (freeScrollRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(freeScrollRaf);
+    if (freeScrollRaf && typeof cancelAnimationFrame === "function") BoardViewport.cancelFrame(freeScrollRaf);
     freeScrollRaf = 0;
-    if (freeIdleTimer) clearTimeout(freeIdleTimer);
+    if (freeIdleTimer) BoardViewport.clearTimer(freeIdleTimer);
     freeIdleTimer = 0;
     freePendingScrollEnd = false;
     if (wasScrolling && typeof freeNotifyScrollIdle === "function") freeNotifyScrollIdle();
@@ -145,7 +145,7 @@
       }
     }
     if (typeof freeStageRaf !== "undefined" && freeStageRaf) {
-      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(freeStageRaf);
+      if (typeof cancelAnimationFrame === "function") BoardViewport.cancelFrame(freeStageRaf);
       freeStageRaf = 0;
     }
     freeActive = false;
@@ -182,7 +182,7 @@
   }
   function freeSyncRO(list, start, end) {
     if (!window.ResizeObserver) return;
-    if (!freeCardRO) freeCardRO = new ResizeObserver(freeOnCardResize);
+    if (!freeCardRO) freeCardRO = new ResizeObserver(BoardViewport.guard(freeOnCardResize));
     var want = new Set();
     for (var i = start; i <= end; i++) {
       var n = list[i];
@@ -281,7 +281,7 @@
   }
   function freeUpdateMoreAndStage(board, list, winEnd, yEnd, hEnd, keepRunway) {
     if (typeof freeStageRaf !== "undefined" && freeStageRaf) {
-      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(freeStageRaf);
+      if (typeof cancelAnimationFrame === "function") BoardViewport.cancelFrame(freeStageRaf);
       freeStageRaf = 0;
     }
     var moreBtn = board && board.querySelector ? board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])") : null;
@@ -292,7 +292,7 @@
         if (moreBtn.hasAttribute && moreBtn.hasAttribute("data-wb-offwindow")) moreBtn.removeAttribute("data-wb-offwindow");
         var moreTop = Math.round(lastBottom + FREE_CARD_GAP);
         if (moreBtn.style.top !== moreTop + "px") moreBtn.style.top = moreTop + "px";
-        var moreH = typeof anchorPhased !== "undefined" && anchorPhased ? anchorBootMoreHeight : moreBtn.offsetHeight || (moreBtn.getBoundingClientRect ? moreBtn.getBoundingClientRect().height : 0) || 36;
+        var moreH = typeof anchorPhased !== "undefined" && anchorPhased ? BoardViewport.plan().moreHeight : moreBtn.offsetHeight || (moreBtn.getBoundingClientRect ? moreBtn.getBoundingClientRect().height : 0) || 36;
         lastBottom = moreTop + moreH;
       }
       stageH = Math.ceil(lastBottom + FREE_BOT_PAD);
@@ -317,7 +317,7 @@
   }
   function freeShiftScroll(col, delta, knownTop) {
     if (typeof BoardScroll !== "undefined" && BoardScroll.projectShift(delta)) return;
-    var top = typeof knownTop === "number" ? knownTop : typeof anchorPhased !== "undefined" && anchorPhased ? anchorBootScrollTop : col.scrollTop;
+    var top = typeof knownTop === "number" ? knownTop : typeof anchorPhased !== "undefined" && anchorPhased ? BoardViewport.plan().top : col.scrollTop;
     var atJump = freeJump && !freeJump.moving && Math.abs(top - freeJump.top) <= 1;
     var next = Math.max(0, top + delta);
     if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) {
@@ -332,8 +332,8 @@
   function freeReleasePin() {
     if (!freePin) return;
     freePin = null;
-    clearTimeout(freePinTimer);
-    if (freePinRaf) cancelAnimationFrame(freePinRaf);
+    BoardViewport.clearTimer(freePinTimer);
+    if (freePinRaf) BoardViewport.cancelFrame(freePinRaf);
     freePinTimer = freePinRaf = 0;
   }
   function freePinned() {
@@ -350,8 +350,8 @@
     if (p.recheck && !afterRail) {
       // The landing's scroll event queues the rail draw. Let that frame
       // publish the sticky offsets before rechecking the destination.
-      freePinRaf = requestAnimationFrame(function () {
-        freePinRaf = requestAnimationFrame(function () {
+      freePinRaf = BoardViewport.raf(function () {
+        freePinRaf = BoardViewport.raf(function () {
           freePinRaf = 0;
           freeStartPinWindow(true);
         });
@@ -370,7 +370,7 @@
       }
     }
     p.until = Date.now() + FREE_PIN_MS;
-    freePinTimer = setTimeout(freeReleasePin, FREE_PIN_MS);
+    freePinTimer = BoardViewport.timeout(freeReleasePin, FREE_PIN_MS);
     if (p.dirty) freePinLayout();
   }
   function freeOffset(node, col) {
@@ -379,10 +379,10 @@
   function freeLand(col, top, smooth, pin) {
     freeReleasePin();
     var phased = typeof anchorPhased !== "undefined" && anchorPhased;
-    var from = phased ? anchorBootScrollTop : col.scrollTop;
+    var from = phased ? BoardViewport.plan().top : col.scrollTop;
     var moving = !!(smooth && col.scrollTo && Math.abs(from - top) > 1);
     if (pin && pin.offset === undefined) pin.offset = typeof anchorPhased !== "undefined" && anchorPhased && pin.node === pin.card && freePos.has(pin.card)
-      ? freePos.get(pin.card) + anchorBootBoardOffset - from : freeOffset(pin.node, col);
+      ? freePos.get(pin.card) + BoardViewport.plan().boardOffset - from : freeOffset(pin.node, col);
     if (typeof BoardScroll !== "undefined" && BoardScroll.owns(col)) {
       BoardScroll.jump(top, { behavior: moving ? "smooth" : "instant", knownTop: from, max: Math.max(0, freeStageWant - anchorSized.h), pin: !!pin, freeLanding: true, force: !!(freeJump && freeJump.moving) });
     } else if (moving) col.scrollTo({ top: top, behavior: "smooth" });
@@ -424,7 +424,7 @@
     p.dirty = true;
     if (p.recheck || freePinRaf || (freeJump && freeJump.moving)) return;
     // Coalesce the height reports, observer callbacks and layout writes.
-    freePinRaf = requestAnimationFrame(function () {
+    freePinRaf = BoardViewport.raf(function () {
       freePinRaf = 0;
       if (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) { BoardScroll.applyGeometryDelta(); return; }
       if (!freePinned()) return;

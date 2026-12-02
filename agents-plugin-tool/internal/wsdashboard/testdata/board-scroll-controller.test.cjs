@@ -27,13 +27,13 @@ function clockWorld() {
   col.scrollHeight=1500; col.clientHeight=500;
   col.scrollTo = o => { writes.push([o.behavior, o.top]); if (o.behavior !== 'smooth') actual = Math.max(0, Math.min(1000, o.top)); };
   const body = {}, doc = { body, documentElement: {}, activeElement: body };
-  const c = { window: win, doc, Date: { now: () => now }, console,
+  const c = { window: win, doc, location: { pathname: '/s/test', search: '' }, Date: { now: () => now }, console,
     setTimeout(f, ms) { timers.set(++id, { f, at: now + ms }); return id; },
     clearTimeout(i) { timers.delete(i); },
     requestAnimationFrame(f) { frames.set(++id, f); return id; }, cancelAnimationFrame(i) { frames.delete(i); },
     anchorCancelNavigation() { cancels++; },
   };
-  vm.createContext(c); vm.runInContext(asset('wsdashboard', 'dashboard-board-gesture.js'), c);
+  vm.createContext(c); vm.runInContext(['dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-gesture.js'].map(n => asset('wsdashboard', n)).join(''), c);
   const b = win.WsBoardScroll;
   b.bind(col); b.measure(0, 1000);
   function tick() { const fs = [...frames.values()]; frames.clear(); fs.forEach(f => f()); }

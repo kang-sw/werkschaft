@@ -15,7 +15,7 @@ const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
 const anchorSrc = [
-  'dashboard-board-virtual.js',
+  'dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',

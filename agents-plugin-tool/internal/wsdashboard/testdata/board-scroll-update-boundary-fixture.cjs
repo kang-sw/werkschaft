@@ -41,7 +41,7 @@ section.topic { background: var(--wb-card); border-radius: var(--wb-radius); mar
 }
 
 function bootstrap() {
-  const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
+  const anchorJs = ['dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
     .map(f => read(WSD, f)).join('');
   return `(function () {
     var doc = document;

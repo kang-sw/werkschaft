@@ -1,22 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Playwright browser tests for Main Board Snap Deck Phase 3:
-// 1. Middle-click (button === 1) toggle in #bcol & autoscroll suppression on
-//    both mousedown and auxclick, plus interactive/terminal/modal/max exclusions.
-// 2. Same-origin iframe.doc-frame middle-click postMessage relay (doc-frame.js
-//    + dashboard-frames.js) with source/key/location validation.
-// 3. Hero Panel highlight (.overview-here) + Wide 4-col Quick Look live preview
-//    (>=1600px, !tabs) for both 0-docked and docked #bgal states, hover ~120ms
-//    debounce, ArrowUp/ArrowDown instant preview, column-3 pointer lock,
-//    Element.moveBefore state preservation, exact-height placeholder geometry,
-//    fast snap-deck exit, and viewport shrink teardown.
-// 4. All 4+1 Overview Holding Exemptions:
-//    (0) applyFrameHeights sizes previewed doc-frames immediately while holding off-preview ones
-//    (a) classify('preview') keeps clicks/focus inside Quick Look live without cancelling
-//    (b) editable/.xterm targets inside Quick Look keep ArrowUp/ArrowDown/Enter
-//    (c) keyed board patches update the actively previewed topic live without shifting #bcol
-//    (d) maximize handoff from Quick Look via WsOverview.after restores DOM cleanly
+// Chromium middle-click, iframe relay and Overview interaction contracts.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -214,7 +199,10 @@ function buildBootstrapScript(opts = {}) {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
   const anchorJs = [
-    'dashboard-board-virtual.js',
+    'dashboard-board-geometry.js',
+  'dashboard-board-dom.js',
+  'dashboard-board-viewport.js',
+  'dashboard-board-virtual.js',
     'dashboard-board-free-canvas.js',
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',

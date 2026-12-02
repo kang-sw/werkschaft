@@ -15,9 +15,11 @@
     }
     return !n.getClientRects || n.getClientRects().length > 0;
   }
-  function boardReadingCapture(col, top, preferred, offset) {
+  function boardReadingCapture(col, top, preferred, offset, focusCard) {
     if (!col || typeof anchorCards !== "function") return null;
     var list = anchorCards(), cr = col.getBoundingClientRect();
+    var origin = cr.top + (col.clientTop || 0), board = region("board");
+    var boardOrigin = board ? board.getBoundingClientRect().top - origin + top : 0;
     var line = cr.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(col);
     var candidates = [], first = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeWinStart) : 0;
     var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : Math.min(list.length - 1, first + 16);
@@ -27,11 +29,19 @@
       if (!boardReadingEligible(card, col)) continue;
       var r = card.getBoundingClientRect();
       if (!(r.height > 0)) continue;
-      var item = { key: anchorId(card), node: card, offset: r.top, y: freePos.get(card), relative: 0 };
+      var item = { key: anchorId(card), node: card, offset: r.top - origin, y: r.top - origin + top - boardOrigin, relative: 0 };
       candidates.push(item);
       var bottom = r.top + r.height;
       var dist = bottom > line ? Math.max(0, r.top - line) : line - bottom;
       if (dist < distance) { pick = item; distance = dist; }
+    }
+    if (focusCard && boardReadingEligible(focusCard, col)) {
+      pick = candidates.find(function (r) { return r.node === focusCard; });
+      if (!pick) {
+        var focused = focusCard.getBoundingClientRect();
+        pick = { key: anchorId(focusCard), node: focusCard, offset: focused.top - origin, y: focused.top - origin + top - boardOrigin, relative: 0 };
+        candidates.push(pick);
+      }
     }
     if (preferred) {
       for (var c = 0; c < candidates.length; c++) if (candidates[c].node.contains(preferred)) { pick = candidates[c]; break; }
@@ -60,17 +70,18 @@
       var ir = inner.getBoundingClientRect();
       attrs.forEach(function (attr) {
         var value = inner.getAttribute && inner.getAttribute(attr);
-        if (value) refs.push({ attr: attr, value: value, offset: ir.top });
+        if (value) refs.push({ attr: attr, value: value, offset: ir.top - origin });
       });
       if (refs.length >= 12) break;
     }
     pick.inner = node;
-    pick.offset = typeof offset === "number" ? offset : node.getBoundingClientRect().top;
-    pick.cardOffset = card.getBoundingClientRect().top;
+    pick.offset = (typeof offset === "number" ? offset : node.getBoundingClientRect().top) - origin;
+    pick.cardOffset = card.getBoundingClientRect().top - origin;
     pick.relative = pick.offset - pick.cardOffset;
     pick.refs = refs.slice(0, 12);
     var at = candidates.indexOf(pick);
-    return { primary: pick, next: candidates.slice(at + 1), previous: candidates.slice(0, at).reverse(), top: top };
+    return boardFreezeReading({ primary: pick, next: candidates.slice(at + 1), previous: candidates.slice(0, at).reverse(), top: top,
+      scrollportOriginY: origin, boardOriginY: boardOrigin });
   }
   function boardReadingResolve(saved, col) {
     if (!saved) return null;
@@ -116,7 +127,7 @@
         if (inert) fresh.setAttribute("inert", "");
       }
       if (eligible) return { node: fresh, card: fresh, fresh: true,
-        offset: col.getBoundingClientRect().top + anchorSized.padTop + anchorRailInset(col), y: freePos.get(fresh) };
+        offset: anchorSized.padTop + anchorRailInset(col), y: freePos.get(fresh) };
     }
     return null;
   }
@@ -256,9 +267,9 @@
     var b = bounded === undefined ? anchorIsBounded(col) : bounded;
     var sc = anchorScroller(col, b), delta, target;
     if (!b && window.wbHistory && window.wbHistory.keeping && window.wbHistory.keeping(sc)) return false;
-    if (anchorPhased && anchorBootAlign && anchorBootAlign.node === n) {
-      target = n.getAttribute && n.getAttribute("data-anchor-cap") === "0" ? 0 : anchorBootAlign.target;
-      delta = target - anchorBootAlign.top;
+    if (anchorPhased && BoardViewport.plan().align && BoardViewport.plan().align.node === n) {
+      target = n.getAttribute && n.getAttribute("data-anchor-cap") === "0" ? 0 : BoardViewport.plan().align.target;
+      delta = target - BoardViewport.plan().align.top;
     } else if (n.getAttribute && n.getAttribute("data-anchor-cap") === "0") {
       target = 0;
       delta = -sc.scrollTop;
@@ -269,7 +280,7 @@
     }
     if (anchorProg && anchorProg.key === anchorId(n)) anchorProg.target = target;
     if (Math.abs(delta) <= 0.5) return false;
-    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(sc)) BoardScroll.jump(target, { anchorAlign: true, behavior: smooth ? "smooth" : "instant", knownTop: anchorPhased ? anchorBootScrollTop : sc.scrollTop, max: anchorPhased ? anchorBootMax : sc.scrollHeight - sc.clientHeight });
+    if (typeof BoardScroll !== "undefined" && BoardScroll.owns(sc)) BoardScroll.jump(target, { anchorAlign: true, behavior: smooth ? "smooth" : "instant", knownTop: anchorPhased ? BoardViewport.plan().top : sc.scrollTop, max: anchorPhased ? BoardViewport.plan().max : sc.scrollHeight - sc.clientHeight });
     else if (sc.scrollTo) sc.scrollTo({ top: target, behavior: smooth ? "smooth" : "auto" });
     else sc.scrollTop = target;
     if (anchorProg && !smooth) anchorProg.top = anchorPhased ? target : sc.scrollTop;
@@ -277,7 +288,7 @@
   }
   function anchorWaitFrames(pid, count) {
     if (typeof requestAnimationFrame !== "function") return;
-    requestAnimationFrame(function () {
+    BoardViewport.raf(function () {
       if (!anchorProg || anchorProg.id !== pid) return;
       if (count > 1) { anchorWaitFrames(pid, count - 1); return; }
       anchorRealign(true);
@@ -340,7 +351,7 @@
       var prevFloat = bar ? bar.hasAttribute("data-floating") : null;
       var pid = ++anchorProgSeq;
       var bounded = anchorIsBounded(col), sc = anchorScroller(col, bounded);
-      var priorTop = anchorPhased && anchorBootAlign ? anchorBootAlign.top : sc.scrollTop;
+      var priorTop = anchorPhased && BoardViewport.plan().align ? BoardViewport.plan().align.top : sc.scrollTop;
       anchorProg = { key: key, id: pid, scroller: sc, smooth: wantSmooth, until: Date.now() + (wantSmooth ? 1500 : 400), tries: 0, waitFloat: false, scrollDone: false, target: priorTop, top: priorTop };
       var moved = anchorAlign(col, n, wantSmooth, bounded);
       if (!moved) { anchorProg = null; return true; }
@@ -433,50 +444,11 @@
   // the write phase after sizing applies (dashboard-layout-phase.js): the
   // boot's settles coalesce, and the settle's reads find the layout the
   // read phase left, its heights the cached ones (freeLaidHeight).
-  var anchorBootReading = null, anchorBootReadingTop = 0;
-  var anchorPhaseQueued = false, anchorBootReady = false, anchorPhased = false, anchorBootTopPad = 0, anchorBootMoreHeight = 36, anchorBootBoardOffset = 0, anchorBootScrollTop = 0, anchorBootMax = 0, anchorBootAlign = null;
+  var anchorPhaseQueued = false, anchorPhased = false;
   function anchorSettle(before) {
     if (typeof BoardScroll !== "undefined" && BoardScroll.layout()) return;
     if (typeof swapBoot !== "undefined" && swapBoot && typeof wsWritePhase === "function") {
-      // An old toolbar may request a settle before this board's anchorInit.
-      if (!anchorBootReady) return;
-      if (!anchorPhaseQueued) {
-        wsReadPhase(function () {
-          var board = region("board"), col = $("bcol");
-          anchorBootScrollTop = col ? col.scrollTop : 0;
-          anchorBootMax = col ? Math.max(0, col.scrollHeight - col.clientHeight) : 0;
-          if (col && anchorSized.h > 0 && typeof BoardScroll !== "undefined" && BoardScroll.state() === "IDLE" && !freeSuspended) BoardScroll.measure(anchorBootScrollTop, anchorBootMax);
-          anchorBootTopPad = freeTopPad(board);
-          var more = board && board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
-          anchorBootMoreHeight = more ? more.offsetHeight || 36 : 36;
-          anchorBootBoardOffset = board && col ? board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + col.scrollTop : 0;
-          anchorBootReading = typeof BoardScroll !== "undefined" && anchorSized.h > 0 ? boardReadingCapture(col, anchorBootScrollTop) : null;
-          anchorBootReadingTop = anchorBootReading ? anchorBootReading.primary.cardOffset : 0;
-          anchorBootAlign = null;
-          if (col && (!anchorSized.bounded || !freeEnabled(col, anchorCards()))) {
-            var list = anchorCards(), key = anchorKey;
-            if (key === null) try { key = window.sessionStorage.getItem(ANCHOR_STORE); } catch (e) {}
-            var n = anchorNode(key) || list[0], sc = anchorScroller(col, anchorSized.bounded);
-            if (n && sc) {
-              var top = sc.scrollTop, r = n.getBoundingClientRect();
-              anchorBootAlign = { node: n, top: top, target: Math.max(0, top + r.top - anchorLandingTop(col, anchorSized.bounded ? col.getBoundingClientRect() : null, n)) };
-            }
-          }
-        });
-        wsWritePhase(function () {
-          anchorPhaseQueued = false;
-          anchorPhased = true;
-          try {
-            anchorSettle(null);
-            if (anchorBootReading && freeActive && typeof BoardScroll !== "undefined") {
-              var bootCard = anchorBootReading.primary.node, bootY = freePos.get(bootCard);
-              if (typeof bootY === "number") BoardScroll.seedReading(anchorBootReading, bootY + anchorBootBoardOffset - BoardScroll.sampledTop - anchorBootReadingTop);
-            }
-            if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
-          } finally { anchorPhased = false; anchorPhaseQueued = false; }
-        });
-      }
-      anchorPhaseQueued = true;
+      BoardViewport.settle();
       return;
     }
     if (freeSuspended && !(doc.documentElement && doc.documentElement.hasAttribute("data-overview"))) {
@@ -601,7 +573,7 @@
     }
     var phased = typeof swapBoot !== "undefined" && swapBoot;
     if (phased) {
-      anchorBootReady = true;
+      BoardViewport.prepare();
       wsReadPhase(measureSizes);
       wsWritePhase(function () { anchorApplySizes(col); });
     } else measureSizes();
@@ -610,12 +582,12 @@
     col.addEventListener("load", pinLoad, true);
     if (doc.addEventListener) doc.addEventListener("scrollend", anchorScrollEnd, { passive: true });
     if (window.ResizeObserver) {
-      anchorRO = new ResizeObserver(anchorSize);
+      anchorRO = new ResizeObserver(BoardViewport.guard(anchorSize));
       anchorRO.observe(col);
       anchorObserveAux(col);
     }
     if (window.MutationObserver) {
-      anchorMO = new MutationObserver(function () {
+      anchorMO = new MutationObserver(BoardViewport.guard(function () {
         var nextInset = anchorRailInset(col);
         if (nextInset === anchorSized.inset) return;
         anchorSized.inset = nextInset;
@@ -625,9 +597,9 @@
           freeLayout({ anchorIdx: freeAnchorIdx, anchorY: moNode && freePos.has(moNode) ? freePos.get(moNode) : undefined, list: moList });
         }
         if (anchorProg) anchorRealign(true);
-      });
+      }));
       anchorMO.observe(col, { attributes: true, attributeFilter: ["style"] });
-      anchorBoardMO = new MutationObserver(anchorProcessRecords);
+      anchorBoardMO = new MutationObserver(BoardViewport.guard(anchorProcessRecords));
       anchorBoardMO.observe(region("board"), {
         childList: true,
         subtree: true,
@@ -645,7 +617,7 @@
     }
     // What anchorInit hooks belongs to the session a swap ends
     // (dashboard-session-scope.js): the swapped-in board hooks it afresh.
-    if (typeof sessionScoped === "function") sessionScoped(function () {
+    var disposeViewport = BoardViewport.own(function () {
       [["scroll", freeOnScroll], ["wheel", anchorOnWheel], ["pointerdown", anchorCancelProg], ["touchstart", anchorCancelProg], ["touchmove", anchorCancelProg], ["keydown", anchorOnKey], ["scrollend", anchorScrollEnd]].forEach(function (p) { col.removeEventListener(p[0], p[1], { passive: true }); });
       col.removeEventListener("load", pinLoad, true);
       doc.removeEventListener("scrollend", anchorScrollEnd, { passive: true });
@@ -654,12 +626,14 @@
       anchorRO = anchorMO = anchorBoardMO = null;
       if (typeof boardGestureDispose === "function") boardGestureDispose();
     });
+    if (typeof sessionScoped === "function") sessionScoped(disposeViewport);
     col.wbScrollOwner = true;
     if (doc && doc.addEventListener && typeof boardRevealInit === "function") boardRevealInit();
     if (!phased) anchorApplySizes(col);
     anchorSettle(null);
     if (!freeActive && !(typeof anchorPhaseQueued !== "undefined" && anchorPhaseQueued) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
     if (typeof boardDialInit === "function") boardDialInit();
+    if (!phased) BoardViewport.ready();
     window.WsBoardAnchor = {
       restore: anchorRestore,
       disposeGesture: typeof boardGestureDispose === "function" ? boardGestureDispose : null,
@@ -679,7 +653,7 @@
       suspendForOverview: freeSuspendForOverview,
       resumeFromOverview: freeResumeFromOverview,
       settle: function (opts) {
-        if (typeof swapBoot !== "undefined" && swapBoot && !anchorBootReady) return;
+        if (typeof swapBoot !== "undefined" && swapBoot && !BoardViewport.prepared()) return;
         anchorSettle(null);
         if (!freeActive && !(typeof anchorPhaseQueued !== "undefined" && anchorPhaseQueued) && !(opts && opts.skipVirtual) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
         if (typeof boardDialSync === "function") boardDialSync();

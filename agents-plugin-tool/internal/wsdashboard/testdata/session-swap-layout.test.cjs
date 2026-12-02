@@ -499,12 +499,11 @@ test('toolbar refits requested during a multi-frame probe run after commit with 
 
 test('reset drops a queued board settle and clears its dedupe and measurement guards', () => {
   const w = world(), c = w.ctx;
-  c.anchorPhaseQueued = true; c.anchorBootReady = true; c.virtualPhaseQueued = true;
+  c.anchorPhaseQueued = true;  c.virtualPhaseQueued = true;
   c.wsReadPhase(() => assert.fail('old read'));
   c.wsWritePhase(() => assert.fail('old settle'));
   c.lpReset(); c.wsLayoutFlush();
   assert.equal(c.anchorPhaseQueued, false);
-  assert.equal(c.anchorBootReady, false);
   assert.equal(c.virtualPhaseQueued, false);
   let settled = false;
   c.wsWritePhase(() => { settled = true; }); c.wsLayoutFlush();
@@ -512,7 +511,7 @@ test('reset drops a queued board settle and clears its dedupe and measurement gu
 });
 
 test('phased free-canvas rebasing uses the measured scroll offset after writes', () => {
-  const c = { anchorPhased: true, anchorBootScrollTop: 210, freeJump: { moving: false, top: 210 }, freeLastShift: 0, Math };
+  const c = { anchorPhased: true, BoardViewport: { plan: () => ({ top: 210 }) }, freeJump: { moving: false, top: 210 }, freeLastShift: 0, Math };
   vm.createContext(c); vm.runInContext(fn('dashboard-board-free-canvas.js', 'freeShiftScroll'), c);
   let result;
   const col = { get scrollTop() { assert.fail('apply must reuse the scroll snapshot'); }, set scrollTop(v) { result = v; } };

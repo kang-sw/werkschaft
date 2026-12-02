@@ -59,8 +59,8 @@
   // its steps would act on the next session's nodes.
   function lpReset() {
     if (typeof paneRevealQueued !== "undefined") paneRevealQueued = false;
+    if (typeof BoardViewport !== "undefined") BoardViewport.cancelPlans();
     if (typeof anchorPhaseQueued !== "undefined") anchorPhaseQueued = false;
-    if (typeof anchorBootReady !== "undefined") anchorBootReady = false;
     if (typeof virtualPhaseQueued !== "undefined") virtualPhaseQueued = false;
     var keep = function (fn) { return fn.lpKeep === 1; };
     lpReads = lpReads.filter(keep);

@@ -40,7 +40,7 @@ function buildFixtureHtml(opts = {}) {
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
   const anchorJs = [
-    'dashboard-board-virtual.js',
+    'dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js',
     'dashboard-board-free-canvas.js',
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',

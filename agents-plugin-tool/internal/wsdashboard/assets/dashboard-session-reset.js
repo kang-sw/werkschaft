@@ -4,10 +4,9 @@
   // closes, whatever the session registered (dashboard-session-scope.js)
   // is disposed of newest first, every module's reset hook runs, and the
   // per-session state the page keeps in its own variables starts over. The
-  // regions and slots stay as they are until the swap writes the next
-  // session's over them; what it reads from them at boot is the next
-  // session's. It runs to the end however often it is called (a second
-  // call finds nothing left to dispose of), and every name a page variant
+  // board drops its session children after cards unmount; the region and
+  // shell boxes stay retained until the next fragment mounts. Repeated
+  // resets find nothing left to dispose of, and every name a page variant
   // may lack is guarded, so one missing module never stops the rest.
   function resetSession() {
     sessionEpoch++;
@@ -28,6 +27,7 @@
     if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
     resetSessionDoc();
     if (typeof resetBoardCards === "function") resetBoardCards();
+    if (typeof BoardViewport !== "undefined") BoardViewport.reset();
     resetSessionComposer();
     resetSessionCommands();
     resetSessionState();
