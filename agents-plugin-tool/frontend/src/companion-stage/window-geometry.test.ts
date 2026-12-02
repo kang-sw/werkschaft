@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { palette } from "./palette.ts";
-import { focalLength, horizon, projection, scrollLock } from "./window-geometry.ts";
+import { focalLength, horizon, isFixedWindowMode, projection, scrollElevation, scrollLock, toWindowMode } from "./window-geometry.ts";
 
 test("scroll lock tracks the distance from the bottom within the aperture", () => {
   assert.deepEqual(scrollLock(1228, 428, 800, 240), { distance: 0, elevation: 0 });
@@ -9,6 +9,47 @@ test("scroll lock tracks the distance from the bottom within the aperture", () =
   assert.deepEqual(scrollLock(1228, 428, 320, 240), { distance: 480, elevation: 1 });
   assert.deepEqual(scrollLock(1228, 428, 880, 240), { distance: 0, elevation: 0 });
   assert.deepEqual(scrollLock(1228, 428, 0, 0), { distance: 800, elevation: 0 });
+});
+
+test("window modes classify pinned placements and fall back to the inline bottom window", () => {
+  for (const mode of ["scene-front", "menu-slot", "menu-full"]) {
+    assert.equal(isFixedWindowMode(mode), true);
+    assert.equal(toWindowMode(mode), mode);
+  }
+  for (const mode of ["bottom", "", "full", undefined, null, 3]) assert.equal(isFixedWindowMode(mode), false);
+  for (const mode of ["bottom", "nope", undefined]) assert.equal(toWindowMode(mode), "bottom");
+});
+
+test("inline elevation is bit-identical to scroll lock, including elastic overscroll", () => {
+  for (const [sh, ch] of [[1228, 428], [428, 428], [300, 428], [5000, 200]] as const) {
+    for (const top of [-60, -0.5, 0, 0.25, 72, 320, 656, 800, 880, 4800, 5200]) {
+      for (const aperture of [0, 1, 152, 240, 480]) {
+        const lock = scrollLock(sh, ch, top, aperture), inline = scrollElevation(sh, ch, top, aperture, false);
+        assert.ok(Object.is(inline.distance, lock.distance) && Object.is(inline.elevation, lock.elevation), `${sh} ${ch} ${top} ${aperture}`);
+        assert.ok(Object.is(inline.offset, lock.distance));
+      }
+    }
+  }
+});
+
+test("pinned elevation spans the whole scroll range with a fixed horizon", () => {
+  // Same list as the scroll-lock case: inline saturates at 240px, pinned at 800px.
+  assert.deepEqual(scrollElevation(1228, 428, 800, 240, true), { distance: 0, offset: 0, elevation: 0 });
+  assert.deepEqual(scrollElevation(1228, 428, 600, 240, true), { distance: 200, offset: 0, elevation: 0.25 });
+  assert.deepEqual(scrollElevation(1228, 428, 400, 240, true), { distance: 400, offset: 0, elevation: 0.5 });
+  assert.deepEqual(scrollElevation(1228, 428, 0, 240, true), { distance: 800, offset: 0, elevation: 1 });
+  assert.deepEqual(scrollElevation(1228, 428, 560, 240, false), { distance: 240, offset: 240, elevation: 1 });
+  // Overscroll clamps to the range on both ends; the aperture never matters.
+  assert.deepEqual(scrollElevation(1228, 428, -40, 0, true), { distance: 800, offset: 0, elevation: 1 });
+  assert.deepEqual(scrollElevation(1228, 428, 880, 0, true), { distance: 0, offset: 0, elevation: 0 });
+  // A list that does not overflow stays at the bottom of the sky.
+  assert.deepEqual(scrollElevation(428, 428, 0, 240, true), { distance: 0, offset: 0, elevation: 0 });
+  assert.deepEqual(scrollElevation(300, 428, -10, 240, true), { distance: 0, offset: 0, elevation: 0 });
+  // Short lists swing through the full range within their few pixels of scroll.
+  assert.equal(scrollElevation(438, 428, 5, 240, true).elevation, 0.5);
+  const out = { distance: -1, offset: -1, elevation: -1 };
+  assert.equal(scrollElevation(1228, 428, 400, 240, true, out), out, "hot paths reuse the result object");
+  assert.deepEqual(out, { distance: 400, offset: 0, elevation: 0.5 });
 });
 
 test("asymmetric window projection inverts viewQ and slides one pixel per scroll pixel", () => {

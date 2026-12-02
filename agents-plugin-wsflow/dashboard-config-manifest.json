@@ -117,6 +117,19 @@
       "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
     },
     {
+      "key": "dashboard.companion_window_mode",
+      "type": "enum",
+      "enum": [
+        "bottom",
+        "scene-front",
+        "menu-slot",
+        "menu-full"
+      ],
+      "default": "bottom",
+      "default_scope": "global",
+      "description": "How the companion scene window sits in the left rail while a scene is on: inline at the bottom, a fixed scenic bay in front of the list, or behind floating workspace cards. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_stage_scene_view",
       "type": "string",
       "default": "",

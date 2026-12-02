@@ -59,9 +59,7 @@
           const label = doc.createElement("label"), select = doc.createElement("select");
           select.dataset.configKey = key;
           selects[key] = select;
-          label.textContent = wsT(key === "dashboard.companion_stage_scene"
-            ? "js.settings.key.dashboard.companion_stage_scene.label"
-            : "js.settings.key.dashboard.companion_stage_scene_view.label");
+          label.textContent = wsT("js.settings.key." + key + ".label");
           for (const view of choices) {
             const option = doc.createElement("option");
             option.value = view.id;
@@ -95,6 +93,8 @@
         selector("dashboard.companion_stage_scene", registry.SCENES.map(id => ({ id, labelKey: registry.SCENE_LABELS[id] })), scene);
         const views = registry.viewsFor(scene);
         if (views.length > 1) selector("dashboard.companion_stage_scene_view", views, registry.resolveView(scene, cfg.stageSceneView).id);
+        if (scene !== "off") selector("dashboard.companion_window_mode",
+          ["bottom", "scene-front", "menu-slot", "menu-full"].map(id => ({ id, labelKey: "js.settings.key.dashboard.companion_window_mode." + id })), cfg.windowMode || "bottom");
       }
       action("js.companion.return_home", returnHome);
       action("js.companion.reset_size", resetSize);

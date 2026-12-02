@@ -192,7 +192,7 @@ test("settings panel includes all active companion keys and skips deprecated row
     "dashboard.companion_body_tier", "dashboard.companion_director",
     "dashboard.companion_level", "dashboard.companion_pack",
     "dashboard.companion_soul", "dashboard.companion_soul_dir",
-    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_stage_scene_view", "dashboard.companion_work_tier"
+    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_stage_scene_view", "dashboard.companion_window_mode", "dashboard.companion_work_tier"
   ]);
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
@@ -390,7 +390,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
       value: val,
       default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
+      enum: key === "dashboard.companion_window_mode" ? ["bottom", "scene-front", "menu-slot", "menu-full"] : key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -646,7 +646,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
       value: val,
       default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
+      enum: key === "dashboard.companion_window_mode" ? ["bottom", "scene-front", "menu-slot", "menu-full"] : key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -1904,7 +1904,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
       value: val,
       default: key === "dashboard.companion_level" ? "off" : "",
       type: spec?.control === "toggle" ? "boolean" : "string",
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
+      enum: key === "dashboard.companion_window_mode" ? ["bottom", "scene-front", "menu-slot", "menu-full"] : key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -2322,7 +2322,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
       value: val,
       default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
+      enum: key === "dashboard.companion_window_mode" ? ["bottom", "scene-front", "menu-slot", "menu-full"] : key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       // Simulate backend repo-scope snapshot where global-only companion keys arrive read-only!
       editable: false,
       disabled_reason: isCompanion ? "global_only" : "repo_read_only",
@@ -2467,6 +2467,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
   const values = {
     "dashboard.companion_level": level,
     "dashboard.companion_stage_scene": scene,
+    "dashboard.companion_window_mode": "bottom",
     "dashboard.companion_stage_scene_view": "arch-portal",
     "dashboard.companion_stage_scene_tod": "auto",
     "dashboard.companion_stage_scene_quality": "balanced",
@@ -2488,7 +2489,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
       value: val,
       default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "number" ? "integer" : "string",
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
+      enum: key === "dashboard.companion_window_mode" ? ["bottom", "scene-front", "menu-slot", "menu-full"] : key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -2673,6 +2674,10 @@ test("companion soul page dims only at the off level", async () => {
 test("3D scene controls couple to Colosseum and Moraine and expose translated choices", async () => {
   for (const scene of ["off", "ocean", "midwater", "meadow", "city", "cloud", "forest", "earth", "colosseum", "moraine"]) {
     const h = await mountCompanionLevel("avatar", "companion", scene);
+    const modeRow = h.content.querySelector('[data-config-key="dashboard.companion_window_mode"]');
+    assert.ok(modeRow);
+    assert.equal(modeRow.dataset.dim, scene === "off" ? "1" : undefined);
+    assert.ok(modeRow.classList.contains("cs-coupled"));
     for (const suffix of ["tod", "quality"]) {
       const row = h.content.querySelector(`[data-config-key="dashboard.companion_stage_scene_${suffix}"]`);
       assert.ok(row, suffix);
@@ -2681,7 +2686,7 @@ test("3D scene controls couple to Colosseum and Moraine and expose translated ch
       assert.equal(row.getAttribute("aria-disabled"), enabled ? null : "true");
     }
     const mod = h.win.WsSettingsCompanion;
-    for (const [labels, values] of [[mod.stageSceneLabels, ["colosseum", "moraine"]], [mod.stageSceneTodLabels, ["auto", "day", "golden", "blue"]], [mod.stageSceneQualityLabels, ["low", "balanced", "high"]]]) {
+    for (const [labels, values] of [[mod.windowModeLabels, ["bottom", "scene-front", "menu-slot", "menu-full"]], [mod.stageSceneLabels, ["colosseum", "moraine"]], [mod.stageSceneTodLabels, ["auto", "day", "golden", "blue"]], [mod.stageSceneQualityLabels, ["low", "balanced", "high"]]]) {
       for (const value of values) for (const locale of ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) assert.ok(readLocale(locale)[labels[value]], locale + value);
     }
   }
@@ -2692,7 +2697,7 @@ test("scene view settings follow scene saves and parent live config without rewr
   const row = () => h.content.querySelector('[data-config-key="dashboard.companion_stage_scene_view"]');
   const rows = h.group("body").querySelectorAll("[data-config-key]");
   const keys = Array.from(rows).map(r => r.dataset.configKey);
-  assert.equal(keys[keys.indexOf("dashboard.companion_stage_scene") + 1], "dashboard.companion_stage_scene_view");
+  assert.equal(keys[keys.indexOf("dashboard.companion_stage_scene") + 1], "dashboard.companion_window_mode");
   assert.equal(row().querySelector("select").children.length, 5);
   for (const scene of ["moraine", "off", "ocean", "colosseum"]) {
     h.values["dashboard.companion_stage_scene"] = scene;
@@ -2734,4 +2739,16 @@ test("live companion config sync preserves unsaved settings drafts and non-compa
   nonComp.doc.dispatchEvent({type: "ws-companion-config"});
   await settle(nonComp);
   assert.equal(nonComp.content.children[0], before, "non-companion section is not re-rendered by ws-companion-config");
+});
+
+test("window mode settings expose translated choices and follow live config", async () => {
+  const h = await mountCompanionLevel("avatar", "companion", "ocean");
+  const row = () => h.content.querySelector('[data-config-key="dashboard.companion_window_mode"]');
+  assert.equal(row().querySelector("select").children.length, 4);
+  h.values["dashboard.companion_window_mode"] = "menu-full";
+  h.doc.dispatchEvent({type: "ws-companion-config"}); await settle(h);
+  assert.equal(row().querySelector("select").children.find(option => option.selected).value, "menu-full");
+  h.values["dashboard.companion_stage_scene"] = "off";
+  h.doc.dispatchEvent({type: "ws-companion-config"}); await settle(h);
+  assert.equal(row().dataset.dim, "1");
 });
