@@ -107,7 +107,7 @@ function applicationSubmenu(Menu, name) {
 }
 
 function attachTitleStrip({
-  window, WebContentsView, ipcMain, Menu, platform = process.platform, nativeTheme,
+  window, WebContentsView, ipcMain, Menu, platform = process.platform,
   isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
 } = {}) {
   if (platform !== 'win32') return null;
@@ -116,7 +116,6 @@ function attachTitleStrip({
   // Suppress the native menu row without enabling Electron's Alt auto-hide path.
   try { window.setMenuBarVisibility(false); } catch {}
   const pageUrl = pathToFileURL(page).href;
-  const dark = () => { try { return !!(nativeTheme && nativeTheme.shouldUseDarkColors); } catch { return false; } };
   let unified = false;
   let attached = false;
   let reported = false;
@@ -143,7 +142,7 @@ function attachTitleStrip({
     try { const contents = dashboardContents(); if (contents && !contents.isDestroyed()) contents.focus(); } catch {}
   };
   const paint = (theme) => {
-    try { view.setBackgroundColor(BACKGROUND[theme || (dark() ? 'dark' : 'light')]); } catch {}
+    try { view.setBackgroundColor(BACKGROUND[theme === 'light' ? 'light' : 'dark']); } catch {}
   };
   paint(null);
 
@@ -182,7 +181,7 @@ function attachTitleStrip({
     const value = titlebarState();
     let zoom = 1;
     try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
-    const tone = theme || (dark() ? 'dark' : 'light');
+    const tone = theme === 'light' ? 'light' : 'dark';
     try { window.setTitleBarOverlay({
       height: unified ? Math.round(36 * zoom) : STRIP_HEIGHT,
       color: unified ? (tone === 'dark' ? '#111216' : '#e7e7e2') : BACKGROUND[tone],
@@ -201,14 +200,33 @@ function attachTitleStrip({
     listeners.push([emitter, name, fn]);
   };
   try { strip.setWindowOpenHandler(() => ({ action: 'deny' })); } catch {}
-  try { strip.setVisualZoomLevelLimits(1, 1); } catch {}
+  // Electron's setVisualZoomLevelLimits resolves against RenderFrameMain and
+  // rejects asynchronously if the frame is swapped or disposed first; suppress
+  // only expected transient disposal/destroyed errors and re-apply on load.
+  const isTransientZoomError = (error) => {
+    try { if (strip.isDestroyed()) return true; } catch { return true; }
+    const message = String(error && error.message ? error.message : error || '');
+    return /render frame was disposed|frame.*disposed|object has been destroyed|was destroyed/i.test(message);
+  };
+  const reportZoomError = (error) => {
+    if (isTransientZoomError(error)) return;
+    say(`Could not lock the title strip zoom: ${error && error.message ? error.message : error}`);
+  };
+  const applyZoomLimits = () => {
+    try { if (strip.isDestroyed()) return; } catch { return; }
+    try { Promise.resolve(strip.setVisualZoomLevelLimits(1, 1)).catch(reportZoomError); } catch (error) { reportZoomError(error); }
+  };
+  applyZoomLimits();
   listen(strip, 'will-navigate', (event, url) => {
     const target = typeof url === 'string' ? url : event && event.url;
     if (target !== pageUrl) event.preventDefault();
   });
   listen(strip, 'will-redirect', (event) => event.preventDefault());
   listen(strip, 'zoom-changed', () => { try { strip.setZoomLevel(0); } catch {} });
-  listen(strip, 'did-finish-load', () => send(STRIP_CHANNELS.STATE, state.json()));
+  listen(strip, 'did-finish-load', () => {
+    applyZoomLimits();
+    send(STRIP_CHANNELS.STATE, state.json());
+  });
 
   // Keys: a lone Alt tap, F10 and Alt+letter open a menu, from either view.
   const tap = new AltTap();
@@ -293,7 +311,6 @@ function attachTitleStrip({
     if (!reported) { unified = false; reported = true; layout(); }
     syncTitlebar();
   });
-  listen(nativeTheme, 'updated', () => syncTitlebar());
 
   // Commands, from the strip's own webContents only.
   const fromStrip = (event) => {
@@ -372,7 +389,8 @@ function attachTitleStrip({
 
   layout();
   syncTitlebar();
-  try { strip.loadFile(page); } catch (error) { say(`Could not load the title strip: ${error && error.message ? error.message : error}`); }
+  const reportLoadError = (error) => say(`Could not load the title strip: ${error && error.message ? error.message : error}`);
+  try { Promise.resolve(strip.loadFile(page)).catch(reportLoadError); } catch (error) { reportLoadError(error); }
 
   let disposed = false;
   return {

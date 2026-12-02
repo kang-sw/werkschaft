@@ -10,8 +10,7 @@
    starred rows, and collapses workspaces (.col). A store page (tk-paged)
    mounts inside .dbody and takes the hidden grid's column, one window tall. */
 :root { --scrim: rgb(0 0 0 / .28); --star: #c98a00; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; } }
-:root[data-theme="dark"] { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
+:root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
 .dbody { display: contents; }
 .rail { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .rail > .r-rail { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }

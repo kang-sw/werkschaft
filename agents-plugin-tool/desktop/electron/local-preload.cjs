@@ -64,11 +64,9 @@ function installTitlebar() {
       anchor();
       window.addEventListener('resize', anchor);
       const root = document.documentElement;
-      const media = window.matchMedia('(prefers-color-scheme: dark)');
       const theme = () => ipcRenderer.send(CHANNELS.TITLEBAR_THEME,
-        root.getAttribute('data-theme') || (media.matches ? 'dark' : 'light'));
+        root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
       new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-      media.addEventListener('change', theme);
       theme();
     }, () => {});
   };

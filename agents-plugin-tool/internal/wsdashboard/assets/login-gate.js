@@ -1,10 +1,7 @@
 (function () {
   "use strict";
-  var cfg = window.wsLogin, root = document.documentElement, osTheme = window.matchMedia("(prefers-color-scheme: dark)");
-  if (!root.hasAttribute("data-theme")) {
-    function theme() { root.setAttribute("data-theme", osTheme.matches ? "dark" : "light"); }
-    theme(); osTheme.addEventListener("change", theme);
-  }
+  var cfg = window.wsLogin, root = document.documentElement;
+  if (root.getAttribute("data-theme") !== "light") root.setAttribute("data-theme", "dark");
   var input = document.getElementById("lg-input"), go = document.getElementById("lg-go"), clip = document.getElementById("lg-clip"), hint = document.getElementById("lg-hint");
   var native = document.getElementById("lg-native"), copy = document.getElementById("lg-copy"), again = document.getElementById("lg-again"), divider = document.getElementById("lg-or");
   var busy = false, copyBusy = false, raw = "", shown = "";

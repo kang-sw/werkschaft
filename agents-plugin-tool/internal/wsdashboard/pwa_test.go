@@ -90,30 +90,33 @@ func TestPWAManifestAndIconsAreServed(t *testing.T) {
 }
 
 // Every dashboard page links the manifest (with credentials, for a LAN
-// viewer's cookie) and sets theme-color: each scheme its own colour under
-// auto, both the pinned theme's colour when the cookie pins one.
+// viewer's cookie) and sets one concrete theme-color: light for a light
+// cookie, dark for anything else (missing, auto, system, invalid).
 func TestPagesLinkTheAppManifest(t *testing.T) {
 	f := startPageFixture(t)
 	link := `<link rel="manifest" href="/pwa/manifest.webmanifest" crossorigin="use-credentials">`
-	meta := func(scheme, color string) string {
-		return `<meta name="theme-color" media="(prefers-color-scheme: ` + scheme + `)" content="` + color + `"`
-	}
+	meta := func(color string) string { return `<meta name="theme-color" content="` + color + `">` }
 	for _, page := range []struct{ name, path string }{
 		{"session list", "/"},
 		{"board-first session", "/s/boardsession"},
 		{"adapter session", "/s/livesession"},
 		{"finding page", "/s/notyetthere"},
 	} {
-		for _, c := range []struct{ cookie, light, dark string }{
-			{"", themeColorLight, themeColorDark},
-			{"light", themeColorLight, themeColorLight},
-			{"dark", themeColorDark, themeColorDark},
+		for _, c := range []struct{ cookie, color string }{
+			{"", themeColorDark},
+			{"auto", themeColorDark},
+			{"system", themeColorDark},
+			{"light", themeColorLight},
+			{"dark", themeColorDark},
 		} {
 			_, body := getTheme(t, f.base+page.path, c.cookie)
-			for _, want := range []string{link, meta("light", c.light), meta("dark", c.dark)} {
+			for _, want := range []string{link, meta(c.color)} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s (theme %q) lacks %s", page.name, c.cookie, want)
 				}
+			}
+			if strings.Contains(body, `name="theme-color" media=`) {
+				t.Errorf("%s (theme %q): theme-color still follows the OS", page.name, c.cookie)
 			}
 		}
 	}

@@ -40,6 +40,7 @@
     let rows = new Map();
     // Rail rows (by reply-id) whose session is no longer live.
     let inactiveRids = new Set();
+    let seen = false;
 
     function read(fragment, activeRid, baseline) {
       const nodes = fragment.querySelectorAll(railRowSelector), next = new Map();
@@ -86,6 +87,7 @@
         }
       }
       rows = next;
+      seen = true;
       return winner;
     }
 
@@ -111,7 +113,18 @@
     // inactive reports whether the rail marks session id ended, stopped or
     // archived.
     function inactive(id) { return !!id && inactiveRids.has(id); }
-    return { read, posture, pending, inactive };
+    // counts is the rail's authoritative open-ask and approval tally for the
+    // state-machine context; null until the first read.
+    function counts() {
+      if (!seen) return null;
+      let openAsks = 0, pendingApprovals = 0;
+      for (const row of rows.values()) {
+        openAsks += row.asks ? row.asks.size : 0;
+        if (row.approval) pendingApprovals++;
+      }
+      return { openAsks, pendingApprovals };
+    }
+    return { read, posture, pending, inactive, counts };
   }
 
   function signalPairs() {

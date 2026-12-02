@@ -98,6 +98,9 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	if refusal := s.hostedSessionKeyRule(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.rigStudioKeyRefusal(params.Name, params.Arguments); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	var sublead *subleadBoard
 	var caller sessionEntry
 	var callerFound bool
@@ -127,7 +130,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	if refusal := s.permissionRefusal(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
-	if isFSWriteTool(params.Name) && !s.fileWriteTools() {
+	if isFSWriteTool(params.Name) && !s.fileWriteToolsForArgs(params.Arguments) {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session has no daemon file write authority", params.Name))
 	}
 	if isWebFetchTool(params.Name) && !s.webFetchTools() {
@@ -343,12 +346,14 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list":
-		if !s.fsReadTools() {
+		if !s.fsReadToolsForArgs(params.Arguments) {
 			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
 		}
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+	case studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool:
+		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":
 		return s.callWebFetch(ctx, req.ID, params.Arguments)
 	case "config.list":

@@ -31,6 +31,7 @@ func werkPermissionPolicy() PermissionPolicy {
 			werkModeFullAccess:     PermissionFull,
 		},
 		LegacyDefault: PermissionWorkdirWrite,
+		RigStudioMode: werkModeWorkspaceWrite,
 	}
 }
 

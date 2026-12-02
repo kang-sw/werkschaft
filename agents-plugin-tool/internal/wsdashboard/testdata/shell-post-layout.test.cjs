@@ -8,7 +8,7 @@ const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/
 const c = vm.createContext({console});
 vm.runInContext(`
 var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], listeners = {}, attrs = {};
-var menus = [], dialogs = [], overlays = [], shHidden = false, shTrackerRev = null;
+var menus = [], dialogs = [], overlays = [], overlaySelectors = [], shHidden = false, shTrackerRev = null;
 var header = {innerHTML: "head", offsetHeight: 40};
 Object.defineProperty(header, "offsetHeight", {get: function () { reads.push("height"); return 40; }});
 var root = {
@@ -32,6 +32,7 @@ function $() { return null; }
 function q(sel) {
   if (sel === "dialog[open]") return dialogs;
   if (sel === ".rpop:not([hidden]), .lmenu, #tkdrawer[open]") return menus;
+  overlaySelectors.push(sel);
   return overlays;
 }
 function shPost(kind, m) { posts.push([kind, m]); }
@@ -72,6 +73,12 @@ assert.deepEqual(Array.from(c.reads), ['style'], 'only an open modal needs its b
 assert.equal(run('posts[posts.length - 1][1].dim'), .5);
 run('dialogs = []; reads = []; listeners.resize(); flush();');
 assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height'], 'resize refreshes mirrored header geometry');
+run(`overlaySelectors = []; overlays = [{getClientRects: function () { reads.push("wsv-fullscreen"); return [{}]; }}]; reads = [];`);
+bodyAttrObserver.fn([]); run('flush();');
+assert.ok(c.overlaySelectors.some(s => s.includes('.wsv-fullscreen')), 'dim() overlay selector includes .wsv-fullscreen');
+assert.equal(run('posts[posts.length - 1][1].dim'), .5);
+run('overlays = []; reads = [];'); bodyAttrObserver.fn([]); run('flush();');
+assert.equal(run('posts[posts.length - 1][1].dim'), 0);
 const headerObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.header));
 run('reads = []; header.innerHTML = "new header";'); headerObserver.fn([]); run('flush();');
 assert.equal(run('posts.filter(function (p) { return p[0] === "head"; }).slice(-1)[0][1].html'), 'new header');

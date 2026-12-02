@@ -363,7 +363,7 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 	if existingID != "" && existingKey != "" && r.agents.IsConversationOpen(existingID) {
 		rec, known := r.agents.CompanionRecord(existingID)
 		obsolete := ok && known && wsdashboard.CompanionBrainPromptObsolete(rec.CompanionSystemPrompt)
-		misplaced := ok && known && companionRootStale(rec.Root, r.workspaceRoot())
+		misplaced := ok && known && r.rootMisplaced(rec.Root)
 		reuse := !ok || !known || companionSpecMatches(rec, spec)
 		if obsolete {
 			fmt.Fprintf(r.logw, "companion runtime: companion-work brain %s carries an obsolete system prompt; handing off\n", existingID)

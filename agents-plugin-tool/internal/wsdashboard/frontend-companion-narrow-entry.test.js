@@ -75,7 +75,7 @@ function loadCompanion({ document, window: winExtra = {}, ...globals }) {
     ...globals, window: win
   });
   context.globalThis = context;
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "messenger-host", "stage-signals", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
     vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };

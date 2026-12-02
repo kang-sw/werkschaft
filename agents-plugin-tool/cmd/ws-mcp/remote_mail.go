@@ -1,0 +1,277 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsremote"
+)
+
+// remoteMailbox is constructed before either producer. Its immutable facade
+// keeps connections and LeadMailbox fail-closed until the under-lock open.
+// Only startup/recovery reads files; eligibility and attribution read memory.
+type remoteMailbox struct {
+	store  atomic.Pointer[wsremote.Store]
+	daemon atomic.Pointer[wsdashboard.Daemon]
+	runner *wsagent.Runner
+	log    io.Writer
+	ready  atomic.Bool
+	mu     sync.Mutex
+	// tails correlates exact daemon-authored mail, including body and timestamp.
+	// It is seeded from sidecar recovery and before an unlocked enqueue can wake.
+	tails map[string]map[string]string
+}
+
+func newRemoteMailbox(log io.Writer) *remoteMailbox {
+	return &remoteMailbox{log: log, tails: map[string]map[string]string{}}
+}
+
+func (m *remoteMailbox) open(dir string, d *wsdashboard.Daemon, runner *wsagent.Runner) error {
+	m.runner = runner
+	m.daemon.Store(d)
+	paths := wsmailbox.Paths{}
+	if _, err := wsmailbox.OpenPersistent(paths); err != nil {
+		return err
+	}
+	store, err := wsremote.Open(dir, wsremote.Options{
+		Classify: m.classify,
+		Enqueue: func(ctx context.Context, del wsremote.Delivery) (bool, error) {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			m.remember(del)
+			return paths.Store().AdmitRemote(del.Key, del.SessionReplyID, del.Envelope)
+		},
+		Finalize: func(ctx context.Context, del wsremote.Delivery) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return paths.Store().FinalizeRemote(del.Key)
+		},
+		Logf: func(format string, args ...any) { fmt.Fprintf(m.log, format+"\n", args...) },
+	})
+	if err != nil {
+		return err
+	}
+	for _, del := range store.Deliveries() {
+		m.remember(del)
+	}
+	m.store.Store(store)
+	return nil
+}
+
+func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
+	if !m.ready.Load() {
+		return wsremote.Ineligible
+	}
+	d := m.daemon.Load()
+	if d == nil || d.Index() == nil || !d.Index().Loaded() {
+		return wsremote.Ineligible
+	}
+	// Explicit indexed closure/stopped state wins even over a retained runner.
+	session, indexed := d.Index().Session(id)
+	return classifyRemoteSession(session, indexed, func() (wsremote.SessionClass, bool) { return m.runner.RemoteSessionClass(id) })
+}
+
+func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func() (wsremote.SessionClass, bool)) wsremote.SessionClass {
+	if indexed {
+		if session.Hidden {
+			return wsremote.Ineligible
+		}
+		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionStopped {
+			return wsremote.Stopped
+		}
+	}
+	if class, owned := owner(); owned {
+		return class
+	}
+	if !indexed {
+		return wsremote.Ineligible
+	}
+	if !session.Live || session.Lifecycle == wsdashboard.SessionPendingDeletion {
+		return wsremote.Stopped
+	}
+	if session.Hosted {
+		return wsremote.Ineligible
+	}
+	return wsremote.ManualPoll
+}
+
+// reconcile runs after the daemon's startup registry load is complete. Prepared
+// intents remain in the sidecar if eligibility is temporarily unavailable.
+func (m *remoteMailbox) reconcile(ctx context.Context) error {
+	m.ready.Store(true)
+	s, err := m.available()
+	if err != nil {
+		return err
+	}
+	return s.Reconcile(ctx)
+}
+func (m *remoteMailbox) close() error {
+	m.ready.Store(false)
+	if s := m.store.Load(); s != nil {
+		return s.Close()
+	}
+	return nil
+}
+func (m *remoteMailbox) available() (*wsremote.Store, error) {
+	if m != nil {
+		if s := m.store.Load(); s != nil {
+			return s, nil
+		}
+	}
+	return nil, &wsremote.Error{Code: wsremote.PeerUnavailable, Detail: "remote mailbox is unavailable"}
+}
+func (m *remoteMailbox) ValidatePeer(id, handle string) (wsremote.PeerRecord, error) {
+	s, e := m.available()
+	if e != nil {
+		return wsremote.PeerRecord{}, e
+	}
+	return s.ValidatePeer(id, handle)
+}
+func (m *remoteMailbox) SendReply(id, handle, content string) error {
+	s, e := m.available()
+	if e != nil {
+		return e
+	}
+	return s.SendReply(id, handle, content)
+}
+func (m *remoteMailbox) SystemNotice(id, handle, content string) error {
+	s, e := m.available()
+	if e != nil {
+		return e
+	}
+	return s.SystemNotice(id, handle, content)
+}
+func (m *remoteMailbox) Claimed(id string, mail []wsmailbox.Envelope) error {
+	s, e := m.available()
+	if e != nil {
+		return e
+	}
+	return s.Claimed(id, mail)
+}
+
+func (m *remoteMailbox) remember(del wsremote.Delivery) {
+	rel := "remote-owner"
+	if strings.HasPrefix(del.Envelope.Content, "[ws note: group room ") {
+		rel = "remote-room"
+	}
+	tail := fmt.Sprintf("mail from %s (%s):\n[relation: %s]\n%s", del.Handle, del.Envelope.SentAt, rel, del.Envelope.Content)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tails[del.SessionReplyID] == nil {
+		m.tails[del.SessionReplyID] = map[string]string{}
+	}
+	m.tails[del.SessionReplyID][tail] = del.Handle
+}
+func (m *remoteMailbox) handles(id string, texts []string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var handles []string
+	for _, text := range texts {
+		// Drop only the daemon's outer batch paragraph. Never search arbitrary
+		// content for a handle or an embedded forged mail envelope.
+		if strings.HasPrefix(text, "[ws mailbox] ") {
+			_, text, _ = strings.Cut(text, "\n\n")
+		}
+		if h := m.tails[id][text]; h != "" {
+			handles = append(handles, h)
+		}
+	}
+	return handles
+}
+func (m *remoteMailbox) SubmittedMail(id string, texts []string) error {
+	handles := m.handles(id, texts)
+	if len(handles) == 0 {
+		return nil
+	}
+	s, e := m.available()
+	if e != nil {
+		return e
+	}
+	return s.SubmittedHandles(id, handles)
+}
+func (m *remoteMailbox) StageMail(id, input string, texts []string) error {
+	handles := m.handles(id, texts)
+	if len(handles) == 0 {
+		return nil
+	}
+	s, e := m.available()
+	if e != nil {
+		return e
+	}
+	return s.StageInput(id, input, handles)
+}
+func (m *remoteMailbox) SubmittedInput(id, input string) error {
+	s, e := m.available()
+	if e != nil {
+		return nil
+	}
+	return s.SubmittedInput(id, input)
+}
+func (m *remoteMailbox) DiscardInput(id, input string) error {
+	s, e := m.available()
+	if e != nil {
+		return nil
+	}
+	return s.DiscardInput(id, input)
+}
+func (m *remoteMailbox) EndTurn(id string) error {
+	s, e := m.available()
+	if e != nil {
+		return nil
+	}
+	if e = s.EndTurn(id); e != nil {
+		return e
+	}
+	return s.FinishInputs(id)
+}
+
+func remoteHandle(from string) (string, bool) {
+	return wsmailbox.RemoteHandle(from)
+}
+func (m *remoteMailbox) notice(from, id, content string) bool {
+	handle, remote := remoteHandle(from)
+	if !remote {
+		return false
+	}
+	if err := m.SystemNotice(id, handle, content); err != nil {
+		fmt.Fprintf(m.log, "agent %s: remote refusal to %s: %v\n", id, handle, err)
+	}
+	return true
+}
+func (m *remoteMailbox) wakeRefused() func(string, string, string) {
+	local := mcp.AgentWakeRefused(m.log)
+	return func(from, id, reason string) {
+		content := mcp.AgentWakeRefusedText(id, reason)
+		if !m.notice(from, id, content) {
+			local(from, id, reason)
+		}
+	}
+}
+func (m *remoteMailbox) undeliverable() func(string, string, string) {
+	local := mcp.AgentWakeUndeliverable(m.log)
+	return func(from, id, reason string) {
+		content := mcp.AgentWakeUndeliverableText(id, reason)
+		if !m.notice(from, id, content) {
+			local(from, id, reason)
+		}
+	}
+}
+func (m *remoteMailbox) checkoutReleased() func(string, string, string, string) {
+	local := mcp.AgentCheckoutReleased(m.log)
+	return func(from, id, checkout, reason string) {
+		content := mcp.AgentCheckoutReleasedText(id, checkout, reason)
+		if !m.notice(from, id, content) {
+			local(from, id, checkout, reason)
+		}
+	}
+}

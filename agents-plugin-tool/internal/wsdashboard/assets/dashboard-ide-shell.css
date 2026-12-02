@@ -16,12 +16,10 @@
   --well-right: 6px;
   --well-radius: 12px;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --d-shell-bg: #111216;
-    --d-stage-bg: #16181d;
-    --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
-  }
+:root:not([data-theme="light"]) {
+  --d-shell-bg: #111216;
+  --d-stage-bg: #16181d;
+  --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
 }
 :root[data-theme="dark"] {
   --d-shell-bg: #111216;

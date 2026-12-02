@@ -105,7 +105,7 @@ function pick(kind, id, modifiers) {
     preventDefault: function () { this.defaultPrevented = true; } }, modifiers || {});
   click(e); return e.defaultPrevented;
 }
-`+handler+`
+`+dashboardFuncs(t, "railHome")+handler+`
 [true, false].forEach(function (mode) {
   shell = mode;
   calls = [];

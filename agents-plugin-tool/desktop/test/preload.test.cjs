@@ -150,8 +150,15 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
   for (const name of ['ws-daemon-native-capture-ready', 'ws-daemon-native-drag-ready', 'ws-daemon-native-browser-ready']) {
     assert.ok(h.document.dispatched.includes(name), name);
   }
-  // The theme bridge reports the resolved theme once.
-  assert.deepEqual(h.sent.filter(([c]) => c === DASHBOARD.THEME), [[DASHBOARD.THEME, 'light']]);
+  // The theme bridge reports the resolved theme once: unpinned is dark, even
+  // though the fake OS prefers light.
+  assert.deepEqual(h.sent.filter(([c]) => c === DASHBOARD.THEME), [[DASHBOARD.THEME, 'dark']]);
+});
+
+test('the theme bridge reports light only for a light root; auto, system, empty and invalid are dark', () => {
+  const themes = (value) => load({ html: element({ 'data-theme': value }) }).sent.filter(([c]) => c === DASHBOARD.THEME).map(([, t]) => t);
+  assert.deepEqual(themes('light'), ['light']);
+  for (const v of ['dark', '', 'auto', 'system', 'bogus']) assert.deepEqual(themes(v), ['dark'], JSON.stringify(v));
 });
 
 test('an unconfigured updater (update null) exposes no update API', () => {

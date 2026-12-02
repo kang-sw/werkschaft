@@ -1,0 +1,2430 @@
+{
+  "version": 1,
+  "initial_time": "2030-01-01T00:00:00Z",
+  "variables": {"expires":"2030-01-01T00:05:00Z"},
+  "cases": [
+    {
+      "name": "pairing single-use, polling, recovery, reject and expiry",
+      "steps": [
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/health",
+          "status": 200,
+          "expect": {"status":"ok","protocol":"ws-remote-relay/v1"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 401,
+          "body": {},
+          "expect": {"error":"unauthorized"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"code":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostbbbb/pair/redeem",
+          "status": 404,
+          "body": {"pairing_code":"${code}","client_blob":"blob"},
+          "expect": {"error":"not_found"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${code}","client_blob":"blob"},
+          "expect": {"status":"pending"},
+          "capture": {"ticket":"redeem_ticket"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"pair_redeemed","pairing_code":"${code}","client_blob":"blob"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 409,
+          "body": {"pairing_code":"${code}","client_blob":"blob"},
+          "expect": {"error":"already_redeemed"}
+        },
+        {"op":"http","method":"GET","path":"/v1/hosts/hostaaaa/pair/status?code=${code}","status":401,"token":"wrong"},
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+          "status": 200,
+          "token": "${ticket}",
+          "expect": {"status":"pending"}
+        },
+        {"op":"reopen"},
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/pending",
+          "status": 200,
+          "token": "host-secret",
+          "expect": {
+            "pending": [
+              {"pairing_code":"${code}","status":"pending","client_blob":"blob"}
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${code}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"sealed"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 409,
+          "token": "host-secret",
+          "body": {"pairing_code":"${code}"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+          "status": 200,
+          "token": "${ticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"sealed"}
+        },
+        {"op":"http","method":"GET","path":"/v1/hosts/hostaaaa/pair/status?code=${code}","status":404,"token":"${ticket}"},
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 404,
+          "body": {"pairing_code":"${code}","client_blob":"blob"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/slots",
+          "status": 200,
+          "token": "host-secret",
+          "expect": {
+            "slots": [
+              {"slot_id":"phone"}
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "capture": {"reject_code":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${reject_code}","client_blob":"blob"},
+          "capture": {"reject_ticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/reject",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${reject_code}"},
+          "expect": {"status":"rejected"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${reject_code}",
+          "status": 200,
+          "token": "${reject_ticket}",
+          "expect": {"status":"rejected"}
+        },
+        {"op":"http","method":"GET","path":"/v1/hosts/hostaaaa/pair/status?code=${reject_code}","status":404,"token":"${reject_ticket}"},
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "capture": {"expiry_code":"pairing_code"}
+        },
+        {"op":"advance","seconds":300},
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 410,
+          "body": {"pairing_code":"${expiry_code}","client_blob":"blob"},
+          "expect": {"error":"expired"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 410,
+          "token": "host-secret",
+          "body": {"pairing_code":"${expiry_code}"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/pending",
+          "status": 200,
+          "token": "host-secret",
+          "expect": {
+            "pending": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "both auth carriers and tenant partition including same slot and envelope ids",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostbbbb/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"bcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostbbbb/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${bcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"bticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostbbbb/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${bcode}","slot_id":"phone","slot_token_hash":"6c67163bbed989f232b31acc4f04df54b31285bfc01bd022c735b71e041a4754","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostbbbb/pair/status?code=${bcode}",
+          "status": 200,
+          "token": "${bticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/device?slot=phone&token=device-token","token":"","carrier":"none","status":401},
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"bearer","status":401},
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"","carrier":"none","status":401},
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/host","token":"wrong","carrier":"bearer","status":401},
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/host","token":"wrong","carrier":"protocol","status":401},
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"other-token","carrier":"protocol","status":401},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"hb","path":"/v1/hosts/hostbbbb/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "hb",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {"op":"connect","name":"db","path":"/v1/hosts/hostbbbb/ws/device?slot=phone","token":"other-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "db",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "hb",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","slot_id":"phone","created_at":"2030-01-01T00:00:00Z"}
+        },
+        {
+          "op": "send",
+          "name": "db",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "db",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "hb",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","slot_id":"phone","created_at":"2030-01-01T00:00:00Z"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1,"slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","created_at":"2030-01-01T00:00:00Z"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "hb",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "hb",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1,"slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "db",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","created_at":"2030-01-01T00:00:00Z"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1},
+          "absent": ["slot_id"]
+        },
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {"op":"send","name":"hb","text":"ping"},
+        {"op":"receive","name":"hb","text":"pong"},
+        {"op":"send","name":"d","text":"ping"},
+        {"op":"receive","name":"d","text":"pong"},
+        {"op":"send","name":"db","text":"ping"},
+        {"op":"receive","name":"db","text":"pong"},
+        {"op":"reopen"},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host?after_seq=0","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","slot_id":"phone","created_at":"2030-01-01T00:00:00Z"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":1}
+        },
+        {"op":"connect","name":"hb","path":"/v1/hosts/hostbbbb/ws/host?after_seq=0","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "hb",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","slot_id":"phone","created_at":"2030-01-01T00:00:00Z"}
+        },
+        {
+          "op": "receive",
+          "name": "hb",
+          "expect": {"type":"flush_complete","head_seq":1}
+        }
+      ]
+    },
+    {
+      "name": "offline queues, durable reopen, ACK dedupe window and no sequence rewind",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"one","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"one","seq":1,"slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"two","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"two","seq":2,"slot_id":"phone"}
+        },
+        {"op":"reopen"},
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=1","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"two","seq":2,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":2}
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"ack","up_to_seq":999}
+        },
+        {"op":"send","name":"d","text":"ping"},
+        {"op":"receive","name":"d","text":"pong"},
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"in","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"in","seq":1},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"in2","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"in2","seq":2},
+          "absent": ["slot_id"]
+        },
+        {"op":"reopen"},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host?after_seq=1","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"in2","seq":2,"ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":2}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"ack","up_to_seq":999}
+        },
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"one","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"one","seq":3,"slot_id":"phone"}
+        },
+        {"op":"reopen"},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host?after_seq=2","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":2}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=2","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"one","seq":3,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":3}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"in","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"in","seq":3},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"in","seq":3,"ciphertext":"YQ","slot_id":"phone"}
+        }
+      ]
+    },
+    {
+      "name": "host global cap and per-slot device cap, TTL all-evicted gap",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"tcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${tcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"tticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${tcode}","slot_id":"tablet","slot_token_hash":"6fe728b3f33f84b6bb0f253a8967fdd1253b1d330f954a6a7672f3ec8fa9cc9e","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${tcode}",
+          "status": 200,
+          "token": "${tticket}",
+          "expect": {"status":"approved","slot_id":"tablet","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"t","path":"/v1/hosts/hostaaaa/ws/device?slot=tablet","token":"tablet-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "repeat",
+          "start": 1,
+          "count": 501,
+          "steps": [
+            {
+              "op": "send",
+              "name": "d",
+              "frame": {"type":"send","envelope_id":"id-${i}","ciphertext":"YQ"}
+            },
+            {
+              "op": "receive",
+              "name": "d",
+              "expect": {"type":"accepted","envelope_id":"id-${i}","seq":"${i}"}
+            },
+            {"op":"advance","seconds":1},
+            {"op":"send","name":"d","text":"ping"},
+            {"op":"receive","name":"d","text":"pong"},
+            {"op":"send","name":"t","text":"ping"},
+            {"op":"receive","name":"t","text":"pong"}
+          ]
+        },
+        {
+          "op": "repeat",
+          "start": 502,
+          "count": 501,
+          "steps": [
+            {
+              "op": "send",
+              "name": "t",
+              "frame": {"type":"send","envelope_id":"id-${i}","ciphertext":"YQ"}
+            },
+            {
+              "op": "receive",
+              "name": "t",
+              "expect": {"type":"accepted","envelope_id":"id-${i}","seq":"${i}"}
+            },
+            {"op":"advance","seconds":1},
+            {"op":"send","name":"d","text":"ping"},
+            {"op":"receive","name":"d","text":"pong"},
+            {"op":"send","name":"t","text":"ping"},
+            {"op":"receive","name":"t","text":"pong"}
+          ]
+        },
+        {"op":"reopen"},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host?after_seq=1","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"gap_detected","earliest_seq":3}
+        },
+        {
+          "op": "repeat",
+          "start": 3,
+          "count": 499,
+          "steps": [
+            {
+              "op": "receive",
+              "name": "h",
+              "expect": {"type":"envelope","envelope_id":"id-${i}","seq":"${i}","ciphertext":"YQ","slot_id":"phone"}
+            }
+          ]
+        },
+        {
+          "op": "repeat",
+          "start": 502,
+          "count": 501,
+          "steps": [
+            {
+              "op": "receive",
+              "name": "h",
+              "expect": {"type":"envelope","envelope_id":"id-${i}","seq":"${i}","ciphertext":"YQ","slot_id":"tablet"}
+            }
+          ]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":1002}
+        },
+        {
+          "op": "repeat",
+          "start": 1,
+          "count": 1002,
+          "steps": [
+            {
+              "op": "send",
+              "name": "h",
+              "frame": {"type":"send","envelope_id":"out-${i}","ciphertext":"YQ","slot_id":"phone"}
+            },
+            {
+              "op": "receive",
+              "name": "h",
+              "expect": {"type":"accepted","envelope_id":"out-${i}","seq":"${i}","slot_id":"phone"}
+            },
+            {"op":"advance","seconds":1}
+          ]
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"tablet","ciphertext":"YQ","slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"tablet","seq":1,"slot_id":"tablet"}
+        },
+        {"op":"reopen"},
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=1","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"gap_detected","earliest_seq":3}
+        },
+        {
+          "op": "repeat",
+          "start": 3,
+          "count": 1000,
+          "steps": [
+            {
+              "op": "receive",
+              "name": "d",
+              "expect": {"type":"envelope","envelope_id":"out-${i}","seq":"${i}","ciphertext":"YQ"}
+            }
+          ]
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":1002}
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"ack","up_to_seq":1002}
+        },
+        {"op":"send","name":"d","text":"ping"},
+        {"op":"receive","name":"d","text":"pong"},
+        {"op":"reopen"},
+        {"op":"advance","seconds":604801},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host?after_seq=1","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"gap_detected","earliest_seq":1003}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":1002}
+        },
+        {"op":"connect","name":"t","path":"/v1/hosts/hostaaaa/ws/device?slot=tablet&after_seq=1","token":"tablet-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"flush_complete","head_seq":1}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"tablet"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"tablet","ciphertext":"YQ","slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"tablet","seq":2,"slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"envelope","envelope_id":"tablet","seq":2,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=1","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"gap_detected","earliest_seq":1003}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":1002}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        }
+      ]
+    },
+    {
+      "name": "revocation closes4001 purges both queues and preserves both watermarks",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"out","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"out","seq":1,"slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"out","seq":1,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"in","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"in","seq":1},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"in","seq":1,"ciphertext":"YQ","slot_id":"phone"}
+        },
+        {"op":"http","method":"DELETE","path":"/v1/hosts/hostaaaa/slots/phone","status":204,"token":"host-secret"},
+        {"op":"expect_close","name":"d","code":4001},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_offline","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"gone","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"unknown_slot","slot_id":"phone","envelope_id":"gone"}
+        },
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":401},
+        {"op":"reopen"},
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/slots",
+          "status": 200,
+          "token": "host-secret",
+          "expect": {
+            "slots": []
+          }
+        },
+        {"op":"connect","name":"bad","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":401},
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host?after_seq=0","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":1}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"newcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${newcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"newticket":"redeem_ticket"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"pair_redeemed","pairing_code":"${newcode}","client_blob":"encrypted-client"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${newcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${newcode}",
+          "status": 200,
+          "token": "${newticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=0","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":1}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"out","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"out","seq":2,"slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"out","seq":2,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"in","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"in","seq":2},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"in","seq":2,"ciphertext":"YQ","slot_id":"phone"}
+        }
+      ]
+    },
+    {
+      "name": "heartbeat presence, stale boundary and idle sweep",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {"op":"send","name":"d","text":"ping"},
+        {"op":"receive","name":"d","text":"pong"},
+        {"op":"advance","seconds":90},
+        {"op":"sweep","active_devices":1},
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {"op":"send","name":"d","text":"ping"},
+        {"op":"receive","name":"d","text":"pong"},
+        {"op":"advance","seconds":90},
+        {"op":"sweep","active_devices":1},
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {"op":"advance","seconds":1},
+        {"op":"sweep","active_devices":0},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_offline","slot_id":"phone"}
+        },
+        {"op":"expect_close","name":"d","code":1001},
+        {"op":"sweep","active_devices":0},
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {"op":"disconnect","name":"d"},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_offline","slot_id":"phone"}
+        },
+        {"op":"sweep","active_devices":0},
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"}
+      ]
+    },
+    {
+      "name": "payload limits, invalid ciphertext and nonfatal shared host errors",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {
+            "type": "send",
+            "envelope_id": "large",
+            "ciphertext": {"$bytes":65537},
+            "slot_id": "phone"
+          }
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"payload_too_large","envelope_id":"large","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"padding","ciphertext":"YQ==","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"invalid_ciphertext"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"noncanonical","ciphertext":"YR","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"invalid_ciphertext"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","slot_id":"phone","envelope_id":"newline","ciphertext":"Y\nQ"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"invalid_ciphertext"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {
+            "type": "send",
+            "envelope_id": "valid",
+            "ciphertext": {"$bytes":65536},
+            "slot_id": "phone"
+          }
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"valid","seq":1,"slot_id":"phone"}
+        },
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {
+          "op": "send",
+          "name": "h",
+          "text": {"$text":98305}
+        },
+        {"op":"expect_close","name":"h","code":1009}
+      ]
+    },
+    {
+      "name": "directional slot buckets refill and HTTP redeem429",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {
+          "op": "repeat",
+          "start": 1,
+          "count": 20,
+          "steps": [
+            {
+              "op": "send",
+              "name": "h",
+              "frame": {"type":"send","envelope_id":"o-${i}","ciphertext":"YQ","slot_id":"phone"}
+            },
+            {
+              "op": "receive",
+              "name": "h",
+              "expect": {"type":"accepted","envelope_id":"o-${i}","seq":"${i}","slot_id":"phone"}
+            },
+            {
+              "op": "receive",
+              "name": "d",
+              "expect": {"type":"envelope","envelope_id":"o-${i}","seq":"${i}","ciphertext":"YQ"}
+            }
+          ]
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"limited","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"rate_limited"}
+        },
+        {
+          "op": "repeat",
+          "start": 1,
+          "count": 20,
+          "steps": [
+            {
+              "op": "send",
+              "name": "d",
+              "frame": {"type":"send","envelope_id":"i-${i}","ciphertext":"YQ"}
+            },
+            {
+              "op": "receive",
+              "name": "d",
+              "expect": {"type":"accepted","envelope_id":"i-${i}","seq":"${i}"}
+            },
+            {
+              "op": "receive",
+              "name": "h",
+              "expect": {"type":"envelope","envelope_id":"i-${i}","seq":"${i}","ciphertext":"YQ","slot_id":"phone"}
+            }
+          ]
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"limited","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"error","code":"rate_limited"}
+        },
+        {"op":"advance","seconds":1},
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"limited","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"limited","seq":21,"slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"limited","seq":21,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"limited","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"limited","seq":21},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"limited","seq":21,"ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "repeat",
+          "start": 1,
+          "count": 9,
+          "steps": [
+            {
+              "op": "http",
+              "method": "POST",
+              "path": "/v1/hosts/hostaaaa/pair/redeem",
+              "status": 404,
+              "body": {"pairing_code":"missing","client_blob":"blob"}
+            }
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 429,
+          "body": {"pairing_code":"missing","client_blob":"blob"},
+          "expect": {"error":"rate_limited"}
+        },
+        {"op":"advance","seconds":6},
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 404,
+          "body": {"pairing_code":"missing","client_blob":"blob"}
+        }
+      ]
+    },
+    {
+      "name": "same-host slot dedupe and independent slot rate budgets",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"tcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${tcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"tticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${tcode}","slot_id":"tablet","slot_token_hash":"6fe728b3f33f84b6bb0f253a8967fdd1253b1d330f954a6a7672f3ec8fa9cc9e","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${tcode}",
+          "status": 200,
+          "token": "${tticket}",
+          "expect": {"status":"approved","slot_id":"tablet","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"phone"}
+        },
+        {"op":"connect","name":"t","path":"/v1/hosts/hostaaaa/ws/device?slot=tablet","token":"tablet-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"device_online","slot_id":"tablet"}
+        },
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "send",
+          "name": "t",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"accepted","envelope_id":"same","seq":2},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"envelope","envelope_id":"same","seq":2,"ciphertext":"YQ","slot_id":"tablet"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1,"slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ","slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1,"slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"envelope","envelope_id":"same","seq":1,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"Yg","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1,"slot_id":"phone"}
+        },
+        {"op":"send","name":"d","text":"ping"},
+        {"op":"receive","name":"d","text":"pong"},
+        {
+          "op": "send",
+          "name": "d",
+          "frame": {"type":"send","envelope_id":"same","ciphertext":"YQ"}
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"accepted","envelope_id":"same","seq":1},
+          "absent": ["slot_id"]
+        },
+        {"op":"send","name":"h","text":"ping"},
+        {"op":"receive","name":"h","text":"pong"},
+        {
+          "op": "repeat",
+          "start": 2,
+          "count": 18,
+          "steps": [
+            {
+              "op": "send",
+              "name": "h",
+              "frame": {"type":"send","envelope_id":"phone-${i}","ciphertext":"YQ","slot_id":"phone"}
+            },
+            {
+              "op": "receive",
+              "name": "h",
+              "expect": {"type":"accepted","envelope_id":"phone-${i}","seq":"${i}","slot_id":"phone"}
+            },
+            {
+              "op": "receive",
+              "name": "d",
+              "expect": {"type":"envelope","envelope_id":"phone-${i}","seq":"${i}","ciphertext":"YQ"}
+            }
+          ]
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"phone-limit","ciphertext":"YQ","slot_id":"phone"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"error","code":"rate_limited"}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","envelope_id":"tablet-free","ciphertext":"YQ","slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","envelope_id":"tablet-free","seq":2,"slot_id":"tablet"}
+        },
+        {
+          "op": "receive",
+          "name": "t",
+          "expect": {"type":"envelope","envelope_id":"tablet-free","seq":2,"ciphertext":"YQ"},
+          "absent": ["slot_id"]
+        }
+      ]
+    },
+    {
+      "name": "redeemed pairing expires for polling and approval",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "capture": {"code":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${code}","client_blob":"encrypted"},
+          "capture": {"ticket":"redeem_ticket"}
+        },
+        {"op":"advance","seconds":300},
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+          "status": 410,
+          "token": "${ticket}",
+          "expect": {"error":"expired"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 410,
+          "token": "host-secret",
+          "body": {"pairing_code":"${code}"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/pending",
+          "status": 200,
+          "token": "host-secret",
+          "expect": {
+            "pending": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty ciphertext remains an explicit envelope field",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/create",
+          "status": 201,
+          "token": "host-secret",
+          "body": {},
+          "expect": {"expires_at":"${expires}"},
+          "capture": {"pcode":"pairing_code"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/redeem",
+          "status": 202,
+          "body": {"pairing_code":"${pcode}","client_blob":"encrypted-client"},
+          "expect": {"status":"pending"},
+          "capture": {"pticket":"redeem_ticket"}
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/hosts/hostaaaa/pair/approve",
+          "status": 200,
+          "token": "host-secret",
+          "body": {"pairing_code":"${pcode}","slot_id":"phone","slot_token_hash":"73fff793651a92729a8553521d5f1c55c9cb417046f1dc0f82b22fc4930b82b3","host_reply_blob":"encrypted-reply"},
+          "expect": {"status":"approved"}
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/hosts/hostaaaa/pair/status?code=${pcode}",
+          "status": 200,
+          "token": "${pticket}",
+          "expect": {"status":"approved","slot_id":"phone","host_reply_blob":"encrypted-reply"}
+        },
+        {"op":"connect","name":"h","path":"/v1/hosts/hostaaaa/ws/host","token":"host-secret","carrier":"bearer","status":101},
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"flush_complete","head_seq":0}
+        },
+        {
+          "op": "send",
+          "name": "h",
+          "frame": {"type":"send","slot_id":"phone","envelope_id":"empty","ciphertext":""}
+        },
+        {
+          "op": "receive",
+          "name": "h",
+          "expect": {"type":"accepted","slot_id":"phone","envelope_id":"empty","seq":1}
+        },
+        {"op":"connect","name":"d","path":"/v1/hosts/hostaaaa/ws/device?slot=phone","token":"device-token","carrier":"protocol","status":101},
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"envelope","envelope_id":"empty","ciphertext":"","seq":1,"created_at":"2030-01-01T00:00:00Z"},
+          "absent": ["slot_id"]
+        },
+        {
+          "op": "receive",
+          "name": "d",
+          "expect": {"type":"flush_complete","head_seq":1}
+        }
+      ]
+    },
+{
+  "name": "public HTTP CORS success, errors and preflight",
+  "steps": [
+    {
+      "op": "http",
+      "method": "OPTIONS",
+      "path": "/v1/health",
+      "status": 204,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/health",
+      "status": 200,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/health",
+      "status": 405,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "OPTIONS",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 204,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "OPTIONS",
+      "path": "/v1/hosts/hostaaaa/pair/status",
+      "status": 204,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/create",
+      "token": "host-secret",
+      "status": 201,
+      "capture": {
+        "code": "pairing_code"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 400,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${code}"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 202,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${code}",
+        "client_blob": "sealed"
+      },
+      "capture": {
+        "ticket": "redeem_ticket"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 409,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${code}",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=unknown",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 401,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 401,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "token": "wrong"
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 200,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "token": "${ticket}"
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/create",
+      "token": "host-secret",
+      "status": 201,
+      "capture": {
+        "expired": "pairing_code"
+      }
+    },
+    {
+      "op": "advance",
+      "seconds": 301
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 410,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${expired}",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 410,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "token": "${ticket}"
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 429,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/slots",
+      "status": 200,
+      "absent_headers": [
+        "Access-Control-Allow-Origin"
+      ],
+      "token": "host-secret"
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/slots",
+      "status": 401,
+      "absent_headers": [
+        "Access-Control-Allow-Origin"
+      ]
+    }
+  ]
+}
+  ]
+}

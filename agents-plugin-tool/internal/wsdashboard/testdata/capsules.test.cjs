@@ -64,7 +64,7 @@ const doc = { body: new El('body'), activeElement: null, createElement: n => new
   execCommand() { return false; }, createRange() { return { selectNodeContents(n) { this.root = n; }, setStart(n, a) { this.startContainer = n; this.startOffset = a; }, setEnd(n, a) { this.endContainer = n; this.endOffset = a; }, cloneContents() { return prefix(this.root, this.endContainer, this.endOffset); }, collapse() {}, getBoundingClientRect() { return { left: 10, top: 500, bottom: 520, height: 20 }; } }; } };
 let clock = 0, timers = [], tid = 0;
 function advance(ms) { clock += ms; for (;;) { const due = timers.filter(t => t.at <= clock); if (!due.length) return; timers = timers.filter(t => t.at > clock); due.forEach(t => t.f()); } }
-const context = vm.createContext({ bangMode: () => false, cexecSend: () => false, console, document: doc, Event: Evt, KeyboardEvent: Evt, MutationObserver: class { observe() {} }, getComputedStyle: () => ({}), innerWidth: 1000, innerHeight: 800, wsT: k => k, setTimeout(f, ms) { const id = ++tid; timers.push({ id, at: clock + ms, f }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
+const context = vm.createContext({ cancelComposerFlush() {}, pumpComposerFlush() {}, bangMode: () => false, cexecSend: () => false, console, document: doc, Event: Evt, KeyboardEvent: Evt, MutationObserver: class { observe() {} }, getComputedStyle: () => ({}), innerWidth: 1000, innerHeight: 800, wsT: k => k, setTimeout(f, ms) { const id = ++tid; timers.push({ id, at: clock + ms, f }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
 context.window = context; context.getSelection = () => selection; context.addEventListener = () => {}; context.removeEventListener = () => {};
 vm.runInContext(fs.readFileSync(path.join(root, 'mention.js'), 'utf8'), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'capsules.js'), 'utf8'), context);
@@ -412,7 +412,12 @@ vm.runInContext(fn('capsuleTopics'), context);
       assert.deepEqual([a.selectionStart, a.selectionEnd], [9, 9], 'caret after inserted text, not 0');
       assert.equal(a.value, 'hello foo world');
       // The selected DOM point maps to the same offset.
-      const d = dom(a); assert.ok(a.wsc.editor.contains(d[0]) && d[0] !== a.wsc.editor || d[1] > 0, 'DOM selection not collapsed at (editor, 0)');
+      const d = dom(a);
+      assert.ok(d, 'a live DOM range exists');
+      assert.equal(d[0].nodeType, 3, 'DOM selection sits in a text node, not the editor element');
+      assert.ok(a.wsc.editor.contains(d[0]) && d[0] !== a.wsc.editor, 'text node is inside the editor');
+      assert.deepEqual([d[1], d[3]], [9, 9], 'DOM selection is collapsed at the same offset as the caret');
+      assert.equal(d[2], d[0], 'range ends in the same node it starts in');
       // A selection outside the editor survives a blurred render untouched.
       const outside = doc.body.appendChild(new El('p')); const own = textNode('x'); outside.appendChild(own);
       const b = make('abc'); currentRange = { startContainer: own, startOffset: 0, endContainer: own, endOffset: 1 };

@@ -61,3 +61,108 @@ test('Windows endpoint cleanup requires the fresh smoke cache, not a shared cach
     assert.equal(isolatedDaemonCache(base, cache), false);
   }
 });
+
+test('removeTree retries transient Windows locks until removal succeeds', async () => {
+  const { removeTree } = require('../scripts/smoke-electron.cjs');
+  let attempts = 0;
+  const waits = [];
+  const err = await removeTree('C:\\temp\\work', {
+    timeoutMs: 2000,
+    intervalMs: 25,
+    wait: async (ms) => { waits.push(ms); },
+    remove: () => {
+      attempts += 1;
+      if (attempts < 4) {
+        const lock = new Error('transient lock');
+        lock.code = ['EPERM', 'EBUSY', 'ENOTEMPTY'][attempts - 1];
+        throw lock;
+      }
+    },
+  });
+  assert.equal(err, null);
+  assert.equal(attempts, 4);
+  assert.deepEqual(waits, [25, 25, 25]);
+
+  let clock = 1000;
+  let expiredAttempts = 0;
+  const expiredWaits = [];
+  const exhausted = await removeTree('C:\\temp\\work', {
+    timeoutMs: 100,
+    intervalMs: 40,
+    now: () => clock,
+    wait: async (ms) => {
+      expiredWaits.push(ms);
+      clock += ms;
+    },
+    remove: () => {
+      expiredAttempts += 1;
+      const err = new Error('directory not empty');
+      err.code = 'ENOTEMPTY';
+      throw err;
+    },
+  });
+  assert.equal(exhausted.code, 'ENOTEMPTY');
+  assert.equal(expiredAttempts, 4);
+  assert.deepEqual(expiredWaits, [40, 40, 40]);
+
+  let fatalCalls = 0;
+  const fatal = await removeTree('C:\\temp\\work', {
+    timeoutMs: 2000,
+    intervalMs: 25,
+    wait: async () => { throw new Error('should not wait on non-transient errors'); },
+    remove: () => {
+      fatalCalls += 1;
+      const permission = new Error('access denied');
+      permission.code = 'EACCES';
+      throw permission;
+    },
+  });
+  assert.equal(fatal.code, 'EACCES');
+  assert.equal(fatalCalls, 1);
+});
+
+test('run fails when outer cleanup permanently fails, without masking a launch or smoke failure', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-smoke-cleanup-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const input = path.join(base, 'source'), file = path.join(base, 'app.zip');
+  fs.writeFileSync(input, 'fake exe');
+  fs.writeFileSync(file, packZip([{ rel: 'Werkschaft/werkschaft-desktop.exe', file: input }]));
+  const permanentLock = (dir, opts) => {
+    fs.rmSync(dir, opts);
+    const err = new Error('operation not permitted');
+    err.code = 'EPERM';
+    throw err;
+  };
+  await assert.rejects(
+    run({ app: file }, { launch: async () => ({ ok: true }), remove: permanentLock, wait: async () => {}, cleanupTimeoutMs: 0 }),
+    /operation not permitted/,
+  );
+  await assert.rejects(
+    run({ app: file }, { launch: async () => { throw new Error('launch failed'); }, remove: permanentLock, wait: async () => {}, cleanupTimeoutMs: 0 }),
+    /launch failed/,
+  );
+  const failedReport = await run(
+    { app: file },
+    { launch: async () => ({ ok: false, notes: [] }), remove: permanentLock, wait: async () => {}, cleanupTimeoutMs: 0 },
+  );
+  assert.equal(failedReport.ok, false);
+  assert.deepEqual(failedReport.notes, ['temp cleanup: operation not permitted']);
+
+  const detachFailOnLaunchError = (exe, args) => {
+    if (args[0] === 'detach') throw new Error('detach failed');
+  };
+  await assert.rejects(
+    run(
+      { app: '/release/Werkschaft-darwin-arm64.dmg' },
+      { command: detachFailOnLaunchError, launch: async () => { throw new Error('launch failed'); }, wait: async () => {}, cleanupTimeoutMs: 0 },
+    ),
+    /launch failed/,
+  );
+  await assert.rejects(
+    run(
+      { app: '/release/Werkschaft-darwin-arm64.dmg' },
+      { command: detachFailOnLaunchError, launch: async () => ({ ok: true }), wait: async () => {}, cleanupTimeoutMs: 0 },
+    ),
+    /detach failed/,
+  );
+});

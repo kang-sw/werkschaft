@@ -129,7 +129,13 @@ export function fakeThree(float = true) {
   class Camera extends Object {
     matrixWorldInverse=new Matrix(); projectionMatrix=new Matrix(); projectionMatrixInverse=new Matrix();
     near=0.05; far=14000; aspect=1; fov=26; left=-1; right=1; top=1; bottom=-1;
-    updateProjectionMatrix() {}
+    updateProjectionMatrix() {
+      const t=this.near*Math.tan(this.fov*Math.PI/360), r=t*this.aspect, n=this.near, f=this.far;
+      const p=this.projectionMatrix.elements, q=this.projectionMatrixInverse.elements;
+      p.fill(0); q.fill(0);
+      p[0]=n/r; p[5]=n/t; p[10]=-(f+n)/(f-n); p[11]=-1; p[14]=-2*f*n/(f-n);
+      q[0]=r/n; q[5]=t/n; q[11]=1/p[14]!; q[14]=-1; q[15]=p[10]!/p[14]!;
+    }
     getWorldDirection(out: Vec) { return out.set(0,0,-1); }
   }
   class Texture extends Resource {
@@ -138,9 +144,9 @@ export function fakeThree(float = true) {
   }
   class Target extends Resource {
     texture=new Texture(); depthTexture: Texture | null;
-    width: number; height: number;
-    constructor(width: number,height: number,options: {depthTexture?: Texture} = {}) {
-      super("target"); this.width=width; this.height=height; this.depthTexture=options.depthTexture ?? null; this.texture.isRenderTargetTexture=true;
+    width: number; height: number; scissor=new Vec(); scissorTest=false; samples: number;
+    constructor(width: number,height: number,options: {depthTexture?: Texture; samples?: number} = {}) {
+      super("target"); this.width=width; this.height=height; this.samples=options.samples ?? 0; this.depthTexture=options.depthTexture ?? null; this.texture.isRenderTargetTexture=true;
     }
     setSize(w: number,h: number) {
       if (this.width !== w || this.height !== h) { this.width=w; this.height=h; this.dispose(); }
@@ -172,8 +178,12 @@ export function fakeThree(float = true) {
       this.clearColor = typeof c === "number" ? { r: c >> 16 & 255, g: c >> 8 & 255, b: c & 255 } : { r: c.r, g: c.g, b: c.b };
       this.clearAlpha = a;
     }
+    scissorTest=false; scissor=new Vec(); log: string[]=[];
+    setScissor(x: number,y: number,w: number,h: number) { this.scissor.set(x,y,w,h); }
+    setScissorTest(on: boolean) { this.scissorTest=on; }
     clear() {} setPixelRatio() {} setSize() {} resetState() {}
     render() {
+      this.log.push((this.target ? "t" : "c")+(this.target?.scissorTest || (!this.target && this.scissorTest) ? "S" : "")+(this.autoClear ? "" : "n"));
       renders++; this.info.render.calls++;
       this.info.memory.geometries=created.filter(r => r.kind==="geometry" && !r.disposed).length;
       this.info.memory.textures=created.filter(r => r.kind==="texture" && !r.disposed).length;

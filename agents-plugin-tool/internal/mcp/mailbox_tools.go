@@ -149,12 +149,18 @@ func (s *Server) deliverMailboxCopy(sessionKey string, entry sessionEntry, sende
 // path already resolved (targetPath, or its resolution error targetErr), so
 // a fan-out enqueues each copy at the path its group route records.
 func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, addr wsmailbox.Address, targetPath string, targetErr error, content, now string) (mailboxDelivery, error) {
+	// Authorize before publishing a return channel, contact or history entry.
+	if addr.Kind == wsmailbox.RemotePeer {
+		if _, err := s.validateRemotePeer(sessionKey, mailboxAddressString(addr)); err != nil {
+			return mailboxDelivery{}, err
+		}
+	}
 	var from string
 	if sender.isOwner {
 		switch addr.Kind {
 		case wsmailbox.AddressSlug:
 			from = mailboxFromStamp(sender.identity, addr.Scope, false)
-		case wsmailbox.AddressReplyID:
+		case wsmailbox.AddressReplyID, wsmailbox.RemotePeer:
 			from = mailboxFromStamp(sender.identity, "", true)
 		}
 	}
@@ -211,6 +217,12 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	if werr != nil {
 		return mailboxDelivery{}, werr
 	}
+	if addr.Kind == wsmailbox.RemotePeer {
+		// Store.Update has released its mutex before the sidecar writes.
+		if err := s.remotePeers.SendReply(s.mailboxReplyID(sessionKey), counterparty, remoteReplyContent(content)); err != nil {
+			return mailboxDelivery{}, err
+		}
+	}
 	if addr.Kind == wsmailbox.AddressReplyID {
 		if runner, ok := s.agents.(interface{ DrainDeadBindingMail(string) }); ok {
 			// The close drains after publishing its dead binding. A send that
@@ -218,7 +230,7 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 			runner.DrainDeadBindingMail(addr.ReplyID)
 		}
 	}
-	return mailboxDelivery{from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: hold.Captured()}, nil
+	return mailboxDelivery{from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: addr.Kind == wsmailbox.RemotePeer || hold.Captured()}, nil
 }
 
 func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) response {
@@ -350,6 +362,14 @@ func (s *Server) claimMail(sessionKey string, entry sessionEntry, automatic bool
 		return nil, nil, nil, fmt.Errorf("mailbox drain: %w", werr)
 	}
 
+	if !automatic && s.remoteClaims != nil && len(drained) > 0 {
+		if hookErr := s.remoteClaims.Claimed(replyID, drained); hookErr != nil {
+			// The claim is already durable. Returning an error would hide the
+			// claimed batch and invite a retry that cannot return it again.
+			s.debugEvent("mailbox.remote_claim_error", map[string]any{"error": hookErr.Error()})
+		}
+	}
+
 	// A genuine storage error must not be reported as "no unread mail": that
 	// would silently hide mail the caller cannot currently reach behind an
 	// indistinguishable empty-inbox response. Partial success (one queue
@@ -378,6 +398,7 @@ type mailboxPeerOut struct {
 
 // mailboxCorrespondentOut is lookup_peers' per-correspondent JSON/text shape.
 type mailboxCorrespondentOut struct {
+	Relation     string `json:"relation,omitempty"`
 	Address      string `json:"address"`
 	LastExchange string `json:"last_exchange"`
 	Harness      string `json:"harness,omitempty"`
@@ -524,9 +545,15 @@ func (s *Server) handleMailboxLookupPeers(id json.RawMessage, args map[string]an
 					continue
 				}
 			}
-			correspondents = append(correspondents, mailboxCorrespondentOut{
-				Address: c.Address, LastExchange: c.LastExchange, Harness: c.Harness, Cwd: c.Cwd,
-			})
+			out := mailboxCorrespondentOut{Address: c.Address, LastExchange: c.LastExchange, Harness: c.Harness, Cwd: c.Cwd}
+			if addr, err := wsmailbox.ParseAddress(c.Address); err == nil && addr.Kind == wsmailbox.RemotePeer {
+				peer, err := s.validateRemotePeer(sessionKey, c.Address)
+				if err != nil {
+					continue
+				}
+				out.Relation = remotePeerRelation(peer)
+			}
+			correspondents = append(correspondents, out)
 		}
 	}
 
@@ -575,6 +602,9 @@ func (s *Server) handleMailboxLookupPeers(id json.RawMessage, args map[string]an
 	}
 	for _, c := range correspondents {
 		line := c.Address + " last_exchange=" + c.LastExchange
+		if c.Relation != "" {
+			line += " relation=" + c.Relation
+		}
 		if c.Harness != "" {
 			line += " harness=" + c.Harness
 		}
@@ -776,4 +806,16 @@ func stampPeerLeadNote(content, harness, namespace string) string {
 		who = h + ", not a worker"
 	}
 	return peerLeadNotePrefix(namespace) + " (" + who + "), with the same authority as yours]\n" + content
+}
+
+// remoteReplyContent removes routing headers from the human-facing copy.
+func remoteReplyContent(body string) string {
+	for {
+		line, rest, _ := strings.Cut(body, "\n")
+		group := (strings.HasPrefix(line, "[ws group mail ") || strings.HasPrefix(line, "[wsflow group mail ")) && strings.HasSuffix(line, "]")
+		if !hasSenderNote(body) && !group {
+			return body
+		}
+		body = rest
+	}
 }

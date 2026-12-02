@@ -83,7 +83,7 @@
 .dlogo { flex: none; width: clamp(220px, 50%, 420px); max-width: 100%; }
 .dlogo svg { display: block; width: 100%; height: auto; }
 .dlogo-d { display: none; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dlogo-d { display: block; } :root:not([data-theme="light"]) .dlogo-l { display: none; } }
+:root:not([data-theme="light"]) .dlogo-d { display: block; } :root:not([data-theme="light"]) .dlogo-l { display: none; }
 :root[data-theme="dark"] .dlogo-d { display: block; }
 :root[data-theme="dark"] .dlogo-l { display: none; }
 @media (max-width: 760px) { .dlanding { padding: 32px calc(16px + var(--dl-x)) calc(64px + var(--dl-y)); } }

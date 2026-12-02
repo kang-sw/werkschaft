@@ -29,6 +29,10 @@ type Snapshot struct {
 	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
 	// time the owner dismissed the bootstrap prompt for it.
 	BootstrapDismissals map[string]int64
+	// BootstrapStaleDismissals maps (repoKey, shippedVersion) to the
+	// epoch-millisecond time the owner dismissed stale-version prompts for
+	// that shipped template version in that repo.
+	BootstrapStaleDismissals map[BootstrapStaleDismissalKey]int64
 	// GlobalMemos holds machine-global dashboard memos in display order.
 	GlobalMemos []GlobalMemo
 	// GlobalMemosMigrated reports whether the 1-time idempotent migration from
@@ -152,6 +156,13 @@ type GlobalMemo struct {
 	Body            json.RawMessage
 }
 
+// BootstrapStaleDismissalKey keys a version-scoped stale-bootstrap dismissal
+// by canonical repo key and the shipped template version dismissed for it.
+type BootstrapStaleDismissalKey struct {
+	RepoKey        string
+	ShippedVersion int
+}
+
 // TrackerHookKey keys hook progress by store and registration nonce.
 type TrackerHookKey struct{ StoreID, Nonce string }
 
@@ -176,6 +187,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		HarnessTokenUsageBuckets: map[HarnessTokenUsageKey]HarnessTokenUsageBucket{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
 		BootstrapDismissals:      map[string]int64{},
+		BootstrapStaleDismissals: map[BootstrapStaleDismissalKey]int64{},
 		ImportIssues:             map[string]CaptureIssue{},
 	}
 	err := s.read(ctx, func(q querier) error {
@@ -499,6 +511,15 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.BootstrapDismissals[key] = at
+			return nil
+		}},
+		{`SELECT repo_key, shipped_version, dismissed_at FROM bootstrap_stale_dismissals`, func(r scanner) error {
+			var k BootstrapStaleDismissalKey
+			var at int64
+			if err := r.Scan(&k.RepoKey, &k.ShippedVersion, &at); err != nil {
+				return err
+			}
+			snap.BootstrapStaleDismissals[k] = at
 			return nil
 		}},
 		{`SELECT position, memo_id, source_workspace, body_json FROM global_memos ORDER BY position`, func(r scanner) error {

@@ -1,7 +1,7 @@
 import { palette } from "./companion-stage/palette.ts";
 import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
 import { dueSlot } from "./companion-stage/cadence.ts";
-import { projection, scrollLock } from "./companion-stage/window-geometry.ts";
+import { frameHeight, isFixedWindowMode, projection, scrollElevation, toWindowMode, type WindowMode } from "./companion-stage/window-geometry.ts";
 
 interface Options {
   bay: HTMLElement;
@@ -9,9 +9,10 @@ interface Options {
   fallback: (enabled: boolean) => void;
   isIdle: () => boolean;
   activity: () => void;
+  mode?: WindowMode;
 }
 
-export function mount({ bay, canvas, fallback, isIdle, activity }: Options, initial: Preset) {
+export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode }: Options, initial: Preset) {
   const doc = bay.ownerDocument;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-width: 1600px)");
@@ -30,10 +31,17 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
   let visible = false;
   let lastD = -1, lastElev = -1, lastScrollTop = 0;
   let lastDraw = -Infinity, slot = -Infinity, lastTimeBucket = -1, time = 0;
+  let mode = toWindowMode(initialMode), fixed = isFixedWindowMode(mode);
+  const scroll = { distance: 0, offset: 0, elevation: 0 };
   const state: Frame = {
     w: 1, h: 1, dpr: 1, y: 0, rows: 0, win: [1, 1, 0, 0],
     projection: [0, 0, 0, 0], time: 0, timeOfDay: 0, tp: palette(0),
   };
+
+  // A pinned window clips against its panel; the inline window against the list.
+  function clipHost(current: HTMLElement) {
+    return fixed ? bay.parentElement ?? current : current;
+  }
 
   function stop() {
     if (frame) cancelAnimationFrame(frame);
@@ -45,11 +53,11 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
   function measure() {
     visible = false;
     if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
-    const pane = bay.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+    const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
     if (!pane.width || !pane.height || !viewport.height) return false;
     const dpr = Math.min(devicePixelRatio || 1, 1.25);
     const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
-    const bottom = Math.min(pane.bottom, viewport.top + list.clientHeight);
+    const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
     const top = Math.max(pane.top, viewport.top);
     if (bottom <= top) return false;
     const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
@@ -57,7 +65,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
     visible = rows > 0;
     if (!visible) return false;
 
-    const { distance, elevation } = scrollLock(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height);
+    const { offset: distance, elevation } = scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height, fixed, scroll);
     const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows ||
       Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 0.0001;
     state.w = w;
@@ -66,10 +74,11 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
     state.y = y;
     state.rows = rows;
     state.win[0] = pane.width;
-    state.win[1] = pane.height;
+    const scale = frameHeight(pane.width, pane.height, fixed);
+    state.win[1] = scale;
     state.win[2] = distance;
     state.win[3] = elevation;
-    state.projection = projection(w / dpr, h / dpr, pane.width, pane.height, distance);
+    state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
     return changed;
   }
 
@@ -147,16 +156,28 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
     schedule();
   }
 
+  // Scroll events arrive at the input rate (120Hz+). The measurement and draw
+  // are coalesced into one animation frame; the altitude is read from scrollTop
+  // inside that frame, so parity with the list is unchanged. Draws stay at least
+  // MIN_SCROLL_DRAW_MS apart, capping a 120Hz display near 70 draws per second.
+  const MIN_SCROLL_DRAW_MS = 14;
+  let scrollFrame = 0, scrollWake = false;
+  function scrollTick(now: number) {
+    scrollFrame = 0;
+    if (lifetime.signal.aborted) return;
+    if (Number.isFinite(lastDraw) && now - lastDraw < MIN_SCROLL_DRAW_MS) { scrollFrame = requestAnimationFrame(scrollTick); return; }
+    const wake = scrollWake;
+    scrollWake = false;
+    if (wake) stop();
+    refresh(wake);
+  }
   function onScroll() {
     if (list && list.scrollTop !== lastScrollTop) {
       lastScrollTop = list.scrollTop;
-      const idle = isIdle();
+      if (isIdle()) scrollWake = true;
       activity();
-      if (idle) stop();
-      refresh(idle);
-      return;
     }
-    refresh();
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollTick);
   }
 
   const size = new ResizeObserver(() => refresh());
@@ -200,15 +221,32 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
       size.observe(current);
       intersection = new IntersectionObserver(() => {
         if (list === current) refresh();
-      }, { root: current });
+      }, { root: clipHost(current) });
       intersection.observe(bay);
     }
     refresh(true);
   }
 
+  // Callers move the bay first. Crossing inline <-> pinned rebuilds the observers
+  // for the new clip root; the GL context always survives.
+  function setOptions(options: { mode?: WindowMode }) {
+    if (lifetime.signal.aborted || options.mode === undefined) return;
+    const next = toWindowMode(options.mode);
+    if (next === mode) return;
+    const crossed = isFixedWindowMode(next) !== fixed;
+    mode = next;
+    fixed = isFixedWindowMode(next);
+    if (crossed && list) {
+      const current = list;
+      bind(null);
+      bind(current);
+    } else refresh(true);
+  }
+
   return {
     bind,
     refresh,
+    setOptions,
     wake() {
       if (!visible || motion.matches || lost || unavailable) return;
       stop();
@@ -221,6 +259,8 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
     },
     dispose() {
       stop();
+      if (scrollFrame) cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
       lifetime.abort();
       listListeners?.abort();
       intersection?.disconnect();

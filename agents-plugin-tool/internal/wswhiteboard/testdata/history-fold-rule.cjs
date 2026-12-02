@@ -63,6 +63,7 @@ async function expand(p, index, what) {
       const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
       const p = await ctx.newPage();
       await p.goto('file://' + file); await p.waitForTimeout(600);
+      await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme);
       const all = await parts(p);
       const last = all.map(r => !!r.gap).lastIndexOf(true);
       assert(last >= 0, scheme + ': the history folds');

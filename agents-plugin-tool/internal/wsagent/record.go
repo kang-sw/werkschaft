@@ -279,6 +279,9 @@ type Record struct {
 	// drew MCPToken so a daemon restart rejoining the running process keeps
 	// the exact attach-time effective state. Cleared by forgetMCP. Additive (T0).
 	MCPDashboardControl bool `json:"mcp_dashboard_control,omitempty"`
+	// MCPToolset is the companion tool list the token was drawn with; a
+	// Rig Studio process holding an older list restarts at idle. T0.
+	MCPToolset string `json:"mcp_toolset,omitempty"`
 
 	// ActiveMs is the accumulated duration of closed child turns.
 	ActiveMs     int64           `json:"active_ms,omitempty"`

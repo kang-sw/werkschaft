@@ -1,0 +1,399 @@
+import { RelayStore } from "./store.js";
+
+const PROTOCOL = "ws-remote-relay.v1";
+const MAX_FRAME = 96 * 1024;
+const UINT64_MAX = 18446744073709551615n;
+// Control frames are flat objects. Emit integer tokens directly so uint64
+// sequences stay exact on the wire instead of rounding through a JS Number.
+const encodeFrame = frame => "{" + Object.entries(frame).map(([key, value]) =>
+  JSON.stringify(key) + ":" + (typeof value === "bigint" ? value.toString() : JSON.stringify(value))).join(",") + "}";
+function parseFrame(message) {
+  return JSON.parse(message, (key, value, context) => {
+    if (key !== "up_to_seq" || typeof value !== "number") return value;
+    // ES2025 JSON source access preserves the original integer token.
+    return /^[0-9]+$/.test(context.source) && BigInt(context.source) <= UINT64_MAX
+      ? BigInt(context.source) : null;
+  });
+}
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const HOST = /^[a-z0-9_-]{8,64}$/;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const iso = ms => new Date(ms).toISOString().replace(".000Z", "Z");
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const json = (status, value) => new Response(value === undefined ? null : JSON.stringify(value), {
+  status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+});
+const error = (status, code) => json(status, { error: code });
+const bearer = request => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1] ?? "";
+const equal = (a, b) => {
+  const x = encoder.encode(a), y = encoder.encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+};
+const base64url = bytes => {
+  // Chunking avoids the engine's argument-count limit for 64 KiB payloads.
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+};
+function decode64(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]*$/.test(value)) throw new Error("encoding");
+  const bytes = Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+  if (base64url(bytes) !== value) throw new Error("encoding");
+  return bytes;
+}
+async function hash(token) {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(token)))]
+    .map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const randomToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+function route(request) {
+  const url = new URL(request.url);
+  const match = /^\/v1\/hosts\/([^/]+)\/(.+)$/.exec(url.pathname);
+  return match && HOST.test(match[1]) ? { host: match[1], path: match[2], url } : null;
+}
+function corsRoute(request) {
+  const target = route(request);
+  return new URL(request.url).pathname === "/v1/health" ||
+    target && ["pair/redeem", "pair/status"].includes(target.path);
+}
+function withCORS(response) {
+  const headers = new Headers(response.headers);
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Access-Control-Max-Age", "86400");
+  return new Response(response.body, { status: response.status, headers });
+}
+function health(request) {
+  if (new URL(request.url).pathname !== "/v1/health") return null;
+  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+  return request.method === "GET" ? json(200, { status: "ok", protocol: "ws-remote-relay/v1" })
+    : error(405, "method_not_allowed");
+}
+
+export default {
+  async fetch(request, env) {
+    const response = health(request);
+    if (response) return withCORS(response);
+    const target = route(request);
+    if (!target) return error(404, "not_found");
+    return env.RELAY_DO.get(env.RELAY_DO.idFromName(target.host)).fetch(request);
+  },
+};
+
+export class RemoteRelayDO {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.store = new RelayStore(ctx.storage);
+    this.tail = Promise.resolve();
+    this.host = null;
+    this.devices = new Map();
+    // Attachments survive eviction. Never attach credentials or ciphertext.
+    for (const ws of ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment();
+      if (!meta || meta.closed) continue;
+      if (meta.role === "host") this.host = ws;
+      else if (meta.role === "device") this.devices.set(meta.slot, ws);
+    }
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  serial(operation) {
+    // Explicit ordering also covers awaits (crypto, streamed bodies, storage
+    // sync) which the DO's automatic storage input gates alone cannot cover.
+    const result = this.tail.then(operation);
+    this.tail = result.catch(() => {});
+    return result;
+  }
+  fetch(request) {
+    const cors = corsRoute(request);
+    if (cors && request.method === "OPTIONS") return Promise.resolve(withCORS(new Response(null, { status: 204 })));
+    return this.serial(async () => {
+      const response = await this.http(request);
+      await this.updateAlarm();
+      return response;
+    }).catch(() => error(500, "store_error")).then(response => cors ? withCORS(response) : response);
+  }
+  emit(ws, frame) {
+    if (!ws) return;
+    try {
+      ws.send(typeof frame === "string" ? frame : encodeFrame(frame));
+    } catch {
+      this.detach(ws, 1013);
+    }
+  }
+  presence(slot, type) { this.emit(this.host, { type, slot_id: slot }); }
+  detach(ws, code) {
+    const meta = ws.deserializeAttachment();
+    if (!meta || meta.closed) return;
+    ws.serializeAttachment({ ...meta, closed: true });
+    if (meta.role === "host") {
+      if (this.host === ws) this.host = null;
+    } else if (this.devices.get(meta.slot) === ws) {
+      this.devices.delete(meta.slot);
+      this.presence(meta.slot, "device_offline");
+    }
+    try { ws.close(code); } catch { /* Already closed by the runtime. */ }
+  }
+  async updateAlarm() {
+    const current = await this.ctx.storage.getAlarm();
+    const pairExpiry = this.store.nextPairExpiry();
+    // An existing device sweep may be earlier than now+60s. Never postpone it
+    // when pairing or a socket message asks to schedule maintenance.
+    const deviceSweep = this.devices.size ? Math.min(current ?? Infinity, Date.now() + 60000) : null;
+    const next = pairExpiry === null ? deviceSweep
+      : deviceSweep === null ? pairExpiry : Math.min(pairExpiry, deviceSweep);
+    if (next === null) {
+      if (current !== null) await this.ctx.storage.deleteAlarm();
+    } else if (current !== next) {
+      await this.ctx.storage.setAlarm(next);
+    }
+  }
+  async body(request) {
+    const reader = request.body?.getReader();
+    if (!reader) throw new Error("body");
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_FRAME) { await reader.cancel(); throw new Error("body"); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    const value = JSON.parse(decoder.decode(bytes));
+    if (!object(value)) throw new Error("body");
+    for (const key of ["pairing_code", "client_blob", "slot_id", "slot_token_hash", "host_reply_blob"]) {
+      if (key in value && typeof value[key] !== "string") throw new Error("body");
+    }
+    return value;
+  }
+  async http(request) {
+    const response = health(request);
+    if (response) return withCORS(response);
+    const target = route(request);
+    if (!target) return error(404, "not_found");
+    if (!this.env.HOST_TOKEN) return error(503, "unconfigured");
+    const { path, url } = target;
+    if (path === "ws/host" || path === "ws/device") return this.upgrade(request, path, url);
+    if (!["pair/redeem", "pair/status"].includes(path) && !equal(bearer(request), this.env.HOST_TOKEN)) {
+      return error(401, "unauthorized");
+    }
+    const now = Date.now();
+    if (path === "pair/status") {
+      if (request.method !== "GET") return error(405, "method_not_allowed");
+      const pair = this.store.get("pair", url.searchParams.get("code"));
+      if (!pair) return error(404, "not_found");
+      if (!pair.redeem_hash || !equal(await hash(bearer(request)), pair.redeem_hash)) return error(401, "unauthorized");
+      if (pair.expires <= now) return error(410, "expired");
+      if (!["approved", "rejected"].includes(pair.status)) return json(200, { status: "pending" });
+      await this.store.commit([["pair", pair.pairing_code, undefined]]);
+      return json(200, pair.status === "approved"
+        ? { status: pair.status, slot_id: pair.slot_id, host_reply_blob: pair.host_reply_blob }
+        : { status: pair.status });
+    }
+    if (path === "pair/pending") {
+      if (request.method !== "GET") return error(405, "method_not_allowed");
+      await this.store.prunePairs(now);
+      return json(200, { pending: this.store.list("pair").map(row => row.value)
+        .filter(p => p.status === "redeemed" && p.expires > now)
+        .map(p => ({ pairing_code: p.pairing_code, expires_at: iso(p.expires), status: "pending", client_blob: p.client_blob })) });
+    }
+    if (path === "slots") {
+      if (request.method !== "GET") return error(405, "method_not_allowed");
+      return json(200, { slots: this.store.list("slot").map(row => ({ slot_id: row.id })) });
+    }
+    if (/^slots\/[^/]+$/.test(path)) {
+      if (request.method !== "DELETE") return error(405, "method_not_allowed");
+      const slot = path.slice(6);
+      const changes = [["slot", slot, undefined],
+        ["bucket", "host/" + slot, undefined], ["bucket", "device/" + slot, undefined]];
+      for (const row of this.store.list("envelope")) {
+        if (row.value.slot_id === slot) changes.push(["envelope", row.id, undefined]);
+      }
+      await this.store.commit(changes);
+      const ws = this.devices.get(slot);
+      if (ws) this.detach(ws, 4001);
+      await this.updateAlarm();
+      return json(204);
+    }
+    if (!["pair/create", "pair/redeem", "pair/approve", "pair/reject"].includes(path)) return error(404, "not_found");
+    if (request.method !== "POST") return error(405, "method_not_allowed");
+    if (path === "pair/create") {
+      if (request.body) {
+        try { await this.body(request); } catch { return error(400, "invalid_body"); }
+      }
+      await this.store.prunePairs(now);
+      const code = randomToken();
+      const pair = { pairing_code: code, expires: now + 300000, status: "created" };
+      await this.store.commit([["pair", code, pair]]);
+      return json(201, { pairing_code: code, expires_at: iso(pair.expires) });
+    }
+    let body;
+    try { body = await this.body(request); } catch { return error(400, "invalid_body"); }
+    if (path === "pair/redeem") {
+      const bucket = this.store.bucket("redeem", 10, 10 / 60, now);
+      await this.store.commit([bucket.change]);
+      if (!bucket.allowed) return error(429, "rate_limited");
+    }
+    const pair = this.store.get("pair", body.pairing_code);
+    if (!pair) return error(404, "not_found");
+    if (pair.expires <= now) return error(410, "expired");
+    if (path === "pair/redeem") {
+      if (pair.status !== "created") return error(409, "already_redeemed");
+      if (!body.client_blob) return error(400, "invalid_body");
+      const ticket = randomToken();
+      const next = { ...pair, status: "redeemed", client_blob: body.client_blob, redeem_hash: await hash(ticket) };
+      await this.store.commit([["pair", pair.pairing_code, next]]);
+      this.emit(this.host, { type: "pair_redeemed", pairing_code: pair.pairing_code, client_blob: body.client_blob });
+      return json(202, { status: "pending", redeem_ticket: ticket });
+    }
+    if (pair.status !== "redeemed") return error(409, "not_pending");
+    if (path === "pair/reject") {
+      await this.store.commit([["pair", pair.pairing_code, { ...pair, status: "rejected" }]]);
+      return json(200, { status: "rejected" });
+    }
+    if (!ID.test(body.slot_id ?? "") || !/^[a-fA-F0-9]{64}$/.test(body.slot_token_hash ?? "") || !body.host_reply_blob) {
+      return error(400, "invalid_body");
+    }
+    if (this.store.get("slot", body.slot_id)) return error(409, "slot_exists");
+    await this.store.commit([
+      ["pair", pair.pairing_code, { ...pair, status: "approved", slot_id: body.slot_id, host_reply_blob: body.host_reply_blob }],
+      ["slot", body.slot_id, { hash: body.slot_token_hash.toLowerCase() }],
+    ]);
+    return json(200, { status: "approved" });
+  }
+  async upgrade(request, path, url) {
+    if (request.method !== "GET") return error(405, "method_not_allowed");
+    const raw = url.searchParams.get("after_seq") ?? "";
+    if (raw && (!/^[0-9]+$/.test(raw) || BigInt(raw) > UINT64_MAX)) return error(400, "invalid_cursor");
+    const after = BigInt(raw || "0");
+    const offered = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map(s => s.trim());
+    const supported = offered.includes(PROTOCOL);
+    let token = "";
+    for (const item of offered) {
+      if (item.startsWith("ws-auth.")) {
+        try { token = decoder.decode(decode64(item.slice(8))); } catch { /* Invalid credentials. */ }
+      }
+    }
+    const toHost = path === "ws/host";
+    const slot = toHost ? "" : url.searchParams.get("slot") ?? "";
+    if (toHost) {
+      if (!equal(bearer(request), this.env.HOST_TOKEN) && !(supported && equal(token, this.env.HOST_TOKEN))) return error(401, "unauthorized");
+    } else {
+      const row = this.store.get("slot", slot);
+      if (!supported || !token || !row || !equal(await hash(token), row.hash)) return error(401, "unauthorized");
+    }
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return error(426, "upgrade_required");
+    const queue = this.store.queue(toHost, slot, Date.now());
+    await this.store.commit(queue.changes);
+    const [client, ws] = Object.values(new WebSocketPair());
+    ws.binaryType = "arraybuffer";
+    this.ctx.acceptWebSocket(ws);
+    ws.serializeAttachment({ role: toHost ? "host" : "device", slot, connected: Date.now(), closed: false });
+    const old = toHost ? this.host : this.devices.get(slot);
+    if (old) {
+      // Replacement keeps a device continuously online.
+      if (toHost) this.host = null;
+      else this.devices.delete(slot);
+      this.detach(old, 1000);
+    }
+    if (toHost) this.host = ws;
+    else this.devices.set(slot, ws);
+    if (after > 0n && after < BigInt(queue.earliest) - 1n) this.emit(ws, { type: "gap_detected", earliest_seq: queue.earliest });
+    for (const value of this.store.drain(queue.key, after)) {
+      this.emit(ws, this.envelope(value, toHost));
+      if (ws.readyState !== 1) break;
+    }
+    this.emit(ws, { type: "flush_complete", head_seq: queue.head });
+    if (toHost) for (const id of this.devices.keys()) this.presence(id, "device_online");
+    else if (!old && this.devices.get(slot) === ws) this.presence(slot, "device_online");
+    await this.updateAlarm();
+    return new Response(null, { status: 101, webSocket: client, headers: supported ? { "Sec-WebSocket-Protocol": PROTOCOL } : {} });
+  }
+  envelope(value, toHost) {
+    return { type: "envelope", envelope_id: value.envelope_id, seq: BigInt(value.seq),
+      ciphertext: value.ciphertext, created_at: iso(value.at), ...(toHost ? { slot_id: value.slot_id } : {}) };
+  }
+  webSocketMessage(ws, message) {
+    return this.serial(async () => {
+      try { await this.message(ws, message); }
+      catch { this.emit(ws, { type: "error", code: "store_error" }); }
+      await this.updateAlarm();
+    });
+  }
+  async message(ws, message) {
+    const meta = ws.deserializeAttachment();
+    if (!meta || meta.closed || (meta.role === "host" ? this.host !== ws : this.devices.get(meta.slot) !== ws)) return;
+    const size = typeof message === "string" ? encoder.encode(message).length : message.byteLength;
+    if (size > MAX_FRAME) { this.detach(ws, 1009); return; }
+    if (typeof message !== "string") { this.detach(ws, 1003); return; }
+    // Normal heartbeats are intercepted without waking the object.
+    if (message === "ping") { this.emit(ws, "pong"); return; }
+    let frame;
+    try { frame = parseFrame(message); } catch { frame = null; }
+    const toHost = meta.role === "device";
+    const slot = toHost ? meta.slot : frame?.slot_id;
+    const fail = code => this.emit(ws, { type: "error", code,
+      ...(typeof frame?.envelope_id === "string" && frame.envelope_id ? { envelope_id: frame.envelope_id } : {}),
+      ...(!toHost && typeof slot === "string" && slot ? { slot_id: slot } : {}) });
+    if (!object(frame)) { fail("invalid_frame"); return; }
+    if (frame.type === "ack") {
+      if (typeof frame.up_to_seq !== "bigint") { fail("invalid_frame"); return; }
+      const queue = this.store.queue(!toHost, meta.slot, Date.now());
+      try {
+        await this.store.commit([...queue.changes, ...queue.live.filter(row => BigInt(row.value.seq) <= frame.up_to_seq).map(row => ["envelope", row.id, undefined])]);
+      } catch { fail("store_error"); }
+      return;
+    }
+    if (frame.type !== "send") { fail("invalid_frame"); return; }
+    if (typeof frame.envelope_id !== "string" || !ID.test(frame.envelope_id)) { fail("invalid_envelope_id"); return; }
+    if (!this.store.get("slot", slot)) { fail("unknown_slot"); return; }
+    let decoded;
+    try { decoded = decode64(frame.ciphertext); } catch { fail("invalid_ciphertext"); return; }
+    if (decoded.length > 65536) { fail("payload_too_large"); return; }
+    const now = Date.now();
+    const bucket = this.store.bucket((toHost ? "host/" : "device/") + slot, 20, 1, now);
+    if (!bucket.allowed) {
+      try { await this.store.commit([bucket.change]); fail("rate_limited"); }
+      catch { fail("store_error"); }
+      return;
+    }
+    const queue = this.store.queue(toHost, slot, now);
+    const duplicate = queue.live.find(row => row.value.slot_id === slot && row.value.envelope_id === frame.envelope_id);
+    if (!duplicate && queue.head === UINT64_MAX) { fail("store_error"); return; }
+    const value = duplicate?.value ?? { queue: queue.key, slot_id: slot, envelope_id: frame.envelope_id,
+      seq: (queue.head + 1n).toString(), ciphertext: frame.ciphertext, at: now };
+    const changes = [...queue.changes, bucket.change];
+    if (!duplicate) {
+      changes.push(["head", queue.key, value.seq], ["envelope", queue.key + "/" + value.seq.toString().padStart(20, "0"), value]);
+      for (const row of queue.live.slice(0, Math.max(0, queue.live.length + 1 - 1000))) changes.push(["envelope", row.id, undefined]);
+    }
+    try { await this.store.commit(changes); } catch { fail("store_error"); return; }
+    this.emit(ws, { type: "accepted", envelope_id: value.envelope_id, seq: BigInt(value.seq), ...(!toHost ? { slot_id: slot } : {}) });
+    if (!duplicate) this.emit(toHost ? this.host : this.devices.get(slot), this.envelope(value, toHost));
+  }
+  webSocketClose(ws, code) {
+    return this.serial(async () => { this.detach(ws, code); await this.updateAlarm(); });
+  }
+  webSocketError(ws) {
+    return this.serial(async () => { this.detach(ws, 1011); await this.updateAlarm(); });
+  }
+  alarm() {
+    return this.serial(async () => {
+      for (const ws of this.devices.values()) {
+        const meta = ws.deserializeAttachment();
+        const last = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? meta.connected;
+        if (Date.now() - last > 90000) this.detach(ws, 1001);
+      }
+      await this.store.prunePairs(Date.now());
+      await this.updateAlarm();
+    });
+  }
+}

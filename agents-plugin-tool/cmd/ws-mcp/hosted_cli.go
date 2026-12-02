@@ -80,6 +80,9 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 		opts.WhiteboardSeen = c.host.whiteboardSeen
 		opts.Notes = c.host.notes
 		opts.MailLabels = c.host.mailLabels
+		if c.host.remote != nil {
+			opts.RemotePeers, opts.RemoteClaims = c.host.remote, c.host.remote
+		}
 		if c.host.agents != nil {
 			if source, ok := c.host.agents.(mcp.AgentBackendRegistry); ok {
 				opts.AgentBackends = source

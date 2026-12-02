@@ -50,9 +50,10 @@ async function stubRoutes(ctx) {
   const browser = await chromium.launch({ headless: true });
   const problems = [];
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark', locale: 'en-US', serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'en-US', serviceWorkers: 'block' });
     await stubRoutes(context);
     const page = await context.newPage();
+    const theme = v => page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) problems.push('pageerror: ' + (e.stack || e.message)); });
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });
     await page.goto(base + '/s/livesession');
@@ -196,13 +197,14 @@ async function stubRoutes(ctx) {
     assert.equal(await intros(), 4, 'no title, no card');
 
     // --- 7. light theme card, and reduced motion skips the flight.
-    await page.emulateMedia({ colorScheme: 'light' });
+    await theme('light');
     await monitor({ action: 'start', title: 'Light tour', subtitle: 'Bright and tidy', events: ['guide_step'] });
     await page.locator('.dg-intro').waitFor();
     await page.waitForTimeout(520);
     await shot('intro-center-light.png');
     await settled();
-    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await theme('dark');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await monitor({ action: 'start', title: 'Calm tour', subtitle: 'No fly-in', events: ['guide_step'] });
     await waitFor('calm chip', async () => (await chipText())?.label === 'Calm tour');
     await page.waitForTimeout(300);

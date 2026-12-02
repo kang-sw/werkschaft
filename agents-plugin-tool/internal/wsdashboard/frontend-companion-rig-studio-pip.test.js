@@ -41,6 +41,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
     isEmpty() { return false; }
     union() { return this; }
   }
+  const deskProps = [new Object3D("ws-colead-laptop"), new Object3D("ws-colead-phone")];
   let createdTransform = null;
   let createdGizmosGroup = null;
   const canvasListeners = {};
@@ -102,7 +103,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
         },
         vrmCoLeadProps: {
           createCoLeadProps: () => ({
-            layoutProp() {}, setCalibration() {}, getPropObjects: () => [], updateVisuals() {},
+            layoutProp() {}, setCalibration() {}, getPropObjects: () => deskProps, updateVisuals() {},
             getPropAnchorWorld: () => ({ x: 0.1, y: 1.1, z: 0.2 }), dispose() {}
           })
         },
@@ -171,6 +172,13 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   assert.equal(gizmoSelections.length, 0, "hidden non-editable IK gizmo must not select on pointerdown");
 
   // Prop mode remains visible, attached, and selectable even when clipEditable=false.
+  stage.setProp("smartphone");
+  // The desk laptop stays up while the phone is held (Live parity).
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true });
+  stage.setProp("laptop");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
+  stage.setProp("none");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
   stage.setProp("smartphone");
   stage.setMode("prop");
   assert.equal(propHandle.visible, true);

@@ -173,6 +173,20 @@ async function stopPid(pid, label, report, graceMs = 10000) {
   report.stopped.push({ label, pid, gone: !aliveP(pid) });
 }
 
+// Windows holds transient EPERM/EBUSY/ENOTEMPTY locks on .exe/.node files briefly after taskkill.
+async function removeTree(dir, { timeoutMs = 5000, intervalMs = 150, remove = fs.rmSync, wait = pause, now = Date.now } = {}) {
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    try {
+      remove(dir, { recursive: true, force: true });
+      return null;
+    } catch (error) {
+      if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error && error.code) || now() >= deadline) return error;
+      await wait(intervalMs);
+    }
+  }
+}
+
 // An endpoint is trusted on Windows only under this run's fresh cache.
 function isolatedDaemonCache(base, cache) {
   return !!base && !!cache && path.resolve(cache) === path.join(path.resolve(base), 'cache');
@@ -291,7 +305,8 @@ async function runApp(options) {
     }
     report.checks.legacyDataIntact = legacy.every(name => readText(path.join(userData, name)) === name);
     if (!options.keepTemp) {
-      try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 3 }); } catch (error) { report.notes.push(`temp cleanup: ${error.message}`); }
+      const cleanupError = await removeTree(base);
+      if (cleanupError) report.notes.push(`temp cleanup: ${cleanupError.message}`);
     }
   }
   report.ok = Object.values(report.checks).every(Boolean) && report.checks.reached === true;
@@ -299,24 +314,44 @@ async function runApp(options) {
 }
 
 // Exercise published containers, including mounted/extracted resource paths.
-async function run(options, { launch = runApp, command = execFileSync } = {}) {
+async function run(options, { launch = runApp, command = execFileSync, remove = fs.rmSync, wait = pause, cleanupTimeoutMs = 5000 } = {}) {
   const file = options.app && path.resolve(options.app);
   if (!file || !/\.(dmg|zip)$/.test(file)) return launch({ ...options,
     bundleType: options.bundleType || (file && file.endsWith('.AppImage') ? 'appimage' : file && file.includes('.app') ? 'app' : undefined) });
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-artifact-smoke-'));
-  let mounted = false;
+  let mounted = false, primaryError = null, report = null;
   try {
     if (file.endsWith('.dmg')) {
       command('hdiutil', ['verify', file], { stdio: 'inherit' });
       command('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', work, file], { stdio: 'inherit' });
       mounted = true;
-      return await launch({ ...options, app: path.join(work, 'Werkschaft.app'), bundleType: 'app' });
+      report = await launch({ ...options, app: path.join(work, 'Werkschaft.app'), bundleType: 'app' });
+    } else {
+      await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(file), work, { topLevel: 'Werkschaft' });
+      report = await launch({ ...options, app: path.join(work, 'Werkschaft', 'werkschaft-desktop.exe'), bundleType: 'portable' });
     }
-    await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(file), work, { topLevel: 'Werkschaft' });
-    return await launch({ ...options, app: path.join(work, 'Werkschaft', 'werkschaft-desktop.exe'), bundleType: 'portable' });
+    return report;
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    if (mounted) command('hdiutil', ['detach', work], { stdio: 'inherit' });
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+    let detachError = null;
+    if (mounted) {
+      try {
+        command('hdiutil', ['detach', work], { stdio: 'inherit' });
+      } catch (error) {
+        detachError = error;
+        process.stderr.write(`[smoke] detach (${work}): ${error.message}\n`);
+      }
+    }
+    const cleanupError = await removeTree(work, { timeoutMs: cleanupTimeoutMs, remove, wait });
+    const primaryPassed = !primaryError && (!report || report.ok !== false);
+    if (cleanupError) {
+      if (primaryPassed) throw cleanupError;
+      if (report && Array.isArray(report.notes)) report.notes.push(`temp cleanup: ${cleanupError.message}`);
+      process.stderr.write(`[smoke] temp cleanup (${work}): ${cleanupError.message}\n`);
+    }
+    if (detachError && primaryPassed) throw detachError;
   }
 }
 
@@ -340,4 +375,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, isolatedDaemonCache };
+module.exports = { run, isolatedDaemonCache, removeTree };

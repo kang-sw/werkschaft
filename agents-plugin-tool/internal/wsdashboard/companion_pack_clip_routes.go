@@ -671,8 +671,8 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 		delete(clips, name)
 	}
 	size := len(manifest)
-	for _, name := range pack.files {
-		size += len(pack.assets[name])
+	for _, data := range pack.assets {
+		size += len(data)
 	}
 	for _, data := range clips {
 		size += len(data)
@@ -948,14 +948,13 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 	if strings.Join(files, "\x00") != strings.Join(old.files, "\x00") {
 		return nil, errors.New("the flat asset list changed")
 	}
-	next := &companionPack{manifest: manifest, assets: old.assets, files: old.files, size: len(manifest)}
-	for _, name := range old.files {
-		next.size += len(old.assets[name])
+	next := &companionPack{manifest: manifest, assets: old.assets, files: old.files, size: len(manifest), info: old.info}
+	next.info.Name, next.info.Persona = m.Name, m.Persona
+	syncCompanionStateMachine(next, m.StateMachine)
+	for _, data := range next.assets {
+		next.size += len(data)
 	}
-	info := old.info
-	info.Name, info.Persona = m.Name, m.Persona
-	info.Rev = companionPackRevision(manifest, old.files, old.assets, nil)
-	next.info = info
+	next.info.Rev = companionPackRevision(manifest, old.files, next.assets, nil)
 	next.catalog, next.info.ClipWarnings = parseCompanionClipCatalog(obj)
 	attachCompanionClips(next, budget, func(base string, limit int) ([]byte, error) {
 		data, ok := clips[companionClipsDirName+"/"+base]

@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 )
@@ -37,12 +39,84 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
-	return canonicalName == "call" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName))
+	return canonicalName == "call" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName))
+}
+
+func rigStudioAllowsTool(name string) bool {
+	switch name {
+	case "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write":
+		return true
+	}
+	return isStudioTool(name)
+}
+
+// hostedSessionEntry resolves the trusted connection binding's session, never
+// a caller-supplied key.
+func (s *Server) hostedSessionEntry() (sessionEntry, bool) {
+	key := s.hostedSessionKey()
+	if key == "" {
+		return sessionEntry{}, false
+	}
+	return s.lookupSession(key)
+}
+
+func (s *Server) isRigStudioConnection() bool {
+	entry, ok := s.hostedSessionEntry()
+	return ok && entry.companionRole == CompanionRoleRigStudio
+}
+
+// rigStudioKeyRefusal pins a Rig Studio connection to its own binding: a
+// supplied session_key naming any other session cannot switch role or root.
+func (s *Server) rigStudioKeyRefusal(name string, args map[string]any) string {
+	if !s.isRigStudioConnection() {
+		return ""
+	}
+	raw, present := args["session_key"]
+	if !present || raw == nil {
+		return ""
+	}
+	key, ok := raw.(string)
+	if ok && (strings.TrimSpace(key) == "" || key == s.hostedSessionKey()) {
+		return ""
+	}
+	return fmt.Sprintf("%s: session_key does not match this Rig Studio connection; omit it", name)
 }
 
 // fsReadTools requires a trusted cutover binding to a backend that declares
-// the daemon read tools. A supplied session key cannot grant this surface.
+// the daemon read tools, or a Rig Studio session (whose calls are confined to
+// Record.Root). A non-Rig-Studio supplied session key cannot grant this surface.
 func (s *Server) fsReadTools() bool {
+	entry, _ := s.hostedSessionEntry()
+	return s.fsReadToolsForRole(entry)
+}
+
+func (s *Server) sessionEntryForArgs(args map[string]any) sessionEntry {
+	if entry, ok := s.hostedSessionEntry(); ok && entry.companionRole == CompanionRoleRigStudio {
+		return entry
+	}
+	key, _ := args["session_key"].(string)
+	if strings.TrimSpace(key) == "" {
+		key = s.hostedSessionKey()
+	}
+	if strings.TrimSpace(key) != "" {
+		if entry, ok := s.lookupSession(key); ok {
+			return entry
+		}
+	}
+	return sessionEntry{}
+}
+
+func (s *Server) fsReadToolsForArgs(args map[string]any) bool {
+	return s.fsReadToolsForRole(s.sessionEntryForArgs(args))
+}
+
+func (s *Server) fsReadToolsForRole(entry sessionEntry) bool {
+	if entry.companionRole == CompanionRoleRigStudio {
+		if s.fileWrites != nil && s.fileWrites.CurrentAuthority != nil {
+			return s.fileWrites.CurrentAuthority().Valid()
+		}
+		return true
+	}
 	if s.conversation == "" {
 		return false
 	}
@@ -55,11 +129,16 @@ func (s *Server) fsReadTools() bool {
 // cutoverListed reports whether a tool permanentlyHiddenTool hides is
 // listed on this connection anyway.
 func (s *Server) cutoverListed(name string) bool {
+	hostedEntry, _ := s.hostedSessionEntry()
+	return s.cutoverListedForRole(name, hostedEntry)
+}
+
+func (s *Server) cutoverListedForRole(name string, entry sessionEntry) bool {
 	switch {
 	case isFSWriteTool(name):
-		return s.fileWriteTools()
+		return s.fileWriteToolsForRole(entry)
 	case isFSReadTool(name):
-		return s.fsReadTools()
+		return s.fsReadToolsForRole(entry)
 	case isWebFetchTool(name):
 		return s.webFetchTools()
 	case slices.Contains(cutoverExecTools, name):

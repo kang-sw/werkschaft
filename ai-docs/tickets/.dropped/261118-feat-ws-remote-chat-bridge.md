@@ -4,6 +4,7 @@ related:
   261118-feat-ws-dashboard-anonymous-feedback-button: sibling idea from the same discussion
   261113-refactor-ws-dashboard-drop-lan-serving: remote-access direction (local-only daemon, remote later)
   261112-research-ws-daemon-extension-protocol-chat-adapter: home of the swappable transport adapter (daemon connects out to an adapter)
+dropped: 2026-12-02
 ---
 
 # Remote conversation app for lead sessions (phone and desktop)
@@ -237,3 +238,8 @@ routing metadata only. No new daemon listener.
 Desktop parity and more platforms, approved background alerts, explicit
 file push (desktop-to-phone first), multi-device recovery, and any agreed
 board or approval capability.
+
+
+## Resolution (2026-12-02)
+
+Concept superseded and absorbed into epic `261201-epic-ws-companion-remote` and its child tickets (`261202-feat-ws-remote-relay-v1`, `261202-feat-ws-mailbox-remote-peer`, `261202-feat-ws-remote-bridge-engine`, `261202-feat-ws-remote-chat-pwa-and-drawer`) following owner decisions `(1550)`–`(1563)` (2026-12-02). All security, outbound-only, neutral-push, dedupe, and T0 compatibility invariants carry forward into the epic and child tickets; the transport shifted from Matrix/`wsinbox`/`wslive`/`ws-ext/v1` to `ws-remote-relay/v1` (Cloudflare Workers SQLite DO + self-hosted Go relay) and `ws/mailbox` virtual peer (`id:remote-<conv-token>`) curated routing.

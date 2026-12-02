@@ -44,10 +44,11 @@ const (
 // different queue in another worktree, clone, or mailbox home; a reply-id
 // route is the reply-id in that ring's registry.
 type mailGroupRoute struct {
-	named bool
-	ring  string
-	path  string
-	queue string
+	remote bool
+	named  bool
+	ring   string
+	path   string
+	queue  string
 }
 
 func (r mailGroupRoute) size() int { return len(r.ring) + len(r.path) + len(r.queue) }
@@ -288,6 +289,9 @@ func (s *Server) addressReplyID(addr wsmailbox.Address, root string) string {
 	if addr.Kind == wsmailbox.AddressReplyID {
 		return addr.ReplyID
 	}
+	if addr.Kind == wsmailbox.RemotePeer {
+		return ""
+	}
 	path, err := s.mailboxPaths().ForScope(addr.Scope, root)
 	if err != nil {
 		return ""
@@ -301,6 +305,9 @@ func (s *Server) addressReplyID(addr wsmailbox.Address, root string) string {
 func (s *Server) labelAddressReplyID(addr wsmailbox.Address, root string) string {
 	if addr.Kind == wsmailbox.AddressReplyID {
 		return addr.ReplyID
+	}
+	if addr.Kind == wsmailbox.RemotePeer {
+		return ""
 	}
 	path, err := s.mailboxLabelPath(addr.Scope, root)
 	if err != nil {
@@ -336,6 +343,9 @@ func (s *Server) labelHandleReplyID(handle, root string) string {
 // (resolveMailboxFanOutPaths). A named recipient whose path failed to
 // resolve keeps path "" and can never match.
 func mailGroupRouteFor(r mailboxRecipient, ring string) mailGroupRoute {
+	if r.addr.Kind == wsmailbox.RemotePeer {
+		return mailGroupRoute{remote: true, ring: ring, queue: mailboxAddressString(r.addr)}
+	}
 	if r.addr.Kind == wsmailbox.AddressReplyID {
 		return mailGroupRoute{ring: ring, queue: r.addr.ReplyID}
 	}

@@ -66,6 +66,18 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	}
 	defer release()
 	input := &durableTurnInput{ID: newReportID(), Text: text, Operator: interactive}
+	if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
+		var texts []string
+		if mail {
+			texts = append(texts, c.rec.Mail...)
+		}
+		if reports {
+			texts = append(texts, c.rec.Reports...)
+		}
+		if err := hooks.StageMail(c.rec.ReplyID, input.ID, texts); err != nil {
+			c.durableTurnError("stage remote input attribution", err)
+		}
+	}
 	stage := func(rec *Record) {
 		rec.DurableTurn, rec.DurableInboxClaims = input, nil
 		rec.Queued = rest
@@ -90,6 +102,9 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 		})
 	}
 	if err != nil {
+		if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
+			_ = hooks.DiscardInput(c.rec.ReplyID, input.ID)
+		}
 		return false, err
 	}
 	if !publishedHeld && held != nil {
@@ -163,6 +178,13 @@ func (c *conv) submitDurableTurn(input *durableTurnInput) error {
 	if err := p.submitTurn(input.ID, input.Text, c.rec.DurableSteers, input.Operator); err != nil {
 		c.setStatus(func() { c.turn = false })
 		return err
+	}
+	if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
+		if err := hooks.SubmittedInput(c.rec.ReplyID, input.ID); err != nil {
+			// Model input is already accepted. Do not turn an observer failure into
+			// a resubmission; replay can restore the attribution independently.
+			c.durableTurnError("record remote input acceptance", err)
+		}
 	}
 	return nil
 }

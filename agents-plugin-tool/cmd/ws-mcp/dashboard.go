@@ -231,6 +231,9 @@ func dashboardCommand(args []string) {
 		}
 	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
+	remoteMail := newRemoteMailbox(logw)
+	remoteBridge := newRemoteBridge(logw)
+	companionHooks.remote = remoteMail
 	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
@@ -263,7 +266,7 @@ func dashboardCommand(args []string) {
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -360,6 +363,12 @@ func dashboardCommand(args []string) {
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			if err := remoteMail.open(dir, d, agents); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
+			}
+			if err := remoteBridge.open(dir, d, remoteMail); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote bridge unavailable: %v\n", err)
+			}
 			hiredFn := d.RecordHired
 			onHired.Store(&hiredFn)
 		},
@@ -396,8 +405,18 @@ func dashboardCommand(args []string) {
 			run(closePool)
 			run(companion.Close)
 			wg.Wait()
+			if err := remoteBridge.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote bridge close: %v\n", err)
+			}
+			if err := remoteMail.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote mailbox close: %v\n", err)
+			}
 		},
 	})
+	if err != nil {
+		_ = remoteBridge.close()
+		_ = remoteMail.close()
+	}
 	if errors.Is(err, wsdashboard.ErrLocked) {
 		closePool()
 		closeTracker()
@@ -414,6 +433,13 @@ func dashboardCommand(args []string) {
 	// first mailbox call.
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		fmt.Fprintf(logw, "dashboard: mailbox store: %v\n", err)
+	}
+	daemon.Index().Refresh()
+	if err := remoteMail.reconcile(context.Background()); err != nil {
+		fmt.Fprintf(logw, "dashboard: remote mailbox reconcile: %v\n", err)
+	}
+	if err := remoteBridge.start(context.Background()); err != nil {
+		fmt.Fprintf(logw, "dashboard: remote bridge start: %v\n", err)
 	}
 	stopMailboxSweep := startMailboxSweep(logw)
 	// The export for a previous version runs under the dashboard lock: an

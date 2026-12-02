@@ -164,6 +164,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-focus.js",
 	"dashboard-companion-compositor.js",
 	"dashboard-companion-scenarios.js",
+	"dashboard-companion-state-machine.js",
 	"dashboard-companion-menu.js",
 	"dashboard-companion-reflex.js",
 	"dashboard-companion-guide.js",
@@ -189,6 +190,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-speech.js",
 	"dashboard-companion-vrm-expr.js",
 	"dashboard-companion-vrm-viewport.js",
+	"dashboard-companion-vrm-textures.js",
 	"dashboard-companion-vrm-avatar.js",
 	"dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
@@ -198,7 +200,9 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
+	"dashboard-companion-stage-geometry.js",
 	"dashboard-companion-stage-layout.js",
+	"dashboard-companion-stage-bay.js",
 	"dashboard-companion-stage-window.js",
 	"dashboard-companion-stage.js",
 }
@@ -210,6 +214,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion-messenger-cards.css",
 	"dashboard-companion-messenger-host.css",
 	"dashboard-companion-guide.css",
+	"dashboard-companion-window-modes.css",
 }
 
 var dashboardStyleFiles = []string{
@@ -224,6 +229,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
 	"dashboard-webcard-native.css",
+	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
 	"dashboard-drawer.css",
@@ -247,6 +253,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-topbar-git-diff.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -711,6 +718,7 @@ type pageAssetsData struct {
 	TextFileScript     template.JS
 	TextFileFile       string
 	WrefHoverFile      string
+	TopbarGitDiffFile  string
 	BoardAuditFile     string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -789,6 +797,26 @@ func SetDevAssets(root *wsdevassets.Root) {
 	wswhiteboard.SetDevAssets(root)
 }
 
+// macWordNavModule is the compiled classic-script build of the macOS word
+// navigation module the mention bundle carries ahead of the capsule editor.
+const macWordNavModule = "macos-word-nav-classic.mjs"
+
+// readWithWordNav serves macWordNavModule from the generated modules and treats
+// a missing build as an empty script, as a checkout without the frontend build
+// ships no other generated module either.
+func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
+	return func(name string) ([]byte, error) {
+		if name != macWordNavModule {
+			return read(name)
+		}
+		raw, err := generatedAsset(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return raw, err
+	}
+}
+
 // buildDashboardAssets reads every dashboard asset by file name through read
 // and parses the template for each language.
 func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAssets, error) {
@@ -826,6 +854,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	textFileName, textFileScript := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
 	wrefHoverName, _ := wrefHoverAsset()
+	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
 	settingsTransferName, _ := settingsTransferAsset()
 	lucide, lerr := lucideSprite()
@@ -844,7 +873,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNav(read), []string{"mention.js", macWordNavModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
@@ -918,6 +947,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
 			WrefHoverFile:      wrefHoverName,
+			TopbarGitDiffFile:  topbarGitDiffName,
 			BoardAuditFile:     boardAuditName,
 			TransferFile:       settingsTransferName,
 			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),

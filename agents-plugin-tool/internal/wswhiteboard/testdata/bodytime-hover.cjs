@@ -171,6 +171,8 @@ async function run() {
         errorTimeline.push({ monotonicNs: process.hrtime.bigint().toString(), error: String(err) });
       });
       await page.goto(`http://127.0.0.1:${server.address().port}/${mode}.html`, { waitUntil: 'networkidle', timeout: 15000 });
+      // The fixture is a light scenario; OS scheme no longer selects it, so pin the root.
+      await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), 'light');
       // Missing selectors/timestamps/marks are a structural failure, not a cue
       // to adapt the test by redesigning or silently skipping a case.
       assert.equal(await page.locator('.topic').count(), 4, 'fixture topic contract');

@@ -193,6 +193,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveCompanionClipV2Module(w, r, rest)
 		return
 	}
+	if rest == companionStateMachineModule || strings.HasPrefix(rest, "companion-state-machine-") {
+		serveCompanionStateMachineModule(w, r, rest)
+		return
+	}
 	if strings.HasPrefix(rest, "companion-scene-") {
 		serveCompanionSceneModule(w, r, rest)
 		return
@@ -217,6 +221,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "wref-hover-") {
 		if name, data := wrefHoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "topbar-git-diff-") {
+		if name, data := topbarGitDiffAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

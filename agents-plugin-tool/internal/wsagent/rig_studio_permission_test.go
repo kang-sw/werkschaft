@@ -15,51 +15,91 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 	outside := t.TempDir()
 	rec := Record{Root: root, CompanionRole: companionRoleRigStudio}
 	for _, tc := range []struct {
-		name, tool, input string
-		want              bool
+		name, backend, tool, input string
+		want                       bool
 	}{
-		{"claude-write", "Write", `{"file_path":"clips-v2/new.clip2.json","content":"outside is only text"}`, true},
-		{"claude-read", "Read", `{"file_path":"pack.json"}`, true},
-		{"claude-search", "Grep", `{"path":"clips-v2","pattern":"dur"}`, true},
-		{"agy-write", "write_to_file", `{"TargetFile":"clips-v2/new.clip2.json"}`, true},
-		{"agy-search", "grep_search", `{"SearchPath":"clips-v2"}`, true},
-		{"werk-spelling", "fs.write", `{"path":"clips-v2/new.clip2.json"}`, true},
-		{"codex", "item/fileChange/requestApproval", `{"paths":["clips-v2/a.clip2.json","pack.json"]}`, true},
-		{"multiple-escape", "Write", `{"paths":["pack.json","../escape"]}`, false},
-		{"outside", "Edit", `{"file_path":` + quoteStudio(outside) + `}`, false},
-		{"sibling", "Write", `{"file_path":` + quoteStudio(root+"-other/a") + `}`, false},
-		{"root-itself", "Write", `{"path":"."}`, false},
-		{"root-grep", "Grep", `{"path":".","pattern":"dur"}`, true},
-		{"root-list", "list_dir", `{"DirectoryPath":` + quoteStudio(root) + `}`, true},
-		{"root-glob", "Glob", `{"path":` + quoteStudio(root) + `,"pattern":"clips-v2/*.clip2.json"}`, true},
-		{"agy-find", "find_by_name", `{"SearchDirectory":".","Pattern":"*.json"}`, true},
-		{"glob-parent", "Glob", `{"path":".","pattern":"../**/*"}`, false},
-		{"glob-nested-parent", "Glob", `{"path":"clips-v2","pattern":"x/../../../*"}`, false},
-		{"glob-absolute", "Glob", `{"path":".","pattern":` + quoteStudio(filepath.Join(outside, "*")) + `}`, false},
-		{"glob-home", "Glob", `{"path":".","pattern":"~/*"}`, false},
-		{"glob-missing-pattern", "Glob", `{"path":"."}`, false},
-		{"agy-find-includes", "find_by_name", `{"SearchDirectory":".","Pattern":"*","Includes":["../*"]}`, false},
-		{"agy-find-bad-pattern", "find_by_name", `{"SearchDirectory":".","Pattern":3}`, false},
-		{"missing", "Write", `{}`, false},
-		{"tilde", "Write", `{"path":"~/outside"}`, false},
-		{"cwd", "Write", `{"path":"pack.json","cwd":"/outside"}`, false},
-		{"multi-object", "Write", `{"files":[{"path":"pack.json"},{"path":"../outside"}]}`, false},
+		{"claude-write", BackendClaude, "Write", `{"file_path":"clips-v2/new.clip2.json","content":"outside is only text"}`, true},
+		{"claude-read", BackendClaude, "Read", `{"file_path":"pack.json"}`, true},
+		{"claude-search", BackendClaude, "Grep", `{"path":"clips-v2","pattern":"dur"}`, true},
+		{"agy-write", BackendAgy, "write_to_file", `{"TargetFile":"clips-v2/new.clip2.json"}`, true},
+		{"agy-search", BackendAgy, "grep_search", `{"SearchPath":"clips-v2"}`, true},
+		{"werk-spelling", BackendWerk, "fs.write", `{"path":"clips-v2/new.clip2.json"}`, true},
+		{"codex", BackendCodex, "item/fileChange/requestApproval", `{"paths":["clips-v2/a.clip2.json","pack.json"]}`, true},
+		{"multiple-escape", "", "Write", `{"paths":["pack.json","../escape"]}`, false},
+		{"outside", "", "Edit", `{"file_path":` + quoteStudio(outside) + `}`, false},
+		{"sibling", "", "Write", `{"file_path":` + quoteStudio(root+"-other/a") + `}`, false},
+		{"root-itself", "", "Write", `{"path":"."}`, false},
+		{"root-grep", "", "Grep", `{"path":".","pattern":"dur"}`, true},
+		{"root-list", "", "list_dir", `{"DirectoryPath":` + quoteStudio(root) + `}`, true},
+		{"root-glob", "", "Glob", `{"path":` + quoteStudio(root) + `,"pattern":"clips-v2/*.clip2.json"}`, true},
+		{"agy-find", BackendAgy, "find_by_name", `{"SearchDirectory":".","Pattern":"*.json"}`, true},
+		{"glob-parent", "", "Glob", `{"path":".","pattern":"../**/*"}`, false},
+		{"glob-nested-parent", "", "Glob", `{"path":"clips-v2","pattern":"x/../../../*"}`, false},
+		{"glob-absolute", "", "Glob", `{"path":".","pattern":` + quoteStudio(filepath.Join(outside, "*")) + `}`, false},
+		{"glob-home", "", "Glob", `{"path":".","pattern":"~/*"}`, false},
+		{"glob-missing-pattern", "", "Glob", `{"path":"."}`, false},
+		{"agy-find-includes", BackendAgy, "find_by_name", `{"SearchDirectory":".","Pattern":"*","Includes":["../*"]}`, false},
+		{"agy-find-bad-pattern", BackendAgy, "find_by_name", `{"SearchDirectory":".","Pattern":3}`, false},
+		{"missing", "", "Write", `{}`, false},
+		{"tilde", "", "Write", `{"path":"~/outside"}`, false},
+		{"cwd", "", "Write", `{"path":"pack.json","cwd":"/outside"}`, false},
+		{"multi-object", "", "Write", `{"files":[{"path":"pack.json"},{"path":"../outside"}]}`, false},
 
-		{"malformed", "Write", `{"path":3}`, false},
-		{"empty-member", "Write", `{"paths":["pack.json",""]}`, false},
-		{"unknown", "future_mutator", `{"path":"pack.json"}`, false},
-		{"shell", "Bash", `{"path":"pack.json"}`, false},
-		{"exec", "exec_command", `{"path":"pack.json"}`, false},
-		{"broad-grant", "item/permissions/requestApproval", `{"permissions":{"fileSystem":{"write":["."]}}}`, false},
-		{"grant-root", "item/fileChange/requestApproval", `{"paths":["pack.json"],"grantRoot":"."}`, false},
-		{"convention", "mcp__ws__convention_read", `{}`, true},
-		{"agy-convention", "mcp_ws_convention_read", `{}`, true},
-		{"other-ws", "mcp__ws__fs_write", `{"path":"pack.json"}`, false},
-		{"other-server", "mcp__other__convention_read", `{}`, false},
-		{"unresolved-item", "item/fileChange/requestApproval", `{"itemId":"x"}`, false},
+		{"malformed", "", "Write", `{"path":3}`, false},
+		{"empty-member", "", "Write", `{"paths":["pack.json",""]}`, false},
+		{"unknown", "", "future_mutator", `{"path":"pack.json"}`, false},
+		{"shell", "", "Bash", `{"path":"pack.json"}`, false},
+		{"exec", "", "exec_command", `{"path":"pack.json"}`, false},
+		{"broad-grant", "", "item/permissions/requestApproval", `{"permissions":{"fileSystem":{"write":["."]}}}`, false},
+		{"grant-root", "", "item/fileChange/requestApproval", `{"paths":["pack.json"],"grantRoot":"."}`, false},
+		{"convention", BackendClaude, "mcp__ws__convention_read", `{}`, true},
+		{"agy-convention", BackendAgy, "mcp_ws_convention_read", `{}`, true},
+		{"codex-convention", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"convention.read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"name":"ws-companion-anim-clip"}}}`, true},
+		{"claude-fs-write", BackendClaude, "mcp__ws__fs_write", `{"path":"clips-v2/pack.clip2.json","content":"{}"}`, true},
+		{"claude-fs-edit", BackendClaude, "mcp__ws__fs_edit", `{"path":"clips-v2/pack.clip2.json","edits":[{"oldText":"a","newText":"b"}]}`, true},
+		{"agy-fs-write", BackendAgy, "mcp_ws_fs_write", `{"path":"clips-v2/pack.clip2.json","content":"{}"}`, true},
+		{"agy-fs-read", BackendAgy, "mcp_ws_fs_read", `{"path":"clips-v2/pack.clip2.json"}`, true},
+		{"werk-fs-list", BackendWerk, "fs.list", `{"path":"."}`, true},
+		{"werk-fs-grep", BackendWerk, "fs.grep", `{"path":".","pattern":"wave"}`, true},
+		{"werk-fs-edit", BackendWerk, "fs.edit", `{"path":"clips-v2/pack.clip2.json","edits":[{"oldText":"a","newText":"b"}]}`, true},
+		{"werk-fs-write", BackendWerk, "fs.write", `{"path":"clips-v2/pack.clip2.json","content":"{}"}`, true},
+		{"codex-fs-write", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"fs.write\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":"clips-v2/pack.clip2.json","content":"{}"}}}`, true},
+		{"codex-fs-edit", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"fs.edit\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":"clips-v2/pack.clip2.json","edits":[{"oldText":"a","newText":"b"}]}}}`, true},
+		{"codex-fs-read", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"fs.read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":"clips-v2/pack.clip2.json"}}}`, true},
+		{"non-codex-elicitation", BackendAgy, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"fs.write\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":"clips-v2/pack.clip2.json","content":"{}"}}}`, false},
+		{"fs-write-root", "", "fs.write", `{"path":".","content":"{}"}`, false},
+		{"fs-edit-root", "", "mcp__ws__fs_edit", `{"path":".","edits":[{"oldText":"a","newText":"b"}]}`, false},
+		{"fs-write-escape", "", "fs.write", `{"path":"../outside.txt","content":"{}"}`, false},
+		{"fs-read-escape", "", "mcp_ws_fs_read", `{"path":"../outside.txt"}`, false},
+		{"codex-fs-write-escape", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"fs.write\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":"../outside.txt","content":"{}"}}}`, false},
+		{"codex-fs-write-root", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"fs.write\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":".","content":"{}"}}}`, false},
+		{"codex-other-ws", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"exec.shell\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"cmd":"ls"}}}`, false},
+		{"codex-other-server", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"other","message":"Allow the other MCP server to run tool \"fs.write\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"path":"clips-v2/pack.clip2.json"}}}`, false},
+		{"other-ws-exec", "", "mcp__ws__exec_shell", `{"cmd":"ls"}`, false},
+		{"other-ws-git", "", "mcp_ws_git_commit", `{"title":"x"}`, false},
+		{"other-ws-bare", "", "git.commit", `{"title":"x"}`, false},
+		{"other-server", "", "mcp__other__convention_read", `{}`, false},
+		{"unresolved-item", "", "item/fileChange/requestApproval", `{"itemId":"x"}`, false},
+		{"claude-studio-inspect", BackendClaude, "mcp__ws__studio_inspect", `{}`, true},
+		{"agy-studio-unpack", BackendAgy, "mcp_ws_studio_unpack", `{"ref":"std:motion/nod"}`, true},
+		{"werk-studio-preview", BackendWerk, "studio.preview", `{"action":"play"}`, true},
+		{"codex-studio-std-read", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"studio.std_read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"ref":"std:motion/nod"}}}`, true},
+		{"studio-unknown", "", "mcp__ws__studio_exec", `{}`, false},
+		{"other-ws-whiteboard", "", "mcp__ws__whiteboard_update", `{}`, false},
+		{"other-ws-mailbox", "", "mcp_ws_mailbox_send", `{"to":"x"}`, false},
+		{"other-ws-agent", "", "mcp__ws__agent_spawn", `{}`, false},
+		{"other-ws-tickets", "", "mcp__ws__tickets_query", `{}`, false},
+		// M3: a path-less edits[] entry needs the call's own path to inherit.
+		{"edits-own-path", BackendClaude, "MultiEdit", `{"file_path":"clips-v2/a.clip2.json","edits":[{"old_string":"a","new_string":"b"}]}`, true},
+		{"edits-pathless", "", "MultiEdit", `{"edits":[{"old_string":"a","new_string":"b"}]}`, false},
+		{"edits-all-pathed", "", "multi_replace_file_content", `{"edits":[{"path":"clips-v2/a.clip2.json","old_string":"a"},{"path":"clips-v2/b.clip2.json","old_string":"b"}]}`, true},
+		{"edits-mixed-pathless", "", "multi_replace_file_content", `{"edits":[{"path":"clips-v2/a.clip2.json","old_string":"a"},{"old_string":"b"}]}`, false},
+		{"edits-nested-escape", "", "multi_replace_file_content", `{"file_path":"clips-v2/a.clip2.json","edits":[{"path":"../x","old_string":"a"}]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := companionApprovalAllows(rec, ApprovalRequest{Tool: tc.tool, Input: json.RawMessage(tc.input)}); got != tc.want {
+			caseRec := rec
+			caseRec.Backend = tc.backend
+			if got := companionApprovalAllows(caseRec, ApprovalRequest{Tool: tc.tool, Input: json.RawMessage(tc.input)}); got != tc.want {
 				t.Fatalf("allow=%v want %v", got, tc.want)
 			}
 		})
@@ -101,14 +141,15 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 	r := &Runner{opts: Options{Backends: regs}}
 	for _, tc := range []struct{ backend, mode string }{
 		{BackendClaude, "default"}, {BackendAgy, "default"},
-		{BackendPiRPC, ""}, {BackendWerk, ""}, {BackendCodex, ""}, {"missing", ""},
+		{BackendCodex, "workspace-write"}, {BackendWerk, werkModeWorkspaceWrite},
+		{BackendPiRPC, ""}, {"missing", ""},
 	} {
 		mode, err := r.RigStudioPermissionMode(tc.backend)
 		if tc.mode != "" {
 			if err != nil || mode != tc.mode {
 				t.Fatalf("%s: %s %v", tc.backend, mode, err)
 			}
-		} else if err == nil || !strings.Contains(err.Error(), "claude or agy") {
+		} else if err == nil || !strings.Contains(err.Error(), "claude, agy, codex, or werk") {
 			t.Fatalf("unsupported %s: %v", tc.backend, err)
 		}
 	}
@@ -118,10 +159,12 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 	if _, err := r.RigStudioPermissionMode("not-pi"); err == nil {
 		t.Fatal("backend alias bypassed unsupported approval grade")
 	}
-	for _, backend := range []string{BackendCodex, BackendWerk} {
-		regs["renamed-"+backend] = regs[backend]
-		if _, err := r.RigStudioPermissionMode("renamed-" + backend); err == nil {
-			t.Fatalf("renamed %s bypassed missing native file capability", backend)
+	for _, backend := range []string{BackendClaude, BackendAgy, BackendCodex, BackendWerk} {
+		reg := regs[backend]
+		reg.Catalog = PiRPCCatalog()
+		regs["no-approval-"+backend] = reg
+		if _, err := r.RigStudioPermissionMode("no-approval-" + backend); err == nil {
+			t.Fatalf("no-approval-%s bypassed missing native approval capability", backend)
 		}
 	}
 	reg = regs[BackendClaude]
@@ -132,7 +175,7 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 }
 
 func TestRigStudioFixedModeOperations(t *testing.T) {
-	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		t.Run(backend, func(t *testing.T) {
 			c := &conv{rec: Record{Lead: true, Backend: backend, CompanionRole: companionRoleRigStudio}}
 			for _, mode := range []string{"default", "acceptEdits", "bypassPermissions", "workspace-write", "danger-full-access", "auto", "accept-edits", "bypass"} {
@@ -177,18 +220,28 @@ func TestRigStudioAmbientDynamicOnly(t *testing.T) {
 
 func TestRigStudioWriteCompletionBoundary(t *testing.T) {
 	finished := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["Write"]}`)
+	finishedMCPWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["ws/fs.write"]}`)
+	finishedWerkEdit := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["fs.edit"]}`)
+	finishedClaudeWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["mcp__ws__fs_write"]}`)
+	finishedAgyWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["mcp_ws_fs_write"]}`)
 	read := json.RawMessage(`{"seq":2,"endedAt":8,"toolNames":["Read"]}`)
+	readFS := json.RawMessage(`{"seq":2,"endedAt":8,"toolNames":["ws/fs.read"]}`)
 	for _, tc := range []struct {
 		name string
 		ev   Event
 		want bool
 	}{
 		{"write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finished}}}, true},
+		{"codex-fs-write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedMCPWrite}}}, true},
+		{"werk-fs-edit", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedWerkEdit}}}, true},
+		{"claude-fs-write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedClaudeWrite}}}, true},
+		{"agy-fs-write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedAgyWrite}}}, true},
 		{"tokens", Event{Live: &wslive.Event{Text: "token"}}, false},
 		{"tool-start", Event{Live: &wslive.Event{Batches: []json.RawMessage{finished}}}, false},
 		{"turn-end", Event{TurnEnd: true}, false},
 		{"replay", Event{Replay: true, ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finished}}}, false},
 		{"later-read", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finished, read}}}, false},
+		{"later-fs-read", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedMCPWrite, readFS}}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := rigStudioWriteCompleted(tc.ev); got != tc.want {

@@ -64,6 +64,9 @@ func NeedsOverride(op string, holder, caller Owner) bool {
 type RefusalError struct {
 	Stem    string
 	Message string
+	// Soft refusals leave the index unchanged but are reported as a warning
+	// by Submit, not an error (a close whose guard read a stale view).
+	Soft bool
 }
 
 func (e *RefusalError) Error() string { return e.Message }
@@ -74,6 +77,9 @@ type Outcome struct {
 	Effect  Effect
 	Warning string
 	Audit   []string
+	// Declined marks a live op that changed nothing and was not an error;
+	// Warning says why. It is never recorded in the pending log.
+	Declined bool
 }
 
 // Effect names what an applied operation did to the stem's record.
@@ -341,7 +347,9 @@ func (a *Applier) close(idx *Index, e PendingEntry, at time.Time, replay bool) O
 		if e.Override != nil {
 			why = fmt.Sprintf("the override named %s, who no longer holds it", e.Override.Holder)
 		}
-		return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: fmt.Sprintf(
+		// Soft: Submit turns it into a warning so the write still commits
+		// the replayed pending entries; the host close (the file) stands.
+		return Outcome{Refusal: &RefusalError{Stem: e.Stem, Soft: true, Message: fmt.Sprintf(
 			"%s is held by %s; the close left that lease unchanged (%s)", e.Stem, holderString(reg.Lease), why)}}
 	}
 	reg.Lease.Phase = PhaseClosed

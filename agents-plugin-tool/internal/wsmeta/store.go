@@ -561,6 +561,16 @@ var schema = []string{
 		id INTEGER PRIMARY KEY CHECK(id = 1),
 		migrated_at INTEGER NOT NULL DEFAULT 0
 	)`,
+
+	// Version-scoped stale AGENTS.md prompt dismissals (repo_key, shipped_version).
+	// T0 additive table: SchemaVersion stays 1 and bootstrap_prompt_dismissals
+	// remains untouched for older binary downgrades.
+	`CREATE TABLE IF NOT EXISTS bootstrap_stale_dismissals (
+		repo_key TEXT NOT NULL,
+		shipped_version INTEGER NOT NULL,
+		dismissed_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (repo_key, shipped_version)
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

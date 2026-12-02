@@ -138,6 +138,9 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// RemoteMail observes only trusted mail submitted to the active model turn.
+	RemoteMail RemoteMailHooks
+
 	// ParentHarness reads an external CLI lead's harness from the daemon's
 	// in-memory session index. It must not read session files.
 	ParentHarness func(replyID string) string

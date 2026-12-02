@@ -47,21 +47,34 @@ type delivery struct {
 type entry struct {
 	id               string
 	done, workerDone chan struct{}
-	overflowClient   *core.Client
-	spawnAttempted   bool
-	generation       *generation
-	raw              string
-	launch           wsholder.LaunchSpec
-	transportMu      sync.Mutex
-	attachedClient   *core.Client
-	attachedNext     uint64
-	status           core.Status
-	seq              uint64
-	queue            chan delivery
-	exitDelivered    chan struct{}
-	exitSeen         bool
-	persistMu        sync.Mutex
-	persistErr       error
+	// overflowClient/overflowEpoch name the attachment whose event did not fit
+	// this child's queue: its later events are dropped (they would skip the
+	// missing record) until resync attaches again on the same connection from
+	// the last delivered sequence. A newer epoch supersedes the filter, so a
+	// single slow child never closes the connection its siblings share.
+	overflowClient *core.Client
+	overflowEpoch  uint64
+	resyncPending  bool
+	// replayEpoch/replayPending fence Replay against deliver: each requested
+	// replay of that attachment may rewind the delivered cursor once, at the
+	// first record at or before it, so already-queued pre-replay records
+	// cannot make deliver discard the replayed ones.
+	replayEpoch    uint64
+	replayPending  int
+	spawnAttempted bool
+	generation     *generation
+	raw            string
+	launch         wsholder.LaunchSpec
+	transportMu    sync.Mutex
+	attachedClient *core.Client
+	attachedNext   uint64
+	status         core.Status
+	seq            uint64
+	queue          chan delivery
+	exitDelivered  chan struct{}
+	exitSeen       bool
+	persistMu      sync.Mutex
+	persistErr     error
 }
 
 func New(o Options) *Hub {
@@ -78,16 +91,29 @@ func (h *Hub) AddSink(s wsholder.Sink) {
 	h.mu.Unlock()
 	h.opts.Legacy.AddSink(s)
 }
+
+// Run discovers Core children before legacy scanning starts. A legacy exit
+// hook (cleanup during a legacy scan) consults this hub's listing to tell
+// whether a newer Core lead owns the session's row; before Core discovery
+// that listing has no Core children, so a stale legacy exit could overwrite
+// a live Core lead's registration.
 func (h *Hub) Run() {
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return
+	}
+	h.scanCore()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
 		return
 	}
 	h.wg.Add(1)
+	// Legacy.Run starts with its own legacy scan, then rescans periodically.
 	go func() { defer h.wg.Done(); h.opts.Legacy.Run() }()
 	h.mu.Unlock()
-	h.Scan()
 	<-h.done
 }
 func (h *Hub) Close() {

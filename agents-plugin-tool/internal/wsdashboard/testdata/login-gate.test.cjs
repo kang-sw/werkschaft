@@ -22,6 +22,7 @@ class El {
   appendChild(n) { this.kids.push(n); return n; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   hasAttribute(k) { return k in this.attrs; }
   querySelector() { return new El(); }
   addEventListener(k, f) { this.listeners[k] = f; }
@@ -48,7 +49,7 @@ async function run({ copyStatus = 200, read }) {
   function respond(status, body) { return Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) }); }
   const context = vm.createContext({
     console, URL, Promise,
-    window: { wsLogin: { next: '/s/x', checking: 'checking', invalidText: 'invalid', rate: 'rate', clipfail: 'clipfail', unavailable: 'unavailable' }, matchMedia: () => ({ matches: false, addEventListener() {} }) },
+    window: { wsLogin: { next: '/s/x', checking: 'checking', invalidText: 'invalid', rate: 'rate', clipfail: 'clipfail', unavailable: 'unavailable' }, matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
     document, navigator,
     location: { hash: '', origin: 'http://127.0.0.1:4000', pathname: '/s/x', search: '', replace() {}, reload() {} },
     history: { replaceState() {} },

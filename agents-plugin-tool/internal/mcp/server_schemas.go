@@ -263,6 +263,7 @@ func tools() []map[string]any {
 		},
 	}
 	toolList = append(toolList, execFSWebTools()...)
+	toolList = append(toolList, studioTools()...)
 	toolList = append(toolList, configTools()...)
 	toolList = append(toolList, gitWorktreeTools()...)
 	toolList = append(toolList,

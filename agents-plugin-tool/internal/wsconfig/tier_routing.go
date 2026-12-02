@@ -46,10 +46,9 @@ const TierRoutingMaxHops = 8
 // TierSizes are the four canonical tier sizes, in rank order.
 var TierSizes = []string{"small", "medium", "large", "xlarge"}
 
-// TierGroups are the built-in default parent nodes a playbook role points
-// to by its primary work. Each has no pointer of its own, so it falls
-// through to the bare size on the caller's harness.
-var TierGroups = []string{"explore", "implement", "review"}
+// TierGroups are the built-in parents of playbook roles. None has a pointer,
+// so each falls through to the bare size on the caller's harness.
+var TierGroups = []string{"explore", "implement", "orchestrate", "review", "critique", "design"}
 
 // tierSelectorAll is the default-pointer selector of a node.
 const tierSelectorAll = "*"
@@ -350,6 +349,7 @@ type tierNode struct {
 	kind     TierNodeKind
 	size     string
 	pointers map[string]string
+	packaged bool // pointers["*"] is the packaged role parent (packagedAt)
 }
 
 // NewTierGraph overlays routing on the packaged groups and roles. aliases
@@ -380,7 +380,7 @@ func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 		}
 		node := &tierNode{kind: TierNodeRole, size: NormalizedTier(role.Size), pointers: map[string]string{}}
 		if p := strings.TrimSpace(role.Parent); p != "" {
-			node.pointers[tierSelectorAll] = p
+			node.pointers[tierSelectorAll], node.packaged = p, true
 		}
 		g.nodes[role.Name] = node
 	}
@@ -392,12 +392,14 @@ func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 		}
 		for selector, target := range pointers {
 			node.pointers[selector] = target
+			node.packaged = node.packaged && selector != tierSelectorAll
 		}
 	}
 	for name, bundle := range routing.Bundles {
 		bundle.Slots = maps.Clone(bundle.Slots)
 		g.bundles[name] = bundle
 	}
+	g.healLegacyGroupParents()
 	g.bareErr = g.validateBare()
 	if len(errs) > 0 {
 		g.invalid = fmt.Errorf("%s: %s", ItemAgentTierRouting, strings.Join(errs, "; "))
@@ -463,11 +465,8 @@ func (g *TierGraph) validate() error {
 		}
 	}
 	for _, name := range sortedKeys(g.bundles) {
-		if why, bad := g.reserved(name); bad {
-			return fmt.Errorf("%s: bundle %q is %s; pick another name", ItemAgentTierRouting, name, why)
-		}
-		if _, isNode := g.nodes[name]; isNode {
-			return fmt.Errorf("%s: bundle %q has a node's name", ItemAgentTierRouting, name)
+		if err := g.validateBundleName(name); err != nil {
+			return err
 		}
 		bundle := g.bundles[name]
 		sizes := sortedKeys(bundle.Slots)
@@ -495,7 +494,7 @@ func (g *TierGraph) validate() error {
 			if err != nil {
 				return fmt.Errorf("%s: node %q selector %q: %w", ItemAgentTierRouting, name, selector, err)
 			}
-			if err := g.validateTarget(target, false); err != nil {
+			if err := g.validateTarget(target, false, node.packagedAt(selector)); err != nil {
 				return fmt.Errorf("%s: node %q selector %q: %w", ItemAgentTierRouting, name, selector, err)
 			}
 		}
@@ -521,7 +520,7 @@ func (g *TierGraph) validateBare() error {
 		if err != nil {
 			return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
 		}
-		if err := g.validateTarget(target, true); err != nil {
+		if err := g.validateTarget(target, true, false); err != nil {
 			return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
 		}
 	}
@@ -539,31 +538,6 @@ func (g *TierGraph) missingTarget(target tierTarget) error {
 		kind = "node or bundle"
 	}
 	return fmt.Errorf("%w: unknown %s %q", errTierTargetMissing, kind, target.name)
-}
-
-func (g *TierGraph) validateTarget(target tierTarget, bare bool) error {
-	if target.kind == tierTargetDynamic {
-		return nil
-	}
-	if target.kind == tierTargetHarness {
-		return g.validateStoredHarness(target.name)
-	}
-	if _, ok := g.bundles[target.name]; ok {
-		return nil
-	}
-	if _, ok := g.nodes[target.name]; ok {
-		if bare {
-			return fmt.Errorf("target %q may not point to a node", target.name)
-		}
-		if target.kind == tierTargetBundle {
-			return fmt.Errorf("target %q needs a bundle or a node with a size selector", target.name)
-		}
-		return nil
-	}
-	if g.project {
-		return nil
-	}
-	return g.missingTarget(target)
 }
 
 // BareTokens lists the bare sizes Bare re-points, in size order: all four
@@ -614,53 +588,6 @@ func (g *TierGraph) resolveBare(raw, size, callerHarness, leadHarness string, ru
 	res.Hops = []TierHop{{From: raw, To: target.name + "." + next, Via: via}}
 	res.Harness, res.Size = target.name, next
 	return res, true, nil
-}
-
-// findCycle runs a depth-first search over node edges of every selector and
-// returns the first cycle found as a closed node list, or nil.
-func (g *TierGraph) findCycle(names []string) []string {
-	const (
-		unvisited = iota
-		active
-		done
-	)
-	state := map[string]int{}
-	var stack []string
-	var visit func(string) []string
-	visit = func(name string) []string {
-		state[name] = active
-		stack = append(stack, name)
-		node := g.nodes[name]
-		for _, selector := range sortedKeys(node.pointers) {
-			target, err := parseTierTarget(node.pointers[selector])
-			if err != nil || target.kind != tierTargetNode || g.nodes[target.name] == nil {
-				continue
-			}
-			switch state[target.name] {
-			case active:
-				for i, n := range stack {
-					if n == target.name {
-						return append(append([]string{}, stack[i:]...), target.name)
-					}
-				}
-			case unvisited:
-				if c := visit(target.name); c != nil {
-					return c
-				}
-			}
-		}
-		stack = stack[:len(stack)-1]
-		state[name] = done
-		return nil
-	}
-	for _, name := range names {
-		if state[name] == unvisited {
-			if c := visit(name); c != nil {
-				return c
-			}
-		}
-	}
-	return nil
 }
 
 // TierHop is one transition of a resolution. Via says what decided it:
@@ -960,8 +887,7 @@ func (g *TierGraph) walk(name, size, callerHarness, leadHarness string, useAlias
 		if target.size != "" && target.size != tierSelectorAll {
 			next = target.size
 		}
-		_, bundle := g.bundles[target.name]
-		if target.kind == tierTargetBundle || (target.kind == tierTargetNode && bundle) {
+		if g.targetsBundle(target, via == "default" && node.packagedAt(tierSelectorAll)) {
 			to := target.name
 			if target.size != "" {
 				to += ":" + next

@@ -75,7 +75,10 @@ export interface PerspectiveCamera extends Camera { fov: number; aspect: number 
 export interface OrthographicCamera extends Camera { left: number; right: number; top: number; bottom: number }
 export interface ShapePath { moveTo(x: number,y: number): this; lineTo(x: number,y: number): this; absarc(x: number,y: number,r: number,a: number,b: number,cw: boolean): this; closePath(): this }
 export interface Shape extends ShapePath { holes: ShapePath[] }
-export interface RenderTarget extends Disposable { width: number; height: number; texture: Texture; depthTexture: Texture | null; setSize(w: number,h: number): void }
+export interface RenderTarget extends Disposable {
+  width: number; height: number; texture: Texture; depthTexture: Texture | null; setSize(w: number,h: number): void;
+  scissor: Vector4; scissorTest: boolean; samples: number;
+}
 export interface TargetOptions { type?: number; format?: number; minFilter?: number; magFilter?: number; depthTexture?: Texture; depthBuffer?: boolean; stencilBuffer?: boolean; generateMipmaps?: boolean; samples?: number }
 export interface Renderer extends Disposable {
   outputColorSpace: string; toneMapping: number; toneMappingExposure: number; autoClear: boolean;
@@ -86,6 +89,7 @@ export interface Renderer extends Disposable {
   getClearColor(out: Color): Color; getClearAlpha(): number;
   setRenderTarget(t: RenderTarget | null): void; setClearColor(c: number | Color,a?: number): void;
   clear(color?: boolean,depth?: boolean,stencil?: boolean): void;
+  setScissor(x: number,y: number,w: number,h: number): void; setScissorTest(on: boolean): void;
   setPixelRatio(n: number): void; setSize(w: number,h: number,updateStyle?: boolean): void;
   render(s: Scene,c: Camera): void; resetState(): void;
 }

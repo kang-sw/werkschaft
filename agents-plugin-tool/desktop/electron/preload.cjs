@@ -269,11 +269,9 @@ function installSpeech() {
 // theme-bridge.js: reports the resolved theme ('light' | 'dark') on change.
 function installTheme() {
   const root = document.documentElement;
-  const dark = window.matchMedia('(prefers-color-scheme: dark)');
   let last = '';
   const report = () => {
-    const pinned = root.getAttribute('data-theme');
-    const theme = pinned === 'light' || pinned === 'dark' ? pinned : (dark.matches ? 'dark' : 'light');
+    const theme = root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     if (theme === last) return;
     last = theme;
     try {
@@ -284,7 +282,6 @@ function installTheme() {
   };
   expose('werkschaftThemeBridge', true);
   new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-  dark.addEventListener('change', report);
   report();
 }
 
@@ -333,11 +330,9 @@ function installTitlebar() {
       anchor();
       window.addEventListener('resize', anchor);
       const root = document.documentElement;
-      const media = window.matchMedia('(prefers-color-scheme: dark)');
       const theme = () => ipcRenderer.send(CHANNELS.TITLEBAR_THEME,
-        root.getAttribute('data-theme') || (media.matches ? 'dark' : 'light'));
+        root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
       new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-      media.addEventListener('change', theme);
       theme();
     }, () => {});
   };

@@ -325,7 +325,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.loadMemosFromMeta(d.metaSnap)
 		d.loadLabelsFromMeta(d.metaSnap)
 		if d.metaSnap != nil {
-			d.bootstrap.load(d.metaSnap.BootstrapDismissals)
+			d.bootstrap.load(d.metaSnap.BootstrapDismissals, d.metaSnap.BootstrapStaleDismissals)
 		}
 		d.loadAckChecksFromMeta(d.metaSnap)
 		d.loadHiringFromMeta(d.metaSnap)
@@ -377,6 +377,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.index = NewIndex(idxOpts)
 	}
 	d.loadSessionRetention()
+	d.loadBootstrapAlarm()
 	d.openAudit(logw)
 	d.openConvIndex(logw)
 	d.server = &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -420,6 +421,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		if d.agents != nil {
 			d.agents.Close()
+		}
+		// OnMetaReady may have opened daemon-owned stores before the runner
+		// started. Drain them under the singleton on publication failure too.
+		if d.beforeUnlock != nil {
+			d.beforeUnlock()
 		}
 		d.closeAudit()
 		d.closeConvIndex()

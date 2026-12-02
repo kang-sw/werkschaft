@@ -23,6 +23,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
 
@@ -41,8 +42,10 @@ type Server struct {
 	mailbox        mailboxRuntimeState
 	// mailGroups keeps fan-out audiences (mailbox_groups.go); mailLabels
 	// resolves sender labels, nil for none.
-	mailGroups *MailGroupStore
-	mailLabels MailLabelFunc
+	mailGroups   *MailGroupStore
+	mailLabels   MailLabelFunc
+	remotePeers  wsremote.PeerHooks
+	remoteClaims wsremote.ClaimHook
 	// indexOpts configures the ticket ownership index client; zero values
 	// take the library defaults. Tests inject clocks and timeouts here.
 	indexOpts wsindex.Options
@@ -78,6 +81,7 @@ type Server struct {
 	// companion-body the guide subset of ws/daemon.* only.
 	dashboardGuideEffective bool
 	conv                    ConvHost
+	studio                  StudioHost
 	convHistoryListed       bool
 	ephemeralPool           *wsagent.EphemeralPool
 	stopWorkerWatch         func()

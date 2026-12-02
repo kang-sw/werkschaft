@@ -131,9 +131,6 @@
       if (cur.themeObserver) {
         try { cur.themeObserver.disconnect(); } catch (_) {}
       }
-      if (cur.mediaQuery && cur.onMediaChange && typeof cur.mediaQuery.removeEventListener === "function") {
-        cur.mediaQuery.removeEventListener("change", cur.onMediaChange);
-      }
       if (cur.resizeObserver) {
         try { cur.resizeObserver.disconnect(); } catch (_) {}
       }
@@ -313,8 +310,6 @@
         fitTimer: null,
         statusPollTimer: null,
         themeObserver: null,
-        mediaQuery: null,
-        onMediaChange: null,
         onKeyDown: null
       };
       modal = cur;
@@ -365,14 +360,6 @@
         if (typeof window.MutationObserver === "function" && document.documentElement) {
           cur.themeObserver = new window.MutationObserver(applyTheme);
           cur.themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
-        }
-        if (typeof window.matchMedia === "function") {
-          const mq = window.matchMedia("(prefers-color-scheme: dark)");
-          if (mq && typeof mq.addEventListener === "function") {
-            cur.mediaQuery = mq;
-            cur.onMediaChange = applyTheme;
-            mq.addEventListener("change", applyTheme);
-          }
         }
 
         const wsSend = payload => {

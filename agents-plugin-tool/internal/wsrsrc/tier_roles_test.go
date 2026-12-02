@@ -82,9 +82,9 @@ func TestShippedPackagesTierRolesScan(t *testing.T) {
 	}
 }
 
-// shippedTierRoleInventory is the owner's assignment (1515, 1534) by primary
-// work: role -> parent and the playbook's unchanged size. A playbook that
-// declares tier: must be listed here, and the retained tree must carry it.
+// shippedTierRoleInventory is the owner's assignment (1515, 1534, 2060) by
+// primary work: role -> parent and the playbook's unchanged size. A playbook
+// that declares tier: must be listed here, and the retained tree must carry it.
 var shippedTierRoleInventory = map[string][2]string{
 	"playbook-explore":             {"explore:*", "small"},
 	"reference-discovery":          {"explore:*", "small"},
@@ -93,22 +93,22 @@ var shippedTierRoleInventory = map[string][2]string{
 	"ticket-classifier":            {"explore:*", "medium"},
 	"implementer":                  {"implement:*", "medium"},
 	"delegate-implementer":         {"implement:*", "medium"},
-	"mockup-writer":                {"implement:*", "medium"},
 	"ticket-worker":                {"implement:*", "medium"},
-	"ticket-worker-elevated":       {"implement:*", "large"},
-	"ticket-handler":               {"implement:*", "large"},
-	"ship-handler":                 {"implement:*", "small"},
+	"ticket-worker-elevated":       {"orchestrate:*", "large"},
+	"ticket-handler":               {"orchestrate:*", "large"},
+	"ship-handler":                 {"orchestrate:*", "small"},
+	"review-handler":               {"orchestrate:*", "large"},
 	"reviewer":                     {"review:*", "large"},
 	"code-review-correctness":      {"review:*", "large"},
-	"code-review-fit":              {"review:*", "medium"},
 	"code-review-lite":             {"review:*", "medium"},
 	"code-review-test":             {"review:*", "medium"},
-	"ticket-reviewer-completeness": {"review:*", "medium"},
-	"ticket-reviewer-design":       {"review:*", "large"},
-	"review-handler":               {"review:*", "large"},
 	"ticket-fact-populator":        {"review:*", "medium"},
-	"fresh-read-doc-auditor":       {"review:*", "large"},
-	"fresh-reader-audit":           {"review:*", "large"},
+	"ticket-reviewer-completeness": {"review:*", "medium"},
+	"ticket-reviewer-design":       {"critique:*", "large"},
+	"code-review-fit":              {"critique:*", "medium"},
+	"fresh-reader-audit":           {"critique:*", "large"},
+	"fresh-read-doc-auditor":       {"critique:*", "large"},
+	"mockup-writer":                {"design:*", "medium"},
 	// Supervisor stages fall through to Caller with their own default sizes.
 	"worker-supervisor-triage": {"", "small"},
 	"worker-supervisor-alert":  {"", "medium"},

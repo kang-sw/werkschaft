@@ -32,15 +32,19 @@
   function same(a, b) { return JSON.stringify(canon(a)) === JSON.stringify(canon(b)); }
   function sh(size) { return size === "*" ? "*" : (SHORT[size] || size); }
 
-  // A colon target can be a node or a bundle. Both share one namespace.
-  function decode(pointer, view) {
+  // A colon target can be a node or a bundle. A legacy bundle may share a
+  // group's name, so the source node's described edge (edge, the daemon's
+  // resolution of that selector) decides; without one a stored pointer keeps
+  // bundle precedence.
+  function decode(pointer, view, edge) {
     if (!pointer) return { kind: "none", name: "", size: "*" };
     const dynamic = /^@(caller|lead)\.(\*|small|medium|large|xlarge)$/.exec(pointer);
     if (dynamic) return { kind: dynamic[1], name: "@" + dynamic[1], size: dynamic[2] };
     let i = pointer.indexOf(":");
     if (i >= 0) {
       const name = pointer.slice(0, i);
-      return { kind: findBundle(view, name) ? "bundle" : "node", name: name, size: pointer.slice(i + 1) };
+      const bundle = edge && edge.to === name ? edge.kind === "bundle" : !!findBundle(view, name);
+      return { kind: bundle ? "bundle" : "node", name: name, size: pointer.slice(i + 1) };
     }
     i = pointer.indexOf(".");
     if (i >= 0) return { kind: "harness", name: pointer.slice(0, i), size: pointer.slice(i + 1) };
@@ -316,7 +320,9 @@
           if (key) { lit.keys[key + ">" + hop.via] = true; lit.ids["n:" + key] = true; }
           else lit.ids["bare:" + hop.from] = true;
         } else if (key) {
-          const to = decode(hop.to, view), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
+          const size = String(hop.from).slice(key.length + 1), source = findNode(view, key);
+          const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
+          const to = decode(hop.to, view, hopEdge), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
           lit.keys[key + ">" + id] = true;
           lit.ids["n:" + key] = true;
           lit.ids[id] = true;

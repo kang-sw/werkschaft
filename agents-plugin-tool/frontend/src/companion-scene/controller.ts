@@ -1,4 +1,4 @@
-import { scrollLock } from "../companion-stage/window-geometry.ts";
+import { isFixedWindowMode, scrollElevation, toWindowMode } from "../companion-stage/window-geometry.ts";
 import type { Options, Initial, Handle, SceneInstance, Frame, BeforeRender, EngineApi, SceneId, Quality, Tod } from "./types.ts";
 import { createEngine } from "./engine.ts";
 import { createScheduler } from "./scheduler.ts";
@@ -8,6 +8,7 @@ import * as geom from "./geom.ts";
 import * as sky from "./sky.ts";
 import * as particles from "./particles.ts";
 import * as tod from "./tod.ts";
+import { applyProjection, PORTRAIT_ASPECT, portraitFov } from "./projection.ts";
 import { createResources, sceneResources, disposeObject, yieldBuild } from "./resources.ts";
 
 declare global {
@@ -16,6 +17,7 @@ declare global {
 const isTod = (s: unknown): s is Tod => s === "auto" || s === "day" || s === "golden" || s === "blue";
 const isQuality = (s: unknown): s is Quality => s === "low" || s === "balanced" || s === "high";
 const isScene = (s: unknown): s is SceneId => s === "colosseum" || s === "moraine";
+export { PORTRAIT_ASPECT, portraitFov };
 
 export function mount(opts: Options, initial: Initial): Handle {
   const { THREE, bay, canvas } = opts, doc = bay.ownerDocument;
@@ -33,6 +35,8 @@ export function mount(opts: Options, initial: Initial): Handle {
   };
   let requestedView = typeof initial.view === "string" ? initial.view : "";
   let scrollTarget = 0, scrollCur = 0;
+  let windowMode = toWindowMode(initial.mode), fixed = isFixedWindowMode(windowMode);
+  const scrollOut = { distance: 0, offset: 0, elevation: 0 };
   let sceneId = initial.scene, mode = isTod(initial.tod) ? initial.tod : "auto";
   let scene: SceneInstance | null = null, fx: ReturnType<typeof particles.createParticles> | null = null;
   let build: AbortController | null = null, generation = 0;
@@ -41,7 +45,8 @@ export function mount(opts: Options, initial: Initial): Handle {
   let disposed = false, lost = false, unavailable = false, visible = false;
   let time = 0, lastTime = -Infinity, frames = 0, blend = 0;
   let width = 1, height = 1, px = 0, py = 0, tx = 0, ty = 0;
-  let lightingActive = false;
+  let lightingActive = false, scrollDirty = false, clipped = false, offscreenCheck = 0;
+  const clip = { x: 0, y: 0, w: 1, h: 1 };
   const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 14000);
   camera.layers.enable(particles.FX_LAYER);
   const point = new THREE.Vector3(), target = new THREE.Vector3(), head = new THREE.Vector3();
@@ -66,9 +71,15 @@ export function mount(opts: Options, initial: Initial): Handle {
   function measure() {
     visible = false;
     if (disposed || !list || lost || unavailable || doc.hidden || !intersecting || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
-    const pane = bay.getBoundingClientRect(), viewport = list.getBoundingClientRect();
-    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= viewport.top + list.clientHeight) return false;
+    const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
+    const clipBottom = fixed ? viewport.bottom : viewport.top + list.clientHeight;
+    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= clipBottom) return false;
     visible = true;
+    // Visible slice inside the clip viewport (CSS px, top-left origin in the bay).
+    const sliceTop = Math.max(pane.top, viewport.top), sliceBottom = Math.min(pane.bottom, clipBottom);
+    // The slice is full-width: only the vertical extent is clipped by the rail.
+    clip.x = 0; clip.y = sliceTop - pane.top; clip.h = sliceBottom - sliceTop; clip.w = pane.width;
+    clipped = clip.h < pane.height - 0.5;
     const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
     if (doc.documentElement.hasAttribute?.("data-companion-resizing")) return false;
     const changed = width !== pane.width || height !== pane.height || pr !== engine.size.pr;
@@ -89,6 +100,9 @@ export function mount(opts: Options, initial: Initial): Handle {
     if (disposed || lost || unavailable || !visible || !scene) return;
     // visibilitychange normally handles this; guard races before the next event.
     if (doc.hidden) { visible = false; stop(); return; }
+    // A coalesced scroll draw re-measures once: visibility and the clip slice
+    // move with scrollTop, while the altitude itself is read below every draw.
+    if (scrollDirty) { scrollDirty = false; measure(); if (!visible) { stop(); return; } }
     try {
       const idle = opts.isIdle(), reduced = motion.matches;
       const dt = Number.isFinite(lastTime) ? Math.min(0.2, Math.max(0, now - lastTime) / 1000) : 0;
@@ -120,7 +134,9 @@ export function mount(opts: Options, initial: Initial): Handle {
       target.set(0, d.height, 0);
       scene.anchor.localToWorld(point); scene.anchor.localToWorld(target);
       camera.position.copy(point); camera.lookAt(target);
-      camera.fov = pose?.fov ?? d.fov; camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+      camera.far = scene.far;
+      applyProjection(camera, pose?.fov ?? d.fov, scene.shiftRefAspect);
+      camera.updateMatrixWorld(true);
       scene.sky?.update(camera);
       if (scene.sky) { scene.sky.uniforms.uCirrus.value = preset.cirrus; scene.sky.uniforms.uStars.value = preset.stars; }
       engine.renderer.info.reset();
@@ -134,7 +150,7 @@ export function mount(opts: Options, initial: Initial): Handle {
       engine.post.sunVis = facing > 0 ? (1 - geom.smoothstep(1, 1.6, Math.max(Math.abs(sunScreen.x), Math.abs(sunScreen.y)))) * geom.smoothstep(-0.02, 0.05, sun.y) * geom.smoothstep(0, 0.25, facing) : 0;
       Object.assign(before, frame);
       scene.beforeRender?.(before);
-      engine.render(scene.scene, camera, reduced ? 0 : time);
+      engine.render(scene.scene, camera, reduced ? 0 : time, clipped ? clip : null);
       head.set(0, d.height + 0.09, 0); scene.anchor.localToWorld(head);
       studioSun.copy(sun).transformDirection(camera.matrixWorldInverse);
       lighting.preset = preset; lighting.visibility = scene.sunVisibility?.(head, sun) ?? 1;
@@ -212,12 +228,18 @@ export function mount(opts: Options, initial: Initial): Handle {
     const pane = bay.getBoundingClientRect();
     tx = geom.clamp(((event.clientX - pane.left) / pane.width) * 2 - 1, -1, 1);
     ty = geom.clamp(-(((event.clientY - pane.top) / pane.height) * 2 - 1), -1, 1);
+    const wasIdle = opts.isIdle();
     opts.activity();
+    if (wasIdle) scheduler.wake();
   }, { passive: true, ...listeners });
   pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
 
+  // A pinned window clips against its panel; the inline window against the list.
+  function clipHost(current: HTMLElement) {
+    return fixed ? bay.parentElement ?? current : current;
+  }
   function readScrollTarget() {
-    return list ? scrollLock(list.scrollHeight, list.clientHeight, list.scrollTop, height).elevation : 0;
+    return list ? scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, height, fixed, scrollOut).elevation : 0;
   }
   function bind(next: HTMLElement | null) {
     if (disposed || next === list) return;
@@ -229,16 +251,27 @@ export function mount(opts: Options, initial: Initial): Handle {
       const current = list;
       listEvents = new AbortController();
       current.addEventListener("scroll", () => {
+        // Altitude follows scrollTop at once; only the GPU draw is coalesced into
+        // one scheduler frame, so a 120Hz scroll burst cannot force 120 renders.
         scrollTarget = readScrollTarget();
         scrollCur = scrollTarget;
-        opts.activity(); refresh(true);
+        const wasIdle = opts.isIdle();
+        opts.activity();
+        scrollDirty = true;
+        if (visible && scene) scheduler.poke(motion.matches);
+        else if (!offscreenCheck) {
+          // Not drawing: measuring per scroll event would force layout at the
+          // input rate. One re-check per frame finds the bay coming back.
+          offscreenCheck = win.requestAnimationFrame(() => { offscreenCheck = 0; if (!disposed) refresh(); });
+        }
+        if (wasIdle) scheduler.wake();
       }, { passive: true, signal: listEvents.signal });
       size.observe(current);
       intersection = new IntersectionObserver(entries => {
         if (list !== current) return;
         intersecting = entries.some(entry => entry.target === bay && entry.isIntersecting);
         refresh();
-      }, { root: current });
+      }, { root: clipHost(current) });
       intersection.observe(bay);
     }
     refresh(true);
@@ -254,6 +287,16 @@ export function mount(opts: Options, initial: Initial): Handle {
     setOptions(options) {
       if (disposed) return;
       let changed = false;
+      if (options.mode !== undefined) {
+        const next = toWindowMode(options.mode);
+        if (next !== windowMode) {
+          // Callers move the bay first. Crossing inline <-> pinned rebuilds the
+          // observers for the new clip root; the GL context always survives.
+          const crossed = isFixedWindowMode(next) !== fixed;
+          windowMode = next; fixed = isFixedWindowMode(next);
+          if (crossed && list) { const current = list; bind(null); bind(current); } else changed = true;
+        }
+      }
       if (typeof options.view === "string" && options.view !== requestedView) {
         requestedView = options.view;
         if (scene) {

@@ -114,11 +114,14 @@ type companionClipCatalog struct {
 	// hasReserved is set when calibration or props is present at all, valid
 	// or not: the raw bytes are preserved and an install must not drop them.
 	hasReserved bool
+	// hasStateMachine is set when pack.json declares a stateMachine script;
+	// callers scope the protection to local (forked) packs.
+	hasStateMachine bool
 }
 
 // authored reports Studio-authored content an install must not replace.
 func (c *companionClipCatalog) authored(clips map[string][]byte) bool {
-	return c != nil && (len(c.actions) > 0 || len(c.sentinels) > 0 || c.hasCalibration || c.hasReserved || len(clips) > 0 ||
+	return c != nil && (len(c.actions) > 0 || len(c.sentinels) > 0 || c.hasCalibration || c.hasReserved || c.hasStateMachine || len(clips) > 0 ||
 		len(c.v2.declared) > 0 || len(c.v2.files) > 0)
 }
 
@@ -301,6 +304,7 @@ func parseCompanionClipCatalog(obj companionObject) (*companionClipCatalog, []st
 			warn.add("props: %s; ignored", err)
 		}
 	}
+	_, cat.hasStateMachine = obj["stateMachine"]
 	cat.v2 = parseCompanionClipV2Catalog(obj, &warn)
 	return cat, warn.list
 }
@@ -758,6 +762,14 @@ func companionPackRevision(raw []byte, files []string, assets, clips map[string]
 	for _, name := range files {
 		hashCompanionPart(revision, []byte(name))
 		hashCompanionPart(revision, assets[name])
+	}
+	// The stateMachine script is an asset outside the validator's list; a
+	// script-less pack keeps its earlier revision.
+	for _, name := range sortedCompanionKeys(assets) {
+		if strings.HasSuffix(name, companionStateMachineExt) {
+			hashCompanionPart(revision, []byte(name))
+			hashCompanionPart(revision, assets[name])
+		}
 	}
 	for _, name := range sortedCompanionKeys(clips) {
 		hashCompanionPart(revision, []byte(name))

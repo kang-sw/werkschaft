@@ -256,3 +256,92 @@ test("before-chat promotes an active autosave and preserves conflict reload thro
   assert.equal((frame.messages.at(-1) as { ok: boolean }).ok, false);
   assert.equal(f.bannerOptions.at(-1)!.reload, true);
 });
+
+test("state-machine SSE moves the pack revision and drives the simulator: update -> load(new etag) -> smoke -> POST -> stage", async () => {
+  const f = await fixture(), base = globalThis.fetch, urls: string[] = [], posted: unknown[] = [];
+  class Channel { static sent: unknown[] = []; postMessage(data: unknown) { Channel.sent.push(data); } close() {} }
+  Object.assign(globalThis, { BroadcastChannel: Channel, fetch: async (url: string, options?: RequestInit) => {
+    if (url.includes("/state-machine?rev=")) { urls.push(url); return new Response("no script", { status: 404 }); }
+    if (url === "/api/companion/studio/state-machine-validation") { urls.push(url); posted.push(JSON.parse(String(options!.body))); return new Response(null, { status: 204 }); }
+    return base(url as never, options as never);
+  } });
+  f.event().emit("state-machine-updated", { pack_id: "one", key: "state-machine", path: "state-machine.js", etag: "sm1", source: "agent" });
+  assert.equal(f.state.rev, "sm1");
+  for (let i = 0; i < 8 && Channel.sent.length === 0; i++) await tick();
+  assert.deepEqual(urls, ["/api/companion/packs/one/state-machine?rev=sm1", "/api/companion/studio/state-machine-validation"]);
+  assert.deepEqual((posted[0] as { packId: string; etag: string; ok: boolean }), { ...(posted[0] as object), packId: "one", etag: "sm1", ok: true });
+  assert.deepEqual(Channel.sent, [{ type: "script", packId: "one", etag: "sm1" }]);
+  f.event().emit("state-machine-error", { pack_id: "one", key: "state-machine", etag: "sm2", error: "state-machine.js: syntax error" });
+  assert.equal(f.state.rev, "sm2", "a rejected file still moved the revision");
+  f.event().emit("state-machine-updated", { pack_id: "other", etag: "x" });
+  assert.equal(f.state.rev, "sm2", "another pack's script is ignored");
+  await tick();
+  assert.equal(urls.length, 2, "an error does not reload the running script");
+});
+
+test("Start from built-in matches the pack revision a clip-v2 SSE moved, not the one the simulator opened with", async () => {
+  const f = await fixture(), base = globalThis.fetch, puts: RequestInit[] = [];
+  Object.assign(globalThis, { fetch: async (url: string, options?: RequestInit) => {
+    if (url === "/api/companion/state-machine/reference.js") return new Response("export function onEvent() { return null; }\n");
+    if (url === "/api/companion/packs/one/state-machine" && options?.method === "PUT") {
+      puts.push(options);
+      return new Response(JSON.stringify({ error: "stop here" }), { status: 412 });
+    }
+    return base(url as never, options as never);
+  } });
+  f.event().emit("clip-v2-updated", { pack_id: "one", key: "other", etag: "\"c1\"" });
+  assert.equal(f.state.rev, "c1");
+  const find = (node: Element): Element | undefined =>
+    (node.dataset as { simAction?: string }).simAction === "start-builtin" ? node : node.children.map(find).find(Boolean);
+  const start = find(f.nodes.get("studioSim")!);
+  assert.ok(start, "the simulator panel renders Start from built-in");
+  start.listeners.get("click")!({});
+  for (let i = 0; i < 8 && puts.length === 0; i++) await tick();
+  assert.equal(puts.length, 1);
+  assert.equal((puts[0]!.headers as Record<string, string>)["If-Match"], "\"c1\"");
+});
+
+test("context always posts for an active pack: none on deselect, VRM and playback state, cleared on pack switch", async () => {
+  const f = await fixture();
+  f.state.vrmMeta = { name: "Avatar", metaVersion: "1", bones: ["hips", "spine"], expressions: ["happy"] };
+  f.state.playing = true;
+  await f.timers();
+  let last = f.contexts.at(-1)!;
+  assert.equal(last.selection_state, "pack"); assert.equal(last.clip_key, "hips");
+  assert.equal(last.playing, true); assert.equal(last.duration_s, 2);
+  assert.deepEqual(last.vrm, { name: "Avatar", spec_version: "1", bones: ["hips", "spine"], expressions: ["happy"] });
+  f.state.items.set("idle", { key: "idle", kind: "builtin", clip: null, v2Asset: null, isSentinel: true });
+  f.state.selectedKey = "idle"; f.workspace.selection(); await f.timers();
+  last = f.contexts.at(-1)!;
+  assert.equal(last.selection_state, "none"); assert.equal(last.clip_key, ""); assert.equal(last.playing, false);
+  assert.ok(last.vrm, "a none selection still reports the VRM");
+  const before = f.contexts.length;
+  f.state.packInfo = { id: "two", renderer: "vrm" }; await f.workspace.pack(); await tick();
+  const cleared = f.contexts.slice(before).find(context => context.pack_id === "one");
+  assert.equal(cleared?.selection_state, "none", "the unloaded pack's selection is cleared");
+});
+
+test("studio-preview commands apply for the own pack only, fresh only, and ack through context", async () => {
+  const f = await fixture(), selected: string[] = [], playing: boolean[] = [];
+  f.S.selectClip = async key => { selected.push(key); f.state.selectedKey = key; };
+  f.S.setPlaying = value => { playing.push(value); f.state.playing = value; };
+  const preview = async (command: Record<string, unknown>) => {
+    f.event().emit("studio-preview", { pack_id: "one", issued_ms: Date.now(), ...command }); await f.workspace.flush(); await tick();
+  };
+  await preview({ id: "seek1", action: "seek", time_sec: 1.25 });
+  assert.equal(f.contexts.at(-1)!.preview_ack, "seek1"); assert.equal(f.contexts.at(-1)!.playhead_s, 1.25);
+  await preview({ id: "seek2", action: "seek", time_sec: 99 });
+  assert.equal(f.state.playTime, 2, "seek clamps to the clip duration");
+  await preview({ id: "play1", action: "play" });
+  assert.equal(playing.at(-1), true); assert.equal(f.contexts.at(-1)!.preview_ack, "play1");
+  await preview({ id: "sel1", action: "select", clip_key: "hips" });
+  assert.deepEqual(selected, ["hips"]);
+  await preview({ id: "bad1", action: "select", clip_key: "missing" });
+  assert.equal(f.contexts.at(-1)!.preview_ack, undefined, "a failed command reports context without acking");
+  assert.equal(f.contexts.some(context => context.preview_ack === "bad1"), false);
+  assert.match(f.banners.at(-1)!, /Unknown clip missing/);
+  const count = f.contexts.length;
+  await preview({ id: "other", action: "play", pack_id: "two" });
+  await preview({ id: "stale", action: "play", issued_ms: Date.now() - 20_000 });
+  assert.equal(f.contexts.length, count, "foreign and stale commands are ignored");
+});

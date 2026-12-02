@@ -4,7 +4,7 @@ kind: render
 role: auditor
 tier: large
 tier-role: fresh-read-doc-auditor
-tier-parent: review:*
+tier-parent: critique:*
 variables:
   - TargetFiles
 ---

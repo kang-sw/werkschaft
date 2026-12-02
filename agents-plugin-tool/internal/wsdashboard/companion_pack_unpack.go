@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -73,86 +74,16 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 	result := companionUnpackResult{Unpacked: []string{}, Skipped: []companionUnpackSkip{}, Catalog: []json.RawMessage{}}
 	seen := map[string]bool{}
 	for _, ref := range req.Refs {
-		_, key, _ := strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
-		skip := func(reason string) { result.Skipped = append(result.Skipped, companionUnpackSkip{ref, key, reason}) }
-		data := companionClipV2Std()[ref]
-		if _, err := validateCompanionClipV2(data, ""); err != nil {
-			skip(err.Error())
-			continue
-		}
-		// Embedded ref names may use hyphens; the validated document owns
-		// the portable local key. Keep its source bytes unchanged.
-		var document struct{ Key string }
-		_ = json.Unmarshal(data, &document)
-		key = document.Key
-		if seen[key] {
-			skip("duplicate key from a higher-precedence ref")
-			continue
-		}
-		seen[key] = true
-		pack = d.companionPacks.active.Load().byID[id]
-		if pack == nil {
+		key, reason, gone := d.companionStudioUnpackRef(id, ref, "", req.Overwrite, seen)
+		if gone {
 			companionWriteError(w, 409, "pack disappeared during unpack")
 			return
 		}
-		if !req.Overwrite && pack.catalog.v2.owns(key) {
-			skip("existing clips-v2 file or catalog entry; overwrite is false")
-			continue
-		}
-		if companionSentinelKey(key) {
-			skip("sentinel keys cannot be unpacked into actions")
-			continue
-		}
-		// Observe an explicitly overwritten uncatalogued file before invoking
-		// the ordinary pinned transaction. Its exact bytes remain drift-checked.
-		if req.Overwrite && pack.catalog.v2.files[key+companionClipV2Ext] {
-			if err := d.companionPacks.observeCompanionStudioTarget(d.companionOptions(), id, key); err != nil {
-				skip(err.Error())
-				continue
-			}
-			pack = d.companionPacks.active.Load().byID[id]
-			if pack == nil {
-				companionWriteError(w, 409, "pack disappeared during unpack")
-				return
-			}
-		}
-		plan, err := planCompanionClipV2Put(key, companionStudioPutBody(data, companionStudioEntry(key, data)))
-		if err == nil {
-			original := plan
-			plan = func(p *companionPack) (*companionClipChange, error) {
-				obj, e := companionManifestObject(p)
-				if e != nil {
-					return nil, e
-				}
-				v2, e := companionClipV2Object(obj)
-				if e != nil {
-					return nil, e
-				}
-				items, e := companionActionItems(v2)
-				if e != nil {
-					return nil, e
-				}
-				if len(companionActionIndices(items, key)) == 0 && len(items) >= companionActionsMax {
-					return nil, errors.New("clips_v2.actions is at the 64-entry cap")
-				}
-				change, err := original(p)
-				if err == nil {
-					// Unpack copies the embedded file verbatim, beyond its JSON token.
-					change.write, change.data = "", nil
-					if !bytes.Equal(p.clips[companionClipV2File(key)], data) {
-						change.write, change.data = companionClipV2File(key), data
-					}
-				}
-				return change, err
-			}
-			_, err = d.companionPacks.editPack(d.companionOptions(), id, pack.info.Rev, plan)
-		}
-		if err != nil {
-			skip(err.Error())
+		if reason != "" {
+			result.Skipped = append(result.Skipped, companionUnpackSkip{ref, key, reason})
 			continue
 		}
 		result.Unpacked = append(result.Unpacked, key)
-		d.companionStudioSaved(id, key, "unpack")
 	}
 	// A concurrent uninstall can land after the last per-ref check.
 	pack = d.companionPacks.active.Load().byID[id]
@@ -172,6 +103,114 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 		result.Catalog = []json.RawMessage{}
 	}
 	writeJSON(w, 200, result)
+}
+
+// companionStudioUnpackRef copies one validated embedded ref into the pack. A
+// non-empty targetKey renames the local key; reason reports a refused ref and
+// gone a pack that disappeared mid-transaction.
+// companionUnpackExistsReason is the refusal for an owned key without overwrite.
+const companionUnpackExistsReason = "existing clips-v2 file or catalog entry; overwrite is false"
+
+func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite bool, seen map[string]bool) (key, reason string, gone bool) {
+	_, key, _ = strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
+	data := companionClipV2Std()[ref]
+	if data == nil {
+		return key, "unknown std clip ref", false
+	}
+	if _, err := validateCompanionClipV2(data, ""); err != nil {
+		return key, err.Error(), false
+	}
+	// Embedded ref names may use hyphens; the validated document owns
+	// the portable local key. Keep its source bytes unchanged.
+	var document struct{ Key string }
+	_ = json.Unmarshal(data, &document)
+	key = document.Key
+	if targetKey != "" && targetKey != key {
+		if !validCompanionClipKey(targetKey) {
+			return targetKey, "invalid target_key", false
+		}
+		renamed, err := companionStudioRekey(data, key, targetKey)
+		if err != nil {
+			return targetKey, err.Error(), false
+		}
+		data, key = renamed, targetKey
+	}
+	if seen[key] {
+		return key, "duplicate key from a higher-precedence ref", false
+	}
+	seen[key] = true
+	pack := d.companionPacks.active.Load().byID[id]
+	if pack == nil {
+		return key, "", true
+	}
+	if !overwrite && pack.catalog.v2.owns(key) {
+		return key, companionUnpackExistsReason, false
+	}
+	if companionSentinelKey(key) {
+		return key, "sentinel keys cannot be unpacked into actions", false
+	}
+	// Observe an explicitly overwritten uncatalogued file before invoking
+	// the ordinary pinned transaction. Its exact bytes remain drift-checked.
+	if overwrite && pack.catalog.v2.files[key+companionClipV2Ext] {
+		if err := d.companionPacks.observeCompanionStudioTarget(d.companionOptions(), id, key); err != nil {
+			return key, err.Error(), false
+		}
+		pack = d.companionPacks.active.Load().byID[id]
+		if pack == nil {
+			return key, "", true
+		}
+	}
+	plan, err := planCompanionClipV2Put(key, companionStudioPutBody(data, companionStudioEntry(key, data)))
+	if err == nil {
+		original := plan
+		plan = func(p *companionPack) (*companionClipChange, error) {
+			obj, e := companionManifestObject(p)
+			if e != nil {
+				return nil, e
+			}
+			v2, e := companionClipV2Object(obj)
+			if e != nil {
+				return nil, e
+			}
+			items, e := companionActionItems(v2)
+			if e != nil {
+				return nil, e
+			}
+			if len(companionActionIndices(items, key)) == 0 && len(items) >= companionActionsMax {
+				return nil, errors.New("clips_v2.actions is at the 64-entry cap")
+			}
+			change, err := original(p)
+			if err == nil {
+				// Unpack copies the embedded file verbatim, beyond its JSON token.
+				change.write, change.data = "", nil
+				if !bytes.Equal(p.clips[companionClipV2File(key)], data) {
+					change.write, change.data = companionClipV2File(key), data
+				}
+			}
+			return change, err
+		}
+		_, err = d.companionPacks.editPack(d.companionOptions(), id, pack.info.Rev, plan)
+	}
+	if err != nil {
+		return key, err.Error(), false
+	}
+	d.companionStudioSaved(id, key, "unpack")
+	return key, "", false
+}
+
+// companionStudioRekey renames a clip's top-level key while keeping the
+// remaining authored bytes; the result is revalidated under the new key.
+func companionStudioRekey(data []byte, from, to string) ([]byte, error) {
+	pattern := regexp.MustCompile(`"key"\s*:\s*"` + regexp.QuoteMeta(from) + `"`)
+	loc := pattern.FindIndex(data)
+	if loc == nil {
+		return nil, errors.New("embedded clip has no renamable key")
+	}
+	out := append(append(append([]byte(nil), data[:loc[0]]...), []byte(`"key": "`+to+`"`)...), data[loc[1]:]...)
+	if _, err := validateCompanionClipV2(out, to); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // observeCompanionStudioTarget covers a user-authorized overwrite without

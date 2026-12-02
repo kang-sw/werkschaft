@@ -1120,8 +1120,9 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 			t.Errorf("the worktree rows lack %s:\n%s", want, body)
 		}
 	}
-	if !strings.Contains(body, `<span class="wf">· root</span><button type="button" class="rnew"`) || !strings.Contains(body, `aria-expanded="false"><svg`) || !strings.Contains(body, `</svg></button><span class="gs"`) {
-		t.Errorf("the new-session button must be the icon alone, between the row's label and its change count:\n%s", body)
+	rnewPos := strings.Index(body, `<span class="wf">· root</span></span><button type="button" class="rnew"`)
+	if rnewPos < 0 || !strings.Contains(body, `aria-expanded="false"><svg`) || strings.Index(body, `<span class="gs"`) < rnewPos {
+		t.Errorf("rnew must follow .wt-label before .gs:\n%s", body)
 	}
 	if n := strings.Count(body, `class="rnew"`); n != 2 {
 		t.Errorf("new-session buttons under the repository = %d, want one per worktree row", n)

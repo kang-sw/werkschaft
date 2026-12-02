@@ -16,6 +16,8 @@ const state = (p) => p.evaluate(() => {
 async function open(b, nested, scheme, width) {
   const p = await b.newPage({ viewport: { width: width || 1280, height: 800 }, colorScheme: scheme || 'dark' });
   await p.goto('file://' + file); await p.waitForTimeout(600);
+  // OS scheme no longer switches the theme: pin the root's data-theme.
+  await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme || 'dark');
   if (nested) await p.evaluate(() => {
     const box = document.createElement('div');
     box.id = 'nest'; box.style.cssText = 'height:760px;overflow:auto';

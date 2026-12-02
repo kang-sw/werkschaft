@@ -1,0 +1,41 @@
+//go:build windows
+
+package wsremote
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"golang.org/x/sys/windows"
+)
+
+func newCFDeployCmd(ctx context.Context, name string, args []string) (*exec.Cmd, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if strings.EqualFold(filepath.Base(cmd.Path), "npx.cmd") {
+		// npm's Windows batch shim is not a CreateProcess executable. Invoke
+		// its bundled JS entry point directly, preserving argv without cmd.exe.
+		cli := filepath.Join(filepath.Dir(cmd.Path), "node_modules", "npm", "bin", "npx-cli.js")
+		if info, err := os.Stat(cli); err != nil || info.IsDir() {
+			return nil, errors.New("Node.js bundled npx entry point is missing")
+		}
+		cmd = exec.CommandContext(ctx, "node", append([]string{cli}, args...)...)
+	}
+	return cmd, nil
+}
+
+func configureCFDeployCmd(cmd *exec.Cmd) {
+	execjob.ConfigureCommand(cmd)
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	cmd.SysProcAttr.HideWindow = true
+}
+
+func killCFDeployProcessTree(cmd *exec.Cmd) {
+	if cmd != nil && cmd.Process != nil {
+		_ = execjob.KillTree(cmd.Process.Pid)
+	}
+}

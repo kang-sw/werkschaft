@@ -62,19 +62,14 @@ func handlePWA(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// pwaHead is a page head's manifest link and theme-color metas. Each meta
-// carries its scheme's colour (data-c), so the page script can repaint both
-// when the theme changes without a reload: a pinned theme (light or dark)
-// sets both to its colour, auto lets each follow the OS scheme.
+// pwaHead is a page head's manifest link and theme-color meta: the light
+// colour for "light", the dark one for anything else. The page script repaints
+// the meta when the theme changes without a reload.
 func pwaHead(theme string) template.HTML {
-	light, dark := themeColorLight, themeColorDark
-	switch theme {
-	case "light":
-		dark = themeColorLight
-	case "dark":
-		light = themeColorDark
+	c := themeColorDark
+	if theme == "light" {
+		c = themeColorLight
 	}
 	return template.HTML(`<link rel="manifest" href="` + pwaPrefix + `manifest.webmanifest" crossorigin="use-credentials">` +
-		`<meta name="theme-color" media="(prefers-color-scheme: light)" content="` + light + `" data-scheme="light" data-c="` + themeColorLight + `">` +
-		`<meta name="theme-color" media="(prefers-color-scheme: dark)" content="` + dark + `" data-scheme="dark" data-c="` + themeColorDark + `">`)
+		`<meta name="theme-color" content="` + c + `">`)
 }

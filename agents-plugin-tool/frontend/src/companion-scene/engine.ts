@@ -2,7 +2,7 @@ import type { Three, RenderTarget, TargetOptions, Scene, Camera, Material, Objec
 import type { Quality, PostSettings, ShadowSpec } from "./types.ts";
 import { FS_VERT, createSharedUniforms } from "./glsl.ts";
 import { PREFILTER, DOWN, UP, RAY_SRC, RAY_BLUR, STREAK, COMPOSITE } from "./post-shaders.ts";
-import { QUALITY, createShadowInvalidator } from "./quality.ts";
+import { QUALITY, backingScissor, createShadowInvalidator, type ClipRect } from "./quality.ts";
 
 export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQuality: Quality) {
   const renderer = new THREE.WebGLRenderer({
@@ -14,7 +14,7 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
   renderer.setClearColor(0x000000, 0);
   renderer.shadowMap.enabled = false;
   const gl = renderer.getContext();
-  const samples = Math.max(0, Math.min(4, Number(gl.getParameter(gl.MAX_SAMPLES)) || 0));
+  const maxSamples = Math.max(0, Math.min(4, Number(gl.getParameter(gl.MAX_SAMPLES)) || 0));
   const floatBuffers = !!gl.getExtension("EXT_color_buffer_float");
   let quality = initialQuality, disposed = false, shadowRenders = 0;
   const shared = createSharedUniforms(THREE);
@@ -31,6 +31,7 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
   const quad = new THREE.Mesh(quadGeo, quadMaterial);
   quad.frustumCulled = false;
   const quadScene = new THREE.Scene();
+  const resolveScene = new THREE.Scene();
   quadScene.add(quad);
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -98,7 +99,7 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
     const rt = (w: number, h: number, options: TargetOptions = {}) => {
       const target = createRenderTarget(w, h, options); postTargets.push(target); return target;
     };
-    hdr = rt(size.W, size.H, { depthBuffer: true, samples });
+    hdr = rt(size.W, size.H, { depthBuffer: true, samples: Math.min(maxSamples, QUALITY[quality].msaa) });
     let w = size.W, h = size.H;
     for (let i = 0; i < QUALITY[quality].bloom; i++) {
       w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
@@ -142,17 +143,51 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
     if (clear) { renderer.setClearColor(0x000000, 0); renderer.clear(true, true, false); }
     renderer.render(scene, camera);
   }
-  function render(scene: Scene, camera: Camera, time: number) {
+  // `clip` is the visible slice of the bay in CSS px (top-left origin). Pixels
+  // outside it are scrolled out of the rail and never drawn: the exact slice
+  // bounds the final composite, and the HDR scene pass keeps a margin so the
+  // bloom/ray taps near the cut still see lit pixels.
+  // The composite keeps an overscan so a compositor scroll that outruns the next
+  // draw never exposes an undrawn edge; the HDR pass adds the bloom footprint.
+  const COMPOSITE_MARGIN_CSS = 64, SCENE_MARGIN_CSS = COMPOSITE_MARGIN_CSS + 32;
+  function render(scene: Scene, camera: Camera, time: number, clip?: ClipRect | null) {
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    const visibleSlice = backingScissor(clip, size.pr, size.W, size.H);
+    if (visibleSlice?.empty) return;
+    const exact = visibleSlice && backingScissor(clip, size.pr, size.W, size.H, COMPOSITE_MARGIN_CSS);
+    const withScissor = (s: { x: number; bottom: number; w: number; h: number } | null, draw: () => void) => {
+      if (!s) { draw(); return; }
+      renderer.setScissor(s.x / size.pr + 1e-6, s.bottom / size.pr + 1e-6, s.w / size.pr, s.h / size.pr);
+      renderer.setScissorTest(true);
+      try { draw(); } finally { renderer.setScissorTest(false); }
+    };
     if (!hdr || !rayA || !rayB || !stA || !stB) {
       renderer.toneMapping = THREE.AgXToneMapping;
       renderer.toneMappingExposure = post.exposure;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderTo(null, scene, camera);
+      withScissor(exact, () => renderTo(null, scene, camera));
       return;
     }
-    renderTo(hdr, scene, camera);
+    const wide = backingScissor(clip, size.pr, size.W, size.H, SCENE_MARGIN_CSS);
+    try {
+      // Clear the whole target first so pixels outside the scissor never carry
+      // luminance from an earlier scroll offset into the bloom/ray/streak taps.
+      hdr.scissorTest = false;
+      renderer.setRenderTarget(hdr); renderer.setClearColor(0x000000, 0); renderer.clear(true, true, false);
+      if (wide) { hdr.scissor.set(wide.x, wide.bottom, wide.w, wide.h); hdr.scissorTest = true; }
+      renderTo(hdr, scene, camera, false);
+    } finally { hdr.scissorTest = false; }
+    // Three resolves an MSAA target (blitFramebuffer, which honors the GL scissor
+    // test) at the end of every render() into the still-scissored target, so
+    // hdr.texture outside the slice would keep stale luminance. Re-resolve the
+    // whole, fully cleared renderbuffer with the scissor off: an empty scene,
+    // autoClear off, draws nothing and only performs the unscissored blit.
+    if (wide && hdr.samples > 0) {
+      const auto = renderer.autoClear;
+      renderer.autoClear = false;
+      try { renderer.setRenderTarget(hdr); renderer.render(resolveScene, camera); } finally { renderer.autoClear = auto; }
+    }
     // Bloom chain.
     M.prefilter.uniforms.tSrc.value = hdr.texture;
     M.prefilter.uniforms.uTexel.value.set(1 / size.W, 1 / size.H);
@@ -211,7 +246,7 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
     cu.uFade.value = post.fade; cu.uCA.value = post.ca; cu.uContrast.value = post.contrast;
     cu.uRayColor.value.fromArray(post.rayColor); cu.uGradeShadow.value.fromArray(post.gradeShadow); cu.uGradeHigh.value.fromArray(post.gradeHigh); cu.uGradeGain.value.fromArray(post.gradeGain);
     cu.uSun.value.set(post.sunUV[0]!, post.sunUV[1]!); cu.uSunVis.value = post.sunVis; cu.uAspect.value = aspect;
-    pass(M.composite, null);
+    withScissor(exact, () => pass(M.composite, null));
   }
 
 

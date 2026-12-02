@@ -240,6 +240,17 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		// daemon that keeps the record's members without knowing them: it
 		// loaded the bundle's stdio server, and the token is no one's.
 		c.update(func(rec *Record) { rec.forgetMCP() })
+		if life.LeadHTTPMCP && !life.LeadStdioFallback {
+			// No stdio server to fall back on: without a restart the
+			// process would keep a ws-mcp with no tools.
+			fmt.Fprintf(c.r.opts.Log, "agent %s: the %s process's ws-mcp token belongs to an earlier holder; it restarts at its first idle point\n", rec.ReplyID, rec.Backend)
+			c.mcpStale = true
+		}
+	case attach && rec.MCPToken != "" && rec.MCPToolset != companionMCPToolset(rec.CompanionRole):
+		// The process listed an older companion tool set; reattaching would
+		// keep the stale list, so restart it at its first idle point.
+		fmt.Fprintf(c.r.opts.Log, "agent %s: the process's ws tool set is out of date; it restarts at its first idle point\n", rec.ReplyID)
+		c.mcpStale = true
 	case attach && rec.MCPToken != "" && (!c.r.servesMCPURL(rec.MCPURL) || rec.MCPEnv == nil):
 		// The process sends its token to a route this daemon does not
 		// serve (it listens on another port), or its hello is unknown:
@@ -315,7 +326,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if rec.CompanionRole == companionRoleRigStudio {
 		// Studio policy wins over explicit selections and exec-cutover preferences.
 		spec.Lead.PermissionMode = c.r.permissionPolicy(rec.Backend).RigStudioMode
-		spec.PermissionLevel = ""
+		if durable {
+			level = PermissionWorkdirWrite
+			spec.PermissionLevel = PermissionWorkdirWrite
+		} else {
+			spec.PermissionLevel = ""
+		}
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
@@ -386,6 +402,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {
 			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective
+			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}
 	})
 	c.writeRegistration()

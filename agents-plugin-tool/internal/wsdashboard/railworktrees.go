@@ -444,3 +444,24 @@ func (l *railLister) readRepo(repo string, regs []Registration) railRepo {
 	}
 	return r
 }
+
+// cachedWorktreeInfo is a passive view of the last completed rail read.
+// Directory requests must not schedule work or probe Git metadata.
+func (l *railLister) cachedWorktreeInfo(project string) (dirName, branch string, ok bool) {
+	if l == nil {
+		return "", "", false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for repoKey, repo := range l.repos {
+		for _, entry := range repo.Entries {
+			if samePath(entry.Path, project) {
+				if !entry.Detached {
+					branch = entry.Branch
+				}
+				return filepath.Base(repoKey), branch, true
+			}
+		}
+	}
+	return "", "", false
+}

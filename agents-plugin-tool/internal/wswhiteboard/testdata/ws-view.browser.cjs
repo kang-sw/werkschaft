@@ -144,7 +144,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(await shell.locator(".wsv-cam-world").getAttribute("style"),beforeFit,"Fit holds overview");
  await shell.press("f");await pause(400);await shell.press("Escape");await pause(300);
  assert.equal(await shell.getAttribute("data-detail-open"),"false");
- await shell.locator('[data-cam="zoom"]').click();assert.equal(await control.locator(".wsv-zoom-overlay").isVisible(),true);
+ await shell.locator('[data-cam="zoom"]').click();await control.locator(".wsv-zoom-overlay").waitFor({state:"visible"});
  await control.locator(".wsv-zoom-overlay").press("Escape");assert.equal(await control.locator(".wsv-zoom-overlay").isVisible(),false);
  // Static SVGs still reach the parent viewer while interactive ones do not.
  control=await open("mixed");await ready(control,2);await page.evaluate(()=>{events.length=0});
@@ -281,6 +281,33 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(await extras.locator('.wsv-beat-section:not(.wsv-step)').count(),1);
  assert.equal(await extras.locator('.wsv-beat').count(),2);
  assert.equal(await extras.locator('.wsv-beat-lead strong').textContent(),'Markdown');
+ const inlineLayout=await extras.evaluate(()=>{
+  const sameLine=el=>{
+   const p=el.matches('p')?el:el.querySelector(':scope > p, :scope > div > p, :scope > .wsv-beat-prose-box > p, :scope > .wsv-deep-panel .wsv-deep-body > p, :scope > .wsv-card-body > p');
+   if(!p)return{ok:false,reason:'missing <p> wrapper in '+el.className};
+   const code=p.querySelector('code'),pr=p.getBoundingClientRect(),cr=code.getBoundingClientRect();
+   return{ok:p.querySelectorAll('p').length===0&&cr.left>pr.left&&cr.top>=pr.top-2&&cr.bottom<=pr.bottom+2&&pr.height<38,height:pr.height,codeLeft:cr.left,pLeft:pr.left,codeTop:cr.top,pTop:pr.top,codeBottom:cr.bottom,pBottom:pr.bottom};
+  };
+  const targets={
+   step:document.querySelector('.wsv-step'),
+   callout:document.querySelector('.wsv-callout'),
+   deep:document.querySelector('.wsv-deep-rail'),
+   card:document.querySelector('.wsv-card'),
+   lead:document.querySelector('p.wsv-beat-lead'),
+   article:Array.from(document.querySelectorAll('.wsv-beats-stack > p')).find(n=>n.textContent.includes('Direct article')),
+   side:Array.from(document.querySelectorAll('.wsv-beats-stack > p')).find(n=>n.textContent.includes('Side inline')),
+   box:Array.from(document.querySelectorAll('.wsv-beats-stack > p')).find(n=>n.textContent.includes('Box inline')),
+  };
+  const res={};
+  for(const [k,el] of Object.entries(targets)){
+   if(!el)return{error:'missing '+k};
+   res[k]=sameLine(el);
+  }
+  return res;
+ });
+ assert.equal(inlineLayout.error,undefined,JSON.stringify(inlineLayout));
+ for(const [k,v] of Object.entries(inlineLayout))assert.equal(v.ok,true,k+' inline layout '+JSON.stringify(v));
+ console.log('ARTICLE_EXTRAS inline-code layout',JSON.stringify(inlineLayout));
  assert.equal(await extras.locator('.wsv-scannable-list li').count(),1);
  assert.deepEqual(await extras.locator('.wsv-step .wsv-beat-num').allTextContents(),['01','02','09']);
  for(const [i,tone] of ['amber','blue','red'].entries())assert.match(await extras.locator('.wsv-step').nth(i).getAttribute('class'),new RegExp('wsv-tone-'+tone));
