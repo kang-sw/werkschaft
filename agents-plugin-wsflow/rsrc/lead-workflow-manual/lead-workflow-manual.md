@@ -141,7 +141,7 @@ short confirmations or single-line answers):
   when current discovery omits the tool, MCP returns
   `unknown tool: agent.spawn_playbook`, or the forwarder reports
   `agent.spawn_playbook: unsupported operation on the current daemon; use playbook.render then agent.spawn`.
-  Pass the size suffix as `tier_override`, and use the returned tier and
+  Pass the same `<stem>[:<group>][:<size>]` as render's `name`, and use the returned tier and
   `system_prompt_path` on `{{.McpNamespace}}/agent.spawn`. For a worktree,
   pass the same path as render's `root_override` and spawn's `worktree`.
   Pass an explicit `cwd` through to plain spawn. Keep the prompt, label, and
@@ -180,7 +180,7 @@ naming a model.
   an external fixed tier in either spawn form. Otherwise use the configured
   exploration route at small. Pass the returned tier in the rendered-path
   form or omit the tier in the inline form. For broader exploration, render
-  with `tier_override: "medium"` and pass the returned tier, or explicitly
+  with `name: "explore:medium"` and pass the returned tier, or explicitly
   select `explore:medium` at spawn.
 <!-- ws:full-only:end -->
 - small: well-specified work with no design calls — mechanical edits,

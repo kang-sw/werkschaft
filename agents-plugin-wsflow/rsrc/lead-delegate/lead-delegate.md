@@ -35,9 +35,13 @@ Apply before dispatch, and again when scope changes.
 - Give settled constraints; keep this conversation's decisions with you.
 - Size: the workflow manual's tier rule.
 - Repository mutation → explicitly render `delegate-implementer` using
-  `{{.McpNamespace}}/playbook.render` with your `session_key`,
-  `tier_override: <size>`, and hidden
-  `context: {plan_stem: <short kebab-case task name>}`. When the executor
+  `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:<size>")`
+  with your `session_key` and hidden
+  `context: {plan_stem: <short kebab-case task name>}`. For a leaf whose
+  primary deliverable is UI, visual, or interactive behavior (including a
+  mixed leaf where that behavior dominates), name the `design` group:
+  `delegate-implementer:design:<size>`. Keep logic, backend, and data work
+  on the default group. When the executor
   commits in another checkout, pass it as `root_override` and use the same
   `worktree` on hosted spawn. Use the manual's explicit render launch
   path with the returned prompt, `recommended-tier:` passed as returned,
@@ -55,8 +59,8 @@ Apply before dispatch, and again when scope changes.
   <!-- ws:hosted-only:end -->
 
   For native report delegation or the hosted fallback, call
-  `{{.McpNamespace}}/playbook.render(name: "delegate-report",
-  session_key: <your key>, tier_override: <size>)` and use the returned
+  `{{.McpNamespace}}/playbook.render(name: "delegate-report:<size>",
+  session_key: <your key>)` and use the returned
   prompt and bindings with the manual's explicit render launch path.
 - `project_mode: plain` (the folder is not a Git repository) → the
   assignment says so: the executor verifies and reports its changed paths
