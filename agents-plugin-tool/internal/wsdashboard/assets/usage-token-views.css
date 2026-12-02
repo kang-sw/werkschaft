@@ -167,7 +167,11 @@
 .up-tv-d-table .up-tv-d-model td { background: var(--wb-card); font-size: 10px; }
 .up-tv-d-model td:first-child { padding-inline-start: 16px; }
 .up-tv-d-row-meta { margin-inline-start: 5px; font-size: 10px; }
-.up-tv-d-share { display: inline-flex; vertical-align: middle; overflow: hidden; height: 4px; width: min(38%, 36px); margin-inline-end: 4px; border-radius: 3px; background: var(--wb-muted); }
+.up-tv-d-share-heading { width: 104px; }
+.up-tv-d-share-layout { display: inline-grid; grid-template-columns: minmax(7ch, 1fr) 36px; align-items: center; gap: 8px; width: 104px; }
+.up-tv-d-share-text { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.up-tv-d-share { overflow: hidden; height: 4px; width: 36px; border-radius: 3px; background: var(--wb-muted); }
+.up-tv-d-share.is-reserved { visibility: hidden; }
 .up-tv-d-share i { display: block; height: 100%; border-radius: 3px; }
 .up-tv-sort { border: 0; padding: 2px 0; color: inherit; background: transparent; font: inherit; text-align: inherit; cursor: pointer; }
 .up-tv-sort i { display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px; border-radius: 2px; }
@@ -175,7 +179,6 @@
 
 @container usage-pop (max-width: 720px) {
   .up-tv-c-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .up-tv-d-share { display: none; }
 }
 @container usage-pop (max-width: 559px) {
   .up-tv-c-grid { grid-template-columns: 28px repeat(35, minmax(0, 1fr)); gap: 1px; }
