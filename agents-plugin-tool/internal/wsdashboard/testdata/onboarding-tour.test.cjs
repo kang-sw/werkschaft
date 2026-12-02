@@ -279,7 +279,7 @@ function framed(opts) {
       "/api/companion/packs": { packs: [] },
       "POST /api/config/set": { ok: true }
     },
-    build: (doc) => doc.body.appendChild(h(doc, "main#grid.dgrid", [h(doc, "div#guide.dlanding", [h(doc, "div.dlogo"), h(doc, "article.dguide")])])),
+    build: (doc) => doc.body.appendChild(h(doc, "main#grid.dgrid", [h(doc, "div.dlanding", [h(doc, "div.dlogo")])])),
     files: ONBOARDING_FILES
   });
   const state = (m) => p.message(Object.assign({ wsShell: "onboarding-state", id: "onboarding-tour" }, m), parent);
