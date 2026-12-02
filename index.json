@@ -358,7 +358,14 @@
       "registered_at": "2026-11-22T12:55:56Z"
     },
     "261122-chore-werkschaft-tauri-deferred-verification": {
-      "registered_at": "2026-11-22T02:12:44Z"
+      "registered_at": "2026-11-22T02:12:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-02T06:35:25Z"
+      }
     },
     "261122-chore-ws-companion-official-art-pack": {
       "registered_at": "2026-11-22T00:24:12Z"
