@@ -502,23 +502,13 @@
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
     },
-    "261202-feat-companion-3d-scene-views-and-scroll": {
-      "registered_at": "2026-12-02T02:04:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-02T02:20:36Z"
-      }
-    },
     "261202-feat-daemon-control-timed-approval": {
       "registered_at": "2026-12-02T01:04:41Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-02T01:37:39Z",
         "impl": {
           "branch": "impl/develop/lived-fifty-rally"
