@@ -105,6 +105,7 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 	seed("parentlong", repoWT, "parent-session-with-an-extremely-long-label-feature-scale", "claude", now.Add(-4*time.Minute))
 	seed("kidlong", repoWT, "nested-child-session-with-an-extremely-long-label-feature-scale", "pi", now.Add(-3*time.Minute))
 	seed("archivedlong", repoWT, "archived-session-with-an-extremely-long-label-feature-scale", "codex", now.Add(-2*time.Minute))
+	seed("shortrow", repoWT, "ok", "claude", now.Add(-90*time.Second))
 	seed("plainlong", plainWS, "plain-folder-session-with-an-extremely-long-label-feature-scale", "claude", now.Add(-1*time.Minute))
 	if err := WriteSessionHidden(dir, "archivedlong", true); err != nil {
 		t.Fatal(err)
@@ -136,9 +137,15 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 		t.Fatalf("index page must serve #rlist: status %d", status)
 	}
 
+	_, tfScript := textFileAsset()
+	expectMissingTextFile := "0"
+	if len(tfScript) == 0 {
+		expectMissingTextFile = "1"
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/rail-horizontal-scroll.browser.cjs", base).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/rail-horizontal-scroll.browser.cjs", base, expectMissingTextFile).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium rail horizontal scroll acceptance: %v", err)

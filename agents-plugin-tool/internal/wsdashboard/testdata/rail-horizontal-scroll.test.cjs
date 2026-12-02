@@ -34,12 +34,15 @@ test('rail list prevents horizontal scroll and constrains descendant widths', ()
   assert.match(wthd, /min-width:\s*0;/);
   assert.match(wthd, /max-width:\s*100%;/);
   assert.match(wthd, /box-sizing:\s*border-box;/);
+  assert.match(wthd, /outline-offset:\s*-2px;/);
 
   for (const sel of ['.rail .rl', '.rail .drtail', '.rail .drmsg']) {
     const body = rule(railCSS, sel);
     assert.match(body, /min-width:\s*0;/, sel);
     assert.match(body, /overflow:\s*hidden;/, sel);
   }
+  assert.match(rule(railCSS, '.rail .rl'), /flex:\s*0 1 auto;/);
+  assert.match(rule(railCSS, '.rail .drtail'), /flex:\s*1 1 0;/);
 
   assert.match(rule(popCSS, '.rail .unreg-filter'), /box-sizing:\s*border-box;/);
 });
