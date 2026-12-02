@@ -61,7 +61,7 @@ function loadModules({ canvas = true, extra = {} } = {}) {
     globals.Path2D = class { constructor(d) { this.d = d; } };
   }
   const ctx = vm.createContext(globals);
-  for (const name of ["vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props"]) {
+  for (const name of ["vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props"]) {
     const src = fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
   }

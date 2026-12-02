@@ -10,7 +10,7 @@ const { pathToFileURL } = require("node:url");
 
 const DEG = Math.PI / 180;
 const ASSETS = path.join(__dirname, "..", "assets");
-const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead"];
+const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
 
 function loadModules(names = MODULES) {
   const win = { WsCompanion: {} };
