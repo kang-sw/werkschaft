@@ -343,6 +343,69 @@ Verification:
   background color with no seam; old shell
   against the new daemon looks as today.
 
+### Result (52f8ed4ae) - 2026-12-02
+
+Implemented Phase 1 only on `impl/develop/siren-xerox-doily`; Phase 2 remains
+unimplemented and this ticket stays in `ready/` per owner directive (2028)=a.
+
+- Windows uses OS titleBarOverlay, with an acknowledged per-document marker
+  negotiation, 34px legacy strip fallback, zoom-scaled overlay/inset, native
+  application-menu popup, theme updates, activation-gated preload requests,
+  top-frame sender checks, and win32-only titlebar.v1/platform diagnostics.
+- Shared shell logo calls the factored Home path; app menu and panel-left rail
+  control are distinct. Attribute-gated drag regions, frame settings inset,
+  fixed topbar and local/login/rig fallback bars preserve browser behavior.
+- Follow-up commits b719164ea, e2de5ec0b and 854d56330 fix cancelled-navigation
+  mode retention, headerless-page controls and rendered-visibility coverage.
+- T0 remains unchanged: old pages without the marker retain the strip; old
+  preloads never set the attribute, leaving new markup inert. No stored data
+  or MCP protocol changes. Interactive mode/theme/inset paths add zero file
+  operations and keep state in memory; duplicate inset/scroll writes are tested.
+
+Verification (all heavy work on w5090, with --sync inside parallel-run):
+
+- `node frontend/build.mjs --install`, `python3 scripts/generate-package-assets.py`:
+  pass. `npm run --prefix frontend verify`: 275 passed (exec_freestyle-avert-fraction).
+- `npm test --prefix desktop`: 600 passed, zero failed, five platform skips
+  after pinned dev dependency installation (exec_undercoat-proud-cognitive).
+- `go test -short -count=1 ./internal/wsdashboard -run
+  "TestDesktopTitlebar|TestLucideIcons|TestCompanionRigStudioBundleIsolationAndCaps"`:
+  pass; same targeted selector with `-race`: pass (exec_fidgety-customer-emote).
+- `go vet ./internal/wsdashboard`: pass.
+- `TestCompanionRigStudioBrowser`: pass (29.35s);
+  `TestLoginGateBrowser`: pass (latest 29.38s);
+  `TestUnifiedTitlebarBrowser`: pass (7.33s), including Home, popup, headerless
+  controls, drag suppression, panel icon, and frame inset 138 -> 92 -> 138.
+- Fresh one-pass lite review: zero Critical, one Important; Important fixed
+  in b719164ea with regression tests. Review artifact:
+  `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@2bdeb1a2/review-paths/93837b0c-01-findings.md`.
+- Compared `.codex/titlebar-shots/titlebar-unified-{dark,light}-{1680,1280,960,800}.png`
+  vs `.codex/titlebar-shots/titlebar-reference-{dark,light}-{1680,1280,960,800}.png`:
+  mismatch (fixture content and headless missing OS caption controls).
+- Compared `.codex/titlebar-shots/login/{dark,light}-unified-titlebar-{1680,1280,960,800}.png`
+  vs `.codex/titlebar-shots/titlebar-fallback-reference-{dark,light}-{1680,1280,960,800}.png`:
+  mismatch (fallback text/style and headless missing OS controls).
+  Side-by-side topbar contact sheets were inspected at
+  `.codex/titlebar-shots/{shell,fallback}-topbar-comparison.png` against approved
+  `ai-docs/assets/mockups/261202/electron-unified-titlebar/index.html`.
+
+Unresolved / verification limits:
+
+- Native Windows acceptance remains unexecuted: Snap Layouts, DWM hit testing,
+  drag/double-click, real caption width at 100%/150%, native menu/update actions,
+  and actual old/new installed shell/daemon pair captures. Headless checks do
+  not claim these. OS caption-free captures are not exact visual matches.
+- Existing `TestShellTopbarBrowser` fails its old 1920px rail-toggle-visible
+  assertion: f214d067 predates f053a4d6, which intentionally hides the docked
+  noncollapsed rail toggle. Baseline assertion remains intact; dedicated
+  unified acceptance runs independently. Other owner-listed baseline exceptions
+  were not exercised or changed.
+- Minor review observation retained: initial overlay options omit colors until
+  attachTitleStrip immediately applies native-theme colors; a creation-time
+  default-color flash has not been measured on Windows.
+- Local bundled fallback markup/bridge is covered by desktop tests; no native
+  Electron screenshots were captured. No local Go/build/full desktop suite ran.
+
 ### Phase 2: Linux frameless with custom 46px caption controls
 
 Depends on Phase 1 (mode negotiation, titlebar IPC, attribute gating).
