@@ -239,6 +239,11 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	open = r.expireBeforeServing(open, dead)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
+	type startupTarget struct {
+		rec     Record
+		binding resolvedAgentBinding
+	}
+	toStart := make([]startupTarget, 0, len(open))
 	cold := r.coldParkable(open, dead, orphans)
 	for _, rec := range open {
 		binding := bindings[rec.ReplyID]
@@ -258,10 +263,21 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		if refusal == nil && orphans[rec.ReplyID] && r.closeAtStart(rec) {
 			continue
 		}
+		toStart = append(toStart, startupTarget{rec: rec, binding: binding})
+	}
+	// Populate per-token pending-recovery state synchronously before starting
+	// any conversation loops or letting HTTP proxy requests hit the runner.
+	for _, target := range toStart {
+		if r.mcpTokenEligibleForRecovery(target.rec) {
+			r.registerPendingMCPRecovery(target.rec.ReplyID, target.rec.MCPToken)
+		}
+	}
+	for _, target := range toStart {
 		// A lead whose process may still run under its holder rejoins
 		// it there, before the scan below replays the holder's records.
 		// A turn the last daemon's exit cut off settles there too.
-		startup = append(startup, r.startConvWith(rec, nil, false, nil, &binding))
+		binding := target.binding
+		startup = append(startup, r.startConvWith(target.rec, nil, false, nil, &binding))
 	}
 	close(startupLoaded)
 	for _, c := range startup {

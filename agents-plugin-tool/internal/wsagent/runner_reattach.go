@@ -4,10 +4,95 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
+
+// workerRejoinIncompleteWait bounds how long checkReattach waits on an
+// incomplete holder census that covers the conversation's own holder group
+// before settling the holder as gone, preventing an indefinite wait on a
+// permanently unreachable or stale holder generation while never prematurely
+// assuming a live worker is dead on transient incomplete scans.
+var workerRejoinIncompleteWait = 30 * time.Second
+
+// coreHolderGeneration extracts the Core holder generation prefix from a
+// holderhub Core child ID ("gc-<gen>-<digits>"). Returns ("", false) for
+// legacy per-process holder IDs or generation placeholder records.
+func coreHolderGeneration(id string) (string, bool) {
+	rest, ok := strings.CutPrefix(id, "gc-")
+	if !ok {
+		return "", false
+	}
+	sep := strings.LastIndexByte(rest, '-')
+	if sep <= 0 || sep == len(rest)-1 {
+		return "", false
+	}
+	for i := sep + 1; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return "", false
+		}
+	}
+	return rest[:sep], true
+}
+
+// isFailedCoreGeneration reports whether info is a holderhub placeholder entry
+// representing a Core generation that failed to attach during List().
+func isFailedCoreGeneration(info wsholder.Info) bool {
+	return !info.Attached && info.Child == nil && len(info.Session) == 0 &&
+		info.ID != "" && !strings.HasPrefix(info.ID, "gc-")
+}
+
+// incompleteCensusCoversHolder reports whether an incomplete holder listing
+// could still hide holder id. It scopes the wait to the holder's own Core
+// generation/group and ignores provably dead records so a stale upgraded Core
+// record cannot stall unrelated or dead worker rejoins indefinitely.
+func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Listing, alive func(int) bool) bool {
+	if !inventory.Incomplete {
+		return false
+	}
+	var failedCoreGens []wsholder.Info
+	for _, info := range inventory.Holders {
+		if isFailedCoreGeneration(info) {
+			failedCoreGens = append(failedCoreGens, info)
+		}
+	}
+	if gen, isCore := coreHolderGeneration(id); isCore {
+		// If another attached Core child from the same generation is listed,
+		// our own generation attached and answered completely: id is gone.
+		for _, info := range inventory.Holders {
+			if !info.Attached {
+				continue
+			}
+			if otherGen, ok := coreHolderGeneration(info.ID); ok && otherGen == gen {
+				return false
+			}
+		}
+		if len(failedCoreGens) > 0 {
+			for _, fg := range failedCoreGens {
+				if fg.ID == gen || strings.ReplaceAll(fg.ID, ":", "-") == gen {
+					if fg.PID > 0 && alive != nil && !alive(fg.PID) && (hostPID <= 0 || !alive(hostPID)) {
+						return false
+					}
+					return true
+				}
+			}
+			// Only unrelated Core generation(s) failed; this holder's group was not affected.
+			return false
+		}
+		return true
+	}
+	// Legacy per-process holder: if the incompleteness came from failed Core
+	// generation placeholder(s) and the recorded worker process is provably
+	// dead, do not stall on the unrelated Core failure.
+	if len(failedCoreGens) > 0 && hostPID > 0 && alive != nil && !alive(hostPID) {
+		return false
+	}
+	return true
+}
 
 // Reattaching to a process that kept running under its holder: rejoin, replay end, and recovery probes.
 
@@ -24,6 +109,7 @@ func (c *conv) reattach() {
 		// ended (retireCrossHarnessWorker); a mismatched one is never
 		// stopped. The record closes after retirement.
 		c.crossHarnessRejoin = true
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), true })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s refused: %v\n", rec.ReplyID, rec.HolderID, err)
 		if c.r.opts.Holders == nil {
@@ -47,6 +133,7 @@ func (c *conv) reattach() {
 		err = c.startWorker(rec, def, true)
 	}
 	if err != nil {
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		// The holder stays in the record: the next start ends it first.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 		if !rec.Lead {
@@ -129,6 +216,7 @@ func (c *conv) checkReattach() {
 					c.crossHarnessRejoin && c.r.holders.isRejected(id) {
 					// Never stop a holder that failed the ownership check.
 					c.r.holders.reject(id)
+					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
 					hp.Detach()
 					c.setStatus(func() { c.proc = nil })
 					c.events = nil
@@ -172,21 +260,32 @@ func (c *conv) checkReattach() {
 		}
 	}
 	if !listed {
-		if inventory.Incomplete {
-			// An incomplete census (an unreachable holder, a failed list) cannot
-			// prove absence: the process may still run there. Clearing the
-			// record here would interrupt the turn and start a second process
-			// beside it, so every rejoin keeps waiting for a complete scan.
-			if !c.rejoinIncompleteLogged {
-				c.rejoinIncompleteLogged = true
-				fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s is not listed by an incomplete holder census; the rejoin waits for a complete scan\n", c.rec.ReplyID, id)
+		if incompleteCensusCoversHolder(id, c.rec.HostPID, inventory, c.r.opts.Alive) {
+			// An incomplete census covering this holder's group cannot yet
+			// prove absence: wait up to workerRejoinIncompleteWait without
+			// prematurely assuming the worker is dead or launching a duplicate
+			// process beside it.
+			now := c.r.opts.Now()
+			if c.rejoinIncompleteSince.IsZero() {
+				c.rejoinIncompleteSince = now
 			}
-			return
+			if now.Sub(c.rejoinIncompleteSince) < workerRejoinIncompleteWait {
+				if !c.rejoinIncompleteLogged {
+					c.rejoinIncompleteLogged = true
+					fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s is not listed by an incomplete holder census; the rejoin waits for a complete scan\n", c.rec.ReplyID, id)
+				}
+				return
+			}
+			fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s remained unlisted by an incomplete holder census past %s; settling as gone\n", c.rec.ReplyID, id, workerRejoinIncompleteWait)
 		}
+		c.rejoinIncompleteSince = time.Time{}
+		c.rejoinIncompleteLogged = false
 		c.processGone()
 		c.crossHarnessRetired()
 		return
 	}
+	c.rejoinIncompleteSince = time.Time{}
+	c.rejoinIncompleteLogged = false
 	if !attached {
 		return
 	}

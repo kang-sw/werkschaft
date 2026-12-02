@@ -459,8 +459,11 @@ type conv struct {
 	// heartbeat's checkReattach retries it until it ends.
 	crossHarnessRetiring bool
 	// rejoinIncompleteLogged limits checkReattach's incomplete-census wait
-	// message to one line per conversation instead of one per heartbeat.
+	// message to one line per conversation instead of one per heartbeat;
+	// rejoinIncompleteSince bounds how long checkReattach waits on an
+	// incomplete census for this holder before treating it as gone.
 	rejoinIncompleteLogged bool
+	rejoinIncompleteSince  time.Time
 	mcpChecking            bool
 	mcpAgain               bool
 	mcpAgainNames          []string

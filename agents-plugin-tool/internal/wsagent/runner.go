@@ -593,6 +593,12 @@ type Runner struct {
 	// token, and mcpTokenOf by conversation id.
 	mcpTokens  map[string]*mcpToken
 	mcpTokenOf map[string]string
+	// mcpPending tracks persisted session tokens scheduled for startup
+	// reattach before their process/holder restoration settles, keyed by
+	// token, with mcpPendingByID indexing conversation reply-id -> token.
+	// Guarded by mu.
+	mcpPending     map[string]*mcpPendingRecovery
+	mcpPendingByID map[string]string
 	// mcpWaitMisses correlates early timeouts with later worker restoration.
 	// It holds only bounded, ephemeral digests under mu.
 	mcpWaitMisses map[[32]byte]struct{}

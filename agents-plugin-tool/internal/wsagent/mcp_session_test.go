@@ -979,3 +979,154 @@ func TestDurableLeadStartsWithAuthenticatedMCPAndNoChild(t *testing.T) {
 		t.Fatal("the durable lead's end left its bearer valid")
 	}
 }
+
+func TestDaemonSwapPendingRecoveryReadiness(t *testing.T) {
+	t.Run("waits_for_restored_token_and_rejects_unknown_immediately", func(t *testing.T) {
+		r := NewRunner(Options{Dir: t.TempDir()})
+		t.Cleanup(r.Close)
+		r.started.Store(true)
+		r.SetEndpoint("http://127.0.0.1:7")
+		const secretToken = "persisted-secret-token-a1b2c3d4"
+		r.registerPendingMCPRecovery("c1", secretToken)
+
+		// Unknown token must fail immediately without waiting for pending recovery.
+		begin := time.Now()
+		_, _, reason, attemptID, transient := r.ResolveMCPTokenContext(context.Background(), "genuinely-unknown-token")
+		if reason != "token unknown" || attemptID != "" || transient {
+			t.Fatalf("unknown token = (reason=%q attempt=%q transient=%v), want token unknown / empty / false", reason, attemptID, transient)
+		}
+		if time.Since(begin) > time.Second {
+			t.Fatalf("unknown token waited %v instead of failing immediately", time.Since(begin))
+		}
+
+		// Pending token enters lock-free wait and resolves once restored.
+		entered := make(chan struct{})
+		prevHook := mcpAfterMiss
+		mcpAfterMiss = func() { close(entered) }
+		t.Cleanup(func() { mcpAfterMiss = prevHook })
+
+		type result struct {
+			hello     wsdashboard.ProxyHello
+			reason    string
+			attemptID string
+			transient bool
+		}
+		done := make(chan result, 1)
+		go func() {
+			hello, _, reason, attemptID, transient := r.ResolveMCPTokenContext(context.Background(), secretToken)
+			done <- result{hello: hello, reason: reason, attemptID: attemptID, transient: transient}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("pending token did not enter recovery wait")
+		}
+		session := r.attachMCP("c1", secretToken, map[string]string{"X": "1"}, "/w", 77, BackendCodex)
+		session.Started(nil, 77)
+
+		select {
+		case got := <-done:
+			if got.reason != "" || got.transient || got.hello.Conversation != "c1" || got.hello.OwnerPID != 77 {
+				t.Fatalf("restored token = %+v", got)
+			}
+			if !strings.HasPrefix(got.attemptID, "rec-") || strings.Contains(got.attemptID, secretToken) {
+				t.Fatalf("invalid correlation attemptID = %q", got.attemptID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("pending token waiter did not resume after restoration")
+		}
+	})
+
+	t.Run("failed_recovery_wakes_waiter_with_401", func(t *testing.T) {
+		r := NewRunner(Options{Dir: t.TempDir()})
+		t.Cleanup(r.Close)
+		r.started.Store(true)
+		const secretToken = "persisted-failed-token-e5f6"
+		r.registerPendingMCPRecovery("c-fail", secretToken)
+
+		entered := make(chan struct{})
+		prevHook := mcpAfterMiss
+		mcpAfterMiss = func() { close(entered) }
+		t.Cleanup(func() { mcpAfterMiss = prevHook })
+
+		type result struct {
+			reason    string
+			attemptID string
+			transient bool
+		}
+		done := make(chan result, 1)
+		go func() {
+			_, _, reason, attemptID, transient := r.ResolveMCPTokenContext(context.Background(), secretToken)
+			done <- result{reason: reason, attemptID: attemptID, transient: transient}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("pending token did not enter recovery wait")
+		}
+		r.clearPendingMCPRecovery("c-fail")
+		select {
+		case got := <-done:
+			if got.reason != "token unknown" || got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
+				t.Fatalf("failed recovery = %+v, want non-transient token unknown with rec- attempt ID", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("failed recovery did not wake waiter")
+		}
+	})
+
+	t.Run("context_cancellation_and_timeout_exit_cleanly", func(t *testing.T) {
+		r := NewRunner(Options{Dir: t.TempDir()})
+		t.Cleanup(r.Close)
+		r.started.Store(true)
+		const cancelToken = "persisted-cancel-token"
+		r.registerPendingMCPRecovery("c-cancel", cancelToken)
+
+		entered := make(chan struct{})
+		prevHook := mcpAfterMiss
+		mcpAfterMiss = func() { close(entered) }
+		t.Cleanup(func() { mcpAfterMiss = prevHook })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		type result struct {
+			reason    string
+			attemptID string
+			transient bool
+		}
+		done := make(chan result, 1)
+		go func() {
+			_, _, reason, attemptID, transient := r.ResolveMCPTokenContext(ctx, cancelToken)
+			done <- result{reason: reason, attemptID: attemptID, transient: transient}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("cancel waiter did not enter recovery wait")
+		}
+		cancel()
+		select {
+		case got := <-done:
+			if got.reason != "request canceled" || !got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
+				t.Fatalf("canceled wait = %+v, want transient request canceled", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("context cancellation did not unblock recovery waiter")
+		}
+
+		// Timeout while still pending returns transient 503 reason ("rejoin wait expired").
+		mcpAfterMiss = nil
+		prevWait := mcpRejoinWait
+		mcpRejoinWait = 15 * time.Millisecond
+		t.Cleanup(func() { mcpRejoinWait = prevWait })
+		_, _, reason, attemptID, transient := r.ResolveMCPTokenContext(context.Background(), cancelToken)
+		if reason != "rejoin wait expired" || !transient || !strings.HasPrefix(attemptID, "rec-") {
+			t.Fatalf("timeout wait = (reason=%q attempt=%q transient=%v), want transient rejoin wait expired", reason, attemptID, transient)
+		}
+		r.finishMCPRejoin()
+		// After startup recovery pass cleanup, the token is no longer pending and fails 401 immediately.
+		_, _, reason, attemptID, transient = r.ResolveMCPTokenContext(context.Background(), cancelToken)
+		if reason != "token unknown" || attemptID != "" || transient {
+			t.Fatalf("post-cleanup = (reason=%q attempt=%q transient=%v), want non-transient token unknown", reason, attemptID, transient)
+		}
+	})
+}
