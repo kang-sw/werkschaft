@@ -151,7 +151,10 @@
       const accepted = beats.length > 0 &&
         runner.inject(beats, now, intent.priority, intent.id || "script", kind || undefined, signal);
       const ms = beats.reduce((total, beat) => total + (beat.ms || 0), 0) || intent.durationMs || 0;
-      const spoken = !!intent.speech && (accepted || !beats.length) && !!opts.speak?.(intent.speech, ms);
+      // Speech-only intents obey the same holder rule as inject: never over a
+      // directed (62) or higher-priority beat.
+      const free = () => (runner.tick(now)?.entry.priority ?? -Infinity) <= Math.min(55, intent.priority);
+      const spoken = !!intent.speech && (accepted || !beats.length && free()) && !!opts.speak?.(intent.speech, ms);
       if (accepted || spoken) opts.wake?.();
       return accepted;
     }

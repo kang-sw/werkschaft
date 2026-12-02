@@ -309,6 +309,22 @@ test("wrapper: directed (62) beats are not displaced by script intents", async (
   assert.equal(S.runner.acceptsDirect(), true);
 });
 
+test("wrapper: a speech-only intent stays silent under a directed beat and speaks on a free stage", async () => {
+  const { C } = realm();
+  const S = stageOf(C);
+  const spoken: Any[] = [];
+  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: fakeHost(() => ({ intent: { id: "quip", priority: 55, speech: "psst", durationMs: 400 } })), table: TABLE, speak: (text: string) => { spoken.push(text); return true; } });
+  assert.equal(S.runner.direct([{ ms: 3000, expression: "happy" }], 0, 3000, "puppet"), true);
+  S.runner.fire("session.thinking", 100, GUARDS);
+  await flush();
+  assert.deepEqual(spoken, [], "silent while the puppet beat holds the stage");
+  assert.equal(S.runner.tick(150).entry.id, "puppet");
+  S.runner.clear();
+  S.runner.fire("session.thinking", 200, GUARDS);
+  await flush();
+  assert.deepEqual(spoken, ["psst"]);
+});
+
 test("wrapper: reset/clear and a finished reply drop an in-flight answer; unwrap restores the runner", async () => {
   const { C } = realm();
   const S = stageOf(C);
