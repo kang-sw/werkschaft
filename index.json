@@ -515,6 +515,9 @@
         }
       }
     },
+    "261202-feat-electron-unified-titlebar": {
+      "registered_at": "2026-12-02T04:36:02Z"
+    },
     "261202-feat-ws-dashboard-loaf-swap-stream-perf": {
       "registered_at": "2026-12-02T02:38:23Z",
       "lease": {
