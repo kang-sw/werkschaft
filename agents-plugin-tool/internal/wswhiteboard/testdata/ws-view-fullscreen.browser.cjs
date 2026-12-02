@@ -15,8 +15,13 @@ const base = process.argv[2];
     await source.evaluate(() => { window.sentinel = { alive: true }; window.savedSentinel = window.sentinel; });
     const srcdoc = await sourceLocator.getAttribute('srcdoc'), sandbox = await sourceLocator.getAttribute('sandbox');
     const modal = page.locator('.wsv-fullscreen');
-    async function open(index) {
-      await source.locator('.wsv-canvas-shell').nth(index).locator('[data-cam="zoom"]').click();
+    async function open(index, trigger = 'click') {
+      const button = source.locator('.wsv-canvas-shell').nth(index).locator('[data-cam="zoom"]');
+      if (trigger === 'double') {
+        // Two clicks delivered before the host ack exercise the pending-request guard.
+        await button.evaluate(el => { el.click(); el.click(); });
+      } else if (trigger === 'programmatic') await button.evaluate(el => el.click());
+      else await button.click();
       await modal.waitFor();
       const frameLocator = modal.locator('iframe');
       assert.equal(await frameLocator.getAttribute('srcdoc'), srcdoc, 'exact source document');
@@ -29,7 +34,9 @@ const base = process.argv[2];
       const box = await modal.boundingBox();
       assert.deepEqual(box, { x: 0, y: 0, width: 1280, height: 900 });
       const canvas = await frame.locator('.wsv-focused-diagram').boundingBox();
-      assert(canvas.width > 1270 && canvas.height > 850, JSON.stringify(canvas));
+      assert(canvas.width > 1250 && canvas.height > 840, JSON.stringify(canvas));
+      assert.equal(await modal.count(), 1, 'one modal even for rapid repeated expansion');
+      assert.equal(await modal.locator('iframe').count(), 1, 'one fresh modal document');
       assert.equal(await frame.locator('.wsv-canvas-shell:visible').count(), 1, 'only requested diagram visible');
       assert.equal(await frame.locator('.wsv-art-root:visible').count(), 0, 'surrounding article hidden');
       assert.equal(await source.evaluate(() => sentinel === savedSentinel && sentinel.alive), true, 'source document never reloads');
@@ -46,7 +53,7 @@ const base = process.argv[2];
     // Restore selection and scene from the live card, including an article-nested diagram.
     await source.locator('.wsv-tabs > .wsv-tab').nth(1).click();
     await source.locator('.wsv-scene-btn').nth(1).click();
-    let focused = await open(0);
+    let focused = await open(0, 'double');
     assert.equal(await focused.locator('.wsv-focused-diagram .wsv-scene-btn').nth(1).getAttribute('data-ws-active'), 'true');
     const root = focused.locator('.wsv-focused-diagram');
     assert.equal(await root.locator('.wsv-tile').count(), 2, 'HTML tiles preserved alongside SVG edges');
@@ -66,6 +73,72 @@ const base = process.argv[2];
     await focused.waitForFunction(before => document.querySelector('.wsv-focused-diagram .wsv-cam-world').getAttribute('style') !== before,
       beforeWheel);
     for (let i = 0; i < 8; i++) await root.locator('[data-cam="in"]').click();
+    async function minimapGeometry() {
+      return root.evaluate(el => {
+        const world = el.querySelector('.wsv-cam-world'), vp = el.querySelector('.wsv-cam-viewport');
+        const mini = el.querySelector('.wsv-minimap'), svg = mini.querySelector('svg');
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(world).transform);
+        const r = svg.querySelector('.wsv-mm-vp');
+        return { hidden: mini.hidden, k: matrix.a, tx: matrix.e, ty: matrix.f,
+          vw: vp.clientWidth, vh: vp.clientHeight, w: svg.viewBox.baseVal.width - 20,
+          h: svg.viewBox.baseVal.height - 20,
+          x: r.x.baseVal.value, y: r.y.baseVal.value,
+          width: r.width.baseVal.value, height: r.height.baseVal.value };
+      });
+    }
+    async function assertMinimap() {
+      await root.locator('.wsv-minimap:not([hidden])').waitFor();
+      await focused.waitForFunction(() => {
+        const world = document.querySelector('.wsv-focused-diagram .wsv-cam-world');
+        const actual = new DOMMatrixReadOnly(getComputedStyle(world).transform);
+        const target = new DOMMatrixReadOnly(world.style.transform);
+        return ['a', 'e', 'f'].every(key => Math.abs(actual[key] - target[key]) < .01);
+      });
+      const g = await minimapGeometry();
+      const x = Math.max(0, Math.min(g.w, -g.tx / g.k));
+      const y = Math.max(0, Math.min(g.h, -g.ty / g.k));
+      const expected = { x, y, width: Math.max(x, Math.min(g.w, (g.vw - g.tx) / g.k)) - x,
+        height: Math.max(y, Math.min(g.h, (g.vh - g.ty) / g.k)) - y };
+      for (const key of Object.keys(expected)) {
+        assert(Math.abs(g[key] - expected[key]) < .15, key + ': ' + JSON.stringify({ g, expected }));
+      }
+      return g;
+    }
+    const highZoom = await assertMinimap();
+    assert(highZoom.k > 4, 'overflowing zoom keeps the minimap visible');
+    await root.locator('[data-cam="out"]').click();
+    const lowerZoom = await assertMinimap();
+    assert(lowerZoom.k < highZoom.k && lowerZoom.width > highZoom.width,
+      'zooming out expands the visible world bounds in the minimap');
+    async function minimapPoint(rx, ry) {
+      const svg = root.locator('.wsv-minimap svg'), box = await svg.boundingBox();
+      const point = await svg.evaluate((el, r) => {
+        const vb = el.viewBox.baseVal, p = el.createSVGPoint();
+        p.x = (vb.width - 20) * r[0]; p.y = (vb.height - 20) * r[1];
+        const screen = p.matrixTransform(el.getScreenCTM()), rect = el.getBoundingClientRect();
+        return { x: screen.x - rect.left, y: screen.y - rect.top, wx: p.x, wy: p.y };
+      }, [rx, ry]);
+      return { x: box.x + point.x, y: box.y + point.y, wx: point.wx, wy: point.wy };
+    }
+    async function assertMinimapCentered(point) {
+      const g = await assertMinimap();
+      const expectedX = g.w * g.k <= g.vw - 48 ? (g.vw - g.w * g.k) / 2 :
+        Math.max(g.vw - 24 - g.w * g.k, Math.min(24, g.vw / 2 - point.wx * g.k));
+      const expectedY = g.h * g.k <= g.vh - 110 ? 54 + (g.vh - 110 - g.h * g.k) / 2 :
+        Math.max(g.vh - 56 - g.h * g.k, Math.min(54, g.vh / 2 - point.wy * g.k));
+      assert(Math.abs(g.tx - expectedX) < .2 && Math.abs(g.ty - expectedY) < .2,
+        'minimap centers scaled world coordinates: ' + JSON.stringify({ g, expectedX, expectedY }));
+    }
+    const miniClick = await minimapPoint(.7, .65);
+    await page.mouse.click(miniClick.x, miniClick.y);
+    await assertMinimapCentered(miniClick);
+    await page.mouse.move(miniClick.x, miniClick.y);
+    await page.mouse.down();
+    const miniDrag = await minimapPoint(.35, .35);
+    await page.mouse.move(miniDrag.x, miniDrag.y, { steps: 4 });
+    await page.mouse.up();
+    await assertMinimapCentered(miniDrag);
+    console.log('PASS scaled minimap bounds, click and drag at multiple zoom levels');
     const panBefore = await world.getAttribute('style');
     const viewportBox = await root.locator('.wsv-cam-viewport').boundingBox();
     await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + 90);
@@ -111,6 +184,43 @@ const base = process.argv[2];
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.wbv:visible').count(), 0);
     assert.equal(await modal.count(), 0);
+
+    await open(0);
+    await page.locator('.wsv-fullscreen-close').focus();
+    await page.keyboard.press('Escape');
+    await closed();
+    await open(0);
+    await modal.click({ position: { x: 4, y: 4 } });
+    await closed();
+    console.log('PASS rapid expansion guard, host Escape and reachable scrim close');
+
+    // Exercise both directions through the existing validated frame-message path.
+    await open(0);
+    await source.evaluate(() => parent.postMessage({ wbDoc: 'view', kind: 'svg',
+      docKey: document.querySelector('meta[name="wb-doc-key"]').content,
+      svg: document.querySelector('pre.mermaid svg').outerHTML }, '*'));
+    await modal.waitFor({ state: 'detached' });
+    await page.locator('.wbv:not([hidden])').waitFor();
+    await source.waitForFunction(() => !document.querySelector('.wsv-zoom-overlay:not([hidden])'));
+    await open(0, 'programmatic');
+    assert.equal(await page.locator('.wbv:visible').count(), 0);
+    await page.locator('.wsv-fullscreen-close').click();
+    await closed();
+    console.log('PASS mutually exclusive live modal and normal SVG lightbox');
+
+    await open(0);
+    await page.evaluate(() => new Promise(resolve => {
+      const marker = document.createElement('div');
+      document.body.appendChild(marker); marker.remove();
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    }));
+    assert.equal(await modal.count(), 1, 'unrelated body mutations retain connected source');
+    await sourceLocator.evaluate(el => el.remove());
+    await modal.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => [document.body.style.overflow,
+      document.documentElement.style.overflow, document.documentElement.classList.contains('wsv-fullscreen-open'),
+      document.querySelectorAll('[inert]').length]), ['', '', false, 0]);
+    console.log('PASS source disconnection cleanup and unrelated mutation isolation');
 
     // Old hosts ignore the additive request: the existing local preview opens.
     await page.goto(base + '/?legacy=1');

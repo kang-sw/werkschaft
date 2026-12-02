@@ -67,6 +67,18 @@ flowchart LR
 	}); err != nil {
 		t.Fatal(err)
 	}
+	const nextID = "fullscreenempty"
+	register(t, f.dir, nextID, f.project, time.Now())
+	writeSnapshot(t, f.dir, nextID, &wslive.Snapshot{
+		SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
+	})
+	f.src.setPage(nextID, PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "Replacement board without diagrams")})
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, nextID)), []wslive.RingEntry{
+		{Kind: wslive.RingUser, Text: "Navigate away from the diagram"},
+		{Kind: wslive.RingReply, Text: "Replacement conversation without diagrams"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
 		o.noGitBadge = true
 		o.Tracker = &fakeTracker{}
@@ -74,7 +86,8 @@ flowchart LR
 	f.base = endpointURL(f.d.Endpoint(), "")
 	wstestutil.Wait(t, "fullscreen session indexed", func() (bool, string) {
 		_, ok := f.d.Index().Session(id)
-		return ok && f.d.Index().Loaded(), "mermaidfullscreen session and initial index refresh completed"
+		_, next := f.d.Index().Session(nextID)
+		return ok && next && f.d.Index().Loaded(), "both fullscreen sessions and initial index refresh completed"
 	})
 	artifacts := os.Getenv("WS_VIEW_FULLSCREEN_ARTIFACTS")
 	if artifacts == "" {

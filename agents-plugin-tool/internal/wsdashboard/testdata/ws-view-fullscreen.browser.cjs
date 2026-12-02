@@ -16,9 +16,11 @@ async function contentFrame(locator) {
 async function viewportOverlay(page, modal, modalFrame) {
   const geometry = await modal.evaluate(el => {
     const r = el.getBoundingClientRect();
+    const s = el.querySelector('.wsv-fullscreen-sheet').getBoundingClientRect();
     const f = el.querySelector('iframe').getBoundingClientRect();
     return { bodyChild: el.parentElement === document.body, position: getComputedStyle(el).position,
-      x: r.x, y: r.y, width: r.width, height: r.height, frameHeight: f.height,
+      x: r.x, y: r.y, width: r.width, height: r.height, frameHeight: f.height, frameWidth: f.width,
+      sheetX: s.x, sheetY: s.y, sheetWidth: s.width, sheetHeight: s.height,
       viewportWidth: innerWidth, viewportHeight: innerHeight,
       cornerVisible: el.contains(document.elementFromPoint(innerWidth - 8, innerHeight - 8)) };
   });
@@ -27,7 +29,11 @@ async function viewportOverlay(page, modal, modalFrame) {
   assert(Math.abs(geometry.x) <= 1 && Math.abs(geometry.y) <= 1, JSON.stringify(geometry));
   assert(Math.abs(geometry.width - geometry.viewportWidth) <= 2, JSON.stringify(geometry));
   assert(Math.abs(geometry.height - geometry.viewportHeight) <= 2, JSON.stringify(geometry));
-  const headerHeight = geometry.height - geometry.frameHeight;
+  assert(Math.abs(geometry.sheetX - 8) <= 1 && Math.abs(geometry.sheetY - 8) <= 1, JSON.stringify(geometry));
+  assert(Math.abs(geometry.sheetWidth - (geometry.width - 16)) <= 2, JSON.stringify(geometry));
+  assert(Math.abs(geometry.sheetHeight - (geometry.height - 16)) <= 2, JSON.stringify(geometry));
+  assert(Math.abs(geometry.frameWidth - geometry.sheetWidth) <= 2, JSON.stringify(geometry));
+  const headerHeight = geometry.sheetHeight - geometry.frameHeight;
   assert(headerHeight >= 36 && headerHeight <= 48,
     'modal iframe fills the available height beneath its header: ' + JSON.stringify(geometry));
   assert(geometry.cornerVisible, 'overlay remains visible outside the source scrollport');
@@ -35,6 +41,46 @@ async function viewportOverlay(page, modal, modalFrame) {
     'fullscreen iframe is excluded from ordinary document sizing/virtualization');
   assert.equal(await page.locator('.wsv-fullscreen:visible').count(), 1);
   return geometry;
+}
+
+// Observe native lifecycle operations without replacing delivery or rendering.
+async function instrumentModalObservers(page) {
+  await page.evaluate(() => {
+    const Native = window.MutationObserver;
+    window.__fullscreenObservers = [];
+    window.MutationObserver = class extends Native {
+      constructor(callback) {
+        const record = { active: false, callbacks: 0 };
+        super((records, observer) => { record.callbacks++; callback(records, observer); });
+        this.record = record;
+        window.__fullscreenObservers.push(record);
+      }
+      observe(target, options) {
+        this.record.active = true;
+        this.record.source = target === document.body && options.childList && options.subtree;
+        this.record.theme = target === document.documentElement && options.attributeFilter?.includes('data-theme');
+        return super.observe(target, options);
+      }
+      disconnect() { this.record.active = false; return super.disconnect(); }
+    };
+  });
+}
+
+async function modalObservers(page, first) {
+  const records = await page.evaluate(first => window.__fullscreenObservers.map((record, index) => ({ ...record, index }))
+    .filter(record => record.index >= first && (record.source || record.theme)), first);
+  assert(records.some(record => record.source && record.active), 'source-removal observer is active');
+  assert(records.some(record => record.theme && record.active), 'theme observer is active');
+  return records.map(record => record.index);
+}
+
+async function observersClosed(page, indices) {
+  assert(await page.evaluate(indices => indices.every(index => !window.__fullscreenObservers[index].active), indices),
+    'closing disconnects both modal observers');
+}
+
+async function overflow(page) {
+  return page.evaluate(() => ({ root: document.documentElement.style.overflow, body: document.body.style.overflow }));
 }
 
 (async () => {
@@ -71,6 +117,7 @@ async function viewportOverlay(page, modal, modalFrame) {
           window.__fullscreenSavedSentinel = window.__fullscreenSentinel;
           window.__fullscreenSavedShell = document.querySelectorAll('.wsv-canvas-shell')[1];
         });
+        await instrumentModalObservers(page);
 
         async function sourceSurvives() {
           assert(await source.evaluate(() => window.__fullscreenSentinel === window.__fullscreenSavedSentinel
@@ -82,11 +129,14 @@ async function viewportOverlay(page, modal, modalFrame) {
 
         // Each exit path starts from the actual diagram toolbar in its clipped host.
         for (const exit of ['Escape', 'host-close', 'toolbar']) {
+          const beforeOverflow = await overflow(page);
+          const firstObserver = await page.evaluate(() => window.__fullscreenObservers.length);
           await target.locator('[data-cam="zoom"]').click();
           const modal = page.locator('.wsv-fullscreen:visible');
           const modalFrame = modal.locator('iframe.wsv-fullscreen-frame');
           const focused = await contentFrame(modalFrame);
           await focused.waitForFunction(() => document.documentElement.classList.contains('wsv-focused'));
+          const observers = await modalObservers(page, firstObserver);
           const shell = focused.locator('.wsv-canvas-shell:visible');
           assert.equal(await shell.count(), 1, 'only the requested diagram is focused');
           const alpha = shell.locator('.wsv-tile').filter({ hasText: 'Target Alpha' });
@@ -146,10 +196,76 @@ async function viewportOverlay(page, modal, modalFrame) {
             await shell.locator('[data-cam="zoom"]').click();
           }
           await modal.waitFor({ state: 'hidden' });
+          await observersClosed(page, observers);
+          assert.deepEqual(await overflow(page), beforeOverflow, 'closing restores root/body overflow');
           await sourceSurvives();
           assert.equal(await page.locator('iframe.wsv-fullscreen-frame').count(), 0, 'closing releases the modal document');
           console.log('PASS', hostKind, exit, JSON.stringify(geometry));
         }
+
+        // Child-list changes unrelated to the original source must reach the
+        // source observer without dismissing the modal. Removing that source
+        // then closes it and releases every observer before it can affect a reopen.
+        const beforeOverflow = await overflow(page);
+        let firstObserver = await page.evaluate(() => window.__fullscreenObservers.length);
+        await target.locator('[data-cam="zoom"]').click();
+        const removalModal = page.locator('.wsv-fullscreen:visible');
+        await contentFrame(removalModal.locator('iframe.wsv-fullscreen-frame'));
+        let observers = await modalObservers(page, firstObserver);
+        const sourceObserver = await page.evaluate(indices => indices.find(index => window.__fullscreenObservers[index].source), observers);
+        const callbacks = await page.evaluate(index => window.__fullscreenObservers[index].callbacks, sourceObserver);
+        await page.evaluate(() => {
+          const unrelated = document.createElement('div');
+          document.body.appendChild(unrelated);
+          unrelated.appendChild(document.createTextNode('Unrelated host update'));
+          unrelated.remove();
+        });
+        await page.waitForFunction(({ index, callbacks }) => window.__fullscreenObservers[index].callbacks > callbacks,
+          { index: sourceObserver, callbacks });
+        assert(await removalModal.isVisible(), 'unrelated child-list mutations keep fullscreen open');
+        await sourceSurvives();
+        await sourceLocator.evaluate(el => {
+          window.__fullscreenRemovedSource = el;
+          window.__fullscreenSourceParent = el.parentNode;
+          window.__fullscreenSourceNext = el.nextSibling;
+          el.remove();
+        });
+        await page.waitForFunction(() => !document.querySelector('.wsv-fullscreen') && !window.__fullscreenRemovedSource.isConnected);
+        assert.deepEqual(await overflow(page), beforeOverflow, 'source removal restores root/body overflow');
+        await observersClosed(page, observers);
+        console.log('PASS', hostKind, 'source removal closes modal and disconnects observers');
+
+        // Reinsert the same DOM node as a fresh browsing context, then navigate
+        // through the production warm-swap path while its modal is open.
+        await page.evaluate(() => window.__fullscreenSourceParent.insertBefore(
+          window.__fullscreenRemovedSource, window.__fullscreenSourceNext));
+        const reopenedSource = await contentFrame(sourceLocator);
+        const reopenedTarget = reopenedSource.locator('.wsv-canvas-shell').nth(1);
+        await reopenedTarget.locator('.wsv-tile').filter({ hasText: 'Target Alpha' }).waitFor();
+        firstObserver = await page.evaluate(() => window.__fullscreenObservers.length);
+        await reopenedTarget.locator('[data-cam="zoom"]').click();
+        const swapModal = page.locator('.wsv-fullscreen:visible');
+        await contentFrame(swapModal.locator('iframe.wsv-fullscreen-frame'));
+        observers = await modalObservers(page, firstObserver);
+        await page.evaluate(() => {
+          window.__fullscreenSessionIdentity = {};
+          window.__fullscreenSavedSessionIdentity = window.__fullscreenSessionIdentity;
+          document.body.appendChild(document.createElement('div')).remove();
+        });
+        // The microtask checkpoint delivers the mutation before this assertion.
+        assert(await swapModal.isVisible(), 'a reopened modal survives mutations after the old source observer disconnected');
+        await page.waitForFunction(() => typeof window.wsCanSwapSession === 'function' && window.wsCanSwapSession());
+        await tab.locator('iframe.sframe.on').evaluate(el => el.contentWindow.postMessage({
+          wsShell: 'swap', rid: 'fullscreenempty', path: '/s/fullscreenempty', hash: '', anchor: '',
+        }, location.origin));
+        await page.waitForFunction(() => location.pathname === '/s/fullscreenempty'
+          && !document.querySelector('.wsv-fullscreen') && !window.__fullscreenRemovedSource.isConnected);
+        assert(await page.evaluate(() => window.__fullscreenSessionIdentity === window.__fullscreenSavedSessionIdentity),
+          'production navigation preserves the session document while replacing its source frames');
+        assert.equal(await page.locator('iframe.wsv-fullscreen-frame').count(), 0);
+        assert.deepEqual(await overflow(page), beforeOverflow, 'session swap restores root/body overflow');
+        await observersClosed(page, observers);
+        console.log('PASS', hostKind, 'production warm swap disconnects source and closes modal');
         assert.deepEqual(errors, [], hostKind + ' production page errors');
       } catch (error) {
         console.error('FAIL', hostKind, 'frames', tab.frames().map(frame => frame.url()), 'page errors', errors);

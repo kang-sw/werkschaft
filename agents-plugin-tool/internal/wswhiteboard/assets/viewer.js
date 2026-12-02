@@ -33,6 +33,7 @@
     if (!modal) return;
     diagramModal = null;
     modal.themeObserver.disconnect();
+    modal.sourceObserver.disconnect();
     modal.overlay.remove();
     modal.inert.forEach(function (el) { el.inert = false; });
     d.body.style.overflow = modal.bodyOverflow;
@@ -60,18 +61,20 @@
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");
     overlay.setAttribute("aria-label", typeof snapshot.title === "string" && snapshot.title ? snapshot.title.slice(0, 500) : "Fullscreen diagram");
+    var sheet = d.createElement("div"); sheet.className = "wsv-fullscreen-sheet";
+    overlay.appendChild(sheet);
     var bar = d.createElement("div"); bar.className = "wsv-fullscreen-bar";
     var title = d.createElement("span"); title.textContent = overlay.getAttribute("aria-label");
     var exit = d.createElement("button"); exit.type = "button"; exit.className = "wsv-fullscreen-close";
     exit.textContent = "×"; exit.title = t("js.viewer.close", "Close"); exit.setAttribute("aria-label", exit.title);
-    bar.appendChild(title); bar.appendChild(exit); overlay.appendChild(bar);
+    bar.appendChild(title); bar.appendChild(exit); sheet.appendChild(bar);
     var frame = d.createElement("iframe"); frame.className = "wsv-fullscreen-frame";
     frame.title = overlay.getAttribute("aria-label");
     // Deliberately not a doc-frame: height reports, virtualization and panel
     // ownership must never attribute this document to the originating card.
     frame.setAttribute("sandbox", source.getAttribute("sandbox"));
     frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
-    overlay.appendChild(frame);
+    sheet.appendChild(frame);
     var modal = { overlay: overlay, frame: frame, source: source, key: key,
       requestId: message.requestId, snapshot: snapshot, initialized: false, inert: [],
       bodyOverflow: d.body.style.overflow, rootOverflow: d.documentElement.style.overflow };
@@ -79,6 +82,13 @@
       diagramPost(modal, { wbDoc: "theme", theme: diagramTheme() });
     });
     modal.themeObserver.observe(d.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    // Session swaps and topic/conversation teardown can remove the source.
+    // Child-list records alone do not imply teardown: retained frames survive
+    // unrelated updates and synchronous DOM moves within this document.
+    modal.sourceObserver = new MutationObserver(function () {
+      if (!source.isConnected) closeDiagram(false);
+    });
+    modal.sourceObserver.observe(d.body, { childList: true, subtree: true });
     diagramModal = modal;
     frame.addEventListener("load", function () { initDiagram(modal); });
     exit.addEventListener("click", function () { closeDiagram(); });

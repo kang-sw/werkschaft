@@ -2013,7 +2013,7 @@
 
       // ---- 100%-Scale / Fit Overview 2D Camera & Conditional Minimap State ----
       var cam = { tx: 0, ty: 0, k: 1 };
-      var camMode = "100"; // "100" (default crisp 1:1) | "fit" (bird's-eye overview)
+      var camMode = "100"; // "100" (crisp 1:1) | "fit" (overview) | "zoom" (focused scale)
       var worldSize = { w: 600, h: 240 };
       var nodeBoxMap = {}; // id -> { x, y, w, h } in world coordinates
       var tileMap = {};    // id -> { spec, itemEl, tileEl, hostG }
@@ -2070,23 +2070,27 @@
       function updateMinimapViewport() {
         if (!mmVpRect || minimapEl.hidden) return;
         var vw = viewport.clientWidth, vh = viewport.clientHeight;
-        var vx = Math.max(0, Math.min(worldSize.w, -cam.tx));
-        var vy = Math.max(0, Math.min(worldSize.h, -cam.ty));
-        var vwClamped = Math.max(16, Math.min(worldSize.w - vx, vw));
-        var vhClamped = Math.max(16, Math.min(worldSize.h - vy, vh));
+        var k = camMode === "100" ? 1 : cam.k;
+        // The minimap is in world coordinates; camera offsets and viewport
+        // extents are in screen pixels until divided by the current scale.
+        var vx = Math.max(0, Math.min(worldSize.w, -cam.tx / k));
+        var vy = Math.max(0, Math.min(worldSize.h, -cam.ty / k));
+        var right = Math.max(vx, Math.min(worldSize.w, (vw - cam.tx) / k));
+        var bottom = Math.max(vy, Math.min(worldSize.h, (vh - cam.ty) / k));
         mmVpRect.setAttribute("x", vx.toFixed(1));
         mmVpRect.setAttribute("y", vy.toFixed(1));
-        mmVpRect.setAttribute("width", vwClamped.toFixed(1));
-        mmVpRect.setAttribute("height", vhClamped.toFixed(1));
+        mmVpRect.setAttribute("width", (right - vx).toFixed(1));
+        mmVpRect.setAttribute("height", (bottom - vy).toFixed(1));
       }
 
       function rebuildMinimap() {
         var SVG_NS = "http://www.w3.org/2000/svg";
         var vw = viewport.clientWidth, vh = viewport.clientHeight;
         var pad = computePadding();
-        overflows = camMode === "100" && (
-          (worldSize.w > vw - pad.x * 2 + 4) ||
-          (worldSize.h > vh - pad.top - pad.bottom + 4)
+        var k = camMode === "100" ? 1 : cam.k;
+        overflows = camMode !== "fit" && (
+          (worldSize.w * k > vw - pad.x * 2 + 4) ||
+          (worldSize.h * k > vh - pad.top - pad.bottom + 4)
         );
         viewport.classList.toggle("wsv-pannable", overflows);
         minimapEl.hidden = !overflows;
@@ -2157,12 +2161,12 @@
           world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
           world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0)";
           resetBtn.hidden = !(overflows && manuallyPanned);
-          updateMinimapViewport();
         } else {
           world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
           world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0) scale(" + cam.k.toFixed(4) + ")";
           resetBtn.hidden = true;
         }
+        updateMinimapViewport();
         if (activeNodeId && !hasBeats) positionGlassPopover();
       }
 
@@ -2347,8 +2351,8 @@
         var wx = ((ev.clientX - r.left) - offX) / scale - 10;
         var wy = ((ev.clientY - r.top) - offY) / scale - 10;
         manuallyPanned = true;
-        cam.tx = viewport.clientWidth / 2 - wx;
-        cam.ty = viewport.clientHeight / 2 - wy;
+        cam.tx = viewport.clientWidth / 2 - wx * cam.k;
+        cam.ty = viewport.clientHeight / 2 - wy * cam.k;
         applyCam(animate);
       }
       minimapEl.addEventListener("pointerdown", function (ev) {
