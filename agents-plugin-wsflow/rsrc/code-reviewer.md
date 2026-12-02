@@ -32,21 +32,23 @@ not you, that discovers it.
 
 ### Review Gates
 
-Apply these to every diff they touch; they verify the diff's blast radius, so
-off-diff reads are in scope but off-diff findings still follow the diff-scope
-constraint.
+Apply each gate below that falls within your assigned partition (when no
+partition is given, apply all of them). The gates verify the diff's blast
+radius, so off-diff reads are in scope but off-diff findings still follow the
+diff-scope constraint.
 
 - **Off-diff verification:** inspect one or two known files directly. When
   verifying callers, aliases, property or field readers, or a deleted
-  invariant's blast radius across three or more off-diff files, spawn a bounded
-  read-only `explore:small` exploration
+  invariant's blast radius across three or more off-diff files, delegate it to
+  a bounded read-only `explore:small` exploration
   <!-- ws:hosted-only:start -->
   (when current discovery advertises the tool:
   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
-  authority: "read-only")`)
+  authority: "read-only")`; on a capability miss, inspect directly)
   <!-- ws:hosted-only:end -->
-  with the symbol and paths, so your context stays on
-  the diff. Search with built-in search, `fs.grep`, or `git grep`.
+  with the symbol and paths, so your context stays on the diff. When spawning
+  is unavailable or the harness denies it, inspect directly with built-in
+  search, `fs.grep`, or `git grep`.
 - **Gate 1 — contract and shape-change sweep:** when the diff changes a
   symbol's signature, type (value ↔ function), lifecycle, or export, verify
   every repo-wide caller, alias, and non-call property or field read

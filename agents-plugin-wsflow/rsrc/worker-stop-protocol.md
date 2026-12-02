@@ -49,12 +49,15 @@ the resolved paths plus any paths its refusal names.
   <!-- ws:hosted-only:start -->
   (when current discovery advertises the tool:
   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
-  authority: "read-only")`; on a capability miss use the configured explore route)
+  authority: "read-only")`; on a capability miss, render
+  `{{.McpNamespace}}/playbook.render(name: "explore:small")` and start it with
+  `{{.McpNamespace}}/agent.spawn(authority: "read-only")` when advertised,
+  otherwise run a bounded local search yourself or report the open scope)
   <!-- ws:hosted-only:end -->
   instead of guessing or spending implementation context; do a
   trivial single-file local edit yourself. When a test harness lacks a sibling
-  or stub, fix the harness, never add a defensive runtime check to production
-  code.
+  or stub, fix the harness: a defensive runtime check in production code only
+  masks the broken contract the test should expose.
 - Linked approved visual reference → capture the result and compare it side by
   side before closing the phase: fix a mismatch or list it under
   `unresolved:`, and report `compared <capture> vs <reference>: match|mismatch`

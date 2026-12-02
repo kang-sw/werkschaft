@@ -5,6 +5,7 @@ role: implementer
 tier: medium
 tier-role: delegate-implementer
 tier-parent: implement:*
+delegates: true
 includes:
   - delegate-report
 ---
@@ -56,11 +57,14 @@ known files and you can spawn, delegate it before editing to a bounded read-only
 <!-- ws:hosted-only:start -->
 (when current discovery advertises the tool:
 `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
-authority: "read-only")`; on a capability miss use the configured explore route)
+authority: "read-only")`; on a capability miss, render
+`{{.McpNamespace}}/playbook.render(name: "explore:small")` and start it with
+`{{.McpNamespace}}/agent.spawn(authority: "read-only")` when advertised)
 <!-- ws:hosted-only:end -->
-; otherwise report the open scope instead of guessing. Do a trivial single-file
-local edit yourself. When a test harness lacks a sibling or stub, fix the
-harness, never add a defensive runtime check to production code.
+naming the symbol and paths. When you cannot spawn, report the open scope
+instead of guessing. Do a trivial single-file local edit yourself. When a test
+harness lacks a sibling or stub, fix the harness: a defensive runtime check in
+production code only masks the broken contract the test should expose.
 
 Change only what the assignment requires, and follow the style and conventions of
 the files you edit rather than importing your own. Resolve any warning your change
