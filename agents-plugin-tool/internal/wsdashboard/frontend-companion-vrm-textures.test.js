@@ -94,3 +94,40 @@ test("images without numeric size and null scenes are ignored", () => {
   assert.doesNotThrow(() => T.downscaleVrmTextures(null));
   assert.equal(T.MAX_TEXTURE_DIM, 1024);
 });
+
+test("VRM 1.0 meta.thumbnailImage shared with a mesh texture is downscaled but not closed", () => {
+  const e = env(), T = load(e);
+  const thumb = bitmap(4096, 4096), other = bitmap(2048, 2048);
+  const meshThumb = tex(thumb), meshOther = tex(other);
+  const vrm = { meta: { metaVersion: "1", thumbnailImage: thumb } };
+  assert.equal(T.downscaleVrmTextures(scene({ map: meshThumb }, { map: meshOther }), { vrm }), 2);
+  assert.notEqual(meshThumb.image, thumb);
+  assert.deepEqual([meshThumb.image.width, meshThumb.image.height], [1024, 1024]);
+  assert.equal(meshThumb.needsUpdate, true);
+  assert.equal(thumb.closed, 0);
+  assert.equal(vrm.meta.thumbnailImage, thumb);
+  assert.notEqual(meshOther.image, other);
+  assert.equal(other.closed, 1);
+});
+
+test("VRM 0.x meta.texture.image shared with a mesh texture is downscaled but not closed", () => {
+  const e = env(), T = load(e);
+  const metaImg = bitmap(4096, 2048), other = bitmap(2048, 2048);
+  const meshMeta = tex(metaImg), meshOther = tex(other);
+  const vrm = { meta: { metaVersion: "0", texture: { image: metaImg } } };
+  assert.equal(T.downscaleVrmTextures(scene({ map: meshMeta }, { map: meshOther }), { vrm }), 2);
+  assert.deepEqual([meshMeta.image.width, meshMeta.image.height], [1024, 512]);
+  assert.equal(meshMeta.needsUpdate, true);
+  assert.equal(metaImg.closed, 0);
+  assert.equal(other.closed, 1);
+});
+
+test("preserveImages keeps caller-owned bitmaps open and ignores null entries", () => {
+  const e = env(), T = load(e);
+  const kept = bitmap(4096, 4096), dropped = bitmap(4096, 4096);
+  const keptTex = tex(kept), droppedTex = tex(dropped);
+  assert.equal(T.downscaleVrmTextures(scene({ map: keptTex }, { map: droppedTex }), { preserveImages: new Set([kept, null]) }), 2);
+  assert.equal(keptTex.needsUpdate && droppedTex.needsUpdate, true);
+  assert.equal(kept.closed, 0);
+  assert.equal(dropped.closed, 1);
+});

@@ -7,7 +7,8 @@
   // Runs once per parsed VRM, before GPU upload. Textures keep their identity
   // (UV transform, colorSpace, wrap, filters, anisotropy); only `.image` swaps
   // to a smaller canvas. Source ImageBitmaps are closed once after every
-  // referencing texture moved off them. Any missing canvas/2D support no-ops.
+  // referencing texture moved off them, except images listed in `preserve`.
+  // Any missing canvas/2D support no-ops.
   const MAX_TEXTURE_DIM = 1024;
 
   function makeCanvas(w, h) {
@@ -64,10 +65,30 @@
     return canvas;
   }
 
+  // Images referenced outside `scene` must never be closed: closing one would
+  // detach that external texture. VRM 1.0 keeps `meta.thumbnailImage`; VRM 0.x
+  // keeps `meta.texture.image`. Callers may also pass extra images explicitly.
+  function collectPreserved(opts) {
+    const out = new Set();
+    const add = img => { if (img) out.add(img); };
+    const extra = opts?.preserveImages;
+    if (extra && typeof extra[Symbol.iterator] === "function") {
+      for (const img of extra) add(img);
+    }
+    const meta = opts?.vrm?.meta;
+    if (meta) {
+      add(meta.thumbnailImage);
+      add(meta.texture?.image);
+    }
+    return out;
+  }
+
   // Returns the number of unique source images downscaled.
-  function downscaleVrmTextures(scene) {
+  // opts (optional): { vrm, preserveImages } - see collectPreserved.
+  function downscaleVrmTextures(scene, opts) {
     const resized = new Map(); // old image -> canvas
     const failed = new Set();
+    const preserve = collectPreserved(opts);
     try {
       for (const tex of collectTextures(scene)) {
         if (!isScalable(tex)) continue;
@@ -84,6 +105,9 @@
       }
     } catch (_) { /* best effort: never block the avatar load */ }
     for (const old of resized.keys()) {
+      // Mesh textures already point at the canvas, so VRAM still shrinks;
+      // a preserved bitmap is external (e.g. VRM meta thumbnail) and stays open.
+      if (preserve.has(old)) continue;
       try { if (typeof old.close === "function") old.close(); } catch (_) { /* ignore */ }
     }
     return resized.size;
