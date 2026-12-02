@@ -13,7 +13,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  async function open(name,width=640,theme="dark",hidden=""){
   errors.length=0;warnings.length=0;await page.setViewportSize({width,height:1200});
   await page.goto(base+"/"+name+"?theme="+theme+"&hidden="+hidden);
-  const frame=await(await page.$("#frame")).contentFrame();await frame.waitForSelector(".wsv-view",{state:"attached"});
+  const frame=await(await page.$("#frame")).contentFrame();await frame.waitForSelector(name.startsWith("plain-")?".doc-body h6":".wsv-view",{state:"attached"});
   await frame.waitForFunction(t=>document.documentElement.getAttribute("data-theme")===t,theme);
   return frame;
  }
@@ -193,5 +193,181 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await pause(700);
   if(shots)await page.locator("#panel-mount .wsv-view").screenshot({path:path.join(shots,"reference-"+name+"-"+theme+"-"+width+".png"),animations:"disabled"});
  }
+ // Article and plain Markdown acceptance uses fresh documents for lazy-load counts.
+ async function katexReset(){await page.request.get(base+'/__katex-reset');}
+ async function katexHits(){return Number(await (await page.request.get(base+'/__katex-hits')).text());}
+ async function mathReady(frame,selector='.ws-math math') {await frame.locator(selector).first().waitFor({state:'attached'});}
+ async function depth(frame,mode,count){
+  await frame.locator('.wsv-depth-btn[data-depth="'+mode+'"]').click();
+  await frame.waitForFunction(({mode,count})=>document.querySelector('.wsv-art-root').dataset.depth===mode&&document.querySelector('.wsv-depth-count').textContent.startsWith(count+'/'),{mode,count});
+ }
+ async function articleSnap(frame,name){
+  if(!shots)return;
+  // Expand only the test host for a complete article capture; content/CSS stay production.
+  await page.evaluate(()=>{scrollHostTo(0);host.style.height='auto';host.style.overflow='visible';});
+  await frame.locator('.wsv-view').screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
+  await page.evaluate(()=>{host.style.height='100vh';host.style.overflow='auto';scrollHostTo(0);});
+ }
+ for(const name of ['s1','plain-nomath-md']){
+  await katexReset();
+  const doc=await open(name);
+  if(name==='s1')await ready(doc);
+  else await doc.locator('.doc-body > h6').waitFor();
+  assert.equal(await katexHits(),0,name+' must not fetch KaTeX');
+  assert.equal(await doc.locator('script[src*="wb-katex-"]').count(),0);
+ }
+ for(const name of ['plain-math-md','plain-nomath-md']){
+  await katexReset();const doc=await open(name,480);
+  const sizes=await doc.locator('.doc-body > :is(h1,h2,h3,h4,h5,h6)').evaluateAll(ns=>ns.map(n=>parseFloat(getComputedStyle(n).fontSize)));
+  assert.equal(sizes.length,6);for(let i=1;i<sizes.length;i++)assert(sizes[i-1]>sizes[i],name+' headings '+sizes);
+  const compact=await doc.locator('.opt .md').evaluate(n=>({body:getComputedStyle(n).fontSize,heading:getComputedStyle(n.querySelector('h2')).fontSize,
+    margin:getComputedStyle(n.querySelector('h2')).marginBottom,paragraph:getComputedStyle(n.querySelector('p')).marginBottom}));
+  assert.equal(compact.heading,compact.body);assert(parseFloat(compact.margin)<=4);assert(parseFloat(compact.paragraph)<=6);
+  const prose=await doc.locator('.doc-body').evaluate(n=>({width:n.clientWidth,max:getComputedStyle(n).maxWidth,word:getComputedStyle(n).wordBreak,
+    caps:[...document.styleSheets].flatMap(s=>{try{return [...s.cssRules]}catch{return []}}).filter(r=>r.selectorText&&/^\.md(?:\s+[ph][1-6]?)?$/.test(r.selectorText)).map(r=>r.style.maxWidth)}));
+  assert.equal(prose.word,'keep-all');assert(prose.caps.every(s=>!s.includes('ch')));
+  if(name==='plain-math-md'){
+   await mathReady(doc);assert(await katexHits()>=1);assert.equal(await doc.locator('.ws-math math').count(),2);
+   assert.match(await doc.locator('.doc-body').textContent(),/\$5 and \$10/);
+  }else assert.equal(await katexHits(),0);
+  console.log('LAYER1',name,JSON.stringify({sizes,compact,prose}));
+ }
+ await katexReset();let article=await open('orbital',880);await ready(article);await mathReady(article,'.wsv-deep-body math');assert(await katexHits()>=1);
+ assert.equal(await article.locator('.wsv-art-root').count(),1);
+ assert.deepEqual(await article.locator('.wsv-beat-section > .wsv-beat-head .wsv-beat-num').allTextContents(),['01','02','03','04']);
+ assert.equal(await article.locator('.wsv-beat-lead').count(),5);
+ assert.equal(await article.locator('.wsv-deep-rail').count(),4);
+ assert.equal(await article.locator('.wsv-term-chip').count(),6);
+ assert.equal(await article.locator('.wsv-compare-grid > .wsv-card').count(),2);
+ assert.equal(await article.locator('.wsv-compare-grid li').count(),8);
+ assert.equal(await article.locator('.wsv-figure svg').count(),1);
+ assert.match(await article.locator('.wsv-figure').textContent(),/1s.*2p_z.*3d_z²/s);
+ assert.match(await article.locator('.wsv-figure figcaption').textContent(),/z = 0 마디면/);
+ assert.match(await article.locator('.wsv-callout').textContent(),/원자 속 전자는 선로를 도는 구슬이 아니라/);
+ for(const tone of ['red','blue','green','amber'])assert(await article.locator('.wsv-em-'+tone).count()>0);
+ assert.equal(await article.locator('.wsv-tile').count(),6);
+ assert.equal(await article.locator('.wsv-scene-btn').count(),3);
+ // The button has exactly a tonal dot and a label; all metadata stays in the card.
+ const chip=article.locator('.wsv-term-chip').first();
+ assert.deepEqual(await chip.evaluate(n=>({tags:[...n.children].map(x=>x.tagName),text:n.textContent})),{tags:['I','SPAN'],text:'라모르 복사'});
+ assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),'standard');
+ assert.match(await article.locator('.wsv-depth-count').textContent(),/^0\/4/);
+ await depth(article,'deep',4);assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),4);
+ await depth(article,'standard',1);assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),1);
+ await depth(article,'intuition',0);await depth(article,'standard',1);
+ await article.locator('.wsv-deep-trigger').first().click();
+ assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),'intuition');
+ for(let i=0;i<4;i++){
+  await article.locator('.wsv-deep-trigger').nth(i).click();
+  assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),i===3?'deep':'standard');
+  assert.match(await article.locator('.wsv-depth-count').textContent(),new RegExp('^'+(i+1)+'/4'));
+ }
+ await depth(article,'intuition',0);
+ await chip.hover();await article.locator('.wsv-term-popover:not([hidden])').waitFor();
+ assert.equal(await chip.getAttribute('data-pinned'),'false');
+ await article.locator('.wsv-term-popover').hover();await pause(250);
+ assert(await article.locator('.wsv-term-popover').isVisible(),'hover bridge survives close timer');
+ await chip.click();assert.equal(await chip.getAttribute('data-pinned'),'true');
+ assert.equal(await article.locator('.wsv-term-pin-pill').count(),1);
+ assert.match(await article.locator('.wsv-term-pop-hint').textContent(),/Esc/);
+ await mathReady(article,'.wsv-term-popover math');
+ assert.equal(await article.locator('.wsv-term-mini-svg svg').count(),1);
+ const pop=await article.locator('.wsv-term-popover').boundingBox();assert(pop.x>=0&&pop.x+pop.width<=880);
+ await chip.press('Escape');assert.equal(await chip.getAttribute('data-open'),'false');
+ await chip.click();await article.locator('.wsv-art-h1').click();assert.equal(await chip.getAttribute('data-open'),'false');
+ console.log('ARTICLE primitives, Markdown, tones, depth bidirectional sync, hover bridge, pin/Escape/outside and MathML passed');
+ // Unknown tags keep their children; editorial and diagram beats remain distinct.
+ let extras=await open('article-extras',880);await ready(extras);await mathReady(extras);
+ assert.equal(await extras.locator('.wsv-beat-section:not(.wsv-step)').count(),1);
+ assert.equal(await extras.locator('.wsv-beat').count(),2);
+ assert.equal(await extras.locator('.wsv-beat-lead strong').textContent(),'Markdown');
+ assert.equal(await extras.locator('.wsv-scannable-list li').count(),1);
+ assert.deepEqual(await extras.locator('.wsv-step .wsv-beat-num').allTextContents(),['01','02','09']);
+ for(const [i,tone] of ['amber','blue','red'].entries())assert.match(await extras.locator('.wsv-step').nth(i).getAttribute('class'),new RegExp('wsv-tone-'+tone));
+ for(const [selector,text] of Object.entries({label:'Energy',value:'13.6',unit:'eV',delta:'−2.0'}))assert.equal(await extras.locator('.wsv-metric-'+selector).textContent(),text);
+ assert.match(await extras.locator('.wsv-metric').getAttribute('class'),/wsv-tone-green/);
+ assert.match(await extras.locator('.wsv-art-root').textContent(),/Kept inner text/);
+ assert.equal(await extras.evaluate(()=>document.getElementsByTagName('v:future-block').length),0);
+ await extras.locator('.wsv-term-chip').first().click();await mathReady(extras,'.wsv-term-popover math');
+ assert.equal(await extras.evaluate(()=>window.ATTACK),undefined);
+ assert.equal(await extras.locator('a[href^="javascript:"],.wsv-term-popover foreignObject,.wsv-term-popover [onload]').count(),0);
+ assert.equal(await extras.locator('.wsv-term-popover circle').count(),1,'safe SVG shape survives');
+ assert.equal(await extras.locator('.wsv-term-popover circle').evaluate(n=>n.hasAttribute('href')||n.hasAttribute('xlink:href')),false);
+ await extras.locator('.wsv-term-chip').first().press('Escape');
+ const blockTerm=extras.locator('.wsv-term-chip').filter({hasText:'Block definition'});
+ assert.equal(await blockTerm.evaluate(n=>n.parentElement.tagName),'P');
+ assert.equal(await blockTerm.evaluate(n=>n.parentElement.textContent),'before Block definition after');
+ assert.equal(await extras.locator('.wsv-art-root > p svg').count(),0,'definition SVG never leaks into prose');
+ await blockTerm.click();
+ assert.equal(await extras.locator('.wsv-term-popover p').textContent(),'definition');
+ assert.equal(await extras.locator('.wsv-term-popover circle').count(),1);
+ console.log('ARTICLE_EXTRAS steps, metric, camera beats, unknown unwrap and KaTeX/SVG XSS passed');
+ for(const width of [880,480,320])for(const theme of ['dark','light']){
+  article=await open('orbital',width,theme);await ready(article);await mathReady(article);
+  await articleSnap(article,'live-orbital-'+theme+'-'+width);
+  if(width===880){
+   await article.locator('.wsv-deep-trigger').first().click();await article.locator('.wsv-term-chip').first().click();
+   await mathReady(article,'.wsv-term-popover math');
+   await articleSnap(article,'live-orbital-'+theme+'-880-interactive');
+  }
+  if(width===320&&theme==='dark'){
+   const term=article.locator('.wsv-term-chip').first();await term.hover();await pause(250);
+   assert.equal(await article.locator('.wsv-term-popover:not([hidden]),.wsv-term-inline-card').count(),0,'narrow hover disabled');
+   await term.click();await article.locator('.wsv-term-inline-card').waitFor();await mathReady(article,'.wsv-term-inline-card math');
+   assert.equal(await article.locator('.wsv-term-popover:not([hidden])').count(),0);
+   const titleLine=await article.locator('.wsv-term-inline-card').evaluate(n=>{
+    const dot=n.querySelector('.wsv-term-pop-dot').getBoundingClientRect(),title=n.querySelector('.wsv-term-pop-title').getBoundingClientRect();
+    return{dotTop:dot.top,dotBottom:dot.bottom,titleTop:title.top,titleBottom:title.bottom};
+   });
+   assert(titleLine.dotTop>=titleLine.titleTop&&titleLine.dotBottom<=titleLine.titleBottom,'tone dot shares the wrapped title line '+JSON.stringify(titleLine));
+   await articleSnap(article,'live-orbital-dark-320-inline');
+   await term.click();assert.equal(await article.locator('.wsv-term-inline-card').count(),0);
+  }
+ }
+ article=await open('orbital',880);await ready(article);
+ await page.evaluate(()=>scrollHostTo(420));
+ await article.waitForFunction(()=>document.querySelector('.wsv-depth-sticky').dataset.stuck==='true');
+ async function hostSticky(){
+  const frameBox=await page.locator('#frame').boundingBox();
+  const g=await article.evaluate(()=>{const r=document.querySelector('.wsv-depth-sticky').getBoundingClientRect(),a=document.querySelector('.wsv-art-root').getBoundingClientRect();return{top:r.top,bottom:a.bottom,height:r.height,transform:document.querySelector('.wsv-depth-sticky').style.transform}});
+  assert(Math.abs(frameBox.y+g.top)<3,'height-sized host sticky '+JSON.stringify({frameBox,g}));
+  assert(g.top+g.height<=g.bottom+1,'article bottom clamp');
+ }
+ await hostSticky();await page.evaluate(()=>scrollHostTo(680));
+ await article.waitForFunction(()=>Math.abs(document.querySelector('.wsv-depth-sticky').getBoundingClientRect().top-680)<3);
+ await hostSticky();
+ if(shots)await page.screenshot({path:path.join(shots,'live-orbital-dark-880-sticky.png')});
+ const end=await article.locator('.wsv-art-root').evaluate(n=>n.getBoundingClientRect().bottom);
+ await page.evaluate(y=>scrollHostTo(y-30),end);
+ await article.waitForFunction(()=>{const b=document.querySelector('.wsv-depth-sticky').getBoundingClientRect(),a=document.querySelector('.wsv-art-root').getBoundingClientRect();return Math.abs(b.bottom-a.bottom)<3});
+ article=await open('orbital',880,'dark','&max=1');await ready(article);
+ await article.waitForFunction(()=>document.documentElement.hasAttribute('data-wb-max'));
+ assert.equal(await page.locator('#frame').evaluate(n=>n.clientHeight),560);
+ await article.locator('.doc-body').evaluate(n=>{n.scrollTop=420});
+ await article.waitForFunction(()=>{const b=document.querySelector('.wsv-depth-sticky'),s=document.querySelector('.doc-body');return s.scrollTop>=400&&Math.abs(b.getBoundingClientRect().top-s.getBoundingClientRect().top)<3});
+ assert.equal(await article.locator('.wsv-depth-sticky').evaluate(n=>n.style.transform),'');
+ console.log('STICKY height-sized host relay, article clamp and maximized native scrolling passed');
+ async function referenceSnap(name){
+  const stage=page.locator('#stage-frame');
+  const height=await stage.evaluate(n=>Math.ceil(n.getBoundingClientRect().height)+500);
+  await page.setViewportSize({width:1100,height});
+  await page.evaluate(()=>scrollTo(0,0));
+  await page.locator('.studio-topbar').evaluate(n=>{n.style.visibility='hidden'});
+  await stage.screenshot({path:path.join(shots,name+'.png'),animations:'disabled'});
+  await page.locator('.studio-topbar').evaluate(n=>{n.style.visibility=''});
+ }
+ if(shots)for(const width of [880,480,320]){
+  await page.setViewportSize({width:1100,height:1200});await page.goto(base+'/orbital-reference/index.html');
+  await page.locator('[data-width="'+width+'"]').click();
+  await page.locator('.art-root').waitFor();
+  await page.locator('[data-depth="intuition"]').click();
+  await referenceSnap('ref-orbital-dark-'+width);
+  if(width===880){
+   await page.locator('[data-deep-toggle="larmor"]').click();await page.locator('.term-chip').first().click();
+   await page.locator('.term-popover:not([hidden])').waitFor();
+   await referenceSnap('ref-orbital-dark-880-interactive');
+  }
+ }
+
  await browser.close();console.log("ws-view browser probe complete");
 })().catch(e=>{console.error(e);process.exit(1)});

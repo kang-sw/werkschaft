@@ -280,6 +280,17 @@
     return n;
   }
 
+  function extractTermBodies(raw, bodies) {
+    // Keep block definitions out of the inline term until after HTML parsing:
+    // a nested <p> would otherwise close its surrounding prose paragraph.
+    return String(raw || "").replace(/<v:term(\b[^>]*)>([\s\S]*?)<\/v:term>/gi, function (_, attrs, body) {
+      var idx = bodies.length;
+      bodies.push(body);
+      attrs = attrs.replace(/\sdata-wsv-term-idx\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+      return '<v:term' + attrs + ' data-wsv-term-idx="' + idx + '"/>';
+    });
+  }
+
   function preprocessDsl(rawDsl) {
     var mmdBlocks = [];
     var replaced = String(rawDsl || "").replace(
@@ -359,9 +370,11 @@
       }
     );
 
+    var termBodies = [];
     return {
-      html: expandSelfClosing(replaced),
-      mmdBlocks: mmdBlocks
+      html: expandSelfClosing(extractTermBodies(replaced, termBodies)),
+      mmdBlocks: mmdBlocks,
+      termBodies: termBodies
     };
   }
 
@@ -1030,7 +1043,8 @@
     }
 
     function compileHtmlFragment(htmlStr, destEl) {
-      var frag = new DOMParser().parseFromString(expandSelfClosing(htmlStr || ""), "text/html");
+      var protectedHtml = extractTermBodies(htmlStr, prep.termBodies);
+      var frag = new DOMParser().parseFromString(expandSelfClosing(protectedHtml), "text/html");
       compileChildren(frag.body, destEl);
     }
 
@@ -1429,7 +1443,12 @@
 
         var bodyTemplate = doc.createElement("div");
         svgContextDepth++;
-        compileChildren(el, bodyTemplate);
+        var termIdx = parseInt(el.getAttribute("data-wsv-term-idx"), 10);
+        if (Object.prototype.hasOwnProperty.call(prep.termBodies, termIdx)) {
+          compileHtmlFragment(prep.termBodies[termIdx], bodyTemplate);
+        } else {
+          compileChildren(el, bodyTemplate);
+        }
         svgContextDepth--;
 
         var chipBtn = doc.createElement("button");

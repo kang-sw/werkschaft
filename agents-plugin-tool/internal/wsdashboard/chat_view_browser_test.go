@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -93,5 +94,119 @@ flowchart LR
 	t.Log(strings.TrimSpace(string(out)))
 	if err != nil {
 		t.Fatalf("chat view Chromium acceptance: %v (artifacts %s)", err, artifacts)
+	}
+}
+
+// Production hosts relay the visible top into height-sized article documents;
+// maximized documents instead use native sticky inside their own scrollport.
+func TestArticleMathAndStickyHostsBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	}
+	ensurePlaywrightBrowsersPath(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	SetDevAssets(nil)
+	article, err := os.ReadFile("../wswhiteboard/testdata/ws-view-orbital-article.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := "# Plain math acceptance\n\n## Heading two\n\n### Heading three\n\n#### Heading four\n\n##### Heading five\n\n###### Heading six\n\n" +
+		"한국어 문장은 낱말 단위로 자연스럽게 줄바꿈되어야 합니다. 궤도와 확률 구름을 함께 설명합니다.\n\n" +
+		"Inline $E = mc^2$.\n\n$$x^2 + y^2 = r^2$$\n\nCurrency $5 and $10.\n\n" +
+		`Untrusted $\href{javascript:alert(1)}{x}$ <script>window.ATTACK = 1</script>`
+	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
+	for _, id := range []string{"articlehosts", "chatempty"} {
+		register(t, f.dir, id, f.project, time.Now())
+		st := &wswhiteboard.State{Seq: 1}
+		if id == "articlehosts" {
+			st.Topics = []wswhiteboard.TopicDoc{{Name: "orbital", Body: strings.Repeat("Board introduction before the article.\n\n", 10), Entries: []wswhiteboard.Entry{
+				{ID: "e1", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "Orbital article", Text: string(article)},
+				{ID: "e2", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p2", Recap: "Content after article", Text: strings.Repeat("Board content after the article.\n\n", 80)},
+			}}}
+			st.Items = []wswhiteboard.Item{{ID: 1, Topic: "orbital", Class: "policy", Status: "open", Title: "Compact option", Options: []string{"# Option heading\n\nCompact option body."}}}
+		}
+		board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.src.boards[id] = st
+		f.src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: board, References: wswhiteboard.NewReferenceLookup(st), BoardTargets: BoardNavigationTargets(st)})
+		ring := []wslive.RingEntry{{Kind: wslive.RingUser, Text: "Read the article"}, {Kind: wslive.RingReply, Text: "Plain reply without math or views"}}
+		if id == "articlehosts" {
+			ring = []wslive.RingEntry{
+				{Kind: wslive.RingReply, Text: strings.Repeat("Surrounding reply before the article.\n\n", 16)},
+				{Kind: wslive.RingReply, Text: string(article)},
+				{Kind: wslive.RingReply, Text: plain},
+				{Kind: wslive.RingReply, Text: strings.Repeat("Surrounding reply after the article.\n\n", 24)},
+			}
+		}
+		if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, id)), ring); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backend := companionSettingsBackend(t, CompanionConfig{Enabled: true, Director: "rules"})
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+		o.Config = backend
+	})
+	f.base = endpointURL(f.d.Endpoint(), "")
+	wstestutil.Wait(t, "article hosts indexed", func() (bool, string) {
+		_, ok := f.d.Index().Session("articlehosts")
+		return ok, "articlehosts session in daemon index"
+	})
+	phone := f.d.CompanionPhone()
+	if _, _, err := phone.PhonePickup("article-test"); err != nil {
+		t.Fatal(err)
+	}
+	// PhoneSend's existing 2000-rune contract requires a compact authored
+	// article here; the board and chat above retain the full orbital fixture.
+	compact := `<ws:view><v:article title="Companion article" depth-lock="true">
+<v:beat num="01" title="Orbit"><v:lead>확률 구름으로 전자를 설명합니다.</v:lead>
+<v:term label="에너지" title="Energy" tag="E" formula="E = mc^2">에너지는 질량과 연결됩니다.</v:term>
+<v:deep summary="First equation" open>$$E = mc^2$$</v:deep></v:beat>
+<v:beat num="02" title="Wave">` + strings.Repeat("\n\n한국어 낱말과 파동의 확률 분포를 자연스럽게 읽습니다.", 12) + `
+<v:deep summary="Second equation">$$a^2 + b^2 = c^2$$</v:deep></v:beat>
+<v:beat num="03" title="Result"><v:callout title="Takeaway">정상파는 안정된 확률 구름입니다.</v:callout></v:beat>
+</v:article></ws:view>`
+	for _, text := range []string{
+		strings.Repeat("Surrounding Messenger reply before article.\n\n", 8),
+		compact,
+		"Companion plain math\n\n$E = mc^2$\n\n$$a^2 + b^2 = c^2$$\n\nCurrency $5 and $10.",
+		strings.Repeat("Surrounding Messenger reply after article.\n\n", 16),
+	} {
+		message, _, err := phone.PhoneSend("article-test", text, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.Text != strings.TrimSpace(text) {
+			t.Fatal("article fixture exceeded the phone text limit")
+		}
+	}
+	artifacts := os.Getenv("WS_ARTICLE_HOST_ARTIFACTS")
+	if artifacts == "" {
+		artifacts = t.TempDir()
+	}
+	if !filepath.IsAbs(artifacts) {
+		t.Fatal("WS_ARTICLE_HOST_ARTIFACTS must be absolute")
+	}
+	if err := os.MkdirAll(artifacts, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/article-math-hosts.browser.cjs", f.base, artifacts).CombinedOutput()
+	t.Log(string(out))
+	if writeErr := os.WriteFile(filepath.Join(artifacts, "browser.log"), out, 0600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if err != nil {
+		t.Fatalf("article math and sticky hosts Chromium acceptance: %v (artifacts %s)", err, artifacts)
 	}
 }

@@ -1707,7 +1707,8 @@
 }
 
 .wsv-term-pop-title-row {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px;
@@ -1723,6 +1724,8 @@
 }
 
 .wsv-term-pop-title {
+  flex: 1 1 110px;
+  min-width: 0;
   font-size: 12.6px;
   font-weight: 750;
   color: var(--wb-fg);
@@ -2217,6 +2220,8 @@
 }
 :root[data-wb-max] .doc-body:has(.wsv-art-root) {
   overflow-y: auto;
+  /* Let the native sticky bar meet the scrollport's visible top edge. */
+  padding-top: 0;
 }
 :root[data-wb-max] .doc-body:has(.wsv-art-root) :is(.wsv-mount, .wsv-view, .ws-view),
 [data-max] :is(.wsv-mount, .wsv-view, .ws-view):has(.wsv-art-root) {
