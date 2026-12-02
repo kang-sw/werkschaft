@@ -211,19 +211,21 @@ func (f *werkDaemonFixture) cleanupHolders() {
 		return
 	}
 	for _, path := range paths {
-		lock := flock.New(path)
-		defer func() {
-			if err := lock.Close(); err != nil {
-				t.Errorf("close fixture owner lock: %v", err)
-			}
-		}()
-		wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
-			ok, err := lock.TryLock()
-			if err != nil {
-				t.Fatalf("acquire fixture owner lock: %v", err)
-			}
-			return ok, filepath.Base(path)
-		})
+		func(path string) {
+			lock := flock.New(path)
+			defer func() {
+				if err := lock.Close(); err != nil {
+					t.Errorf("close fixture owner lock: %v", err)
+				}
+			}()
+			wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
+				ok, err := lock.TryLock()
+				if err != nil {
+					t.Fatalf("acquire fixture owner lock: %v", err)
+				}
+				return ok, filepath.Base(path)
+			})
+		}(path)
 	}
 }
 
