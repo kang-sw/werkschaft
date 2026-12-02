@@ -76,6 +76,11 @@ time.tago, time.entry-at[data-at] { display: inline-block; contain: layout style
 .tbar .tago { flex: none; min-inline-size: 0; font-size: 11.5px; opacity: .7; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tbar .tnote-toggle { background: transparent; color: inherit; opacity: .7; flex: none; }
 .tbar .tnote-toggle:hover { opacity: 1; }
+.tbar .wb-topic-audit { background: transparent; color: inherit; opacity: .7; flex: none; }
+.tbar .wb-topic-audit:hover { opacity: 1; }
+.tbar .wb-topic-audit:disabled { opacity: .35; cursor: progress; }
+.tbar .wb-topic-audit[data-active] { color: var(--wb-primary); opacity: 1; }
+.tbar .wb-topic-audit[hidden] { display: none; }
 /* A topic's note is a floating capsule in the topic's head: rounded, on the
    card colour, with a soft shadow and inset from the topic's edges, so it
    reads apart from the body that scrolls under the stuck head (the rail

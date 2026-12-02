@@ -1,3 +1,31 @@
+  var auditSlot = null, auditUI = null, auditLoad = null, auditEpoch = 0, auditSnapshot = null;
+  // Capture connection hydration while the lazy module is loading.
+  doc.addEventListener("ws-board-audit", function (e) {
+    var state = e.detail;
+    if (!state || state.rid !== doc.documentElement.getAttribute("data-rid")) return;
+    auditSnapshot = state;
+    if (auditUI) auditUI.update(state);
+  });
+  function auditStop(preserveSnapshot) {
+    auditEpoch++;
+    if (auditUI) auditUI.dispose();
+    auditUI = null;
+    if (!preserveSnapshot) auditSnapshot = null;
+    if (auditSlot) auditSlot.hidden = true;
+  }
+  function auditStart() {
+    auditStop(true);
+    var root = doc.documentElement, rid = root.getAttribute("data-rid"), url = root.getAttribute("data-board-audit-module");
+    if (auditSnapshot && auditSnapshot.rid !== rid) auditSnapshot = null;
+    if (!auditSlot || !rid || !url || root.getAttribute("data-mode") !== "live" || !root.hasAttribute("data-sysopen")) return;
+    var epoch = auditEpoch;
+    if (!auditLoad) auditLoad = import(url).catch(function () { auditLoad = null; return null; });
+    auditLoad.then(function (module) {
+      if (!module || epoch !== auditEpoch || !opt) return;
+      auditUI = module.mount({ slot: auditSlot, rid: rid, t: wsT, changed: function () { fitToolbar(true); } });
+      if (auditSnapshot) auditUI.update(auditSnapshot);
+    });
+  }
   function buildToolbar() {
     toolbar = mk("div", "board-toolbar");
     toolbar.setAttribute("role", "toolbar");
@@ -55,6 +83,10 @@
     var actsDiv = mk("span", "board-acts-vdiv");
     actsDiv.setAttribute("aria-hidden", "true");
     acts.appendChild(actsDiv);
+    auditSlot = mk("span", "board-audit-slot");
+    auditSlot.id = "board-audit-slot";
+    auditSlot.hidden = true;
+    acts.appendChild(auditSlot);
     stack.appendChild(acts);
     stack.appendChild(buildStateFilter());
     row.appendChild(stack);

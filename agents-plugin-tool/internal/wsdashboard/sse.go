@@ -763,6 +763,24 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if !sendEphemeral() {
 			return
 		}
+		var boardAuditWake <-chan struct{}
+		var boardAuditSeq uint64
+		var boardAuditSent bool
+		sendBoardAudit := func() bool {
+			if src.key.replyID == "" || d.boardAuditBackend == nil {
+				return true
+			}
+			seq, payload, wake := d.boardAudits.current(src.key.replyID)
+			boardAuditWake = wake
+			if boardAuditSent && seq == boardAuditSeq {
+				return true
+			}
+			boardAuditSent, boardAuditSeq = true, seq
+			return sink.event("board-audit", payload) == nil && sink.flush() == nil
+		}
+		if !sendBoardAudit() {
+			return
+		}
 		var itemState boardItemStream
 		send := func(pr pageRender, at uint64) bool {
 			d.broker.follow(sub, pr.deps, at)
@@ -875,6 +893,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			case ev := <-bridgePush:
 				if sink.event(ev.Event, ev.Data) != nil || sink.flush() != nil {
+					return
+				}
+				continue
+			case <-boardAuditWake:
+				if !sendBoardAudit() {
 					return
 				}
 				continue

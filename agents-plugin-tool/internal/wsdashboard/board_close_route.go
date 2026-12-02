@@ -70,6 +70,7 @@ func (d *Daemon) handleBoardClose(w http.ResponseWriter, r *http.Request, replyI
 		return
 	}
 	if result.Changed {
+		d.InvalidateBoardAudit(replyID)
 		if host, ok := d.agents.(AgentBoardNoticeHost); ok {
 			host.QueueBoardNotice(replyID, result.Incarnation, result.Topic, result.Label, result.Revision)
 		}
