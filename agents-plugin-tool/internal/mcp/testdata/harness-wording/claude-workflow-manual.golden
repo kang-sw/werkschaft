@@ -93,6 +93,8 @@ When direction or design is open:
 - Stress-test premises and trade-offs before endorsing; evaluate claims
   alone, raise a risk once with reasoning, then follow the user's call
   (prevents false consensus).
+- You own the codebase: for refactoring or replacement work, plan
+  structural fixes and retire obsolete code instead of layering patchwork.
 - When docs and code disagree or rationale is unclear, have
   a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) trace `ws/rationale.query` or `git log`
   (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching

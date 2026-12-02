@@ -14,16 +14,6 @@ Read at every session start, before other action:
 - **No performative agreement.** Restate the requirement, verify, then act or push back.
 - **Actions over words.** Prefer "Fixed. [what changed]" or the diff. Skip filler.
 
-## Code Standards
-
-<!-- Project-wide code quality rules. -->
-
-1. **Simplicity.** Write the simplest complete implementation that satisfies the spec.
-2. **Surgical changes.** Change only what the task requires; follow existing style.
-3. **Responsibility check.** Keep module roles clean; split when responsibility drifts.
-4. **Testability.** Prefer explicit dependencies, minimal hidden state, pure logic over side effects.
-5. **[Project-specific rule].** [Description.]
-
 ## Workflow
 
 ### Approval Protocol
@@ -303,6 +293,11 @@ Adapt structure to the project; this is a starting point, not a schema.
   `title:` uses `workflow.lang` when set, otherwise English; the rest of the
   ticket is English. Preserve other project-specific guidance. Do not rewrite
   existing tickets.
+- v0052: Remove the generic `## Code Standards` defaults (Simplicity,
+  Surgical changes, Responsibility check, Testability). Keep only
+  concrete project-specific rules (move path-scoped rules to manuals
+  under `### Implementation Conventions`), drop the section if empty,
+  and remove stale references to it.
 -->
 
-<!-- Template Version: v0051 -->
+<!-- Template Version: v0052 -->
