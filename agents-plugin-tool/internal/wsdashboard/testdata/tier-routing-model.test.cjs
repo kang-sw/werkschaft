@@ -179,6 +179,22 @@ test('multi-tier bundle pointers keep or pin the requested size', () => {
   assert.equal(M.edgeTargetId({ kind: 'bundle', to: 'cost-saver', dangling: true }), 'missing:cost-saver');
 });
 
+test('a group:size hop is a node unless the source edge selects the same-named legacy bundle', () => {
+  const route = { size: 'medium', harness: 'codex', hops: [{ from: 'mockup-writer:medium', to: 'design:medium', via: 'default' }] };
+  for (const [kind, id] of [['node', 'n:design'], ['bundle', 'b:design']]) {
+    const v = { bundles: [{ name: 'design', slots: {} }], nodes: [
+      node('mockup-writer', [edge('design', kind)], { kind: 'role', routes: [route] }),
+      node('design', [edge('codex', 'harness')], { kind: 'group', routes: [] })
+    ] };
+    const focus = { type: 'node', name: 'mockup-writer' };
+    assert.equal(M.decode('design:medium', v, v.nodes[0].edges[0]).kind, kind);
+    const lit = M.litFor(v, focus);
+    assert.ok(lit.ids[id], kind + ' lit ' + id);
+    assert.ok(!lit.ids[kind === 'node' ? 'b:design' : 'n:design'], 'the other target stays dark');
+    assert.ok(lit.keys['mockup-writer>' + id]);
+  }
+});
+
 test('either supervisor role can be dragged back to Caller after a stage override', () => {
   for (const [name, size] of [['worker-supervisor-triage', 'small'], ['worker-supervisor-alert', 'medium']]) {
     const v = view();
