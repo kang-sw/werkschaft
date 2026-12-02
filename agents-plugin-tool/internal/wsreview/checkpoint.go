@@ -100,6 +100,25 @@ func localOnlyGitRunner(runner wsgit.Runner) wsgit.Runner {
 	}
 }
 
+// checkpointObjectsLocal probes without fetching even on older Git versions
+// (notably 2.38) that ignore GIT_NO_LAZY_FETCH for diff/show. Check both
+// histories before commands that may demand blobs or trees. Probe errors and
+// missing objects leave the checkpoint uncomputable, preserving fail-open.
+func checkpointObjectsLocal(ctx context.Context, runner wsgit.Runner, root string, tips ...string) bool {
+	args := append([]string{"rev-list", "--objects", "--no-object-names", "--missing=print"}, tips...)
+	args = append(args, "--")
+	out, err := runner.RunGit(ctx, root, args...)
+	if err != nil {
+		return false
+	}
+	for _, line := range bytes.Split(out, []byte{'\n'}) {
+		if len(line) > 0 && line[0] == '?' {
+			return false
+		}
+	}
+	return true
+}
+
 func commitsAheadFromBase(ctx context.Context, runner wsgit.Runner, root, base, track string) (int, bool) {
 	out, err := runner.RunGit(ctx, root, "rev-list", "--count", base+".."+track)
 	if err != nil {

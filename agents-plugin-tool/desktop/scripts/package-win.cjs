@@ -171,7 +171,7 @@ function candleArgs({ version, icon, objDir, sources }) {
 }
 
 function lightArgs({ outFile, objects }) {
-  return ['-nologo', '-out', outFile, ...objects];
+  return ['-nologo', '-spdb', '-out', outFile, ...objects];
 }
 
 function verifyInstaller(file, kind) {

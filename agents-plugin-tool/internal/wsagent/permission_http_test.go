@@ -203,6 +203,7 @@ func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
 
 func TestPermissionHTTPWorkerControl(t *testing.T) {
 	h := permissionHarness(t)
+	h.opts.heartbeat = time.Hour
 	// The worker has ws tools; satisfy its capability attachment check
 	// with a command the fake holder never executes.
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/fake/ws-mcp"}, nil }
@@ -212,6 +213,8 @@ func TestPermissionHTTPWorkerControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wait(t, "the initial holder scan", h.runner.rejoined)
+	h.mailSettled(st.ID)
 	path := "/agents/" + st.ID + "/settings/permission"
 	for _, tc := range []struct {
 		v      viewer
@@ -222,8 +225,19 @@ func TestPermissionHTTPWorkerControl(t *testing.T) {
 		if res.status != tc.status {
 			t.Fatalf("worker: %d %s", res.status, res.body)
 		}
-		if !reflect.DeepEqual(before, permissionHTTPFiles(t, h.dir)) {
-			t.Fatal("worker refusal wrote")
+		if after := permissionHTTPFiles(t, h.dir); !reflect.DeepEqual(before, after) {
+			var changed []string
+			for name, data := range before {
+				if next, ok := after[name]; !ok || next != data {
+					changed = append(changed, name)
+				}
+			}
+			for name := range after {
+				if _, ok := before[name]; !ok {
+					changed = append(changed, name)
+				}
+			}
+			t.Fatalf("worker refusal wrote: %v", changed)
 		}
 	}
 	res := h.route(localBrowser, http.MethodPost, path, map[string]any{"permission_level": "read-only"})

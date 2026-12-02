@@ -180,32 +180,33 @@ func TestSnapshotExtraMarksCoverageOnce(t *testing.T) {
 		}
 		c.live.extraDisk = nil
 		inner := c.live.writeSnapshotFile
+		defer func() { c.live.writeSnapshotFile = inner }()
 		c.live.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
 			writes = append(writes, filepath.Base(path))
 			return inner(path, raw, mode)
 		}
 		c.live.forceSnapshot()
 		c.live.forceSnapshot()
+		want := []string{wslive.SnapshotExtraName, wslive.SnapshotName, wslive.SnapshotName}
+		if !slices.Equal(writes, want) {
+			t.Fatalf("writes = %v, want %v", writes, want)
+		}
+		dir := c.live.dir
+		if extra, found := wslive.ReadSnapshotExtra(dir); !found || !extra.Coverage {
+			t.Fatalf("extra file = %+v (found %v), want coverage", extra, found)
+		}
+		rewriteAsV0510(t, wslive.SnapshotPath(dir))
+		if r := newLiveWriter(dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now, io.Discard).takeRestored(); !r.erased || !r.readable {
+			t.Fatalf("after an old rewrite restored = %+v, want erased", r)
+		}
+		if err := os.Remove(wslive.SnapshotExtraPath(dir)); err != nil {
+			t.Fatal(err)
+		}
+		r := newLiveWriter(dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now, io.Discard).takeRestored()
+		if r.erased || !r.evicted(wslive.NativeAgyPrefix+"x", holder, 1) {
+			t.Fatalf("a legacy file with no extra file restored = %+v, want the legacy eviction", r)
+		}
 	})
-	want := []string{wslive.SnapshotExtraName, wslive.SnapshotName, wslive.SnapshotName}
-	if !slices.Equal(writes, want) {
-		t.Fatalf("writes = %v, want %v", writes, want)
-	}
-	dir := c.live.dir
-	if extra, found := wslive.ReadSnapshotExtra(dir); !found || !extra.Coverage {
-		t.Fatalf("extra file = %+v (found %v), want coverage", extra, found)
-	}
-	rewriteAsV0510(t, wslive.SnapshotPath(dir))
-	if r := newLiveWriter(dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now, io.Discard).takeRestored(); !r.erased || !r.readable {
-		t.Fatalf("after an old rewrite restored = %+v, want erased", r)
-	}
-	if err := os.Remove(wslive.SnapshotExtraPath(dir)); err != nil {
-		t.Fatal(err)
-	}
-	r := newLiveWriter(dir, c.rec.WSKey, c.rec.Backend, c.r.opts.Now, io.Discard).takeRestored()
-	if r.erased || !r.evicted(wslive.NativeAgyPrefix+"x", holder, 1) {
-		t.Fatalf("a legacy file with no extra file restored = %+v, want the legacy eviction", r)
-	}
 }
 
 // TestFinishedRowScaleSurvivesAnOldSnapshotRewrite: an unlinked finished

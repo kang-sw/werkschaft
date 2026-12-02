@@ -75,10 +75,21 @@ async function inspectAssets(dir, platform, version, key) {
 }
 
 function checkNames(dir, expected) {
-  const files = fs.readdirSync(dir, { withFileTypes: true });
-  if (files.some(file => !file.isFile()) ||
-      JSON.stringify(files.map(file => file.name).sort()) !== JSON.stringify(expected.sort())) {
-    throw new Error(`Unexpected release files in ${dir}`);
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const nonFiles = entries.filter(entry => !entry.isFile()).map(entry => entry.name).sort();
+  const actual = entries.filter(entry => entry.isFile()).map(entry => entry.name).sort();
+  const want = [...expected].sort();
+  if (nonFiles.length || JSON.stringify(actual) !== JSON.stringify(want)) {
+    const wantSet = new Set(want);
+    const actualSet = new Set(actual);
+    const unexpected = actual.filter(name => !wantSet.has(name));
+    const missing = want.filter(name => !actualSet.has(name));
+    const details = [
+      unexpected.length ? `unexpected: ${unexpected.join(', ')}` : '',
+      missing.length ? `missing: ${missing.join(', ')}` : '',
+      nonFiles.length ? `non-files: ${nonFiles.join(', ')}` : '',
+    ].filter(Boolean).join('; ');
+    throw new Error(`Unexpected release files in ${dir}${details ? ` (${details})` : ''}`);
   }
 }
 

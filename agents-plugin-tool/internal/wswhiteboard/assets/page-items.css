@@ -457,3 +457,8 @@ details.sx > summary > .stext { flex: 1; min-width: 0; }
 .wb-agent-strip a[data-agent-status="failed"] { color: var(--wb-warn); }
 
 .tbar .wbag-lead { min-width: min(100%, 128px); }
+
+/* Related topic references use the shared compact dependency control. */
+.wb-topic-refs .pop { border: 0; }
+.wb-topic-refs .pop::before { border: 0; }
+.wb-topic-refs .wb-topic-ref-role { padding: 1px 6px; border-radius: 999px; background: var(--wb-wash); color: var(--wb-muted-fg); }
