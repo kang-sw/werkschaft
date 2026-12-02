@@ -1200,3 +1200,27 @@ func TestHostedSummaryAsyncReflectsNotify(t *testing.T) {
 	fx.open(time.Second) // restart over the same store; row.Notify is durable
 	check("restarted")
 }
+
+func TestHostedSummaryOutputActivity(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(1000)
+	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir(), now: func() time.Time { return time.UnixMilli(clock.Load()) }}
+	fx.open(time.Second)
+	v := fx.asyncJob(HostedLaunch{})
+	before := fx.h.Jobs("lead")[0]
+	if before.LastOutputAt != before.StartedAt {
+		t.Fatalf("start fallback: %+v", before)
+	}
+	clock.Store(61000)
+	fx.holders.out(v.HolderID, "stderr", "activity")
+	eventuallyExec(t, "output activity", func() bool {
+		s := fx.h.Jobs("lead")[0]
+		return s.Written == 8 && s.LastOutputAt == 61000
+	})
+	clock.Store(121000)
+	fx.holders.exit(v.HolderID, 0)
+	eventuallyExec(t, "completion", func() bool {
+		s := fx.h.Jobs("lead")[0]
+		return s.Terminal() && s.EndedAt == 121000 && s.LastOutputAt == 61000
+	})
+}
