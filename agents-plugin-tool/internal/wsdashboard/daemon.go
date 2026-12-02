@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
@@ -320,6 +321,7 @@ type Daemon struct {
 	extEphemeral  *wsext.EphemeralBus
 	extState      *wsext.StateStore
 	extSupervisor *wsext.Supervisor
+	extChat       *wschat.Service
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).

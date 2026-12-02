@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
@@ -138,6 +139,25 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 	}
 	d.extState = stateStore
 
+	// Read the installed snapshot once. A missing, unreadable, or empty state
+	// deliberately disables orphan deletion, preserving host-authored state.
+	if d.extCache != nil {
+		var installedIDs []string
+		states, stateErr := stateStore.List()
+		if stateErr != nil {
+			fmt.Fprintf(logw, "dashboard: chat orphan purge skipped: %v\n", stateErr)
+		} else {
+			for id := range states {
+				installedIDs = append(installedIDs, id)
+			}
+		}
+		if err := wschat.Register(context.Background(), d.extCache, installedIDs, func(format string, args ...any) { fmt.Fprintf(logw, "dashboard: chat: "+format+"\n", args...) }, nil); err != nil {
+			// Do not start adapters when their chat writes could miss projection.
+			fmt.Fprintf(logw, "dashboard: chat projection unavailable: %v\n", err)
+			return
+		}
+	}
+
 	sup, err := wsext.NewSupervisor(wsext.SupervisorOptions{
 		StateStore: stateStore,
 		CredStore:  credStore,
@@ -153,6 +173,9 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 		return
 	}
 	d.extSupervisor = sup
+	if d.extCache != nil {
+		d.extChat = wschat.NewService(d.extCache, sup, d.extBlobs, wschat.Options{})
+	}
 
 	installed, scanErrs := d.extensions.Scan(d.companionOptions())
 	for _, se := range scanErrs {
@@ -169,6 +192,7 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 // staging sweeper, cleans up any cached source clones, and closes
 // ext-cache.sqlite cleanly before dashboard.lock is released.
 func (d *Daemon) closeExtensions() {
+	d.extChat = nil
 	d.extSources.close()
 	d.extPanels.clear()
 	if d.extSupervisor != nil {
@@ -205,3 +229,6 @@ func (d *Daemon) ExtEphemeral() *wsext.EphemeralBus { return d.extEphemeral }
 
 // ExtSupervisor returns the daemon-owned ws-ext/v1 plugin supervisor.
 func (d *Daemon) ExtSupervisor() *wsext.Supervisor { return d.extSupervisor }
+
+// ExtChat returns the common Chat/Mail domain service when its cache is active.
+func (d *Daemon) ExtChat() *wschat.Service { return d.extChat }

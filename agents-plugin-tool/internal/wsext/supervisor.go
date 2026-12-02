@@ -498,8 +498,12 @@ func (s *Supervisor) SyncStop(ctx context.Context, pluginID string) error {
 
 // SyncNow triggers an immediate sync via sync/now, optionally scoped to
 // conversationExtID.
-func (s *Supervisor) SyncNow(ctx context.Context, pluginID, conversationExtID string) error {
-	return s.Call(ctx, pluginID, MethodSyncNow, SyncNowParams{ConversationExtID: conversationExtID}, nil)
+func (s *Supervisor) SyncNow(ctx context.Context, pluginID, conversationExtID string, workspaceID ...string) error {
+	params := SyncNowParams{ConversationExtID: conversationExtID}
+	if len(workspaceID) > 0 {
+		params.WorkspaceID = workspaceID[0]
+	}
+	return s.Call(ctx, pluginID, MethodSyncNow, params, nil)
 }
 
 // HistoryFetch requests a history backfill page via history/fetch.

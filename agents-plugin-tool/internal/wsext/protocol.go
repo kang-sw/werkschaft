@@ -405,11 +405,13 @@ type SyncCursorLoadResult struct {
 
 // SyncNowParams is the Host -> Ext sync/now request payload.
 type SyncNowParams struct {
+	WorkspaceID       string `json:"workspace_id,omitempty"`
 	ConversationExtID string `json:"conversation_ext_id,omitempty"`
 }
 
 // HistoryFetchParams is the Host -> Ext history/fetch request payload.
 type HistoryFetchParams struct {
+	WorkspaceID       string `json:"workspace_id,omitempty"`
 	ConversationExtID string `json:"conversation_ext_id"`
 	Cursor            string `json:"cursor,omitempty"`
 	Limit             int    `json:"limit"`

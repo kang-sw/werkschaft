@@ -1287,6 +1287,69 @@ returns `config_secrets` or `runtime_session`.
        `attachment_names`, excluding deleted/tombstoned rows), `org_tree`
        fallback, and capability/`limits` rejection across all RPCs.
 
+### Result (94a8c6e) - 2026-12-02
+
+Implemented Phase 1 in `cbfeeae746786880b6dff5004d3c05542b5f3efa` and
+`94a8c6e298ab9a919abcef0dd3a74c4ffe8d20fc`.
+
+- Added `RecordProjector`, registration, and shared-handle read/write transactions
+  to `CacheStore`. Validation precedes raw writes; projection changes share the
+  raw-record transaction. Retry attempts isolate events, and `AfterCommit` runs
+  after releasing the cache mutex. Snapshot tombstones and uninstall cleanup use
+  the same transaction.
+- Added the five exact record specs, normalized projection tables, FTS triggers,
+  typed queries, deterministic ordering, backfill, guarded installed-plugin purge,
+  and host drawers/preferences/proposals. Types and projector register before
+  supervisor startup. `CacheSchemaVersion` and `meta.schema_version` remain 1;
+  existing raw records remain authoritative and additive tables are ignored by
+  older binaries (T0).
+- Added capability/limit validation and typed adapter/core RPC bindings. Committed
+  mutations pass through raw-record deltas. A same-transaction conditional upsert
+  preserves authoritative echo data across both send orderings and failed retries.
+  Missing read timestamps resolve from cached committed messages before advancing
+  the local cursor; unresolved timestamps fail before RPC.
+- Parser-derived fields retain the stipulated Phase 1 baseline. Parser, HTTP/SSE,
+  UI, mock adapter, and SDK work remain in Phases 2-4.
+
+Verification (all Go commands ran on `w5090`, never local Windows):
+
+- `go test -race -count=1 ./internal/wsext ./internal/wschat`: passed
+  (`wsext` 5.864s, `wschat` 4.943s; `exec_ladder-triumph-dynamic`).
+- `go test -race -count=1 ./internal/wsdashboard -run
+  "Test(Daemon(Chat|ExtCache)|Extension)"`: passed, 4.954s (same job).
+- `go vet ./internal/wsext ./internal/wschat ./internal/wsdashboard`,
+  `GOOS=windows GOARCH=amd64 go build ./...`, and
+  `GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/wsext ./internal/wschat`:
+  passed (`exec_nautical-voter-undaunted`, exit 0). Frontend and package assets
+  were generated before the full build.
+- After the review fix, `go test -race -count=1 ./internal/wschat` passed in
+  5.161s; `go vet ./internal/wschat`, the full Windows build, and Windows
+  `wschat` test compilation passed (`exec_unmoving-progeny-liability`, exit 0).
+  Unchanged `wsext` and dashboard inputs retain the preceding evidence.
+- `go test -count=1 ./internal/wstestutil -run "^TestTestwaitRatchet$"` failed
+  on seven pre-existing sleep sites in unchanged `internal/wsext/supervisor_test.go`
+  (lines 45, 94, 98, 141, 183, 213, 1019); no baseline entries cover those sites.
+  Neither that file nor the ratchet differs from the starting commit. No newly
+  edited test was reported. This baseline failure remains unresolved.
+- Gofmt, `git diff --check`, and byte checks passed; all 27 changed Go files have
+  `crlf=0`. No UI comparison applies to this backend-only phase. No Windows
+  security-software file-activity/latency measurement was performed; the new
+  projection reuses the existing held SQLite handle and transaction rather than
+  opening a separate application data file per action.
+
+Independent `code-review-lite` report `3eaf69d5-01-findings.md` found no Critical
+issues and one Important issue (omitted read timestamp), fixed with a regression
+test in `94a8c6e`. Per the lite allocation there was no second review. Minor
+observations remain: snapshot rejection paths disagree on whether a prior key is
+seen; send dedup does not filter tombstoned committed rows; mutations of uncached
+messages may fail local validation after remote success; one projection rollback
+assertion is redundant with stronger cache tests; optional explicit null values
+and duplicate projector registration need clarification; proposal payloads retain
+resolved local attachment paths. These are recorded without expanding this phase.
+
+Phases 2-4 remain unresolved. Keep this implementation branch; do not close the
+ticket, merge, or push.
+
 ### Phase 2: `<wsext:.../>` In-Band Parser, Sanitizer & Lazy Blob Resolve Route
 
 *Depends on Phase 1.*
