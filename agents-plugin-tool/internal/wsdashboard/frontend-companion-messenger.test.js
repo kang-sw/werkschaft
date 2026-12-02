@@ -1869,7 +1869,7 @@ test("Messenger exposes a refused Brain (401/403) so companion write reports sto
   M.dispose();
 });
 
-test("floating messenger popup keeps a static gradient-rim elevation halo", () => {
+test("floating messenger popup uses canonical matte dark elevation", () => {
   const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
   assert.match(css, /\.ws-cm-popup\s*\{[^}]*box-shadow:\s*var\(--ws-cm-elev\)/);
   const rim = css.match(/\.ws-cm-popup::after\s*\{([^}]*)\}/);
@@ -1877,6 +1877,9 @@ test("floating messenger popup keeps a static gradient-rim elevation halo", () =
   assert.match(rim[1], /pointer-events:\s*none/);
   assert.match(rim[1], /exclude/);
   assert.doesNotMatch(css, /backdrop-filter/);
+  assert.doesNotMatch(css, /90px 12px|primary\) 75%/);
+  assert.match(css, /--ws-cm-elev: var\(--wb-shadow-hi\)/);
+  assert.match(css, /:root\[data-theme="dark"\] \.ws-cm-popup::after \{ display: none; \}/);
 });
 
 test("Messenger bubbles parse inline $...$ and display $$...$$ math with Pandoc currency boundaries and DOM-only XSS safety", () => {
