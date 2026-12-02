@@ -77,7 +77,7 @@ export interface ShapePath { moveTo(x: number,y: number): this; lineTo(x: number
 export interface Shape extends ShapePath { holes: ShapePath[] }
 export interface RenderTarget extends Disposable {
   width: number; height: number; texture: Texture; depthTexture: Texture | null; setSize(w: number,h: number): void;
-  scissor: Vector4; scissorTest: boolean;
+  scissor: Vector4; scissorTest: boolean; samples: number;
 }
 export interface TargetOptions { type?: number; format?: number; minFilter?: number; magFilter?: number; depthTexture?: Texture; depthBuffer?: boolean; stencilBuffer?: boolean; generateMipmaps?: boolean; samples?: number }
 export interface Renderer extends Disposable {

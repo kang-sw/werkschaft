@@ -43,7 +43,7 @@ test("clip scissors the HDR scene pass and the final composite, and skips a zero
   const full=r.log.length; assert.ok(!r.log.some(e => e.endsWith("S")),"unclipped draws never scissor");
   r.log.length=0;
   engine.render(scene,cam,0,{x:0,y:100,w:240,h:220});
-  assert.equal(r.log.length,full,"same pass count; scissor only trims pixels");
+  assert.equal(r.log.length,full+1,"same passes plus one unscissored MSAA resolve");
   assert.equal(r.log[0],"tS","HDR scene pass is scissored"); assert.equal(r.log.at(-1),"cS","composite is scissored");
   assert.equal(r.log.filter(e => e.endsWith("S")).length,2);
   assert.equal(r.scissorTest,false,"scissor state is restored");
@@ -51,6 +51,24 @@ test("clip scissors the HDR scene pass and the final composite, and skips a zero
   r.log.length=0;
   engine.render(scene,cam,0,{x:0,y:100,w:240,h:0});
   assert.equal(r.log.length,0,"nothing visible: zero render calls");
+  engine.dispose();
+});
+test("MSAA HDR target is re-resolved with scissor off after the scissored scene draw", () => {
+  const f=fakeThree(), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"balanced");
+  engine.setSize(240,320,1.25);
+  const scene=new T.Scene(), cam=new T.PerspectiveCamera();
+  const r=engine.renderer as unknown as { log: string[]; render(): void; target: { scissorTest: boolean; samples: number } | null; autoClear: boolean };
+  const real=r.render.bind(r), seen: { scissor: boolean; auto: boolean; samples: number }[]=[];
+  r.render=function(this: typeof r){ if (this.target) seen.push({ scissor: this.target.scissorTest, auto: this.autoClear, samples: this.target.samples }); real(); };
+  engine.render(scene,cam,0,{x:0,y:100,w:240,h:220});
+  assert.deepEqual(r.log.slice(0,2),["tS","tn"],"scissored scene draw, then an unscissored no-autoClear resolve");
+  assert.ok(seen[0]!.samples>0,"HDR target is multisampled");
+  assert.deepEqual([seen[0]!.scissor,seen[1]!.scissor],[true,false],"resolve render sees hdr.scissorTest=false");
+  assert.equal(seen[1]!.auto,false,"resolve pass must not clear the drawn slice"); assert.equal(r.autoClear,true,"autoClear restored");
+  // A throwing resolve still restores autoClear and the HDR scissor.
+  r.render=function(this: typeof r){ if (this.target && !this.target.scissorTest && !this.autoClear) throw new Error("resolve"); real(); };
+  assert.throws(() => engine.render(scene,cam,0,{x:0,y:100,w:240,h:220}),/resolve/);
+  assert.equal(r.autoClear,true);
   engine.dispose();
 });
 test("a throwing scene draw never leaks renderer or HDR target scissor state", () => {
