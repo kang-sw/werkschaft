@@ -170,7 +170,8 @@ Settled order (44)=a; each child is T0 transparent.
 - C: `261202-feat-ws-holder-pipe-consumers-go-core-cutover` — migrate pipe
   consumers `exec`, `lead`, `worker` onto the Go Core holder through a
   dual-source adapter; legacy Python pipe holders become drain-only.
-- D (planned): migrate PTY consumers `terminal`, `pi-login`; retire only
+- D: `261202-feat-ws-holder-pty-consumers-go-cutover` — migrate PTY
+  consumers `terminal`, `pi-login`; retire only
   spawning new `holder.py`. Permanently retain isolated legacy drain client
   and frozen regression tests. Use existing SignPath signing pipeline.
 
