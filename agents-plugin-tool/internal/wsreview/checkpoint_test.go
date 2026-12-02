@@ -649,6 +649,6 @@ func TestCheckpointNudgeSubprocessCountIsConstantAcrossManyMerges(t *testing.T) 
 		t.Fatalf("20-merge range = %q, want 20 merges advisory", manyNudge)
 	}
 	if ordinaryCalls != 4 || manyCalls != 4 {
-		t.Fatalf("Git subprocess counts: ordinary(3 merges)=%d, many(20 merges)=%d; want constant 4 (missing-objects probe, merge-base, log, diff)", ordinaryCalls, manyCalls)
+		t.Fatalf("Git subprocess counts: ordinary(3 merges)=%d, many(20 merges)=%d; want constant 4 (partial-clone check, merge-base, log, diff)", ordinaryCalls, manyCalls)
 	}
 }

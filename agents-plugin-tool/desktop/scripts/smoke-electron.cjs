@@ -173,15 +173,15 @@ async function stopPid(pid, label, report, graceMs = 10000) {
   report.stopped.push({ label, pid, gone: !aliveP(pid) });
 }
 
-// Windows holds transient EPERM/EBUSY locks on .exe/.node files briefly after taskkill.
-async function removeTree(dir, { timeoutMs = 5000, intervalMs = 150, remove = fs.rmSync, wait = pause } = {}) {
-  const deadline = Date.now() + timeoutMs;
+// Windows holds transient EPERM/EBUSY/ENOTEMPTY locks on .exe/.node files briefly after taskkill.
+async function removeTree(dir, { timeoutMs = 5000, intervalMs = 150, remove = fs.rmSync, wait = pause, now = Date.now } = {}) {
+  const deadline = now() + timeoutMs;
   for (;;) {
     try {
       remove(dir, { recursive: true, force: true });
       return null;
     } catch (error) {
-      if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error && error.code) || Date.now() >= deadline) return error;
+      if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error && error.code) || now() >= deadline) return error;
       await wait(intervalMs);
     }
   }
@@ -319,9 +319,8 @@ async function run(options, { launch = runApp, command = execFileSync, remove = 
   if (!file || !/\.(dmg|zip)$/.test(file)) return launch({ ...options,
     bundleType: options.bundleType || (file && file.endsWith('.AppImage') ? 'appimage' : file && file.includes('.app') ? 'app' : undefined) });
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'werkschaft-artifact-smoke-'));
-  let mounted = false, launched = false;
+  let mounted = false, primaryError = null, report = null;
   try {
-    let report;
     if (file.endsWith('.dmg')) {
       command('hdiutil', ['verify', file], { stdio: 'inherit' });
       command('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', work, file], { stdio: 'inherit' });
@@ -331,15 +330,28 @@ async function run(options, { launch = runApp, command = execFileSync, remove = 
       await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(file), work, { topLevel: 'Werkschaft' });
       report = await launch({ ...options, app: path.join(work, 'Werkschaft', 'werkschaft-desktop.exe'), bundleType: 'portable' });
     }
-    launched = true;
     return report;
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    if (mounted) command('hdiutil', ['detach', work], { stdio: 'inherit' });
+    let detachError = null;
+    if (mounted) {
+      try {
+        command('hdiutil', ['detach', work], { stdio: 'inherit' });
+      } catch (error) {
+        detachError = error;
+        process.stderr.write(`[smoke] detach (${work}): ${error.message}\n`);
+      }
+    }
     const cleanupError = await removeTree(work, { timeoutMs: cleanupTimeoutMs, remove, wait });
+    const primaryPassed = !primaryError && (!report || report.ok !== false);
     if (cleanupError) {
-      if (launched) throw cleanupError;
+      if (primaryPassed) throw cleanupError;
+      if (report && Array.isArray(report.notes)) report.notes.push(`temp cleanup: ${cleanupError.message}`);
       process.stderr.write(`[smoke] temp cleanup (${work}): ${cleanupError.message}\n`);
     }
+    if (detachError && primaryPassed) throw detachError;
   }
 }
 
