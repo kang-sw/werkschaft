@@ -48,7 +48,7 @@ func TestAuditSnapshotFullMemoryOnly(t *testing.T) {
 		t.Fatalf("lost topics/items: %+v", doc)
 	}
 	topic := doc.Topics[0]
-	if len(topic.Logs) != 15 || topic.Logs[0].ID != "e27" || !doc.Truncated {
+	if len(topic.Logs) != 15 || topic.Logs[0].ID != "e27" || topic.OmittedLogs != 26 || !doc.Truncated {
 		t.Fatalf("log window: %+v", topic.Logs)
 	}
 	if len(topic.Items[0].Evidence) != 1 || topic.Items[0].Evidence[0] != "e41" || topic.Items[0].Rationale != "because" {
@@ -64,25 +64,75 @@ func TestAuditSnapshotFullMemoryOnly(t *testing.T) {
 
 func TestAuditSnapshotFocusedBoundsAndRecentAnswers(t *testing.T) {
 	s := &State{Labels: map[string]string{"work": "Work"}, Topics: []TopicDoc{{Name: "work"}}}
-	for i := 1; i <= 40; i++ {
+	for i := 1; i <= 60; i++ {
 		s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: fmt.Sprintf("e%d", i), Kind: EntryAgent, Text: strings.Repeat("界", 300)})
 	}
-	s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: "e41", Kind: EntryPanel, PanelID: "p1", PanelName: "state", Text: "old"}, Entry{ID: "e42", Kind: EntryPanel, PanelID: "p1", PanelName: "state", Text: strings.Repeat("界", 3000), Recap: "latest"})
+	s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: "e61", Kind: EntryPanel, PanelID: "p1", PanelName: "state", Text: "old"}, Entry{ID: "e62", Kind: EntryPanel, PanelID: "p1", PanelName: "state", Text: strings.Repeat("界", 3000), Recap: "latest"})
 	s.Items = append(s.Items, Item{ID: 1, Topic: "work", Status: StatusOpen, Title: strings.Repeat("界", 300)})
-	for i := 2; i <= 13; i++ {
+	for i := 2; i <= 23; i++ {
 		s.Items = append(s.Items, Item{ID: i, Topic: "work", Status: StatusAnswered, Settled: i, Answer: "yes"})
 	}
 	b := &BoardDB{state: s, generation: 9}
 	doc := readAudit(t, b, "Work")
 	topic := doc.Topics[0]
-	if doc.Mode != "focused" || !doc.Truncated || len(topic.Logs) != 30 || topic.Logs[0].ID != "e11" || len(topic.Items) != 11 {
+	if doc.Mode != "focused" || !doc.Truncated || len(topic.Logs) != 50 || topic.Logs[0].ID != "e11" || topic.OmittedLogs != 10 || len(topic.Items) != 21 || topic.OmittedAnswered != 2 {
 		t.Fatalf("focused selection: %+v", doc)
 	}
-	if topic.Items[1].ID != 4 || topic.StatePanel == nil || topic.StatePanel.ID != "e42" || !strings.HasSuffix(topic.StatePanel.Text, "[truncated]") || len(topic.StatePanel.Text) > 4120 {
-		t.Fatal("focused body/answer bounds")
+	if topic.Items[1].ID != 4 || topic.Items[0].Title != s.Items[0].Title || topic.Logs[0].Text != strings.Repeat("界", 300) {
+		t.Fatal("focused item/log text clipped")
+	}
+	if topic.StatePanel == nil || topic.StatePanel.ID != "e62" || !strings.HasSuffix(topic.StatePanel.Text, "[truncated]") || len(topic.StatePanel.Text) > 8192+20 {
+		t.Fatal("focused state panel bound")
 	}
 	if len(topic.Panels) != 1 || topic.Panels[0].Text != "latest" {
 		t.Fatal("old panel version retained")
+	}
+}
+
+// A normal Korean topic arrives whole: no clipped log, item or panel, so the
+// audit may draw closure conclusions from it.
+func TestAuditSnapshotFocusedKoreanUntruncated(t *testing.T) {
+	line := strings.Repeat("배포 파이프라인 수정 완료, 리뷰 반영 후 병합했습니다. ", 20) // ~1.4KB UTF-8
+	s := &State{Topics: []TopicDoc{{Name: "배포"}}}
+	for i := 1; i <= 30; i++ {
+		s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: fmt.Sprintf("e%d", i), Kind: EntryAgent, Text: line})
+	}
+	s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: "e31", Kind: EntryPanel, PanelID: "p1", PanelName: "state", Recap: "요약", Text: strings.Repeat("상태 본문 ", 400)})
+	s.Items = []Item{{ID: 1, Topic: "배포", Status: StatusOpen, Title: "롤백 전략을 정할까요?", Rationale: strings.Repeat("근거 ", 140)}, {ID: 2, Topic: "배포", Status: StatusAnswered, Settled: 1, Answer: strings.Repeat("답변 ", 140)}}
+	doc := readAudit(t, &BoardDB{state: s, generation: 2}, "배포")
+	topic := doc.Topics[0]
+	if doc.Truncated || topic.OmittedLogs != 0 || len(topic.Logs) != 30 || len(topic.Items) != 2 {
+		t.Fatalf("focused topic marked truncated: %+v", doc)
+	}
+	for _, l := range topic.Logs {
+		if l.Text != line {
+			t.Fatalf("log %s clipped to %d bytes", l.ID, len(l.Text))
+		}
+	}
+	if topic.Items[0].Rationale != s.Items[0].Rationale || topic.Items[1].Answer != s.Items[1].Answer || topic.StatePanel.Text != s.Topics[0].Entries[30].Text {
+		t.Fatal("item or state panel clipped")
+	}
+}
+
+// A pathological topic keeps its newest logs whole and drops the oldest.
+func TestAuditSnapshotFocusedCeilingDropsOldestLogs(t *testing.T) {
+	s := &State{Topics: []TopicDoc{{Name: "big"}}}
+	for i := 1; i <= 60; i++ {
+		s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: fmt.Sprintf("e%d", i), Kind: EntryAgent, Text: strings.Repeat("가", 1300)})
+	}
+	b := &BoardDB{state: s, generation: 1}
+	data, _, err := b.AuditSnapshot("big")
+	if err != nil || len(data) > focusedAuditCeiling {
+		t.Fatalf("ceiling: %d %v", len(data), err)
+	}
+	topic := readAudit(t, b, "big").Topics[0]
+	if topic.Logs[len(topic.Logs)-1].ID != "e60" || topic.OmittedLogs != 60-len(topic.Logs) || len(topic.Logs) < 10 {
+		t.Fatalf("window: %d logs, omitted %d", len(topic.Logs), topic.OmittedLogs)
+	}
+	for _, l := range topic.Logs {
+		if l.Text != strings.Repeat("가", 1300) {
+			t.Fatalf("retained log %s chopped to %d bytes", l.ID, len(l.Text))
+		}
 	}
 }
 
@@ -138,16 +188,61 @@ func TestAuditSnapshotFullPerTopicHistoryAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data) > 6000 {
-		t.Fatalf("typical board exceeds 6KB: %d", len(data))
+	if len(data) > fullAuditBudget {
+		t.Fatalf("typical board exceeds budget: %d", len(data))
 	}
 	doc := readAudit(t, b, "")
 	if len(doc.Topics) != 2 || !doc.Truncated {
 		t.Fatalf("budget selection: %+v", doc)
 	}
 	for _, topic := range doc.Topics {
-		if len(topic.Logs) != 15 || len(topic.Items) != 1 || topic.Items[0].Title != "Choose the implementation approach" {
+		if len(topic.Logs) != 15 || topic.OmittedLogs != 5 || len(topic.Items) != 1 || topic.Items[0].Title != "Choose the implementation approach" || topic.Logs[0].Text != strings.Repeat("Useful context. ", 12) {
 			t.Fatalf("lost per-topic context: %+v", topic)
 		}
+	}
+}
+
+// Over budget, a full board keeps fewer logs per topic but each one readable;
+// the former 24-byte shredding tier is gone.
+func TestAuditSnapshotFullShrinksByLogCount(t *testing.T) {
+	line := strings.Repeat("한", 300) // 900B Korean log, under the 1000B cap
+	build := func(topics int, text string) *BoardDB {
+		s := &State{}
+		for ti := 0; ti < topics; ti++ {
+			d := TopicDoc{Name: fmt.Sprintf("t%02d", ti)}
+			for i := 1; i <= 20; i++ {
+				d.Entries = append(d.Entries, Entry{ID: fmt.Sprintf("e%d", ti*100+i), Kind: EntryAgent, Text: text})
+			}
+			s.Topics = append(s.Topics, d)
+		}
+		return &BoardDB{state: s, generation: 1}
+	}
+	b := build(10, line)
+	data, _, _ := b.AuditSnapshot("")
+	doc := readAudit(t, b, "")
+	if len(data) > fullAuditBudget || !doc.Truncated {
+		t.Fatalf("budget: %d", len(data))
+	}
+	for _, topic := range doc.Topics {
+		if len(topic.Logs) != 2 || topic.OmittedLogs != 18 || topic.Logs[0].Text != line || topic.Logs[1].Text != line {
+			t.Fatalf("topic %s: %d logs, omitted %d", topic.Name, len(topic.Logs), topic.OmittedLogs)
+		}
+	}
+	// Even a very large board keeps at least 400 bytes of every retained line.
+	b = build(30, strings.Repeat("한", 500))
+	for _, topic := range readAudit(t, b, "").Topics {
+		for _, l := range topic.Logs {
+			if len(l.Text) < 400 {
+				t.Fatalf("log %s shredded to %d bytes", l.ID, len(l.Text))
+			}
+		}
+	}
+}
+
+func TestAuditSnapshotFullSmallBoardIsComplete(t *testing.T) {
+	s := &State{Topics: []TopicDoc{{Name: "work", Entries: []Entry{{ID: "e1", Kind: EntryAgent, Text: strings.Repeat("완료 ", 140)}, {ID: "e2", Kind: EntryPanel, PanelID: "p1", Recap: "요약", Text: "본문"}}}}}
+	s.Items = []Item{{ID: 1, Topic: "work", Status: StatusOpen, Title: "확인", Rationale: strings.Repeat("이유 ", 100)}}
+	if doc := readAudit(t, &BoardDB{state: s, generation: 1}, ""); doc.Truncated || doc.Topics[0].Logs[0].Text != s.Topics[0].Entries[0].Text {
+		t.Fatalf("small board marked truncated: %+v", doc)
 	}
 }

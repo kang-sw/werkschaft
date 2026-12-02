@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswake"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 type boardAuditAdapter struct {
@@ -20,6 +21,10 @@ type boardAuditAdapter struct {
 
 func (a boardAuditAdapter) Snapshot(reg wsdashboard.Registration, topic string) ([]byte, string, error) {
 	return a.boards.AuditSnapshot(reg.Project, reg.ReplyID, topic)
+}
+func (a boardAuditAdapter) Details(reg wsdashboard.Registration, topic string, reqs []wswhiteboard.AuditDetailRequest) ([]byte, error) {
+	payload, _, err := a.boards.AuditDetails(reg.Project, reg.ReplyID, topic, reqs)
+	return payload, err
 }
 func (a boardAuditAdapter) Run(ctx context.Context, reg wsdashboard.Registration, prompt, system string, schema json.RawMessage) (string, error) {
 	return a.agents.RunWhiteboardAudit(ctx, a.pool, reg.Project, reg.ReplyID, reg.Harness, prompt, system, schema)
