@@ -490,7 +490,9 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 		}
 		textFiles = append(textFiles, tf)
 	}
-	if status, answer := d.companionOptimizeCommand(replyID, &req, local); status != 0 { return status, answer }
+	if status, answer := d.companionOptimizeCommand(replyID, &req, local); status != 0 {
+		return status, answer
+	}
 	if req.Command != "" {
 		return d.sendCommand(dir, replyID, req, local, now)
 	}
