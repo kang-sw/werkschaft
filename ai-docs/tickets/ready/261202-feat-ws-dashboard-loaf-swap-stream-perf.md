@@ -661,6 +661,82 @@ Final integration: `git -c merge.directoryRenames=false merge-tree
 helpers are removed. The branch and worktree are retained for the lead;
 no merge, push, release, Phase 2 implementation or ticket closure was performed.
 
+#### Edition (210336cbf) - 2026-12-02
+
+The lead requested branch-side integration with develop
+`314f6195133352f2403a75f2ea0c54a344ec8a39`. Regular merge
+`5364bfc54` preserves both histories, with first parent `de91511b7`.
+The board conflict retains `prepareSwap`'s read snapshot, apply closure,
+cleanup and failure isolation, with develop's `math(ins)` immediately after
+`mermaid(ins)` inside apply. The six automatic overlaps retain math/sticky
+viewport support, same-topic card coalescing, audit/approval events, archive
+controls and Phase 1 cancellation. An apply-only math regression and the
+required source-extraction fixture dependencies cover the composed path.
+
+The first remote integration check on `5364bfc54`
+(`exec_sandpaper-backache-crummiest`, complete 7,825-byte output read)
+passed package generation, frontend build/typecheck, stream routing, history,
+article/math/sticky-host acceptance and LOOK (15 stable frames).
+The forced-layout gate failed at 8/6/5. Two new audit-toolbar observer/mount
+measurements and an independent frame-viewport relay crossed the shared
+layout phases; this was an integration regression, not acceptance.
+
+`210336cbf` routes late audit/observer toolbar invalidations through the
+existing phased cache check before preparing fitting modes. Viewport relay
+geometry joins the shared read pass, with cache updates and messages in the
+write pass. Pause epochs and session guards reject stale reads/writes without
+clearing a successor's pending flag. Existing fitting modes, focus/popover
+behavior, clipping, maximized-frame behavior and standalone fallbacks remain
+covered. `resetSessionDoc` calls `pauseDocFrames(true)`, so resetting the
+internal layout queue also clears the relay's pending state.
+
+Focused direct Node CLI on the correction:
+
+```text
+node.exe --test wsdashboard/frontend-loaf-phase1.test.js wsdashboard/frontend-perf-1642.test.js wsdashboard/testdata/session-swap-layout.test.cjs wsdashboard/testdata/board-scroll-update-boundary.test.cjs
+```
+
+From `agents-plugin-tool/internal`: 107/107 PASS, zero failures, cancellations
+or skips (1,540.9162ms; complete 11,673-byte output read). Five new regressions
+cover post-boot invalidation coalescing/cache reuse, teardown, viewport read
+ordering/filtering/cache, stale callback rejection and standalone fallback.
+Both changed JavaScript files pass `node --check`; `git diff --check` passes.
+Earlier merge checks exposed an imported failure in
+`rail-worktree-toggle.test.cjs:14` (expects CSS `order:1`, target has
+`opacity:.7`). Both test and stylesheet match the assigned target bytes;
+they remain unchanged. No full-suite pass is claimed for that baseline.
+
+Final remote integration on `210336cbf`:
+`exec_stardust-affront-retaining`, exit 0, complete 6,399-byte output read.
+
+- `python3 scripts/generate-package-assets.py`, frontend build with
+  `--install`, and frontend `npm run typecheck`: PASS. Generated modules are
+  rebuilt on w5090 and remain ignored build outputs.
+- Targeted `go test -race ./internal/wsdashboard -run ... -count=1 -v`:
+  all six selected tests PASS (package 22.967s):
+  `TestArticleMathAndStickyHostsBrowser` (8.65s),
+  `TestPageStreamsRideWebSocket` (0.22s),
+  `TestPageReloadsOnOtherAssets` (0.13s),
+  `TestPhase1ProgressiveLookBrowser` (3.86s),
+  `TestSwapForcedLayoutsBrowser` (8.80s), and
+  `TestBoardHistoryHooksSurroundSSESwap` (0.13s).
+- Forced layouts are **4/4/5**, within the unchanged limit of five. The new
+  toolbar and viewport stacks no longer appear in this trace. Shared watcher,
+  selection/mention, child-size and deferred resize/BoardScroll costs remain.
+- LOOK retains both final burst revisions and real spinner-to-SVG rendering,
+  with the reserved box, visible marker and board scroll stable over 14 frames.
+  Math/sticky acceptance also covers board/chat/Companion hosts and maximized
+  native sticky behavior.
+- `GOOS=windows go vet ./...`: PASS.
+
+The planner against observed develop
+`a87deb6134b00d36feb65d53573c8bb472a0e5c7` reports this implementation branch
+in `clean_wave`, with merge base `314f61951` and no conflicts or overlaps.
+Develop advanced beyond the assigned snapshot; no additional target merge
+was needed. Phase 2 remains deferred. `MAX_FORCED = 5`, the trace interval
+and frame filter are unchanged. The ticket stays in `ready/`; the branch and
+worktree are retained for the lead, with no merge into develop, push or release.
+
 ### Phase 2: topic history and resize cascades (P2 + P3)
 
 Priority 1 first:
