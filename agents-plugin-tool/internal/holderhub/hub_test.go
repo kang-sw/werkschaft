@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -72,12 +75,17 @@ func (s *sink) HolderEvent(_ string, e wsholder.Event) {
 }
 func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error) (*Hub, *core.Service, *core.Client, *generation, chan *process, chan core.SpawnSpec) {
 	t.Helper()
+	var allMu sync.Mutex
+	var all []*process
 	processes := make(chan *process, 16)
 	specs := make(chan core.SpawnSpec, 16)
 	endpoint := core.Endpoint{ID: strings.Repeat("1", 32), Kind: "core", ProtocolVersion: 1, BinaryHash: strings.Repeat("2", 64), Token: strings.Repeat("3", 64)}
 	ready, ended := make(chan struct{}), make(chan struct{})
 	svc, err := core.NewService(core.Options{Endpoint: endpoint, Starter: core.StartFunc(func(_ context.Context, s core.SpawnSpec) (core.Process, error) {
 		p := newProcess()
+		allMu.Lock()
+		all = append(all, p)
+		allMu.Unlock()
 		processes <- p
 		specs <- s
 		return p, nil
@@ -103,21 +111,27 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error) 
 	}
 	h := New(Options{Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(dir, "holders")}), Core: manager, OnExit: exit})
 	unsafe := false
-	g := h.adopt(core.Record{ID: endpoint.ID, PID: 9999, RestartSafe: &unsafe}, client)
+	_, portText, _ := net.SplitHostPort(client.Endpoint().Address)
+	port, _ := strconv.Atoi(portText)
+	record := core.Record{Schema: 1, ID: endpoint.ID, PID: 9999, Port: port, Token: endpoint.Token, Kind: "core", ProtocolVersion: 1, BinaryHash: endpoint.BinaryHash, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), StartTicks: 1, RestartSafe: &unsafe}
+	if err := os.MkdirAll(filepath.Join(dir, "holders-go"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(record)
+	if err := os.WriteFile(filepath.Join(dir, "holders-go", record.Generation()+".json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	g := h.adopt(record, client)
 	t.Cleanup(func() {
 		h.Close()
 		cancel()
-		// Cancellation owns every fixture child; unblock a deliberately failed stop.
-		for {
-			select {
-			case p := <-processes:
-				p.unstoppable.Store(false)
-				p.finish()
-			default:
-				goto joined
-			}
+		// Finish even processes a test already removed from the notification queue.
+		allMu.Lock()
+		for _, p := range all {
+			p.unstoppable.Store(false)
+			p.finish()
 		}
-	joined:
+		allMu.Unlock()
 		wstestutil.WaitSignal(t, "Core joined", ended)
 	})
 	return h, svc, client, g, processes, specs
@@ -194,7 +208,7 @@ func TestExitDurableBeforeAckAndRetry(t *testing.T) {
 		if !delivered.Load() {
 			return errors.New("sink exit not delivered")
 		}
-		if d.StartedAt == "" || e.StoppedAt == "" || *e.ExitCode != 7 {
+		if d.StartedAt == 0 || e.StoppedAt == "" || *e.ExitCode != 7 {
 			return errors.New("missing durable metadata")
 		}
 		if !allow.Load() {
@@ -300,4 +314,89 @@ func TestCloseDetachesWithoutStopping(t *testing.T) {
 		t.Fatalf("Close stopped child %+v %v", st, err)
 	}
 	p.finish()
+}
+
+func TestReconnectDeliversFromLastSequenceAndRetriesUnackedExit(t *testing.T) {
+	var allow atomic.Bool
+	var attempts atomic.Int32
+	h, svc, client, g, processes, _ := fixture(t, func(wsholder.Descriptor, wsholder.Exit) error {
+		attempts.Add(1)
+		if !allow.Load() {
+			return errors.New("store unavailable")
+		}
+		return nil
+	})
+	observed := &sink{}
+	h.AddSink(observed)
+	id := reserve(t, h, g, "lead")
+	spawn(t, h, id)
+	p := <-processes
+	if _, err := p.write.Write([]byte("first\n")); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "first record delivered", func() (bool, string) {
+		observed.mu.Lock()
+		defer observed.mu.Unlock()
+		for _, e := range observed.events {
+			if e.Event == "output" && string(e.Data) == "first\n" {
+				return true, ""
+			}
+		}
+		return false, "first missing"
+	})
+	client.Close()
+	if _, err := p.write.Write([]byte("second\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.finish()
+	wstestutil.Wait(t, "reconnect persisted exit", func() (bool, string) { return attempts.Load() > 0, "exit not recovered" })
+	h.mu.Lock()
+	raw := h.entries[id].raw
+	current := g.client
+	h.mu.Unlock()
+	st, err := current.Status(context.Background(), raw)
+	if err != nil || st.Acked {
+		t.Fatalf("failed durable write acked: %+v %v", st, err)
+	}
+	allow.Store(true)
+	current.Close()
+	wstestutil.Wait(t, "reconnect retries already delivered exit", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.entries[id].status.Acked, "still unacked"
+	})
+	observed.mu.Lock()
+	defer observed.mu.Unlock()
+	counts := map[string]int{}
+	exits := 0
+	for _, e := range observed.events {
+		if e.Event == "output" {
+			counts[string(e.Data)]++
+		}
+		if e.Event == "exit" {
+			exits++
+		}
+	}
+	if counts["first\n"] != 1 || counts["second\n"] != 1 || exits != 1 {
+		t.Fatalf("duplicate or missing deliveries: %v exits=%d", counts, exits)
+	}
+	if svc.State() != "accepting" {
+		t.Fatalf("reconnect drained generation: %s", svc.State())
+	}
+}
+
+func TestFinalInventoryChecksEveryPage(t *testing.T) {
+	h, _, client, g, processes, specs := fixture(t, nil)
+	for i := 0; i < 130; i++ {
+		id := reserve(t, h, g, "exec")
+		spawn(t, h, id)
+		<-specs
+		(<-processes).finish()
+		wstestutil.Wait(t, "exit acked", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id].status.Acked, "unacked" })
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	if err := finalInventory(ctx, client); err != nil {
+		t.Fatalf("pagination caused false remaining: %v", err)
+	}
 }

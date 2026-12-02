@@ -320,6 +320,16 @@ func (c *Client) Signal(ctx context.Context, id string, epoch uint64, signal str
 func (c *Client) Stop(ctx context.Context, id string, epoch uint64) error {
 	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch}, nil, true)
 }
+
+// RequestStop waits for acceptance, leaving termination owned by the holder even
+// if this connection closes. Older endpoints retain their synchronous Stop.
+func (c *Client) RequestStop(ctx context.Context, id string, epoch uint64) error {
+	if !c.Supports("request_stop") {
+		return c.Stop(ctx, id, epoch)
+	}
+	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch, RequestOnly: true}, nil, true)
+}
+
 func (c *Client) Status(ctx context.Context, id string) (Status, error) {
 	var v Status
 	err := c.call(ctx, request{Op: "status", ChildID: id}, &v, false)

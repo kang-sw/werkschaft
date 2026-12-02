@@ -305,7 +305,7 @@ func (c *serverConn) run() {
 	}()
 	e := c.s.Endpoint()
 	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
-	b, _ := encodeFrame(hello{Features: []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "started_at", "stopped_at", "audit"}, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: "core", ID: e.ID, BinaryHash: e.BinaryHash})
+	b, _ := encodeFrame(hello{Features: []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "request_stop", "started_at", "stopped_at", "audit"}, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: "core", ID: e.ID, BinaryHash: e.BinaryHash})
 	if writeFull(c.conn, b) != nil {
 		return
 	}
@@ -406,7 +406,12 @@ func (c *serverConn) dispatch(r request) {
 		err := s.signal(c, r.ChildID, r.AttachmentEpoch, r.Signal)
 		c.send(r.RequestID, struct{}{}, err, nil)
 	case "stop":
-		err := s.stop(c, r.ChildID, r.AttachmentEpoch)
+		var err error
+		if r.RequestOnly {
+			err = s.requestStop(c, r.ChildID, r.AttachmentEpoch)
+		} else {
+			err = s.stop(c, r.ChildID, r.AttachmentEpoch)
+		}
 		c.send(r.RequestID, struct{}{}, err, nil)
 	case "capture_note":
 		captured, err := s.captureNote(r.ChildID, r.Text)

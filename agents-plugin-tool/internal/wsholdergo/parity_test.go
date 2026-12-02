@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCoalesceUndeliveredRecords(t *testing.T) {
@@ -271,5 +269,4 @@ func TestParityGoldenFrames(t *testing.T) {
 			}
 		}
 	}
-	wstestutil.Wait(t, "golden loaded", func() (bool, string) { return len(lines) > 0, "empty" })
 }

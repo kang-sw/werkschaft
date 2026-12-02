@@ -18,6 +18,7 @@ type hello struct {
 	BinaryHash      string   `json:"binary_hash"`
 }
 type request struct {
+	RequestOnly     bool       `json:"request_only,omitempty"`
 	Text            string     `json:"text,omitempty"`
 	Op              string     `json:"op"`
 	RequestID       uint64     `json:"request_id"`

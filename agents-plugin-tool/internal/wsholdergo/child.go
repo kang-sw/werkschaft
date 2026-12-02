@@ -591,6 +591,33 @@ func (s *Service) stop(conn *serverConn, id string, epoch uint64) error {
 	}
 	return s.stopChild(context.Background(), c, 5*time.Second)
 }
+func (s *Service) requestStop(conn *serverConn, id string, epoch uint64) error {
+	s.mu.Lock()
+	c, err := s.writableLocked(conn, id, epoch)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if c.state == "exited" || c.stopDone != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	c.stopDone = make(chan struct{})
+	done := c.stopDone
+	s.mu.Unlock()
+	// Ownership is installed before the acceptance reply; transport cancellation
+	// cannot cancel TERM/grace/KILL or permit a competing stop sequence.
+	go func() {
+		err := s.terminate(context.Background(), c, 5*time.Second)
+		s.mu.Lock()
+		c.stopErr = err
+		close(done)
+		c.stopDone = nil
+		s.mu.Unlock()
+	}()
+	return nil
+}
+
 func (s *Service) stopChild(ctx context.Context, c *child, grace time.Duration) error {
 	s.mu.Lock()
 	if c.state == "exited" {

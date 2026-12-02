@@ -49,6 +49,7 @@ type entry struct {
 	launch         wsholder.LaunchSpec
 	transportMu    sync.Mutex
 	attachedClient *core.Client
+	attachedNext   uint64
 	status         core.Status
 	seq            uint64
 	queue          chan delivery
@@ -122,7 +123,15 @@ func (h *Hub) ensure(ctx context.Context) (*generation, error) {
 			break
 		}
 	}
-	return h.adopt(r, c), nil
+	h.mu.Lock()
+	previous := h.generations[r.ID]
+	changed := previous == nil || previous.client != c
+	h.mu.Unlock()
+	g := h.adopt(r, c)
+	if changed {
+		h.census(ctx, g, c)
+	}
+	return g, nil
 }
 func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 	h.mu.Lock()
@@ -280,7 +289,11 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, e
 	if kind == "exec" {
 		ring = 2 << 20
 	}
-	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Input: spec.Input, InputEOF: spec.InputEOF, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
+	initial, rest := spec.Input, []byte(nil)
+	if len(initial) > core.MaxInputBytes {
+		initial, rest = initial[:core.MaxInputBytes], initial[core.MaxInputBytes:]
+	}
+	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
 	if spec.HTTP2Capture != nil {
 		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
 	}
@@ -296,8 +309,14 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, e
 	if e.status.Exit == nil {
 		e.status = st
 		e.attachedClient = c
+		e.attachedNext = st.NextSeq
 	}
 	h.mu.Unlock()
+	if len(rest) > 0 {
+		if err := h.Input(id, rest, spec.InputEOF); err != nil {
+			return childStatus(st), err
+		}
+	}
 	return childStatus(st), nil
 }
 func childStatus(st core.Status) wsholder.ChildStatus {

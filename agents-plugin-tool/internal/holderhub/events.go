@@ -63,6 +63,9 @@ func (h *Hub) Scan() {
 	}
 }
 func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
+	h.mu.Lock()
+	g.err = nil
+	h.mu.Unlock()
 	for after := ""; ; {
 		inv, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
@@ -84,10 +87,20 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			h.mu.Unlock()
 			// An already-owned attachment must not be replaced during a routine list:
 			// it may have queued records still draining through the existing sink.
-			if st.Acked || owned {
-				continue
+			if !st.Acked && !owned {
+				if err := h.attach(ctx, e, c, from); err != nil {
+					h.mu.Lock()
+					g.err, h.incomplete = err, true
+					h.mu.Unlock()
+					continue
+				}
 			}
-			h.attach(ctx, e, c, from)
+			h.mu.Lock()
+			retry := e.exitSeen && !st.Acked
+			h.mu.Unlock()
+			if retry {
+				_ = h.persistExit(e)
+			}
 		}
 		if inv.Next == "" {
 			break
@@ -105,10 +118,7 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64)
 	h.mu.Lock()
 	e.status = f.Status
 	e.attachedClient = c
-	if f.Status.Audit != 0 {
-		// Queue the audit boundary before replies activate output at the server.
-		// If output won the reply-reader scheduling race, deliver() gates it by epoch.
-	}
+	e.attachedNext = f.NextSeq
 	h.mu.Unlock()
 	return nil
 }
@@ -208,6 +218,7 @@ func (h *Hub) deliver(id string, e *entry) {
 			}
 			sinks := append([]wsholder.Sink(nil), h.sinks...)
 			audit := e.status.Audit
+			next := e.attachedNext
 			// Spawn/attach's status may still be being copied by its caller. Audit
 			// events themselves prove negotiation for this connection as well.
 			if ev.Op == "audit" || ev.Op == "audit_fence" {
@@ -219,11 +230,15 @@ func (h *Hub) deliver(id string, e *entry) {
 			h.mu.Unlock()
 			if audit != 0 && auditEpoch != ev.AttachmentEpoch {
 				for _, sink := range sinks {
-					sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditAttached, Next: ev.Seq, Conn: ev.AttachmentEpoch})
+					sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditAttached, Next: next, Conn: ev.AttachmentEpoch})
 				}
 				auditEpoch = ev.AttachmentEpoch
 			}
-			if ev.Op != "replay_done" {
+			if ev.Op == "detached" {
+				for _, sink := range sinks {
+					sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditDetached, Conn: ev.AttachmentEpoch})
+				}
+			} else if ev.Op != "replay_done" {
 				for _, sink := range sinks {
 					sink.HolderEvent(id, translate(ev))
 				}
@@ -267,7 +282,8 @@ func (h *Hub) persistExit(e *entry) error {
 	c := e.generation.client
 	h.mu.Unlock()
 	exit := st.Exit
-	desc := wsholder.Descriptor{ID: mapped(e.raw), Session: st.Session, StartedAt: st.StartedAt}
+	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
+	desc := wsholder.Descriptor{ID: mapped(e.raw), Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
 	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal

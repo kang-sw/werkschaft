@@ -1,6 +1,7 @@
 package holderhub
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,19 +162,13 @@ func (h *Hub) RequestStop(id string) error {
 		}
 		return c.Stop()
 	}
-	_, _, _, err := h.target(id)
+	e, c, epoch, err := h.target(id)
 	if err != nil {
 		return err
 	}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return wsholder.ErrDetached
-	}
-	h.wg.Add(1)
-	h.mu.Unlock()
-	go func() { defer h.wg.Done(); _ = h.Stop(id) }()
-	return nil
+	ctx, cancel := callContext()
+	defer cancel()
+	return c.RequestStop(ctx, e.raw, epoch)
 }
 func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
 	st := e.status
@@ -259,38 +254,55 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 	if len(result.Remaining) > 0 {
 		return result, release
 	}
+	// Validate every generation before draining any of them. A failed preflight
+	// must leave the entire collection accepting after fence release.
 	for id, g := range gens {
 		h.mu.Lock()
 		c := g.client
 		h.mu.Unlock()
 		ctx, cancel := callContext()
-		inv, err := c.List(ctx, core.ListOptions{})
-		if err == nil {
-			// An unknown child appearing during the census must never be lost to an
-			// irreversible Shutdown. Pagination also signals an incomplete final view.
-			if inv.Next != "" {
-				err = errors.New("Core inventory changed during full stop")
-			}
-			for _, st := range inv.Children {
-				if st.State != "reserved" && (st.State != "exited" || !st.Acked) {
-					err = fmt.Errorf("Core child %s remains live or unacknowledged", mapped(st.ChildID))
-					break
-				}
-			}
-		}
-		if err == nil {
-			var stopped core.ShutdownResult
-			stopped, err = c.Shutdown(ctx, core.ShutdownOptions{})
-			if err == nil && (!stopped.ShuttingDown || len(stopped.Remaining) > 0) {
-				err = errors.New("Core holder shutdown is incomplete")
-			}
-		}
+		err := finalInventory(ctx, c)
 		cancel()
 		if err != nil {
 			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: err.Error()})
 		}
 	}
+	if len(result.Remaining) > 0 {
+		return result, release
+	}
+	for id, g := range gens {
+		h.mu.Lock()
+		c := g.client
+		h.mu.Unlock()
+		ctx, cancel := callContext()
+		stopped, err := c.Shutdown(ctx, core.ShutdownOptions{})
+		cancel()
+		if err == nil && (!stopped.ShuttingDown || len(stopped.Remaining) > 0) {
+			err = errors.New("Core holder shutdown is incomplete")
+		}
+		if err != nil {
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: err.Error()})
+		}
+	}
 	return result, release
+}
+
+func finalInventory(ctx context.Context, c *core.Client) error {
+	for after := ""; ; {
+		inv, err := c.List(ctx, core.ListOptions{After: after})
+		if err != nil {
+			return err
+		}
+		for _, st := range inv.Children {
+			if st.State != "reserved" && (st.State != "exited" || !st.Acked) {
+				return fmt.Errorf("Core child %s remains live or unacknowledged", mapped(st.ChildID))
+			}
+		}
+		if inv.Next == "" {
+			return nil
+		}
+		after = inv.Next
+	}
 }
 
 func (h *Hub) Launch(session json.RawMessage) (string, error) { return h.opts.Legacy.Launch(session) }
