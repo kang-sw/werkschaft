@@ -72,9 +72,7 @@ func TestSessionSwapBrowser(t *testing.T) {
 				for i := 0; i < count; i++ {
 					state.Topics = append(state.Topics, wswhiteboard.TopicDoc{
 						Name: fmt.Sprintf("Viewport %s %d", side, i),
-						Body: strings.Repeat("A readable board paragraph.
-
-", 40),
+						Body: strings.Repeat("A readable board paragraph.\n\n", 40),
 					})
 				}
 				board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
