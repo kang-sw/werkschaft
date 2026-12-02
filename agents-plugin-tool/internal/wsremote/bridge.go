@@ -853,7 +853,7 @@ func (b *Bridge) drain() {
 			if conv == "" {
 				conv = "_system"
 			}
-			if b.local.Send(b.ctx, TransportEnvelope{Ciphertext: string(raw), Seq: uint64(row.Seq), ConvID: conv}) != nil {
+			if b.local.sendGeneration(b.ctx, TransportEnvelope{Ciphertext: string(raw), Seq: uint64(row.Seq), ConvID: conv}, b.localGeneration) != nil {
 				break // Durable replay resumes on delivery ACK or the retry tick.
 			}
 			b.localSent[row.Seq] = true

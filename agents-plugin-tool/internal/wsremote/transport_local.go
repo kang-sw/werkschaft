@@ -154,6 +154,23 @@ func (t *LocalDirectTransport) Send(ctx context.Context, env TransportEnvelope) 
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.sendLocked(env)
+}
+
+// sendGeneration admits replay only while the drain's attachment snapshot is current.
+func (t *LocalDirectTransport) sendGeneration(ctx context.Context, env TransportEnvelope, generation uint64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.generation != generation {
+		return fmt.Errorf("wsremote: local attachment changed during replay")
+	}
+	return t.sendLocked(env)
+}
+
+func (t *LocalDirectTransport) sendLocked(env TransportEnvelope) error {
 	if t.closed {
 		return ErrClosed
 	}
