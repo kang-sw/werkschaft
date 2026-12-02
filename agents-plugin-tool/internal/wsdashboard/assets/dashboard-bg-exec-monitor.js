@@ -290,7 +290,7 @@
   }
 
   function bgSyncTick() {
-    var hasRunning = bgSt.open && !bgPageHidden() && bgSt.jobs.some(function (j) { return j.state === "running"; });
+    var hasRunning = bgSt.open && !bgPageHidden() && bgSt.jobs.length > 0;
     if (hasRunning && !bgTickTimer) {
       bgTickTimer = setInterval(function () {
         if (!bgSt.open || bgPageHidden()) { bgStopTick(); return; }
@@ -299,7 +299,10 @@
           var nodes = bgPop.querySelectorAll("[data-bg-since]");
           for (var i = 0; i < nodes.length; i++) {
             var since = Number(nodes[i].getAttribute("data-bg-since")) || 0;
-            if (since) nodes[i].textContent = bgFmtElapsed(now - since);
+            if (since) {
+              var text = nodes[i].hasAttribute("data-bg-relative") ? relAgo(now - since) : bgFmtElapsed(now - since);
+              if (nodes[i].textContent !== text) nodes[i].textContent = text;
+            }
           }
         }
       }, 1000);
@@ -504,7 +507,7 @@
   function bgRenderRow(row, j, now) {
     var running = j.state === "running";
     var own = bgOwnerParts(j);
-    var key = JSON.stringify([j.command, j.tool, j.cwd, own.full, own.crumb, j.started_at, bgStateText(j), bgDotClass(j), j.exit_code]);
+    var key = JSON.stringify([j.command, j.tool, j.cwd, own.full, own.crumb, j.started_at, j.last_output_at, j.ended_at, bgStateText(j), bgDotClass(j), j.exit_code]);
     if (row.bgKey === key) return;
     row.bgKey = key;
     row.classList.toggle("is-done", !running);
@@ -530,8 +533,8 @@
       cwdEl.title = j.cwd;
       sub.appendChild(cwdEl);
     }
-    main.appendChild(sub);
     row.appendChild(main);
+    row.appendChild(sub);
 
     var right;
     if (running) {
@@ -543,7 +546,16 @@
       right = bgEl("span", "bgp-el is-st " + bgDotClass(j), txt);
       right.title = bgStateText(j);
     }
-    row.appendChild(right);
+    var meta = bgEl("span", "bgp-times");
+    var at = running ? (j.last_output_at || j.started_at) : j.ended_at;
+    if (at) {
+      var activity = bgEl("span", "bgp-age", relAgo(now - at));
+      activity.setAttribute("data-bg-since", String(at));
+      activity.setAttribute("data-bg-relative", "1");
+      meta.appendChild(activity);
+    }
+    meta.appendChild(right);
+    row.appendChild(meta);
   }
 
   function bgCopyText(command) {
