@@ -459,3 +459,81 @@ Verification:
 - LOOK: warm swaps between large boards never show a blank or shifted
   panel; restore lands on the same reading line. The Phase 3 Result
   records the counts, the audits and the LOOK observation.
+
+## Execution Checkpoint (823747d43) - 2026-12-02
+
+Incomplete Phase 1 implementation is preserved in commit
+`823747d43ad9e774fe71b5dc6743331160d5dddc` on
+`impl/develop/herbs-elude-power`, based on
+`dac036c769da3a0bb4ac068364e93f77bd8a12c3`. No phase has passed its
+acceptance contract; Phases 2 and 3 have not started. The retained worktree is
+`D:\Workspace\Repos\.ws-worktrees\devenv\flyaway-fifteen-judgingly`.
+
+The run stopped under the worker non-convergence rule after the known
+`testdata/session-reentry-burst.test.cjs:319` failure (expected 1, got 0)
+was accidentally reproduced in a broad local command after the pre-edit
+remote baseline had already failed there. The lead plans to grant a baseline
+exception on retry; that exception was not granted during this run.
+
+Checkpoint: lifecycle/reset, early cache binding, immutable coordinate
+snapshots, three registered controller/geometry/DOM fragments, six new Node
+contracts and unexecuted real-session browser scenarios. The existing planners,
+`anchorPhased` and ordinary geometry ownership remain for later phases.
+The commit records the 42-file checkpoint and implementation rationale.
+
+Verification evidence and gaps:
+
+- The implementer verified all six new contracts red against the starting
+  assets through a read-only git-blob overlay and green against the checkpoint.
+  Its last local broad Node command passed 2,278 tests, failed zero and skipped
+  30 of 2,308, including the exact known baseline failure and existing opt-ins:
+  `node --test --test-skip-pattern '^dashboard-whiteboard-only deduplicates merge\+observer, skips non-fold mutations, and keeps unchanged turns$' agents-plugin-tool/internal/wsdashboard/*.test.js agents-plugin-tool/internal/wsdashboard/testdata/*.test.cjs`.
+- Remote checkpoint batch `exec_engorge-tableware-broadways` exited 2 after
+  frontend bundle build and `python3 scripts/generate-package-assets.py`.
+  `gofmt -d internal/wsdashboard/warm_switch_reads_browser_test.go internal/wsdashboard/board_viewport_contract_test.go`
+  found an introduced unterminated quoted string at
+  `warm_switch_reads_browser_test.go:75–77`: the `strings.Repeat` argument
+  contains literal newlines. Correct it to an escaped newline sequence first.
+  Subsequent remote Node, frontend verify, vet, Go and Chromium commands were
+  never reached. No phase acceptance or LOOK observation is claimed.
+- Pre-edit remote baseline `exec_playroom-tissue-spoiled` exited 1:
+  `python` was unavailable, preventing preparation and the first JS glob.
+  CJS recorded 1,404 pass, one failure and 18 skips of 1,423. The Go selector
+  also found existing `TestBoardTopicsClientHiddenAndRecovery` (URL fixture
+  omits `itemstates=1`) and `TestBoardOverviewShortcutTargets` (extracted
+  fixture lacks `window`) failures. Frontend verify recorded 256 pass;
+  Windows vet exited zero. No baseline repairs were included.
+- Pre-edit local measurement on the unchanged 24-card update harness:
+  select index 3, place its paragraph at 20px, settle wheel quiet for 281ms,
+  remember the paragraph and reset counters. A keyed t0 revision update used
+  33 DOM writes, zero native writes, three modeled layout flushes and one
+  rAF round. One RO delivery growing card 2 by 100px used five DOM writes,
+  one native write, two flushes and one rAF round; correction was synchronous
+  and its follow-up added no writes/flushes. A native +20px scroll tick used
+  zero writes, one flush and one rAF round, with one outer-top read and zero
+  card-height reads. Each action used a fresh world. Compare the same fixture
+  in Phase 3; these are fake-layout counts, including the harness's initially
+  dirty flush, not Chromium trace counts.
+- Starting bytes: virtual 37,565; anchor 37,331; gesture 33,547; free-canvas
+  31,385; scroll 22,485; pages.go 37,203. Checkpoint counterparts: 37,322;
+  35,431; 32,887; 31,492; 22,492; 37,294. The implementer audited all 42
+  touched files as LF, new files below 40,960 bytes, existing oversized
+  fixtures with no net growth, and no added `:has(`. Phase 3 must still meet
+  the existing-fragment no-growth requirement.
+- No local Go build/test/vet, merge, push or worktree release occurred.
+  Independent lite review, phase Results and closure were omitted because
+  the run stopped before acceptance.
+
+Runner update authorized by the lead: use
+`bash D:/sys_lock.sh remote w5090 parallel-run board-viewport 20 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\flyaway-fifteen-judgingly' -- '<batch>'`
+for subsequent remote runs, with `python3`. Keep the worktree frozen for the
+entire pending/running sync job and await completion notifications without
+polling loops. Set remote PATH to
+`$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH`; Chromium requires
+`WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright` and
+`PLAYWRIGHT_BROWSERS_PATH=/home/sw.kang-libhbs/.cache/ms-playwright`
+because the browser wrapper replaces HOME.
+
+Resume after the lead's retry authorization: repair the Go string, complete
+Phase 1 remote acceptance and allocated review, record its Result, then execute
+Phases 2 and 3 and close only after their contracts pass.
