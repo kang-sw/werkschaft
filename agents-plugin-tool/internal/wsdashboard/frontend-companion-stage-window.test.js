@@ -11,7 +11,7 @@ function deferred() {
 }
 
 function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer } = {}) {
-  let preset = "off", tod = "auto", quality = "balanced", paints = 0, contexts = 0, runtimes = 0;
+  let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
   const doc = { createElement: tag => element(tag) };
   function element(tag) {
@@ -65,12 +65,12 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
-    tod: () => tod, quality: () => quality, setLighting: snap => lighting.push(snap)
+    tod: () => tod, quality: () => quality, view: () => view, setLighting: snap => lighting.push(snap)
   });
   return {
     stage, rail, list, imports, mounts, lighting, THREE,
     select(next) { preset = next; stage.sync(); },
-    options(t, q) { tod = t; quality = q; stage.sync(); },
+    options(t, q, v = view) { tod = t; quality = q; view = v; stage.sync(); },
     get canvas() { return list.children[0]?.children[0]; },
     get paints() { return paints; }, get contexts() { return contexts; }, get runtimes() { return runtimes; }
   };
@@ -108,7 +108,7 @@ test("legacy imports only its module, and legacy/3D switches replace the context
   assert.deepEqual(f.lighting.at(-1), { value: 1 });
   assert.equal(f.stage.debugState().frames, 17);
   f.options("golden", "high");
-  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high" });
+  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high", view: "" });
   f.select("moraine");
   assert.equal(f.canvas, second);
   assert.equal(world.handle.disposed, 0);
@@ -165,7 +165,7 @@ test("pending mount receives the latest preset/options before binding", async ()
   gate.resolve(f.mounts[0].handle); await flush();
   const handle = f.mounts[0].handle;
   assert.deepEqual(handle.presets, ["moraine"]);
-  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low" });
+  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low", view: "" });
   assert.equal(handle.binds.length, 1);
   f.stage.dispose();
 });
@@ -261,4 +261,24 @@ test("a synchronous import error clears pending and leaves a painted fallback", 
   assert.equal(stage.debugState().pending, false);
   assert.equal(f.paints, 1);
   stage.dispose();
+});
+
+test("view is mounted, changed alone, and unchanged values are ignored", async () => {
+  const f = fixture();
+  f.options("auto", "balanced", "grand-rim");
+  f.select("colosseum"); await flush();
+  assert.equal(f.mounts[0].options.view, "grand-rim");
+  f.options("auto", "balanced", "sunbeam");
+  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "sunbeam" }]);
+  f.options("auto", "balanced", "sunbeam");
+  assert.equal(f.mounts[0].handle.options.length, 1);
+  f.stage.dispose();
+});
+test("view changed during mount is forwarded before binding", async () => {
+  const gate = deferred(), f = fixture({ mount: () => gate.promise });
+  f.select("colosseum"); await flush();
+  f.options("auto", "balanced", "facade");
+  gate.resolve(f.mounts[0].handle); await flush();
+  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "facade" }]);
+  f.stage.dispose();
 });

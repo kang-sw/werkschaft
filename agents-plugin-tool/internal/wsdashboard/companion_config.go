@@ -15,6 +15,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
+var companionShellSettingsKeepPrefixes = []string{
+	"js.settings.key.dashboard.companion_stage_scene.",
+	"js.settings.key.dashboard.companion_stage_scene_view.",
+}
+
 const (
 	// CompanionLevelKey is the three-state companion activation (off |
 	// messenger | avatar); CompanionEnabledKey and CompanionModeKey are its
@@ -26,6 +31,7 @@ const (
 	CompanionStageSceneTodKey     = "dashboard.companion_stage_scene_tod"
 	CompanionStageSceneQualityKey = "dashboard.companion_stage_scene_quality"
 	CompanionStageSceneKey        = "dashboard.companion_stage_scene"
+	CompanionStageSceneViewKey    = "dashboard.companion_stage_scene_view"
 	CompanionPresetKey            = "dashboard.companion_preset"
 	CompanionOutfitKey            = "dashboard.companion_outfit"
 	CompanionHairKey              = "dashboard.companion_hair"
@@ -72,7 +78,7 @@ func CompanionLevelValid(raw string) (string, bool) {
 
 func IsCompanionConfigKey(key string) bool {
 	switch key {
-	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey, CompanionStageSceneTodKey, CompanionStageSceneQualityKey,
+	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey, CompanionStageSceneViewKey, CompanionStageSceneTodKey, CompanionStageSceneQualityKey,
 		CompanionOutfitKey, CompanionHairKey, CompanionEyesKey, CompanionAttachmentsKey, CompanionPaletteKey,
 		CompanionAgentCooldownKey, CompanionAgentHourlyCapKey, CompanionSourcesKey,
 		CompanionSoulKey, CompanionSoulDirKey:
@@ -122,6 +128,7 @@ type CompanionConfig struct {
 	Pack                 string `json:"pack"`
 	Preset               string `json:"preset"`
 	StageScene           string `json:"stageScene"`
+	StageSceneView       string `json:"stageSceneView"`
 	StageSceneTod        string `json:"stageSceneTod"`
 	StageSceneQuality    string `json:"stageSceneQuality"`
 	Outfit               string `json:"outfit"`

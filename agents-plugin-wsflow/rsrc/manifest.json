@@ -31,7 +31,7 @@
     "lead-use-mailbox/arm-the-wait.md": "f47a20a40dc9bc072bac056d843d3deb9e2ee36ccce228e1a9994c1bc4d0a618",
     "lead-use-mailbox/lead-use-mailbox.md": "f8ce356a3f8173520a6866b2d85fd2a1dcda418040447838a78e8071b22450a6",
     "lead-workflow-manual/command-syntax.md": "0c7d0acb56260b0ff1ae8df4e8123d89c925f25782f612fadc29176003a5a331",
-    "lead-workflow-manual/lead-workflow-manual.md": "9371a75c64132100cd0ff2c1db714ded24a4ac3480bddc46cc955b771e374f0a",
+    "lead-workflow-manual/lead-workflow-manual.md": "461b2eeb2e93ba7e99ba3485e3bd0eb01b763c57eae5a63c700dd68aba88ad8d",
     "lead-workflow-manual/native-spawn-binding.claude.md": "fc7258226abd15ad2baef2ef8a361f6777d8390868a595853f61812def0cf310",
     "lead-workflow-manual/native-spawn-binding.codex.md": "ea1977984de016a95df292c3384e93982aa67b12bbd5e8850c7ed792acbdf284",
     "lead-workflow-manual/native-spawn-binding.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -60,7 +60,7 @@
     "tracker-assign/tracker-assign.md": "9f656310f3307bae61fd1a0cbedce9b2260eec23d61c33889e4cd7196788dbb6",
     "tracker-hooks/tracker-hooks.md": "40c8ad62f3340bf0b9935baa5f9d8f8822c0bcd49d34b15627ac947d769fcf0c",
     "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
-    "whiteboard/whiteboard.md": "a8f66c2a51a145fc99e4d5d1b9ffbe3d4daa2566b2ec726b5d769ce428f79c05",
+    "whiteboard/whiteboard.md": "53468ed0d3fa738003454554647c8f486380f4d11e7dfc858950b54f0334b1f1",
     "worker-stop-protocol.md": "8c75791b43c8eceacc69e342d2b6ec9a977c30104c9538ec30714493825b2552",
     "worker-supervisor-alert/worker-supervisor-alert.md": "34b9692d12e7ed5d9d971178c827e741ada4979b315540b352e92f5b55f095c9",
     "worker-supervisor-triage/worker-supervisor-triage.md": "4396535fe83340bf0fb11bd6fef532f66afff444bede26a2429266efb69365e9"

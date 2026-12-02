@@ -448,7 +448,10 @@
     if (rp.kind === "fold") {
       // the archived/deleted popup is as wide as the rail it hangs from
       var rail = railEl.getBoundingClientRect();
-      el.style.width = Math.max(260, Math.round(rail.width - 12)) + "px";
+      el.style.width = Math.max(0, Math.min(vw - 16, Math.round(rail.width - 12))) + "px";
+      // Fit on one side of the header so its toggle remains clickable.
+      el.style.maxHeight = Math.max(0, Math.floor(Math.max(vh - a.bottom - 12, a.top - 12))) + "px";
+      el.style.overflowY = "auto";
       a = { top: a.top, bottom: a.bottom, left: rail.left + 6, right: rail.right - 6 };
     } else if (rp.kind === "row") {
       var rr = b.closest(".rs").getBoundingClientRect(), o = rp.at;
@@ -509,7 +512,7 @@
     if (root && root.classList) root.classList.toggle("rpop-open", !!on);
   }
   // --- rail: the archived and deleted lists' popup -------------------------------
-  // A group's fold row (.rfold) holds a button for its archived rows and one
+  // A group's header holds a button for its archived rows and one
   // for its deleted ones. The rows themselves stay in the rendered rail as a
   // hidden source (.rended, never shown); a click on a button opens this
   // popup, a header, the two lists as tabs, a live filter, and a bounded
@@ -551,7 +554,7 @@
       title.textContent = (nm ? nm.textContent : "") + (tag ? " · " + tag : "");
       el.setAttribute("aria-label", title.textContent);
     }
-    // drawTabs sets the two tabs from the fold row's buttons (their icon,
+    // drawTabs sets the two tabs from the header's buttons (their icon,
     // label, and live count); a tab with no rows is disabled.
     function drawTabs() {
       ["arch", "del"].forEach(function (k) {
@@ -562,9 +565,9 @@
           t.setAttribute("data-k", k);
         }
         t.setAttribute("aria-selected", String(k === P.k));
-        t.disabled = !h || h.disabled;
+        t.disabled = !h;
         t.textContent = "";
-        if (h) Array.prototype.forEach.call(h.childNodes, function (n) { t.appendChild(n.cloneNode(true)); });
+        if (h) { t.appendChild(gIcon(k === "arch" ? "archive" : "trash")); t.appendChild(doc.createTextNode(h.getAttribute("data-label") + " " + h.getAttribute("data-count"))); }
       });
     }
     function filter() {
@@ -574,7 +577,7 @@
         o.el.hidden = !ok;
         if (ok) n++;
       });
-      none.hidden = !P.rows.length || n > 0;
+      none.hidden = n > 0;
     }
     // fill redraws the list from the source of the open tab, keeping the
     // scroll position and the focused row's button.
@@ -636,7 +639,7 @@
       list.scrollTop = 0;
     });
     P.open = function (ws, name, btn) {
-      P.f = btn.parentNode;
+      P.f = btn.closest(".rwt, .rws");
       P.k = btn.getAttribute("data-k") === "del" ? "del" : "arch";
       P.q = qin.value = "";
       head(btn);
@@ -648,7 +651,7 @@
     // popup belongs to in the new render. A list that emptied shows the
     // other one; both empty closes it (null).
     P.sync = function (b) {
-      P.f = b.parentNode;
+      P.f = b.closest(".rwt, .rws");
       head(b);
       if (b.disabled) {
         var o = half(P.k === "arch" ? "del" : "arch");

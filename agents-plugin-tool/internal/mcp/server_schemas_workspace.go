@@ -14,12 +14,12 @@ func execFSWebTools() []map[string]any {
 		},
 		{
 			"name":        "exec.shell",
-			"description": "Run a shell line (Bash; Git Bash on Windows) via cmd (optional cwd, async, stdin_open; read-only workers: this form and allowlisted read commands only). Waits up to the execution window, then returns an exec id and reports completion as a message; async returns immediately. Legacy form: command, working_dir, shell. Do not mix forms.",
+			"description": "Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion. Legacy: command, working_dir, shell; do not mix forms.",
 			"inputSchema": execShellSchema(),
 		},
 		{
 			"name":        "exec.run",
-			"description": "Run one program with its arguments directly, without a shell (read-only workers may run only allowlisted read commands). It waits up to the execution window, then answers with an exec id it keeps running under; async returns that id at once. A job that outlives its call reports its completion to this conversation as a message.",
+			"description": "Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns the id immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion.",
 			"inputSchema": execRunSchema(),
 		},
 		{

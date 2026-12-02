@@ -88,6 +88,9 @@ type codexItem struct {
 	Cwd              string          `json:"cwd"`
 	Server           string          `json:"server"`
 	Tool             string          `json:"tool"`
+	Duration         json.RawMessage `json:"duration"`
+	Seconds          json.RawMessage `json:"seconds"`
+	DurationMs       json.RawMessage `json:"durationMs"`
 	Arguments        json.RawMessage `json:"arguments"`
 	Result           json.RawMessage `json:"result"`
 	Error            json.RawMessage `json:"error"`
@@ -119,6 +122,9 @@ func (item codexItem) auditItem() codexAuditItem {
 		Server:           item.Server,
 		Tool:             item.Tool,
 		Arguments:        item.Arguments,
+		Duration:         item.Duration,
+		Seconds:          item.Seconds,
+		DurationMs:       item.DurationMs,
 		Result:           item.Result,
 		Error:            item.Error,
 		ExitCode:         item.ExitCode,
@@ -568,10 +574,12 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 			{Live: &wslive.Event{Kind: wslive.KindReply, Text: item.Text, Final: true, Source: source}},
 			{RetryEnd: true},
 		}
-	case "commandExecution", "mcpToolCall", "fileChange", "webSearch", "imageView":
+	case "commandExecution", "mcpToolCall", "fileChange", "webSearch", "imageView", "sleep":
 		if !done {
 			name, args := item.Type, item.Command
 			switch item.Type {
+			case "sleep":
+				args = codexToolInput(item.auditItem())
 			case "mcpToolCall":
 				name, args = item.Server+"/"+item.Tool, argsPreview(item.Arguments)
 			case "fileChange":

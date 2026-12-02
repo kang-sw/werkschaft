@@ -135,7 +135,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 	d.SettingsI18nFiles = map[string]string{}
 	shared := settingsSharedI18nKeys(string(d.ShellScript), string(d.SettingsScript))
 	for _, lang := range wsi18n.Languages() {
-		d.FrameI18nFiles[lang.Code] = add(string(wsi18n.ScriptExcept(lang.Code, "js.settings.")), "js")
+		d.FrameI18nFiles[lang.Code] = add(string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes)), "js")
 		d.SettingsI18nFiles[lang.Code] = add(string(wsi18n.SubsetScriptKeys(lang.Code, "js.settings.", shared...)), "js")
 	}
 }

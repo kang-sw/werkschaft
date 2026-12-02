@@ -226,8 +226,9 @@ type TopicView struct {
 	// Tickets are the topic's linked tickets, in the order the lead wrote
 	// them, each with the status ViewInput.Tickets resolved at render time.
 	// The bar shows them as one ticket icon whose popover lists each stem.
-	Agents  []AgentBadge
-	Tickets []TicketBadge
+	RelatedTopics []TopicRelation
+	Agents        []AgentBadge
+	Tickets       []TicketBadge
 	// Live retains the legacy ticket-derived work marker: at least one linked
 	// actionable ticket still idea, todo, or ready. The board renders no glow
 	// for it; this is non-visible view metadata.
@@ -680,6 +681,10 @@ func BuildView(state *State, in ViewInput) View {
 	for _, doc := range state.Topics {
 		block := blockOf(doc.Name)
 		block.Agents = agentBadges(doc, in.Agents)
+		block.RelatedTopics = topicRelations(doc)
+		for i := range block.RelatedTopics {
+			block.RelatedTopics[i].Label = state.TopicLabel(block.RelatedTopics[i].Topic)
+		}
 		block.Tickets = ticketBadges(doc.Tickets, in.Tickets, ticketStatus)
 		block.Live = slices.ContainsFunc(block.Tickets, TicketBadge.live)
 		block.HasOpenTickets = slices.ContainsFunc(block.Tickets, TicketBadge.isOpenNonResearch)

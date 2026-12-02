@@ -946,7 +946,7 @@
       tog.setAttribute("aria-expanded", String(!col));
     });
   }
-  // A group's fold row (.rfold, data-key its path) has two halves, archived
+  // A group's header has two lifecycle buttons, archived
   // ("arch") and ended ("del"). Each opens a floating popup (dashboard-rail-
   // popovers.js, rpFoldMake) that lists the half's rows, copied from the
   // server-rendered .rended source beside the row; the source itself never
@@ -959,9 +959,10 @@
     return true;
   }
   // foldSource is the hidden .rended list of kind k ("arch" or "del") that
-  // fold row f's group rendered beside it, or null when it has none.
+  // header f's group rendered in its active rows box, or null when it has none.
   function foldSource(f, k) {
-    var sibs = f && f.parentNode ? Array.prototype.slice.call(f.parentNode.children) : [];
+    var box = activeRowsBox(f);
+    var sibs = box ? Array.prototype.slice.call(box.children) : [];
     for (var i = 0; i < sibs.length; i++) if (sibs[i].classList.contains("rended") && sibs[i].getAttribute("data-k") === k) return sibs[i];
     return null;
   }

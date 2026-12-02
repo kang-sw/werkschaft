@@ -7,7 +7,7 @@ const [base] = process.argv.slice(2);
 const row = (id) => `#r-rail .rs[data-rid="${id}"]`;
 const DEVENV_MAIN = '#r-rail .rwt[data-g$="/devenv"]';
 const DEVENV_SOLO = '#r-rail .rwt[data-g$="/devenv-solo"]';
-const GAME = '#r-rail .rwt[data-g$="/game"]';
+const GAME = '#r-rail .rws[data-ws$="/game"]';
 
 async function apiPost(page, url, body) {
   return page.evaluate(async ({ url, body }) => {
@@ -42,7 +42,7 @@ async function until(page, what, fn, ms = 8000) {
 
 async function groupOrder(page, wtSel) {
   return page.evaluate((wtSel) => {
-    const list = document.querySelector(wtSel + ' > .rsessions');
+    const list = document.querySelector(wtSel + ' > .rsessions, ' + wtSel + ' > .wsbody > .rsessions');
     if (!list) return [];
     const out = [];
     for (const c of list.children) {
@@ -68,7 +68,7 @@ async function box(page, sel) {
 async function showRail(page) {
   await page.locator(row('starlead')).waitFor({ state: 'attached' });
   await page.waitForTimeout(200);
-  if (!(await page.locator('html').evaluate((e) => e.classList.contains('rail-open')))) {
+  if (!(await page.locator(row('starlead')).isVisible())) {
     await page.locator('#railbtn').click();
   }
   await page.locator(row('starlead')).waitFor();
@@ -78,7 +78,7 @@ async function showRail(page) {
 // openFoldPopup opens the archived/deleted popup from a group's fold button
 // and waits for the tab for k to be the selected one.
 async function openFoldPopup(page, wtSel, k) {
-  const btn = page.locator(`${wtSel} > .rsessions > .rfold .rfh[data-k="${k}"]`);
+  const btn = page.locator(`${wtSel} .rfh[data-k="${k}"]`);
   if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click();
   await page.locator(`.rfpop:not([hidden]) .rftab[data-k="${k}"][aria-selected="true"]`).waitFor();
 }
@@ -124,6 +124,25 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     await page.goto(base + '/');
     await showRail(page);
 
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate((v) => document.documentElement.setAttribute('data-theme', v), theme);
+      for (const group of [DEVENV_SOLO, GAME]) {
+        const header = group === GAME ? ' > .wsbar' : ' > .wthd';
+        const icons = page.locator(group + header + ' .rfh');
+        assert.equal(await icons.count(), 2);
+        for (const icon of await icons.all()) {
+          assert.equal((await icon.textContent()).trim(), '');
+          assert.equal(await icon.getAttribute('data-count'), '0');
+          assert.ok(await icon.getAttribute('aria-label'));
+          assert.equal(await icon.isVisible(), true);
+        }
+        assert.equal(await page.locator(group + ' .rfold').count(), 0);
+        await icons.first().click();
+        await page.locator('.rfpop:not([hidden]) .rfnone:visible').waitFor();
+        await closeFoldPopup(page);
+      }
+    }
+
     // Seed parent-child, star, and game row order via /rail/layout, then reload cleanly.
     assert.equal((await apiPost(page, '/rail/layout', { op: 'star', rid: 'starlead' })).status, 200);
     assert.equal((await apiPost(page, '/rail/layout', { op: 'attach', rid: 'kidrow', parent: 'kidsrow' })).status, 200);
@@ -135,10 +154,10 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
 
     // 1. 0/0 empty fold hidden at rest, margin-top buffer preserves Active reorder.
     const restEmptyDisplays = await page.evaluate(({ solo, game }) => [solo, game].map((s) => {
-      const f = document.querySelector(s + ' > .rsessions > .rfold[data-empty="1"]');
+      const f = document.querySelector(s + ' .rficons');
       return f ? getComputedStyle(f).display : 'missing';
     }), { solo: DEVENV_SOLO, game: GAME });
-    assert.deepEqual(restEmptyDisplays, ['none', 'none'], '0/0 empty folds stay hidden at rest');
+    assert.deepEqual(restEmptyDisplays, ['flex', 'flex'], 'empty header controls remain visible at rest');
 
     const bufLayoutP = page.waitForResponse((r) => r.url().endsWith('/rail/layout') && r.request().method() === 'POST', { timeout: 5000 });
     const bufDrag = await drag(page, 'gameone', async () => {
@@ -146,8 +165,8 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
       return [b.x + b.width / 2, b.y + b.height + 6];
     }, {
       inspect: () => page.evaluate((g) => {
-        const rs = document.querySelector(g + ' > .rsessions');
-        const f = rs.querySelector(':scope > .rfold[data-empty="1"]');
+        const rs = document.querySelector(g + ' > .rsessions, ' + g + ' > .wsbody > .rsessions');
+        const f = document.querySelector(g + ' .rficons');
         const l = document.querySelector('.rdrop');
         return {
           srcClass: rs.classList.contains('d-rlife-src'),
@@ -167,12 +186,12 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
 
     // 2. 0/0 fold reveal and immediate Active -> Archived drop (no risk confirm).
     const soloSnap = await drag(page, 'solorow', async () => {
-      const b = await box(page, `${DEVENV_SOLO} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_SOLO} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     }, {
       inspect: () => page.evaluate((s) => {
-        const f = document.querySelector(s + ' > .rsessions > .rfold[data-empty="1"]');
-        const b = document.querySelector(s + ' > .rsessions > .rfold .rfh[data-k="arch"]');
+        const f = document.querySelector(s + ' .rficons');
+        const b = document.querySelector(s + ' > .wthd .rfh[data-k="arch"]');
         const l = document.querySelector('.rdrop');
         const c = document.querySelector('.rpop.d-rconf');
         return {
@@ -208,7 +227,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     }
 
     // Check cross-worktree refusal while DEVENV_SOLO still has solorow in arch (visible .rfold).
-    await assertRefused('peer2', `${DEVENV_SOLO} > .rsessions > .rfold .rfh[data-k="arch"]`, 'cross-worktree');
+    await assertRefused('peer2', `${DEVENV_SOLO} > .wthd .rfh[data-k="arch"]`, 'cross-worktree');
 
     // 3. Restore solorow from the archived popup (its unarchive button) into
     // the 0-active-row group above .rfold.
@@ -216,20 +235,21 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     await page.locator('.rfpop .rs[data-rid="solorow"]').hover();
     await page.locator('.rfpop .rs[data-rid="solorow"] .drarch.unarch').click();
     await until(page, 'solorow restored to empty active list', async () => (await where(page, 'solorow')) === 'live');
-    await until(page, 'popup closes when its last row leaves', async () => (await page.locator('.rfpop:not([hidden])').count()) === 0);
+    await page.locator('.rfpop:not([hidden]) .rfnone:visible').waitFor();
+    await closeFoldPopup(page);
     assert.match(await page.locator(row('solorow')).getAttribute('class'), /\bstopped\b/, 'restored solorow stays asleep');
     assert.equal(page.url(), base + '/', 'restore never navigates to /s/<id>');
 
     // 4. Refusal hints (.drhint) and non-draggable blocked rows.
-    await assertRefused('termrow', `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`, 'non-hosted CLI row');
-    await assertRefused('kidrow', `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`, 'child row');
+    await assertRefused('termrow', `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`, 'non-hosted CLI row');
+    await assertRefused('kidrow', `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`, 'child row');
     // Populate GAME's arch fold first so its .rfold stays visible when dragging peer2 from DEVENV_MAIN.
     await drag(page, 'gameone', async () => {
-      const b = await box(page, `${GAME} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${GAME} > .wsbar .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     await until(page, 'gameone moved to game archived fold', async () => (await where(page, 'gameone')) === 'arch');
-    await assertRefused('peer2', `${GAME} > .rsessions > .rfold .rfh[data-k="arch"]`, 'cross-workspace');
+    await assertRefused('peer2', `${GAME} > .wsbar .rfh[data-k="arch"]`, 'cross-workspace');
 
     // Rows in the popup are not drag sources: no grip, and pressing and
     // dragging one never starts a lifecycle drag.
@@ -250,7 +270,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
 
     // 5. Bidirectional transitions & positioned restores (Active <-> Archived <-> Deleted).
     await drag(page, 'peer2', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="del"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="del"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     await until(page, 'peer2 moved Active -> Deleted', async () => (await where(page, 'peer2')) === 'del');
@@ -264,7 +284,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     await until(page, 'delreopen restored Archived -> Active', async () => (await where(page, 'delreopen')) === 'live');
 
     await drag(page, 'delreopen', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="del"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="del"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     await until(page, 'delreopen moved back to Deleted', async () => (await where(page, 'delreopen')) === 'del');
@@ -277,7 +297,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
 
     // 6. Risk confirmation popovers: synthetic click guard, cancel, confirm (proc, kids, bg).
     await drag(page, 'procrow', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     await page.waitForTimeout(220);
@@ -290,14 +310,14 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     assert.equal(await where(page, 'procrow'), 'live', 'cancel keeps procrow live');
 
     await drag(page, 'procrow', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     await page.locator('.rpop.d-rconf .d-rconf-row .d-rconf-btn.go').click();
     await until(page, 'procrow archived on confirm', async () => (await where(page, 'procrow')) === 'arch');
 
     await drag(page, 'bgrow', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     assert.equal(await page.locator('.rpop.d-rconf').evaluate((e) => e.hidden), false, 'bgrow opens risk confirmation');
@@ -306,7 +326,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     assert.equal(await where(page, 'bgrow'), 'live');
 
     await drag(page, 'kidsrow', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="del"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="del"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     assert.equal(await page.locator('.rpop.d-rconf').evaluate((e) => e.hidden), false, 'kidsrow opens risk confirmation');
@@ -321,7 +341,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     assert.equal(await page.evaluate((m) => [...document.querySelectorAll(m + ' .rended')].every((l) => getComputedStyle(l).display === 'none'), DEVENV_MAIN), true, 'fold sources stay hidden while the popup is open');
     await closeFoldPopup(page);
     const listSnap = await drag(page, 'peer1', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     }, {
       inspect: () => page.evaluate(() => ({
@@ -336,7 +356,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
     await until(page, 'peer1 moved into the archived fold', async () => (await where(page, 'peer1')) === 'arch');
 
     await drag(page, 'archfail', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     });
     await page.locator('#wstoasts .wstoast').first().waitFor();
@@ -344,7 +364,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
 
     await page.evaluate(() => document.documentElement.removeAttribute('data-can-control'));
     const noControl = await drag(page, 'archfail', async () => {
-      const b = await box(page, `${DEVENV_MAIN} > .rsessions > .rfold .rfh[data-k="arch"]`);
+      const b = await box(page, `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`);
       return [b.x + b.width / 2, b.y + b.height / 2];
     }, {
       inspect: () => page.evaluate(() => ({

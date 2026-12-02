@@ -1201,9 +1201,7 @@
       if (grp && railEl.contains(grp)) {
         var box = WsRail.activeRowsBox(grp);
         if (box) {
-          var fold = box.querySelector(":scope > .rfold");
-          var fr = fold ? fold.getBoundingClientRect() : null;
-          if (!fr || !fr.height || y < fr.top) {
+          {
             var topRows = WsRail.activeTopRows(box);
             var frac = 0;
             if (topRows.length) {
@@ -1229,9 +1227,7 @@
     } else if (box) {
       var br = box.getBoundingClientRect();
       left = br.left; width = br.width;
-      var fold = box.querySelector(":scope > .rfold");
-      var fr = fold ? fold.getBoundingClientRect() : null;
-      top = Math.round(((fr && fr.height) ? fr.top : br.top) - 1);
+      top = Math.round(br.top - 1);
     } else {
       rdLine(null);
       return;

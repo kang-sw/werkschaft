@@ -25,7 +25,7 @@ var (
 	tmplKeyNested = regexp.MustCompile(`\((?:t|tn|tcode)\s+"([^"]+)"`)
 	// Every client key starts with ClientPrefix, so a quoted literal that
 	// does is a use, whatever expression (a conditional) picks it.
-	jsKey = regexp.MustCompile(`"(js\.[a-z0-9_.*]+[a-z0-9_])"`)
+	jsKey = regexp.MustCompile(`"(js\.[a-z0-9_.*-]+[a-z0-9_])"`)
 	goKey = regexp.MustCompile(`wsi18n\.(?:T|Plural)\(\s*[A-Za-z_.]+,\s*"([^"]+)"`)
 	// Plural keys name the base; the tables hold ".one" and ".other".
 	pluralCall = regexp.MustCompile(`(?:\{\{-?\s*tn\s+|\bwsTn\(\s*|wsi18n\.Plural\(\s*[A-Za-z_.]+,\s*)"([^"]+)"`)
@@ -273,5 +273,27 @@ func TestSettingsStringsAreCompleteWithoutFallback(t *testing.T) {
 	delete(table, "js.settings.context_missing")
 	if err := checkSettingsStrings(keys, table); err == nil || !strings.Contains(err.Error(), "js.settings.context_missing") {
 		t.Fatalf("missing localized context notice was not reported: %v", err)
+	}
+}
+
+func TestRelatedAgentLabelsAcrossAllLocales(t *testing.T) {
+	if got := len(Languages()); got != 11 {
+		t.Fatalf("locale count = %d, want 11", got)
+	}
+	for _, lang := range Languages() {
+		for _, key := range []string{"wb.agents.related", "wb.agents.active", "wb.agents.none", "wb.agents.history", "wb.agents.show_history", "wb.agents.live"} {
+			value, ok := Table(lang.Code)[key]
+			if !ok || strings.TrimSpace(value) == "" {
+				t.Errorf("%s: missing translation for %s", lang.Code, key)
+			}
+			if lang.Code != Default && value == Table(Default)[key] {
+				t.Errorf("%s: untranslated label %s", lang.Code, key)
+			}
+			if key == "wb.agents.show_history" {
+				if strings.Count(value, "{0}") != 1 || strings.Contains(T(lang.Code, key, 3), "{0}") {
+					t.Errorf("%s: history count placeholder invalid: %q", lang.Code, value)
+				}
+			}
+		}
 	}
 }

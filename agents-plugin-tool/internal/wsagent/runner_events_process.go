@@ -166,6 +166,9 @@ func (c *conv) processEnded() {
 		}
 	}
 	c.r.revokeToken(c.rec.ReplyID)
+	if c.r.opts.OnRevokeDaemonGrants != nil {
+		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
+	}
 	if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}

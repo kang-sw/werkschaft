@@ -25,7 +25,7 @@ var grammar = wsxmlcmd.Grammar{
 	LiteralCode:         true,
 	// wb:topic once took the body itself; the hint shows the current form
 	// to a caller still writing the old one.
-	Group: &wsxmlcmd.Group{Name: "topic", Attr: "name", Extras: []string{"label", "tickets"}, Hint: `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" recap="...">...</wb:panel></wb:topic>`},
+	Group: &wsxmlcmd.Group{Name: "topic", Attr: "name", Extras: []string{"label"}, HiddenExtras: []string{"tickets"}, Hint: `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" recap="...">...</wb:panel></wb:topic>`},
 	Commands: map[string]wsxmlcmd.Spec{
 		"body":      {Kind: wsxmlcmd.Leaf, Scoped: true},
 		"edit":      {Kind: wsxmlcmd.Container, Attrs: []string{"replace_all"}, Fields: []string{"old", "new"}, Scoped: true},
@@ -34,7 +34,8 @@ var grammar = wsxmlcmd.Grammar{
 		"add":       {Kind: wsxmlcmd.Container, Attrs: []string{"id", "class"}, Fields: itemFieldNames, Scoped: true},
 		"close":     {Kind: wsxmlcmd.Empty, HiddenAttrs: []string{"result"}, Scoped: true},
 		"state":     {Kind: wsxmlcmd.Empty, Attrs: []string{"value", "owner", "eta_minutes", "on"}, Scoped: true},
-		"relate":    {Kind: wsxmlcmd.Empty, Attrs: []string{"agent", "role", "action"}, Scoped: true},
+		"relate":    {Kind: wsxmlcmd.Empty, Attrs: []string{"agent", "ticket", "topic", "role"}, HiddenAttrs: []string{"action"}, Scoped: true},
+		"unrelate":  {Kind: wsxmlcmd.Empty, Attrs: []string{"agent", "ticket", "topic"}, Scoped: true},
 		"eta":       {Kind: wsxmlcmd.Empty, Attrs: []string{"minutes", "reason"}, Scoped: true},
 		"answer":    {Kind: wsxmlcmd.Leaf, Attrs: []string{"id", "ids", "value", "assumed"}},
 		"patch":     {Kind: wsxmlcmd.Container, Attrs: []string{"id", "status", "class", "clear"}, Fields: itemFieldNames},

@@ -181,9 +181,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 func launchHeader(v execjob.HostedView) string {
 	switch v.Outcome {
 	case execjob.OutcomeAsync:
-		return fmt.Sprintf("started async, exec id %s; its completion arrives as a message.", v.ID)
+		return fmt.Sprintf("started async, exec id %s; its completion arrives as a message. Do not call sleep or poll; end your turn immediately so the daemon puts this session to sleep and wakes it when the completion message arrives.", v.ID)
 	case execjob.OutcomeConverted:
-		return fmt.Sprintf("converted to async, exec id %s; it keeps running and its completion arrives as a message.", v.ID)
+		return fmt.Sprintf("converted to async, exec id %s; it keeps running and its completion arrives as a message. Do not call sleep or poll; end your turn immediately so the daemon puts this session to sleep and wakes it when the completion message arrives.", v.ID)
 	}
 	return ""
 }

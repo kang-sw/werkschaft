@@ -85,24 +85,36 @@ type DaemonTabInfo struct {
 // DaemonConfirmRequest describes a mutating operation awaiting 1-click user
 // approval in the top-level dashboard shell.
 type DaemonConfirmRequest struct {
-	TabID          string `json:"tab_id,omitempty"`
-	Tool           string `json:"tool"`
-	Method         string `json:"method,omitempty"`
-	Path           string `json:"path,omitempty"`
-	Action         string `json:"action,omitempty"`
-	TargetLabel    string `json:"target_label,omitempty"`
-	FillValue      string `json:"fill_value,omitempty"`
-	Summary        string `json:"summary"`
-	CompanionPause bool   `json:"companion_pause,omitempty"`
+	TabID           string                  `json:"tab_id,omitempty"`
+	Mode            string                  `json:"mode,omitempty"` // "single" (default) | "bundle"
+	CallerSessionID string                  `json:"caller_session_id,omitempty"`
+	CallerLabel     string                  `json:"caller_label,omitempty"`
+	Tool            string                  `json:"tool"`
+	Kind            string                  `json:"kind,omitempty"` // "curl" | "ui" | "mcp"
+	Method          string                  `json:"method,omitempty"`
+	Path            string                  `json:"path,omitempty"`
+	Action          string                  `json:"action,omitempty"`
+	TargetLabel     string                  `json:"target_label,omitempty"`
+	FillValue       string                  `json:"fill_value,omitempty"`
+	Scope           string                  `json:"scope,omitempty"`
+	ScopeLabel      string                  `json:"scope_label,omitempty"`
+	RequestedTTLSec int                     `json:"requested_ttl_sec,omitempty"`
+	ShorterTTLSec   int                     `json:"shorter_ttl_sec,omitempty"`
+	Reason          string                  `json:"reason,omitempty"`
+	Scopes          []DaemonPermissionScope `json:"scopes,omitempty"`
+	Summary         string                  `json:"summary"`
+	CompanionPause  bool                    `json:"companion_pause,omitempty"`
 }
 
 // DaemonConfirmResult is the settled outcome of RequestDaemonConfirmation.
 type DaemonConfirmResult struct {
-	Approved  bool   `json:"approved"`
-	Code      string `json:"code,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	TabID     string `json:"tab_id,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	Approved      bool   `json:"approved"`
+	Code          string `json:"code,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	TabID         string `json:"tab_id,omitempty"`
+	RequestID     string `json:"request_id,omitempty"`
+	GrantedTTLSec int    `json:"granted_ttl_sec,omitempty"`
+	ExpiresAt     int64  `json:"expires_at,omitempty"`
 }
 
 type bridgePushEvent struct {
@@ -111,20 +123,31 @@ type bridgePushEvent struct {
 }
 
 type bridgeReplyOutcome struct {
-	Decision    string
-	Err         string
-	Payload     json.RawMessage
-	Binary      []byte
-	ContentType string
+	Decision      string
+	Err           string
+	Payload       json.RawMessage
+	Binary        []byte
+	ContentType   string
+	GrantedTTLSec int
+	ExpiresAt     int64
 }
 
 type bridgePending struct {
-	requestID string
-	nonce     string
-	kind      string // "confirm" | "bridge"
-	tabID     string
-	tabStream *daemonBridgeStream
-	ch        chan bridgeReplyOutcome
+	requestID       string
+	nonce           string
+	kind            string // "confirm" | "bridge"
+	mode            string // "single" | "bundle"
+	tabID           string
+	tabStream       *daemonBridgeStream
+	ch              chan bridgeReplyOutcome
+	callerSessionID string
+	callerLabel     string
+	scope           string
+	scopeKind       string
+	scopeLabel      string
+	requestedTTLSec int
+	shorterTTLSec   int
+	scopes          []DaemonPermissionScope
 }
 
 type daemonBridge struct {
@@ -133,6 +156,7 @@ type daemonBridge struct {
 	focusSeq uint64
 	tabs     map[string]*daemonBridgeStream
 	pending  map[string]*bridgePending
+	grants   daemonGrantStore
 	// guide is the ws/daemon.monitor registry, created on first use
 	// (Daemon.guideMonitors); guideClosed marks Daemon.Close.
 	guide       *guideMonitorRegistry
@@ -185,7 +209,11 @@ type daemonBridgeStream struct {
 func (b *daemonBridge) newStream(initialTabID string, initialVisible, optIn bool) *daemonBridgeStream {
 	var guide *guideMonitorRegistry
 	var s *daemonBridgeStream
+	registered := false
 	defer func() {
+		if registered {
+			b.grants.pushTo(s.enqueue)
+		}
 		if guide != nil {
 			guide.pushTo(s.enqueue)
 		}
@@ -210,6 +238,7 @@ func (b *daemonBridge) newStream(initialTabID string, initialVisible, optIn bool
 		b.focusSeq++
 		s.tabID = tabID
 		s.registered = true
+		registered = true
 		s.lastFocusedAt = nowMs
 		s.focusSeq = b.focusSeq
 		if b.tabs == nil {
@@ -296,6 +325,9 @@ func (s *daemonBridgeStream) handleFrame(frame string) {
 		}
 	}()
 	defer func() {
+		if newlyRegistered {
+			s.b.grants.pushTo(s.enqueue)
+		}
 		if guide == nil {
 			return
 		}
@@ -388,9 +420,9 @@ func (s *daemonBridgeStream) handleFrame(frame string) {
 	// A tab's first route (navigated skips it) also moves the focus.
 	liveChanged = !wasRegistered || wasVisible != s.visible || wasFocused != s.focused ||
 		wasRoute != s.activeRoute || wasReplyID != s.activeReplyID
+	newlyRegistered = !wasRegistered && s.registered
 	if b.guide != nil {
 		guide = b.guide
-		newlyRegistered = !wasRegistered && s.registered
 		if navigated && s.tabID != "" {
 			routeEvent = &guideEvent{Name: guideEventRoute, TabID: s.tabID, Route: sanitizeGuideField(s.activeRoute, daemonRouteMaxLen)}
 		}
@@ -509,23 +541,35 @@ func (d *Daemon) confirmTimeout() time.Duration {
 }
 
 type confirmPushPayload struct {
-	RequestID   string `json:"request_id"`
-	Nonce       string `json:"nonce"`
-	TabID       string `json:"tab_id"`
-	Tool        string `json:"tool"`
-	Method      string `json:"method,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Action      string `json:"action,omitempty"`
-	TargetLabel string `json:"target_label,omitempty"`
-	FillValue   string `json:"fill_value,omitempty"`
-	Summary     string `json:"summary"`
-	ExpiresInMs int64  `json:"expires_in_ms"`
+	RequestID       string                  `json:"request_id"`
+	Nonce           string                  `json:"nonce"`
+	TabID           string                  `json:"tab_id"`
+	Mode            string                  `json:"mode"`
+	CallerSessionID string                  `json:"caller_session_id,omitempty"`
+	CallerLabel     string                  `json:"caller_label,omitempty"`
+	Tool            string                  `json:"tool"`
+	Kind            string                  `json:"kind,omitempty"`
+	Method          string                  `json:"method,omitempty"`
+	Path            string                  `json:"path,omitempty"`
+	Action          string                  `json:"action,omitempty"`
+	TargetLabel     string                  `json:"target_label,omitempty"`
+	FillValue       string                  `json:"fill_value,omitempty"`
+	Scope           string                  `json:"scope,omitempty"`
+	ScopeLabel      string                  `json:"scope_label,omitempty"`
+	RequestedTTLSec int                     `json:"requested_ttl_sec,omitempty"`
+	ShorterTTLSec   int                     `json:"shorter_ttl_sec,omitempty"`
+	Reason          string                  `json:"reason,omitempty"`
+	Scopes          []DaemonPermissionScope `json:"scopes,omitempty"`
+	Summary         string                  `json:"summary"`
+	ExpiresInMs     int64                   `json:"expires_in_ms"`
 }
 
 // RequestDaemonConfirmation blocks up to 120s (or ctx cancellation) behind a
-// one-shot 1-click approval banner rendered in the single targeted local shell
-// tab. When no eligible local tab exists, it fails closed immediately with
-// Code="no_active_tab" without waiting.
+// 1-click approval banner rendered in the single targeted local shell tab.
+// When no eligible local tab exists, it fails closed immediately with
+// Code="no_active_tab" without waiting. When a matching active TTL grant covers
+// a single-mode request (and a visible tab is connected), it approves
+// immediately without enqueueing a banner or pausing companionPhone.
 func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfirmRequest) DaemonConfirmResult {
 	timeout := d.confirmTimeout()
 	requestID := mintBridgeID("dc", 16)
@@ -534,6 +578,17 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 		return DaemonConfirmResult{Approved: false, Code: "denied", Reason: "nonce_unavailable"}
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "single"
+	}
+	callerSessionID := strings.TrimSpace(req.CallerSessionID)
+	callerLabel := strings.TrimSpace(req.CallerLabel)
+	if callerLabel == "" && callerSessionID != "" {
+		callerLabel = d.resolveCallerLabel(callerSessionID)
+	}
+	scope := strings.TrimSpace(req.Scope)
+
 	b := &d.daemonBridge
 	b.mu.Lock()
 	tab, err := b.selectTabLocked(strings.TrimSpace(req.TabID), true)
@@ -541,18 +596,37 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 		b.mu.Unlock()
 		return DaemonConfirmResult{Approved: false, Code: "no_active_tab", Reason: "no_active_tab"}
 	}
+	if mode != "bundle" && callerSessionID != "" && scope != "" && b.grants.Check(callerSessionID, scope) {
+		tabID := tab.tabID
+		b.mu.Unlock()
+		return DaemonConfirmResult{Approved: true, TabID: tabID, RequestID: requestID}
+	}
+	var scopesCopy []DaemonPermissionScope
+	if len(req.Scopes) > 0 {
+		scopesCopy = append([]DaemonPermissionScope(nil), req.Scopes...)
+	}
 	payload, _ := json.Marshal(confirmPushPayload{
-		RequestID:   requestID,
-		Nonce:       nonce,
-		TabID:       tab.tabID,
-		Tool:        req.Tool,
-		Method:      req.Method,
-		Path:        req.Path,
-		Action:      req.Action,
-		TargetLabel: req.TargetLabel,
-		FillValue:   req.FillValue,
-		Summary:     req.Summary,
-		ExpiresInMs: timeout.Milliseconds(),
+		RequestID:       requestID,
+		Nonce:           nonce,
+		TabID:           tab.tabID,
+		Mode:            mode,
+		CallerSessionID: callerSessionID,
+		CallerLabel:     callerLabel,
+		Tool:            req.Tool,
+		Kind:            req.Kind,
+		Method:          req.Method,
+		Path:            req.Path,
+		Action:          req.Action,
+		TargetLabel:     req.TargetLabel,
+		FillValue:       req.FillValue,
+		Scope:           scope,
+		ScopeLabel:      req.ScopeLabel,
+		RequestedTTLSec: req.RequestedTTLSec,
+		ShorterTTLSec:   req.ShorterTTLSec,
+		Reason:          req.Reason,
+		Scopes:          scopesCopy,
+		Summary:         req.Summary,
+		ExpiresInMs:     timeout.Milliseconds(),
 	})
 	if !tab.enqueue(DaemonConfirmRequestEvent, payload) {
 		b.mu.Unlock()
@@ -563,12 +637,21 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 		b.pending = map[string]*bridgePending{}
 	}
 	b.pending[requestID] = &bridgePending{
-		requestID: requestID,
-		nonce:     nonce,
-		kind:      "confirm",
-		tabID:     tab.tabID,
-		tabStream: tab,
-		ch:        ch,
+		requestID:       requestID,
+		nonce:           nonce,
+		kind:            "confirm",
+		mode:            mode,
+		tabID:           tab.tabID,
+		tabStream:       tab,
+		ch:              ch,
+		callerSessionID: callerSessionID,
+		callerLabel:     callerLabel,
+		scope:           scope,
+		scopeKind:       req.Kind,
+		scopeLabel:      req.ScopeLabel,
+		requestedTTLSec: req.RequestedTTLSec,
+		shorterTTLSec:   req.ShorterTTLSec,
+		scopes:          scopesCopy,
 	}
 	tabID := tab.tabID
 	b.mu.Unlock()
@@ -599,7 +682,13 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 			return DaemonConfirmResult{Approved: false, Code: "tab_gone", Reason: "tab_gone", TabID: tabID, RequestID: requestID}
 		}
 		if out.Decision == "approve" {
-			return DaemonConfirmResult{Approved: true, TabID: tabID, RequestID: requestID}
+			return DaemonConfirmResult{
+				Approved:      true,
+				TabID:         tabID,
+				RequestID:     requestID,
+				GrantedTTLSec: out.GrantedTTLSec,
+				ExpiresAt:     out.ExpiresAt,
+			}
 		}
 		if out.Decision == "dismiss" {
 			return DaemonConfirmResult{Approved: false, Code: "denied", Reason: "dismissed", TabID: tabID, RequestID: requestID}
@@ -711,6 +800,7 @@ type daemonBridgeReplyRequest struct {
 	Nonce     string          `json:"nonce"`
 	TabID     string          `json:"tab_id,omitempty"`
 	Decision  string          `json:"decision,omitempty"`
+	TTLSec    int             `json:"ttl_sec,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
@@ -785,6 +875,16 @@ func (d *Daemon) handleDaemonBridgeReply(w http.ResponseWriter, r *http.Request)
 		Err:     strings.TrimSpace(body.Error),
 		Payload: body.Payload,
 	}
+	type autoApprovedPending struct {
+		p     *bridgePending
+		alive bool
+	}
+	var (
+		grantedScopes   []string
+		autoApproved    []autoApprovedPending
+		autoApprovedIDs []string
+		broadcastGrants bool
+	)
 	if p.kind == "confirm" {
 		decision := strings.ToLower(strings.TrimSpace(body.Decision))
 		switch decision {
@@ -795,15 +895,127 @@ func (d *Daemon) handleDaemonBridgeReply(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_decision"})
 			return
 		}
+		if decision == "approve" {
+			validTTL := false
+			if p.mode == "bundle" {
+				validTTL = body.TTLSec > 0 && (body.TTLSec == p.requestedTTLSec || (p.shorterTTLSec > 0 && body.TTLSec == p.shorterTTLSec))
+			} else {
+				validTTL = body.TTLSec == 0 || body.TTLSec == 300 || body.TTLSec == 900
+			}
+			if !validTTL {
+				b.mu.Unlock()
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_ttl"})
+				return
+			}
+		}
 	}
 	delete(b.pending, body.RequestID)
+
+	if p.kind == "confirm" {
+		if outcome.Decision == "approve" && body.TTLSec > 0 && p.callerSessionID != "" {
+			var (
+				items  []DaemonPermissionScope
+				source string
+			)
+			if p.mode == "bundle" {
+				items = p.scopes
+				source = fmt.Sprintf("bundle_%dm", body.TTLSec/60)
+			} else if p.scope != "" {
+				scopeLabel := p.scopeLabel
+				if scopeLabel == "" {
+					scopeLabel = p.scope
+				}
+				scopeKind := p.scopeKind
+				if scopeKind == "" {
+					switch {
+					case strings.HasPrefix(p.scope, "daemon.curl:"):
+						scopeKind = "curl"
+					case strings.HasPrefix(p.scope, "daemon.ui:"):
+						scopeKind = "ui"
+					case strings.HasPrefix(p.scope, "mcp:"):
+						scopeKind = "mcp"
+					}
+				}
+				items = []DaemonPermissionScope{{
+					Scope: p.scope,
+					Kind:  scopeKind,
+					Label: scopeLabel,
+				}}
+				source = fmt.Sprintf("reactive_%dm", body.TTLSec/60)
+			}
+			if len(items) > 0 {
+				var earliestExp int64
+				grantedScopes, earliestExp = b.grants.Grant(p.callerSessionID, p.callerLabel, items, time.Duration(body.TTLSec)*time.Second, source)
+				if len(grantedScopes) > 0 {
+					outcome.GrantedTTLSec = body.TTLSec
+					outcome.ExpiresAt = earliestExp
+					broadcastGrants = true
+
+					grantedSet := make(map[string]struct{}, len(grantedScopes))
+					for _, sc := range grantedScopes {
+						grantedSet[sc] = struct{}{}
+					}
+					for qID, q := range b.pending {
+						if q.kind != "confirm" || q.mode == "bundle" || q.callerSessionID != p.callerSessionID || q.scope == "" {
+							continue
+						}
+						if _, covered := grantedSet[q.scope]; !covered {
+							continue
+						}
+						delete(b.pending, qID)
+						alive := q.tabStream != nil && !q.tabStream.closed
+						autoApproved = append(autoApproved, autoApprovedPending{p: q, alive: alive})
+						autoApprovedIDs = append(autoApprovedIDs, qID)
+					}
+					sort.Strings(autoApprovedIDs)
+				}
+			}
+		} else if outcome.Decision == "deny" && p.callerSessionID != "" {
+			var revokeList []string
+			if p.mode == "bundle" {
+				for _, sc := range p.scopes {
+					if sc.Scope != "" {
+						revokeList = append(revokeList, sc.Scope)
+					}
+				}
+			} else if p.scope != "" {
+				revokeList = []string{p.scope}
+			}
+			if len(revokeList) > 0 {
+				if n, _ := b.grants.RevokeScopes(p.callerSessionID, revokeList); n > 0 {
+					broadcastGrants = true
+				}
+			}
+		}
+	}
 	b.mu.Unlock()
 
 	select {
 	case p.ch <- outcome:
 	default:
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	for _, item := range autoApproved {
+		select {
+		case item.p.ch <- bridgeReplyOutcome{Decision: "approve"}:
+		default:
+		}
+		if item.alive {
+			clearData, _ := json.Marshal(map[string]string{"request_id": item.p.requestID})
+			item.p.tabStream.enqueue(DaemonConfirmClearEvent, clearData)
+		}
+	}
+	if broadcastGrants {
+		d.broadcastDaemonGrantState()
+	}
+	writeJSON(w, http.StatusOK, struct {
+		OK              bool     `json:"ok"`
+		GrantedScopes   []string `json:"granted_scopes,omitempty"`
+		AutoApprovedIDs []string `json:"auto_approved_ids,omitempty"`
+	}{
+		OK:              true,
+		GrantedScopes:   grantedScopes,
+		AutoApprovedIDs: autoApprovedIDs,
+	})
 }
 
 func (d *Daemon) handleDaemonBridgeBinaryReply(w http.ResponseWriter, r *http.Request, contentType string) {

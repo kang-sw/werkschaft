@@ -583,7 +583,10 @@
     var st = openStream(path + "?h=" + encodeURIComponent(held(withoutBoard)) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
       open: function () {
         connected(true);
-        if (daemonBridgeEnabled) sendDaemonHeartbeat();
+        if (daemonBridgeEnabled) {
+          sendDaemonHeartbeat();
+          if (typeof refreshDaemonGrants === "function") refreshDaemonGrants();
+        }
       },
       // Reopen with the hashes held now, so a reconnect sends only what
       // changed since.
@@ -591,13 +594,14 @@
         railNoteDisconnect();
         if (framed && rid) companionStream(false);
         if (daemonBridgeEnabled && typeof clearDaemonConfirm === "function") clearDaemonConfirm();
+        if (daemonBridgeEnabled && typeof clearDaemonGrants === "function") clearDaemonGrants();
         // A dropped stream hides the guide stop chip until the next push.
         if (daemonBridgeEnabled) doc.dispatchEvent(new CustomEvent("ws-daemon-guide-monitor", { detail: { active: false, monitors: [] } }));
         connected(false);
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -612,6 +616,11 @@
       if (!daemonBridgeEnabled || !current()) return;
       if (typeof clearDaemonConfirm === "function") clearDaemonConfirm(event && event.request_id);
       doc.dispatchEvent(new CustomEvent("ws-daemon-confirm-clear", { detail: event || {} }));
+    }
+    function onDaemonGrantState(event) {
+      if (!daemonBridgeEnabled || !current() || !event) return;
+      if (typeof setDaemonGrants === "function") setDaemonGrants(event.grants);
+      doc.dispatchEvent(new CustomEvent("ws-daemon-grant-state", { detail: event }));
     }
     function onDaemonBridgeRequest(event) {
       if (!daemonBridgeEnabled || !current() || !event) return;

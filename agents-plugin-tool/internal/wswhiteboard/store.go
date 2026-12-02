@@ -754,7 +754,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 				applyLog(p, work, statusCommand(cmd, env), topicOf, env.Now)
 			case "wb:state":
 				applyTopicState(p, work, cmd, topicOf, env.Now)
-			case "wb:relate":
+			case "wb:relate", "wb:unrelate":
 				applyRelate(p, work, cmd, topicOf, env)
 			case "wb:eta":
 				applyTopicETA(p, work, cmd, topicOf, env.Now)
@@ -768,7 +768,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 				embedDir = true
 			}
 		}
-		if !cmd.IsGroup() && cmd.Tag != "wb:relate" && len(cp.List) == 0 {
+		if !cmd.IsGroup() && len(cp.List) == 0 {
 			updates.touchCommand(before, cmd, topicOf)
 			for _, topic := range topics {
 				updates.created(previous, work, topic, index, defaults[index], env.Now, cp)

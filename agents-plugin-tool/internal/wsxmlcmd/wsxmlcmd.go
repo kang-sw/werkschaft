@@ -102,6 +102,8 @@ type Group struct {
 	// (Command.IsGroup), so the caller sees the attributes even then. A
 	// grammar that leaves Extras empty reads groups exactly as before.
 	Extras []string
+	// HiddenExtras accepts legacy group attributes without advertising them.
+	HiddenExtras []string
 	// Hint, when set, follows the problem a group with no commands, or with
 	// text ahead of its first command, gets: a group that once took a body
 	// of its own points its callers at the form that replaced it.
@@ -482,7 +484,7 @@ func (r *parser) group(tag openTag) {
 		}()
 	}
 	known := append([]string{g.Attr}, g.Extras...)
-	for _, name := range g.Extras {
+	for _, name := range append(append([]string{}, g.Extras...), g.HiddenExtras...) {
 		if v, ok := attrOf(tag.attrs, name); ok {
 			if scope.Extras == nil {
 				scope.Extras = map[string]string{}
@@ -490,7 +492,7 @@ func (r *parser) group(tag openTag) {
 			scope.Extras[name] = v
 		}
 	}
-	checkAttrs(p, scope.Label(), tag.attrs, known)
+	checkAttrs(p, scope.Label(), tag.attrs, known, g.HiddenExtras...)
 	if v, present := attrOf(tag.attrs, g.Attr); !present {
 		p.Add("%s: required", scope.At())
 	} else if NonEmpty(p, scope.At(), v) {

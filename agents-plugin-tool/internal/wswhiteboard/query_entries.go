@@ -383,6 +383,7 @@ func makeQueryTopic(state *State, name string, items []Item, body bool, view Top
 		doc := state.Topics[index]
 		t.BodyLen = utf8.RuneCountInString(doc.Body)
 		t.Tickets = doc.Tickets
+		t.RelatedTopics = topicRelations(doc)
 		if body {
 			t.Body = doc.Body
 		}
