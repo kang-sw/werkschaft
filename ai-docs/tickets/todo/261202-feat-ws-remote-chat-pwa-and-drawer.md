@@ -13,15 +13,15 @@ Companion Remote Chat (`261201-epic-ws-companion-remote`) delivers one reusable 
 1. A standalone installable **Mobile PWA** hosted on the official Werkschaft site (`site/`), supporting iOS 16.4+ and Android Web Push, foreground WebSocket + reconnect cursor Flush, and client-side X25519 + XChaCha20-Poly1305 E2E decryption.
 2. An integrated **Desktop Dashboard top-right single icon drawer** (`#slot-top-right` in `agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl`) reusing the exact same Shared Core plus a desktop-only `Serve` view (session remote-binding toggles, 1-time QR/text pairing, 1.5s hold-to-revoke, and Deploy-to-Cloudflare Guided Relay setup) and local session drag-and-drop into 1:N group rooms.
 
-Initial interactive mockup (v1, 3-column): `ai-docs/assets/mockups/261202/remote-chat/index.html` (to be revised to 2-column v2 once the Open Decision Queue items below settle).
-
-## Open Decision Queue
-
-Last ID: (1566)
-
-- (1562) [open] [policy] Desktop drawer 2-column transition: placement of desktop-only `Serve` entry UI (left list top segmented switch `Chat | Serve` vs drawer top-right hosting toggle icon).
+Initial interactive mockup (v1): `ai-docs/assets/mockups/261202/remote-chat/index.html` (to be revised to the finalized 3-column drawer + session-rail green-fill v2 mockup).
 
 ## Decisions
+
+- **3-column drawer shell + desktop Address Book layering + session-rail remote indicator (`(1562)=a`):**
+  - Keep the narrow far-left navigation rail (`Chat | Address Book` at top; `+ Add PC` and desktop-only `Serve` at bottom), middle active conversation list / Address Book panel, and right active chat timeline; mobile PWA collapses cleanly to stacked navigation.
+  - On Desktop Drawer's `Address Book`, expand paired remote PCs by default and keep the local PC (`Host #0`) section collapsed by default (or via `+ Add Member` / drag-and-drop) to avoid duplicating the main dashboard session rail while preserving a keyboard/a11y entry point.
+  - Control per-session remote exposure (`remote_bound`) from the main dashboard session rail's right-click context menu (alongside `Serve`), visually indicating `remote_bound` sessions via green fill inside Hosted session icons (`#56d364` / theme green) and a matching green remote badge on non-Hosted (`External CLI` / `Worker`) session icons; local-only group membership (`local_only`) never lights the remote indicator.
+  - Rejected: 2-column drawer hiding Address Book behind `New Chat...`; showing local sessions expanded by default in Desktop Address Book.
 
 - **Layer separation for local drag-and-drop vs remote `Serve` (`(1564)=a`):** Dragging an unbound local session into a Desktop Drawer group room joins it as local-only (leaving `Serve` remote exposure OFF until explicitly toggled by the user).
   - Rejected: auto-enabling `Serve` remote binding on drag-and-drop.
@@ -51,7 +51,7 @@ Last ID: (1566)
   - `ai-docs/manuals/performance.md` (`## Frontend Minimal Updates`)
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/testing.md`
-- This ticket must remain in `todo/` until `(1562)`, `(1564)`–`(1566)` settle and the approved 2-column v2 mockup under `ai-docs/assets/mockups/261202/remote-chat/` is linked as the visual verification reference.
+- This ticket must remain in `todo/` until the approved 3-column v2 mockup under `ai-docs/assets/mockups/261202/remote-chat/` is linked as the visual verification reference and `261202-feat-ws-remote-bridge-engine` lands.
 
 ## Phases
 
@@ -60,7 +60,7 @@ Last ID: (1566)
 1. **Shared Core & Client Broker (`agents-plugin-tool/frontend/remote-chat/`):**
    - Implement `HostAdapter` (`LocalDaemonHostAdapter` for `Host #0` + `RemoteRelayHostAdapter` for WebCrypto/X25519+XChaCha20-Poly1305 E2E foreground WS + reconnect Flush + ACK).
    - Implement IndexedDB persistence for Hosts, Contacts, Conversations (1:1 DM & Group Rooms), messages, `event_id` dedupe, `max_hops`/Mute state, and per-member delivery receipts (`queued`, `delivered_to_mailbox`, `consumed_by_cli`, `turn_ended_no_reply`).
-   - Implement the finalized 2-column layout (responsive split in Desktop Drawer, stacked navigation in Mobile PWA).
+   - Implement the finalized 3-column drawer layout (far-left icon rail `Chat | Address Book` + bottom `+ | Serve`, middle list/directory, right timeline) with responsive stacked navigation in Mobile PWA, plus session-rail right-click remote toggle and Hosted green-fill / non-Hosted green-badge remote indicator.
 2. **Desktop Dashboard `#slot-top-right` Drawer (`agents-plugin-tool/internal/wsdashboard/`):**
    - Mount single icon trigger with unread badge in `#slot-top-right`.
    - Wire dashboard left session rail drag-and-drop into drawer rooms + desktop-only `Serve` view (session bindings, 1-time QR/text pairing, 1.5s hold-to-revoke, Deploy-to-Cloudflare Guided Setup).

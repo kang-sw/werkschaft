@@ -18,11 +18,11 @@ With `261202-feat-ws-remote-relay-v1` (blind relay protocol + Go/CF runtimes) an
   - Host PC daemon generates and persists a host X25519 identity keypair in the isolated Type 3 SQLite sidecar.
   - Each paired device generates its own X25519 keypair during pairing; pairwise symmetric keys are derived via X25519 + HKDF-SHA256 and every envelope is authenticated-encrypted with `XChaCha20-Poly1305` (random nonce + AAD binding `host_id`, `device_id`, `seq`). No master password.
 - **One-time QR + copyable text pairing & 1.5s revocation (`(1555)=c`):**
-  - Daemon mints a 5-minute single-use `ws-pair://v1?...` URI containing `relay_url`, `host_id`, `host_pubkey`, and `pairing_code`, plus a deterministic inline SVG QR payload (no external URLs, matching `#e7e7e4`/`#141518` quiet-zone styling) and copyable text string.
-  - Revoking a device deletes its key/authorization in local SQLite, revokes its `id:remote-*` virtual peer handles, and calls `DELETE /v1/slots/{slotId}` on the relay so active remote WebSockets disconnect and queued ciphertexts purge immediately.
+  - Daemon mints a 5-minute single-use `ws-pair://v1?...` URI containing `relay_url`, `host_id`, `host_pubkey`, and `pairing_code` (via `POST /v1/hosts/{hostId}/pair/create`), plus a deterministic inline SVG QR payload (no external URLs, matching `#e7e7e4`/`#141518` quiet-zone styling) and copyable text string. On `pair_redeemed` (or reconnect recovery via `GET /v1/hosts/{hostId}/pair/pending`), the daemon mints a non-reserved `dev-<random>` `client_id` and `slot_token`, encrypts `slot_token` inside `host_reply_blob` to the device's X25519 public key, and calls `POST /v1/hosts/{hostId}/pair/approve` with `sha256(slot_token)`.
+  - Revoking a device deletes its key/authorization in local SQLite, revokes its `id:remote-*` virtual peer handles, and calls `DELETE /v1/hosts/{hostId}/slots/{slotId}` on the relay so active remote WebSockets disconnect (`4001`) and queued ciphertexts purge immediately.
 - **Outbound-only relay client (`(1551)=a`, absorbed `261118` invariant):**
-  - PC daemon connects outward only to the configured `ws-remote-relay/v1` endpoint (Cloudflare Workers DO or self-hosted Go relay) with exponential backoff reconnect and cursor Flush.
-  - Drains `261202-feat-ws-mailbox-remote-peer` outbox rows, encrypts per device, sends over host WS, and calls `AckOutbox` only upon relay/device acknowledgement.
+  - PC daemon connects outward only to `/v1/hosts/{hostId}/ws/host?after_seq={N}` on the configured `ws-remote-relay/v1` endpoint (Cloudflare Workers DO or self-hosted Go relay) with exponential backoff reconnect and cursor Flush.
+  - Drains `261202-feat-ws-mailbox-remote-peer` outbox rows, encrypts per device, sends over host WS with sender-supplied `envelope_id`, and calls `AckOutbox` only upon relay `accepted{slot_id, envelope_id, seq}` (retrying with backoff without calling `AckOutbox` on non-fatal per-frame `error` frames such as `rate_limited` or `payload_too_large`).
   - Decrypts inbound device envelopes, verifies sender device authorization (rejecting unknown, revoked, or key-mismatched devices), and admits into `RemoteIngress.AdmitInbound`.
 - **Direct outbound VAPID Web Push (`(1552)=a`):**
   - Daemon generates and stores its own VAPID P-256 keypair in the local sidecar; paired PWA devices upload their encrypted Web Push subscription (`endpoint`, `p256dh`, `auth`) over the E2E channel.
@@ -30,7 +30,7 @@ With `261202-feat-ws-remote-relay-v1` (blind relay protocol + Go/CF runtimes) an
 - **Local Dashboard `#slot-top-right` Drawer & `Serve` API (`(1554)=a`, `(1563)=a`):**
   - Expose localhost-only dashboard API routes (behind existing dashboard localhost auth — zero new listeners, zero LAN/remote privilege sharing) for:
     - `local-daemon` (`Host #0`) direct WebSocket stream and session list/eligibility status so local 1:N communication works with zero relay setup.
-    - `Serve` tab operations: relay configuration & `/v1/health` connectivity test + Deploy-to-Cloudflare guided setup URL metadata, per-session remote binding toggle (`bound | unbound`), one-time pairing token/QR issuance, and paired device list + revoke endpoint.
+    - `Serve` tab operations: relay configuration & `/v1/health` connectivity test + Deploy-to-Cloudflare guided setup URL metadata, per-session `BindingMode` (`unbound | local_only | remote_bound`) management, one-time pairing token/QR issuance, and paired device list + revoke endpoint.
 - **T0 compatibility (`ai-docs/manuals/release-compatibility.md`):** Disabled by default until the user configures `Serve` or opens local drawer chat; all state isolated in the Type 3 SQLite sidecar.
 
 ## Constraints
