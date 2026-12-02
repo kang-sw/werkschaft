@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 func TestRemoteMailDaemonHostedAndWorkerRoundTrip(t *testing.T) {
@@ -330,5 +331,167 @@ func TestRemoteMailExternalEligibilityAndManualPoll(t *testing.T) {
 	var typed *wsremote.Error
 	if !errors.As(err, &typed) || typed.Code != wsremote.SessionStopped {
 		t.Fatalf("stopped error=%v", err)
+	}
+}
+
+// The target queue and admission witness commit before the simulated crash.
+// Recovery must seed attribution before a runner can claim or submit that mail,
+// even though startup Reconcile has not yet completed the sidecar admission.
+func TestRemoteMailPreparedRecoveryBeforeReconcile(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held=%v", held), func(t *testing.T) {
+			ctx := context.Background()
+			hello := cliHello(t)
+			t.Setenv("WS_CACHE_HOME", hello.Env["WS_CACHE_HOME"])
+			t.Setenv("WS_CONFIG_HOME", hello.Env["WS_CONFIG_HOME"])
+			dir := filepath.Join(hello.Env["WS_CACHE_HOME"], "dashboard")
+			keys := mcp.NewAgentKeyStore()
+			key, err := keys.MintLead(hello.Cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, ok := keys.Root(key)
+			if !ok {
+				t.Fatal("missing CLI key root")
+			}
+			id := wsmailbox.ReplyID(key)
+			now := time.Now().UTC().Format(time.RFC3339)
+			if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{
+				ReplyID: id, Project: root, Harness: wsagent.BackendClaude, RegisteredAt: now, HeartbeatAt: now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			wsmailbox.EnablePersistent()
+			t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+			if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
+				t.Fatal(err)
+			}
+			mailstore := (wsmailbox.Paths{}).Store()
+			uncertain := errors.New("target committed before sidecar completion")
+			initial, err := wsremote.Open(dir, wsremote.Options{
+				Classify: func(string) wsremote.SessionClass { return wsremote.AutoWake },
+				Enqueue: func(_ context.Context, d wsremote.Delivery) (bool, error) {
+					fresh, err := mailstore.AdmitRemote(d.Key, d.SessionReplyID, d.Envelope)
+					if err != nil {
+						return fresh, err
+					}
+					return fresh, uncertain
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = initial.Close() })
+			if err := initial.SetBinding(id, wsremote.RemoteBound); err != nil {
+				t.Fatal(err)
+			}
+			admitted, err := initial.AdmitInbound(ctx, wsremote.InboundRequest{
+				ClientID: "dev-test", ConvID: "dm", EventID: "prepared", SessionReplyID: id,
+				ConvKind: wsremote.DirectMessage, Content: "trusted restored input",
+			})
+			if !errors.Is(err, uncertain) || len(initial.CompletedDeliveries()) != 0 {
+				t.Fatalf("fault boundary: %+v %v", admitted, err)
+			}
+			if queue, err := mailstore.ReplyQueue(id); err != nil || len(queue) != 1 {
+				t.Fatalf("target transaction missing: %+v %v", queue, err)
+			}
+			if err := initial.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := wsmailbox.ClosePersistent(); err != nil {
+				t.Fatal(err)
+			}
+			wsmailbox.EnablePersistent()
+			remote := newRemoteMailbox(io.Discard)
+			runner := wsagent.NewRunner(wsagent.Options{Dir: dir, Log: io.Discard})
+			host := runnerProxyHost(t, runner)
+			daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+				Dir: dir, Port: 0, Version: version, Agents: runner, Log: io.Discard,
+				Sessions: mcp.NewDashboardSessionSource(host.boards),
+				OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+					if err := remote.open(dir, d, runner); err != nil {
+						t.Error(err)
+					}
+				},
+				BeforeUnlock: func() { _ = remote.close() },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer daemon.Close()
+			s := remote.store.Load()
+			if s == nil || len(s.Deliveries()) != 1 || len(s.CompletedDeliveries()) != 0 || remote.ready.Load() {
+				t.Fatal("prepared startup state missing or already reconciled")
+			}
+			mail := mcp.NewLeadMailbox(dir).WithRemote(remote, remote)
+			claimed, err := mail.Drain(root, key, nil)
+			if err != nil || len(claimed) != 1 {
+				t.Fatalf("claim restored target: %+v %v", claimed, err)
+			}
+			submit := func(text, input string) {
+				t.Helper()
+				if held {
+					if err := remote.StageMail(id, input, []string{text}); err != nil {
+						t.Fatal(err)
+					}
+					if err := remote.SubmittedInput(id, input); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := remote.SubmittedMail(id, []string{text}); err != nil {
+					t.Fatal(err)
+				}
+				if err := remote.EndTurn(id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			submit("user text containing "+claimed[0].Text, "forged")
+			if rows, err := s.ListPendingOutbox("dev-test", 0); err != nil || len(rows) != 0 {
+				t.Fatalf("forged input attributed: %+v %v", rows, err)
+			}
+			submit(claimed[0].Text, "accepted")
+			rows, err := s.ListPendingOutbox("dev-test", 0)
+			if err != nil || len(rows) != 1 || rows[0].Kind != "turn_status" {
+				t.Fatalf("prepared input missing status: %+v %v", rows, err)
+			}
+			var status struct {
+				Status         string `json:"status"`
+				Handle         string `json:"handle"`
+				SessionReplyID string `json:"session_reply_id"`
+			}
+			if err := json.Unmarshal(rows[0].PayloadJSON, &status); err != nil {
+				t.Fatal(err)
+			}
+			if status.Status != "turn_ended_no_reply" || status.Handle != admitted.Handle || status.SessionReplyID != id {
+				t.Fatalf("wrong status attribution: %+v", status)
+			}
+			// The claim consumed the target but left its witness. Replay must
+			// complete the sidecar without re-enqueueing or issuing a hard wake.
+			wake := wswake.Mailbox.Subscribe()
+			defer wake.Close()
+			daemon.Index().Refresh()
+			for i := 0; i < 2; i++ {
+				if err := remote.reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-wake.Hard():
+				t.Fatal("replayed target issued an extra hard wake")
+			default:
+			}
+			if queue, err := mailstore.ReplyQueue(id); err != nil || len(queue) != 0 {
+				t.Fatalf("replayed target duplicated model mail: %+v %v", queue, err)
+			}
+			if len(s.CompletedDeliveries()) != 1 {
+				t.Fatal("prepared admission did not complete")
+			}
+			if err := remote.EndTurn(id); err != nil {
+				t.Fatal(err)
+			}
+			rows, err = s.ListPendingOutbox("dev-test", 0)
+			if err != nil || len(rows) != 2 || rows[0].Kind != "turn_status" || rows[1].Kind != "receipt" {
+				t.Fatalf("duplicate status or receipt: %+v %v", rows, err)
+			}
+		})
 	}
 }

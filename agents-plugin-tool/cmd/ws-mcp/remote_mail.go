@@ -61,7 +61,7 @@ func (m *remoteMailbox) open(dir string, d *wsdashboard.Daemon, runner *wsagent.
 	if err != nil {
 		return err
 	}
-	for _, del := range store.CompletedDeliveries() {
+	for _, del := range store.Deliveries() {
 		m.remember(del)
 	}
 	m.store.Store(store)

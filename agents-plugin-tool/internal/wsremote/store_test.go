@@ -175,6 +175,56 @@ func TestBindingsPeersOutboxReopen(t *testing.T) {
 	code(t, s.SendReply("session", b.Handle, "revoked client"), PeerUnavailable)
 }
 
+func TestDeliveriesRestoresPreparedAndDeliveredFromMemory(t *testing.T) {
+	dir := t.TempDir()
+	m := newMailbox()
+	opts := options(m)
+	uncertain := errors.New("target committed before sidecar completion")
+	opts.Enqueue = func(ctx context.Context, d Delivery) (bool, error) {
+		fresh, err := m.enqueue(ctx, d)
+		if err == nil && d.EventID == "prepared" {
+			return fresh, uncertain
+		}
+		return fresh, err
+	}
+	s := openTest(t, dir, opts)
+	bind(t, s, "session", RemoteBound)
+	delivered := admit(t, s, request("session", "dm", "delivered"))
+	prepared, err := s.AdmitInbound(context.Background(), request("session", "dm", "prepared"))
+	if !errors.Is(err, uncertain) {
+		t.Fatalf("prepared admission: %v", err)
+	}
+	if got := s.CompletedDeliveries(); len(got) != 1 || got[0].Key != delivered.DeliveryKey {
+		t.Fatalf("completed includes prepared: %+v", got)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, dir, options(m))
+	// Closing SQLite proves these startup snapshots use restored memory only.
+	if err := s.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Deliveries()
+	if len(got) != 2 || got[0].Key >= got[1].Key {
+		t.Fatalf("unsorted snapshot: %+v", got)
+	}
+	seen := map[string]bool{}
+	for _, d := range got {
+		seen[d.Key] = true
+	}
+	if !seen[prepared.DeliveryKey] || !seen[delivered.DeliveryKey] {
+		t.Fatalf("missing restored admission: %+v", got)
+	}
+	got[0].Envelope.Content = "mutated snapshot"
+	if s.Deliveries()[0].Envelope.Content == got[0].Envelope.Content {
+		t.Fatal("snapshot exposed mutable delivery")
+	}
+	if completed := s.CompletedDeliveries(); len(completed) != 1 || completed[0].Key != delivered.DeliveryKey {
+		t.Fatalf("completed cleanup semantics changed: %+v", completed)
+	}
+}
+
 func TestFanoutDedupeAcrossReopen(t *testing.T) {
 	dir := t.TempDir()
 	m := newMailbox()

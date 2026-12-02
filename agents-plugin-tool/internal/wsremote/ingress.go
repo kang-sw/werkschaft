@@ -259,6 +259,20 @@ func (s *Store) finalize(ctx context.Context, d Delivery) {
 	}
 }
 
+// Deliveries returns every persisted immutable delivery from memory, including
+// prepared admissions whose target queue may already have committed. Seed trusted
+// input attribution from this snapshot before any runner can claim restored mail.
+func (s *Store) Deliveries() []Delivery {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Delivery
+	for _, a := range s.admissions {
+		out = append(out, a.Delivery)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
 // CompletedDeliveries returns a memory snapshot for startup witness cleanup.
 // Entries are retained alongside canonical dedupe, so cleanup can be retried
 // after a crash without trusting the bounded local history window.
