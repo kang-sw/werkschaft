@@ -539,6 +539,179 @@ the owner's call when the implementer reports it, not the implementer's.
 Leave all policy decisions above unchanged; any discovered need to change
 them returns to the owner.
 
+### Result (0878d3c8c) - 2026-12-03
+
+Phase 2 implementation and feasible verification are complete on the required
+logical commits: `1b6bf1570` (independent PTY hub), `fa7ccef33` (dashboard and
+pi-login consumers), `02400b79f` (permanent legacy refusal and historical
+harness), `6ba221f0c` (final generation, regression, and measurement evidence),
+and `0878d3c8c` (review-fix commit). Core and Track 1 behavior stayed
+unchanged. This Result records evidence, not an unconditional Windows or
+release-readiness claim.
+
+#### Implemented boundary
+
+- Holderhub now owns independent Core and PTY managers, `gc-` and `gp-` ID
+  namespaces, id-addressed spawn/input/resize/replay operations, a delivery
+  fence for replay, and PTY exit retention until consumer `Stop`/reap ack.
+  Queued live records cannot advance a replay cursor past the requested range;
+  PTY replay is ordered and bounded, and siblings survive PTY faults.
+- Terminal and pi-login use the host's id-addressed operations. Pi-login keeps
+  its ephemeral staging, timeout, idle, cancellation, sensitive-output, and
+  cleanup semantics. Terminal/Pi PIDs survive hub transport reconnect; startup
+  orphan sweep leaves a live terminal while removing the stale login holder.
+  Replacement, full-quit fencing, targeted stop, exit/reap, and incomplete
+  census behavior are covered without changing Core routing.
+- Production `Manager.Launch`/`LaunchWith` and `StageScript` unconditionally
+  refuse new Python holders. Legacy discovery, attach, replay, stop, exit
+  persistence, and arbitrary-version v1 drain remain permanently available.
+  Historical Python launch/staging is isolated in the test-only
+  `internal/wsholdertest` harness. Empty `Run` parks without timers, scans, or
+  helper/file work; incomplete census prevents pruning until it is safe.
+- Warm PTY actions add no holder-state file wrappers or helper starts. The
+  generation acceptance builds and exercises two distinct compiled,
+  version-stamped production images, with old/current PTY and Core children,
+  PID-preserving reopen, targeted stop, sibling survival, and full quit.
+
+#### T0 compatibility evidence
+
+The following is a source analysis, followed by actual test evidence; it is
+not an inferred protocol-version claim.
+
+| Direction | Source-backed coordinates and result |
+|---|---|
+| Legacy-only reader/writer | `internal/wsholder/holder.go:30,54-60` and `manager_scan.go:33` retain `holders/`, descriptor-based v1 discovery, and `v == 1`; `manager_launch.go:37-49,127-131` refuses only new production launch/staging. It neither enumerates nor rewrites `holders-go/`. |
+| Pre-PTY Go reader | Baseline `5d59d31b4293:internal/wsholdergo/discovery.go:201-219` scans the Core root and skips directories, so `holders-go/pty/` is invisible rather than an unsupported record. |
+| New Go writer/reader | Current `internal/wsholdergo/discovery.go:165-185` selects the kind-owned directory, and `:220-242` skips subdirectories while `:198-200,220-234` preserves unknown/failed records in memory. Core remains in `holders-go/`; PTY is in `holders-go/pty/`. |
+| New runtime reopening old state | The v1 client and descriptor path remain unchanged; source coordinates above show no conversion or rewrite. Actual coexistence/reopen tests retained legacy descriptor bytes, Go records, and unknown future records while reopening both Go kinds and draining legacy holders. |
+| Wire/storage versions | No new wire or persisted storage version was introduced. The legacy v1 admission remains fixed at `holder.go:54-60`; 628 frozen/testdata paths are byte-identical to the retained `fa7ccef33` manifest. |
+
+Actual tests passed for old-reader/new-writer coexistence, unknown schema 999
+retention, old/new reopen, legacy v1 input/replay/stop, and both Go kinds. The
+compatibility rows above are source analysis; the reopen and byte checks are
+actual tests recorded in `/tmp/ws-child-d-phase2-legacy-evidence/` and
+`/tmp/ws-child-d-phase2-final-evidence/`.
+
+#### Feasible platform matrix
+
+All saved outputs and exact command headers were read. Commands ran from
+`agents-plugin-tool/`, with `CI=1` and `WS_MCP_NAMESPACE` unset unless shown.
+
+- macOS arm64: `go test -race -count=1 -timeout 10m -v ./internal/wsholdergo ./internal/wsholder ./internal/wsholdertest ./internal/holderhub` passed with package timings `89.152/23.325/2.014/24.164s`. Dashboard selector `^TestTerminal|^TestTerminals|^TestPiLogin|^TestHolder|^TestDaemonRestartReattachesToARunningHolder$|^TestDaemon.*(Shutdown|Close|Replace)|^TestWorktreeDeleteRefusesARunningTerminal$` passed in 66.751s; CMD selector `^TestProduction(Core|Legacy|Holder)|^TestHolderPTY|^TestHostedExec|^TestHarnessKillSurvivalFixture$` passed in 43.131s. Preserved wsagent/execjob/MCP selectors passed in `12.523/4.342/21.753s`.
+- Linux amd64: the same full runtime/legacy/harness commands passed in
+  `156.896/36.851/2.232s`. Holderhub used the exact approved selector
+  `-skip '^(TestStalledChildOverflowSurvivesScanWithoutClosingConnection|TestStalledChildOverflowDoesNotDisconnectSibling|TestPTYReplayOverflowBeforeFreshDeliveryPreservesRequestedRange)$'`
+  and passed in 24.193s. Scoped dashboard/CMD/wsagent/execjob/MCP selectors
+  passed in `79.281/91.557/7.183/4.557/24.374s`.
+- Native Windows ThinkPad, Go 1.26.2, `CGO_ENABLED=0`: full runtime/legacy/
+  harness/hub commands passed in `19.924/21.787/1.226/6.542s`; dashboard and
+  CMD selectors passed in `11.613/9.265s`, with wsagent/execjob in
+  `2.208/2.934s`. Native ConPTY exercised input, resize, reconnect,
+  replacement, descendant cleanup, Job ownership, handles, and generation
+  acceptance. There is no native Windows race result because no C compiler was
+  available; this is not a blanket Windows skip.
+
+The review-fix inputs were also run and read: macOS full holderhub race
+29.577s; Linux holderhub race 24.420s with the exact three-test exclusion;
+dashboard stop/reap/Pi/reconnect/orphan/durability selectors 7.686s macOS and
+11.621s Linux; focused Windows holderhub 0.661s and dashboard 4.505s;
+`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...` passed; timing compile,
+consumer compile, and AST ratchet passed (2042 parsed test files, 454 exact
+unchanged legacy exceptions). There was no re-review after the one allocated
+lite fix pass.
+
+The completed auxiliary set passed: six darwin/linux/windows amd64/arm64
+builds, frozen Python 73 tests with 2 documented skips, launcher/proxy 153
+tests with 1 documented skip, shard membership verification, and isolated
+clean-environment smoke. The first smoke inherited `WS_MCP_ALLOWED_TOOLS` and
+PI-forwarding variables and retained its -32601 failure; the clean environment
+rerun passed. Browser/Playwright, old timing, and POSIX fixture skips are
+disclosed in `skips.json`; no full frontend suite is claimed.
+
+#### Measurements and operation boundaries
+
+The selected immutable original-complete paired dataset is
+`/tmp/ws-child-d-phase2-final-evidence/selected-comparison`, pinned by its
+17-file SHA manifest. Native child SHA, argv, cwd, and sample count match;
+per-attempt PI staging and the ephemeral `WS_DASHBOARD_TEST_COOKIES` fixture
+secret are the only unavoidable control difference, with values omitted.
+Warm distributions are sequential `n=12`; p95 is nearest-rank for 12 samples.
+
+| Windows warm action | Before median / p95 | After median / p95 |
+|---|---:|---:|
+| terminal request-to-ready | 141.392 / 143.663 ms | 21.288 / 34.114 ms |
+| pi-login request-to-ready | 142.139 / 146.257 ms | 22.644 / 35.946 ms |
+
+The following are separate `n=1` cold/first/reconnect observations, not warm
+statistics: Core ensure `136.054 -> 130.405 ms`, first terminal
+`212.924 -> 43.464 ms`, after-PTY ensure `114.662 ms`, and reconnect
+`13.657 -> 16.111 ms`. Supporting macOS/Linux values remain in the handoff;
+failed attempts and later observations were never pooled into the selected
+comparison.
+
+Warm holder-state wrapper counts were zero for spawn/input/resize/output,
+replay, reconnect, targeted stop/exit, and ack; cold publication/ACL/locks and
+explicit scan/reconnect are separate. Linux supporting `n=1` inotify after
+warmup observed zero holder-scope events for terminal and Pi actions, with
+explicit census/reconnect 22 each and cold Core/PTy 38/35; it excludes stat,
+failed lookups, image loading, SQLite, child I/O, and coalesced events, so it
+is not a syscall or scanner count.
+
+Windows active Defender observation is bounded process attribution, not a V3
+measurement: 198 process starts before versus 75 after, plus one separate
+observer probe; before had 1 controller, 1 Core, 35 children, 32 Python, 32
+historical exact-PID taskkill, and 97 conhost; after had 1 controller, 2 Go
+services, 35 children, 0 Python, 0 taskkill, and 37 conhost. Steady state was
+2 current services with 8 terminals, 1 Pi, and 3 Core children; older
+generations were labeled separately while draining. Global Defender CPU/IO
+samples are not scan counts, caches were uncontrolled, and the actual office
+V3 canary remains owner-deferred.
+
+#### Review findings, failures, and cleanup
+
+The allocated reviewer found 0 Critical, 1 Important, and 1 Minor. Both were
+fixed in `0878d3c8c`: absent/incomplete PTY stop now distinguishes unknown from
+incomplete and safely retires only conclusively absent entries; warmup/replay
+viewers close outside measurement. No public signature, wire, storage, Core
+ack, or replay fence changed. No re-review was requested by the lite boundary.
+
+All failed attempts and diagnoses remain linked in the evidence directories.
+The extra Windows D-before repeat failed its strict one-shot `SIZE[42,110]`
+probe; the exact legacy resize HRESULT/visibility cause is unresolved, the
+after leg is `NOT RUN`, and the stale after log is marked stale. The original
+complete paired green run is selected and not pooled with it. Linux's
+RawMessage alias was fixed and its authorized `n=1` validation passed; runner
+attempt status prevents mixing old outputs with current results. No assertion
+was weakened.
+
+The Windows nested-Job result is exact: own-ancestor Job containment makes
+`restart_safe=false`; the globally-uncontained assertion was skipped only
+after own escape and global-safe checks, while deny-breakaway passed. This is
+not a blanket Windows readiness result. Own Windows root and review root were
+removed; observer PIDs 1208, 21568, and 16788 are gone; macOS processes and
+containers are empty. Cleanup used exact owned roots/PIDs, never taskkill/IM,
+Scheduled Tasks, auth minting, or shared-name kills.
+
+#### Remaining acceptance and disposition
+
+Parent owns these three immediate Linux Core follow-ups before
+`v0.55.0-canary.1` (the first baseline proof is
+`/tmp/ws-child-d-phase2-hub-evidence/linux-baseline-isolated.log`; the new
+diagnostic is `/tmp/ws-child-d-phase2-final-evidence/linux-replay-diagnostic.log`):
+
+```text
+TestStalledChildOverflowSurvivesScanWithoutClosingConnection
+TestStalledChildOverflowDoesNotDisconnectSibling
+TestPTYReplayOverflowBeforeFreshDeliveryPreservesRequestedRange
+```
+
+The parent also owns the actual office V3/native Windows race environment gap
+and the unresolved extra Windows resize baseline. The ticket stays `ready` by
+explicit parent direction; no close, merge, release, or new Sage/review is
+implied. Implementation and feasible verification are complete, while owner
+acceptance and the release gate remain outstanding; Windows AV readiness and
+speedup are deliberately not claimed.
+
 ## Implementation Checkpoint (086c36d42) - 2026-12-02
 
 This is an incomplete Phase 1 checkpoint, not a phase Result. Neither phase is
