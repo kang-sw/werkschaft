@@ -561,3 +561,19 @@ test("ensureVapidKey creates and persists one device key before subscription, in
   const envelope = f.remote.sent.at(-1)!; assert.equal(envelope.type, "push_subscribe");
   if (envelope.type === "push_subscribe") assert.equal(envelope.push.vapid_public_key, first.vapid_public_key);
 });
+
+
+test("bound stopped contacts open read-only archives without changing their binding", async (t) => {
+  const f = await fixture();
+  t.after(() => f.broker.close());
+  await f.local.emit({ v: 1, type: "directory_delta", upsert: [entry("archive", {
+    binding_mode: "remote_bound", status: "stopped", turn_state: "stopped", delivery_mode: "stopped",
+  })], remove: [], ts: new Date(f.clock.now()).toISOString() });
+  const member = { host_id: "local", session_reply_id: "archive" };
+  const archive = await f.broker.openOrCreateDM(member);
+  assert.equal((await f.broker.openOrCreateDM(member)).conv_id, archive.conv_id);
+  assert.equal(f.broker.listConversations().find((room) => room.conv_id === archive.conv_id)?.section, "archived_stopped");
+  assert.equal(f.local.bindings.length, 0);
+  await assert.rejects(f.broker.sendHumanMessage(archive.conv_id, "cannot wake"), /read-only/);
+  await assert.rejects(f.broker.addMembersToConversation(f.room.conv_id, [member]), /unavailable/);
+});

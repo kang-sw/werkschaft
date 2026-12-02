@@ -21,10 +21,12 @@ async function delivery(text, session) {
   return until('plaintext in real session mailbox: ' + text, async () =>
     (await (await fetch(cfg.control)).json()).find(d => d.SessionReplyID === session && d.Envelope.content.includes(text)));
 }
+const allErrors = [];
 function monitor(page) {
-  const errors = [];
+  const errors = allErrors;
+  page.on('response', r => { if (r.status() >= 400) console.error('HTTP', r.status(), new URL(r.url()).pathname); });
   page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error('BROWSER:', m.text()); } });
   return errors;
 }
 async function shot(page, name) {
@@ -65,7 +67,10 @@ async function send(page, text) {
 }
 async function issue(page) {
   await tab(page, 'Serve');
+  const response = page.waitForResponse(r => r.url().endsWith('/api/remote/pair/create') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'QR 발급 / 재발급', exact: true }).click();
+  const issued = await (await response).json();
+  await page.waitForFunction(uri => document.querySelector('.rc-serve-uri')?.value === uri, issued.pair_uri);
   await page.locator('.rc-serve-qr svg').waitFor();
   const uri = await page.locator('.rc-serve-uri').inputValue();
   assert.ok(uri.startsWith('ws-pair://v1'));
@@ -90,6 +95,8 @@ async function pair(page, pairing, label, image = false) {
     await page.waitForFunction(uri => document.querySelector('.rc-modal-card textarea')?.value === uri, pairing.uri);
   } else await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).fill(pairing.uri);
   await dialog.getByRole('button', { name: '페어링 연결', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.rc-modal-card') || !!document.querySelector('.rc-modal-error')?.textContent);
+  if (await dialog.count()) throw new Error('Pairing: ' + await dialog.locator('.rc-modal-error').innerText());
   await dialog.waitFor({ state: 'detached' });
   await tab(page, '주소록');
   await page.locator('.rc-ab-session-row').filter({ hasText: '설계' }).waitFor();
@@ -164,6 +171,14 @@ async function backup(page) {
     assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'false');
     await pc.locator('.rc-ab-toggle').first().click();
     await pc.waitForFunction(() => [...document.querySelectorAll('.rc-ab-line2')].some(e => e.title === 'Project · topic'));
+    await address(pc, '지난 작업');
+    await pc.locator('.rc-composer-input:disabled').waitFor();
+    await tab(pc, '채팅');
+    const archive = pc.locator('.rc-conv-item.rc-stopped').filter({ hasText: '지난 작업' });
+    await archive.waitFor();
+    assert.ok(Number(await archive.evaluate(e => getComputedStyle(e).opacity)) < 1);
+    assert.equal(await pc.locator('.rc-conv-item').last().innerText(), await archive.innerText());
+    await pc.locator('.rc-section-label').getByText('종료됨 (읽기 전용)', { exact: true }).waitFor();
     await address(pc, '설계');
     await send(pc, 'desktop hello');
     const desktopDelivery = await delivery('desktop hello', 'hosted');
@@ -190,10 +205,18 @@ async function backup(page) {
     await pc.getByRole('switch', { name: '설계 원격 노출', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="hosted"]')?.dataset.remoteBinding === 'remote_bound');
     assert.ok(await pc.locator(row('hosted') + ' use[href="#i-hosted"]').count());
+    await pc.locator(row('manual')).hover();
     await pc.locator(row('manual') + ' .rc-rail-more').click(); await toggle.click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="manual"]')?.dataset.remoteBinding === 'unbound');
     await pc.getByRole('switch', { name: '검토 원격 노출', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="manual"]')?.dataset.remoteBinding === 'remote_bound');
+    for (const [theme, color, fill] of [['dark', 'rgb(86, 211, 100)', '#56d364'], ['light', 'rgb(46, 160, 67)', '#2ea043']]) {
+      await pc.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      assert.equal(await pc.locator(row('hosted') + ' .hosted').evaluate(e => getComputedStyle(e).getPropertyValue('--hosted-fill').trim()), fill);
+      assert.equal(await pc.locator(row('manual') + ' .hiw').evaluate(e => getComputedStyle(e, '::after').backgroundColor), color);
+      assert.equal(await pc.locator(row('manual') + ' .hiw').evaluate(e => getComputedStyle(e, '::after').width), '7px');
+    }
+    await pc.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     // Explicit unbind hides the existing DM immediately.
     await api(pc, 'PUT', 'sessions/hosted/binding', { binding_mode: 'unbound' });
     await tab(pc, '채팅');
@@ -205,11 +228,12 @@ async function backup(page) {
     await pc.waitForFunction(() => document.querySelectorAll('.rc-member-pill').length >= 2);
     assert.equal((await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'free').binding_mode, 'local_only');
     assert.equal(await pc.locator(row('free')).getAttribute('data-remote-binding'), 'local_only');
+    assert.equal(await pc.locator(row('free') + ' .hiw').evaluate(e => getComputedStyle(e, '::after').content), 'none');
     await drag(pc, '#r-rail .wthd', 'branch', '.rc-new-room-dropzone');
     await pc.waitForFunction(() => document.querySelectorAll('.rc-member-pill').length >= 3);
     await drag(pc, '#r-rail .wsbar', 'workspace', '.rc-conv-item');
     assert.equal((await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'free').binding_mode, 'local_only');
-    console.log('PASS desktop: context/more/Serve binding synchronization, immediate unbind, three-level DnD preserves local_only');
+    console.log('PASS desktop: read-only stopped archive, context/more/Serve binding synchronization, immediate unbind, three-level DnD preserves local_only');
 
     await tab(pc, 'Serve');
     assert.equal(await pc.locator('.rc-serve-advanced').evaluate(e => e.open), false);
@@ -232,7 +256,7 @@ async function backup(page) {
     const firstPair = await issue(pc);
     console.log('PASS Serve: real OAuth runner progress/cancel/error, real health 200, saved credentials, connected relay, Go SVG/URI/countdown');
 
-    const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', colorScheme: 'dark' });
+    const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', colorScheme: 'dark', permissions: ['notifications'] });
     let phone = await mobileContext.newPage(), mobileErrors = monitor(phone);
     // Explicitly remove native detection: uploaded Go QR must use the bundled JS decoder.
     await mobileContext.addInitScript(() => { Object.defineProperty(window, 'BarcodeDetector', { value: undefined }); });
@@ -247,6 +271,43 @@ async function backup(page) {
       return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v1')).keys()).length >= 7;
     });
     assert.equal(await phone.locator('[data-rc-tab="serve"]').count(), 0);
+    await mobileContext.grantPermissions(['notifications']);
+    await phone.evaluate(() => { window.notificationMessages = []; navigator.serviceWorker.addEventListener('message', e => window.notificationMessages.push(e.data)); });
+    const worker = mobileContext.serviceWorkers().find(w => w.url().endsWith('/sw.js'));
+    assert.ok(worker, 'real registered worker');
+    const notice = await worker.evaluate(async () => {
+      const jobs = [];
+      const event = new PushEvent('push', { data: JSON.stringify({ text: 'secret plaintext must stay private', slot_token: 'secret-slot' }) });
+      Object.defineProperty(event, 'waitUntil', { value: job => jobs.push(job) });
+      self.dispatchEvent(event); await Promise.all(jobs);
+      const notifications = await self.registration.getNotifications();
+      const notification = notifications[0];
+      const result = { title: notification.title, body: notification.body, url: notification.data.url };
+      const click = new NotificationEvent('notificationclick', { notification });
+      Object.defineProperty(click, 'waitUntil', { value: job => jobs.push(job) });
+      self.dispatchEvent(click); await Promise.all(jobs);
+      return result;
+    });
+    assert.equal(notice.title, 'Werkschaft Remote');
+    assert.equal(notice.body, 'New remote activity. Open Werkschaft to view it.');
+    assert.equal(notice.url, './?focus=latest');
+    await phone.waitForFunction(() => window.notificationMessages.some(m => m.type === 'remote_focus_latest'));
+    // Exercise the no-client URL branch without opening an OS window from a
+    // synthetic notification event (Chromium requires a trusted OS activation).
+    const fallback = await worker.evaluate(async () => {
+      const match = self.clients.matchAll, open = self.clients.openWindow;
+      let url;
+      self.clients.matchAll = async () => [];
+      self.clients.openWindow = async target => { url = target; };
+      try {
+        const jobs = [];
+        const notification = { close() {} };
+        const event = new Event('notificationclick');
+        Object.defineProperties(event, { notification: { value: notification }, waitUntil: { value: job => jobs.push(job) } });
+        self.dispatchEvent(event); await Promise.all(jobs); return url;
+      } finally { self.clients.matchAll = match; self.clients.openWindow = open; }
+    });
+    assert.equal(fallback, cfg.mobile + '/?focus=latest');
     await pair(phone, firstPair, '휴대폰 QR', true);
     assert.equal(await phone.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'true');
     await address(phone, '설계');
@@ -281,7 +342,7 @@ async function backup(page) {
       await phone.close();
       const reply = '오프라인 응답 ' + choice;
       await control({ EventID: group.EventID, Action: 'reply', Text: reply });
-      phone = await mobileContext.newPage(); mobileErrors.push(...[]); const currentErrors = monitor(phone);
+      phone = await mobileContext.newPage(); const currentErrors = monitor(phone);
       await phone.goto(cfg.mobile + '/');
       await phone.locator('.rc-conv-item').filter({ hasText: '함께 검토' }).click();
       await phone.locator('.rc-flush-bar').waitFor();
@@ -310,40 +371,45 @@ async function backup(page) {
     // Pair a second independent browser device using URI paste, then revoke it.
     const secondPair = await issue(pc);
     const spareContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR' });
-    const spare = await spareContext.newPage(); await spare.goto(cfg.mobile + '/'); await spare.locator('.rc-root').waitFor();
+    const spare = await spareContext.newPage(); monitor(spare); await spare.goto(cfg.mobile + '/'); await spare.locator('.rc-root').waitFor();
     await pair(spare, secondPair, 'URI 기기');
     await tab(pc, '채팅'); await tab(pc, 'Serve');
     await pc.locator('.rc-serve-device').filter({ hasText: 'URI 기기' }).waitFor();
+    await pc.setViewportSize({ width: 1440, height: 900 });
+    await pc.locator('.rc-mid-scroll').evaluate(e => { e.scrollTop = 0; });
     await shot(pc, 'real-desktop-serve-dark');
+    await pc.setViewportSize({ width: 1680, height: 900 });
+    await spareContext.close();
     const revoke = pc.locator('.rc-serve-device').filter({ hasText: 'URI 기기' }).locator('.rc-hold-btn');
     await revoke.scrollIntoViewIfNeeded();
     // Pointer leave, Escape, blur and early release must cancel before confirmation.
     await revoke.dispatchEvent('pointerdown', { button: 0 }); await revoke.dispatchEvent('pointerleave');
     await revoke.focus(); await pc.keyboard.down('Space'); await pc.keyboard.press('Escape'); await pc.keyboard.up('Space');
     assert.equal(await revoke.evaluate(e => e.classList.contains('rc-holding')), false);
+    await pc.bringToFront(); await tab(pc, 'Serve');
     await revoke.focus(); await pc.keyboard.down('Enter');
+    assert.equal(await revoke.evaluate(e => e.classList.contains('rc-holding')), true);
     await pc.locator('.rc-serve-device').filter({ hasText: 'URI 기기' }).waitFor({ state: 'detached' });
     await pc.keyboard.up('Enter');
     await spareContext.close();
     const thirdPair = await issue(pc);
     const pointerContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR' });
-    const pointerPhone = await pointerContext.newPage(); await pointerPhone.goto(cfg.mobile + '/'); await pointerPhone.locator('.rc-root').waitFor();
+    const pointerPhone = await pointerContext.newPage(); monitor(pointerPhone); await pointerPhone.goto(cfg.mobile + '/'); await pointerPhone.locator('.rc-root').waitFor();
     await pair(pointerPhone, thirdPair, '포인터 기기');
+    await pointerContext.close();
+    await pc.bringToFront();
     await tab(pc, '채팅'); await tab(pc, 'Serve');
     const pointerRevoke = pc.locator('.rc-serve-device').filter({ hasText: '포인터 기기' }).locator('.rc-hold-btn');
     await pointerRevoke.scrollIntoViewIfNeeded();
     const box = await pointerRevoke.boundingBox(); await pc.mouse.move(box.x + 10, box.y + 10); await pc.mouse.down();
     await pointerRevoke.waitFor({ state: 'detached' }); await pc.mouse.up(); await pointerContext.close();
-    // Reduced-motion fallback uses the production accessible confirm path.
-    await pc.emulateMedia({ reducedMotion: 'reduce' }); pc.once('dialog', d => d.accept());
-    const phoneRevoke = pc.locator('.rc-serve-device').filter({ hasText: '휴대폰 QR' }).locator('.rc-hold-btn');
-    await phoneRevoke.focus(); await pc.keyboard.press('Space');
-    await phoneRevoke.waitFor({ state: 'detached' });
-    await pc.emulateMedia({ reducedMotion: 'no-preference' });
-    console.log('PASS Serve: URI fallback pairing, pointer and Enter hold revocation, Space/Escape cancellation, reduced-motion confirmation');
-
     // Compare real desktop and standalone phone in both palettes with the same data.
     await tab(pc, '채팅');
+    await pc.locator('.rc-conv-item').filter({ hasText: '새 단톡방' }).first().click();
+    await send(pc, '설계와 검토 내용을 함께 확인합니다.');
+    const captureDelivery = await delivery('설계와 검토 내용을 함께 확인합니다.', 'hosted');
+    await control({ EventID: captureDelivery.EventID, Action: 'reply', Text: '검토 내용을 정리했습니다. 다음 작업을 진행할 수 있습니다.' });
+    await pc.getByText('검토 내용을 정리했습니다. 다음 작업을 진행할 수 있습니다.', { exact: true }).waitFor();
     await pc.setViewportSize({ width: 1440, height: 900 });
     for (const theme of ['dark', 'light']) {
       await pc.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
@@ -353,11 +419,30 @@ async function backup(page) {
       await healthy(phone); await shot(phone, 'real-mobile-' + theme);
     }
     await pc.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await pc.setViewportSize({ width: 1680, height: 900 });
+    await pair(pc, { uri: cfg.peer_pair }, '데스크톱 주소록');
+    await pc.setViewportSize({ width: 1440, height: 900 });
     await tab(pc, '주소록');
+    const remoteHost = pc.locator('.rc-ab-host').filter({ hasText: '원격 PC' });
+    assert.equal(await remoteHost.locator('.rc-ab-toggle').getAttribute('aria-expanded'), 'true');
+    assert.equal(await remoteHost.locator('.rc-ab-line2').first().getAttribute('title'), 'Project · topic');
+    assert.ok(!(await remoteHost.innerText()).includes('원격 노출 ON'));
     const local = pc.locator('.rc-ab-toggle').filter({ hasText: '이 PC' });
     if (await local.getAttribute('aria-expanded') === 'true') await local.click();
     await shot(pc, 'real-desktop-addressbook-dark');
     assert.deepEqual(desktopErrors, []); assert.deepEqual(mobileErrors, []);
+    await mobileContext.close();
+    await pc.setViewportSize({ width: 1680, height: 900 });
+    await pc.bringToFront(); await tab(pc, 'Serve');
+    // Reduced-motion fallback uses the production accessible confirm path.
+    await pc.emulateMedia({ reducedMotion: 'reduce' }); pc.once('dialog', d => d.accept());
+    const phoneRevoke = pc.locator('.rc-serve-device').filter({ hasText: '휴대폰 QR' }).locator('.rc-hold-btn');
+    await phoneRevoke.focus(); await pc.keyboard.press('Space');
+    await phoneRevoke.waitFor({ state: 'detached' });
+    await pc.emulateMedia({ reducedMotion: 'no-preference' });
+    console.log('PASS Serve: URI fallback pairing, pointer and Enter hold revocation, Space/Escape cancellation, reduced-motion confirmation');
+
+    assert.deepEqual(allErrors, []);
 
     if (cfg.mockup) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -367,10 +452,10 @@ async function backup(page) {
         await shot(mock, 'mockup-desktop-' + theme);
       }
       await mock.locator('[data-viewport="mobile"]').click();
-      await mock.setViewportSize({ width: 390, height: 844 });
+      await mock.setViewportSize({ width: 390, height: 1000 });
       for (const theme of ['dark', 'light']) {
         await mock.locator('[data-theme-val="' + theme + '"]').click();
-        await shot(mock, 'mockup-mobile-' + theme);
+        await mock.locator('#mobile-phone-bezel').screenshot({ path: path.join(visual, 'mockup-mobile-' + theme + '.png') });
       }
       await context.close();
     }

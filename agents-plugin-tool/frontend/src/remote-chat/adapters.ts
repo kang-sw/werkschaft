@@ -131,7 +131,7 @@ function relayBase(raw: string, websocket: boolean): URL {
 }
 function relayEndpoint(raw: string, path: string, websocket = false): URL {
   const url = relayBase(raw, websocket);
-  url.pathname += path;
+  url.pathname = url.pathname.replace(/\/+$/, "") + path;
   return url;
 }
 

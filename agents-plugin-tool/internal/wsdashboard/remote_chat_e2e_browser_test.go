@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -51,8 +52,30 @@ func preserveRemoteBrowserCache(t *testing.T) {
 			t.Fatal(err)
 		}
 		// rail fixtures isolate HOME, but Chromium belongs to the invoking user.
-		t.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(home, "Library", "Caches", "ms-playwright"))
+		cache := filepath.Join(home, ".cache", "ms-playwright")
+		switch runtime.GOOS {
+		case "darwin":
+			cache = filepath.Join(home, "Library", "Caches", "ms-playwright")
+		case "windows":
+			cache = filepath.Join(os.Getenv("LOCALAPPDATA"), "ms-playwright")
+		default:
+			if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
+				cache = filepath.Join(xdg, "ms-playwright")
+			}
+		}
+		t.Setenv("PLAYWRIGHT_BROWSERS_PATH", cache)
 	}
+}
+
+type remoteE2EAgents struct{}
+
+func (remoteE2EAgents) Start(func(string, string)) {}
+func (remoteE2EAgents) InboxChanged(string)        {}
+func (remoteE2EAgents) Close()                     {}
+func (remoteE2EAgents) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"id": strings.TrimPrefix(r.URL.Path, "/agents/"), "backend": "codex", "status": "running", "can_control": false, "process": false})
+	})
 }
 
 func TestRemoteChatE2EBrowser(t *testing.T) {
@@ -99,6 +122,11 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 		o.noGitBadge = true
+		o.Agents = remoteE2EAgents{}
+		o.Tracker = &fakeTracker{stores: []TrackerStore{}}
+		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, 200, map[string]any{"harnesses": []any{}, "tiers": []any{}})
+		})
 		o.Worktrees = sessionRowWorktrees{{Path: project, Branch: "topic"}}
 	})
 	waitFor(t, "real indexed sessions", func() bool { return len(d.Index().Sessions()) == len(ids) && d.Index().Loaded() })
@@ -165,6 +193,46 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 	}
 	d.SetRemoteBridge(bridge)
 	t.Cleanup(func() { d.SetRemoteBridge(nil); _ = bridge.Close() })
+	// A second independent host lets the desktop exercise a real remote-PC
+	// directory alongside its local host, without replacing its own identity.
+	peerDir := t.TempDir()
+	peerMail, err := wsremote.Open(peerDir, wsremote.Options{Classify: classify})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peerMail.Close() })
+	for _, id := range []string{"hosted", "manual", "archive"} {
+		if err = peerMail.SetBinding(id, wsremote.RemoteBound); err != nil {
+			t.Fatal(err)
+		}
+	}
+	peerStore, err := wsremote.OpenBridgeStore(filepath.Join(peerDir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peerStore.Close() })
+	peerConfig := peerStore.ServeConfig()
+	peerConfig.TransportKind = wsremote.TransportDirectRelayWS
+	peerConfig.RelayURL = relayHTTP.URL
+	peerConfig.HostToken = "acceptance-host-token"
+	if err = peerStore.SetHostName("원격 PC"); err != nil {
+		t.Fatal(err)
+	}
+	if err = peerStore.SetServeConfig(peerConfig); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := wsremote.NewBridge(wsremote.BridgeOptions{Store: peerStore, Mailbox: peerMail, Directory: d.RemoteSessionDirectory(classify)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = peer.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	peerPair, err := peer.CreatePairing(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Control only the session side of the real mailbox seam. No browser API or
 	// relay route is intercepted; replies and receipts enter through real hooks.
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +310,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		t.Cleanup(mock.Close)
 		mockURL = mock.URL
 	}
-	config, _ := json.Marshal(map[string]string{"base": endpointURL(d.Endpoint(), ""), "relay": relayHTTP.URL, "control": control.URL, "mobile": static.URL, "mockup": mockURL})
+	config, _ := json.Marshal(map[string]string{"base": endpointURL(d.Endpoint(), ""), "relay": relayHTTP.URL, "control": control.URL, "mobile": static.URL, "mockup": mockURL, "peer_pair": peerPair.PairURI})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/remote-chat-e2e.browser.cjs", string(config))

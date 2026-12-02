@@ -245,7 +245,11 @@ export class RemoteChatBroker {
 
   openOrCreateDM(member: MemberRef): Promise<ConversationRecord> {
     return this.enqueue(async () => {
-      await this.prepareMembers([member]);
+      const contact = this.contact(member);
+      // Bound stopped sessions remain browsable without attempting to wake or bind them.
+      const archived = contact && contact.binding_mode !== "unbound" &&
+        (contact.status === "stopped" || contact.turn_state === "stopped" || contact.delivery_mode === "stopped");
+      if (!archived) await this.prepareMembers([member]);
       const existing = [...this.conversations.values()].find((room) =>
         room.conv_kind === "dm" && room.members.length === 1 && room.members.some((m) => sameMember(m, member)));
       return existing ? structuredClone(existing) : this.createRoom([member], "");

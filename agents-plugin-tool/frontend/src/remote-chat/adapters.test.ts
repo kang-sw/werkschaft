@@ -602,3 +602,13 @@ test("pairing refusal and relay errors never reflect secret diagnostics", { time
     fetch: async () => Response.json({ error: "expired" }, { status: 410 }),
   }), (error: unknown) => error instanceof RemoteRequestError && error.code === "expired");
 });
+
+test("pairing root relay URLs use one slash for the real CORS route", async () => {
+  for (const relay of ["http://127.0.0.1:12345", "http://127.0.0.1:12345/", "https://relay.example/"]) {
+    const uri = pairingURI().replace(encodeURIComponent("wss://relay.example/prefix"), encodeURIComponent(relay));
+    await assert.rejects(redeemPairingURI(uri, { deviceLabel: "Phone", fetch: async (url) => {
+      assert.equal(new URL(String(url)).pathname, "/v1/hosts/host-1/pair/redeem");
+      throw new Error("CORS route reached");
+    } }), /CORS route reached/);
+  }
+});
