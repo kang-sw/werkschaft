@@ -553,18 +553,23 @@
     if (window.mermaid) { window.wbMermaid(); return; }
     if (mermaidLoading) return;
     mermaidLoading = true;
-    var current = sessionCurrent(), s = doc.createElement("script");
+    var s = doc.createElement("script");
     s.src = window.wbMermaidFile;
     s.onload = function () {
       mermaidLoading = false;
-      if (current()) window.wbMermaid();
+      window.wbMermaid();
     };
     s.onerror = function () { mermaidLoading = false; s.remove(); };
     doc.head.appendChild(s);
   }
   // The renderer consults this for both its scan and async completions.
   window.wbMermaidAllowed = function (pre) {
-    if (!mermaidAdmitted.has(pre)) { mermaid(pre); return false; }
+    if (pre.hasAttribute("data-processed")) {
+      mermaidAdmitted.add(pre);
+    } else if (!mermaidAdmitted.has(pre)) {
+      mermaid(pre);
+      return false;
+    }
     if (afterPaintPaused()) {
       if (!mermaidPending.has(pre)) {
         mermaidPending.add(pre);
@@ -578,18 +583,32 @@
     var list = roots == null ? [doc] : Array.isArray(roots) ? roots : [roots];
     if (!window.wbMermaidFile) return;
     list.forEach(function (r) {
-      var nodes = r.matches && r.matches("pre.mermaid") ? [r] : q("pre.mermaid:not([data-processed])", r);
+      var nodes = r.matches && r.matches("pre.mermaid") ? (r.hasAttribute("data-processed") ? [] : [r]) : q("pre.mermaid:not([data-processed])", r);
       nodes.forEach(function (pre) {
-        if (mermaidPending.has(pre)) return;
+        if (pre.hasAttribute("data-processed") || mermaidPending.has(pre)) return;
         mermaidPending.add(pre);
         var current = sessionCurrent();
         sessionAfterPaint(function () {
-          if (!pre.isConnected) return;
+          if (!pre.isConnected || pre.hasAttribute("data-processed")) return;
           var watch = window.wbHistory && window.wbHistory.watch;
           if (!watch || !window.IntersectionObserver) { mermaidDraw(pre); return; }
-          var handle = watch(pre, { margin: "800px", onChange: function (report) {
-            if (!current() || !report.visible) return;
-            if (handle) handle.unwatch();
+          var handle, unwatched = false, disposeWatch = null;
+          function unwatch() {
+            if (!handle) return;
+            var h = handle;
+            handle = null;
+            h.unwatch();
+          }
+          handle = watch(pre, { margin: "800px", onChange: function (report) {
+            if (unwatched || !current() || !report.visible) return;
+            unwatched = true;
+            if (disposeWatch) {
+              if (typeof sessionUnscope === "function") sessionUnscope(disposeWatch);
+              disposeWatch();
+            } else {
+              unwatch();
+            }
+            if (pre.hasAttribute("data-processed")) return;
             if (!pre.hasAttribute("data-wb-src")) pre.setAttribute("data-wb-src", pre.textContent);
             if (!pre.hasAttribute("data-loading")) {
               pre.setAttribute("data-loading", "");
@@ -600,13 +619,14 @@
             }
             sessionAfterPaint(function () { mermaidDraw(pre); });
           } });
-          sessionScoped(function () { handle.unwatch(); });
+          if (unwatched) unwatch();
+          else if (handle) disposeWatch = sessionScoped(unwatch);
         });
       });
     });
   }
   onSessionReset(function () {
-    mermaidPending = new WeakSet(); mermaidAdmitted = new WeakSet(); mermaidLoading = false;
+    mermaidPending = new WeakSet(); mermaidAdmitted = new WeakSet();
   });
 
   // math renders every unrendered .ws-math placeholder into native MathML via

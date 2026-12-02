@@ -16,6 +16,13 @@
   // Mermaid initialize is global: static fences and interactive views share
   // one evaluation-time queue, including hidden frames and theme redraws.
   var state = window.__wbMermaid || (window.__wbMermaid = {});
+  var activeJobs = state.activeJobs || (state.activeJobs = new WeakMap());
+  function clearLoading(pre, token) {
+    if (token && activeJobs.get(pre) !== token) return;
+    if (token) activeJobs.delete(pre);
+    pre.removeAttribute("data-loading");
+    if (pre.style) pre.style.minHeight = "";
+  }
   if (!state.lock) state.lock = Promise.resolve();
   if (!state.enqueue) state.enqueue = function (fn) {
     var next = state.lock.then(fn, fn);
@@ -423,13 +430,20 @@
     // colour to the value the page computes for it before initializing.
     var resolved = nativePalette(tone), p = resolved.colors, font = resolved.font;
     var cardRGB = parseColor(p.card), pageRGB = parseColor(p.bg);
-    var jobs = todo.map(function (pre) { return { pre: pre, src: pre.getAttribute("data-wb-src"), surface: surfaceOf(pre, cardRGB, pageRGB) }; });
+    var jobs = todo.map(function (pre) {
+      var token = {};
+      activeJobs.set(pre, token);
+      return { pre: pre, src: pre.getAttribute("data-wb-src"), surface: surfaceOf(pre, cardRGB, pageRGB), token: token };
+    });
     var cfg = {};
     var chain = Promise.resolve();
     jobs.forEach(function (job) {
       chain = chain.then(function () {
         if (!job.pre.isConnected || job.pre.hasAttribute("data-processed") ||
-            (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) return;
+            (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) {
+          clearLoading(job.pre, job.token);
+          return;
+        }
         if (!cfg[job.surface]) cfg[job.surface] = configure(dark, job.surface, p, font);
         mm.initialize(cfg[job.surface]);
         var id = "wbm" + (window.__wbMermaidSeq = (window.__wbMermaidSeq || 0) + 1);
@@ -448,8 +462,8 @@
           // mermaid leaves its scratch element behind when a draw fails
           var stray = doc.getElementById("d" + id);
           if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+          clearLoading(job.pre, job.token);
           if (!written) return;
-          job.pre.removeAttribute("data-loading");
           job.pre.setAttribute("data-processed", "true");
         });
       });

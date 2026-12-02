@@ -80,7 +80,7 @@ function harness(opts = {}) {
   const ctx = vm.createContext(Object.assign(win, { navigator: {}, Promise, setTimeout, setImmediate }));
   vm.runInContext('var getComputedStyle = window.getComputedStyle;', ctx);
   return {
-    root, body, doc, pres, inits, renders, mqListeners,
+    root, body, doc, win, pres, inits, renders, mqListeners,
     setOS(v) { os = v; },
     pre(src, bg) {
       const host = new El('div'); host.bg = bg || 'rgba(0, 0, 0, 0)'; body.appendChild(host);
@@ -227,4 +227,105 @@ test('svg-view lightbox keeps edge-label pill styling', () => {
   const m = /var htm = \[([^\]]*)\]/.exec(svgSrc);
   const names = m[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
   for (const n of ['background-color', 'padding', 'border-radius']) assert.ok(names.includes(n), n);
+});
+
+test('spinner data-loading and minHeight are cleared once render completes', async () => {
+  const h = harness();
+  const p = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '120px';
+  h.run(); await h.settle();
+  assert.equal(p.hasAttribute('data-loading'), false);
+  assert.equal(p.style.minHeight, '');
+  assert.equal(p.getAttribute('data-processed'), 'true');
+});
+
+test('aborted/invalidated render job clears data-loading and minHeight without marking processed', async () => {
+  const h = harness();
+  const p1 = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p1.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p1.setAttribute('data-loading', '');
+  p1.style.minHeight = '120px';
+  const p2 = h.pre('graph TD; BAD', 'rgb(30, 32, 36)');
+  p2.setAttribute('data-wb-src', 'graph TD; BAD');
+  p2.setAttribute('data-loading', '');
+  p2.style.minHeight = '90px';
+
+  let allowed = true;
+  h.win.wbMermaidAllowed = () => allowed;
+  const origRender = h.win.mermaid.render;
+  h.win.mermaid.render = async (id, src) => {
+    const res = await origRender(id, src);
+    // Invalidate mid-flight after render resolves (and before error path for p2).
+    if (src.includes('A-->B')) p1.isConnected = false;
+    return res;
+  };
+  const origRender2 = h.win.mermaid.render;
+  h.win.mermaid.render = async (id, src) => {
+    if (src.includes('BAD')) {
+      allowed = false;
+      throw new Error('Parse error on line 2:\n...BAD');
+    }
+    return origRender2(id, src);
+  };
+
+  h.run(); await h.settle();
+  assert.equal(p1.hasAttribute('data-loading'), false);
+  assert.equal(p1.style.minHeight, '');
+  assert.equal(p1.hasAttribute('data-processed'), false);
+
+  assert.equal(p2.hasAttribute('data-loading'), false);
+  assert.equal(p2.style.minHeight, '');
+  assert.equal(p2.hasAttribute('data-processed'), false);
+});
+
+test('older invalidated job does not clear data-loading/minHeight owned by a newer active job', async () => {
+  const h = harness();
+  const p = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '120px';
+
+  let releaseFirst, releaseSecond;
+  const firstInFlight = new Promise(r => { releaseFirst = r; });
+  const secondInFlight = new Promise(r => { releaseSecond = r; });
+  let call = 0;
+  h.win.mermaid.render = async () => {
+    call++;
+    if (call === 1) {
+      await firstInFlight;
+      return { svg: '<svg>first</svg>' };
+    }
+    await secondInFlight;
+    return { svg: '<svg>second</svg>' };
+  };
+
+  // Start pass 1; it pauses inside mm.render while holding token 1.
+  h.run();
+  await new Promise(r => setImmediate(r));
+  assert.equal(call, 1);
+  // Clear lock and start a replacement pass 2 on the same <pre> (simulating a newer active job).
+  h.win.__wbMermaid.lock = Promise.resolve();
+  h.win.__wbMermaid.running = null;
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '140px';
+  let allowed = true;
+  h.win.wbMermaidAllowed = () => allowed;
+  h.run();
+  await new Promise(r => setImmediate(r));
+  assert.equal(call, 2);
+  // Now let the first job finish while invalidated; it must not clear the newer job's state.
+  allowed = false;
+  releaseFirst();
+  await new Promise(r => setImmediate(r));
+  assert.equal(p.hasAttribute('data-loading'), true);
+  assert.equal(p.style.minHeight, '140px');
+  // Let the second job finish normally.
+  allowed = true;
+  releaseSecond();
+  await h.settle();
+  assert.equal(p.hasAttribute('data-loading'), false);
+  assert.equal(p.style.minHeight, '');
+  assert.equal(p.getAttribute('data-processed'), 'true');
 });
