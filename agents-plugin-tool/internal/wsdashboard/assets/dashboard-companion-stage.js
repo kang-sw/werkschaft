@@ -519,6 +519,7 @@
       bindScrollMotion(rail?.querySelector("#rlist") || null);
       signals.replayPhoneToRig();
       S.runner = C.scenarioRunner(pack.manifest.scenarios);
+      C.stateMachine?.attach(S, pack);
       S.timing = C.timing(pack.manifest);
       if (S.now - S.switchedAt < 900) S.runner.fire("route.switch", S.switchedAt, S.guards);
       S.viewBeat = null;

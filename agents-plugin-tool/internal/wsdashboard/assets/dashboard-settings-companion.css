@@ -715,6 +715,14 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+.cs-pack-script {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 11.5px;
+}
 .cs-pack-actions {
   display: flex;
   align-items: center;

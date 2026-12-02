@@ -240,6 +240,7 @@
               : await decodeVrm(info, signal);
             // The catalog carries the validated persona; the raw manifest is not trusted for it.
             candidate.persona = personaOf(info.persona);
+            candidate.stateMachine = info.stateMachine && typeof info.stateMachine === "object" ? { ...info.stateMachine } : null;
             if (gen !== loadGen) return;
             if (candidate === current && initialized) return;
             current = candidate;
