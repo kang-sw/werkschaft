@@ -39,11 +39,14 @@
   // The reading card's offset from the board's scroll edge, kept beside the
   // card key ("<key>\n<offset>", read by the shell's srcAnchor too) for one
   // reload: anchorSettle lands the restored card at the same reading line
-  // (boardOffsetTake). The key also goes to ANCHOR_STORE, the restore source.
+  // (boardOffsetTake). The reading key, not the selection, also goes to
+  // ANCHOR_STORE, the restore source, so the restored card and the offset
+  // match; it is written through BoardViewport, whose stored-key cache stays
+  // current, so a later select of the previous card writes it again.
   function boardOffsetSave() {
     var m = shellMemo("ws.board-offset", 32, 0), snap = BoardViewport.snapshot();
     if (!m || !snap || !snap.key) return;
-    try { window.sessionStorage.setItem(ANCHOR_STORE, snap.key); } catch (e) { /* storage unavailable */ }
+    BoardViewport.storeKey(snap.key);
     m.set(location.pathname, snap.key + "\n" + Math.round(snap.cardOffset * 100) / 100);
   }
   function boardOffsetTake(key) {

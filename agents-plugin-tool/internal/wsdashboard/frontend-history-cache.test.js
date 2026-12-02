@@ -159,14 +159,15 @@ test('shell memo is a bounded LRU by entries and size, with realm-owned tables',
 test('board heights and reading offset survive a frame reload through the top shell', () => {
   const top = topShell();
   const node = { id: 'card' };
-  const bcol = { scrollTop: 50380 };
+  const bcol = { scrollTop: 50380 }, storedKeys = [];
   const first = frame(top, '/s/abc', {
     $: id => (id === 'bcol' ? bcol : null),
-    BoardViewport: { snapshot: () => ({ key: 't:A', cardOffset: 120, scrollTop: 50380 }) },
+    BoardViewport: { snapshot: () => ({ key: 't:A', cardOffset: 120, scrollTop: 50380 }), storeKey: k => storedKeys.push(k) },
   });
   const heights = first.boardHeightCache();
   heights.set('t:A', 480);
   first.boardOffsetSave();
+  assert.deepEqual(storedKeys, ['t:A'], 'the reading key is stored through the controller cache');
   // The evicted frame's realm is gone; a new one reads the same shell memory.
   const second = frame(top, '/s/abc');
   assert.equal(second.boardHeightCache().get('t:A'), 480, 'heights restored');

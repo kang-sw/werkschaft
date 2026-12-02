@@ -90,19 +90,19 @@
       BoardViewportDOM.setFreeOutput(col, board, false, 0, more, null);
       nodes.forEach(function (n) { BoardViewportDOM.release(n); });
     },
-    // Cards are positioned in place, so reset releases every card the controller
-    // placed plus any stray off-window/inert marks outside the toolbar.
+    // Reset releases every card the controller placed, then drops the board
+    // region's stale session content (Decision 14): out of free mode it would
+    // reflow in flow mode through the fetch gap. The cards toolbar persists
+    // across sessions and stays attached. Native scroll returns to 0 in the
+    // same task (Decision 3).
     reset: function (col, board, toolbar, cards) {
       (cards || []).forEach(function (n) { BoardViewportDOM.release(n); });
       if (board) {
-        board.querySelectorAll("[data-wb-offwindow], [inert]").forEach(function (n) {
-          if (!toolbar || (n !== toolbar && !toolbar.contains(n))) BoardViewportDOM.release(n);
-        });
-        var more = board.querySelector("button.closed-more");
-        if (more) BoardViewportDOM.release(more);
+        for (var n = board.firstChild, next; n; n = next) { next = n.nextSibling; if (n !== toolbar) board.removeChild(n); }
         vpSetStyle(board, "minHeight", "");
       }
       vpDelAttr(col, "data-board-free");
+      if (col) BoardViewportDOM.scroll(col, 0, "instant", true);
     }
   };
   function freeLandTarget(n, t, smooth, off) {

@@ -176,7 +176,10 @@ const probe = () => {
         pincol: root.hasAttribute('data-pincol'), eff: root.style.getPropertyValue('--bgal-eff-w'),
         hidden: g.hidden, display: getComputedStyle(g).display,
         identity: g === window.__cardInfrastructure[1], held: g.hasAttribute('data-session-hold'), inert: g.inert,
-        concealed: [...g.children].every(n => getComputedStyle(n).visibility === 'hidden' && getComputedStyle(n).pointerEvents === 'none') };
+        concealed: [...g.children].every(n => getComputedStyle(n).visibility === 'hidden' && getComputedStyle(n).pointerEvents === 'none'),
+        // Decisions 3/14: only the persistent cards toolbar outlives reset in the board region.
+        stale: [...document.querySelector('[data-region="board"]').childNodes].filter(n => n !== window.WsCards.toolbar()).length,
+        top: document.getElementById('bcol').scrollTop, free: document.getElementById('bcol').hasAttribute('data-board-free') };
     });
     async function swap(id, ok = true, transition = null, layoutOnly = false) {
       if (ok) {
@@ -197,6 +200,7 @@ const probe = () => {
         await wait(75);
         const gap = await slot();
         assert.ok(gap.identity && gap.held && gap.inert && gap.concealed, 'retained shell is concealed and inert during fetch: ' + JSON.stringify(gap));
+        assert.ok(gap.stale === 0 && gap.top === 0 && !gap.free, 'reset drops the stale board and zeroes #bcol for the whole gap: ' + JSON.stringify(gap));
         for (const key of ['width', 'galleryWidth', 'mode', 'pincol', 'eff', 'hidden', 'display'])
           assert.equal(gap[key], beforeSlot[key], 'reset preserves outer ' + key + ' during delayed fetch to ' + id);
         if (ok) assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session DOM is detached before fragment arrives');

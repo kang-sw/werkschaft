@@ -10,12 +10,17 @@ function reading(count = 24, at = 3, options) {
   w.resetStats();
   return Object.assign(w, { card, ref, before: w.offset(ref) });
 }
+// The inclusive 0.5px restore tolerance (Decision 9, VP_RESIZE_EPS).
 function stable(w, node = w.ref, expected = w.before) {
-  assert.ok(Math.abs(w.offset(node) - expected) <= 1.5, 'reading offset ' + w.offset(node) + ' differs from ' + expected);
+  assert.ok(Math.abs(w.offset(node) - expected) <= 0.5, 'reading offset ' + w.offset(node) + ' differs from ' + expected);
   assert.ok(w.writes.length <= 1, 'at most one outer scrollTop write per batch: ' + JSON.stringify(w.writes));
   assert.equal(w.stats.finalReads, 0, 'no geometry reads in the scheduler final write phase');
 }
 function beforeNode(w) { return w.card.querySelector('[data-before]'); }
+function dirty(w, source = 'test', layout = false) { w.c.BoardScroll.applyGeometryDelta(source, { layout }); }
+// Zero and nonzero scrollport origin (#bcol rect top + clientTop) and board origin.
+const ORIGINS = [{}, { originY: 137, clientTop: 3, boardY: 64 }];
+const at = o => (o.originY ? ' at origin ' + o.originY + '+' + o.clientTop + '/board ' + o.boardY : '');
 // Cards are positioned in place: a placed card is a direct board child with a finite top.
 function placedTop(w, n) {
   return n && n.parentNode === w.board ? parseFloat(n.style.top) : NaN;
@@ -118,10 +123,19 @@ test('smooth travel cancels cleanly on replacement navigation and retires stale 
   assert.equal(w.frames.size, 0); assert.equal(w.timers.size, 0);
 });
 
-test('reset invalidates open tokens, queued reads/writes and old observer deliveries', () => {
-  const w = reading(), b = w.c.BoardScroll, token = b.beginUpdate('old-session');
+test('reset drops the stale board, zeroes scroll, and invalidates open tokens, queued reads/writes and old observer deliveries', () => {
+  const w = reading(), b = w.c.BoardScroll, token = b.beginUpdate('old-session'), old = [...w.board.children];
   const above = w.c.anchorCards()[1]; above.h += 100; w.resize(above);
-  w.c.BoardViewport.reset(); w.c.lpReset();
+  assert.ok(w.top > 0 && w.bcol.hasAttribute('data-board-free'));
+  for (const pass of [1, 2]) { // Decisions 3/14; repeated reset is idempotent
+    w.c.BoardViewport.reset();
+    assert.equal(w.board.children.length, 0, 'the fetch gap shows no stale board content ' + pass);
+    assert.ok(old.every(n => !n.parentNode && n.style.top === '' && !n.hasAttribute('data-wb-offwindow')));
+    assert.equal(w.top, 0, 'native scroll returns to 0 synchronously');
+    assert.equal(w.bcol.hasAttribute('data-board-free'), false); assert.equal(w.board.style.minHeight, '');
+    assert.equal(w.frames.size, 0); assert.equal(w.timers.size, 0);
+  }
+  w.c.lpReset(); old.forEach(n => w.board.appendChild(n)); w.c.anchorCache = null;
   b.bind(w.bcol); b.measure(40, 100000); w.native(40); w.drain(); w.advance(281); w.drain(); w.resetStats();
   b.commitUpdate(token); w.advance(5000); w.drain();
   assert.equal(w.top, 40); assert.equal(w.writes.length, 0); assert.equal(b.keeping(), null);
@@ -165,11 +179,9 @@ test('RO callback performs ZERO sync writes; rAF compensates above-ref growth ev
   assert.equal(w.writes.length, count, 'identical RO cannot loop');
 });
 
-for (const fallback of ['exact', 'id', 'data-entry', 'data-key', 'data-doc-key', 'topic']) {
-  test('boardReadingCapture/Resolve handles ' + fallback + ' fallback and rejects hidden and foreign matches', () => {
-    const w = reading(), c = w.c;
-    const saved = c.boardReadingCapture(w.bcol, w.top, w.ref, w.before);
-    assert.ok(saved && saved.primary);
+for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 'data-key', 'data-doc-key', 'topic']) {
+  test('replaced reading anchor resolves ' + fallback + ' through beginUpdate/commitUpdate with its captured offset, rejecting hidden and foreign matches' + at(o), () => {
+    const w = reading(24, 3, o), c = w.c, b = c.BoardScroll, token = b.beginUpdate('replace');
     let ref = w.ref;
     if (fallback !== 'exact') {
       ref = w.ref.cloneNode(true);
@@ -184,24 +196,49 @@ for (const fallback of ['exact', 'id', 'data-entry', 'data-key', 'data-doc-key',
         const foreign = ref.cloneNode(true); w.body.insertBefore(foreign, w.bcol);
       }
     }
-    const resolved = c.boardReadingResolve(saved, w.bcol);
-    assert.ok(resolved);
-    assert.equal(resolved.node === ref, true, 'resolved expected ' + fallback + ' node');
+    const expected = fallback === 'topic' ? w.offset(w.card) : w.before;
+    beforeNode(w).h += 45;
+    // Topic fallback preserves the captured card position after an upstream resize.
+    if (fallback === 'topic') c.anchorCards()[2].h += 45;
+    dirty(w, 'replacement', true); b.commitUpdate(token); w.drain(); stable(w, ref, expected);
+    assert.equal(w.writes.length, 1, 'one composed correction for the 45px growth above the reference');
+    assert.equal(b.keeping(), null);
+    assert.ok(c.BoardViewport.reading()?.saved, 'the resolved fallback publishes a durable reading baseline');
   });
 }
 
-for (const side of ['next', 'previous']) {
-  test('removed topic resolves ' + side + ' surviving keyed neighbor via boardReadingResolve', () => {
-    const w = reading(), c = w.c;
-    const saved = c.boardReadingCapture(w.bcol, w.top, w.ref, w.before);
-    const neighbor = side === 'next' ? saved.next[0] : saved.previous[0]; assert.ok(neighbor);
-    w.card.remove();
-    if (side === 'previous') for (const n of saved.next) n.node.remove();
-    const replacement = neighbor.node.cloneNode(true); neighbor.node.replaceWith(replacement); c.anchorCache = null;
-    const resolved = c.boardReadingResolve(saved, w.bcol);
-    assert.ok(resolved);
-    assert.equal(c.anchorId(resolved.card), neighbor.key);
-    assert.equal(resolved.offset, neighbor.offset);
+for (const side of ['next', 'previous']) test('removed topic uses ' + side + ' surviving keyed neighbor and that neighbor\'s own offset through the update transaction', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll, saved = c.boardReadingCapture(w.bcol, w.top, w.ref, w.before);
+  const neighbor = side === 'next' ? saved.next[0] : saved.previous[0]; assert.ok(neighbor);
+  const token = b.beginUpdate('neighbor');
+  w.card.remove();
+  if (side === 'previous') for (const n of saved.next) n.node.remove();
+  const replacement = neighbor.node.cloneNode(true); neighbor.node.replaceWith(replacement); c.anchorCache = null;
+  dirty(w, 'removed-topic', true); b.commitUpdate(token); w.drain(); stable(w, replacement, neighbor.offset);
+  assert.equal(c.anchorId(replacement), neighbor.key);
+  assert.equal(c.BoardViewport.reading()?.key, neighbor.key);
+  assert.ok(c.BoardViewport.reading().saved, 'fallback publishes a durable reading baseline');
+  w.advance(1801); w.resetStats();
+  const above = c.anchorCards()[0]; assert.notEqual(above, replacement); above.h += 45;
+  w.resize(above); w.drain(); stable(w, replacement, neighbor.offset);
+  assert.equal(w.writes.length, 1, 'late growth retains the fallback baseline without navigation');
+});
+
+for (const o of ORIGINS) {
+  test('keep() holds the reference across a mutation above it' + at(o), () => {
+    const w = reading(24, 3, o), b = w.c.BoardScroll;
+    for (const offset of [undefined, w.before]) {
+      const before = w.offset(w.ref), k = b.keep(w.ref, offset === undefined ? {} : { offset });
+      beforeNode(w).h += 45; k.apply(); w.drain(); stable(w, w.ref, before);
+      assert.equal(w.writes.length, 1, 'keep compensates the growth once');
+      assert.equal(b.keeping(), null); w.resetStats();
+    }
+  });
+  test('restoreNode lands the card at its persisted scrollport offset' + at(o), () => {
+    const w = reading(24, 3, o), b = w.c.BoardScroll, card = w.c.anchorCards()[7];
+    assert.equal(b.restoreNode(card, 37), true); w.drain();
+    assert.ok(Math.abs(w.offset(card) - 37) <= 0.5, 'restored offset ' + w.offset(card));
+    assert.equal(w.writes.length, 1); assert.equal(w.stats.finalReads, 0);
   });
 }
 

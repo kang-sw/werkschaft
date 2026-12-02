@@ -88,12 +88,14 @@ function bindStores() {
   heightCache = typeof boardHeightCache === "function" ? boardHeightCache() : new Map();
   storedKey = null;
 }
-function setSelected(key) {
-  selected = key;
-  if (key === storedKey) return;
+// Every ANCHOR_STORE write goes through storedKey, so the cache never drifts
+// from the stored key.
+function storeKey(key) {
+  if (!key || key === storedKey) return;
   storedKey = key;
   try { window.sessionStorage.setItem(ANCHOR_STORE, key); } catch (e) { /* storage unavailable */ }
 }
+function setSelected(key) { selected = key; storeKey(key); }
 
 // --- input attribution ------------------------------------------------------
 function armIdle() {
@@ -534,6 +536,7 @@ var viewport = {
     var i = reading ? keyIndex(reading.key) : -1;
     return col && reading ? { key: reading.key, cardOffset: i >= 0 ? model.cardY(i) - col.scrollTop : reading.cardOffset, scrollTop: col.scrollTop } : null;
   },
+  storeKey,
   model: getModel, generation: () => gen, free: () => isFree, ready: () => phase === READY, pinning: pinActive,
   bounded: () => !!anchorSized.bounded, scrolling: () => !!(frameId || idleTimer), selectedKey: () => selected, reading: () => reading, mountedSet: () => mounted,
   visibleNodes() {

@@ -1069,19 +1069,19 @@ test('11. releaseNode({ keepCoords: true }) preserves prefix heights across [dat
   assert.equal(w.cardRO().observed.has(nodes[10]), true, 'ResizeObserver re-observed after restore');
 });
 
-test('12. BoardViewport.reset releases in-place card positions, clears attributes, and preserves attached toolbar', () => {
+test('12. BoardViewport.reset releases cards, drops stale board content, zeroes scroll, keeps the toolbar', () => {
   const spec = Array.from({ length: 10 }, (_, i) => ({ topic: `r${i}`, height: 350 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
-  const { ctx, bcol, board, nodes } = w;
+  const { ctx, bcol, board, nodes } = w, bar = ctx.WsCards.toolbar();
   assert.equal(bcol.hasAttribute('data-board-free'), true);
-  const placed = nodes.filter(n => n.style.top !== '');
-  assert.ok(placed.length > 0, 'mounted cards carry an in-place top');
-  assert.ok(nodes.every(n => n.parentNode === board), 'cards are never re-parented');
-  ctx.BoardViewport.reset();
-  assert.equal(bcol.hasAttribute('data-board-free'), false);
-  assert.ok(nodes.every(n => n.style.top === ''), 'every card position released');
-  assert.ok(nodes.every(n => n.parentNode === board), 'cards stay children of the board');
-  assert.equal(board.style.minHeight, '');
-  assert.ok(board.querySelector('.board-toolbar'), 'attached toolbar preserved');
-  for (const n of nodes) assert.equal(n.hasAttribute('data-wb-offwindow'), false);
+  assert.ok(nodes.some(n => n.style.top !== ''), 'mounted cards carry an in-place top');
+  bcol.scrollTop = 900;
+  for (const pass of [1, 2]) { // repeated reset is idempotent
+    ctx.BoardViewport.reset();
+    assert.equal(bcol.hasAttribute('data-board-free'), false);
+    assert.equal(bcol.scrollTop, 0, 'native scroll returns to 0 synchronously ' + pass);
+    assert.ok(nodes.every(n => n.style.top === '' && !n.parentNode && !n.hasAttribute('data-wb-offwindow')));
+    assert.equal(board.style.minHeight, '');
+    assert.ok(board.children.length === 1 && board.firstChild === bar && bar.parentNode === board, 'only the toolbar stays');
+  }
 });

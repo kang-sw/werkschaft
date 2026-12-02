@@ -122,7 +122,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await page.evaluate(()=>{
       __writes=[];__ro=[];window.__paint=[];
       window.__paintStop=false;
-      function check(){if(__paintStop)return;__paint.push(document.querySelector('#read-2').getBoundingClientRect().top);requestAnimationFrame(check);}
+      function check(stamp){if(__paintStop)return;__paint.push({y:document.querySelector('#read-2').getBoundingClientRect().top,stamp});requestAnimationFrame(check);}
       requestAnimationFrame(check);
       // Style-only growth bypasses the reading MutationObserver and forces
       // the actual card ResizeObserver to settle synchronously before paint.
@@ -130,13 +130,16 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     });
     await frames(page,8);
     close(await position(page,'#read-2'),base,'RO-only growth preserves reading');
-    const mermaid=await page.evaluate(()=>{__paintStop=true;return {ro:__ro,paint:__paint,writes:__writes.length};});
+    const mermaid=await page.evaluate(()=>{__paintStop=true;return {ro:__ro,paint:__paint,writes:__writes.map(w=>w.frame)};});
     assert.ok(mermaid.ro.every(r=>r.writes===0),'card RO performs zero synchronous writes');
-    // rAF runs before layout/RO: the mutation frame's read can expose the new
-    // geometry before RO. Samples from the following paint opportunity must
-    // already be corrected, and no follow-up rAF may add another correction.
-    mermaid.paint.slice(2).forEach(y=>close(y,base,'paint opportunity remains balanced'));
-    assert.ok(mermaid.writes<=1,'RO plus scheduled settlement correct once');
+    // Decision 16: Frame 1's RO (after layout) only queues runFrame, behind
+    // check()'s own Frame 2 rAF, so paint[0] and paint[1] sample before the
+    // correction. It must land in Frame 2 (paint[1]'s rAF), not later, and
+    // every sample from Frame 3 on stays balanced with no further correction.
+    const stamps=mermaid.paint.map(p=>p.stamp);
+    assert.ok(mermaid.writes.every(f=>f===stamps[1]),'correction lands in Frame 2: '+JSON.stringify({writes:mermaid.writes,stamps:stamps.slice(0,4)}));
+    mermaid.paint.slice(2).forEach(p=>close(p.y,base,'paint opportunity remains balanced'));
+    assert.ok(mermaid.writes.length<=1,'RO plus scheduled settlement correct once');
     await page.evaluate(()=>{__writes=[];});
     await renderMermaid(page);
     await page.waitForFunction(()=>document.querySelector('#topic-2 pre.mermaid[data-processed="true"] svg'));

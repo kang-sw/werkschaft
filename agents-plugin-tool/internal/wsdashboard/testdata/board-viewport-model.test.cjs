@@ -271,6 +271,20 @@ test('generation staleness drops old RO and rAF callbacks across reset(), and bi
   assert.deepEqual(stored.at(-1), ['store:/s/b/', 'topic-4']);
 });
 
+test('storeKey shares the selection store cache: a saved reading key never strands a later select', () => {
+  const { vp, col, stored } = loadController(Array.from({ length: 10 }, () => 300));
+  vp.bind(col); vp.flush();
+  vp.select('topic-4', { still: true });
+  const writes = stored.length;
+  vp.storeKey('topic-4');
+  assert.equal(stored.length, writes, 'the stored key is not written twice');
+  vp.storeKey('topic-2'); // boardOffsetSave stores the reading card, not the selection
+  assert.deepEqual(stored.at(-1), ['store:/s/a/', 'topic-2']);
+  assert.equal(vp.selectedKey(), 'topic-4', 'storing the reading key leaves the selection alone');
+  vp.select('topic-4', { still: true });
+  assert.deepEqual(stored.at(-1), ['store:/s/a/', 'topic-4'], 're-selecting the previous card stores it again');
+});
+
 test('bind-before-history and session reset contracts hold in dashboard-lifecycle.js and dashboard-session-reset.js', () => {
   const lifecycle = read('dashboard-lifecycle.js');
   const reset = read('dashboard-session-reset.js');
