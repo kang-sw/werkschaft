@@ -5,7 +5,7 @@ delegates: true
 role: worker
 tier: large
 tier-role: review-handler
-tier-parent: review:*
+tier-parent: orchestrate:*
 variables:
   - SpawnIdiom
 ---

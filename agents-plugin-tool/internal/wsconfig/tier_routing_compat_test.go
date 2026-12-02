@@ -1,0 +1,170 @@
+package wsconfig
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// legacyGroupBundles are bundles stored before orchestrate, critique, and
+// design became built-in groups, each with the packaged role under the group.
+var legacyGroupBundles = []struct{ group, role, size string }{
+	{"orchestrate", "ticket-handler", "large"},
+	{"critique", "code-review-fit", "medium"},
+	{"design", "mockup-writer", "medium"},
+}
+
+var legacyBundleShapes = map[string]string{
+	"single": `{"harness":"claude","model":"legacy-m","effort":"high"}`,
+	"sized":  `{"slots":{"small":{"harness":"claude","model":"legacy-s"},"medium":{"harness":"claude","model":"legacy-md"},"large":{"harness":"claude","model":"legacy-l"}}}`,
+}
+
+// T4 guard: a stored bundle named after a new group keeps loading. Direct
+// tokens and stored pointers still select the bundle, while each packaged
+// role keeps falling through its group, and the node itself resolves as the
+// group.
+func TestLegacyBundleNamedAfterANewGroupKeepsLoading(t *testing.T) {
+	for _, c := range legacyGroupBundles {
+		for shape, bundle := range legacyBundleShapes {
+			raw := `{"nodes":{"mine":{"*":"` + c.group + `:*"},"pinned":{"*":"` + c.group + `:small"}},"bundles":{"` + c.group + `":` + bundle + `}}`
+			g := groupGraph(t, raw)
+			name := c.group + "/" + shape
+
+			roleToken := c.role + ":" + c.size
+			want := roleToken + " -> " + c.group + ":" + c.size + " -> " + c.size + " -> codex." + c.size
+			if res := mustResolve(t, g, roleToken, "codex"); res.Trace() != want || res.Bundle != "" || !res.CallerFallthrough {
+				t.Errorf("%s: packaged %s = %q bundle %q, want group fallthrough %q", name, roleToken, res.Trace(), res.Bundle, want)
+			}
+			if g.PointerSelectsBundle(c.role, "*") {
+				t.Errorf("%s: packaged %s parent edge selects the legacy bundle", name, c.role)
+			}
+			for _, size := range TierSizes {
+				res, err := g.ResolveNode(c.group, size, "codex")
+				if err != nil || res.Bundle != "" || res.Trace() != c.group+":"+size+" -> "+size+" -> codex."+size {
+					t.Errorf("%s: ResolveNode(%s) = %q bundle %q, %v", name, size, res.Trace(), res.Bundle, err)
+				}
+			}
+
+			direct := mustResolve(t, g, c.group+":small", "codex")
+			pinned := mustResolve(t, g, "pinned:large", "codex")
+			stored := mustResolve(t, g, "mine:small", "codex")
+			wantModel := "legacy-s"
+			if shape == "single" {
+				wantModel = "legacy-m"
+				if res := mustResolve(t, g, c.group, "codex"); res.Bundle != c.group || res.Model != "legacy-m" {
+					t.Errorf("%s: direct %s = %+v", name, c.group, res)
+				}
+			} else if _, err := g.Resolve(c.group, "codex"); err == nil || !strings.Contains(err.Error(), "concrete bundle size") {
+				t.Errorf("%s: bare sized bundle token = %v", name, err)
+			}
+			for label, res := range map[string]TierResolution{"direct": direct, "stored pointer": stored, "pinned pointer": pinned} {
+				if res.Bundle != c.group || res.Model != wantModel || res.Harness != "claude" {
+					t.Errorf("%s: %s = %+v, want bundle %s model %s", name, label, res, c.group, wantModel)
+				}
+			}
+			if !g.PointerSelectsBundle("mine", "*") {
+				t.Errorf("%s: stored pointer mine -> %s:* does not select the bundle", name, c.group)
+			}
+
+			// A stored role override replaces the packaged parent: the same
+			// text now names the bundle, as a stored pointer always could.
+			g = groupGraph(t, `{"nodes":{"`+c.role+`":{"*":"`+c.group+`:*"}},"bundles":{"`+c.group+`":`+bundle+`}}`)
+			if res := mustResolve(t, g, roleToken, "codex"); res.Bundle != c.group || res.Harness != "claude" {
+				t.Errorf("%s: stored role override = %+v, want the bundle", name, res)
+			}
+			// A per-size override leaves the packaged "*" parent in place.
+			g = groupGraph(t, `{"nodes":{"`+c.role+`":{"xlarge":"codex.xlarge"}},"bundles":{"`+c.group+`":`+bundle+`}}`)
+			if res := mustResolve(t, g, roleToken, "pi"); res.Bundle != "" || res.Trace() != roleToken+" -> "+c.group+":"+c.size+" -> "+c.size+" -> pi."+c.size {
+				t.Errorf("%s: per-size override moved the packaged parent: %q %+v", name, res.Trace(), res)
+			}
+		}
+	}
+}
+
+// A stored node override and a bundle of the same name still refuse: the
+// legacy bundle must be renamed before its group is overridden.
+func TestStoredGroupOverrideBesideItsLegacyBundleRefuses(t *testing.T) {
+	for _, c := range legacyGroupBundles {
+		if _, err := ParseTierRouting([]byte(`{"nodes":{"` + c.group + `":{}},"bundles":{"` + c.group + `":{"harness":"codex","model":"m"}}}`)); err == nil || !strings.Contains(err.Error(), "both a node and a bundle") {
+			t.Errorf("parse %s node+bundle = %v", c.group, err)
+		}
+		routing := TierRouting{
+			Nodes:   map[string]map[string]string{c.group: {"*": "codex.*"}},
+			Bundles: map[string]TierBundle{c.group: {Harness: "codex", Model: "m"}},
+		}
+		err := NewTierGraph(groupTierRoles, routing, nil, testHarnesses).Err()
+		if err == nil || !strings.Contains(err.Error(), "rename the bundle") {
+			t.Errorf("graph %s node+bundle = %v", c.group, err)
+		}
+	}
+}
+
+// Cycle analysis selects targets exactly as traversal does: a packaged parent
+// edge is a node edge into its group, and a stored pointer of the same text
+// is a bundle edge that closes no cycle.
+func TestTierCycleAnalysisUsesTheSharedTargetSelection(t *testing.T) {
+	bundle := `"bundles":{"design":{"harness":"claude","model":"m"}}`
+	g := groupGraph(t, `{`+bundle+`}`)
+	g.nodes["design"].pointers["*"] = "mockup-writer:*"
+	if cycle := g.findCycle(sortedKeys(g.nodes)); strings.Join(cycle, " ") != "design mockup-writer design" {
+		t.Fatalf("packaged parent cycle = %v", cycle)
+	}
+	g = groupGraph(t, `{"nodes":{"mockup-writer":{"*":"design:*"}},`+bundle+`}`)
+	g.nodes["design"].pointers["*"] = "mockup-writer:*"
+	if cycle := g.findCycle(sortedKeys(g.nodes)); cycle != nil {
+		t.Fatalf("stored pointer to the legacy bundle reported cycle %v", cycle)
+	}
+	if err := g.validateTarget(tierTarget{kind: tierTargetNode, name: "design", size: "*"}, false, true); err != nil {
+		t.Fatalf("packaged target into the group = %v", err)
+	}
+}
+
+// A global legacy bundle reaches a project that stores its own routes, and a
+// project save that leaves it alone validates; a project override of the
+// group drops the inherited bundle as any stored project node does.
+func TestGlobalLegacyGroupBundleInheritedByProject(t *testing.T) {
+	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	r := NewResolver(opts, nil, nil, nil)
+	global := `{"bundles":{"design":{"harness":"claude","model":"global-design"},"critique":{"slots":{"medium":{"harness":"claude","model":"global-critique"}}}}}`
+	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(global), ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	project := `{"nodes":{"mine":{"*":"design:*"},"review":{"*":"critique:medium"}}}`
+	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(project), ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	g, err := LoadTierGraph(opts, groupTierRoles, testHarnesses)
+	if err != nil || g.Err() != nil {
+		t.Fatalf("LoadTierGraph = %v, %v", err, g.Err())
+	}
+	if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != "design" || res.Model != "global-design" {
+		t.Errorf("project pointer to inherited bundle = %+v", res)
+	}
+	if res := mustResolve(t, g, "reviewer:large", "codex"); res.Bundle != "critique" || res.Model != "global-critique" {
+		t.Errorf("project review -> critique:medium = %+v", res)
+	}
+	for token, want := range map[string]string{
+		"mockup-writer:medium":   "mockup-writer:medium -> design:medium -> medium -> codex.medium",
+		"code-review-fit:medium": "code-review-fit:medium -> critique:medium -> medium -> codex.medium",
+	} {
+		if res := mustResolve(t, g, token, "codex"); res.Trace() != want || res.Bundle != "" {
+			t.Errorf("%s = %q bundle %q, want %q", token, res.Trace(), res.Bundle, want)
+		}
+	}
+	cfg, err := loadProjectConfig(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := mustRouting(t, `{"nodes":{"mine":{"*":"design:*"},"review":{"*":"critique:medium"},"explore":{"*":"codex.*"}}}`)
+	if err := CheckProjectTierRoutingWrite(opts, edited, groupTierRoles, testHarnesses, cfg); err != nil {
+		t.Fatalf("unrelated project save = %v", err)
+	}
+	overridden := mustRouting(t, `{"nodes":{"design":{"*":"pi.*"},"mine":{"*":"design:*"}}}`)
+	g = NewProjectTierGraph(groupTierRoles, overridden, mustRouting(t, global), nil, testHarnesses, nil)
+	if g.Err() != nil {
+		t.Fatalf("project group override beside global legacy bundle = %v", g.Err())
+	}
+	if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != "" || res.Harness != "pi" {
+		t.Errorf("project-overridden design = %+v, want the group", res)
+	}
+}

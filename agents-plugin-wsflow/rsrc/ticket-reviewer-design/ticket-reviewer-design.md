@@ -5,7 +5,7 @@ delegates: true
 role: reviewer
 tier: large
 tier-role: ticket-reviewer-design
-tier-parent: review:*
+tier-parent: critique:*
 variables:
   - RoleModel
   - ExploreAgent

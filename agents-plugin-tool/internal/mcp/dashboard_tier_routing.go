@@ -305,13 +305,21 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	for _, info := range nodes {
 		knownNodes[info.Name] = true
 	}
-	inbound := map[string][]string{}
+	// A legacy bundle may share a built-in group's name (wsconfig
+	// tierGroupsAfterBundles), so node and bundle inbound references are kept
+	// apart: a packaged parent edge reaches the group, a stored pointer the
+	// bundle.
+	inbound, bundleInbound := map[string][]string{}, map[string][]string{}
 	index := map[string]int{}
 	for i, info := range nodes {
 		index[info.Name] = i
 		node := dashboardTierNode{Description: descriptions[info.Name], Name: info.Name, Kind: info.Kind, Size: info.Size, Pointers: info.Pointers, Defaults: defaults[info.Name], Overrides: routing.Nodes[info.Name], Edges: []dashboardTierEdge{}, Inbound: []string{}, Routes: []dashboardTierRoute{}}
+		// Only a stored project node drops a same-named global bundle
+		// (wsconfig.NewProjectTierGraph); a built-in group beside a legacy
+		// global bundle of its name shadows nothing.
 		_, node.ShadowsGlobalBundle = global.Routing.Bundles[info.Name]
-		node.ShadowsGlobalBundle = node.ShadowsGlobalBundle && scope == wsconfig.ScopeProject && !view.Inherits
+		_, storedNode := routing.Nodes[info.Name]
+		node.ShadowsGlobalBundle = node.ShadowsGlobalBundle && storedNode && scope == wsconfig.ScopeProject && !view.Inherits
 		if node.Pointers == nil {
 			node.Pointers = map[string]string{}
 		}
@@ -334,14 +342,19 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 			if edge.Kind == "@lead" {
 				edge.To = leadHarness
 			}
-			_, bundle := bundles[edge.To]
+			// The graph's own target selection classifies the edge: a packaged
+			// parent edge stays on its group node even beside a same-named
+			// legacy bundle, and a stored pointer keeps bundle precedence.
+			bundle := graph.PointerSelectsBundle(info.Name, selector)
 			if (edge.Kind == "node" || edge.Kind == "bundle") && bundle {
 				edge.Kind = "bundle"
 			}
 			edge.Dangling = scope == wsconfig.ScopeProject && !view.Inherits && globalErr == nil &&
 				(edge.Kind == "node" || edge.Kind == "bundle") && !knownNodes[edge.To] && !bundle
-			if edge.Kind == "node" || edge.Kind == "bundle" {
+			if edge.Kind == "node" {
 				inbound[edge.To] = append(inbound[edge.To], info.Name+" "+selector)
+			} else if edge.Kind == "bundle" {
+				bundleInbound[edge.To] = append(bundleInbound[edge.To], info.Name+" "+selector)
 			}
 			node.Edges = append(node.Edges, edge)
 		}
@@ -355,7 +368,10 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 		}
 		view.Nodes[i].Depth = tierNodeDepth(view.Nodes, index, i, map[int]bool{}, depths)
 		for _, size := range wsconfig.TierSizes {
-			view.Nodes[i].Routes = append(view.Nodes[i].Routes, dashboardTierResolve(graph, resolver, view.Nodes[i].Name+":"+size, size, harness, check, unknown, leadHarness))
+			// A node card resolves the node itself: the token name:size would
+			// select a legacy bundle that shares a group's name.
+			res, err := graph.ResolveNode(view.Nodes[i].Name, size, harness, leadHarness)
+			view.Nodes[i].Routes = append(view.Nodes[i].Routes, dashboardTierRouteOf(res, err, resolver, view.Nodes[i].Name+":"+size, size, check, unknown))
 		}
 	}
 	makeBundle := func(g *wsconfig.TierGraph, name string, bundle wsconfig.TierBundle, legacyProject bool) dashboardTierBundle {
@@ -408,7 +424,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 		_, b.ShadowsGlobalBundle = globalValue.Bundles[name]
 		b.References = append(b.References, projectValue.BundleReferences(wsconfig.ScopeProject, name)...)
 		b.Refs = len(b.References)
-		if refs := inbound[name]; refs != nil {
+		if refs := bundleInbound[name]; refs != nil {
 			b.Inbound = refs
 		}
 		view.Bundles = append(view.Bundles, b)
@@ -488,8 +504,14 @@ func tierNodeDepth(nodes []dashboardTierNode, index map[string]int, i int, seen 
 // the harness's tier slot. A harness check cannot answer yet keeps its
 // binding and carries unknown's note.
 func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, token, size, harness string, check func(string) (string, bool), unknown func(string) string, leadHarnesses ...string) dashboardTierRoute {
-	route := dashboardTierRoute{Token: token, Size: size}
 	res, err := graph.Resolve(token, harness, leadHarnesses...)
+	return dashboardTierRouteOf(res, err, resolver, token, size, check, unknown)
+}
+
+// dashboardTierRouteOf is dashboardTierResolve's route for a resolution
+// already made (Resolve, or ResolveNode for a node card).
+func dashboardTierRouteOf(res wsconfig.TierResolution, err error, resolver *wsagent.TierBindingResolver, token, size string, check func(string) (string, bool), unknown func(string) string) dashboardTierRoute {
+	route := dashboardTierRoute{Token: token, Size: size}
 	if err != nil {
 		route.Error = err.Error()
 		return route

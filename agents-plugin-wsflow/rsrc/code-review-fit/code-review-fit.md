@@ -5,7 +5,7 @@ delegates: true
 role: reviewer
 tier: medium
 tier-role: code-review-fit
-tier-parent: review:*
+tier-parent: critique:*
 includes:
   - code-reviewer
 variables:
