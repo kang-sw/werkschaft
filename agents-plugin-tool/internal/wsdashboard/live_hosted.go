@@ -255,6 +255,9 @@ func (s *daemonLiveSlot) Publish(snap wslive.Snapshot) {
 		d.index.SetSnapshotUpdatedAt(s.replyID, time.UnixMilli(snap.UpdatedAt), snapshotStaleAt(&snap))
 	}
 	if changed {
+		if b := d.remoteBridge.Load(); b != nil {
+			b.NotifyTurnState(s.replyID, remoteTurnState(&snap))
+		}
 		d.stats.WakeLive.Add(1)
 		d.broker.wake(liveDep(s.replyID))
 		d.acks.poke(s.replyID)
@@ -308,6 +311,9 @@ func (s *daemonLiveSlot) Close() {
 	}
 	if unpin != nil {
 		_ = unpin()
+	}
+	if b := d.remoteBridge.Load(); b != nil {
+		b.NotifyDirectoryChanged()
 	}
 	// The file is the session's snapshot again: a full re-read, as a nudge
 	// would cause, and a full wake.

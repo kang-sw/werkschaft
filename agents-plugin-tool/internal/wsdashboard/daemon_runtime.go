@@ -16,6 +16,7 @@ import (
 // entry files, and snapshot, and the source's caches of it
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
+	defer d.notifyRemoteSession(replyID)
 	// The companion live-context hook only schedules a debounced in-memory
 	// roster diff (companion_live_context.go); it never blocks this lane.
 	defer d.daemonBridge.notifyLive()
@@ -69,6 +70,7 @@ func (d *Daemon) invalidateSnapshot(replyID string) {
 // stream reads the conversation's own live files; the re-read's change, if
 // any, wakes it again when it lands.
 func (d *Daemon) agentChanged(replyID, _ string) {
+	defer d.notifyRemoteSession(replyID)
 	if d.agentStarting.Load() {
 		// Bulk startup runs before Serve and before poll's initial
 		// Index.Refresh; skip per-conversation RereadLive storms here.

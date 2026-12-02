@@ -1,0 +1,79 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsremote"
+)
+
+// remoteBridge owns the bridge and its independent Type 2 recovery sidecar.
+// Lifecycle calls are serialized; the daemon publishes its own atomic view.
+type remoteBridge struct {
+	mu     sync.Mutex
+	bridge *wsremote.Bridge
+	store  *wsremote.BridgeStore
+	daemon *wsdashboard.Daemon
+	log    io.Writer
+}
+
+func newRemoteBridge(log io.Writer) *remoteBridge {
+	if log == nil {
+		log = io.Discard
+	}
+	return &remoteBridge{log: log}
+}
+
+func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailbox) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bridge != nil {
+		return nil
+	}
+	mb, err := mail.available()
+	if err != nil {
+		return err
+	}
+	store, err := wsremote.OpenBridgeStore(filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	if err != nil {
+		return err
+	}
+	bridge, err := wsremote.NewBridge(wsremote.BridgeOptions{
+		Store: store, Mailbox: mb, Directory: d.RemoteSessionDirectory(mail.classify),
+		CFDeploy: wsremote.CFDeployOptions{WorkDir: filepath.Join(dir, "cf-remote-relay")},
+		Logf:     func(format string, args ...any) { fmt.Fprintf(r.log, format+"\n", args...) },
+	})
+	if err != nil {
+		return errors.Join(err, store.Close())
+	}
+	r.bridge, r.store, r.daemon = bridge, store, d
+	d.SetRemoteBridge(bridge)
+	return nil
+}
+
+func (r *remoteBridge) start(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bridge == nil {
+		return nil
+	}
+	return r.bridge.Start(ctx)
+}
+
+func (r *remoteBridge) close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bridge == nil {
+		return nil
+	}
+	r.daemon.SetRemoteBridge(nil)
+	err := r.bridge.Close()
+	err = errors.Join(err, r.store.Close())
+	r.bridge, r.store, r.daemon = nil, nil, nil
+	return err
+}

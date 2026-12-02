@@ -8,6 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsremote"
 	"io"
 	"net"
 	"net/http"
@@ -302,6 +303,8 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	remoteBridge           atomic.Pointer[wsremote.Bridge]
+	remoteConnID           atomic.Uint64
 	companionPacks         CompanionPackStore
 	companionStudio        companionStudioState
 	companionStudioSession atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
