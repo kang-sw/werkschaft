@@ -595,3 +595,77 @@ func TestWSViewArticleSingleParagraphInlineCode(t *testing.T) {
 	}
 	assertRendered(t, capturedView(t, frames[0]["data-srcdoc"]))
 }
+
+func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
+	source := `<ws:view>
+  <v:article title="Entity Decoding">
+    <v:beat num="01" title="Code">
+      Escaped inline ` + "`id:remote-&lt;conv-id&gt;`" + `, ` + "`hop_count &lt; max_hops`" + `, ` + "`say &quot;hi&quot; &amp; ok`" + `.
+      Raw inline ` + "`id:remote-<conv-id>`" + `.
+      Double-escaped ` + "`&amp;lt;`" + ` and bare ` + "`a & b`" + `.
+      Ref ` + "`&lt;ws:wref q=\"123\"/&gt;`" + ` stays literal.
+      Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.
+
+      ` + "```go" + `
+      after_seq=&lt;N&gt;
+      raw := "<conv-id>"
+      ` + "```" + `
+
+      ` + "```" + `
+      &amp;lt;
+      ` + "```" + `
+    </v:beat>
+  </v:article>
+</ws:view>`
+
+	refs := NewReferenceLookup(wrefState())
+
+	// Path 1: <wb:raw><ws:view>...</ws:view></wb:raw> -> Apply -> renderPanel
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="p" recap="r"><wb:raw>`+"\n"+source+"\n"+`</wb:raw></wb:panel></wb:topic>`)
+	if len(st.Topics) != 1 || len(st.Topics[0].Entries) == 0 || st.Topics[0].Entries[0].Kind != EntryPanel {
+		t.Fatalf("unexpected state: %+v", st.Topics)
+	}
+	p := &pageData{View: View{References: refs}}
+	panelGot := capturedView(t, string(p.renderPanel(EntryView{Entry: st.Topics[0].Entries[0]})))
+
+	// Path 2: dashboard reply RenderText with ViewKey
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{
+		HTML:       true,
+		ViewKey:    "reply:entities:0",
+		References: refs,
+	})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	replyGot := capturedView(t, frames[0]["data-srcdoc"])
+
+	for _, tc := range []struct {
+		name string
+		got  string
+	}{
+		{"panel", panelGot},
+		{"reply", replyGot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantAll(t, tc.got,
+				`Escaped inline <code>id:remote-&lt;conv-id&gt;</code>, <code>hop_count &lt; max_hops</code>, <code>say &quot;hi&quot; &amp; ok</code>.`,
+				`Raw inline <code>id:remote-&lt;conv-id&gt;</code>.`,
+				`Double-escaped <code>&amp;lt;</code> and bare <code>a &amp; b</code>.`,
+				`Ref <code>&lt;ws:wref q=&quot;123&quot;/&gt;</code> stays literal.`,
+				`Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.`,
+				"<pre><code class=\"language-go\">after_seq=&lt;N&gt;\nraw := &quot;&lt;conv-id&gt;&quot;\n</code></pre>",
+				"<pre><code>&amp;lt;\n</code></pre>",
+			)
+			wantNone(t, tc.got, `&amp;lt;conv-id&amp;gt;`, `&amp;lt;N&amp;gt;`, `Vec<T>`, `wbref`)
+		})
+	}
+
+	// Non-<ws:view> regular Markdown stays 100% unchanged.
+	plainMD := "Regular `id:remote-&lt;conv-id&gt;` and\n\n```\nafter_seq=&lt;N&gt;\n```"
+	plainPanel := string((&pageData{}).renderPanel(EntryView{Entry: Entry{ID: "plain", Text: plainMD}}))
+	plainReply := string(RenderText(plainMD, TextTargets{HTML: true, ViewKey: "reply:plain:0"}))
+	for _, out := range []string{plainPanel, plainReply} {
+		wantAll(t, out, `<code>id:remote-&amp;lt;conv-id&amp;gt;</code>`, `after_seq=&amp;lt;N&amp;gt;`)
+	}
+}

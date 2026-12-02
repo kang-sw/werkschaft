@@ -144,6 +144,30 @@ func TestHostedExecLinkRoutesExecHoldersOnly(t *testing.T) {
 	}
 }
 
+// A Core exec holder's exit is retried while the hosted exec store may still
+// bind, but once opening it failed no store ever will: the exit is then
+// acknowledged rather than failing forever (an unacknowledged child would
+// also keep a fenced full stop from draining its Core generation).
+func TestHostedExecLinkAcksCoreExecExitWhenStoreUnavailable(t *testing.T) {
+	link := &hostedExecLink{}
+	hook := link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+	coreExec := wsholder.Descriptor{ID: "gc-0123456789abcdef-1", Session: json.RawMessage(`{"kind":"exec","exec_id":"exec_a-b-c"}`)}
+	if err := hook(coreExec, wsholder.Exit{Reason: "stop"}); err == nil {
+		t.Fatal("a Core exec exit was acknowledged before the store could bind")
+	}
+	// The state directory is a file, so the hosted store cannot open.
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(state, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if h := openHostedExecWithHolders(state, nil, nil, link, io.Discard, nil); h != nil {
+		t.Fatal("hosted exec opened under a file")
+	}
+	if err := hook(coreExec, wsholder.Exit{Reason: "stop"}); err != nil {
+		t.Fatalf("Core exec exit still fails with the store unavailable: %v", err)
+	}
+}
+
 // TestHostedExecSurvivesAnOldDaemonAndReopens is the T0 holder check: a new
 // daemon starts a job under a holder with an exit copy and goes; an older
 // daemon, which knows no exec holders, attaches it, and its stop and

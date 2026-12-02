@@ -28,6 +28,11 @@ const (
 // leaves its exit copy for Start to read.
 type hostedExecLink struct {
 	hosted atomic.Pointer[execjob.Hosted]
+	// unavailable is set once the hosted exec jobs failed to open: no store
+	// will ever take a Core exec exit, so onExit acknowledges it instead of
+	// failing forever (which would leave the child unacknowledged and keep a
+	// fenced full stop from ever draining its Core generation).
+	unavailable atomic.Bool
 }
 
 // HolderEvent forwards a holder's records to the hosted jobs (wsholder.Sink).
@@ -48,9 +53,12 @@ func (l *hostedExecLink) onExit(next func(wsholder.Descriptor, wsholder.Exit) er
 				}
 				h.HolderGone(desc, exit)
 			}
-			if holderhub.IsCoreID(desc.ID) {
+			if holderhub.IsCoreID(desc.ID) && !l.unavailable.Load() {
+				// Retried (census, listing) until the store binds.
 				return fmt.Errorf("hosted exec store is not ready")
 			}
+			// No store will ever bind: the exit has no job row to settle, and
+			// the legacy exec path owns exec tools for this daemon.
 			return nil
 		}
 		return next(desc, exit)
@@ -69,6 +77,7 @@ func openHostedExec(dir string, holders *wsholder.Manager, runner *wsagent.Runne
 func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner *wsagent.Runner, link *hostedExecLink, logw io.Writer, onRunning func()) *execjob.Hosted {
 	store, err := execjob.OpenHostedStore(filepath.Join(dir, hostedExecStoreName))
 	if err != nil {
+		link.unavailable.Store(true)
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
 	}
@@ -82,6 +91,7 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 	})
 	if err != nil {
 		_ = store.Close()
+		link.unavailable.Store(true)
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
 	}

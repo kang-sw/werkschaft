@@ -366,10 +366,41 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if !refused && c.r.lifecycle(rec.Backend).WorkerLog {
 		c.agyLog = c.newAgyLog(rec)
 	}
+	// recordHolder names a newly spawned held process in the record. It runs
+	// from the holder spawn (before the backend's handshake), as a lead's
+	// LeadSpec.Spawned does, so a daemon replaced during the handshake
+	// rejoins the process instead of sweeping it as an orphan.
+	recorded := false
+	recordHolder := func(id string, pid int) {
+		recorded = true
+		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
+		c.update(func(rec *Record) {
+			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
+			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
+			rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
+			rec.forgetMCP()
+			if s := spec.MCPSession; s != nil {
+				rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder = s.Token, s.URL, spec.WSMCP.Env, id
+			}
+		})
+	}
+	if spec.Holder != nil && !attach {
+		spec.Holder.spawned = recordHolder
+	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()
 		c.r.revokeToken(rec.ReplyID)
+		if recorded {
+			// The process the record named early is gone: the backend closed
+			// it (ending its holder) when its start failed.
+			c.update(func(rec *Record) {
+				rec.HolderID, rec.HostPID, rec.HolderSeq, rec.HandedOffAt = "", 0, 0, ""
+				rec.ExecCutoverHolder = ""
+				rec.forgetMCP()
+			})
+		}
 		return err
 	}
 	c.setStatus(func() { c.proc = proc })
@@ -397,17 +428,10 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 				c.events = nil
 				return nil
 			}
-			c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
-			c.update(func(rec *Record) {
-				rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
-				rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
-				rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
-				rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
-				rec.forgetMCP()
-				if s := spec.MCPSession; s != nil {
-					rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder = s.Token, s.URL, spec.WSMCP.Env, id
-				}
-			})
+			if !recorded {
+				// A host whose start did not report the spawn: one write now.
+				recordHolder(id, pid)
+			}
 		}
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyPermission = false, false, false

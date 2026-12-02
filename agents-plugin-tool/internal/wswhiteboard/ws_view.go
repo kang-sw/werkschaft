@@ -5,6 +5,7 @@ import (
 	stdhtml "html"
 	"html/template"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -639,6 +640,7 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 		i += rawLen
 	}
 	masked.WriteString(dedented[last:])
+	mdInput := decodeViewCodeEntities(masked.String(), c.child.viewArticleMarkdown().Parser())
 
 	c.runSeq++
 	salt := "wsview-" + strconv.Itoa(c.runSeq)
@@ -646,7 +648,7 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 	if keepSingleP {
 		md = c.child.viewArticleMarkdown()
 	}
-	rendered := string(c.child.convertWith(md, masked.String(), salt, nil))
+	rendered := string(c.child.convertWith(md, mdInput, salt, nil))
 	restored := restoreViewMasks(rendered, prefix, masks)
 
 	if leadNL {
@@ -656,6 +658,107 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 		restored += "\n"
 	}
 	return restored
+}
+
+// decodeViewCodeEntities decodes single-escaped XML entities inside Markdown
+// inline code spans and fenced code blocks before Goldmark HTML-escapes them,
+// leaving prose, raw HTML tags, and non-entity ampersands intact.
+func decodeViewCodeEntities(s string, p parser.Parser) string {
+	if !strings.Contains(s, "&") {
+		return s
+	}
+	src := []byte(s)
+	doc := p.Parse(text.NewReader(src))
+	var spans []text.Segment
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.Kind() {
+		case ast.KindCodeSpan:
+			for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+				if t, ok := c.(*ast.Text); ok {
+					spans = append(spans, t.Segment)
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		case ast.KindFencedCodeBlock:
+			for i := 0; i < n.Lines().Len(); i++ {
+				spans = append(spans, n.Lines().At(i))
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if len(spans) == 0 {
+		return s
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].Start != spans[j].Start {
+			return spans[i].Start < spans[j].Start
+		}
+		return spans[i].Stop < spans[j].Stop
+	})
+	var b strings.Builder
+	last := 0
+	changed := false
+	for _, seg := range spans {
+		if seg.Start < last || seg.Stop > len(s) || seg.Start >= seg.Stop {
+			continue
+		}
+		chunk := s[seg.Start:seg.Stop]
+		decoded := decodeViewCodeXMLEntities(chunk)
+		if decoded != chunk {
+			if !changed {
+				b.Grow(len(s))
+				changed = true
+			}
+			b.WriteString(s[last:seg.Start])
+			b.WriteString(decoded)
+			last = seg.Stop
+		}
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// decodeViewCodeXMLEntities decodes &lt;, &gt;, &quot;, and &amp; in one pass
+// so &amp;lt; becomes literal &lt;, bare & stays &, and raw <...> stays intact.
+func decodeViewCodeXMLEntities(s string) string {
+	if !strings.Contains(s, "&") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		amp := strings.IndexByte(s[i:], '&')
+		if amp < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		b.WriteString(s[i : i+amp])
+		rest := s[i+amp:]
+		switch {
+		case strings.HasPrefix(rest, "&lt;"):
+			b.WriteByte('<')
+			i += amp + 4
+		case strings.HasPrefix(rest, "&gt;"):
+			b.WriteByte('>')
+			i += amp + 4
+		case strings.HasPrefix(rest, "&quot;"):
+			b.WriteByte('"')
+			i += amp + 6
+		case strings.HasPrefix(rest, "&amp;"):
+			b.WriteByte('&')
+			i += amp + 5
+		default:
+			b.WriteByte('&')
+			i += amp + 1
+		}
+	}
+	return b.String()
 }
 
 func restoreViewMasks(s, prefix string, masks []viewMaskEntry) string {
@@ -922,7 +1025,7 @@ func scanInlineMath(s string, i, end int) int {
 		}
 		if s[j] == '\n' {
 			nextEOL := lineEnd(s, j+1, end)
-			if isBlankLineStr(s[j+1:nextEOL]) {
+			if isBlankLineStr(s[j+1 : nextEOL]) {
 				return 0
 			}
 			continue
