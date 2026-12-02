@@ -328,6 +328,10 @@ func hideConfigDiscovery(view *wsconfig.View, catalog *tuningCatalog) {
 // harness selects the bucket a harness-bucketed knob's current value is
 // resolved for (the session's detected harness; empty reads only all).
 func buildTuningCatalog(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness string, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
+	return buildTuningCatalogForLead(rsrcRoot, resolver, sessionKey, harness, "", noAgentMode, configOpts, registries...)
+}
+
+func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness, leadHarness string, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
 	points, err := scanOverridePoints(rsrcRoot)
 	if err != nil {
 		return tuningCatalog{}, err
@@ -758,7 +762,7 @@ func buildTuningCatalog(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey,
 	appendKnob(profileEntry, profileKnob)
 
 	appendKnob(agentProfileTuningKnob(resolver, registries...))
-	appendKnob(tierRoutingTuningKnob(rsrcRoot, configOpts, harness, registries...))
+	appendKnob(tierRoutingTuningKnobForLead(rsrcRoot, configOpts, harness, leadHarness, registries...))
 
 	for _, k := range []declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey} {
 		entry := k.entry()
@@ -859,6 +863,7 @@ func tuneAgentsTier(opts wsconfig.Options, value any, harness string, scope wsco
 	if err != nil {
 		return agentsTierTuneResult{}, err
 	}
+	notifyCompactionTune("agents.tier")
 	fields := value.(map[string]any)
 	tier, _ := fields["tier"].(string)
 	global := scope == wsconfig.ScopeGlobal

@@ -26,6 +26,8 @@ import (
 
 // WaitTarget identifies which durable queues a Wait call should check.
 type WaitTarget struct {
+	// Automatic waits see only entries that are ready for parent delivery.
+	Automatic bool
 	// SessionKey is the caller's own session_key: always used to compute the
 	// caller's reply-id queue, and compared against the named inbox's Owner
 	// pointer when Slug is set.
@@ -335,6 +337,7 @@ type resolvedWaitTarget struct {
 	steerOnly  bool   // count only the inbox entries marked for steering
 	interrupt  bool   // also count the interrupt entries
 	noBoard    bool   // count no held message, only interrupt entries
+	automatic  bool
 }
 
 // resolveWaitTarget performs every resolution step that only needs to run
@@ -342,6 +345,7 @@ type resolvedWaitTarget struct {
 // deriving the caller's reply-id + registry path.
 func resolveWaitTarget(target WaitTarget) (resolvedWaitTarget, error) {
 	r := resolvedWaitTarget{
+		automatic:  target.Automatic,
 		store:      target.Paths.Store(),
 		sessionKey: target.SessionKey,
 		inboxDir:   target.InboxDir,
@@ -377,7 +381,7 @@ func resolveWaitTarget(target WaitTarget) (resolvedWaitTarget, error) {
 func (r resolvedWaitTarget) peek() (WaitResult, error) {
 	var named []Envelope
 	if r.namedPath != "" {
-		p, ok, queue, err := r.store.NamedQueue(r.namedPath, r.namedName)
+		p, ok, queue, err := r.store.namedQueue(r.namedPath, r.namedName, r.automatic)
 		if err != nil {
 			return WaitResult{}, err
 		}
@@ -386,7 +390,7 @@ func (r resolvedWaitTarget) peek() (WaitResult, error) {
 		}
 	}
 
-	reply, err := r.store.ReplyQueue(r.replyID)
+	reply, err := r.store.replyQueue(r.replyID, r.automatic)
 	if err != nil {
 		return WaitResult{}, err
 	}

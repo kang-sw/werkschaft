@@ -1,0 +1,266 @@
+import type { Options, Initial, Handle, SceneInstance, Frame, BeforeRender, EngineApi, SceneId, Quality, Tod } from "./types.ts";
+import { createEngine } from "./engine.ts";
+import { createScheduler } from "./scheduler.ts";
+import { QUALITY, pixelRatio, reflectionSize } from "./quality.ts";
+import * as glsl from "./glsl.ts";
+import * as geom from "./geom.ts";
+import * as sky from "./sky.ts";
+import * as particles from "./particles.ts";
+import * as tod from "./tod.ts";
+import { createResources, sceneResources, disposeObject, yieldBuild } from "./resources.ts";
+
+declare global {
+  interface Window { __wsCompanionSceneDebug?: { stylize?: number; tod?: string; timeOverride?: number } }
+}
+const isTod = (s: unknown): s is Tod => s === "auto" || s === "day" || s === "golden" || s === "blue";
+const isQuality = (s: unknown): s is Quality => s === "low" || s === "balanced" || s === "high";
+const isScene = (s: unknown): s is SceneId => s === "colosseum" || s === "moraine";
+
+export function mount(opts: Options, initial: Initial): Handle {
+  const { THREE, bay, canvas } = opts, doc = bay.ownerDocument;
+  const win = doc.defaultView ?? window;
+  const motion = win.matchMedia("(prefers-reduced-motion: reduce)"), wide = win.matchMedia("(min-width: 1600px)");
+  const lifetime = new AbortController(), listeners = { signal: lifetime.signal };
+  const engine = createEngine(THREE, canvas, isQuality(initial.quality) ? initial.quality : "balanced");
+  const engineApi: EngineApi = {
+    glsl, geom, sky, particles, tod, shared: engine.shared,
+    renderer: engine.renderer, size: engine.size, post: engine.post,
+    get quality() { return engine.quality; }, get hdr() { return engine.hdr; },
+    reflectionSize: (w, h, q = engine.quality) => reflectionSize(w, h, q),
+    createRenderTarget: engine.createRenderTarget, releaseRenderTarget: engine.releaseRenderTarget,
+    renderTo: engine.renderTo, createResources, sceneResources, disposeObject, yieldBuild,
+  };
+  let sceneId = initial.scene, mode = isTod(initial.tod) ? initial.tod : "auto";
+  let scene: SceneInstance | null = null, fx: ReturnType<typeof particles.createParticles> | null = null;
+  let build: AbortController | null = null, generation = 0;
+  let list: HTMLElement | null = null, listEvents: AbortController | null = null;
+  let intersection: IntersectionObserver | null = null, intersecting = true;
+  let disposed = false, lost = false, unavailable = false, visible = false;
+  let time = 0, lastTime = -Infinity, frames = 0, blend = 0;
+  let width = 1, height = 1, px = 0, py = 0, tx = 0, ty = 0;
+  let lightingActive = false;
+  const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 14000);
+  camera.layers.enable(particles.FX_LAYER);
+  const point = new THREE.Vector3(), target = new THREE.Vector3(), head = new THREE.Vector3();
+  const sunScreen = new THREE.Vector3(), fwd = new THREE.Vector3(), studioSun = new THREE.Vector3(), lampPos = new THREE.Vector3();
+  const snapshot = tod.createLightingSnapshot();
+  const lamp = { pos: lampPos, color: [1, 1, 1] as [number, number, number], intensity: 1 };
+  const lighting: tod.LightingInput = { preset: tod.DEFAULT_PRESETS.day, sun: studioSun, visibility: 1, lamp: null };
+  const preset = tod.clonePreset(tod.DEFAULT_PRESETS.day);
+  const frame: Frame = { dt: 0, time: 0, idle: false, reducedMotion: false, quality: engine.quality, camera, sunDir: engine.shared.uSunDir.value, preset };
+  const before: BeforeRender = { ...frame, renderer: engine.renderer, engineApi };
+  const scheduler = createScheduler({
+    now: () => win.performance.now(), request: f => win.requestAnimationFrame(f),
+    cancel: id => win.cancelAnimationFrame(id),
+    timeout: (f, delay) => win.setTimeout(f, delay), clear: id => win.clearTimeout(id),
+  }, render, opts.isIdle);
+
+  function clearLighting() {
+    if (!lightingActive) return;
+    lightingActive = false; opts.onLighting?.(null);
+  }
+  function stop() { scheduler.stop(); lastTime = -Infinity; clearLighting(); }
+  function measure() {
+    visible = false;
+    if (disposed || !list || lost || unavailable || doc.hidden || !intersecting || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
+    const pane = bay.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= viewport.top + list.clientHeight) return false;
+    visible = true;
+    const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
+    const changed = width !== pane.width || height !== pane.height || pr !== engine.size.pr;
+    width = pane.width; height = pane.height;
+    if (changed) {
+      engine.setSize(width, height, pr);
+      camera.aspect = width / height; camera.updateProjectionMatrix();
+      scene?.resize?.(engine.size, engine.quality);
+    }
+    return changed;
+  }
+  function refresh(force = false) {
+    const changed = measure();
+    if (!visible || !scene) { stop(); return; }
+    scheduler.refresh(true, motion.matches, force || changed);
+  }
+  function render(now: number) {
+    if (disposed || lost || unavailable || !visible || !scene) return;
+    // visibilitychange normally handles this; guard races before the next event.
+    if (doc.hidden) { visible = false; stop(); return; }
+    try {
+      const idle = opts.isIdle(), reduced = motion.matches;
+      const dt = Number.isFinite(lastTime) ? Math.min(0.2, Math.max(0, now - lastTime) / 1000) : 0;
+      lastTime = now;
+      if (!reduced) time += dt;
+      const debug = win.__wsCompanionSceneDebug;
+      const selected = isTod(debug?.tod) ? debug.tod : mode;
+      const hour = typeof debug?.timeOverride === "number" ? debug.timeOverride : tod.localHour();
+      const sampled = tod.sampleTod(selected, hour, scene.tod ?? tod.DEFAULT_PRESETS, preset);
+      blend = sampled.blend;
+      tod.applyTod(preset, engine.shared, engine.post, scene.hazeBase);
+      const stylize = typeof debug?.stylize === "number" && Number.isFinite(debug.stylize) ? geom.clamp(debug.stylize, 0, 1) : 0.25;
+      engine.shared.uStylize.value = engine.post.stylize = stylize;
+      engine.shared.uTime.value = reduced ? 0 : time;
+      Object.assign(frame, { dt: reduced || idle ? 0 : dt, time: reduced ? 0 : time, idle, reducedMotion: reduced, quality: engine.quality });
+      scene.update?.(frame);
+      const follow = reduced ? 1 : Math.min(1, dt * 2.5);
+      px += (tx - px) * follow; py += (ty - py) * follow;
+      const yaw = px * 0.036, pitch = py * 0.018, d = scene.dock;
+      scene.anchor.updateWorldMatrix(true, false);
+      point.set(Math.sin(yaw) * Math.cos(pitch) * d.dist, d.height + Math.sin(pitch) * d.dist, Math.cos(yaw) * Math.cos(pitch) * d.dist);
+      target.set(0, d.height, 0);
+      scene.anchor.localToWorld(point); scene.anchor.localToWorld(target);
+      camera.position.copy(point); camera.lookAt(target);
+      camera.fov = d.fov; camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+      scene.sky?.update(camera);
+      if (scene.sky) { scene.sky.uniforms.uCirrus.value = preset.cirrus; scene.sky.uniforms.uStars.value = preset.stars; }
+      engine.renderer.info.reset();
+      engine.updateShadows(scene.scene);
+      fx?.update(camera, engine.size.H);
+      const sun = engine.shared.uSunDir.value;
+      camera.getWorldDirection(fwd);
+      const facing = fwd.dot(sun);
+      sunScreen.copy(camera.position).addScaledVector(sun, 1000).project(camera);
+      engine.post.sunUV[0] = sunScreen.x * 0.5 + 0.5; engine.post.sunUV[1] = sunScreen.y * 0.5 + 0.5;
+      engine.post.sunVis = facing > 0 ? (1 - geom.smoothstep(1, 1.6, Math.max(Math.abs(sunScreen.x), Math.abs(sunScreen.y)))) * geom.smoothstep(-0.02, 0.05, sun.y) * geom.smoothstep(0, 0.25, facing) : 0;
+      Object.assign(before, frame);
+      scene.beforeRender?.(before);
+      engine.render(scene.scene, camera, reduced ? 0 : time);
+      head.set(0, d.height + 0.09, 0); scene.anchor.localToWorld(head);
+      studioSun.copy(sun).transformDirection(camera.matrixWorldInverse);
+      lighting.preset = preset; lighting.visibility = scene.sunVisibility?.(head, sun) ?? 1;
+      const L = scene.interiorLight;
+      if (L) {
+        L.parent.updateWorldMatrix(true, false); L.parent.localToWorld(lampPos.fromArray(L.local));
+        lampPos.sub(head);
+        const distance = Math.min(6, lampPos.length());
+        lampPos.transformDirection(camera.matrixWorldInverse).multiplyScalar(distance); lampPos.y += 1.4;
+        lamp.color = L.color; lamp.intensity = L.intensity ?? 1; lighting.lamp = lamp;
+      } else lighting.lamp = null;
+      opts.onLighting?.(tod.lightingSnapshot(lighting, snapshot)); lightingActive = true;
+      frames++; opts.fallback(false);
+    } catch (error) {
+      lost = engine.gl.isContextLost(); unavailable = !lost;
+      visible = false; stop(); opts.fallback(true);
+      if (!lost) console.warn("Companion scene rendering failed", error);
+    }
+  }
+  function disposeScene() {
+    if (scene && fx) scene.scene.remove(fx.group);
+    fx?.dispose(); fx = null;
+    scene?.dispose(); scene = null;
+    engine.setShadows([]);
+  }
+  async function loadScene(id: SceneId) {
+    const ticket = ++generation;
+    build?.abort(); build = new AbortController();
+    const signal = build.signal;
+    stop(); clearLighting(); disposeScene();
+    opts.onLighting?.(null);
+    try {
+      const module = await opts.loadScene(id);
+      if (signal.aborted || disposed || ticket !== generation) return;
+      const created = await module.createScene({ THREE, engineApi, signal, quality: engine.quality });
+      if (signal.aborted || disposed || ticket !== generation) { created.dispose(); return; }
+      scene = created;
+      const density = QUALITY[engine.quality].particles;
+      fx = particles.createParticles(THREE, engine.shared, { motes: Math.round(520 * density), petals: Math.round(180 * density) });
+      fx.setStyle(scene.fx); scene.scene.add(fx.group);
+      engine.setShadows(scene.cascades ?? []);
+      scene.resize?.(engine.size, engine.quality);
+      unavailable = false;
+      refresh(true);
+    } catch (error) {
+      if (signal.aborted || disposed || ticket !== generation) return;
+      disposeScene(); unavailable = true; opts.fallback(true); opts.onLighting?.(null);
+      console.warn("Companion scene build failed", error);
+    }
+  }
+  const size = new ResizeObserver(() => refresh());
+  size.observe(bay);
+  let drawerOpen = doc.documentElement.classList.contains("rail-open");
+  const railClass = new MutationObserver(() => {
+    const open = doc.documentElement.classList.contains("rail-open");
+    if (open !== drawerOpen) { drawerOpen = open; refresh(); }
+  });
+  railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class"] });
+  doc.addEventListener("visibilitychange", () => refresh(true), listeners);
+  wide.addEventListener("change", () => refresh(), listeners);
+  motion.addEventListener("change", () => { stop(); refresh(true); }, listeners);
+  canvas.addEventListener("webglcontextlost", event => {
+    event.preventDefault(); lost = true; visible = false; stop(); opts.onLighting?.(null); opts.fallback(true);
+  }, listeners);
+  canvas.addEventListener("webglcontextrestored", () => {
+    if (disposed) return;
+    lost = unavailable = false; engine.restore(); scene?.resize?.(engine.size, engine.quality); refresh(true);
+  }, listeners);
+  // The transparent avatar overlays the canvas, so observe the bay's parent as well.
+  const pointerHost = bay.parentElement ?? bay;
+  pointerHost.addEventListener("pointermove", event => {
+    if (!visible || disposed || motion.matches) return;
+    const pane = bay.getBoundingClientRect();
+    tx = geom.clamp(((event.clientX - pane.left) / pane.width) * 2 - 1, -1, 1);
+    ty = geom.clamp(-(((event.clientY - pane.top) / pane.height) * 2 - 1), -1, 1);
+    opts.activity();
+  }, { passive: true, ...listeners });
+  pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
+
+  function bind(next: HTMLElement | null) {
+    if (disposed || next === list) return;
+    stop(); intersection?.disconnect(); listEvents?.abort();
+    if (list) size.unobserve(list);
+    list = next; intersecting = true;
+    if (list) {
+      const current = list;
+      listEvents = new AbortController();
+      current.addEventListener("scroll", () => { opts.activity(); refresh(); }, { passive: true, signal: listEvents.signal });
+      size.observe(current);
+      intersection = new IntersectionObserver(entries => {
+        if (list !== current) return;
+        intersecting = entries.some(entry => entry.target === bay && entry.isIntersecting);
+        refresh();
+      }, { root: current });
+      intersection.observe(bay);
+    }
+    refresh(true);
+  }
+  if (isScene(sceneId)) void loadScene(sceneId);
+  return {
+    bind, refresh,
+    wake() { if (!disposed && visible && !motion.matches && !lost && !unavailable) { stop(); refresh(true); } },
+    setPreset(next) {
+      if (disposed || !isScene(next) || next === sceneId) return;
+      sceneId = next; unavailable = false; void loadScene(next);
+    },
+    setOptions(options) {
+      if (disposed) return;
+      let changed = false;
+      if (isTod(options.tod) && options.tod !== mode) { mode = options.tod; engine.invalidateShadows(); changed = true; }
+      if (isQuality(options.quality) && options.quality !== engine.quality) {
+        engine.setQuality(options.quality); changed = true;
+        // An unfinished build captured its old quality; restart it with the new tier.
+        if (!scene) { void loadScene(sceneId); return; }
+        if (fx) scene.scene.remove(fx.group);
+        fx?.dispose();
+        const density = QUALITY[engine.quality].particles;
+        fx = particles.createParticles(THREE, engine.shared, { motes: Math.round(520 * density), petals: Math.round(180 * density) });
+        fx.setStyle(scene.fx); scene.scene.add(fx.group);
+        scene.resize?.(engine.size, engine.quality);
+      }
+      if (changed) refresh(true);
+    },
+    debugState() {
+      const info = engine.renderer.info;
+      return {
+        scene: disposed ? null : sceneId, ready: !!scene && !disposed, quality: engine.quality, tod: mode, todBlend: blend,
+        fps: scheduler.fps, frames, shadowRenders: engine.shadowRenders, renderTargets: engine.renderTargets,
+        geometries: disposed ? 0 : info.memory.geometries, textures: disposed ? 0 : info.memory.textures,
+        programs: disposed ? 0 : info.programs?.length ?? 0, drawCalls: disposed ? 0 : info.render.calls, contextLost: lost,
+      };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true; generation++; build?.abort(); stop();
+      lifetime.abort(); listEvents?.abort(); intersection?.disconnect(); size.disconnect(); railClass.disconnect();
+      try { disposeScene(); } finally { engine.dispose(); opts.onLighting?.(null); list = null; }
+    },
+  };
+}

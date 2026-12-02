@@ -16,7 +16,18 @@ func TestNestedReportDeliveryDoesNotRaceTheChildLoop(t *testing.T) {
 	agyLead := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.config.Config)
 	parent, pp := h.agentRunning(agyLead, AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
 	child, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "nested", Tier: "agy.small", Authority: "read-only"})
+	convRecord := func(id string) (Record, bool) {
+		c := h.runner.conv(id)
+		if c == nil {
+			return Record{}, false
+		}
+		return c.record(), true
+	}
 	pp.reply("parent done")
+	eventually(t, "parent turn held for child", func() bool {
+		rec, ok := convRecord(parent)
+		return ok && rec.HeldTurn != nil
+	})
 	commands := func(n int) {
 		for range n {
 			cp.events <- Event{Live: &wslive.Event{Kind: wslive.KindCommands, Commands: []wslive.SlashCommand{{Name: "compact"}}}}
@@ -28,13 +39,17 @@ func TestNestedReportDeliveryDoesNotRaceTheChildLoop(t *testing.T) {
 	// copying its record for each command list meanwhile.
 	commands(200)
 	eventually(t, "the nested report delivered", func() bool {
-		rec := h.record(child)
-		return rec.LastTurn != nil && len(rec.PendingReports) == 0
+		rec, ok := convRecord(child)
+		return ok && rec.LastTurn != nil && len(rec.PendingReports) == 0
 	})
 	if sent := pp.nextSent(t); sent == "" {
 		t.Fatal("the parent got an empty report turn")
 	}
 	pp.reply("report read")
+	eventually(t, "parent report turn settled", func() bool {
+		rec, ok := convRecord(parent)
+		return ok && rec.LastTurn != nil && !rec.TurnOpen
+	})
 	h.asleep(child)
 	h.asleep(parent)
 }

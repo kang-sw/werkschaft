@@ -1,0 +1,167 @@
+/* Dark tonal surfaces per ai-docs/manuals/dashboard-style.md (borderless Material
+   ladder, 12/10/8/6 radii, tabular numerics). The HUD stays outside the 3D frame
+   so the docked crop is judged exactly as the live rail shows it. */
+:root {
+  --wb-bg: #141518;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-well: #16181c;
+  --wb-hover: #25272c;
+  --wb-fg: #e7e7e4;
+  --wb-muted-fg: #a2a6ad;
+  --wb-primary: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --wb-ok: #6cc39a;
+  --wb-warn: #e0a36c;
+  --wb-fail: #f0797e;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --d-shell-bg: #111216;
+  --d-stage-bg: #0d0e11;
+  --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --slot-w: 240px;
+  --slot-h: 256px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--wb-bg); color: var(--wb-fg); font: 13px/1.5 var(--wb-sans); overflow: hidden; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+[hidden] { display: none !important; }
+kbd { font: 11px var(--wb-mono); padding: 0 4px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-fg); }
+
+#app { position: fixed; inset: 0; display: grid; grid-template-rows: 48px 1fr; }
+
+/* ---------------------------------------------------------------- header -- */
+.top { display: flex; align-items: center; gap: 16px; padding: 0 14px; background: var(--d-shell-bg); min-width: 0; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; white-space: nowrap; }
+.brand .mark { width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(135deg, #ffc58a, var(--wb-primary)); }
+.vp-pills { display: flex; gap: 4px; margin: 0 auto; padding: 3px; border-radius: 10px; background: var(--wb-well); overflow-x: auto; scrollbar-width: none; }
+.vp-pill { display: flex; align-items: center; gap: 7px; padding: 4px 11px 4px 5px; border-radius: 8px; color: var(--wb-muted-fg); white-space: nowrap; transition: background .15s, color .15s; }
+.vp-pill:hover { background: var(--wb-hover); color: var(--wb-fg); }
+.vp-pill .k { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); font: 700 11px var(--wb-mono); }
+.vp-pill.on { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); color: var(--wb-fg); }
+.vp-pill.on .k { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.vp-pill:focus-visible, .seg button:focus-visible, .scrub-track:focus-visible, .rlist:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.top-right { display: flex; align-items: center; gap: 8px; }
+
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--wb-well); flex-wrap: wrap; }
+.seg button { padding: 3px 10px; border-radius: 6px; color: var(--wb-muted-fg); font-size: 12px; white-space: nowrap; }
+.seg button:hover { background: var(--wb-hover); color: var(--wb-fg); }
+.seg button.on { background: var(--wb-muted); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+
+/* ------------------------------------------------------------------ main -- */
+.main { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
+.stage { position: relative; overflow: hidden; background: var(--d-stage-bg); min-width: 0; min-height: 0; }
+canvas#view { display: block; width: 100%; height: 100%; touch-action: none; }
+
+/* Docked: a 1:1 mock of the dashboard rail — companion slot over #rlist. */
+.rail-mock { position: absolute; top: 14px; bottom: 14px; left: 50%; transform: translateX(-50%); width: calc(var(--slot-w) + 24px);
+  display: flex; flex-direction: column; padding: 8px 12px 12px; border-radius: 12px; background: var(--d-shell-bg); box-shadow: var(--wb-shadow-hi); }
+body[data-viewport="docked2"] { --slot-w: 480px; --slot-h: 512px; }
+body[data-viewport="wide"] .rail-mock { display: none; }
+.slot-head, .rl-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 6px; font-size: 11px; color: var(--wb-muted-fg); }
+.rl-head { padding-top: 10px; }
+.lbl { text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.slot-dim, .count { font: 11px var(--wb-mono); font-variant-numeric: tabular-nums; }
+.slot { position: relative; flex: none; width: var(--slot-w); height: var(--slot-h); border-radius: 10px; overflow: hidden; background: #000; }
+.rlist { flex: 1; min-height: 80px; overflow-y: auto; border-radius: 8px; background: var(--wb-well); padding: 4px; scrollbar-width: thin; scrollbar-color: var(--wb-muted) transparent; }
+.rl-row { display: grid; grid-template-columns: 8px 1fr auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; }
+.rl-row:hover { background: var(--wb-hover); }
+.rl-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wb-muted); }
+.rl-row .dot.run { background: var(--wb-ok); }
+.rl-row .dot.wait { background: var(--wb-warn); }
+.rl-row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-row .m { color: var(--wb-muted-fg); font: 11px var(--wb-mono); }
+
+/* Wide / cinema: full stage, the docked crop marked in the centre. */
+.wide-host { position: absolute; inset: 0; display: none; }
+body[data-viewport="wide"] .wide-host { display: block; }
+.crop { position: absolute; top: 0; bottom: 0; left: 50%; height: 100%; aspect-ratio: 240 / 256; transform: translateX(-50%); pointer-events: none;
+  outline: 1px dashed color-mix(in srgb, var(--wb-fg) 55%, transparent); outline-offset: -1px; z-index: 2;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / .28); }
+.crop-tag { position: absolute; top: 8px; left: 8px; padding: 1px 7px; border-radius: 6px; font: 11px var(--wb-mono); color: var(--wb-fg); background: rgb(0 0 0 / .45); }
+
+/* Vertical scroll scrubber: 0% at top (rlist top), 100% at bottom. */
+.scrub { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); height: min(70%, 520px); display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 4; }
+.scrub-end { font: 10px var(--wb-mono); color: var(--wb-muted-fg); }
+.scrub-track { position: relative; flex: 1; width: 22px; cursor: ns-resize; border-radius: 11px; background: var(--hud-glass); backdrop-filter: blur(8px); box-shadow: var(--wb-shadow); touch-action: none; }
+.scrub-track::before { content: ""; position: absolute; left: 10px; top: 10px; bottom: 10px; width: 2px; border-radius: 1px; background: var(--wb-line); }
+.scrub-fill { position: absolute; left: 10px; top: 10px; width: 2px; height: 0; border-radius: 1px; background: linear-gradient(var(--wb-primary), #ffc58a); }
+.scrub-ghost { position: absolute; left: 5px; width: 12px; height: 2px; margin-top: -1px; top: 10px; border-radius: 1px; background: #ffc58a; }
+.scrub-thumb { position: absolute; left: 4px; top: 10px; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--wb-fg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 45%, transparent), var(--wb-shadow); }
+.scrub-track.dragging .scrub-thumb { background: var(--wb-primary); }
+
+/* Caption: per-candidate EN/KO line, glass card away from the docked crop. */
+.caption { position: absolute; left: 16px; bottom: 16px; max-width: 380px; padding: 10px 14px 11px; border-radius: 12px; background: var(--hud-glass); backdrop-filter: blur(10px); box-shadow: var(--wb-shadow-hi); z-index: 3; }
+body[data-viewport^="docked"] .caption { right: calc(50% + var(--slot-w) / 2 + 30px); left: 16px; max-width: 380px; margin-left: auto; min-width: 180px; }
+/* wide: the crop fills the stage height, so the caption collapses to a title
+   pill parked over the crop's lower-left corner (the avatar-occluded zone)
+   and expands on hover / keyboard focus */
+body[data-viewport="wide"] .caption { max-width: 360px; cursor: default; }
+body[data-viewport="wide"] .caption:not(:hover):not(:focus-within) p { display: none; }
+.cap-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; }
+.cap-id { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 700 11px var(--wb-mono); }
+.caption p { margin: 6px 0 0; font-size: 12px; color: var(--wb-muted-fg); }
+.caption .cap-ko { color: var(--wb-fg); opacity: .86; word-break: keep-all; }
+
+.boot { position: absolute; inset: 0; z-index: 9; display: grid; place-content: center; justify-items: center; gap: 12px; background: var(--d-stage-bg); color: var(--wb-muted-fg); transition: opacity .5s; }
+.boot.done { opacity: 0; pointer-events: none; }
+.boot.fatal { color: var(--wb-fail); }
+.spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--wb-muted); border-top-color: var(--wb-primary); animation: spin .9s linear infinite; }
+.boot.fatal .spinner { display: none; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+/* ----------------------------------------------------------------- panel -- */
+.panel { overflow-y: auto; padding: 12px 14px 18px; background: var(--d-shell-bg); display: flex; flex-direction: column; gap: 14px; }
+.group h3 { margin: 0 0 7px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--wb-muted-fg); }
+.chk { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12px; color: var(--wb-muted-fg); cursor: pointer; }
+.chk input { accent-color: var(--wb-primary); margin: 0; }
+.tele { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--wb-well); font: 11.5px/1.55 var(--wb-mono); font-variant-numeric: tabular-nums; }
+.tele dt { color: var(--wb-muted-fg); }
+.tele dd { margin: 0; text-align: right; white-space: nowrap; }
+.tele dd.hi { color: var(--wb-primary); }
+.keys p { margin: 0; font-size: 11.5px; line-height: 1.9; color: var(--wb-muted-fg); }
+.keys .save { margin-top: 8px; font: 11px var(--wb-mono); }
+.save.saving { color: var(--wb-warn); }
+.save.saved { color: var(--wb-ok); }
+.save.error { color: var(--wb-fail); }
+
+.toasts { position: fixed; right: 316px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 20; pointer-events: none; }
+.toast { padding: 7px 12px; border-radius: 8px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi); font-size: 12px; animation: tin .2s ease-out; }
+.toast.error { color: var(--wb-fail); }
+.toast.ok { color: var(--wb-ok); }
+@keyframes tin { from { opacity: 0; transform: translateY(6px); } }
+
+/* hud=0 capture mode */
+body[data-hud="0"] #app { grid-template-rows: 1fr; }
+body[data-hud="0"] .top, body[data-hud="0"] .panel, body[data-hud="0"] .caption, body[data-hud="0"] .scrub { display: none; }
+body[data-hud="0"] .main { grid-template-columns: 1fr 0; }
+
+/* ------------------------------------------------- occlusion silhouette -- */
+.occ { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+body > .occ { display: none; }
+.occ .sil { fill: #0f1115; }
+.occ .sil .lid { fill: #1b1d22; }
+.occ .sil .deck { fill: #24262b; }
+.occ .rim path { fill: none; stroke: url(#occRim); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.occ .logo { fill: #3a3d44; }
+body[data-overlay="translucent"] .occ .sil, body[data-overlay="translucent"] .occ .sil .lid, body[data-overlay="translucent"] .occ .sil .deck { fill: rgb(12 14 18 / .5); stroke: var(--wb-primary); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+body[data-overlay="translucent"] .occ .rim, body[data-overlay="translucent"] .occ .logo { display: none; }
+body[data-overlay="off"] .occ .sil, body[data-overlay="off"] .occ .rim, body[data-overlay="off"] .occ .logo { display: none; }
+.occ .guides { display: none; }
+body[data-guides="1"] .occ .guides { display: inline; }
+.occ .guides rect { fill: color-mix(in srgb, var(--wb-primary) 8%, transparent); stroke: var(--wb-primary); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.occ .guides line { stroke: #ffc58a; stroke-width: 1; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; }
+.occ .guides text { fill: var(--wb-primary); font: 8px var(--wb-mono); }
+
+@media (max-width: 980px) {
+  .main { grid-template-columns: 1fr 250px; }
+  .toasts { right: 266px; }
+  .vp-pill .n { display: none; }
+  .vp-pill { padding-right: 5px; }
+}

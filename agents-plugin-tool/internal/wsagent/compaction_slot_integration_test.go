@@ -3,16 +3,20 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func compactionSlotRegistry(t *testing.T, harness string) (*wscred.AccountSlotRegistry, string) {
@@ -319,6 +323,220 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 			}
 			if c.record().WSKey != key {
 				t.Fatal("pinned rotation changed hosted authority")
+			}
+		})
+	}
+}
+
+func TestPooledSummarySlotNowWaitsOutsideLoop(t *testing.T) {
+	reg, _ := compactionSlotRegistry(t, BackendCodex)
+	backend := &slotTestBackend{}
+	r, id := newSlotTestRunner(t, t.TempDir(), wsconfig.CompactionModeWS, reg, t.TempDir(), backend)
+	pool := newControlledSummaryPool()
+	installPooledSummary(t, r, pool)
+	settleWarmTurn(t, r, &backend.wsCompactBackend, id, "")
+	done := make(chan error, 1)
+	go func() { _, err := r.SwitchConversationAccountSlotNow(id, "slot-next"); done <- err }()
+	req := awaitSummaryRequest(t, pool)
+	if req.Acquire.AccountSlotID != "slot-next" || req.Acquire.Harness != BackendCodex {
+		t.Fatalf("route=%+v", req.Acquire)
+	}
+	c := r.conv(id)
+	responsive := make(chan struct{})
+	go func() { c.do(func() {}); close(responsive) }()
+	select {
+	case <-responsive:
+	case <-time.After(time.Second):
+		t.Fatal("slot API blocked conv loop")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("slot API returned before rotation: %v", err)
+	default:
+	}
+	close(pool.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slot API did not complete")
+	}
+	if got := c.record().AccountSlotID; got != "slot-next" {
+		t.Fatal(got)
+	}
+}
+
+func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
+	pool := newControlledSummaryPool()
+	_, _, _, c := pooledTestRunner(t, pool)
+	c.do(func() {
+		c.update(func(rec *Record) { rec.AccountSlotID = "current"; rec.PendingAccountSlotID = "pending" })
+	})
+	// Record persistence is existing lifecycle work, outside the summary peek.
+	before := wsstate.FileIOCounters()
+	c.do(func() {
+		for range 100 {
+			if got := c.summaryAccountSlot(&compactRequest{}, BackendClaude); got != "pending" {
+				t.Errorf("pending=%q", got)
+			}
+			if got := c.summaryAccountSlot(&compactRequest{targetSlotID: "explicit"}, BackendClaude); got != "explicit" {
+				t.Errorf("explicit=%q", got)
+			}
+			c.loadCompactionSummary(c.summaryCache.gen)
+		}
+	})
+	after := wsstate.FileIOCounters()
+	for site, n := range after {
+		if n != before[site] {
+			t.Errorf("peek/cache %s delta=%d", site, n-before[site])
+		}
+	}
+}
+
+func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pool-failure=%v", fail), func(t *testing.T) {
+			reg, _ := compactionSlotRegistry(t, BackendAgy)
+			// The shared helper writes Codex credentials for non-Claude harnesses.
+			slot, _ := reg.ResolveSlot(BackendAgy, "slot-next")
+			writeTestAgyAuth(t, slot.ConfigDir, "ya29.healthy")
+			b := &wsCompactBackend{}
+			var mu sync.Mutex
+			var reports []TurnReport
+			runner, _ := newMultiHarnessSlotRunner(t, t.TempDir(), reg, t.TempDir(), map[string]Backend{BackendAgy: b}, func(o *Options) {
+				o.Report = func(rep TurnReport) { mu.Lock(); defer mu.Unlock(); reports = append(reports, rep) }
+			})
+			pool := newControlledSummaryPool()
+			if fail {
+				pool.err = context.DeadlineExceeded
+			}
+			installPooledSummary(t, runner, pool)
+			lead, err := runner.CreateLead(BackendAgy, runner.opts.Config.RepoRoot, LeadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker, err := runner.Spawn(SpawnSpec{Profile: AgentWorkerProfile(BackendAgy), Root: runner.opts.Config.RepoRoot, Prompt: "worker task", Parent: &ParentRef{Kind: ParentLead, ReplyID: lead.ID}, spawnerBackend: BackendAgy, PermissionLevel: PermissionReadOnly, delegatedAuthority: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitWSCompact(t, "worker initial", func() bool {
+				q := b.latest()
+				if q == nil {
+					return false
+				}
+				s, _ := q.sent()
+				return len(s) == 1
+			})
+			c := runner.conv(worker.ID)
+			c.do(func() {
+				c.quotaFailoverSlot = "slot-next"
+				c.endTurn("429 exhausted", false)
+			})
+			req := awaitSummaryRequest(t, pool)
+			if req.Acquire.AccountSlotID != "slot-next" {
+				t.Fatalf("summary used wrong quota target: %+v", req.Acquire)
+			}
+			c.do(func() {
+				if !c.compactHoldsReport() {
+					t.Error("worker report hold missing")
+				}
+			})
+			mu.Lock()
+			n := len(reports)
+			mu.Unlock()
+			if n != 0 {
+				t.Fatalf("premature reports=%d", n)
+			}
+			starts, _, _ := b.snapshot()
+			if len(starts) != 1 {
+				t.Fatalf("retired before summary: %d", len(starts))
+			}
+			close(pool.release)
+			waitWSCompact(t, "quota continuation", func() bool {
+				starts, _, _ := b.snapshot()
+				if len(starts) != 2 {
+					return false
+				}
+				s, _ := b.latest().sent()
+				return len(s) == 1
+			})
+			mu.Lock()
+			n = len(reports)
+			mu.Unlock()
+			if n != 0 {
+				t.Fatalf("premature report after continuation: %d", n)
+			}
+			b.latest().events <- Event{TurnEnd: true}
+			waitWSCompact(t, "one worker report", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
+		})
+	}
+}
+
+func TestPooledSummaryProcesslessPendingSlot(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit-restart=%v", restart), func(t *testing.T) {
+			reg, _ := compactionSlotRegistry(t, BackendAgy)
+			slot, _ := reg.ResolveSlot(BackendAgy, "slot-next")
+			writeTestAgyAuth(t, slot.ConfigDir, "ya29.next")
+			b := &wsCompactBackend{}
+			r, _ := newMultiHarnessSlotRunner(t, t.TempDir(), reg, t.TempDir(), map[string]Backend{BackendAgy: b}, nil)
+			pool := newControlledSummaryPool()
+			installPooledSummary(t, r, pool)
+			st, err := r.CreateLead(BackendAgy, r.opts.Config.RepoRoot, LeadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			settleWarmTurn(t, r, b, st.ID, "source-session")
+			if !restart {
+				stopConvProcess(t, r, st.ID)
+			}
+			if _, err := r.QueueConversationAccountSlot(st.ID, "slot-next"); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			if restart {
+				go func() { _, err := r.Restart(st.ID); done <- err }()
+			} else {
+				if _, err := r.Send(st.ID, "after stopped-slot rotation"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req := awaitSummaryRequest(t, pool)
+			if req.Acquire.AccountSlotID != "slot-next" {
+				t.Fatal(req.Acquire)
+			}
+			c := r.conv(st.ID)
+			c.do(func() {
+				if c.summaryPending == nil {
+					t.Error("missing startup hold")
+				}
+			})
+			close(pool.release)
+			if restart {
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("restart blocked")
+				}
+				if _, err := r.Send(st.ID, "after stopped-slot rotation"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitWSCompact(t, "startup queued input", func() bool {
+				starts, _, _ := b.snapshot()
+				if len(starts) != 2 {
+					return false
+				}
+				sent, _ := b.latest().sent()
+				return strings.Contains(strings.Join(sent, "\n"), "after stopped-slot rotation")
+			})
+			if rec := c.record(); rec.AccountSlotID != "slot-next" || rec.PendingAccountSlotID != "" {
+				t.Fatal(rec.AccountSlotID, rec.PendingAccountSlotID)
 			}
 		})
 	}

@@ -248,6 +248,7 @@
     const mixer = engine.createMixer(host);
 
     return {
+      authorFrame() { return { host, total: time?.total || 0 }; },
       frame(evaluate, config) {
         time = config;
         baseTargets = config.targets;

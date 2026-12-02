@@ -33,6 +33,11 @@
     if (bytes !== targetBytes || s.slice(pos, pos + 10) !== "</textref>") return -1;
     return pos + 10;
   }
+  function skipTextfile(s, start) {
+    if (window.WsTextFile) return window.WsTextFile.skipTextFile(s, start);
+    // Isolated legacy fixtures may omit the helpers; keep previews opaque.
+    return s.slice(start, start + 10) === "<textfile " ? s.length : -1;
+  }
   function parseMailboxTag(s, start) {
     start = start || 0;
     if (!s || s.slice(start, start + 9) !== "<mailbox ") return null;
@@ -83,6 +88,10 @@
         if (s.slice(i, i + 9) === "<textref ") {
           var tend = skipTextref(s, i);
           if (tend > i) { i = tend; continue; }
+        }
+        if (s.slice(i, i + 10) === "<textfile ") {
+          var tfend = skipTextfile(s, i);
+          if (tfend > i) { i = tfend; continue; }
         }
         if (s.slice(i, i + 9) === "<mailbox ") {
           var m = parseMailboxTag(s, i);
@@ -797,7 +806,7 @@
     attach: attach, topicPicker: topicPicker, sweep: sweep, token: token, rank: rank,
     valid: valid, shifted: shifted, stripMarkers: stripMarkers, command: command,
     focused: focused, fieldFor: fieldFor, rawPasteBypass: rawPasteBypass, rawPaste: rawPaste,
-    parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref,
+    parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref, skipTextfile: skipTextfile,
     formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext
   };
 })();

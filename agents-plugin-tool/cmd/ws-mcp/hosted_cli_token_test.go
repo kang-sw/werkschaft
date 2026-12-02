@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -90,7 +90,7 @@ func TestHostedCLIWorkerTokenRouting(t *testing.T) {
 	hello.Env[wsagent.EnvPiEndpoint] = daemon.URL
 	hello.Env[wsagent.EnvPiToken] = tokenA
 	hello.Env["WS_MCP_ALLOWED_TOOLS"] = "agent.spawn,agent.list,agent.interrupt,pi.wait"
-	host := &proxyHost{agents: runner, logw: io.Discard}
+	host := runnerProxyHost(t, runner)
 	// Legacy Pi calls remain hidden for worker and lead sessions.
 	for _, token := range []string{tokenA, "  "} {
 		hello.Env[wsagent.EnvPiToken] = token
@@ -131,5 +131,55 @@ func TestHostedCLIWorkerTokenRouting(t *testing.T) {
 	out, stderr, code = call("pi.wait", fmt.Sprintf(`{"session_key":%q,"id":%q}`, key, child.Address))
 	if code == 0 || !strings.Contains(stderr, "unknown tool: pi.wait") {
 		t.Fatalf("legacy wait: %q %q %d", out, stderr, code)
+	}
+}
+
+func TestHostedCLIForwardsHiddenPlaybookContext(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		t.Run(namespace, func(t *testing.T) {
+			hello := cliHello(t)
+			hello.Env["WS_MCP_NAMESPACE"] = namespace
+			if namespace == "wsflow" {
+				hello.Env["WS_MCP_NO_AGENT"] = "1"
+			}
+			t.Setenv("WS_CACHE_HOME", hello.Env["WS_CACHE_HOME"])
+			t.Setenv("WS_CONFIG_HOME", hello.Env["WS_CONFIG_HOME"])
+			key, err := mcp.NewAgentKeyStore().MintLead(hello.Cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := func(tool, args string) string {
+				t.Helper()
+				out, stderr, code := hostedCLIResult(t, hello, "call", tool, args)
+				if code != 0 {
+					t.Fatalf("%s: %q %q %d", tool, out, stderr, code)
+				}
+				return strings.TrimSpace(out)
+			}
+			body := call("playbook.read", `{"name":"fresh-read-doc-auditor","context":{"TargetFiles":"audit-probe.md"}}`)
+			if !strings.Contains(body, "Read only audit-probe.md") {
+				t.Fatalf("declared variable did not reach the read: %s", body)
+			}
+			result := call("playbook.render", fmt.Sprintf(`{"session_key":%q,"name":"delegate-implementer","context":{"plan_stem":"bridge-probe"}}`, key))
+			lines := strings.Split(result, "\n")
+			path, ok := strings.CutPrefix(lines[len(lines)-1], "plan-path: ")
+			if !ok || !strings.HasSuffix(path, "-bridge-probe.md") {
+				t.Fatalf("named plan did not reach render: %s", result)
+			}
+			reserved, err := os.ReadFile(path)
+			if err != nil || len(reserved) != 0 {
+				t.Fatalf("empty plan reservation: %v, size %d", err, len(reserved))
+			}
+			if err := os.WriteFile(path, []byte("# Authored plan\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if namespace == "wsflow" {
+				rendered := call("playbook.render", fmt.Sprintf(`{"session_key":%q,"name":"reference-discovery","context":{"probe":"legacy free text"}}`, key))
+				prompt, err := os.ReadFile(strings.SplitN(rendered, "\n", 2)[0])
+				if err != nil || !strings.Contains(string(prompt), "- probe: legacy free text") {
+					t.Fatalf("wsflow legacy render context: %v, %s", err, prompt)
+				}
+			}
+		})
 	}
 }

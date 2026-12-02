@@ -27,7 +27,7 @@ const (
 	nativeFirstExplore      = "your native subagent (no ws tools, your harness's default model; when the question needs a specific tier, a read-only `ws/agent.spawn` subagent at an external-harness tier)"
 	wantNativeFirstTierRule = "pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed; an agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier (`claude.playbook-explore:small` is rejected)"
 	nativeFirstSpawn        = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; " + wantNativeFirstTierRule + "; authority: at most your own)"
-	nativeFirstTip          = "When a subagent started with `ws/agent.spawn` returns an agent id, use `" + piMCPOnlyContinue + "`"
+	nativeFirstTip          = "When a subagent started with `ws/agent.spawn` or `ws/agent.spawn_playbook` returns an agent id, use `" + piMCPOnlyContinue + "`"
 	daemonAgentExplore      = piMCPOnlyExplore + " at the tier the question needs"
 	daemonAgentSpawn        = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)"
 	genericTip              = "When the subagent returns an agent id, use `" + piMCPOnlyContinue + "`"
@@ -42,7 +42,8 @@ const (
 		"  Give the worker an English question with the relevant checkout or search\n" +
 		"  boundaries. Request cited evidence, gaps, and follow-ups. Run independent\n" +
 		"  questions in parallel and synthesize once the decision has enough evidence.\n"
-	nativeFirstSpawnBullet = "- Bundled delegate prompt → `ws/playbook.render` with the lead\n" +
+	nativeFirstSpawnBullet = "- Explicit render for native delegation, excluded playbooks, or the hosted\n" +
+		"  fallback → `ws/playbook.render` with the lead\n" +
 		"  `session_key`; spawn the subagent through\n" +
 		"  `ws/agent.spawn` with the returned path and the render's tier, chosen as `### Choosing a tier` states. Delegate works in another worktree →\n" +
 		"  select that worktree at render time.\n"
@@ -52,7 +53,8 @@ const (
 		"  Give the worker an English question with the relevant checkout or search\n" +
 		"  boundaries. Request cited evidence, gaps, and follow-ups. Run independent\n" +
 		"  questions in parallel and synthesize once the decision has enough evidence.\n"
-	todaySpawnBullet = "- Bundled delegate prompt → `ws/playbook.render` with the lead\n" +
+	todaySpawnBullet = "- Explicit render for native delegation, excluded playbooks, or the hosted\n" +
+		"  fallback → `ws/playbook.render` with the lead\n" +
 		"  `session_key`; give the subagent the returned path and spawn it with the\n" +
 		"  tier and bindings the render returns. Delegate works in another worktree →\n" +
 		"  select that worktree at render time.\n"
@@ -148,7 +150,7 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	off, on, f := agyLeadConnections(t)
 
 	manual := connectionManual(t, on, f.hosted)
-	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine,
+	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine, "ws/agent.spawn_playbook(playbook:",
 		"Apply\n  `### Choosing a tier` to either spawn form.",
 		"If the exploration route calls for an external harness, explicitly select\n  an external fixed tier in either spawn form.",
 	)
@@ -179,7 +181,7 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertContains(t, "daemon manual", daemonManual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine)
+	assertContains(t, "daemon manual", daemonManual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine, "ws/agent.spawn_playbook(playbook:")
 	daemonDiscuss, err := RenderLeadPlaybook(os.Environ(), f.root, render, f.hosted, "lead-discuss")
 	if err != nil {
 		t.Fatal(err)

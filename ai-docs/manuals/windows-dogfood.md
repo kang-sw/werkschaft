@@ -4,7 +4,7 @@ summary: Native-Windows source-build dogfood / Phase C cold-load acceptance proc
 
 # Windows source-build dogfood
 
-How to dogfood a branch's `ws` plugin on a native Windows host with an automatic
+How to dogfood a branch's `wsflow` plugin on a native Windows host with an automatic
 source-build loop, mirroring the macOS/Linux `scripts/install-claude-plugin.sh` flow. Used for
 `260622-chore-windows-shipping-hardening` Phase C and any later Windows cold-load
 verification.
@@ -15,15 +15,15 @@ The launcher's local-devenv path (gitignored `.local-devenv-runtime` marker ->
 build the Go runtime from the checkout on cold-load, fingerprint-cached) is
 honored on Windows as of `260622-feat-windows-local-devenv-autobuild`. A clone on
 the Windows host is required regardless: the Go module (`agents-plugin-tool/`) is
-not part of the `agents-plugin/` plugin package, so the source must be physically
+not part of the `agents-plugin-wsflow/` plugin package, so the source must be physically
 present to build.
 
 `scripts/install-claude-plugin.ps1` is the Windows equivalent of `scripts/install-claude-plugin.sh`:
-it snapshots `agents-plugin/` into
-`%USERPROFILE%\.claude\plugins\ws-plugin\ws`, generates `marketplace.json`, patches
+it snapshots `agents-plugin-wsflow/` into
+`%USERPROFILE%\.claude\plugins\ws-plugin\wsflow`, generates `marketplace.json`, patches
 `settings.json` + `known_marketplaces.json`, and writes the marker pointing at the
-clone. After that, every Claude Code restart rebuilds the runtime from the clone
-when the Go source changed.
+clone. The launcher builds from the clone when a compatible runtime is missing.
+Source drift is advisory while a compatible runtime exists.
 
 ## Prerequisites
 
@@ -52,8 +52,8 @@ the first-load path under test.
 
 ## Iteration loop
 
-- **Edit Go source** -> just restart Claude Code; the source fingerprint changes
-  and the runtime rebuilds automatically.
+- **Edit Go source** -> run `python3 scripts/dev.py rerun daemon` at the
+  coordinated swap time; reconnecting alone reuses a compatible runtime.
 - **Edit `launcher.py` / skills / `runtime.json`** -> re-run the installer to
   re-snapshot, then restart.
 
@@ -75,12 +75,13 @@ restart. `WS_MCP_LAUNCHER_DEBUG=1` prints cold-load diagnostics to stderr.
 
 - Cold MCP load succeeds (no failure from rsrc-tree race, unreadable contract, or
   replace contention; the source build completes within the startup window).
-- `ws.ferrule` login resolves a session key.
-- Process round-trip: `exec.spawn` -> `exec.status` -> `exec.result`, plus
+- `wsflow/ferrule` login resolves a session key.
+- Hosted-capability process round-trip: `exec.spawn` -> `exec.status` -> `exec.result`, plus
   `exec.abort` (the surviving per-platform process start/snapshot/cancel path).
   The job runs as a child of the dashboard daemon, under the connection's
   environment (its PATH and cache home), not as a child of the launcher.
-  These tools dispatch but are never advertised in `tools/list`, so the host
+  Standalone wsflow is agentless; use a hosted session or the isolated
+  agent-enabled smoke fixture for this check. These tools dispatch but are never advertised in `tools/list`, so the host
   agent cannot be asked to call them: drive this item from a raw JSON-RPC
   stdio client the way `agents-plugin-tool/scripts/smoke-ws-mcp.sh` does.
 - Workflow bootstrapping: skill invoke -> `playbook.read` / `playbook.render`.

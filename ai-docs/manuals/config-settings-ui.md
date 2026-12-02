@@ -11,7 +11,7 @@ description to all dashboard locale tables. The drift test compares the
 explicit catalog against the registry and all three embedded manifests in
 both directions.
 
-Use the daemon's packaged manifest and its selected ws or wsflow defaults
+Use the daemon's packaged wsflow manifest and its conservative defaults
 when inspecting an adapter. Run the package-assets generator after changing
 a canonical manifest. Its check and package tests verify that a standalone
 daemon has the same declarations without an installed adapter.
@@ -39,9 +39,9 @@ type or selectors:
 1. **Declare the key in its canonical source.**
    - Core keys: `agents-plugin-tool/internal/mcp/config_registry.go`
    - Adapter manifests:
-     - `agents-plugin/config-manifest.json` (mirror in `agents-plugin-wsflow/config-manifest.json` per `ai-docs/manuals/wsflow-mirroring.md`)
-     - `agents-plugin/agy-config-manifest.json`
-     - `agents-plugin/dashboard-config-manifest.json` (mirror in `agents-plugin-wsflow/dashboard-config-manifest.json`)
+     - `agents-plugin-wsflow/config-manifest.json`
+     - `agents-plugin-wsflow/agy-config-manifest.json`
+     - `agents-plugin-wsflow/dashboard-config-manifest.json`
    - After editing any canonical manifest, regenerate embedded daemon assets:
      `python3 agents-plugin-tool/scripts/generate-package-assets.py`
 

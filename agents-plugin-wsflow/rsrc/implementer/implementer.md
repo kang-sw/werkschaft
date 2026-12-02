@@ -1,4 +1,5 @@
 ---
+description: Implement the assigned change and verify its behavior.
 kind: render
 delegates: false
 role: implementer

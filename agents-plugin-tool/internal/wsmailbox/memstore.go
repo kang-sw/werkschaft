@@ -347,13 +347,16 @@ func (s Store) WithReplyLock(fn func(*ReplyStore) error) error {
 // so it carries neither From nor ReplyTo and has no address to answer.
 // label is display-only (empty is valid). The caller wakes the waits.
 func (s Store) PostSystem(replyID, label, content string, sentAt time.Time) error {
+	return s.PostSystemWithHold(replyID, label, content, sentAt, nil)
+}
+
+// PostSystemWithHold attaches a live queue hold in the same transaction.
+func (s Store) PostSystemWithHold(replyID, label, content string, sentAt time.Time, hold QueueHold) error {
 	if replyID == "" {
 		return fmt.Errorf("post system message: empty reply-id")
 	}
 	return s.Update("system", func(tx *Tx) error {
-		reply := tx.Reply()
-		reply.Queues = AppendQueue(reply.Queues, replyID, Envelope{Label: label, Content: content, SentAt: sentAt.UTC().Format(time.RFC3339)})
-		return nil
+		return tx.Enqueue("", replyID, Envelope{Label: label, Content: content, SentAt: sentAt.UTC().Format(time.RFC3339)}, hold)
 	})
 }
 
@@ -423,11 +426,14 @@ func (s Store) QueuePaths() (reply string, named []string, err error) {
 // Tx is one Update's working view. The stores it hands out are private
 // copies until the transaction commits.
 type Tx struct {
-	in        *instance
-	named     map[string]*StoreFile
-	reply     *ReplyStore
-	history   map[string][]HistoryEntry
-	listening map[string]*ListeningMarker
+	in             *instance
+	named          map[string]*StoreFile
+	reply          *ReplyStore
+	history        map[string][]HistoryEntry
+	listening      map[string]*ListeningMarker
+	queueHolds     map[queueSlot][]QueueHold
+	queueCallbacks []func()
+	visibility     queueVisibility
 }
 
 // Named returns the working copy of the named store at path.
@@ -509,8 +515,9 @@ type instance struct {
 	st   state
 	// loaded holds the named store paths this instance reconciled with
 	// their legacy files (legacy.go): each once per open.
-	loaded    map[string]bool
-	lastStamp time.Time
+	loaded     map[string]bool
+	lastStamp  time.Time
+	queueHolds map[queueSlot][]QueueHold
 }
 
 // state is the whole mailbox state of one cache root, and the body of a
@@ -654,14 +661,14 @@ func (in *instance) update(op string, fn func(*Tx) error) ([]string, error) {
 		return nil, err
 	}
 	rec, changed := tx.record(op)
-	if rec.empty() {
-		return nil, nil
+	if !rec.empty() {
+		if err := in.ring.append(rec); err != nil {
+			return nil, err
+		}
+		in.st.apply(rec)
+		in.maybeRotate()
 	}
-	if err := in.ring.append(rec); err != nil {
-		return nil, err
-	}
-	in.st.apply(rec)
-	in.maybeRotate()
+	tx.commitHolds()
 	return changed, nil
 }
 
@@ -973,14 +980,18 @@ func (st *state) reap(now time.Time) {
 
 // NamedQueue returns name's presence (ok false when none) and a copy of its
 // queue in the named store at path.
-func (s Store) NamedQueue(path, name string) (presence Presence, ok bool, queue []Envelope, err error) {
+func (s Store) NamedQueue(path, name string) (Presence, bool, []Envelope, error) {
+	return s.namedQueue(path, name, false)
+}
+
+func (s Store) namedQueue(path, name string, automatic bool) (presence Presence, ok bool, queue []Envelope, err error) {
 	err = s.read(func(in *instance) error {
 		store, err := in.named(path)
 		if err != nil {
 			return err
 		}
 		presence, ok = store.Presence[name]
-		queue = slices.Clone(store.Queues[name])
+		queue = in.visibleQueue(queueSlot{in.key(path), name}, store.Queues[name], automatic)
 		return nil
 	})
 	return presence, ok, queue, err
@@ -988,9 +999,13 @@ func (s Store) NamedQueue(path, name string) (presence Presence, ok bool, queue 
 
 // ReplyQueue returns a copy of reply-id id's queue.
 func (s Store) ReplyQueue(id string) ([]Envelope, error) {
+	return s.replyQueue(id, false)
+}
+
+func (s Store) replyQueue(id string, automatic bool) ([]Envelope, error) {
 	var queue []Envelope
 	err := s.read(func(in *instance) error {
-		queue = slices.Clone(in.st.Reply.Queues[id])
+		queue = in.visibleQueue(queueSlot{name: id}, in.st.Reply.Queues[id], automatic)
 		return nil
 	})
 	return queue, err

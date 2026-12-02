@@ -21,7 +21,7 @@ import (
 
 var companionKeys = []string{
 	wsdashboard.CompanionLevelKey, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionDirectorKey, wsdashboard.CompanionPackKey,
-	wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey, wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey,
+	wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey, wsdashboard.CompanionStageSceneTodKey, wsdashboard.CompanionStageSceneQualityKey, wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey,
 	wsdashboard.CompanionEyesKey, wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,
 	wsdashboard.CompanionAgentCooldownKey, wsdashboard.CompanionAgentHourlyCapKey, wsdashboard.CompanionSourcesKey,
 }
@@ -36,7 +36,7 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 			t.Errorf("%s is not a companion key registered global-only", key)
 		}
 	}
-	defaults := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "ocean", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
+	defaults := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
 	for _, tc := range []struct {
 		name, overrides string
 		want            wsdashboard.CompanionConfig
@@ -45,10 +45,10 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 		{"valid", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_director":"agent",` +
 			`"dashboard.companion_agent_cooldown_seconds":"45","dashboard.companion_agent_hourly_cap":"120",` +
 			`"dashboard.companion_sources":"https://example.invalid/a.git https://example.invalid/b.zip"}}`,
-			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", StageScene: "ocean", AgentCooldownSeconds: 45, AgentHourlyCap: 120,
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 45, AgentHourlyCap: 120,
 				Sources: "https://example.invalid/a.git https://example.invalid/b.zip"}},
 		{"bounds", `{"overrides":{"dashboard.companion_agent_cooldown_seconds":"10","dashboard.companion_agent_hourly_cap":"1"}}`,
-			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "ocean", AgentCooldownSeconds: 10, AgentHourlyCap: 1}},
+			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 10, AgentHourlyCap: 1}},
 		{"invalid stored values fall back to defaults", `{"overrides":{"dashboard.companion_enabled":"maybe",` +
 			`"dashboard.companion_director":"sidecar","dashboard.companion_agent_cooldown_seconds":"9",` +
 			`"dashboard.companion_agent_hourly_cap":"121"}}`, defaults},
@@ -56,7 +56,7 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 			`"dashboard.companion_director":"lead-tool","dashboard.companion_agent_cooldown_seconds":"soon",` +
 			`"dashboard.companion_agent_hourly_cap":""}}`, defaults},
 		{"one invalid value leaves its neighbors", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_agent_hourly_cap":"0"}}`,
-			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "ocean", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
@@ -273,7 +273,7 @@ func TestCompanionStdioHandoff(t *testing.T) {
 		t.Cleanup(func() { _ = conn.Close() })
 		return conn
 	}
-	want := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "ocean", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
+	want := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
 	stream, disconnected := open(), open()
 	expectCompanion(t, stream, want)
 	expectCompanion(t, disconnected, want)
@@ -391,5 +391,71 @@ func expectCompanion(t *testing.T, conn *websocket.Conn, want wsdashboard.Compan
 			t.Fatalf("companion event = %s, %v; want %+v", raw, err, want)
 		}
 		return
+	}
+}
+
+func TestCompanionSceneConfigValidationAndPreservation(t *testing.T) {
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, values := range map[string][]string{
+		wsdashboard.CompanionStageSceneKey:        {"colosseum", "moraine"},
+		wsdashboard.CompanionStageSceneTodKey:     {"auto", "day", "golden", "blue"},
+		wsdashboard.CompanionStageSceneQualityKey: {"low", "balanced", "high"},
+	} {
+		for _, value := range values {
+			if _, err := catalog.Validate(wsconfig.ScopeGlobal, wsconfigservice.Operation{Key: key, Action: "set", Value: value}); err != nil {
+				t.Fatalf("%s=%s: %v", key, value, err)
+			}
+		}
+		if _, err := catalog.Validate(wsconfig.ScopeGlobal, wsconfigservice.Operation{Key: key, Action: "set", Value: "unknown"}); err == nil {
+			t.Fatalf("accepted unknown %s", key)
+		}
+		if _, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: values[0]}); err == nil {
+			t.Fatalf("accepted project %s", key)
+		}
+	}
+	opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
+	path, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"overrides":{"dashboard.companion_stage_scene":"future-scene","dashboard.companion_stage_scene_tod":"future-tod","dashboard.companion_stage_scene_quality":"future-quality","dashboard.future_companion_key":"retained"}}`
+	mustWrite(t, filepath.Dir(path), filepath.Base(path), raw)
+	got, err := dashboardCompanionConfig(catalog, opts)
+	if err != nil || got.StageScene != "off" || got.StageSceneTod != "auto" || got.StageSceneQuality != "balanced" {
+		t.Fatalf("fallback: %+v, %v", got, err)
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil || string(stored) != raw {
+		t.Fatalf("read rewrote unknown overrides: %s, %v", stored, err)
+	}
+
+	// An unrelated old-style scalar write must preserve keys it does not interpret.
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	if err := resolver.Set(wsdashboard.CompanionDirectorKey, "rules", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	overrides, err := wsconfig.GlobalOverrides(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		wsdashboard.CompanionStageSceneKey:        "future-scene",
+		wsdashboard.CompanionStageSceneTodKey:     "future-tod",
+		wsdashboard.CompanionStageSceneQualityKey: "future-quality",
+		"dashboard.future_companion_key":          "retained",
+	} {
+		if overrides[key] != want {
+			t.Fatalf("write lost %s: %v", key, overrides)
+		}
+	}
+	for _, scene := range []string{"colosseum", "moraine"} {
+		mustWrite(t, filepath.Dir(path), filepath.Base(path), `{"overrides":{"dashboard.companion_stage_scene":"`+scene+`","dashboard.companion_stage_scene_tod":"blue","dashboard.companion_stage_scene_quality":"high"}}`)
+		got, err := dashboardCompanionConfig(catalog, opts)
+		if err != nil || got.StageScene != scene || got.StageSceneTod != "blue" || got.StageSceneQuality != "high" {
+			t.Fatalf("scene: %+v, %v", got, err)
+		}
 	}
 }

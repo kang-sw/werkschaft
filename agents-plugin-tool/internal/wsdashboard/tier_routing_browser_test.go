@@ -73,9 +73,21 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	seed := `{"overrides":{"workflow.lang":"English"},"structured_overrides":{"agent.tier_routing":{
 		"nodes":{"review":{"*":"codex.*"},"explore":{"*":"codex.*","small":"claude.small"},
 			"ticket-reviewer-design":{"*":"deep-review:*"},"deep-review":{"*":"deep-design"},
-			"ticket-selector":{"*":"fast-triage"},"lead-explore":{}},
-		"bundles":{"deep-design":{"harness":"claude","model":"claude-opus-4-6","effort":"high"},"fast-triage":{"harness":"agy","model":"gemini-flash","effort":"low"}}}}}`
+			"caller":{},"lead":{},"ticket-selector":{"*":"fast-triage"},"lead-explore":{},"budget-review":{"*":"cost-saver:*"}},
+		"bundles":{"caller-bundle":{"harness":"claude","model":"sonnet"},"lead-bundle":{"harness":"codex","model":"gpt-5.6-luna"},"deep-design":{"harness":"claude","model":"claude-opus-4-6","effort":"high"},"fast-triage":{"harness":"agy","model":"gemini-flash","effort":"low"},
+			"cost-saver":{"slots":{
+				"small":{"harness":"claude","model":"haiku","effort":"low"},
+				"medium":{"harness":"codex","model":"gpt-5.6-luna","effort":"medium"},
+				"xlarge":{"harness":"agy","model":"gemini-4-neon","effort":"high"}}},
+			"pi-fast-mix":{"slots":{
+				"small":{"harness":"pi-rpc","model":"openai-codex/gpt-5.6-luna","effort":"low"},
+				"large":{"harness":"werk","provider":"openrouter","model":"openai/gpt-6-luna-pro","effort":"high"}}},
+			"opus-max":{"harness":"claude","model":"opus","effort":"high"}}}}}`
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projectPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home})
+	if err != nil {
 		t.Fatal(err)
 	}
 	source := mcp.NewDashboardSessionSource()
@@ -120,7 +132,7 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", login, shots)
+	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", login, shots, projectPath)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))

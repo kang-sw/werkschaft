@@ -70,13 +70,16 @@ func TestHostedPackageSelectionIgnoresStarterAndStaleRegistry(t *testing.T) {
 			} else {
 				setHostedPackage(t, selected)
 			}
-			want := selected
-			if want == "" {
-				want = "wsflow"
-			}
+			configPath := filepath.Join(os.Getenv("WS_CONFIG_HOME"), "config.json")
+			before, _ := os.ReadFile(configPath)
+			want := "wsflow"
 			name, warning, err := ResolveHostedPackage()
 			if err != nil || name != want || warning != "" {
 				t.Fatalf("selected %q: %q %q %v", selected, name, warning, err)
+			}
+			after, _ := os.ReadFile(configPath)
+			if string(before) != string(after) {
+				t.Fatal("selection rewrote stored config")
 			}
 			args, err := claudeLeadPluginArgs(claudePluginLeadSpec(t))
 			if err != nil || slices.Contains(args, "--plugin-dir") {
@@ -102,7 +105,7 @@ func TestHostedPackageInvalidSelectionWarns(t *testing.T) {
 func TestHostedPackageSettingWaitsForProcessStart(t *testing.T) {
 	dir := hostedPluginHomes(t)
 	setHostedPackage(t, "ws")
-	ws, err := wspackage.StageHosted("ws", dir)
+	ws, err := wspackage.StageHosted("wsflow", dir)
 	if err != nil {
 		t.Fatal(err)
 	}

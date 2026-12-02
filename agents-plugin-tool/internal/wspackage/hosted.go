@@ -30,6 +30,7 @@ func StageHosted(name, stateDir string) (string, error) {
 }
 
 func stageHostedPackage(name, stateDir, checkout string, open func(string) (fs.FS, error)) (string, error) {
+	name = canonicalName(name)
 	if checkout != "" {
 		source, err := open(name)
 		if err != nil {

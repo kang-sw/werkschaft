@@ -14,7 +14,7 @@ test('trigger button mounts right after #sbadge, stays visible at 0 commands, hi
 
   const badge = h.document.getElementById('ucmdbadge');
   assert(badge, '#ucmdbadge created');
-  assert.equal(h.sbadge.nextSibling, badge, 'inserted right after #sbadge');
+  assert.equal(h.document.getElementById('bgbadge').nextSibling, badge, 'inserted right after #bgbadge');
   assert.equal(badge.hidden, false, 'always visible even at 0 commands');
   assert.equal(badge.classList.contains('is-empty'), true);
   assert.equal(h.observed.includes(badge), true, 'registered with xhRo');
@@ -381,7 +381,7 @@ test('Ask Agent serializes <ws:ucmd> XML with proper escaping and omits optional
 });
 
 test('optimistic held outboxBubble hydrates <ws:ucmd> cards adjacent to <wb:selection> blocks', () => {
-  const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
+  const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js') + readAssetSource('wsdashboard', 'dashboard-composer-outbox-bubble.js');
   const bundlesSrc = readAssetSource('wsdashboard', 'dashboard-bundles.js');
 
   function extractFunc(src, name) {

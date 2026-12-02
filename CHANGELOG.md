@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Plugin migration
+
+- **wsflow is the only distributed CLI plugin.** The retired `ws` marketplace
+  entry stays pinned at its last installed version. For Claude Code, run
+  `claude plugin uninstall ws@kang-sw-devenv`, then
+  `claude plugin install wsflow@kang-sw-devenv`. For Codex, uninstall **ws** in
+  the Plugins UI, install **wsflow** from the `kang-sw-devenv` marketplace,
+  and restart the session. Local Claude installers migrate their managed
+  registrations automatically and preserve unrelated settings.
+- Standalone wsflow ships `WS_MCP_NO_AGENT=1`: CLI `agent.spawn` and exec
+  tools are removed. Multi-agent orchestration is available only in hosted
+  Werkschaft. The ws-only Codex mailbox-wake Stop hook is also retired.
+  Tool prefixes change from `mcp__plugin_ws_ws__*` to
+  `mcp__plugin_wsflow_wsflow__*`; update permission allow-rules that use the
+  old prefix yourself. Installers do not rewrite those rules. At the next
+  minor boundary, a pinned ws launcher refuses calls with "update this
+  plugin and restart": migrate to wsflow and restart.
+- Hosted `hosted.plugin_package="ws"` is a silent, deprecated alias of
+  `"wsflow"` for newly started sessions; stored config bytes and running
+  sessions are preserved. Hosted exec and agent capabilities remain enabled.
+  These sessions now use conservative defaults: `agy.model_wait_timeout_seconds=0`,
+  `claude.compaction_advisory_enabled=false`, `claude.mailbox_drain="notice"`,
+  `claude.status_band_enabled=false`, and `claude.mcp_watchdog_enabled=false`.
+  To restore the previous behavior, opt in through lead-tune or global config:
+  set model wait to `120`, the three boolean keys to `true`, and mailbox drain
+  to `"direct"`. Explicit user overrides continue to win.
+
 ### Added
 - **Daemon-hosted Claude, Codex and Antigravity sessions get live audit
   capture.** The dashboard daemon keeps their tool calls, tool results and hidden harness

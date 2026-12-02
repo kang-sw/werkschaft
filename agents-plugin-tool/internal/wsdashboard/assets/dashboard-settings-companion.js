@@ -7,6 +7,8 @@
   // at the avatar level.
   var BODY_KEYS = [
     "dashboard.companion_stage_scene",
+    "dashboard.companion_stage_scene_tod",
+    "dashboard.companion_stage_scene_quality",
     "dashboard.companion_director",
     "dashboard.companion_agent_cooldown_seconds",
     "dashboard.companion_agent_hourly_cap"
@@ -395,6 +397,11 @@
       if (!entry || !spec || !ctx.matches(entry, spec)) continue;
       var row = ctx.renderRow(entry, spec);
       if (COUPLED_KEYS.has(key)) row.classList.add("cs-coupled");
+      if (key === "dashboard.companion_stage_scene_tod" || key === "dashboard.companion_stage_scene_quality") {
+        row.classList.add("cs-coupled");
+        var scene = effectiveValue(ctx, "dashboard.companion_stage_scene");
+        dim(row, scene !== "colosseum" && scene !== "moraine");
+      }
       bodyRows.push(row);
     }
     var showReset = stageResetVisible(ctx);
@@ -528,7 +535,20 @@
       city: "js.settings.key.dashboard.companion_stage_scene.city",
       cloud: "js.settings.key.dashboard.companion_stage_scene.cloud",
       forest: "js.settings.key.dashboard.companion_stage_scene.forest",
-      earth: "js.settings.key.dashboard.companion_stage_scene.earth"
+      earth: "js.settings.key.dashboard.companion_stage_scene.earth",
+      colosseum: "js.settings.key.dashboard.companion_stage_scene.colosseum",
+      moraine: "js.settings.key.dashboard.companion_stage_scene.moraine"
+    },
+    stageSceneTodLabels: {
+      auto: "js.settings.key.dashboard.companion_stage_scene_tod.auto",
+      day: "js.settings.key.dashboard.companion_stage_scene_tod.day",
+      golden: "js.settings.key.dashboard.companion_stage_scene_tod.golden",
+      blue: "js.settings.key.dashboard.companion_stage_scene_tod.blue"
+    },
+    stageSceneQualityLabels: {
+      low: "js.settings.key.dashboard.companion_stage_scene_quality.low",
+      balanced: "js.settings.key.dashboard.companion_stage_scene_quality.balanced",
+      high: "js.settings.key.dashboard.companion_stage_scene_quality.high"
     },
     render: render,
     attention: attention,

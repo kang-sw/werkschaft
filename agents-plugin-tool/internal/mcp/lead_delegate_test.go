@@ -15,7 +15,7 @@ func TestLeadDelegateReadContract(t *testing.T) {
 			if namespace == "wsflow" {
 				t.Setenv(envNoAgent, "1")
 			}
-			t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+			t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 			s := newTestServerWithHarness(t, "codex")

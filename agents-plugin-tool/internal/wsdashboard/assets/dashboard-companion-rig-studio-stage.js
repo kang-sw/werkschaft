@@ -103,7 +103,7 @@
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
     const previewExpressions = C.rigStudioPreview?.createExpressions(exprAvailable, exprMap);
-    let clipPreview;
+    let clipPreview, authorStage, authorAsset;
     const disposables = [];
     const scratchVec = { a: null, b: null, head: null };
     const scratchBone = [0, 0, 0];
@@ -233,6 +233,7 @@
         const d = !!ev.value;
         if (!d) gizmoDragging = false;
         if (orbit) orbit.enabled = !d;
+        authorStage?.drag(d);
         opts.onGizmoDragState?.(d);
         if (d) {
           syncGizmoPositions();
@@ -243,7 +244,8 @@
       });
       transform.addEventListener("objectChange", () => {
         if (!gizmoDragging) return;
-        handleTransformDrag();
+        if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
+        else handleTransformDrag();
         requestRender();
       });
       transform.addEventListener("change", () => {
@@ -631,6 +633,7 @@
     }
 
     function applyClipV2(asset, total, dt = 0) {
+      authorAsset = asset;
       currentSample = null;
       currentKeyframe = null;
       lastTethers.length = 0;
@@ -749,52 +752,12 @@
     }
 
     function syncGizmoPositions() {
-      if (!gizmos.group || !C.vrmIk || !vrm) return;
-      const kf = currentKeyframe || currentSample;
-      const lChain = armChains.left;
-      const rChain = armChains.right;
-      const setIkMesh = (mesh, side, chain) => {
-        const ik = kf?.hands?.[side]?.ik;
-        if (ik && chain) {
-          const w = C.vrmIk.chestLocalToWorld(ik, chain);
-          mesh.position.set(w[0], w[1], w[2]);
-        } else {
-          const bw = boneWorld(side + "Hand");
-          if (bw) mesh.position.set(bw[0], bw[1], bw[2]);
-        }
-      };
-      const setPoleMesh = (mesh, side, chain) => {
-        const pole = kf?.hands?.[side]?.pole || [side === "left" ? 0.3 : -0.3, -0.35, -0.85];
-        const elbow = boneWorld(side + "LowerArm") || (chain ? [chain.chestPos[0] + chain.shoulderOffset[0], chain.chestPos[1] - 0.1, chain.chestPos[2]] : [0, 1.1, 0]);
-        const len = Math.hypot(pole[0], pole[1], pole[2]) || 1;
-        mesh.position.set(elbow[0] + (pole[0] / len) * 0.24, elbow[1] + (pole[1] / len) * 0.24, elbow[2] + (pole[2] / len) * 0.24);
-      };
-      setIkMesh(gizmos.ikLeft, "left", lChain);
-      setIkMesh(gizmos.ikRight, "right", rChain);
-      setPoleMesh(gizmos.poleLeft, "left", lChain);
-      setPoleMesh(gizmos.poleRight, "right", rChain);
-
-      const headW = boneWorld("head") || [framing.centerX, framing.headY, framing.headZ];
-      const yaw = (kf?.head?.yaw_deg || 0) * DEG;
-      const pitch = (kf?.head?.pitch_deg || 0) * DEG;
-      gizmos.look.position.set(headW[0] + Math.sin(yaw) * 0.42, headW[1] - Math.sin(pitch) * 0.42, headW[2] + Math.cos(yaw) * 0.42);
-
-      if (activePropId === "smartphone" || activePropId === "laptop") {
-        const p = props?.getPropAnchorWorld?.(runtime?.THREE, activePropId, activePropId === "smartphone" ? "grip" : "screen");
-        if (p) gizmos.prop.position.set(p.x, p.y, p.z);
-      }
-
-      const showClipGizmos = clipEditable && playingKind !== "vrma";
-      gizmos.ikLeft.visible = showClipGizmos && activeMode === "ik";
-      gizmos.ikRight.visible = showClipGizmos && activeMode === "ik";
-      gizmos.poleLeft.visible = showClipGizmos && activeMode === "pole";
-      gizmos.poleRight.visible = showClipGizmos && activeMode === "pole";
-      gizmos.look.visible = showClipGizmos && activeMode === "look";
-      gizmos.prop.visible = activeMode === "prop" && activePropId !== "none";
+      if (authorStage?.enabled()) return;
+      C.rigStudioPreview.syncLegacyGizmoPositions({ gizmos, C, vrm, currentKeyframe, currentSample, armChains, boneWorld, framing, DEG, activePropId, props, runtime, clipEditable, playingKind, activeMode });
     }
 
     function syncGizmoAttachment(triggerActive = true) {
-      if (!transform) return;
+      if (!transform || authorStage?.enabled()) return;
       syncGizmoPositions();
       let target = null;
       if (clipEditable && playingKind !== "vrma") {
@@ -908,6 +871,16 @@
 
     return {
       init,
+      setAuthorGizmo(binding, target) {
+        if (!gizmos.look || !transform) return;
+        authorStage ||= C.createStudioStageAuthoring?.({
+          mesh: gizmos.look, transform, getFrame: () => clipPreview?.authorFrame(),
+          asset: () => authorAsset, active: markActive
+        });
+        authorStage?.set(binding, target);
+      },
+      getAuthorBasis: binding => authorStage?.basis(binding),
+      getAuthorEdit: () => authorStage?.edit(),
       loadVrm,
       loadVrmaBuffer,
       setVrmaLoop,
@@ -972,6 +945,8 @@
       markActive,
       getDebugState() {
         return {
+          orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
+            target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
           ready: !!vrm,
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",

@@ -132,9 +132,56 @@
         }).sources, { total, dt, scrub: true, targets: getNeutralBaseTargets() });
         vrm.scene.updateMatrixWorld(true);
       },
+      authorFrame() { return rig?.authorFrame(); },
       dispose() { rig?.dispose(); rig = null; loaded = undefined; playback = null; eyeSmile.length = 0; }
     };
   }
 
-  C.rigStudioPreview = { createClip, createExpressions, neutralTargets: getNeutralBaseTargets };
+    function syncLegacyGizmoPositions({ gizmos, C, vrm, currentKeyframe, currentSample, armChains, boneWorld, framing, DEG, activePropId, props, runtime, clipEditable, playingKind, activeMode }) {
+      if (!gizmos.group || !C.vrmIk || !vrm) return;
+      const kf = currentKeyframe || currentSample;
+      const lChain = armChains.left;
+      const rChain = armChains.right;
+      const setIkMesh = (mesh, side, chain) => {
+        const ik = kf?.hands?.[side]?.ik;
+        if (ik && chain) {
+          const w = C.vrmIk.chestLocalToWorld(ik, chain);
+          mesh.position.set(w[0], w[1], w[2]);
+        } else {
+          const bw = boneWorld(side + "Hand");
+          if (bw) mesh.position.set(bw[0], bw[1], bw[2]);
+        }
+      };
+      const setPoleMesh = (mesh, side, chain) => {
+        const pole = kf?.hands?.[side]?.pole || [side === "left" ? 0.3 : -0.3, -0.35, -0.85];
+        const elbow = boneWorld(side + "LowerArm") || (chain ? [chain.chestPos[0] + chain.shoulderOffset[0], chain.chestPos[1] - 0.1, chain.chestPos[2]] : [0, 1.1, 0]);
+        const len = Math.hypot(pole[0], pole[1], pole[2]) || 1;
+        mesh.position.set(elbow[0] + (pole[0] / len) * 0.24, elbow[1] + (pole[1] / len) * 0.24, elbow[2] + (pole[2] / len) * 0.24);
+      };
+      setIkMesh(gizmos.ikLeft, "left", lChain);
+      setIkMesh(gizmos.ikRight, "right", rChain);
+      setPoleMesh(gizmos.poleLeft, "left", lChain);
+      setPoleMesh(gizmos.poleRight, "right", rChain);
+
+      const headW = boneWorld("head") || [framing.centerX, framing.headY, framing.headZ];
+      const yaw = (kf?.head?.yaw_deg || 0) * DEG;
+      const pitch = (kf?.head?.pitch_deg || 0) * DEG;
+      gizmos.look.position.set(headW[0] + Math.sin(yaw) * 0.42, headW[1] - Math.sin(pitch) * 0.42, headW[2] + Math.cos(yaw) * 0.42);
+
+      if (activePropId === "smartphone" || activePropId === "laptop") {
+        const p = props?.getPropAnchorWorld?.(runtime?.THREE, activePropId, activePropId === "smartphone" ? "grip" : "screen");
+        if (p) gizmos.prop.position.set(p.x, p.y, p.z);
+      }
+
+      const showClipGizmos = clipEditable && playingKind !== "vrma";
+      gizmos.ikLeft.visible = showClipGizmos && activeMode === "ik";
+      gizmos.ikRight.visible = showClipGizmos && activeMode === "ik";
+      gizmos.poleLeft.visible = showClipGizmos && activeMode === "pole";
+      gizmos.poleRight.visible = showClipGizmos && activeMode === "pole";
+      gizmos.look.visible = showClipGizmos && activeMode === "look";
+      gizmos.prop.visible = activeMode === "prop" && activePropId !== "none";
+    }
+
+
+  C.rigStudioPreview = { syncLegacyGizmoPositions, createClip, createExpressions, neutralTargets: getNeutralBaseTargets };
 })(window.WsCompanion);

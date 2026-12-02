@@ -1,0 +1,143 @@
+package wsdashboard
+
+import (
+	"net/http"
+	"strings"
+	"sync"
+)
+
+const (
+	ephemeralCallsRoute  = "/api/ephemeral/calls"
+	ephemeralCallsEvent  = "ephemeral-calls"
+	ephemeralAuditModule = "ephemeral-audit.mjs"
+)
+
+var ephemeralAuditOnce = sync.OnceValues(func() (string, []byte) {
+	body, err := generatedAssetFrom(nil, ephemeralAuditModule)
+	return hashFrontendModule("ephemeral-audit", body, err)
+})
+
+func ephemeralAuditAsset() (string, []byte) {
+	if devAssets.Load() != nil {
+		body, err := generatedAsset(ephemeralAuditModule)
+		return hashFrontendModule("ephemeral-audit", body, err)
+	}
+	return ephemeralAuditOnce()
+}
+
+// EphemeralCallFlags summarizes redaction, truncation, and schema-rejection
+// status across a call's fields.
+type EphemeralCallFlags struct {
+	Redacted  bool `json:"redacted"`
+	Truncated bool `json:"truncated"`
+	Rejected  bool `json:"rejected"`
+}
+
+// EphemeralCallUsage holds reported per-turn token counters. Absent (zero)
+// counters are omitted from JSON.
+type EphemeralCallUsage struct {
+	Input      int64 `json:"input,omitempty"`
+	Output     int64 `json:"output,omitempty"`
+	CacheRead  int64 `json:"cache_read,omitempty"`
+	CacheWrite int64 `json:"cache_write,omitempty"`
+}
+
+// EphemeralCallBody is one redacted and capped text body field.
+type EphemeralCallBody struct {
+	Text          string `json:"text"`
+	OriginalBytes int    `json:"original_bytes"`
+	Truncated     bool   `json:"truncated"`
+	Redactions    int    `json:"redactions"`
+}
+
+// EphemeralCallSummary is one row returned by GET /api/ephemeral/calls.
+type EphemeralCallSummary struct {
+	ID        string              `json:"id"`
+	Seq       uint64              `json:"seq"`
+	Status    string              `json:"status"`
+	Role      string              `json:"role"`
+	Tier      string              `json:"tier"`
+	Session   string              `json:"session"`
+	Harness   string              `json:"harness"`
+	Model     string              `json:"model"`
+	Effort    string              `json:"effort"`
+	Mode      string              `json:"mode"`
+	CreatedAt int64               `json:"created_at"`
+	StartedAt *int64              `json:"started_at"`
+	EndedAt   *int64              `json:"ended_at"`
+	Usage     *EphemeralCallUsage `json:"usage"`
+	ErrorCode *string             `json:"error_code"`
+	Flags     EphemeralCallFlags  `json:"flags"`
+}
+
+// EphemeralCallList is the JSON payload of GET /api/ephemeral/calls.
+type EphemeralCallList struct {
+	Rev           uint64                 `json:"rev"`
+	Capacity      int                    `json:"capacity"`
+	OnCount       int                    `json:"on_count"`
+	ErrCount      int                    `json:"err_count"`
+	TotalRecorded uint64                 `json:"total_recorded"`
+	EvictedCount  uint64                 `json:"evicted_count"`
+	Calls         []EphemeralCallSummary `json:"calls"`
+}
+
+// EphemeralCallDetail is the JSON payload of GET /api/ephemeral/calls/<id>.
+type EphemeralCallDetail struct {
+	EphemeralCallSummary
+	SystemPrompt *EphemeralCallBody `json:"system_prompt"`
+	Prompt       *EphemeralCallBody `json:"prompt"`
+	Output       *EphemeralCallBody `json:"output"`
+	Error        *EphemeralCallBody `json:"error"`
+}
+
+// EphemeralCallLogSource is the narrow read-only view of wsagent.EphemeralCallLog
+// consumed by the dashboard daemon (wsdashboard cannot import wsagent).
+type EphemeralCallLogSource interface {
+	List(session string) EphemeralCallList
+	Get(id string) (EphemeralCallDetail, bool)
+	Status() (rev uint64, on int, errCount int, wake <-chan struct{})
+}
+
+func (d *Daemon) ephemeralCallsOffered() bool {
+	return d.ephemeralCalls != nil
+}
+
+// handleEphemeralCalls serves the read-only ephemeral call log routes:
+//
+//   - GET /api/ephemeral/calls[?session=<reply-id>]
+//   - GET /api/ephemeral/calls/<id>
+//
+// Both routes are gated by localViewer(r) after the daemon's access guard: a
+// non-local viewer (LAN token) receives 404 as if the routes did not exist.
+func (d *Daemon) handleEphemeralCalls(w http.ResponseWriter, r *http.Request) {
+	if d.ephemeralCalls == nil || !localViewer(r) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Path == ephemeralCallsRoute {
+		session := strings.TrimSpace(r.URL.Query().Get("session"))
+		list := d.ephemeralCalls.List(session)
+		if list.Calls == nil {
+			list.Calls = []EphemeralCallSummary{}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, list)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, ephemeralCallsRoute+"/")
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	detail, ok := d.ephemeralCalls.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, detail)
+}

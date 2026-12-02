@@ -77,6 +77,22 @@ func TestCompactionRegistryManifestParity(t *testing.T) {
 		if builtinConfigDefaults()[key] != def {
 			t.Fatal(key)
 		}
+		if key == wsconfig.ItemCompactionSummaryMode {
+			if def != wsconfig.CompactionSummarySelf {
+				t.Fatalf("summary default = %q", def)
+			}
+			for _, v := range []string{"self", "pooled"} {
+				if _, err := normalizeTuneScalar(e, v, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, v := range []string{"native", "ws", "off", "50%", ""} {
+				if _, err := normalizeTuneScalar(e, v, true); err == nil {
+					t.Fatalf("summary mode accepted %q", v)
+				}
+			}
+			continue
+		}
 		if key == wsconfig.ItemCompactionLeadMode || key == wsconfig.ItemCompactionWorkerMode {
 			if def != wsconfig.CompactionModeWS {
 				t.Fatalf("%s default = %q, want %q", key, def, wsconfig.CompactionModeWS)
@@ -594,4 +610,111 @@ func TestWhiteboardAgendaProviderDirtiedByCompact(t *testing.T) {
 		}
 	}
 	t.Fatal("agenda provider not found in whiteboardProviders")
+}
+
+func TestCompactionSummaryConfigGetTuneAndInvalid(t *testing.T) {
+	s, _, key := manifestServer(t)
+	s.observeHarness("test", "codex")
+	for _, tc := range []struct {
+		value, harness, scope, want string
+		invalid                     bool
+	}{
+		{"pooled", "codex", "global", "pooled", false},
+		{"self", "*", "project", "self", false},
+		{"pooled", "codex", "project", "pooled", false},
+		{"native", "codex", "project", "pooled", true},
+		{"unknown", "codex", "project", "pooled", true},
+	} {
+		resp := keyedCall(t, s, 1, key, "config.tune", map[string]any{"key": wsconfig.ItemCompactionSummaryMode, "value": tc.value, "harness": tc.harness, "scope": tc.scope})
+		if toolIsError(t, resp) != tc.invalid {
+			t.Fatalf("tune %q = %s", tc.value, resp)
+		}
+		got, err := s.resolveConfigGet(key, wsconfig.ItemCompactionSummaryMode)
+		if err != nil || got.Value != tc.want {
+			t.Fatalf("get = %+v %v", got, err)
+		}
+	}
+}
+
+// Observe the generation through the public lead-mode cache: an unrelated
+// direct file edit stays hidden until a successful routing/binding tune.
+func TestCompactionSummaryRoutingTuneInvalidatesCachedConfig(t *testing.T) {
+	s, root, key := manifestServer(t)
+	s.observeHarness("test", wsagent.BackendClaude)
+	runner, _ := startCompactionTestRunner(t, s)
+	st, err := runner.CreateLead(wsagent.BackendClaude, root, wsagent.LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Send(st.ID, "warm"); err != nil {
+		t.Fatal(err)
+	}
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	for _, name := range []string{wsconfig.ItemCompactionSummaryMode, "agents.tier", wsconfig.ItemAgentTierRouting, wsconfig.ItemAgentTierAliases} {
+		for _, reset := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reset=%v", name, reset), func(t *testing.T) {
+				if err := resolver.Set(wsconfig.ItemCompactionLeadMode, "ws", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				wsagent.NotifyCompactionConfigChanged()
+				if got := runner.LeadCompactionMode(st.ID); got != "ws" {
+					t.Fatal(got)
+				}
+				if err := resolver.Set(wsconfig.ItemCompactionLeadMode, "native", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				if got := runner.LeadCompactionMode(st.ID); got != "ws" {
+					t.Fatalf("direct edit invalidated cached mode: %q", got)
+				}
+				bad := map[string]any{"key": name, "scope": "global", "value": "invalid"}
+				if name == "agents.tier" {
+					bad["value"] = map[string]any{"tier": "invalid"}
+				}
+				if name == wsconfig.ItemAgentTierRouting {
+					bad["value"] = map[string]any{"unknown": true}
+				}
+				resp := keyedCall(t, s, 1, key, "config.tune", bad)
+				if !toolIsError(t, resp) {
+					t.Fatalf("invalid write succeeded: %s", resp)
+				}
+				if got := runner.LeadCompactionMode(st.ID); got != "ws" {
+					t.Fatalf("rejected mutation invalidated cache: %q", got)
+				}
+				args := map[string]any{"key": name, "scope": "global"}
+				if reset {
+					args["reset"] = true
+				}
+				switch name {
+				case wsconfig.ItemCompactionSummaryMode:
+					args["harness"] = "*"
+					if !reset {
+						args["value"] = "pooled"
+					}
+				case "agents.tier":
+					args["harness"] = "claude"
+					value := map[string]any{"tier": "small"}
+					if !reset {
+						value["model"] = "haiku"
+						value["effort"] = "low"
+					}
+					args["value"] = value
+				case wsconfig.ItemAgentTierRouting:
+					if !reset {
+						args["value"] = map[string]any{"nodes": map[string]any{"compaction-summary": map[string]any{"*": "claude.small"}}}
+					}
+				case wsconfig.ItemAgentTierAliases:
+					if !reset {
+						args["value"] = "summary=claude.small"
+					}
+				}
+				resp = keyedCall(t, s, 1, key, "config.tune", args)
+				if toolIsError(t, resp) {
+					t.Fatalf("valid tune failed: %s", resp)
+				}
+				if got := runner.LeadCompactionMode(st.ID); got != "native" {
+					t.Fatalf("successful mutation did not invalidate cache: %q", got)
+				}
+			})
+		}
+	}
 }

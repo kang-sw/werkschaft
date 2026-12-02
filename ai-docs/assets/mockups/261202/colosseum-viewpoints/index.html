@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colosseo · Multi-Viewpoint &amp; Scroll-Ascent Explorer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body data-viewport="docked" data-overlay="solid" data-guides="0">
+<div id="app">
+  <header class="top">
+    <div class="brand"><span class="mark"></span>Colosseo · Viewpoint Explorer</div>
+    <nav class="vp-pills" id="vpPills" role="tablist" aria-label="Viewpoint candidates"></nav>
+    <div class="top-right">
+      <div class="seg" id="todSeg" role="group" aria-label="Time of day"></div>
+    </div>
+  </header>
+
+  <main class="main">
+    <section class="stage" id="stage">
+      <!-- Docked: the dashboard rail with the companion slot over a mock #rlist -->
+      <div class="rail-mock" id="railMock">
+        <div class="slot-head"><span class="lbl">Companion</span><span class="slot-dim" id="slotDim">240 × 256</span></div>
+        <div class="slot" id="slot"></div>
+        <div class="rl-head"><span class="lbl">Sessions</span><span class="count" id="rlPct">0%</span></div>
+        <div class="rlist" id="rlist" tabindex="0" aria-label="Mock #rlist: scroll to ride the lift"></div>
+      </div>
+      <!-- Wide / cinema: full stage with the docked crop marked -->
+      <div class="wide-host" id="wideHost"><div class="crop" id="crop"><span class="crop-tag">docked 240×256 crop</span></div></div>
+
+      <div class="scrub" id="scrub" aria-label="Scroll position (0% top, 100% bottom)">
+        <span class="scrub-end">0%</span>
+        <div class="scrub-track" id="scrubTrack" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-orientation="vertical">
+          <div class="scrub-fill" id="scrubFill"></div>
+          <div class="scrub-ghost" id="scrubGhost"></div>
+          <div class="scrub-thumb" id="scrubThumb"></div>
+        </div>
+        <span class="scrub-end">100%</span>
+      </div>
+
+      <div class="caption" id="caption" tabindex="0">
+        <div class="cap-title"><span class="cap-id" id="capId">A</span><span id="capName"></span></div>
+        <p class="cap-en" id="capEn"></p>
+        <p class="cap-ko" id="capKo" lang="ko"></p>
+      </div>
+
+      <div class="boot" id="boot"><div class="spinner"></div><span id="bootMsg">Loading…</span></div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="group">
+        <h3>Viewport</h3>
+        <div class="seg" id="viewportSeg"></div>
+      </div>
+      <div class="group">
+        <h3>VRM + laptop occlusion</h3>
+        <div class="seg" id="overlaySeg"></div>
+        <label class="chk"><input type="checkbox" id="guides"> Composition guides</label>
+      </div>
+      <div class="group">
+        <h3>Scroll down =</h3>
+        <div class="seg" id="dirSeg"></div>
+        <label class="chk"><input type="checkbox" id="sweep"> Auto-sweep demo</label>
+      </div>
+      <div class="group">
+        <h3>Telemetry</h3>
+        <dl class="tele" id="tele"></dl>
+      </div>
+      <div class="group keys">
+        <h3>Keys</h3>
+        <p><kbd>1</kbd>–<kbd>5</kbd> viewpoint · <kbd>T</kbd> time · <kbd>V</kbd> viewport · <kbd>O</kbd> overlay · <kbd>D</kbd> direction · <kbd>A</kbd> sweep · <kbd>G</kbd> guides · <kbd>Home</kbd>/<kbd>End</kbd> · <kbd>↑</kbd>/<kbd>↓</kbd></p>
+        <p class="save" id="save">prefs · idle</p>
+      </div>
+    </aside>
+  </main>
+  <div class="toasts" id="toasts"></div>
+</div>
+
+<!-- occlusion silhouette in the docked 240x256 frame space (moved between slot and crop) -->
+<svg id="occ" class="occ" viewBox="0 0 240 256" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="occRim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffd7a8" stop-opacity=".22"/><stop offset=".25" stop-color="#ffd7a8" stop-opacity="0"/>
+      <stop offset=".75" stop-color="#9db8ff" stop-opacity="0"/><stop offset="1" stop-color="#9db8ff" stop-opacity=".16"/>
+    </linearGradient>
+  </defs>
+  <g class="guides">
+    <rect x="0" y="0" width="240" height="32" />
+    <rect x="0" y="32" width="72" height="83" />
+    <rect x="168" y="32" width="72" height="83" />
+    <line x1="0" y1="102" x2="240" y2="102" /><line x1="0" y1="123" x2="240" y2="123" />
+    <text x="6" y="13">sky band 0–12.5%</text><text x="4" y="46">flank</text><text x="196" y="46">flank</text>
+    <text x="6" y="119">skyline 40–48%</text>
+  </g>
+  <g class="sil">
+    <path d="M120 146 C100 146 82 147 68 152 C55 156 50 165 49 180 L45 256 L195 256 L191 180 C190 165 185 156 172 152 C158 147 140 146 120 146 Z"/>
+    <rect x="108" y="116" width="24" height="36" />
+    <path d="M120 31 C140 31 157 45 159 68 C161 88 160 110 161 140 C161 150 158 156 152 156 C148 150 147 132 146 122 C138 128 130 125 120 125 C110 125 102 128 94 122 C93 132 92 150 88 156 C82 156 79 150 79 140 C80 110 79 88 81 68 C83 45 100 31 120 31 Z"/>
+    <path d="M118 33 C116 24 122 17 131 15 C126 20 124 26 125 33 Z"/>
+    <rect x="53" y="159" width="134" height="92" rx="6" class="lid"/>
+    <path d="M40 251 L200 251 L206 256 L34 256 Z" class="deck"/>
+  </g>
+  <g class="rim"><path d="M120 31 C140 31 157 45 159 68 C161 88 160 110 161 140 C161 150 158 156 152 156 C148 150 147 132 146 122 C138 128 130 125 120 125 C110 125 102 128 94 122 C93 132 92 150 88 156 C82 156 79 150 79 140 C80 110 79 88 81 68 C83 45 100 31 120 31 Z"/></g>
+  <circle cx="120" cy="204" r="6" class="logo"/>
+</svg>
+
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

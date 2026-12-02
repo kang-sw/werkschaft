@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"net"
 	"os"
 	"os/exec"
@@ -52,7 +53,7 @@ func startHostedDaemon(t *testing.T) *hostedDaemon {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rsrc, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	rsrc, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +120,7 @@ func connectHosted(t *testing.T, ep wsdashboard.Endpoint, hello wsdashboard.Prox
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
+	_ = conn.SetDeadline(wstestutil.Deadline(t, 10*time.Second))
 	req := "GET " + wsdashboard.ProxyPath + " HTTP/1.1\r\nHost: 127.0.0.1:" + strconv.Itoa(ep.Port) + "\r\nUpgrade: " + wsdashboard.ProxyUpgrade + "\r\nConnection: Upgrade\r\nAuthorization: Bearer " + ep.Token + "\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		t.Fatal(err)
@@ -149,6 +151,7 @@ func connectHosted(t *testing.T, ep wsdashboard.Endpoint, hello wsdashboard.Prox
 	if err := json.Unmarshal(line, &accept); err != nil || !accept.OK {
 		t.Fatalf("hello refused: %s (%v)", line, err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return &hostedConn{t: t, conn: conn, r: r}
 }
 
@@ -163,7 +166,7 @@ func (c *hostedConn) send(msg map[string]any) {
 // readLine reads one line within the deadline; ok is false at EOF.
 func (c *hostedConn) readLine(deadline time.Duration) (map[string]any, bool) {
 	c.t.Helper()
-	_ = c.conn.SetReadDeadline(time.Now().Add(deadline))
+	_ = c.conn.SetReadDeadline(wstestutil.Deadline(c.t, deadline))
 	defer c.conn.SetReadDeadline(time.Time{})
 	line, err := c.r.ReadBytes('\n')
 	if err != nil {
@@ -244,14 +247,9 @@ func ownerProcess(t *testing.T) *exec.Cmd {
 
 func waitUntil(t *testing.T, deadline time.Duration, what string, cond func() bool) {
 	t.Helper()
-	end := time.Now().Add(deadline)
-	for time.Now().Before(end) {
-		if cond() {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("not within %s: %s", deadline, what)
+	wstestutil.WaitFor(t, deadline, what, func() (bool, string) {
+		return cond(), what + " pending"
+	})
 }
 
 // A Linux zombie has exited even if its supervisor has not reaped it yet.
@@ -316,6 +314,7 @@ func slowGitDir(t *testing.T, subcommand string, delay time.Duration) string {
 		t.Skip("git not on PATH")
 	}
 	dir := t.TempDir()
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0o644) })
 	script := "#!/bin/sh\n" +
 		"for a in \"$@\"; do if [ \"$a\" = " + subcommand + " ]; then\n" +
 		"  : > \"" + filepath.Join(dir, "started") + "\"\n" +

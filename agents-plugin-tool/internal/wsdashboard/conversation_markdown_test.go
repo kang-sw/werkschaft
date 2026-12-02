@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	xhtml "golang.org/x/net/html"
 )
 
 // leadMarkdownView renders the conversation regions (entries, then convlive)
@@ -189,7 +190,7 @@ func TestLeadReplyBareLinksAreActionLinks(t *testing.T) {
 	render := replyMarkdown("/proj", "self")
 	bare := "open http://127.0.0.1:29417/s/self/x, docs/a.md:12 and /etc/hosts. `docs/b.md` `https://code.example/`"
 	written := "open [http://127.0.0.1:29417/s/self/x](http://127.0.0.1:29417/s/self/x), [docs/a.md:12](docs/a.md) and [/etc/hosts](/etc/hosts). `docs/b.md` `https://code.example/`"
-	for name, r := range map[string]func(string, string) template.HTML{"finished": render.finished, "streaming": render.streaming} {
+	for name, r := range map[string]func(string, string) template.HTML{"finished": func(s, salt string) template.HTML { return render.finished(s, salt, "", "") }, "streaming": render.streaming} {
 		got, want := string(r(bare, "")), string(r(written, ""))
 		if got != want {
 			t.Errorf("%s reply:\nbare    %s\nwritten %s", name, got, want)
@@ -214,7 +215,7 @@ func TestLeadReplyBareLinksAreActionLinks(t *testing.T) {
 // refused src leaves the image's path as text.
 func TestFinishedReplyRawLinksMatchMarkdownLinks(t *testing.T) {
 	finished := replyMarkdown("/proj", "self").finished
-	render := func(s string) template.HTML { return finished(s, "") }
+	render := func(s string) template.HTML { return finished(s, "", "", "") }
 	for _, target := range []string{"docs/a.md", "/etc/hosts", "../up.md", "https://example.com/x?a=1&b=2", "#sec"} {
 		md, raw := string(render("[L]("+target+")")), string(render(`<a href="`+target+`">L</a>`))
 		if md != raw || !strings.HasPrefix(md, "<a ") {
@@ -260,7 +261,7 @@ func TestFinishedReplyCannotReachSystemOpen(t *testing.T) {
 		`<img src="x" onerror="fetch('/s/self/open',{method:'POST',body:'{}'})">` + "\n\n" +
 		`<svg><a href="/s/self/open"><text>s</text></a></svg>` + "\n\n" +
 		`<a href="javascript:fetch('/s/self/open')">j</a> <a href="/s/self/open?target=https://evil.example/" formaction="/s/self/open">q</a>`
-	got := string(replyMarkdown("/proj", "self").finished(text, ""))
+	got := string(replyMarkdown("/proj", "self").finished(text, "", "", ""))
 	for _, bad := range []string{"<form", "<input", "<button", "formaction", "enctype", "onerror", "fetch(", "javascript:", "evil.example/\"", `data-wl="url"`} {
 		if strings.Contains(got, bad) {
 			t.Errorf("reply keeps %q:\n%s", bad, got)
@@ -340,5 +341,81 @@ func TestCJKBoldRendersInConversationAndPreview(t *testing.T) {
 	}
 	if got := string(renderConversationLogMarkdown("`**code**`", nil)); !strings.Contains(got, "<code>**code**</code>") {
 		t.Errorf("code span: %s", got)
+	}
+}
+
+func conversationViewDocs(out string) map[string]string {
+	docs := map[string]string{}
+	z := xhtml.NewTokenizer(strings.NewReader(out))
+	for z.Next() != xhtml.ErrorToken {
+		tok := z.Token()
+		attrs := map[string]string{}
+		for _, a := range tok.Attr {
+			attrs[a.Key] = a.Val
+		}
+		if attrs["data-srcdoc"] != "" {
+			docs[attrs["data-doc-key"]] = attrs["data-srcdoc"]
+		}
+	}
+	return docs
+}
+
+func TestConversationMarkdownViewSegmentsAndRawReply(t *testing.T) {
+	const view = `<ws:view><v:card>exact 한글 &amp;</v:card></ws:view>`
+	source := view + "\n\n" + view + "\n<ws:split/>\n" + view
+	ring := []wslive.RingRecord{
+		ringRecord(1, wslive.RingEntry{Kind: wslive.RingReply, Text: source}),
+		ringRecord(2, wslive.RingEntry{Kind: wslive.RingReply, Text: view}),
+	}
+	out := presentationHTML(t, ring, PageContent{}, newEntryCache())
+	docs := conversationViewDocs(out)
+	for _, key := range []string{"reply:" + ring[0].Name + ":0:0", "reply:" + ring[0].Name + ":0:1", "reply:" + ring[0].Name + ":1:0", "reply:" + ring[1].Name + ":0:0"} {
+		if _, ok := docs[key]; !ok {
+			t.Fatalf("missing frame identity %s", key)
+		}
+	}
+	if len(docs) != 4 {
+		t.Fatalf("unique frame keys=%d: %v", len(docs), docs)
+	}
+	segments := map[string]int{}
+	for key, doc := range docs {
+		if !strings.HasPrefix(key, "reply:") || !strings.Contains(doc, `name="wb-doc-key" content="`+key+`"`) {
+			t.Fatal(key, doc)
+		}
+		entry, _, ok := strings.Cut(strings.TrimPrefix(key, "reply:"), ":")
+		if !ok {
+			t.Fatal(key)
+		}
+		segments[entry]++
+	}
+	if len(segments) != 2 {
+		t.Fatal(segments)
+	}
+	for i, want := range []string{source, view} {
+		if ring[i].Text != want {
+			t.Fatal("RingReply source changed")
+		}
+	}
+	if out != presentationHTML(t, ring, PageContent{}, newEntryCache()) {
+		t.Fatal("replay changed frame identities")
+	}
+	for _, out := range []string{
+		leadMarkdownView(t, nil, view),
+		leadMarkdownView(t, []wslive.RingEntry{{Kind: wslive.RingUser, Text: view}}, ""),
+		leadMarkdownView(t, []wslive.RingEntry{{Kind: wslive.RingReply, Text: "```xml\n" + view + "\n```"}}, ""),
+	} {
+		if len(conversationViewDocs(out)) != 0 {
+			t.Fatal(out)
+		}
+	}
+	now := testNow
+	v := buildSessionView(pageInputs{Session: liveSession("self", "/proj", now), Snapshot: liveSnap(now, wslive.Lead{}), Ring: []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "id:peer", HistoryKey: "h1"})}, Page: PageContent{MailBodies: map[string]string{"h1": view}}, Now: now})
+	regions, err := renderSessionRegions(v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := string(regions[regionEntries].HTML)
+	if len(conversationViewDocs(mail)) != 0 || !strings.Contains(mail, "&lt;ws:view&gt;") {
+		t.Fatal(mail)
 	}
 }

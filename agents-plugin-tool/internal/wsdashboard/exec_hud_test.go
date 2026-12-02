@@ -715,3 +715,10 @@ func TestExecHUDJobsJSONExposesAsyncFlag(t *testing.T) {
 		t.Fatalf("typed jobs = %+v", typed.Jobs)
 	}
 }
+
+func TestExecJobViewActivityTimes(t *testing.T) {
+	got := execJobViewOf(execjob.HostedSummary{StartedAt: 100, LastOutputAt: 200, EndedAt: 300})
+	if got.StartedAt != 100 || got.LastOutputAt != 200 || got.EndedAt != 300 {
+		t.Fatalf("times: %+v", got)
+	}
+}

@@ -479,3 +479,12 @@ func (r *Runner) MCPCallBegin(token string) (end func()) {
 func (c *conv) holdsNotices(ctl processControls) bool {
 	return ctl.replacesTurn && c.mcpCalls.Load() > 0
 }
+
+// holdsSteer reports whether a running turn cannot accept a steer right now
+// because the harness is already known to be waiting on a permission or
+// question prompt (ACP rejects concurrent session/prompt with -32603 while one
+// is pending). Rejection recovery still handles races where a prompt opens
+// after the steer leaves the runner.
+func (c *conv) holdsSteer(ctl processControls) bool {
+	return ctl.replacesTurn && (len(c.approvals) > 0 || c.actionNeeded != "" || c.harnessState == HarnessWaiting)
+}

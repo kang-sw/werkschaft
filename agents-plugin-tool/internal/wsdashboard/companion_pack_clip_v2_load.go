@@ -215,14 +215,12 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 		}
 	}
 	pack.info.ClipWarnings = warn.list
-	// Include the digests of rejected catalog files so repairing one also
+	// Include rejected-file digests (including Studio-observed drafts) so a repair
 	// requires a revision that covered the exact rejected bytes.
 	revisionFiles := pack.clips
 	rejected := map[string][]byte{}
 	for file, digest := range cat.digests {
-		base := strings.TrimPrefix(file, companionClipsV2DirName+"/")
-		key := strings.TrimSuffix(base, companionClipV2Ext)
-		if pack.clips[file] == nil && cat.declared[key] {
+		if pack.clips[file] == nil {
 			rejected[file+".rejected-sha256"] = digest[:]
 		}
 	}

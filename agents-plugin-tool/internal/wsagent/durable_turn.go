@@ -80,7 +80,9 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 		rec.HeldTurn, rec.DurableHeldReportID = nil, ""
 		rec.PendingCompaction = nil
 	}
-	if isAgentWorkerProfile(c.rec.Profile) && c.heldRes != nil && (reports || settleHeld) && !c.ownsLiveExec() {
+	held := c.heldRes
+	publishedHeld := isAgentWorkerProfile(c.rec.Profile) && held != nil && (reports || settleHeld) && !c.ownsLiveExec()
+	if publishedHeld {
 		err = c.publishWith(*c.heldRes, true, stage)
 	} else {
 		err = c.commitDurableRecord(stage, func() {
@@ -89,6 +91,9 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	}
 	if err != nil {
 		return false, err
+	}
+	if !publishedHeld && held != nil {
+		held.collectionMember.noReport()
 	}
 	if reports {
 		c.parkedReports = 0
@@ -212,7 +217,7 @@ func (c *conv) resumeDurableTurn() {
 		return
 	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart})
-	c.watched()
+	c.started()
 }
 
 func (c *conv) retryDurableTurn() {

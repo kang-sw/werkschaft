@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a reproducible problem in Werkschaft.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, use [private security reporting](https://github.com/kang-sw/werkschaft/security/advisories/new).
+        Remove tokens, credentials, private paths, and sensitive conversation content from reports and attachments.
+  - type: input
+    id: version
+    attributes:
+      label: Werkschaft version
+      placeholder: Version shown in the app, including any canary suffix
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: Windows 11 x64, macOS ARM64, or Linux distribution and version
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Installation format
+      options:
+        - Windows setup (.exe)
+        - Windows MSI
+        - Windows portable ZIP
+        - macOS DMG
+        - macOS app archive
+        - Linux AppImage
+        - CLI or plugin
+        - Source build
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: AI harness and version (if relevant)
+      placeholder: Claude Code, Codex CLI, Antigravity, or Pi
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include a small example if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include error messages and relevant sanitized logs or screenshots.
+    validations:
+      required: true

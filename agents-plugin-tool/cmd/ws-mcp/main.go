@@ -14,7 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-var version = "0.54.2-dev"
+var version = "0.54.3-dev"
 var sourceCommit = "dev"
 
 func main() {
@@ -22,6 +22,8 @@ func main() {
 	// one-shot product commands share the same core as daemon-hosted CLI.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "holder":
+			os.Exit(holderMain(os.Args[2:], os.Stderr))
 		case "serve":
 			serve(os.Args[2:])
 			return
@@ -35,6 +37,10 @@ func main() {
 			if len(os.Args) > 2 && os.Args[2] == "wait" {
 				mailboxWait(os.Args[3:])
 				return
+			}
+		case "runtime":
+			if len(os.Args) > 2 && os.Args[2] == "fetch" {
+				os.Exit(runtimeFetchMain(os.Args[3:]))
 			}
 		}
 	}
@@ -114,7 +120,7 @@ func runtimeCapabilityCommandNames() []string {
 	return commands
 }
 
-const toolsMappingRule = `mapping: ws/x.y(a: b) -> ws-cli call x.y '{"a":"b"}'`
+const toolsMappingRule = `mapping: wsflow/x.y(a: b) -> wsflow-cli call x.y '{"a":"b"}'`
 
 type mcpLineResponse struct {
 	JSONRPC string          `json:"jsonrpc"`

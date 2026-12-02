@@ -1,0 +1,3 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wscred/local_endpoints_test.go	TestLocalEndpointConfigLockWaitLeavesCredentialReadsFree	time.After(time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.
+internal/wscred/store_test.go	TestCloseWaitsForTheChangeInFlightAndRefusesLaterOnes	time.After(100 * time.Millisecond)	1	B	outside-scope legacy	Legacy test wait outside the four-package bounded sweep; retained as exact ratcheted debt.

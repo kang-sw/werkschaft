@@ -65,6 +65,7 @@ function createHarness() {
     let _text = opts.text || '';
     const listeners = {};
     const el = {
+      get isConnected() { return board.contains(el) || entries.contains(el); },
       nodeType: 1,
       tagName: tag.toUpperCase(),
       attrs,
@@ -441,7 +442,13 @@ function createHarness() {
   const chatGroup = makeEl('div', { className: 'wbupdate-items', children: [chip1, chip4, chip5, chip6] });
   entries.appendChild(chatGroup);
 
-  // Initial hydrate.
+  // Initial hydration includes the daemon map, as the served page does.
+  ctx.wbUpdateItemStates = {
+    1: { state: 'open', class: 'policy', title: 'Pick one', answer: '' },
+    4: { state: 'open', class: 'check', title: 'Check', answer: '' },
+    5: { state: 'settled', class: 'check', title: 'Settled', answer: 'ok' },
+    6: { state: 'open', class: 'technical', title: 'Ack', answer: '' },
+  };
   ctx.hydrateWbUpdateItems(entries);
   const wrap1 = chip1.parentNode;
   const wrap4 = chip4.parentNode;
@@ -640,3 +647,91 @@ function createHarness() {
 }
 
 console.log('chat-wb-card-staged-empty: all 5 UX scenarios, composer/inline sync, and zero-rescan perf checks passed');
+
+// Use complete production fragments for settlement races and session lifecycle.
+(async () => {
+  const h = createHarness();
+  const { ctx, board, entries, makeEl } = h;
+  const resets = [];
+  ctx.onSessionReset = fn => resets.push(fn);
+  let observe;
+  ctx.MutationObserver = class {
+    constructor(fn) { observe = fn; }
+    observe() {}
+    disconnect() {}
+  };
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-wbupdate-state.js') +
+    readAssetSource('wsdashboard', 'dashboard-wbupdate-cards.js'), ctx);
+  const addChip = (id, host = entries) => {
+    const chip = makeEl('a', { className: 'wbupdate-item-id', attrs: { 'data-wb-jump': 'item-' + id } });
+    host.appendChild(makeEl('div', { className: 'wbupdate-items', children: [chip] }));
+    return chip;
+  };
+  const state = chip => chip.parentNode.getAttribute('data-wb-state');
+  const chip = addChip('0007');
+  const card = makeEl('div', { className: 'card policy', attrs: { 'data-id': '07' },
+    children: [makeEl('div', { className: 'head', children: [makeEl('span', { className: 'title', text: 'Live' })] })] });
+  board.appendChild(card);
+  ctx.wbUpdateApplyItemStates({ reset: true, items: { 7: { state: 'open', class: 'policy', title: 'Live', answer: '' } } });
+  assert.equal(state(chip), 'open');
+
+  // Board mutation queued while the card is open, then settlement replaces it.
+  ctx.watchWbUpdateBoard();
+  observe([{ type: 'attributes', target: card }]);
+  board.removeChild(card);
+  h.resetCounters();
+  ctx.wbUpdateApplyItemStates({ items: { 7: { state: 'settled', class: 'policy', title: 'Live', answer: 'a' } } });
+  assert.equal(h.counters.boardQueryAll + h.counters.boardQueryOne + h.counters.virtualForEach, 0,
+    'authoritative settlement performs no board or virtual-store scan');
+  await Promise.resolve();
+  assert.equal(state(chip), 'settled', 'queued open hint cannot undo an SSE settlement');
+  assert.equal(ctx.readBoardQuestionState('007', { openEl: card, skipVirtual: true }).state, 'settled');
+
+  // Collapsed chat history is hydrated before it is materialized.
+  const tpl = makeEl('template', { attrs: { 'data-history-gap': '' } });
+  tpl.content = makeEl('div');
+  entries.appendChild(tpl);
+  const hidden = addChip('07', tpl.content);
+  ctx.hydrateWbUpdateItems(entries);
+  assert.equal(state(hidden), 'settled');
+  ctx.wbUpdateApplyItemStates({ items: { 7: { state: 'open', class: 'policy', title: 'Reasked', answer: '' } } });
+  assert.equal(state(hidden), 'open', 'delta also updates collapsed template content');
+
+  // Fallback covers padded history IDs and live gallery nodes when no server
+  // map is available (older daemon/dev fixtures).
+  ctx.wbUpdateItemStates = null;
+  const settled = makeEl('div', { className: 'wb-hitem', attrs: { 'data-item': '0007', 'data-state': 'settled', 'data-class': 'policy' },
+    children: [makeEl('div', { className: 'wb-hmain', children: [makeEl('b', { text: 'Settled' })] })] });
+  ctx.window.WsCards = { docked: () => [settled] };
+  entries.appendChild(card);
+  assert.equal(card.isConnected, true);
+  assert.equal(ctx.readBoardQuestionState('7', { openEl: card, skipVirtual: true, fallbackMeta: { state: 'open' } }).state, 'settled',
+    'a connected node outside the board is not a trusted open hint');
+  assert.equal(ctx.readBoardQuestionState('7', { openEl: settled, skipVirtual: true }).state, 'settled');
+  ctx.window.WsCards = null;
+  ctx.virtualStore.set('closed', { stashed: settled });
+  ctx.wbUpdateInvalidateVirtual('closed');
+  assert.equal(ctx.readBoardQuestionState('07', { skipVirtual: true }).state, 'settled');
+
+  // A new session must never inherit queued work or a partially open batch.
+  let syncs = 0;
+  ctx.syncWbUpdateItems = () => { syncs++; };
+  ctx.wbUpdateQueueSync('7');
+  ctx.wbUpdateBeginBatch();
+  for (const reset of resets) reset();
+  await Promise.resolve();
+  assert.equal(syncs, 0);
+  assert.equal(ctx.wbUpdatePendingIds, null);
+  assert.equal(ctx.syncWbUpdateItems._batch, null);
+  assert.equal(ctx.wbUpdateItemStates, null);
+  assert.equal(ctx.readBoardQuestionState('7').state, 'settled');
+  const reasked = makeEl('div', { className: 'card policy', attrs: { 'data-id': '07' },
+    children: [makeEl('div', { className: 'head', children: [makeEl('span', { className: 'title', text: 'Reasked' })] })] });
+  ctx.virtualStore.set('closed', { stashed: reasked });
+  assert.equal(ctx.readBoardQuestionState('7').state, 'open',
+    'session reset retains Map mutation hooks when a virtual record is replaced at the same size');
+  ctx.wbUpdateQueueSync('8');
+  await Promise.resolve();
+  assert.equal(syncs, 1, 'new session can schedule its own sync');
+  console.log('chat-wb-card-settlement: hydration, SSE, stale hints, docked/virtual/padded history, collapsed templates and reset PASS');
+})().catch(error => { console.error(error); process.exitCode = 1; });

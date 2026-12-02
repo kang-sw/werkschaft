@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -80,7 +79,7 @@ func newCallerBindingFixture(t *testing.T) *callerBindingFixture {
 	f.runner.SetEndpoint(daemon.URL)
 	f.runner.Start(nil)
 	t.Cleanup(f.runner.Close)
-	f.host = &proxyHost{agents: f.runner, logw: io.Discard}
+	f.host = runnerProxyHost(t, f.runner)
 	return f
 }
 

@@ -25,7 +25,7 @@ func writeTierRoleFixture(t *testing.T, files map[string]string) string {
 
 func TestTierRolesReadsBasePlaybookFrontmatter(t *testing.T) {
 	root := writeTierRoleFixture(t, map[string]string{
-		"worker/worker.md":        "---\nkind: render\ntier: medium\ntier-role: ticket-worker\ntier-parent: implement:*\n---\nbody\n",
+		"worker/worker.md":        "---\ndescription: Implement the ticket.\nkind: render\ntier: medium\ntier-role: ticket-worker\ntier-parent: implement:*\n---\nbody\n",
 		"worker/worker.claude.md": "---\nkind: render\ntier: medium\ntier-role: other\ntier-parent: review:*\n---\nvariant\n",
 		"plain/plain.md":          "---\nkind: render\ntier: small\n---\nbody\n",
 		"explore/explore.md":      "---\nkind: render\ntier: small\ntier-role: playbook-explore\ntier-parent: explore:*\n---\nbody\n",
@@ -39,15 +39,18 @@ func TestTierRolesReadsBasePlaybookFrontmatter(t *testing.T) {
 		t.Fatalf("roles = %+v, want the two base declarations", roles)
 	}
 	if roles[0] != (PlaybookTierRole{Playbook: "explore", Role: "playbook-explore", Parent: "explore:*", Size: "small"}) ||
-		roles[1] != (PlaybookTierRole{Playbook: "worker", Role: "ticket-worker", Parent: "implement:*", Size: "medium"}) {
+		roles[1] != (PlaybookTierRole{Description: "Implement the ticket.", Playbook: "worker", Role: "ticket-worker", Parent: "implement:*", Size: "medium"}) {
 		t.Fatalf("roles = %+v", roles)
 	}
 	pb, err := Load(root, "worker", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pb.Meta.TierRole != "ticket-worker" || pb.Meta.TierParent != "implement:*" {
+	if pb.Meta.Description != "Implement the ticket." || pb.Meta.TierRole != "ticket-worker" || pb.Meta.TierParent != "implement:*" {
 		t.Fatalf("meta = %+v", pb.Meta)
+	}
+	if _, leaked := pb.Meta.Extra["description"]; leaked {
+		t.Fatalf("description leaked into Extra: %v", pb.Meta.Extra)
 	}
 	if _, leaked := pb.Meta.Extra["tier-role"]; leaked {
 		t.Fatalf("tier-role leaked into Extra: %v", pb.Meta.Extra)
@@ -68,10 +71,10 @@ func TestTierRolesRejectsDuplicates(t *testing.T) {
 	}
 }
 
-// The shipped resource trees must always scan cleanly: the daemon builds
-// its routing graph from their packaged copies.
+// The shipped resource tree must always scan cleanly: the daemon builds
+// its routing graph from its packaged copy.
 func TestShippedPackagesTierRolesScan(t *testing.T) {
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")
 		if _, err := TierRoles(os.DirFS(root)); err != nil {
 			t.Fatalf("%s: %v", dir, err)
@@ -81,7 +84,7 @@ func TestShippedPackagesTierRolesScan(t *testing.T) {
 
 // shippedTierRoleInventory is the owner's assignment (1515, 1534) by primary
 // work: role -> parent and the playbook's unchanged size. A playbook that
-// declares tier: must be listed here, and both trees must carry it.
+// declares tier: must be listed here, and the retained tree must carry it.
 var shippedTierRoleInventory = map[string][2]string{
 	"playbook-explore":             {"explore:*", "small"},
 	"reference-discovery":          {"explore:*", "small"},
@@ -89,6 +92,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	"ticket-batch-selector":        {"explore:*", "medium"},
 	"ticket-classifier":            {"explore:*", "medium"},
 	"implementer":                  {"implement:*", "medium"},
+	"delegate-implementer":         {"implement:*", "medium"},
 	"mockup-writer":                {"implement:*", "medium"},
 	"ticket-worker":                {"implement:*", "medium"},
 	"ticket-worker-elevated":       {"implement:*", "large"},
@@ -108,12 +112,13 @@ var shippedTierRoleInventory = map[string][2]string{
 	// Supervisor stages fall through to Caller with their own default sizes.
 	"worker-supervisor-triage": {"", "small"},
 	"worker-supervisor-alert":  {"", "medium"},
+	"compaction-summary":       {"", "medium"},
 }
 
 // Every tier-declaring playbook carries its role and default parent, with
-// the size it declared before the migration, in both shipped trees.
+// the size it declared before the migration, in the shipped tree.
 func TestShippedPlaybooksDeclareTierRoles(t *testing.T) {
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := os.DirFS(filepath.Join("..", "..", "..", dir, "rsrc"))
 		roles, err := TierRoles(root)
 		if err != nil {
@@ -122,6 +127,9 @@ func TestShippedPlaybooksDeclareTierRoles(t *testing.T) {
 		got := map[string][2]string{}
 		for _, r := range roles {
 			got[r.Role] = [2]string{r.Parent, r.Size}
+			if strings.TrimSpace(r.Description) == "" {
+				t.Errorf("%s: %s has no description", dir, r.Playbook)
+			}
 			if r.Role != r.Playbook && r.Role != "playbook-"+r.Playbook {
 				t.Errorf("%s: playbook %s declares role %q", dir, r.Playbook, r.Role)
 			}
@@ -167,7 +175,7 @@ func TestShippedHandlersDeclareAtLeastTheirReviewersTier(t *testing.T) {
 		"ticket-handler": {"ticket-reviewer-design", "ticket-reviewer-completeness", "ticket-fact-populator"},
 		"review-handler": {"reviewer", "code-review-correctness", "code-review-fit", "code-review-test", "fresh-reader-audit"},
 	}
-	for _, dir := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")
 		tier := func(name string) int {
 			pb, err := Load(root, name, "", "", nil)
@@ -210,5 +218,26 @@ func TestTierRolesAllowsCallerDefault(t *testing.T) {
 	}
 	if roles[0].Size != "medium" || roles[1].Size != "small" {
 		t.Fatalf("sizes = %+v", roles)
+	}
+}
+
+// Optional descriptions preserve legacy resources and reject non-text values.
+func TestPlaybookDescriptionMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		value any
+		want  string
+	}{
+		{"  Summary.  ", "Summary."}, {nil, ""}, {true, ""},
+	} {
+		meta := metaFromFrontmatter(map[string]any{"description": tc.value})
+		if meta.Description != tc.want {
+			t.Errorf("description = %q, want %q", meta.Description, tc.want)
+		}
+		if _, ok := meta.Extra["description"]; ok {
+			t.Error("description leaked into Extra")
+		}
+	}
+	if metaFromFrontmatter(nil).Description != "" {
+		t.Error("legacy metadata has description")
 	}
 }

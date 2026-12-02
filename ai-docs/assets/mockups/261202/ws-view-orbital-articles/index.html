@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Werkschaft &lt;ws:view&gt; 아티클 가독성 프로토타입 — 전자의 오비탈 운동</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="studio-topbar">
+      <div class="studio-topbar-inner">
+        <div class="studio-bar-row">
+          <div class="studio-brand">
+            <span class="studio-logo-dot" aria-hidden="true"></span>
+            <span class="studio-brand-title">Werkschaft &lt;ws:view&gt; Editorial Lab</span>
+            <span class="studio-brand-sub">orbital-articles · T1 graceful</span>
+          </div>
+
+          <div class="studio-controls-right">
+            <div class="seg-track" id="width-seg" role="group" aria-label="컨테이너 폭 시뮬레이터">
+              <button type="button" class="width-btn" data-width="880" data-active="true">
+                <span>화이트보드 넓게</span><span class="width-px">880px</span>
+              </button>
+              <button type="button" class="width-btn" data-width="480">
+                <span>채팅 버블</span><span class="width-px">480px</span>
+              </button>
+              <button type="button" class="width-btn" data-width="320">
+                <span>컴패니언 메신저</span><span class="width-px">320px</span>
+              </button>
+            </div>
+
+            <button type="button" class="dsl-toggle-btn" id="dsl-toggle" aria-expanded="false" aria-controls="dsl-drawer">
+              <span class="dsl-code-icon">&lt;/&gt;</span>
+              <span>DSL 구문 보기</span>
+            </button>
+          </div>
+        </div>
+
+        <nav class="proto-tabs" id="proto-tabs" role="tablist" aria-label="가독성 시안 선택"></nav>
+      </div>
+    </header>
+
+    <main class="studio-main">
+      <section class="proto-meta-bar" aria-live="polite">
+        <div class="proto-meta-copy">
+          <strong class="proto-meta-title" id="proto-meta-title"></strong>
+          <span class="proto-meta-desc" id="proto-meta-desc"></span>
+        </div>
+        <div class="proto-meta-tags" id="proto-meta-tags"></div>
+      </section>
+
+      <section class="dsl-drawer" id="dsl-drawer" data-open="false" aria-label="제안 DSL 구문 미리보기">
+        <div class="dsl-drawer-clip">
+          <div class="dsl-drawer-card">
+            <div class="dsl-drawer-head">
+              <div class="dsl-drawer-label">
+                <span>제안 &lt;ws:view&gt; + Inner-Markdown DSL 구문</span>
+                <span class="dsl-compat-chip">T1 body-child 호환</span>
+              </div>
+              <button type="button" class="dsl-close-btn" id="dsl-close">닫기</button>
+            </div>
+            <pre class="dsl-code-pre"><code id="dsl-code"></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <div class="stage-outer" id="stage-outer" style="--stage-w: 880px;">
+        <div class="stage-frame" id="stage-frame" data-host="whiteboard">
+          <div class="stage-chrome">
+            <div class="stage-chrome-left">
+              <span class="stage-host-dot" aria-hidden="true"></span>
+              <span class="stage-host-name" id="stage-host-name">Werkschaft Whiteboard Panel</span>
+            </div>
+            <span class="stage-host-dim" id="stage-host-dim">880px</span>
+          </div>
+          <div class="stage-body" id="stage-body"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./orbital-canvas.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

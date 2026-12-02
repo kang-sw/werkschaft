@@ -1,7 +1,8 @@
 name: ws-mcp CI
 
-# Runs the default Go test group on Linux and Windows, and the Werkschaft shell's
-# Rust tests on macOS and Windows when the shell changed, for pull requests that touch
+# Runs the default Go test group on Linux and Windows, and the Werkschaft Electron
+# shell's tests plus its native speech addon's Rust tests on macOS and Windows when
+# the shell changed, for pull requests that touch
 # the tooling or plugin trees, `workflow_call` from `ws-canary.yml`, and manual
 # dispatch (`gh workflow run ws-mcp-ci.yml --ref develop`). A develop push starts no
 # run; the ship flow dispatches this workflow on the exact commit it is about to tag,
@@ -19,7 +20,8 @@ on:
       - ".github/workflows/ws-mcp-ci.yml"
       - ".github/workflows/werkschaft-tauri-build.yml"
       - "agents-plugin-tool/**"
-      - "agents-plugin/**"
+      - "scripts/dev.py"
+      - "scripts/test_dev*.py"
       - "agents-plugin-wsflow/**"
   workflow_call:
     inputs:
@@ -43,8 +45,14 @@ on:
           - "mcp-1"
           - "mcp-2"
           - "mcp-3"
+          - "ws-mcp-0"
+          - "ws-mcp-1"
+          - "wsagent-0"
+          - "wsagent-1"
           - "wsdashboard-0"
           - "wsdashboard-1"
+          - "wsdashboard-2"
+          - "wsdashboard-3"
           - "rest-0"
           - "rest-1"
           - "rest-2"
@@ -68,6 +76,8 @@ jobs:
         run: |
           full_matrix='[
             {"os":"ubuntu-latest","shard":"mcp","args":"mcp"},
+            {"os":"ubuntu-latest","shard":"ws-mcp","args":"ws-mcp"},
+            {"os":"ubuntu-latest","shard":"wsagent","args":"wsagent"},
             {"os":"ubuntu-latest","shard":"wsdashboard-0","args":"wsdashboard 0 2"},
             {"os":"ubuntu-latest","shard":"wsdashboard-1","args":"wsdashboard 1 2"},
             {"os":"ubuntu-latest","shard":"rest-0","args":"rest 0 3"},
@@ -77,8 +87,14 @@ jobs:
             {"os":"windows-latest","shard":"mcp-1","args":"mcp 1 4"},
             {"os":"windows-latest","shard":"mcp-2","args":"mcp 2 4"},
             {"os":"windows-latest","shard":"mcp-3","args":"mcp 3 4"},
-            {"os":"windows-latest","shard":"wsdashboard-0","args":"wsdashboard 0 2"},
-            {"os":"windows-latest","shard":"wsdashboard-1","args":"wsdashboard 1 2"},
+            {"os":"windows-latest","shard":"ws-mcp-0","args":"ws-mcp 0 2"},
+            {"os":"windows-latest","shard":"ws-mcp-1","args":"ws-mcp 1 2"},
+            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 2"},
+            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 2"},
+            {"os":"windows-latest","shard":"wsdashboard-0","args":"wsdashboard 0 4"},
+            {"os":"windows-latest","shard":"wsdashboard-1","args":"wsdashboard 1 4"},
+            {"os":"windows-latest","shard":"wsdashboard-2","args":"wsdashboard 2 4"},
+            {"os":"windows-latest","shard":"wsdashboard-3","args":"wsdashboard 3 4"},
             {"os":"windows-latest","shard":"rest-0","args":"rest 0 3"},
             {"os":"windows-latest","shard":"rest-1","args":"rest 1 3"},
             {"os":"windows-latest","shard":"rest-2","args":"rest 2 3"}
@@ -106,13 +122,13 @@ jobs:
       fail-fast: false
       # Both Ubuntu and Windows shard the default group so no single leg
       # approaches the 25 min timeout:
-      #   - internal/wsdashboard splits 2-way on both OSes (~15 min on Windows,
-      #     ~10 min on Ubuntu).
+      #   - internal/wsdashboard splits 2-way on Ubuntu and 4-way on Windows.
       #   - internal/mcp runs as one leg on Ubuntu (~5.5 min) and splits 4-way
       #     on Windows (~15 min serially; git-process heavy).
-      #   - remaining default packages (`rest`) split 3-way with heavy-package
-      #     pins plus deterministic mod assignment so every future package
-      #     automatically lands in exactly one `rest-*` shard.
+      #   - cmd/ws-mcp and internal/wsagent run as one Ubuntu leg each and
+      #     split 2-way on Windows; remaining packages (`rest`) split 3-way.
+      #     Heavy-package pins plus deterministic mod assignment ensure every
+      #     future package automatically lands in exactly one `rest-*` shard.
       # On each OS, the union of its shards covers exactly `all`. Add the
       # opt-in long job for full coverage (agents-plugin-tool/scripts/ci-test-shard.sh).
       matrix: ${{ fromJson(needs.test-matrix.outputs.value) }}
@@ -140,8 +156,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v5
         with:
-          # rest-0 builds the pinned pre-cutover ws-mcp from Git history.
-          fetch-depth: ${{ matrix.shard == 'rest-0' && '0' || '1' }}
+          # ws-mcp builds the pinned pre-cutover binary from Git history.
+          fetch-depth: ${{ startsWith(matrix.shard, 'ws-mcp') && '0' || '1' }}
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -214,6 +230,15 @@ jobs:
       - name: Run lite tests
         run: bash scripts/ci-test-shard.sh lite all
 
+      - name: Test wsflow package and release version contracts
+        run: |
+          python -m unittest discover -s ../agents-plugin-wsflow/tests -v
+          python -m unittest discover -s scripts -p 'test_*version.py' -v
+
+      - name: Test daemon rebuild helper contracts
+        working-directory: ${{ github.workspace }}
+        run: python -m unittest discover -s scripts -p 'test_dev*.py' -v
+
       - name: Race-check in-memory routing and serialization
         run: >-
           go test -short -race -count=1 -timeout 5m
@@ -256,14 +281,14 @@ jobs:
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
 
   desktop:
-    name: cargo test (desktop, ${{ matrix.os }})
+    name: desktop tests (${{ matrix.os }})
     needs: desktop-changes
     if: needs.desktop-changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # The shell builds only for macOS and Windows (main.rs refuses others).
-        os: [macos-latest, windows-latest]
+        # Shell contracts run on every shipped desktop OS.
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -281,15 +306,46 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v5
 
-      # tauri::generate_context! reads tauri.conf.json, the ui/ pages, and
-      # icons/ from the checkout; the test build bundles no daemon.
-      - name: Set up pinned Rust toolchain
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: agents-plugin-tool/desktop/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # The shell's node:test suite (main process, updater, packaging and
+      # release contracts) needs no Electron binary, so skip its download.
+      - name: Install the shell's pinned dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run the shell's tests
+        run: npm test
+
+      - name: Run the desktop script tests
         run: |
-          rustup toolchain install 1.95.0 --profile minimal
+          python -m unittest discover -s scripts -p test_build_slot.py -v
+          python scripts/test-evaluation-feed.py -v
+          python ../scripts/test_windows_version_info.py -v
+
+      - name: Set up pinned Rust toolchain
+        if: runner.os != 'Linux'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component clippy
           rustup default 1.95.0
 
-      - name: Run the shell's Rust tests
-        run: cargo test --locked --features custom-protocol
+      # The native speech addon (napi-rs): its pure core, the macOS or
+      # Windows backend, and the napi layer, compiled and tested per OS.
+      - name: Test the native speech addon
+        if: runner.os != 'Linux'
+        working-directory: agents-plugin-tool/desktop/native/speech
+        run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
 
   # Explicit job names stay stable even when skipped before matrix expansion,
   # so the release gate can allow exactly these two skips.

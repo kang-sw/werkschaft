@@ -207,7 +207,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 		"dashboard.companion_agent_cooldown_seconds", "dashboard.companion_agent_hourly_cap",
 		"dashboard.companion_body_tier", "dashboard.companion_director", "dashboard.companion_level",
 		"dashboard.companion_pack", "dashboard.companion_soul", "dashboard.companion_soul_dir",
-		"dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_work_tier",
+		"dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_work_tier",
 	}
 	slices.Sort(panelCompanion)
 	if !slices.Equal(panelCompanion, want) {

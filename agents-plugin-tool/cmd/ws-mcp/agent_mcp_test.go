@@ -41,6 +41,103 @@ func TestCallFallbackRegistrationAndRenderDescriptor(t *testing.T) {
 	}
 }
 
+type renderWorkerRecord struct{ wsagent.Record }
+
+func (r renderWorkerRecord) RecordByReplyID(id string) (wsagent.Record, bool) {
+	return r.Record, r.ReplyID == id
+}
+
+func TestAgentWorkerPlaybookRenderMatchesConnection(t *testing.T) {
+	cache, configHome, root := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cache)
+	t.Setenv("WS_CONFIG_HOME", configHome)
+	runGit(t, root, "init")
+	key, err := mcp.NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const harness = wsagent.BackendClaude
+	rec := wsagent.Record{
+		WSKey: key, ReplyID: wsmailbox.ReplyID(key), Root: root,
+		Backend: harness, Profile: wsagent.AgentWorkerProfile(harness),
+		Tier: "large", Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: "lead001"},
+	}
+	records := renderWorkerRecord{rec}
+	render := hostedRender(wsagent.BuiltinBackendRegistrations()[harness], nil, records)
+	caller := wsagent.LeadCaller(rec.ReplyID, root, harness, wsconfig.Options{
+		CacheHome: cache, ConfigHome: configHome, RepoRoot: root,
+	})
+	caller.Parent.Kind = wsagent.ParentConversation
+	caller.PolicyKey = key
+	ref := wsagent.AgentPlaybookRef{Stem: "ticket-reviewer-design", Size: "small"}
+	packageName, _, err := wsagent.ResolveHostedPackage()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, allow, want, absent string
+	}{
+		{"restricted", "", "spawn_agent.reasoning_effort", "/agent.spawn_playbook(playbook: \"explore"},
+		{"hosted", ",agent.spawn,mailbox.send", "/agent.spawn_playbook(playbook: \"explore", "spawn_agent.reasoning_effort"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller.AllowedTools = "playbook.render,agent.spawn_playbook" + tc.allow
+			env := map[string]string{
+				"WS_CACHE_HOME": cache, "WS_CONFIG_HOME": configHome, "WS_MCP_NAMESPACE": packageName,
+				"PATH":                  os.Getenv("PATH"),
+				wsagent.EnvAllowedTools: caller.AllowedTools, wsagent.EnvAgentSessionKey: key,
+				wsagent.EnvPiToken: "worker-token", wsagent.EnvPiEndpoint: "http://127.0.0.1:1",
+			}
+			server := mcp.NewServerWithOptions(mcp.ServerOptions{
+				Root: root, Env: mcp.EnvFromMap(env), Harness: harness, RecordReader: records,
+			})
+			defer server.Close()
+			req, err := json.Marshal(map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": "playbook.render", "arguments": map[string]string{
+					"name": ref.Stem, "tier_override": ref.Size, "session_key": key,
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := server.ServeStdio(context.Background(), bytes.NewReader(append(req, '\n')), &out); err != nil {
+				t.Fatal(err)
+			}
+			var resp struct {
+				Result struct {
+					IsError bool
+					Content []struct{ Text string }
+				}
+			}
+			if err := json.Unmarshal(out.Bytes(), &resp); err != nil || resp.Result.IsError || len(resp.Result.Content) != 1 {
+				t.Fatalf("explicit render: %s (%v)", &out, err)
+			}
+			path, _, _ := strings.Cut(resp.Result.Content[0].Text, "\n")
+			explicit, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			playbook, err := renderWorkerPlaybook(render, caller, ref, func(string) (string, error) {
+				return harness, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, body, ok := strings.Cut(playbook.Bind("child-key"), "\n---\n\n")
+			if !ok || body != string(explicit) {
+				t.Fatalf("daemon hook diverged from explicit render:\n%s\n\nexplicit:\n%s", body, explicit)
+			}
+			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.absent) {
+				t.Fatalf("unexpected %s exploration wording:\n%s", tc.name, body)
+			}
+		})
+	}
+}
+
 func TestHostedRestoreBundleMapsAgentChildProjection(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
@@ -147,7 +244,7 @@ func TestAgentMCPHostedWorkerKeepsTokenForwarding(t *testing.T) {
 	defer holders.Close()
 	runner := newAgentRunner(t.TempDir(), io.Discard, nil, nil, nil, holders, nil, nil, nil)
 	defer runner.Close()
-	host := &proxyHost{agents: runner, logw: io.Discard}
+	host := runnerProxyHost(t, runner)
 	session, err := host.Accept(wsdashboard.ProxyHello{
 		Mode: wsdashboard.ProxyModeMCP, Version: "0.50.1", Cwd: root, ProjectRoot: root, OwnerPID: os.Getpid(),
 		Env: map[string]string{
@@ -234,7 +331,7 @@ func TestAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T) {
 			runner := newAgentRunner(dashDir, io.Discard, nil, nil, nil, holders, nil, nil, nil)
 			runner.Start(nil)
 			defer runner.Close()
-			host := &proxyHost{agents: runner, logw: io.Discard}
+			host := runnerProxyHost(t, runner)
 			session, err := host.Accept(wsdashboard.ProxyHello{
 				Mode:        wsdashboard.ProxyModeMCP,
 				Version:     "0.50.8",

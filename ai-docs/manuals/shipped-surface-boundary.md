@@ -6,7 +6,7 @@ summary: Required before editing any text that ships to a downstream project - p
 
 ## Purpose
 
-Every playbook, skill, convention, and template under `agents-plugin/` and
+Every playbook, skill, convention, and template under
 `agents-plugin-wsflow/`, every embedded convention, and every string
 `agents-plugin-tool/` emits to an agent (todo instructions, advisories,
 banners, doctor checks, tool descriptions) runs inside projects that are not

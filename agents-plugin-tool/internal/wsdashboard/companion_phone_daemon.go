@@ -377,6 +377,7 @@ func (d *Daemon) CompanionActiveRoot() string {
 
 func (d *Daemon) registerCompanionPhoneRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(companionPhoneThreadRoute, d.handleCompanionPhoneThread)
+	mux.HandleFunc(companionReplyRoute, d.handleCompanionReply)
 	mux.HandleFunc(companionPhoneSendRoute, d.handleCompanionPhoneSend)
 	mux.HandleFunc(companionPhoneMarkReadRoute, d.handleCompanionPhoneMarkRead)
 	mux.HandleFunc(companionPhoneResetSummaryRoute, d.handleCompanionPhoneResetSummary)

@@ -37,7 +37,7 @@ func TestRailKeyFromDocFrame(t *testing.T) {
 		}
 		src += f
 	}
-	runNode(t, "rail key from a doc frame", `
+	runNode(t, "rail key from a doc frame", boardFrameClientDependencies+`
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 var cls = {}, attrs = {};

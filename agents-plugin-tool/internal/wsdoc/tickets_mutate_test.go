@@ -594,6 +594,7 @@ func TestTicketsMoveUpwardToReadyWarnsOnUnresolvedSageReviewPosture(t *testing.T
 				TicketStem: stem,
 				To:         "ready",
 				SageReview: bothStages(tc.config),
+				Env:        []string{},
 			})
 			if err != nil {
 				t.Fatalf("TicketsMove: %v", err)
@@ -639,6 +640,7 @@ func TestTicketsMoveUpwardToReadyFromIdeaWarnsOnUnresolvedSageReviewPosture(t *t
 		TicketStem: stem,
 		To:         "ready",
 		SageReview: bothStages("auto"),
+		Env:        []string{},
 	})
 	if err != nil {
 		t.Fatalf("TicketsMove idea->ready: %v", err)
@@ -731,6 +733,7 @@ func TestTicketsMoveUpwardToReadyLegacyBlockedWarnsDistinctly(t *testing.T) {
 		TicketStem: stem,
 		To:         "ready",
 		SageReview: bothStages("auto"),
+		Env:        []string{},
 	})
 	if err != nil {
 		t.Fatalf("TicketsMove legacy-blocked promotion: %v", err)

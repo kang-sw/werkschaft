@@ -5,7 +5,7 @@
   var draftTimer = null, restoring = false, draftUnsaved = false, draftDetached = false;
   var draftDB = null, draftReady = null, draftLoaded = false;
   var draftLegacy = null, draftCommitted = null, draftWrite = null, draftWriteKey = "";
-  var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [];
+  var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [], draftRetainedTextFiles = [];
   // Image IDs this renderer has loaded or written, each with its content
   // key ("" until its bytes are read). Another window's image in the shared
   // active record is carried over, never dropped. An older page writes
@@ -87,6 +87,55 @@
     return p.ref ? { id: id, n: p.n, name: p.name, ref: p.ref, url: attachSrc(p.ref), data: null } :
       { id: id, n: p.n, name: p.name, ref: "", blob: p.blob, url: URL.createObjectURL(p.blob), data: null };
   }
+  function savedTextFile(f) {
+    if (!f.id) f.id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    return { id: f.id, n: f.n, name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0, ref: f.ref || "", blob: f.ref ? null : (f.blob || null) };
+  }
+  function loadDraftTextFile(f) {
+    return {
+      id: f.id || "", n: f.n, name: f.name || "",
+      bytes: f.bytes || (f.blob ? f.blob.size : 0),
+      lines: f.lines || 0, ref: f.ref || "",
+      blob: f.ref ? null : (f.blob || null)
+    };
+  }
+  function stripLostTextMarkers(text, mentionList, lostNums) {
+    if (!lostNums || !lostNums.length) return { text: text, mentions: (mentionList || []).slice() };
+    var want = {};
+    lostNums.forEach(function (n) { want[n] = true; });
+    var re = /\[Text #([1-9][0-9]{0,5})\] ?/g, m, cuts = [];
+    while ((m = re.exec(text))) if (want[+m[1]]) cuts.push([m.index, m.index + m[0].length]);
+    if (!cuts.length) return { text: text, mentions: (mentionList || []).slice() };
+    var out = "", at = 0;
+    cuts.forEach(function (c) { out += text.slice(at, c[0]); at = c[1]; });
+    out += text.slice(at);
+    var kept = [];
+    (mentionList || []).forEach(function (mn) {
+      var shift = 0, cut = false;
+      cuts.forEach(function (c) {
+        if (c[1] <= mn.start) shift += c[1] - c[0];
+        else if (c[0] < mn.end) cut = true;
+      });
+      if (!cut) kept.push({ start: mn.start - shift, end: mn.end - shift, text: mn.text });
+    });
+    return { text: out, mentions: kept };
+  }
+  function stripLostTextCapsules(text, ranges, lostNums) {
+    if (!lostNums || !lostNums.length || !window.WsCapsules) return ranges || [];
+    var out = window.WsCapsules.valid(text, ranges);
+    var want = {};
+    lostNums.forEach(function (n) { want[n] = true; });
+    var re = /\[Text #([1-9][0-9]{0,5})\] ?/g, m, cuts = [];
+    while ((m = re.exec(text))) if (want[+m[1]]) cuts.push([m.index, m.index + m[0].length]);
+    cuts.reverse().forEach(function (cut) {
+      out = out.filter(function (r) { return r.end <= cut[0] || r.start >= cut[1]; }).map(function (r) {
+        r = Object.assign({}, r);
+        if (r.start >= cut[1]) { r.start -= cut[1] - cut[0]; r.end -= cut[1] - cut[0]; }
+        return r;
+      });
+    });
+    return out;
+  }
   function imageData(blob) {
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
@@ -134,8 +183,14 @@
       wconsoles: wconsoles.slice(),
       refs: imgs.filter(function (p) { return !!p.ref; }).map(function (p) { return { ref: p.ref, name: p.name, n: p.n }; }),
       textRefs: typeof textRefs !== "undefined" ? textRefs.map(function (r) { return { n: r.n, body: r.body }; }) : [],
+      textFiles: typeof textFiles !== "undefined" ? textFiles.map(function (f) {
+        var o = { n: f.n, name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0 };
+        if (f.ref) o.ref = f.ref;
+        return o;
+      }) : [],
       txtSeq: typeof txtSeq === "number" ? txtSeq : 0,
       lost: imgs.filter(function (p) { return !p.ref; }).map(function (p) { return p.n; }),
+      lostTextFiles: typeof textFiles !== "undefined" ? textFiles.filter(function (f) { return !f.ref; }).map(function (f) { return f.n; }) : [],
       open: open,
       tab: live ? grid.getAttribute("data-tab") || "" : ""
     };
@@ -150,7 +205,8 @@
   // The key leaves out record.projection, which carries a fresh stamp each write.
   function draftRecoveryKey(record, states) {
     var images = record ? record.images : [];
-    return JSON.stringify([record && draftProjection(record.draft),images.map(function (p) { return [p.n, p.name]; }), [...states]]);
+    var tfiles = record && Array.isArray(record.textFiles) ? record.textFiles : [];
+    return JSON.stringify([record && draftProjection(record.draft), images.map(function (p) { return [p.n, p.name]; }), tfiles.map(function (f) { return [f.n, f.name, f.bytes]; }), [...states]]);
   }
   function saveDraft() {
     if (!draftStore || !draftLoaded || restoring || draftDetached) return Promise.resolve(!draftUnsaved);
@@ -169,23 +225,20 @@
     var projection = draftProjection(d);
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
-    images.forEach(function (p) {
+    var savedTFiles = ctext && typeof textFiles !== "undefined" ? textFiles.filter(function (f) { return !f.ref && f.blob; }).map(savedTextFile) : draftRetainedTextFiles;
+    images.concat(savedTFiles).forEach(function (p) {
       draftKnow(p.id);
       draftContentKey(p).then(function (key) { if (live()) draftKnow(p.id, key); });
     });
     var deliveries = outbox.filter(function (m) { return !m.acked; }).map(function (m) {
       var body = Object.assign({}, m.body);
       delete body.images;
-      return { id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
-        body: body, back: m.back, pics: m.pics.map(savedImage) };
+      delete body.textFiles;
+      return { entryID: m.id, id: m.recoveryID, state: m.recoveryState === "queued" ? "queued" : "unknown",
+        body: body, back: m.back, pics: m.pics.map(savedImage), tfiles: (m.tfiles || []).map(savedTextFile) };
     });
-    // Keep the old pre-send projection until the recovery record commits.
-    // A POST starts only after this transaction (including its mirror).
-    // A completed send may be the last IndexedDB record for this session.
-    // Confirm the new legacy projection before dropping that recovery copy.
-    // A draft with images mirrors only once its record is accepted: a
-    // refused merge must leave the committed record's projection in place.
-    var mirrorNow = !deliveries.length && !images.length;
+    // Commit blob recovery before allowing the POST.
+    var mirrorNow = !deliveries.length && !images.length && !savedTFiles.length;
     var textSaved = mirrorNow && saveLegacyDraft(d, projection, row);
     // A mirror written after its commit carries that write's stamp: its
     // completion can reach this renderer after another window committed and
@@ -196,17 +249,20 @@
     function mirrorLegacy() { return mirrorNow ? saveLegacyDraft(d, projection, row) : saveLegacyDraft(mirror, written, row); }
     var missingBlob = (d.lost || []).some(function (number) {
       return !images.some(function (image) { return image.n === number; });
+    }) || (d.lostTextFiles || []).some(function (number) {
+      return !savedTFiles.some(function (tf) { return tf.n === number; });
     });
     var hasDraft = !WsRail.emptyDraft(Object.assign({}, d, { open: {}, tab: "" }));
-    var rich = !!(images.length || deliveries.length || mirrorNow && !textSaved && hasDraft);
+    var rich = !!(images.length || savedTFiles.length || deliveries.length || mirrorNow && !textSaved && hasDraft);
     // mine lists the images this draft saved: only they answer its
     // markers on restore; another window's images come back loose.
     var record = rich ? {
-      base: previous, projection: written, draft: d, images: images,
+      base: previous, projection: written, draft: d, images: images, textFiles: savedTFiles,
+      textMine: savedTFiles.map(function (f) { return f.id; }),
       mine: images.map(function (p) { return p.id; })
     } : null;
     var states = new Map(deliveries.map(function (m) { return [m.id, m.state]; }));
-    var key = draftRecoveryKey(record, states);
+    var key = draftRecoveryKey(record, states) + (deliveries.length ? JSON.stringify(deliveries.map(function (m) { return m.entryID; })) : "");
     var clean = draftRecoveryKey(null, new Map());
     if (key === draftCommitted && !draftWrite) {
       draftUnsaved = missingBlob || !(textSaved || rich || !hasDraft || saveLegacyDraft(d, projection, row));
@@ -228,14 +284,12 @@
     }
     var before = draftDeliveryState, conflicts = [], pass = null;
     draftDeliveryState = states;
-    // mergeImages merges this renderer's images into the row's active
-    // record. Another window may have committed images this one never
-    // loaded: their bytes are kept, and a restore reattaches them as loose
-    // markers. looseKeys are the content keys of the row's ID-less entries in
-    // order, and ownKeys those of images; without them (null) every ID-less
-    // entry is carried over as it is.
     function mergeImages(existing, looseKeys, ownKeys) {
       var current = existing && existing.active, active = record;
+      if (active) active = Object.assign({}, active, { images: active.images.concat(active.textFiles || []) });
+      var imageOnly = images;
+      images = images.concat(savedTFiles);
+      if (current) current = Object.assign({}, current, { images: (current.images || []).concat(current.textFiles || []) });
       var removed = new Set(existing && Array.isArray(existing.removed) ? existing.removed : []);
       var own = new Set(), lift = [], bury = [], loose = [], foreign = [], held = new Set(), at = 0;
       images.forEach(function (p) {
@@ -267,9 +321,9 @@
         held.add(key);
         foreign.push(Object.assign({}, p, { id: "legacy:" + key }));
       });
-      if (foreign.length || record && !record.images.every(kept)) {
-        active = Object.assign({}, record || { base: previous, projection: written, draft: d, images: [], mine: [] });
-        active.images = active.images.filter(kept).concat(foreign);
+      if (foreign.length || active && !active.images.every(kept)) {
+        active = Object.assign({}, active || { base: previous, projection: written, draft: d, images: [], mine: [] });
+        active.images = (active.images || []).filter(kept).concat(foreign);
       }
       // Two windows' images may merge past what one message carries
       // (IMG_MAX, wsinbox.MaxImages). Nothing saved is dropped to fit: the
@@ -277,6 +331,14 @@
       // holds its draft as unsaved until images are removed.
       var full = !!(foreign.length && active.images.length > IMG_MAX);
       if (full) active = Object.assign({}, current, { images: current.images.filter(function (p) { return !p || !p.id || kept(p); }) });
+      if (active) {
+        var all = active.images;
+        active = Object.assign({}, active, {
+          images: all.filter(function (p) { return !Object.prototype.hasOwnProperty.call(p, "bytes"); }),
+          textFiles: all.filter(function (p) { return Object.prototype.hasOwnProperty.call(p, "bytes"); })
+        });
+      }
+      images = imageOnly;
       return { active: active, removed: Array.from(removed).slice(-DRAFT_TOMBSTONES), full: full, lift: lift, bury: bury, loose: loose };
     }
     function settleTombstones(merge) {
@@ -290,7 +352,7 @@
       });
       deliveries.forEach(function (m) {
         var previous = before.get(m.id);
-        if (m.state === previous) return;
+        if (m.state === previous && merged[m.id] && merged[m.id].entryID === m.entryID) return;
         // Another renderer may have started or already finished this queued
         // request. Only one transaction may claim its shared queued row.
         if (previous === "queued" && (!merged[m.id] || merged[m.id].state !== "queued")) {
@@ -306,13 +368,6 @@
       // this one left it (an older page's write drops the field).
       return { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp };
     }, row);
-    // The first write starts at once (it may run on pagehide) and carries
-    // every ID-less entry over. Then their bytes are read and, while no
-    // other write came between, a second pass drops the copies of this
-    // renderer's own or removed bytes and gives the rest their legacy ID.
-    // superseded is set when another write replaced the row while this one
-    // read bytes: that writer has mirrored its own newer projection, which
-    // this renderer's late mirror must not overwrite.
     var superseded = false;
     // A session swap since leaves the write its own row and nothing else:
     // the tombstones and state it would settle are the next session's.
@@ -320,7 +375,7 @@
       if (!live()) return pass;
       settleTombstones(pass);
       if (!pass.loose.length) return pass;
-      return Promise.all([Promise.all(pass.loose.map(draftContentKey)), Promise.all(images.map(draftContentKey))]).then(function (keys) {
+      return Promise.all([Promise.all(pass.loose.map(draftContentKey)), Promise.all(images.concat(savedTFiles).map(draftContentKey))]).then(function (keys) {
         var second = null;
         return draftTransaction(true, function (existing) {
           if (!existing || existing.stamp !== stamp) { superseded = true; return undefined; }
@@ -344,7 +399,7 @@
         if (delivery) delivery.recoveryConflict = true;
       });
       if (merge.full) { draftUnsaved = true; return false; }
-      draftCommitted = draftRecoveryKey(record, states);
+      draftCommitted = key;
       // A superseded save's mirror would only be outranked by the row.
       draftUnsaved = missingBlob || !superseded && !mirrorLegacy() && !rich && hasDraft;
       return !draftUnsaved;
@@ -423,8 +478,11 @@
       if (!ctext) {
         draftRetained = prepared && boardDraft(JSON.parse(JSON.stringify(prepared)));
         draftRetainedImages = active ? active.images : [];
+        draftRetainedTextFiles = active && Array.isArray(active.textFiles) ? active.textFiles : [];
       }
-      restoreDraft(prepared, useActive ? active.images : [], useActive && Array.isArray(active.mine) ? new Set(active.mine) : null);
+      var activeTextFiles = active && Array.isArray(active.textFiles) ? active.textFiles : [];
+      activeTextFiles.forEach(function (f) { draftKnow(f.id); });
+      restoreDraft(prepared, useActive ? active.images : [], useActive && Array.isArray(active.mine) ? new Set(active.mine) : null, useActive ? activeTextFiles : [], useActive && Array.isArray(active.textMine) ? new Set(active.textMine) : null);
       if (active && !useActive && ctext) {
         // An older page used the legacy draft in the meantime. Keep its
         // current text and put the retained blobs back under new markers.
@@ -435,6 +493,18 @@
           return image.n;
         });
         restoreDraftMarkers(nums);
+        if (typeof textFiles !== "undefined" && activeTextFiles.length && typeof insertTextMarker === "function") {
+          activeTextFiles.forEach(function (f) {
+            if (!f || !f.blob) return;
+            var tf = loadDraftTextFile(f);
+            tf.n = nextTextNum();
+            textFiles.push(tf);
+            var start = ctext.selectionStart, end = ctext.selectionEnd, len = ctext.value.length;
+            ctext.setSelectionRange(len, len);
+            insertTextMarker(tf.n);
+            ctext.setSelectionRange(start, end);
+          });
+        }
         renderImgs();
       }
       var deliveries = ctext ? Object.values(record && record.deliveries || {}) : [];
@@ -467,12 +537,14 @@
     }
     return d;
   }
-  // restoreDraft restores saved with recoveredImages. With mine (the IDs
-  // the draft saved; an older page's record has none) only those images
-  // answer the draft's markers by number, the rest come back loose.
+  // Foreign attachments restore under fresh marker numbers.
   function restoreDraft(saved, recoveredImages, mine) {
+    var textMine = arguments[4];
     var d = boardDraft(saved);
     recoveredImages = recoveredImages || [];
+    var recoveredTextFiles = Array.isArray(arguments[3]) ? arguments[3] : [];
+    var stripLostTxt = typeof stripLostTextMarkers === "function" ? stripLostTextMarkers : function (t, m) { return { text: t, mentions: (m || []).slice() }; };
+    var stripLostTxtCap = typeof stripLostTextCapsules === "function" ? stripLostTextCapsules : function (_t, r) { return r || []; };
     if (!d) return;
     var savedText = typeof d.text === "string" ? d.text : "";
     restoring = true;
@@ -480,6 +552,8 @@
     try {
       var available = new Set(recoveredImages.filter(bound).map(function (p) { return p.n; }));
       var lost = (Array.isArray(d.lost) ? d.lost : []).filter(function (n) { return !available.has(n); });
+      var availableTF = new Set(recoveredTextFiles.filter(function (f) { return f && f.blob; }).map(function (f) { return f.n; }));
+      var lostTF = (Array.isArray(d.lostTextFiles) ? d.lostTextFiles : []).filter(function (n) { return !availableTF.has(n); });
       var named = "";
       // Keep bundles in existing text storage. Extract before stripping lost
       // markers so quoted source and memo markers are never touched.
@@ -500,8 +574,10 @@
       // Restore the editor before board controls reconcile their answers;
       // otherwise their upserts would consume the empty composer caret.
       if (ctext && typeof d.text === "string" && d.text && inlineEditor()) {
-        ctext.value = WsRail.stripMarkers(d.text, [], lost).text;
-        ctext.wsc.restore(window.WsCapsules.stripMarkers(d.text, d.capsules, lost).ranges);
+        var imgStripped0 = WsRail.stripMarkers(d.text, [], lost).text;
+        var capStripped0 = window.WsCapsules.stripMarkers(d.text, d.capsules, lost).ranges;
+        ctext.value = stripLostTxt(imgStripped0, [], lostTF).text;
+        ctext.wsc.restore(stripLostTxtCap(imgStripped0, capStripped0, lostTF));
       }
       if (cchips) renderChips();
       // A lost image's marker leaves the notes as it leaves the text; what
@@ -545,11 +621,15 @@
       if (ccmd && !cmdSel && d.cmd && typeof d.cmd.name === "string" && d.cmd.name) setCommand(d.cmd.name, d.cmd.args);
       if (ctext && typeof d.text === "string" && d.text && (!ctext.value || inlineEditor())) {
         var s = WsRail.stripMarkers(d.text, Array.isArray(d.mentions) ? d.mentions : [], lost);
-        ctext.value = s.text;
-        if (ctext.wsc) ctext.wsc.restore(window.WsCapsules.stripMarkers(d.text, d.capsules, lost).ranges);
-        mentions = s.mentions.filter(function (m) { return liveMention(m, s.text); });
+        var s2 = stripLostTxt(s.text, s.mentions, lostTF);
+        ctext.value = s2.text;
+        if (ctext.wsc) {
+          var cap1 = window.WsCapsules.stripMarkers(d.text, d.capsules, lost).ranges;
+          ctext.wsc.restore(stripLostTxtCap(s.text, cap1, lostTF));
+        }
+        mentions = s2.mentions.filter(function (m) { return liveMention(m, s2.text); });
         mentionWas = ctext.value;
-        named += "\n" + s.text;
+        named += "\n" + s2.text;
         grow();
         paintMentions();
         if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue();
@@ -585,11 +665,37 @@
             txtSeq = Math.max(txtSeq, r.n);
           });
           textRefs.sort(function (a, b) { return a.n - b.n; });
+          if (typeof textFiles !== "undefined") {
+            (Array.isArray(d.textFiles) ? d.textFiles : []).forEach(function (f) {
+              if (!f || !f.ref || !(f.n >= 1) || !haveTxt[f.n] || textFiles.some(function (x) { return x.n === f.n; }) || textRefs.some(function (x) { return x.n === f.n; })) return;
+              textFiles.push({ id: "", n: f.n, name: f.name || "", bytes: +f.bytes || 0, lines: +f.lines || 0, ref: f.ref, blob: null });
+              txtSeq = Math.max(txtSeq, f.n);
+            });
+            var looseTF = [];
+            Object.keys(haveTxt).forEach(function (n) { txtSeq = Math.max(txtSeq, +n || 0); });
+            recoveredTextFiles.slice().sort(function (a, b) { return Number(!textMine || textMine.has(b.id)) - Number(!textMine || textMine.has(a.id)); }).forEach(function (f) {
+              if (!f || !f.blob) return;
+              var tf = loadDraftTextFile(f);
+              var occupied = textMine && !textMine.has(f.id) || !(tf.n >= 1) || textFiles.some(function (x) { return x.n === tf.n; }) || textRefs.some(function (x) { return x.n === tf.n; });
+              if (occupied) tf.n = nextTextNum();
+              if (occupied || !haveTxt[tf.n]) looseTF.push(tf.n);
+              textFiles.push(tf);
+              txtSeq = Math.max(txtSeq, tf.n);
+            });
+            if (looseTF.length && typeof insertTextMarker === "function") {
+              var st0 = ctext.selectionStart, en0 = ctext.selectionEnd, ln0 = ctext.value.length;
+              ctext.setSelectionRange(ln0, ln0);
+              looseTF.forEach(function (n) { insertTextMarker(n); });
+              ctext.setSelectionRange(st0, en0);
+            }
+            textFiles.sort(function (a, b) { return a.n - b.n; });
+          }
         }
         renderImgs();
       }
       if (live && d.tab === "board") setTab("board");
       if (lost.length) noteWarn(wsT("js.draft.imgslost", lost.length));
+      if (lostTF.length) noteWarn(wsT("js.draft.textfileslost", lostTF.length));
     } finally {
       restoring = false;
     }

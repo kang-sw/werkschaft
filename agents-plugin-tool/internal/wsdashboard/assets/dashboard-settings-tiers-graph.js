@@ -32,6 +32,7 @@
     const size = edge.size || "*";
     let to;
     if (edge.kind === "caller") to = tr("js.settings.tier_routing.chip.caller");
+    else if (edge.kind === "@caller" || edge.kind === "@lead") to = edge.kind + "." + M.sh(size) + " · " + edge.to;
     else if (edge.kind === "harness") to = size === "*" ? edge.to + ".*" : (size === selector ? edge.to : edge.to + "." + M.sh(size));
     else to = edge.to + (edge.kind === "node" && size !== "*" ? ":" + M.sh(size) : "");
     return M.sh(selector) + "→" + to;
@@ -48,10 +49,12 @@
       wrap.append(el("span", "arrow", "→"));
       let text = hop.to;
       if (hop.via === "fallthrough") text += " · " + tr("js.settings.tier_routing.trace.bare");
-      if (hop.via === "caller") text += " · " + tr("js.settings.tier_routing.trace.caller");
+      if (hop.via === "caller" || hop.via === "caller_sink") text += " · " + tr("js.settings.tier_routing.trace.caller");
+      if (hop.via === "@caller" || hop.via === "@lead") text += " · " + tr("js.settings.tier_routing.dynamic." + hop.via.slice(1)) + " (" + hop.via + ")";
       if (hop.via === "alias") text += " · " + tr("js.settings.tier_routing.trace.alias") + " " + hop.from;
-      const chip = el("code", "hop" + (hop.via === "caller" || hop.via === "fallthrough" ? " fall" : "") + (i === hops.length - 1 ? " end" : ""), text);
+      const chip = el("code", "hop" + (hop.via === "caller" || hop.via === "caller_sink" || hop.via === "fallthrough" ? " fall" : "") + (i === hops.length - 1 ? " end" : ""), text);
       chip.dataset.via = hop.via;
+      if (hop.via === "@caller" || hop.via === "@lead") chip.classList.add("explicit-" + hop.via.slice(1));
       wrap.append(chip);
     });
     if (route.bundle && !hops.length) wrap.lastChild.classList.add("end");
@@ -79,7 +82,9 @@
     const title = isRole && node.name === "worker-supervisor-triage"
       ? tr("js.settings.tier_routing.role.worker_supervisor_triage")
       : isRole && node.name === "worker-supervisor-alert"
-        ? tr("js.settings.tier_routing.role.worker_supervisor_alert") : node.name;
+        ? tr("js.settings.tier_routing.role.worker_supervisor_alert")
+        : isRole && node.name === "compaction-summary"
+          ? tr("js.settings.tier_routing.role.compaction_summary") : node.name;
     card.setAttribute("aria-label", title);
     card.title = node.name;
     if (!isRole) card.dataset.drop = "node:" + node.name;
@@ -92,12 +97,16 @@
       pill.title = tr("js.settings.tier_routing.caller.sub", S.view.harness);
       card.append(pill);
     }
+    if (node.shadows_global_bundle) card.append(el("span", "tag tr-warning", matrixText("shadow")));
+    const missing = node.edges.find(function (edge) { return edge.dangling; });
+    if (missing) card.append(unavailMark(matrixText("dangling", missing.target || missing.to)));
     const exceptions = node.edges.filter(function (e) { return e.selector !== "*"; });
     if (exceptions.length) {
       if (exceptions.length > 1) card.classList.add("has-multi");
       const chips = el("span", "ovs" + (exceptions.length > 1 ? " multi" : ""));
       exceptions.forEach(function (e) {
         const chip = el("span", "ov", chipText(e.selector, e));
+        chip.dataset.selector = e.selector;
         chip.title = M.sh(e.selector) + " → " + (e.target || tr("js.settings.tier_routing.chip.caller"));
         chips.append(chip);
       });
@@ -109,6 +118,8 @@
       card.append(count);
     }
     const route = node.routes.find(function (r) { return r.size === (node.size || "large"); });
+    const dynamic = route && (route.hops || []).find(function (hop) { return hop.via === "@caller" || hop.via === "@lead"; });
+    if (dynamic) card.append(el("span", "tag explicit-" + dynamic.via.slice(1), dynamic.via + " · " + route.harness));
     if (route && route.unavailable) {
       card.classList.add("unavail");
       card.dataset.tierUnavailable = route.harness;
@@ -131,9 +142,9 @@
     const none = el("option", "", tr("js.settings.tier_routing.bare.caller", view.harness + "." + size));
     none.value = "";
     select.append(none);
-    harnessNames(view).forEach(function (h) {
+    ["@caller", "@lead"].concat(harnessNames(view)).forEach(function (h) {
       const group = document.createElement("optgroup");
-      group.label = h;
+      group.label = h[0] === "@" ? tr("js.settings.tier_routing.dynamic." + h.slice(1)) + " (" + h + ")" : h;
       [["*", tr("js.settings.tier_routing.bare.keep", h)]].concat(M.SIZES.map(function (s) { return [s, h + "." + s]; })).forEach(function (pair) {
         const o = el("option", "", pair[1]);
         o.value = h + "." + pair[0];
@@ -144,7 +155,13 @@
     if (view.bundles.length) {
       const group = document.createElement("optgroup");
       group.label = tr("js.settings.tier_routing.group.bundles");
-      view.bundles.forEach(function (b) { const o = el("option", "", b.name); o.value = b.name; group.append(o); });
+      view.bundles.forEach(function (b) {
+        [M.bundleTarget(b)].concat(b.slots ? M.SIZES.map(function (s) { return b.name + ":" + s; }) : []).forEach(function (ptr) {
+          const o = el("option", "", ptr);
+          o.value = ptr;
+          group.append(o);
+        });
+      });
       select.append(group);
     }
   }
@@ -175,7 +192,7 @@
       const bound = M.bindText(b.route);
       const result = el("span", "bres", bound);
       result.title = bound;
-      row.append(result);
+      row.append(b.dangling ? el("span", "tr-warning", matrixText("dangling", b.effective)) : result);
       const x = btn("x", "×", function () { host.setBare(b.size, ""); }, tr("js.settings.tier_routing.bare.reset", b.size));
       x.hidden = !b.pointer;
       row.append(x);
@@ -185,7 +202,7 @@
       row.append(port);
       rows.append(row);
     });
-    card.append(rows);
+    card.append(rows, el("p", "hint tr-explicit-hint", tr("js.settings.tier_routing.dynamic.bare_hint")));
     return card;
   }
 
@@ -208,6 +225,19 @@
     caller.append(head);
     caller.title = tr("js.settings.tier_routing.caller.sub", view.harness);
     col.append(caller);
+    ["caller", "lead"].forEach(function (kind) {
+      const id = "@" + kind, harness = kind === "caller" ? view.harness : (view.lead_harness || view.harness);
+      const term = el("div", "term explicit-" + kind);
+      term.dataset.id = id;
+      term.dataset.drop = id;
+      term.dataset.tierDynamicTerminal = id;
+      term.tabIndex = 0;
+      const th = el("div", "th");
+      th.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.dynamic." + kind)), el("code", "mono", id), el("span", "tcnt", String(u[id])));
+      term.append(th, el("span", "tsub mono", harness + ".*"));
+      term.title = tr("js.settings.tier_routing.dynamic.bare_hint");
+      col.append(term);
+    });
     plan.terms.filter(function (id) { return id.indexOf("h:") === 0; }).forEach(function (id) {
       const h = id.slice(2), use = u.harness[h] || { total: 0 };
       const term = el("div", "term harness" + (use.total ? " used" : " unused"));
@@ -235,10 +265,10 @@
         chip.title = tr("js.settings.tier_routing.chip.pin", h + "." + s);
         chips.append(chip);
       });
-      term.append(chips);
+      th.append(chips);
       col.append(term);
     });
-    col.append(el("div", "sublbl", tr("js.settings.tier_routing.group.bundles")));
+    if (view.bundles.length) col.append(el("div", "sublbl", tr("js.settings.tier_routing.group.bundles")));
     view.bundles.forEach(function (b) {
       const term = el("div", "term bundle" + (S.selected && S.selected.type === "bundle" && S.selected.name === b.name ? " sel" : ""));
       term.dataset.id = "b:" + b.name;
@@ -246,19 +276,139 @@
       term.dataset.bundle = b.name;
       term.tabIndex = 0;
       term.setAttribute("role", "button");
-      term.append(el("b", "tn mono", b.name), el("span", "tsub mono", [b.harness, b.model, b.effort].filter(Boolean).join(" · ")), el("span", "tcnt", String(u.bundle[b.name] || 0)));
+      if (b.legacy_project) term.dataset.legacyProject = "1";
+      term.append(el("b", "tn mono", b.name));
+      if (b.slots) {
+        const chips = el("div", "tchips");
+        M.SIZES.forEach(function (size) {
+          const chip = el("span", "tchip" + (b.slots[size] ? " used" : ""), M.sh(size));
+          chip.dataset.drop = "bundle:" + b.name + ":" + size;
+          chip.title = b.name + ":" + size;
+          chips.append(chip);
+        });
+        term.append(chips);
+      } else term.append(el("span", "tsub mono", [b.harness, b.model, b.effort].filter(Boolean).join(" · ")));
+      term.append(el("span", "tcnt", String(b.refs ?? u.bundle[b.name] ?? 0)));
       const why = view.unavailable && view.unavailable[b.harness];
       if (why) { term.classList.add("unavail"); term.dataset.tierUnavailable = b.harness; term.title = why; }
       col.append(term);
     });
-    if (host.editable) col.append(btn("btn ghost addb", tr("js.settings.tier_routing.add_bundle"), host.newBundle));
+
+  }
+
+  const matrixKeys = {
+    title: "js.settings.tier_routing.matrix.title",
+    legacy_project: "js.settings.tier_routing.matrix.legacy_project",
+    bundle: "js.settings.tier_routing.matrix.bundle",
+    refs: "js.settings.tier_routing.matrix.refs",
+    edit_global: "js.settings.tier_routing.matrix.edit_global",
+    legacy: "js.settings.tier_routing.matrix.legacy",
+    shadow: "js.settings.tier_routing.matrix.shadow",
+    shadowed: "js.settings.tier_routing.matrix.shadowed",
+    dangling: "js.settings.tier_routing.matrix.dangling",
+    tier: "js.settings.tier_routing.matrix.tier",
+    action: "js.settings.tier_routing.matrix.action",
+    multi: "js.settings.tier_routing.matrix.multi",
+    assign: "js.settings.tier_routing.matrix.assign",
+    reset: "js.settings.tier_routing.matrix.reset",
+    caller: "js.settings.tier_routing.matrix.caller",
+    caller_default: "js.settings.tier_routing.matrix.caller_default",
+    preview: "js.settings.tier_routing.matrix.preview",
+    empty: "js.settings.tier_routing.matrix.empty",
+    rename: "js.settings.tier_routing.matrix.rename",
+    remove: "js.settings.tier_routing.matrix.remove",
+    read_only: "js.settings.tier_routing.matrix.read_only",
+  };
+  function matrixText(key, ...args) { return tr(matrixKeys[key], ...args); }
+
+  function slotChip(slot) {
+    const chip = el("span", "bm-chip", ({ claude: "Cl", codex: "Cx", agy: "Ag", werk: "Wk", "pi-rpc": "Pi", pi: "π" })[slot.harness] || slot.harness);
+    chip.dataset.harness = slot.harness;
+    chip.title = slot.harness;
+    return chip;
+  }
+
+  function slotSummary(slot) {
+    return [slot.provider && slot.provider + "/", slot.model].filter(Boolean).join("") + (slot.effort ? " · " + slot.effort : "");
+  }
+
+  function bundleMatrix(host, legacy) {
+    const S = host.S, view = S.view, project = S.scope === "project";
+    const bundles = legacy ? view.bundles.filter(function (b) { return b.legacy_project; }) : (view.global_bundles || view.bundles);
+    const card = el("section", "bm-card");
+    card.dataset.bundleMatrix = legacy ? "legacy" : "global";
+    const head = el("div", "bm-hd");
+    head.append(el("b", "", matrixText(legacy ? "legacy_project" : "title")));
+    if (project || !host.editable) head.append(el("span", "tag", matrixText("read_only")));
+    head.append(el("span", "sp"));
+    if (!legacy && project && host.canEditGlobal) head.append(btn("btn ghost", matrixText("edit_global"), function () {
+      const sel = S.selected && S.selected.type === "bundle" && M.findGlobalBundle(view, S.selected.name);
+      host.editGlobal((sel || bundles[0])?.name);
+    }));
+    if (!project && host.editable) head.append(btn("btn ghost addb", tr("js.settings.tier_routing.add_bundle"), host.newBundle));
+    card.append(head);
+    const scroll = el("div", "bm-scroll"), table = el("table", "bm-tbl");
+    const header = el("tr"), thead = el("thead"), tbody = el("tbody");
+    [matrixText("bundle"), ...M.SIZES.map(M.sh), matrixText("refs")].forEach(function (label) {
+      const th = el("th", "", label);
+      th.scope = "col";
+      header.append(th);
+    });
+    thead.append(header);
+    table.append(thead, tbody);
+    bundles.forEach(function (b) {
+      const effective = M.findBundle(view, b.name);
+      const shadowed = project && !legacy && (!effective || effective.legacy_project);
+      const selected = S.selected && S.selected.type === "bundle" && S.selected.name === b.name && Boolean(S.selected.legacy) === legacy;
+      const row = el("tr", "bm-row" + (selected ? " bm-selected" : ""));
+      const name = el("td"), label = btn("btn ghost bm-name mono", b.name);
+      label.dataset.bundle = b.name;
+      if (legacy) label.dataset.legacyProject = "1";
+      row.addEventListener("click", function (e) { if (e.target !== label) label.click(); });
+      const nameCell = el("div", "bm-name-cell");
+      const mode = matrixText(b.slots ? "multi" : "legacy");
+      const badge = el("span", "tag " + (b.slots ? "bundle" : "mine"), mode);
+      badge.title = mode;
+      label.title = b.name;
+      nameCell.append(label, badge);
+      name.append(nameCell);
+      if (shadowed || b.shadows_global_bundle) name.append(el("span", "tag tr-warning", matrixText(shadowed ? "shadowed" : "shadow")));
+      row.append(name);
+      (b.slots ? M.SIZES : ["*"]).forEach(function (size) {
+        const slot = b.slots ? b.slots[size] : b;
+        const td = el("td");
+        if (!b.slots) td.colSpan = M.SIZES.length;
+        if (slot) {
+          const cell = el("span", b.slots ? "bm-cell" : "bm-cell bm-single-span");
+          cell.title = slot.harness + " · " + slotSummary(slot);
+          cell.append(slotChip(slot), el("span", "bm-cell-txt", slotSummary(slot)));
+          td.append(cell);
+        } else {
+          const sink = el("span", "bm-cell is-sink", matrixText("caller"));
+          sink.title = matrixText("caller_default", size);
+          td.append(sink);
+        }
+        row.append(td);
+      });
+      row.append(el("td", "", String(b.refs ?? (b.inbound || []).length)));
+      tbody.append(row);
+    });
+    if (!bundles.length) {
+      const row = el("tr"), td = el("td", "dim", matrixText("empty"));
+      td.colSpan = 6;
+      row.append(td);
+      tbody.append(row);
+    }
+    scroll.append(table);
+    card.append(scroll);
+    return card;
   }
 
   // ---- the graph: columns, then wires
   function graph(host) {
     const view = host.S.view, plan = M.layout(view);
     const scroller = el("div", "gscroll"), frame = el("div", "frame"), grid = el("div", "graph");
-    grid.style.gridTemplateColumns = (plan.max > 1 ? "minmax(0, 1fr) " : "") + "repeat(" + (plan.max > 1 ? plan.max - 1 : 1) + ", minmax(0, 1.08fr)) minmax(0, .95fr)";
+    grid.style.gridTemplateColumns = (plan.max > 1 ? "minmax(0, 1fr) " : "") + "repeat(" + (plan.max > 1 ? plan.max - 1 : 1) + ", minmax(0, 1.08fr)) minmax(196px, 1.18fr)";
     grid.style.minWidth = (plan.max * 195 + 230) + "px";
     const svg = svgEl("svg");
     svg.setAttribute("class", "wires");
@@ -322,7 +472,7 @@
           label.setAttribute("x", String((x1 + x2) / 2));
           label.setAttribute("y", String((y1 + y2) / 2 - 3));
           label.setAttribute("class", "wlabel");
-          label.textContent = M.sh(e.selector);
+          label.textContent = M.sh(e.selector) + (e.kind === "@caller" || e.kind === "@lead" ? " → " + e.kind : "");
           label.dataset.key = node.name + ">" + tid;
           svg.append(label);
         }
@@ -339,5 +489,11 @@
     root.querySelectorAll(".wire, .wlabel").forEach(function (w) { w.classList.toggle("lit", !!focus && !!lit.keys[w.dataset.key]); });
   }
 
-  window.WsTierGraph = { el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips };
+  function roleDescription(node) {
+    if (!node || node.kind !== "role" || typeof node.description !== "string" || !node.description.trim()) return "";
+    const key = "js.tiers.playbook." + node.name + ".description", translated = window.wsT(key);
+    return translated && translated !== key ? translated : node.description;
+  }
+
+  window.WsTierGraph = { roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips };
 })();

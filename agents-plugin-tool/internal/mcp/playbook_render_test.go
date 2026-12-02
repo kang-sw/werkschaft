@@ -55,7 +55,7 @@ func TestPlaybookRenderWritesTmpFile(t *testing.T) {
 // materializes with no {{. placeholder remaining. The manual names only the
 // tier for Explore, so no per-harness model name is expected in the body.
 func TestPlaybookPrintGoldenLeadWorkflowManualRendersExploreAgent(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 
 	for _, harness := range []string{"claude", "codex"} {
 		t.Run(harness, func(t *testing.T) {
@@ -200,8 +200,8 @@ func TestPlaybookPrintDanglingInclude(t *testing.T) {
 func TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance(t *testing.T) {
 	t.Setenv(envNoAgent, "1")
 	t.Setenv(envNamespace, "wsflow")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
-	t.Setenv("WS_SKILLS_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "skills"))
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
+	t.Setenv("WS_SKILLS_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "skills"))
 	s := newTestServerWithHarness(t, "codex")
 	configOpts := isolatedPlaybookConfigOptions(t)
 
@@ -267,7 +267,7 @@ func TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance(t *testing.T) {
 func TestPlaybookPrintLeadTuneUsesWorkflowPreferenceCatalogKnobs(t *testing.T) {
 	t.Setenv(envNoAgent, "")
 	t.Setenv(envNamespace, "")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "codex")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-tune", nil, isolatedPlaybookConfigOptions(t), "", mustOverrideLookup(t, s, ""))
@@ -282,7 +282,7 @@ func TestPlaybookPrintLeadTuneUsesWorkflowPreferenceCatalogKnobs(t *testing.T) {
 func TestPlaybookPrintWsflowLeadTuneOmitsFullWsOnlyCatalogKnobs(t *testing.T) {
 	t.Setenv(envNoAgent, "1")
 	t.Setenv(envNamespace, "wsflow")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "codex")
 
 	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-tune", nil, isolatedPlaybookConfigOptions(t), "", mustOverrideLookup(t, s, ""))
@@ -321,7 +321,7 @@ func TestProductModeBlockSelection(t *testing.T) {
 	}, "\n")
 
 	t.Setenv(envNoAgent, "1")
-	wsflow := renderProductModePlaybookBody(input, NoAgentMode())
+	wsflow := selectPlaybookBlocks(input, NoAgentMode(), false)
 	for _, forbidden := range []string{"full-only text", fullOnlyStart, wsflowOnlyStart} {
 		if strings.Contains(wsflow, forbidden) {
 			t.Fatalf("wsflow render contains forbidden %q:\n%s", forbidden, wsflow)
@@ -334,7 +334,7 @@ func TestProductModeBlockSelection(t *testing.T) {
 	}
 
 	t.Setenv(envNoAgent, "")
-	full := renderProductModePlaybookBody(input, NoAgentMode())
+	full := selectPlaybookBlocks(input, NoAgentMode(), false)
 	if strings.Contains(full, "wsflow-only text") || strings.Contains(full, fullOnlyStart) || strings.Contains(full, wsflowOnlyStart) {
 		t.Fatalf("full render kept wsflow-only text or marker comments:\n%s", full)
 	}
@@ -346,7 +346,7 @@ func TestProductModeBlockSelection(t *testing.T) {
 func TestRenderPlaybookWsflowProductModeUsesShippedDelegate(t *testing.T) {
 	t.Setenv(envNoAgent, "1")
 	t.Setenv(envNamespace, "wsflow")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	worktreeRoot := initGitRepo(t)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)
@@ -380,7 +380,7 @@ func TestRenderPlaybookWsflowProductModeUsesShippedDelegate(t *testing.T) {
 func TestRenderPlaybookShippedImplementerDeclaredContext(t *testing.T) {
 	t.Setenv(envNoAgent, "")
 	t.Setenv(envNamespace, "")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	worktreeRoot := initGitRepo(t)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)
@@ -411,7 +411,7 @@ func TestRenderPlaybookShippedImplementerDeclaredContext(t *testing.T) {
 func TestRenderPlaybookWsflowLegacyPromptStemsAppendContext(t *testing.T) {
 	t.Setenv(envNoAgent, "1")
 	t.Setenv(envNamespace, "wsflow")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	worktreeRoot := initGitRepo(t)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)
@@ -439,7 +439,7 @@ func TestRenderPlaybookWsflowLegacyPromptStemsAppendContext(t *testing.T) {
 func TestRenderPlaybookFullWsStillRejectsUndeclaredContext(t *testing.T) {
 	t.Setenv(envNoAgent, "")
 	t.Setenv(envNamespace, "")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	worktreeRoot := initGitRepo(t)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)
@@ -482,7 +482,7 @@ func TestRenderPlaybookFullWsStillRejectsUndeclaredContext(t *testing.T) {
 func TestRenderPlaybookWsflowNonLegacyStemRejectsUndeclaredContext(t *testing.T) {
 	t.Setenv(envNoAgent, "1")
 	t.Setenv(envNamespace, "wsflow")
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	worktreeRoot := initGitRepo(t)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)

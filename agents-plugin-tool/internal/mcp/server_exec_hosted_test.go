@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // execTestSessions is a HostedSessions that allows every call by posture
@@ -468,12 +469,13 @@ func TestHostedExecConversionInTheSameTurn(t *testing.T) {
 	}
 
 	fx := newHostedExecFixture(t, 300*time.Millisecond)
+	conversionDeadline := wstestutil.Deadline(t, 900*time.Millisecond)
 	start := time.Now()
 	text, isErr := fx.call("exec.shell", map[string]any{"cmd": "sleep 1; echo late"})
 	if isErr || !strings.HasPrefix(text, "converted to async, exec id ") || !strings.Contains(text, "status: running") {
 		t.Fatalf("conversion = %v %s", isErr, text)
 	}
-	if elapsed := time.Since(start); elapsed > 900*time.Millisecond {
+	if elapsed := time.Since(start); time.Now().After(conversionDeadline) {
 		t.Fatalf("conversion took %s", elapsed)
 	}
 	id := lineValue(t, execIDLine, text)

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { PLATFORMS, releaseVersion, writePlatformManifest, combine, verifyRelease } = require('./release.cjs');
+const { PLATFORMS, payloadNames, releaseVersion, writePlatformManifest, combine, verifyRelease } = require('./release.cjs');
 const { publicKey, verifySignature } = require('./release-signature.cjs');
 
 // Offline test vector from tauri-plugin-updater 2.14.1's updater.rs. Its
@@ -50,7 +50,7 @@ test('combines and independently verifies the complete stable release with Tauri
   for (const [platform, { arch, assets }] of Object.entries(PLATFORMS)) {
     const dir = path.join(root, `tauri-${platform}-${arch}`);
     fs.mkdirSync(dir);
-    for (const name of Object.values(assets)) {
+    for (const name of payloadNames(platform)) {
       fs.writeFileSync(path.join(dir, name), 'test');
       fs.writeFileSync(path.join(dir, `${name}.sig`), signature);
     }
@@ -60,16 +60,37 @@ test('combines and independently verifies the complete stable release with Tauri
   await verifyRelease(output, version, key);
   const feed = JSON.parse(fs.readFileSync(path.join(output, 'werkschaft-tauri-update.json'), 'utf8'));
   assert.equal(feed.version, version);
-  assert.deepEqual(Object.keys(feed.platforms), ['darwin-aarch64', 'windows-x86_64-nsis', 'windows-x86_64-msi']);
+  assert.equal(feed.shellRevision, require('./shell-revision.cjs').shellRevision());
+  assert.equal('shellVersion' in feed, false);
+  assert.deepEqual(Object.keys(feed.platforms), ['darwin-aarch64', 'windows-x86_64-nsis', 'windows-x86_64-msi', 'windows-x86_64-portable', 'linux-x86_64-appimage']);
   assert.deepEqual(feed.platforms['windows-x86_64-nsis'], {
     url: 'https://github.com/kang-sw/werkschaft/releases/download/v2.0.0/Werkschaft-win32-x64-setup.exe',
     signature, sha256: createHash('sha256').update('test').digest('hex'), size: 4,
   });
-  assert.equal(fs.readdirSync(output).length, 7);
+  assert.equal(fs.readdirSync(output).length, 14);
+  assert.equal(Object.values(feed.platforms).some(entry => entry.url.endsWith('.dmg')), false);
+  const checksums = path.join(output, 'Werkschaft-SHA256SUMS');
+  const recordedChecksums = fs.readFileSync(checksums, 'utf8');
+  assert.match(recordedChecksums, /  Werkschaft-darwin-arm64\.dmg\n/);
+  assert.match(recordedChecksums, /  Werkschaft-darwin-arm64\.dmg\.sig\n/);
+  fs.appendFileSync(checksums, 'tampered\n');
+  await assert.rejects(verifyRelease(output, version, key), /checksums differ/);
+  fs.writeFileSync(checksums, recordedChecksums);
+  const dmg = path.join(output, 'Werkschaft-darwin-arm64.dmg');
+  fs.writeFileSync(dmg, 'tampered');
+  await assert.rejects(verifyRelease(output, version, key), /verify/);
+  fs.writeFileSync(dmg, 'test');
+  const platformFile = path.join(root, 'tauri-win32-x64', 'platform.json');
+  const platformBytes = fs.readFileSync(platformFile);
+  const different = JSON.parse(platformBytes);
+  different.shellRevision = different.shellRevision === '0123456789abcdef' ? 'fedcba9876543210' : '0123456789abcdef';
+  fs.writeFileSync(platformFile, JSON.stringify(different, null, 2) + '\n');
+  await assert.rejects(combine(root, path.join(root, 'mismatch'), version, key), /shell revisions differ/);
+  fs.writeFileSync(platformFile, platformBytes);
   const feedFile = path.join(output, 'werkschaft-tauri-update.json');
   const originalFeed = fs.readFileSync(feedFile);
   fs.writeFileSync(feedFile, '{}');
-  await assert.rejects(verifyRelease(output, version, key), /feed differs/);
+  await assert.rejects(verifyRelease(output, version, key), /Invalid feed shellRevision/);
   fs.writeFileSync(feedFile, originalFeed);
   const retired = path.join(output, 'Werkschaft-desktop-SHA256SUMS');
   fs.writeFileSync(retired, '');
@@ -83,7 +104,7 @@ test('combines and independently verifies the complete stable release with Tauri
   assert.equal(fs.existsSync(invalid), false);
 });
 
-test('combines signed canary payloads with the same Tauri-only artifact contract', async t => {
+test('combines signed canary payloads with the legacy-compatible artifact contract', async t => {
   const { generateKeyPairSync, sign } = require('node:crypto');
   const { publicKey: pub, privateKey } = generateKeyPairSync('ed25519');
   const key = { id: Buffer.alloc(8, 1), key: pub };
@@ -101,7 +122,7 @@ test('combines signed canary payloads with the same Tauri-only artifact contract
   for (const [platform, { arch, assets }] of Object.entries(PLATFORMS)) {
     const dir = path.join(root, 'tauri-' + platform + '-' + arch);
     fs.mkdirSync(dir);
-    for (const name of Object.values(assets)) {
+    for (const name of payloadNames(platform)) {
       fs.writeFileSync(path.join(dir, name), 'test');
       fs.writeFileSync(path.join(dir, name + '.sig'), signature);
     }
@@ -110,16 +131,20 @@ test('combines signed canary payloads with the same Tauri-only artifact contract
   const output = path.join(root, 'combined');
   await combine(root, output, version, key);
   await verifyRelease(output, version, key);
-  assert.equal(fs.readdirSync(output).length, 7);
+  assert.equal(fs.readdirSync(output).length, 14);
   const feed = JSON.parse(fs.readFileSync(path.join(output, 'werkschaft-tauri-update.json')));
   assert.equal(feed.version, version);
-  assert.equal(Object.keys(feed.platforms).length, 3);
+  assert.equal(feed.shellRevision, require('./shell-revision.cjs').shellRevision());
+  assert.equal('shellVersion' in feed, false);
+  assert.equal(Object.keys(feed.platforms).length, 5);
   for (const entry of Object.values(feed.platforms)) {
     assert(entry.url.includes('/v' + version + '/'));
     assert.equal(entry.signature, signature);
     assert.equal(entry.size, 4);
   }
   const platform = path.join(root, 'tauri-win32-x64', 'platform.json');
-  fs.writeFileSync(platform, '{}');
+  const wrongPlatform = JSON.parse(fs.readFileSync(platform));
+  wrongPlatform.version = '0.0.0';
+  fs.writeFileSync(platform, JSON.stringify(wrongPlatform, null, 2) + '\n');
   await assert.rejects(combine(root, path.join(root, 'invalid'), version, key), /digests differ/);
 });

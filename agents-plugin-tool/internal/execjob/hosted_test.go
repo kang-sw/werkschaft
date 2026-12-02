@@ -536,17 +536,6 @@ func (fx *hostedFixture) launch(ctx context.Context, drain <-chan struct{}, req 
 	return fx.h.Launch(ctx, drain, req)
 }
 
-func eventuallyExec(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
-
 // TestHostedSyncEndInsideTheWindow: a job that ends inside the window
 // answers done with its output, sends no notice, and its holder is
 // stopped after the end; its launch names an exit copy outside the holder
@@ -860,7 +849,8 @@ func TestHostedWindowExcludesApprovalAndRechecksTheLiveMode(t *testing.T) {
 func TestHostedInterruptStopsAndDrainConverts(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
-	fx.holders.onSpawn = func(string) { go func() { time.Sleep(20 * time.Millisecond); cancel() }() }
+	defer cancel()
+	fx.holders.onSpawn = func(string) { cancel() }
 	v, err := fx.launch(ctx, nil, HostedLaunch{})
 	if !errors.Is(err, context.Canceled) || v.State != HostedStopped {
 		t.Fatalf("interrupted = %+v, %v", v, err)
@@ -870,7 +860,7 @@ func TestHostedInterruptStopsAndDrainConverts(t *testing.T) {
 	}
 
 	drain := make(chan struct{})
-	fx.holders.onSpawn = func(string) { go func() { time.Sleep(20 * time.Millisecond); close(drain) }() }
+	fx.holders.onSpawn = func(string) { close(drain) }
 	v, err = fx.launch(context.Background(), drain, HostedLaunch{})
 	if err != nil || v.Outcome != OutcomeConverted || v.State != HostedRunning {
 		t.Fatalf("drained = %+v, %v", v, err)
@@ -2002,6 +1992,7 @@ func TestHostedCompetingRetriesNeverDeleteAReusedID(t *testing.T) {
 	// another delete owns) or finished without doing so; the second
 	// retry's delete then waits until the id has been reused.
 	secondIn, reusedNow, competed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseReuse := sync.OnceFunc(func() { close(reusedNow) })
 	var calls int
 	var callsMu sync.Mutex
 	// The key seam is set once, before the competing launch starts, and
@@ -2021,13 +2012,11 @@ func TestHostedCompetingRetriesNeverDeleteAReusedID(t *testing.T) {
 		return old()
 	}
 	t.Cleanup(func() {
+		defer func() { newExecKey = old }()
+		releaseReuse() // release the store callback before joining its launch
 		if competing.Load() {
-			select {
-			case <-competed:
-			case <-time.After(5 * time.Second):
-			}
+			waitExecSignal(t, "competing launch cleanup", competed)
 		}
-		newExecKey = old
 	})
 	fx.store.mu.Lock()
 	fx.store.failDelete = false
@@ -2079,13 +2068,9 @@ func TestHostedCompetingRetriesNeverDeleteAReusedID(t *testing.T) {
 	second := calls >= 2
 	callsMu.Unlock()
 	if second {
-		close(reusedNow)
+		releaseReuse()
 	}
-	select {
-	case <-competed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the competing launch never finished")
-	}
+	waitExecSignal(t, "competing launch finished", competed)
 	if row, ok := fx.store.row(reused); !ok || row.HolderID != v.HolderID {
 		t.Fatalf("the new job's row under the reused id = %+v, %v", row, ok)
 	}

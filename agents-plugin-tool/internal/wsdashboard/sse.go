@@ -393,6 +393,9 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool) 
 				deps = append(deps, id, liveDep(id))
 			}
 			deps = append(deps, ringDep(replyID), inboxDep(replyID))
+			for _, id := range inputs.boardAgents {
+				deps = append(deps, id, liveDep(id))
+			}
 			if d.git != nil && view.Project != "" {
 				deps = append(deps, gitDep(view.Project))
 			}
@@ -741,6 +744,26 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if src.key.kind == regionRail && !sendBrainUnread(true) {
 			return
 		}
+		var ephemeralWake <-chan struct{}
+		var ephemeralSent bool
+		var ephemeralRev uint64
+		sendEphemeral := func() bool {
+			if !localStream || src.key.kind != regionRail || d.ephemeralCalls == nil {
+				return true
+			}
+			rev, on, errCount, wake := d.ephemeralCalls.Status()
+			ephemeralWake = wake
+			if ephemeralSent && rev == ephemeralRev {
+				return true
+			}
+			ephemeralSent = true
+			ephemeralRev = rev
+			return sink.event(ephemeralCallsEvent, fmt.Appendf(nil, `{"rev":%d,"on":%d,"err":%d}`, rev, on, errCount)) == nil && sink.flush() == nil
+		}
+		if !sendEphemeral() {
+			return
+		}
+		var itemState boardItemStream
 		send := func(pr pageRender, at uint64) bool {
 			d.broker.follow(sub, pr.deps, at)
 			if pr.err != nil {
@@ -751,6 +774,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				_ = sink.flush()
 				return false
 			}
+			itemSent := false
+			if r.URL.Query().Get("itemstates") == "1" && only.has(regionBoard) && pr.view != nil {
+				if payload := itemState.delta(pr.view.BoardItemStates); payload != nil {
+					if sink.event("wb-items", payload) != nil {
+						return false
+					}
+					itemSent = true
+				}
+			}
 			regions := only.apply(pr.regions)
 			sent := false
 			sent, ok := d.sendRegions(sink, regions, held, topics, pr.board, []rowRegion{
@@ -760,6 +792,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 			if !ok {
 				return false
 			}
+			sent = sent || itemSent
 			if d.tracker != nil {
 				if rev := d.trackerRev.Load(); rev != sentRev {
 					if sink.event("tracker", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {
@@ -877,6 +910,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-brainUnreadWake:
 				if !sendBrainUnread(false) {
+					return
+				}
+				continue
+			case <-ephemeralWake:
+				if !sendEphemeral() {
 					return
 				}
 				continue

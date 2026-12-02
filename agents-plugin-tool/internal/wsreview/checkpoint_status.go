@@ -3,6 +3,7 @@ package wsreview
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -86,7 +87,7 @@ func CheckpointStatusWithPolicy(ctx context.Context, runner wsgit.Runner, root s
 // tree inspection, and no uncommitted stamp can clear this status.
 func CheckpointStatusAtCommit(ctx context.Context, runner wsgit.Runner, root, track, tip string, policy CheckpointPolicy) CheckpointStatus {
 	localRunner := localOnlyGitRunner(runner)
-	raw, err := localRunner.RunGit(ctx, root, "show", tip+":ai-docs/.review-ledger.md")
+	raw, err := localRunner.RunGit(ctx, root, "show", tip+":"+path.Join("ai-docs", ledgerFileName))
 	if err != nil {
 		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
 	}

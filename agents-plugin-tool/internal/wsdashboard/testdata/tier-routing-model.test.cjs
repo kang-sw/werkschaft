@@ -68,11 +68,12 @@ test('a bare size may point at a harness or bundle but never at a node', () => {
   assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'harness:codex:*', 'claude').ok, true);
 });
 
-test('dropping a built-in on the caller is refused while its packaged default stays', () => {
+test('dropping a built-in on caller explicitly overrides its packaged default', () => {
   const v = view();
   const refused = M.evalDrop(v, { type: 'node', name: 'review' }, 'caller', 'claude');
-  assert.equal(refused.ok, false);
-  assert.match(refused.reason, /default_was/);
+  assert.equal(refused.ok, true);
+  assert.equal(refused.ptr, '@caller.*');
+  assert.equal(M.evalDrop(v, {type: 'node', name: 'c'}, 'caller', 'claude').ptr, '');
   assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'caller', 'claude').ok, true);
 });
 
@@ -162,6 +163,21 @@ test('hover walks terminate on cycles and keep disconnected nodes dark', () => {
   assert.deepEqual(Object.keys(lit.ids).sort(), ['n:a', 'n:b']);
   assert.deepEqual(Object.keys(lit.keys).sort(), ['a>n:b', 'b>n:a']);
 });
+test('multi-tier bundle pointers keep or pin the requested size', () => {
+  const v = { bundles: [{ name: 'cost-saver', slots: { small: { harness: 'claude', model: 'haiku' } } }] };
+  const source = { type: 'bare', size: 'medium' };
+  for (const size of ['*', 'large']) {
+    const ptr = 'cost-saver:' + size;
+    const drop = M.evalDrop(v, source, 'bundle:cost-saver' + (size === '*' ? '' : ':' + size), 'claude');
+    assert.equal(drop.ok, true);
+    assert.equal(drop.ptr, ptr);
+    const target = M.decode(ptr, v);
+    assert.equal(target.kind, 'bundle');
+    assert.equal(target.size, size);
+    assert.equal(M.encode(target), ptr);
+  }
+  assert.equal(M.edgeTargetId({ kind: 'bundle', to: 'cost-saver', dangling: true }), 'missing:cost-saver');
+});
 
 test('either supervisor role can be dragged back to Caller after a stage override', () => {
   for (const [name, size] of [['worker-supervisor-triage', 'small'], ['worker-supervisor-alert', 'medium']]) {
@@ -171,4 +187,38 @@ test('either supervisor role can be dragged back to Caller after a stage overrid
     assert.equal(result.ok, true);
     assert.equal(result.ptr, '');
   }
+});
+
+test('dynamic targets round-trip without reserving ordinary caller and lead names', () => {
+  for (const kind of ['caller', 'lead']) {
+    for (const size of ['*', ...M.SIZES]) {
+      const ptr = '@' + kind + '.' + size;
+      const d = M.decode(ptr);
+      assert.equal(d.kind, kind);
+      assert.equal(d.size, size);
+      assert.equal(M.encode(d), ptr);
+    }
+    assert.equal(M.decode(kind + '.large').kind, 'harness');
+    assert.ok(M.SLUG.test(kind));
+    assert.ok(!M.SLUG.test('@' + kind));
+    assert.ok(!M.RESERVED_TIERS.includes(kind));
+    assert.equal(M.edgeTargetId({kind: '@' + kind, to: 'codex'}), '@' + kind);
+  }
+  const v = view();
+  for (const src of [{type:'node',name:'review'}, {type:'node',name:'c',selector:'small'}, {type:'bare',size:'large'}]) {
+    assert.equal(M.evalDrop(v, src, '@lead', 'codex').ptr, '@lead.*');
+    assert.equal(M.evalDrop(v, src, '@caller', 'codex').ptr, '@caller.*');
+  }
+});
+test('dynamic routes focus their own terminals and usage, separately from implicit caller', () => {
+  const v = {nodes: [node('caller', [{kind:'@lead',to:'claude',selector:'*'}], {
+    routes:[{size:'large',harness:'claude',hops:[{from:'caller:large',to:'claude.large',via:'@lead'}]}]
+  })], bare: [{pointer:'@caller.small'}]};
+  assert.equal(M.termId(v.nodes[0].routes[0]), '@lead');
+  const lit = M.litFor(v, {type:'node',name:'caller'});
+  assert.ok(lit.ids['@lead']);
+  assert.ok(lit.keys['caller>@lead']);
+  assert.ok(!lit.ids.caller);
+  assert.equal(M.usage(v)['@lead'], 1);
+  assert.equal(M.usage(v)['@caller'], 1);
 });

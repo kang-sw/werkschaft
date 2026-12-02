@@ -16,6 +16,12 @@ const { chromium } = require(pwPath);
 const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
 const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
+function shipped(dir, file, name) {
+  const source = read(dir, file), start = source.indexOf('  function ' + name + '(');
+  assert.ok(start >= 0, name);
+  const end = source.indexOf('\n  }', start);
+  return source.slice(start, end + 4);
+}
 
 function fixtureHtml(count) {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
@@ -28,16 +34,16 @@ ${css}
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--wb-bg); color: var(--wb-fg); }
 .dwrap { height: 100vh; display: flex; flex-direction: column; }
 .dbody { flex: 1 1 0; min-height: 0; display: flex; }
-.dgrid { flex: 1 1 0; min-height: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); }
+.dgrid { width: 100%; }
 #bcol { height: 100%; min-height: 0; overflow-y: auto; padding: 2px 12px 0 12px; }
 section.topic { background: var(--wb-card); border-radius: var(--wb-radius); margin-bottom: 16px; }
-</style></head><body class="dash live"><div class="dwrap"><div class="dbody"><main id="grid" class="dgrid live">
+</style></head><body class="dash live"><div class="dwrap"><div class="dbody"><main id="grid" class="dgrid live" data-tab="board"><header class="chead">Conversation</header><div class="convo">Conversation pane</div><footer class="composer">Composer</footer>
 <div id="bcol" class="bcol"><div id="r-board" class="r-board" data-region="board">${topics}</div></div></main></div></div></body></html>`;
 }
 
 function bootstrap() {
   // The gesture guard ships next to the anchor; filtering keeps this suite runnable on older trees.
-  const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']
+  const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
     .filter(f => fs.existsSync(path.join(WSD, f))).map(f => read(WSD, f)).join('');
   return `(function () {
     var doc = document;
@@ -49,8 +55,68 @@ function bootstrap() {
     var boardPending = {}, boardSnap = null;
     function boardFlushViewed() {}
     function wsT(k) { return k; }
+    var resets = []; function onSessionReset(f) { resets.push(f); }
     ${anchorJs}
-    anchorInit();
+
+    ${read(WSD, 'dashboard-layout-phase.js')}
+    ${read(WSW, 'stream-view.js')}
+    var board = region('board');
+    var kit = viewKit(window);
+    var histories = function () { return q('.wb-history'); }, gaps = function () { return []; };
+    var syncGapAttrs = function () {}, panelState = null, initialOps = null;
+    var resume = function () {}, bandBoard = function () {};
+    var fill = function () {}, progressBatch = function () {}, arm = function () {};
+    ${shipped(WSW, 'stream-navigation.js', 'init')}
+    var keeps = 0, keep = kit.keep;
+    kit.keep = function (n, opt) {
+      if (!BoardScroll.owns($('bcol')) || kit.owner($('bcol')) !== BoardScroll) throw Error('history before owner');
+      keeps++;
+      return keep(n, Object.assign({}, opt, {scroller: $('bcol')}));
+    };
+    window.wbForm = function () { init(doc); };
+    var cardBoard = null, bootingPanes = false, live = false, worktree = false, gmenu = null;
+    var mode = 'live', hostedPage = false, handedPage = false, swapBoot = false;
+    var swapStep = function (_, f) { return f(); };
+    var restoreOpen = function () {}, postDoc = function () {}, bindCapsuleNotes = function () {};
+    var boardBoxes = function () { return []; }, mountFramesPaced = function () {};
+    var boardRestoreReload = anchorInit, applySent = function () {}, startDraftRecovery = function () {};
+    var tlCount = function () {}, apScan = function () {}, syncBadge = function () {}, fmtTimes = function () {};
+    var mermaid = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
+    ${shipped(WSD, 'dashboard-lifecycle.js', 'bootSession')}
+    var history = doc.createElement('div');
+    history.className = 'wb-history';
+    history.innerHTML = '<div class="history-live">History</div>';
+    $('topic-0').querySelector('.tbody').appendChild(history);
+    var legacy = kit.owner($('bcol'));
+    var cleanups = [];
+    function sessionScoped(f) { cleanups.push(f); }
+    bootSession();
+    ${shipped(WSD, 'cards-toolbar.js', 'captureFreeOffset')}
+    ${shipped(WSD, 'cards-toolbar.js', 'suspendFreeNode')}
+    ${shipped(WSD, 'cards-toolbar.js', 'restoreFreeNode')}
+    ${shipped(WSD, 'cards-sheet.js', 'shrinkNode')}
+    ${shipped(WSD, 'cards-sheet.js', 'sizeSheetFrames')}
+    ${shipped(WSD, 'cards-sheet.js', 'shrink')}
+    var sheetBtn = function () { return null; };
+    var dg = null, raf = 0, over = function () {};
+    ${shipped(WSD, 'cards-drag.js', 'autoScroll')}
+    window.__board = {
+      settle: function () { anchorSettle(null); },
+      warm: function () {
+        cleanups.splice(0).forEach(function (f) { f(); });
+        resets.forEach(function (f) { f(); });
+        history._wbHistoryBound = false;
+        bootSession(); wsLayoutFlush();
+        if (kit.owner($('bcol')) !== BoardScroll || !legacy.dead) throw Error('adoption/swap');
+        return keeps;
+      },
+      inner: function (node) { kit.jump(node, {behavior:'instant', block:'start'}); },
+      capture: captureFreeOffset, release: suspendFreeNode, restore: restoreFreeNode,
+      maximize: function (node) { var t = {topic:true, el:node, freeOffset:captureFreeOffset(node)}; suspendFreeNode(node); node.setAttribute('data-max',''); return t; },
+      minimize: function (t) { shrink(t); restoreFreeNode(t.el,t.freeOffset); },
+      drag: function () { dg = {on:true, edge:1, scr:$('bcol')}; autoScroll(); dg=null; }
+    };
+
   })();`;
 }
 
@@ -59,11 +125,11 @@ const frames = (page, n = 4) => page.evaluate(count => new Promise(res => {
   (function tick() { if (++i >= count) res(); else requestAnimationFrame(tick); })();
 }), n);
 
-async function open(count, viewport) {
+async function open(count, viewport, hidden = false) {
   const browser = await chromium.launch({ headless: true });
   const page = await (await browser.newContext({ viewport })).newPage();
   page.on('pageerror', err => { throw err; });
-  await page.setContent(fixtureHtml(count), { waitUntil: 'load' });
+  await page.setContent(hidden ? fixtureHtml(count).replace('data-tab="board"','data-tab="convo"').replace('id="bcol"','id="bcol" style="display:none"') : fixtureHtml(count), { waitUntil: 'load' });
   await page.addScriptTag({ content: bootstrap() });
   await frames(page, 6);
   return { browser, page };
@@ -112,6 +178,7 @@ async function wheelGesture(swallow) {
       // A momentum pause delivers no scrollend (headless wheel ticks fire one at once): swallow it
       // so the momentum-safe quiet period alone ends the gesture.
       if (swallowEnd) col.addEventListener('scrollend', e => e.stopImmediatePropagation(), true);
+      const scrollTo = col.scrollTo.bind(col); col.scrollTo = function (o) { window.__writes.push({t:performance.now(), v:o.top, method:'scrollTo'}); return scrollTo(o); };
       Object.defineProperty(col, 'scrollTop', { configurable: true, get() { return d.get.call(this); }, set(v) { window.__writes.push({ t: performance.now(), v }); d.set.call(this, v); } });
       return { start: window.WsBoardAnchor.windowInfo().start, top: document.getElementById('topic-2').getBoundingClientRect().top };
     }, swallow);
@@ -120,7 +187,8 @@ async function wheelGesture(swallow) {
     const t0 = await page.evaluate(() => performance.now());
     for (let i = 0; i < 5; i++) {
       await page.mouse.wheel(0, 60);
-      if (i === 0) await page.evaluate(() => { document.querySelector('#topic-0 .tbody').style.height = '560px'; }); // +140px above the anchor
+      if (i === 0) await page.waitForFunction(() => window.WsBoardScroll.active());
+      if (i === 0) await page.evaluate(() => { document.querySelector('#topic-0 .tbody').style.height = '560px'; window.__board.settle(); }); // +140px above the anchor
       await page.waitForTimeout(200); // longer than the 150ms idle recenter, shorter than the momentum-safe quiet period
     }
     const mid = await page.evaluate(t => window.__writes.filter(w => w.t >= t).length, t0);
@@ -134,3 +202,100 @@ async function wheelGesture(swallow) {
 
 test('a wheel gesture with >150ms pauses (no scrollend) is never fought by a programmatic scrollTop write', () => wheelGesture(true));
 test('a wheel gesture settled by scrollend still ends with the deferred top rebase applied once', () => wheelGesture(false));
+
+for (const viewport of [{width:390,height:844}, {width:1440,height:900}]) {
+  test('production layout ownership, dock/sheet/Overview/drag/inner matrix ' + viewport.width, async () => {
+    const {browser,page} = await open(30,viewport);
+    try {
+      console.log('Chromium ' + browser.version() + ', viewport ' + viewport.width + 'x' + viewport.height);
+      const layout = await page.evaluate(() => ({
+        cols:getComputedStyle(document.getElementById('grid')).gridTemplateColumns.split(' ').length,
+        owned:document.getElementById('bcol').wbScrollOwner,
+        anchor:getComputedStyle(document.getElementById('bcol')).overflowAnchor
+      }));
+      assert.equal(layout.cols,viewport.width>1100 ? 2 : 1);
+      assert.equal(layout.owned,true); assert.equal(layout.anchor,'none');
+      assert.ok(await page.evaluate(() => window.__board.warm()) >= 4);
+      await frames(page,6);
+      await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-6'),{smooth:false}));
+      await page.waitForTimeout(350); await frames(page);
+      await page.evaluate(() => {
+        const col=document.getElementById('bcol'), d=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+        window.__writes=[];
+        Object.defineProperty(col,'scrollTop',{configurable:true,get(){return d.get.call(this)},set(v){window.__writes.push(['set',v]);d.set.call(this,v)}});
+        const to=col.scrollTo.bind(col); col.scrollTo=o=>{window.__writes.push(['scrollTo',o.top]);to(o)};
+      });
+      const before=await scrollTop(page);
+      await page.evaluate(() => { window.__sheet=window.__board.maximize(document.getElementById('topic-6')); });
+      await frames(page);
+      await page.evaluate(() => window.__board.minimize(window.__sheet));
+      await frames(page,6);
+      assert.ok(Math.abs(await scrollTop(page)-before)<=1,'maximize/restore');
+      await page.evaluate(() => {
+        const n=document.getElementById('topic-6');
+        window.__dock={node:n, next:n.nextSibling, parent:n.parentNode, offset:window.__board.capture(n)};
+        window.__gal=document.createElement('aside'); window.__gal.style.cssText='position:fixed;width:240px;height:400px;overflow:auto;left:0;top:0';
+        window.__board.release(n);
+        document.body.appendChild(window.__gal); window.__gal.appendChild(n); window.__board.settle();
+      });
+      await frames(page);
+      await page.evaluate(() => { const d=window.__dock; d.parent.insertBefore(d.node,d.next); window.__gal.remove(); window.__board.restore(d.node,d.offset); });
+      await frames(page,6);
+      assert.ok(Math.abs(await scrollTop(page)-before)<=1,'dock/undock ' + await scrollTop(page) + ' vs ' + before);
+      await page.evaluate(() => { document.documentElement.setAttribute('data-overview',''); window.WsBoardAnchor.suspendForOverview(); });
+      await frames(page);
+      await page.evaluate(() => { document.documentElement.removeAttribute('data-overview'); window.WsBoardAnchor.resumeFromOverview(); window.__board.settle(); });
+      await frames(page,6);
+      assert.equal(await page.evaluate(() => window.WsBoardAnchor.free()),true,'Overview exit resumes free canvas');
+      assert.equal(await page.evaluate(() => window.WsBoardScroll.ready()),true,'Overview exit reactivates owner without selection '+await page.evaluate(()=>JSON.stringify({state:WsBoardScroll.state(),top:document.getElementById('bcol').scrollTop,last:WsBoardScroll.last})));
+      await page.evaluate(() => {
+        const col=document.getElementById('bcol'), node=document.createElement('div');
+        node.style.cssText='height:90px;overflow:auto'; node.wbScrollOwner=true;
+        node.innerHTML='<div style="height:400px"></div><p id="inner-target">Inner target</p><div style="height:300px"></div>';
+        const topic=window.WsBoardAnchor.visibleCards()[0];
+        if (!topic) throw Error('no visible card after Overview');
+        topic.appendChild(node);
+        window.__inner=node;
+      });
+      await frames(page,6);
+      await page.evaluate(() => { window.__outer=document.getElementById('bcol').scrollTop; window.__board.inner(document.getElementById('inner-target')); });
+      await page.waitForTimeout(400); await frames(page);
+      assert.equal(await scrollTop(page),await page.evaluate(() => window.__outer),'inner navigation leaves outer top');
+      assert.ok(await page.evaluate(() => window.__inner.scrollTop)>0,'inner navigation moved its own pane');
+      const box=await page.locator('#bcol').boundingBox();
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.down();
+      const drag=await page.evaluate(() => {
+        const col=document.getElementById('bcol'), before=col.scrollTop;
+        window.__writes=[]; window.__board.drag();
+        const after=col.scrollTop;
+        window.WsBoardScroll.set(after+100,'geometry',{knownTop:after});
+        return {before,after,writes:window.__writes.length,state:window.WsBoardScroll.state(),last:window.WsBoardScroll.last};
+      });
+      assert.equal(drag.after,drag.before+8); assert.equal(drag.writes,1);
+      assert.equal(drag.state,'GESTURING'); assert.equal(drag.last,'jump');
+      await page.mouse.up(); await page.waitForTimeout(400); await frames(page);
+    } finally { await browser.close(); }
+  });
+}
+
+test('mobile hidden cold boot reveals a measured owner before the first real wheel and warm swap',async()=>{
+  const {browser,page}=await open(14,{width:390,height:844},true);
+  try {
+    assert.equal(await page.evaluate(()=>window.WsBoardScroll.state()),'IDLE');
+    await page.evaluate(()=>{
+      document.getElementById('grid').setAttribute('data-tab','board');
+      document.getElementById('bcol').style.display='';
+      window.WsBoardAnchor.reveal();
+    });
+    await frames(page,8);
+    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
+    const box=await page.locator('#bcol').boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.wheel(0,120);
+    await page.waitForFunction(()=>window.WsBoardScroll.active());
+    await page.waitForFunction(()=>window.WsBoardScroll.ready());
+    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
+    assert.ok(await page.evaluate(()=>window.__board.warm())>=4);
+    await page.waitForFunction(()=>window.WsBoardScroll.ready());
+    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
+  } finally {await browser.close();}
+});

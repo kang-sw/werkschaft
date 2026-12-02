@@ -1,9 +1,9 @@
 # Security Policy
 
 This document covers the Werkschaft repository
-([`kang-sw/werkschaft`](https://github.com/kang-sw/werkschaft)): the `ws`
-and `wsflow` plugins, the native `ws-mcp` runtime, and the Werkschaft desktop
-app.
+([`kang-sw/werkschaft`](https://github.com/kang-sw/werkschaft)): the `wsflow`
+plugin and legacy `ws` installations, the native `ws-mcp` runtime, and the
+Werkschaft desktop app.
 
 ## Supported Versions
 
@@ -13,8 +13,8 @@ patched. Upgrade to the latest release to receive fixes.
 
 | Version | Supported |
 |---|---|
-| `0.53.x` | Yes (active) |
-| `< 0.53` | No |
+| Latest stable minor line | Yes |
+| Earlier minor lines | No |
 
 Canary prereleases (`vX.Y.Z-canary.N`) are for testing only and receive no
 separate security support.
@@ -68,48 +68,42 @@ operating it. Network traffic happens only when you:
 
 ### Windows
 
-Free code signing on Windows is provided by [SignPath.io](https://about.signpath.io),
-using a certificate from the [SignPath Foundation](https://signpath.org).
+Windows installers and portable builds are currently **unsigned**. Windows
+SmartScreen may warn on first launch. Verify the SHA-256 digest before running
+a download (see [Verifying downloads](#verifying-downloads)).
 
-**Status:** enrollment in the SignPath Foundation OSS program is in progress.
-Until it completes, Windows installers are published unsigned and Windows
-SmartScreen may warn on first launch. Verify the SHA-256 digest (see
-[Verifying downloads](#verifying-downloads)) before running an installer.
+Enrollment in the SignPath Foundation OSS program is pending; signing approval
+has not been confirmed. The intended service is free code signing provided by
+[SignPath.io](https://about.signpath.io), with a certificate from the
+[SignPath Foundation](https://signpath.org), subject to its
+[official requirements](https://signpath.org/terms).
 
-Once enrolled, only stable release builds produced by the release workflows
-below are submitted for signing. Canary prereleases are not code-signed.
-
-Team roles:
+The planned signing roles are:
 
 | Role | Members |
 |---|---|
 | Committers and Reviewers | [@kang-sw](https://github.com/kang-sw) |
 | Approvers | [@kang-sw](https://github.com/kang-sw) |
 
-Every signing request is approved manually by an Approver. Signing keys are
-held exclusively in SignPath-managed hardware security modules (HSMs) and
-never reside on developer machines, and all maintainer accounts involved in
-the release and signing process require multi-factor authentication (MFA).
+If enrollment is approved, stable release builds from the workflows below will
+be submitted for manual approval by the Approver. Canary builds will remain
+outside that signing process. SignPath manages the signing keys; the program
+requires MFA for participating repository and signing accounts.
 
 ### macOS
 
-macOS builds are distributed **unsigned and not notarized** (no Apple
-Developer ID yet). After verifying the download, extract the app into
-`/Applications` and clear the quarantine attribute:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Werkschaft.app
-```
-
-Alternatively, open the app once and allow it under **System Settings →
-Privacy & Security → Open Anyway**. A Homebrew Cask is planned but not yet
-published.
+macOS builds are **unsigned and not notarized**. Gatekeeper may block first
+launch. For a published DMG, verify the digest, open it, and drag Werkschaft
+into Applications. If blocked, use **System Settings → Privacy & Security →
+Open Anyway** after attempting to open the app. The `.app.tar.gz` archive is
+retained as the updater payload; it is separate from the first-install DMG.
 
 ### Linux
 
-Linux receives the native `ws-mcp` runtime binaries (`ws-mcp-linux-amd64`,
-`ws-mcp-linux-arm64`) on GitHub Releases. They are not code-signed; verify
-them with `SHA256SUMS`.
+The Linux x64 GUI format is AppImage. Allow it to execute in file properties
+after verifying its digest. Formats missing from Latest are shown as
+unavailable on the download page. Native `ws-mcp` binaries for Linux x64 and
+ARM64 remain separate downloads with their own `SHA256SUMS`.
 
 ### Build integrity
 
@@ -122,31 +116,46 @@ them with `SHA256SUMS`.
   marked as prereleases.
 - The workflow definitions are public in this repository, and each release
   links to the tagged commit it was built from.
-- Each release publishes `SHA256SUMS` for the native `ws-mcp` binaries. The
-  desktop app's update feed (`werkschaft-tauri-update.json`) records the
-  SHA-256 of each desktop asset, and every desktop asset carries a Tauri
-  updater signature (`.sig`) that the in-app updater verifies before
-  installing.
+- Desktop updates verify payload size, SHA-256 and Minisign `.sig` signatures
+  before installation. The retained `werkschaft-tauri-update.json` feed serves
+  both legacy Tauri and Electron updaters. Platform code signing
+  (Windows Authenticode / Apple Developer ID) and updater integrity signatures
+  are separate: an updater signature does not remove SmartScreen or
+  Gatekeeper warnings.
+- The desktop release contract publishes `Werkschaft-SHA256SUMS` for the six
+  payloads (DMG, macOS updater archive, Windows setup/MSI/portable, Linux
+  AppImage), their six signatures, and the feed. Latest `v0.54.2` predates this
+  complete set and has no `Werkschaft-SHA256SUMS`; its published per-asset
+  digests remain available on GitHub.
+- Native `ws-mcp` binaries use `SHA256SUMS`. Independent runtime update
+  archives, manifest, signature and checksum list form a separate inventory.
 
 ### Verifying downloads
 
-Download `SHA256SUMS` from the same release as the binary, then:
-
-```sh
-# Linux
-sha256sum -c --ignore-missing SHA256SUMS
-# macOS
-shasum -a 256 -c --ignore-missing SHA256SUMS
-```
-
-For desktop assets, compute the digest and compare it with the SHA-256 shown
-next to the asset on the GitHub release page (also listed in
-`werkschaft-tauri-update.json`):
-
-```sh
-shasum -a 256 Werkschaft-darwin-arm64.app.tar.gz          # macOS
-```
+Use the asset and digest from the **same release**. The
+[download page](https://kang-sw.github.io/werkschaft/#download) shows published
+GUI assets with their GitHub SHA-256 digests and disables missing formats.
+Compute the downloaded file's digest and compare all 64 hexadecimal characters:
 
 ```powershell
-Get-FileHash .\Werkschaft-win32-x64-setup.exe -Algorithm SHA256   # Windows
+Get-FileHash .\Werkschaft-win32-x64-setup.exe -Algorithm SHA256
 ```
+
+```sh
+shasum -a 256 Werkschaft-darwin-arm64.dmg   # macOS, when published
+sha256sum Werkschaft-linux-x64.AppImage     # Linux, when published
+```
+
+For MSI or portable ZIP, substitute that file's exact name and compare its own
+digest. When a release includes `Werkschaft-SHA256SUMS`, download it from that
+same release and compare the entry for your file. On Linux you can check locally
+present files with:
+
+```sh
+sha256sum --check --ignore-missing Werkschaft-SHA256SUMS
+```
+
+For native CLI binaries, use the separate `SHA256SUMS` and the same comparison
+procedure. A matching hash detects corruption; its trust depends on obtaining
+the checksum from the official release. In-app updates additionally verify
+Minisign signatures with the bundled public key.

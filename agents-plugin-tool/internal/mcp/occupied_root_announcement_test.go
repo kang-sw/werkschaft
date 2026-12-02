@@ -74,7 +74,7 @@ func TestOccupiedRootAnnouncementInjection(t *testing.T) {
 	root := implRootRepo(t, "impl/develop/foo")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	s := NewServer(root, "test")
 

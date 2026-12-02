@@ -22,8 +22,8 @@ import (
 
 const (
 	piMCPOnlySpawn    = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)"
-	piMCPOnlyExplore  = "a read-only `ws/agent.spawn` subagent"
-	piMCPOnlyContinue = "ws/mailbox.send to the address agent.spawn returned"
+	piMCPOnlyExplore  = "a read-only subagent via `ws/agent.spawn_playbook(playbook: \"explore[:<size>]\", authority: \"read-only\", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`)"
+	piMCPOnlyContinue = "ws/mailbox.send to the returned agent address"
 )
 
 func TestPlaybookTerminologyPiMCPOnlyRow(t *testing.T) {
@@ -134,9 +134,24 @@ func renderedBody(t *testing.T, s *Server, key, name string, initialize ...strin
 	return string(body)
 }
 
+func assertRoutedLeafRender(t *testing.T, body string) {
+	t.Helper()
+	for _, want := range []string{`playbook.render(name: "delegate-implementer"`, "tier_override: <size>",
+		"the tier and bindings the render returns", "`recommended-tier:` passed as returned",
+		"`recommended-model:` /", "`recommended-reasoning-effort:`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rendered leaf dispatch missing %q", want)
+		}
+	}
+	if strings.Contains(body, "config.resolve_agent") {
+		t.Error("leaf dispatch bypasses the routed render")
+	}
+}
+
 func assertDaemonAgentBody(t *testing.T, body string) {
 	t.Helper()
-	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "`" + piMCPOnlyContinue + "`", "`ws/config.resolve_agent(tier)`"} {
+	assertRoutedLeafRender(t, body)
+	for _, want := range []string{piMCPOnlySpawn, piMCPOnlyExplore, "`" + piMCPOnlyContinue + "`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered body missing %q:\n%s", want, body)
 		}

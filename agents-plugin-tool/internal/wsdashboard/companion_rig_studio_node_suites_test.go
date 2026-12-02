@@ -1,0 +1,22 @@
+package wsdashboard
+
+import "testing"
+
+// CI runs go test, so each classic Rig Studio node suite needs a Go entry.
+// The composer pre-send gate and the save-scope/late-ACK fences live here.
+func TestRigStudioClassicNodeSuites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	for _, script := range []string{
+		"frontend-companion-rig-studio.test.js",
+		"frontend-companion-rig-studio-composer.test.js",
+		"frontend-companion-rig-studio-history.test.js",
+		"frontend-companion-rig-studio-pip.test.js",
+		"frontend-companion-rig-studio-save.test.js",
+		"frontend-companion-rig-studio-v2.test.js",
+	} {
+		t.Run(script, func(t *testing.T) { runNodeTestSuite(t, script) })
+	}
+}

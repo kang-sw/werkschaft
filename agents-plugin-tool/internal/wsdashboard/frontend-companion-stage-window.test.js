@@ -1,0 +1,264 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const test = require("node:test");
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((a, b) => { resolve = a; reject = b; });
+  return { promise, resolve, reject };
+}
+
+function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer } = {}) {
+  let preset = "off", tod = "auto", quality = "balanced", paints = 0, contexts = 0, runtimes = 0;
+  const imports = [], mounts = [], lighting = [];
+  const doc = { createElement: tag => element(tag) };
+  function element(tag) {
+    return {
+      tag, ownerDocument: doc, children: [], dataset: {}, clientWidth: 240, clientHeight: 280,
+      style: { getPropertyValue: () => "280px" }, setAttribute() {},
+      append(child) { child.remove(); this.children.push(child); child.parent = this; },
+      remove() {
+        if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+        this.parent = null;
+      },
+      replaceWith(next) {
+        const parent = this.parent, index = parent.children.indexOf(this);
+        this.parent = null; next.parent = parent; parent.children[index] = next;
+      },
+      getContext(type) {
+        contexts++;
+        assert.equal(type, "2d");
+        return { createLinearGradient: () => ({ addColorStop() {} }), fillRect() { paints++; } };
+      }
+    };
+  }
+  const rail = element("rail"), list = element("list");
+  rail.dataset.companionDock = "rail-slot";
+  rail.querySelector = () => list;
+  const THREE = {};
+  const makeHandle = () => ({
+    binds: [], presets: [], options: [], disposed: 0,
+    bind(list) { this.binds.push(list); },
+    setPreset(id) { this.presets.push(id); },
+    setOptions(o) { this.options.push({ ...o }); },
+    dispose() { this.disposed++; },
+    debugState() { return { ready: true, frames: 17 }; }
+  });
+  async function defaultMount(args, options) {
+    const handle = makeHandle();
+    mounts.push({ args, options, handle });
+    if (args.loadScene) await args.loadScene(options.scene);
+    return mount ? mount(args, options, handle) : handle;
+  }
+  const C = {
+    stageWindowImport: async url => {
+      imports.push(url);
+      if (importer) return importer(url, defaultMount);
+      return url === "legacy" || url === "engine" ? { mount: defaultMount } : {};
+    },
+    vrmExprInternals: { loadVrmRuntime: async () => { runtimes++; return { THREE }; } }
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-stage-window.js", "utf8"), {
+    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls },
+    MutationObserver: class { observe() {} disconnect() {} }
+  });
+  const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
+    tod: () => tod, quality: () => quality, setLighting: snap => lighting.push(snap)
+  });
+  return {
+    stage, rail, list, imports, mounts, lighting, THREE,
+    select(next) { preset = next; stage.sync(); },
+    options(t, q) { tod = t; quality = q; stage.sync(); },
+    get canvas() { return list.children[0]?.children[0]; },
+    get paints() { return paints; }, get contexts() { return contexts; }, get runtimes() { return runtimes; }
+  };
+}
+
+test("off and invalid selectors allocate no bay, context, runtime or imports", async () => {
+  const f = fixture();
+  f.select("off"); f.select("unknown");
+  await flush();
+  assert.equal(f.list.children.length, 0);
+  assert.deepEqual(f.imports, []);
+  assert.equal(f.runtimes, 0);
+  assert.equal(f.contexts, 0);
+  assert.equal(f.stage.debugState().backend, "off");
+  f.stage.dispose();
+  assert.equal(f.lighting.at(-1), null);
+});
+
+test("legacy imports only its module, and legacy/3D switches replace the context canvas", async () => {
+  const f = fixture();
+  f.select("ocean"); await flush();
+  const first = f.canvas, legacy = f.mounts[0].handle;
+  assert.deepEqual(f.imports, ["legacy"]);
+  assert.equal(f.stage.debugState().backend, "legacy");
+  f.select("forest");
+  assert.deepEqual(legacy.presets, ["forest"]);
+  f.select("colosseum"); await flush();
+  assert.equal(legacy.disposed, 1);
+  assert.notEqual(f.canvas, first);
+  assert.equal(first.parent, null);
+  assert.deepEqual(f.imports, ["legacy", "engine", "colosseum"]);
+  const second = f.canvas, world = f.mounts[1];
+  assert.equal(world.args.THREE, f.THREE);
+  assert.equal(world.args.onLighting({ value: 1 }), undefined);
+  assert.deepEqual(f.lighting.at(-1), { value: 1 });
+  assert.equal(f.stage.debugState().frames, 17);
+  f.options("golden", "high");
+  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high" });
+  f.select("moraine");
+  assert.equal(f.canvas, second);
+  assert.equal(world.handle.disposed, 0);
+  assert.deepEqual(world.handle.presets, ["moraine"]);
+  f.select("meadow"); await flush();
+  assert.equal(world.handle.disposed, 1);
+  assert.notEqual(f.canvas, second);
+  assert.equal(f.stage.debugState().canvasSwaps, 2);
+  const third = f.canvas;
+  f.select("off");
+  assert.equal(f.mounts[2].handle.disposed, 1);
+  assert.equal(f.list.children.length, 0);
+  assert.equal(f.lighting.at(-1), null);
+  f.select("ocean"); await flush();
+  assert.notEqual(f.canvas, third);
+  f.stage.dispose();
+});
+
+for (const scene of ["colosseum", "moraine"]) test(scene + " imports engine + selected scene only", async () => {
+  const f = fixture();
+  f.select(scene); await flush();
+  assert.deepEqual(f.imports, ["engine", scene]);
+  assert.equal(f.runtimes, 1);
+  assert.equal(f.stage.debugState().scene, scene);
+  assert.equal(f.stage.debugState().backend, "3d");
+  f.stage.dispose();
+});
+
+test("stale async mount is disposed and cannot bind or clear newer lighting", async () => {
+  const gate = deferred();
+  const f = fixture({ mount: (args, opts, handle) => opts.scene === "colosseum" ? gate.promise : handle });
+  f.select("colosseum"); await flush();
+  const old = f.mounts[0];
+  assert.equal(f.stage.debugState().pending, true);
+  f.select("ocean"); await flush();
+  const current = f.mounts[1].handle;
+  const count = f.lighting.length;
+  gate.resolve(old.handle); await flush();
+  old.args.onLighting(null);
+  old.args.fallback(true);
+  assert.equal(old.handle.disposed, 1);
+  assert.equal(old.handle.binds.length, 0);
+  assert.equal(current.disposed, 0);
+  assert.equal(f.lighting.length, count);
+  assert.equal(f.paints, 0);
+  f.stage.dispose();
+});
+
+test("pending mount receives the latest preset/options before binding", async () => {
+  const gate = deferred();
+  const f = fixture({ mount: () => gate.promise });
+  f.select("colosseum"); await flush();
+  f.select("moraine"); f.options("blue", "low");
+  gate.resolve(f.mounts[0].handle); await flush();
+  const handle = f.mounts[0].handle;
+  assert.deepEqual(handle.presets, ["moraine"]);
+  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low" });
+  assert.equal(handle.binds.length, 1);
+  f.stage.dispose();
+});
+
+for (const urls of [{}, { engine: "engine" }, { colosseum: "colosseum" }]) test("missing URLs paint a Canvas2D fallback without imports", () => {
+  const f = fixture({ urls });
+  f.select("colosseum");
+  assert.deepEqual(f.imports, []);
+  assert.equal(f.runtimes, 0);
+  assert.equal(f.paints, 1);
+  assert.equal(f.contexts, 1);
+  f.select("moraine");
+  assert.equal(f.paints, 2);
+  f.select("off");
+  assert.equal(f.lighting.at(-1), null);
+  f.stage.dispose();
+});
+
+for (const failure of ["import", "mount"]) test(failure + " failure paints fallback on a fresh canvas", async () => {
+  const f = fixture(failure === "mount" ? { mount: () => { throw Error("mount"); } } : {
+    importer: async () => { throw Error("import"); }
+  });
+  f.select("colosseum");
+  const canvas = f.canvas;
+  await flush();
+  assert.equal(f.paints, 1);
+  assert.notEqual(f.canvas, canvas);
+  assert.equal(f.stage.debugState().pending, false);
+  assert.equal(f.lighting.at(-1), null);
+  f.stage.dispose();
+});
+
+test("a superseded engine import never mounts", async () => {
+  const gate = deferred();
+  let mounts = 0;
+  const f = fixture({ importer: async (url, mount) => {
+    if (url === "engine") return gate.promise;
+    return {};
+  } });
+  f.select("colosseum");
+  f.select("off");
+  gate.resolve({ mount() { mounts++; } });
+  await flush();
+  assert.equal(mounts, 0);
+  assert.deepEqual(f.imports, ["engine"]);
+  assert.equal(f.stage.debugState().pending, false);
+  f.stage.dispose();
+});
+
+test("the scene selected before engine import resolves is the only scene loaded", async () => {
+  const gate = deferred();
+  const f = fixture({ importer: async (url, mount) => url === "engine" ? gate.promise.then(() => ({ mount })) : {} });
+  f.select("colosseum");
+  f.select("moraine");
+  gate.resolve(); await flush();
+  assert.deepEqual(f.imports, ["engine", "moraine"]);
+  assert.equal(f.mounts[0].options.scene, "moraine");
+  const handle = f.mounts[0].handle;
+  assert.equal(handle.options.length, 0, "initial mount already has current options");
+  f.options("auto", "balanced");
+  assert.equal(handle.options.length, 0, "unchanged options do not update the engine");
+  f.stage.dispose();
+});
+
+test("switching a live 3D scene to a missing scene URL disposes it and paints fallback", async () => {
+  const f = fixture({ urls: { engine: "engine", colosseum: "colosseum" } });
+  f.select("colosseum"); await flush();
+  const canvas = f.canvas, old = f.mounts[0];
+  f.select("moraine");
+  assert.equal(old.handle.disposed, 1);
+  assert.notEqual(f.canvas, canvas);
+  assert.equal(f.paints, 1);
+  assert.deepEqual(f.imports, ["engine", "colosseum"]);
+  assert.equal(f.lighting.at(-1), null);
+  f.stage.dispose();
+});
+
+test("a synchronous import error clears pending and leaves a painted fallback", async () => {
+  const f = fixture();
+  f.stage.dispose();
+  // Use a raw classic-script seam to exercise a synchronous throw, before the
+  // async fixture importer has created a promise.
+  const C = {
+    stageWindowImport() { throw Error("sync import"); },
+    vrmExprInternals: { loadVrmRuntime: async () => ({ THREE: {} }) }
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-stage-window.js", "utf8"), {
+    window: { WsCompanion: C, wsCompanionSceneModules: { engine: "engine", colosseum: "colosseum" } },
+    MutationObserver: class { observe() {} disconnect() {} }
+  });
+  const stage = C.stageWindow(f.rail, () => "colosseum", () => false, () => {});
+  stage.sync();
+  assert.equal(stage.debugState().pending, false);
+  assert.equal(f.paints, 1);
+  stage.dispose();
+});

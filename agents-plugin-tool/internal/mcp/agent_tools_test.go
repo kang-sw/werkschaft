@@ -38,6 +38,16 @@ func (f *fakePiAgents) record(caller wsagent.AgentCaller) {
 	f.mu.Unlock()
 }
 
+func (f *fakePiAgents) AgentSpawnBatch(wsagent.AgentCaller, wsagent.AgentBatchRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentBatchResult, error) {
+	return wsagent.AgentBatchResult{}, nil
+}
+
+func (f *fakePiAgents) AgentCollectionRelease(wsagent.AgentCaller, string) error { return nil }
+
+func (f *fakePiAgents) AgentSpawnPlaybook(wsagent.AgentCaller, wsagent.AgentPlaybookSpawnRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
+	return wsagent.AgentSpawnResult{}, errors.New("unexpected playbook spawn")
+}
+
 func (f *fakePiAgents) AgentSpawn(caller wsagent.AgentCaller, req wsagent.AgentSpawnRequest) (wsagent.AgentSpawnResult, error) {
 	f.record(caller)
 	f.mu.Lock()
@@ -74,7 +84,7 @@ func (f *fakePiAgents) AgentTiers(caller wsagent.AgentCaller) (wsagent.AgentTier
 	return f.agent.tiers, f.agent.err
 }
 
-var agentToolNames = []string{"agent.interrupt", "agent.list", "agent.spawn", "agent.tiers"}
+var agentToolNames = []string{"agent.collection_release", "agent.interrupt", "agent.list", "agent.spawn", "agent.spawn_batch", "agent.spawn_playbook", "agent.tiers"}
 
 func listedAgentTools(s *Server) []string {
 	var out []string

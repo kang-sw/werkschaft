@@ -33,6 +33,9 @@ type AgentHost interface {
 // AgentRunner is the daemon runner's agent.* side (*wsagent.Runner).
 type AgentRunner interface {
 	AgentSpawn(wsagent.AgentCaller, wsagent.AgentSpawnRequest) (wsagent.AgentSpawnResult, error)
+	AgentSpawnPlaybook(wsagent.AgentCaller, wsagent.AgentPlaybookSpawnRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error)
+	AgentSpawnBatch(wsagent.AgentCaller, wsagent.AgentBatchRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentBatchResult, error)
+	AgentCollectionRelease(wsagent.AgentCaller, string) error
 	AgentInterrupt(wsagent.AgentCaller, string) (wsagent.AgentInterruptResult, error)
 	AgentList(wsagent.AgentCaller) []wsagent.AgentChild
 	AgentTiers(wsagent.AgentCaller) (wsagent.AgentTiers, error)
@@ -43,7 +46,7 @@ type AgentRunner interface {
 
 func isAgentTool(name string) bool {
 	switch name {
-	case "agent.spawn", "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return true
 	}
 	return false
@@ -76,17 +79,33 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 	// Hosted backends may declare a harness without entering connection
 	// detection (and its config defaults). Use the same fallback as renders
 	// so agent.tiers and bare agent.spawn tiers agree.
-	caller := wsagent.LeadCaller(s.mailboxReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
+	replyID := s.mailboxReplyID(key)
+	caller := wsagent.LeadCaller(replyID, entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
 	runner := s.agents
 	switch tool {
-	case "agent.spawn":
-		req, err := agentSpawnRequest(args)
+	case spawnBatchTool:
+		return s.handleAgentBatch(ctx, id, key, caller, args)
+	case collectionReleaseTool:
+		collection, err := stringArg(tool, "id", args)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
-		req.Tier = s.maybeRouteDynamicTier(ctx, key, caller.Harness, caller.Config, req, func() (wsagent.AgentTiers, error) {
+		return agentReleaseResponse(id, collection, runner.AgentCollectionRelease(caller, collection))
+	case spawnPlaybookTool:
+		req, err := parseAgentPlaybookSpawn(args, false)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		res, err := runner.AgentSpawnPlaybook(caller, req, s.renderAgentPlaybook)
+		return agentPlaybookSpawnResponse(id, res, args, false, err)
+	case "agent.spawn":
+		req, err := agentSpawnRequest(args, false)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		req.Tier = s.maybeRouteDynamicTier(ctx, key, replyID, caller.Harness, caller.Config, req, func() (wsagent.AgentTiers, error) {
 			return runner.AgentTiers(caller)
 		})
 		res, err := runner.AgentSpawn(caller, req)
@@ -155,13 +174,25 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 		return toolTextResponse(id, "", fmt.Errorf("%s: unknown_session: session key not found", tool))
 	}
 	switch tool {
+	case spawnBatchTool:
+		return s.forwardAgentBatch(ctx, id, strings.TrimSpace(key), args)
+	case collectionReleaseTool:
+		collection, err := stringArg(tool, "id", args)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		var res map[string]string
+		err = agentRouteCapability(s.workerCall(ctx, collectionReleaseTool, map[string]string{"id": collection}, workerForwardTimeout, &res), "collection requires batch support")
+		return agentReleaseResponse(id, collection, err)
+	case spawnPlaybookTool:
+		return s.forwardAgentPlaybook(ctx, id, args)
 	case "agent.spawn":
-		req, err := agentSpawnRequest(args)
+		req, err := agentSpawnRequest(args, false)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
 		trimmedKey := strings.TrimSpace(key)
-		req.Tier = s.maybeRouteDynamicTier(ctx, trimmedKey, s.playbookHarness(), s.sessionConfigOptions(trimmedKey), req, func() (wsagent.AgentTiers, error) {
+		req.Tier = s.maybeRouteDynamicTier(ctx, trimmedKey, s.mailboxReplyID(trimmedKey), s.playbookHarness(), s.sessionConfigOptions(trimmedKey), req, func() (wsagent.AgentTiers, error) {
 			var tiers wsagent.AgentTiers
 			if err := s.workerCall(ctx, "agent.tiers", map[string]any{}, workerForwardTimeout, &tiers); err != nil {
 				return wsagent.AgentTiers{}, err
@@ -215,8 +246,13 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 
 // agentSpawnRequest reads agent.spawn's arguments. The runner checks
 // authority, tier, and the at-most-one pairs.
-func agentSpawnRequest(args map[string]any) (wsagent.AgentSpawnRequest, error) {
+func agentSpawnRequest(args map[string]any, item bool) (wsagent.AgentSpawnRequest, error) {
 	const tool = "agent.spawn"
+	if item {
+		if err := batchItemEnvelopeArg(args); err != nil {
+			return wsagent.AgentSpawnRequest{}, err
+		}
+	}
 	prompt, err := rawStringArg(tool, "prompt", args)
 	if err == nil && strings.TrimSpace(prompt) == "" {
 		err = fmt.Errorf("%s: prompt is required", tool)
@@ -438,7 +474,7 @@ func AgentCheckoutReleased(log io.Writer) func(from, id, checkout, reason string
 func agentToolDefinitions() []map[string]any {
 	key := stringProperty("Your ws session key.")
 	format := stringProperty(`"json" for structured output.`)
-	return []map[string]any{
+	return append([]map[string]any{
 		{
 			"name":        "agent.spawn",
 			"description": agentSpawnDescription(false),
@@ -459,6 +495,7 @@ func agentToolDefinitions() []map[string]any {
 				"required": []string{"session_key", "prompt", "tier", "authority"},
 			},
 		},
+		agentPlaybookToolDefinition(key, format),
 		{
 			"name":        "agent.interrupt",
 			"description": "Interrupt a direct child's running turn. The child stays; unconsumed messages return to you, and its next message starts a new turn. Refuses an address you did not spawn directly. Text by default; format=json for structured output.",
@@ -497,7 +534,7 @@ func agentToolDefinitions() []map[string]any {
 				"required": []string{"session_key"},
 			},
 		},
-	}
+	}, agentBatchToolDefinitions(key)...)
 }
 
 func agentSpawnDescription(worker bool) string {

@@ -14,7 +14,7 @@
 // the override, which a save commits. A save carries the revision of the
 // scope's own file, and the daemon refuses it once that file has changed
 // (another tab saved meanwhile). Drafts live in this page only; nothing is
-// stored in the browser but the caller harness (best effort).
+// stored in the browser but the simulation harnesses (best effort).
 //
 // Modules: -model (pure helpers), -graph (DOM), -drag, -inspector.
 (function () {
@@ -24,6 +24,7 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const CALLER_KEY = "ws.settings.tierCaller";
+  const LEAD_KEY = "ws.settings.tierLead";
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
 
   async function call(path, body) {
@@ -44,8 +45,8 @@
   const KNOWN = { config_error: 1, forbidden: 1, invalid_context: 1, invalid_request: 1, scope_unsupported: 1, target_not_found: 1, upgrade_required: 1 };
   const codeKey = (code) => "js.settings.error." + (KNOWN[code] ? code : "config_error");
   const failText = (result) => result.error || tr(codeKey(result.code));
-  function storedCaller() {
-    try { return localStorage.getItem(CALLER_KEY) || ""; } catch (error) { return ""; }
+  function storedCaller(key) {
+    try { return localStorage.getItem(key || CALLER_KEY) || ""; } catch (error) { return ""; }
   }
 
   function render(ctx) {
@@ -53,11 +54,12 @@
     const callerState = ctx.callerState || {};
     let triedSessionFallback = false;
     const sessionCaller = callerState.manual ? "" : ctx.sessionHarness || "";
-    const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null }; };
+    const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
+      leadHarness: storedCaller(LEAD_KEY),
       scope: ctx.scope === "project" ? "project" : "global", harness: callerState.manual || sessionCaller || storedCaller(), view: null, loading: true, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
-      seq: 0, cseq: 0, saving: false, switching: false, flash: "", notice: "", late: false
+      seq: 0, cseq: 0, saving: false, switching: false, flash: "", late: false
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -71,7 +73,49 @@
     head.append(titleLine, el("p", "kdesc", ctx.description), scopeBar, toolBar);
     const body = el("div", "body"), dock = el("div", "dock"), toastBox = el("div", "toast");
     toastBox.setAttribute("role", "status");
-    card.append(head, body, dock, toastBox);
+    const roleTip = el("div", "playbook-tip");
+    roleTip.setAttribute("role", "tooltip");
+    roleTip.hidden = true;
+    card.append(head, body, dock, toastBox, roleTip);
+    let tipAnchor = null, dismissedRole = "", dismissedX = 0, dismissedY = 0;
+    function dismissRoleTip(e) {
+      const role = e.target.closest(".node.kind-role");
+      if (role) {
+        dismissedRole = role.dataset.node;
+        dismissedX = e.clientX || 0;
+        dismissedY = e.clientY || 0;
+      }
+      hideRoleTip();
+    }
+    function moveRolePointer(e) {
+      if (!dismissedRole || (e.clientX === dismissedX && e.clientY === dismissedY)) return;
+      const role = e.target.closest && e.target.closest(".node.kind-role");
+      if (role && role.dataset.node === dismissedRole) return;
+      dismissedRole = "";
+      if (body.contains(e.target)) showRoleTip(e.target);
+    }
+    function hideRoleTip() { roleTip.hidden = true; tipAnchor = null; }
+    function showRoleTip(target) {
+      const anchor = target.closest(".node.kind-role");
+      // A graph rebuild emits boundary events through the empty body before
+      // entering the replacement node. Only physical movement clears dismissal.
+      const name = anchor ? anchor.dataset.node : "";
+      if (name && name === dismissedRole) { hideRoleTip(); return; }
+      const node = anchor && S.view && M.findNode(S.view, anchor.dataset.node);
+      const description = G.roleDescription(node);
+      if (S.drag || target.closest("[data-port]") || !description) { hideRoleTip(); return; }
+      if (tipAnchor === anchor) return;
+      const heading = el("div", "playbook-tip-head");
+      heading.append(el("b", "mono", node.name));
+      if (node.size) heading.append(el("span", "sz", M.sh(node.size)));
+      roleTip.replaceChildren(heading, el("p", "playbook-tip-description", description));
+      roleTip.hidden = false;
+      tipAnchor = anchor;
+      const rect = anchor.getBoundingClientRect(), height = roleTip.getBoundingClientRect().height;
+      roleTip.style.left = (rect.left + 8) + "px";
+      roleTip.style.top = rect.bottom + 8 + height <= window.innerHeight
+        ? (rect.bottom + 8) + "px" : (rect.top - height - 8) + "px";
+    }
     let observer = null, dockObserver = null, lifetime = null, disposed = false, toastTimer = 0;
 
     // ---- the draft
@@ -80,9 +124,10 @@
       const s = sc();
       if (s.cur === null || s.cur === undefined) {
         // The first edit of an inheriting project copies the global graph: a
-        // project value replaces the global one wholesale.
+        // project value replaces routes while inheriting global bundles.
         s.cur = M.clone(S.scope === "project" ? S.scopes.global.saved : null) || {};
         delete s.cur.bare;
+        if (S.scope === "project") delete s.cur.bundles;
       }
       return s.cur;
     }
@@ -105,9 +150,18 @@
       s.label = u.label;
       refresh();
     }
-    function discard() {
+    async function discard() {
       const s = sc();
-      if (S.saving || S.switching || !dirty(S.scope)) return;
+      if (S.saving || S.switching || (!s.notice && !dirty(S.scope))) return;
+      if (s.notice) {
+        S.saving = true;
+        renderDock();
+        try { await loadScope(S.scope, true); }
+        catch (error) { toast(error.message, "bad"); }
+        S.saving = false;
+        await refresh();
+        return;
+      }
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       s.cur = M.clone(s.saved);
       s.label = "";
@@ -134,7 +188,7 @@
     // ---- data flow
     const selection = (scope) => ({ scope: scope, target: "", context: { worktree: "", session: "" } });
     function query(scope) {
-      return "/api/config/tier-routing?scope=" + scope + "&harness=" + encodeURIComponent(S.harness || "");
+      return "/api/config/tier-routing?scope=" + scope + "&harness=" + encodeURIComponent(S.harness || "") + "&lead_harness=" + encodeURIComponent(S.leadHarness || "");
     }
     // loadScope reads a scope's stored graph and its description; fresh also
     // restarts the draft from the stored value.
@@ -150,6 +204,7 @@
         s.cur = M.clone(s.saved);
         s.undo = [];
         s.label = "";
+        s.notice = "";
       }
       if (!triedSessionFallback && sessionCaller && !result.json.harnesses.includes(sessionCaller) && S.harness === sessionCaller) {
         triedSessionFallback = true;
@@ -195,7 +250,7 @@
       let view = s.base;
       if (dirty(S.scope)) {
         const value = M.norm(s.cur);
-        const result = await call("/api/config/tier-routing/preview", Object.assign(selection(S.scope), { harness: S.harness, value: value === null ? null : value }));
+        const result = await call("/api/config/tier-routing/preview", Object.assign(selection(S.scope), { harness: S.harness, lead_harness: S.leadHarness, value: value === null ? null : value }));
         if (mine !== S.seq) return true;
         if (!result.ok) { toast(failText(result), "bad"); return false; }
         view = result.json;
@@ -203,46 +258,56 @@
       if (disposed) return false;
       S.loading = false;
       S.view = view;
-      if (S.selected && S.selected.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
+      if (S.selected?.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
+      if (S.selected?.type === "bundle") {
+        const bundle = S.selected.legacy ? M.findBundle(view, S.selected.name) : M.findGlobalBundle(view, S.selected.name);
+        if (!bundle || (S.selected.legacy && !bundle.legacy_project)) S.selected = null;
+      }
       if (S.drag) S.late = true; else renderAll();
       return true;
     }
-    async function save() {
+    async function save(rename) {
       const s = sc();
-      if (S.saving || !editable) return;
+      if (S.saving || S.switching || !editable) return;
       S.saving = true;
       renderDock();
       const scope = S.scope, value = M.norm(s.cur);
       const request = Object.assign(selection(scope), { key: ctx.entry.key, selectors: {}, revision: s.revision || "" });
       if (value !== null) request.value = value;
+      if (rename) request.bundle_rename = rename;
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
-      S.saving = false;
       if (!result.ok) {
         const why = failText(result);
         toast(why, "bad");
         if (result.code === "stale_revision") {
-          S.notice = why;
-          try { await loadScope(scope, false); s.revision = s.base.revision || ""; s.saved = s.base.stored || null; } catch (error) { /* the next refresh reports it */ }
-          toast(tr("js.settings.tier_routing.toast.stale", s.revision), "warn");
-          await refresh();
-        } else renderAll();
+          s.notice = why;
+          // The draft and its revision stay paired until Discard loads a fresh value.
+          let latest;
+          try { latest = await loadScope(scope, false); } catch (error) { /* keep the refusal and original revision */ }
+          if (latest) toast(tr("js.settings.tier_routing.toast.stale", latest.revision), "warn");
+        }
+        S.saving = false;
+        await refresh();
         return;
       }
-      S.notice = "";
       if (ctx.onSaved) ctx.onSaved(result.json, scope);
       // The other scope's description depends on this one (a project inherits
       // the global graph, the global view notes a project override): reread both.
       try { await Promise.all([loadScope(scope, true), loadScope(scope === "global" ? "project" : "global", false)]); } catch (error) { /* shown on the next load */ }
-      toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
+      S.saving = false;
+      if (rename) S.selected = { type: "bundle", name: rename.to };
+      const left = result.json.project_references_left || [];
+      if (left.length) toast(tr("js.settings.tier_routing.matrix.rename_left", left.map(function (ref) { return (ref.node || "bare") + ":" + ref.selector; }).join(", ")), "warn");
+      else toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
       await refresh();
     }
     // A scope whose preview fails is not entered: the page stays on the scope
     // it was showing, so an edit never meets a view of the other scope.
-    async function setScope(scope) {
-      if (S.scope === scope || S.switching) return;
+    async function setScope(scope, selected) {
+      if (S.scope === scope || S.switching || S.saving) return;
       const prior = { scope: S.scope, selected: S.selected, draft: S.bundleDraft };
       S.scope = scope;
-      S.selected = null;
+      S.selected = selected || null;
       S.bundleDraft = null;
       S.hover = null;
       S.switching = true;
@@ -255,11 +320,11 @@
         renderAll();
       }
     }
-    async function setCaller(harness) {
-      callerState.manual = harness;
+    async function setCaller(harness, lead) {
+      if (!lead) callerState.manual = harness;
       const mine = ++S.cseq;
-      S.harness = harness;
-      try { localStorage.setItem(CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }
+      if (lead) S.leadHarness = harness; else S.harness = harness;
+      try { localStorage.setItem(lead ? LEAD_KEY : CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }
       try { await Promise.all(["global", "project"].map(function (k) { return loadScope(k, false, function () { return mine !== S.cseq; }); })); } catch (error) { /* shown on refresh */ }
       if (mine === S.cseq) refresh();
     }
@@ -269,6 +334,8 @@
 
     // ---- selection, hover, drop
     function select(sel) {
+      hideRoleTip();
+      if (S.switching || S.saving) return;
       S.selected = sel;
       if (!sel || sel.type !== "newbundle") S.bundleDraft = null;
       if (sel) {
@@ -277,25 +344,28 @@
       } else {
         floating.close();
         body.querySelectorAll(".node.sel, .term.bundle.sel").forEach(function (n) { n.classList.remove("sel"); });
+        body.querySelectorAll(".bm-row.bm-selected").forEach(function (n) { n.classList.remove("bm-selected"); });
         // Preserve outside pointerdown targets, including the Save dock.
         applyFocus();
       }
     }
     function toggleNode(name) { select(S.selected && S.selected.type === "node" && S.selected.name === name ? null : { type: "node", name: name }); }
     function setHover(focus) {
+      if (S.drag || !focus) hideRoleTip();
       if (JSON.stringify(focus) === JSON.stringify(S.hover)) return;
       S.hover = focus;
       applyFocus();
     }
     function newBundle() {
-      S.bundleDraft = { name: "", harness: S.view.harness, provider: "", model: "", effort: "", inbound: [] };
+      if (!editable || S.scope !== "global" || S.saving || S.switching) return;
+      S.bundleDraft = { name: "", slots: {} };
       select({ type: "newbundle" });
     }
     function applyDrop(src, res) {
       if (S.saving || S.switching) return;
       const name = src.type === "node" ? src.name : tr("js.settings.tier_routing.bare.title") + " " + src.size;
       const pointer = res.ptr || tr("js.settings.tier_routing.chip.caller");
-      if (src.type === "node") edit(tr("js.settings.tier_routing.edit.pointer", src.name, pointer), function (r) { M.setPtr(r, src.name, "*", res.ptr); }, src.name);
+      if (src.type === "node") edit(tr("js.settings.tier_routing.edit.pointer", src.name, pointer), function (r) { M.setPtr(r, src.name, src.selector || "*", res.ptr); }, src.name);
       else setBare(src.size, res.ptr);
       toast(tr("js.settings.tier_routing.drop.done", name, pointer), "ok", true);
     }
@@ -303,7 +373,16 @@
     const host = {
       groupControls: groupControls,
       S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
-      newBundle: newBundle, toggleNode: toggleNode, applyDrop: applyDrop,
+      newBundle: newBundle,
+      editGlobal: function (name) {
+        if (editable) setScope("global", name ? { type: "bundle", name: name } : null);
+        else if (ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")) ctx.openScope("global");
+      },
+      canEditGlobal: editable || Boolean(ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")),
+      renameBundle: function (from, to) {
+        if (editable && S.scope === "global" && !S.switching && sc().cur && Object.hasOwn(sc().cur.bundles || {}, from)) save({ from: from, to: to });
+      },
+      toggleNode: toggleNode, applyDrop: applyDrop,
       afterDrag: function () { if (S.late) { S.late = false; renderAll(); } }
     };
 
@@ -377,6 +456,10 @@
       }
     }
     function renderToolBar() {
+      const state = JSON.stringify([S.scope, S.view && S.view.harnesses, S.view && S.view.harness, S.view && S.view.lead_harness, S.leadHarness]);
+      if (renderToolBar.state === state) return;
+      renderToolBar.state = state;
+      const focused = toolBar.contains(document.activeElement) ? document.activeElement : null;
       toolBar.replaceChildren();
       groupControls.replaceChildren();
       if (!editable) {
@@ -423,14 +506,36 @@
         callerBox.title = tr("js.settings.tier_routing.caller_hint", view.harness);
         callerBox.querySelectorAll("button").forEach(function (b) { b.dataset.tierCaller = b.dataset.value; });
         toolBar.append(callerBox);
+        const leadBox = el("div", "caller lead");
+        const leadLabel = tr("js.settings.tier_routing.dynamic.lead");
+        leadBox.append(el("span", "blbl", leadLabel), seg(
+          [{ value: "", label: tr("js.settings.tier_routing.dynamic.same") }].concat(view.harnesses.map(function (h) { return { value: h, label: h }; })),
+          S.leadHarness, function (h) { setCaller(h, true); }, leadLabel));
+        leadBox.title = tr("js.settings.tier_routing.dynamic.preview_hint", view.lead_harness || view.harness);
+        leadBox.querySelectorAll("button").forEach(function (b) { b.dataset.tierLead = b.dataset.value; });
+        toolBar.append(leadBox);
       }
       const legend = el("div", "legend");
-      [["default", "js.settings.tier_routing.legend.default"], ["user", "js.settings.tier_routing.legend.user"], ["exc", "js.settings.tier_routing.legend.exception"], ["bundle", "js.settings.tier_routing.legend.bundle"], ["fall", "js.settings.tier_routing.legend.caller"]].forEach(function (p) {
+      [["default", "js.settings.tier_routing.legend.default"], ["user", "js.settings.tier_routing.legend.user"], ["exc", "js.settings.tier_routing.legend.exception"], ["bundle", "js.settings.tier_routing.legend.bundle"], ["fall", "js.settings.tier_routing.legend.caller"], ["explicit-caller", "js.settings.tier_routing.dynamic.caller"], ["explicit-lead", "js.settings.tier_routing.dynamic.lead"]].forEach(function (p) {
         const item = el("span", "lg " + p[0]);
         item.append(el("i"), el("span", "", tr(p[1])));
         legend.append(item);
       });
+      if (ctx.openTransfer) {
+        const transfer = btn("btn ghost tr-transfer", tr("js.settings.transfer.shortcut"), function () {
+          ctx.openTransfer("export", ["tier_routing", "fixed_tiers"], transfer);
+        });
+        transfer.dataset.tierTransfer = "1";
+        toolBar.append(transfer);
+      }
       toolBar.append(legend);
+      // Async init may replace the focused control after Transfer dismisses.
+      if (focused && !focused.isConnected) {
+        const replacement = Array.from(toolBar.querySelectorAll("button")).find(function (node) {
+          return node.textContent === focused.textContent && JSON.stringify(node.dataset) === JSON.stringify(focused.dataset);
+        });
+        if (replacement) replacement.focus();
+      }
     }
     function note(text, cls, role) {
       const n = el("p", "note " + cls, text);
@@ -438,6 +543,7 @@
       return n;
     }
     function renderBody() {
+      hideRoleTip();
       if (disposed) return;
       const oldScroll = body.querySelector(".gscroll");
       const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
@@ -455,12 +561,14 @@
         return;
       }
       const view = S.view, wrap = el("div", "stage-wrap"), main = el("div", "main");
-      if (S.notice) main.append(note(S.notice, "bad", "alert"));
+      if (sc().notice) main.append(note(sc().notice, "bad", "alert"));
       if (S.scope === "project" && view.inherits && M.norm(sc().cur) === null) main.append(note(tr("js.settings.tier_routing.inherit_note"), "info", "status"));
       if (view.collisions && view.collisions.length) main.append(note(tr("js.settings.tier_routing.collisions") + " " + view.collisions.join("; "), "", "status"));
       if (S.scope === "project" && view.bare) main.append(G.bareCard(host));
       const scroller = G.graph(host);
-      main.append(scroller);
+      main.append(scroller, G.bundleMatrix(host, false));
+      if (S.scope === "project" && view.bundles.some(function (b) { return b.legacy_project; })) main.append(G.bundleMatrix(host, true));
+      if (S.scope === "project" && view.global_error) main.append(note(view.global_error, "bad", "alert"));
       wrap.append(main);
       if (!editable) wrap.querySelectorAll(".bare select, .bare .x").forEach(function (c) { c.disabled = true; });
       body.append(wrap);
@@ -479,7 +587,7 @@
       if (n) { n.classList.remove("flash"); void n.offsetWidth; n.classList.add("flash"); }
       S.flash = "";
     }
-    function focusOf() { return S.hover || (S.selected && S.selected.type === "node" ? { type: "node", name: S.selected.name } : null); }
+    function focusOf() { return S.hover || (S.selected && S.selected.type !== "newbundle" ? S.selected : null); }
     function applyFocus() {
       const wrap = body.querySelector(".stage-wrap");
       if (wrap && S.view) G.applyFocus(wrap, S.view, focusOf());
@@ -512,8 +620,8 @@
         const undoBtn = btn("btn ghost tr-undo", tr("js.settings.tier_routing.dock.undo") + (s.undo.length ? " (" + s.undo.length + ")" : ""), undo, tr("js.settings.tier_routing.dock.undo_hint"));
         undoBtn.disabled = !s.undo.length;
         const discardBtn = btn("btn ghost tr-discard", tr("js.settings.tier_routing.dock.discard"), discard, tr("js.settings.tier_routing.dock.discard_hint"));
-        discardBtn.disabled = !changed;
-        const saveBtn = btn("btn pri tr-save", S.saving ? tr("js.settings.tier_routing.dock.saving") : tr("js.settings.tier_routing.save"), save);
+        discardBtn.disabled = S.saving || (!changed && !s.notice);
+        const saveBtn = btn("btn pri tr-save", S.saving ? tr("js.settings.tier_routing.dock.saving") : tr("js.settings.tier_routing.save"), function () { save(); });
         saveBtn.disabled = !changed || S.saving || !!(S.view && S.view.error);
         if (S.view && S.view.error && changed) saveBtn.title = tr("js.settings.tier_routing.dock.invalid_hint");
         bar.append(undoBtn, discardBtn, saveBtn);
@@ -531,6 +639,21 @@
       toastTimer = setTimeout(function () { toastBox.className = "toast"; }, kind === "bad" ? 5200 : 3200);
     }
 
+    // Keep each dirty graph paired with the revision it was edited from.
+    card.wsRefreshAfterTransfer = async function (preserveInputs) {
+      let conflict = false;
+      await Promise.all(["global", "project"].map(async function (scope) {
+        const preserve = preserveInputs || dirty(scope);
+        await loadScope(scope, !preserve);
+        if (preserve) {
+          conflict = true;
+          S.scopes[scope].notice = tr("js.settings.transfer.draft_conflict");
+        }
+      }));
+      if (!preserveInputs) await refresh();
+      return conflict;
+    };
+
     // ---- input
     function focusTarget(target) {
       const n = target.closest("[data-node]"), r = target.closest("[data-bare]");
@@ -541,8 +664,15 @@
     }
     body.addEventListener("mouseover", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
+      showRoleTip(e.target);
     });
     body.addEventListener("mouseleave", function () { setHover(null); });
+    body.addEventListener("pointerover", function (e) { showRoleTip(e.target); });
+    card.addEventListener("pointerdown", dismissRoleTip, true);
+    card.addEventListener("click", dismissRoleTip, true);
+    window.addEventListener("scroll", hideRoleTip, true);
+    window.addEventListener("resize", hideRoleTip);
+    window.addEventListener("pointermove", moveRolePointer);
     body.addEventListener("focusin", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
     });
@@ -553,15 +683,18 @@
       const n = !editable && e.target.closest("[data-node]");
       if (n && !S.drag) toggleNode(n.dataset.node);
       const b = e.target.closest("[data-bundle]");
-      if (b && !S.drag) select({ type: "bundle", name: b.dataset.bundle });
+      if (b && !S.drag) select({ type: "bundle", name: b.dataset.bundle, legacy: b.dataset.legacyProject === "1" });
     });
     body.addEventListener("keydown", function (e) {
       const n = e.target.closest && e.target.closest("[data-node]");
+      const b = e.target.closest && e.target.closest("[data-bundle]");
+      if (b && e.target === b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); b.click(); }
       if (n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleNode(n.dataset.node); }
     });
     function onKey(e) {
       if (!card.isConnected) { dispose(); return; }
-      if (e.key === "Escape" && !e.isComposing && !S.drag && S.selected) {
+      if (document.querySelector("dialog.settings-transfer[open]")) return;
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !S.drag && S.selected) {
         e.preventDefault();
         e.stopPropagation();
         const cb = window.WsSettingsCombobox;
@@ -573,6 +706,10 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      hideRoleTip();
+      window.removeEventListener("scroll", hideRoleTip, true);
+      window.removeEventListener("resize", hideRoleTip);
+      window.removeEventListener("pointermove", moveRolePointer);
       floating.close();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();

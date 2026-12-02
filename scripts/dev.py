@@ -45,8 +45,8 @@ REPO = Path(__file__).resolve().parent.parent
 TOOL_DIR = REPO / "agents-plugin-tool"
 FRONTEND_DIR = TOOL_DIR / "frontend"
 GENERATED_DIR = TOOL_DIR / "internal" / "wsdashboard" / "assets" / "generated"
-LAUNCHER = REPO / "agents-plugin" / "bin" / "ws-mcp-launcher.py"
-RUNTIME_CONTRACT = REPO / "agents-plugin" / "runtime.json"
+LAUNCHER = REPO / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
+RUNTIME_CONTRACT = REPO / "agents-plugin-wsflow" / "runtime.json"
 
 # The machine-wide lock front end, and the named remote worker builds go to.
 SYS_LOCK = "D:/sys_lock.sh"
@@ -57,7 +57,7 @@ REMOTE_BUILD_MINUTES = 15
 REMOTE_DIST = "agents-plugin-tool/dist-x"
 
 # Package dirs of this checkout whose launcher runtime gets seeded.
-SEED_PACKAGES = ("agents-plugin", "agents-plugin-wsflow")
+SEED_PACKAGES = ("agents-plugin-wsflow",)
 
 # Package directory used for the daemon's launcher environment.
 DAEMON_PACKAGE = REPO / "agents-plugin-wsflow"
@@ -147,14 +147,16 @@ def build_remote(launcher, scratch: Path) -> Path:
 
     The remote is Linux, so GOOS/GOARCH are this host's. The flags match the
     launcher's own source build (no ldflags): the daemon then reports the
-    same version string a launcher-built daemon does, "0.49.0-dev".
+    same source version as a launcher-built daemon. This command builds only
+    the daemon; Electron app packages use desktop's build:package script.
     """
     name = binary_name(launcher)
     goos, goarch = launcher.host_os(), launcher.host_arch()
     remote_cmd = (
         "export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; "
         "cd agents-plugin-tool && node frontend/build.mjs --install && "
-        "for module in companion-stage-window companion-clip-v2; do "
+        "for module in companion-stage-window companion-clip-v2 "
+        "companion-scene-engine companion-scene-colosseum companion-scene-moraine; do "
         'bundle="internal/wsdashboard/assets/generated/$module.mjs"; '
         '[ -s "$bundle" ] || { echo "error: missing or empty frontend bundle: $bundle" >&2; exit 1; }; '
         "done && python3 scripts/generate-package-assets.py && mkdir -p dist-x && "

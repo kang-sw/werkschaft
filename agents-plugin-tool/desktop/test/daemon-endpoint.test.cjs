@@ -1,0 +1,225 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const ep = require('../electron/daemon-endpoint.cjs');
+const { tmp, autoClock } = require('./runtime-harness.cjs');
+
+// A real dashboard stand-in on 127.0.0.1 with a recorded endpoint.
+async function dashboard(t, overrides = {}) {
+  const root = tmp(t, 'werkschaft-endpoint-');
+  fs.mkdirSync(path.join(root, 'dashboard'));
+  const state = { service: 'ws-dashboard', pid: 4242, version: '0.50.1', started_at: '2026-11-29T00:00:00Z',
+    token: crypto.randomBytes(32).toString('hex'), seen: [], ...overrides };
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      state.seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      const send = (status, value, raw) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(raw ?? JSON.stringify(value)); };
+      const authed = req.headers.authorization === `Bearer ${state.token}`;
+      if (state.route && state.route(req, send, body)) return;
+      if (req.url === '/health') return send(200, { service: state.service, pid: state.pid, port: state.healthPort ?? state.port, version: state.version, started_at: state.started_at });
+      if (req.url === '/auth/cookie') return authed ? send(200, { name: 'ws_session', value: 'abc123', maxAge: 600 }) : send(401, {});
+      if (req.url === '/auth/link') return authed ? send(200, { url: `http://127.0.0.1:${state.port}${JSON.parse(body).path}?login=tok` }) : send(401, {});
+      send(404, {});
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  state.port = server.address().port;
+  const record = (extra = {}) => fs.writeFileSync(path.join(root, 'dashboard', 'endpoint.json'),
+    JSON.stringify({ port: state.port, pid: state.pid, token: state.token, ...extra }));
+  record();
+  return { root, state, record, io: { fetch: globalThis.fetch, timers: { setTimeout, clearTimeout }, now: Date.now } };
+}
+
+test('discoverAt: a healthy, recorded dashboard', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  assert.equal(daemon.url, `http://127.0.0.1:${state.port}/`);
+  assert.equal(daemon.origin, `http://127.0.0.1:${state.port}`);
+  assert.equal(daemon.version, '0.50.1');
+  assert.equal(daemon.startedAt, '2026-11-29T00:00:00Z');
+  assert.equal(await daemon.isHealthy(), true);
+  assert.equal(await daemon.isCurrent(), true);
+  assert.ok(daemon.equals(await ep.discoverAt(root, io)));
+  assert.equal(JSON.stringify(daemon).includes(state.token), true, 'the record carries the bearer; callers must never log it');
+});
+
+test('health from another service is refused', async (t) => {
+  const { root, state, io } = await dashboard(t, { service: 'something-else' });
+  await assert.rejects(ep.discoverAt(root, io), /not from the recorded dashboard daemon/);
+  state.service = 'ws-dashboard';
+  state.pid = 999; // health pid differs from the record
+  await assert.rejects(ep.checkHealth(io.fetch, ep.readEndpoint(root)), /not from the recorded dashboard daemon/);
+});
+
+test('a port mismatch in health is refused; an absent health port is allowed', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  state.healthPort = 1;
+  await assert.rejects(ep.discoverAt(root, io), /not from the recorded/);
+  state.healthPort = null;
+  assert.equal((await ep.discoverAt(root, io)).version, '0.50.1');
+});
+
+test('a version change makes the pinned daemon unhealthy', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  state.version = '0.51.0';
+  assert.equal(await daemon.isHealthy(), false);
+  state.version = '0.50.1';
+  state.started_at = '2026-11-29T00:00:01Z';
+  assert.equal(await daemon.isHealthy(), false);
+});
+
+test('isCurrent is false once the endpoint record changes', async (t) => {
+  const { root, record, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  record({ token: 'f'.repeat(64) });
+  assert.equal(await daemon.isHealthy(), true);
+  assert.equal(await daemon.isCurrent(), false);
+});
+
+test('readEndpoint validates and bounds the record', async (t) => {
+  const root = tmp(t, 'werkschaft-endpoint-');
+  fs.mkdirSync(path.join(root, 'dashboard'));
+  const file = path.join(root, 'dashboard', 'endpoint.json');
+  assert.throws(() => ep.readEndpoint(root), /No readable dashboard endpoint/);
+  fs.writeFileSync(file, '{"port":0,"pid":1}');
+  assert.throws(() => ep.readEndpoint(root), /port or PID/);
+  fs.writeFileSync(file, '{"port":"80","pid":1}');
+  assert.throws(() => ep.readEndpoint(root), /Invalid dashboard endpoint/);
+  fs.writeFileSync(file, `{"port":80,"pid":1,"pad":"${'x'.repeat(70 * 1024)}"}`);
+  assert.throws(() => ep.readEndpoint(root), /too large/);
+  fs.writeFileSync(file, '{"port":80,"pid":1}');
+  assert.deepEqual(ep.readEndpoint(root), { port: 80, pid: 1, token: null });
+});
+
+test('browser cookie and login link use the verified bearer', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  assert.deepEqual(await daemon.browserCookie(), { name: 'ws_session', value: 'abc123', maxAge: 600 });
+  const link = await daemon.browserLoginLink('/s/host0/');
+  assert.equal(new URL(link).searchParams.get('login'), 'tok');
+  const cookieCall = state.seen.find(item => item.url === '/auth/cookie');
+  assert.equal(cookieCall.method, 'POST');
+  assert.equal(cookieCall.headers.authorization, `Bearer ${state.token}`);
+});
+
+test('an invalid cookie or link answer is refused; a 404 means unsupported', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  state.route = (req, send) => {
+    if (req.url === '/auth/cookie') { send(200, { name: 'bad name', value: 'x', maxAge: 1 }); return true; }
+    if (req.url === '/auth/link') { send(200, { url: 'http://evil.example/?login=1' }); return true; }
+    return false;
+  };
+  await assert.rejects(daemon.browserCookie(), /Invalid dashboard browser cookie/);
+  await assert.rejects(daemon.browserLoginLink('/'), /Invalid dashboard browser login link/);
+  state.route = (req, send) => { if (req.url.startsWith('/auth/')) { send(404, {}); return true; } return false; };
+  assert.equal(await daemon.browserCookie(), null);
+  assert.equal(await daemon.browserLoginLink('/'), null);
+});
+
+test('responses larger than the bound are refused', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  state.route = (req, send) => { if (req.url === '/auth/cookie') { send(200, null, `{"pad":"${'x'.repeat(80 * 1024)}"}`); return true; } return false; };
+  await assert.rejects(daemon.browserCookie(), /browser login request failed/);
+});
+
+test('predecessor identity has sorted keys and hashes the bearer', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  const identity = daemon.predecessor();
+  assert.deepEqual(Object.keys(identity), ['pid', 'port', 'started_at', 'token_sha256', 'version']);
+  assert.equal(identity.token_sha256, crypto.createHash('sha256').update(state.token).digest('hex'));
+  assert.equal(JSON.stringify(identity).includes(state.token), false);
+});
+
+test('full stop classification follows endpoint.rs', () => {
+  const body = value => Buffer.from(JSON.stringify(value));
+  assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: true, remaining: [] })), { kind: 'stopped' });
+  assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: true, remaining: ['x'] })), { kind: 'unknown' });
+  assert.deepEqual(ep.classifyFullStop(409, body({ remaining: ['a', 'b'] })), { kind: 'incomplete', remaining: 2 });
+  assert.deepEqual(ep.classifyFullStop(404, body({})), { kind: 'unsupported' });
+  assert.deepEqual(ep.classifyFullStop(401, body({ error: 'login_required' })), { kind: 'unsupported' });
+  assert.deepEqual(ep.classifyFullStop(401, body({})), { kind: 'unauthorized' });
+  assert.deepEqual(ep.classifyFullStop(503, body({ error: 'shutting_down' })), { kind: 'already-stopping' });
+  assert.deepEqual(ep.classifyFullStop(500, Buffer.from('x')), { kind: 'unknown' });
+});
+
+test('waitStopped polls with injected timers until the record is gone', async (t) => {
+  const { root, state, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  const clock = autoClock();
+  const fake = new ep.Daemon({ url: daemon.url, version: daemon.version, root, endpoint: daemon.endpoint, startedAt: daemon.startedAt },
+    { fetch: globalThis.fetch, timers: clock.timers, now: clock.now });
+  const start = clock.now();
+  assert.equal(await fake.waitStopped(1000), false);
+  assert.ok(clock.now() - start >= 1000);
+  state.version = 'gone';
+  fs.rmSync(path.join(root, 'dashboard', 'endpoint.json'));
+  assert.equal(await fake.waitStopped(1000), true);
+  assert.equal(await fake.successor(), null);
+});
+
+test('activeCacheRoot honours WS_CACHE_HOME, else ~/.cache/ws@kang-sw-devenv', () => {
+  assert.equal(ep.activeCacheRoot({ env: { WS_CACHE_HOME: '/nonexistent/c' }, platform: 'darwin' }), '/nonexistent/c');
+  assert.equal(ep.activeCacheRoot({ env: { HOME: '/nonexistent/h' }, platform: 'darwin' }), path.posix.join('/nonexistent/h', '.cache', 'ws@kang-sw-devenv'));
+  assert.equal(ep.activeCacheRoot({ env: { WS_CACHE_HOME: 'rel' }, platform: 'darwin', cwd: '/nonexistent/w' }), path.posix.join('/nonexistent/w', 'rel'));
+  assert.throws(() => ep.activeCacheRoot({ env: {}, platform: 'darwin' }), /Home directory/);
+});
+
+test('Windows cache roots retain Windows semantics on every test host', () => {
+  const env = { USERPROFILE: 'C:\\Users\\a', HOME: '/wrong' };
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env }), 'C:\\Users\\a\\.cache\\ws@kang-sw-devenv');
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env: { ...env, WS_CACHE_HOME: 'E:\\Cache' }, cwd: 'C:\\App' }), 'E:\\Cache');
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env: { ...env, WS_CACHE_HOME: 'relative' }, cwd: 'C:\\App' }), 'C:\\App\\relative');
+  assert.equal(ep.activeCacheRoot({ platform: 'win32', env: { WS_CACHE_HOME: '\\\\server\\share\\ws' }, cwd: 'C:\\App' }), '\\\\server\\share\\ws');
+});
+
+test('health retains replacement metadata and shutdown authenticates daemon-only route', async t => {
+  const { root, state, io } = await dashboard(t, {
+    route(req, send) {
+      if (req.url === '/health') {
+        send(200, { service: this.service, pid: this.pid, port: this.port, version: this.version,
+          started_at: this.started_at, build_time: 1700000000123, content_hash: 'a'.repeat(64) });
+        return true;
+      }
+      if (req.url === '/shutdown') { send(202, {}); return true; }
+    },
+  });
+  const daemon = await ep.discoverAt(root, io);
+  assert.equal(daemon.buildTime, 1700000000123);
+  assert.equal(daemon.contentHash, 'a'.repeat(64));
+  await daemon.shutdown();
+  const shutdown = state.seen.find(r => r.url === '/shutdown');
+  assert.equal(shutdown.method, 'POST');
+  assert.equal(shutdown.headers.authorization, `Bearer ${state.token}`);
+  assert.equal(state.seen.some(r => r.url === '/shutdown/all'), false);
+});
+
+
+test('hung health is aborted by the two-second pre-drain budget', async t => {
+  const { root, io } = await dashboard(t);
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    assert.equal(ms, 2000);
+    return controller.signal;
+  });
+  let entered;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const pending = ep.discoverAt(root, { ...io, fetch: async (_url, { signal }) => {
+    entered();
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  } });
+  const rejected = assert.rejects(pending, /health check failed/);
+  await ready;
+  controller.abort(new Error('health timed out'));
+  await rejected;
+});

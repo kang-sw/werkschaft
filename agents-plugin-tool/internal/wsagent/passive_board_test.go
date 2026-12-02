@@ -209,7 +209,15 @@ func TestBoardNoticeSurvivesFailedSendAndRidesAcceptedSendOnce(t *testing.T) {
 	h.send(id, "retry")
 	eventually(t, "failed send settled", func() bool {
 		c := h.runner.resident(id)
-		return c != nil && strings.Contains(c.lastError(), "send turn:") && h.state(id).Status == StatusIdle
+		if c == nil {
+			return false
+		}
+		// Idle is published before teardown and the automatic retry. Wait
+		// for the final failed settlement before enabling writes again.
+		c.mu.Lock()
+		settled := c.settled.Status == TurnFailed
+		c.mu.Unlock()
+		return settled && strings.Contains(c.lastError(), "send turn:") && h.state(id).Status == StatusIdle
 	})
 	c := h.runner.resident(id)
 	block, _ := c.passive.render(c.openGen())

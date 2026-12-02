@@ -206,10 +206,23 @@ func claudeLeadArgs(spec StartSpec) ([]string, error) {
 	if removed := claudeRemovedTools(spec); len(removed) > 0 {
 		args = append(args, "--disallowedTools", strings.Join(removed, ","))
 	}
+	if spec.Lead.RigStudio {
+		plugins, err = rigStudioClaudePluginArgs(plugins)
+		if err != nil {
+			return nil, err
+		}
+	}
 	args = append(append(args, plugins...), servers...)
 	// The allowlist goes last: the option takes every following argument.
 	// The rule names the whole server, as a worker's rules name its own
 	// servers (claudeAllowedRules).
+	if spec.Lead.RigStudio {
+		// ask rules precede allow rules; exclude user/project settings and native
+		// process/delegation tools so an inherited grant cannot bypass path checks.
+		args = append(args, "--restricted", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+			"--tools", "Read,Grep,Glob,Edit,Write,MultiEdit")
+		return append(args, "--allowedTools", "mcp__"+claudeNamePart(ReservedMCPServer)+"__convention_read"), nil
+	}
 	return append(args, "--allowedTools", "mcp__"+claudeNamePart(ReservedMCPServer)), nil
 }
 

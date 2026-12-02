@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsledger"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wstracker"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 )
@@ -67,13 +69,10 @@ func TestTrackerWatchBumpsTheDaemonRevision(t *testing.T) {
 	if _, err := other.Dispatch(context.Background(), "team", []wsledger.NewEvent{{Type: wstracker.TypeItemCreate, Payload: payload}}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for rev() == before {
-		if time.Now().After(deadline) {
-			t.Fatalf("the tracker revision did not move within %v of another process's write", 4*time.Second)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	wstestutil.Wait(t, "tracker revision after external write", func() (bool, string) {
+		got := rev()
+		return got != before, fmt.Sprintf("revision=%d, before=%d", got, before)
+	})
 }
 
 // TestStartTrackerWatchWithoutAHost: a host that could not be created runs

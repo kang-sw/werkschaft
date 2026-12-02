@@ -303,7 +303,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			m.turnErr, m.turnReason, m.leverEnd = claudeResultError(l), reason, lever
 			return append(out, Event{turnEnding: true})
 		}
-		m.ended, m.turnErr, m.turnReason, m.leverEnd = m.states, "", "", false
+		m.ended, m.turnErr, m.turnReason, m.leverEnd = true, "", "", false
 		return append(out, Event{TurnEnd: true, TurnError: claudeResultError(l), TurnReason: reason, CompactRequested: lever})
 	}
 	return nil

@@ -1,4 +1,5 @@
 ---
+description: Investigate a focused question and report findings with source references.
 kind: render
 delegates: false
 tier: small

@@ -59,6 +59,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return
+	} else if sub == "board/mermaid-error" {
+		d.handleMermaidError(w, r, replyID)
+		return
 	} else if sub == "composer-exec" || strings.HasPrefix(sub, "composer-exec/") {
 		d.handleComposerExec(w, r, replyID, strings.TrimPrefix(sub, "composer-exec"))
 		return
@@ -179,12 +182,44 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveGuideAsset(w, data)
 		return
 	}
+	if rest == companionRigStudioAuthorModule || strings.HasPrefix(rest, "companion-rig-studio-author-") {
+		serveCompanionRigStudioAuthorModule(w, r, rest)
+		return
+	}
 	if rest == companionClipV2Module || strings.HasPrefix(rest, "companion-clip-v2-") {
 		serveCompanionClipV2Module(w, r, rest)
 		return
 	}
+	if strings.HasPrefix(rest, "companion-scene-") {
+		serveCompanionSceneModule(w, r, rest)
+		return
+	}
 	if strings.HasPrefix(rest, "companion-stage-window-") {
 		if name, data := companionStageWindowAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "textfile-") {
+		if name, data := textFileAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "settings-transfer-") {
+		if name, data := settingsTransferAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "wref-hover-") {
+		if name, data := wrefHoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "ephemeral-audit-") {
+		if name, data := ephemeralAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}
@@ -225,6 +260,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleClosedTopics(w, r, replyID)
 	case sub == "topic":
 		d.handleTopicHistory(w, r, replyID)
+	case sub == "board/ref":
+		d.handleBoardRef(w, r, replyID)
 	case sub == "board/topics":
 		d.handleBoardTopics(w, r, replyID)
 	case sub == "board.zip":
@@ -341,7 +378,8 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		Lang: lang, LangPref: pref, Theme: requestTheme(r), SysOpen: localViewer(r), Src: src,
 		Title: "Werkschaft (alpha)", Version: d.endpoint.Version, LAN: d.lanAccessFor(r),
 		Companion: d.companion.current().config, Holders: d.holdersOffered(),
-		MemoCount: d.GlobalMemoCount(),
+		EphemeralCalls: d.ephemeralCallsOffered() && localViewer(r),
+		MemoCount:      d.GlobalMemoCount(),
 	}
 	if view != nil {
 		page.RID = view.ReplyID

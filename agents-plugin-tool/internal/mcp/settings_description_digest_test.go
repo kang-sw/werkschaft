@@ -18,12 +18,11 @@ const envRegenSettingsDescriptionDigests = "WS_REGEN_SETTINGS_DESCRIPTION_DIGEST
 const settingsDescriptionDigestFixture = "testdata/settings-description-digests.json"
 
 // settingsDescriptionManifests are the source manifests whose key descriptions
-// the dashboard's locale tables summarize. The wsflow copies are mirrors the
-// mirroring rules keep in step, so they are not listed.
+// the dashboard's locale tables summarize from the retained package.
 var settingsDescriptionManifests = []string{
-	"agents-plugin/config-manifest.json",
-	"agents-plugin/agy-config-manifest.json",
-	"agents-plugin/dashboard-config-manifest.json",
+	"agents-plugin-wsflow/config-manifest.json",
+	"agents-plugin-wsflow/agy-config-manifest.json",
+	"agents-plugin-wsflow/dashboard-config-manifest.json",
 }
 
 // settingsDescriptionDigests maps "<manifest>#<key>" to a digest of the key's

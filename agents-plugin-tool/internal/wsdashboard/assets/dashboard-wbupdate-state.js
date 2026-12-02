@@ -1,9 +1,23 @@
   // --- chat-stream question link capsules -----------------------------------
   // Hydrates .wbupdate-items chips inside .wbupdate-topic cards from the live
-  // #r-board DOM as the single source of truth, keeping them synced across
+  // daemon item-state map, keeping local draft controls synced across
   // picks, notes, holds (via pill.js), in-flight sends, and settlements.
+  var wbUpdateItemStates = null, wbUpdateEpoch = 0;
   var WB_QCAP_CLASSES = { policy: "js.wbupdate.cls.policy", technical: "js.wbupdate.cls.technical", announced: "js.wbupdate.cls.announced", check: "js.wbupdate.cls.check" };
   var wbUpdateObserver = null, wbUpdateObservedBoard = null, wbUpdatePendingAll = false, wbUpdatePendingIds = null, wbUpdatePendingHints = null, wbUpdateQueued = false;
+
+  function wbUpdateApplyItemStates(delta) {
+    if (!delta) return;
+    if (delta.reset || !wbUpdateItemStates) wbUpdateItemStates = Object.create(null);
+    var ids = Object.keys(delta.items || {}).concat(delta.removed || []);
+    (delta.removed || []).forEach(function (id) { delete wbUpdateItemStates[wbUpdateNormID(id)]; });
+    Object.keys(delta.items || {}).forEach(function (id) {
+      var key = wbUpdateNormID(id);
+      if (key) wbUpdateItemStates[key] = delta.items[id];
+    });
+    if (delta.reset) syncWbUpdateItems();
+    else if (ids.length) syncWbUpdateItems(ids);
+  }
 
   function wbUpdateNormID(raw) {
     var s = String(raw || "").trim();
@@ -124,6 +138,7 @@
         return { open: new Map(), ask: new Map(), settledHist: new Map(), settledCk: new Map() };
       };
       var putFirst = function (map, key, el, topic, order) {
+        key = wbUpdateNormID(key);
         if (!key) return;
         if (!map.has(key)) map.set(key, { el: el, topic: topic, order: order });
       };
@@ -242,7 +257,7 @@
         if (!bucket) return null;
         var best = null;
         for (var ki = 0; ki < keys.length; ki++) {
-          var cand = bucket.open.get(keys[ki]);
+          var cand = bucket.open.get(wbUpdateNormID(keys[ki]));
           if (cand && (!best || cand.topic < best.topic || (cand.topic === best.topic && cand.order < best.order))) {
             best = cand;
           }
@@ -251,7 +266,7 @@
       };
       var pickItem = function (map, key) {
         if (!map) return null;
-        var entry = map.get(key);
+        var entry = map.get(wbUpdateNormID(key));
         return entry ? entry.el : null;
       };
       var parseKnownSel = function (s) {
@@ -273,11 +288,21 @@
       var pass = null;
       api = wbUpdateQueryBoard._api = {
         getPass: function () { return pass; },
+        reset: function () {
+          pass = null;
+          recCache = typeof WeakMap === "function" ? new WeakMap() : null;
+          lastVs = virtCombined = null;
+          lastVsGen = lastVsSize = -1;
+          virtDirty = true;
+        },
         beginPass: function (board) {
           if (pass && pass.board === board) { pass.depth++; return; }
           if (pass) { pass.depth++; return; }
           var liveBucket = makeBucket();
           if (board && board.querySelectorAll) indexSubtree(liveBucket, board, 0, { n: 0 });
+          if (window.WsCards && typeof window.WsCards.docked === "function") {
+            window.WsCards.docked().forEach(function (node) { indexSubtree(liveBucket, node, 0, { n: 0 }); });
+          }
           var virtBucket = ensureVirtIdx();
           pass = { board: board, live: liveBucket, virt: virtBucket, states: Object.create(null), depth: 1 };
         },
@@ -316,6 +341,21 @@
     }
     var el = b.querySelector(sel);
     if (el) return el;
+    if (spec) {
+      api.beginPass(b);
+      var indexed = api.getPass();
+      var hit = api.lookupSlot(indexed.live, spec) || api.lookupSlot(indexed.virt, spec);
+      api.endPass();
+      return hit;
+    }
+    if (window.WsCards && typeof window.WsCards.docked === "function") {
+      var docked = window.WsCards.docked();
+      for (var di = 0; di < docked.length; di++) {
+        if (docked[di].matches && docked[di].matches(sel)) return docked[di];
+        var dockHit = docked[di].querySelector(sel);
+        if (dockHit) return dockHit;
+      }
+    }
     if (typeof virtualStore === "undefined" || !virtualStore || !virtualStore.size) return null;
     if (spec) return api.lookupSlot(api.virtBucket(), spec);
     var found = null;
@@ -394,7 +434,13 @@
   function readBoardQuestionState(rawId, opts) {
     var b = region("board");
     var id = wbUpdateNormID(rawId);
-    if (!b || !id) return null;
+    if (!id) return null;
+    var server = typeof wbUpdateItemStates !== "undefined" && wbUpdateItemStates ? wbUpdateItemStates[id] : null;
+    if (typeof wbUpdateItemStates !== "undefined" && wbUpdateItemStates && !server) return null;
+    if (server && server.state === "settled") {
+      return { cls: server.class || "check", title: server.title || "", state: "settled", clsName: "st-settled", text: "✓ " + (wbUpdateFlattenMemo(server.answer) || wsT("js.wbupdate.settled")), pick: "" };
+    }
+    if (!b) return null;
     var qApi = wbUpdateQueryBoard();
     var pass = qApi && qApi.getPass ? qApi.getPass() : null;
     if (!opts && pass && pass.board === b && Object.prototype.hasOwnProperty.call(pass.states, id)) {
@@ -403,22 +449,22 @@
     var res = null;
     var pad = id.length < 2 ? "0" + id : id;
     var skipVirtual = !!(opts && opts.skipVirtual);
-    var meta = opts && opts.fallbackMeta;
+    var meta = server ? { cls: server.class, title: server.title, state: server.state } : opts && opts.fallbackMeta;
     var openSel = '.card.policy[data-id="' + pad + '"], .arow[data-id="' + pad + '"], .ckrow[data-id="' + pad + '"]:not([data-assumed])';
     if (pad !== id) openSel += ', .card.policy[data-id="' + id + '"], .arow[data-id="' + id + '"], .ckrow[data-id="' + id + '"]:not([data-assumed])';
     var candOpen = opts && opts.openEl;
-    if (candOpen && (!candOpen.classList || candOpen.hasAttribute("data-assumed") || !((candOpen.classList.contains("card") && candOpen.classList.contains("policy")) || candOpen.classList.contains("arow") || candOpen.classList.contains("ckrow")))) {
+    if (candOpen && (!candOpen.isConnected || !b.contains(candOpen) || !candOpen.classList || candOpen.hasAttribute("data-assumed") || !((candOpen.classList.contains("card") && candOpen.classList.contains("policy")) || candOpen.classList.contains("arow") || candOpen.classList.contains("ckrow")))) {
       candOpen = null;
     }
-    var openEl = candOpen || ((opts && opts.openEl) ? null : (skipVirtual ? b.querySelector(openSel) : wbUpdateQueryBoard(b, openSel)));
+    var openEl = candOpen || (skipVirtual ? b.querySelector(openSel) : wbUpdateQueryBoard(b, openSel));
     var askSel = '.wb-hitem.original-question[data-item="' + id + '"], .wb-hitem[data-item="' + id + '"][data-state="ask"]';
     var askEl = null;
 
     // An actively open item on the board always takes precedence over historical
     // rows (e.g. an earlier .commented entry before the item was re-asked).
     if (openEl) {
-      var openCls = wbUpdateClassFromEl(openEl) || (meta && meta.cls) || "";
-      var openTitle = wbUpdateTitleFromEl(openEl, null, null, null) || (meta && meta.title) || "";
+      var openCls = (server && server.class) || wbUpdateClassFromEl(openEl) || (meta && meta.cls) || "";
+      var openTitle = (server && server.title) || wbUpdateTitleFromEl(openEl, null, null, null) || (meta && meta.title) || "";
       if (!openCls || !openTitle) {
         askEl = skipVirtual ? b.querySelector(askSel) : wbUpdateQueryBoard(b, askSel);
         openCls = openCls || wbUpdateClassFromEl(askEl) || "check";
@@ -459,10 +505,7 @@
       return res;
     }
 
-    if (skipVirtual && meta && meta.state) {
-      if (meta.state === "settled") {
-        return { cls: meta.cls || "check", title: meta.title || "", state: "settled", clsName: "st-settled", text: meta.text || ("✓ " + wsT("js.wbupdate.settled")), pick: "" };
-      }
+    if (server && server.state === "open") {
       var sv = (opts && Object.prototype.hasOwnProperty.call(opts, "staged")) ? opts.staged : (typeof wbUpdateStagedChip === "function" ? (wbUpdateStagedChip(id) || null) : null);
       var svPick = sv && sv.answer ? String(sv.answer) : "";
       var svMemo = sv && sv.note ? wbUpdateFlattenMemo(sv.note) : "";
@@ -476,8 +519,8 @@
       return { cls: meta.cls || "check", title: meta.title || "", state: "open", clsName: "st-open", text: wsT("js.wbupdate.unanswered"), pick: "" };
     }
 
-    var settledHist = skipVirtual ? b.querySelector('.wb-hitem[data-item="' + id + '"][data-state="settled"]') : wbUpdateQueryBoard(b, '.wb-hitem[data-item="' + id + '"][data-state="settled"]');
-    var settledCk = skipVirtual ? b.querySelector('.ckrow[data-item="' + id + '"]') : wbUpdateQueryBoard(b, '.ckrow[data-item="' + id + '"]');
+    var settledHist = wbUpdateQueryBoard(b, '.wb-hitem[data-item="' + id + '"][data-state="settled"]');
+    var settledCk = wbUpdateQueryBoard(b, '.ckrow[data-item="' + id + '"]');
     if (!settledHist && !settledCk) {
       if (!opts && pass && pass.board === b) pass.states[id] = null;
       return null;
@@ -494,3 +537,15 @@
     return res;
   }
 
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    wbUpdateEpoch++;
+    wbUpdateItemStates = null;
+    wbUpdatePendingAll = false;
+    wbUpdatePendingIds = wbUpdatePendingHints = null;
+    wbUpdateQueued = false;
+    syncWbUpdateItems._batch = null;
+    // Keep the API whose closures own virtualStore's installed Map hooks.
+    if (wbUpdateQueryBoard._api) wbUpdateQueryBoard._api.reset();
+    if (wbUpdateObserver) wbUpdateObserver.disconnect();
+    wbUpdateObserver = wbUpdateObservedBoard = null;
+  });

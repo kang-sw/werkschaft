@@ -45,7 +45,8 @@ type pageReader struct {
 	// agents supplies in-memory hosted/child settings metadata when present.
 	agents AgentHost
 	// cardBound reports subordinate card-bound sessions whose Record.Parent is nil.
-	cardBound func(replyID string) bool
+	cardBound     func(replyID string) bool
+	answerThrough func(string) int64
 }
 
 func (r pageReader) clock() time.Time {
@@ -98,6 +99,7 @@ func (r pageReader) adapterStamp(replyID string, now time.Time) (bool, string) {
 }
 
 func (r pageReader) readPage(s Session) (PageContent, bool, error) {
+	r.bindBoardAgents()
 	if ls, ok := r.source.(LangPageSource); ok {
 		return ls.ReadPageLang(s.Registration, r.lang)
 	}
@@ -197,10 +199,10 @@ func (r pageReader) readSession(replyID string) (SessionView, refreshInputs, boo
 // panels, the contacts), the saved ring, and (only with an adapter) the
 // board-answer inbox's held and drained entries.
 type sessionReads struct {
-	page          PageContent
-	conversation  bool
-	ring          []wslive.RingRecord
-	held, drained []wsinbox.Record
+	page                   PageContent
+	conversation           bool
+	ring                   []wslive.RingRecord
+	held, claimed, drained []wsinbox.Record
 }
 
 // readSessionWith is readSession for a render that may reuse prev, the
@@ -217,6 +219,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if prev != nil && r.index != nil && ValidReplyID(replyID) {
 		s, ok = r.index.Session(replyID)
 		page = prev.page
+		if ok && r.boardAgentsChanged(replyID, page) {
+			page, ok, err = r.readPage(s)
+		}
 	} else {
 		s, page, ok, err = r.servedWithError(replyID)
 	}
@@ -311,7 +316,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		}
 		return r.index.Session(id)
 	})
-	inputs := refreshInputs{watch: slices.Clone(page.Watch), pids: slices.Clone(page.WatchPIDs)}
+	inputs := refreshInputs{watch: slices.Clone(page.Watch), pids: slices.Clone(page.WatchPIDs), boardAgents: slices.Clone(page.BoardAgents)}
 	if s.Registration.Hosted && s.Registration.HostPID > 0 {
 		inputs.pids = append(inputs.pids, s.Registration.HostPID)
 	}
@@ -326,13 +331,19 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		if present {
 			reads.conversation = true
 			if prev != nil && prev.conversation && !inboxChanged {
-				reads.held, reads.drained = prev.held, prev.drained
+				reads.held, reads.claimed, reads.drained = prev.held, prev.claimed, prev.drained
 			} else {
 				reads.held, _ = r.entries.readHeld(inbox)
+				reads.claimed, _ = r.entries.readClaimed(inbox)
 				reads.drained, _ = r.entries.readDrained(replyID, inbox)
 			}
 		}
-		in.Ring, in.Held, in.Drained = reads.ring, reads.held, reads.drained
+		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
+		var through int64
+		if r.answerThrough != nil {
+			through = r.answerThrough(replyID)
+		}
+		in.Drained, in.Claimed = queuedInboxMarks(in.Drained, in.Claimed, queuedInboxState(r.agents, replyID), through)
 		in.AttachDir = wsinbox.AttachmentsDir(inbox)
 		lookup := r.lookup()
 		in.Lookup = sessionLookup{
@@ -380,6 +391,7 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	}
 	now := r.clock()
 	h := newStampHash()
+	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
 	for _, id := range in.ids {
 		s, ok := r.index.Session(id)
 		present, evidence := r.adapterStamp(id, now)
@@ -503,7 +515,7 @@ func (r pageReader) indexView() IndexView {
 }
 
 func (d *Daemon) pages() pageReader {
-	return pageReader{dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses}
+	return pageReader{dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.
@@ -511,4 +523,12 @@ func (d *Daemon) pagesIn(lang string) pageReader {
 	r := d.pages()
 	r.lang = lang
 	return r
+}
+
+// cachedAnswerThrough reads only the daemon's memory mirror. Readers without
+// that mirror conservatively hide ambiguous marks rather than touching disk.
+func (d *Daemon) cachedAnswerThrough(id string) int64 {
+	d.inboxMu.Lock()
+	defer d.inboxMu.Unlock()
+	return d.ackChecks[id].Through
 }

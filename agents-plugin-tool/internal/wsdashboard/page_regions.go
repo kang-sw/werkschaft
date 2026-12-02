@@ -96,6 +96,7 @@ type shellPageData struct {
 	Assets                pageAssetsData
 	SysOpen, OwnHead      bool
 	Holders               bool // the bottom bar's Holders trigger (holdersOffered)
+	EphemeralCalls        bool // the bottom bar's EphemeralPool trigger (local + offered)
 	RID, Src, Title       string
 	Version               string
 	LAN                   *LANAccess
@@ -218,7 +219,7 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 					if len(segments) > 1 {
 						salt = "entry:" + e.Key + ":" + strconv.Itoa(j)
 					}
-					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt))
+					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt, "reply:"+e.Key+":"+strconv.Itoa(j), cv.Lang))
 				}
 			}
 			var buf bytes.Buffer

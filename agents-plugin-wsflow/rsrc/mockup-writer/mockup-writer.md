@@ -1,4 +1,5 @@
 ---
+description: Build an interactive HTML mockup for whiteboard review.
 kind: render
 delegates: true
 role: worker

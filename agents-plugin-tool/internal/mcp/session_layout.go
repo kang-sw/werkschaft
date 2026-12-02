@@ -439,6 +439,10 @@ func removeLegacyRecord(d sessionDirs, key string) {
 // under the record lock, taken only after the claim: a lock file created first
 // would make the candidate look taken.
 func (s *sessionStore) claimKey(d sessionDirs, key string, payload []byte) (bool, error) {
+	return s.claimKeyWithPolicyParent(d, key, payload, "")
+}
+
+func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, payload []byte, policyParent string) (bool, error) {
 	if _, err := wsstate.Lstat(d.legacyPath(key)); !errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -449,20 +453,25 @@ func (s *sessionStore) claimKey(d sessionDirs, key string, payload []byte) (bool
 		}
 		return false, fmt.Errorf("create session key dir: %w", err)
 	}
-	unlock, err := s.lockRecord(d, key)
-	if err == nil {
-		err = writeClaimFile(d.partPath(key, partKey), payload)
-		unlock() // before RemoveAll: Windows cannot delete an open lock file
-	}
-	if err != nil {
-		os.RemoveAll(dir) // do not leave a half-written claim behind
-		return false, err
-	}
-	// A fresh claim carries no sub-lead marker yet; drop any answer cached
-	// for a pruned key of the same name.
+	// Drop any answer cached for a pruned key of the same name.
 	s.sublead.Delete(key)
 	s.policyParent.Delete(key)
 	s.clearLastTouched(key)
+	unlock, err := s.lockRecord(d, key)
+	if err == nil {
+		if policyParent != "" {
+			err = s.writePolicyParent(d, key, policyParent)
+		}
+		if err == nil {
+			err = writeClaimFile(d.partPath(key, partKey), payload)
+		}
+		unlock() // before RemoveAll: Windows cannot delete an open lock file
+	}
+	if err != nil {
+		s.policyParent.Delete(key)
+		os.RemoveAll(dir) // do not leave a half-written claim behind
+		return false, err
+	}
 	return true, nil
 }
 

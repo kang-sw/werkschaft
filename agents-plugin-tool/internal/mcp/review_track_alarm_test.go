@@ -50,7 +50,7 @@ func TestServeStdioWorkflowManualReviewTrackNudgeFiresOnceThenQuiets(t *testing.
 	reviewNudgeTestRepo(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	s := NewServer(root, "test")
 
@@ -83,7 +83,7 @@ func TestServeStdioWorkflowManualReviewTrackNudgeSilentWhenConfigured(t *testing
 	mustWrite(t, root, "AGENTS.md", "# AGENTS.md\n\n## Workflow\n\n### Review Policy\nreview-track: main\nrelease-boundary: absent\nrendezvous-backend: canary\n")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	s := NewServer(root, "test")
 

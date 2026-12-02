@@ -1,6 +1,9 @@
 package wsconfig
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // TierRoutingStored is what one scope's own file stores for agent.tier_routing,
 // read from that file alone: the dashboard's graph editor edits it whole and
@@ -43,4 +46,56 @@ func LoadTierRoutingStored(opts Options, scope Scope) (TierRoutingStored, error)
 		err = ValidateTierRoutingScope(out.Routing, scope)
 	}
 	return out, err
+}
+
+// TierBundleReference identifies one stored pointer into a bundle by scope,
+// its node (empty for a bare pointer), and selector.
+type TierBundleReference struct {
+	Scope    Scope  `json:"scope"`
+	Node     string `json:"node,omitempty"`
+	Selector string `json:"selector"`
+	Target   string `json:"target"`
+}
+
+// BundleReferences returns the references that this scope's value gives name.
+func (r TierRouting) BundleReferences(scope Scope, name string) []TierBundleReference {
+	var refs []TierBundleReference
+	collect := func(node string, pointers map[string]string) {
+		for _, selector := range sortedKeys(pointers) {
+			pointer := pointers[selector]
+			target, err := parseTierTarget(pointer)
+			if err == nil && target.kind != tierTargetHarness && target.name == name {
+				refs = append(refs, TierBundleReference{Scope: scope, Node: node, Selector: selector, Target: pointer})
+			}
+		}
+	}
+	for _, node := range sortedKeys(r.Nodes) {
+		collect(node, r.Nodes[node])
+	}
+	collect("", r.Bare)
+	return refs
+}
+
+func (r TierRouting) ShadowsBundle(name string) bool {
+	_, node := r.Nodes[name]
+	_, bundle := r.Bundles[name]
+	return node || bundle
+}
+
+// RenameGlobalTierBundle renames a bundle and rewrites its stored Global pointers.
+func RenameGlobalTierBundle(global *TierRouting, from, to string) error {
+	bundle, exists := global.Bundles[from]
+	if !exists || from == to || !tierSlugPattern.MatchString(to) || global.ShadowsBundle(to) {
+		return fmt.Errorf("cannot rename tier bundle %q to %q", from, to)
+	}
+	for _, ref := range global.BundleReferences(ScopeGlobal, from) {
+		pointers := global.Nodes[ref.Node]
+		if ref.Node == "" {
+			pointers = global.Bare
+		}
+		pointers[ref.Selector] = to + strings.TrimPrefix(ref.Target, from)
+	}
+	delete(global.Bundles, from)
+	global.Bundles[to] = bundle
+	return nil
 }

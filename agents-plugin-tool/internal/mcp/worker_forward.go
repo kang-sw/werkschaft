@@ -56,6 +56,20 @@ type daemonRefusal struct {
 
 func (e *daemonRefusal) Error() string { return e.msg }
 
+type unsupportedAgentOperation struct{ fallback string }
+
+func (e *unsupportedAgentOperation) Error() string {
+	return "unsupported operation on the current daemon; " + e.fallback
+}
+
+func agentRouteCapability(err error, fallback string) error {
+	var refusal *daemonRefusal
+	if errors.As(err, &refusal) && refusal.status == http.StatusNotFound && refusal.msg == "unknown agent route" {
+		return &unsupportedAgentOperation{fallback: fallback}
+	}
+	return err
+}
+
 // definiteDaemonRefusal reports whether err is a daemon's written refusal,
 // not a call whose outcome is unknown.
 func definiteDaemonRefusal(err error) bool {
@@ -65,7 +79,7 @@ func definiteDaemonRefusal(err error) bool {
 
 // workerCall posts one forwarded call to the token route and decodes its
 // answer into out; a non-2xx answer is a *daemonRefusal.
-func (s *Server) workerCall(ctx context.Context, op string, body map[string]any, timeout time.Duration, out any) error {
+func (s *Server) workerCall(ctx context.Context, op string, body any, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	token, endpoint, _ := s.workerForward()

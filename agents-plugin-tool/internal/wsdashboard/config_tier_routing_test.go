@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -30,13 +31,14 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	type call struct {
 		draft   string
 		harness string
+		lead    string
 	}
 	var calls []call
 	var scopes []wsconfig.Scope
 	backend := &ConfigBackend{Catalog: catalog, Options: wsconfig.Options{
 		CacheHome: filepath.Join(t.TempDir(), "cache"), ConfigHome: filepath.Join(t.TempDir(), "global"),
-	}, TierRouting: func(_ wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string) (any, error) {
-		calls = append(calls, call{string(draft), harness})
+	}, TierRouting: func(_ wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string) (any, error) {
+		calls = append(calls, call{string(draft), harness, leadHarness})
 		scopes = append(scopes, scope)
 		return map[string]any{"harness": harness, "draft": draft != nil}, nil
 	}}
@@ -44,18 +46,18 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	d.config = backend
 	own := "http://127.0.0.1:43210"
 
-	got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?harness=codex", "", "")
-	if got.Code != 200 || !strings.Contains(got.Body.String(), `"harness":"codex"`) || len(calls) != 1 || calls[0] != (call{"", "codex"}) {
+	got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?harness=codex&lead_harness=claude", "", "")
+	if got.Code != 200 || !strings.Contains(got.Body.String(), `"harness":"codex"`) || len(calls) != 1 || calls[0] != (call{"", "codex", "claude"}) {
 		t.Fatalf("GET = %d %s, calls %+v", got.Code, got.Body, calls)
 	}
-	preview := `{"harness":"pi","value":{"nodes":{"mine":{}}}}`
+	preview := `{"harness":"pi","lead_harness":"codex","value":{"nodes":{"mine":{}}}}`
 	for _, origin := range []string{"", "http://evil.example"} {
 		if got := settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", preview, origin); got.Code != 403 {
 			t.Errorf("preview from origin %q = %d %s", origin, got.Code, got.Body)
 		}
 	}
 	got = settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", preview, own)
-	if got.Code != 200 || len(calls) != 2 || calls[1] != (call{`{"nodes":{"mine":{}}}`, "pi"}) {
+	if got.Code != 200 || len(calls) != 2 || calls[1] != (call{`{"nodes":{"mine":{}}}`, "pi", "codex"}) {
 		t.Fatalf("preview = %d %s, calls %+v", got.Code, got.Body, calls)
 	}
 	for _, body := range []string{`{"harness":"pi"}`, `{"value":{},"extra":1}`} {
@@ -171,7 +173,7 @@ func TestSettingsTierRoutingSaveRefusesAStaleRevision(t *testing.T) {
 	if got := save("reset", "", &afterA); got.Code != 409 || !strings.Contains(got.Body.String(), "stale_revision") {
 		t.Fatalf("stale reset = %d %s", got.Code, got.Body)
 	}
-	if now, revision := stored(); revision != afterB || len(now.Bundles) != 2 || now.Bundles["b"] != routing.Bundles["b"] {
+	if now, revision := stored(); revision != afterB || len(now.Bundles) != 2 || !reflect.DeepEqual(now.Bundles["b"], routing.Bundles["b"]) {
 		t.Fatalf("a stale save changed the graph: %+v (%s, want %s)", now, revision, afterB)
 	}
 	if got := save("reset", "", &afterB); got.Code != 200 {

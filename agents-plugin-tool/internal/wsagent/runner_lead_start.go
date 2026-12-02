@@ -19,6 +19,25 @@ import (
 // holds for. The row says 0 until the process exists, so a harness that
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
+	if rec.CompanionRole == companionRoleRigStudio {
+		mode, err := c.r.RigStudioPermissionMode(rec.Backend)
+		if err != nil {
+			return err
+		}
+		// Held processes do not consume launch flags. Refuse an unsafe old holder.
+		if attach && (rec.PermissionMode != mode || rec.AgyBypass) {
+			return fmt.Errorf("rig-studio holder has an unsafe permission mode; close and reopen Studio")
+		}
+		rec.PermissionMode, rec.AgyBypass = mode, false
+		c.update(func(r *Record) { r.PermissionMode, r.AgyBypass = mode, false })
+	}
+	c.installedWhiteboardGuidance = false
+	guidance := false
+	launchManual := func() string {
+		manual := c.leadManual(rec)
+		guidance = permanentWhiteboardGuidance(manual)
+		return manual
+	}
 	life := c.r.lifecycle(rec.Backend)
 	durable := c.r.durableProcess(rec.Backend)
 	if durable && attach {
@@ -83,7 +102,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 				if instructions, err = composeCompanionInstructions(c.dir, rec); err != nil {
 					return err
 				}
-			} else if instructions, err = composeLeadInstructions(c.dir, rec, c.leadManual(rec), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
+			} else if instructions, err = composeLeadInstructions(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands); err != nil {
 				return err
 			}
 		}
@@ -115,15 +134,16 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
 		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
 		SessionID:        rec.SessionID,
-		Cwd:          rec.Cwd,
-		SessionFile:  rec.SessionFile,
-		Instructions: instructions,
-		Holder:       holder,
+		Cwd:              rec.Cwd,
+		SessionFile:      rec.SessionFile,
+		Instructions:     instructions,
+		Holder:           holder,
 		// A hosted lead delegates through agent.spawn only. A rejoin builds
 		// no command line; the replayed init's shape shows whether the
 		// running process was started without the tool.
 		RemoveSubagents: RemovesSubagents(rec),
 		Lead: &LeadSpec{
+			RigStudio:            rec.CompanionRole == companionRoleRigStudio,
 			DaemonVersion:        c.r.opts.DaemonVersion,
 			PermissionMode:       rec.launchPermissionMode(),
 			PluginIsolation:      leadPluginIsolation(rec.PluginIsolation),
@@ -166,12 +186,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			},
 			Manual: func() string {
 				if rec.CompanionRole == companionRoleWork {
-					return combineLeadManualAndAddendum(c.leadManual(rec), rec.CompanionSystemPrompt)
+					return combineLeadManualAndAddendum(launchManual(), rec.CompanionSystemPrompt)
 				}
 				if rec.CompanionRole != "" {
 					return rec.CompanionSystemPrompt
 				}
-				return c.leadManual(rec)
+				return launchManual()
 			},
 			FrameTrace: c.agyFrameTrace,
 			Spawned: func(holderID string, pid int) {
@@ -186,6 +206,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	if !durable {
 		spec.Env = environ()
+	}
+	if attach {
+		for _, steer := range rec.Steered {
+			spec.RecoveredSteers = append(spec.RecoveredSteers, steer.Text)
+		}
 	}
 	c.mcpStale = false
 	dashboardControlEffective := rec.DashboardControlAccess
@@ -286,6 +311,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if !attach {
 		c.permissionNudge(level, false, "")
 	}
+	if rec.CompanionRole == companionRoleRigStudio {
+		// Studio policy wins over explicit selections and exec-cutover preferences.
+		spec.Lead.PermissionMode = c.r.permissionPolicy(rec.Backend).RigStudioMode
+		spec.PermissionLevel = ""
+	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
 		c.spawning = false
@@ -322,7 +352,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if live, ok := proc.(liveLeadMode); ok {
 		activeMode = live.activePermissionMode()
 	}
-	c.setStatus(func() { c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective })
+	c.setStatus(func() {
+		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+	})
+	c.installedWhiteboardGuidance = !attach && guidance
 	c.events = proc.Events()
 	if durable {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
@@ -343,10 +376,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.compactNote = leadStartStateMarker + c.compactNote
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
+	c.steerSeq, c.steerAnswers = 0, 0
 	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
+		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {
 			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective

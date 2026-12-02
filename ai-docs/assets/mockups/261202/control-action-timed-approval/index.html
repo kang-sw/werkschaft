@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>제어 작업 기간 승인 &amp; 선제 일괄 권한 요청 UI 블루프린트</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="demo-shell">
+    <!-- Top Demo Bar -->
+    <header class="demo-topbar">
+      <div class="demo-topbar-row">
+        <div class="demo-brand">
+          <span class="demo-mark" aria-hidden="true">ws</span>
+          <h1 class="demo-title">제어 작업 기간 승인 &amp; 일괄 권한 UI</h1>
+          <span class="demo-tag">daemon.confirm + request_permission</span>
+        </div>
+
+        <div class="demo-seg" role="group" aria-label="표시 화면 전환">
+          <button type="button" class="demo-seg-btn" data-view-btn="both" aria-pressed="true">나란히 비교 (일반 세션 520px + 컴패니언 360px)</button>
+          <button type="button" class="demo-seg-btn" data-view-btn="pane" aria-pressed="false">일반 세션 단독</button>
+          <button type="button" class="demo-seg-btn" data-view-btn="messenger" aria-pressed="false">컴패니언 메신저 단독 (360px)</button>
+        </div>
+      </div>
+
+      <div class="demo-scenarios" role="group" aria-label="인터랙티브 시나리오 전환">
+        <span class="demo-sc-label">시나리오</span>
+        <button type="button" class="demo-sc-btn" data-scenario-btn="single" aria-pressed="true">
+          <span class="demo-sc-num">1</span>반응형 개별 승인
+        </button>
+
+        <div id="demo-sub-group" class="demo-sub-group" role="group" aria-label="개별 승인 대상 예시">
+          <button type="button" class="demo-sub-chip" data-variant-btn="curl" aria-pressed="true">POST /api/config/set</button>
+          <button type="button" class="demo-sub-chip" data-variant-btn="ui" aria-pressed="false">daemon.ui · click_ref</button>
+          <button type="button" class="demo-sub-chip" data-variant-btn="mcp" aria-pressed="false">mcp · mailbox.send</button>
+        </div>
+
+        <button type="button" class="demo-sc-btn" data-scenario-btn="bundle" aria-pressed="false">
+          <span class="demo-sc-num">2</span>선제 일괄 승인
+        </button>
+
+        <button type="button" class="demo-sc-btn" data-scenario-btn="grants" aria-pressed="false">
+          <span class="demo-sc-num">3</span>활성 TTL 필 &amp; 취소
+        </button>
+
+        <button type="button" class="demo-sc-btn" data-scenario-btn="queue" aria-pressed="false">
+          <span class="demo-sc-num">4</span>큐 대기 (+2건)
+        </button>
+
+        <button type="button" id="demo-reset-btn" class="demo-reset-btn" title="대화 로그와 권한 상태를 초기화합니다">초기화</button>
+      </div>
+    </header>
+
+    <!-- Main Stage Well -->
+    <main class="demo-stage">
+      <div class="surface-grid">
+        <!-- Surface A: Regular Session Chat (#convo, 520px) -->
+        <div id="col-pane" class="surface-col">
+          <div class="surface-caption">
+            <span class="surface-caption-title">일반 세션 채팅 (#convo)</span>
+            <span class="surface-caption-meta">520px · [data-dc-dock="pane"] · 단일 행 컨트롤</span>
+          </div>
+
+          <div id="sim-pane-frame" class="sim-pane-frame" data-has-confirm="1" data-has-grants="0">
+            <div class="sim-pane-header">
+              <span id="pane-status-dot" class="sim-pane-dot" data-state="approval"></span>
+              <span class="sim-pane-title">devenv</span>
+              <span class="sim-pane-branch">develop</span>
+              <span id="pane-phase-badge" class="sim-pane-phase" data-state="approval">권한 대기</span>
+            </div>
+
+            <div class="sim-pane-body">
+              <div class="sim-convo-wrap">
+                <div id="convo" aria-label="일반 세션 대화 내용">
+                  <div class="msg user">
+                    <div class="mh"><span>09:48</span></div>
+                    <div class="bub">대시보드 설정을 다크 테마로 맞추고 결과를 리드 세션에 공유해 줘.</div>
+                  </div>
+
+                  <div class="msg fromlead">
+                    <div class="mh"><b>Lead</b><span>09:48</span></div>
+                    <div class="bub">현재 설정을 확인한 뒤 <code>ui.theme</code> 값을 업데이트하고 리드 메일박스로 완료 보고를 보내겠습니다. 제어 작업 실행 전 승인을 요청합니다.</div>
+                  </div>
+
+                  <div class="sim-tool-row">
+                    <span>▸</span>
+                    <code>ws/daemon.ui · snapshot</code>
+                    <span>설정 화면 요소 확인 완료</span>
+                    <span class="sim-tool-time">09:49</span>
+                  </div>
+                </div>
+
+                <!-- Pane-docked confirmation overlay above composer -->
+                <div class="dc-pane-host" data-ws-dom-exclude="1">
+                  <section id="dc-banner-pane" class="daemon-confirm-banner" data-daemon-confirm data-dc-dock="pane" data-ws-dom-exclude="1" hidden></section>
+                </div>
+              </div>
+
+              <!-- Regular Session Composer with .cbadges floating status row -->
+              <div class="composer">
+                <div class="cbadges">
+                  <div id="dc-grant-slot-pane" class="dc-grant-slot" hidden></div>
+                  <span class="sbadge" aria-label="실행 중인 에이전트">에이전트 1</span>
+                </div>
+                <div class="cfield">
+                  <span class="cfield-placeholder">리드 세션에 메시지 입력… (! 로 셸 명령 실행)</span>
+                  <span class="csend" aria-hidden="true">↑</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Surface B: Companion Messenger (#companion-messenger, 360px) -->
+        <div id="col-messenger" class="surface-col">
+          <div class="surface-caption">
+            <span class="surface-caption-title">컴패니언 메신저 (#companion-messenger)</span>
+            <span class="surface-caption-meta">360px · [data-dc-dock="messenger"] · 2행 컨트롤</span>
+          </div>
+
+          <aside id="companion-messenger" class="ws-cm-popup" aria-label="컴패니언 메신저">
+            <div class="ws-cm-header">
+              <div class="ws-cm-avatar" aria-hidden="true">
+                미
+                <span id="cm-status-dot" class="ws-cm-status-dot" data-state="approval"></span>
+              </div>
+              <div class="ws-cm-head-meta">
+                <div class="ws-cm-name-row">
+                  <span class="ws-cm-name">미카</span>
+                  <span class="ws-cm-role-pill">COMPANION</span>
+                </div>
+                <div id="cm-subtitle" class="ws-cm-subtitle">대시보드 제어 작업 승인 대기 중</div>
+              </div>
+              <div class="ws-cm-head-actions" aria-hidden="true">
+                <span class="ws-cm-ibtn">⋯</span>
+                <span class="ws-cm-ibtn">×</span>
+              </div>
+            </div>
+
+            <div id="cm-thread" class="ws-cm-thread">
+              <div class="ws-cm-msg user">
+                <div class="ws-cm-msg-col">
+                  <div class="ws-cm-bubble-line">
+                    <div class="ws-cm-bubble">설정에서 다크 테마 켜고 리드한테 알려줘!</div>
+                    <span class="ws-cm-time">09:48</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ws-cm-msg ai">
+                <div class="ws-cm-msg-av" aria-hidden="true">미</div>
+                <div class="ws-cm-msg-col">
+                  <span class="ws-cm-sender">미카</span>
+                  <div class="ws-cm-bubble-line">
+                    <div class="ws-cm-bubble">알겠어요! 대시보드 설정 변경과 리드 보고를 진행하려면 제어 권한 승인이 필요해요. 아래 카드에서 승인해 주세요.</div>
+                    <span class="ws-cm-time">09:49</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Messenger-docked confirmation card: flex child right above grant strip & composer -->
+            <section id="dc-banner-messenger" class="daemon-confirm-banner" data-daemon-confirm data-dc-dock="messenger" data-ws-dom-exclude="1" hidden></section>
+
+            <!-- Active-TTL Grant slim strip directly above .ws-cm-composer -->
+            <div id="dc-grant-wrap-messenger" class="dc-grant-strip-wrap" hidden></div>
+
+            <!-- Companion Messenger Composer -->
+            <div class="ws-cm-composer">
+              <div class="ws-cm-input-well">
+                <span class="ws-cm-input-placeholder">미카에게 메시지 보내기…</span>
+                <span class="ws-cm-send-btn" aria-hidden="true">↑</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Collapsible CSS & DOM Blueprint Reference -->
+      <details class="bp-drawer">
+        <summary>
+          <span class="bp-drawer-chev" aria-hidden="true">▸</span>
+          <span>CSS 토큰/구조 요약 (엔지니어 이식용 블루프린트)</span>
+          <span class="bp-drawer-sub">dashboard-daemon-confirm.css · dashboard-daemon-confirm.js</span>
+        </summary>
+        <div class="bp-body">
+          <section class="bp-card">
+            <h3>DOM &amp; Dock Contract</h3>
+            <ul class="bp-list">
+              <li>단일 컴포넌트 <code>section[data-daemon-confirm]</code>가 <code>data-dc-mode="single|bundle"</code> 및 <code>data-dc-dock="pane|messenger"</code> 속성으로 두 표면과 두 요청 형식을 모두 수용합니다.</li>
+              <li>모든 승인 카드·상태 필·팝오버는 <code>data-ws-dom-exclude="1"</code>을 유지하며, 클릭 핸들러는 <code>event.isTrusted === true</code>만 허용합니다.</li>
+              <li>큐 대기 배지는 <code>.daemon-confirm-hd</code> 내부의 <code>.dc-queue-badge</code>로 표시해 헤더 줄바꿈과 혼잡을 방지합니다.</li>
+            </ul>
+          </section>
+
+          <section class="bp-card">
+            <h3>Responsive Breakpoints</h3>
+            <ul class="bp-list">
+              <li><code>&gt; 400px</code> / <code>[data-dc-dock="pane"]</code>: <code>.daemon-confirm-controls</code> 단일 행 배치 — 좌측 승인 클러스터(<code>.dc-ctl-primary</code>), 우측 거부/닫기(<code>.dc-ctl-secondary</code>, <code>margin-left: auto</code>).</li>
+              <li><code>&lt;= 400px</code> / <code>[data-dc-dock="messenger"]</code>: 2행 스택 배치 — 1행 승인 프리셋(개별: <code>grid 1.35fr 1fr 1fr</code>, 일괄: <code>flex 1 + min-width 78px</code>), 2행 좌측 힌트 + 우측 <code>거부</code>/<code>×</code>.</li>
+              <li>모든 한국어 버튼은 <code>white-space: nowrap</code>, 본문은 <code>word-break: keep-all</code>, 타이머는 <code>tabular-nums</code>를 적용합니다.</li>
+            </ul>
+          </section>
+
+          <section class="bp-card">
+            <h3>Active-TTL Pill &amp; Popover</h3>
+            <ul class="bp-list">
+              <li>일반 세션(<code>520px</code>): <code>.composer &gt; .cbadges</code> 우측에 <code>.dc-grant-pill</code>(높이 <code>25px</code> 캡슐)을 배치해 대화 스크롤을 가리지 않으며, 활성 시 <code>.dc-pane-host</code> 하단 여백을 <code>18px</code>로 확보합니다.</li>
+              <li>컴패니언(<code>360px</code>): <code>.ws-cm-composer</code> 바로 위 <code>flex: none</code> 슬롯에 <code>.dc-grant-strip</code>(높이 <code>32px</code>)을 배치해 버블과 절대 겹치지 않습니다.</li>
+              <li>팝오버 <code>.dc-grant-pop</code>은 <code>var(--wb-card)</code> + <code>var(--wb-shadow-hi)</code> + <code>1px var(--wb-line)</code> 보더리스 톤으로 상향 열림(<code>z-index: 60</code>).</li>
+            </ul>
+          </section>
+
+          <section class="bp-card">
+            <h3>API Contract (mock-api.js)</h3>
+            <ul class="bp-list">
+              <li><code>POST /api/daemon/bridge-reply</code>: <code>{ request_id, nonce, tab_id, decision, ttl_sec }</code> (1회 승인 시 <code>ttl_sec: 0</code>, 기간 승인 시 <code>300</code> 또는 <code>900</code>).</li>
+              <li><code>GET /api/daemon/grants</code>: 현재 세션의 활성 명시적 권한 목록과 <code>expires_at</code> 반환.</li>
+              <li><code>POST /api/daemon/grants/revoke</code>: <code>{ grant_id }</code>(개별 취소) 또는 <code>{ all: true }</code>(원클릭 전체 취소).</li>
+            </ul>
+          </section>
+        </div>
+      </details>
+    </main>
+  </div>
+
+  <!-- Subtle Floating Toast -->
+  <div id="demo-toast" class="demo-toast" role="status" aria-live="polite">
+    <span class="demo-toast-dot" aria-hidden="true"></span>
+    <span id="demo-toast-text"></span>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -24,7 +24,7 @@ func TestWorkerBackendsAttachToExistingHolder(t *testing.T) {
 		{name: BackendAgy, backend: AgyBackend{Command: command}},
 	} {
 		t.Run(tc.name+"/"+tc.authority, func(t *testing.T) {
-			host := newFakeHolders()
+			host := newFakeHolders(t)
 			id := host.add(holderSession{Kind: holderKindAgentWorker, Backend: tc.name, ReplyID: "worker"})
 			host.Scan()
 			spec := StartSpec{

@@ -1,4 +1,5 @@
 ---
+description: Select a compatible batch of ready tickets for execution.
 kind: render
 delegates: false
 role: delegate

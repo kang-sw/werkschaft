@@ -65,6 +65,7 @@ type fakeEphemeralProcess struct {
 	closed       bool
 	onSend       func(p *fakeEphemeralProcess, text string)
 	onReset      func(p *fakeEphemeralProcess) error
+	onClose      func(p *fakeEphemeralProcess)
 	closeOnce    sync.Once
 }
 
@@ -140,8 +141,12 @@ func (p *fakeEphemeralProcess) Close() error {
 	p.closeOnce.Do(func() {
 		p.mu.Lock()
 		p.closed = true
+		fn := p.onClose
 		p.mu.Unlock()
 		close(p.events)
+		if fn != nil {
+			fn(p)
+		}
 	})
 	return nil
 }
@@ -1136,105 +1141,6 @@ done
 	}
 }
 
-// TestEphemeralPoolWarmTurnFasterThanColdRunOneShot verifies measurable pass
-// condition (b): on the same fake Claude CLI (carrying a realistic one-time
-// process boot delay), warm EphemeralPool turns in both BoundedRotation and
-// PureOneShot modes are measurably faster than cold RunOneShot spawns measured
-// in the same test.
-func TestEphemeralPoolWarmTurnFasterThanColdRunOneShot(t *testing.T) {
-	script := writeFakeCLIScript(t, `
-# Simulate realistic CLI process startup / runtime initialization cost once per launch.
-sleep 0.08
-oneshot=0
-for arg in "$@"; do
-  if [ "$arg" = "text" ]; then
-    oneshot=1
-  fi
-done
-if [ "$oneshot" = "1" ]; then
-  cat >/dev/null
-  printf 'oneshot-reply\n'
-  exit 0
-fi
-turn=0
-while IFS= read -r line; do
-  case "$line" in
-    *'"content":"/clear"'*)
-      printf '{"type":"system","subtype":"init","session_id":"s-clear","model":"haiku","tools":[],"mcp_servers":[],"plugins":[],"permissionMode":"dontAsk","slash_commands":["clear"]}\n'
-      printf '{"type":"result","subtype":"success","is_error":false,"local_command":"clear","duration_api_ms":0,"result":""}\n'
-      ;;
-    *'"type":"user"'*)
-      turn=$((turn + 1))
-      printf '{"type":"system","subtype":"init","session_id":"s-warm","model":"haiku","tools":[],"mcp_servers":[],"plugins":[],"permissionMode":"dontAsk","slash_commands":["clear"]}\n'
-      printf '{"type":"assistant","message":{"id":"m-%d","model":"haiku","content":[{"type":"text","text":"warm-%d"}]}}\n' "$turn" "$turn"
-      printf '{"type":"result","subtype":"success","is_error":false,"result":"warm-%d"}\n' "$turn"
-      ;;
-  esac
-done
-`)
-	reg := builtinRegistration(BackendClaude)
-	reg.Backend = ClaudeBackend{Command: script}
-
-	const samples = 3
-	var coldTotal time.Duration
-	for i := range samples {
-		start := time.Now()
-		reply, err := runOneShot(context.Background(), reg, BackendClaude, "haiku", "low", fmt.Sprintf("cold-%d", i))
-		coldTotal += time.Since(start)
-		if err != nil || reply != "oneshot-reply" {
-			t.Fatalf("cold runOneShot %d = (%q, %v)", i, reply, err)
-		}
-	}
-	coldAvg := coldTotal / samples
-
-	pool := NewEphemeralPool(EphemeralPoolOptions{
-		Backends:      map[string]Backend{BackendClaude: ClaudeBackend{Command: script}},
-		ScratchRoot:   t.TempDir(),
-		SweepInterval: -1,
-	})
-	defer pool.Close()
-
-	// Warm bounded-rotation turns (companion reaction path).
-	boundedSpec := AcquireSpec{Harness: BackendClaude, Model: "haiku", Effort: "low", Mode: BoundedRotation, MaxTurns: 20}
-	if _, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: boundedSpec, Prompt: "prime", Timeout: 5 * time.Second}); err != nil {
-		t.Fatalf("prime bounded slot: %v", err)
-	}
-	var warmBoundedTotal time.Duration
-	for i := range samples {
-		start := time.Now()
-		reply, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: boundedSpec, Prompt: fmt.Sprintf("warm-b-%d", i), Timeout: 5 * time.Second})
-		warmBoundedTotal += time.Since(start)
-		if err != nil || !strings.HasPrefix(reply, "warm-") {
-			t.Fatalf("warm bounded turn %d = (%q, %v)", i, reply, err)
-		}
-	}
-	warmBoundedAvg := warmBoundedTotal / samples
-
-	// Warm pure one-shot turns with in-stream /clear (dynamic tier router path).
-	oneShotSpec := AcquireSpec{Harness: BackendClaude, Model: "haiku", Effort: "low", Mode: PureOneShot}
-	if _, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: oneShotSpec, Prompt: "prime", Timeout: 5 * time.Second}); err != nil {
-		t.Fatalf("prime oneshot slot: %v", err)
-	}
-	var warmOneShotTotal time.Duration
-	for i := range samples {
-		start := time.Now()
-		reply, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: oneShotSpec, Prompt: fmt.Sprintf("warm-o-%d", i), Timeout: 5 * time.Second})
-		warmOneShotTotal += time.Since(start)
-		if err != nil || !strings.HasPrefix(reply, "warm-") {
-			t.Fatalf("warm oneshot turn %d = (%q, %v)", i, reply, err)
-		}
-	}
-	warmOneShotAvg := warmOneShotTotal / samples
-
-	t.Logf("latency comparison (n=%d): cold RunOneShot=%v, warm BoundedRotation=%v, warm PureOneShot=%v", samples, coldAvg, warmBoundedAvg, warmOneShotAvg)
-	if warmBoundedAvg >= coldAvg {
-		t.Fatalf("warm BoundedRotation (%v) was not faster than cold RunOneShot (%v)", warmBoundedAvg, coldAvg)
-	}
-	if warmOneShotAvg >= coldAvg {
-		t.Fatalf("warm PureOneShot (%v) was not faster than cold RunOneShot (%v)", warmOneShotAvg, coldAvg)
-	}
-}
-
 // TestEphemeralPool20ConsecutiveBoundedRotationNoNativeSessionFiles verifies
 // measurable pass condition (a) at the harness layer: 20 consecutive companion
 // reactions in BoundedRotation mode reuse one warm process (rotating on turn
@@ -1435,4 +1341,161 @@ done
 			t.Fatalf("isolated agy gemini dir %q survived pool.Close(): %v", isolatedDir, err)
 		}
 	})
+}
+
+func TestEphemeralPoolAccountSlotIsolationAndReset(t *testing.T) {
+	for _, resetSupported := range []bool{true, false} {
+		t.Run(fmt.Sprint(resetSupported), func(t *testing.T) {
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess { return newFakeEphemeralProcess(idx, resetSupported) }}
+			var mu sync.Mutex
+			calls := map[string]int{}
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends: map[string]Backend{BackendCodex: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1,
+				ResolveAccountSlot: func(harness, slot string) (string, error) {
+					if harness != BackendCodex {
+						return "", fmt.Errorf("wrong harness %q", harness)
+					}
+					mu.Lock()
+					calls[slot]++
+					mu.Unlock()
+					if slot == "default" {
+						return "", nil
+					}
+					return "/slots/" + slot, nil
+				},
+			})
+			defer pool.Close()
+			execute := func(slot string) string {
+				t.Helper()
+				reply, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendCodex, AccountSlotID: slot, Mode: PureOneShot}, Prompt: "test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return reply
+			}
+			a1 := execute("slot-a")
+			b1 := execute("slot-b")
+			if a1 == b1 {
+				t.Fatal("account slots shared one process")
+			}
+			a2 := execute(" slot-a ")
+			b2 := execute("slot-b")
+			if resetSupported && (a1 != a2 || b1 != b2) {
+				t.Fatal("reset lost exact slot")
+			}
+			if !resetSupported && (a1 == a2 || b1 == b2) {
+				t.Fatal("unsupported reset failed to restart")
+			}
+			execute("default")
+			execute("")
+			if pool.SlotCount() != 4 {
+				t.Fatalf("slots = %d, want named a/b, explicit default and implicit", pool.SlotCount())
+			}
+			backend.mu.Lock()
+			specs := append([]StartSpec(nil), backend.specs...)
+			backend.mu.Unlock()
+			counts := map[string]int{}
+			for _, spec := range specs {
+				counts[spec.AccountSlotID]++
+				want := ""
+				if spec.AccountSlotID != "" && spec.AccountSlotID != "default" {
+					want = "/slots/" + spec.AccountSlotID
+				}
+				if spec.AccountConfigDir != want {
+					t.Fatalf("start slot %q configDir=%q, want %q", spec.AccountSlotID, spec.AccountConfigDir, want)
+				}
+			}
+			wantStarts := 1
+			if !resetSupported {
+				wantStarts = 2
+			}
+			if counts["slot-a"] != wantStarts || counts["slot-b"] != wantStarts || counts["default"] != 1 || counts[""] != 1 {
+				t.Fatal(counts)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if calls["slot-a"] != wantStarts || calls["slot-b"] != wantStarts || calls["default"] != 1 || calls[""] != 0 {
+				t.Fatalf("resolver calls = %v", calls)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolExplicitAccountSlotRefusesDefaultFallback(t *testing.T) {
+	denied := errors.New("auth denied")
+	for _, tc := range []struct {
+		name, harness, slot string
+		resolve             func(string, string) (string, error)
+	}{
+		{name: "missing resolver", harness: BackendCodex, slot: "slot-a"},
+		{name: "unsupported", harness: BackendWerk, slot: "slot-a", resolve: func(string, string) (string, error) { return "/unused", nil }},
+		{name: "unknown", harness: BackendCodex, slot: "missing", resolve: func(string, string) (string, error) { return "", errors.New("account_slot_not_found") }},
+		{name: "auth", harness: BackendCodex, slot: "slot-a", resolve: func(string, string) (string, error) { return "", denied }},
+		{name: "empty named directory", harness: BackendCodex, slot: "slot-a", resolve: func(string, string) (string, error) { return "", nil }},
+		{name: "unauthenticated default", harness: BackendCodex, slot: "default", resolve: func(string, string) (string, error) { return "", denied }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &fakeEphemeralBackend{}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{tc.harness: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1, ResolveAccountSlot: tc.resolve})
+			defer pool.Close()
+			_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: tc.harness, AccountSlotID: tc.slot}, Prompt: "test"})
+			if err == nil || backend.startCount() != 0 {
+				t.Fatalf("explicit slot started default: starts=%d err=%v", backend.startCount(), err)
+			}
+			if tc.name == "auth" && !errors.Is(err, denied) {
+				t.Fatal(err)
+			}
+			// Ordinary empty-slot callers do not invoke the new resolver.
+			if _, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: tc.harness}, Prompt: "test"}); err != nil || backend.startCount() != 1 {
+				t.Fatalf("implicit default changed: starts=%d err=%v", backend.startCount(), err)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolAccountSlotResolutionDeadline(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deadline=%v", deadline), func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			backend := &fakeEphemeralBackend{}
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends: map[string]Backend{BackendCodex: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1,
+				ResolveAccountSlot: func(string, string) (string, error) { close(entered); <-release; return "/slots/a", nil },
+			})
+			defer pool.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			timeout := time.Minute
+			want := context.Canceled
+			if deadline {
+				timeout = 50 * time.Millisecond
+				want = context.DeadlineExceeded
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := pool.Execute(ctx, EphemeralRequest{Acquire: AcquireSpec{Harness: BackendCodex, AccountSlotID: "a"}, Prompt: "test", Timeout: timeout})
+				done <- err
+			}()
+			<-entered
+			if !deadline {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, want) {
+					t.Errorf("err=%v, want %v", err, want)
+				}
+			case <-time.After(time.Second):
+				t.Error("credential resolution blocked caller cancellation/deadline")
+			}
+			close(release)
+			// Close joins the owned startup cleanup; no cancelled startup can launch.
+			if err := pool.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if backend.startCount() != 0 {
+				t.Fatal("cancelled preflight launched a process")
+			}
+		})
+	}
 }

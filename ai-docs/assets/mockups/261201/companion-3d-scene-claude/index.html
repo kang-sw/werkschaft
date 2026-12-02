@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Companion 3D scene · look-dev bake-off (Claude)</title>
+<link rel="stylesheet" href="./styles.css">
+<script type="module" src="./app.mjs"></script>
+</head>
+<body data-layout="wide">
+
+<div id="shell">
+  <!-- Werkschaft chrome (shown in the Docked layout so the 240×280 slot is judged in context) -->
+  <header class="topbar" aria-hidden="true">
+    <div class="brand"><span class="mark"></span>Werkschaft</div>
+    <nav class="tabs"><span class="tab on">devenv</span><span class="tab">ws-dashboard</span><span class="tab">notes</span></nav>
+    <div class="tb-right"><span class="chip ok">3 agents live</span></div>
+  </header>
+
+  <aside class="rail" aria-label="Sessions (mock)">
+    <div class="rail-head"><span class="lbl">Sessions</span><span class="count">6</span></div>
+    <div class="rows">
+      <div class="rs cur"><span class="pd think"></span><span class="rid">lead · companion look-dev</span><span class="ts">2m</span></div>
+      <div class="rs"><span class="pd tool"></span><span class="rid">mockup-writer · claude</span><span class="ts">now</span></div>
+      <div class="rs"><span class="pd reply"></span><span class="rid">mockup-writer · codex</span><span class="ts">now</span></div>
+      <div class="rs"><span class="pd idle"></span><span class="rid">ticket-worker · ephemeral-pool</span><span class="ts">1h</span></div>
+      <div class="rs"><span class="pd idle"></span><span class="rid">review · wscompact dedup</span><span class="ts">3h</span></div>
+      <div class="rs"><span class="pd idle"></span><span class="rid">research · vrm palm probe</span><span class="ts">1d</span></div>
+    </div>
+    <div class="rail-spacer"></div>
+    <section class="companion-card" aria-label="Companion">
+      <div class="cc-head">
+        <span class="cc-dot"></span>
+        <span id="dock-name" class="cc-name">Companion</span>
+        <span id="dock-state" class="cc-state">riding · glass lift</span>
+        <button class="ibtn cc-expand" type="button" title="Open wide cinematic (L)" data-layout-target="wide">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div id="dock-slot" class="dock-slot"></div>
+    </section>
+  </aside>
+
+  <main class="stage">
+    <div class="stage-mock" aria-hidden="true">
+      <div class="m-head"><span class="m-title">lead · companion look-dev</span><span class="chip">whiteboard</span></div>
+      <div class="m-msg"><span class="m-who">you</span><span class="m-line w80"></span><span class="m-line w55"></span></div>
+      <div class="m-msg agent"><span class="m-who">lead</span><span class="m-line w90"></span><span class="m-line w70"></span><span class="m-line w40"></span></div>
+      <div class="m-msg agent"><span class="m-who">tool</span><span class="m-block"></span></div>
+      <div class="m-composer"><span class="m-line w30"></span></div>
+    </div>
+    <div id="stage-host" class="stage-host"><canvas id="view" tabindex="0" aria-label="3D companion scene"></canvas></div>
+    <div id="caption" class="caption" aria-live="polite">
+      <div id="cap-scene" class="cap-scene"></div>
+      <div class="cap-sub"><span id="cap-time"></span><span id="cap-level" class="cap-level"></span></div>
+    </div>
+  </main>
+
+  <footer class="bottombar" aria-hidden="true"><span>develop</span><span>ws 0.42 · daemon ok</span><span class="grow"></span><span>companion · webgl2</span></footer>
+</div>
+
+<aside id="hud" aria-label="Look-dev controls">
+  <div class="hud-head">
+    <div class="hud-title" title="Companion scene look-dev">Companion scene</div>
+    <span id="save-chip" class="chip save" data-state="idle">in-memory</span>
+    <button id="hud-toggle" class="ibtn" type="button" title="Collapse panel (H)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+
+  <div class="hud-body">
+    <section>
+      <h3>Scene</h3>
+      <div id="seg-scene" class="seg" role="group" aria-label="Scene"></div>
+    </section>
+
+    <section>
+      <h3>Time of day</h3>
+      <div id="seg-tod" class="seg" role="group" aria-label="Time of day"></div>
+    </section>
+
+    <section>
+      <h3>Look <span id="val-stylize" class="val"></span></h3>
+      <label class="range-row"><span>Anime</span><input id="rng-stylize" type="range" min="0" max="100" step="1" aria-label="Anime to realism"><span>Real</span></label>
+    </section>
+
+    <section id="sec-elevator">
+      <h3>Glass lift</h3>
+      <div class="row">
+        <button id="btn-play" class="ibtn primary" type="button" title="Play / pause auto-ride (Space)"></button>
+        <div id="seg-level" class="seg grow" role="group" aria-label="Elevator level"></div>
+      </div>
+      <label class="range-row"><span>L1</span><input id="rng-elev" type="range" min="0" max="1000" step="1" aria-label="Elevation"><span>L3</span></label>
+      <div id="elev-readout" class="readout"></div>
+    </section>
+
+    <section>
+      <h3>Camera</h3>
+      <div class="row">
+        <div id="seg-preset" class="seg grow" role="group" aria-label="Camera preset"></div>
+        <button id="btn-resetcam" class="ibtn" type="button" title="Reset camera (R)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5M3 2.5v2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <label class="range-row"><span>Parallax</span><input id="rng-parallax" type="range" min="0" max="100" step="1" aria-label="Parallax"><span id="val-parallax" class="val"></span></label>
+      <p class="hint">Drag to look · wheel to zoom · double-click to reset</p>
+    </section>
+
+    <section>
+      <h3>Layout</h3>
+      <div id="seg-layout" class="seg" role="group" aria-label="Layout"></div>
+    </section>
+
+    <section>
+      <h3>Companion</h3>
+      <div id="seg-companion" class="seg" role="group" aria-label="Companion"></div>
+      <div class="vrm-row">
+        <button id="btn-vrm" class="btn" type="button">Load .vrm…</button>
+        <span id="vrm-name" class="vrm-name" data-state="none"></span>
+        <button id="btn-vrm-clear" class="ibtn" type="button" title="Remove VRM, back to stand-in" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <input id="vrm-file" type="file" accept=".vrm" hidden>
+      </div>
+      <p class="hint">…or drop a .vrm anywhere. The file never leaves this page.</p>
+    </section>
+  </div>
+
+  <div class="hud-foot">
+    <span class="keys"><kbd>1</kbd><kbd>2</kbd> scene <kbd>T</kbd> time <kbd>␣</kbd> ride <kbd>L</kbd> layout <kbd>H</kbd> hide</span>
+    <span id="stats" class="stats"></span>
+  </div>
+</aside>
+
+<button id="hud-reopen" class="ibtn reopen" type="button" title="Show panel (H)" hidden>
+  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="4" r="1.6" fill="currentColor"/><circle cx="5.5" cy="8" r="1.6" fill="currentColor"/><circle cx="9" cy="12" r="1.6" fill="currentColor"/></svg>
+</button>
+
+<div id="drop-veil" class="drop-veil"><div class="drop-card">Drop a <b>.vrm</b> to load it as the companion</div></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="boot" class="boot"><div class="spinner"></div><p id="boot-msg">Loading…</p></div>
+
+</body>
+</html>

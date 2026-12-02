@@ -291,6 +291,9 @@ func (c *conv) restartIfDue() bool {
 		c.mcpRestarted[name] = true
 	}
 	if err := c.restartProcess(); err != nil {
+		if rotationPending(err) != nil {
+			return true
+		}
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restart: %v\n", c.rec.ReplyID, err)
 		return false
 	}
@@ -310,16 +313,18 @@ func (c *conv) restartProcess() error {
 		return err
 	}
 	c.stopProcess("")
-	if err := c.startProcess(); err != nil {
-		c.setStatus(func() { c.lastErr = err.Error() })
-		c.live.writeSnapshot()
+	return afterRotation(c.startProcess(), func(err error) error {
+		if err != nil {
+			c.setStatus(func() { c.lastErr = err.Error() })
+			c.live.writeSnapshot()
+			c.r.notify(c.rec.ReplyID, c.rec.Root)
+			return err
+		}
+		c.kick()
+		if !c.turn {
+			c.armIdle()
+		}
 		c.r.notify(c.rec.ReplyID, c.rec.Root)
-		return err
-	}
-	c.kick()
-	if !c.turn {
-		c.armIdle()
-	}
-	c.r.notify(c.rec.ReplyID, c.rec.Root)
-	return nil
+		return nil
+	})
 }

@@ -51,8 +51,12 @@ type companionRuntime struct {
 	configOpts wsconfig.Options
 
 	// Serialization mutexes ordered strictly before r.mu -> wsagent locks.
-	bodyLaunchMu sync.Mutex
-	workLaunchMu sync.Mutex
+	bodyLaunchMu   sync.Mutex
+	workLaunchMu   sync.Mutex
+	studioLaunchMu sync.Mutex
+	studioClosed   map[string]bool
+	studioJobs     map[string]*companionStudioJob
+	studioNotify   func(replyID string) error
 
 	mu sync.Mutex
 
@@ -198,12 +202,27 @@ func (r *companionRuntime) OnCompanionActivity(role, replyID, wsKey string) {
 
 // OnCompanionTurnEnd is a runner callback hook kept for interface parity.
 func (r *companionRuntime) OnCompanionTurnEnd(role, replyID, wsKey, status, errText string) {
-	_, _, _, _, _ = role, replyID, wsKey, status, errText
+	if role == mcp.CompanionRoleRigStudio {
+		r.OnCompanionFilesWritten(role, replyID, wsKey)
+	}
 }
 
 // OnCompanionClose handles conversation close or unexpected crash for
 // companion-work (Brain). Must not block on the runner loop.
 func (r *companionRuntime) OnCompanionClose(role, replyID, wsKey, reason string) {
+	if role == mcp.CompanionRoleRigStudio {
+		r.mu.Lock()
+		if reason == "close" {
+			delete(r.studioClosed, replyID)
+		} else {
+			if r.studioClosed == nil {
+				r.studioClosed = map[string]bool{}
+			}
+			r.studioClosed[replyID] = true
+		}
+		r.mu.Unlock()
+		return
+	}
 	if role != mcp.CompanionRoleWork {
 		return
 	}

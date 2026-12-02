@@ -69,9 +69,9 @@ func recapBoard() *wswhiteboard.State {
 }
 
 func TestRenderSessionStateListsLatestSummaries(t *testing.T) {
-	got := renderSessionState(sessionRecord{Whiteboard: recapBoard()})
+	got := renderSessionState(sessionRecord{Whiteboard: recapBoard(), Todos: []todoItem{{Key: "next", Title: "Next task", Status: todoPending}}})
 	want := "\n### Whiteboard topics\n- alpha: newer panel recap\n"
-	if !strings.Contains(got, want) || strings.Count(got, "\n- ") != 1 {
+	if !strings.Contains(got, want) || strings.Count(got, "\n- ") != 2 {
 		t.Fatalf("summary missing or malformed:\n%s", got)
 	}
 	for _, absent := range []string{"beta", "gamma", "delta", "closed agent line", "outdated agent line", "newer system event", "decided A; waiting on B", "hidden panel body", "Whiteboard recaps"} {
@@ -79,7 +79,7 @@ func TestRenderSessionStateListsLatestSummaries(t *testing.T) {
 			t.Errorf("summary contains %q:\n%s", absent, got)
 		}
 	}
-	if strings.Index(got, "### Whiteboard topics") > strings.Index(got, "### Todos") {
+	if todos := strings.Index(got, "### Todos"); todos < 0 || strings.Index(got, "### Whiteboard topics") > todos {
 		t.Fatal("whiteboard summaries must precede todos")
 	}
 }

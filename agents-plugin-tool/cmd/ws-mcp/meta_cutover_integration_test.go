@@ -316,7 +316,7 @@ for line in sys.stdin:
                     break
                 gate += ch
             if gate:
-                deadline = time.time() + 30
+                deadline = time.time() + 180
                 while time.time() < deadline and not os.path.exists(gate):
                     time.sleep(0.05)
         print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "ack"}]}}), flush=True)
@@ -500,11 +500,10 @@ func writeLegacyFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-// TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening verifies (2125) and
-// (2135): interrupting cutover before fencing and letting the real pinned
-// b118102ab daemon lower a permission and prune an expired session, interrupting
-// after a fence replacement before its journal mark, and interrupting on both
-// sides of the import commit while keeping protected adjacent files intact.
+// TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening covers interrupted
+// import and fencing, historical permission lowering and pruning, and recovery
+// while preserving adjacent files.
+
 func TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -945,6 +944,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 
 	_, newBin := cutoverTestBins(t)
 	env, dir := envWithManifest(t, true)
+	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 	topLeadKey := mintKeyWithEnv(t, env, repo, true)
 

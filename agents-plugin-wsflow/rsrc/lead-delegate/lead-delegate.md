@@ -33,14 +33,31 @@ Apply before dispatch, and again when scope changes.
 - Give: outcome, input paths, permitted actions within the user's existing
   authorization, verification, and the boundary at which to return.
 - Give settled constraints; keep this conversation's decisions with you.
-- Tier: the workflow manual's tier rule.
-- Render the executor's floor with `{{.McpNamespace}}/playbook.render(name,
-  session_key: <your key>)` and give it the returned path:
-  - repository mutation → `delegate-implementer`, with `context: {plan_stem:
-    <short kebab-case task name>}`; when the executor commits in another
-    checkout, also pass that checkout as `root_override`
-  - anything else → `delegate-report`; for evidence gathering, require
-    sources and material gaps in the assignment
+- Size: the workflow manual's tier rule.
+- Repository mutation → explicitly render `delegate-implementer` using
+  `{{.McpNamespace}}/playbook.render` with your `session_key`,
+  `tier_override: <size>`, and hidden
+  `context: {plan_stem: <short kebab-case task name>}`. When the executor
+  commits in another checkout, pass it as `root_override` and use the same
+  `worktree` on hosted spawn. Use the manual's explicit render launch
+  path with the returned prompt, `recommended-tier:` passed as returned,
+  and `recommended-model:` / `recommended-reasoning-effort:` where the spawn
+  idiom takes a model. Write the reserved plan first as described below.
+- Anything else → `delegate-report`. For evidence gathering, require
+  sources and material gaps in the assignment.
+
+  <!-- ws:hosted-only:start -->
+  For hosted report delegation when current discovery advertises the tool,
+  call `{{.McpNamespace}}/agent.spawn_playbook(playbook: "delegate-report:<size>",
+  session_key: <your key>, authority: <assignment authority>, prompt: <assignment>)`.
+  Choose the size explicitly. On a capability miss use the workflow manual's
+  bundled launch fallback.
+  <!-- ws:hosted-only:end -->
+
+  For native report delegation or the hosted fallback, call
+  `{{.McpNamespace}}/playbook.render(name: "delegate-report",
+  session_key: <your key>, tier_override: <size>)` and use the returned
+  prompt and bindings with the manual's explicit render launch path.
 - `project_mode: plain` (the folder is not a Git repository) → the
   assignment says so: the executor verifies and reports its changed paths
   without branching or committing, and you offer no

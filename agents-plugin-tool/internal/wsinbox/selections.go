@@ -177,14 +177,14 @@ func selectionTags(text string) [][2]int {
 	return tags
 }
 
-// walkSelections keeps failed envelopes and length-framed <textref> bodies
-// opaque instead of recovering nested children. <textref> extraction runs
-// first so pasted <wb:selection> content inside a textref is never rewritten
-// or counted toward selection mentions or image ownership.
+// walkSelections keeps failed envelopes and length-framed <textref> /
+// <textfile> bodies opaque instead of recovering nested children. Extraction
+// runs first so pasted <wb:selection> content inside a text attachment is
+// never rewritten or counted toward selection mentions or image ownership.
 func walkSelections(text string, visit func(raw string, group bool, s *Selection)) {
-	if strings.Contains(text, textRefOpenPrefix) {
-		for _, part := range ParseTextRefs(text) {
-			if part.TextRef != nil {
+	if strings.Contains(text, textRefOpenPrefix) || strings.Contains(text, textFileOpenPrefix) {
+		for _, part := range ParseTextBlocks(text) {
+			if part.TextRef != nil || part.TextFile != nil {
 				visit(part.Text, true, nil)
 				continue
 			}
@@ -280,12 +280,12 @@ func parseSelection(raw string) *Selection {
 }
 
 // Excerpt is free owner text, without serialized selection/mention groups,
-// length-framed <textref> bodies, or attachment markers. Malformed groups
-// remain opaque, literal text.
+// length-framed <textref>/<textfile> bodies, or attachment markers. Malformed
+// groups remain opaque, literal text.
 func (e Entry) Excerpt() string {
 	var parts []string
 	for _, text := range e.Parts {
-		text, _ = StripTextRefs(text)
+		text, _, _ = StripTextBlocks(text)
 		walkSelections(text, func(raw string, group bool, s *Selection) {
 			if s != nil {
 				return

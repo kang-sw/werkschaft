@@ -51,11 +51,13 @@ var companionRigStudioScriptFiles = []string{
 }
 
 type companionRigStudioBoot struct {
-	PackID     string `json:"packId"`
-	RuntimeURL string `json:"runtimeUrl"`
-	Lang       string `json:"lang"`
-	Theme      string `json:"theme"`
-	Version    string `json:"version"`
+	PackID     string   `json:"packId"`
+	AuthorURL  string   `json:"authorURL"`
+	StdRefs    []string `json:"stdRefs"`
+	RuntimeURL string   `json:"runtimeUrl"`
+	Lang       string   `json:"lang"`
+	Theme      string   `json:"theme"`
+	Version    string   `json:"version"`
 }
 
 type companionRigStudioPageData struct {
@@ -84,6 +86,7 @@ func companionRigStudioCSP(nonce string) string {
 		"script-src 'nonce-" + nonce + "' 'self'; " +
 		"style-src 'nonce-" + nonce + "'; " +
 		"connect-src 'self' blob:; " +
+		"frame-src 'self'; " +
 		"img-src 'self' blob: data:; " +
 		"base-uri 'none'; " +
 		"form-action 'none'; " +
@@ -109,6 +112,12 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 		return "", "", fmt.Errorf("read studio css: %w", err)
 	}
 
+	authorCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-author.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio author css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
+
 	var jsBuf strings.Builder
 	for i, name := range companionRigStudioScriptFiles {
 		raw, rerr := readCompanionRigStudioAsset(name)
@@ -122,8 +131,15 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 	}
 
 	runtimeName, _ := CompanionRigStudioAsset()
+	authorName, _ := companionRigStudioAuthorAsset()
+	authorURL := ""
+	if authorName != "" {
+		authorURL = "/s/" + authorName
+	}
 	bootBytes, err := json.Marshal(companionRigStudioBoot{
 		PackID:     packID,
+		AuthorURL:  authorURL,
+		StdRefs:    companionRigStudioStdRefs(),
 		RuntimeURL: "/s/" + runtimeName,
 		Lang:       lang,
 		Theme:      theme,

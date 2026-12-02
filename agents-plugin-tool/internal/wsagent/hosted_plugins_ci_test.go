@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -35,5 +36,9 @@ func TestHostedPluginEnvironmentUsesNativeTemplatePaths(t *testing.T) {
 		if env[key] != want {
 			t.Errorf("%s = %q, want %q", key, env[key], want)
 		}
+	}
+	legacy, err := HostedPluginEnvironment("ws", root)
+	if err != nil || !reflect.DeepEqual(legacy, env) {
+		t.Fatalf("direct legacy alias = %v, %v; want %v", legacy, err, env)
 	}
 }

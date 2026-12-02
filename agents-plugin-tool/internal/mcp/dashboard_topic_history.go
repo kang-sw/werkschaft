@@ -62,6 +62,7 @@ const (
 // gone or has no board.
 func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration, lang string, names []string, target string) ([]wswhiteboard.TopicFragment, bool) {
 	key := reg.ReplyID + "\x00" + lang
+	agentStamp := func(ids []string) string { return src.BoardAgentStamp(reg.ReplyID, ids) }
 	tickets := func(root string) func(string) (string, bool) {
 		return func(stem string) (string, bool) { return src.ticketDirs.status(root, stem) }
 	}
@@ -71,7 +72,7 @@ func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration
 	// cloning the board (Snapshot marshals the whole board twice).
 	if memo && target == "" {
 		if root, board, ok := src.peekHistoryBoard(reg); ok {
-			if frags, hit := src.history.lookup(key, board, names, tickets(root), src.historyImageSrc(root, reg.ReplyID)); hit {
+			if frags, hit := src.history.lookup(key, board, names, tickets(root), src.historyImageSrc(root, reg.ReplyID), agentStamp); hit {
 				return frags, true
 			}
 		}
@@ -90,13 +91,15 @@ func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration
 	board := topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld)
 	imageSrc := src.historyImageSrc(record.Root, reg.ReplyID)
 	if memo && target != "" {
-		if frags, hit := src.history.lookup(key, board, names, tickets(record.Root), imageSrc); hit {
+		if frags, hit := src.history.lookup(key, board, names, tickets(record.Root), imageSrc, agentStamp); hit {
 			return frags, true
 		}
 	}
 	resolver := &recordedTickets{status: tickets(record.Root), seen: map[string]ticketDep{}}
 	in := servedViewInput(record, reg.ReplyID)
 	in.Tickets = resolver
+	agents := src.boardAgents(reg.ReplyID)
+	in.Agents = agents
 	var used *[]imageDep
 	in.ImageSrc = func(path string) string {
 		s := imageSrc(path)
@@ -142,7 +145,8 @@ func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration
 		for _, t := range view.DeferredTopics {
 			known[t.Name] = true
 		}
-		src.history.store(key, board, resolver.seen, known, rendered)
+		ids, stamp := agents.captured()
+		src.history.store(key, board, resolver.seen, known, rendered, ids, stamp)
 	}
 	return topics, true
 }
@@ -218,13 +222,15 @@ type topicHistoryMemo struct {
 // topicHistoryView is immutable once published, apart from used, which only
 // the memo's lock guards.
 type topicHistoryView struct {
-	board   string
-	gen     uint64
-	tickets map[string]ticketDep
-	known   map[string]bool
-	topics  map[string]topicHistoryEntry
-	bytes   int
-	used    uint64
+	board      string
+	gen        uint64
+	agents     []string
+	agentStamp string
+	tickets    map[string]ticketDep
+	known      map[string]bool
+	topics     map[string]topicHistoryEntry
+	bytes      int
+	used       uint64
 }
 
 type topicHistoryEntry struct {
@@ -246,7 +252,7 @@ type ticketDep struct {
 // lookup answers names from the record for key when the board, the
 // recorded ticket statuses, and each named fragment's image versions are
 // unchanged; false sends the caller to the slow path.
-func (m *topicHistoryMemo) lookup(key, board string, names []string, tickets func(string) (string, bool), imageSrc func(string) string) ([]wswhiteboard.TopicFragment, bool) {
+func (m *topicHistoryMemo) lookup(key, board string, names []string, tickets func(string) (string, bool), imageSrc func(string) string, agentStamp func([]string) string) ([]wswhiteboard.TopicFragment, bool) {
 	m.mu.Lock()
 	v := m.views[key]
 	if v != nil {
@@ -254,7 +260,7 @@ func (m *topicHistoryMemo) lookup(key, board string, names []string, tickets fun
 		v.used = m.tick
 	}
 	m.mu.Unlock()
-	if v == nil || v.board != board {
+	if v == nil || v.board != board || agentStamp(v.agents) != v.agentStamp {
 		return nil, false
 	}
 	var out []wswhiteboard.TopicFragment
@@ -309,17 +315,17 @@ func (m *topicHistoryMemo) rendered(name string) {
 // carry over for revision reuse, and the ones this read rendered or
 // revalidated join it under the record's generation, which moves when the
 // board or the resolved ticket statuses differ from the previous record's.
-func (m *topicHistoryMemo) store(key, board string, tickets map[string]ticketDep, known map[string]bool, rendered map[string]topicHistoryEntry) {
+func (m *topicHistoryMemo) store(key, board string, tickets map[string]ticketDep, known map[string]bool, rendered map[string]topicHistoryEntry, agents []string, agentStamp string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.views == nil {
 		m.views = map[string]*topicHistoryView{}
 	}
 	old := m.views[key]
-	next := &topicHistoryView{board: board, gen: 1, tickets: tickets, known: known, topics: map[string]topicHistoryEntry{}}
+	next := &topicHistoryView{board: board, gen: 1, tickets: tickets, known: known, topics: map[string]topicHistoryEntry{}, agents: agents, agentStamp: agentStamp}
 	if old != nil {
 		next.gen = old.gen
-		if old.board != board || !maps.Equal(old.tickets, tickets) {
+		if old.board != board || old.agentStamp != agentStamp || !maps.Equal(old.tickets, tickets) {
 			next.gen++
 		}
 		maps.Copy(next.topics, old.topics)

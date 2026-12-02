@@ -20,7 +20,7 @@ func (e *Entry) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	for _, key := range []string{"id", "kind", "panel_id", "panel_name", "legacy_content", "item_id", "recap", "text", "at", "imported", "topic_state", "board_notice", "waiting_on", "unblocked_receipt", "inputs", "inputs_floor", "seq", "answer_sent_at", "mockup"} {
+	for _, key := range []string{"id", "kind", "panel_id", "panel_name", "legacy_content", "item_id", "recap", "text", "at", "imported", "topic_state", "board_notice", "agent_event", "waiting_on", "unblocked_receipt", "inputs", "inputs_floor", "seq", "answer_sent_at", "mockup"} {
 		delete(fields, key)
 	}
 	*e = Entry(known)
@@ -53,6 +53,7 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 func (e Entry) clone() Entry {
 	e.TopicState = cloneRaw(e.TopicState)
 	e.BoardNotice = cloneRaw(e.BoardNotice)
+	e.AgentEvent = cloneRaw(e.AgentEvent)
 	e.WaitingOn = cloneRaw(e.WaitingOn)
 	e.UnblockedReceipt = cloneRaw(e.UnblockedReceipt)
 	e.Inputs = cloneRaw(e.Inputs)

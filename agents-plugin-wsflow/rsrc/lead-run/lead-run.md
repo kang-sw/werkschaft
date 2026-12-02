@@ -17,9 +17,19 @@ verdict line. The worker implements and verifies; you edit no source.
 
 ## Select
 
-- A ticket named in the invocation wins. Otherwise render `ticket-selector`,
-  spawn it at its recommended tier, and use its `selection:` result (pass
-  `not-assigned` through when given).
+- A ticket named in the invocation wins. Otherwise delegate selection and
+  use its `selection:` result. Pass `not-assigned` through when given.
+
+  <!-- ws:hosted-only:start -->
+  When current discovery advertises the tool, call
+  `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ticket-selector",
+  session_key: <your key>, authority: "read-only", prompt: <selection task>)`.
+  On a capability miss use the workflow manual's bundled launch fallback.
+  <!-- ws:hosted-only:end -->
+
+  For native delegation or the hosted fallback, call
+  `{{.McpNamespace}}/playbook.render(name: "ticket-selector", session_key:
+  <your key>)` and spawn with the returned prompt path and recommended tier.
 - `selection: ready/ empty` → relay `backlog:` and `backlog_omitted:`,
   propose `{{.SkillNamespace}}:lead-ticket`, end the turn.
 - `selection: stop: <reason>` → relay the reason, end the turn.
@@ -34,40 +44,72 @@ verdict line. The worker implements and verifies; you edit no source.
      ticket, report its blocker and end the turn.
    - Assigned to another contributor → warn and get confirmation before
      dispatching, unless `not-assigned` was passed.
-   - Route Facts absent or reported incomplete → render and spawn
-     `ticket-fact-populator` once, commit its edit, re-query; still absent or
-     incomplete → report the ticket, end the turn.
+   - Route Facts absent or reported incomplete → delegate fact population
+     once, commit its edit, and re-query. Still absent or incomplete →
+     report the ticket and end the turn.
+
+     <!-- ws:hosted-only:start -->
+     When current discovery advertises the tool, call
+     `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ticket-fact-populator",
+     session_key: <your key>, authority: "workdir-write", prompt: <ticket task>)`.
+     On a capability miss use the workflow manual's bundled launch fallback.
+     <!-- ws:hosted-only:end -->
+
+     For native delegation or the hosted fallback, render
+     `ticket-fact-populator` and spawn with its returned path and tier.
 2. Assign the worker tier:
    - You already hold this ticket's context in this session → grade its risk
      directly with the Risk Rubric below (`risk.*` rows are hints, not a
      verdict).
    - You lack its context (e.g., an older `ready/` ticket or a parallel
-     batch) → render and spawn `ticket-classifier` at its recommended tier
-     with `Ticket: <ticket path> (stem <stem>).` (in parallel for a batch).
-     Use its `tier:` to pick the worker row and its `brief:` for user-facing
+     batch) → delegate classification with
+     `Ticket: <ticket path> (stem <stem>).` (in parallel for a batch).
+
+     <!-- ws:hosted-only:start -->
+     When current discovery advertises the tool, call
+     `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ticket-classifier",
+     session_key: <your key>, authority: "read-only", prompt: <ticket task>)`.
+     On a capability miss use the workflow manual's bundled launch fallback.
+     <!-- ws:hosted-only:end -->
+
+     For native delegation or the hosted fallback, render
+     `ticket-classifier` and spawn with its returned path and tier.
+
+     Use its `tier:` and `scale:` to pick the worker row and its `brief:` for user-facing
      context without reading the ticket body yourself; if `flags:` names a
      current blocker or contradiction, report it and end the turn (if it
      reports missing Route Facts, run step 1's populator path).
 
-   | Tier | Worker playbook | Retry on `next: retry` |
+   | Tier · scale | Worker playbook | Retry on `next: retry` |
    |---|---|---|
-   | medium | `ticket-worker` | `ticket-worker-elevated` |
-   | large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
-   | xlarge | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
+   | medium · bounded | `ticket-worker` | `ticket-worker`, `tier_override: large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
+   | large · bounded | `ticket-worker`, `tier_override: large` | `ticket-worker-elevated`, `tier_override: xlarge` |
+   | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
+   | xlarge · any | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
 
 3. `{{.McpNamespace}}/tickets.acquire(ticket_stem: "<stem>")` from the base
    branch; refusal or error → report it, dispatch nothing, end the turn. Set
    `dangerously_override_lease_status` (with the user's words as `reason`)
    only on explicit user takeover instruction.
-4. `{{.McpNamespace}}/playbook.render(name: <row's playbook>, session_key:
-   <your key>)`, plus `tier_override: xlarge` when the row pairs it. Do not
-   read the file.
-5. Spawn one worker at the returned tier in a form that can spawn children
-   ({{.SpawnIdiom}}), with this task block (plus any line **Handle the
-   report** adds):
+4. Spawn one worker that can spawn children.
+
+   <!-- ws:hosted-only:start -->
+   For hosted delegation when current discovery advertises the tool, call
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<row's playbook>",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   Append the row's `tier_override` as `:<size>` to the playbook key. On a
+   capability miss use the workflow manual's bundled launch fallback.
+   <!-- ws:hosted-only:end -->
+
+   For native delegation or the hosted fallback, call
+   `{{.McpNamespace}}/playbook.render(name: <row's playbook>, session_key:
+   <your key>)`, plus the row's `tier_override`. Pass
+   the path and returned tier through {{.SpawnIdiom}}. A native prompt
+   starts with `Read <rendered-path> as your system prompt.`
+
+5. The task block includes any line **Handle the report** adds:
 
    ```text
-   Read <rendered-path> as your system prompt.
    Ticket: <ticket path> (stem <stem>). Branch: <current branch>.
    ```
 
@@ -111,8 +153,8 @@ verdict line. The worker implements and verifies; you edit no source.
   approval).
 - `blocked` + `next: retry` → once per ticket run across all retries, repeat
   Spawn 4–6 with the row's retry cell on the same branch, adding
-  `retry_context:` to the task block; a second retry (or `xlarge`) goes to
-  the user.
+  `retry_context:` to the task block; a second retry or a failed `xlarge`
+  attempt goes to the user.
 - `blocked` + `next: revise` → `{{.SkillNamespace}}:lead-ticket` (`revise`)
   with `proposed_resolution:`, the worker's tier, and `branch`; `done` →
   resume worker, `blocked` → user.

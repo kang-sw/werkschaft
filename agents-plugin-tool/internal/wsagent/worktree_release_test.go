@@ -574,7 +574,7 @@ func TestCheckoutReleaseTellsMailClaimedBeforeHolderScan(t *testing.T) {
 	key := h.keyOf(sleeper)
 	releaseAfterBindings(t, clk, wt)
 
-	holders := newFakeHolders()
+	holders := newFakeHolders(t)
 	entered, gate := make(chan struct{}), make(chan struct{})
 	var first, opened sync.Once
 	holders.scanHook = func() { first.Do(func() { close(entered); <-gate }) }
@@ -677,7 +677,7 @@ func TestCheckoutReleaseTellsSendersOfMailHeldBeforeTheRelease(t *testing.T) {
 	h.asleep(sleeper)
 	key := h.keyOf(sleeper)
 
-	holders := newFakeHolders()
+	holders := newFakeHolders(t)
 	entered, gate := make(chan struct{}), make(chan struct{})
 	var first, opened sync.Once
 	holders.scanHook = func() { first.Do(func() { close(entered); <-gate }) }
