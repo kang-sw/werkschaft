@@ -19,7 +19,8 @@
     if (!changed && bootDuplicate) return;
     var controlledResize = typeof BoardScroll !== "undefined" && BoardScroll.hasReading();
     if (controlledResize) { BoardScroll.beforeResize(); BoardScroll.applyGeometryDelta("card-resize"); }
-    var viewTopY = col.scrollTop + anchorSized.padTop + anchorRailInset(col);
+    var nativeTop = col.scrollTop;
+    var viewTopY = nativeTop + anchorSized.padTop + anchorRailInset(col);
     var anchor = freeFindTopVisibleIdx(list, col, viewTopY);
     var mutated = false;
     for (var i = 0; i < entries.length; i++) {
@@ -57,7 +58,7 @@
         }
       }
     }
-    if (!mutated) { if (controlledResize) BoardScroll.syncGeometry(); return; }
+    if (!mutated) { if (controlledResize) BoardScroll.syncGeometry(nativeTop); return; }
     if (freeWinStart === 0) {
       var y0 = freePos.get(list[0]);
       if (y0 !== undefined) {
@@ -106,7 +107,7 @@
       }
     }
     // Pinned: compensate now, in this callback, so no frame paints the unshifted card.
-    if (controlledResize) BoardScroll.syncGeometry();
+    if (controlledResize) BoardScroll.syncGeometry(nativeTop);
     else { freePinSync(); freePinLayout(); }
   }
   function freeFlushScrolledOutHeld() {

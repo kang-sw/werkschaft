@@ -255,3 +255,96 @@ test('an already valid offset needs no deferred first-height restore', () => {
   const { plans } = pendingDocumentRestore(true, 10);
   assert.equal(plans.at(-1).pending, false); near(plans.at(-1).offset, -10, 'valid offset retained');
 });
+
+function clampedBeforeObserver() {
+  const w = createWorld(24, { colTop: 91, clientTop: 3, boardOriginY: 47 }), c = w.c, n = w.select(3), ref = n.querySelector('p');
+  c.BoardScroll.remember(ref);
+  const saved = c.boardReadingCapture(w.bcol, w.top, ref), native = w.top, requested = native + 52;
+  w.board.style.minHeight = (native + 800) + 'px';
+  w.resetStats(); c.BoardScroll.set(requested, 'geometry', { knownTop: native, max: requested });
+  assert.equal(w.top, native, 'the browser clamps the projected destination');
+  assert.equal(c.BoardScroll.sampledTop, requested, 'the final writer retains the requested top without readback');
+  assert.equal(w.stats.top, 0);
+  c.BoardScroll.publishReading(c.boardProjectReading(saved, c.freePos, requested));
+  w.board.style.minHeight = '100000px';
+  w.resetStats(); w.fire('scroll');
+  assert.equal(w.stats.top + w.stats.rect + w.stats.height + w.stats.dimensions, 0, 'native listener records without geometry');
+  return { w, c, n, ref, requested, expected: saved.primary.offset - 52 };
+}
+
+test('a native clamp is reconciled in the real RO measurement before the scroll frame', () => {
+  const { w, c, n, ref, requested, expected } = clampedBeforeObserver();
+  const plans = [], withPlan = c.BoardViewport.withPlan;
+  c.BoardViewport.withPlan = (p, apply) => { plans.push(p); return withPlan(p, apply); };
+  c.BoardScroll.applyGeometryDelta('render', { layout: true });
+  n.querySelector('[data-before]').h += 20;
+  w.resize(n);
+  assert.equal(plans.length, 1, 'the observer performs one composed MEASURE/APPLY');
+  assert.equal(w.stats.top, 2, 'layout preparation requires a fresh sample after the observer entry sample');
+  near(plans[0].boardOffset, 47, 'current measured board origin');
+  near(ref.getBoundingClientRect().top - 94, expected, 'prepaint reading line after native clamp');
+  near(w.top, requested + 20, 'one correction uses actual native top');
+  assert.equal(c.BoardScroll.state(), 'READING', 'a controller clamp is not user takeover');
+  assert.equal(w.writes.length, 1);
+  w.drain();
+  near(ref.getBoundingClientRect().top - 94, expected, 'later native attribution does not replay the correction');
+  assert.equal(w.stats.finalReads, 0);
+});
+
+test('real input before the clamp observer retains user ownership and cancels automatic correction', () => {
+  const { w, c, n } = clampedBeforeObserver();
+  w.fire('wheel', { deltaY: 20 }); w.native(w.top + 20);
+  assert.equal(w.stats.top + w.stats.rect + w.stats.height + w.stats.dimensions, 0, 'input handlers do not read geometry');
+  const actual = w.top;
+  n.querySelector('[data-before]').h += 20; w.resize(n);
+  assert.equal(c.BoardScroll.state(), 'GESTURING');
+  near(w.top, actual, 'the observer cannot overwrite real wheel motion');
+  assert.equal(w.writes.length, 0);
+  w.resetStats(); w.tick();
+  assert.equal(w.stats.top, 1, 'ordinary native frame still samples once');
+  assert.equal(w.stats.height, 0, 'ordinary native frame uses cached heights');
+  near(w.top, actual, 'the recorded controller write is not misattributed to this user input');
+});
+
+
+test('an owned reading capture uses actual native top before attribution runs', () => {
+  const { w, c, ref } = clampedBeforeObserver();
+  c.BoardScroll.remember(ref);
+  near(c.BoardViewport.geometry().boardOriginY, 47, 'capture caches the actual measured origin');
+  assert.equal(w.stats.top, 1, 'capture samples native top only when it already measures geometry');
+});
+
+test('a clamped no-op geometry write still publishes measured owner and reading top', () => {
+  const { w, c, n, ref } = clampedBeforeObserver(), actual = w.top;
+  const saved = c.boardReadingCapture(w.bcol, actual, ref);
+  c.BoardScroll.publishReading(saved); w.resetStats();
+  c.BoardScroll.applyGeometryDelta('render', { layout: true }); w.resize(n);
+  assert.equal(w.writes.length, 0, 'the destination already equals actual native top');
+  near(c.BoardScroll.sampledTop, actual, 'the no-op must still reconcile measured owner state');
+  near(c.BoardViewport.geometry().boardOriginY, 47, 'no-op origin');
+  const line = ref.getBoundingClientRect().top;
+  n.querySelector('[data-before]').h += 20; w.resize(n); w.drain();
+  near(ref.getBoundingClientRect().top, line, 'published actual reading top survives the next resize');
+  assert.equal(c.BoardScroll.state(), 'READING');
+});
+
+test('layout preparation invalidates the earlier observer top sample', () => {
+  const w = createWorld(24, { colTop: 91, clientTop: 3, boardOriginY: 47 }), c = w.c, n = w.select(3), before = w.top;
+  c.BoardScroll.remember(n.querySelector('p'));
+  n.setAttribute('data-wb-virtual', '');
+  const hydrate = c.virtualHydrate; let prepared = false, plan;
+  c.virtualHydrate = (...args) => {
+    const result = hydrate(...args);
+    if (!prepared) {
+      prepared = true; w.board.style.minHeight = (before - 52 + 800) + 'px'; w.bcol.scrollTop = before;
+      w.board.style.minHeight = '100000px';
+    }
+    return result;
+  };
+  const withPlan = c.BoardViewport.withPlan; c.BoardViewport.withPlan = (p, apply) => { plan = p; return withPlan(p, apply); };
+  c.BoardScroll.applyGeometryDelta('render', { layout: true }); w.resize(n);
+  assert.equal(prepared, true);
+  near(plan.top, before - 52, 'the MEASURE snapshot follows PREPARE native bounds');
+  near(plan.boardOffset, 47, 'the board origin uses the same post-prepare native snapshot');
+  assert.equal(w.stats.finalReads, 0);
+});

@@ -574,7 +574,8 @@ async function viewportSwaps(browser, viewport) {
       // Supersede A while its fragment is held; B is the newest mount.
       const stale = await request(a), latest = await request(b);
       await stale.continue(); await latest.continue(); await mounted(b);
-      assert.equal(await f.locator('#r-board [data-topic]').count(), count);
+      assert.deepEqual(await f.locator('#r-board section.topic[data-topic]').evaluateAll(ns => ns.map(n => n.getAttribute('data-topic'))),
+        Array.from({ length: count }, (_, i) => 'Viewport b ' + i), 'only the newest B topic shells survive supersession');
       await page.unroute(/\/fragment\?.*&kind=/);
       console.log('PASS VIEWPORT A/B/A ' + count + ' ' + viewport.width + 'x' + viewport.height + ' origins=' + origins);
     }

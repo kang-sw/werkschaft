@@ -23,6 +23,7 @@
     function capture(ref, offset) {
       if (!col || !measured || typeof boardReadingCapture !== "function") return null;
       var pin = !ref && typeof freePinned === "function" ? freePinned() : null;
+      top = api.sampledTop = col.scrollTop;
       return boardReadingCapture(col, top, ref || pin && pin.node, offset);
     }
     function remember(ref, offset) {
@@ -35,9 +36,9 @@
       if (pendingRestore && pendingRestore.session === epoch && pendingRestore.intent === intent && !batch.restore) { batch.restore = pendingRestore; batch.layout = true; }
       return batch;
     }
-    function readBatch(b, synchronous) {
+    function readBatch(b, synchronous, nativeTop) {
       if (!col || b !== batch || b.session !== epoch || depth || mode === "IDLE" || api.blocked()) return null;
-      var saved = b.reading;
+      var saved = b.reading, prepared = false;
       var resolved = typeof boardReadingResolve === "function" ? boardReadingResolve(saved, col) : null;
       if (b.restore) {
         var target = anchorNode(b.restore.key);
@@ -46,10 +47,11 @@
             offset: typeof b.restore.offset === "number" ? b.restore.offset : anchorRailInset(col) };
         }
       }
-      var p = { scrollportOriginY: BoardViewportDOM.origin(col), batch: b, intent: intent, generation: b.generation, resolved: resolved, top: top, delta: 0, synchronous: synchronous };
+      var p = { batch: b, intent: intent, generation: b.generation, resolved: resolved, delta: 0, synchronous: synchronous };
       // Hydrate entering slots before the shared geometry probe. Final writes
       // consume their prepared bodies and collapse snapshots without reads.
       if (b.layout && typeof freeComputeWindow === "function" && typeof freeActive !== "undefined") {
+        prepared = true;
         var prepList = anchorCards(), prepNode = resolved && resolved.card || anchorCurrent();
         var prepIdx = Math.max(0, anchorCache && anchorCache.indexByNode.has(prepNode) ? anchorCache.indexByNode.get(prepNode) : 0);
         var prepWindow = { start: Math.max(0, prepIdx - FREE_MAX_WINDOW), end: Math.min(prepList.length - 1, prepIdx + FREE_MAX_WINDOW) };
@@ -79,6 +81,12 @@
           }
         });
       }
+      // PREPARE can clamp native bounds again. Reuse RO's sample only when
+      // no preparation intervened; keep attribution and its request ledger in
+      // sample(), without takeover/flush side effects from this geometry pass.
+      var measuredTop = typeof nativeTop === "number" && !prepared ? nativeTop : col.scrollTop;
+      top = api.sampledTop = p.top = measuredTop;
+      p.scrollportOriginY = BoardViewportDOM.origin(col);
       if (resolved && !resolved.fresh) {
         p.actual = synchronous && typeof freePin !== "undefined" && freePin && resolved.node === freePin.node && typeof freeOffset === "function"
           ? freeOffset(resolved.node, col)
@@ -90,7 +98,7 @@
       if (b.layout && typeof anchorSized !== "undefined") {
         var board = region("board");
         p.topPad = freeTopPad(board);
-        p.boardOffset = board && col ? board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + top : 0;
+        p.boardOffset = board && col ? board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + measuredTop : 0;
         var more = board && board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
         p.moreHeight = more ? more.offsetHeight || 36 : 36;
         BoardViewport.cacheGeometry(p.scrollportOriginY, p.boardOffset);
@@ -118,15 +126,15 @@
         });
       }
       if (resolved) {
-        p.publish = b.restore ? boardReadingCapture(col, top, null, undefined, resolved.card) : boardReadingCapture(col, top, resolved.node);
+        p.publish = b.restore ? boardReadingCapture(col, measuredTop, null, undefined, resolved.card) : boardReadingCapture(col, measuredTop, resolved.node);
         if (!p.publish || p.publish.primary.key !== anchorId(resolved.card)) {
           p.publish = { primary: { key: anchorId(resolved.card), node: resolved.card, inner: resolved.node,
             offset: resolved.node.getBoundingClientRect().top - p.scrollportOriginY, cardOffset: resolved.card.getBoundingClientRect().top - p.scrollportOriginY,
-            relative: 0, refs: [], y: resolved.y }, next: [], previous: [], top: top, scrollportOriginY: p.scrollportOriginY, boardOriginY: p.boardOffset };
+            relative: 0, refs: [], y: resolved.y }, next: [], previous: [], top: measuredTop, scrollportOriginY: p.scrollportOriginY, boardOriginY: p.boardOffset };
         }
       }
-      if (p.publish && resolved && typeof p.y === "number") p.publish = boardMapReading(p.publish, function (ref) { return ref === p.publish.primary ? Object.assign({}, ref, { y: p.y }) : ref; }, top);
-      if (p.publish && resolved && resolved.fresh) p.publish = boardMapReading(p.publish, function (ref) { return ref === p.publish.primary ? Object.assign({}, ref, { y: ref.cardOffset + top - p.boardOffset }) : ref; }, top);
+      if (p.publish && resolved && typeof p.y === "number") p.publish = boardMapReading(p.publish, function (ref) { return ref === p.publish.primary ? Object.assign({}, ref, { y: p.y }) : ref; }, measuredTop);
+      if (p.publish && resolved && resolved.fresh) p.publish = boardMapReading(p.publish, function (ref) { return ref === p.publish.primary ? Object.assign({}, ref, { y: ref.cardOffset + measuredTop - p.boardOffset }) : ref; }, measuredTop);
       p.max = Math.max(0, col.scrollHeight - col.clientHeight);
       return p;
     }
@@ -200,9 +208,9 @@
       dirty = true;
       scheduleBatch();
     }
-    function syncGeometry() {
+    function syncGeometry(nativeTop) {
       if (depth || !col || mode === "IDLE" || api.blocked()) return;
-      var b = ensureBatch("resize"), p = readBatch(b, true);
+      var b = ensureBatch("resize"), p = readBatch(b, true, nativeTop);
       writeBatch(p);
     }
     function now() { return Date.now(); }

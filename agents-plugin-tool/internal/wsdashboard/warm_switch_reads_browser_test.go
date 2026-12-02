@@ -133,7 +133,13 @@ func runPageBrowser(t *testing.T, script string, setup func(*pageFixture)) {
 	if setup != nil {
 		setup(f)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	budget := 2 * time.Minute
+	if script == "testdata/session-swap.browser.cjs" {
+		// Resource/shell coverage plus six real 1/280/1000-card viewport cases
+		// share this process; each assertion still keeps its own bounded wait.
+		budget = 4 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", script, f.base).CombinedOutput()
 	t.Log(string(out))
