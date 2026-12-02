@@ -72,7 +72,7 @@ func TestPTYScopedFileOperations(t *testing.T) {
 		waitPTYText(t, log, child.ChildID, "prompt>")
 	})
 	record("input_output", func() {
-		if _, err = c.Stdin(ctx, child.ChildID, child.AttachmentEpoch, []byte("hello\n"), false); err != nil {
+		if _, err = c.Stdin(ctx, child.ChildID, child.AttachmentEpoch, ptyLine("hello"), false); err != nil {
 			t.Fatal(err)
 		}
 		waitPTYText(t, log, child.ChildID, "ECHO[hello]")

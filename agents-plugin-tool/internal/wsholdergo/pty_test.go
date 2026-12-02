@@ -44,6 +44,7 @@ func TestPTYNativeChild(t *testing.T) {
 		os.Exit(0)
 	}
 	if mode == "interrupt" {
+		ptyEnableInterrupt(t)
 		interrupts := make(chan os.Signal, 1)
 		signal.Notify(interrupts, os.Interrupt)
 		fmt.Fprint(os.Stdout, "INT-ready")
@@ -80,6 +81,8 @@ func TestPTYNativeChild(t *testing.T) {
 		conn.Close()
 		ln.Close()
 		fmt.Fprintf(os.Stdout, "descendant:%d\n", cmd.Process.Pid)
+		// Wait until the viewer has observed the PID before the root exits.
+		bufio.NewReader(os.Stdin).ReadString('\n')
 		os.Exit(0)
 	}
 	if mode == "emit" {
@@ -150,7 +153,7 @@ func TestPTYNativeInteractiveReconnectAndIsolation(t *testing.T) {
 		if err := a.Resize(ctx, one.ChildID, one.AttachmentEpoch, size[0], size[1]); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := a.Stdin(ctx, one.ChildID, one.AttachmentEpoch, []byte("size\n"), false); err != nil {
+		if _, err := a.Stdin(ctx, one.ChildID, one.AttachmentEpoch, ptyLine("size"), false); err != nil {
 			t.Fatal(err)
 		}
 		waitPTYText(t, la, one.ChildID, fmt.Sprintf("SIZE[%d,%d]", size[0], size[1]))
@@ -167,11 +170,11 @@ func TestPTYNativeInteractiveReconnectAndIsolation(t *testing.T) {
 	}
 	code(t, s.resize(nil, one.ChildID, one.AttachmentEpoch, 24, 80), "detached")
 	waitPTYText(t, lc, one.ChildID, "READY[31,97]prompt>")
-	if _, err = c.Stdin(ctx, one.ChildID, fence.AttachmentEpoch, []byte("hello\n"), false); err != nil {
+	if _, err = c.Stdin(ctx, one.ChildID, fence.AttachmentEpoch, ptyLine("hello"), false); err != nil {
 		t.Fatal(err)
 	}
 	waitPTYText(t, lc, one.ChildID, "ECHO[hello]")
-	if _, err = c.Stdin(ctx, one.ChildID, fence.AttachmentEpoch, []byte("exit\n"), false); err != nil {
+	if _, err = c.Stdin(ctx, one.ChildID, fence.AttachmentEpoch, ptyLine("exit"), false); err != nil {
 		t.Fatal(err)
 	}
 	events := lc.waitExit(t, one.ChildID)

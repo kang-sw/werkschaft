@@ -1,7 +1,8 @@
 package wsholdergo
 
 import (
-	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -17,14 +18,23 @@ func TestPTYNativeDescendantCleanup(t *testing.T) {
 	var descendant int
 	// A child readiness socket ensures its handles are open and hangup is ignored
 	// before the root exits. Accumulate PTY chunks; a PID can span read boundaries.
-	waitPTYText(t, log, v.ChildID, "descendant:")
-	text := ptyText(log.snapshot(v.ChildID))
-	start := strings.Index(text, "descendant:")
-	if start < 0 {
-		t.Fatalf("descendant not announced: %q", text)
-	}
-	if _, err := fmt.Sscanf(text[start:], "descendant:%d", &descendant); err != nil || descendant < 1 {
-		t.Fatalf("descendant PID %q %v", text, err)
+	wstestutil.Wait(t, "complete descendant PID", func() (bool, string) {
+		text := ptyText(log.snapshot(v.ChildID))
+		start := strings.Index(text, "descendant:")
+		if start < 0 {
+			return false, text
+		}
+		tail := text[start+len("descendant:"):]
+		end := strings.IndexAny(tail, "\r\n")
+		if end < 0 {
+			return false, text
+		}
+		var err error
+		descendant, err = strconv.Atoi(tail[:end])
+		return err == nil && descendant > 0, text
+	})
+	if _, err := c.Stdin(nativeContext(t), v.ChildID, v.AttachmentEpoch, ptyLine("exit"), false); err != nil {
+		t.Fatal(err)
 	}
 	reapPTYDescendant(t, descendant)
 	log.waitExit(t, v.ChildID)

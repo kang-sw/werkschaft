@@ -1,6 +1,7 @@
 package wsholdergo
 
 import (
+	"errors"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/windows"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"unsafe"
 )
@@ -18,6 +20,18 @@ func ptyChildSize() (int, int, error) {
 	return int(v.Window.Bottom - v.Window.Top + 1), int(v.Window.Right - v.Window.Left + 1), err
 }
 func ptyIgnoreHangup() {}
+
+// Console line input consumes Enter as CR. Keep transport bytes unchanged.
+func ptyLine(line string) []byte { return []byte(line + "\r") }
+func ptyEnableInterrupt(t *testing.T) {
+	t.Helper()
+	// CREATE_NEW_PROCESS_GROUP on an ancestor can leave Ctrl+C ignored.
+	// Console applications that handle it must explicitly enable it.
+	ok, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler").Call(0, 0)
+	if ok == 0 {
+		t.Fatal(err)
+	}
+}
 
 func ptyChildSpecial(mode string) bool {
 	if mode != "inherit-check" {
@@ -125,7 +139,15 @@ func TestPTYWindowsServiceBreakawaySafety(t *testing.T) {
 			t.Cleanup(func() { cleanupPTY(t, root) })
 			cmd := exec.CommandContext(integrationContext(t), exe, "-test.v", "-test.run=^TestPTYWindowsServiceBreakawaySafety$")
 			cmd.Env = append(os.Environ(), "PTY_JOB_HELPER="+mode, "PTY_JOB_ROOT="+root, "WS_HOLDER_TEST_BINARY="+identity.Path)
+			if mode == "allow" {
+				// Remove any launcher Job before testing our own permissive Job.
+				// Nested BREAKAWAY_OK cannot override an outer Job's denial.
+				cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+			}
 			out, err := cmd.CombinedOutput()
+			if mode == "allow" && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				t.Skip("launcher Job denies breakaway; native allow path requires an uncontained launcher")
+			}
 			if err != nil {
 				t.Fatalf("native Job %s: %v\n%s", mode, err, out)
 			}
