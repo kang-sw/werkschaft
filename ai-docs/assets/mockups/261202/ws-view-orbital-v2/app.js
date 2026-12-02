@@ -173,8 +173,8 @@
         if (!t) return '';
         return (
           '<button type="button" class="term-chip tone-' + t.tone + '" data-term-id="' + t.id + '">' +
+          '<i class="term-chip-dot" aria-hidden="true"></i>' +
           '<span>' + escapeHtml(t.label) + '</span>' +
-          '<span class="term-chip-tag">' + escapeHtml(t.tag) + '</span>' +
           '</button>'
         );
       });
@@ -352,7 +352,8 @@
   function buildTermCardInnerHtml(term, pinned, isInline) {
     return (
       '<div class="term-pop-head">' +
-      '<span class="term-pop-title-row"><i class="term-pop-dot"></i><span class="term-pop-title">' + escapeHtml(term.title) + '</span></span>' +
+      '<span class="term-pop-title-row"><i class="term-pop-dot"></i><span class="term-pop-title">' + escapeHtml(term.title) + '</span>' +
+      '<span class="term-pop-tag">' + escapeHtml(term.tag) + '</span></span>' +
       '<div class="term-pop-actions">' +
       (pinned && !isInline ? '<span class="term-pin-pill">고정됨</span>' : '') +
       '<button type="button" class="term-pop-close" data-term-close="true">닫기</button>' +
