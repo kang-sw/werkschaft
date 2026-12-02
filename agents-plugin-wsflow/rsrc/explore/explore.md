@@ -28,6 +28,9 @@ Start with the named file or symbol when provided. Use related terms or
 locations to corroborate ambiguous, partial, or conflicting matches. Stop when
 the evidence supports an answer or the remaining gaps are clear.
 
+When docs and code disagree or prior intent is unclear, check `git log`
+(`## AI Context`) or `{{.McpNamespace}}/rationale.query`.
+
 ## Output
 
 Return concise English Markdown with these exact headings in order, including

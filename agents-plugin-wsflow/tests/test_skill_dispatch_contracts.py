@@ -11,7 +11,6 @@ RSRC_DIR = Path(__file__).resolve().parents[1] / "rsrc"
 # set is inventory drift, not a passing change.
 EXPECTED_LEAD_SKILLS = {
     # working
-    "lead-discuss",
     "lead-delegate",
     "lead-ticket",
     "lead-run",
@@ -33,6 +32,7 @@ EXPECTED_LEAD_SKILLS = {
 # Retired names stay absent from canonical skills and playbooks. The retained
 # lead-proceed compatibility alias is checked by the wsflow bundle contract.
 RETIRED_SKILL_NAMES = (
+    "lead-discuss",
     "lead-add-rule",
     "lead-prefer-subagent",
     "lead-implement",
@@ -192,7 +192,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_placed_lead_bodies_carry_no_unresolved_review_marker(self):
-        for skill in ("lead-discuss", "lead-ticket", "lead-review", "lead-ship"):
+        for skill in ("lead-workflow-manual", "lead-ticket", "lead-review", "lead-ship"):
             text = (RSRC_DIR / skill / f"{skill}.md").read_text(encoding="utf-8")
             self.assertNotIn("[design-review:", text, msg=skill)
 
