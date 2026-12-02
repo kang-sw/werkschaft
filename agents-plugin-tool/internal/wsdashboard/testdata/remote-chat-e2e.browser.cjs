@@ -78,11 +78,18 @@ async function issue(page) {
   assert.match(await page.locator('.rc-serve-card').filter({ hasText: '1회용 기기 페어링' }).innerText(), /0[45]:[0-5][0-9]/);
   // Render the actual inline Go SVG at a decodable size, without a native QR API.
   const png = await page.locator('.rc-serve-qr svg').evaluate(async svg => {
+    // A viewBox-only SVG has a default 300x150 intrinsic image box. Give the
+    // rasterizer an explicit square at an integer module scale, retaining the
+    // actual Go paths/colors and quiet zone without distortion or interpolation.
+    const source = svg.cloneNode(true);
+    const side = svg.viewBox.baseVal.width * 8;
+    source.setAttribute('width', String(side)); source.setAttribute('height', String(side));
     const image = new Image();
-    image.src = 'data:image/svg+xml;base64,' + btoa(new XMLSerializer().serializeToString(svg));
+    image.src = 'data:image/svg+xml;base64,' + btoa(new XMLSerializer().serializeToString(source));
     await image.decode();
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 900;
-    canvas.getContext('2d').drawImage(image, 0, 0, 900, 900);
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = side;
+    const context = canvas.getContext('2d'); context.imageSmoothingEnabled = false;
+    context.drawImage(image, 0, 0);
     return canvas.toDataURL('image/png').split(',')[1];
   });
   return { uri, png: Buffer.from(png, 'base64') };
@@ -93,7 +100,9 @@ async function pair(page, pairing, label, image = false) {
   await dialog.getByRole('textbox', { name: '기기 이름 (선택)', exact: true }).fill(label);
   if (image) {
     await dialog.getByLabel('QR 이미지 업로드', { exact: true }).setInputFiles({ name: 'pair.png', mimeType: 'image/png', buffer: pairing.png });
-    await page.waitForFunction(uri => document.querySelector('.rc-modal-card textarea')?.value === uri, pairing.uri);
+    await page.waitForFunction(uri => document.querySelector('.rc-modal-card textarea')?.value === uri || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent, pairing.uri);
+    assert.equal(await dialog.locator('.rc-modal-error').innerText(), '', 'Go QR upload decodes in pure JavaScript');
+    assert.equal(await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).inputValue(), pairing.uri);
   } else await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).fill(pairing.uri);
   await dialog.getByRole('button', { name: '페어링 연결', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.rc-modal-card') || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent);
@@ -483,6 +492,8 @@ async function backup(page) {
     await pair(pc, { uri: cfg.peer_pair }, '데스크톱 주소록');
     await pc.setViewportSize({ width: 1440, height: 900 });
     await tab(pc, '주소록');
+    for (const frame of pc.frames().filter(f => f !== pc.mainFrame())) await frame.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await pc.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     const remoteHost = pc.locator('.rc-ab-host').filter({ hasText: '원격 PC' });
     assert.equal(await remoteHost.locator('.rc-ab-toggle').getAttribute('aria-expanded'), 'true');
     assert.equal(await remoteHost.locator('.rc-ab-line2').first().getAttribute('title'), 'Project · topic');
