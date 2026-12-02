@@ -88,7 +88,12 @@ async function saveShot(page, name) {
     const dashPage = await context.newPage();
     dashPage.on('pageerror', e => dashErrors.push('pageerror: ' + e.message));
     dashPage.on('console', msg => {
-      if (msg.type() === 'error' && !msg.text().includes('404 (Not Found)')) dashErrors.push('console: ' + msg.text());
+      const url = msg.location().url || '';
+      // The isolated server has no remote bridge: /api/remote/sessions answers 503.
+      // Sentinel seeding bumps the pack rev several times in a row; a dashboard
+      // asset fetch pinned to a superseded rev answers 409 and then reloads at the new rev.
+      const staleRev = /\/api\/companion\/packs\/[^/]+\/assets\/[^?]+\?rev=/.test(url) && msg.text().includes('409');
+      if (msg.type() === 'error' && !msg.text().includes('404 (Not Found)') && !staleRev && !(url.endsWith('/api/remote/sessions') && msg.text().includes('503'))) dashErrors.push('console: ' + url + ' ' + msg.text());
     });
 
     await dashPage.goto(base + '/s/livesession');
@@ -305,11 +310,31 @@ async function saveShot(page, name) {
     await studioPage.locator('.rs-clip-row[data-clip-key="laptop_work"]').click();
     await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.selectedKey === 'laptop_work');
     await studioPage.locator('#btnVpCreateOverride').click();
+    // laptop_work has a std clip: the override is seeded by the daemon as a saved
+    // v2 clip bound under clips_v2.sentinels (the v2 workspace, not the legacy v1 IK gizmo).
     await studioPage.waitForFunction(() => {
       const s = window.WsRigStudio?.getState();
-      return s && s.selectedKey === 'laptop_work' && s.stage?.clipEditable === true && s.stage?.attachedGizmo === 'ik';
+      return s && s.selectedKey === 'laptop_work' && s.dirtyCount === 0 && s.stage?.attachedGizmo !== 'ik';
+    }, null, { timeout: 15000 });
+    assert.equal(await studioPage.evaluate(() => document.getElementById('studioBannerMsg')?.textContent || ''), '', 'v2 seed must not raise a banner');
+    await studioPage.waitForFunction(() => !document.getElementById('btnVpCreateOverride') || document.getElementById('btnVpCreateOverride').hidden);
+    const seeded = await studioPage.evaluate(async () => {
+      const s = window.WsRigStudio.getState();
+      const r = await fetch('/api/companion/packs/' + encodeURIComponent(s.packId) + '/pack.json?rev=' + encodeURIComponent(s.rev), { credentials: 'same-origin' });
+      return (await r.json()).clips_v2?.sentinels?.laptop_work || null;
     });
+    assert.ok(seeded, 'seeding laptop_work must bind clips_v2.sentinels.laptop_work');
     assert.equal(await studioPage.locator('#btnVpCreateOverride').isVisible(), false, '1-click override button must hide after override creation');
+
+    // Procedural sentinel (no std mapping): 1-click override seeds a v1 clip with the IK gizmo.
+    await studioPage.locator('.rs-clip-row[data-clip-key="phone_hold"]').click();
+    await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.selectedKey === 'phone_hold');
+    await studioPage.locator('#btnVpCreateOverride').click();
+    await studioPage.waitForFunction(() => {
+      const s = window.WsRigStudio?.getState();
+      return s && s.selectedKey === 'phone_hold' && s.stage?.clipEditable === true && s.stage?.attachedGizmo === 'ik';
+    });
+    assert.equal(await studioPage.locator('#btnVpCreateOverride').isVisible(), false, 'v1 override button must hide after override creation');
 
     await studioPage.locator('.rs-clip-row[data-clip-key="idle"]').click();
     await studioPage.locator('#btnCreateOverride').click();

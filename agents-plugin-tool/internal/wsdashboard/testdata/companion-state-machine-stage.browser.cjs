@@ -10,14 +10,16 @@ const [base, packID] = process.argv.slice(2);
 const RID = 'alpha01';
 
 // Endpoints this fixture does not serve (no Brain, tracker or support
-// catalog); their 404s are unrelated to the state machine.
-const ABSENT = new Set(['/favicon.ico', '/tracker/stores', '/api/companion/brain', '/support/choices']);
+// catalog, no remote bridge); their 404s (503 bridge_unavailable for the
+// Remote Chat session list) are unrelated to the state machine.
+const ABSENT = new Set(['/favicon.ico', '/tracker/stores', '/api/companion/brain', '/support/choices', '/api/remote/sessions']);
+const ABSENT_CONSOLE = /\b(404|503)\b/;
 
 function trackErrors(page, label, errors) {
   page.on('pageerror', error => errors.push(label + ' page: ' + error.message));
   page.on('console', message => {
     const url = message.location().url || '';
-    if (message.type() === 'error' && !(url && ABSENT.has(new URL(url).pathname) && message.text().includes('404'))) {
+    if (message.type() === 'error' && !(url && ABSENT.has(new URL(url).pathname) && ABSENT_CONSOLE.test(message.text()))) {
       errors.push(label + ' console: ' + url + ' ' + message.text());
     }
   });

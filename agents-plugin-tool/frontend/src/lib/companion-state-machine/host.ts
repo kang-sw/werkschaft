@@ -23,7 +23,8 @@
 // - Watchdog: 200 ms for init, 50 ms per call, 250 ms hard stall. Before any
 //   deadline counts, the host yields one macrotask so a reply that was
 //   already queued behind the timer (a main-thread stall delays both) is
-//   delivered first. A 50 ms miss resolves the caller with no intent and is
+//   delivered first; a timer that fires over 10 ms late (a busy main thread)
+//   re-arms the window instead of charging it. A 50 ms miss resolves the caller with no intent and is
 //   a strike; a self-measured duration over 5 ms or a thrown handler is a
 //   strike; a clean reply resets the count. Three consecutive strikes, a
 //   hard stall, an init timeout or failure, or a protocol violation (an
@@ -49,6 +50,8 @@ import type {
 export const SANDBOX_ROUTE = "/companion/state-machine-sandbox";
 /** The startup clock's sampling step; see responsiveDeadline. */
 export const STARTUP_SLICE_MS = 100;
+/** A call timer firing later than this past its due time means the main thread was busy. */
+export const STALL_SLACK_MS = 10;
 /** Calls waiting behind the one in flight; more resolve at once with no intent. */
 export const CALL_QUEUE_MAX = 32;
 
@@ -260,6 +263,22 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   }
 
   /**
+   * deadline for a call's reply window. The reply crosses the Worker and the
+   * bridge frame, two message hops that share the page's main thread; a timer
+   * that fires more than STALL_SLACK_MS late means the thread was busy (a
+   * stage render, a model compile), so the reply may still be queued behind
+   * it. That window is not charged: it re-arms, bounded by the hard stall.
+   */
+  function stallTolerantDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
+    const at = env.now();
+    timers.push(env.setTimer(() => {
+      if (!stillMissing()) return;
+      if (env.now() - at - ms > STALL_SLACK_MS) stallTolerantDeadline(timers, ms, stillMissing, expire);
+      else deadline(timers, 0, stillMissing, expire);
+    }, ms));
+  }
+
+  /**
    * deadline for the startup clock, counted in STARTUP_SLICE_MS slices of
    * responsive time: a slice that fired late (the main thread, which the
    * same-origin bridge frame shares, was busy elsewhere) counts only its
@@ -371,7 +390,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     frame.post(call.build(generationId, call.seq));
     const seq = call.seq;
     const missing = () => inflight === call && call.seq === seq;
-    deadline(call.timers, CALL_TIMEOUT_MS, () => missing() && !call.answered, () => {
+    stallTolerantDeadline(call.timers, CALL_TIMEOUT_MS, () => missing() && !call.answered, () => {
       call.answered = true;
       call.resolve(none(false, ["the state machine missed its " + CALL_TIMEOUT_MS + " ms reply window"]), null);
       strike("no reply within " + CALL_TIMEOUT_MS + " ms");

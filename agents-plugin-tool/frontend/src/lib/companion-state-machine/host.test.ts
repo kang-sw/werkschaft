@@ -187,6 +187,22 @@ test("a reply queued behind the 50 ms timer is drained, not a strike", async () 
   assert.equal(strikes(diagnostics), 0);
 });
 
+test("a main-thread stall past the 50 ms window is not charged; the reply then lands", async () => {
+  const { fake, host, frame, diagnostics } = await activeHost();
+  const pending = track(host.onEvent(EVENT, CTX));
+  const { generationId, seq } = callPost(frame);
+  fake.stall(CALL_TIMEOUT_MS * 2);
+  fake.advance(0);
+  await flush();
+  const settled = (): boolean => pending.result !== undefined;
+  assert.equal(settled(), false, "the window re-armed instead of expiring");
+  assert.equal(strikes(diagnostics), 0);
+  fake.send(frame.window, { type: "result", generationId, seq, intent: { pose: "stand" }, durationMs: 1 });
+  await flush();
+  assert.deepEqual(pending.result?.intent, { pose: "stand", priority: 1 });
+  assert.equal(strikes(diagnostics), 0);
+});
+
 test("a 50 ms miss is a strike; the late reply only proves liveness", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
