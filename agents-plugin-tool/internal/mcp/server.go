@@ -78,6 +78,7 @@ type Server struct {
 	// companion-body the guide subset of ws/daemon.* only.
 	dashboardGuideEffective bool
 	conv                    ConvHost
+	studio                  StudioHost
 	convHistoryListed       bool
 	ephemeralPool           *wsagent.EphemeralPool
 	stopWorkerWatch         func()

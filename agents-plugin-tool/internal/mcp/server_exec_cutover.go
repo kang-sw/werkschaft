@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -46,31 +47,53 @@ func rigStudioAllowsTool(name string) bool {
 	case "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write":
 		return true
 	}
-	return false
+	return isStudioTool(name)
+}
+
+// hostedSessionEntry resolves the trusted connection binding's session, never
+// a caller-supplied key.
+func (s *Server) hostedSessionEntry() (sessionEntry, bool) {
+	key := s.hostedSessionKey()
+	if key == "" {
+		return sessionEntry{}, false
+	}
+	return s.lookupSession(key)
 }
 
 func (s *Server) isRigStudioConnection() bool {
-	key := s.hostedSessionKey()
-	if key == "" {
-		return false
-	}
-	entry, ok := s.lookupSession(key)
+	entry, ok := s.hostedSessionEntry()
 	return ok && entry.companionRole == CompanionRoleRigStudio
+}
+
+// rigStudioKeyRefusal pins a Rig Studio connection to its own binding: a
+// supplied session_key naming any other session cannot switch role or root.
+func (s *Server) rigStudioKeyRefusal(name string, args map[string]any) string {
+	if !s.isRigStudioConnection() {
+		return ""
+	}
+	raw, present := args["session_key"]
+	if !present || raw == nil {
+		return ""
+	}
+	key, ok := raw.(string)
+	if ok && (strings.TrimSpace(key) == "" || key == s.hostedSessionKey()) {
+		return ""
+	}
+	return fmt.Sprintf("%s: session_key does not match this Rig Studio connection; omit it", name)
 }
 
 // fsReadTools requires a trusted cutover binding to a backend that declares
 // the daemon read tools, or a Rig Studio session (whose calls are confined to
 // Record.Root). A non-Rig-Studio supplied session key cannot grant this surface.
 func (s *Server) fsReadTools() bool {
-	if key := s.hostedSessionKey(); key != "" {
-		if entry, ok := s.lookupSession(key); ok {
-			return s.fsReadToolsForRole(entry)
-		}
-	}
-	return s.fsReadToolsForRole(sessionEntry{})
+	entry, _ := s.hostedSessionEntry()
+	return s.fsReadToolsForRole(entry)
 }
 
 func (s *Server) sessionEntryForArgs(args map[string]any) sessionEntry {
+	if entry, ok := s.hostedSessionEntry(); ok && entry.companionRole == CompanionRoleRigStudio {
+		return entry
+	}
 	key, _ := args["session_key"].(string)
 	if strings.TrimSpace(key) == "" {
 		key = s.hostedSessionKey()
@@ -106,10 +129,7 @@ func (s *Server) fsReadToolsForRole(entry sessionEntry) bool {
 // cutoverListed reports whether a tool permanentlyHiddenTool hides is
 // listed on this connection anyway.
 func (s *Server) cutoverListed(name string) bool {
-	var hostedEntry sessionEntry
-	if key := s.hostedSessionKey(); key != "" {
-		hostedEntry, _ = s.lookupSession(key)
-	}
+	hostedEntry, _ := s.hostedSessionEntry()
 	return s.cutoverListedForRole(name, hostedEntry)
 }
 

@@ -539,6 +539,8 @@
       return {
         isVrm0,
         metaVersion: String(loaded.meta?.metaVersion ?? "1"),
+        name: String(loaded.meta?.name ?? loaded.meta?.title ?? ""),
+        bones: Object.keys(loaded.humanoid?.humanBones ?? {}).sort(),
         chains: armChains,
         expressions: Array.from(exprAvailable).sort()
       };

@@ -444,8 +444,12 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 		}
 	}
 	if spec.Lead != nil && spec.Lead.RigStudio {
-		// Pre-approve convention.read only; fs.* calls stay on native per-call approval.
-		tools = map[string]any{"convention.read": map[string]any{"approval_mode": "approve"}}
+		// Pre-approve the read-only tools only; fs.* and pack-mutating studio.*
+		// calls stay on native per-call approval.
+		tools = map[string]any{}
+		for _, tool := range RigStudioPreapprovedTools {
+			tools[tool] = map[string]any{"approval_mode": "approve"}
+		}
 	}
 	if len(tools) > 0 {
 		server["tools"] = tools

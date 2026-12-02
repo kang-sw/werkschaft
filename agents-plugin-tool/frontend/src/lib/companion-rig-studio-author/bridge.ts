@@ -27,6 +27,7 @@ export interface StudioBridge {
     playTime: number; v2Total: number; playing: boolean; saving: boolean;
     calibrationDirty: boolean; inspectorTab: string;
     boot: { stdRefs?: string[]; packId?: string };
+    vrmMeta?: { name?: string; metaVersion?: string; bones?: string[]; expressions?: string[] } | null;
   };
   ui: { inspBody: HTMLElement; inspHead: HTMLElement; lane: HTMLElement; railScroll: HTMLElement };
   history: {

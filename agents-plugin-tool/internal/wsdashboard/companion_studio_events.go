@@ -58,6 +58,21 @@ func (h *companionStudioEventHub) since(seq int64) (int64, []companionStudioEven
 	return h.seq, records, h.wake
 }
 
+// publish appends one named record and wakes every stream. It reports the
+// connected stream count at publication time.
+func (h *companionStudioEventHub) publish(name string, data []byte) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seq++
+	h.ring = append(h.ring, companionStudioEventRecord{h.seq, name, data})
+	if len(h.ring) > companionStudioEventCap {
+		h.ring = append([]companionStudioEventRecord(nil), h.ring[len(h.ring)-companionStudioEventCap:]...)
+	}
+	close(h.wake)
+	h.wake = make(chan struct{})
+	return h.clients
+}
+
 func (d *Daemon) publishCompanionStudio(event companionStudioEvent) {
 	name := "clip-v2-updated"
 	if event.Error != "" {
@@ -67,16 +82,7 @@ func (d *Daemon) publishCompanionStudio(event companionStudioEvent) {
 	if err != nil {
 		return
 	}
-	h := d.companionStudioHub(event.PackID)
-	h.mu.Lock()
-	h.seq++
-	h.ring = append(h.ring, companionStudioEventRecord{h.seq, name, data})
-	if len(h.ring) > companionStudioEventCap {
-		h.ring = append([]companionStudioEventRecord(nil), h.ring[len(h.ring)-companionStudioEventCap:]...)
-	}
-	close(h.wake)
-	h.wake = make(chan struct{})
-	h.mu.Unlock()
+	d.companionStudioHub(event.PackID).publish(name, data)
 	state := &d.companionStudio
 	state.mu.Lock()
 	if binding := state.byPack[event.PackID]; binding != nil {

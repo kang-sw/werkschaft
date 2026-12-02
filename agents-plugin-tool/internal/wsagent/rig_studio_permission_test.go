@@ -80,6 +80,21 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 		{"other-ws-bare", "", "git.commit", `{"title":"x"}`, false},
 		{"other-server", "", "mcp__other__convention_read", `{}`, false},
 		{"unresolved-item", "", "item/fileChange/requestApproval", `{"itemId":"x"}`, false},
+		{"claude-studio-inspect", BackendClaude, "mcp__ws__studio_inspect", `{}`, true},
+		{"agy-studio-unpack", BackendAgy, "mcp_ws_studio_unpack", `{"ref":"std:motion/nod"}`, true},
+		{"werk-studio-preview", BackendWerk, "studio.preview", `{"action":"play"}`, true},
+		{"codex-studio-std-read", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"studio.std_read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"ref":"std:motion/nod"}}}`, true},
+		{"studio-unknown", "", "mcp__ws__studio_exec", `{}`, false},
+		{"other-ws-whiteboard", "", "mcp__ws__whiteboard_update", `{}`, false},
+		{"other-ws-mailbox", "", "mcp_ws_mailbox_send", `{"to":"x"}`, false},
+		{"other-ws-agent", "", "mcp__ws__agent_spawn", `{}`, false},
+		{"other-ws-tickets", "", "mcp__ws__tickets_query", `{}`, false},
+		// M3: a path-less edits[] entry needs the call's own path to inherit.
+		{"edits-own-path", BackendClaude, "MultiEdit", `{"file_path":"clips-v2/a.clip2.json","edits":[{"old_string":"a","new_string":"b"}]}`, true},
+		{"edits-pathless", "", "MultiEdit", `{"edits":[{"old_string":"a","new_string":"b"}]}`, false},
+		{"edits-all-pathed", "", "multi_replace_file_content", `{"edits":[{"path":"clips-v2/a.clip2.json","old_string":"a"},{"path":"clips-v2/b.clip2.json","old_string":"b"}]}`, true},
+		{"edits-mixed-pathless", "", "multi_replace_file_content", `{"edits":[{"path":"clips-v2/a.clip2.json","old_string":"a"},{"old_string":"b"}]}`, false},
+		{"edits-nested-escape", "", "multi_replace_file_content", `{"file_path":"clips-v2/a.clip2.json","edits":[{"path":"../x","old_string":"a"}]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caseRec := rec

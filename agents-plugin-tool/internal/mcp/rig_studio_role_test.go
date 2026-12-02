@@ -63,8 +63,10 @@ func TestRigStudioRoleInventoryAndExactRoot(t *testing.T) {
 		"fs.grep":         true,
 		"fs.edit":         true,
 		"fs.write":        true,
+		"studio.inspect":  true,
+		"studio.unpack":   true,
 	}
-	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "mailbox.send", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
+	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write", "studio.inspect", "studio.unpack", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "mailbox.send", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
 		refusal := s.companionMarkerAllowsTool(entry, name)
 		if (refusal == "") != allowed[name] {
 			t.Fatalf("%s: %q", name, refusal)
@@ -72,14 +74,15 @@ func TestRigStudioRoleInventoryAndExactRoot(t *testing.T) {
 	}
 }
 
-func TestRigStudioDiscoveryHasSixToolSet(t *testing.T) {
+func TestRigStudioDiscoveryHasStudioToolSet(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	root := t.TempDir()
 	s := NewServer(root, "test")
 	key := mintCompanionTestKey(t, s, root, CompanionRoleRigStudio)
 	entry, _ := s.lookupSession(key)
 	names := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
-	want := []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write"}
+	want := []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview"}
 	if len(names) != len(want) {
 		t.Fatalf("Studio inventory = %v, want %v", names, want)
 	}
@@ -194,6 +197,50 @@ func TestRigStudioFSConfinementAndNonAllowlistedTools(t *testing.T) {
 	rootRaw, _ := json.Marshal(rootResp)
 	if !toolIsError(t, string(rootRaw)) || recorded != 1 {
 		t.Fatalf("werk Studio root write not rejected: %s recorded=%d", rootRaw, recorded)
+	}
+	// fs.edit through the durable FileWrites binding records once and edits the pack file.
+	editBody, _ := json.Marshal(map[string]any{
+		"name":      "fs.edit",
+		"arguments": map[string]any{"path": "clips-v2/werk.clip2.json", "edits": []map[string]string{{"oldText": `"werk"`, "newText": `"werk2"`}}},
+		"_meta":     map[string]string{mcpframe.ToolCallIDMeta: "werk-call-3"},
+	})
+	editResp := werkSrv.callTool(context.Background(), request{ID: json.RawMessage("4"), Method: "tools/call", Params: editBody})
+	editRaw, _ := json.Marshal(editResp)
+	if data, err := os.ReadFile(filepath.Join(pack, "clips-v2", "werk.clip2.json")); editResp.Error != nil || toolIsError(t, string(editRaw)) || recorded != 2 || err != nil || !strings.Contains(string(data), `"werk2"`) {
+		t.Fatalf("werk Studio fs.edit: resp=%s recorded=%d data=%q err=%v", editRaw, recorded, data, err)
+	}
+	// A read-only Studio session is refused both fs write tools before any write.
+	for _, ro := range []*Server{
+		NewServerWithOptions(ServerOptions{
+			Root: pack, Version: "test", Conversation: wsmailbox.ReplyID(key),
+			Env: []string{wsagent.EnvHostedSession + "=1", wsagent.EnvHostedSessionKey + "=" + key, wsagent.EnvPermissionLevel + "=" + string(wsagent.PermissionReadOnly)},
+		}),
+		NewServerWithOptions(ServerOptions{
+			Root: pack, Version: "test", Conversation: wsmailbox.ReplyID(key), ExecCutover: wsagent.BackendWerk,
+			Env: []string{wsagent.EnvHostedSession + "=1", wsagent.EnvHostedSessionKey + "=" + key},
+			FileWrites: &FileWriteSession{Root: pack, Cwd: pack, Authority: wsfs.AuthorityReadOnly,
+				CurrentAuthority: func() wsfs.Authority { return wsfs.AuthorityReadOnly },
+				Record:           func(context.Context, FileWriteCall) error { recorded++; return nil }},
+		}),
+	} {
+		for _, tc := range []map[string]any{
+			{"path": "clips-v2/ro.clip2.json", "content": "{}"},
+			{"path": "clips-v2/wave.clip2.json", "edits": []map[string]string{{"oldText": `"duration":2`, "newText": `"duration":3`}}},
+		} {
+			tool := "fs.write"
+			if tc["edits"] != nil {
+				tool = "fs.edit"
+			}
+			if text, failed := rigStudioCallTool(t, ro, tool, tc); !failed {
+				t.Fatalf("read-only Studio %s succeeded: %s", tool, text)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(pack, "clips-v2", "ro.clip2.json")); !os.IsNotExist(err) || recorded != 2 {
+		t.Fatalf("read-only Studio wrote: err=%v recorded=%d", err, recorded)
+	}
+	if data, _ := os.ReadFile(filepath.Join(pack, "clips-v2", "wave.clip2.json")); !strings.Contains(string(data), `"duration":2`) {
+		t.Fatalf("read-only Studio edited: %q", data)
 	}
 
 	// Path traversals, external absolute paths, external symlinks, and pack-root writes must fail closed.
