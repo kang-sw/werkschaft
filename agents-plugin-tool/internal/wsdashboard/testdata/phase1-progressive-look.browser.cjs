@@ -9,6 +9,7 @@ const [base] = process.argv.slice(2);
 (async () => {
   const browser = await chromium.launch({ headless: true });
   let stage = 'initial frame';
+  let lookFrame, servedBoardHTML;
   const routeErrors = [];
   try {
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
@@ -31,6 +32,7 @@ const [base] = process.argv.slice(2);
       frame.src = '/s/livesession?frame=1'; document.body.append(frame);
     });
     const f = await (await tab.locator('#f').elementHandle()).contentFrame();
+    lookFrame = f;
     await f.waitForFunction(() => document.readyState === 'complete' && window.wsCanSwapSession);
     await tab.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin));
     const rendererURL = await f.evaluate(() => new URL(window.wbMermaidFile, document.baseURI).href);
@@ -64,6 +66,7 @@ const [base] = process.argv.slice(2);
           topic.prepend(pre, marker);
           return template.innerHTML;
         }, fragment.regions.board.html);
+        servedBoardHTML = fragment.regions.board.html;
         await route.fulfill({ response, json: fragment });
       } catch (error) {
         routeErrors.push(String(error.stack || error));
@@ -78,22 +81,32 @@ const [base] = process.argv.slice(2);
     assert.equal(await f.locator('#look-anchor').textContent(), 'board swap content');
     stage = 'session board burst';
     assert.equal(await f.locator('#r-rail').count(), 0, 'session frames leave the rail to their shell');
+    assert.equal(typeof servedBoardHTML, 'string', 'burst starts from the canonical served fragment');
     // Eight board updates in one task through the real session stream. The
     // shell-owned rail is exercised separately below, in its actual document.
-    const boardDelivered = await f.evaluate(() => {
+    const boardDelivered = await f.evaluate(boardHTML => {
       const socket = window.pageSockets.filter(socket => socket.url.includes('/events') && socket.readyState === 1).pop();
       const board = document.getElementById('r-board');
       if (!board) throw Error('session frame has no board region');
-      const boardHTML = board.innerHTML;
+      // Server placeholders are canonical input; mounted iframes and other
+      // client marks must never become the next incoming board snapshot.
       for (let i = 0; i < 8; i++) {
         const b = document.createElement('template'); b.innerHTML = boardHTML;
         b.content.querySelector('section.topic').setAttribute('data-th', 'look-' + i);
         b.content.querySelector('#look-anchor').textContent = 'board burst ' + i;
+        window.lookBurst = { count: i + 1, hash: 'look-board-' + i, bytes: b.innerHTML.length };
         socket.onmessage({ data: JSON.stringify({ event: 'region', data: { name: 'board', hash: 'look-board-' + i, html: b.innerHTML } }) });
       }
       return 8;
-    });
+    }, servedBoardHTML);
     assert.equal(boardDelivered, 8);
+    // Exposed panels deliberately stage incoming revisions. Acknowledge through
+    // the same real control as a reader, rather than bypassing that ownership.
+    await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' ||
+      [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(button => !button.hidden &&
+        button.getClientRects().length && getComputedStyle(button).visibility !== 'hidden'));
+    const pending = f.locator('.wb-oq-top .oq-updates:visible');
+    if (await pending.count()) await pending.first().click();
     await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' &&
       document.querySelector('#look-diagram[data-loading] > .spin'));
     // Start after the burst has mounted the final nodes. Sample actual frame
@@ -162,6 +175,22 @@ const [base] = process.argv.slice(2);
     console.log('PASS Phase1 LOOK: swapped frame keeps final board after 8 messages; actual shell keeps final rail after 8 messages; real Mermaid spinner -> SVG with reserved box, visible marker and board scroll stable across ' + samples.length + ' frames');
   } catch (error) {
     console.error('Phase1 LOOK failed during ' + stage + (routeErrors.length ? '\nfragment route errors:\n' + routeErrors.join('\n') : ''));
+    if (lookFrame) {
+      const state = await lookFrame.evaluate(() => {
+        const board = document.getElementById('r-board'), pre = document.getElementById('look-diagram');
+        return { rid: document.documentElement.getAttribute('data-rid'), hidden: document.hidden,
+          boardHash: board?.getAttribute('data-h'), markerCount: document.querySelectorAll('#look-anchor').length,
+          marker: document.getElementById('look-anchor')?.textContent?.slice(0, 120),
+          diagram: pre && { loading: pre.hasAttribute('data-loading'), spinner: !!pre.querySelector('.spin'),
+            processed: pre.getAttribute('data-processed'), reserved: pre.style.minHeight, source: pre.getAttribute('data-wb-src')?.slice(0, 120) },
+          pending: window.wbPill?.pending, burst: window.lookBurst,
+          pills: [...document.querySelectorAll('.wb-oq-top .oq-updates')].map(button => ({ hidden: button.hidden,
+            visible: !!button.getClientRects().length, text: button.textContent?.slice(0, 120) })),
+          topics: [...(board?.querySelectorAll('section.topic') || [])].slice(0, 3).map(topic => ({
+            hash: topic.getAttribute('data-th'), held: topic.getAttribute('data-board-held'), virtual: topic.hasAttribute('data-wb-virtual') })) };
+      }).catch(diagnosticError => ({ diagnosticError: String(diagnosticError) }));
+      console.error('LOOK state ' + JSON.stringify({ servedBoardBytes: servedBoardHTML?.length, ...state }));
+    }
     throw error;
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
