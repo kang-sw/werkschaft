@@ -112,11 +112,55 @@ test('current saved Latest uses real digests and disables only unpublished GUI f
     assert.doesNotMatch(view.html(), /href="[^"]*SHA256SUMS/);
     assert.match(view.html(), new RegExp(current.assets.winSetup.sha256));
     assert.match(view.html(), new RegExp(current.assets.winMsi.sha256));
+    assert.ok(view.html().includes('werkschaft-desktop.exe'));
+    assert.ok(view.html().includes('portable-data'));
+    assert.ok(view.html().includes(lang === 'en' ? 'Not in v0.54.2' : 'v0.54.2 미제공'));
+    assert.ok(view.html().includes(lang === 'en' ? 'Werkschaft-SHA256SUMS is not included in v0.54.2' : 'v0.54.2에는 Werkschaft-SHA256SUMS가'));
     for (const os of ['mac', 'lin']) {
       view.select(os);
       assert.match(view.html(), /disabled aria-disabled="true"/);
       assert.equal(downloadLinks(view.html()).length, 0);
       assert.ok(view.html().includes(lang === 'en' ? 'not published in v0.54.2' : 'v0.54.2에는'));
+    }
+    assert.deepEqual(view.missing, []);
+  }
+});
+
+test('simulated v0.55.0 release activates all 5 desktop downloads and guidance in en and ko', async () => {
+  const result = await resolveRelease(release('v0.55.0'));
+  assert.deepEqual(result.missing, []);
+  const expectedFiles = [
+    'Werkschaft-win32-x64-setup.exe',
+    'Werkschaft-win32-x64-portable.zip',
+    'Werkschaft-win32-x64.msi',
+    'Werkschaft-darwin-arm64.dmg',
+    'Werkschaft-linux-x64.AppImage',
+  ];
+  for (const lang of ['en', 'ko']) {
+    const view = mount(result.data, 'win', lang);
+    const seen = [];
+    for (const os of ['win', 'mac', 'lin']) {
+      view.select(os);
+      const html = view.html();
+      assert.doesNotMatch(html, /disabled|· Unavailable|· 미제공|\{(?:file|ver)\}|ws-mcp-linux|app\.tar\.gz/);
+      seen.push(...downloadLinks(html));
+      assert.ok(downloadLinks(html).some((url) => url.endsWith('/v0.55.0/Werkschaft-SHA256SUMS')));
+      assert.ok(html.includes(lang === 'en' ? 'covers all desktop payloads' : '모든 데스크톱 패키지'));
+    }
+    view.select('win');
+    const winHtml = view.html();
+    assert.match(winHtml, /data-format="winSetup" href="[^"]+\/v0\.55\.0\/Werkschaft-win32-x64-setup\.exe"/);
+    assert.match(winHtml, /data-format="winPortable" href="[^"]+\/v0\.55\.0\/Werkschaft-win32-x64-portable\.zip"/);
+    assert.match(winHtml, /data-format="winMsi" href="[^"]+\/v0\.55\.0\/Werkschaft-win32-x64\.msi"/);
+    assert.ok(winHtml.includes('werkschaft-desktop.exe'));
+    assert.ok(winHtml.includes('portable-data'));
+    assert.ok(winHtml.includes(lang === 'en' ? 'No installer · No admin' : '설치 없음 · 관리자 권한 불필요'));
+    view.select('mac');
+    assert.ok(view.html().includes('Werkschaft.app'));
+    view.select('lin');
+    assert.ok(view.html().includes('chmod +x'));
+    for (const file of expectedFiles) {
+      assert.ok(seen.some((url) => url.endsWith(`/v0.55.0/${file}`)), `${lang}: missing ${file}`);
     }
     assert.deepEqual(view.missing, []);
   }

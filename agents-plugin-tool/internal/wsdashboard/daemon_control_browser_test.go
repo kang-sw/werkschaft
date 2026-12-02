@@ -64,7 +64,7 @@ func TestDaemonControlBrowser(t *testing.T) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
-		o.Agents = &guideAgents{}
+		o.Agents = &permUIStubAgents{}
 		o.Worktrees = permUIWorktrees{}
 		o.credentialSource = &consentStreamStore{wscred.NewStore(filepath.Join(t.TempDir(), wscred.FileName))}
 	})

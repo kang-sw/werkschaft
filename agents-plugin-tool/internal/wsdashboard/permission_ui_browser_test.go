@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,25 @@ type permUIWorktrees struct{}
 func (permUIWorktrees) ReadWorktrees(Registration) (WorktreePool, error) { return WorktreePool{}, nil }
 func (permUIWorktrees) ReadRepoWorktrees(repo string, _ []Registration) (RepoWorktrees, error) {
 	return RepoWorktrees{Worktrees: []RepoWorktree{{Path: repo, Branch: "feat/agent-popup"}}}, nil
+}
+
+// permUIStubAgents hosts lead routes for fixture tests without starting a
+// harness; POST /agents/leads answers with a synthetic fresh id.
+type permUIStubAgents struct{}
+
+func (*permUIStubAgents) Start(func(string, string)) {}
+func (*permUIStubAgents) InboxChanged(string)        {}
+func (*permUIStubAgents) Close()                     {}
+func (*permUIStubAgents) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/agents/leads" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"brightfinch"}`))
+			return
+		}
+		http.NotFound(w, r)
+	})
 }
 
 // The common permission level controls on real pages in headless Chromium:
@@ -56,7 +76,7 @@ func TestPermissionUIBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		// A daemon that hosts lead sessions shows the rail's new-session
 		// button; the script answers the agent routes itself.
-		o.Agents = &guideAgents{}
+		o.Agents = &permUIStubAgents{}
 		o.Worktrees = permUIWorktrees{}
 	})
 	// A session in a repository (a .git directory; git never runs) gives the

@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ws:view 다크 테마 톤 조정 비교 목업</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="mk-app" id="mk-app" data-view-mode="side-by-side" data-host="whiteboard" data-selected-option="option-a">
+    <!-- Top Control Bar -->
+    <header class="mk-topbar" role="banner">
+      <div class="mk-brand">
+        <div class="mk-brand-row">
+          <span class="mk-title">&lt;ws:view&gt; 다크 테마 톤 조정 비교</span>
+          <span class="mk-env-pill">Visual Comparison · Zero-Gloss Audit</span>
+        </div>
+        <p class="mk-subtitle">
+          <code>ws-view.css</code> 및 <code>dashboard-companion-messenger.css</code>의 과도한 스페큘러·그라디언트·고채도 링을 무광 Material 토널 시스템(<code>dashboard-style.md</code>)으로 정렬한 후보안 비교
+        </p>
+      </div>
+
+      <div class="mk-controls" role="toolbar" aria-label="비교 뷰 설정">
+        <!-- View Mode -->
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label">비교 방식</span>
+          <div class="mk-seg" role="group" aria-label="비교 방식">
+            <button type="button" class="mk-seg-btn" data-action="view-mode" data-value="side-by-side" aria-pressed="true">나란히 비교 (Before vs 선택안)</button>
+            <button type="button" class="mk-seg-btn" data-action="view-mode" data-value="single" aria-pressed="false">단독 전체 보기</button>
+          </div>
+        </div>
+
+        <!-- Preset Selector -->
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label" id="mk-preset-label">비교할 선택안</span>
+          <div class="mk-seg" role="group" aria-labelledby="mk-preset-label">
+            <button type="button" class="mk-seg-btn mk-only-single" data-action="preset" data-value="before" aria-pressed="false" hidden>Before · 현재 프로덕션</button>
+            <button type="button" class="mk-seg-btn" data-action="preset" data-value="option-a" aria-pressed="true">Option A · 무광 토널 정석 (추천)</button>
+            <button type="button" class="mk-seg-btn" data-action="preset" data-value="option-b" aria-pressed="false">Option B · 미세 헤어라인</button>
+            <button type="button" class="mk-seg-btn" data-action="preset" data-value="option-c" aria-pressed="false">Option C · 편집형 초저노이즈</button>
+          </div>
+        </div>
+
+        <!-- Host Context -->
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label">호스트 문맥</span>
+          <div class="mk-seg" role="group" aria-label="호스트 문맥">
+            <button type="button" class="mk-seg-btn" data-action="host" data-value="whiteboard" aria-pressed="true">화이트보드 패널</button>
+            <button type="button" class="mk-seg-btn" data-action="host" data-value="chat" aria-pressed="false">대시보드 채팅 버블</button>
+            <button type="button" class="mk-seg-btn" data-action="host" data-value="messenger" aria-pressed="false">컴패니언 메신저 팝업</button>
+          </div>
+        </div>
+
+        <!-- Theme & State Preview -->
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label">테마 및 상태 미리보기</span>
+          <div class="mk-seg" role="group" aria-label="테마 및 상태 미리보기">
+            <button type="button" class="mk-seg-btn" data-action="theme" data-value="dark" aria-pressed="true">다크 (기본)</button>
+            <button type="button" class="mk-seg-btn" data-action="theme" data-value="light" aria-pressed="false">라이트 검산</button>
+          </div>
+          <button type="button" class="mk-toggle-btn" id="btn-toggle-popover" aria-pressed="false" title="모든 패널의 용어 팝오버를 동시에 열어 비교합니다">용어 팝오버 열기</button>
+          <button type="button" class="mk-toggle-btn" id="btn-toggle-hover" aria-pressed="false" title="비교 카드의 Hover 상태를 고정하여 링/리프트 차이를 확인합니다">카드 Hover 고정</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Option Quick Summary Matrix -->
+    <section class="mk-matrix" aria-label="프리셋별 핵심 변경 요약">
+      <div class="mk-matrix-card" data-matrix-preset="before">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Before · 현재 프로덕션</span>
+          <span class="mk-matrix-tag mk-tag-warn">어그로/광택 원인</span>
+        </div>
+        <p class="mk-matrix-desc">수직 그라디언트 + 흰색 상단 스페큘러(<code>.085</code>) + <code>62~78%</code> 고채도 링 + 네온 <code>&lt;v:em&gt;</code> + 메신저 <code>75%</code> 프라이머리 림 &amp; 90px 헤일로</p>
+      </div>
+      <div class="mk-matrix-card is-active" data-matrix-preset="option-a">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Option A · 무광 토널 정석</span>
+          <span class="mk-matrix-tag mk-tag-rec">추천</span>
+        </div>
+        <p class="mk-matrix-desc">단색 <code>--wb-card</code>/<code>#25272c</code> 사다리, 스페큘러·그라디언트·유휴 링 전면 제거, <code>10~14%</code> 워시, 캐노니컬 토큰 정렬, 차분한 메신저 프레임</p>
+      </div>
+      <div class="mk-matrix-card" data-matrix-preset="option-b">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Option B · 미세 헤어라인</span>
+          <span class="mk-matrix-tag">경계 선명</span>
+        </div>
+        <p class="mk-matrix-desc">Option A 무광 표면 위에 <code>7%</code> 중립 헤어라인 추가 + 활성 비트·콜아웃에만 절제된 <code>2px</code> 뮤트 액센트 바 적용</p>
+      </div>
+      <div class="mk-matrix-card" data-matrix-preset="option-c">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Option C · 편집형 초저노이즈</span>
+          <span class="mk-matrix-tag">장문 특화</span>
+        </div>
+        <p class="mk-matrix-desc">패널에 녹아드는 초저대비 카드, 배지·용어 칩은 평상시 무채색 중립 유지 후 호버 시에만 은은하게 채도 개방</p>
+      </div>
+    </section>
+
+    <!-- Main Comparison Stage -->
+    <main class="mk-stage" id="mk-stage" aria-live="polite"></main>
+  </div>
+
+  <!-- Reusable <ws:view> Showcase Template (cloned identically into each pane) -->
+  <template id="wsv-showcase-template">
+    <div class="wsv-view">
+      <!-- 1. <v:article> Lead + <v:em> (all 5 tones) + interactive <v:term> & popover -->
+      <article class="wsv-art-root">
+        <header class="wsv-art-header">
+          <span class="wsv-art-eyebrow">WERKSCHAFT RUNTIME · DAEMON ARCHITECTURE</span>
+          <h2 class="wsv-art-h1">워커 세션 격리와 리뷰 워터마크 검증</h2>
+          <p class="wsv-art-subtitle">다크 화면에서 정보 계층은 명확히 유지하되, 반짝이는 경계와 과도한 채도를 걷어낸 <code>&lt;ws:view&gt;</code> 컴포넌트 시연입니다.</p>
+        </header>
+
+        <div class="wsv-beat-prose-box">
+          <p class="wsv-beat-lead">
+            모든 구현 작업은
+            <button type="button" class="wsv-term-chip wsv-tone-blue" data-term="worktree">
+              <span class="wsv-term-chip-dot"></span>
+              <span>worktree.acquire</span>
+            </button>
+            가 할당한 <span class="wsv-em wsv-em-blue">격리 워크트리 풀</span>에서 시작하며,
+            검증 단계에서는
+            <button type="button" class="wsv-term-chip wsv-tone-purple" data-term="watermark">
+              <span class="wsv-term-chip-dot"></span>
+              <span>리뷰 워터마크</span>
+            </button>
+            기준으로 <span class="wsv-em wsv-em-green">무결성 통과</span> 여부를 판정합니다.
+          </p>
+          <p>
+            Windows 환경에서는 안티바이러스 스캔 비용 때문에 <span class="wsv-em wsv-em-amber">파일 터치 예산 주의</span> 규칙이 적용되며,
+            기준선을 넘긴 미검토 커밋이 남아 있으면 릴리스 게이트가 <span class="wsv-em wsv-em-red">차단(block)</span> 상태로 전환됩니다.
+            컨텍스트가 압축되더라도 <span class="wsv-em wsv-em-purple">컴팩션 이월 문맥</span>은 <code>agenda.set</code>에 안전하게 복원됩니다.
+          </p>
+        </div>
+
+        <!-- Floating Term Popover (Plane 2) -->
+        <div class="wsv-popover wsv-term-popover wsv-tone-blue" role="dialog" aria-label="용어 설명 팝오버" hidden>
+          <div class="wsv-term-pop-head">
+            <div class="wsv-term-pop-title-row">
+              <span class="wsv-term-pop-dot"></span>
+              <span class="wsv-term-pop-title" data-pop-title>worktree.acquire</span>
+              <span class="wsv-term-pop-tag" data-pop-tag>MCP · POOL</span>
+            </div>
+            <div class="wsv-term-pop-actions">
+              <span class="wsv-term-pin-pill">고정됨</span>
+              <button type="button" class="wsv-term-pop-close" data-action="close-popover">닫기</button>
+            </div>
+          </div>
+          <div class="wsv-term-pop-grid">
+            <div class="wsv-term-pop-def" data-pop-def>
+              <p>유휴 풀에서 체크아웃을 재사용하거나 새 워크트리를 생성하고 <code>impl/*</code> 브랜치와 세션 키를 바인딩합니다.</p>
+            </div>
+            <div class="wsv-term-mini-svg" aria-hidden="true">
+              <svg viewBox="0 0 110 68" fill="none">
+                <rect x="6" y="10" width="38" height="20" rx="5" class="mk-minisvg-box"/>
+                <rect x="66" y="10" width="38" height="20" rx="5" class="mk-minisvg-box-accent"/>
+                <rect x="36" y="42" width="38" height="18" rx="5" class="mk-minisvg-box"/>
+                <path d="M44 20 H66" class="mk-minisvg-line"/>
+                <path d="M85 30 V48 H74" class="mk-minisvg-line"/>
+              </svg>
+            </div>
+          </div>
+          <div class="wsv-term-pop-hint">칩을 다시 클릭하거나 ESC/닫기로 접을 수 있습니다.</div>
+        </div>
+      </article>
+
+      <!-- 2. <v:compare> 2-Column Cards (Rest + Hover / Active) -->
+      <section class="wsv-stack">
+        <div class="wsv-section-label">&lt;v:compare&gt; · 기본 카드(Rest/Hover) vs 활성 선택 카드(Active)</div>
+        <div class="wsv-compare-grid">
+          <!-- Card 1: Rest (supports live hover + forced hover preview) -->
+          <div class="wsv-card wsv-interactive wsv-tone-blue" data-compare-card="rest" tabindex="0">
+            <div class="wsv-card-head">
+              <div class="wsv-card-titles">
+                <h3 class="wsv-card-title">단일 세션 직렬 실행</h3>
+                <p class="wsv-card-sub">기본 상태 · 마우스를 올리면 Hover 확인</p>
+              </div>
+              <span class="wsv-badge wsv-tone-default"><span class="wsv-badge-dot"></span>기본</span>
+            </div>
+            <div class="wsv-card-body">
+              <ul>
+                <li>메인 체크아웃에서 순차적으로 티켓을 처리하여 디스크 사용량을 최소화합니다.</li>
+                <li>병렬 워커 간 index 충돌 위험이 없는 소규모 수정에 적합합니다.</li>
+              </ul>
+              <div>
+                <div class="wsv-kv"><span class="wsv-kv-k">할당 티어</span><span class="wsv-kv-v wsv-mono">medium</span></div>
+                <div class="wsv-kv"><span class="wsv-kv-k">예상 복구</span><span class="wsv-kv-v wsv-tone-green">14 ms</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2: Active Selected -->
+          <div class="wsv-card wsv-interactive wsv-tone-blue" data-compare-card="active" data-ws-active="true" tabindex="0">
+            <div class="wsv-card-head">
+              <div class="wsv-card-titles">
+                <h3 class="wsv-card-title">격리 워크트리 병렬 풀</h3>
+                <p class="wsv-card-sub">선택됨 (Active) · 카드 강조 수준 비교</p>
+              </div>
+              <span class="wsv-badge wsv-tone-blue"><span class="wsv-badge-dot"></span>선택됨</span>
+            </div>
+            <div class="wsv-card-body">
+              <ul>
+                <li>각 워커에 전용 워크트리와 <code>impl/develop/*</code> 브랜치를 즉시 바인딩합니다.</li>
+                <li>완료 후 <code>worktree.release</code>로 풀에 반환하여 재사용합니다.</li>
+              </ul>
+              <div>
+                <div class="wsv-kv"><span class="wsv-kv-k">풀 상태</span><span class="wsv-kv-v wsv-mono">3 idle · 1 leased</span></div>
+                <div class="wsv-kv"><span class="wsv-kv-k">호환성 등급</span><span class="wsv-kv-v wsv-tone-blue">T0 투명</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Callout & Status Badges -->
+      <section class="wsv-stack">
+        <div class="wsv-row">
+          <span class="wsv-badge wsv-tone-default"><span class="wsv-badge-dot"></span>대기 2</span>
+          <span class="wsv-badge wsv-tone-blue"><span class="wsv-badge-dot"></span>실행 중</span>
+          <span class="wsv-badge wsv-tone-green"><span class="wsv-badge-dot"></span>검증 통과</span>
+          <span class="wsv-badge wsv-tone-amber"><span class="wsv-badge-dot"></span>주의 · I/O</span>
+          <span class="wsv-badge wsv-tone-red"><span class="wsv-badge-dot"></span>게이트 차단</span>
+          <span class="wsv-badge wsv-tone-purple"><span class="wsv-badge-dot"></span>컴팩션</span>
+        </div>
+
+        <div class="wsv-callout wsv-tone-amber">
+          <span class="wsv-callout-title">설계 제약 · Windows 파일 터치 예산 &amp; 호환성 경계</span>
+          <span>대화형 경로에서는 매 턴 전체 JSON 파일을 덮어쓰지 않고 메모리 캐시와 append-only 델타만 기록합니다.</span>
+        </div>
+      </section>
+
+      <!-- 4. Figure + Metric Tiles -->
+      <figure class="wsv-figure">
+        <div class="wsv-figure-head">
+          <span class="wsv-figure-title">세션 전환 및 저장소 측정 지표</span>
+          <span class="wsv-badge wsv-tone-green"><span class="wsv-badge-dot"></span>안정</span>
+        </div>
+        <div class="wsv-figure-body">
+          <div class="wsv-grid wsv-grid-3">
+            <div class="wsv-metric wsv-tone-green">
+              <span class="wsv-metric-label">세션 복구 시간</span>
+              <div class="wsv-metric-val-row">
+                <span class="wsv-metric-value">18</span>
+                <span class="wsv-metric-unit">ms</span>
+                <span class="wsv-metric-delta">-64%</span>
+              </div>
+            </div>
+            <div class="wsv-metric wsv-tone-blue">
+              <span class="wsv-metric-label">액션당 파일 I/O</span>
+              <div class="wsv-metric-val-row">
+                <span class="wsv-metric-value">2</span>
+                <span class="wsv-metric-unit">ops</span>
+                <span class="wsv-metric-delta">예산 내</span>
+              </div>
+            </div>
+            <div class="wsv-metric wsv-tone-purple">
+              <span class="wsv-metric-label">프로토콜 호환성</span>
+              <div class="wsv-metric-val-row">
+                <span class="wsv-metric-value">T0</span>
+                <span class="wsv-metric-unit">patch</span>
+                <span class="wsv-metric-delta">무중단</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption class="wsv-figure-caption">
+          상단 흰색 스페큘러 라인과 수직 그라디언트를 제거하면 숫자 메트릭 자체가 시선의 중심이 됩니다.
+        </figcaption>
+      </figure>
+
+      <!-- 5. <v:steps> Beat Cards (Active 1 + Rest 2) -->
+      <section class="wsv-stack">
+        <div class="wsv-section-label">&lt;v:steps&gt; · 실행 단계 비트 카드 (클릭하여 활성 비트 전환)</div>
+        <div class="wsv-steps-list">
+          <button type="button" class="wsv-beat wsv-tone-green" data-beat="1">
+            <div class="wsv-beat-head">
+              <h4 class="wsv-beat-title">1. 티켓 라우팅 및 구현 브랜치 해석</h4>
+              <span class="wsv-badge wsv-tone-green"><span class="wsv-badge-dot"></span>완료</span>
+            </div>
+            <div class="wsv-beat-body"><code>route.resolve_implement</code>가 기준 브랜치와 리뷰 할당을 검증하고 체크리스트를 초기화합니다.</div>
+          </button>
+
+          <button type="button" class="wsv-beat wsv-tone-blue" data-beat="2" data-ws-active="true">
+            <div class="wsv-beat-head">
+              <h4 class="wsv-beat-title">2. 워크트리 풀 대여 및 워커 스폰</h4>
+              <span class="wsv-badge wsv-tone-blue"><span class="wsv-badge-dot"></span>진행 중</span>
+            </div>
+            <div class="wsv-beat-body">유휴 워크트리를 확보한 뒤 자식 워커를 실행합니다. 좌측 액센트 바와 배경 톤이 과하게 빛나지 않아야 합니다.</div>
+          </button>
+
+          <button type="button" class="wsv-beat wsv-tone-muted" data-beat="3">
+            <div class="wsv-beat-head">
+              <h4 class="wsv-beat-title">3. 독립 리뷰 및 워터마크 갱신</h4>
+              <span class="wsv-badge wsv-tone-default"><span class="wsv-badge-dot"></span>대기</span>
+            </div>
+            <div class="wsv-beat-body">구현 완료 후 독립 리뷰어가 변경 범위를 검사하고 <code>review.stamp</code>로 통과 기록을 남깁니다.</div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 6. <v:mermaid> Diagram Canvas Frame (SVG + floating toolbar + zoom controls) -->
+      <section class="wsv-stack">
+        <div class="wsv-section-label">&lt;v:mermaid&gt; · 다이어그램 캔버스 및 플로팅 툴바</div>
+        <div class="wsv-canvas-shell" tabindex="0">
+          <div class="wsv-canvas-main">
+            <!-- Top-left Scene Bar -->
+            <div class="wsv-scene-bar" role="group" aria-label="다이어그램 장면 선택">
+              <button type="button" class="wsv-scene-btn" data-scene="flow" data-ws-active="true">전체 흐름</button>
+              <button type="button" class="wsv-scene-btn" data-scene="retry">재시도 경로</button>
+              <button type="button" class="wsv-scene-btn" data-scene="gate">릴리스 게이트</button>
+            </div>
+
+            <!-- Top-right Camera Toolbar -->
+            <div class="wsv-cam-bar" role="group" aria-label="줌 및 보기 제어">
+              <button type="button" class="wsv-cam-btn" data-zoom="out" title="축소">-</button>
+              <button type="button" class="wsv-cam-btn" data-zoom="reset" data-zoom-label>100%</button>
+              <button type="button" class="wsv-cam-btn" data-zoom="in" title="확대">+</button>
+              <span class="wsv-cam-sep" aria-hidden="true"></span>
+              <button type="button" class="wsv-cam-btn" data-zoom="fit">Fit</button>
+            </div>
+
+            <!-- Interactive SVG + Tile Canvas -->
+            <div class="wsv-cam-viewport">
+              <div class="wsv-cam-world" data-zoom-scale="1">
+                <svg class="wsv-mmd-svg" viewBox="0 0 640 210" aria-label="Werkschaft 실행 흐름 다이어그램">
+                  <defs>
+                    <marker id="wsv-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 1 2 L 8 5 L 1 8 z" class="mk-svg-arrow"/>
+                    </marker>
+                    <marker id="wsv-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 1 2 L 8 5 L 1 8 z" class="mk-svg-arrow-active"/>
+                    </marker>
+                  </defs>
+                  <!-- Connectors -->
+                  <path d="M 164 102 C 194 102, 198 102, 224 102" class="flowchart-link wsv-edge-active" marker-end="url(#wsv-arrow-active)"/>
+                  <path d="M 380 102 C 408 102, 412 68, 444 68" class="flowchart-link wsv-edge-hover" marker-end="url(#wsv-arrow)"/>
+                  <path d="M 380 108 C 408 108, 412 142, 444 142" class="flowchart-link wsv-edge-dim" marker-end="url(#wsv-arrow)"/>
+                </svg>
+
+                <!-- Node Tiles overlaid like ws-view.js -->
+                <div class="wsv-slot-layer">
+                  <div class="wsv-slot-item" style="left: 16px; top: 72px; width: 148px; height: 60px;">
+                    <button type="button" class="wsv-tile wsv-tone-default">
+                      <div class="wsv-tile-top">
+                        <span class="wsv-tile-title-row"><span class="wsv-tile-dot"></span><span class="wsv-tile-title">Lead 세션</span></span>
+                        <span class="wsv-tile-badge">대기</span>
+                      </div>
+                      <span class="wsv-tile-summary">티켓 선택 · 컨텍스트</span>
+                    </button>
+                  </div>
+
+                  <div class="wsv-slot-item" style="left: 226px; top: 72px; width: 154px; height: 60px;">
+                    <button type="button" class="wsv-tile wsv-tone-blue" data-ws-active="true">
+                      <div class="wsv-tile-top">
+                        <span class="wsv-tile-title-row"><span class="wsv-tile-dot"></span><span class="wsv-tile-title">worktree.acquire</span></span>
+                        <span class="wsv-tile-badge">활성</span>
+                      </div>
+                      <span class="wsv-tile-summary">impl/develop 바인딩</span>
+                    </button>
+                  </div>
+
+                  <div class="wsv-slot-item" style="left: 446px; top: 38px; width: 170px; height: 58px;">
+                    <button type="button" class="wsv-tile wsv-tone-green">
+                      <div class="wsv-tile-top">
+                        <span class="wsv-tile-title-row"><span class="wsv-tile-dot"></span><span class="wsv-tile-title">Worker 구현</span></span>
+                        <span class="wsv-tile-badge">통과</span>
+                      </div>
+                      <span class="wsv-tile-summary">테스트 · 커밋 완료</span>
+                    </button>
+                  </div>
+
+                  <div class="wsv-slot-item wsv-slot-dim" style="left: 446px; top: 112px; width: 170px; height: 58px;">
+                    <button type="button" class="wsv-tile wsv-tone-amber">
+                      <div class="wsv-tile-top">
+                        <span class="wsv-tile-title-row"><span class="wsv-tile-dot"></span><span class="wsv-tile-title">Review Gate</span></span>
+                        <span class="wsv-tile-badge">검토</span>
+                      </div>
+                      <span class="wsv-tile-summary">워터마크 범위 확인</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom-center Navigation Dock -->
+            <div class="wsv-nav-dock" role="group" aria-label="스텝 네비게이션">
+              <button type="button" class="wsv-dock-btn" data-dock="prev" title="이전 단계" aria-label="이전 단계">‹</button>
+              <div class="wsv-story-dots" aria-hidden="true">
+                <span class="wsv-story-dot"></span>
+                <span class="wsv-story-dot is-active"></span>
+                <span class="wsv-story-dot"></span>
+              </div>
+              <span class="wsv-dock-sep" aria-hidden="true"></span>
+              <span class="wsv-dock-fit" data-dock-label>2 / 3 · Fit</span>
+              <button type="button" class="wsv-dock-btn" data-dock="next" title="다음 단계" aria-label="다음 단계">›</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </template>
+
+  <script src="./app.js"></script>
+</body>
+</html>

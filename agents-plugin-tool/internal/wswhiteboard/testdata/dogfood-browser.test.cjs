@@ -61,6 +61,16 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   }
   await maximize(false);
   await frame.waitForFunction(()=>Math.abs(document.querySelector('.wsv-canvas-shell').getBoundingClientRect().height-460)<2);
+  await iframe.evaluate((n,srcdoc)=>{n.srcdoc=srcdoc;},makeDoc('<ws:view><v:article title="Art"><v:beat num="01" title="B"><v:lead>Lead</v:lead><v:mermaid height="340" title="Flow">flowchart LR\nA[Start] --> B[End]\n</v:mermaid></v:beat></v:article></ws:view>'));
+  await frame.locator('.wsv-mmd-svg svg').waitFor();
+  await maximize(true);
+  await frame.waitForFunction(()=>document.documentElement.hasAttribute('data-wb-max'));
+  const artMax=await frame.evaluate(()=>{
+   const m=document.querySelector('.wsv-canvas-main').getBoundingClientRect(),v=document.querySelector('.wsv-cam-viewport').getBoundingClientRect(),s=document.querySelector('.wsv-mmd-svg svg').getBoundingClientRect();
+   return {mw:m.width,mh:m.height,vw:v.width,vh:v.height,sw:s.width,sh:s.height};
+  });
+  assert(artMax.mw>400 && artMax.mh>=338 && artMax.vw>400 && artMax.sw>50 && artMax.sh>20,JSON.stringify(artMax));
+  await maximize(false);
   await iframe.evaluate((n,srcdoc)=>{n.srcdoc=srcdoc;},makeDoc('<ws:view><v:mermaid>sequenceDiagram\nA->>B: bad; text\n</v:mermaid></ws:view>'));
   await page.waitForFunction(()=>window.errors.length>0);
   assert((await page.evaluate(()=>window.errors[0])).length<=240);
