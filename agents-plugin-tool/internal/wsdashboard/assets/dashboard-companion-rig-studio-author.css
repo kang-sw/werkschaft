@@ -102,6 +102,11 @@
 .rsa-sim-table td:nth-child(2) { overflow-wrap: normal; white-space: nowrap; }
 .rsa-sim-table td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
 .rsa-sim-row-fallback td { color: var(--wb-fail); }
+.rsa-sim-table tbody tr[data-playable="true"] { cursor: pointer; }
+.rsa-sim-table tbody tr[data-playable="true"]:hover { background: var(--wb-hover); }
+.rsa-sim-table tbody tr[data-active="true"] { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-fg); font-weight: 600; }
+.rsa-sim-playing { color: var(--wb-primary); font-size: 11px; }
+.rsa-sim-summary { flex-basis: 100%; color: var(--wb-muted-fg); font-size: 11px; }
 .rsa-sim-log { margin: 0; padding: 6px 8px 6px 26px; max-height: 180px; overflow: auto; border-radius: 8px; background: var(--wb-well); font: 10.5px/1.55 var(--wb-mono); }
 .rsa-sim-log li { overflow-wrap: anywhere; }
 .rsa-sim-log-info { color: var(--wb-muted-fg); }

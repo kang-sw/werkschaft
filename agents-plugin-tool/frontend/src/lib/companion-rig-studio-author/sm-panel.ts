@@ -20,6 +20,8 @@ export type StudioSimulator = {
   updated(etag: string): void;
   /** SSE state-machine-error, with the pack revision it carried. */
   error(message: string, etag?: string): void;
+  /** Cancels simulator playback on the stage (tab switch, drawer close). */
+  stop(): void;
 };
 
 /** The real page: fetch, a sandboxed host, the stage channel, and the Studio's loaded globals. */
@@ -81,6 +83,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     pack: info => void session.pack(info),
     updated: etag => void session.scriptUpdated(etag),
     error: (message, etag) => session.scriptError(message, etag),
+    stop: () => session.stopPlayback(),
   };
   if (!root) return simulator;
 
@@ -143,6 +146,14 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   const run = studioButton(text("js.companion.rig_studio.author.sim.run_sequence"), () => void session.sequence());
   run.dataset.simAction = "sequence";
   const verdict = studioNode("span", "rsa-sim-verdict");
+  const stop = studioButton(text("js.companion.rig_studio.author.sim.stop"), () => session.stopPlayback());
+  stop.dataset.simAction = "stop";
+  stop.hidden = true;
+  const playing = studioNode("span", "rsa-sim-playing");
+  playing.setAttribute("role", "status");
+  const summary = studioNode("span", "rsa-sim-summary");
+  const skipNote = studioNode("span", "rsa-sim-flag");
+  skipNote.setAttribute("role", "status");
   const table = studioNode("table", "rsa-sim-table");
   const headRow = studioNode("tr");
   for (const key of ["js.companion.rig_studio.author.sim.col_step", "js.companion.rig_studio.author.sim.col_event",
@@ -153,8 +164,15 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   const tbody = studioNode("tbody");
   table.append(thead, tbody);
   const tools = studioNode("div", "rsa-sim-tools");
-  tools.append(run, verdict);
+  tools.append(run, stop, verdict, playing, skipNote, summary);
   sequence.body.append(tools, table);
+  // A row with an intent replays on the stage when clicked (or Enter/Space).
+  const replay = (event: Event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("tr[data-playable='true']");
+    if (row && session.playRow(Number(row.dataset.index))) event.preventDefault();
+  };
+  tbody.addEventListener("click", replay);
+  tbody.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") replay(event); });
 
   const logSection = section("js.companion.rig_studio.author.sim.log", "rsa-sim-logs");
   const logList = studioNode("ol", "rsa-sim-log");
@@ -166,6 +184,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   root.replaceChildren(head, scroll);
 
   function show(open: boolean): void {
+    if (!open) session.stopPlayback();
     root!.hidden = !open;
     toggle?.setAttribute("aria-pressed", String(open));
   }
@@ -212,13 +231,36 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     verdict.textContent = !report ? "" : report.ok ? text("js.companion.rig_studio.author.sim.sequence_ok", report.rows.length)
       : text("js.companion.rig_studio.author.sim.sequence_failed", report.errors.length);
     verdict.dataset.ok = report ? String(report.ok) : "";
+    const play = view.playback;
+    const produced = report?.rows.filter(row => row.intent).length ?? 0;
+    summary.textContent = report ? text("js.companion.rig_studio.author.sim.sequence_intents", produced, report.rows.length) : "";
+    stop.hidden = play.mode === "idle";
+    playing.textContent = play.mode === "sequence" ? text("js.companion.rig_studio.author.sim.playing_step", play.step, play.total)
+      : play.mode === "intent" ? text("js.companion.rig_studio.author.sim.playing_intent") : "";
+    root!.dataset.playback = play.mode;
+    const noClip = (count: number) => text("js.companion.rig_studio.author.sim.no_clip", count);
+    const skipOf = (row: number | null) => view.skips.find(skip => skip.row === row)?.count ?? 0;
+    skipNote.textContent = skipOf(null) ? noClip(skipOf(null)) : "";
     tbody.replaceChildren(...(report?.rows ?? []).map(row => {
       const tr = studioNode("tr", row.fallback ? "rsa-sim-row-fallback" : "");
       tr.dataset.kind = row.kind;
+      tr.dataset.index = String(row.index);
+      tr.dataset.active = String(play.mode !== "idle" && play.row === row.index);
+      if (row.intent) {
+        tr.dataset.playable = "true";
+        tr.tabIndex = 0;
+      }
+      const unplayed = skipOf(row.index);
+      if (unplayed) tr.dataset.skipped = "true";
+      // The row keeps its table semantics; its label and tooltip carry everything it says.
+      const notes = [row.intent ? text("js.companion.rig_studio.author.sim.row_replay") : "", unplayed ? noClip(unplayed) : "", row.warnings.join("\n")].filter(Boolean);
+      if (notes.length) {
+        tr.title = notes.join(" — ");
+        if (row.intent) tr.setAttribute("aria-label", tr.title);
+      }
       tr.append(studioNode("td", "", String(row.index)), studioNode("td", "", row.kind),
-        studioNode("td", "", row.summary || "—"), studioNode("td", "", row.durationMs.toFixed(2)),
+        studioNode("td", "", (row.summary || "—") + (unplayed ? " ⚠" : "")), studioNode("td", "", row.durationMs.toFixed(2)),
         studioNode("td", "", row.fallback ? "✕" : ""));
-      if (row.warnings.length) tr.title = row.warnings.join("\n");
       return tr;
     }));
 
