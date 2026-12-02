@@ -3,7 +3,7 @@ import type { TodPresets } from "../tod.ts";
 import { createAmphitheatre } from "./amphitheatre.ts";
 import { createCityscape } from "./cityscape.ts";
 import { SCENE_VIEWS, resolveSceneView, type ColosseumViewId } from "../views.ts";
-import { createElevator, MULLIONS_OPEN } from "./elevator.ts";
+import { createLiftRig } from "./elevator.ts";
 
 type Keys = readonly (readonly [number, number])[];
 interface Viewpoint {
@@ -97,26 +97,23 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
   const { THREE } = resources;
   const scene = new THREE.Scene();
   scene.name = "colosseum";
-  let elevatorResources: ReturnType<typeof engineApi.sceneResources> | undefined;
   try {
     const world = await createAmphitheatre(THREE, engineApi, scene, signal);
     await engineApi.yieldBuild(signal);
-    const { groundHeight } = await createCityscape(THREE, engineApi, scene, signal, world);
+    await createCityscape(THREE, engineApi, scene, signal, world);
     await engineApi.yieldBuild(signal);
     let viewId = resolveSceneView(SCENE_VIEWS.colosseum, view).id;
     let vp = VIEWPOINTS[viewId], curves = CURVES[viewId];
-    function buildElevator(scope: ReturnType<typeof engineApi.sceneResources>, targetVp: typeof vp, targetCurves: typeof curves) {
+    // The lift is a kinematic Object3D chain only. It is never added to the scene graph and allocates
+    // no geometry, so nothing of the lift is drawn; it exists to carry the companion anchor.
+    function buildLift(targetVp: typeof vp, targetCurves: typeof curves) {
       const y0 = targetCurves.y(0), y1 = targetCurves.y(1);
-      return createElevator(scope.THREE, engineApi, {
-        ...targetVp.shaft, baseY: groundHeight(targetVp.shaft.x, targetVp.shaft.z),
-        heading: -(targetVp.psiRef * Math.PI) / 180 - 0.58,
-        levels: [y0, (y0 + y1) / 2, y1], top: y1 + 6, mullions: MULLIONS_OPEN,
+      return createLiftRig(THREE, {
+        ...targetVp.shaft, heading: -(targetVp.psiRef * Math.PI) / 180 - 0.58,
+        levels: [y0, (y0 + y1) / 2, y1],
       });
     }
-    const initialScope = engineApi.sceneResources(runtime);
-    elevatorResources = initialScope;
-    let elevator = buildElevator(initialScope, vp, curves);
-    scene.add(elevator.group);
+    let lift = buildLift(vp, curves);
     function shadowCascades(): ShadowSpec[] {
       return [
         { center: new THREE.Vector3().fromArray(vp.cascade?.center ?? [0, 8, 12]), radius: vp.cascade?.radius ?? 128, range: 1200, bias: 0.12 },
@@ -124,15 +121,12 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
       ];
     }
     let cascades = shadowCascades();
-    const interiorLight = { parent: elevator.cabin, local: [0, 2.3, 0.1] as [number, number, number], color: [1, 0.86, 0.7] as [number, number, number] };
     const pose = { yaw: 0, pitch: 0, fov: 26 };
-    let scroll = 0, lastY: number | undefined;
+    let scroll = 0;
     function applyScroll(s: number) {
       scroll = engineApi.geom.clamp(s, 0, 1);
       const y = curves.y(scroll), psi = curves.psi(scroll), tilt = curves.tilt(scroll), fov = curves.fov(scroll);
-      const dir = lastY === undefined ? 0 : Math.sign(y - lastY);
-      lastY = y;
-      elevator.update(y, dir);
+      lift.update(y);
       pose.yaw = ((vp.psiRef - psi) * Math.PI) / 180;
       pose.pitch = (-tilt * Math.PI) / 180;
       pose.fov = fov;
@@ -193,42 +187,29 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
     return {
       id: "colosseum", scene, far: 9000, shiftRefAspect: 0.75, sky, tod, views: SCENE_VIEWS.colosseum, pose,
       dock: { dist: 1.7, height: 1.38, fov: 26 },
-      get anchor() { return elevator.anchor; },
+      get anchor() { return lift.anchor; },
       get cascades() { return cascades; },
-      get interiorLight() { return interiorLight; },
-      get sunVisibility() { return elevator.roofShade; },
-      exclude: () => disposed ? null : elevator.exclude(),
       setView(id) {
         const nextId = resolveSceneView(SCENE_VIEWS.colosseum, id).id;
         if (disposed || nextId === viewId) return false;
         const nextVp = VIEWPOINTS[nextId], nextCurves = CURVES[nextId];
-        const nextScope = engineApi.sceneResources(runtime);
-        let nextElevator: ReturnType<typeof createElevator>;
-        try {
-          nextElevator = buildElevator(nextScope, nextVp, nextCurves);
-        } catch (error) {
-          nextScope.dispose();
-          throw error;
-        }
-        elevatorResources!.dispose(); scene.remove(elevator.group);
-        elevatorResources = nextScope;
+        // Rebuilding the kinematic rig cannot fail or allocate GPU resources, so no rollback is needed.
+        lift = buildLift(nextVp, nextCurves);
         viewId = nextId; vp = nextVp; curves = nextCurves;
-        elevator = nextElevator;
-        scene.add(elevator.group);
-        cascades = shadowCascades(); interiorLight.parent = elevator.cabin;
-        lastY = undefined; applyScroll(scroll);
+        cascades = shadowCascades();
+        applyScroll(scroll);
         return true;
       },
       update(frame) { if (!disposed) applyScroll(frame.scroll); },
       dispose() {
         if (disposed) return;
         disposed = true;
-        elevatorResources?.dispose(); resources.dispose();
+        resources.dispose();
         scene.remove(...scene.children);
       },
     };
   } catch (error) {
-    elevatorResources?.dispose(); resources.dispose();
+    resources.dispose();
     scene.remove(...scene.children);
     throw error;
   }

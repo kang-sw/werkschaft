@@ -218,7 +218,7 @@ function overlayInvariant(actual, baseline) {
             assert.ok(new Set(tods.map(t => record.lighting[scene][t][key])).size >= 2, scene + ' ' + key);
           }
           // The approved readability clamp can put day and blue key at the same
-          // floor inside the cabin. Every ToD must still have a distinct light rig.
+          // floor in open air. Every ToD must still have a distinct light rig.
           assert.equal(new Set(tods.map(t => JSON.stringify(record.lighting[scene][t]))).size, 3);
           record.lazy[scene] = requests.filter(u => /companion-scene-/.test(u));
           assert.ok(record.lazy[scene].every(u => !u.includes('companion-scene-' +
