@@ -1,13 +1,74 @@
 // Type 2 pair/slot/bucket records and Type 3 queues share the DO's held SQLite
-// connection. Reads use this cache; each mutation commits only changed rows.
+// connection. Cache envelope metadata only; replay reads bounded SQL pages.
 export class RelayStore {
   constructor(storage) {
     this.storage = storage;
     storage.sql.exec("CREATE TABLE IF NOT EXISTS relay_records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id))");
     this.rows = new Map();
-    for (const row of storage.sql.exec("SELECT kind,id,value FROM relay_records")) {
-      this.rows.set(this.key(row.kind, row.id), row);
+    this.queues = new Map();
+    this.pairs = new Map();
+    let kind = "", id = "";
+    for (;;) {
+      const page = [...storage.sql.exec(
+        "SELECT kind,id,CASE WHEN kind='envelope' THEN json_remove(value,'$.ciphertext') ELSE value END AS value FROM relay_records WHERE (kind,id)>(?,?) ORDER BY kind,id LIMIT ?",
+        kind, id, 256)];
+      for (const row of page) this.cache(row);
+      if (page.length < 256) break;
+      ({ kind, id } = page.at(-1));
     }
+  }
+
+  cache(row) {
+    const key = this.key(row.kind, row.id);
+    const old = this.rows.get(key);
+    if (row.kind === "pair") {
+      if (row.value === undefined) this.pairs.delete(row.id);
+      else this.pairs.set(row.id, JSON.parse(row.value).expires);
+    }
+    if (row.kind === "envelope") {
+      if (old) this.queues.get(JSON.parse(old.value).queue)?.delete(row.id);
+      if (row.value !== undefined) {
+        const value = JSON.parse(row.value);
+        delete value.ciphertext;
+        row = { ...row, value: JSON.stringify(value) };
+        if (!this.queues.has(value.queue)) this.queues.set(value.queue, new Map());
+        this.queues.get(value.queue).set(row.id, row);
+      }
+      if (old) {
+        const queue = JSON.parse(old.value).queue;
+        if (!this.queues.get(queue)?.size) this.queues.delete(queue);
+      }
+    }
+    if (row.value === undefined) this.rows.delete(key);
+    else this.rows.set(key, row);
+  }
+  *drain(key, after) {
+    const prefix = key + "/";
+    let cursor = prefix + after.toString().padStart(20, "0");
+    for (;;) {
+      // The existing (kind,id) primary key bounds each page to this queue.
+      const page = [...this.storage.sql.exec(
+        "SELECT id,value FROM relay_records WHERE kind=? AND id>? AND id<? ORDER BY id LIMIT ?",
+        "envelope", cursor, key + "0", 16)];
+      if (!page.length) return;
+      for (const row of page) yield JSON.parse(row.value);
+      cursor = page.at(-1).id;
+      if (page.length < 16) return;
+    }
+  }
+  nextPairExpiry() {
+    let next = null;
+    for (const expires of this.pairs.values()) {
+      if (next === null || expires < next) next = expires;
+    }
+    return next;
+  }
+  async prunePairs(now) {
+    const changes = [];
+    for (const [id, expires] of this.pairs) {
+      if (expires <= now) changes.push(["pair", id, undefined]);
+    }
+    await this.commit(changes);
   }
   key(kind, id) { return JSON.stringify([kind, id]); }
   get(kind, id) {
@@ -41,9 +102,7 @@ export class RelayStore {
       throw new Error("store unavailable");
     }
     for (const row of delta) {
-      const key = this.key(row.kind, row.id);
-      if (row.value === undefined) this.rows.delete(key);
-      else this.rows.set(key, row);
+      this.cache(row);
     }
   }
   bucket(key, capacity, perSecond, now) {
@@ -55,7 +114,7 @@ export class RelayStore {
   }
   queue(toHost, slot, now) {
     const key = toHost ? "host" : "device/" + slot;
-    const all = this.list("envelope").filter(row => row.value.queue === key);
+    const all = [...(this.queues.get(key)?.values() ?? [])].map(row => ({ id: row.id, value: JSON.parse(row.value) }));
     const live = all.filter(row => now - row.value.at < 7 * 86400000)
       .sort((a, b) => BigInt(a.value.seq) < BigInt(b.value.seq) ? -1 : 1);
     const head = BigInt(this.get("head", key) ?? "0");

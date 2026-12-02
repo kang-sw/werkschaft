@@ -59,6 +59,14 @@ func parseOptions(args []string, getenv func(string) string, output io.Writer) (
 }
 
 func serve(ctx context.Context, o options) error {
+	listener, err := net.Listen("tcp", o.listen)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	return serveListener(ctx, o, listener)
+}
+func serveListener(ctx context.Context, o options, listener net.Listener) error {
 	store, err := wsremoterelay.OpenSQLite(o.db)
 	if err != nil {
 		return fmt.Errorf("open relay database: %w", err)
@@ -69,10 +77,6 @@ func serve(ctx context.Context, o options) error {
 		return err
 	}
 	defer relay.Close()
-	listener, err := net.Listen("tcp", o.listen)
-	if err != nil {
-		return err
-	}
 	server := &http.Server{Handler: relay, ReadHeaderTimeout: 10 * time.Second}
 	finished := make(chan error, 1)
 	go func() { finished <- server.Serve(listener) }()
