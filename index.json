@@ -578,7 +578,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T12:43:26Z"
+        "touched_at": "2026-12-02T12:45:42Z",
+        "impl": {
+          "branch": "impl/develop/kooky-wrist-jab"
+        }
       }
     },
     "261202-refactor-ws-dashboard-board-viewport-controller": {
