@@ -694,7 +694,7 @@ func TestCompanionMemoryHTTPRoutesAndGuards(t *testing.T) {
 
 	// 2b. Saving persona.md makes it the user's; reset removes it and the
 	// Soul inherits the official persona again. Only persona.md resets.
-	w := postJSON(companionSoulRoute, `{"target":"persona.md","content":"# Mine\n\n## Voice\nDry and brief.\n"}`, companionTestOrigin)
+	w := postJSON(companionSoulRoute, `{"target":"persona.md","content":"# Mine\n\n## Voice\nDry and brief.\n\n## Archetype\nQuiet tester\n"}`, companionTestOrigin)
 	if w.Code != http.StatusOK {
 		t.Fatalf("persona save = %d: %s", w.Code, w.Body.String())
 	}
