@@ -779,3 +779,119 @@ Verification:
   rows.
 - Recorded owner target (Decision 7): a post-landing jank capture, compared
   against this ticket's numbers.
+
+### Result (d41a4a338) - 2026-12-03
+
+Implemented the remaining Phase 2 stream-history items on top of `develop` at
+`582fba9e1fd3aa4011d37c38018b6c9dd29f28b0` (branch
+`impl/develop/loaf-phase2-stream-history`, ticket kept in `ready/` for morning
+owner LOOK and w5090 capture).
+
+**Scope & `BoardViewport Option B` (`582fba9e1`) supersession:**
+
+- Board-side P3 resize cascades (`anchorSize`, `freeOnCardResize`,
+  `freePinSync`, and `BoardScroll`'s geometry path) were already superseded on
+  `develop` by `BoardViewport Option B` (`582fba9e1`), which replaced them with
+  a single-owner `MEASURE -> COMPUTE -> APPLY -> PUBLISH` controller and thin
+  read-only `ResizeObserver` adapters (`vpCardRO`/`vpColRO` reading
+  `borderBoxSize`/`contentRect` via `vpBox` with zero DOM writes in RO
+  callbacks). None of the `BoardViewport` implementation files
+  (`dashboard-board-scroll.js`, `dashboard-board-free-canvas.js`,
+  `dashboard-board-gesture.js`, `dashboard-board-virtual.js`) were modified.
+- Guardrails from the reverted prior Phase 2 attempt (`b2e233c3a` ->
+  `255c7bafa`) are enforced strictly: zero sibling `div.wb-topic-placeholder` or
+  other non-`section.topic[data-topic]` direct children are ever inserted under
+  `#r-board`. Reserved-height spinner placeholders mount strictly inside
+  `section.topic[data-topic] > .wb-history` and clear only after real history
+  rows replace them in the live DOM inside a single `kit.keep` transaction
+  (never while inert inside `<template>`).
+
+**Implemented changes (client-only T0 assets — no server, payload, route, MCP,
+or store changes):**
+
+- `agents-plugin-tool/internal/wswhiteboard/assets/stream.js` (37,187 B):
+  - `progressBatch`: skips offscreen topics (`!op.loaded && !topicVisible(h,
+    snap)`) with zero speculative row insertion and defers them via
+    `fillLater(h)`; batches `kit.own(scrollers)` before `kit.keep`; limits
+    revealed batches to at most one layout per round; spreads `!op.loaded`
+    `WINDOW_PX` rounds across session-scoped time slices via `scheduleSlice`
+    while keeping explicit user loads (`op.loaded`) synchronous; clears
+    inside-topic placeholders inside the active `kit.keep` transaction once
+    real rows land.
+  - Shared topic-parse queue (`enqueueHydrate` / `runHydrateSlice` /
+    `hydrateOne` / `topicNeedsHydrate`): spreads `hydrateWith` full-topic
+    `<template>` parses across session-scoped slices with at most 1 topic parse
+    per slice across concurrent `hydrateTopic`, `hydrateSections`,
+    `hydrateAll`, `hydrateTarget`, `hydrateDetached`, `rehydrate`, and
+    bottom-reach deferred hydrations; holds `data-loading` / reserved-height
+    placeholder until each section's own slice lands and atomically wraps
+    `rehydrate` restore + placeholder removal inside one `kit.keep`.
+- `agents-plugin-tool/internal/wswhiteboard/assets/stream-navigation.js`
+  (33,959 B):
+  - `fill(h)` skips offscreen topics into `fillLater(h)` without offscreen
+    geometry reads; `fillLater(h)` extends the shared `800px` `kit.watch` band,
+    ignores blocked/virtual/offwindow/parked/collapsed topics, and hydrates on
+    reveal with an inside-topic reserved-height spinner placeholder backed by
+    `lastHeights` (preserving last-known height across lazy refresh shells).
+  - `watchDeferred(root)` / `deferredHost(tpl)`: watches only existing rendered
+    hosts (`details:not([open]) > summary`, preceding rendered sibling such as
+    `button.closed-more` / `.closed-page` / trailing `section.topic`, or parent
+    element) via the `800px` `kit.watch` band—never inserting sibling nodes into
+    `#r-board`—and hydrates trailing `template[data-history-topic][data-lazy]`
+    once in place through `enqueueHydrate` (<= 1 topic parse per slice).
+  - Session-scoped `scheduleSlice` (`requestIdleCallback` -> `MessageChannel` ->
+    `requestAnimationFrame` -> `setTimeout` -> microtask, pausing on
+    `document.hidden` or `:root[data-animation-paused]` and resuming on
+    `visibilitychange`), tracked `activeWatches` (including `arm`), and
+    `resetHistory()`.
+- `agents-plugin-tool/internal/wswhiteboard/assets/stream-panels.js`:
+  exported `reset: resetHistory` on `window.wbHistory`.
+- `agents-plugin-tool/internal/wswhiteboard/assets/page-stream.css`:
+  scoped `.wb-history { position: relative; }`, `.wb-history-placeholder` +
+  `.wb-history-placeholder > .spin` strictly inside `.wb-history`, hidden under
+  `.topic[data-wb-offwindow]` and `.topic[data-wb-virtual]`, paused under
+  `:root[data-animation-paused]` and `.topic[data-wb-offwindow]`, disabled under
+  `@media (prefers-reduced-motion: reduce)`, with zero new `:has()` selectors.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-session-reset.js`:
+  wired `window.wbHistory.reset()` in `resetSessionDoc()`.
+- Tests:
+  - Added `agents-plugin-tool/internal/wsdashboard/frontend-loaf-phase2.test.js`
+    (7 deterministic counting & `data-board-free` / `BoardViewport` regression
+    tests: **7/7 FAIL on develop base `582fba9e1`, 7/7 PASS on this branch**).
+  - Updated `agents-plugin-tool/internal/wsdashboard/frontend-history.test.js`
+    to drain Phase 2 sliced `WINDOW_PX` rounds (`while (frames.length) flush()`)
+    while preserving the 27-topic exact 141-row bottom window, `flushes <= 7`,
+    and settled-resize invariants.
+  - Updated `agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-update-boundary.test.cjs`
+    (`keeps >= 1`) to match `init`'s batched `kit.snapshot()` + `kit.own()` +
+    `kit.keep()` path while keeping all BoardScroll owner and zero-final-read
+    assertions intact.
+
+**Verification (all run without `CI=1`):**
+
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-loaf-phase2.test.js`:
+  `tests 7, pass 7, fail 0` (against `develop` base `582fba9e1`: `tests 7, pass 0, fail 7`).
+- `env -u CI node --test agents-plugin-tool/internal/wsdashboard/frontend-*.test.js`:
+  `tests 788, pass 788, fail 0, skipped 0` (`3941.574708ms`).
+- `env -u CI node --test agents-plugin-tool/internal/wsdashboard/testdata/board-viewport-model.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/session-swap-layout.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-update-boundary.test.cjs`:
+  `tests 68, pass 68, fail 0, skipped 0` (`813.593625ms`).
+- `cd agents-plugin-tool && env -u CI python3 scripts/generate-package-assets.py && env -u CI python3 scripts/generate-package-assets.py --check`:
+  PASS (exit 0; generated outputs remain gitignored).
+- `cd agents-plugin-tool && env -u CI npm run --prefix frontend verify && env -u CI node frontend/build.mjs --check`:
+  `tests 444, pass 444, fail 0`; `frontend: checked 18 bundle(s) in 26ms`.
+- `cd agents-plugin-tool && env -u CI GOOS=windows go vet ./...`:
+  PASS (exit 0).
+- `cd agents-plugin-tool && env -u CI go test -count=1 ./internal/wswhiteboard/...`:
+  `ok github.com/kang-sw/devenv/internal/wswhiteboard 223.398s`.
+- `cd agents-plugin-tool && env -u CI go test -count=1 -v -run 'Test(DashboardAssetSourceAssembly|BoardViewportLiveBlank|SessionSwap)' ./internal/wsdashboard/...`:
+  `PASS ok github.com/kang-sw/devenv/internal/wsdashboard 1.472s`
+  (`TestDashboardAssetSourceAssembly` PASS;
+  `TestSessionSwapAuditBootstrapComposer` 22/22 PASS;
+  `TestSessionSwapCancelFallback` 18/18 PASS;
+  `TestSessionSwapVoiceTicketMapOverlays` 10/10 PASS;
+  `TestBoardViewportLiveBlankBrowser` & `TestSessionSwapBrowser` skipped—no
+  `WS_PLAYWRIGHT_MODULE` / Chromium cache locally).
+- `git diff --check`: PASS (exit 0).
+- `scripts/board-perf.mjs` (scenarios a–e), LOOK visual inspection, and Decision
+  7 jank capture: deferred to morning owner capture on w5090 (local machine has
+  no cached Playwright under `~/.npm/_npx` and `WS_PLAYWRIGHT_MODULE` is unset).
