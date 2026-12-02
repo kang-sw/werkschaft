@@ -180,3 +180,118 @@ test("CSS, template, input, and delegated action contracts for #convo-steer-all-
   assert.match(inputSrc, /route === "steer" \|\| route === "steer-all"/);
   assert.match(actionsSrc, /t\.closest\("#convo-steer-all-btn"\)[\s\S]*steerAllHeld\(u\)/);
 });
+
+const deliverySrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-delivery.js"), "utf8");
+function flushHarness() {
+  const calls = [], warnings = [], resets = [];
+  const ctx = {
+    rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
+    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], imgs: [],
+    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
+    held: 0, doc: { querySelectorAll() { return Array(ctx.held).fill({}); } },
+    steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },
+    onSessionReset(fn) { resets.push(fn); },
+    outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
+    sendMessage(done) {
+      calls.push("message");
+      ctx.completeSend = (accepted = true) => {
+        if (accepted) ctx.outbox.push({ acked: false });
+        if (done) done(accepted);
+      };
+    },
+    noteWarn(s) { warnings.push(s); },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
+  return { ctx, calls, warnings, reset() { resets.forEach(fn => fn()); } };
+}
+test("flush waits for every message acknowledgement even before any SSE held nodes", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.ctext.value = "draft";
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.outbox[0].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["message"]);
+  ctx.completeSend();
+  assert.deepEqual(calls, ["message"]);
+  ctx.outbox[1].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["message", "steer-all"]);
+});
+test("empty flush is silent, steers held directly, and waits for client outbox", () => {
+  const { ctx, calls, warnings } = flushHarness();
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.held = 2;
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["steer-all"]);
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  assert.equal(calls.length, 1);
+  ctx.outbox[0].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all", "steer-all"]);
+  assert.deepEqual(warnings, []);
+});
+for (const cancel of ["reset", "rid", "failure", "paused"]) {
+  test("flush cancels on " + cancel, () => {
+    const { ctx, calls, reset } = flushHarness();
+    ctx.ctext.value = "draft";
+    ctx.sendAndSteerAll();
+    if (cancel === "reset") reset();
+    if (cancel === "rid") ctx.rid = "two";
+    ctx.completeSend(cancel !== "failure");
+    if (cancel === "paused") ctx.outbox[0].paused = true;
+    ctx.pumpComposerFlush();
+    ctx.outbox.forEach(m => { m.acked = true; m.paused = false; });
+    ctx.pumpComposerFlush();
+    assert.deepEqual(calls, ["message"]);
+  });
+}
+test("non-live flush sends only a draft", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.liveMode = false;
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.ctext.value = "!echo hello";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["message"]);
+});
+for (const field of ["bselections", "bmentions", "closeRequests", "wpicks", "wconsoles", "imgs", "textRefs", "textFiles"]) {
+  test("flush recognizes draft " + field, () => {
+    const { ctx, calls } = flushHarness();
+    ctx[field].push({});
+    ctx.sendAndSteerAll();
+    assert.deepEqual(calls, ["message"]);
+  });
+}
+
+for (const outcome of ["saved", "abort", "switch", "exec"]) {
+  test("Studio flush completion: " + outcome, async () => {
+    let resolveSave, rejectSave, sent = 0, accepted;
+    const save = new Promise((resolve, reject) => { resolveSave = resolve; rejectSave = reject; });
+    const ctx = {
+      rid: "one", composerInputEpoch: 0, deliverySequence: 0,
+      location: { search: "?studio=1" },
+      setTimeout, clearTimeout,
+      author: { requestStudioBeforeSend: () => save },
+      sendMessageNow() { sent++; if (outcome !== "exec") ctx.deliverySequence++; },
+      noteWarn() {}, window: {},
+    };
+    vm.createContext(ctx);
+    const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow()"))
+      .replace('import("/s/companion-rig-studio-author.mjs")', 'Promise.resolve(author)');
+    vm.runInContext(wrapper, ctx);
+    ctx.sendMessage(value => { accepted = value; });
+    await Promise.resolve();
+    if (outcome === "switch") { ctx.rid = "two"; ctx.composerInputEpoch++; }
+    if (outcome === "abort") rejectSave(new Error("cancelled"));
+    else resolveSave();
+    // Wait on the same save/race microtasks, without elapsed-time assumptions.
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    assert.equal(sent, outcome === "abort" || outcome === "switch" ? 0 : 1);
+    if (outcome !== "switch") assert.equal(accepted, outcome === "saved");
+  });
+}
