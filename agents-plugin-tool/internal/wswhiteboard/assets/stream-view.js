@@ -421,7 +421,7 @@
     // idle(scroller): no owner input in the last 200 ms, no jump following
     // and no pin holding the scroller, so a keep() transaction would write
     // without cutting a settle window short.
-    function idle(scroller) { var o = owner(scroller); return o.ready() && !sessions.get(scroller) && !o.pin; }
+    function idle(scroller) { var o = owner(scroller); return o.ready() && !sessions.get(scroller) && !(boardOwner(scroller) ? o.pinning() : o.pin); }
     function keep(node, opt) {
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);

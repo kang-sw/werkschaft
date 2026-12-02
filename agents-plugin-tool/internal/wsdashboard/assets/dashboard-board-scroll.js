@@ -95,6 +95,8 @@ function vpComputeFrame(m, input) {
       top = jump.targetTop = target; write = true; behavior = glide ? "smooth" : "instant"; force = !!jump.force; why = jump.why || "jump";
       if (glide) jump.started = armJump = true; else clearJump = true;
     } else if (input.ended) { top = target; write = moved(top) >= eps; why = jump.why || "jump"; clearJump = true; }
+    // Late layout moved the target under a glide: retarget it, never snap at its end.
+    else if (Math.abs(target - jump.targetTop) >= eps && moved(target) >= eps) { top = jump.targetTop = target; write = force = armJump = true; behavior = "smooth"; why = jump.why || "jump"; }
   } else if (fix && fix.index >= 0) {
     var fixed = m.clampScroll(m.cardY(fix.index) + fix.relative - fix.offset);
     if (moved(fixed) < 1 && Math.abs(fix.alt) >= 1) fixed = m.clampScroll(seen + fix.alt);

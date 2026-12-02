@@ -436,7 +436,6 @@
           } else target.scrollIntoView({ block: "start" });
           if (card && anchor.land) anchor.land(target);
         }
-        if (w && w.bands && w.keep) w.keep(target);
       }
     }
     if (isTopic && window.WsCards && window.WsCards.revealTopic) window.WsCards.revealTopic(target, reveal);

@@ -235,6 +235,22 @@ test('above-reference resize compensation returns exact deltaY for i < refIdx, 0
   assert.equal(frame.top, m.cardY(6) - 40, 'scrollTop shifts by exact +100 so k6 stays visually pinned');
 });
 
+test('a glide whose key target moves under late layout retargets smoothly instead of snapping at its end', () => {
+  const ctx = loadModel(), m = ctx.createBoardViewportModel({ gap: 16, botPad: 16 });
+  const keys = Array.from({ length: 12 }, (_, i) => 'k' + i), nodes = keys.map(k => ({ id: k }));
+  m.setItems(keys, () => 300);
+  m.setLayout({ boardOriginY: 0, topPadding: 0, bottomPadding: 16, railInset: 40, viewH: 600 });
+  const jump = { key: 'k8', smooth: true, alignTop: true, why: 'jump' };
+  const input = over => frameInput(Object.assign({ top: 0, viewH: 600, inset: 40, jump, mountStart: 0, mountEnd: 11, nodes, mounted: new Set(nodes) }, over));
+  const first = ctx.vpComputeFrame(m, input({ flags: 16 }));
+  assert.equal(first.behavior, 'smooth'); assert.ok(first.armJump);
+  const still = ctx.vpComputeFrame(m, input({ flags: SCROLLED, top: 900 }));
+  assert.equal(still.write, false, 'an unchanged target lets the glide run');
+  const moved = ctx.vpComputeFrame(m, input({ flags: SIZES, top: 900, pending: new Map([['k3', { height: 700, gen: 1 }]]) }));
+  assert.equal(moved.write, true); assert.equal(moved.behavior, 'smooth', 'retarget glides, never snaps'); assert.equal(moved.armJump, true, 'retarget restarts the safety timer');
+  assert.equal(moved.top, first.top + 400); assert.equal(jump.targetTop, moved.top); assert.equal(moved.clearJump, false);
+});
+
 test('generation staleness drops old RO and rAF callbacks across reset(), and bind() rebinds the stores', () => {
   const heights = Array.from({ length: 10 }, () => 300);
   const { vp, col, rafs, stored, ctx } = loadController(heights);
