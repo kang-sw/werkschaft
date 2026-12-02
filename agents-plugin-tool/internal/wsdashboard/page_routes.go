@@ -197,6 +197,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveCompanionClipV2Module(w, r, rest)
 		return
 	}
+	if rest == companionStateMachineModule || strings.HasPrefix(rest, "companion-state-machine-") {
+		serveCompanionStateMachineModule(w, r, rest)
+		return
+	}
 	if strings.HasPrefix(rest, "companion-scene-") {
 		serveCompanionSceneModule(w, r, rest)
 		return

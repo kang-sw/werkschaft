@@ -206,8 +206,18 @@ export type WorkerProbe = {
 };
 
 export type BridgeToHost =
+  /**
+   * generationId 0 is the bridge's own hello: posted once its listener is
+   * installed (ok: true) or, from the daemon's stand-in page, when the bridge
+   * module is unavailable (ok: false). The host posts "init" only after it.
+   */
   | { type: "ready"; generationId: number; ok: boolean; error?: string; durationMs: number }
-  | { type: "result"; generationId: number; seq: number; intent: unknown; durationMs: number; error?: string }
+  /**
+   * error: the handler threw (a strike). protocolError: the Worker could not
+   * hand the return value over (for example it is not structured-cloneable),
+   * a protocol violation like a wrong-typed intent.
+   */
+  | { type: "result"; generationId: number; seq: number; intent: unknown; durationMs: number; error?: string; protocolError?: string }
   | { type: "probe"; generationId: number; seq: number; probe: WorkerProbe };
 
 /** Names of the generated ES modules the daemon serves (frontend/src/<stem>.ts entries). */
