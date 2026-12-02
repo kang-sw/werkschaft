@@ -1,7 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createWorld } = require('./board-scroll-update-harness.cjs');
+const vm = require('node:vm');
+const { createWorld, fn } = require('./board-scroll-update-harness.cjs');
 const near = (actual, expected, why) => assert.ok(Math.abs(actual - expected) <= 0.5, why + ': ' + actual + ' vs ' + expected);
 
 test('first boot baseline survives a late resize at nonzero column and board origins', () => {
@@ -130,4 +131,127 @@ test('a hidden warm mount consumes its saved offset once at measurable reveal an
   near(ref.getBoundingClientRect().top, y, 'late size correction preserves the revealed reading line');
   c.anchorSettle(); w.drain();
   assert.equal(takes, 1, 'repeated reveal cannot consume the offset again');
+});
+
+for (const originAfter of [47, 87]) test('production memo restores a hidden warm reading line with board origin 47 -> ' + originAfter, t => {
+  const geometry = { colTop: 91, clientTop: 3, boardOriginY: 47 }, w = createWorld(1, geometry), c = w.c, node = w.nodes[0];
+  c.top = c; c.memos = {};
+  vm.runInContext(fn('shell.js', 'memo'), c);
+  c.WsShell = { memo: c.memo };
+  for (const name of ['shellMemo', 'boardOffsetSave', 'boardOffsetTake']) vm.runInContext(fn('dashboard-session-view.js', name), c);
+  node.querySelector('[data-before]').h = 320; node.querySelector('[data-after]').h += 1600;
+  w.select(0);
+  const visualOffset = () => node.getBoundingClientRect().top - w.bcol.getBoundingClientRect().top - w.bcol.clientTop;
+  c.BoardScroll.jump(w.top + visualOffset() + 138, { knownTop: w.top, max: 99200, pin: false });
+  c.BoardScroll.remember(node.querySelector('p'));
+  const saved = visualOffset(); w.resetStats(); c.boardOffsetSave();
+  assert.equal(w.stats.rect + w.stats.height + w.stats.dimensions, 0, 'saving uses the measured origin without another geometry probe');
+  assert.equal(w.stats.top, 1, 'only the existing native scroll sample is read');
+  const memo = c.shellMemo('ws.board-offset', 32, 0), raw = memo.get(c.location.pathname);
+  assert.equal(raw.split(String.fromCharCode(10))[0], "t:t0");
+  assert.ok(Number.isFinite(Number(raw.split(String.fromCharCode(10))[1])));
+  let takes = 0; const take = c.boardOffsetTake;
+  c.boardOffsetTake = key => { takes++; return take(key); };
+  c.BoardViewport.reset(); w.board.appendChild(node); c.sessionStorage.getItem = () => 't:t0';
+  c.anchorSized.bounded = true; c.anchorSized.h = 0; w.bcol.clientHeight = 0;
+  c.BoardViewport.mount(w.bcol); c.anchorSettle(); c.BoardViewport.ready();
+  assert.equal(memo.get(c.location.pathname), raw, 'hidden layout retains the actual host memo');
+  assert.equal(takes, 0);
+  geometry.boardOriginY = originAfter; c.anchorRailInset = () => 82;
+  w.bcol.clientHeight = 800; c.anchorSized.h = 800; c.BoardScroll.measure(w.top, 99200);
+  const update = c.BoardScroll.beginUpdate('reveal');
+  c.anchorSettle(); c.BoardViewport.ready(); c.BoardScroll.commitUpdate(update); w.drain();
+  t.diagnostic(JSON.stringify({ raw, saved, restored: visualOffset(), originBefore: 47, originAfter }));
+  near(visualOffset(), saved, 'production save/take visual reading line');
+  assert.equal(takes, 1); assert.equal(memo.get(c.location.pathname), undefined);
+  near(c.BoardViewport.geometry().boardOriginY, originAfter, 'ordinary reveal refreshes cached origin');
+  const ref = node.querySelector('p'), y = ref.getBoundingClientRect().top;
+  node.querySelector('[data-before]').h += 72; w.resize(node); w.drain();
+  near(ref.getBoundingClientRect().top, y, 'restored inner reference after resize');
+  c.anchorSettle(); w.drain(); assert.equal(takes, 1, 'repeated reveal does not take twice');
+  const current = visualOffset(); c.boardOffsetSave();
+  assert.equal(Number(memo.get(c.location.pathname).split(String.fromCharCode(10))[1]), Math.round(current), 'the next save uses the new measured origin');
+  c.BoardViewport.reset(); w.board.appendChild(node); c.anchorSized.bounded = true; c.anchorSized.h = 800;
+  c.BoardViewport.mount(w.bcol); c.anchorSettle(); c.BoardViewport.ready(); w.drain();
+  near(visualOffset(), Math.round(current), 'visible mount uses the same memo conversion');
+  assert.equal(memo.get(c.location.pathname), undefined, 'visible restore also deletes the memo');
+});
+
+function pendingDocumentRestore(pending = true, requested = 138) {
+  const geometry = { colTop: 91, clientTop: 3, boardOriginY: 47 }, w = createWorld(1, geometry), c = w.c, node = w.nodes[0];
+  node.innerHTML = ''; node.h = 32;
+  const body = w.el('div', { cls: ['tdoc'] }); node.appendChild(body);
+  const frame = w.frame(body); frame.setAttribute('data-srcdoc', '<p>document</p>'); frame.style.height = '1096px';
+  w.select(0); c.top = c; c.memos = {};
+  vm.runInContext(fn('shell.js', 'memo'), c); c.WsShell = { memo: c.memo };
+  for (const name of ['shellMemo', 'boardOffsetSave', 'boardOffsetTake']) vm.runInContext(fn('dashboard-session-view.js', name), c);
+  const offset = () => node.getBoundingClientRect().top - w.bcol.getBoundingClientRect().top - w.bcol.clientTop;
+  c.BoardScroll.jump(w.top + offset() + requested, { knownTop: w.top, max: 99200, pin: false }); c.BoardScroll.remember(node);
+  c.boardOffsetSave(); const saved = offset(), memo = c.shellMemo('ws.board-offset', 32, 0), raw = memo.get(c.location.pathname);
+  c.BoardViewport.reset(); w.board.appendChild(node); c.sessionStorage.getItem = () => 't:t0';
+  frame.style.height = ''; frame.wbFirst = true; if (!pending) frame.remove();
+  if (typeof pending === 'function') pending(w, body, frame);
+  const plans = [], withPlan = c.BoardViewport.withPlan;
+  c.BoardViewport.withPlan = (plan, apply) => { if (plan.batch && plan.batch.restore) plans.push({ pending: !!plan.pendingRestore, offset: plan.restoreOffset }); return withPlan(plan, apply); };
+  c.anchorSized.bounded = true; c.anchorSized.h = 0; w.bcol.clientHeight = 0;
+  c.BoardViewport.mount(w.bcol); c.anchorSettle(); c.BoardViewport.ready();
+  assert.equal(memo.get(c.location.pathname), raw);
+  geometry.boardOriginY = 87; w.bcol.clientHeight = 800; c.anchorSized.h = 800; c.BoardScroll.measure(w.top, 99200);
+  const update = c.BoardScroll.beginUpdate('reveal'); c.anchorSettle(); c.BoardViewport.ready(); c.BoardScroll.commitUpdate(update); w.drain();
+  assert.equal(node.actualHeight(), 32); assert.equal(c.BoardScroll.hasReading(), true, 'the interim visible header has a baseline');
+  assert.equal(memo.get(c.location.pathname), undefined, 'host memo is consumed only once');
+  return { w, c, node, frame, offset, saved, geometry, plans };
+}
+
+test('a pending first document height retains the original memo intent through a 32 -> 1128 restore', () => {
+  const { w, c, node, frame, offset, saved, plans } = pendingDocumentRestore();
+  assert.equal(plans.at(-1).pending, true, 'restore waits for a known first height');
+  w.height(frame, 1096); w.drain(); w.resize(node); w.drain();
+  assert.equal(frame.wbFirst, false, 'the production frame adapter completed its first height');
+  assert.equal(node.actualHeight(), 1128); near(offset(), saved, 'the first usable document restores the original reading line');
+  w.height(frame, 1168); w.drain(); w.resize(node); w.drain();
+  near(offset(), saved, 'ordinary later frame growth preserves the restored line');
+});
+
+test('a final short document still clamps a wholly hidden restore to the 120px visibility rule', () => {
+  const { w, c, node, offset } = pendingDocumentRestore(false);
+  let clamp; const withPlan = c.BoardViewport.withPlan;
+  c.BoardViewport.withPlan = (plan, apply) => { if (typeof plan.restoreOffset === 'number') clamp = plan.restoreOffset; return withPlan(plan, apply); };
+  c.BoardScroll.restoreNode(node, -138, true); w.drain();
+  assert.equal(node.actualHeight(), 32); near(clamp, 0, 'a final 32px card clamps to its header');
+  assert.ok(offset() >= 0, 'the short runway never hides that header');
+  node.h = 172; c.BoardScroll.restoreNode(node, -300, true); w.drain();
+  assert.equal(clamp, -52, 'a wholly hidden final card retains 120px of visible content');
+  assert.ok(offset() + node.actualHeight() >= 120);
+});
+
+for (const cancel of ['user input', 'navigation', 'reset']) test(cancel + ' cancels a pending first-frame restore', () => {
+  const { w, c, node, frame, offset, saved, plans } = pendingDocumentRestore();
+  assert.equal(plans.at(-1).pending, true, 'cancellation starts with an armed pending restore');
+  if (cancel === 'reset') {
+    c.BoardViewport.reset(); w.board.appendChild(node); c.sessionStorage.getItem = () => null;
+    c.BoardViewport.mount(w.bcol); c.anchorSized.bounded = true; c.anchorSized.h = 800; c.BoardScroll.measure(w.top, 99200); c.anchorSettle(); c.BoardViewport.ready(); w.drain();
+  } else if (cancel === 'user input') {
+    w.fire('wheel', { deltaY: 20 }); w.native(w.top + 20); w.drain(); w.advance(281); w.drain();
+  } else c.BoardScroll.jump(w.top + 20, { knownTop: w.top, max: 99200, pin: false });
+  w.height(frame, 1096); w.drain(); w.resize(node); w.drain();
+  assert.ok(Math.abs(offset() - saved) > 0.5, 'late document height cannot resurrect the cancelled memo offset');
+});
+
+for (const condition of ['hidden frame', 'hidden ancestor', 'closed DETAILS', 'folded ancestor', 'next class', 'next graft', 'outgoing graft']) test('unmeasured ' + condition + ' cannot defer a genuine short-card clamp', () => {
+  const { plans } = pendingDocumentRestore((w, body, frame) => {
+    if (condition === 'hidden frame') frame.hidden = true;
+    if (condition === 'hidden ancestor') body.hidden = true;
+    if (condition === 'folded ancestor') body.setAttribute('data-wb-folded', '1');
+    if (condition === 'closed DETAILS') { const details = w.el('details'); details.open = false; body.appendChild(details); details.appendChild(frame); }
+    if (condition === 'next class') frame.classList.add('doc-frame-next');
+    if (condition === 'next graft') frame.wbNext = true;
+    if (condition === 'outgoing graft') frame.wbOut = true;
+  });
+  assert.equal(plans.at(-1).pending, false); near(plans.at(-1).offset, 0, 'final short clamp');
+});
+
+test('an already valid offset needs no deferred first-height restore', () => {
+  const { plans } = pendingDocumentRestore(true, 10);
+  assert.equal(plans.at(-1).pending, false); near(plans.at(-1).offset, -10, 'valid offset retained');
 });

@@ -20,6 +20,7 @@
     var list = anchorCards(), cr = col.getBoundingClientRect();
     var origin = cr.top + (col.clientTop || 0), board = region("board");
     var boardOrigin = board ? board.getBoundingClientRect().top - origin + top : 0;
+    BoardViewport.cacheGeometry(origin, boardOrigin);
     var line = cr.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(col);
     var candidates = [], first = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeWinStart) : 0;
     var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : Math.min(list.length - 1, first + 16);
@@ -331,6 +332,7 @@
         centerJump: !(opt && opt.alignTop),
         pin: !(opt && opt.pin === false),
         jumpOffset: opt && opt.jumpOffset,
+        scrollportOffset: opt && opt.scrollportOffset,
         smooth: wantSmooth,
         forceFull: !!(opt && opt.fullVirtual) || !freeActive,
         list: list
@@ -483,7 +485,7 @@
     if (!next && before && anchorLast) next = anchorFallback(before, anchorLast);
     // Restoring a saved jump may pin it. A missing card's automatic fallback
     // leaves the former target's pin released.
-    anchorSelect(next || list[0], { keep: true, still: (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) || anchorKey === null && !next, pin: key !== null && !!next, fullVirtual: true, jumpOffset: next ? BoardViewport.restoreOffset(key) : null });
+    anchorSelect(next || list[0], { keep: true, still: (typeof BoardScroll !== "undefined" && BoardScroll.blocked()) || anchorKey === null && !next, pin: key !== null && !!next, fullVirtual: true, jumpOffset: next ? BoardViewport.restoreOffset(key) : null, scrollportOffset: true });
   }
   // jump resolves a board topic or card to its containing card, then lets the
   // caller scroll inside it.

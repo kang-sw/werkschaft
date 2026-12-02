@@ -467,6 +467,9 @@
       if (freeActive || (col && col.hasAttribute && col.hasAttribute("data-board-free"))) freeSuspend();
       return false;
     }
+    // Memo offsets use the scrollport; public jumpOffset remains board-relative.
+    var restoreOrigin = opts.scrollportOffset && typeof opts.jumpOffset === "number" && anchorSized.h > 0 ? (BoardViewport.plan() ? BoardViewport.plan().boardOffset :
+      board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + (typeof BoardScroll !== "undefined" ? BoardScroll.sampledTop : col.scrollTop)) : 0;
     if (typeof BoardScroll !== "undefined" && BoardScroll.state() === "IDLE" && anchorSized.h > 0 && !anchorPhased) {
       BoardScroll.measure(col.scrollTop, Math.max(0, col.scrollHeight - col.clientHeight));
     }
@@ -651,7 +654,7 @@
       var targetH = heights[aIdx];
       var targetScroll;
       if (typeof opts.jumpOffset === "number" && isFinite(opts.jumpOffset)) {
-        targetScroll = ys[aIdx] - opts.jumpOffset;
+        targetScroll = ys[aIdx] + restoreOrigin - opts.jumpOffset;
       } else if (opts.centerJump !== false && targetH < usableH) {
         targetScroll = ys[aIdx] - topClear - (usableH - targetH) / 2;
       } else {

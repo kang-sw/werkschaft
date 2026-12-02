@@ -36,13 +36,15 @@
     if (t.size > 4096) t.clear();
     return t;
   }
-  // The current card's offset from the board's scroll edge, kept beside the
+  // The current card's scrollport-relative offset, kept beside the
   // card key (ANCHOR_STORE) for one reload: anchorSettle lands the restored
   // card at the same reading line (boardOffsetTake).
   function boardOffsetSave() {
     var m = shellMemo("ws.board-offset", 32, 0), col = $("bcol");
     if (!m || !col || anchorKey === null || !anchorLast || !freeActive || !freePos.has(anchorLast)) return;
-    m.set(location.pathname, anchorKey + "\n" + Math.round(freePos.get(anchorLast) - col.scrollTop));
+    var geometry = BoardViewport.geometry();
+    if (!geometry) return;
+    m.set(location.pathname, anchorKey + "\n" + Math.round(geometry.boardOriginY + freePos.get(anchorLast) - col.scrollTop));
   }
   function boardOffsetTake(key) {
     var m = shellMemo("ws.board-offset", 32, 0), v = m ? m.get(location.pathname) : undefined;

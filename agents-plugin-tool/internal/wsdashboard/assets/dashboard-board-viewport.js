@@ -138,12 +138,15 @@
         pendingRestore = null;
         if (!node) return false;
         var offset = this.restoreOffset(key);
-        if (engine && typeof offset === "number" && engine.restoreNode(node, offset)) return true;
-        return anchorSelect(node, { keep: true, pin: true, fullVirtual: true, jumpOffset: offset });
+        if (engine && typeof offset === "number" && engine.restoreNode(node, offset, true)) return true;
+        return anchorSelect(node, { keep: true, pin: true, fullVirtual: true, jumpOffset: offset, scrollportOffset: true });
       },
       prepare: prepare, prepared: function () { return prepared; },
       measured: function () { if (phase !== "MOUNTING") phase = "READY"; },
       suspend: function () { if (phase !== "RESET") phase = "SUSPENDED"; },
+      cacheGeometry: function (origin, boardOrigin) {
+        if (anchorSized.h > 0) viewport = Object.freeze({ scrollportOriginY: origin, boardOriginY: boardOrigin, height: anchorSized.h });
+      },
       geometry: function () { return viewport; }, presentation: function () { return presentation; },
       scroll: function (owner) {
         engine = owner;

@@ -9,7 +9,7 @@
     var listeners = [], lastPane = true, cancelNative = false, drag = null, dragFrame = 0, contact = null, pinHandle = null;
     var api = {};
     var reading = null, batch = null, generation = 0, queued = false, applying = false, preparing = false, projection = null;
-    var readingMO = null, readingCard = null, rebaseReading = false;
+    var readingMO = null, readingCard = null, rebaseReading = false, pendingRestore = null;
     function observeReading() {
       var card = reading && reading.primary.node;
       if (card === readingCard) return;
@@ -32,6 +32,7 @@
     function ensureBatch(reason, ref, offset) {
       if (!batch) batch = { session: epoch, intent: intent, generation: ++generation,
         reason: reason, reading: reading || capture(ref, offset), layout: false, structural: /^(board|hydrate|graft|dock|filter|sheet|restore|maximize)/.test(reason || "") };
+      if (pendingRestore && pendingRestore.session === epoch && pendingRestore.intent === intent && !batch.restore) { batch.restore = pendingRestore; batch.layout = true; }
       return batch;
     }
     function readBatch(b, synchronous) {
@@ -92,6 +93,7 @@
         p.boardOffset = board && col ? board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + top : 0;
         var more = board && board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
         p.moreHeight = more ? more.offsetHeight || 36 : 36;
+        BoardViewport.cacheGeometry(p.scrollportOriginY, p.boardOffset);
         var list = anchorCards();
         for (var i = Math.max(0, freeWinStart); i <= Math.min(list.length - 1, freeWinEnd); i++) {
           var card = list[i];
@@ -99,9 +101,21 @@
         }
       }
       if (b.restore && resolved && typeof b.restore.offset === "number") {
+        // First-height frames temporarily expose only the topic header. Keep
+        // the original request while publishing a visible interim baseline;
+        // the existing frame/RO transaction retries once that height is usable.
         var restoreHeight = freeLaidHeight(resolved.card);
         p.restoreOffset = b.restore.offset;
         if (p.restoreOffset < 0 && -p.restoreOffset >= restoreHeight - 1) p.restoreOffset = -Math.max(0, restoreHeight - 120);
+        p.pendingRestore = p.restoreOffset !== b.restore.offset && q(".doc-frame[data-srcdoc]:not(.doc-frame-next)", resolved.card).some(function (f) {
+          if (parseFloat(f.style.height) > 0 || f.hidden || f.wbNext || f.wbOut) return false;
+          if (!(f.tagName === "DIV" || f.wbFirst)) return false;
+          if (typeof frameShown === "function") return frameShown(f);
+          for (var parent = f.parentElement; parent && parent !== col; parent = parent.parentElement) {
+            if (parent.hidden || parent.getAttribute("data-wb-folded") === "1" || parent.tagName === "DETAILS" && !parent.open) return false;
+          }
+          return true;
+        });
       }
       if (resolved) {
         p.publish = b.restore ? boardReadingCapture(col, top, null, undefined, resolved.card) : boardReadingCapture(col, top, resolved.node);
@@ -137,7 +151,7 @@
           var destination = p.top + (p.shift || 0) + p.delta;
           if (r && typeof freePos !== "undefined" && freeActive) {
             var y = freePos.get(r.card);
-            if (b.restore && typeof p.restoreOffset === "number" && typeof y === "number") destination = y - p.restoreOffset;
+            if (b.restore && typeof p.restoreOffset === "number" && typeof y === "number") destination = y + (b.restore.scrollportOffset ? p.boardOffset : 0) - p.restoreOffset;
             else if (r.fresh && typeof y === "number") destination = y + p.boardOffset - r.offset;
             else if (typeof y === "number" && typeof p.y === "number") destination = p.top + p.delta + y - p.y;
           }
@@ -152,6 +166,7 @@
           // Publish measured references projected through planned positions and
           // the single write. Fallback landings retain this baseline for late work.
           reading = boardProjectReading(p.publish, freePos, top);
+          if (b.restore) pendingRestore = p.pendingRestore ? Object.assign({}, b.restore, { session: epoch, intent: intent }) : null;
           if (typeof freeActive !== "undefined" && freeActive && freeStagePending && !api.blocked()) {
             var board = region("board");
             if (board && board.style.minHeight !== freeStageWant + "px") board.style.minHeight = freeStageWant + "px";
@@ -274,6 +289,7 @@
     }
     function takeover() {
       if (mode !== "GESTURING" && !batch) rebaseReading = true;
+      pendingRestore = null; if (batch) batch.restore = null;
       intent++; mode = "GESTURING"; endJump("user");
       if (pinHandle) pinHandle.end();
       if (typeof anchorCancelNavigation === "function") anchorCancelNavigation();
@@ -381,6 +397,7 @@
       }
       if (!opt.anchorAlign && typeof anchorProg !== "undefined") anchorProg = null;
       if (replacing) opt = Object.assign({}, opt, { force: true });
+      pendingRestore = null; if (batch) batch.restore = null;
       intent++; held = {}; drag = null;
       reading = opt.reading || null; if (batch) { batch.reading = reading; batch.intent = intent; batch.generation = ++generation; }
       if (pinHandle) pinHandle.end();
@@ -410,7 +427,7 @@
       if (frame) cancelAnimationFrame(frame);
       if (dragFrame) cancelAnimationFrame(dragFrame);
       if (readingMO) readingMO.disconnect();
-      readingMO = readingCard = reading = batch = projection = null; queued = applying = false;
+      readingMO = readingCard = reading = batch = projection = pendingRestore = null; queued = applying = false;
       generation++;
       handles.clear(); depth = 0; timer = frame = dragFrame = 0;
       col = null; contact = null; top = 0; max = Infinity; mode = "IDLE"; held = {}; expected = [];
@@ -473,7 +490,7 @@
       inspect.end = function () { commitUpdate(h); };
       return inspect;
     }
-    function restoreNode(el, offset) {
+    function restoreNode(el, offset, scrollportOffset) {
       if (!col || !el || el.isConnected === false || !col.contains(el)) return false;
       if (typeof boardReadingResolve !== "function") {
         var anchor = window.WsBoardAnchor;
@@ -490,7 +507,7 @@
       try {
         var b = ensureBatch("restore");
         b.layout = true;
-        b.restore = { key: key, offset: offset };
+        b.restore = { key: key, offset: offset, scrollportOffset: !!scrollportOffset };
         return true;
       } finally { commitUpdate(h); }
     }

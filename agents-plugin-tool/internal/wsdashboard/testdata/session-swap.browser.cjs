@@ -1,14 +1,6 @@
-// Run by TestSessionSwapBrowser: one framed session page shows another in
-// place (shell message swap, dashboard-session-swap.js) without leaking what
-// the session it ended registered. A -> B -> A leaves the listeners on live
-// targets, the observed live nodes, the intervals, the element count and the
-// body frames as they were; the per-session state (WsSessionState) starts
-// over; a draft typed in B is saved on the way out and restored on the way
-// back. Pinned panel cards restore per session, and pinning or resizing B
-// never rewrites A's exact stored record. Ctrl+E uses the current session's
-// filesystem routes and clears the previous directory cache. The shell switches
-// sessions in its one frame: never a second iframe.sframe, and the frame's
-// document survives the switch.
+// Real framed swaps retain per-session state and shell slots without leaking
+// resources. The viewport matrix covers hidden/free reading restoration and
+// empty fetch gaps at both sizes and all three board lengths.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
@@ -495,6 +487,7 @@ async function viewportSwaps(browser, viewport) {
       };
       await shown(true);
       await f.waitForFunction(() => window.WsBoardAnchor.free() && window.WsBoardViewport.phase() === 'READY');
+      if (process.env.WS_VIEWPORT_DIAGNOSTIC) await f.evaluate(require('./board-viewport-swap-probe.cjs'));
       const target = Math.min(count - 1, Math.floor(count / 2));
       const saveReading = async index => {
         await f.evaluate(index => {
@@ -505,7 +498,9 @@ async function viewportSwaps(browser, viewport) {
         }, index);
         return f.evaluate(() => {
           const a = window.WsBoardAnchor, col = document.getElementById('bcol'), n = a.owner(document.querySelector('[data-current]'));
-          return { key: a.key(), offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop };
+          const host = window.parent.WsShell || window.WsShell;
+          return { cardH: n.getBoundingClientRect().height, key: a.key(), offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop,
+            origin: window.WsBoardViewport.geometry()?.boardOriginY, raw: host?.memo('ws.board-offset', 32, 0).get(location.pathname) };
         });
       };
       const origins = await f.evaluate(() => {
@@ -564,8 +559,8 @@ async function viewportSwaps(browser, viewport) {
         await f.waitForFunction(saved => window.WsBoardAnchor.key() === saved.key, saved);
         const current = await f.evaluate(() => {
           const a = window.WsBoardAnchor, col = document.getElementById('bcol'), n = document.querySelector('[data-current]');
-          return { offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop,
-            reading: window.WsBoardScroll.hasReading(), visible: n.getClientRects().length > 0, phase: window.WsBoardViewport.phase(), h: col.clientHeight, free: a.free() };
+          return { cardH: n.getBoundingClientRect().height, writes: window.__viewportWrites, offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop,
+            origin: window.WsBoardViewport.geometry()?.boardOriginY, reading: window.WsBoardScroll.hasReading(), visible: n.getClientRects().length > 0, phase: window.WsBoardViewport.phase(), h: col.clientHeight, free: a.free() };
         });
         assert.ok(Math.abs(current.offset - saved.offset) <= 0.5, JSON.stringify({ saved, current }));
         assert.ok(current.reading && current.visible, 'first mounted pass publishes an eligible reading reference');
