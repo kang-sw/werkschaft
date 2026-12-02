@@ -8,6 +8,7 @@ export function hierarchy<T>(rows: readonly T[], id: (r:T)=>string, parent: (r:T
   for (const row of rows) visit(row,0); return result;
 }
 export function profile(api: ChatAPI, plugin: string, workspace: string, id: string, caps: ReadonlySet<string>, openDM: (ids:string[])=>void): void {
+  if (!id) return;
   const dialog = el('dialog','ec-dialog'), body = el('div'), error = el('div','ec-error');
   dialog.append(body,error,button(tr("js.extchat.close"),()=>dialog.close())); dialog.onclose=()=>dialog.remove();
   document.body.append(dialog); dialog.showModal();

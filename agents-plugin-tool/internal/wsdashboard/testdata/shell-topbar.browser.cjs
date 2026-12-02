@@ -108,14 +108,14 @@ function checkStrip(label, g) {
 
       // Wide: the Variant D topbar spans full width (0..vw) while the docked rail
       // sits flush on the left below the 36px topbar and ends above the 26px bottom bar;
-      // #railbtn stays visible in Top-Left to toggle wide collapse.
+      // The docked rail hides #railbtn; narrow and collapsed states expose it.
       let g = await geometry(page);
       checkStrip(`${theme}/1920`, g);
       assert.deepEqual([g.rail.l, g.rail.t, g.rail.b], [0, 36, g.vh - 26], `${theme}/1920: rail spans flush left between 36px topbar and 26px bottom bar`);
       assert.equal(g.rail.w, 280, `${theme}/1920: default rail width is 280px`);
       assert.equal(Math.round(g.top.l), 0, `${theme}/1920: full-width topbar starts at x=0`);
       assert.equal(Math.round(g.top.w), g.vw, `${theme}/1920: full-width topbar spans viewport`);
-      assert.ok(g.railbtn && g.railbtn.w === 26 && g.railbtn.h === 26, `${theme}/1920: rail toggle button sits in Top-Left`);
+      assert.equal(g.railbtn, null, `${theme}/1920: docked rail hides its redundant toggle`);
       assert.ok(g.search && Math.abs((g.search.l + g.search.r) / 2 - g.vw / 2) <= 2, `${theme}/1920: search pill is centered at vw/2`);
       assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, `${theme}/1920: plan usage shows in full in bottom bar`);
       // The badge mark and its stale clock stay clear of the columns inside the bottom bar.
@@ -151,7 +151,7 @@ function checkStrip(label, g) {
         await page.waitForTimeout(100);
         g = await geometry(page);
         checkStrip('dark/1800/narrow', g);
-        assert.ok(g.railbtn && g.railbtn.w === 26, 'dark/1800/narrow: rail stays docked, collapse button stays in Top-Left');
+        assert.equal(g.railbtn, null, 'dark/1800/narrow: docked rail hides its redundant toggle');
         assert.equal(g.rail.l, 0, 'dark/1800/narrow: rail stays docked flush at left edge');
         assert.notEqual(g.railZ, '45', 'dark/1800/narrow: rail is not an overlay');
         await page.evaluate(() => document.documentElement.removeAttribute('data-gal'));

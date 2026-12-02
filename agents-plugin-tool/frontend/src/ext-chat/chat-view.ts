@@ -19,8 +19,9 @@ export class Composer {
     const counter=el('small','ec-muted'), actions=el('div','ec-compose-actions'), tools=el('div','ec-tools');
     if (mail) {
       this.host.classList.add('ec-mail-composer');
-      for (const [key,label] of [['subject',"js.extchat.subject"],['to',"js.extchat.to"],['cc',"js.extchat.cc"],['bcc',"js.extchat.bcc"],['in_reply_to',"js.extchat.in_reply_to"]] as const) {
-        const input=el('input');input.name=key;this.metaInputs.set(key,input);this.host.append(field(tr(label),input));
+      for (const [key,label] of [['to',"js.extchat.to"],['cc',"js.extchat.cc"],['subject',"js.extchat.subject"],['bcc',"js.extchat.bcc"],['in_reply_to',"js.extchat.in_reply_to"]] as const) {
+        const input=el('input');input.name=key;this.metaInputs.set(key,input);
+        if(key==='in_reply_to'){input.type='hidden';this.host.append(input);}else this.host.append(field(tr(label),input));
       }
     }
     if (caps.has('attachments_out')) {
@@ -142,7 +143,7 @@ export class RoomPane {
   }
   message(m:Message):HTMLElement {
     const {caps,ctx,limits}=this.options, row=el('article','ec-message');row.dataset.message=m.ext_msg_id;
-    const head=el('div','ec-message-head');head.append(button(m.sender_ext_id || tr("js.extchat.you"),()=>ctx.mention(m.sender_ext_id),'ec-sender'),el('time','ec-muted',new Date(m.ts_ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));row.append(head);
+    const head=el('div','ec-message-head'),sender=m.sender_ext_id?button(m.sender_ext_id,()=>ctx.mention(m.sender_ext_id),'ec-sender'):el('span','ec-sender',tr("js.extchat.you"));head.append(sender,el('time','ec-muted',new Date(m.ts_ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));row.append(head);
     if(m.deleted_at_ms){row.append(el('p','ec-muted',tr("js.extchat.deleted")));return row;}
     if(m.reply_to_ext_msg_id)row.append(button([m.reply_preview?.sender_name,m.reply_preview?.snippet || tr("js.extchat.quote")].filter(Boolean).join(' · '),()=>ctx.quote(m.reply_to_ext_msg_id),'ec-quote'));
     row.append(renderBody(m.text_md,m.ext_tags_json,ctx));

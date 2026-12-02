@@ -251,6 +251,18 @@ func TestExtChatDrawerAssetRoute(t *testing.T) {
 		t.Fatalf("unexpected module headers: %v", got.Header())
 	}
 	request.RemoteAddr = "10.0.0.2:12345"
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("nonlocal localhost cookie: got %d, want 401", got.Code)
+	}
+	// An authenticated LAN viewer reaches the module's local-only gate.
+	f.d.lan = true
+	token, err := f.d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = "10.0.0.1:43210"
+	request.Header.Del("Cookie")
+	request.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: token})
 	if got := authServe(f.d, request); got.Code != http.StatusNotFound {
 		t.Fatalf("nonlocal module request: got %d, want 404", got.Code)
 	}

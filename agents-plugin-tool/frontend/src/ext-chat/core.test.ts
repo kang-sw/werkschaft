@@ -9,7 +9,7 @@ import { parseAST, renderBody, safeURL } from './wsext-render.ts';
 import { RoomPane } from './chat-view.ts';
 import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
-import { hierarchy } from './contacts-org-view.ts';
+import { hierarchy, profile } from './contacts-org-view.ts';
 
 // A deliberately small DOM with mutation counters. No HTML parser is present:
 // any accidental innerHTML use fails instead of making the test safe by accident.
@@ -285,4 +285,20 @@ test('exhausting cached pages keeps older history available until the adapter ex
   timeline:{scrollHeight:100,scrollTop:5},list:{nodes:new Map([['existing',{}]])},older:{hidden:false},render:()=>{},settle:()=>{}});
   await pane.load(true);assert.equal(pane.hasOlder,true);assert.equal(fetches,0);
   await pane.load(true);assert.equal(fetches,1);assert.equal(pane.rows[0]!.ext_msg_id,'remote');assert.equal(pane.hasOlder,false);
+});
+
+
+test('unnamed senders stay text and cannot open an unrelated directory profile',()=>{
+  const visits:string[]=[],pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{caps:new Set(),limits:{},ctx:{plugin:'p',mention:(id:string)=>visits.push(id)}},attempts:new Map()});
+  for(const state of ['sending','failed','committed']){
+    const row=pane.message({...message('pending','client',state),sender_ext_id:''}) as unknown as Node;
+    const sender=row.children[0]!.children[0]!;
+    assert.equal(sender.tag,'span');assert.equal(sender.textContent,'js.extchat.you');assert.equal(sender.onclick,null);
+  }
+  const row=pane.message({...message('known'),sender_ext_id:'alice'}) as unknown as Node;
+  row.children[0]!.children[0]!.onclick!();assert.deepEqual(visits,['alice']);
+  let requests=0;
+  profile({call:()=>{requests++;}} as unknown as ChatAPI,'p','w','',new Set(['open_dm']),()=>{throw Error('unexpected DM');});
+  assert.equal(requests,0,'empty profile ids cannot become a directory listing');
 });

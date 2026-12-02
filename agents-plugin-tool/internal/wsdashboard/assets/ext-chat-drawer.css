@@ -30,7 +30,7 @@
 .ec-timeline{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 20px;scrollbar-gutter:stable}
 .ec-message{position:relative;padding:9px 10px;border-radius:9px;overflow-wrap:anywhere;outline-offset:-2px}.ec-message:hover{background:var(--wb-wash)}
 .ec-message-head{display:flex;align-items:center;gap:8px;margin-bottom:3px}.ec-message-head time{font-size:10px}
-.ec-sender{background:none;border:0;color:var(--wb-fg);font:inherit;font-weight:600;padding:0;cursor:pointer}
+.ec-sender:not(button){cursor:default}.ec-sender{background:none;border:0;color:var(--wb-fg);font:inherit;font-weight:600;padding:0;cursor:pointer}
 .ec-message-body{font-size:13px;line-height:1.6}.ec-md-line{display:block;min-height:1em}.ec-message-body a{color:var(--wb-primary)}
 .ec-message-body pre{padding:10px;border-radius:8px;background:var(--wb-well,var(--wb-bg));white-space:pre-wrap;font:12px/1.5 var(--wb-mono,monospace)}
 .ec-message-body code{background:var(--wb-muted);border-radius:3px;padding:1px 3px}.ec-message-body blockquote{margin:4px 0;padding:6px 10px;background:var(--wb-muted);border-radius:6px}
@@ -107,7 +107,7 @@
 .ec-mail-composer .ec-field{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0}
 .ec-mail-composer .ec-field>span{font-weight:700}
 .ec-mail-composer input{box-sizing:border-box;width:100%;background:var(--ec-well);border-radius:8px}
-.ec-mail-composer .ec-field:has([name=subject]),.ec-mail-composer .ec-field:has([name=in_reply_to]),.ec-mail-composer .ec-compose-context,.ec-mail-composer .ec-compose-text,.ec-mail-composer .ec-files,.ec-mail-composer .ec-compose-actions,.ec-mail-composer .ec-error{grid-column:1/-1}
+.ec-mail-composer .ec-field:has([name=subject]),.ec-mail-composer .ec-field:has([name=bcc]),.ec-mail-composer .ec-compose-context,.ec-mail-composer .ec-compose-text,.ec-mail-composer .ec-files,.ec-mail-composer .ec-compose-actions,.ec-mail-composer .ec-error{grid-column:1/-1}
 .ec-mail-composer .ec-compose-text{min-height:76px;background:var(--ec-well)!important;border-radius:8px;padding:7px 10px!important}
 .ec-message-body .ec-attachment{display:inline-flex;align-items:center;min-height:28px;padding:6px 10px;border-radius:8px;background:var(--ec-well);color:var(--wb-fg);box-shadow:var(--wb-shadow)}
 .ec-message-body .ec-attachment::before{content:'↳';color:var(--wb-primary);margin-inline-end:7px}

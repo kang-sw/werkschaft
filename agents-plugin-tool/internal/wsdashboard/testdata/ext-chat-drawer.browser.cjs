@@ -248,6 +248,13 @@ const viewport = { width: 1440, height: 1000 };
   await (await btn(pane.locator('.ec-composer'),'send')).click();
   await pane.locator('.ec-room-header strong').filter({hasText:/^Sent$/}).waitFor();
   await pane.locator('.ec-mail-row').filter({hasText:'held mail'}).waitFor();
+  // The optimistic UI precedes HTTP persistence. RPC entry proves that Send's
+  // pending-row transaction committed while the fixture still holds its reply.
+  const sendingDeadline=Date.now()+10000;
+  while(!(await stats()).sends.some(p=>p.text_md==='held mail')){
+   assert(Date.now()<sendingDeadline,'held Mail send reaches the adapter');
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
   const pending=(await api('/plugins/lv4/conversations/a-sent/messages?workspace_id=lv4')).messages;
   assert.equal(pending.filter(m=>m.delivery_state==='sending' && m.text_md==='held mail').length,1,'pending row stored in deterministic Sent folder before RPC completion');
   assert.equal((await api('/plugins/lv4/conversations/inbox/messages?workspace_id=lv4')).messages.some(m=>m.text_md==='held mail'),false);
