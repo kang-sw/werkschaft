@@ -523,3 +523,31 @@ Verification:
 - LOOK: warm swaps between large boards never show a blank or shifted
   panel; restore lands on the same reading line. The Phase 3 Result
   records the counts, the audits and the LOOK observation.
+
+### Result (33b6a7643) - 2026-12-03
+
+Delivered as Option B: a single-owner prefix-sum `BoardViewport` controller
+replaces the legacy board viewport. The legacy free-canvas, scroll, reveal and
+anchor-phase state were retired or reduced to stateless facades; `anchorPhased`,
+`anchorBoot*` and the duplicated free flags no longer exist. Merged with
+`origin/develop` (`04d23177f`); `scheduleFrameViewports`/`frameVpRaf`/`frameVpEpoch`
+harness updates from develop are kept alongside the BoardViewport harness edits.
+Review polish: `virtualReset` releases old-session anchor DOM refs; `anchorSelect`
+skips virtual hydration during dial scrubs; stale session-view comment corrected.
+
+Byte audit vs `04d23177f` (touched board fragments): anchor 39128 -> 18921,
+free-canvas 31385 -> 7165, scroll 22485 -> 10150, virtual 37616 -> 23086,
+reveal 4662 -> 1789, gesture 33547 -> 31964, frames 44061 -> 43862; no
+non-exempt file over 40960 bytes; pre-existing oversized files all shrank;
+LF-only, `git diff --check` clean, zero added `:has(`.
+
+Verification: frontend build `--install`/`--check`, `npm run verify` (444 pass),
+package-asset generate/`--check`, `GOOS=windows go vet ./...`, and all 225 Node
+board tests pass (including board-anchor, viewport-first-switch, perf-switch-scroll,
+loaf-phase1, board-viewport-model). The develop-side `session-swap-layout` toolbar
+test needed a `closest` stub on its MutationObserver target. Go
+`TestDashboardAssetSourceAssembly` passes. Not run: the Chromium browser runners
+(`TestBoardToolbarCollapseBrowser`, `TestBoardSnapDeckP2Browser`,
+`TestSessionSwapBrowser`, session-swap-board, board-viewport-live-blank) skip
+without `WS_PLAYWRIGHT_MODULE`; the w5090 acceptance matrix, per-action counts
+and LOOK observation remain outstanding.

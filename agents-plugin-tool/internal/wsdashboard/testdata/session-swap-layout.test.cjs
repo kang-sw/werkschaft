@@ -282,7 +282,7 @@ test('toolbar height changes do not rearm fitting, while new widths and content 
   resize(600, 34); resize(600, 50);
   assert.equal(frames.length, 0, 'our fitting mode height changes do not request another fit');
   resize(400, 34); frames.shift()();
-  mutated([{ target: {} }]);
+  mutated([{ target: { closest: () => null } }]);
   resize(0, 0); frames.shift()();
   resize(400, 34); frames.shift()();
   assert.deepEqual(c.fits, [false, false, true, false, false], 'width, content and hidden-to-shown transitions still invalidate');

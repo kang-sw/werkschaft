@@ -347,6 +347,7 @@
   }
   function virtualReset() {
     anchorCache = null; anchorUserScroll = 0;
+    anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
     virtualStore = new Map(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
   }
   window.WsBoardVirtual = {

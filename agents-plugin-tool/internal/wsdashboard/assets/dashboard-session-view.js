@@ -28,8 +28,8 @@
     return host ? host.memo(name, maxEntries, maxSize) : null;
   }
   // The board's measured card heights (BoardViewport's height cache) live in
-  // a shell-made table per session page, so a reloaded frame lays its runway
-  // out with real heights rather than the fallback. BoardViewport binds it
+  // a shell-made table per session page, so a reloaded frame sizes its
+  // BoardViewport cards with real heights rather than the fallback. BoardViewport binds it
   // when it mounts a session (bind after reset).
   function boardHeightCache() {
     var m = shellMemo("ws.board-heights", 32, 0), t = m ? m.table(location.pathname) : new Map();

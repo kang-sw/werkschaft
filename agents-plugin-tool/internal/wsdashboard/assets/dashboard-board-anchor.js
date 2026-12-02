@@ -218,7 +218,7 @@ function anchorOwner(n) {
 function anchorSelect(t, o) {
   var n = typeof t === "string" ? anchorNode(t) : t;
   if (!n || !anchorId(n)) return false;
-  if (vpHas(n, "data-wb-virtual")) virtualHydrate(n, { immediate: true });
+  if (vpHas(n, "data-wb-virtual") && !(typeof dialScrubbing !== "undefined" && dialScrubbing)) virtualHydrate(n, { immediate: true });
   // Leaving another card releases held updates before the jump; a keep caller
   // (the dial scrub) releases them itself.
   var key = anchorId(n), sel = BoardViewport.selectedKey();
