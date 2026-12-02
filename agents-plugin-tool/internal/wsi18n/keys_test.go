@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // The key sweep: every key a template, script, or Go call site names must be
@@ -89,6 +91,14 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 		delete(keys, base)
 		keys[base+".one"] = path
 		keys[base+".other"] = path
+	}
+	// Role descriptions are addressed dynamically by the tier graph.
+	roles, err := wsrsrc.TierRoles(os.DirFS("../../../agents-plugin-wsflow/rsrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range roles {
+		keys["js.tiers.playbook."+role.Role+".description"] = "tier-routing role " + role.Role
 	}
 	return keys, plural
 }

@@ -1,4 +1,5 @@
 ---
+description: Review whether a ticket has enough detail to implement and verify.
 kind: render
 delegates: true
 role: reviewer

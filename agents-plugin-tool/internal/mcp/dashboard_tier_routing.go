@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // dashboardTierView is the settings editor's picture of the
@@ -70,6 +71,7 @@ type dashboardTierView struct {
 // default overlaid with Overrides); Defaults are the packaged pointers;
 // Overrides are the user's own selectors (nil: none stored for the node).
 type dashboardTierNode struct {
+	Description         string                `json:"description,omitempty"`
 	ShadowsGlobalBundle bool                  `json:"shadows_global_bundle,omitempty"`
 	Name                string                `json:"name"`
 	Kind                wsconfig.TierNodeKind `json:"kind"`
@@ -179,9 +181,14 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	if scope != wsconfig.ScopeProject {
 		scope = wsconfig.ScopeGlobal
 	}
-	roles, err := packagedTierRoles(rsrc)
+	declared, err := wsrsrc.TierRoles(rsrc)
 	if err != nil {
 		return dashboardTierView{}, err
+	}
+	roles := tierRolesFromDeclarations(declared)
+	descriptions := make(map[string]string, len(declared))
+	for _, d := range declared {
+		descriptions[d.Role] = d.Description
 	}
 	// harnesses validates the graph, so stored retired-harness routes keep
 	// loading; shown is what the editor offers for new callers, targets, and
@@ -302,7 +309,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	index := map[string]int{}
 	for i, info := range nodes {
 		index[info.Name] = i
-		node := dashboardTierNode{Name: info.Name, Kind: info.Kind, Size: info.Size, Pointers: info.Pointers, Defaults: defaults[info.Name], Overrides: routing.Nodes[info.Name], Edges: []dashboardTierEdge{}, Inbound: []string{}, Routes: []dashboardTierRoute{}}
+		node := dashboardTierNode{Description: descriptions[info.Name], Name: info.Name, Kind: info.Kind, Size: info.Size, Pointers: info.Pointers, Defaults: defaults[info.Name], Overrides: routing.Nodes[info.Name], Edges: []dashboardTierEdge{}, Inbound: []string{}, Routes: []dashboardTierRoute{}}
 		_, node.ShadowsGlobalBundle = global.Routing.Bundles[info.Name]
 		node.ShadowsGlobalBundle = node.ShadowsGlobalBundle && scope == wsconfig.ScopeProject && !view.Inherits
 		if node.Pointers == nil {

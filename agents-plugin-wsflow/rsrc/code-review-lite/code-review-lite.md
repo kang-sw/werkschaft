@@ -1,4 +1,5 @@
 ---
+description: Review correctness and test integrity together for a bounded change.
 kind: render
 delegates: true
 role: reviewer

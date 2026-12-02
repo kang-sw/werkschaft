@@ -1,4 +1,5 @@
 ---
+description: Review the assigned changes independently and report actionable findings.
 kind: render
 delegates: true
 role: reviewer

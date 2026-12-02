@@ -1,4 +1,5 @@
 ---
+description: Review ticket design, dependencies, and implementation feasibility.
 kind: render
 delegates: true
 role: reviewer

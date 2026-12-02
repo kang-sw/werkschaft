@@ -1,4 +1,5 @@
 ---
+description: Coordinate independent reviewers and consolidate their findings.
 kind: render
 delegates: true
 role: worker

@@ -312,6 +312,10 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 	meta := PlaybookMeta{Extra: map[string]any{}}
 	for k, v := range fm {
 		switch k {
+		case "description":
+			if s, ok := v.(string); ok {
+				meta.Description = strings.TrimSpace(s)
+			}
 		case "kind":
 			if s, ok := v.(string); ok {
 				meta.Kind = s

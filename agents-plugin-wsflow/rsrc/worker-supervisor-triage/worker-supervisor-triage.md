@@ -1,4 +1,5 @@
 ---
+description: Triage a long-running worker turn for signs of stalled or repeated work.
 kind: internal
 delegates: false
 tier: small

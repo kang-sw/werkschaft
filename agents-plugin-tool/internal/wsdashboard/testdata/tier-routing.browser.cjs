@@ -115,6 +115,29 @@ const plain = value => JSON.parse(JSON.stringify(value));
       { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
     ] } }));
     await openSettings();
+    const roleHelp = card.locator('.node.kind-role').first();
+    const roleTip = card.locator('.playbook-tip');
+    await roleHelp.hover();
+    await roleTip.waitFor({state: 'visible'});
+    const geometry = await roleHelp.evaluate(el => {
+      const tip = el.closest('.tr-card').querySelector('.playbook-tip');
+      const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+      return {left: t.left, anchorLeft: r.left, top: t.top, bottom: t.bottom,
+        anchorTop: r.top, anchorBottom: r.bottom, pointerEvents: getComputedStyle(tip).pointerEvents};
+    });
+    assert.ok(Math.abs(geometry.left - geometry.anchorLeft - 8) < 1);
+    assert.ok(Math.abs(geometry.top - geometry.anchorBottom - 8) < 1 ||
+      Math.abs(geometry.anchorTop - geometry.bottom - 8) < 1);
+    assert.equal(geometry.pointerEvents, 'none');
+    const helpText = await roleTip.locator('p').textContent();
+    assert.ok(helpText.trim());
+    await roleHelp.locator('[data-port]').first().hover();
+    assert.equal(await roleTip.isVisible(), false);
+    await roleHelp.click();
+    assert.equal(await roleTip.isVisible(), false);
+    assert.equal(await card.locator('aside.insp .playbook-description').textContent(), helpText);
+    assert.equal(await card.locator('aside.insp').evaluate(el => el.children[1].className), 'playbook-description');
+    await closePanel();
     for (const name of ['caller', 'lead']) {
       assert.equal(await card.locator('[data-node="' + name + '"]').count(), 1);
       assert.equal(await matrix.locator('[data-bundle="' + name + '-bundle"]').count(), 1);
