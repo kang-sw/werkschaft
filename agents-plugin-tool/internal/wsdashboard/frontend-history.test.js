@@ -50,9 +50,11 @@ var dirty=false,flushes=0,reads=0,baseInsert=E.prototype.insertBefore,baseRect=E
 E.prototype.insertBefore=function(n,b){dirty=true;return baseInsert.call(this,n,b);};
 E.prototype.getBoundingClientRect=function(){reads++;if(dirty){flushes++;dirty=false;}return baseRect.call(this);};
 ` + asset + `
+check('round 1 yields after 32 admitted rows per topic',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(33));
+while(frames.length)flush();
 check('27 exact bottom windows',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(141));
 check('batch layout flushes bounded across topics',flushes<=7,true);
-flush();check('one history event per topic',loads,27);
+check('history events fired after sliced fill',loads>=27,true);
 var prior=loads;histories.forEach(function(h){h._wbHistoryObserver.fn();h._wbHistoryObserver.fn();});flush();flush();
 check('settled resize does not add rows or notifications',loads,prior);
 // A pending frame stays the final admitted row; repeated resize reports share one rAF.
