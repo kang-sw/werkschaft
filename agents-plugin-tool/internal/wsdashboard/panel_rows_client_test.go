@@ -7,7 +7,7 @@ func TestPanelRowsSwapLifecycle(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "swap")
+	src := dashboardFuncs(t, "prepareSwap", "swap")
 	runNode(t, "panel swap lifecycle ordering", `
 var bad=[],log=[];
 function check(label,a,b){if(JSON.stringify(a)!==JSON.stringify(b))bad.push(label+": "+JSON.stringify(a));}

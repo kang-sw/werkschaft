@@ -488,25 +488,30 @@
     userJumpFrame = 0;
     var btn = ensureUserJump();
     if (!btn) return;
-    if (!visible(convo)) {
-      userJumpCur = null;
-      if (!btn.hidden) btn.hidden = true;
-      return;
+    var shown = visible(convo), hit = null;
+    if (shown) {
+      var cr = convo.getBoundingClientRect();
+      hit = userJumpTarget(convo.querySelectorAll(".msg.user"), cr.top, cr.bottom);
     }
-    var cr = convo.getBoundingClientRect();
-    var hit = userJumpTarget(convo.querySelectorAll(".msg.user"), cr.top, cr.bottom);
-    userJumpCur = hit;
-    var hide = !hit;
-    if (btn.hidden !== hide) btn.hidden = hide;
-    if (!hit) return;
-    if (btn.getAttribute("data-dir") !== hit.dir) btn.setAttribute("data-dir", hit.dir);
-    var tip = hit.dir === "down" ? wsT("js.convo.jump.down") : wsT("js.convo.jump.up");
-    if (btn.title !== tip) btn.title = tip;
-    if (btn.getAttribute("aria-label") !== tip) btn.setAttribute("aria-label", tip);
+    var current = sessionCurrent();
+    wsWritePhase(function () {
+      if (!current() || btn !== userJumpBtn) return;
+      userJumpCur = hit;
+      var hide = !hit;
+      if (btn.hidden !== hide) btn.hidden = hide;
+      if (!hit) return;
+      if (btn.getAttribute("data-dir") !== hit.dir) btn.setAttribute("data-dir", hit.dir);
+      var tip = hit.dir === "down" ? wsT("js.convo.jump.down") : wsT("js.convo.jump.up");
+      if (btn.title !== tip) btn.title = tip;
+      if (btn.getAttribute("aria-label") !== tip) btn.setAttribute("aria-label", tip);
+    });
   }
   function scheduleUserJump() {
     if (!convo || userJumpFrame) return;
-    userJumpFrame = requestAnimationFrame(updateUserJump);
+    // Create the button before its first visibility read.
+    ensureUserJump();
+    userJumpFrame = -1;
+    wsReadPhase(updateUserJump);
   }
   if (convo) {
     convo.addEventListener("scroll", scheduleUserJump, { passive: true });

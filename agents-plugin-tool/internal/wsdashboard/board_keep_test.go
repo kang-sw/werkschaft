@@ -15,7 +15,7 @@ func TestBoardKeepWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(data)
-	swap := dashboardFuncs(t, "swap")
+	swap := dashboardFuncs(t, "prepareSwap")
 	order := []string{
 		"boardUpdate = BoardScroll.beginUpdate(\"board\");",
 		"html = boardStageInput(boardLatest.html || html);",
@@ -29,8 +29,6 @@ func TestBoardKeepWiring(t *testing.T) {
 		"anchorSettle(anchored);",
 		"boardRecordPending(); boardPendingBadge(); boardHoldIndicators();",
 		"if (kept) kept.h.apply();",
-		"if (kept && kept.h.end) kept.h.end();",
-		"if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);",
 	}
 	at := 0
 	for _, s := range order {
@@ -39,6 +37,11 @@ func TestBoardKeepWiring(t *testing.T) {
 			t.Fatalf("swap lacks %q after offset %d", s, at)
 		}
 		at += i + len(s)
+	}
+	for _, finalizer := range []string{"if (kept && kept.h.end) kept.h.end();", "if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);"} {
+		if !strings.Contains(swap, finalizer) {
+			t.Errorf("prepared swap lacks finalizer %s", finalizer)
+		}
 	}
 	if strings.Count(swap, "kept.h.apply()") != 1 {
 		t.Error("swap must apply its owner captures exactly once, outside animation setup")
@@ -54,7 +57,7 @@ func TestBoardKeepWiring(t *testing.T) {
 	for _, re := range []string{
 		`(?s)\n  var modeHash = "", hiddenRegions = \{\}, treeRendered = null, entryRendered = null, panelRendered = null;\n.*?\n  function pageHidden\(\) \{ return docHidden\(\) \|\| shHidden; \}\n`,
 		`(?s)function receiveRegion\(ev\) \{.*?\n      if \(pageHidden\(\)\) \{\n        delete hiddenRegions\[ev\.name\];`,
-		`function showRegions\(\) \{\n    if \(pageHidden\(\)\) return;`,
+		`function showRegions\(\) \{\n    if \(pageHidden\(\)\) \{ holdPendingRegions\(\); return; \}`,
 	} {
 		if !regexp.MustCompile(re).MatchString(js) {
 			t.Errorf("dashboard.js does not match %s", re)

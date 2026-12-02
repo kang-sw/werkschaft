@@ -18,6 +18,13 @@
 
   // The box scrolls on its own in the dashboard's board column; otherwise
   // (the board-first page, the full page) the window scrolls.
+  var setupCancelled = false;
+  st.off = function () {
+    setupCancelled = true;
+
+  };
+  function setup() {
+    if (setupCancelled) return;
   var root = /auto|scroll/.test(getComputedStyle(box).overflowY) ? box : null;
   var scroller = root || window;
   // A sticky inset counts from the scroll container's padding edge.
@@ -230,4 +237,6 @@
     if (stuck) stuck.classList.remove("wb-stuck");
     stuck = null;
   };
+  }
+  if (window.wsReadPhase) window.wsReadPhase(setup); else setup();
 })();

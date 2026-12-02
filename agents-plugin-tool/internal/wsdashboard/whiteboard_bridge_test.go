@@ -250,7 +250,7 @@ func TestBoardHistoryHooksSurroundSSESwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	js := whiteboardBridgeFunctions(t, string(data), "swap")
+	js := whiteboardBridgeFunctions(t, string(data), "prepareSwap", "swap")
 	capture, morph := strings.Index(js, "captureBoardHistory()"), strings.Index(js, "morphBoard(el, html")
 	if capture < 0 || morph <= capture {
 		t.Fatal("SSE swaps must capture history before the board morph")

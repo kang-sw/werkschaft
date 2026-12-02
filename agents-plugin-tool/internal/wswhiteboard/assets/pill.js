@@ -402,6 +402,15 @@
 
   // The host is the scroll root when it scrolls on its own (the dashboard's
   // board column); otherwise the window scrolls.
+  var setupRedraw = null;
+  function redrawSoon() { if (setupRedraw) setupRedraw(); }
+  var setupCancelled = false;
+  st.off = function () {
+    setupCancelled = true;
+    [wraps.top, wraps.bot].forEach(function (w) { if (w.parentNode) w.parentNode.removeChild(w); });
+  };
+  function setup() {
+    if (setupCancelled) return;
   var root = /auto|scroll/.test(getComputedStyle(host).overflowY) ? host : null;
   // Observers only invalidate the display; they are not the pending-item
   // inventory. Their reports can describe layout before a frame height (or
@@ -640,6 +649,7 @@
   pills.top.onclick = click("top");
   pills.bot.onclick = click("bot");
 
+  setupRedraw = redrawSoon;
   st.update = redrawSoon;
   st.syncTopicBars = syncTopicBars;
   st.isHeld = isHeldExternal;
@@ -677,4 +687,6 @@
       galHost.removeEventListener("change", redraw);
     }
   };
+  }
+  if (window.wsReadPhase) window.wsReadPhase(setup); else setup();
 })();

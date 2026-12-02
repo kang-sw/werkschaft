@@ -201,6 +201,7 @@ test("real stream handlers patch every baseline and observe every ask while only
       mergeRows(_el,_old,next){merges.push(next.rows.slice());return true;},
       rowInputHTML:input=>JSON.stringify(input.rows)
     },
+    frag:html=>({rows:JSON.parse(html)}),
     q:(_selector,fragment)=>fragment.rows,
     apScan(){},modeChanged(){assert.equal(w.hashes.rail,"r3");}
   });
@@ -264,4 +265,18 @@ test("reading capture ignores zero-box/maximized search pivots and preserves nes
   const saved=c.boardReadingCapture(col,4500);
   assert.equal(saved.primary.key,"45");
   assert.equal(saved.primary.inner,inner);
+});
+
+test("user jump reads visibility before publishing button changes",()=>{
+  const reads=[],writes=[],log=[];
+  const btn={hidden:true,getAttribute:()=>null,setAttribute(){log.push("attribute");},title:""};
+  const c={convo:{getBoundingClientRect(){log.push("rect");return {top:0,bottom:400};},querySelectorAll:()=>[]},
+    userJumpBtn:btn,userJumpFrame:0,ensureUserJump:()=>btn,visible(){log.push("visible");return true;},
+    userJumpTarget:()=>({dir:"down"}),sessionCurrent:()=>()=>true,wsT:k=>k,
+    requestAnimationFrame:f=>reads.push(f),wsReadPhase:f=>reads.push(f),wsWritePhase:f=>writes.push(f)};
+  vm.createContext(c);
+  for(const n of ["updateUserJump","scheduleUserJump"])vm.runInContext(fn("dashboard-conv-navigation.js",n),c);
+  c.scheduleUserJump();assert.deepEqual(log,[]);
+  reads.shift()();assert.deepEqual(log,["visible","rect"]);assert.equal(btn.hidden,true);
+  writes.shift()();assert.equal(btn.hidden,false);assert.equal(log.at(-1),"attribute");
 });

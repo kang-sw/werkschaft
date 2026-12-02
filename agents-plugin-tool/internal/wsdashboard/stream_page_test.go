@@ -12,6 +12,12 @@ func streamPageHarness(t *testing.T) string {
 	t.Helper()
 	return `
 var now = 0, timers = [], tid = 0;
+function onSessionReset() {}
+function sessionRaf(fn) { fn(); }
+function queueRegionApply(ev) { swap(ev.name, ev.hash, ev.html); }
+function flushRegionApplies() {}
+function holdPendingRegions() {}
+function applyRegions(updates) { updates.forEach(function(ev) { swap(ev.name, ev.hash, ev.html); }); }
 function setTimeout(fn, ms) { var id = ++tid; timers.push({ id: id, at: now + (ms || 0), fn: fn }); return id; }
 function clearTimeout(id) { timers = timers.filter(function (t) { return t.id !== id; }); }
 function advance(ms) {

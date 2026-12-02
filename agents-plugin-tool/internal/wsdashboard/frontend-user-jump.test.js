@@ -43,6 +43,9 @@ function makeJumpContext(opts = {}) {
     visible: () => isVisible,
     reducedMotion: () => true,
     wsT: k => k,
+    sessionCurrent: () => () => true,
+    wsReadPhase: fn => frames.push(fn),
+    wsWritePhase: fn => frames.push(fn),
     doc: { createElement: tag => new El(tag) },
     window: { addEventListener: (t, fn) => { listeners['win:' + t] = fn; } },
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; }
