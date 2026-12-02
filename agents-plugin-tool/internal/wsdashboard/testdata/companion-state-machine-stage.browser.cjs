@@ -12,20 +12,23 @@ const RID = 'alpha01';
 // Endpoints this fixture does not serve (no Brain, tracker or support
 // catalog, no remote bridge); their 404s (503 bridge_unavailable for the
 // Remote Chat session list) are unrelated to the state machine.
-const ABSENT = new Set(['/favicon.ico', '/tracker/stores', '/api/companion/brain', '/support/choices', '/api/remote/sessions']);
-const ABSENT_CONSOLE = /\b(404|503)\b/;
+const ABSENT = new Map([
+  ['/favicon.ico', 404], ['/tracker/stores', 404], ['/api/companion/brain', 404], ['/support/choices', 404],
+  ['/api/remote/sessions', 503],
+]);
+const absentConsole = (path, text) => ABSENT.has(path) && text.includes(String(ABSENT.get(path)));
 
 function trackErrors(page, label, errors) {
   page.on('pageerror', error => errors.push(label + ' page: ' + error.message));
   page.on('console', message => {
     const url = message.location().url || '';
-    if (message.type() === 'error' && !(url && ABSENT.has(new URL(url).pathname) && ABSENT_CONSOLE.test(message.text()))) {
+    if (message.type() === 'error' && !(url && absentConsole(new URL(url).pathname, message.text()))) {
       errors.push(label + ' console: ' + url + ' ' + message.text());
     }
   });
   page.on('response', response => {
     const path = new URL(response.url()).pathname;
-    if (response.status() >= 400 && !ABSENT.has(path)) errors.push(label + ' HTTP ' + response.status() + ' ' + path);
+    if (response.status() >= 400 && ABSENT.get(path) !== response.status()) errors.push(label + ' HTTP ' + response.status() + ' ' + path);
   });
 }
 

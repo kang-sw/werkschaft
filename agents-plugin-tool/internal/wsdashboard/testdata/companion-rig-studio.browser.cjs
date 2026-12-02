@@ -78,6 +78,8 @@ async function saveShot(page, name) {
     });
 
     const dashErrors = [];
+    const stale409Revs = [];
+    const supersededRevs = new Set();
     const studioErrors = [];
     const studioRuntimeReqs = [];
     const studioMainVrmReqs = [];
@@ -90,10 +92,12 @@ async function saveShot(page, name) {
     dashPage.on('console', msg => {
       const url = msg.location().url || '';
       // The isolated server has no remote bridge: /api/remote/sessions answers 503.
-      // Sentinel seeding bumps the pack rev several times in a row; a dashboard
-      // asset fetch pinned to a superseded rev answers 409 and then reloads at the new rev.
-      const staleRev = /\/api\/companion\/packs\/[^/]+\/assets\/[^?]+\?rev=/.test(url) && msg.text().includes('409');
-      if (msg.type() === 'error' && !msg.text().includes('404 (Not Found)') && !staleRev && !(url.endsWith('/api/remote/sessions') && msg.text().includes('503'))) dashErrors.push('console: ' + url + ' ' + msg.text());
+      // Sentinel seeding and Save bump the pack rev; a dashboard asset fetch pinned
+      // to a superseded rev answers 409 and then reloads at the new rev. Such 409s are
+      // only collected here; the end of the run proves each rev was really superseded.
+      const staleRev = msg.text().includes('409') && /\/api\/companion\/packs\/[^/]+\/assets\/[^?]+\?rev=([0-9a-f]+)/.exec(url);
+      if (staleRev) { stale409Revs.push(staleRev[1]); return; }
+      if (msg.type() === 'error' && !msg.text().includes('404 (Not Found)') && !(url.endsWith('/api/remote/sessions') && msg.text().includes('503'))) dashErrors.push('console: ' + url + ' ' + msg.text());
     });
 
     await dashPage.goto(base + '/s/livesession');
@@ -283,6 +287,7 @@ async function saveShot(page, name) {
     // Restore Dark theme and Save to Pack -> verify dirtyCount drops to 0.
     await studioPage.locator('#segTheme button[data-theme="dark"]').click();
     const revBefore = await studioPage.evaluate(() => window.WsRigStudio.getState().rev);
+    supersededRevs.add(revBefore);
     await studioPage.locator('#btnSave').click();
     await studioPage.waitForFunction(prev => {
       const s = window.WsRigStudio?.getState();
@@ -309,13 +314,15 @@ async function saveShot(page, name) {
     // =========================================================================
     await studioPage.locator('.rs-clip-row[data-clip-key="laptop_work"]').click();
     await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.selectedKey === 'laptop_work');
+    const revBeforeSeed = await studioPage.evaluate(() => window.WsRigStudio.getState().rev);
+    supersededRevs.add(revBeforeSeed);
     await studioPage.locator('#btnVpCreateOverride').click();
     // laptop_work has a std clip: the override is seeded by the daemon as a saved
     // v2 clip bound under clips_v2.sentinels (the v2 workspace, not the legacy v1 IK gizmo).
-    await studioPage.waitForFunction(() => {
+    await studioPage.waitForFunction(prev => {
       const s = window.WsRigStudio?.getState();
-      return s && s.selectedKey === 'laptop_work' && s.dirtyCount === 0 && s.stage?.attachedGizmo !== 'ik';
-    }, null, { timeout: 15000 });
+      return s && s.rev && s.rev !== prev && s.selectedKey === 'laptop_work' && s.dirtyCount === 0 && s.stage?.attachedGizmo !== 'ik';
+    }, revBeforeSeed, { timeout: 15000 });
     assert.equal(await studioPage.evaluate(() => document.getElementById('studioBannerMsg')?.textContent || ''), '', 'v2 seed must not raise a banner');
     await studioPage.waitForFunction(() => !document.getElementById('btnVpCreateOverride') || document.getElementById('btnVpCreateOverride').hidden);
     const seeded = await studioPage.evaluate(async () => {
@@ -336,13 +343,24 @@ async function saveShot(page, name) {
     });
     assert.equal(await studioPage.locator('#btnVpCreateOverride').isVisible(), false, 'v1 override button must hide after override creation');
 
-    await studioPage.locator('.rs-clip-row[data-clip-key="idle"]').click();
-    await studioPage.locator('#btnCreateOverride').click();
-    const revBeforeSentinel = await studioPage.evaluate(() => window.WsRigStudio.getState().rev);
+    // Save the v1 phone_hold override first so the idle seed starts from a clean workspace.
+    const revBeforePhoneSave = await studioPage.evaluate(() => window.WsRigStudio.getState().rev);
+    supersededRevs.add(revBeforePhoneSave);
     await studioPage.locator('#btnSave').click();
     await studioPage.waitForFunction(prev => {
       const s = window.WsRigStudio?.getState();
       return s && s.dirtyCount === 0 && s.rev !== prev;
+    }, revBeforePhoneSave, { timeout: 15000 });
+
+    // idle also has a std clip: the override is a daemon-seeded saved v2 clip (rev moves, nothing dirty).
+    await studioPage.locator('.rs-clip-row[data-clip-key="idle"]').click();
+    await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.selectedKey === 'idle');
+    const revBeforeSentinel = await studioPage.evaluate(() => window.WsRigStudio.getState().rev);
+    supersededRevs.add(revBeforeSentinel);
+    await studioPage.locator('#btnCreateOverride').click();
+    await studioPage.waitForFunction(prev => {
+      const s = window.WsRigStudio?.getState();
+      return s && s.rev !== prev && s.selectedKey === 'idle' && s.dirtyCount === 0;
     }, revBeforeSentinel, { timeout: 15000 });
 
     // Wait for wave_qa TTL to clear on dashboard and confirm idle sentinel runs with loop=true, isSentinel=true.
@@ -424,6 +442,7 @@ async function saveShot(page, name) {
       }
     }
 
+    assert.deepEqual(stale409Revs.filter(r => !supersededRevs.has(r)), [], 'a 409 on a pack asset must be pinned to a superseded rev');
     assert.deepEqual(dashErrors, [], `Dashboard console/page errors: ${JSON.stringify(dashErrors)}`);
     assert.deepEqual(studioErrors, [], `Studio console/page errors: ${JSON.stringify(studioErrors)}`);
     console.log(JSON.stringify({
