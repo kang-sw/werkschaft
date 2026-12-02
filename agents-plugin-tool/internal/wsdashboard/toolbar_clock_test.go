@@ -10,7 +10,7 @@ import (
 // toolbar. The audit clock rewrites its digits every second; that change must
 // never refit the bar, since a refit resets it to its widest mode and walks it
 // back down, squishing the title row. Any other change in the row still refits
-// the bar, once.
+// the bar, once, and so does the clock text growing wider than it has been.
 func TestToolbarClockTickKeepsFit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -46,6 +46,18 @@ check("clock ticks never refit the bar", reads, 0);
 slot.insertBefore(mk("span.board-audit-topic"), clock);
 watch.fn([{ target: clock }, { target: slot }]);
 check("a change beside the clock refits the bar once", reads, 1);
+// The clock reserves four characters; only growth past the widest text seen
+// changes its width, so only that refits the bar.
+tick("9:59");
+check("a clock text within its reserved width does not refit", reads, 1);
+tick("10:00");
+check("the clock growing wider than four characters refits once", reads, 2);
+tick("10:01");
+check("a tick at the same wider width does not refit", reads, 2);
+tick("100:00");
+check("the clock growing wider again refits once", reads, 3);
+tick("100:01");
+check("a tick at the widest width does not refit", reads, 3);
 process.stdout.write(bad.join("\n"));
 `)
 }
