@@ -176,6 +176,68 @@ func TestTransportRealRelayFlushReconnectAndNonfatalError(t *testing.T) {
 	}
 }
 
+func TestTransportDefaultEnvelopeKind(t *testing.T) {
+	ctx := context.Background()
+	t.Run("relay", func(t *testing.T) {
+		store, h := newTransportRelay(t)
+		if err := store.SaveSlot("hostaaaa", wsremoterelay.Slot{SlotID: "phone", TokenHash: strings.Repeat("a", 64)}); err != nil {
+			t.Fatal(err)
+		}
+		transport := newTestRelayTransport(t, RelayWSTransportOptions{RelayURL: h.URL})
+		transportEvent(t, transport, TransportEventConnected)
+		transportEvent(t, transport, TransportEventFlushComplete)
+		if err := transport.Send(ctx, TransportEnvelope{SlotID: "phone", EnvelopeID: "default-kind", Ciphertext: "YQ"}); err != nil {
+			t.Fatal(err)
+		}
+		if e := transportEvent(t, transport, TransportEventAccepted); e.EnvelopeID != "default-kind" || e.SlotID != "phone" {
+			t.Fatal(e)
+		}
+	})
+	t.Run("local", func(t *testing.T) {
+		transport := NewLocalDirectTransport()
+		t.Cleanup(func() { _ = transport.Close() })
+		out, detach := transport.Attach("drawer")
+		t.Cleanup(detach)
+		const raw = `{"type":"reply","conv_id":"conv","seq":7}`
+		if err := transport.Send(ctx, TransportEnvelope{Ciphertext: raw, ConvID: "conv", Seq: 7}); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(transportValue(t, out)); got != raw {
+			t.Fatalf("default envelope payload %q", got)
+		}
+		if err := transport.SubmitClientFrame(ctx, "drawer", []byte(`{"type":"ack","conv_id":"conv","up_to_seq":7}`)); err != nil {
+			t.Fatal(err)
+		}
+		if e := transportEvent(t, transport, TransportEventLocalAck); e.Seq != 7 || e.ConvID != "conv" {
+			t.Fatal(e)
+		}
+	})
+}
+
+func TestTransportLocalMessageValidationBelongsToBridge(t *testing.T) {
+	local := NewLocalDirectTransport()
+	t.Cleanup(func() { _ = local.Close() })
+	_, detach := local.Attach("drawer")
+	t.Cleanup(detach)
+	const raw = `{"type":"message","event_id":"unvalidated","text":"hello"}`
+	if err := local.SubmitClientFrame(context.Background(), "drawer", []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	e := transportEvent(t, local, TransportEventEnvelope)
+	if e.Ciphertext != raw || e.ConvID != "" || !e.TrustedLocal || e.LocalConnID != "drawer" || e.EnvelopeID != "unvalidated" {
+		t.Fatal(e)
+	}
+	local.mu.Lock()
+	_, ownsEmpty := local.owners[""]
+	local.mu.Unlock()
+	if ownsEmpty {
+		t.Fatal("message adopted empty conversation")
+	}
+	if err := local.SubmitClientFrame(context.Background(), "drawer", []byte(`{"type":"claim"}`)); err == nil {
+		t.Fatal("claim accepted empty conversation")
+	}
+}
+
 func transportSocketServer(handler func(*websocket.Conn)) websocket.Server {
 	return websocket.Server{Handshake: func(c *websocket.Config, _ *http.Request) error {
 		c.Protocol = []string{wsremoterelay.Protocol}

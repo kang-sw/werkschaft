@@ -147,7 +147,7 @@ func (t *LocalDirectTransport) Send(ctx context.Context, env TransportEnvelope) 
 	if t.closed {
 		return ErrClosed
 	}
-	if env.Kind != TransportSendEnvelope {
+	if env.Kind != "" && env.Kind != TransportSendEnvelope {
 		return fmt.Errorf("wsremote: local transport only sends envelopes")
 	}
 	if env.Seq > 0 && env.ConvID != "" {
@@ -193,11 +193,13 @@ func (t *LocalDirectTransport) SubmitClientFrame(ctx context.Context, connID str
 	case "ping":
 		t.sendRaw(connID, []byte(`{"type":"pong"}`))
 	case "message", "claim":
-		if f.ConvID == "" {
+		if f.Type == "claim" && f.ConvID == "" {
 			t.mu.Unlock()
 			return fmt.Errorf("wsremote: conv_id is required")
 		}
-		t.own(f.ConvID, connID)
+		if f.ConvID != "" {
+			t.own(f.ConvID, connID)
+		}
 		if f.Type == "message" {
 			events = append(events, TransportEvent{Kind: TransportEventEnvelope, SlotID: LocalDrawerClientID, EnvelopeID: f.EventID, Ciphertext: string(raw), ConvID: f.ConvID, LocalConnID: connID, TrustedLocal: true})
 		}

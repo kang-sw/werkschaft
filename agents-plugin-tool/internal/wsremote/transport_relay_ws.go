@@ -250,7 +250,7 @@ func (t *RelayWSTransport) write(ctx context.Context, ws *websocket.Conn, raw st
 func (t *RelayWSTransport) Send(ctx context.Context, env TransportEnvelope) error {
 	var frame any
 	switch env.Kind {
-	case TransportSendEnvelope:
+	case "", TransportSendEnvelope:
 		frame = wsremoterelay.Frame{Type: "send", SlotID: env.SlotID, EnvelopeID: env.EnvelopeID, Ciphertext: env.Ciphertext}
 	case TransportSendAck:
 		// The relay Frame's omitempty drops zero; CF requires an explicit ACK cursor.
