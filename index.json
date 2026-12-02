@@ -515,6 +515,9 @@
         }
       }
     },
+    "261202-feat-ws-holder-pipe-consumers-go-core-cutover": {
+      "registered_at": "2026-12-02T02:25:20Z"
+    },
     "261202-feat-ws-view-readable-articles-and-math": {
       "registered_at": "2026-12-02T01:36:36Z",
       "lease": {
