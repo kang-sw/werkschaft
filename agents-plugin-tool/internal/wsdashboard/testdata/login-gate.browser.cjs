@@ -138,7 +138,7 @@ async function mint(next = '/s/livesession') {
       await page.locator('#lg-copy').waitFor();
       assert.equal(await page.getAttribute('html', 'data-theme'), theme);
       await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
-      assert.equal(await page.getAttribute('html', 'data-theme'), theme, 'explicit theme cookie overrides OS');
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme, 'theme cookie ignores OS');
       await idleClipboard(f);
       await capture(page, theme, 'A');
       fs.writeFileSync(cfg.clipboard + '.unavailable', '1');
@@ -377,13 +377,14 @@ async function mint(next = '/s/livesession') {
       await context.close();
     }
 
-    progress('OS theme fallback: no theme cookie follows dark then light media changes');
-    const automatic = await fixture('dark', true, false);
+    progress('theme default: no theme cookie renders dark whatever the OS prefers');
+    const automatic = await fixture('light', true, false);
     const nativeBeforeAuto = nativeClipboardContents();
     await gate(automatic.page, '/');
     await automatic.page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    await automatic.page.emulateMedia({ colorScheme: 'dark' });
     await automatic.page.emulateMedia({ colorScheme: 'light' });
-    await automatic.page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    assert.equal(await automatic.page.getAttribute('html', 'data-theme'), 'dark', 'OS media never selects the theme');
     await idleClipboard(automatic);
     assert.equal(nativeClipboardContents(), nativeBeforeAuto, 'OS theme gate load never writes native clipboard');
     await automatic.context.close();

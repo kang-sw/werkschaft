@@ -1,51 +1,56 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+import assert from "node:assert/strict";
+import { test } from "node:test";
 
-const src = fs.readFileSync(path.join(__dirname, "assets", "macos-word-nav.js"), "utf8");
+import * as nav from "./macos-word-nav.ts";
 
-function load(platform) {
-  const calls = [];
-  const win = {};
-  const doc = {
-    listeners: [],
-    addEventListener(t, fn, cap) { this.listeners.push([t, fn, cap]); },
-    execCommand(name, _ui, val) { calls.push([name, val]); return doc.execOk !== false && doc.apply ? doc.apply(name, val) : doc.execOk !== false; },
+// The module reads window, document and Event as globals at call time; each
+// load() installs a fresh fake set, as a new page would see.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+
+function load(platform: string): { nav: typeof nav; doc: Any; calls: Any[]; win: Any } {
+  const calls: Any[] = [];
+  const win: Any = {};
+  const doc: Any = {
+    listeners: [] as Any[],
+    addEventListener(t: string, fn: Any, cap: boolean) { this.listeners.push([t, fn, cap]); },
+    execCommand(name: string, _ui: boolean, val?: unknown) { calls.push([name, val]); return doc.execOk !== false && doc.apply ? doc.apply(name, val) : doc.execOk !== false; },
     execOk: true,
   };
   win.document = doc;
   win.navigator = { platform };
   win.getSelection = () => doc.sel;
-  win.Event = class { constructor(type) { this.type = type; } };
-  const ctx = vm.createContext({ window: win, document: doc, navigator: win.navigator, Event: win.Event, Array });
-  vm.runInContext(src, ctx);
-  return { nav: win.WsMacWordNav, doc, calls, win };
+  win.Event = class { type: string; constructor(type: string) { this.type = type; } };
+  const g: Any = globalThis;
+  g.window = win;
+  g.document = doc;
+  g.Event = win.Event;
+  Object.defineProperty(g, "navigator", { value: win.navigator, configurable: true, writable: true });
+  nav.install(doc);
+  return { nav, doc, calls, win };
 }
 
-function field(value, s, f, dir, extra) {
-  const el = Object.assign({
+function field(value: string, s: number, f: number, dir?: string, extra?: Any): Any {
+  const el: Any = Object.assign({
     nodeType: 1, nodeName: "TEXTAREA", value, selectionStart: s, selectionEnd: f, selectionDirection: dir || "none",
-    disabled: false, readOnly: false, events: [],
+    disabled: false, readOnly: false, events: [] as string[],
     getAttribute() { return null; },
-    setSelectionRange(a, b, d) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = d || "none"; },
-    setRangeText(t, a, b) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
-    dispatchEvent(e) { this.events.push(e.type); },
+    setSelectionRange(a: number, b: number, d?: string) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = d || "none"; },
+    setRangeText(t: string, a: number, b: number) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
+    dispatchEvent(e: Any) { this.events.push(e.type); },
   }, extra);
   return el;
 }
-function key(target, k, mods) {
+function key(target: Any, k: string, mods?: Any): Any {
   return Object.assign({ key: k, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, isComposing: false, keyCode: 0, defaultPrevented: false, target,
     prevented: false, preventDefault() { this.prevented = true; } }, mods);
 }
-function run(h, el, k, mods) { const e = key(el, k, mods); h.nav.onKeyDown(e); return e; }
+function run(_h: Any, el: Any, k: string, mods?: Any): Any { const e = key(el, k, mods); nav.onKeyDown(e); return e; }
 
 // A lone surrogate is a UTF-16 unit whose pair partner is missing.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 // True when UTF-16 index i falls between the two halves of a surrogate pair.
-function splitsPair(text, i) {
+function splitsPair(text: string, i: number) {
   if (i <= 0 || i >= text.length) return false;
   const hi = text.charCodeAt(i - 1), lo = text.charCodeAt(i);
   return hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff;
@@ -60,6 +65,19 @@ test("install is a no-op off macOS and registers a capture listener on macOS", (
   const forced = load("Win32");
   assert.equal(forced.nav.install(forced.doc, { isMac: true }), true);
   assert.equal(forced.nav.install(forced.doc, { isMac: false }), false);
+  assert.equal(nav.isMac({ platform: "MacIntel" }), true);
+  assert.equal(nav.isMac({ userAgentData: { platform: "macOS" }, platform: "Win32" }), true);
+  assert.equal(nav.isMac({ platform: "Win32" }), false);
+});
+
+test("password inputs keep native word handling", () => {
+  const h = load("MacIntel");
+  for (const k of ["ArrowLeft", "ArrowRight", "Backspace", "Delete"]) {
+    const el = field("foo bar", 7, 7, "none", { nodeName: "INPUT", getAttribute: () => "password" });
+    assert.equal(run(h, el, k).prevented, false, k);
+    assert.equal(el.value, "foo bar", k);
+    assert.deepEqual([el.selectionStart, el.selectionEnd], [7, 7], k);
+  }
 });
 
 test("word boundaries: ascii, punctuation, whitespace, korean", () => {
@@ -107,9 +125,9 @@ test("textarea ctrl+arrows and shift selection with direction reversal", () => {
 
 test("textarea ctrl+backspace/delete use execCommand delete and fall back to setRangeText", () => {
   const h = load("MacIntel");
-  let el = null;
+  let el: Any = null;
   // Simulates a browser whose execCommand("delete") removes the selection.
-  h.doc.apply = (name, val) => {
+  h.doc.apply = (name: string, val?: unknown) => {
     assert.equal(name, "delete");
     assert.equal(val, undefined);
     el.value = el.value.slice(0, el.selectionStart) + el.value.slice(el.selectionEnd);
@@ -146,7 +164,7 @@ test("textarea ctrl+backspace/delete use execCommand delete and fall back to set
 
 test("execCommand delete reporting success without a value change falls back to setRangeText", () => {
   const h = load("MacIntel");
-  h.doc.apply = (name) => { assert.equal(name, "delete"); return true; };
+  h.doc.apply = (name: string) => { assert.equal(name, "delete"); return true; };
   let el = field("foo bar baz", 7, 7);
   run(h, el, "Backspace");
   assert.deepEqual(h.calls, [["delete", undefined]]);
@@ -179,7 +197,7 @@ test("exclusions: modifiers, other keys, composing, readonly, disabled, input ty
     ["ArrowLeft", { isComposing: true }], ["ArrowLeft", { keyCode: 229 }], ["ArrowLeft", { defaultPrevented: true }],
     ["ArrowLeft", { ctrlKey: false }],
   ];
-  for (const [k, m] of cases) {
+  for (const [k, m] of cases as [string, Any][]) {
     const el = field("foo bar", 7, 7);
     const e = run(h, el, k, m);
     assert.equal(e.prevented, false, k + JSON.stringify(m));
@@ -187,7 +205,7 @@ test("exclusions: modifiers, other keys, composing, readonly, disabled, input ty
   }
   const blocked = [
     field("foo bar", 7, 7, "none", { readOnly: true }), field("foo bar", 7, 7, "none", { disabled: true }),
-    ...["checkbox", "radio", "button", "submit", "range", "number", "date", "color", "file", "hidden", "email"].map((t) =>
+    ...["checkbox", "radio", "button", "submit", "range", "number", "date", "color", "file", "hidden", "email"].map((t: string) =>
       field("foo bar", 7, 7, "none", { nodeName: "INPUT", getAttribute: () => t })),
     { nodeType: 1, nodeName: "DIV", isContentEditable: false, getAttribute: () => null },
   ];
@@ -199,9 +217,9 @@ test("exclusions: modifiers, other keys, composing, readonly, disabled, input ty
 
 test("contenteditable uses Selection.modify and execCommand delete", () => {
   const h = load("MacIntel");
-  const mods = [];
+  const mods: Any[] = [];
   const sel = { rangeCount: 1, anchorNode: "n", isCollapsed: true,
-    modify(a, d, g) { mods.push([a, d, g]); if (a === "extend") this.isCollapsed = false; },
+    modify(this: Any, a: string, d: string, g: string) { mods.push([a, d, g]); if (a === "extend") this.isCollapsed = false; },
     deleteFromDocument() { mods.push("del"); } };
   h.doc.sel = sel;
   const el = { nodeType: 1, nodeName: "DIV", isContentEditable: true, getAttribute: () => "true", contains: () => true, dispatchEvent() {} };
@@ -303,11 +321,11 @@ test("every caret offset keeps edits and selections on pair boundaries", () => {
   const h = load("MacIntel");
   h.doc.execOk = false;
   const texts = ["foo 😀 bar", "😀😀x", "a𝐀b c", "x👍🏽 y"];
-  const moves = [["Backspace"], ["Delete"], ["ArrowLeft"], ["ArrowRight"],
+  const moves: [string, Any?][] = [["Backspace"], ["Delete"], ["ArrowLeft"], ["ArrowRight"],
     ["ArrowLeft", { shiftKey: true }], ["ArrowRight", { shiftKey: true }]];
   for (const t of texts) {
     for (let i = 0; i <= t.length; i++) {
-      for (const [k, m] of moves) {
+      for (const [k, m] of moves as [string, Any?][]) {
         const el = field(t, i, i);
         run(h, el, k, m);
         const where = JSON.stringify([t, i, k, m || {}]);

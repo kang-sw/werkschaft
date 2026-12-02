@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
@@ -26,7 +27,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{boardAuditModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount",
+	for name, symbol := range map[string]string{boardAuditModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -37,7 +38,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 			if err != nil {
 				t.Fatalf("build the frontend before building the daemon: %v", err)
 			}
-			if !bytes.Contains(got, []byte(symbol)) || (name != "textfile-classic.mjs" && !bytes.Contains(got, []byte("export {"))) {
+			if !bytes.Contains(got, []byte(symbol)) || (!strings.HasSuffix(name, "-classic.mjs") && !bytes.Contains(got, []byte("export {"))) {
 				t.Fatalf("%s is missing its compiled export %s", name, symbol)
 			}
 		})

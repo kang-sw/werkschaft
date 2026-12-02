@@ -110,8 +110,12 @@
       }).observe(toolbar);
     }
     if (window.MutationObserver) {
+      var clockCh = 4;
       new window.MutationObserver(function (records) {
-        if (records.some(function (r) { return !r.target.closest(".board-audit-clock") && (!stateUI || !stateUI.root.contains(r.target)); })) fitToolbar(true);
+        if (records.some(function (r) {
+          var c = r.target.closest(".board-audit-clock"), was = clockCh;
+          return c ? (clockCh = Math.max(4, c.textContent.length)) !== was : !stateUI || !stateUI.root.contains(r.target);
+        })) fitToolbar(true);
       }).observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     }
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { fitToolbar(true); });
@@ -593,12 +597,11 @@
   // first, so the kept ones that stay in order are never moved (moving a
   // frame reloads it). A fixed node already in el is never moved either:
   // the nodes standing before it that are wanted after it move past it.
-  // A node already in el moves with Element.moveBefore where the browser
-  // has it, which keeps its frames loaded; so does a node moving in from
-  // another container on the page (the pin list and the board). A new
-  // node, or a browser without it, takes insertBefore. Either way the same
-  // nodes move. A child in skip is not stale: another container wants it
-  // and takes it from here.
+  // A node already in el, or moving in from another container on the page
+  // (the pin list and the board), moves with Element.moveBefore where the
+  // browser has it, which keeps its frames loaded; a new node, or a browser
+  // without it, takes insertBefore. A child in skip is not stale: another
+  // container wants it and takes it from here.
   function settle(el, want, fixed, skip) {
     var keep = new Set(want);
     function put(n, ref) {
@@ -631,10 +634,9 @@
   }
 
   // --- topics among the units ---------------------------------------------------
-  // A topic's record: name, pinned (its pin order, 0 when unpinned), at (a
-  // hand-moved topic's place in the flow, 0 for none), bar (its bar time
-  // when it was moved, so its own update ends the move), el (its node: the
-  // last one the board served, kept while pinned).
+  // A topic's record: name, pinned (pin order, 0 when unpinned), at (a
+  // hand-moved topic's place in the flow, 0 for none), bar (its bar time when
+  // moved, so its own update ends the move), el (its last served node).
   function topicRec(name) { return topics[name] || (topics[name] = { name: name, pinned: 0, at: 0, bar: 0, el: null }); }
   function tidy(r) { if (!r.pinned && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
   // units are the cards and the topics that place themselves: pinned, or
@@ -649,8 +651,7 @@
   function refOf(u) { return isCard(u.el) || u instanceof Card ? "c:" + u.id : "t:" + u.name; }
   function nodeRef(n) { return isCard(n) ? "c:" + n.getAttribute("data-card") : "t:" + topicName(n); }
   // sync writes the gallery's flat pin orders to the units (0: not docked),
-  // so every reader of pinned keeps working, and drops a topic record that
-  // no longer holds anything.
+  // so every pinned reader keeps working, and drops an empty topic record.
   function sync() {
     var o = G.ordinals(gal);
     cards.forEach(function (c) { c.pinned = o["c:" + c.id] || 0; });
@@ -668,9 +669,8 @@
 
   // claim reads the board's own nodes (a board update's): each pinned or
   // hand-moved topic takes its node from them, a hand move whose topic
-  // updated or closed (or left the board) lapses, and the rest stay in the
-  // board's order. A pinned topic the board no longer serves keeps the node
-  // it had.
+  // updated, closed or left the board lapses, and the rest stay in the
+  // board's order. A pinned topic the board no longer serves keeps its node.
   function claim(base) {
     var seen = {};
     var rest = base.filter(function (n) {

@@ -11,7 +11,7 @@ Mode: user request
 - Template sources are `AGENTS.template.md` and `WORKFLOW.md` in this skill directory; read both before any action.
 - Canonical downstream workflow context is `AGENTS.md`.
 - `CLAUDE.md` is a compatibility shim whose body is `@AGENTS.md`.
-- Never overwrite project-specific sections: Architecture Rules, custom Code Standards entries, custom Project Knowledge entries.
+- Never overwrite project-specific sections: Architecture Rules, custom Project Knowledge entries, and any project-specific rules a project keeps under a legacy `## Code Standards` (v0052 removes only the generic defaults).
 - Merge surgically; flag unresolved conflicts inline with `<!-- CONFLICT: ... -->`.
 - Every migration item is idempotent; re-running on an already-migrated project produces no changes.
 - Index health checks are legacy/coexistence-only, apply only when a project still has `ai-docs/_index.md`, and are advisory; first pass reads `_index.md` only.

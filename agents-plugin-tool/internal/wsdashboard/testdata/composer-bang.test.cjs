@@ -90,7 +90,7 @@ async function open(t, pre, opts) {
   const { chromium } = require(mod);
   const browser = await chromium.launch({ headless: true, ...(process.env.WS_PLAYWRIGHT_EXECUTABLE ? { executablePath: process.env.WS_PLAYWRIGHT_EXECUTABLE } : {}) });
   t.after(() => browser.close());
-  const ctx = await browser.newContext({ viewport: { width: 860, height: 900 }, reducedMotion: 'reduce', colorScheme: (opts && opts.colorScheme) || 'dark' });
+  const ctx = await browser.newContext({ viewport: { width: 860, height: 900 }, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));
@@ -111,10 +111,13 @@ async function open(t, pre, opts) {
   };
   await page.goto('http://fx.test/');
   await mount();
+  // The theme is the root's data-theme (dark by default), never the OS media.
+  const setLight = () => page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  if (opts && opts.colorScheme === 'light') await setLight();
   const ed = page.locator('.cfield [contenteditable]').first();
   const type = async text => { await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Delete'); await page.keyboard.insertText(text); };
   const state = () => page.evaluate(() => ({ v: ctext.value, bang: composer.hasAttribute('data-bang'), hl: CSS.highlights.has('ws-bang'), sel: [ctext.selectionStart, ctext.selectionEnd] }));
-  return { ctx, page, ed, type, state, errs, mount };
+  return { ctx, page, ed, type, state, errs, mount, setLight };
 }
 
 test('shell mode flag follows the first character, paints the bang, and keeps 0px height growth', { skip }, async t => {
@@ -318,11 +321,11 @@ test('user command popover shows one compact row per command and opens the whole
 });
 
 test('light theme tints the terminal surfaces Solarized, dark stays dark, with 0px height delta', { skip }, async t => {
-  const { page, type } = await open(t);
+  const { page, type, setLight } = await open(t);
   await page.waitForSelector('#ucmdbadge:not([hidden])');
   const hDark = await page.evaluate(() => composer.getBoundingClientRect().height);
   const edBg = () => page.evaluate(() => getComputedStyle(document.querySelector('.cfield [contenteditable]')).backgroundColor);
-  await page.emulateMedia({ colorScheme: 'light' });
+  await setLight();
   const hLightIdle = await page.evaluate(() => composer.getBoundingClientRect().height);
   assert.equal(hLightIdle, hDark, 'matching baseline height across themes');
   await type('!ls');
@@ -542,7 +545,7 @@ test('origin verification, refusal/unknown/retry, binding switches, missing HUD 
   await page.waitForTimeout(80);
   assert.equal(await page.evaluate((t) => localStorage.getItem('ws.cexec.history.' + t), tagA), null, 'refused/unknown/400 leave no history');
 
-  // 2) origin === 'ucmd' ignored; cwdB records ONLY under verified launch worktree tagB (not tagA); missing/no-cwd jobs stay unrecorded.
+  // 2) origin 'ucmd' ignored; cwdB records only under verified tagB (not tagA); no-cwd jobs stay unrecorded.
   await page.evaluate(({ cwdB }) => {
     window.__jobs = [
       { id: 'exec_uc', tool: 'bash', command: 'make test', cwd: '/worktrees/alpha', state: 'exited', exit_code: 0, started_at: Date.now(), ended_at: Date.now() },
@@ -582,7 +585,7 @@ test('origin verification, refusal/unknown/retry, binding switches, missing HUD 
     return Array.isArray(s.rows) && s.rows[0] && s.rows[0].exit === 1;
   }, tagA);
 
-  // 4) Binding change BEFORE server admission: submit on tagA, switch ucmd to tagB before poll admits exec_pa -> records ONLY under cwdA (tagA)!
+  // 4) Binding change before admission: submit on tagA, switch to tagB before the poll admits -> only cwdA.
   await page.evaluate(({ tagA, cwdA }) => {
     window.__t.ucmdApply({ rev: '1.3.' + tagA, token: 'tok', commands: [] });
     window.__jobs = [
@@ -604,7 +607,7 @@ test('origin verification, refusal/unknown/retry, binding switches, missing HUD 
   rowsB = await page.evaluate((t) => JSON.parse(localStorage.getItem('ws.cexec.history.' + t) || '{}').rows || [], tagB);
   assert.equal(rowsB.some(r => r.cmd === 'pre-admit'), false, 'pre-admission switch still records only under verified cwdA');
 
-  // 5) Binding change BEFORE retry (500 -> immediate POST 200 retry): single row under verified cwdA (tagA), NOT duplicated!
+  // 5) Binding change before retry (500, then POST 200 retry): one row under cwdA, not duplicated.
   await page.evaluate(({ tagA, cwdA }) => {
     window.__t.ucmdApply({ rev: '1.5.' + tagA, token: 'tok', commands: [] });
     window.__retrySeen = 0;
@@ -760,7 +763,7 @@ test('popup states, fuzzy highlight, keyed reuse, keyboard nav, repeat guard, tr
   // Keep reference to 'git diff --stat' DOM row to check keyed patching (no full list rebuild).
   await page.evaluate(() => { window.__rowRef = Array.from(document.querySelectorAll('.chist-row')).find(r => r.textContent.includes('git diff')); });
 
-  // State 2: fuzzy query `gd` -> matches git diff & go test / git status etc., highlights <mark>, reuses DOM row, shows N / M.
+  // State 2: fuzzy query `gd` matches rows, highlights <mark>, reuses the DOM row, shows N / M.
   await type('!gd');
   await page.waitForFunction(() => document.querySelector('.chist-count').textContent.includes('/ 4'));
   assert.equal(await page.evaluate(() => Array.from(document.querySelectorAll('.chist-row')).some(r => r === window.__rowRef)), true, 'keyed DOM row reused across filter update');
@@ -789,7 +792,7 @@ test('popup states, fuzzy highlight, keyed reuse, keyboard nav, repeat guard, tr
   await page.keyboard.press('Backspace');
   await page.waitForFunction(() => document.querySelector('.chist').hidden === true);
 
-  // Reopen with `!gs`: plain Enter picks selected row and closes popup WITHOUT executing; held repeat Enter MUST NOT execute!
+  // Reopen with `!gs`: plain Enter picks the row without executing; held repeat Enter never executes.
   await type('!gs');
   await page.waitForSelector('.chist-row.sel');
   const pickedText = await page.locator('.chist-row.sel .chist-cmd').textContent();
@@ -799,7 +802,7 @@ test('popup states, fuzzy highlight, keyed reuse, keyboard nav, repeat guard, tr
   assert.equal(await page.evaluate(() => ctext.value), '!' + pickedText);
   assert.equal(await page.evaluate(() => window.__admitted.length), admittedBefore, 'Enter selection does not immediately run');
 
-  // Simulate held Enter repeat directly into contenteditable -> forwarded with repeat:true and ignored!
+  // Held Enter repeat into contenteditable is forwarded with repeat:true and ignored.
   await page.evaluate(() => {
     const ed = document.querySelector('.cfield [contenteditable]');
     ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true, bubbles: true, cancelable: true }));
@@ -807,7 +810,7 @@ test('popup states, fuzzy highlight, keyed reuse, keyboard nav, repeat guard, tr
   await page.waitForTimeout(80);
   assert.equal(await page.evaluate(() => window.__admitted.length), admittedBefore, 'held repeat Enter does not run');
 
-  // In enter mode, Ctrl+Enter and Meta+Enter with a row selected also pick without running; repeat blocked; fresh chord runs!
+  // In enter mode, Ctrl/Meta+Enter with a row selected also pick without running; repeat blocked; fresh chord runs.
   await type('!g');
   await page.waitForSelector('.chist-row.sel');
   await page.keyboard.press('Control+Enter');
@@ -837,7 +840,7 @@ test('popup states, fuzzy highlight, keyed reuse, keyboard nav, repeat guard, tr
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => ctext.value), 'g');
 
-  // mod mode: Ctrl+Enter picks without running, repeat Ctrl+Enter blocked, fresh Ctrl+Enter runs!
+  // mod mode: Ctrl+Enter picks without running, repeat blocked, fresh Ctrl+Enter runs.
   await page.evaluate(() => window.__t.setInputMode('mod'));
   await type('!g');
   await page.waitForSelector('.chist-row.sel');

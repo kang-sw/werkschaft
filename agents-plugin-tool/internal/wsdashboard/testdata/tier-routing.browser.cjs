@@ -18,7 +18,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1800 }, locale: 'en-US', colorScheme: 'light', serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1800 }, locale: 'en-US', serviceWorkers: 'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];
@@ -26,6 +26,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|serviceWorker/.test(m.text())) errors.push('console: ' + m.text()); });
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
+    const theme = v => page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
+    await theme('light');
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
@@ -583,9 +585,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     near(chatAfter.pop.top, chatAfter.anchor.bottom + 6, 'side chat anchor');
     assert.ok(chatAfter.pop.left >= 7 && chatAfter.pop.right <= chatAfter.vw - 7);
     await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-light.png')});
-    await page.emulateMedia({colorScheme:'dark'});
+    await theme('dark');
     await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-dark.png')});
-    await page.emulateMedia({colorScheme:'light'});
+    await theme('light');
     await insp.locator('.close').click();
     await page.evaluate(() => window.WsCompanionMessenger.dispose());
     await page.waitForFunction(() => !document.querySelector('#workflow-settings').hasAttribute('data-settings-chat'));
@@ -603,13 +605,13 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openSettings();
 
     // 8. Dark theme: both scopes render without console errors.
-    await page.emulateMedia({ colorScheme: 'dark' });
+    await theme('dark');
     await settle(300);
     await card.screenshot({ path: shot('inspector-floating-dark.png') });
     await setScope('project');
     await card.screenshot({ path: shot('project-dark.png') });
     await setScope('global');
-    await page.emulateMedia({ colorScheme: 'light' });
+    await theme('light');
 
     // 8b. Retired pi and the project override. A project value holding stored
     // pi routes loads; the editor never offers pi, keeps the labelled retired

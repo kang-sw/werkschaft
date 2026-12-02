@@ -634,27 +634,26 @@ and behind counts, and a dot for uncommitted changes. Its title spells the
 whole branch and, for an impl or goal stem, the title of the ticket
 `<root>/ai-docs/tickets/*/<stem>.md` names (front matter `title:`, else the
 first `# ` heading; 16 KB read, cached a minute). The daemon reads it itself
-(`internal/wsdashboard/gitbadge.go`) rather than from the snapshot, but
-follows it: when a session's live snapshot brings repo figures that differ
-from the ones it brought before and from the handle's last read, the stream
-asks for a read as a refresh would, so the two agree once it lands. It reads
+(`internal/wsdashboard/gitbadge.go`), not from the snapshot, but follows it: when a session's live snapshot brings repo figures that differ
+from its earlier ones and the handle's last read, the stream
+asks for a read as a refresh would. It reads
 a root only while a page watches its git display: once on first use,
-then checks Git administration metadata at the prior 3-minute cadence.
-Unchanged metadata suppresses commands, but a complete read is forced within
-five minutes for in-place edits/untracked contents. Explicit refresh bypasses
-the hint, including `POST /s/<reply-id>/git` (sent when the git drawer opens; it needs
-an `Origin` equal to the daemon's own, answers 204, and 409 when no open page
-watches the root). One goroutine per watched root runs every read, so pages
-sharing a root share one read and no two reads of a root overlap; a refresh
+then rechecks Git administration metadata every 3 minutes. Unchanged metadata
+suppresses commands, but a complete read is forced within five minutes
+(in-place edits, untracked files). Explicit refresh bypasses the hint, including `POST /s/<reply-id>/git` (sent when the git drawer opens; needs
+the daemon's own `Origin`, answers 204, and 409 when no open page watches the root). One goroutine per watched root runs its reads, so pages
+sharing a root share one read and none overlap; a refresh
 inside 2 seconds of the last read waits for that gap's end, and requests
-arriving meanwhile fold into that one read. The last stream's close ends the
+meanwhile fold into that read. The last stream's close ends the
 root's reads and drops its value. New WebSocket pages opt into `display=0|1`
 and optional client visibility frames: hiding releases only git/rail watches,
 not functional region/tracker streams; showing refreshes the display. Older
 WebSocket clients and SSE retain stream-lifetime watches. A complete badge
-read is porcelain-v2 status plus top-level discovery (and short HEAD when
-detached), with no optional lock, in the C locale,
-bounded by 10 s together, with no daemon-wide lock held; it never fetches. A
+read is porcelain-v2 status plus top-level and git-dir discovery (and short HEAD
+when detached), plus one `diff --numstat` against HEAD when tracked changes exist
+(the top bar's branch-pill counts); the git dir's marker
+files name an operation in progress. No optional lock, C locale, 10 s bound
+together, no daemon-wide lock held; it never fetches. A
 non-repository root shows no handle; a failed read shows it dimmed, with the
 reason (git's message) in its title.
 
@@ -673,7 +672,7 @@ no option, so the remote moves by fast-forward only; pull fetches the
 upstream's remote and fast-forwards only, refusing a detached HEAD, a branch
 with no upstream (also one the fetch pruned), modified or staged tracked
 files (untracked ones do not count), and a branch that has diverged; fetch
-is a plain `git fetch`. No network step of push, pull, or fetch ever
+is a plain `git fetch`. No network step of push, pull, or fetch
 prompts on a console (the daemon's console is hidden, so ssh runs in batch
 mode): an ssh key that
 needs a passphrase must be in ssh-agent, and an unknown host must be
@@ -682,8 +681,8 @@ still appears. An action answers 204, 200 with a note (nothing to
 pull), 409 with the refusal's reason, or 502 with git's message (a ref's
 `! [rejected]` line first, then an `error:` or `fatal:` line, over a hook's
 `remote:` lines), which the panel shows inline; each re-reads the handle.
-The drawer's reads parse git's stdout alone, so a warning on stderr (CRLF
-conversion) never corrupts them. The wide left area is reserved for a
+The drawer's reads parse git's stdout alone, so stderr warnings (CRLF
+conversion) never corrupt them. The wide left area is reserved for a
 future commit graph. There is no commit action.
 
 The panels drawer's pooled-worktree card (`internal/wsdashboard/worktrees.go`,
@@ -1742,13 +1741,13 @@ key a source names that English lacks or an English key nothing uses. Keys
 that start with `js.` ship to the page scripts as the page's own table.
 
 The theme works the same way: the gear menu's theme buttons write the
-`ws_dashboard_theme` cookie (`light` or `dark`; auto deletes it and follows
-the OS), and the server renders the page root's `data-theme` from it on the
+`ws_dashboard_theme` cookie (`light` or `dark`; any other value or none renders
+dark), and the server renders the page root's `data-theme` from it on the
 first byte, on every page. A topic body's frame is a separate document, so
 the daemon pins the same `data-theme` on each frame document's root, on the
 session page and its SSE stream; a switch needs no reload: the page sets its
 root, posts the theme to every body frame (and again to a frame that reports
-its height, which covers a frame swapped in after the switch), and redraws
+its height, covering late swaps), and redraws
 drawn mermaid diagrams, in the page and in the frames, in the new palette.
 
 By default the daemon binds loopback and every route requires a loopback

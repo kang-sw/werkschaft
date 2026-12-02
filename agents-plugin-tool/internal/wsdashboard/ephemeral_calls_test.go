@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -337,6 +338,10 @@ func TestEphemeralTriggerInTheShellBarAndLocalGate(t *testing.T) {
 	}
 	if name, _ := ephemeralAuditAsset(); name != "" {
 		wants = append(wants, `window.wsEphemeralAuditModule = "/s/ephemeral-audit-`)
+	} else if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+		t.Fatal("ephemeral audit module missing; build the frontend before testing")
+	} else {
+		t.Log("module hook assertion not run: frontend build has not emitted the ephemeral audit module")
 	}
 	for _, want := range wants {
 		if !strings.Contains(shell, want) {
