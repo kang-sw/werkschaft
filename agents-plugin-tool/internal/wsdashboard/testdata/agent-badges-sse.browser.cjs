@@ -18,6 +18,19 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
         };
       });
       const page = await context.newPage();
+      const diagnostics = [];
+      const record = value => { diagnostics.push(value); if (diagnostics.length > 80) diagnostics.shift(); };
+      page.on('console', msg => { if (msg.type() === 'error') record('console: ' + msg.text()); });
+      page.on('pageerror', err => record('pageerror: ' + err.stack));
+      page.on('requestfailed', req => record('requestfailed: ' + req.url() + ' ' + req.failure()?.errorText));
+      page.on('response', res => { if (res.status() >= 400) record('HTTP ' + res.status() + ': ' + res.url()); });
+      page.on('websocket', ws => {
+        record('websocket: ' + ws.url());
+        ws.on('framereceived', event => record('stream: ' + String(event.payload).slice(0, 500)));
+        ws.on('socketerror', err => record('socketerror: ' + err));
+        ws.on('close', () => record('websocket closed: ' + ws.url()));
+      });
+      try {
       const waitForLiveSSEState = async expected => {
         const updatePill = frame.locator('.wb-oq-top .oq-updates');
         await frame.waitForFunction(state => {
@@ -76,7 +89,17 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       await reloadedFrame.locator('.wbag .wb-agent').click();
       await page.waitForURL('**/s/boardsession');
       console.log(theme + ': same-document SSE counts and navigation PASS');
-      await context.close();
+      } catch (err) {
+        console.error(theme + ' diagnostics: ' + JSON.stringify(diagnostics, null, 2));
+        for (const liveFrame of page.frames()) {
+          console.error('frame: ' + liveFrame.url(), await liveFrame.evaluate(() => ({
+            ready: document.readyState, visibility: document.visibilityState,
+            streams: window.__badgeStreamMessages?.slice(-4),
+            scripts: Array.from(document.scripts, script => script.src || 'inline:' + script.textContent.slice(0, 100)),
+          })).catch(error => String(error)));
+        }
+        throw err;
+      } finally { await context.close(); }
     }
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exit(1); });

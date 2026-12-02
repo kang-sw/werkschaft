@@ -32,7 +32,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
         await page.reload();
         assert.equal(await topic.locator('.wbag .bd').innerText(), count);
         assert.equal(await topic.locator('.wb-agent-strip').count(), live);
-        if (status === 'failed') assert.equal(await topic.locator('.wbag .dbtn.warn').count(), 1);
+        if (status === 'failed') assert.equal(await topic.locator('.wbag .dbtn.wb-ag-warn').count(), 1);
       }
       await page.request.get(process.argv[2] + '/status?value=closed&history=1');
       await page.reload();
