@@ -404,7 +404,7 @@ for line in sys.stdin:
 	t.Cleanup(slotsReg.Close)
 
 	var invalidations atomic.Int32
-	holderMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	holderMgr := newTermGoHub(t, holdersDir, 0)
 	f := startPageFixture(t,
 		withHolders(holderMgr),
 		func(o *DaemonOptions) {
@@ -597,7 +597,7 @@ for line in sys.stdin:
 		t.Fatalf("Daemon.Close() left uncommitted staging dir behind: %v", err)
 	}
 	// Verify no pi-login holder remains running.
-	checkMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	checkMgr := newTermGoHub(t, holdersDir, 0)
 	defer checkMgr.Close()
 	checkMgr.Scan()
 	for _, h := range checkMgr.List().Holders {
@@ -615,8 +615,9 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 
 	holdersDir, python := termHoldersDir(t)
 
-	// Simulate a crash-orphaned pi-login holder left behind by a prior daemon.
-	preMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	legacyID := frozenLegacyPiOrphan(t, holdersDir, python)
+	// Simulate a crash-orphaned Go pi-login left by a prior daemon.
+	preMgr := newTermGoHub(t, holdersDir, 0)
 	meta, _ := json.Marshal(piLoginHolderSession{
 		Kind:    piLoginHolderKind,
 		Attempt: "orphan-attempt-1",
@@ -627,7 +628,7 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch orphan holder: %v", err)
 	}
-	if _, err := preMgr.Client(orphanID).Spawn(wsholder.SpawnSpec{
+	if _, err := preMgr.Spawn(orphanID, wsholder.SpawnSpec{
 		Argv: []string{python, "-c", "import time; time.sleep(60)"},
 		Mode: "pty",
 		Rows: 24,
@@ -636,20 +637,28 @@ func TestPiLoginStartupSweepsOrphanHolders(t *testing.T) {
 		t.Fatalf("Spawn orphan child: %v", err)
 	}
 	// Disconnect manager without stopping the holder (simulates daemon crash).
+	terminalID, err := preMgr.Launch(json.RawMessage(`{"kind":"terminal"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := terminalNativeShell(t)
+	terminal, err := preMgr.Spawn(terminalID, wsholder.SpawnSpec{Argv: shell.Argv, Env: shell.Env, Mode: "pty", Rows: 24, Cols: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
 	preMgr.Close()
 
 	// Start a fresh daemon pointing at the same holdersDir -> startup sweeps the orphan.
-	nextMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	nextMgr := newTermGoHub(t, holdersDir, 0)
 	_ = startPageFixture(t, withHolders(nextMgr))
 
-	termWait(t, "startup sweeps orphan pi-login holder", func() bool {
-		for _, h := range nextMgr.List().Holders {
-			if h.ID == orphanID {
-				return false
-			}
-		}
-		return true
+	termWait(t, "startup sweeps Go and frozen legacy login while retaining terminal", func() bool {
+		list := nextMgr.List().Holders
+		return len(list) == 1 && list[0].ID == terminalID && list[0].ID != orphanID && list[0].ID != legacyID && list[0].Child != nil
 	})
+	if got := terminalChild(t, nextMgr, terminalID); got.PID != terminal.PID || got.State != "running" {
+		t.Fatalf("orphan sweep harmed terminal: %+v", got)
+	}
 }
 
 func TestPiLoginEnvScrubsParentHarnessVars(t *testing.T) {
@@ -738,8 +747,8 @@ func TestSettingsPageEmitsXtermAssetAndAccountFlagForPiRuntime(t *testing.T) {
 	}
 
 	// 2. With holders attached on a local request, data-term and FrameXtermFile stylesheet are emitted.
-	holdersDir, python := termHoldersDir(t)
-	mgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	holdersDir, _ := termHoldersDir(t)
+	mgr := newTermGoHub(t, holdersDir, 0)
 	defer mgr.Close()
 	d.holders = mgr
 
@@ -785,7 +794,7 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(slotsReg.Close)
 
-	holderMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	holderMgr := newTermGoHub(t, holdersDir, 0)
 	var launchGateMu sync.Mutex
 	var launchEntered chan struct{}
 	var releaseLaunch chan struct{}

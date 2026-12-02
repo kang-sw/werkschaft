@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,20 +16,20 @@ import (
 
 // slowScanHost is a holder manager whose scans wait to be released.
 type slowScanHost struct {
-	*wsholder.Manager
+	TerminalHost
 	release chan struct{}
 }
 
 func (h *slowScanHost) Scan() {
 	<-h.release
-	h.Manager.Scan()
+	h.TerminalHost.Scan()
 }
 
 // TestTerminalRoutesWaitForTheFirstScan pins what a page is told while a
 // new daemon has not yet found the terminals its predecessor left: 503, not
 // a list without them, which would have the page drop its cards.
 func TestTerminalRoutesWaitForTheFirstScan(t *testing.T) {
-	host := &slowScanHost{Manager: wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)}), release: make(chan struct{})}
+	host := &slowScanHost{TerminalHost: newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0), release: make(chan struct{})}
 	f := startPageFixture(t, withHolders(host))
 	f.d.terminals.scanWait = 50 * time.Millisecond
 	local := "127.0.0.1:" + strconv.Itoa(f.d.Endpoint().Port)
@@ -45,18 +46,18 @@ func TestTerminalRoutesWaitForTheFirstScan(t *testing.T) {
 	waitFor(t, "the list after the first scan", func() bool { return list() == http.StatusOK })
 }
 
-// TestTerminalViewerLearnsOfALostHolder pins what a viewer sees when the
+// TestTerminalFrozenLegacyViewerLearnsOfALostHolder pins what a viewer sees when the
 // terminal's holder dies under the daemon: its connection ends on the next
 // keystroke without "closed", so the page asks again, and the terminal no
 // longer upgrades (503 while the manager still lists the holder, 404 once
 // it has forgotten it).
-func TestTerminalViewerLearnsOfALostHolder(t *testing.T) {
+func TestTerminalFrozenLegacyViewerLearnsOfALostHolder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
 	holdersDir, python := termHoldersDir(t)
-	f := startTermFixture(t, holdersDir, python, 0)
+	f := startFrozenLegacyTermFixture(t, holdersDir, python, 0)
 	info := f.create(t, `{}`)
 	c := f.open(t, info.ID, 0)
 	c.typeLine(t, "echo up-$((1+1))")
@@ -74,7 +75,7 @@ func TestTerminalViewerLearnsOfALostHolder(t *testing.T) {
 	if err := proc.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	termWait(t, "the manager to lose the holder", func() bool { return f.manager.Client(info.ID) == nil })
+	termWait(t, "the manager to lose the holder", func() bool { return errors.Is(f.manager.Input(info.ID, nil, false), wsholder.ErrDetached) })
 	// The page may have a keystroke on its way; the write fails or is
 	// refused, and either ends the connection.
 	_ = websocket.Message.Send(c.conn, `{"t":"in","data":"x"}`)

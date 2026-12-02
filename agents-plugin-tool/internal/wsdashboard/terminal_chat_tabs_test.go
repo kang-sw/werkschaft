@@ -17,7 +17,7 @@ import (
 )
 
 func TestTerminalChatTabsTemplateAndAssets(t *testing.T) {
-	manager := wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, lanMode, withHolders(manager))
 	port := strconv.Itoa(f.d.Endpoint().Port)
 	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + port, localCookie: true}
@@ -65,8 +65,8 @@ func TestTerminalChatTabsBrowser(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	dir, python := termHoldersDir(t)
-	manager := wsholder.New(wsholder.Options{Dir: dir, Python: python})
+	dir, _ := termHoldersDir(t)
+	manager := newTermGoHub(t, dir, 0)
 	f := startPageFixture(t, withHolders(manager), func(o *DaemonOptions) { o.terminalShell = termTestShell })
 	now := time.Now().UnixMilli()
 	agent := wslive.Agent{ID: "a1", Label: "worker-tabs", Status: wslive.StatusRunning, StartedAt: now - 15000}

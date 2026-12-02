@@ -47,9 +47,9 @@ func terminalGone(t *testing.T, dir string, d wsholder.Descriptor, start time.Ti
 	})
 }
 
-func terminalInput(t *testing.T, m *wsholder.Manager, id, line string) {
+func terminalInput(t *testing.T, m TerminalHost, id, line string) {
 	t.Helper()
-	if err := m.Client(id).Input([]byte(line+"\n"), false); err != nil {
+	if err := m.Input(id, []byte(line+"\n"), false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -70,11 +70,11 @@ func terminalExitReceived(t *testing.T, c *termClient) {
 	c.assertContiguous(t, "viewer through final exit", 1)
 }
 
-func TestTerminalRealHolderExitCleanup(t *testing.T) {
+func TestTerminalFrozenLegacyHolderExitCleanup(t *testing.T) {
 	for _, scenario := range []string{"viewers", "no-viewers", "lost-last-viewer", "restart-running"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir, python := termHoldersDir(t)
-			f := startTermFixture(t, dir, python, 0)
+			f := startFrozenLegacyTermFixture(t, dir, python, 0)
 			info := f.create(t, "{}")
 			desc := terminalDescriptor(t, dir, info.ID)
 			var viewers []*termClient
@@ -91,7 +91,7 @@ func TestTerminalRealHolderExitCleanup(t *testing.T) {
 					if !terminalPIDAlive(desc.PID) {
 						t.Fatal("daemon shutdown killed live holder")
 					}
-					f = startTermFixture(t, dir, python, 0)
+					f = startFrozenLegacyTermFixture(t, dir, python, 0)
 					termWait(t, "reattached running shell", func() bool {
 						list := f.list(t, "livesession")
 						return len(list.Terminals) == 1 && list.Terminals[0].ID == info.ID && list.Terminals[0].State == "running"
@@ -124,9 +124,9 @@ func TestTerminalRealHolderExitCleanup(t *testing.T) {
 
 // Hold a viewer's exit acknowledgement to put a real late WebSocket inside
 // the exit drain window. Its entire ring, including exit, must replay in order.
-func TestTerminalRealHolderLateReplayAtExit(t *testing.T) {
+func TestTerminalFrozenLegacyHolderLateReplayAtExit(t *testing.T) {
 	dir, python := termHoldersDir(t)
-	f := startTermFixture(t, dir, python, 0)
+	f := startFrozenLegacyTermFixture(t, dir, python, 0)
 	info := f.create(t, "{}")
 	desc := terminalDescriptor(t, dir, info.ID)
 	term := f.d.terminals.get(info.ID)
@@ -142,9 +142,9 @@ func TestTerminalRealHolderLateReplayAtExit(t *testing.T) {
 	terminalGone(t, dir, desc, start)
 }
 
-func TestTerminalRealHolderExplicitCloseRacesExitReplay(t *testing.T) {
+func TestTerminalFrozenLegacyHolderExplicitCloseRacesExitReplay(t *testing.T) {
 	dir, python := termHoldersDir(t)
-	f := startTermFixture(t, dir, python, 0)
+	f := startFrozenLegacyTermFixture(t, dir, python, 0)
 	info := f.create(t, "{}")
 	desc := terminalDescriptor(t, dir, info.ID)
 	term := f.d.terminals.get(info.ID)
@@ -217,21 +217,21 @@ func TestTerminalRealLegacyExitedHolderScanReaps(t *testing.T) {
 		t.Fatal("legacy holder did not survive completed shell")
 	}
 	start := time.Now()
-	f := startTermFixture(t, dir, python, 0)
+	f := startFrozenLegacyTermFixture(t, dir, python, 0)
 	terminalGone(t, dir, desc, start)
 	if got := f.list(t, "livesession"); len(got.Terminals) != 0 {
 		t.Fatalf("legacy exited terminal resurrected: %+v", got)
 	}
 }
 
-func TestTerminalRealHolderLastViewerLeavesAfterExit(t *testing.T) {
+func TestTerminalFrozenLegacyHolderLastViewerLeavesAfterExit(t *testing.T) {
 	terminalRealHolderLastViewerLeavesAfterExit(t)
 }
 
 func terminalRealHolderLastViewerLeavesAfterExit(t *testing.T) time.Duration {
 	t.Helper()
 	dir, python := termHoldersDir(t)
-	f := startTermFixture(t, dir, python, 0)
+	f := startFrozenLegacyTermFixture(t, dir, python, 0)
 	info := f.create(t, "{}")
 	desc := terminalDescriptor(t, dir, info.ID)
 	term := f.d.terminals.get(info.ID)

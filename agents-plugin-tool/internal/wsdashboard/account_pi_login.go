@@ -493,11 +493,6 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	launchedHolderID = holderID
-	conn := host.Client(holderID)
-	if conn == nil {
-		accountError(w, http.StatusInternalServerError, "login_start_failed")
-		return
-	}
 
 	maxDur, idleDur, graceDur := d.piLoginTimeouts()
 	att := &piLoginAttempt{
@@ -528,7 +523,7 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	publishedAtt = att
 	c.mu.Unlock()
 
-	if _, err := conn.Spawn(wsholder.SpawnSpec{
+	if _, err := host.Spawn(holderID, wsholder.SpawnSpec{
 		Argv: argv,
 		Cwd:  att.dir,
 		Env:  piLoginEnv(att.dir),
@@ -1038,10 +1033,7 @@ func (att *piLoginAttempt) replay() {
 			return
 		}
 		att.mu.Unlock()
-		err := errTerminalLost
-		if conn := att.host.Client(att.holderID); conn != nil {
-			_, _, err = conn.Replay(low)
-		}
+		err := att.host.ReplayFrom(att.holderID, low)
 		att.mu.Lock()
 		if err != nil {
 			for v := range att.viewers {
@@ -1153,17 +1145,9 @@ func (att *piLoginAttempt) input(v *termViewer, data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	conn := att.host.Client(att.holderID)
-	if conn == nil {
+	err := att.host.Input(att.holderID, data, false)
+	if errors.Is(err, wsholder.ErrDetached) {
 		return errTerminalLost
-	}
-	err := conn.Input(data, false)
-	if err != nil {
-		select {
-		case <-conn.Done():
-			return errTerminalLost
-		default:
-		}
 	}
 	return err
 }
@@ -1204,8 +1188,7 @@ func (att *piLoginAttempt) applySizeLocked(rows, cols int) {
 	if same {
 		return
 	}
-	conn := att.host.Client(att.holderID)
-	if conn == nil || conn.Resize(rows, cols) != nil {
+	if att.host.Resize(att.holderID, rows, cols) != nil {
 		return
 	}
 	att.mu.Lock()

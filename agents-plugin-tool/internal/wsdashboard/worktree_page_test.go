@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
 func worktreePageFixture(t *testing.T, options ...func(*DaemonOptions)) (*pageFixture, string, string) {
@@ -267,8 +265,8 @@ func TestWorktreePageBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
-	dir, python := termHoldersDir(t)
-	manager := wsholder.New(wsholder.Options{Dir: dir, Python: python})
+	dir, _ := termHoldersDir(t)
+	manager := newTermGoHub(t, dir, 0)
 	f, root, linked := worktreePageFixture(t, withHolders(manager), func(o *DaemonOptions) { o.terminalShell = termTestShell })
 	paths, _ := json.Marshal([]string{root, linked})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
