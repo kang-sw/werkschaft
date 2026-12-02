@@ -1,3 +1,4 @@
+import { scrollLock } from "../companion-stage/window-geometry.ts";
 import type { Options, Initial, Handle, SceneInstance, Frame, BeforeRender, EngineApi, SceneId, Quality, Tod } from "./types.ts";
 import { createEngine } from "./engine.ts";
 import { createScheduler } from "./scheduler.ts";
@@ -31,7 +32,7 @@ export function mount(opts: Options, initial: Initial): Handle {
     renderTo: engine.renderTo, createResources, sceneResources, disposeObject, yieldBuild,
   };
   let requestedView = typeof initial.view === "string" ? initial.view : "";
-  let scrollTarget = 0, scrollCur = 0, scrollVel = 0;
+  let scrollTarget = 0, scrollCur = 0;
   let sceneId = initial.scene, mode = isTod(initial.tod) ? initial.tod : "auto";
   let scene: SceneInstance | null = null, fx: ReturnType<typeof particles.createParticles> | null = null;
   let build: AbortController | null = null, generation = 0;
@@ -103,16 +104,7 @@ export function mount(opts: Options, initial: Initial): Handle {
       engine.shared.uStylize.value = engine.post.stylize = stylize;
       engine.shared.uTime.value = reduced ? 0 : time;
       scrollTarget = readScrollTarget();
-      if (reduced) { scrollCur = scrollTarget; scrollVel = 0; }
-      else if (dt > 0) {
-        const steps = Math.max(4, Math.ceil(dt / 0.0125)), h = dt / steps, OMEGA = 7;
-        for (let i = 0; i < steps; i++) {
-          scrollVel += (-OMEGA * OMEGA * (scrollCur - scrollTarget) - 2 * OMEGA * scrollVel) * h;
-          scrollCur += scrollVel * h;
-        }
-        if (Math.abs(scrollCur - scrollTarget) < 1e-4 && Math.abs(scrollVel) < 1e-4) { scrollCur = scrollTarget; scrollVel = 0; }
-        scrollCur = geom.clamp(scrollCur, 0, 1);
-      }
+      scrollCur = scrollTarget;
       frame.dt = reduced || idle ? 0 : dt; frame.time = reduced ? 0 : time;
       frame.idle = idle; frame.reducedMotion = reduced; frame.quality = engine.quality;
       frame.scroll = scrollCur; frame.view = requestedView;
@@ -225,21 +217,21 @@ export function mount(opts: Options, initial: Initial): Handle {
   pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
 
   function readScrollTarget() {
-    return list && list.scrollHeight - list.clientHeight > 0 ? geom.clamp(list.scrollTop / (list.scrollHeight - list.clientHeight), 0, 1) : 0;
+    return list ? scrollLock(list.scrollHeight, list.clientHeight, list.scrollTop, height).elevation : 0;
   }
   function bind(next: HTMLElement | null) {
     if (disposed || next === list) return;
     stop(); intersection?.disconnect(); listEvents?.abort();
     if (list) size.unobserve(list);
     list = next; intersecting = true;
-    scrollTarget = scrollCur = readScrollTarget(); scrollVel = 0;
+    scrollTarget = scrollCur = readScrollTarget();
     if (list) {
       const current = list;
       listEvents = new AbortController();
       current.addEventListener("scroll", () => {
         scrollTarget = readScrollTarget();
-        if (motion.matches) { scrollCur = scrollTarget; scrollVel = 0; }
-        opts.activity(); refresh(motion.matches);
+        scrollCur = scrollTarget;
+        opts.activity(); refresh(true);
       }, { passive: true, signal: listEvents.signal });
       size.observe(current);
       intersection = new IntersectionObserver(entries => {

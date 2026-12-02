@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { scrollLock } from "../companion-stage/window-geometry.ts";
 import { mount } from "./controller.ts";
 import { fakeClock, fakeThree } from "./test-support.ts";
 import type { SceneInstance, SceneContext, Options, Frame } from "./types.ts";
@@ -183,30 +184,44 @@ test("module import and scene factory failures fall back without wedging the con
   for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
 });
 
-test("scroll spring settles on raw idle dt and reduced motion scroll forces a frame", async t => {
+for (const id of ["colosseum", "moraine"] as const) test(id + " scroll matches legacy aperture elevation immediately without inertia", async t => {
   const f=fixture(t); await flush();
   const samples: number[]=[];
-  f.setCreate((ctx,id) => {
-    const s=f.makeScene(ctx,id);
-    s.update=frame => { samples.push(frame.scroll); assert.equal(frame.dt,0); };
+  f.setCreate((ctx,sceneId) => {
+    const s=f.makeScene(ctx,sceneId);
+    s.update=frame => samples.push(frame.scroll);
     return Promise.resolve(s);
   });
-  f.idle(true); f.handle.setPreset("moraine"); await flush();
-  assert.equal(f.handle.debugState().scroll,0);
-  f.list.scrollHeight=800; f.list.scrollTop=300;
-  // No scroll event: remain idle while render samples the changed scroll geometry.
+  f.handle.setPreset(id === "colosseum" ? "moraine" : "colosseum"); await flush();
+  f.handle.setPreset(id); await flush();
+  for (const reduced of [false,true]) {
+    f.motion.matches=reduced; f.motion.dispatchEvent(new Event("change"));
+    // Short lists never reach full elevation; long lists reach it within one pane height.
+    for (const maxScroll of [0,140,280,2800]) {
+      f.list.scrollHeight=f.list.clientHeight+maxScroll;
+      for (const distance of [0,70,140,280,560,140,0]) {
+        f.list.scrollTop=Math.max(0,maxScroll-distance);
+        const frames=f.handle.debugState().frames;
+        f.list.dispatchEvent(new Event("scroll"));
+        const expected=scrollLock(f.list.scrollHeight,f.list.clientHeight,f.list.scrollTop,280).elevation;
+        assert.equal(f.handle.debugState().frames,frames+1,"scroll renders synchronously without advancing the clock");
+        assert.equal(samples.at(-1),expected,"scene receives exact legacy elevation even at dt=0");
+        assert.equal(f.handle.debugState().scroll,expected);
+        f.clock.advance(200);
+        assert.equal(f.handle.debugState().scroll,expected,"no spring tail after scrolling stops");
+      }
+    }
+  }
+});
+test("idle render samples scroll geometry directly with no damping", async t => {
+  const f=fixture(t); await flush();
+  f.idle(true);
+  f.list.scrollHeight=800; f.list.scrollTop=330;
   f.clock.advance(200);
-  assert.ok(f.handle.debugState().scroll>0 && f.handle.debugState().scroll<0.75);
-  f.clock.advance(4000);
-  assert.equal(f.handle.debugState().scroll,0.75);
-  assert.ok(samples.every((v,i) => i===0 || v>=samples[i-1]!));
-  f.motion.matches=true; f.motion.dispatchEvent(new Event("change"));
-  const frames=f.handle.debugState().frames;
-  f.list.scrollTop=100; f.list.dispatchEvent(new Event("scroll"));
-  assert.equal(f.handle.debugState().frames,frames+1);
-  assert.equal(samples.at(-1),0.25);
-  f.list.scrollHeight=400; f.list.dispatchEvent(new Event("scroll"));
-  assert.equal(samples.at(-1),0);
+  assert.equal(f.handle.debugState().scroll,0.25);
+  f.list.scrollTop=400;
+  f.clock.advance(200);
+  assert.equal(f.handle.debugState().scroll,0);
 });
 test("camera reads updated pose, composes mockup breathing/parallax, and forwards exclusion", async t => {
   const f=fixture(t); await flush();
