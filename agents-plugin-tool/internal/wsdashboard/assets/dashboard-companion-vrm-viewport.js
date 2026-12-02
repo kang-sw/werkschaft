@@ -120,7 +120,7 @@
       cachedChromeBounds = b;
       if (S.container?.style && typeof S.container.style.setProperty === "function") {
         S.container.style.setProperty("--vrm-chrome-top", Math.max(0, Math.round(lastTopbarH)) + "px");
-        S.container.style.setProperty("--vrm-chrome-bottom", Math.max(0, Math.round(lastBotbarH)) + "px");
+        S.container.style.setProperty("--vrm-chrome-bottom", Math.max(0, lastBotbarH) + "px");
       }
       return b;
     }
@@ -143,6 +143,9 @@
       style.setProperty("--vrm-canvas-h", (backingH / clampedDpr) + "px");
     }
 
+    const resizing = () => !!S.container?.ownerDocument?.documentElement?.hasAttribute?.("data-companion-resizing");
+    let framingPending = false;
+
     function syncSlotStyleVars() {
       if (!S.container) return;
       S.container.dataset.renderMode = renderMode;
@@ -152,14 +155,15 @@
       const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 2);
       const slotL = snapCssToDevicePixel(anchorRect.left, activeDpr);
       const slotT = snapCssToDevicePixel(anchorRect.top, activeDpr);
-      const slotW = Math.max(1 / activeDpr, snapCssToDevicePixel(Math.max(1, anchorRect.width), activeDpr));
-      const slotH = Math.max(1 / activeDpr, snapCssToDevicePixel(Math.max(1, anchorRect.height), activeDpr));
+      const slotW = Math.max(1 / activeDpr, snapCssToDevicePixel(anchorRect.right, activeDpr) - slotL);
+      const slotB = Math.ceil(anchorRect.bottom * activeDpr) / activeDpr;
+      const slotH = Math.max(1 / activeDpr, slotB - slotT);
       style.setProperty("--vrm-slot-left", slotL + "px");
       style.setProperty("--vrm-slot-top", slotT + "px");
       style.setProperty("--vrm-slot-width", slotW + "px");
       style.setProperty("--vrm-slot-height", slotH + "px");
       style.setProperty("--vrm-chrome-top", Math.max(0, Math.round(lastTopbarH)) + "px");
-      style.setProperty("--vrm-chrome-bottom", Math.max(0, Math.round(lastBotbarH)) + "px");
+      style.setProperty("--vrm-chrome-bottom", Math.max(0, lastBotbarH) + "px");
       const cw = Math.max(64, Math.round(overlayMode ? viewport.width : width));
       const ch = Math.max(64, Math.round(overlayMode ? viewport.height : height));
       syncCanvasCssSize(cw, ch, activeDpr);
@@ -226,6 +230,7 @@
     }
 
     function beginFrameScissor(R, bounds) {
+      if (overlayMode) R.height = Math.max(R.height, Math.min(anchorRect.bottom, bounds.maxY ?? (bounds.vh - bounds.botbarH)) - R.top);
       activeScissorRect = R;
       if (!overlayMode) return;
       if (needsFullClear) {
@@ -234,14 +239,14 @@
         S.renderer.clear?.(true, true, true);
         needsFullClear = false;
       } else if (prevScissorRect && !C.vrmOverlayMath.rectContains(R, prevScissorRect)) {
-        const pvy = Math.max(0, bounds.vh - (prevScissorRect.top + prevScissorRect.height));
+        const pvy = Math.max(0, (S.canvas?.height / (S.renderer.getPixelRatio?.() || 1) || bounds.vh) - (prevScissorRect.top + prevScissorRect.height));
         S.renderer.setScissorTest?.(true);
         S.renderer.setScissor?.(prevScissorRect.left, pvy, prevScissorRect.width, prevScissorRect.height);
         S.renderer.setViewport?.(prevScissorRect.left, pvy, prevScissorRect.width, prevScissorRect.height);
         S.renderer.clear?.(true, true, true);
         shrinkClearCount++;
       }
-      const rvy = Math.max(0, bounds.vh - (R.top + R.height));
+      const rvy = Math.max(0, (S.canvas?.height / (S.renderer.getPixelRatio?.() || 1) || bounds.vh) - (R.top + R.height));
       S.renderer.setScissorTest?.(true);
       S.renderer.setScissor?.(R.left, rvy, R.width, R.height);
       S.renderer.setViewport?.(R.left, rvy, R.width, R.height);
@@ -322,7 +327,7 @@
           storeMultisampledStencilBuffer: false
         });
         ssTargetCreateCount++;
-      } else if (ssTarget.width !== spec.rtW || ssTarget.height !== spec.rtH) {
+      } else if (!resizing() && (ssTarget.width !== spec.rtW || ssTarget.height !== spec.rtH)) {
         ssTarget.setSize(spec.rtW, spec.rtH);
         ssTargetResizeCount++;
       }
@@ -348,13 +353,14 @@
       } else if (ssQuadMat.uniforms?.tDiffuse) {
         ssQuadMat.uniforms.tDiffuse.value = ssTarget.texture;
       }
-      ssWidth = spec.rtW;
-      ssHeight = spec.rtH;
+      ssWidth = ssTarget.width;
+      ssHeight = ssTarget.height;
       ssSamples = spec.samples;
       ssScaleApplied = spec.ssScale;
     }
 
     function renderFrame(R, bounds) {
+      if (framingPending && !resizing()) { framingPending = false; if (S.vrm) S.avatar.autoFrameBust(S.vrm); }
       const spec = resolveSupersampleSpec(R);
       if (!spec) {
         ssActive = false;
@@ -866,7 +872,8 @@
         anchorUpdateCount++;
         const nextAspect = anchorRect.width / Math.max(1, anchorRect.height);
         if (S.vrm && Math.abs(nextAspect - prevAspect) > 0.01) {
-          S.avatar.autoFrameBust(S.vrm);
+          if (resizing()) framingPending = true;
+          else S.avatar.autoFrameBust(S.vrm);
         } else if (S.vrm && S.coLead) {
           applyCanonicalSlotProjection();
           S.coLead.layoutProp(S.avatar.getCameraFraming(), S.camera);

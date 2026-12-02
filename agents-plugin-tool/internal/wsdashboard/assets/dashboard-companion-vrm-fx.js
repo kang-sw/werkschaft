@@ -327,10 +327,10 @@
   const CAMERA_FAR = 12;
 
   function readChromeBounds(container, overlayMode, viewport, fallbackW, fallbackH) {
-    const vw = Math.max(1, Math.round(overlayMode ? viewport.width : fallbackW));
-    const vh = Math.max(1, Math.round(overlayMode ? viewport.height : fallbackH));
-    if (!overlayMode) return { vw, vh, topbarH: 0, botbarH: 0 };
     const doc = container?.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const vw = Math.max(1, overlayMode ? (doc?.documentElement?.clientWidth || viewport.width) : fallbackW);
+    const vh = Math.max(1, overlayMode ? (doc?.documentElement?.clientHeight || viewport.height) : fallbackH);
+    if (!overlayMode) return { vw, vh, topbarH: 0, botbarH: 0 };
     const rootEl = doc?.documentElement || null;
     const cs = rootEl && typeof getComputedStyle === "function" ? getComputedStyle(rootEl) : null;
     const readCssVar = name => (cs && typeof cs.getPropertyValue === "function" ? parseFloat(cs.getPropertyValue(name)) : NaN);
@@ -354,14 +354,15 @@
     }
     topbarH = clamp(topbarH, 0, Math.max(0, vh - 40));
     botbarH = clamp(botbarH, 0, Math.max(0, vh - topbarH - 40));
-    return { vw, vh, topbarH, botbarH };
+    if (Number.isFinite(botRect?.top)) botbarH = Math.max(0, vh - botRect.top);
+    return { vw, vh, topbarH, botbarH, maxY: Number.isFinite(botRect?.top) ? botRect.top : vh - botbarH };
   }
 
   function clampRectToChrome(rect, bounds) {
     const minX = 0;
     const maxX = Math.max(1, bounds.vw);
     const minY = bounds.topbarH;
-    const maxY = Math.max(minY + 1, bounds.vh - bounds.botbarH);
+    const maxY = Math.max(minY + 1, bounds.maxY ?? (bounds.vh - bounds.botbarH));
     const x1 = clamp(Math.floor(rect.left), minX, maxX - 1);
     const y1 = clamp(Math.floor(rect.top), minY, maxY - 1);
     const x2 = clamp(Math.ceil(rect.left + rect.width), x1 + 1, maxX);

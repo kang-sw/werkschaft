@@ -20,7 +20,24 @@
     const isActive = limits.active || (() => true);
     const invertX = !!limits.invertX;
     const verticalOnly = !!limits.verticalOnly;
-    let preferred = null, active = null, cap = maxSize;
+    let preferred = null, active = null, cap = maxSize, frame = 0, pending = null;
+    const root = grip.ownerDocument?.documentElement;
+    function flush() {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      if (pending !== null) { update(pending); pending = null; }
+    }
+    function finish(commit) {
+      if (!active) return;
+      const previous = active.preferred, id = active.id;
+      if (commit) flush();
+      else { if (frame) cancelAnimationFrame(frame); frame = 0; pending = null; preferred = previous; }
+      active = null;
+      root?.removeAttribute?.("data-companion-resizing");
+      grip.releasePointerCapture?.(id);
+      changed();
+      if (commit && preferred !== null) persist();
+    }
     try {
       const saved = window.localStorage.getItem(key);
       const value = Number(saved);
@@ -36,30 +53,37 @@
     grip.addEventListener("pointerdown", event => {
       if (!isActive() || event.button !== 0 || active) return;
       event.preventDefault();
-      active = { id: event.pointerId, x: event.clientX, y: event.clientY, size: currentSize() };
+      active = { id: event.pointerId, x: event.clientX, y: event.clientY, size: currentSize(), preferred };
+      root?.setAttribute?.("data-companion-resizing", "1");
       grip.setPointerCapture(event.pointerId);
     }, options);
     grip.addEventListener("pointermove", event => {
       if (active?.id !== event.pointerId) return;
       const dx = invertX ? active.x - event.clientX : event.clientX - active.x;
       const dy = active.y - event.clientY;
-      update(active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy)));
+      pending = active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy));
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; flush(); });
     }, options);
-    function finish(event) {
-      if (active?.id !== event.pointerId) return;
-      active = null;
-      if (preferred !== null) persist();
-    }
-    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(name, finish, options);
+    grip.addEventListener("pointerup", event => { if (active?.id === event.pointerId) finish(true); }, options);
+    for (const name of ["pointercancel", "lostpointercapture"]) grip.addEventListener(name, event => { if (active?.id === event.pointerId) finish(false); }, options);
+    window.addEventListener?.("blur", () => finish(false), options);
+    options.signal?.addEventListener("abort", () => finish(false), { once: true });
+    grip.addEventListener("dblclick", () => { if (isActive()) { finish(false); control.reset(); } }, options);
     grip.addEventListener("keydown", event => {
-      if (!isActive()) return;
+      if (event.key === "Escape") { finish(false); return; }
+      if (!isActive() || active) return;
+      if (["Home", "End", "Enter"].includes(event.key)) {
+        event.preventDefault();
+        update(event.key === "Home" ? minSize : event.key === "End" ? cap : currentSize());
+        persist(); return;
+      }
       const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
       if (!direction) return;
       event.preventDefault();
       update(currentSize() + direction * 4);
       persist();
     }, options);
-    return {
+    const control = {
       isActive() { return !!active; },
       hasPreferred() { return preferred !== null; },
       value(fallback, width, height) {
@@ -76,6 +100,7 @@
         changed();
       }
     };
+    return control;
   }
 
   function create(S, deps) {
@@ -156,6 +181,7 @@
     // live in: from 1600px with the rail expanded, and on Home at every width
     // (data-home-rail, dashboard-home-rail.css docks the rail open there).
     function railDocked(vw) {
+      if (S.root?.getAttribute?.("data-rail-collapsed") === "true") return false;
       if (S.root?.hasAttribute?.("data-home-rail")) return true;
       return vw >= RAIL_MIN_WIDTH && (!S.wideMq || S.wideMq.matches) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
     }
@@ -488,7 +514,7 @@
       const nextDpr = Math.min(S.dpr, 2);
       const anchorLeft = Number.isFinite(slotRect.left) && slotRect.width > 0 ? slotRect.left : railRect.left;
       const anchorBottom = Number.isFinite(slotRect.bottom) && slotRect.height > 0 ? slotRect.bottom : railRect.bottom;
-      const anchorTop = Number.isFinite(slotRect.top) && slotRect.height > 0 ? slotRect.top : (anchorBottom - nextH);
+      const anchorTop = anchorBottom - nextH;
       const prevHomeX = S.home.x;
       const prevHomeY = S.home.y;
       let slotChanged = false;
@@ -651,12 +677,12 @@
 
     function bindLayout(menuControls) {
       controls = menuControls;
-      vrmSizing = resizeControl(S.grip, S.options, () => S.vrmHeight, invalidated, {
+      vrmSizing = resizeControl(S.grip, S.options, () => S.vrmHeight, () => { deps.markVrmActivity(); invalidated(); }, {
         key: "ws.companion.vrmHeight",
         min: 152,
         max: 360,
         verticalOnly: true,
-        active: () => deps.isVrm()
+        active: () => deps.isVrm() && S.vrmRailVisible && railDocked(S.vw) && S.root?.getAttribute?.("data-rail-collapsed") !== "true"
       });
       railResize = new ResizeObserver(invalidated);
       railChanges = new MutationObserver(() => {
@@ -666,7 +692,7 @@
       });
       if (S.rail) {
         railChanges.observe(S.rail, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
-        S.rail.addEventListener("scroll", invalidated, { ...S.options, capture: true });
+        S.rail.addEventListener("scroll", event => { if (!event.target?.closest?.("#rlist")) invalidated(); }, { ...S.options, capture: true });
         S.rail.addEventListener("transitionend", invalidated, S.options);
         observeRailLayout();
       }
@@ -706,6 +732,7 @@
         }
       }, { ...S.options, passive: true });
       S.doc.addEventListener("pointermove", event => {
+        if (vrmSizing?.isActive()) return;
         S.cursorSeen = true;
         S.cursor.x = event.clientX;
         S.cursor.y = event.clientY;

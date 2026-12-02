@@ -467,3 +467,6 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .rail .rforget.d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
 }
+
+:root[data-companion-resizing="1"] { cursor: ns-resize; user-select: none; }
+:root[data-companion-resizing="1"] :is(.frames, #rlist, .ws-companion-character) { pointer-events: none; }

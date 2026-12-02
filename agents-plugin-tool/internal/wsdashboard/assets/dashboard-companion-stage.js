@@ -102,7 +102,8 @@
     const grip = doc.createElement("div");
     grip.className = "ws-companion-resize";
     grip.tabIndex = 0;
-    grip.setAttribute("role", "slider");
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-orientation", "horizontal");
     grip.setAttribute("aria-label", wsT("js.companion.resize"));
     grip.setAttribute("aria-valuemin", "152");
     const gear = doc.createElement("button");
