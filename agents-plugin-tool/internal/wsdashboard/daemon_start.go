@@ -422,6 +422,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		if d.agents != nil {
 			d.agents.Close()
 		}
+		// OnMetaReady may have opened daemon-owned stores before the runner
+		// started. Drain them under the singleton on publication failure too.
+		if d.beforeUnlock != nil {
+			d.beforeUnlock()
+		}
 		d.closeAudit()
 		d.closeConvIndex()
 		_ = wslive.UnpinRingsUnder(filepath.Join(d.dir, sessionsDirName))

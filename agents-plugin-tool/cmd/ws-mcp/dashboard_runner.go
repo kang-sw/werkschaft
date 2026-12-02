@@ -24,6 +24,7 @@ func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func
 }
 
 type companionRunnerHooks struct {
+	remote         *remoteMailbox
 	onTurnEnd      func(role, replyID, wsKey, status, errText string)
 	onActivity     func(role, replyID, wsKey string)
 	onFilesWritten func(role, replyID, wsKey string)
@@ -68,9 +69,17 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		lookupParentHarness = parentHarness[0]
 	}
 	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
+	var remote wsagent.RemoteMailHooks
+	wakeRefused, undeliverable, released := mcp.AgentWakeRefused(logw), mcp.AgentWakeUndeliverable(logw), mcp.AgentCheckoutReleased(logw)
+	if companion.remote != nil {
+		remote = companion.remote
+		mail.WithRemote(companion.remote, companion.remote)
+		wakeRefused, undeliverable, released = companion.remote.wakeRefused(), companion.remote.undeliverable(), companion.remote.checkoutReleased()
+	}
 	var runner *wsagent.Runner
 	runner = wsagent.NewRunner(wsagent.Options{
 		ParentHarness:              lookupParentHarness,
+		RemoteMail:                 remote,
 		LoadProviderConfig:         loadProviderConfig,
 		AccountSlots:               accountSlots,
 		PiRuntime:                  piRuntime,
@@ -139,11 +148,11 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		TierRoles: mcp.PackagedTierRoles,
 		// A message that cannot wake its sleeping agent stays queued; its
 		// sender hears why once.
-		WakeRefused:       mcp.AgentWakeRefused(logw),
-		WakeUndeliverable: mcp.AgentWakeUndeliverable(logw),
+		WakeRefused:       wakeRefused,
+		WakeUndeliverable: undeliverable,
 		// A message for an agent whose worktree was released after it was
 		// bound there never reaches it; its sender hears why.
-		CheckoutReleased: mcp.AgentCheckoutReleased(logw),
+		CheckoutReleased: released,
 	})
 	return runner
 }

@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a0a8e0d5c0619e8e
 sage-review-completeness-reviewed: a0a8e0d5c0619e8e
+completed: 2026-12-02
 ---
 
 # Daemon `ws/mailbox` Remote Virtual Peer (`id:remote-*`), Type 3 Outbox/Dedupe & Receipts
@@ -129,3 +130,42 @@ Codebase investigation against `develop` established four structural gaps that t
      - Manual-poll CLI flow: admit emits `delivered_to_mailbox` and explicit `mailbox.recv` emits `consumed_by_cli` with matching `event_id`, `handle`, and `session_reply_id`.
      - Binding mode & T0 check: `local_only` admits `local-drawer` and rejects remote clients; existing `internal/wsmailbox`, `internal/wsagent`, and `internal/mcp` mailbox tests pass without regression when no remote bindings are active.
    - `GOOS=windows go vet ./...` passes cleanly.
+
+
+### Result (e393acb34) - 2026-12-02
+
+Implemented in `fb0b81d54`, `118ac2f5a`, and `e393acb34`; the lite-review corrections are in `447f553a0`.
+
+- Added typed remote addresses and a daemon-owned Type 3 SQLite sidecar for bindings, isolated conversation handles, durable per-target admission dedupe, and the unified reply/receipt/status/notice outbox. Scalar and fan-out delivery share ownership/revocation validation; existing local arguments and address grammar remain unchanged.
+- Wired the same immutable remote facade into connection MCP servers, the separate CLI server, LeadMailbox, and runner hooks. Admission classifies hosted leads, Brain, resident/parked workers, and external CLI sessions from memory. Hidden/body/stopped sessions fail closed. Refusal notices return through the outbox.
+- Preserved model-submission semantics: confirmed steering and successful held/wake submission establish the active DM set; queued/refused input does not. Groups remain silent. Durable attribution is staged by generated input ID in the isolated sidecar before the existing atomic consumption of Mail/Reports, avoiding changes to legacy records or parsing mixed prompt text. Successful central turn settlement emits unanswered-DM status before successor work.
+- Open/close and startup-error cleanup run under the daemon singleton. Startup restores exact trusted envelope attribution for both prepared and completed admissions before the runner can claim mail.
+
+Implementation decisions:
+
+- The canonical dedupe record stays in SQLite. The mailbox transaction atomically enqueues the target envelope and a temporary senderless witness in the existing queue map, at `!remote-admission:<delivery-key>`. Retrying prepared admission checks that witness inside the same mailbox transaction, including after claim, bounded-history eviction, ring rotation, and reopen. Finalization removes it only after sidecar delivery/receipt commit. All sidecar callbacks run after mailbox unlock.
+- A fresh admission hard-wakes once before sidecar completion; witnessed replay does not hard-wake. Startup watchers inspect restored queues. A claim racing prepared admission is recorded and produces ordered delivered/consumed receipts once. This covers daemon-crash recovery within the existing mailbox ring's durability model; its unsynced power-loss boundary is unchanged.
+- The cap's gap marker uses the permitted `system_notice` kind with `status=gap`; the 2,000-row bound includes markers. ACKed rows expire on subsequent write maintenance after 24 hours.
+- Sent history and the remote outbox are independent commits in the required order. An outbox failure can leave sent history while returning a send error. Claim-hook failures are logged after the committed claim; the already-claimed batch still returns.
+- Necessary composition extended into `cmd/ws-mcp/`, central `wsagent/spawn.go` settlement, and the existing dashboard startup-failure cleanup hook. The three bridge-facing interfaces remain exactly `BindingManager`, `RemoteIngress`, and `OutboxConsumer`; attribution/recovery methods are lightweight internal hooks or concrete store methods.
+
+Independent lite review found no Critical and two Important issues. Both were fixed once in `447f553a0`: remote senders are skipped by local unread-mail deadline/notice maintenance, and prepared admissions seed trusted attribution before runner startup. Regressions cover all mailbox scopes, ordinary local notices, real mailbox/sidecar reopen with a committed target and prepared admission, claim before Reconcile, exact-text forgery rejection, and repeated reconciliation without duplicate queue entries, status, receipts, or hard wakes. The one-pass lite policy required no re-review; no finding remains unresolved.
+
+Verification (commands run from `agents-plugin-tool`; complete outputs read):
+
+- The required `go test -race -count=1 -timeout 45m ./internal/wsmailbox/... ./internal/wsremote/... ./internal/wsagent/... ./internal/mcp/...` ran to completion in 27m1.6s. Mailbox and sidecar passed (16.100s/20.549s). The command exited 1: wsagent hit `TestEphemeralPoolShutdownJoinsRecoveryAndWaiter`; MCP hit missing generated package assets and the two unrelated ticket-tool tests below. No mailbox/remote feature test failed.
+- `python3 scripts/generate-package-assets.py` and `--check` passed after diagnosing the missing-asset setup error. The focused MCP race rerun covering mailbox/remote and every failing asset-dependent catalog family passed (36.224s).
+- `go test -race -count=1 -timeout 45m -skip '^TestEphemeralPoolShutdownJoinsRecoveryAndWaiter$' ./internal/wsagent/...` passed (390.304s) before the review fixes.
+- Final `go test -race -count=1 -timeout 45m ./internal/wsmailbox/... ./internal/wsremote/...` passed (11.722s/22.651s).
+- Final `go test -race -count=1 -timeout 45m -run 'Test(Mailbox|Remote|DurableRemoteInput|FormatMailBatch|SystemMailRoundTrip|MailRelationTag)' ./internal/wsagent/... ./internal/mcp/... ./cmd/ws-mcp` passed (6.657s/44.211s/27.869s).
+- Final `GOOS=windows go vet ./...` passed with no output (30.1s). Leaf builds, focused startup/settlement/CLI races, and the testwait guard passed; the review-fix build and guard also passed. `git diff --check` was clean.
+
+Baseline exceptions accepted by the lead:
+
+- `TestEphemeralPoolShutdownJoinsRecoveryAndWaiter` is pre-existing on base `255d951a1`, fixed on develop in `1b4be32f6`. The lead explicitly directed the single-test exclusion and will verify the full package after merge.
+- `TestLiveCloseLeavesLeaseAcquiredAfterGuardRead` and `TestListedToolSchemasFitByteCap` (`tickets.close` 1508 B and `tickets.move` 1466 B exceeding 1450 B) are untouched, unrelated failures on the same base. The lead explicitly directed focused MCP/catalog verification after asset generation instead of repeating the 27-minute suite. No unrelated ticket-tool or pool files were edited.
+- Accordingly, the full required command is recorded as failed with these baseline/setup exceptions; the subsequent affected checks above are passing evidence for their stated scopes.
+
+T0 evidence: legacy Envelope/StoreFile (`wsmailbox/store.go:90-113`) and ReplyStore (`replyid.go:111-117`) retain their existing fields; the existing generic queue-map export/reconciliation preserves the temporary witness. Older daemons do not open `remote-mailbox.sqlite` (`wsremote/store.go:19,52-65`), so rollback continues local operation. New reopen restores bindings, peers, dedupe, pending outbox, and attribution from that isolated file (`store.go:98-103,111-132`; `durable_inputs.go:17-34`). No hello, manifest, MCP argument, legacy history, registry, or runner-record schema changed. Rotation/reopen and simulated legacy whole-map rewrite tests passed; historical released binaries were not executed.
+
+Performance evidence is structural and counter-based: one held SQLite connection, memory-only eligibility/registry/outbox/delivery snapshots (including tests with the connection disabled), no SQLite work under the mailbox mutex, and delta writes. A native Windows antivirus syscall/latency trace was unavailable; no Windows performance measurement is claimed. Crash-boundary regressions use fault injection and real persistent stores with reopen rather than an OS-kill/power-loss test.

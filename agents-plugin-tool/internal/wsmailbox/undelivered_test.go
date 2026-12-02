@@ -83,6 +83,67 @@ func TestSweepUndelivered(t *testing.T) {
 	}
 }
 
+func TestSweepUndeliveredSkipsRemotePeers(t *testing.T) {
+	for _, scope := range []string{"reply", "machine", "worktree", "clone"} {
+		for _, field := range []string{"from", "reply_to"} {
+			t.Run(scope+"/"+field, func(t *testing.T) {
+				p := sweepTestPaths(t)
+				sweep, err := NewUndeliveredSweep(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cache, err := wsstate.CacheRoot(p.State)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reply, _ := p.ReplyRegistry()
+				source := reply
+				switch scope {
+				case "machine":
+					source, _ = p.Machine()
+				case "worktree":
+					source = filepath.Join(cache, "proj", "deadbeef", "mailbox.json")
+				case "clone":
+					source = filepath.Join(cache, "proj", "deadbeef", "shared", "mailbox.json")
+				}
+				sent := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+				remote := Envelope{Content: "unread remote mail", SentAt: sent.Format(time.RFC3339)}
+				if field == "from" {
+					remote.From = "id:remote-abcdefgh"
+				} else {
+					remote.ReplyTo = "id:remote-abcdefgh"
+				}
+				local := Envelope{ReplyTo: "id:sender", Content: "unread local mail", SentAt: remote.SentAt}
+				writeSweepQueue(t, p, source, source == reply, "recipient", []Envelope{remote, local})
+				target, ok := sweep.Target(source)
+				if !ok {
+					t.Fatal("source outside sweep")
+				}
+				for i, want := range []int{1, 0} {
+					posted, next, err := sweep.Sweep(target, sent.Add(time.Duration(i+1)*time.Hour), 3*time.Minute)
+					if err != nil || posted != want || !next.IsZero() {
+						t.Fatalf("sweep %d: posted=%d next=%v err=%v", i, posted, next, err)
+					}
+				}
+				queue := readSweepQueue(t, p, source, source == reply, "recipient")
+				if len(queue) != 2 || queue[0] != remote || !queue[1].UndeliveredNotified {
+					t.Fatalf("remote changed or local unmarked: %+v", queue)
+				}
+				notices := readSweepQueue(t, p, reply, true, "sender")
+				if len(notices) != 1 || !strings.Contains(notices[0].Content, local.Content) {
+					t.Fatalf("local notice: %+v", notices)
+				}
+				if notices := readSweepQueue(t, p, reply, true, "remote-abcdefgh"); len(notices) != 0 {
+					t.Fatalf("remote local notices: %+v", notices)
+				}
+				if posted, err := p.SweepUndelivered(sent.Add(3*time.Hour), 3*time.Minute); err != nil || posted != 0 {
+					t.Fatalf("full sweep retry: posted=%d err=%v", posted, err)
+				}
+			})
+		}
+	}
+}
+
 func TestSweepClaimBeforeThreshold(t *testing.T) {
 	p := sweepTestPaths(t)
 	reply, _ := p.ReplyRegistry()

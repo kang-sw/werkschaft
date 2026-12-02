@@ -98,6 +98,7 @@ type proxyHost struct {
 	// store, so a recipient on one connection expands a group mail another
 	// connection sent.
 	mailLabels mcp.MailLabelFunc
+	remote     *remoteMailbox
 	// credentials is the daemon's provider credential store, which a hosted
 	// `credential` command applies through; nil refuses the command.
 	credentials *wscred.Store
@@ -242,6 +243,9 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			Harness:        hello.Harness,
 			Diag:           prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
 			MailLabels:     h.mailLabels,
+		}
+		if h.remote != nil {
+			opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
 		}
 		if d := h.live.Load(); d != nil {
 			opts.Live = d
