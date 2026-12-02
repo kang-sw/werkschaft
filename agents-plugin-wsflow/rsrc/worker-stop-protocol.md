@@ -50,7 +50,7 @@ the resolved paths plus any paths its refusal names.
   (when current discovery advertises the tool:
   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
   authority: "read-only")`; on a capability miss, render
-  `{{.McpNamespace}}/playbook.render(name: "explore:small")` and start it with
+  `{{.McpNamespace}}/playbook.render(name: "explore")` and start it with
   `{{.McpNamespace}}/agent.spawn(authority: "read-only")` when advertised,
   otherwise run a bounded local search yourself or report the open scope)
   <!-- ws:hosted-only:end -->

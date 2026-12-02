@@ -7,7 +7,7 @@
     "code-review-test/code-review-test.md": "c3c05c4b0095af5d40ade9492f06ad493acd850d6008acaf45b639961d9d6e56",
     "code-reviewer.md": "99116b5a9dfdd3fd22fdd904e2f85f4dc704e21031bcfd64758ea23826885902",
     "compaction-summary/compaction-summary.md": "53439d059464cee4b5b5709dcea824315d5d4493ddaa58f77ea2744af069e50a",
-    "delegate-implementer/delegate-implementer.md": "74bb5c6b3beae781f9eb7eb965071109dcd9c7a84a1350f320368b3b6d6a47a0",
+    "delegate-implementer/delegate-implementer.md": "d20b6135ba70acc65f827e3e694f9b1e5af6bfc4b8b80cda66df574bcd413c19",
     "delegate-report.md": "5e65dbae4e07b002152cdd16829dee616652a561c9df82e57ab6ae2c4c0e1f00",
     "delegate-sample/delegate-sample.md": "b727304ac2039a36ed742d9867de4885602abdc2014a2732e25ede64d3c14b9d",
     "executor-wrapup.md": "c4e5a8db074933e89bbdff8fd1162bd45c9650dbe075f7b602189ab7ec1342d5",
@@ -61,7 +61,7 @@
     "tracker-hooks/tracker-hooks.md": "40c8ad62f3340bf0b9935baa5f9d8f8822c0bcd49d34b15627ac947d769fcf0c",
     "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
     "whiteboard/whiteboard.md": "b395f6353ede61125702159dff3fcb8e7ff2c7b30ab304c84453f7c0627b01b7",
-    "worker-stop-protocol.md": "d5ec0875de2000320bad959c52b589d80112e60757b16e045600f06d3b73acd6",
+    "worker-stop-protocol.md": "4ea013fb25f0afcec6f10a3b0f3c73b18b6044650f57dc7b5489d85e3c2e0cb5",
     "worker-supervisor-alert/worker-supervisor-alert.md": "34b9692d12e7ed5d9d971178c827e741ada4979b315540b352e92f5b55f095c9",
     "worker-supervisor-triage/worker-supervisor-triage.md": "4396535fe83340bf0fb11bd6fef532f66afff444bede26a2429266efb69365e9"
   }
