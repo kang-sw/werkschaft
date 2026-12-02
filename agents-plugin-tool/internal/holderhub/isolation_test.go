@@ -552,12 +552,21 @@ func TestCoreEmptyForwardReplayClearsBarrierBeforeSubsequentOverflow(t *testing.
 		}
 	}
 	s.waitOutput(t, "initial 100 lines delivered", id, initial.String())
-	h.mu.Lock()
-	deliveredSeq := e.seq
-	h.mu.Unlock()
-	if deliveredSeq == 0 {
-		t.Fatal("expected non-zero delivered sequence after initial output")
+	ctx, cancel := callContext()
+	st, err := client.Status(ctx, e.raw)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if st.NextSeq <= 1 {
+		t.Fatalf("expected non-empty output sequence after initial writes, NextSeq=%d", st.NextSeq)
+	}
+	deliveredSeq := st.NextSeq - 1
+	wstestutil.Wait(t, "hub cursor advanced to final initial sequence", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return e.seq == deliveredSeq, fmt.Sprintf("seq=%d want=%d", e.seq, deliveredSeq)
+	})
 
 	// Request an empty/forward replay starting right after the last delivered
 	// sequence. No rewind record <= e.seq will be emitted; replay_done alone
@@ -586,6 +595,84 @@ func TestCoreEmptyForwardReplayClearsBarrierBeforeSubsequentOverflow(t *testing.
 
 	want := initial.String() + afterLive + flooded
 	s.waitOutput(t, "overflow after empty replay resumes without rewind or duplication", id, want)
+	requireSharedConnection(t, h, g, client)
+}
+
+// Regression for same-(epoch, fence) replay collision while a sink is stalled:
+// Replay A's queued replay_done(ToSeq=6) must not clear Replay B's barrier even
+// when both share the same AttachmentEpoch and NextSeq fence, so a late sink
+// added before Replay B receives the full replayed range including record 1.
+func TestCoreConsecutiveSameFenceReplaysWhileSinkStalled(t *testing.T) {
+	h, _, client, g, processes, _ := fixture(t, nil)
+	id := reserve(t, h, g, "agent-worker")
+	s := newGatedSink(id)
+	t.Cleanup(s.release)
+	h.AddSink(s)
+	spawn(t, h, id)
+	p := <-processes
+	e := entryOf(h, id)
+
+	// Write 5 separate records (seq 1..5) and wait after each so they do not
+	// coalesce in the OS pipe and e.seq reaches 5.
+	records := []string{"r1\n", "r2\n", "r3\n", "r4\n", "r5\n"}
+	var initial strings.Builder
+	for i, line := range records {
+		initial.WriteString(line)
+		if _, err := p.write.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+		s.waitOutput(t, fmt.Sprintf("initial record %d delivered", i+1), id, initial.String())
+		wantSeq := uint64(i + 1)
+		wstestutil.Wait(t, fmt.Sprintf("cursor reached seq %d", wantSeq), func() (bool, string) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return e.seq == wantSeq, fmt.Sprintf("seq=%d want=%d", e.seq, wantSeq)
+		})
+	}
+
+	// Block the existing sink on Replay A's first replayed record (seq 1), and
+	// wait until Replay A's records 2..5 and replay_done(ToSeq=6) are queued
+	// behind it without overflowing the queue.
+	s.block.Store(true)
+	if err := h.ReplayFrom(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "existing sink blocked on Replay A record 1", s.blocked)
+	wstestutil.Wait(t, "Replay A records 2..5 and replay_done queued", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(e.queue) == 5 && !e.resyncPending, fmt.Sprintf("queued=%d resync=%v", len(e.queue), e.resyncPending)
+	})
+
+	// Add a late sink and issue Replay B from seq 1 with the exact same
+	// (epoch, fence=6) while the first sink is still blocked.
+	late := newGatedSink("")
+	h.AddSink(late)
+	if err := h.ReplayFrom(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "Replay B records 1..5 and replay_done queued after Replay A", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(e.queue) == 11 && !e.resyncPending, fmt.Sprintf("queued=%d resync=%v", len(e.queue), e.resyncPending)
+	})
+
+	// Unblock delivery: Replay A's records 2..5 drain first, its replay_done
+	// must NOT clear Replay B's barrier, and Replay B delivers the full 1..5
+	// range (including record 1) to the late sink before clearing e.replay.
+	s.release()
+	wantLate := "r2\nr3\nr4\nr5\nr1\nr2\nr3\nr4\nr5\n"
+	late.waitOutput(t, "late sink received Replay B full range including record 1", id, wantLate)
+	wstestutil.Wait(t, "Replay B barrier cleared at its own replay_done", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return e.replay == nil, fmt.Sprintf("replay=%+v", e.replay)
+	})
+
+	if _, err := p.write.Write([]byte("live-after-b\n")); err != nil {
+		t.Fatal(err)
+	}
+	late.waitOutput(t, "late sink continues receiving live output after Replay B", id, wantLate+"live-after-b\n")
 	requireSharedConnection(t, h, g, client)
 }
 

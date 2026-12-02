@@ -35,10 +35,11 @@ type Client struct {
 	err        error
 	write      chan struct{}
 	slots      chan struct{}
-	events     chan Event
-	eventMu    sync.Mutex
-	onEvent    func(Event)
-	done       chan struct{}
+	events      chan Event
+	eventMu     sync.Mutex
+	onEvent     func(Event)
+	streamOrder uint64
+	done        chan struct{}
 	readerDone chan struct{}
 	once       sync.Once
 }
@@ -174,6 +175,8 @@ func (c *Client) read(r *bufio.Reader) {
 				c.fail(refusal("malformed", "invalid reply"))
 				return
 			}
+			c.streamOrder++
+			rep.streamOrder = c.streamOrder
 			c.mu.Lock()
 			ch := c.pending[rep.RequestID]
 			delete(c.pending, rep.RequestID)
@@ -188,6 +191,7 @@ func (c *Client) read(r *bufio.Reader) {
 			c.fail(refusal("malformed", "invalid event"))
 			return
 		}
+		event.StreamOrder = c.streamOrder
 		c.eventMu.Lock()
 		if fn := c.onEvent; fn != nil {
 			fn(event)
@@ -205,26 +209,30 @@ func (c *Client) read(r *bufio.Reader) {
 	}
 }
 func (c *Client) call(ctx context.Context, req request, result any, mutation bool) error {
+	_, err := c.callWithOrder(ctx, req, result, mutation)
+	return err
+}
+func (c *Client) callWithOrder(ctx context.Context, req request, result any, mutation bool) (uint64, error) {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return 0, ctx.Err()
 	case <-c.done:
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	defer func() { <-c.slots }()
 	select {
 	case c.write <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return 0, ctx.Err()
 	case <-c.done:
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
 		<-c.write
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	c.next++
 	req.RequestID = c.next
@@ -235,7 +243,7 @@ func (c *Client) call(ctx context.Context, req request, result any, mutation boo
 	b, err := encodeFrame(req)
 	if err != nil {
 		<-c.write
-		return bad("request exceeds frame limit")
+		return 0, bad("request exceeds frame limit")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -246,27 +254,27 @@ func (c *Client) call(ctx context.Context, req request, result any, mutation boo
 	<-c.write
 	if err != nil {
 		c.fail(err)
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	select {
 	case rep := <-ch:
 		if !rep.OK {
 			if rep.Error == nil {
-				return refusal("malformed", "missing reply error")
+				return 0, refusal("malformed", "missing reply error")
 			}
-			return rep.Error
+			return 0, rep.Error
 		}
 		if result != nil {
 			if err := json.Unmarshal(rep.Result, result); err != nil {
-				return c.callFailure(mutation, req.ChildID)
+				return 0, c.callFailure(mutation, req.ChildID)
 			}
 		}
-		return nil
+		return rep.streamOrder, nil
 	case <-ctx.Done():
 		if mutation {
-			return uncertain("outcome_unknown", ctx.Err().Error(), req.ChildID)
+			return 0, uncertain("outcome_unknown", ctx.Err().Error(), req.ChildID)
 		}
-		return ctx.Err()
+		return 0, ctx.Err()
 	case <-c.done:
 		// A shutdown reply can be read immediately before server EOF. Prefer its
 		// already-buffered reply over the connection's close notification.
@@ -274,16 +282,18 @@ func (c *Client) call(ctx context.Context, req request, result any, mutation boo
 		case rep := <-ch:
 			if rep.OK {
 				if result != nil {
-					return json.Unmarshal(rep.Result, result)
+					if err := json.Unmarshal(rep.Result, result); err != nil {
+						return 0, err
+					}
 				}
-				return nil
+				return rep.streamOrder, nil
 			}
 			if rep.Error != nil {
-				return rep.Error
+				return 0, rep.Error
 			}
 		default:
 		}
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 }
 func (c *Client) callFailure(mutation bool, id string) error {
@@ -342,12 +352,14 @@ func (c *Client) Spawn(ctx context.Context, spec SpawnSpec) (Status, error) {
 }
 func (c *Client) Attach(ctx context.Context, id string, from uint64) (Fence, error) {
 	var v Fence
-	err := c.call(ctx, request{Op: "attach", ChildID: id, FromSeq: from}, &v, true)
+	order, err := c.callWithOrder(ctx, request{Op: "attach", ChildID: id, FromSeq: from}, &v, true)
+	v.ReplyOrder = order
 	return v, err
 }
 func (c *Client) Replay(ctx context.Context, id string, epoch, from uint64) (Fence, error) {
 	var v Fence
-	err := c.call(ctx, request{Op: "replay", ChildID: id, AttachmentEpoch: epoch, FromSeq: from}, &v, false)
+	order, err := c.callWithOrder(ctx, request{Op: "replay", ChildID: id, AttachmentEpoch: epoch, FromSeq: from}, &v, false)
+	v.ReplyOrder = order
 	return v, err
 }
 func (c *Client) Stdin(ctx context.Context, id string, epoch uint64, data []byte, eof bool) (int, error) {

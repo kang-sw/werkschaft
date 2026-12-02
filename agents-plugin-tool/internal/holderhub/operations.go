@@ -195,6 +195,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 		} else {
 			e.replay.epoch = 0
 			e.replay.fence = 0
+			e.replay.order = 0
 			if from < e.replay.from {
 				e.replay.from = from
 			}
@@ -221,7 +222,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 			if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
 				e.replay = &replayBarrier{from: replayFrom, reset: true}
 			} else {
-				e.replay = &replayBarrier{epoch: f.AttachmentEpoch, from: replayFrom, fence: f.NextSeq, reset: true}
+				e.replay = &replayBarrier{epoch: f.AttachmentEpoch, from: replayFrom, fence: f.NextSeq, order: f.ReplyOrder, reset: true}
 			}
 		}
 		h.mu.Unlock()
@@ -237,7 +238,7 @@ func (h *Hub) replayCore(id string, from uint64) error {
 		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
 			e.replay = &replayBarrier{from: from, reset: true}
 		} else {
-			e.replay = &replayBarrier{epoch: f.AttachmentEpoch, from: from, fence: f.NextSeq, reset: true}
+			e.replay = &replayBarrier{epoch: f.AttachmentEpoch, from: from, fence: f.NextSeq, order: f.ReplyOrder, reset: true}
 		}
 	}
 	h.mu.Unlock()

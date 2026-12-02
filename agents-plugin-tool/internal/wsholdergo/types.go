@@ -266,6 +266,12 @@ type Fence struct {
 	FirstSeq        uint64 `json:"first_seq"`
 	NextSeq         uint64 `json:"next_seq"`
 	AttachmentEpoch uint64 `json:"attachment_epoch"`
+	// ReplyOrder is a client-local monotonic counter incremented each time
+	// Client reads an RPC reply frame from the wire (never serialized). Since
+	// the server activates a subscription only after writing the Attach/Replay
+	// reply, events from this call arrive with Event.StreamOrder >= ReplyOrder,
+	// whereas earlier events arrive with Event.StreamOrder < ReplyOrder.
+	ReplyOrder uint64 `json:"-"`
 }
 type Event struct {
 	At              int64       `json:"at,omitempty"`
@@ -288,8 +294,11 @@ type Event struct {
 	Partial         bool        `json:"partial,omitempty"`
 	FromSeq         uint64      `json:"from_seq,omitempty"`
 	ToSeq           uint64      `json:"to_seq,omitempty"`
-	Totals          *Totals     `json:"totals,omitempty"`
-	Exit            *ExitStatus `json:"exit,omitempty"`
+	Totals *Totals     `json:"totals,omitempty"`
+	Exit   *ExitStatus `json:"exit,omitempty"`
+	// StreamOrder is the client-local ReplyOrder at the moment Client decoded
+	// this event from the wire (never serialized).
+	StreamOrder uint64 `json:"-"`
 }
 type ListOptions struct {
 	After string `json:"after,omitempty"`

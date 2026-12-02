@@ -55,6 +55,7 @@ type replayBarrier struct {
 	epoch uint64
 	from  uint64
 	fence uint64
+	order uint64
 	reset bool
 	done  chan struct{}
 }

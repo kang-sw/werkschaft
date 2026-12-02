@@ -221,9 +221,11 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
 			e.replay.epoch = 0
 			e.replay.fence = 0
+			e.replay.order = 0
 		} else {
 			e.replay.epoch = f.AttachmentEpoch
 			e.replay.fence = f.NextSeq
+			e.replay.order = f.ReplyOrder
 		}
 	}
 	// overflowClient/overflowEpoch stay: frames of the overflowed epoch may
@@ -408,10 +410,10 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	if ev.Seq != 0 && ev.Seq <= e.seq {
-		if r := e.replay; r != nil && r.epoch != 0 && r.epoch == ev.AttachmentEpoch {
-			// Core replay rewind: allow rewinding e.seq on the active replay
-			// epoch (including coalesced replays) until the matching
-			// replay_done fence arrives.
+		if r := e.replay; r != nil && r.epoch != 0 && r.epoch == ev.AttachmentEpoch && ev.StreamOrder >= r.order {
+			// Core replay rewind: allow rewinding e.seq on events decoded
+			// after the active replay's RPC reply (including coalesced
+			// replays) until the matching replay_done fence arrives.
 			r.reset = false
 			e.seq = ev.Seq - 1
 		} else {
@@ -468,9 +470,11 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 				close(e.replay.done)
 				e.replay = nil
 			}
-		} else if e.replay.epoch != 0 && e.replay.epoch == ev.AttachmentEpoch && ev.ToSeq >= e.replay.fence {
-			// Clear at the matching replay_done fence even when the replay was
-			// empty/forward (no rewind record <= e.seq) or coalesced on the server.
+		} else if e.replay.epoch != 0 && e.replay.epoch == ev.AttachmentEpoch && ev.StreamOrder >= e.replay.order && ev.ToSeq >= e.replay.fence {
+			// Clear at the matching replay_done fence decoded after this
+			// replay's RPC reply, even for empty/forward or coalesced replays,
+			// while ignoring earlier queued replay_done frames with the same
+			// (epoch, fence).
 			e.replay = nil
 		}
 	}
