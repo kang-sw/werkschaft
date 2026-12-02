@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Werkschaft 컴패니언 창 모드 비교 워크벤치</title>
+  <title>Werkschaft 컴패니언 창 4모드 비교 워크벤치</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -16,7 +16,7 @@
       </div>
 
       <div class="shell-frame">
-        <aside class="rail" id="rail" data-mode="2" data-edge="fade" data-range="slot" data-idle-dim="1" style="--companion-slot: 320px; --menu-alpha: 0.22; --menu-blur: 0px; --scrim-alpha: 0;">
+        <aside class="rail" id="rail" data-mode="2" style="--companion-slot: 320px; --fade-h: 72px; --menu-alpha: 0.72; --menu-blur: 8px; --scrim-alpha: 0.18; --card-radius: 10px; --gutter: 8px;">
           <!-- Rail Header (.rhd) -->
           <header class="rhd">
             <span class="rhd-title">워크스페이스</span>
@@ -33,17 +33,15 @@
             </button>
           </header>
 
-          <!-- Session Panel: z:0 scenic window, z:10 #rlist, z:30 foreground character -->
+          <!-- Session Panel: z-order switches between Mode 2 (scene z:20 over rail z:10) and Modes 3/4 (rail z:20 over scene z:0) -->
           <div class="rail-session-panel" id="rail-panel">
-            <!-- Back Layer (z: 0): Fixed Scenic Window for Modes 2 & 3 -->
+            <!-- Fixed Scenic Window Layer (z:20 in Mode 2, z:0 in Modes 3 & 4) -->
             <div class="fixed-window-frame" id="fixed-window-frame" aria-hidden="true">
               <canvas class="scenic-canvas" id="fixed-canvas"></canvas>
               <div class="window-scrim" id="window-scrim"></div>
-              <div class="window-vignette"></div>
-              <div class="window-top-lip"></div>
             </div>
 
-            <!-- Middle Layer (z: 10): Scrollable Workspace List (#rlist) -->
+            <!-- Scrollable Workspace List (#rlist: z:10 in Mode 1/2, z:20 in Mode 3/4) -->
             <div class="rlist" id="rlist" tabindex="0">
               <!-- Workspace 1: devenv -->
               <section class="rws" data-ws="devenv">
@@ -100,11 +98,10 @@
                               <button type="button" class="drstop d-stop-safe" data-act="세션 정지" title="안전 정지"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
                             </div>
                           </div>
-                          <a href="#s-1" class="drmsg"><span class="s2"><span class="who">호스트</span>반투명 배경 우선 vs 메뉴 우선 비교…</span></a>
+                          <a href="#s-1" class="drmsg"><span class="s2"><span class="who">호스트</span>4가지 창 모드 인터랙티브 비교…</span></a>
                         </div>
                       </div>
 
-                      <!-- Parent session with child -->
                       <div class="rs hosted-row" data-session="devenv / develop · codex">
                         <span class="drgrip"><svg class="i" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg></span>
                         <div class="drbody">
@@ -174,7 +171,7 @@
                               <button type="button" data-act="ID 복사: cl-9921" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
                             </div>
                           </div>
-                          <a href="#s-3" class="drmsg"><span class="s2">사용자 응답 대기 중 · 가독성 프리셋</span></a>
+                          <a href="#s-3" class="drmsg"><span class="s2">사용자 응답 대기 중 · 라운드 카드 적용</span></a>
                         </div>
                       </div>
                     </div>
@@ -519,7 +516,7 @@
               </div>
             </div>
 
-            <!-- Top-edge drag splitter (.ws-companion-resize) -->
+            <!-- Top-edge drag splitter (.ws-companion-resize, hidden in Mode 4) -->
             <div class="ws-companion-resize" id="resize-handle" role="separator" aria-orientation="horizontal" aria-label="컴패니언 창 높이 조절 (184~480px)" tabindex="0">
               <span class="resize-pill-readout" id="resize-pill">320px</span>
             </div>
@@ -552,53 +549,76 @@
     <!-- Right Control Panel: Compact Dark Workbench Controls -->
     <aside class="wb-panel" aria-label="창 모드 제어 패널">
       <div class="panel-header">
-        <h1>컴패니언 창 모드 비교</h1>
-        <p class="panel-sub">사이드바 목록 스크롤, 상단 경계 드래그, 호버/클릭을 직접 시험해 3가지 모드를 비교하세요.</p>
+        <h1>컴패니언 창 4모드 비교</h1>
+        <p class="panel-sub">사이드바 목록 스크롤, 상단 경계 드래그, 카드 가독성을 비교해 원하는 창 구조를 선택하세요.</p>
       </div>
 
-      <!-- Mode Selector -->
+      <!-- 4-Mode Selector -->
       <div class="ctrl-card">
         <div class="ctrl-label-row">
           <span class="ctrl-label">창 배치 모드</span>
-          <span class="ctrl-kbd-hint">단축키 1 · 2 · 3</span>
+          <span class="ctrl-kbd-hint">단축키 1 · 2 · 3 · 4</span>
         </div>
         <div class="mode-list" role="radiogroup" aria-label="창 배치 모드">
           <button type="button" class="mode-btn" data-mode-pick="1" aria-checked="false">
             <span class="mode-num">1</span>
             <span class="mode-copy">
-              <strong>모드 1 · 하단 고정</strong>
-              <small>목록 최하단에 붙어 스크롤 시 화면 밖으로 밀리고 캐릭터만 목록 위에 떠 있음</small>
+              <strong>모드 1 · 하단 고정 (현행)</strong>
+              <small>목록 최하단에 붙어 위로 스크롤하면 풍경 창이 아래로 사라지고 캐릭터만 남음</small>
             </span>
           </button>
           <button type="button" class="mode-btn is-active" data-mode-pick="2" aria-checked="true">
             <span class="mode-num">2</span>
             <span class="mode-copy">
-              <strong>모드 2 · 반투명 (배경 우선)</strong>
-              <small>저불투명(22%)·무블러(0px)·비호버 옅어짐으로 풍경 몰입감을 최우선으로 보존</small>
+              <strong>모드 2 · 배경 우선 (캐릭터 &gt; 배경 &gt; 레일)</strong>
+              <small>하단 풍경(z:20)이 레일(z:10) 위로 올라와 상단 페이드 경계 아래로 목록이 부드럽게 사라짐</small>
             </span>
           </button>
           <button type="button" class="mode-btn" data-mode-pick="3" aria-checked="false">
             <span class="mode-num">3</span>
             <span class="mode-copy">
-              <strong>모드 3 · 반투명 (메뉴 우선)</strong>
-              <small>고불투명(76%)·블러(8px)·어둠 보정(28%)으로 워크스페이스 가독성을 최우선 확보</small>
+              <strong>모드 3 · 메뉴 우선 (하단 창)</strong>
+              <small>반투명 라운드 카드 레일(z:20)이 상단 페이드 하단 풍경(z:0) 위로 떠서 항상 선명히 읽힘</small>
+            </span>
+          </button>
+          <button type="button" class="mode-btn" data-mode-pick="4" aria-checked="false">
+            <span class="mode-num">4</span>
+            <span class="mode-copy">
+              <strong>모드 4 · 메뉴 우선 (전체 배경)</strong>
+              <small>레일 전체 높이에 풍경(z:0)을 깔고 대칭 여백의 반투명 라운드 카드 레일(z:20)을 올림</small>
             </span>
           </button>
         </div>
 
-        <!-- Mode 2 / Mode 3 Independent Tuning Panel -->
-        <div class="sub-panel" id="panel-translucent">
+        <!-- Mode 2 Contextual Control: Top Fade Height -->
+        <div class="sub-panel" id="panel-mode2">
           <div class="sub-panel-head">
-            <span class="sub-panel-title" id="preset-title">모드 2 · 배경 우선 세부 조정</span>
-            <button type="button" class="mini-reset" id="reset-preset-btn" title="현재 모드의 기본 프리셋으로 초기화">↺ 프리셋 초기화</button>
+            <span class="sub-panel-title">모드 2 · 전경 풍경 페이드 조정</span>
+            <button type="button" class="mini-reset" id="reset-m2-btn" title="기본값 72px로 복원">↺ 초기화</button>
+          </div>
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">상단 페이드 높이 (<code>--fade-h</code>)</span>
+              <span class="val-pill" id="m2-fade-val">72px</span>
+            </div>
+            <input type="range" id="m2-fade-slider" min="24" max="140" step="1" value="72">
+          </div>
+          <p class="sub-hint">풍경 창이 레일 위를 덮되 <code>pointer-events: none</code>이므로 창 위에서도 휠 스크롤이 되며, 하단 스페이서 덕분에 맨 아래로 내리면 <code>미등록 워크스페이스</code>까지 온전히 클릭할 수 있습니다.</p>
+        </div>
+
+        <!-- Mode 3 & Mode 4 Shared Frosted Card Tuning Panel -->
+        <div class="sub-panel" id="panel-frosted" hidden>
+          <div class="sub-panel-head">
+            <span class="sub-panel-title" id="frosted-title">모드 3/4 · 반투명 라운드 카드 조정</span>
+            <button type="button" class="mini-reset" id="reset-frosted-btn" title="기본 프리셋으로 초기화">↺ 프리셋 초기화</button>
           </div>
 
           <div class="slider-row">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">메뉴 카드 불투명도</span>
-              <span class="val-pill" id="alpha-val">22%</span>
+              <span class="ctrl-label">카드 불투명도</span>
+              <span class="val-pill" id="alpha-val">72%</span>
             </div>
-            <input type="range" id="alpha-slider" min="0" max="95" step="1" value="22">
+            <input type="range" id="alpha-slider" min="30" max="95" step="1" value="72">
           </div>
 
           <div class="slider-row">
@@ -606,9 +626,9 @@
               <span class="ctrl-label">백드롭 블러 (Backdrop Blur)</span>
             </div>
             <div class="seg-group seg-4" role="group" aria-label="백드롭 블러">
-              <button type="button" class="seg-btn is-active" data-blur-pick="0">0px</button>
+              <button type="button" class="seg-btn" data-blur-pick="0">0px</button>
               <button type="button" class="seg-btn" data-blur-pick="4">4px</button>
-              <button type="button" class="seg-btn" data-blur-pick="8">8px</button>
+              <button type="button" class="seg-btn is-active" data-blur-pick="8">8px</button>
               <button type="button" class="seg-btn" data-blur-pick="12">12px</button>
             </div>
           </div>
@@ -616,46 +636,40 @@
           <div class="slider-row">
             <div class="ctrl-label-row">
               <span class="ctrl-label">배경 스크림 (어둠 보정)</span>
-              <span class="val-pill" id="scrim-val">0%</span>
+              <span class="val-pill" id="scrim-val">18%</span>
             </div>
-            <input type="range" id="scrim-slider" min="0" max="50" step="1" value="0">
+            <input type="range" id="scrim-slider" min="0" max="50" step="1" value="18">
+          </div>
+
+          <div class="slider-row" id="m3-fade-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">하단 창 상단 페이드 높이</span>
+              <span class="val-pill" id="m3-fade-val">64px</span>
+            </div>
+            <input type="range" id="m3-fade-slider" min="24" max="140" step="1" value="64">
           </div>
 
           <div class="slider-row">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">상단 경계 스타일</span>
+              <span class="ctrl-label">카드 라운딩 (<code>--card-radius</code>)</span>
+              <span class="val-pill" id="radius-val">10px</span>
             </div>
-            <div class="seg-group" role="group" aria-label="상단 경계 스타일">
-              <button type="button" class="seg-btn is-active" data-edge-pick="fade">부드러운 페이드</button>
-              <button type="button" class="seg-btn" data-edge-pick="step">단차 프레임</button>
-            </div>
+            <input type="range" id="radius-slider" min="0" max="16" step="1" value="10">
           </div>
 
           <div class="slider-row">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">배경 창 범위</span>
+              <span class="ctrl-label">좌우 대칭 여백 (<code>--gutter</code>)</span>
+              <span class="val-pill" id="gutter-val">8px</span>
             </div>
-            <div class="seg-group" role="group" aria-label="배경 창 범위">
-              <button type="button" class="seg-btn is-active" data-range-pick="slot">하단 창 영역 (--companion-slot)</button>
-              <button type="button" class="seg-btn" data-range-pick="full">레일 전체 배경</button>
-            </div>
-          </div>
-
-          <div class="slider-row">
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">비호버 시 메뉴 옅어짐</span>
-            </div>
-            <div class="seg-group" role="group" aria-label="비호버 시 메뉴 옅어짐">
-              <button type="button" class="seg-btn is-active" data-idledim-pick="1">켜기 (호버 시 선명)</button>
-              <button type="button" class="seg-btn" data-idledim-pick="0">끄기 (항상 일정)</button>
-            </div>
+            <input type="range" id="gutter-slider" min="4" max="12" step="1" value="8">
           </div>
         </div>
       </div>
 
       <!-- Shared Window & Camera Controls -->
       <div class="ctrl-card">
-        <div class="slider-row">
+        <div class="slider-row" id="slot-height-row">
           <div class="ctrl-label-row">
             <span class="ctrl-label">창 높이 (<code>--companion-slot</code>)</span>
             <div class="inline-actions">
@@ -666,22 +680,16 @@
           <input type="range" id="height-slider" min="184" max="480" step="1" value="320">
         </div>
 
-        <div class="slider-row">
-          <div class="ctrl-label-row">
-            <span class="ctrl-label">고도 매핑 방식</span>
-          </div>
-          <div class="seg-group" role="group" aria-label="고도 매핑 방식">
-            <button type="button" class="seg-btn is-active" data-elev-map="full">전체 스크롤 연동 (distance / maxScroll)</button>
-            <button type="button" class="seg-btn" data-elev-map="aperture">1× 창 높이 포화</button>
-          </div>
-          <p class="sub-hint" id="elev-hint">전체 스크롤 연동: 맨 아래(0)에서 맨 위(1)까지 고정 창 풍경이 끊김 없이 계속 상승합니다.</p>
+        <div class="ctrl-label-row">
+          <span class="ctrl-label">스크롤 고도 매핑</span>
+          <span class="val-pill">전체 스크롤 연동 (distance / maxScroll) 확정</span>
         </div>
 
         <div class="quick-scroll-row">
-          <button type="button" class="qbtn" data-scroll-preset="bottom">맨 아래 (고도 0)</button>
-          <button type="button" class="qbtn" data-scroll-preset="mid">중간 (50%)</button>
           <button type="button" class="qbtn" data-scroll-preset="top">맨 위 (고도 1)</button>
-          <button type="button" class="qbtn accent" id="auto-sweep-btn">왕복 데모 ▶</button>
+          <button type="button" class="qbtn" data-scroll-preset="mid">중간 (50%)</button>
+          <button type="button" class="qbtn" data-scroll-preset="bottom">맨 아래 (고도 0)</button>
+          <button type="button" class="qbtn accent" id="auto-sweep-btn">스크롤 왕복 ▶</button>
         </div>
 
         <div class="telemetry">
@@ -697,12 +705,12 @@
       <!-- Layer Stack & Click-through Feedback -->
       <div class="ctrl-card compact">
         <div class="ctrl-label-row">
-          <span class="ctrl-label">Z-레이어 구조 &amp; 클릭 통과 테스트</span>
+          <span class="ctrl-label">Z-레이어 구조 &amp; 클릭 테스트</span>
         </div>
         <div class="layer-stack" id="layer-stack"></div>
         <div class="click-log" id="click-log">
           <span class="click-dot"></span>
-          <span id="click-log-text">캐릭터 뒤의 세션 행이나 하단 푸터 버튼을 클릭해 보세요.</span>
+          <span id="click-log-text">세션 행이나 하단 푸터 버튼을 클릭해 상호작용을 확인하세요.</span>
         </div>
       </div>
     </aside>

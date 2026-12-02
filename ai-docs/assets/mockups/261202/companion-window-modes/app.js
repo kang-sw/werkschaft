@@ -4,25 +4,38 @@
   const rail = document.getElementById("rail");
   const railPanel = document.getElementById("rail-panel");
   const rlist = document.getElementById("rlist");
+  const fixedWindow = document.getElementById("fixed-window-frame");
   const fixedCanvas = document.getElementById("fixed-canvas");
   const mode1Canvas = document.getElementById("mode1-canvas");
   const resizeHandle = document.getElementById("resize-handle");
   const resizePill = document.getElementById("resize-pill");
 
   const stageReadout = document.getElementById("stage-readout");
-  const panelTranslucent = document.getElementById("panel-translucent");
-  const presetTitle = document.getElementById("preset-title");
-  const resetPresetBtn = document.getElementById("reset-preset-btn");
+  const panelMode2 = document.getElementById("panel-mode2");
+  const panelFrosted = document.getElementById("panel-frosted");
+  const frostedTitle = document.getElementById("frosted-title");
+  const m3FadeRow = document.getElementById("m3-fade-row");
+  const slotHeightRow = document.getElementById("slot-height-row");
+
+  const m2FadeSlider = document.getElementById("m2-fade-slider");
+  const m2FadeVal = document.getElementById("m2-fade-val");
+  const resetM2Btn = document.getElementById("reset-m2-btn");
 
   const alphaSlider = document.getElementById("alpha-slider");
   const alphaVal = document.getElementById("alpha-val");
   const scrimSlider = document.getElementById("scrim-slider");
   const scrimVal = document.getElementById("scrim-val");
+  const m3FadeSlider = document.getElementById("m3-fade-slider");
+  const m3FadeVal = document.getElementById("m3-fade-val");
+  const radiusSlider = document.getElementById("radius-slider");
+  const radiusVal = document.getElementById("radius-val");
+  const gutterSlider = document.getElementById("gutter-slider");
+  const gutterVal = document.getElementById("gutter-val");
+  const resetFrostedBtn = document.getElementById("reset-frosted-btn");
 
   const heightSlider = document.getElementById("height-slider");
   const heightVal = document.getElementById("height-val");
   const resetHeightBtn = document.getElementById("reset-height-btn");
-  const elevHint = document.getElementById("elev-hint");
   const autoSweepBtn = document.getElementById("auto-sweep-btn");
 
   const teleFill = document.getElementById("tele-fill");
@@ -32,19 +45,20 @@
   const layerStack = document.getElementById("layer-stack");
   const clickLogText = document.getElementById("click-log-text");
 
-  const DEFAULT_PRESETS = {
-    2: { alpha: 22, blur: 0, scrim: 0, edge: "fade", range: "slot", idleDim: true },
-    3: { alpha: 76, blur: 8, scrim: 28, edge: "fade", range: "slot", idleDim: false }
+  const DEFAULT_FROSTED = {
+    alpha: 72,       // 30..95
+    blur: 8,         // 0 | 4 | 8 | 12
+    scrim: 18,       // 0..50
+    fadeH: 64,       // 24..140 (Mode 3)
+    cardRadius: 10,  // 0..16
+    gutter: 8        // 4..12
   };
 
   const state = {
-    mode: 2,
-    presets: {
-      2: { ...DEFAULT_PRESETS[2] },
-      3: { ...DEFAULT_PRESETS[3] }
-    },
+    mode: 2,                 // 1 | 2 | 3 | 4
+    m2FadeH: 72,             // 24..140
+    frosted: { ...DEFAULT_FROSTED },
     slotHeight: 320,         // 184..480
-    elevMap: "full",         // "full" | "aperture"
     elevation: 0,
     distance: 0,
     maxScroll: 0,
@@ -53,7 +67,7 @@
   };
 
   // Deterministic twilight stars & firefly motes
-  const STARS = Array.from({ length: 52 }, (_, i) => {
+  const STARS = Array.from({ length: 56 }, (_, i) => {
     const s1 = Math.sin(i * 127.1 + 31.7) * 43758.5453;
     const s2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
     const s3 = Math.sin(i * 419.2 + 91.1) * 43758.5453;
@@ -92,21 +106,13 @@
     return `rgb(${r}, ${g}, ${b})`;
   }
 
-  function activePreset() {
-    return state.presets[state.mode === 3 ? 3 : 2];
-  }
-
-  // ===== Scroll Physics (1:1 synchronous, zero damping) =====
+  // ===== Locked Full-Scroll Elevation Physics (distance / maxScroll, zero damping) =====
   function computeScrollMetrics() {
     const maxScroll = Math.max(0, rlist.scrollHeight - rlist.clientHeight);
     const scrollTop = clamp(rlist.scrollTop, 0, maxScroll);
     const distance = Math.max(0, maxScroll - scrollTop);
-    let elev = 0;
-    if (state.elevMap === "full") {
-      elev = maxScroll > 0 ? clamp(distance / maxScroll, 0, 1) : 0;
-    } else {
-      elev = state.slotHeight > 0 ? clamp(distance / state.slotHeight, 0, 1) : 0;
-    }
+    const elev = maxScroll > 0 ? clamp(distance / maxScroll, 0, 1) : 0;
+
     state.maxScroll = maxScroll;
     state.distance = distance;
     state.elevation = elev;
@@ -116,12 +122,14 @@
     teleElev.textContent = elev.toFixed(2);
     teleFill.style.width = `${(elev * 100).toFixed(1)}%`;
 
-    const modeNames = {
+    const modeTags = {
       1: "모드 1(하단고정)",
       2: "모드 2(배경우선)",
-      3: "모드 3(메뉴우선)"
+      3: "모드 3(메뉴·하단창)",
+      4: "모드 4(메뉴·전체배경)"
     };
-    stageReadout.textContent = `${modeNames[state.mode]} · 창 ${state.slotHeight}px · 고도 ${elev.toFixed(2)}`;
+    const sizeInfo = state.mode === 4 ? "전체높이" : `창 ${state.slotHeight}px`;
+    stageReadout.textContent = `${modeTags[state.mode]} · ${sizeInfo} · 고도 ${elev.toFixed(2)}`;
   }
 
   // ===== Scenic Dusk Meadow Canvas Renderer =====
@@ -147,7 +155,7 @@
     const horizonY = lerp(ch * 0.62, ch * 0.34, elev);
 
     // 1. Twilight Dusk Sky Gradient
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, Math.min(ch, horizonY + 34));
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, Math.min(ch, horizonY + 38));
     skyGrad.addColorStop(0.0, mixRgb([12, 18, 38], [9, 14, 32], elev));
     skyGrad.addColorStop(0.38, mixRgb([28, 40, 72], [22, 34, 66], elev));
     skyGrad.addColorStop(0.74, mixRgb([76, 68, 108], [62, 62, 102], elev));
@@ -251,7 +259,7 @@
 
     drawHillLayer(
       horizonY + lerp(2, 6, elev),
-      lerp(8, 12, elev),
+      lerp(8, 13, elev),
       3.1,
       0.8,
       "#3d4d4d",
@@ -261,7 +269,7 @@
 
     drawHillLayer(
       horizonY + lerp(16, 46, elev),
-      lerp(11, 16, elev),
+      lerp(11, 17, elev),
       3.8,
       2.3,
       "#335638",
@@ -271,7 +279,7 @@
 
     drawHillLayer(
       horizonY + lerp(36, 94, elev),
-      lerp(13, 19, elev),
+      lerp(13, 20, elev),
       4.4,
       4.1,
       "#3f6d31",
@@ -336,15 +344,21 @@
         { z: "z: 30", name: "컴패니언 캐릭터 + 노트북", note: "pointer-events: none (하단 고정)" },
         { z: "z: 10", name: "워크스페이스 목록 (#rlist)", note: "불투명 · 최하단에 풍경 창 포함 (스크롤 아웃)" }
       ];
+    } else if (state.mode === 2) {
+      rows = [
+        { z: "z: 30", name: "컴패니언 캐릭터 + 노트북", note: "pointer-events: none (푸터 안착)" },
+        { z: "z: 20", name: `전경 풍경 창 (${state.slotHeight}px)`, note: `상단 페이드 ${state.m2FadeH}px · pointer-events: none` },
+        { z: "z: 10", name: "워크스페이스 레일 (#rlist)", note: "풍경 뒤로 부드럽게 사라짐 · 하단 여백으로 끝까지 도달" }
+      ];
     } else {
-      const p = activePreset();
-      const rangeTxt = p.range === "slot" ? `하단 창 (${state.slotHeight}px)` : "레일 전체 배경";
-      const edgeTxt = p.edge === "fade" ? "부드러운 페이드" : "단차 프레임";
-      const dimTxt = p.idleDim ? " · 비호버 옅어짐" : "";
+      const f = state.frosted;
+      const sceneNote = state.mode === 3
+        ? `하단 창 (${state.slotHeight}px) · 페이드 ${f.fadeH}px · 스크림 ${f.scrim}%`
+        : `레일 전체 배경 · 스크림 ${f.scrim}%`;
       rows = [
         { z: "z: 30", name: "컴패니언 캐릭터 + 노트북", note: "pointer-events: none (메뉴 클릭 통과)" },
-        { z: "z: 10", name: "반투명 워크스페이스 메뉴 (#rlist)", note: `카드 ${p.alpha}% · 블러 ${p.blur}px${dimTxt}` },
-        { z: "z: 0", name: `고정 배경 풍경 (${rangeTxt})`, note: `스크림 ${p.scrim}% · ${edgeTxt}` }
+        { z: "z: 20", name: "반투명 라운드 카드 레일 (#rlist)", note: `불투명 ${f.alpha}% · 블러 ${f.blur}px · 라운딩 ${f.cardRadius}px · 여백 ${f.gutter}px` },
+        { z: "z: 0", name: "배경 풍경 창 (Scenic Canvas)", note: sceneNote }
       ];
     }
 
@@ -362,54 +376,49 @@
     rail.dataset.mode = String(state.mode);
     rail.style.setProperty("--companion-slot", `${state.slotHeight}px`);
 
-    const isTranslucent = state.mode === 2 || state.mode === 3;
-    panelTranslucent.hidden = !isTranslucent;
+    const f = state.frosted;
+    const activeFadeH = state.mode === 2 ? state.m2FadeH : f.fadeH;
+    rail.style.setProperty("--fade-h", `${activeFadeH}px`);
+    rail.style.setProperty("--menu-alpha", (f.alpha / 100).toFixed(2));
+    rail.style.setProperty("--menu-blur", `${f.blur}px`);
+    rail.style.setProperty("--scrim-alpha", (f.scrim / 100).toFixed(2));
+    rail.style.setProperty("--card-radius", `${f.cardRadius}px`);
+    rail.style.setProperty("--gutter", `${f.gutter}px`);
 
-    if (isTranslucent) {
-      const p = activePreset();
-      rail.dataset.edge = p.edge;
-      rail.dataset.range = p.range;
-      rail.dataset.idleDim = p.idleDim ? "1" : "0";
-      rail.style.setProperty("--menu-alpha", (p.alpha / 100).toFixed(2));
-      rail.style.setProperty("--menu-blur", `${p.blur}px`);
-      rail.style.setProperty("--scrim-alpha", (p.scrim / 100).toFixed(2));
+    panelMode2.hidden = state.mode !== 2;
+    panelFrosted.hidden = !(state.mode === 3 || state.mode === 4);
+    m3FadeRow.hidden = state.mode !== 3;
+    slotHeightRow.hidden = state.mode === 4;
 
-      presetTitle.textContent = state.mode === 2
-        ? "모드 2 · 배경 우선 세부 조정"
-        : "모드 3 · 메뉴 우선 세부 조정";
-
-      alphaSlider.value = String(p.alpha);
-      alphaVal.textContent = `${p.alpha}%`;
-      scrimSlider.value = String(p.scrim);
-      scrimVal.textContent = `${p.scrim}%`;
-
-      document.querySelectorAll("[data-blur-pick]").forEach((btn) => {
-        btn.classList.toggle("is-active", Number(btn.dataset.blurPick) === p.blur);
-      });
-      document.querySelectorAll("[data-edge-pick]").forEach((btn) => {
-        btn.classList.toggle("is-active", btn.dataset.edgePick === p.edge);
-      });
-      document.querySelectorAll("[data-range-pick]").forEach((btn) => {
-        btn.classList.toggle("is-active", btn.dataset.rangePick === p.range);
-      });
-      document.querySelectorAll("[data-idledim-pick]").forEach((btn) => {
-        btn.classList.toggle("is-active", (btn.dataset.idledimPick === "1") === p.idleDim);
-      });
+    if (state.mode === 3) {
+      frostedTitle.textContent = "모드 3 · 하단 창 라운드 카드 조정";
+    } else if (state.mode === 4) {
+      frostedTitle.textContent = "모드 4 · 전체 배경 라운드 카드 조정";
     }
+
+    m2FadeSlider.value = String(state.m2FadeH);
+    m2FadeVal.textContent = `${state.m2FadeH}px`;
+
+    alphaSlider.value = String(f.alpha);
+    alphaVal.textContent = `${f.alpha}%`;
+    scrimSlider.value = String(f.scrim);
+    scrimVal.textContent = `${f.scrim}%`;
+    m3FadeSlider.value = String(f.fadeH);
+    m3FadeVal.textContent = `${f.fadeH}px`;
+    radiusSlider.value = String(f.cardRadius);
+    radiusVal.textContent = `${f.cardRadius}px`;
+    gutterSlider.value = String(f.gutter);
+    gutterVal.textContent = `${f.gutter}px`;
+
+    document.querySelectorAll("[data-blur-pick]").forEach((btn) => {
+      btn.classList.toggle("is-active", Number(btn.dataset.blurPick) === f.blur);
+    });
 
     document.querySelectorAll("[data-mode-pick]").forEach((btn) => {
       const active = Number(btn.dataset.modePick) === state.mode;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-checked", active ? "true" : "false");
     });
-
-    document.querySelectorAll("[data-elev-map]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.elevMap === state.elevMap);
-    });
-
-    elevHint.textContent = state.elevMap === "full"
-      ? "전체 스크롤 연동: 맨 아래(0)에서 맨 위(1)까지 고정 창 풍경이 끊김 없이 계속 상승합니다."
-      : "1× 창 높이 포화: 창 높이만큼 올라가면 고도 1에 일찍 도달해, 이후 상단 스크롤 중에는 카메라가 멈춥니다.";
 
     heightVal.textContent = `${state.slotHeight}px`;
     resizePill.textContent = `${state.slotHeight}px`;
@@ -445,53 +454,52 @@
     btn.addEventListener("click", () => setMode(Number(btn.dataset.modePick)));
   });
 
+  // Mode 2 fade height
+  m2FadeSlider.addEventListener("input", () => {
+    state.m2FadeH = Number(m2FadeSlider.value);
+    syncUI();
+  });
+
+  resetM2Btn.addEventListener("click", () => {
+    state.m2FadeH = 72;
+    syncUI();
+  });
+
+  // Modes 3 & 4 frosted card sliders
   alphaSlider.addEventListener("input", () => {
-    if (state.mode === 1) return;
-    activePreset().alpha = Number(alphaSlider.value);
+    state.frosted.alpha = Number(alphaSlider.value);
     syncUI();
   });
 
   document.querySelectorAll("[data-blur-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (state.mode === 1) return;
-      activePreset().blur = Number(btn.dataset.blurPick);
+      state.frosted.blur = Number(btn.dataset.blurPick);
       syncUI();
     });
   });
 
   scrimSlider.addEventListener("input", () => {
-    if (state.mode === 1) return;
-    activePreset().scrim = Number(scrimSlider.value);
+    state.frosted.scrim = Number(scrimSlider.value);
     syncUI();
   });
 
-  document.querySelectorAll("[data-edge-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (state.mode === 1) return;
-      activePreset().edge = btn.dataset.edgePick;
-      syncUI();
-    });
+  m3FadeSlider.addEventListener("input", () => {
+    state.frosted.fadeH = Number(m3FadeSlider.value);
+    syncUI();
   });
 
-  document.querySelectorAll("[data-range-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (state.mode === 1) return;
-      activePreset().range = btn.dataset.rangePick;
-      syncUI();
-    });
+  radiusSlider.addEventListener("input", () => {
+    state.frosted.cardRadius = Number(radiusSlider.value);
+    syncUI();
   });
 
-  document.querySelectorAll("[data-idledim-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (state.mode === 1) return;
-      activePreset().idleDim = btn.dataset.idledimPick === "1";
-      syncUI();
-    });
+  gutterSlider.addEventListener("input", () => {
+    state.frosted.gutter = Number(gutterSlider.value);
+    syncUI();
   });
 
-  resetPresetBtn.addEventListener("click", () => {
-    if (state.mode === 1) return;
-    state.presets[state.mode] = { ...DEFAULT_PRESETS[state.mode] };
+  resetFrostedBtn.addEventListener("click", () => {
+    state.frosted = { ...DEFAULT_FROSTED };
     syncUI();
   });
 
@@ -505,18 +513,11 @@
     syncUI();
   });
 
-  document.querySelectorAll("[data-elev-map]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.elevMap = btn.dataset.elevMap;
-      syncUI();
-    });
-  });
-
   // Quick scroll presets & demo sweep
   function stopSweep() {
     state.sweepActive = false;
     autoSweepBtn.classList.remove("is-running");
-    autoSweepBtn.textContent = "왕복 데모 ▶";
+    autoSweepBtn.textContent = "스크롤 왕복 ▶";
   }
 
   document.querySelectorAll("[data-scroll-preset]").forEach((btn) => {
@@ -533,7 +534,7 @@
   autoSweepBtn.addEventListener("click", () => {
     state.sweepActive = !state.sweepActive;
     autoSweepBtn.classList.toggle("is-running", state.sweepActive);
-    autoSweepBtn.textContent = state.sweepActive ? "정지 ■" : "왕복 데모 ▶";
+    autoSweepBtn.textContent = state.sweepActive ? "정지 ■" : "스크롤 왕복 ▶";
     if (state.sweepActive && rlist.scrollTop <= 2) {
       state.sweepDir = 1;
     } else if (state.sweepActive && rlist.scrollTop >= state.maxScroll - 2) {
@@ -618,27 +619,30 @@
       e.preventDefault();
       rail.querySelectorAll(".rs.cur").forEach((r) => r.classList.remove("cur"));
       row.classList.add("cur");
-      const viaBehind = state.mode !== 1 ? " (캐릭터 뒤 메뉴 통과 클릭)" : "";
-      clickLogText.textContent = `세션 선택됨: ${row.dataset.session}${viaBehind}`;
+      const modeSuffix = state.mode === 2
+        ? " (풍경 상단 노출 영역)"
+        : (state.mode >= 3 ? " (캐릭터 뒤 메뉴 통과 클릭)" : "");
+      clickLogText.textContent = `세션 선택됨: ${row.dataset.session}${modeSuffix}`;
     }
   });
 
-  // Keyboard shortcuts 1 / 2 / 3
+  // Keyboard shortcuts 1 / 2 / 3 / 4
   window.addEventListener("keydown", (e) => {
     if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
     if (e.key === "1") setMode(1);
     else if (e.key === "2") setMode(2);
     else if (e.key === "3") setMode(3);
+    else if (e.key === "4") setMode(4);
   });
 
-  // ResizeObserver keeps canvas crisp on slot/range switches
+  // ResizeObserver keeps canvas crisp on slot/full switches
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver(() => {
       computeScrollMetrics();
       redrawNow(performance.now() * 0.001);
     });
     ro.observe(railPanel);
-    ro.observe(document.getElementById("fixed-window-frame"));
+    ro.observe(fixedWindow);
   }
 
   // ===== Animation Loop =====
