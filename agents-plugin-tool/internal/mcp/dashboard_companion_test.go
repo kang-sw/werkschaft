@@ -21,7 +21,7 @@ import (
 
 var companionKeys = []string{
 	wsdashboard.CompanionLevelKey, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionDirectorKey, wsdashboard.CompanionPackKey,
-	wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey, wsdashboard.CompanionStageSceneTodKey, wsdashboard.CompanionStageSceneQualityKey, wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey,
+	wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey, wsdashboard.CompanionStageSceneViewKey, wsdashboard.CompanionStageSceneTodKey, wsdashboard.CompanionStageSceneQualityKey, wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey,
 	wsdashboard.CompanionEyesKey, wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,
 	wsdashboard.CompanionAgentCooldownKey, wsdashboard.CompanionAgentHourlyCapKey, wsdashboard.CompanionSourcesKey,
 }
@@ -416,15 +416,20 @@ func TestCompanionSceneConfigValidationAndPreservation(t *testing.T) {
 			t.Fatalf("accepted project %s", key)
 		}
 	}
+	for _, value := range []string{"", "grand-rim", "outlook", "unknown", "future-view"} {
+		if _, err := catalog.Validate(wsconfig.ScopeGlobal, wsconfigservice.Operation{Key: wsdashboard.CompanionStageSceneViewKey, Action: "set", Value: value}); err != nil {
+			t.Fatalf("view %q: %v", value, err)
+		}
+	}
 	opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	path, err := wsconfig.GlobalPath(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := `{"overrides":{"dashboard.companion_stage_scene":"future-scene","dashboard.companion_stage_scene_tod":"future-tod","dashboard.companion_stage_scene_quality":"future-quality","dashboard.future_companion_key":"retained"}}`
+	raw := `{"overrides":{"dashboard.companion_stage_scene":"future-scene","dashboard.companion_stage_scene_view":"future-view","dashboard.companion_stage_scene_tod":"future-tod","dashboard.companion_stage_scene_quality":"future-quality","dashboard.future_companion_key":"retained"}}`
 	mustWrite(t, filepath.Dir(path), filepath.Base(path), raw)
 	got, err := dashboardCompanionConfig(catalog, opts)
-	if err != nil || got.StageScene != "off" || got.StageSceneTod != "auto" || got.StageSceneQuality != "balanced" {
+	if err != nil || got.StageSceneView != "future-view" || got.StageScene != "off" || got.StageSceneTod != "auto" || got.StageSceneQuality != "balanced" {
 		t.Fatalf("fallback: %+v, %v", got, err)
 	}
 	stored, err := os.ReadFile(path)
@@ -443,6 +448,7 @@ func TestCompanionSceneConfigValidationAndPreservation(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		wsdashboard.CompanionStageSceneKey:        "future-scene",
+		wsdashboard.CompanionStageSceneViewKey:    "future-view",
 		wsdashboard.CompanionStageSceneTodKey:     "future-tod",
 		wsdashboard.CompanionStageSceneQualityKey: "future-quality",
 		"dashboard.future_companion_key":          "retained",

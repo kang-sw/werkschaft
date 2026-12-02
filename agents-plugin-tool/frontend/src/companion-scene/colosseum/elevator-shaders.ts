@@ -186,7 +186,16 @@ void main(){
   vec3 h = normalize(uSunDir + v);
   float nh = clamp(dot(n, h), 0.0, 1.0);
   float glint = pow(nh, 900.0) * 60.0 + pow(nh, 90.0) * 0.5;
-  vec3 c = env * F + uSunColor * glint * sh * (1.0 - uNight * 0.8);
+  // Front-lit docked views put the sun behind the lens: the curved front pane
+  // then mirrors it as a full-height vertical smear across the vista. Keep the
+  // glint for side/back light, fade it (and the sun-side sky reflection) when
+  // the sun sits behind the viewer.
+  float retro = smoothstep(0.05, 0.6, dot(uSunDir, v));
+  glint *= 1.0 - retro;
+  // the reflected ray then points back into the HDR sun glow: cap its luminance
+  float eL = dot(env, vec3(0.2126, 0.7152, 0.0722));
+  env *= mix(1.0, min(1.0, 0.35 / max(eL, 1e-3)), retro);
+  vec3 c = env * F * (1.0 - 0.5 * retro) + uSunColor * glint * sh * (1.0 - uNight * 0.8);
   // anime shine streaks; the view term makes them slide as the camera moves
   float s = (vLocal.x * 0.8 + vLocal.z * 0.6) + vLocal.y * 0.55 + dot(v, vec3(0.35, 0.12, 0.3));
   float b = fract(s / 2.4);

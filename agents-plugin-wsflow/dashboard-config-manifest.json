@@ -117,6 +117,13 @@
       "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
     },
     {
+      "key": "dashboard.companion_stage_scene_view",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Camera viewpoint ID for the active 3D companion scenic window. Leave empty for the scene's default view; unrecognized or cross-scene IDs fall back to the active scene's default without modifying the stored value. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_stage_scene_tod",
       "type": "enum",
       "enum": [

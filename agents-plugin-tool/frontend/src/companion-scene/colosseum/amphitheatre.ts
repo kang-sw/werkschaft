@@ -379,5 +379,5 @@ export async function createAmphitheatre(THREE: Three, engineApi: EngineApi, sce
   }
 
 
-  return { P, noise, rng, addMesh };
+  return { P, noise, rng, addMesh, masonryMaterial };
 }

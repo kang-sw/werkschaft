@@ -329,7 +329,7 @@
             var affected = new Map((result.affected_entries || [result.entry]).map(item => [entryID(item), item]));
             snapshot.entries = snapshot.entries.map(item => affected.get(entryID(item)) || item);
             warnings.set(id, result.warnings || []);
-            if ((entry.key === "dashboard.companion_level" || entry.key === "dashboard.companion_director") && companion) {
+            if ((entry.key === "dashboard.companion_level" || entry.key === "dashboard.companion_director" || entry.key === "dashboard.companion_stage_scene") && companion) {
               ctx.renderCounts();
               ctx.renderContent();
             } else {
@@ -409,6 +409,21 @@
 
     function scalarControl(entry, spec, value, disabled) {
       var label = tr(spec.label);
+      if (entry.key === "dashboard.companion_stage_scene_view") {
+        var scene = getSnapshot()?.entries.find(function (item) { return item.key === "dashboard.companion_stage_scene"; });
+        var views = window.WsCompanionScenes?.viewsFor(scene?.value) || [];
+        var viewSelect = el("select", "sel");
+        viewSelect.setAttribute("aria-label", label);
+        viewSelect.disabled = disabled || !views.length;
+        var resolved = views.find(function (v) { return v.id === value; }) || views[0];
+        views.forEach(function (v) {
+          var option = el("option", "", tr(v.labelKey));
+          option.value = v.id;
+          option.selected = v === resolved;
+          viewSelect.append(option);
+        });
+        return { node: viewSelect, read: function () { return viewSelect.value; } };
+      }
       if (spec.control === "toggle" && [true, false, "on", "off"].includes(value)) {
         var on = value === true || value === "on";
         var typedBoolean = entry.type === "boolean";

@@ -25,7 +25,7 @@ var (
 	tmplKeyNested = regexp.MustCompile(`\((?:t|tn|tcode)\s+"([^"]+)"`)
 	// Every client key starts with ClientPrefix, so a quoted literal that
 	// does is a use, whatever expression (a conditional) picks it.
-	jsKey = regexp.MustCompile(`"(js\.[a-z0-9_.*]+[a-z0-9_])"`)
+	jsKey = regexp.MustCompile(`"(js\.[a-z0-9_.*-]+[a-z0-9_])"`)
 	goKey = regexp.MustCompile(`wsi18n\.(?:T|Plural)\(\s*[A-Za-z_.]+,\s*"([^"]+)"`)
 	// Plural keys name the base; the tables hold ".one" and ".other".
 	pluralCall = regexp.MustCompile(`(?:\{\{-?\s*tn\s+|\bwsTn\(\s*|wsi18n\.Plural\(\s*[A-Za-z_.]+,\s*)"([^"]+)"`)

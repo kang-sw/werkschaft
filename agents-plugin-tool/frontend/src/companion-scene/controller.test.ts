@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "./controller.ts";
 import { fakeClock, fakeThree } from "./test-support.ts";
-import type { SceneInstance, SceneContext, Options } from "./types.ts";
+import type { SceneInstance, SceneContext, Options, Frame } from "./types.ts";
 import type { SceneLightingSnapshot } from "./tod.ts";
 
 const flush = async () => { for (let i=0;i<6;i++) await Promise.resolve(); };
@@ -20,7 +20,7 @@ function fixture(t: test.TestContext) {
     documentElement={ classList:{ contains:() => open } };
   }
   class Element extends EventTarget {
-    ownerDocument=doc; parentElement: Element | null=null; clientHeight=400;
+    ownerDocument=doc; parentElement: Element | null=null; clientHeight=400; scrollTop=0; scrollHeight=400;
     getBoundingClientRect() { return {width:240,height:280,top:0,bottom:280,left:0}; }
   }
   const doc=new Doc(), bay=new Element(), canvas=new Element(), list=new Element();
@@ -62,7 +62,7 @@ function fixture(t: test.TestContext) {
   handle.bind(list as unknown as HTMLElement);
   t.after(() => handle.dispose());
   return {
-    handle,clock,gl,doc,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
+    handle,clock,gl,doc,list,bay,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
     get sceneDisposals() { return sceneDisposals; },
     setCreate(f: typeof create) { create=f; },
     failImport(error: Error | null) { importError=error; },
@@ -179,4 +179,110 @@ test("module import and scene factory failures fall back without wedging the con
   assert.equal(f.handle.debugState().ready,true); assert.equal(f.fallbacks.at(-1),false);
   f.handle.dispose();
   for (const resource of f.gl.created) assert.equal(resource.disposed,1,resource.kind);
+});
+
+test("scroll spring settles on raw idle dt and reduced motion scroll forces a frame", async t => {
+  const f=fixture(t); await flush();
+  const samples: number[]=[];
+  f.setCreate((ctx,id) => {
+    const s=f.makeScene(ctx,id);
+    s.update=frame => { samples.push(frame.scroll); assert.equal(frame.dt,0); };
+    return Promise.resolve(s);
+  });
+  f.idle(true); f.handle.setPreset("moraine"); await flush();
+  assert.equal(f.handle.debugState().scroll,0);
+  f.list.scrollHeight=800; f.list.scrollTop=300;
+  // No scroll event: remain idle while render samples the changed scroll geometry.
+  f.clock.advance(200);
+  assert.ok(f.handle.debugState().scroll>0 && f.handle.debugState().scroll<0.75);
+  f.clock.advance(4000);
+  assert.equal(f.handle.debugState().scroll,0.75);
+  assert.ok(samples.every((v,i) => i===0 || v>=samples[i-1]!));
+  f.motion.matches=true; f.motion.dispatchEvent(new Event("change"));
+  const frames=f.handle.debugState().frames;
+  f.list.scrollTop=100; f.list.dispatchEvent(new Event("scroll"));
+  assert.equal(f.handle.debugState().frames,frames+1);
+  assert.equal(samples.at(-1),0.25);
+  f.list.scrollHeight=400; f.list.dispatchEvent(new Event("scroll"));
+  assert.equal(samples.at(-1),0);
+});
+test("camera reads updated pose, composes mockup breathing/parallax, and forwards exclusion", async t => {
+  const f=fixture(t); await flush();
+  let live!: SceneInstance, last!: Frame;
+  const exclusion=new f.gl.THREE.Vector4(1,2,3,4);
+  f.setCreate((ctx,id) => {
+    live=f.makeScene(ctx,id); live.pose={yaw:0,pitch:0,fov:0};
+    live.exclude=() => exclusion;
+    live.update=frame => { last=frame; if (live.pose) Object.assign(live.pose,{yaw:0.3,pitch:0.2,fov:41}); };
+    return Promise.resolve(live);
+  });
+  f.handle.setPreset("moraine"); await flush();
+  let px=0, py=0, previous=last.time;
+  const event=new Event("pointermove");
+  Object.assign(event,{clientX:240,clientY:0}); f.bay.dispatchEvent(event);
+  // Observe each rendered frame to independently integrate the pointer follower.
+  live.beforeRender=frame => {
+    const dt=frame.time-previous; previous=frame.time;
+    px+=(1-px)*Math.min(1,dt*2.5); py+=(1-py)*Math.min(1,dt*2.5);
+    const hy=(Math.sin(frame.time*0.37)*0.6+Math.sin(frame.time*0.83)*0.4)*0.0022;
+    const hp=(Math.sin(frame.time*0.29+1.3)*0.6+Math.sin(frame.time*0.71)*0.4)*0.0015;
+    const yaw=0.3+px*0.02+hy, pitch=0.2+py*0.01+hp;
+    assert.ok(Math.abs(frame.camera.position.x-Math.sin(yaw)*Math.cos(pitch)*1.7)<1e-10);
+    assert.ok(Math.abs(frame.camera.position.y-(1.38+Math.sin(pitch)*1.7))<1e-10);
+    assert.equal(frame.camera.fov,41);
+  };
+  f.clock.advance(500); live.beforeRender=undefined;
+  const materials=f.gl.created.filter(r => r.kind==="material" && !r.disposed) as unknown as {uniforms: Record<string,{value: unknown}>}[];
+  const uniforms=materials.filter(m => m.uniforms.uExclude).map(m => m.uniforms.uExclude!);
+  assert.ok(uniforms.length>0);
+  for (const u of uniforms) assert.deepEqual(u.value,exclusion);
+  live.exclude=() => null;
+  f.motion.matches=true; f.motion.dispatchEvent(new Event("change"));
+  assert.ok(Math.abs(last.camera.position.x-Math.sin(0.3+0.02)*Math.cos(0.2+0.01)*1.7)<1e-10);
+  for (const u of uniforms) {
+    const v=u.value as {x:number;y:number;z:number;w:number};
+    assert.deepEqual([v.x,v.y,v.z,v.w],[0,-1e5,0,0]);
+  }
+  live.pose=undefined; live.exclude=undefined;
+  f.handle.refresh(true);
+  assert.equal(last.camera.fov,26);
+  assert.ok(Math.abs(last.camera.position.y-(1.38+Math.sin(0.01)*1.7))<1e-10);
+});
+test("view switches refresh shadows without module reload and false suppresses redraw", async t => {
+  const f=fixture(t); await flush();
+  let live!: SceneInstance;
+  const views: string[]=[];
+  f.setCreate((ctx,id) => {
+    live=f.makeScene(ctx,id);
+    live.setView=id => { views.push(id); return id!=="ignored"; };
+    return Promise.resolve(live);
+  });
+  f.handle.setPreset("moraine"); await flush();
+  const shadows=f.handle.debugState().shadowRenders, imports=f.imports.length;
+  f.handle.setOptions({view:"sunbeam"});
+  assert.equal(views.at(-1),"sunbeam");
+  assert.ok(f.handle.debugState().shadowRenders>shadows);
+  assert.equal(f.imports.length,imports);
+  const after=f.handle.debugState().shadowRenders;
+  f.handle.setOptions({view:"ignored"}); f.clock.advance(100);
+  assert.equal(f.handle.debugState().shadowRenders,after);
+  assert.equal(f.handle.debugState().view,"ignored");
+});
+
+test("view changed during async creation is applied to the completed scene", async t => {
+  const f=fixture(t); await flush();
+  let resolve!: (s: SceneInstance) => void, live!: SceneInstance;
+  const views: string[]=[], initial: (string | undefined)[]=[];
+  f.setCreate((ctx,id) => {
+    initial.push(ctx.view); live=f.makeScene(ctx,id);
+    live.setView=id => { views.push(id); };
+    return new Promise(r => { resolve=r; });
+  });
+  f.handle.setOptions({view:"grand-rim"});
+  f.handle.setPreset("moraine"); await flush();
+  f.handle.setOptions({view:"facade"});
+  resolve(live); await flush();
+  assert.deepEqual(initial,["grand-rim"]);
+  assert.deepEqual(views,["facade"]);
+  assert.equal(f.handle.debugState().view,"facade");
 });
