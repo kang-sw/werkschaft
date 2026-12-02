@@ -38,7 +38,7 @@ type WebPushSender struct {
 // Send returns expired for a removed subscription (404 or 410). The caller owns
 // removing that device's subscription; delivery never changes persisted state.
 func (s *WebPushSender) Send(ctx context.Context, push DevicePushRecord) (expired bool, err error) {
-	endpoint, audience, err := webPushEndpoint(push.Endpoint)
+	endpoint, audience, err := webPushEndpoint(push.Endpoint, s.HTTPClient != nil)
 	if err != nil {
 		return false, err
 	}
@@ -97,14 +97,19 @@ func (s *WebPushSender) Send(ctx context.Context, push DevicePushRecord) (expire
 	return false, nil
 }
 
-func webPushEndpoint(raw string) (*url.URL, string, error) {
+func webPushEndpoint(raw string, allowLoopback bool) (*url.URL, string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || strings.Contains(raw, "#") || u.Opaque != "" {
 		return nil, "", errors.New("wsremote: invalid web push endpoint")
 	}
 	host := strings.ToLower(u.Hostname())
-	if u.Scheme != "https" && (u.Scheme != "http" || (host != "127.0.0.1" && host != "::1")) {
-		return nil, "", errors.New("wsremote: web push endpoint requires HTTPS or loopback HTTP")
+	// Only an injected test client may target loopback endpoints.
+	loopback := host == "localhost"
+	if ip := net.ParseIP(host); ip != nil {
+		loopback = ip.IsLoopback()
+	}
+	if (!allowLoopback && loopback) || (u.Scheme != "https" && (!allowLoopback || u.Scheme != "http" || (host != "127.0.0.1" && host != "::1"))) {
+		return nil, "", errors.New("wsremote: web push endpoint requires HTTPS and a non-loopback host")
 	}
 	port := u.Port()
 	if port != "" {
@@ -164,19 +169,28 @@ func webPushVAPIDKey(push DevicePushRecord) (*ecdsa.PrivateKey, []byte, error) {
 	return &ecdsa.PrivateKey{PublicKey: ecdsa.PublicKey{Curve: curve, X: x, Y: y}, D: d}, public, nil
 }
 
-func webPushBody(push DevicePushRecord) ([]byte, error) {
+func webPushSubscriptionKeys(push DevicePushRecord) (*ecdh.PublicKey, []byte, error) {
 	uaBytes, err := base64.RawURLEncoding.Strict().DecodeString(push.P256DH)
 	if err != nil {
-		return nil, errors.New("wsremote: invalid push subscription public key")
+		return nil, nil, errors.New("wsremote: invalid push subscription public key")
 	}
 	ua, err := ecdh.P256().NewPublicKey(uaBytes)
 	if err != nil {
-		return nil, errors.New("wsremote: invalid push subscription public key")
+		return nil, nil, errors.New("wsremote: invalid push subscription public key")
 	}
 	auth, err := base64.RawURLEncoding.Strict().DecodeString(push.Auth)
 	if err != nil || len(auth) != 16 {
-		return nil, errors.New("wsremote: invalid push subscription auth secret")
+		return nil, nil, errors.New("wsremote: invalid push subscription auth secret")
 	}
+	return ua, auth, nil
+}
+
+func webPushBody(push DevicePushRecord) ([]byte, error) {
+	ua, auth, err := webPushSubscriptionKeys(push)
+	if err != nil {
+		return nil, err
+	}
+	uaBytes := ua.Bytes()
 	eph, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err

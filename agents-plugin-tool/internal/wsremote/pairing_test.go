@@ -361,7 +361,7 @@ func TestPairingConcurrentApprovalDeduplicatesLiveAndPending(t *testing.T) {
 	}
 }
 
-func TestPairingApprovalRollbackAndRetry(t *testing.T) {
+func TestPairingApprovalRetainedAndRetry(t *testing.T) {
 	store := testBridgeStore(t)
 	var fail atomic.Bool
 	fail.Store(true)
@@ -379,8 +379,8 @@ func TestPairingApprovalRollbackAndRetry(t *testing.T) {
 	if _, err := f.manager.Approve(context.Background(), result.PairingCode, blob); err == nil || strings.Contains(err.Error(), result.PairingCode) || strings.Contains(err.Error(), blob) {
 		t.Fatalf("expected redacted approval failure, got %v", err)
 	}
-	if len(store.ListDevices()) != 0 || len(f.manager.codes) != 0 {
-		t.Fatal("failed approval left device authorization or dedup entry")
+	if len(store.ListDevices()) != 1 || len(f.manager.codes) != 0 {
+		t.Fatal("failed approval must retain the device and release dedup entry")
 	}
 	fail.Store(false)
 	if _, err := f.manager.Approve(context.Background(), result.PairingCode, blob); err != nil || len(store.ListDevices()) != 1 {
@@ -459,5 +459,63 @@ func TestPairingApprovalCacheBoundAndExpiry(t *testing.T) {
 	}
 	if len(f.manager.codes) != 0 {
 		t.Fatal("expired/failed cache entries retained")
+	}
+}
+
+func TestPairingLostApprovalResponseRetainsCommittedDevice(t *testing.T) {
+	store := testBridgeStore(t)
+	f := newPairingFixture(t, store, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pair/approve") {
+				committed := httptest.NewRecorder()
+				next.ServeHTTP(committed, r)
+				if committed.Code == http.StatusOK {
+					w.WriteHeader(http.StatusGatewayTimeout)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	result, blob, private, client := f.redeem(t)
+	if _, err := f.manager.Approve(context.Background(), result.PairingCode, blob); err == nil {
+		t.Fatal("lost response reported success")
+	}
+	devices := store.ListDevices()
+	if len(devices) != 1 {
+		t.Fatalf("committed device dropped: %d", len(devices))
+	}
+	pair, ok, err := f.data.Pair(store.HostIdentity().HostID, result.PairingCode)
+	if err != nil || !ok {
+		t.Fatalf("pair: %v", err)
+	}
+	reply, err := OpenHostReplyBlob(private, store.HostIdentity().PublicKey, store.HostIdentity().HostID, result.PairingCode, client.Nonce, pair.HostReplyBlob)
+	if err != nil || reply.SlotID != devices[0].SlotID || reply.SlotToken != devices[0].SlotToken {
+		t.Fatalf("host lost phone credentials: %v", err)
+	}
+	if err := NewPairingManager(store, f.client).RecoverPending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.ListDevices(); !reflect.DeepEqual(got, devices) {
+		t.Fatal("recovery changed committed authorization")
+	}
+}
+
+func TestPairingRejectsUndecryptableRedeemedBlob(t *testing.T) {
+	store := testBridgeStore(t)
+	f := newPairingFixture(t, store, nil)
+	result, _, _, _ := f.redeem(t)
+	if _, err := f.manager.Approve(context.Background(), result.PairingCode, "undecryptable"); err == nil {
+		t.Fatal("invalid blob accepted")
+	}
+	pending, err := f.client.PairPending(context.Background())
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("terminal pair still pending: %v %v", pending, err)
+	}
+	if err := f.manager.RecoverPending(context.Background()); err != nil {
+		t.Fatalf("terminal pair kept recovery alive: %v", err)
+	}
+	if len(store.ListDevices()) != 0 {
+		t.Fatal("invalid blob authorized a device")
 	}
 }

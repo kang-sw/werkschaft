@@ -179,7 +179,7 @@ func newBridgeTestFixture(t *testing.T, realRelay bool) *bridgeTestFixture {
 	if err = f.store.SetServeConfig(c); err != nil {
 		t.Fatal(err)
 	}
-	f.opts = BridgeOptions{Store: f.store, Mailbox: f.mailbox, Directory: f.directory, Now: f.now, RetryInitial: time.Hour, RetryMax: time.Hour}
+	f.opts = BridgeOptions{HTTPClient: &http.Client{}, Store: f.store, Mailbox: f.mailbox, Directory: f.directory, Now: f.now, RetryInitial: time.Hour, RetryMax: time.Hour}
 	if !realRelay {
 		f.opts.RemoteFactory = func(RelayWSTransportOptions) (RemoteTransport, error) { return f.mock, nil }
 		f.opts.HTTPClient = &http.Client{Transport: webPushRoundTripper(func(r *http.Request) (*http.Response, error) {
@@ -1316,5 +1316,336 @@ func TestBridgeEncryptedPushUnsubscribeTargetsOneDevice(t *testing.T) {
 		if d.PairedAt.IsZero() || d.LastSeenAt.IsZero() || d.PairedAt.Location() != time.UTC || d.LastSeenAt.Location() != time.UTC {
 			t.Fatal("device view timestamps must be nonzero UTC")
 		}
+	}
+}
+
+func bridgeQueueRows(t *testing.T, f *bridgeTestFixture, rows ...OutboxRow) {
+	t.Helper()
+	f.mailbox.mu.Lock()
+	err := f.mailbox.write(nil, rows)
+	f.mailbox.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBridgeOversizedOutboxReplacedByNotice(t *testing.T) {
+	for _, kind := range []string{"reply", "system_notice", "malformed"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newBridgeTestFixture(t, false)
+			d, key := f.seed("dev-oversize")
+			payload, _ := json.Marshal(map[string]string{"content": strings.Repeat("x", 50*1024)})
+			if kind == "malformed" {
+				payload = json.RawMessage("[1]")
+				kind = "reply"
+			}
+			bridgeQueueRows(t, f, OutboxRow{EventID: "oversized", ClientID: d.DeviceID, ConvID: "conv", Kind: kind, PayloadJSON: payload})
+			f.start()
+			f.command(func() {})
+			sent := f.mock.take()
+			if len(sent) != 1 {
+				t.Fatalf("sent=%d", len(sent))
+			}
+			notice := f.open(d, key, sent[0])
+			if notice["type"] != "system_notice" || !strings.Contains(notice["text"].(string), "wire envelope cap") {
+				t.Fatalf("replacement=%v", notice)
+			}
+			f.event(TransportEvent{Kind: TransportEventAccepted, SlotID: d.SlotID, EnvelopeID: sent[0].EnvelopeID})
+			if rows := pending(t, f.mailbox, d.DeviceID); len(rows) != 0 {
+				t.Fatalf("terminal row remains: %d", len(rows))
+			}
+			f.clock.Add(int64(2 * time.Hour))
+			f.command(func() {})
+			if more := f.mock.take(); len(more) != 0 {
+				t.Fatalf("terminal row retried: %v", more)
+			}
+		})
+	}
+}
+
+func TestBridgeLocalBacklogFlowControl(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	var rows []OutboxRow
+	for i := 0; i < 200; i++ {
+		rows = append(rows, OutboxRow{EventID: fmt.Sprintf("local-%d", i), ClientID: LocalDrawerClientID,
+			ConvID: "backlog", Kind: "reply", PayloadJSON: json.RawMessage(`{"content":"replayed"}`)})
+	}
+	bridgeQueueRows(t, f, rows...)
+	f.start()
+	// A drain with no attached socket must not mark any row as sent.
+	f.command(func() {
+		if len(f.bridge.localSent) != 0 {
+			t.Error("rows marked sent without an attached connection")
+		}
+	})
+	out, detach := f.bridge.LocalTransport().Attach("drawer")
+	defer detach()
+	f.bridge.NotifyLocalAttached()
+	f.command(func() {})
+	f.command(func() {
+		if n := len(f.bridge.localSent); n != 128 {
+			t.Errorf("accepted rows=%d, want queue capacity 128", n)
+		}
+	})
+	seen := map[int64]bool{}
+	for len(seen) < 200 {
+		raw := transportValue(t, out)
+		var env ReplyEnvelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Type != "reply" || env.Text != "replayed" || env.Seq <= 0 || seen[env.Seq] {
+			t.Fatalf("unexpected replay: %s", raw)
+		}
+		seen[env.Seq] = true
+		ack, _ := json.Marshal(map[string]any{"type": "ack", "conv_id": "backlog", "up_to_seq": env.Seq})
+		if err := f.bridge.LocalTransport().SubmitClientFrame(context.Background(), "drawer", ack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.waitPending(LocalDrawerClientID, 0)
+	if n := f.bridge.LocalTransport().ConnectedCount(); n != 1 {
+		t.Fatalf("drawer detached during backlog: %d", n)
+	}
+}
+
+func TestBridgeRevokeRelayFirstAndPurgesPending(t *testing.T) {
+	for _, finalStatus := range []int{204, 404, 410} {
+		t.Run(fmt.Sprint(finalStatus), func(t *testing.T) {
+			f := newBridgeTestFixture(t, false)
+			d, _ := f.seed("dev-revoke")
+			other, _ := f.seed("dev-keep")
+			var calls atomic.Int32
+			f.opts.HTTPClient = &http.Client{Transport: webPushRoundTripper(func(r *http.Request) (*http.Response, error) {
+				status, body := 200, `{"pending":[]}`
+				if r.Method == http.MethodDelete {
+					status = finalStatus
+					if calls.Add(1) == 1 {
+						status = 503
+					}
+					body = `{"error":"private-relay-detail"}`
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})}
+			bridgeQueueRows(t, f, OutboxRow{EventID: "drop", ClientID: d.DeviceID, Kind: "reply", PayloadJSON: json.RawMessage(`{"content":"pending"}`)},
+				OutboxRow{EventID: "keep", ClientID: other.DeviceID, Kind: "reply", PayloadJSON: json.RawMessage(`{"content":"pending"}`)})
+			f.start()
+			if err := f.bridge.RevokeDevice(context.Background(), d.DeviceID); err == nil {
+				t.Fatal("relay failure reported success")
+			}
+			if _, ok := f.store.Device(d.DeviceID); !ok {
+				t.Fatal("relay failure deleted local authorization")
+			}
+			if len(pending(t, f.mailbox, d.DeviceID)) != 1 {
+				t.Fatal("relay failure purged pending row")
+			}
+			if err := f.bridge.RevokeDevice(context.Background(), d.DeviceID); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			if _, ok := f.store.Device(d.DeviceID); ok {
+				t.Fatal("confirmed revocation retained device")
+			}
+			if len(pending(t, f.mailbox, d.DeviceID)) != 0 || len(pending(t, f.mailbox, other.DeviceID)) != 1 {
+				t.Fatal("pending purge crossed client boundary")
+			}
+			f.command(func() {
+				for _, flight := range f.bridge.flights {
+					if flight.row.ClientID == d.DeviceID {
+						t.Error("revoked flight remains")
+					}
+				}
+			})
+			if calls.Load() != 2 {
+				t.Fatalf("relay calls=%d", calls.Load())
+			}
+		})
+	}
+}
+
+func TestBridgeRevokeWithoutRelay(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	d, _ := f.seed("dev-no-relay")
+	f.start()
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportLocalOnly}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.bridge.RevokeDevice(context.Background(), d.DeviceID); err == nil || !strings.Contains(err.Error(), "cannot be confirmed") {
+		t.Fatalf("relay-backed device: %v", err)
+	}
+	if _, ok := f.store.Device(d.DeviceID); !ok {
+		t.Fatal("unconfirmed revocation deleted device")
+	}
+	// Device records currently default SlotID to DeviceID. Exercise the clean
+	// slot-free path directly, as a local-only imported record may have no slot.
+	f.store.mu.Lock()
+	d.SlotID = ""
+	f.store.devices[d.DeviceID] = d
+	f.store.mu.Unlock()
+	if err := f.bridge.RevokeDevice(context.Background(), d.DeviceID); err != nil {
+		t.Fatalf("slot-free revoke: %v", err)
+	}
+}
+
+func TestBridgeServeConfigDoesNotLeakRetainedToken(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	f.start()
+	old := f.store.ServeConfig()
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportDirectRelayWS,
+		RelayURL: "wss://NON-HTTP-ADAPTER.example:443/alternate"}); err != nil {
+		t.Fatalf("same-origin retention: %v", err)
+	}
+	if got := f.store.ServeConfig().HostToken; got != old.HostToken {
+		t.Fatal("same origin lost token")
+	}
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportDirectRelayWS,
+		RelayURL: "https://new-relay.example"}); err == nil {
+		t.Fatal("new origin reused old token")
+	}
+	if got := f.store.ServeConfig(); got.HostToken != old.HostToken || relayOrigin(got.RelayURL) != relayOrigin(old.RelayURL) {
+		t.Fatal("rejected update mutated configuration")
+	}
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportLocalOnly,
+		RelayURL: "https://new-relay.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.store.ServeConfig().HostToken != "" {
+		t.Fatal("local-only origin change retained token")
+	}
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportDirectRelayWS,
+		RelayURL: "https://new-relay.example", HostToken: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.store.ServeConfig().HostToken != "replacement" {
+		t.Fatal("explicit replacement not persisted")
+	}
+}
+
+func TestBridgeSystemNoticeContentEncoding(t *testing.T) {
+	row := OutboxRow{Seq: 9, EventID: "notice", ConvID: "conv", Kind: "system_notice",
+		PayloadJSON: json.RawMessage(`{"content":"hello notice","session_reply_id":"session"}`)}
+	for _, local := range []bool{false, true} {
+		raw, err := encodeOutbox(row, local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got SystemNoticeEnvelope
+		if err = json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		wantSeq := int64(0)
+		if local {
+			wantSeq = row.Seq
+		}
+		if got.Text != "hello notice" || got.Type != "system_notice" || got.SessionReplyID != "session" || got.Seq != wantSeq {
+			t.Fatalf("notice=%+v", got)
+		}
+	}
+}
+
+func TestBridgeCompletePushKeepsReplacementSubscription(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	d, _ := f.seed("dev-push-stale")
+	old, _, _ := webPushFixture(t)
+	d.Push = &old
+	if err := f.store.UpsertDevice(d); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	replacement := old
+	replacement.Endpoint = "https://push.example/replacement"
+	current := d
+	current.Push = &replacement
+	if err := f.store.UpsertDevice(current); err != nil {
+		t.Fatal(err)
+	}
+	f.command(func() { f.bridge.completePush(bridgePushResult{job: bridgePush{device: d, seq: 1}, expired: true}) })
+	got, _ := f.store.Device(d.DeviceID)
+	if !reflect.DeepEqual(got.Push, &replacement) {
+		t.Fatal("stale expiry removed replacement subscription")
+	}
+	f.command(func() {
+		f.bridge.completePush(bridgePushResult{job: bridgePush{device: current, seq: 2}, expired: false})
+	})
+	got, _ = f.store.Device(d.DeviceID)
+	if got.Push == nil {
+		t.Fatal("successful push removed subscription")
+	}
+	f.command(func() {
+		f.bridge.completePush(bridgePushResult{job: bridgePush{device: current, seq: 3}, expired: true})
+	})
+	got, _ = f.store.Device(d.DeviceID)
+	if got.Push != nil {
+		t.Fatal("current expired subscription not removed")
+	}
+}
+
+func TestBridgeDurableNoReplyTurnStatusOfflineWebPush(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	d, key := f.seed("dev-turn-push")
+	push, ua, vapid := webPushFixture(t)
+	type pushRequest struct {
+		body []byte
+		auth string
+		err  error
+	}
+	requests := make(chan pushRequest, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		requests <- pushRequest{body, r.Header.Get("Authorization"), err}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	f.opts.PushSender = &WebPushSender{HTTPClient: server.Client(), Now: f.now}
+	push.Endpoint = server.URL + "/turn-notification"
+	d.Push = &push
+	if err := f.store.UpsertDevice(d); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	f.inbound(d, key, 1, "turn-message", bridgeTestMessage("turn-message", "turn-conv", "session"))
+	delivery := transportValue(t, f.deliveries)
+	if err := f.mailbox.SubmittedHandles("session", []string{delivery.Handle}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.mailbox.EndTurn("session"); err != nil {
+		t.Fatal(err)
+	}
+	request := transportValue(t, requests)
+	if request.err != nil {
+		t.Fatal(request.err)
+	}
+	verifyWebPushJWT(t, request.auth, server.URL, f.now(), vapid)
+	if got := string(decryptWebPush(t, request.body, ua, push.Auth)); got != `{"v":1,"kind":"remote_activity"}` {
+		t.Fatalf("push content=%s", got)
+	}
+	f.command(func() {})
+	var statusRow OutboxRow
+	for _, row := range pending(t, f.mailbox, d.DeviceID) {
+		if row.Kind == "turn_status" {
+			statusRow = row
+		}
+	}
+	if statusRow.Seq == 0 {
+		t.Fatal("durable turn status missing")
+	}
+	found := false
+	for _, env := range f.mock.take() {
+		if env.EnvelopeID == NormalizeWireEnvelopeID(statusRow.EventID) {
+			got := f.open(d, key, env)
+			if got["type"] != "turn_status" || got["status"] != "turn_ended_no_reply" || got["session_reply_id"] != "session" {
+				t.Fatalf("wire status=%v", got)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("durable turn status not encoded and sent")
+	}
+	f.event(TransportEvent{Kind: TransportEventAccepted, SlotID: d.SlotID, EnvelopeID: NormalizeWireEnvelopeID(statusRow.EventID)})
+	f.command(func() {})
+	select {
+	case extra := <-requests:
+		t.Fatalf("duplicate push after ACK: %v", extra)
+	default:
 	}
 }

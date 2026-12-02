@@ -26,6 +26,11 @@ func CredentialNameIsLink(info os.FileInfo) bool {
 // one (no inherited entries) granting the current user alone full access.
 // The rename that follows keeps the file's own security descriptor.
 func restrictFile(_ *os.File, name string) error {
+	return RestrictPrivateFile(name)
+}
+
+// RestrictPrivateFile applies a protected owner-only DACL to an existing file.
+func RestrictPrivateFile(name string) error {
 	dacl, err := ownerOnlyDACL()
 	if err != nil {
 		return err

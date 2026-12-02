@@ -1,6 +1,7 @@
 package wsremote
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -423,7 +424,7 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 	h := p.store.HostIdentity()
 	client, err := OpenClientBlob(h.PrivateKey, h.HostID, code, blob)
 	if err != nil {
-		return PairedDevice{}, err
+		return PairedDevice{}, errors.Join(err, p.relay.PairReject(ctx, code))
 	}
 	slot := make([]byte, 12)
 	token := make([]byte, 32)
@@ -435,6 +436,14 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 	}
 	id := "dev-" + hex.EncodeToString(slot)
 	d := PairedDevice{DeviceID: id, SlotID: id, Label: client.DeviceLabel, Kind: client.DeviceKind, PublicKey: client.DevicePublicKey, SlotToken: base64.RawURLEncoding.EncodeToString(token), PairedAt: p.now()}
+	// A lost approval response has an unknown remote outcome. Retain and reuse
+	// the stored slot rather than dropping the keys a phone may already hold.
+	for _, existing := range p.store.ListDevices() {
+		if bytes.Equal(existing.PublicKey, d.PublicKey) {
+			d = existing
+			break
+		}
+	}
 	reply, err := SealHostReplyBlob(h.PrivateKey, d.PublicKey, h.HostID, code, client.Nonce, PairHostReply{h.HostID, h.HostName, d.SlotID, d.SlotToken})
 	if err != nil {
 		return PairedDevice{}, err
@@ -443,7 +452,7 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 		return PairedDevice{}, err
 	}
 	if err = p.relay.PairApprove(ctx, code, d.SlotID, SlotTokenHash(d.SlotToken), reply); err != nil {
-		return PairedDevice{}, errors.Join(err, p.store.DeleteDevice(d.DeviceID))
+		return d, err
 	}
 	return d, nil
 }

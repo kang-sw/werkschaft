@@ -3,6 +3,7 @@ package wsremote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -31,9 +32,10 @@ const (
 )
 
 type APIError struct {
-	Code    string         `json:"code"`
-	Message string         `json:"message"`
-	Detail  map[string]any `json:"detail,omitempty"`
+	StatusCode int            `json:"-"`
+	Code       string         `json:"code"`
+	Message    string         `json:"message"`
+	Detail     map[string]any `json:"detail,omitempty"`
 }
 
 func (e *APIError) Error() string { return e.Code + ": " + e.Message }
@@ -217,6 +219,7 @@ func (c *RelayHTTPClient) request(ctx context.Context, method, path string, body
 		if json.Unmarshal(v.Error, &nested) == nil && nested.Code != "" {
 			api = &nested
 		}
+		api.StatusCode = resp.StatusCode
 		return api
 	}
 	if out != nil {
@@ -261,7 +264,12 @@ func (c *RelayHTTPClient) RevokeSlot(ctx context.Context, slot string) error {
 	if !relayIDPattern.MatchString(slot) {
 		return fmt.Errorf("wsremote: invalid slot ID")
 	}
-	return c.request(ctx, http.MethodDelete, c.hostPath("slots/"+url.PathEscape(slot)), nil, http.StatusNoContent, nil)
+	err := c.request(ctx, http.MethodDelete, c.hostPath("slots/"+url.PathEscape(slot)), nil, http.StatusNoContent, nil)
+	var api *APIError
+	if errors.As(err, &api) && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusGone) {
+		return nil
+	}
+	return err
 }
 
 func (c *RelayHTTPClient) ListSlots(ctx context.Context) ([]string, error) {

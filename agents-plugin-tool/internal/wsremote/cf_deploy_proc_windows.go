@@ -8,10 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"golang.org/x/sys/windows"
 )
 
@@ -30,15 +29,13 @@ func newCFDeployCmd(ctx context.Context, name string, args []string) (*exec.Cmd,
 }
 
 func configureCFDeployCmd(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | syscall.CREATE_NEW_PROCESS_GROUP, HideWindow: true}
+	execjob.ConfigureCommand(cmd)
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	cmd.SysProcAttr.HideWindow = true
 }
 
 func killCFDeployProcessTree(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
-		return
+	if cmd != nil && cmd.Process != nil {
+		_ = execjob.KillTree(cmd.Process.Pid)
 	}
-	kill := exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(cmd.Process.Pid))
-	kill.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
-	_ = kill.Run()
-	_ = cmd.Process.Kill()
 }
