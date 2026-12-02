@@ -100,7 +100,7 @@ export class RoomPane {
   async load(older=false):Promise<void> {
     if(this.disposed || (older && this.loadingOlder))return;const {api,plugin,workspace,room,caps,thread}=this.options;
     const gen=older?this.generation.value:this.generation.next();if(older)this.loadingOlder=true;
-    const first=this.rows[0],beforeHeight=older?this.timeline.scrollHeight:0;
+    const first=this.rows[0],anchor=this.rows.find(m=>m.delivery_state==='committed'),beforeHeight=older?this.timeline.scrollHeight:0;
     try {
       const page=await api.call<MessagePage>(api.room(plugin,room.conversation_ext_id)+'/messages'+query({workspace_id:workspace,thread_root_id:thread,limit:older?50:Math.min(200,Math.max(50,this.rows.length)),before_sort_key:older?first?.sort_key:undefined,before_ext_msg_id:older?first?.ext_msg_id:undefined}));
       if(this.disposed || !this.generation.current(gen))return;
@@ -110,10 +110,23 @@ export class RoomPane {
         if(this.disposed || !this.generation.current(gen))return;
         const back=await api.call<MessagePage>(api.room(plugin,room.conversation_ext_id)+'/messages'+query({workspace_id:workspace,thread_root_id:thread,before_sort_key:first?.sort_key,before_ext_msg_id:first?.ext_msg_id}));messages=back.messages || [];page.has_more_older=back.has_more_older || !!this.backfillCursor;
       }
-      // A refreshed window is authoritative, including removals. Keep only
-      // already-loaded rows older than the window and unsent local attempts.
-      const oldest=messages[0]?.sort_key;
-      const retained=older?this.rows:this.rows.filter(m=>(oldest && m.sort_key<oldest) || (m.delivery_state!=='committed' && this.attempts.has(m.client_msg_id)));
+      // Revalidate every loaded page on reconnect or invalidation. Keeping an
+      // old page unchanged would preserve deleted or edited rows beyond the
+      // HTTP page limit even though the latest window was authoritative.
+      if(!older && anchor){
+        const compare=(a:Message,b:Message):number=>byteCompare(a.sort_key,b.sort_key) || byteCompare(a.ext_msg_id,b.ext_msg_id);
+        while(page.has_more_older && messages[0] && compare(messages[0],anchor)>0){
+          const before=messages[0];
+          const previous=await api.call<MessagePage>(api.room(plugin,room.conversation_ext_id)+'/messages'+query({workspace_id:workspace,thread_root_id:thread,limit:200,before_sort_key:before.sort_key,before_ext_msg_id:before.ext_msg_id}));
+          if(this.disposed || !this.generation.current(gen))return;
+          const rows=previous.messages || [];
+          if(!rows.length || compare(rows[0]!,before)>=0)break;
+          messages=[...rows,...messages];page.has_more_older=previous.has_more_older;
+        }
+        const within=messages.filter(m=>compare(m,anchor)>=0);
+        page.has_more_older ||= within.length<messages.length;messages=within;
+      }
+      const retained=older?this.rows:this.rows.filter(m=>m.delivery_state!=='committed' && this.attempts.has(m.client_msg_id));
       this.rows=mergeMessages(retained,messages);
       this.hasOlder=page.has_more_older || (caps.has('sync_backfill') && !older);this.older.hidden=!this.hasOlder;
       const firstLoad=!this.list.nodes.size;this.render();

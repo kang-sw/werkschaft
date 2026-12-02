@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
 import type { Conversation, Message, Plugin, SendPayload } from './api.ts';
 import { available, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
-import { eventWork, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL } from './wsext-render.ts';
 import { RoomPane } from './chat-view.ts';
 import { MailView } from './mail-view.ts';
@@ -221,4 +221,23 @@ test('destructive controls invoke the shared hold contract instead of a click co
   b.onclick?.();assert.equal(calls,0);confirmed!();assert.equal(calls,1);
   delete win.WsHoldConfirm;
   assert.equal(holdButton('delete',()=>calls++).disabled,true);
+});
+
+test('refresh revalidates loaded history beyond 200 rows including old edits and tombstones',async()=>{
+  const previous=Array.from({length:450},(_,i)=>message('m'+String(i).padStart(3,'0'),'', 'committed',i+1));
+  const server=previous.filter((_,i)=>i!==0 && i!==8).map((m,i)=>i===6?{...m,text_md:'edited old row'}:m);
+  server.push(message('new-450','','committed',451));
+  const pending=message('pending:retry','retry','failed',452);
+  const pane=Object.create(RoomPane.prototype) as RoomPane;let requests=0,renders=0;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:folder('r'),caps:new Set(),api:{room:()=>'/room',call:async(path:string)=>{
+    requests++;const q=new URL('http://localhost'+path).searchParams,before=q.get('before_sort_key');
+    const rows=server.filter(m=>!before || m.sort_key<before),limit=Number(q.get('limit'));
+    return {messages:rows.slice(-limit),has_more_older:rows.length>limit};
+  }}},rows:[...previous,pending],attempts:new Map([['retry',{}]]),generation:new Generation(),disposed:false,
+  timeline:{scrollHeight:100,scrollTop:5},list:{nodes:new Map([['existing',{}]])},older:{hidden:false},render:()=>renders++,settle:()=>{}});
+  await pane.load();
+  assert.equal(requests,3);assert.equal(renders,1);
+  assert.equal(pane.rows.some(m=>m.ext_msg_id==='m000' || m.ext_msg_id==='m008'),false);
+  assert.equal(pane.rows.find(m=>m.ext_msg_id==='m007')!.text_md,'edited old row');
+  assert.equal(pane.rows.at(-1),pending);assert.equal(pane.rows.length,450);
 });
