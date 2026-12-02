@@ -501,6 +501,41 @@ func TestPairingLostApprovalResponseRetainsCommittedDevice(t *testing.T) {
 	}
 }
 
+func TestPairingExistingRelaySlotRotatesCredentials(t *testing.T) {
+	store := testBridgeStore(t)
+	f := newPairingFixture(t, store, nil)
+	first, blob, _, _ := f.redeem(t)
+	old, err := f.manager.Approve(context.Background(), first.PairingCode, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture redeems each new pair with the same device public key.
+	next, blob, private, client := f.redeem(t)
+	device, err := f.manager.Approve(context.Background(), next.PairingCode, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.DeviceID != old.DeviceID || device.SlotID == old.SlotID || device.SlotToken == old.SlotToken {
+		t.Fatal("re-pair did not retain device identity and rotate slot credentials")
+	}
+	if devices := store.ListDevices(); len(devices) != 1 || !reflect.DeepEqual(devices[0], device) {
+		t.Fatalf("updated credentials not persisted: %v", devices)
+	}
+	host := store.HostIdentity()
+	pair, ok, err := f.data.Pair(host.HostID, next.PairingCode)
+	if err != nil || !ok || pair.Status != "approved" {
+		t.Fatalf("new pair not approved: %+v %v", pair, err)
+	}
+	reply, err := OpenHostReplyBlob(private, host.PublicKey, host.HostID, next.PairingCode, client.Nonce, pair.HostReplyBlob)
+	if err != nil || reply.SlotID != device.SlotID || reply.SlotToken != device.SlotToken {
+		t.Fatalf("phone did not receive rotated credentials: %v", err)
+	}
+	slots, err := f.data.Slots(host.HostID)
+	if err != nil || len(slots) != 1 || slots[0].SlotID != device.SlotID {
+		t.Fatalf("superseded slot not revoked: %+v %v", slots, err)
+	}
+}
+
 func TestPairingRejectsUndecryptableRedeemedBlob(t *testing.T) {
 	store := testBridgeStore(t)
 	f := newPairingFixture(t, store, nil)

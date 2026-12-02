@@ -539,23 +539,23 @@ test("CORS availability, storage failures and health allocation", async t => {
 });
 
 test("expired pair tombstone returns 410 until the bounded grace ends", async t => {
- const h = new Harness(t);
- const prefix = "/v1/hosts/hostaaaa";
- const created = await h.http(prefix + "/pair/create", {method: "POST", token: "host-secret"});
- const code = created.body.pairing_code;
- const redeemed = await h.http(prefix + "/pair/redeem", {method: "POST", body: {pairing_code: code, client_blob: "sealed"}});
- h.now += 300000;
- await h.sweep();
- for (const route of ["status?code=" + code, "redeem", "approve"]) {
-  const response = await h.http(prefix + "/pair/" + route, route.startsWith("status") ? {token: redeemed.body.redeem_ticket} : {
-   method: "POST", token: route === "approve" ? "host-secret" : undefined,
-   body: {pairing_code: code, client_blob: "sealed", slot_id: "phone", device_token_hash: "a".repeat(64), sealed_credentials: "sealed"}
-  });
-  assert.equal(response.status, 410, route);
- }
- await h.hibernate();
- h.now += 600000;
- await h.sweep();
- assert.equal((await h.http(prefix + "/pair/status?code=" + code)).status, 404);
- assert.equal(h.ctx().storage.alarm, null);
+  const h = new Harness(t);
+  const prefix = "/v1/hosts/hostaaaa";
+  const created = await h.http(prefix + "/pair/create", {method: "POST", token: "host-secret"});
+  const code = created.body.pairing_code;
+  const redeemed = await h.http(prefix + "/pair/redeem", {method: "POST", body: {pairing_code: code, client_blob: "sealed"}});
+  h.now += 300000;
+  await h.sweep();
+  for (const route of ["status?code=" + code, "redeem", "approve"]) {
+    const response = await h.http(prefix + "/pair/" + route, route.startsWith("status") ? {token: redeemed.body.redeem_ticket} : {
+      method: "POST", token: route === "approve" ? "host-secret" : undefined,
+      body: {pairing_code: code, client_blob: "sealed", slot_id: "phone", device_token_hash: "a".repeat(64), sealed_credentials: "sealed"}
+    });
+    assert.equal(response.status, 410, route);
+  }
+  await h.hibernate();
+  h.now += 600000;
+  await h.sweep();
+  assert.equal((await h.http(prefix + "/pair/status?code=" + code)).status, 404);
+  assert.equal(h.ctx().storage.alarm, null);
 });
