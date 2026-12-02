@@ -556,7 +556,14 @@
       }
     },
     "261202-feat-ws-mailbox-remote-peer": {
-      "registered_at": "2026-12-02T12:17:13Z"
+      "registered_at": "2026-12-02T12:17:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-02T12:43:40Z"
+      }
     },
     "261202-feat-ws-remote-bridge-engine": {
       "registered_at": "2026-12-02T12:17:20Z"
