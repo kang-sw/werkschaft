@@ -260,11 +260,25 @@ const base = process.argv[2];
     await legacy.locator('.wsv-tile').first().waitFor();
     await legacy.locator('[data-cam="zoom"]').first().click();
     await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
-    await legacy.evaluate(() => window.postMessage({
-      wbDoc: 'diagram-ack',
-      docKey: document.querySelector('meta[name="wb-doc-key"]').content,
-      requestId: 1,
-    }, '*'));
+    const ackProcessed = legacy.evaluate(() => new Promise(resolve => {
+      window.addEventListener('message', function onAck(ev) {
+        if (ev.source === window.parent && ev.data && ev.data.wbDoc === 'diagram-ack') {
+          window.removeEventListener('message', onAck);
+          requestAnimationFrame(() => resolve());
+        }
+      });
+    }));
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe.doc-frame');
+      const openEv = window.events.filter(ev => ev && ev.wbDoc === 'diagram-open').slice(-1)[0];
+      if (!openEv) throw new Error('missing diagram-open from legacy frame');
+      frame.contentWindow.postMessage({
+        wbDoc: 'diagram-ack',
+        docKey: openEv.docKey,
+        requestId: openEv.requestId,
+      }, '*');
+    });
+    await ackProcessed;
     await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
     assert.equal(await modal.count(), 0);
     console.log('PASS Markdown lightbox regression and older-host local fallback');

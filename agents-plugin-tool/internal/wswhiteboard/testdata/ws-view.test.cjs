@@ -264,29 +264,58 @@ test('camera and fullscreen VIEW_I18N keys resolve and focusDiagram handles reje
   const makeNode = (tag) => {
     const classes = new Set();
     const children = [];
+    const detach = (c) => {
+      if (c.parentNode && c.parentNode.children) {
+        const idx = c.parentNode.children.indexOf(c);
+        if (idx !== -1) c.parentNode.children.splice(idx, 1);
+      }
+    };
     return {
       tagName: tag,
       style: {},
       classList: makeClassList(classes),
       children,
       parentNode: null,
-      nextSibling: null,
+      get nextSibling() {
+        if (!this.parentNode || !this.parentNode.children) return null;
+        const i = this.parentNode.children.indexOf(this);
+        return i >= 0 && i + 1 < this.parentNode.children.length ? this.parentNode.children[i + 1] : null;
+      },
       setAttribute() {},
       getAttribute() { return ''; },
       hasAttribute() { return false; },
-      appendChild(c) { c.parentNode = this; children.push(c); return c; },
-      insertBefore(c) { c.parentNode = this; children.push(c); return c; },
+      appendChild(c) { detach(c); c.parentNode = this; children.push(c); return c; },
+      insertBefore(c, ref) {
+        detach(c);
+        c.parentNode = this;
+        if (!ref) {
+          children.push(c);
+          return c;
+        }
+        const idx = children.indexOf(ref);
+        if (idx === -1) throw new Error('NotFoundError');
+        children.splice(idx, 0, c);
+        return c;
+      },
       querySelectorAll: () => [],
       querySelector: () => null,
       addEventListener() {},
       removeEventListener() {},
     };
   };
+  const beforeShell = makeNode('p');
   const shellEl = makeNode('div');
+  const afterShell = makeNode('p');
   const viewEl = makeNode('div');
+  const beforeView = makeNode('p');
+  const afterView = makeNode('p');
   const mountParent = makeNode('div');
+  mountParent.appendChild(beforeView);
   mountParent.appendChild(viewEl);
+  mountParent.appendChild(afterView);
+  viewEl.appendChild(beforeShell);
   viewEl.appendChild(shellEl);
+  viewEl.appendChild(afterShell);
   const bodyEl = makeNode('body');
   const ctx2 = vm.createContext({
     document: {
@@ -325,6 +354,11 @@ test('camera and fullscreen VIEW_I18N keys resolve and focusDiagram handles reje
   assert.equal(rootClasses.has('wsv-focused'), false);
   assert.equal(viewEl.classList.contains('wsv-focus-root'), false);
   assert.equal(shellEl.classList.contains('wsv-focused-diagram'), false);
+  assert.deepEqual(viewEl.children, [beforeShell, shellEl, afterShell], 'shell restored to exact original sibling order');
+  assert.deepEqual(mountParent.children, [beforeView, viewEl, afterView], 'viewEl restored to exact original sibling order');
+  assert.equal(bodyEl.children.length, 0, 'viewEl removed from document.body');
+  assert.equal(shellEl.parentNode, viewEl);
+  assert.equal(viewEl.parentNode, mountParent);
 
   const docFrameSource = fs.readFileSync(path.join(__dirname, '../assets/doc-frame.js'), 'utf8');
   const posted = [];
@@ -352,13 +386,20 @@ test('camera and fullscreen VIEW_I18N keys resolve and focusDiagram handles reje
   dfCtx.window.addEventListener = (k, fn) => { (winListeners[k] = winListeners[k] || []).push(fn); };
   dfCtx.window.WsView = { focusDiagram: () => Promise.reject(new Error('init boom')) };
   vm.runInContext(docFrameSource, dfCtx);
-  posted.length = 0;
-  winListeners.message.forEach(fn => fn({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-close', docKey: 'k1' }]);
+  for (const [label, fn] of [
+    ['rejected focusDiagram', () => Promise.reject(new Error('init boom'))],
+    ['synchronous throw in focusDiagram', () => { throw new Error('sync boom'); }],
+    ['false result from focusDiagram', () => Promise.resolve(false)],
+  ]) {
+    posted.length = 0;
+    dfCtx.window.WsView = { focusDiagram: fn };
+    winListeners.message.forEach(h => h({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-close', docKey: 'k1' }], label);
+  }
   posted.length = 0;
   dfCtx.window.WsView = { focusDiagram: () => Promise.resolve(true) };
-  winListeners.message.forEach(fn => fn({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
+  winListeners.message.forEach(h => h({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
   await new Promise(r => setImmediate(r));
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-focused', docKey: 'k1' }]);
 });

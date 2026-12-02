@@ -368,11 +368,17 @@
       var a = parts[3], v = a.charAt(a.length - 1) === "%" ? parseFloat(a) / 100 : parseFloat(a);
       return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
     }
-    var cm = /^(?:color|oklab|oklch|lab|lch)\(([^)]*)\)$/i.exec(s);
-    if (!cm) return 0;
-    var slash = cm[1].split("/");
+    var fn = /^(color|oklab|oklch|lab|lch)\(([^)]*)\)$/i.exec(s);
+    if (!fn) return 0;
+    var slash = fn[2].split("/");
+    if (slash.length > 2) return 0;
+    var chans = slash[0].trim().split(/\s+/).filter(Boolean);
+    var minChans = fn[1].toLowerCase() === "color" ? 4 : 3;
+    if (chans.length < minChans) return 0;
     if (slash.length < 2) return 1;
-    var ca = slash[1].trim(), cv = ca.charAt(ca.length - 1) === "%" ? parseFloat(ca) / 100 : parseFloat(ca);
+    var ca = slash[1].trim();
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(ca)) return 0;
+    var cv = ca.charAt(ca.length - 1) === "%" ? parseFloat(ca) / 100 : parseFloat(ca);
     return isFinite(cv) ? Math.max(0, Math.min(1, cv)) : 0;
   }
 
