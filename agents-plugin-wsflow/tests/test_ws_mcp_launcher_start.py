@@ -13,6 +13,12 @@ import time
 import unittest
 from unittest import mock
 
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from launcher_test_support import patch_thread_clock
+
 LAUNCHER = Path(__file__).resolve().parents[1] / "bin" / "ws-mcp-launcher.py"
 
 
@@ -43,6 +49,9 @@ class LauncherStartContractTest(unittest.TestCase):
             patcher = mock.patch.object(subprocess, name, side_effect=AssertionError("unexpected executable spawn"))
             self.spawns[name] = patcher.start()
             self.addCleanup(patcher.stop)
+        watch_patcher = mock.patch.object(self.m, "watch_parent_exit")
+        watch_patcher.start()
+        self.addCleanup(watch_patcher.stop)
 
     def new_link(self):
         return self.m.DaemonLink(self.binary, "0.50.1", "windows", self.env, answer_budget=0.01, start_budget=0.1)
@@ -194,8 +203,11 @@ class LauncherStartContractTest(unittest.TestCase):
             def probe(timeout):
                 return self.endpoint, self.health if now[0] >= 4 else None
             with self.subTest(grace=grace), self.daemon_lock(), \
-                 mock.patch.object(self.m.time, "monotonic", side_effect=lambda: now[0]), \
-                 mock.patch.object(self.m.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)), \
+                 patch_thread_clock(
+                     self.m.time,
+                     monotonic_fn=lambda: now[0],
+                     sleep_fn=lambda seconds: now.__setitem__(0, now[0] + seconds),
+                 ), \
                  mock.patch.object(self.link, "probe", side_effect=probe), \
                  mock.patch.object(self.link, "start_daemon") as start:
                 self.m.DAEMON_RETRY_SECONDS = 75
@@ -221,8 +233,7 @@ class LauncherStartContractTest(unittest.TestCase):
             started_at.append(now[0])
             self.assertGreaterEqual(now[0], 20)
             return True
-        with mock.patch.object(self.m.time, "monotonic", side_effect=lambda: now[0]), \
-             mock.patch.object(self.m.time, "sleep", side_effect=sleep), \
+        with patch_thread_clock(self.m.time, monotonic_fn=lambda: now[0], sleep_fn=sleep), \
              mock.patch.object(self.link, "probe", side_effect=probe), \
              mock.patch.object(self.link, "start_daemon", side_effect=start) as starter:
             self.m.DAEMON_RETRY_SECONDS = 75
