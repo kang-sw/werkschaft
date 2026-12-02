@@ -630,6 +630,7 @@
         });
       });
       drawerObserver.observe(O.header);
+      drawerObserver.observe($('tkhandles'));
       if (O.drawerBoundary) drawerObserver.observe(O.drawerBoundary);
     }
     window.addEventListener('scroll', wkFramePlace, true); // any scroller moving the wiki frame's slot (capture: scroll does not bubble)
@@ -816,6 +817,7 @@
     api = {
       refresh: function () { render(); },
       openStore: openStore,
+      openRegister: openRegister,
       openSearch: qOpen,
       closeSearch: qClose,
       closeStore: function () { if (ui.open) collapse(); },

@@ -31,7 +31,7 @@ function region() { return header; }
 function $() { return null; }
 function q(sel) {
   if (sel === "dialog[open]") return dialogs;
-  if (sel === ".rpop:not([hidden]), .lmenu, #tkdrawer[open]") return menus;
+  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open]") return menus;
   return overlays;
 }
 function shPost(kind, m) { posts.push([kind, m]); }
@@ -70,6 +70,15 @@ run(`dialogs = [{matches: function () { return true; }}]; reads = [];`);
 rootObserver.fn([]); run('flush();');
 assert.deepEqual(Array.from(c.reads), ['style'], 'only an open modal needs its backdrop style');
 assert.equal(run('posts[posts.length - 1][1].dim'), .5);
+// Each new extension surface lifts through the same coalesced body observer.
+for (const surface of ['ecdrawer', 'ec-add-popover', 'ec-dialog']) {
+  run('dialogs = []; menus = [{getClientRects: function () { reads.push("extension"); return [{}]; }}]; reads = [];');
+  bodyAttrObserver.fn([]); run('flush();');
+  assert.deepEqual(Array.from(c.reads), ['extension'], surface);
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, surface);
+  run('menus = []; reads = [];'); bodyAttrObserver.fn([]); run('flush();');
+  assert.equal(run('root.hasAttribute("data-lifted")'), false, surface);
+}
 run('dialogs = []; reads = []; listeners.resize(); flush();');
 assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height'], 'resize refreshes mirrored header geometry');
 const headerObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.header));

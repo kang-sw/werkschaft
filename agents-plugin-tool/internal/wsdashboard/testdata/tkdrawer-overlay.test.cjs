@@ -318,6 +318,8 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   const rootClasses = new Set();
   const tkdrawer = makeEl('tkdrawer', ['tk', 'tk-drawer']);
   tkdrawer.getClientRects = () => (tkdrawer.hasAttribute('open') ? [{}] : []);
+  const chatdrawer = makeEl('ecdrawer', ['tk', 'tk-drawer', 'ec-drawer']);
+  chatdrawer.getClientRects = () => (chatdrawer.hasAttribute('open') ? [{}] : []);
   const parentWin = {};
 
   function notifyBodyAttr() {
@@ -373,7 +375,7 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
     region: () => ({ innerHTML: 'head', offsetHeight: 40 }),
     $: id => (id === 'tkdrawer' ? tkdrawer : null),
     q(sel) {
-      if (sel === '.rpop:not([hidden]), .lmenu, #tkdrawer[open]') return tkdrawer.hasAttribute('open') ? [tkdrawer] : [];
+      if (sel === '.rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open]') return [tkdrawer, chatdrawer].filter(n => n.hasAttribute('open'));
       return [];
     },
     tkApi: {
@@ -387,6 +389,11 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
     },
     shPost(kind, m) { trace.push('post:' + kind + (m && m.key ? ':' + m.key : '')); }
   });
+  frameCtx.window.WsExtChat = { close() {
+    if (chatdrawer.hasAttribute('open')) {
+      trace.push('closeChat'); chatdrawer.removeAttribute('open'); notifyBodyAttr();
+    }
+  } };
   frameCtx.window.MutationObserver = frameCtx.MutationObserver;
   frameCtx.window.ResizeObserver = frameCtx.ResizeObserver;
   vm.runInContext(shellSrc + '\n' + railKeySrc + '\n' + railOpenSrc + '\n' + shFrameInitSrc + '\nshFrameInit();', frameCtx);
@@ -470,12 +477,29 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   assert.equal(frameCtx.root.hasAttribute('data-lifted'), false);
   assert.equal(trace[trace.length - 1], 'post:layout');
 
+  // Chat shares the open/hidden observer, frame lifting and both rail handoffs.
+  for (const viaKey of [true, false]) {
+    chatdrawer.setAttribute('open', ''); notifyBodyAttr(); flushFrames();
+    assert.equal(frameCtx.root.hasAttribute('data-lifted'), true, 'Chat lifts the frame');
+    trace.length = 0;
+    if (viaKey) docListeners.keydown.forEach(fn => fn({
+      code: 'Backquote', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, isComposing: false,
+      preventDefault() {}
+    }));
+    else winListeners.message.forEach(fn => fn({source: parentWin, origin: 'http://localhost', data: {wsShell: 'rail-open'}}));
+    assert.equal(chatdrawer.hasAttribute('open'), false);
+    assert.ok(trace.includes('closeChat'));
+    if (viaKey) assert.ok(trace.indexOf('closeChat') < trace.indexOf('post:key:rail'));
+    flushFrames();
+    assert.equal(frameCtx.root.hasAttribute('data-lifted'), false, 'Chat closure lowers the frame');
+  }
+
   // Standalone (unframed, non-shell) railOpen(true) also collapses #tkdrawer directly via tkApi.closeStore().
-  let standaloneClosed = 0;
+  let standaloneClosed = 0, standaloneChatClosed = 0;
   const standaloneClasses = new Set();
   const standaloneCtx = vm.createContext({
     console,
-    window: {},
+    window: {WsExtChat: {close() { standaloneChatClosed++; }}},
     framed: false,
     shell: false,
     railEl: {},
@@ -488,6 +512,8 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   vm.runInContext(railOpenSrc, standaloneCtx);
   standaloneCtx.railOpen(true);
   assert.equal(standaloneClosed, 1);
+  assert.equal(standaloneChatClosed, 1);
   standaloneCtx.railOpen(false);
   assert.equal(standaloneClosed, 1);
+  assert.equal(standaloneChatClosed, 1);
 });

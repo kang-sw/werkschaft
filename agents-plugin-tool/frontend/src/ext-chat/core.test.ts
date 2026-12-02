@@ -1,0 +1,224 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
+import type { Conversation, Message, Plugin, SendPayload } from './api.ts';
+import { available, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
+import { eventWork, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { parseAST, renderBody, safeURL } from './wsext-render.ts';
+import { RoomPane } from './chat-view.ts';
+import { MailView } from './mail-view.ts';
+import { hierarchy } from './contacts-org-view.ts';
+
+// A deliberately small DOM with mutation counters. No HTML parser is present:
+// any accidental innerHTML use fails instead of making the test safe by accident.
+class Node {
+  tag: string; children: Node[]=[]; parent: Node|null=null; attributes=new Map<string,string>();
+  value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
+  static operations=0;
+  constructor(tag='text',text=''){this.tag=tag;this.text=text;}
+  set innerHTML(_:string){throw Error('unsafe HTML');}
+  set textContent(text:string){this.children=[];this.text=text;}
+  get textContent():string{return this.text+this.children.map(n=>n.textContent).join('');}
+  setAttribute(k:string,v:string){this.attributes.set(k,v);}
+  append(...nodes:Node[]){for(const n of nodes)this.insertBefore(n,null);}
+  insertBefore(n:Node,before:Node|null){Node.operations++;n.detach();n.parent=this;const i=before?this.children.indexOf(before):-1;if(i<0)this.children.push(n);else this.children.splice(i,0,n);}
+  detach(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
+  remove(){Node.operations++;this.detach();}
+  replaceWith(n:Node){Node.operations++;const p=this.parent;if(!p)throw Error('missing parent');const i=p.children.indexOf(this);n.detach();p.children[i]=n;n.parent=p;this.parent=null;}
+  get firstElementChild():Node|null{return this.children[0] || null;}
+  get nextElementSibling():Node|null{if(!this.parent)return null;return this.parent.children[this.parent.children.indexOf(this)+1] || null;}
+}
+const dom={
+  createElement:(tag:string)=>new Node(tag),
+  createTextNode:(text:string)=>new Node('text',text),
+};
+Object.defineProperty(globalThis,'document',{value:dom,configurable:true});
+Object.defineProperty(globalThis,'window',{value:{wsT:(k:string)=>k,setTimeout,clearTimeout},configurable:true});
+const asElement=(n:Node)=>n as unknown as HTMLElement;
+const message=(id:string,client='',state='committed',ts=10):Message=>({ext_msg_id:id,client_msg_id:client,delivery_state:state,ts_ms:ts,sort_key:String(ts).padStart(20,'0'),text_md:'hello',plain_fallback:'hello',deleted_at_ms:0} as Message);
+const folder=(id:string,role='sent',extra:Partial<Conversation>={}):Conversation=>({conversation_ext_id:id,kind:'mail_folder',folder_role:role,is_archived:false,tombstone:false,...extra} as Conversation);
+
+test('capabilities select tabs independently of drawer domain and group stopped unknown plugins',()=>{
+  const caps=new Set(['chat','mail','user_directory','dm']);
+  assert.deepEqual(tabs(caps),['chat','contacts','org','mail','search']);
+  assert.deepEqual(tabs(new Set()),['search']);
+  const p=(id:string,known:boolean,domains:string[]):Plugin=>({plugin_id:id,capabilities_known:known,domains} as Plugin);
+  const plugins=[p('both',true,['chat','mail']),p('stopped',false,[]),p('mail',true,['mail'])];
+  assert.deepEqual(available(plugins,'chat').known.map(p=>p.plugin_id),['both']);
+  assert.deepEqual(available(plugins,'chat').unknown,available(plugins,'mail').unknown);
+  assert.equal(roomVisible({kind:'channel_public'} as Conversation,caps,false),false);
+  assert.equal(roomVisible({kind:'dm'} as Conversation,caps,false),true);
+});
+
+test('mail optimistic target uses live sent folder in bytewise order or selected fallback',()=>{
+  const rows=[folder('z'),folder('a'),folder('0','sent',{is_archived:true}),folder('1','sent',{tombstone:true}),folder('inbox','inbox')];
+  assert.equal(composeTarget(rows,'inbox'),'a');
+  assert.equal(composeTarget([folder('inbox','inbox')],'inbox'),'inbox');
+  // UTF-16 order differs from UTF-8 for supplementary and private-use code points.
+  assert.ok(byteCompare('\uE000','\u{10000}')<0);
+});
+
+test('preflight counts UTF-8 bytes, individual files, aggregate bytes and attachment count',()=>{
+  assert.equal(preflight('🙂',[],{max_text_bytes:3}),'text_limit');
+  assert.equal(preflight('🙂',[],{max_text_bytes:4}),null);
+  assert.equal(preflight(' ',[],{}),'empty');
+  assert.equal(preflight('',[{size:1}],{}),null);
+  assert.equal(preflight('x',[{size:6}],{max_attachment_bytes:5}),'file_limit');
+  assert.equal(preflight('x',[{size:25*1024*1024+1}],{}),'file_limit');
+  assert.equal(preflight('x',[{size:70*1024*1024},{size:70*1024*1024}],{}),'file_limit');
+  assert.equal(preflight('x',Array.from({length:3},()=>({size:1})),{max_attachments_per_msg:2}),'count_limit');
+});
+
+test('echo reconciliation preserves one authoritative row and local read cursor never regresses',()=>{
+  const optimistic=message('pending:c','c','sending');
+  const committed=message('server','c','committed',12);
+  assert.deepEqual(mergeMessages([optimistic],[committed]),[committed]);
+  assert.deepEqual(mergeMessages([committed],[{...optimistic,delivery_state:'failed'}]),[committed]);
+  const cursor=new ReadCursor(10,'b');
+  assert.equal(cursor.advance(message('a','', 'committed',10)),false);
+  assert.equal(cursor.advance(message('c','', 'committed',10)),true);
+  assert.equal(cursor.advance(message('z','', 'sending',99)),false);
+  assert.equal(cursor.advance(message('a','', 'committed',9)),false);
+  assert.equal(cursor.id,'c');
+  assert.deepEqual(mergeMessages([committed],[{...committed,tombstone:true}]),[]);
+});
+
+test('keyed updates preserve unaffected nodes and have zero idle DOM operations',()=>{
+  const host=new Node('div'),list=new KeyedList<{id:string,text:string}>(asElement(host));
+  const rows=Array.from({length:200},(_,i)=>({id:String(i),text:'message '+i}));
+  const render=(r:{text:string})=>asElement(new Node('article',r.text));
+  list.update(rows,r=>r.id,render);const stable=list.nodes.get('150')!.node;
+  Node.operations=0;list.update(structuredClone(rows),r=>r.id,render);assert.equal(Node.operations,0);
+  rows[100]!.text='edited';list.update(rows,r=>r.id,render);
+  assert.equal(Node.operations,1);assert.equal(list.nodes.get('150')!.node,stable);
+  Node.operations=0;list.update([...rows,{id:'last',text:'new'}],r=>r.id,render);
+  assert.equal(Node.operations,1);assert.equal(list.nodes.get('150')!.node,stable);
+  assert.equal(host.children.length,201);
+});
+
+test('safe AST renders all six tags as DOM data, daemon blobs and safe links',()=>{
+  const visits:string[]=[],ctx={plugin:'test',mention:(id:string)=>visits.push('mention:'+id),channel:(id:string)=>visits.push('channel:'+id),quote:(id:string)=>visits.push('quote:'+id)};
+  const raw=JSON.stringify({version:1,nodes:[
+    {kind:'text',text:'&lt;img src=x onerror=alert(1)&gt; **safe** [bad](javascript:alert)'},
+    {kind:'image',ref:'../../secret&amp;literal',alt:'&lt;unsafe&gt;'},
+    {kind:'file',ref:'C:\\secret',name:'&lt;file&gt;',size:2},
+    {kind:'mention',user:'u',label:'&lt;u&gt;'},
+    {kind:'channel',id:'room',label:'Room'},
+    {kind:'quote',msg:'m',author:'Author'},
+    {kind:'card',title:'&lt;title&gt;',url:'javascript:alert(1)',body:'<script>no</script>'},
+    {kind:'card',title:'safe',url:'https://example.com/?a=1&b=2'},
+  ]});
+  const body=renderBody('',raw,ctx) as unknown as Node;
+  const all=(n:Node):Node[]=>[n,...n.children.flatMap(all)];
+  const nodes=all(body);
+  assert.ok(body.textContent.includes('<img src=x onerror=alert(1)>'));
+  assert.equal(nodes.filter(n=>n.tag==='img').length,1);
+  const image=nodes.find(n=>n.tag==='img')!;assert.equal(image.loading,'lazy');assert.ok(image.src.startsWith('/api/ext/chat/plugins/test/blobs/resolve?'));
+  assert.ok(image.src.includes('ext_ref=..%2F..%2Fsecret%26amp%3Bliteral'));
+  for(const n of nodes.filter(n=>n.tag==='button'))n.onclick?.();
+  assert.deepEqual(visits,['mention:u','channel:room','quote:m']);
+  assert.equal(nodes.some(n=>n.tag==='script'),false);
+  assert.equal(nodes.filter(n=>n.tag==='a' && n.href.startsWith('javascript:')).length,0);
+  const link=nodes.find(n=>n.href.startsWith('https:'))!;assert.equal(link.href,'https://example.com/?a=1&b=2');assert.equal(link.rel,'noopener noreferrer');
+  assert.equal(safeURL('java\nscript:alert(1)'),null);assert.equal(safeURL('file:///etc/passwd'),null);
+  assert.equal(parseAST('{"version":2,"nodes":[]}'),null);
+  assert.equal(parseAST('x'.repeat(65537)),null);
+  assert.ok(blobURL('p','https://untrusted').startsWith('/api/ext/chat/'));
+});
+
+test('JSON and multipart send carry one payload and repeated browser File values without paths',async()=>{
+  const requests:{url:string;init:RequestInit}[]=[];
+  const request:typeof fetch=async(input,init)=>{requests.push({url:String(input),init:init!});return new Response(JSON.stringify({message:message('server','client')}),{status:200,headers:{'Content-Type':'application/json'}});};
+  const api=new ChatAPI(request),payload:SendPayload={workspace_id:'w',conversation_ext_id:'room/1',client_msg_id:'client',text_md:'text'};
+  await api.send('p',payload,[]);
+  assert.equal(requests[0]!.url,'/api/ext/chat/plugins/p/conversations/room%2F1/messages');
+  assert.deepEqual(JSON.parse(String(requests[0]!.init.body)),payload);
+  const files=[new File(['one'],'one.txt'),new File(['two'],'two.txt')];
+  await api.send('p',payload,files);
+  const form=requests[1]!.init.body as FormData;
+  assert.equal(form.getAll('payload').length,1);assert.deepEqual(JSON.parse(String(form.get('payload'))),payload);
+  assert.deepEqual(form.getAll('files').map(f=>(f as File).name),['one.txt','two.txt']);
+  assert.equal(requests[1]!.init.credentials,'same-origin');
+});
+
+test('failed send retries retain exact ID, payload and files and obey retry delay',async()=>{
+  const calls:{payload:SendPayload;files:readonly File[]}[]=[];const payload:SendPayload={workspace_id:'w',conversation_ext_id:'selected',client_msg_id:'same-id',text_md:'original'};
+  const files=[new File(['a'],'a.txt')],attempt={payload,files,retryAt:0,error:''};
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',api:{send:async(_p:string,p:SendPayload,f:readonly File[])=>{calls.push({payload:structuredClone(p),files:f});if(calls.length===1)throw new ApiError({message:'retry later',conversation_ext_id:'sent',retry_after_ms:60000});return {message:{...message('server','same-id'),conversation_ext_id:'sent'}};}}},rows:[],attempts:new Map([['same-id',attempt]]),render:()=>{},settle:()=>{}});
+  await pane.sendAttempt(attempt);assert.equal(pane.rows[0]!.delivery_state,'failed');assert.equal(payload.conversation_ext_id,'sent');
+  await pane.sendAttempt(attempt);assert.equal(calls.length,1);
+  attempt.retryAt=0;await pane.sendAttempt(attempt);assert.equal(calls.length,2);
+  assert.equal(calls[1]!.payload.client_msg_id,'same-id');assert.equal(calls[1]!.payload.text_md,'original');assert.equal(calls[1]!.files,files);
+  assert.equal(pane.rows.length,1);assert.equal(pane.rows[0]!.ext_msg_id,'server');assert.equal(pane.attempts.size,0);
+});
+
+test('folder and organization hierarchy tolerates cycles and missing parents',()=>{
+  const rows=[{id:'a',parent:'b'},{id:'b',parent:'a'},{id:'c',parent:'missing'}];
+  assert.deepEqual(hierarchy(rows,r=>r.id,r=>r.parent).map(r=>r.row.id),['c','a','b']);
+});
+
+test('all eleven locales have actual extension client translations and matching placeholders',async()=>{
+  const locales=['de','en','es','fr','it','ja','ko','pt-BR','ru','zh-Hans','zh-Hant'];
+  const tables=await Promise.all(locales.map(async locale=>JSON.parse(await readFile(new URL('../../../internal/wsi18n/tables/'+locale+'.json',import.meta.url),'utf8')) as Record<string,string>));
+  const english=tables[1]!,keys=Object.keys(english).filter(k=>k.startsWith('js.extchat.'));
+  assert.ok(keys.length>=80);
+  for(const [i,table] of tables.entries()){
+    assert.deepEqual(Object.keys(table).filter(k=>k.startsWith('js.extchat.')).sort(),[...keys].sort(),locales[i]);
+    for(const key of keys){assert.ok(table[key]?.trim(),locales[i]+': '+key);assert.deepEqual(table[key]!.match(/\{\d+\}/g) || [],english[key]!.match(/\{\d+\}/g) || [],locales[i]+': '+key);}
+    if(locales[i]!=='en')assert.notEqual(table['js.extchat.unknown_until_started'],english['js.extchat.unknown_until_started']);
+  }
+});
+
+test('SSE invalidations accept projector IDs, service targets and refetch markers without touching unrelated rooms',()=>{
+  const active={plugin:'p',workspace:'w',room:'c'};
+  assert.deepEqual(eventWork('message.upsert',{plugin_id:'p',payload:{workspace_ext_id:'w',conversation_ext_id:'c'}},active),{list:true,runtime:false,rooms:true,messages:true,proposals:false});
+  const other=eventWork('message.upsert',{plugin_id:'p',payload:{workspace_ext_id:'w',conversation_ext_id:'other'}},active);
+  assert.equal(other.messages,false);assert.equal(other.rooms,true);
+  assert.equal(eventWork('proposal.created',{plugin_id:'p',payload:{workspace_ext_id:'w',conversation_ext_id:'c'}},active).proposals,true);
+  assert.equal(eventWork('conversation.updated',{plugin_id:'p',payload:{workspace_id:'w',conversation_ext_id:'c'}},active).rooms,true);
+  assert.equal(eventWork('message.upsert',{plugin_id:'different',payload:{refetch:true}},active).runtime,false);
+  assert.deepEqual(eventWork('message.upsert',{plugin_id:'p',payload:{refetch:true}},active),{list:true,runtime:true,rooms:true,messages:true,proposals:true});
+});
+
+test('room metadata changes preserve the composer and rebuild preferences only on a preference change',()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  const room={...folder('r'),display_name:'Room',topic:'Topic',agent_read_opt_in:false,allow_approval_mode:false,pinned_local:false};
+  let rebuilds=0;
+  const composer={draft:'keep this draft'};
+  Object.assign(pane,{options:{room},composer,title:{textContent:'Room'},topic:{textContent:'Topic'},prefControls:()=>rebuilds++});
+  pane.updateRoom({...room,unread_count:2});
+  assert.equal(rebuilds,0);assert.equal(pane.composer,composer);
+  pane.updateRoom({...room,display_name:'Renamed',agent_read_opt_in:true});
+  assert.equal(rebuilds,1);assert.equal(pane.title.textContent,'Renamed');assert.equal(pane.composer,composer);
+});
+
+test('mail follows a newly returned server folder on failure and success while moving the same retry snapshot',async()=>{
+  const p:SendPayload={workspace_id:'w',conversation_ext_id:'new-sent',client_msg_id:'stable',text_md:'draft'};
+  const files=[new File(['attachment'],'a.txt')],attempt={payload:p,files,retryAt:500,error:'retry'};
+  const failed={...message('pending:stable','stable','failed'),conversation_ext_id:'new-sent'};
+  const source=Object.create(RoomPane.prototype) as RoomPane,target=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(source,{options:{room:folder('old')},rows:[failed],attempts:new Map([['stable',attempt]]),render:()=>{}});
+  Object.assign(target,{options:{room:folder('new-sent')},rows:[],attempts:new Map(),render:()=>{}});
+  const view=Object.create(MailView.prototype) as MailView;let fetched=0,picked='';
+  Object.assign(view,{rooms:[folder('old')],options:{plugin:'p',workspace:'w',api:{plugin:()=>'/plugins/p',call:async(path:string)=>{fetched++;assert.equal(path,'/plugins/p/conversations?workspace_id=w');return {conversations:[folder('old'),folder('new-sent')]};}}},update:(rooms:Conversation[])=>{view.rooms=rooms;},getPane:()=>target,pick:(id:string)=>{picked=id;}});
+  await view.relocate(source,failed,attempt);
+  assert.equal(fetched,1);assert.equal(picked,'new-sent');assert.equal(source.rows.length,0);assert.equal(source.attempts.size,0);
+  assert.equal(target.attempts.get('stable'),attempt);assert.equal(target.attempts.get('stable')!.files,files);
+  assert.equal(target.rows[0],failed);
+  const committed={...failed,ext_msg_id:'server',delivery_state:'committed'};
+  source.rows=[committed];target.attempts.delete('stable');
+  await view.relocate(source,committed);
+  assert.equal(fetched,1);assert.equal(target.rows.length,1);assert.equal(target.rows[0]!.ext_msg_id,'server');assert.equal(source.rows.length,0);
+});
+
+test('destructive controls invoke the shared hold contract instead of a click confirmation',()=>{
+  let confirmed:(()=>void)|undefined,calls=0;
+  const win=window as Window & {WsHoldConfirm?:{attach(el:HTMLElement,opts:{onConfirm():void}):void}};
+  win.WsHoldConfirm={attach(_el,opts){confirmed=opts.onConfirm;}};
+  const b=holdButton('delete',()=>calls++) as unknown as Node;
+  b.onclick?.();assert.equal(calls,0);confirmed!();assert.equal(calls,1);
+  delete win.WsHoldConfirm;
+  assert.equal(holdButton('delete',()=>calls++).disabled,true);
+});

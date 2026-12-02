@@ -199,3 +199,66 @@ func TestWrefHoverModuleDevRoot(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 }
+
+func TestExtChatDrawerModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := os.WriteFile(filepath.Join(gen, extChatDrawerModule), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, extChatDrawerModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestExtChatDrawerAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := extChatDrawerAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^ext-chat-drawer-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	request.Host = "127.0.0.1"
+	request.RemoteAddr = "127.0.0.1:12345"
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("local module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+	request.RemoteAddr = "10.0.0.2:12345"
+	if got := authServe(f.d, request); got.Code != http.StatusNotFound {
+		t.Fatalf("nonlocal module request: got %d, want 404", got.Code)
+	}
+	assets, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets.data.ExtChatFile != name || !bytes.Contains([]byte(assets.data.TrackerCSS), []byte(".ec-drawer")) {
+		t.Fatal("session/frame assets must carry the extension module name and drawer styles")
+	}
+}

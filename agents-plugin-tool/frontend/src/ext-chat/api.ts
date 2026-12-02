@@ -1,0 +1,76 @@
+export interface Limits { max_text_bytes?: number; max_attachments_per_msg?: number; max_attachment_bytes?: number; supported_reactions?: string[] }
+export interface Plugin { plugin_id: string; name: string; domains: string[]; capabilities: string[]; capabilities_known: boolean; limits: Limits; status: string; enabled: boolean }
+export interface Drawer { drawer_id: string; plugin_id: string; domain: 'chat' | 'mail'; workspace_ext_id: string; label: string; accent: string; hidden: boolean; plugin_status: string; auth_state: string; unread_count: number; unread_mention_count: number; workspace_removed: boolean }
+export interface Workspace { workspace_ext_id: string; display_name: string }
+export interface Conversation { workspace_ext_id: string; conversation_ext_id: string; kind: string; display_name: string; parent_ext_id: string; folder_role: string; topic: string; is_archived: boolean; tombstone: boolean; unread_count: number; unread_mention_count: number; agent_read_opt_in: boolean; allow_approval_mode: boolean; pinned_local: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
+export interface Attachment { ext_ref: string; blob_id?: string; filename: string; mime: string; size_bytes: number; thumb_ext_ref?: string }
+export interface MailMeta { subject: string; to: string[]; cc?: string[]; bcc?: string[]; in_reply_to?: string; is_starred?: boolean }
+export interface Message { plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; ext_msg_id: string; client_msg_id: string; delivery_state: string; delivery_error: string; ts_ms: number; sort_key: string; sender_ext_id: string; text_md: string; plain_fallback: string; ext_tags_json: string; thread_root_id: string; thread_broadcast: boolean; reply_to_ext_msg_id: string; reply_preview?: {sender_name: string; snippet: string}; reactions?: {emoji: string; count: number; reacted_by_self: boolean}[]; attachments?: Attachment[]; read_receipt?: {read_count: number; unread_count: number}; mail_meta?: MailMeta; deleted_at_ms: number; tombstone?: boolean }
+export interface MessagePage { messages: Message[]; has_more_older: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
+export interface User { ext_user_id: string; display_name: string; handle?: string; email?: string; department?: string; title?: string; org_node_ext_id?: string; avatar_ext_ref?: string; avatar_blob_id?: string }
+export interface OrgNode { org_node_ext_id: string; parent_org_node_ext_id: string; display_name: string; member_count: number }
+export interface Challenge { challenge_id: string; message?: string; qr_text?: string; challenge_asset_blob_id?: string; fields_schema?: {key: string; type: string; label?: string; placeholder?: string; required?: boolean}[] }
+export interface Runtime { workspaces: Workspace[]; capabilities: string[]; limits: Limits; status: string; auth_state: string; active_challenge?: Challenge }
+export interface SendPayload { workspace_id: string; conversation_ext_id: string; client_msg_id: string; text_md: string; thread_root_id?: string; thread_broadcast?: boolean; reply_to_ext_msg_id?: string; mail_meta?: MailMeta }
+export interface Proposal { proposal_id: string; plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; kind: string; mode: string; status: string; proposer_label: string; payload: Record<string, unknown>; error_text: string }
+export interface LiveEvent { plugin_id: string; payload: Record<string, unknown> }
+export const eventNames = ['message.upsert', 'message.reconciled', 'message.deleted', 'conversation.updated', 'workspace.updated', 'ephemeral', 'plugin.status', 'proposal.created', 'proposal.updated', 'drawer.changed'] as const;
+export class ApiError extends Error {
+  readonly detail: Record<string, unknown>;
+  constructor(detail: Record<string, unknown>) { super(String(detail.message || detail.error)); this.detail = detail; }
+}
+export class ChatAPI {
+  readonly request: typeof fetch;
+  constructor(request: typeof fetch = fetch) { this.request = request; }
+  async call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+    const response = await this.request(path.startsWith('/api/') ? path : '/api/ext/chat' + path, { method, credentials: 'same-origin', cache: 'no-store', ...(body === undefined ? {} : {headers: multipart ? {} : {'Content-Type': 'application/json'}, body: multipart ? body : JSON.stringify(body)}) });
+    if (response.status === 204) return undefined as T;
+    const result: unknown = await response.json();
+    if (!response.ok) throw new ApiError(result as Record<string, unknown>);
+    return result as T;
+  }
+  plugin(id: string): string { return '/plugins/' + encodeURIComponent(id); }
+  room(id: string, conv: string): string { return this.plugin(id) + '/conversations/' + encodeURIComponent(conv); }
+  send(plugin: string, payload: SendPayload, files: readonly File[]): Promise<{message: Message}> {
+    let body: SendPayload | FormData = payload;
+    if (files.length) { body = new FormData(); body.append('payload', JSON.stringify(payload)); for (const file of files) body.append('files', file, file.name); }
+    return this.call(this.room(plugin, payload.conversation_ext_id) + '/messages', 'POST', body);
+  }
+}
+export function query(values: Record<string, string | number | boolean | undefined>): string {
+  const q = new URLSearchParams(); for (const [k,v] of Object.entries(values)) if (v !== undefined && v !== '') q.set(k, String(v)); return '?' + q;
+}
+export function blobURL(plugin: string, ref: string, purpose = 'full', download = false): string { return '/api/ext/chat/plugins/' + encodeURIComponent(plugin) + '/blobs/resolve' + query({ext_ref: ref, purpose, download: download ? 1 : undefined}); }
+export type Translator = (key: string, ...args: (string | number)[]) => string;
+export const tr: Translator = (key, ...args) => (window as Window & {wsT: Translator}).wsT(key, ...args);
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] { const n = document.createElement(tag); n.className = className; if (text !== undefined) n.textContent = text; return n; }
+export function button(label: string, action: () => void, className = 'ec-button'): HTMLButtonElement { const n = el('button', className, label); n.type = 'button'; n.onclick = action; return n; }
+const iconPaths: Record<string,string> = {
+  'messages-square':'M3 3h14v11H8l-5 4z M8 18h9l4 3V8h-2',
+  mail:'M3 5h18v14H3z M3 5l9 7 9-7',
+  users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
+  network:'M9 3h6v6H9z M2 16h6v6H2z M16 16h6v6h-6z M12 9v4 M5 16v-3h14v3',
+  search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6',
+  plus:'M12 5v14 M5 12h14',
+  'chevron-up':'M6 15l6-6 6 6',
+  'chevron-down':'M6 9l6 6 6-6',
+  paperclip:'M21 11l-9 9a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L10 18a2 2 0 0 1-3-3l9-9',
+  'list-checks':'M9 6h12 M9 12h12 M9 18h12 M2 6l2 2 3-4 M2 12l2 2 3-4 M2 18l2 2 3-4',
+  settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
+};
+export function icon(name: string): SVGSVGElement {
+  const n=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  n.setAttribute('class','ec-icon');n.setAttribute('aria-hidden','true');n.setAttribute('viewBox','0 0 24 24');
+  const path=document.createElementNS(n.namespaceURI,'path');path.setAttribute('d',iconPaths[name] || iconPaths['messages-square']!);n.append(path);return n;
+}
+export function report(error: unknown, host: HTMLElement): void { host.textContent = error instanceof Error ? error.message : String(error); }
+export function field(label: string, input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): HTMLLabelElement { const n = el('label','ec-field'); n.append(el('span','',label),input); return n; }
+
+export function holdButton(label:string, action:()=>void):HTMLButtonElement {
+  const n=button(label,()=>{},'ec-button danger');
+  n.title=tr("js.hold.hint");
+  const hold=(window as Window & {WsHoldConfirm?:{attach(el:HTMLElement,opts:{onConfirm():void}):unknown}}).WsHoldConfirm;
+  if(hold)hold.attach(n,{onConfirm:action});else n.disabled=true;
+  return n;
+}
