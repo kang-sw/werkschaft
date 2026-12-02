@@ -339,6 +339,404 @@ Verification:
   content as before; deferred regions show the spinner placeholder briefly
   and then their content, without layout shift of the visible board.
 
+### Checkpoint (7a5be1ce0) - 2026-12-02
+
+Phase 1 remains incomplete. The worker stopped under the non-convergence
+rule after the correction run still failed the forced-layout acceptance
+budget. No Phase 1 Result is recorded; Phase 2 remains unresolved and was
+not implemented, following owner decision (2014)=a.
+
+Implemented checkpoints:
+
+- `c5562529c`: canonical incoming board parsing, phased region preparation
+  and frame-coalesced DOM applies, read snapshot reuse, and session-scoped
+  after-paint overview/audit/Mermaid work for initial load and swaps.
+- `52a9c8245`: fixed both Important findings from the independent lite
+  review: invalid anchor search pivots and exception isolation between
+  batched regions. Added regression coverage for both.
+- `7a5be1ce0`: phased whiteboard pill/rail initialization and conversation
+  jump-button updates; adapted isolated Go extraction fixtures.
+
+Verification evidence:
+
+- Baseline `71d5da3ce`: frontend verification passed 256 tests; dashboard
+  Node suite had 2,129 tests (2,110 passed, one failed, 18 skipped). The
+  unchanged-turn whiteboard fold assertion in `session-reentry-burst.test.cjs`
+  was already failing. Baseline Go had ten dashboard failures, plus
+  `wsholdergo` descendant cleanup and generated-package catalog failures.
+  Running `python3 scripts/generate-package-assets.py` remotely resolved
+  the package/catalog failures without source changes. Windows vet passed.
+- Correction run `exec_evident-vastly-phony` on w5090: combined dashboard
+  and whiteboard Node suites had 2,169 tests (2,149 passed, the same one
+  failed, 19 skipped). `go test ./internal/wsdashboard ./internal/wswhiteboard`
+  passed whiteboard; dashboard retained its ten baseline failures and one
+  new fixture failure: `TestBoardHistoryHooksSurroundSSESwap` throws
+  `ReferenceError: prepareSwap is not defined`. The fixture's executable
+  source assembly still needs correction; changing only its initial static
+  extraction was insufficient. `GOOS=windows go vet ./...` passed.
+- Current browser results: `TestJankRecorderContracts` passed all 23
+  contracts; `TestWarmSwitchReadsBrowser` passed with seven region messages
+  sharing one scroll read phase; `TestSessionSwapBrowser` passed its
+  repeated swaps, shell frame identity, and late-answer checks. The earlier
+  shell identity failure did not recur on either current or base assets.
+- `TestSwapForcedLayoutsBrowser` failed twice: initially 7/7/7 forced
+  layouts, then 7/6/6 after the boot correction, against provisional
+  `MAX_FORCED = 5`. A same-snapshot comparison using base JavaScript assets
+  measured 7/8/7 against its original limit of 6. The current implementation
+  improves some swaps but does not meet Decision 7's strictly-below-6 gate.
+  The limit remains provisional; it was not raised to hide the failure.
+- Remaining current trace sites include editor focus/reconciliation,
+  board-note editor attachment/render, the shared whiteboard read step,
+  session scroll placement, shell bridge posting, iframe sizing, and the
+  explicitly deferred `freeOnCardResize` path. Do not implement Phase 2
+  resize changes as part of this retry without a new owner direction.
+- The independent lite review artifact is
+  `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/ba8885d2-01-findings.md`.
+  Both Important findings were fixed once; no re-review was run, per the
+  allocated lite policy. Minor follow-ups include conservative flushes
+  before every non-region event, no explicit paired entries/convlive test,
+  retained Mermaid placeholder height and loader retry behavior, and a
+  possible initial ResizeObserver height mismatch. None was promoted to a
+  Critical finding.
+
+Retry context:
+
+- Stop reason: second failure of the forced-layout budget after a correction,
+  and repeated missing-dependency failure in the isolated history fixture.
+  The next worker must retry at the lead-selected higher tier.
+- Reproduce remotely with
+  `bash D:/sys_lock.sh remote w5090 parallel-run loaf-retry 15 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\atlantic-refurbish-envoy' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && python3 scripts/generate-package-assets.py && WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=/home/sw.kang-libhbs/.cache/ms-playwright go test ./internal/wsdashboard -run "^(TestSwapForcedLayoutsBrowser|TestBoardHistoryHooksSurroundSSESwap)$" -count=1 -v'`.
+- No local Go tests/builds were run. Remote baseline diagnostic helpers were
+  removed from the worktree after completion. No approved visual reference
+  was linked; the full deferred-region LOOK acceptance remains unverified.
+- Dogfood surprise outside this ticket's scope: one `exec.shell` launch
+  failed to obtain its holder descriptor within 20 seconds, and Bash-based
+  Node checks hung while direct `node.exe` execution worked. The lead was
+  notified for disposition; no unrelated tooling fix was included.
+
+### Checkpoint (be1757c1c) - 2026-12-02
+
+The higher-tier Phase 1 retry remains incomplete. No Phase 1 Result is
+recorded. Phase 2 is still deferred by owner decision (2014)=a; this retry
+did not change `freeOnCardResize`, card resize callbacks, the browser budget,
+the trace interval, or its document filter. The remaining layouts have not
+been established as structurally unavoidable.
+
+Landed checkpoints:
+
+- `ce0d56ddc`: added `prepareSwap` to the **executable** source assembly in
+  `TestBoardHistoryHooksSurroundSSESwap`; its ordering, focus and scroll
+  assertions are unchanged. The separate static extraction already had it.
+- `be1757c1c`: initializes capsule contents before mounting/hiding their
+  backing field, skips disconnected markdown editors' scheduled work,
+  captures initial whiteboard owner scroll positions before publishing owner
+  styles, and skips unchanged numeric session scroll assignments using the
+  shared read snapshot. Added four regression tests in
+  `frontend-loaf-phase1.test.js` and `testdata/composer-md-render.test.cjs`.
+  The public layout phase/reset contract and server/payload surfaces are
+  unchanged (T0).
+
+Verification, all on w5090 with sync inside `parallel-run`:
+
+- Initial diagnostic `exec_wrench-outrage-matted`: asset generation succeeded;
+  history fixture PASS; browser FAIL, **7/7/7** against `MAX_FORCED = 5`.
+- Correction `exec_sighing-savor-equivocal`: asset generation succeeded;
+  focused Node **19 tests, 19 pass, 0 fail, 0 skipped**; history fixture PASS
+  (0.05 s); browser FAIL (8.79 s), **7/7/7** against the same limit of 5.
+  The leaf read its full 9,835-byte command output. No further correction or
+  browser retry followed the repeated budget failure.
+- Comparison: the previous checkpoint measured current 7/6/6 and base
+  JavaScript 7/8/7. This retry's immediate before/after is **7/7/7 -> 7/7/7**;
+  individual attachment/unchanged-scroll stacks disappeared, but the total
+  did not improve. The historical base numbers were not rerun here.
+- Correction command, from the worktree root:
+
+  ```bash
+  bash D:/sys_lock.sh remote w5090 parallel-run loaf-phase1-retry 15 --sync 'D:/Workspace/Repos/.ws-worktrees/devenv/atlantic-refurbish-envoy' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && python3 scripts/generate-package-assets.py && node --test internal/wsdashboard/frontend-loaf-phase1.test.js internal/wsdashboard/testdata/composer-md-render.test.cjs && WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=/home/sw.kang-libhbs/.cache/ms-playwright go test ./internal/wsdashboard -run "^(TestSwapForcedLayoutsBrowser|TestBoardHistoryHooksSurroundSSESwap)$" -count=1 -v'
+  ```
+
+Exact correction trace stacks below use `W` for
+`dashboard-9d7b9fbef28781e5f036c282.js` and `M` for
+`dashboard-e7e362427b2e525a4dd052d4.js`; line numbers are Chromium's emitted
+bundle coordinates. Each row is one counted layout, not a deduplicated cause.
+
+| ID | Exact stack (bundle aliases above) |
+|---|---|
+| A | `isEditorFocused@W:19218 < reconcile@W:19515 < (anon)@W:19549` |
+| B | `readSelectionOffsets@W:19224 < captureSnapshot@W:19272 < attach@W:19658 < attachMarkdown@W:20051` |
+| C | `(anon)@W:30018 < step@M:1165 < lpRun@M:1126 < wsLayoutFlush@M:1140` |
+| D | `post@M:53307 < phasePost@M:53333 < lpRun@M:1126 < wsLayoutFlush@M:1140` |
+| E | `hostMention@M:17035 < syncHostMention@M:17199` |
+| F | `freeOnCardResize@M:8203` |
+| G | `size@about:srcdoc:2326 < (anon)@about:srcdoc:2546 < (anon)@about:srcdoc:2733` |
+| H | `set@M:7282 < writeBatch@M:7052 < syncGeometry@M:7103 < freeOnCardResize@M:8290` |
+
+The first swap to livepeer counted **A/B/C/D/F/G/H**; the swap back to
+livesession and the next swap to livepeer each counted **B/C/D/E/F/G/H**.
+
+Source diagnosis (paths below are under `agents-plugin-tool/internal/`):
+
+- `wsdashboard/assets/md-editor.js:232,239,288,676`: disconnected guards
+  cannot eliminate the initial mounted editor's undo snapshot, which still
+  reads selection through `captureSnapshot` -> `readSelectionOffsets`.
+  `WsInput.attachMarkdown` runs after capsule mounting. The first focus
+  reconciliation remains; its connected-editor cause is not fully proven.
+- `wswhiteboard/assets/stream-view.js:79-95`: watcher exposure and initial
+  scroll reads now precede owner style publication. Its first dirty read
+  after boot remains expected; which other callbacks dirty layout before
+  shell posting is not fully attributed by these four-frame stacks.
+- `wsdashboard/assets/dashboard-shell-bridge.js:373,423,539` and
+  `dashboard-session-swap.js:132,183`: shell resync queues fresh header
+  geometry after the synchronous boot flush. This remains a separate
+  measurement pass; it was investigated but not changed in this checkpoint.
+- `wsdashboard/assets/dashboard-composer-selections.js:92,315`: selection
+  reconciliation still uses an independent frame and probes editability and
+  selection. The exact native trigger for E needs further attribution.
+- `wswhiteboard/assets/doc-frame.js:66,251,287`: child startup `size` reads
+  its body rectangle; explicit requests can mutate maximization then read.
+  The harness filters by **layout document frame ID**, so an `about:srcdoc`
+  stack can pull a counted parent layout; this is not grounds to exclude G.
+- F/H are the explicitly deferred resize/geometry path. No claim is made
+  that the Phase 1 causes B/C/D/E/G require Phase 2 changes.
+
+Stop reason: the first correction repeated this run's forced-layout budget
+failure, triggering the worker non-convergence rule (`blocked`, `next: retry`).
+The branch retains both checkpoints. There were no local Go tests/builds,
+merges, pushes, or release actions. Full Node/TypeScript suites, whiteboard
+Go, Windows vet, Jank, WarmSwitchReads, SessionSwapBrowser, new-test failures
+on base, fresh review of this retry delta, and deferred-region LOOK were not
+rerun after the stop. Earlier checkpoint evidence remains historical; it is
+not fresh integrated acceptance for the changed inputs. No approved visual
+reference is linked.
+
+### Result (47b953ca9) - 2026-12-02
+
+Phase 1 is complete. Owner approval (2035)=a authorized the continuation
+across concrete Phase 1 ordering fixes after the checkpoints above. Phase 2
+remains deferred by (2014)=a; this ticket stays in `ready/`.
+
+Landed:
+
+- The original Phase 1 changes retain one incoming board parse, immutable
+  incoming snapshots, per-frame region coalescing, all-input observations,
+  read-before-write preparation, reading-line probe reuse, and session-scoped
+  after-paint work. Both earlier Important findings remain fixed.
+- `ce0d56ddc` adds `prepareSwap` to the executable history fixture's source
+  assembly without changing its assertions.
+- `be1757c1c` initializes capsule content while detached, avoids disconnected
+  editor work, reads all initial shared scroll-owner positions before their
+  style writes, and skips unchanged numeric scroll restoration.
+- `021e41772` seeds markdown undo selection only for a newly created capsule,
+  preserves reattachment selection, skips an empty reconciliation that cannot
+  replace content, joins shell resynchronization to the final boot read pass,
+  and batches hosted pill/rail measurements and publication through shared
+  phases with cancellation and standalone fallbacks.
+- `ec757b86b` fixes the fresh review's Important finding: session reset clears
+  a jump-button read flag whose queued callback was discarded. Its regression
+  reproduced the failure before the fix and exercises the real layout queues,
+  rescheduling and stale-write cancellation.
+- `46187c308` updates the obsolete pill scheduling wiring assertions to check
+  shared phases, coalescing, standalone fallback and teardown.
+
+Measured browser budget:
+
+| Assets / run | Forced layouts per swap | Result |
+| --- | --- | --- |
+| Develop-base JavaScript, same recorded snapshot | 7 / 8 / 7 | Exceeds old 6 |
+| Retry checkpoint `be1757c1c` | 7 / 7 / 7 | Exceeds 5 |
+| Continuation `021e41772` | 3 / 4 / 3 | PASS |
+| Integrated `-race` run on `021e41772` | 4 / 5 / 4 | PASS |
+| Final `-race` run on `46187c308` | 3 / 5 / 4 | PASS |
+
+`MAX_FORCED = 5`, the measurement interval and frame filter are unchanged
+through this retry. The measured maximum fixes the Phase 1 gate strictly
+below six. The target of two is not reached: the final trace still includes
+the shared whiteboard watcher read, optional selection/mention measurement,
+parent layout pulled by child `size`, and `freeOnCardResize`. Earlier runs
+also include shell `post` and deferred BoardScroll geometry. These are
+retained costs, not excluded events; no claim is made that all are
+structurally unavoidable. Phase 2 resize callbacks and geometry are untouched.
+
+Final remote verification on w5090 (`exec_affiliate-slather-astute`,
+source `46187c308`, exit 0; complete 7,854-byte output read):
+
+- `python3 scripts/generate-package-assets.py`,
+  `node frontend/build.mjs --install`: PASS.
+- Frontend `npm run typecheck` plus real Node CLI
+  `node --test 'src/**/*.test.ts'`: 256/256 PASS, zero skips.
+- Real Node CLI over `internal/wsdashboard/frontend-*.test.js`,
+  `internal/wsdashboard/testdata/*.test.cjs` and
+  `internal/wswhiteboard/testdata/*.test.cjs`: 2,180 tests,
+  2,178 passed, one skipped, one approved baseline failure, zero unexpected
+  failures. The CLI exits 1 for the known failure; a separate exact-signature
+  guard permits only the unchanged-turn assertion in
+  `session-reentry-burst.test.cjs:320` (actual 0, expected 1).
+  The recorded develop base had 2,129 dashboard tests: 2,110 passed,
+  one failed and 18 skipped. The earlier combined dashboard/whiteboard run
+  had 2,169 tests: 2,149 passed, the same failure and 19 skipped.
+  Earlier programmatic Node summaries that inherited `-e` were invalid
+  and are not evidence; this final run uses the CLI directly.
+- Targeted `go test -race ./internal/wsdashboard -run ... -count=1`:
+  PASS (51.490s). Selected contracts cover board keep/reading, overview,
+  panel lifecycle, asset reload, history hooks, WarmSwitchReads,
+  SessionSwapBrowser, all Jank recorder contracts and source-map metadata.
+  `TestBoardHistoryHooksSurroundSSESwap` passes with its original assertions.
+  WarmSwitchReads also passed the explicit earlier diagnostic with seven
+  messages sharing one read phase; SessionSwapBrowser covers repeated swaps,
+  draft/pin state, shell frame identity, late answers and stable reserved slots.
+- `go test -race ./internal/wsdashboard -run
+  '^TestSwapForcedLayoutsBrowser$' -count=1 -v`: PASS (3/5/4; 12.03s).
+- `go test -race ./internal/wswhiteboard -run
+  '^TestPillRedrawsTypingOnceAFrame$' -count=1`: PASS (1.051s).
+- `GOOS=windows go vet ./...`: PASS.
+- The 16 Phase 1 counting contracts all fail against source
+  `71d5da3ce` (`WS_LOAF_BASE=71d5da3ce node --test
+  internal/wsdashboard/frontend-loaf-phase1.test.js`): 0 passed / 16 failed;
+  all are included in the passing current suite.
+
+Approved dashboard Go baseline failures are not Phase 1 regressions:
+`TestPanelRowsClientRecovery` and `TestPageStreamsRideWebSocket` still
+expect URLs without the existing `itemstates=1` query parameter in the
+earlier broader run. The other develop failures documented above, including
+desktop modified-click host routing, remain outside this scope. No blanket
+claim of a green full dashboard Go suite is made.
+
+Independent review: fresh `code-review-lite` report
+`C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/6e4a70a3-01-findings.md` (0 Critical, 1 Important) was read in full.
+The Important reset/cancellation finding is fixed by `ec757b86b`; lite
+policy requires no re-review. Three Minor observations remain recorded:
+initial undo caret semantics, FIFO deferred-work latency, and mutable shared
+rail-fragment ownership. No server, payload, protocol or persistence contract
+changed (T0).
+
+Additional whiteboard verification: the browser-enabled full
+`go test -race ./internal/wswhiteboard -count=1` run completed (431.867s)
+with only `TestPillGrowBrowser` failing its post-teardown expectation.
+Both base `71d5da3ce` and current `pill.off()` remove the two wrappers and
+clear held geometry; expecting two live pills after teardown was stale.
+`daf9b6923` retains the two original element handles, asserts zero live
+pills/measurement copies, and checks both detached originals release width,
+overflow and measurement state. All growth/first-paint/supersession
+assertions remain intact. Its targeted `-race` recheck passes (2.76s;
+package 3.814s), and Windows vet passes again in
+`exec_till-subsonic-happiest`. Other tests in the full run had no failures.
+
+The final forced-layout stacks are retained in the trace (not filtered out):
+`(anon)@dashboard-2de0ed1be678bafb3cdb103b.js:30069` through the shared
+layout step; `hostMention@dashboard-a5f333a6e1d7b33eede5003e.js:17041`
+through `syncHostMention:17205`;
+`freeOnCardResize@dashboard-a5f333a6e1d7b33eede5003e.js:8203`; and
+`size@about:srcdoc:2326` (twice in the five-layout swap).
+The shared anonymous location is consistent with the watcher snapshot;
+the trace alone does not assign it an exact source offset.
+
+LOOK: `go test -race ./internal/wsdashboard -run
+'^TestPhase1ProgressiveLookBrowser$' -count=1 -v` passes on
+`47b953ca9` in `exec_halt-drum-mockup` (5.48s; package 6.650s;
+exit 0; complete 730-byte output read). The actual swapped session frame
+receives eight board updates and retains revision 7; the actual shell
+receives eight rail updates and retains revision 7. The real Mermaid script
+response is held to observe a visible spinner, then released to produce
+actual SVG content. Across 13 frame samples the served 320px diagram box,
+visible sibling marker and board scroll remain within 1px of their loading
+positions. The fixture uses canonical served snapshots and acknowledges a
+staged revision through the real update control. No production scheduler,
+renderer or visibility observer is replaced.
+
+This LOOK covers one known-height diagram and desktop viewport; it does not
+claim arbitrary unknown-height compensation or a visual review of audit and
+overview placeholders. Their after-paint ordering, hidden/pause behavior and
+reset cancellation are covered by the deterministic contracts. No approved
+visual reference is linked, so no reference comparison applies. The owner-run
+post-landing capture remains non-gating under Decision 7.
+
+The supplementary fixture corrections were test-only: full swap versus lazy
+fragment routing, frame versus shell rail ownership, canonical payloads and
+staged-update UI. The lost `exec_stool-reshuffle-smoked` run had no output
+or exit status and is excluded from the evidence.
+
+Final integration: `git -c merge.directoryRenames=false merge-tree
+--write-tree 52bc3d1f4 HEAD` at `47b953ca9` exits 0 (tree
+`c8ba9ebb96ecf2d998ac7adf4dace6f42b0cc42c`). Temporary verification
+helpers are removed. The branch and worktree are retained for the lead;
+no merge, push, release, Phase 2 implementation or ticket closure was performed.
+
+#### Edition (210336cbf) - 2026-12-02
+
+The lead requested branch-side integration with develop
+`314f6195133352f2403a75f2ea0c54a344ec8a39`. Regular merge
+`5364bfc54` preserves both histories, with first parent `de91511b7`.
+The board conflict retains `prepareSwap`'s read snapshot, apply closure,
+cleanup and failure isolation, with develop's `math(ins)` immediately after
+`mermaid(ins)` inside apply. The six automatic overlaps retain math/sticky
+viewport support, same-topic card coalescing, audit/approval events, archive
+controls and Phase 1 cancellation. An apply-only math regression and the
+required source-extraction fixture dependencies cover the composed path.
+
+The first remote integration check on `5364bfc54`
+(`exec_sandpaper-backache-crummiest`, complete 7,825-byte output read)
+passed package generation, frontend build/typecheck, stream routing, history,
+article/math/sticky-host acceptance and LOOK (15 stable frames).
+The forced-layout gate failed at 8/6/5. Two new audit-toolbar observer/mount
+measurements and an independent frame-viewport relay crossed the shared
+layout phases; this was an integration regression, not acceptance.
+
+`210336cbf` routes late audit/observer toolbar invalidations through the
+existing phased cache check before preparing fitting modes. Viewport relay
+geometry joins the shared read pass, with cache updates and messages in the
+write pass. Pause epochs and session guards reject stale reads/writes without
+clearing a successor's pending flag. Existing fitting modes, focus/popover
+behavior, clipping, maximized-frame behavior and standalone fallbacks remain
+covered. `resetSessionDoc` calls `pauseDocFrames(true)`, so resetting the
+internal layout queue also clears the relay's pending state.
+
+Focused direct Node CLI on the correction:
+
+```text
+node.exe --test wsdashboard/frontend-loaf-phase1.test.js wsdashboard/frontend-perf-1642.test.js wsdashboard/testdata/session-swap-layout.test.cjs wsdashboard/testdata/board-scroll-update-boundary.test.cjs
+```
+
+From `agents-plugin-tool/internal`: 107/107 PASS, zero failures, cancellations
+or skips (1,540.9162ms; complete 11,673-byte output read). Five new regressions
+cover post-boot invalidation coalescing/cache reuse, teardown, viewport read
+ordering/filtering/cache, stale callback rejection and standalone fallback.
+Both changed JavaScript files pass `node --check`; `git diff --check` passes.
+Earlier merge checks exposed an imported failure in
+`rail-worktree-toggle.test.cjs:14` (expects CSS `order:1`, target has
+`opacity:.7`). Both test and stylesheet match the assigned target bytes;
+they remain unchanged. No full-suite pass is claimed for that baseline.
+
+Final remote integration on `210336cbf`:
+`exec_stardust-affront-retaining`, exit 0, complete 6,399-byte output read.
+
+- `python3 scripts/generate-package-assets.py`, frontend build with
+  `--install`, and frontend `npm run typecheck`: PASS. Generated modules are
+  rebuilt on w5090 and remain ignored build outputs.
+- Targeted `go test -race ./internal/wsdashboard -run ... -count=1 -v`:
+  all six selected tests PASS (package 22.967s):
+  `TestArticleMathAndStickyHostsBrowser` (8.65s),
+  `TestPageStreamsRideWebSocket` (0.22s),
+  `TestPageReloadsOnOtherAssets` (0.13s),
+  `TestPhase1ProgressiveLookBrowser` (3.86s),
+  `TestSwapForcedLayoutsBrowser` (8.80s), and
+  `TestBoardHistoryHooksSurroundSSESwap` (0.13s).
+- Forced layouts are **4/4/5**, within the unchanged limit of five. The new
+  toolbar and viewport stacks no longer appear in this trace. Shared watcher,
+  selection/mention, child-size and deferred resize/BoardScroll costs remain.
+- LOOK retains both final burst revisions and real spinner-to-SVG rendering,
+  with the reserved box, visible marker and board scroll stable over 14 frames.
+  Math/sticky acceptance also covers board/chat/Companion hosts and maximized
+  native sticky behavior.
+- `GOOS=windows go vet ./...`: PASS.
+
+The planner against observed develop
+`a87deb6134b00d36feb65d53573c8bb472a0e5c7` reports this implementation branch
+in `clean_wave`, with merge base `314f61951` and no conflicts or overlaps.
+Develop advanced beyond the assigned snapshot; no additional target merge
+was needed. Phase 2 remains deferred. `MAX_FORCED = 5`, the trace interval
+and frame filter are unchanged. The ticket stays in `ready/`; the branch and
+worktree are retained for the lead, with no merge into develop, push or release.
+
 ### Phase 2: topic history and resize cascades (P2 + P3)
 
 Priority 1 first:

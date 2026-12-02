@@ -2,13 +2,14 @@
   // showRegions applies, once each and in arrival order, the region updates
   // a hidden tab held back.
   function showRegions() {
-    if (pageHidden()) return;
+    if (pageHidden()) { holdPendingRegions(); return; }
     var p = hiddenRegions;
     hiddenRegions = {};
     var keys = Object.keys(p);
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "showRegions") : null;
     try {
-      keys.forEach(function (name) { swap(name, p[name].hash, p[name].html); });
+      keys.forEach(function (name) { queueRegionApply({ name: name, hash: p[name].hash, html: p[name].html }); });
+      flushRegionApplies();
       tlHeld = {};
       tlCount();
       tlShown();
@@ -125,18 +126,17 @@
       }
       if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
       history.replaceState(history.state, "", src);
-      applySwap(a);
+      applySwap(a, resync);
       swapReset = false;
       swapping = false;
-      if (resync) resync();
       shPost("swapped", { ok: true, rid: m.rid });
       swapShown();
     }).catch(fail);
   }
   // applySwap writes fragment a over the page and boots it.
-  function applySwap(a) {
+  function applySwap(a, beforeFlush) {
     var jTok = swapStepBegin("applySwap");
-    try { applySwapContent(a); } finally { if (jTok) WsJank.end(jTok); }
+    try { applySwapContent(a, beforeFlush); } finally { if (jTok) WsJank.end(jTok); }
   }
   // WsJank spans use performance.now() differences and write only to its
   // in-memory breadcrumb ring: measuring a step never probes the DOM.
@@ -147,8 +147,8 @@
     var tok = swapStepBegin(op);
     try { return fn(); } finally { if (tok) WsJank.end(tok); }
   }
-  function applySwapContent(a) {
-    var boot = a.boot, attrs = boot.root || {};
+  function applySwapContent(a, beforeFlush) {
+    var boot = a.boot, attrs = boot.root || {}, boardSeedInput;
     swapStep("fragmentWrites", function () {
       SWAP_ROOT.forEach(function (k) {
         if (Object.prototype.hasOwnProperty.call(attrs, k)) root.setAttribute(k, attrs[k]);
@@ -158,13 +158,18 @@
       Object.keys(a.regions || {}).forEach(function (name) {
         var el = region(name), r = a.regions[name];
         if (!el || !r || typeof r.html !== "string") return;
-        el.innerHTML = r.html;
+        if (name === "board") {
+          var parsed = frag(r.html);
+          boardSeedInput = boardInputFull(parsed);
+          // Canonical nodes never become live nodes: boot may format or move them.
+          el.replaceChildren(parsed.cloneNode(true));
+        } else el.innerHTML = r.html;
         el.setAttribute("data-h", r.h);
       });
       Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
       // The counts a page load moves out of the entries region (syncChead).
       if (typeof syncChead === "function") syncChead();
-      bindSession(boot);
+      bindSession(boot, boardSeedInput);
     });
     swapBoot = true;
     try {
@@ -174,6 +179,9 @@
     } finally {
       swapBoot = false;
     }
+    // The new title and header are now bound. Queue the shell's fresh header
+    // snapshot with these boot reads, before any of their final writes.
+    if (beforeFlush) beforeFlush();
     swapStep("layoutFlush", function () { wsLayoutFlush(true); });
     connect();
   }

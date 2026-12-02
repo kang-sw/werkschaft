@@ -190,6 +190,7 @@
     }
 
     function auScheduleReconcile() {
+      if (auBootReady === false) return;
       if (auReconcileQueued) return;
       auReconcileQueued = true;
       if (!auHidden() && typeof requestAnimationFrame === "function") {
@@ -606,12 +607,17 @@
       });
       hadOwners = false; lastAttempt = null;
     }
+    var auBootReady = false;
     function auBootRows() {
-      auRowsRid = root.getAttribute("data-rid") || rid || "";
-      auScheduleReconcile();
-      return auInitialSync();
+      auBootReady = false;
+      sessionAfterPaint(function () {
+        auBootReady = true;
+        auRowsRid = root.getAttribute("data-rid") || rid || "";
+        auReconcileRows();
+        auInitialSync();
+      });
     }
-    if (typeof onSessionReset === "function") onSessionReset(auResetRows);
+    if (typeof onSessionReset === "function") onSessionReset(function () { auBootReady = false; auResetRows(); });
     if (typeof onSessionBoot === "function") onSessionBoot(auBootRows);
 
     function auInlineJSON(url) {
@@ -887,8 +893,7 @@
       }
     });
 
-    auReconcileRows();
-    auInitialSync();
+    auBootRows();
     window.WsAuditRows = {
       parseRFC3339Ns: auParseRFC3339Ns,
       cmpNs: auCmpNs,

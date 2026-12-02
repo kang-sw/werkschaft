@@ -1133,8 +1133,9 @@
       rows[id] = { html: n.outerHTML, asks: n.getAttribute("data-asks") }; order.push(id);
       return false;
     })) return null;
+    var parsed = box.cloneNode(true);
     nodes.forEach(function (n) { n.replaceWith(doc.createComment("ws-rail-row")); });
-    return { shell: box.innerHTML.split(ROW_SLOT), order: order, rows: rows };
+    return { shell: box.innerHTML.split(ROW_SLOT), order: order, rows: rows, parsed: parsed };
   }
   function rowNode(html, id, doc) {
     if (typeof html !== "string") return null;

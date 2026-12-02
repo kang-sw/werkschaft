@@ -117,6 +117,7 @@ test("dashboard-audit-rows coalesces reveal bursts into one scheduled reconcile 
     $: (id) => (id === "convo" ? convoEl : null),
     window: { WsAudit: {} },
     rid: "lead-reentry",
+    sessionAfterPaint: f => f(),
     shHidden: false,
     stick: false,
     Map,

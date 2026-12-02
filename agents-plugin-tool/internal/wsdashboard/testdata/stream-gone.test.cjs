@@ -19,6 +19,7 @@ function fixture(framed = false) {
     held: () => ctx.heldNow, banner: text => banners.push(text),
     pageHidden: () => false, swap: (...args) => swaps.push(args),
     hiddenRegions: {}, boardLatest: null,
+    onSessionReset() {},
     boardInputFull: () => null, boardInputPatch: () => null,
     setTimeout(fn, delay) { const id = ++timerId; timers.push({ id, at: now + delay, fn }); return id; },
     clearTimeout(id) { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },

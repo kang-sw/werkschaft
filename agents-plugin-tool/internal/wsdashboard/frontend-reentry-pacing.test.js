@@ -27,6 +27,7 @@ function harness(fetchFn, extra) {
       WsAudit: { syncSelection() {}, fmtBytes(n) { return String(n); } } },
     ...extra
   };
+  ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
   vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
   return { ctx, dom };

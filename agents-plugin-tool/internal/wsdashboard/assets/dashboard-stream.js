@@ -298,7 +298,10 @@
         evName = m.event;
         if (m.event === "ping") { skipCrumb = true; try { ws.send('{"event":"pong"}'); } catch (x) {} return; }
         var fn = on.events && Object.prototype.hasOwnProperty.call(on.events, m.event) && on.events[m.event];
-        if (typeof fn === "function") fn(m.data);
+        if (typeof fn === "function") {
+          if (!/^(region|board-topics|rail-rows|tree-rows|entry-rows|panel-rows)$/.test(m.event)) flushRegionApplies();
+          fn(m.data);
+        }
       } finally {
         if (jTok && !skipCrumb) WsJank.end(jTok, { event: evName, bytes: rawBytes });
       }
@@ -479,6 +482,48 @@
     if (n && n.tagName === f.tag && n.getAttribute("href") === f.href) n.focus({ preventScroll: true });
   }
 
+  // Baselines advance per message; only installation in the live regions waits.
+  var pendingRegions = new Map(), pendingRegionFrame = 0, pendingRegionScheduled = false;
+  function holdPendingRegions() {
+    var pending = pendingRegions;
+    pendingRegions = new Map();
+    pendingRegionFrame++;
+    pendingRegionScheduled = false;
+    var held = hiddenRegions;
+    hiddenRegions = {};
+    pending.forEach(function (ev, name) {
+      if (!Object.prototype.hasOwnProperty.call(held, name)) {
+        hiddenRegions[name] = { hash: ev.hash, html: ev.html };
+        tlHold(name, ev.hash, ev.html);
+      }
+    });
+    Object.keys(held).forEach(function (name) { hiddenRegions[name] = held[name]; });
+  }
+  function flushRegionApplies() {
+    // Invalidates an already queued callback, including across hide/show.
+    pendingRegionFrame++;
+    pendingRegionScheduled = false;
+    if (pageHidden()) { holdPendingRegions(); return; }
+    var updates = Array.from(pendingRegions.values());
+    pendingRegions.clear();
+    if (updates.length) applyRegions(updates);
+  }
+  function queueRegionApply(ev) {
+    pendingRegions.delete(ev.name);
+    pendingRegions.set(ev.name, ev);
+    if (pendingRegionScheduled) return;
+    pendingRegionScheduled = true;
+    var token = ++pendingRegionFrame;
+    sessionRaf(function () {
+      if (pendingRegionFrame !== token) return;
+      flushRegionApplies();
+    });
+  }
+  function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
+  doc.addEventListener("visibilitychange", pendingVisibility);
+  doc.addEventListener("ws-page-visibility", pendingVisibility);
+  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; });
+
   var ASSETS_TRIED = "ws.dashboard.assetsreload", assetsSkewed = false;
   var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
@@ -562,6 +607,7 @@
     doc.addEventListener("ws-daemon-native-capture-ready", function () { sendDaemonHeartbeat(); });
   }
   function connect(withoutBoard) {
+    flushRegionApplies();
     if (!window.WebSocket || shHidden) return;
     if (framed && rid) companionStream(false);
     stopMainStream();
@@ -690,6 +736,7 @@
       if (!current() || !ev) return;
       if (worktree && ev.name !== "rail") return;
       if (ev.name === "mode") {
+        flushRegionApplies();
         if (ev.html !== mode) modeChanged(ev.html);
         modeHash = ev.hash;
         liveMode = ev.html === "live";
@@ -789,7 +836,7 @@
       var fastRailRows = ev.name === "rail" && railAttention && !railBaseline && !needCompanionRail && !pageHidden() && WsRail && WsRail.rowInputAttentionRows
         ? WsRail.rowInputAttentionRows(ev.html)
         : null;
-      var railFrag = ev.name === "rail" && railAttention && !fastRailRows ? frag(WsRail.rowInputHTML(ev.html)) : null;
+      var railFrag = ev.name === "rail" && railAttention && !fastRailRows ? (ev.html.parsed || frag(WsRail.rowInputHTML(ev.html))) : null;
       if (fastRailRows) railAttention.observe(fastRailRows, rid, railBaseline);
       else if (railFrag) railAttention.observe(q(".rs", railFrag), rid, railBaseline);
       if (railFrag && shell) window.WsCompanion?.observeRail?.(railFrag, rid, railBaseline);
@@ -807,7 +854,7 @@
         return;
       }
       if (ev.name === "board" && boardReturnTimer) boardReturnFresh = true;
-      swap(ev.name, ev.hash, ev.html);
+      queueRegionApply(ev);
       companionSettled(ev);
       } finally {
         if (jTok) WsJank.end(jTok, { region: ev && typeof ev.name === "string" ? ev.name : "", bytes: ev && typeof ev.html === "string" ? ev.html.length : 0 });

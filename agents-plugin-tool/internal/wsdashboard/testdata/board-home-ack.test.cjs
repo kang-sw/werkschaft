@@ -67,6 +67,9 @@ function returningBoard() {
   const c = vm.createContext({ assert });
   vm.runInContext(animation, c);
   vm.runInContext(`
+    function flushRegionApplies() {}
+    function holdPendingRegions() {}
+    function queueRegionApply(ev) { swap(ev.name, ev.hash, ev.html); }
     var timers = new Map(), nextTimer = 1;
     function setTimeout(fn, ms) { var id = nextTimer++; timers.set(id, { fn: fn, ms: ms }); return id; }
     function clearTimeout(id) { timers.delete(id); }
@@ -125,7 +128,7 @@ function returningBoard() {
     function bandBoard() {}
     function indexFrames() {}
     function bindCapsuleNotes() {}
-    function mermaid() {}
+    function mermaid() {} function math() {}
     function syncChips() {}
     function applySent() {}
     function boardHoldIndicators() {}
@@ -144,7 +147,7 @@ function returningBoard() {
     function boardInputPatch(previous, ev) { return ev.next; }
     var handlers;
     function openStream(path, h) { handlers = h; return { close: function () {} }; }
-  ` + funcs(['docHidden', 'pageHidden', 'swap', 'boardKeep', 'boardPendingNames', 'boardPendingBadge',
+  ` + funcs(['docHidden', 'pageHidden', 'prepareSwap', 'swap', 'boardKeep', 'boardPendingNames', 'boardPendingBadge',
     'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
     'boardReturnApply', 'stopMainStream', 'syncMainStream', 'connect', 'showRegions']) + `
     boardPendingBadge();

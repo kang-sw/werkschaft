@@ -1,37 +1,65 @@
   // Main Board card anchor: card order cache, selection, settlement, init.
   // Reading references are scoped to mounted cards. Every fallback owns its
   // captured offset; evicted cards have no invented Designated-Y coordinates.
-  function boardReadingEligible(n, col, card) {
+  function boardReadingProbe() {
+    var styles = new Map(), rects = new Map(), boxes = new Map();
+    return {
+      style: function (n) { if (!styles.has(n)) styles.set(n, getComputedStyle(n)); return styles.get(n); },
+      rect: function (n) { if (!rects.has(n)) rects.set(n, n.getBoundingClientRect()); return rects.get(n); },
+      boxed: function (n) { if (!boxes.has(n)) boxes.set(n, !n.getClientRects || n.getClientRects().length > 0); return boxes.get(n); }
+    };
+  }
+  function boardReadingEligible(n, col, card, probe) {
     if (!n || n.isConnected === false || n.hidden || !col.contains(n)) return false;
     for (var p = n; p && p !== col; p = p.parentElement) {
       if (p.hidden || (p.hasAttribute && (p.hasAttribute("data-state-filtered") ||
           p.hasAttribute("data-max") || p.hasAttribute("data-wb-offwindow") || p.hasAttribute("inert")))) return false;
       if (p !== n && p.tagName === "DETAILS" && !p.open && !(n.closest && n.closest("summary") && p.contains(n.closest("summary")))) return false;
       if (typeof getComputedStyle === "function") {
-        var cs = getComputedStyle(p);
+        var cs = probe ? probe.style(p) : getComputedStyle(p);
         if (cs.display === "none" || cs.visibility === "hidden") return false;
         if (card && p !== card && /^(sticky|fixed|absolute)$/.test(cs.position)) return false;
       }
     }
-    return !n.getClientRects || n.getClientRects().length > 0;
+    return probe ? probe.boxed(n) : !n.getClientRects || n.getClientRects().length > 0;
   }
   function boardReadingCapture(col, top, preferred, offset) {
     if (!col || typeof anchorCards !== "function") return null;
-    var list = anchorCards(), cr = col.getBoundingClientRect();
+    var probe = boardReadingProbe(), list = anchorCards(), cr = probe.rect(col);
     var line = cr.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(col);
     var candidates = [], first = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeWinStart) : 0;
-    var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : Math.min(list.length - 1, first + 16);
+    // Outside the free canvas card tops follow document order. Locate the
+    // reading card in the read pass, rather than always examining cards 0..16.
+    if (!(typeof freeActive !== "undefined" && freeActive)) {
+      var lo = 0, hi = list.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >>> 1, pivot = mid;
+        // Hidden and maximized cards do not participate in document flow.
+        // Find a valid neighbor before using its rectangle to steer the search.
+        while (pivot < hi && (!boardReadingEligible(list[pivot], col, null, probe) || !(probe.rect(list[pivot]).height > 0))) pivot++;
+        if (pivot === hi) {
+          pivot = mid - 1;
+          while (pivot >= lo && (!boardReadingEligible(list[pivot], col, null, probe) || !(probe.rect(list[pivot]).height > 0))) pivot--;
+        }
+        if (pivot < lo) break;
+        var mr = probe.rect(list[pivot]);
+        if (mr.bottom <= line) lo = pivot + 1; else hi = pivot;
+      }
+      first = Math.max(0, lo - 1);
+    }
+    var last = typeof freeActive !== "undefined" && freeActive ? Math.min(list.length - 1, freeWinEnd) : list.length - 1;
     var pick = null, distance = Infinity;
     for (var i = first; i <= last; i++) {
       var card = list[i];
-      if (!boardReadingEligible(card, col)) continue;
-      var r = card.getBoundingClientRect();
+      if (!boardReadingEligible(card, col, null, probe)) continue;
+      var r = probe.rect(card);
       if (!(r.height > 0)) continue;
       var item = { key: anchorId(card), node: card, offset: r.top, y: freePos.get(card), relative: 0 };
       candidates.push(item);
       var bottom = r.top + r.height;
       var dist = bottom > line ? Math.max(0, r.top - line) : line - bottom;
       if (dist < distance) { pick = item; distance = dist; }
+      if (!(typeof freeActive !== "undefined" && freeActive) && candidates.length >= 17) break;
     }
     if (preferred) {
       for (var c = 0; c < candidates.length; c++) if (candidates[c].node.contains(preferred)) { pick = candidates[c]; break; }
@@ -40,24 +68,27 @@
     var card = pick.node, node = preferred && card.contains(preferred) ? preferred : null;
     if (!node && doc.elementsFromPoint) {
       var hits = doc.elementsFromPoint(Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2)), line + 2);
-      for (var h = 0; h < hits.length; h++) if (card.contains(hits[h]) && boardReadingEligible(hits[h], col, card)) { node = hits[h]; break; }
+      for (var h = 0; h < hits.length; h++) if (card.contains(hits[h]) && boardReadingEligible(hits[h], col, card, probe)) { node = hits[h]; break; }
     }
     if (!node && card.querySelectorAll) {
       var nodes = card.querySelectorAll("[id], [data-entry], [data-key], [data-doc-key], p, pre, img, iframe");
       var best = Infinity;
+      // Descendants may nest, so their bottoms are not ordered. Stop at
+      // the first eligible hit at/below the line without skipping ancestors.
       for (var j = 0; j < nodes.length; j++) {
         var n = nodes[j];
-        if (!boardReadingEligible(n, col, card)) continue;
-        var nr = n.getBoundingClientRect();
+        if (!boardReadingEligible(n, col, card, probe)) continue;
+        var nr = probe.rect(n);
         if (!(nr.height > 0)) continue;
         var nd = nr.top + nr.height > line ? Math.max(0, nr.top - line) : Infinity;
         if (nd < best) { node = n; best = nd; }
+        if (nr.top >= line || nd === 0) break;
       }
     }
     node = node || card;
     var refs = [], attrs = ["id", "data-entry", "data-key", "data-doc-key"];
     for (var inner = node; inner && inner !== card; inner = inner.parentElement) {
-      var ir = inner.getBoundingClientRect();
+      var ir = probe.rect(inner);
       attrs.forEach(function (attr) {
         var value = inner.getAttribute && inner.getAttribute(attr);
         if (value) refs.push({ attr: attr, value: value, offset: ir.top });
@@ -65,8 +96,8 @@
       if (refs.length >= 12) break;
     }
     pick.inner = node;
-    pick.offset = typeof offset === "number" ? offset : node.getBoundingClientRect().top;
-    pick.cardOffset = card.getBoundingClientRect().top;
+    pick.offset = typeof offset === "number" ? offset : probe.rect(node).top;
+    pick.cardOffset = probe.rect(card).top;
     pick.relative = pick.offset - pick.cardOffset;
     pick.refs = refs.slice(0, 12);
     var at = candidates.indexOf(pick);

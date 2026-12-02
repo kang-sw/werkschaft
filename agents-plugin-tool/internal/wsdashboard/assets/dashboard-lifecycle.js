@@ -42,7 +42,7 @@
       // the viewport bands watch through.
       boardBoxes().forEach(bandBoard);
       mountFramesPaced(doc);
-      if (cardBoard) mountBoardOverview();
+      if (cardBoard) sessionAfterPaint(mountBoardOverview);
       boardRestoreReload();
     });
     step("bootComposer", function () {

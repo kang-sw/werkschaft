@@ -289,6 +289,70 @@ function collectElements(root, out = []) {
   return out;
 }
 
+test('capsules mount prefilled text synchronously without probing focus after a DOM write', () => {
+  const { win, doc } = createDomEnv();
+  const field = doc.createElement('textarea');
+  field.value = 'saved draft\nsecond line';
+  doc.body.appendChild(field);
+  let focusReads = 0, selectionReads = 0, mountedText;
+  Object.defineProperty(doc, 'activeElement', { get() { focusReads++; return null; } });
+  win.getSelection = () => { selectionReads++; return null; };
+  const insert = field.insertAdjacentElement.bind(field);
+  field.insertAdjacentElement = (where, editor) => {
+    mountedText = editor.textContent;
+    return insert(where, editor);
+  };
+  const wsc = win.WsCapsules.attach(field);
+  assert.equal(mountedText, 'saved draft\nsecond line');
+  assert.equal(wsc.editor.parentNode, doc.body);
+  assert.equal(field.value, mountedText);
+  assert.equal(focusReads, 0);
+  assert.equal(selectionReads, 0);
+});
+
+test('removed markdown editors skip queued frames while explicit detached rendering remains available', () => {
+  const { win, doc, flushRaf } = createDomEnv();
+  const editor = doc.createElement('div');
+  editor.isConnected = false;
+  editor.appendChild(doc.createTextNode('**draft**'));
+  Object.defineProperty(doc, 'activeElement', { get() { throw Error('detached focus probe'); } });
+  let reconciled = 0;
+  const inst = win.WsMdEditor.attach(editor, { onReconciled() { reconciled++; } });
+  assert.ok(editor.querySelector('.wsmd-strong'), 'initial detached content is rendered');
+  const initial = reconciled;
+  inst.schedule(); flushRaf();
+  assert.equal(reconciled, initial, 'a removed editor consumes no reconciliation frame');
+  inst.detach();
+});
+
+test('new markdown editor seeds logical undo selection without native focus or selection probes', () => {
+  const { win, doc } = createDomEnv();
+  const field = doc.createElement('textarea');
+  field.value = '**prefilled**';
+  doc.body.appendChild(field);
+  const wsc = win.WsCapsules.attach(field);
+  Object.defineProperty(doc, 'activeElement', { configurable: true, get() { throw Error('initial focus probe'); } });
+  win.getSelection = () => { throw Error('initial native selection probe'); };
+  const inst = win.WsMdEditor.attach(wsc.editor, { initialSelection: [0, 0] });
+  assert.ok(wsc.editor.querySelector('.wsmd-strong'));
+  assert.equal(field.value, '**prefilled**');
+  inst.detach();
+});
+
+test('queued reconciliation of an empty connected composer leaves its caret and DOM alone', () => {
+  const { win, doc, flushRaf } = createDomEnv();
+  const editor = doc.createElement('div');
+  doc.body.appendChild(editor);
+  Object.defineProperty(doc, 'activeElement', { get() { throw Error('empty focus probe'); } });
+  win.getSelection = () => { throw Error('empty selection probe'); };
+  let completed = 0;
+  const inst = win.WsMdEditor.attach(editor, { initialSelection: [0, 0], onReconciled() { completed++; } });
+  inst.schedule(); flushRaf();
+  assert.equal(editor.childNodes.length, 0);
+  assert.equal(completed, 1, 'completion callback still runs for a dirty empty editor');
+  inst.detach();
+});
+
 test('WsMdParser covers full-spec CommonMark/GFM constructs with exact offset round-trip', () => {
   const { win } = createDomEnv();
   const parse = (text, mentions = [], capsules = []) => win.WsMdParser.parse(text, mentions, capsules);

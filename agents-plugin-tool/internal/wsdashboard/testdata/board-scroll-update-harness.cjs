@@ -137,7 +137,7 @@ function createWorld(count = 24, options = {}) {
     boardReturnTimer: 0, boardRelease: false, boardSnap: null, dialScrubbing: false, ctext: null, mpend: null, TAB: {}, TL_REGIONS: {},
     editing: () => false, docHidden: () => false, frag: parse, scrollState: () => [], restoreScroll() {}, readAnswers: () => ({}), writeAnswers() {}, frameHeights: () => ({}), setFrameHeights() {},
     boardRead: f => f(board), captureBoardHistory: () => [], boardBoxes: () => [board], boardReturnApply() {}, boardHoldIndicators() {},
-    restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, bandBoard() {}, bindCapsuleNotes() {}, applySent() {}, syncChips() {}, syncSpinnerPhases() {}, mermaid() {},
+    restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, bandBoard() {}, bindCapsuleNotes() {}, applySent() {}, syncChips() {}, syncSpinnerPhases() {}, mermaid() {}, math() {},
     convoFrameHeights() {}, convoFrame: () => false, inBoard: n => board.contains(n), postTheme() {}, postDoc() {}, wsT: s => s, num: Number,
   };
   c.window = c;

@@ -405,6 +405,7 @@
     // other tone gets its source back and is drawn again below.
     var todo = [];
     Array.prototype.forEach.call(doc.querySelectorAll("pre.mermaid"), function (pre) {
+      if (window.wbMermaidAllowed && !window.wbMermaidAllowed(pre)) return;
       if (!pre.hasAttribute("data-processed")) {
         if (!pre.hasAttribute("data-wb-src")) pre.setAttribute("data-wb-src", pre.textContent);
         else pre.textContent = pre.getAttribute("data-wb-src");
@@ -427,20 +428,28 @@
     var chain = Promise.resolve();
     jobs.forEach(function (job) {
       chain = chain.then(function () {
-        if (!job.pre.isConnected || job.pre.hasAttribute("data-processed")) return;
+        if (!job.pre.isConnected || job.pre.hasAttribute("data-processed") ||
+            (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) return;
         if (!cfg[job.surface]) cfg[job.surface] = configure(dark, job.surface, p, font);
         mm.initialize(cfg[job.surface]);
         var id = "wbm" + (window.__wbMermaidSeq = (window.__wbMermaidSeq || 0) + 1);
+        var written = false;
         return Promise.resolve().then(function () { return mm.render(id, job.src); }).then(function (res) {
+          if (!job.pre.isConnected || (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) return;
+          written = true;
           job.pre.innerHTML = res.svg;
           if (res.bindFunctions) res.bindFunctions(job.pre);
         }, function (err) {
+          if (!job.pre.isConnected || (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) return;
+          written = true;
           job.pre.textContent = "";
           job.pre.appendChild(errorCard(err, job.src));
         }).then(function () {
           // mermaid leaves its scratch element behind when a draw fails
           var stray = doc.getElementById("d" + id);
           if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+          if (!written) return;
+          job.pre.removeAttribute("data-loading");
           job.pre.setAttribute("data-processed", "true");
         });
       });

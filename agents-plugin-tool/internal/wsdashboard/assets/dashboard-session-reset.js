@@ -151,7 +151,7 @@
   // bindSession takes the next session's identity from the page's address
   // and <html> attributes, which the swap has already rewritten: every
   // variable a page load reads from them once.
-  function bindSession(boot) {
+  function bindSession(boot, boardInput) {
     rid = boot.rid;
     boardIncarnation = root.getAttribute("data-board-incarnation");
     cardIdentity = worktree ? "wt:" + worktree : rid;
@@ -163,5 +163,5 @@
     if (typeof ucmdAttemptKey !== "undefined") ucmdAttemptKey = "ws.ucmd.attempt." + rid;
     if (typeof WBONLY_KEY !== "undefined") WBONLY_KEY = "ws.dashboard.whiteboardFirst." + rid;
     // The board's served state is its new record (boardSeed, dashboard-board.js).
-    if (typeof boardSeed === "function") boardSeed();
+    if (typeof boardSeed === "function") boardSeed(boardInput);
   }

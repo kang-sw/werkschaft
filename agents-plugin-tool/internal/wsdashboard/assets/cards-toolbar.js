@@ -359,7 +359,7 @@
     if (!opt) return;
     if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) return;
     if (toolbarFit.probing) { toolbarFit.pending = true; toolbarFit.pendingForce = toolbarFit.pendingForce || !!force; return; }
-    if (window.wsDashboardBooting && window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(function () {}); return; }
+    if (window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(null, force); return; }
     var face = toolbar.firstChild, row = face.firstChild;
     var width = toolbar.getBoundingClientRect().width;
     if (!width) return;
@@ -402,15 +402,16 @@
       placeStatePop();
     }
   }
-  // A swap prepares the widest mode with its initial DOM writes. Failed
-  // probes advance one mode per rendering frame; each frame reads once,
+  // A swap prepares the widest mode with its initial DOM writes. Later
+  // invalidations check the cached width/content in the shared read pass first.
+  // Failed probes advance one mode per rendering frame; each frame reads once,
   // then applies, preserving the synchronous fitter's exact mode order.
   var toolbarFitSeq = 0;
-  function fitToolbarPhased(prepare) {
+  function fitToolbarPhased(prepare, force) {
     var seq = ++toolbarFitSeq;
     toolbarFit.probing = true;
     cardsPhasedLayout = true;
-    try { prepare(); } catch (e) { toolbarFit.probing = false; throw e; }
+    try { if (prepare) prepare(); } catch (e) { toolbarFit.probing = false; throw e; }
     finally { cardsPhasedLayout = false; }
     // This full probe measures all preparation writes, including countTopics
     // requests raised by arrange. Only later changes need another probe.
@@ -421,7 +422,6 @@
     var wasNarrow = !!(ui && ui.inline.hidden);
     var inFilter = !!(ui && active && (ui.inline.contains(active) || active === ui.trigger || ui.pop.contains(active)));
     var modes = ui ? toolbarFit.modes : ["", "compact", "tight"], index = 0;
-    applyToolbarFit(modes[0]);
     function measure() {
       if (seq !== toolbarFitSeq || toolbar !== current) return;
       var width = toolbar.getBoundingClientRect().width;
@@ -478,7 +478,13 @@
         });
       });
     }
-    window.wsReadPhase(measure);
+    if (prepare) {
+      applyToolbarFit(modes[0]);
+      window.wsReadPhase(measure);
+    } else {
+      toolbarFit.pendingForce = !!force;
+      pendingRefit();
+    }
   }
   function filtered(n, hide) {
     var has = n.hasAttribute("data-state-filtered");

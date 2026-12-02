@@ -250,7 +250,7 @@ func TestBoardHistoryHooksSurroundSSESwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	js := whiteboardBridgeFunctions(t, string(data), "swap")
+	js := whiteboardBridgeFunctions(t, string(data), "prepareSwap", "swap")
 	capture, morph := strings.Index(js, "captureBoardHistory()"), strings.Index(js, "morphBoard(el, html")
 	if capture < 0 || morph <= capture {
 		t.Fatal("SSE swaps must capture history before the board morph")
@@ -330,7 +330,7 @@ function syncSpinnerPhases(){}
 function setFrameHeights(n,h){check("captured heights",h,"heights");log.push("heights:"+n.name);}
 function mountFrames(n){log.push("frames:"+n.name);}
 function writeAnswers(n,a){check("captured answers",a,"answers");log.push("answers:"+n.name);}
-function indexFrames(){} function bindCapsuleNotes(){} function mermaid(){} function syncChips(){} function applySent(){}
+function indexFrames(){} function bindCapsuleNotes(){} function mermaid(){} function math(){} function syncChips(){} function applySent(){}
 function boardRecordPending(){log.push("pending");}
 function boardPendingBadge(){} function boardHoldIndicators(){}
 function treeInputFull(html){log.push("tree-full");return {html:html};}
@@ -340,7 +340,7 @@ function mergeTreeRows(el,previous,next){
   doc.activeElement=null;treePane.scrollTop=0;log.push("tree-merge");return mergeRows?[row]:null;
 }
 function drawerWait(){log.push("wait");} function agSwapped(){log.push("agents");}
-`+whiteboardBridgeFunctions(t, string(data), "swap", "captureBoardHistory", "boardKeep", "boardReturnApply")+dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")+`
+`+whiteboardBridgeFunctions(t, string(data), "prepareSwap", "swap", "captureBoardHistory", "boardKeep", "boardReturnApply")+dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")+`
 var numericRestore=restoreScroll;
 restoreScroll=function(s){log.push("scroll");numericRestore(s);};
 swap("board","new-board","board-html",true);

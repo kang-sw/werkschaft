@@ -122,8 +122,11 @@
         PANES.forEach(function (id) {
           if (id === "convo" || id === "bcol") return;
           var el = $(id);
-          if (visible(el)) targets.push({ el: el, top: saved.panes[id] });
+          if (visible(el) && el.scrollTop !== saved.panes[id]) targets.push({ el: el, top: saved.panes[id] });
         });
+        // Even an unchanged scrollTop assignment can flush layout after the
+        // boot writes. Compare in this read pass, including the document.
+        var documentTop = doc.scrollingElement ? doc.scrollingElement.scrollTop : 0;
         wsWritePhase(function () {
           function place(el, top) {
             var w = window.wbHistory;
@@ -138,7 +141,7 @@
             // New views save card keys rather than board geometry. Honor a
             // legacy record through its owner's jump on a later frame.
             if (Array.isArray(saved.board) && saved.board.length) sessionRaf(function () { restoreSessionBoard(saved.board); });
-            if (!Array.isArray(saved.board) || !saved.board.some(function (r) { return r && r.scroller === "document"; })) place(doc.scrollingElement, saved.top);
+            if (documentTop !== saved.top && (!Array.isArray(saved.board) || !saved.board.some(function (r) { return r && r.scroller === "document"; }))) place(doc.scrollingElement, saved.top);
           }
           sessionViewReady = true;
         });

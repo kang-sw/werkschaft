@@ -12,6 +12,8 @@ const jumpSection = conversationSource.slice(
 
 function makeJumpContext(opts = {}) {
   const listeners = {}, frames = [], scrolled = [], jumped = [];
+  const resetHooks = [], retainedWrites = [];
+  let epoch = 0;
   class El {
     constructor(tag) {
       this.tag = tag;
@@ -43,11 +45,22 @@ function makeJumpContext(opts = {}) {
     visible: () => isVisible,
     reducedMotion: () => true,
     wsT: k => k,
+    sessionCurrent: () => { const current = epoch; return () => current === epoch; },
+    onSessionReset: fn => resetHooks.push(fn),
+    wsReadPhase: fn => frames.push(fn),
+    wsWritePhase: fn => frames.push(fn),
     doc: { createElement: tag => new El(tag) },
     window: { addEventListener: (t, fn) => { listeners['win:' + t] = fn; } },
-    requestAnimationFrame: fn => { frames.push(fn); return frames.length; }
+    requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {}
   };
   vm.createContext(context);
+  if (opts.realPhases) {
+    context.window.requestAnimationFrame = context.requestAnimationFrame;
+    vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-layout-phase.js', 'utf8'), context);
+    const write = context.wsWritePhase;
+    context.wsWritePhase = fn => { retainedWrites.push(fn); write(fn); };
+  }
   vm.runInContext(
     jumpSection + '\nthis.userJumpTarget = userJumpTarget; this.updateUserJump = updateUserJump; this.getBtn = () => userJumpBtn; ',
     context
@@ -56,6 +69,7 @@ function makeJumpContext(opts = {}) {
   function setMsgs(list) { msgs = list; }
   function setConvoRect(r) { convoRect = r; }
   function setVisible(v) { isVisible = v; }
+  function reset() { epoch++; resetHooks.forEach(fn => fn()); }
   function msg(id, top, height = 40, width = 200) {
     return {
       id,
@@ -64,8 +78,32 @@ function makeJumpContext(opts = {}) {
       scrollIntoView: arg => scrolled.push([id, { block: arg.block, behavior: arg.behavior }])
     };
   }
-  return { context, flush, setMsgs, setConvoRect, setVisible, msg, scrolled, jumped, listeners };
+  return { context, flush, reset, retainedWrites, setMsgs, setConvoRect, setVisible, msg, scrolled, jumped, listeners };
 }
+
+test('session reset releases a dropped jump read and rejects a retained prior-session write', () => {
+  const h = makeJumpContext({ realPhases: true });
+  h.setMsgs([h.msg('old', -120)]);
+  h.reset(); // lpReset drops the initial queued read before it can clear its flag.
+  h.setMsgs([h.msg('new', 680)]);
+  h.listeners['convo:scroll']();
+  h.flush();
+  const btn = h.context.getBtn();
+  assert.equal(btn.hidden, false, 'the new session can schedule another jump update');
+  assert.equal(btn.getAttribute('data-dir'), 'down');
+
+  h.setMsgs([h.msg('retired', -120)]);
+  h.listeners['convo:scroll']();
+  h.context.wsReadPhase(() => h.reset()); // Reset after measurement, before publication.
+  h.flush();
+  h.retainedWrites.at(-1)(); // Even an externally retained callback must be inert.
+  assert.equal(btn.getAttribute('data-dir'), 'down');
+
+  h.setMsgs([h.msg('current', 260)]);
+  h.listeners['convo:scroll']();
+  h.flush();
+  assert.equal(btn.hidden, true, 'updates continue in the current session');
+});
 
 test('userJumpTarget selects latest off-screen own message, direction, and hides when latest is visible', () => {
   const h = makeJumpContext();

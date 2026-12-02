@@ -361,6 +361,23 @@ function makeHarness(extraOpts) {
   return { window: windowObj, doc, highlights, FakeEvent, flushTimers };
 }
 
+test("only a freshly created capsule editor supplies initial markdown selection", () => {
+  const selections = [];
+  const { window, doc } = makeHarness({ preWsMdEditor: { attach(_editor, opts) {
+    selections.push(opts.initialSelection && Array.from(opts.initialSelection));
+    return { detach() {}, schedule() {}, reconcile() {} };
+  } } });
+  const field = doc.body.appendChild(doc.createElement('textarea'));
+  const input = window.WsInput.attach(field);
+  assert.deepEqual(selections, [[0, 0]]);
+  input.updateConfig({ keymap: 'newline-only' });
+  assert.equal(selections[1], undefined, 'reconfigure retains native selection capture');
+  const existing = doc.body.appendChild(doc.createElement('textarea'));
+  window.WsCapsules.attach(existing);
+  window.WsInput.attach(existing);
+  assert.equal(selections[2], null, 'an existing capsule editor has a live caret');
+});
+
 test("two simultaneous WsInput instances coexist with isolated state and structured WsMdEditor DOM", () => {
   const { window, doc, flushTimers } = makeHarness();
   const aField = doc.createElement("textarea");
