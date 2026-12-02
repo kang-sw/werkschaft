@@ -1,0 +1,102 @@
+---
+title: 화이트보드 한 눈에 보기 패널 반투명 오버레이 전환 및 4열 Quick Look 높이 고정 placeholder 격리
+related:
+  261202-refactor-ws-dashboard-board-viewport-controller: BoardViewport single-owner virtual scroll and geometry controller that Overview must stop suspending or disturbing
+---
+
+# Whiteboard Overview Panel: Translucent Overlay with Zero-Touch Virtual Scroll and Height-Locked Quick Look Placeholder
+
+## Background
+
+The whiteboard "한 눈에 보기" (Overview) panel currently folds the live `#bcol` board in place rather than rendering as an independent overlay:
+
+- Entering Overview sets `:root[data-overview]`, calls `suspendForOverview()`, tears down `BoardViewport` virtual positioning (`top: auto`, `min-height: 0`, `height: auto`), hides all card bodies/grips/summaries with `display: none !important`, and disconnects ResizeObserver tracking (`overview.js`, `dashboard-board-gesture.js`, `dashboard-board-free-canvas.js`, `dashboard-board.css`).
+- Exiting Overview has to reverse the entire layout flip: resume `BoardViewport`, dirty order/viewport/geometry, flush held board updates (`boardOverviewHeld`), re-resolve the landing node, jump/select, and fire a synthetic `scroll` event.
+- In wide 4-column mode, Quick Look moves a real live card DOM node out of `#bcol` into `#bgal` without locking its exact virtual-scroll slot geometry cleanly under a live `BoardViewport`.
+
+Sharing `#bcol` and its native scroll container between normal virtual-scroll mode and Overview's document-flow mode creates recurring scroll jumps, re-measurement churn, and virtual-scroll state collisions on every enter/exit cycle.
+
+This ticket restructures Overview into a **standalone translucent overlay** that leaves `#bcol`, its native `scrollTop`, and `BoardViewport` completely untouched while open, preserves interactive 4-column Quick Look via a **height-locked, RO-skipped placeholder** in `#bcol`, and commits a single clean virtual-scroll navigation jump only when the user selects a target card.
+
+## Decisions
+
+- **Standalone translucent overlay over untouched `#bcol` (Owner confirmed `(2071)=a`):** Overview renders a dedicated summary-card overlay container with its own independent vertical scroll container on top of the live board. Entering, scrolling, or dismissing Overview (`Esc`, backdrop click, toggle button, `Ctrl+Q`, middle-click) MUST NOT touch `#bcol`'s DOM layout, `scrollTop`, `BoardViewport` running state (`READY(free)` stays active), ResizeObserver bindings, or virtualized card slots.
+  - *Rejected:* Keeping `:root[data-overview]` in-place `#bcol` folding with `suspendForOverview()` / resume patchwork — fundamentally collides with virtual scroll geometry and ResizeObserver measurement ownership.
+- **Retire in-place board folding and Overview suspension paths:** Remove `:root[data-overview]` `#bcol` flow-switching CSS rules (`top: auto`, `min-height: 0`, card-body `display: none !important`), `suspendForOverview()` / `resume` transitions for Overview, `boardOverviewHeld` full-board freeze coupling (replace with lightweight live summary-card refresh inside the overlay while `#bcol` continues normal guarded updates), and the synthetic `scroll` event dispatched on fast exit.
+- **Single-shot target commit on card selection:** Clicking a summary card (or pressing `Enter` on the roving-focused summary card) closes the overlay, restores any Quick Look previewed live card back to its placeholder first, and commits a single clean navigation jump to that topic/card's stable identity through `BoardViewport` / `wbHistory.place` (with `preventScroll` focus restoration). Dismissing without selection (`Esc`, backdrop click, toggle button, `Ctrl+Q`) restores any previewed live card and closes the overlay with **0px** `#bcol.scrollTop` change.
+- **4-column Quick Look preserved via height-locked, RO-skipped placeholder (Owner confirmed `(2071)=a`):** On wide 4-column non-tab viewports (`WsCards.isFourCol()`), hovering/roving or selecting a topic for Quick Look may still host the live interactive card in the overlay/gallery preview stage so interactive answers, disclosures, and iframes stay live, strictly obeying three invariants:
+  1. **Height-locked placeholder in `#bcol`:** Before moving a mounted live card out of `#bcol`, insert an inert, `aria-hidden="true"` placeholder at the exact slot position (`top: <posY>px`, `height: <measuredH>px`, `data-overview-placeholder`) whose measured height is locked to the card's current `BoardViewport` cached height and explicitly **skipped by ResizeObserver measurement** (`skipsMeasure`) so `#bcol`'s virtual-scroll geometry shifts by **0px**.
+  2. **Off-screen virtualized / stub card preview:** If the Quick Look target is currently off-screen (virtualized / dehydrated / `data-wb-stub`), hydrate its body inside the preview stage (`data-overview-live` exempt from dehydration) while keeping `#bcol`'s scroll position and cached height untouched.
+  3. **Height-change isolation until return:** While a live card is hosted in Quick Look preview, DOM height changes inside the preview (e.g., expanding `<v:deep>`, answering an item, or live SSE topic patching) MUST NOT write back into `#bcol`'s height cache; only after the live card returns to `#bcol` (replacing its placeholder) does normal single-owner `BoardViewport` RO measure its real height and compensate cleanly around the active anchor.
+  - *Rejected:* Retiring 4-column Quick Look completely (loses live card interaction and iframe preview during wide-screen triage) or cloning a read-only static preview (loses live item answering, focus/form state, and interactive iframe continuity).
+- **Overlay stacking, focus, and input boundaries (Technical):** Place the translucent overlay in the shell z-index hierarchy (`dashboard-shell.css`) cleanly above cards (`1`) and panels (`40`) and below popovers (`60`), companion messenger, and modals (`70`) via a dedicated shell layer token (e.g., `--z-overview: 50`). Preserve roving keyboard navigation (`ArrowUp`/`ArrowDown`, `Enter`, `Esc` yielding to open modals/palette/popovers, `Ctrl+Q`, `Ctrl+Backquote`, middle-click toggle inside `#bcol` excluding links/terminals/popovers/dialogs/toolbar), session-swap reset cleanup, worktree-mode omission, iframe host bridge integration (`dashboard-shell-bridge.js`, `dashboard-frames.js`), and URL hash navigation compatibility.
+- **Module split to respect file-size and CSS guardrails (Technical):** Split the new translucent overlay rendering/lifecycle and Quick Look placeholder bridge into clean focused assets (`overview.js` + a dedicated companion module if needed, plus a dedicated `dashboard-overview.css` asset registered in Go `pages.go` / `frame_assets.go`) rather than adding bytes to already-oversized `dashboard-board.css` or pushing `overview.js` over 40,960 bytes.
+
+## Constraints
+
+- **Implementation conventions (required reading before editing):**
+  - `ai-docs/manuals/dashboard-style.md` — borderless Material tonal surface system, canonical CSS tokens, translucent scrim/blur/backdrop ergonomics, dark/light theme parity.
+  - `ai-docs/manuals/performance.md` — avoid layout thrash / forced synchronous reflows; zero-copy / lightweight summary-card rendering.
+  - `ai-docs/manuals/testing.md` — event-driven waits, zero real-time `sleep` flakiness.
+  - `ai-docs/manuals/shipped-surface-boundary.md` — host-neutral, downstream-safe behavior.
+- **File size and CSS guardrails:**
+  - Every new or edited non-exempt JS/CSS file MUST remain strictly `< 40,960` bytes (`overview.js` is currently 39,363 B; `dashboard-gallery.css` is 37,973 B — keep both well below 40,960 B).
+  - Pre-existing oversized files (`dashboard-board.css` 56,340 B, cap 57,259 B; `cards-toolbar.js` 41,333 B; `dashboard-frames.js` 43,810 B; `dashboard.tmpl` 163,600 B) MUST have `<= 0` net byte growth (retiring old `:root[data-overview]` folding rules in `dashboard-board.css` will shrink it).
+  - Zero new `:has(` CSS selectors (enforced aggregate cap of 58 in `testdata/css-layers.test.cjs`).
+  - Zero defensive `typeof` guards added in production JS; stub missing siblings in test harnesses instead.
+  - LF-only line endings, clean `git diff --check`.
+- **Compatibility:** Internal dashboard UI refactor (T0 — no MCP tool schema, wire protocol, or persisted storage schema change; `sessionStorage` RID-keyed overview restore state remains compatible or cleans stale entries gracefully).
+- **BoardViewport coordination:** Must compose cleanly with the 50% vertical-center anchor SoT and `BoardViewport` single-owner scroll model without reintroducing `suspendForOverview()` or competing scroll writers.
+
+## Prior Art
+
+- Search for existing Overview entrypoints and hooks across `agents-plugin-tool/internal/wsdashboard/`:
+  - `assets/overview.js` (current toggle/enter/exit, roving focus, Quick Look preview lifecycle, sessionStorage persistence)
+  - `assets/dashboard-board-mount.js` (`mountBoardOverview`, toolbar callback, preview resize sync, live preview patching)
+  - `assets/dashboard-board-gesture.js`, `assets/dashboard-board-free-canvas.js`, `assets/dashboard-board-virtual.js`, `assets/dashboard-board-staging.js` (`suspendForOverview`, `data-overview-live`, `boardOverviewHeld`, `skipsMeasure`)
+  - `assets/dashboard-board.css`, `assets/dashboard-gallery.css`, `assets/dashboard-shell.css` (overview styles, gallery preview swap, shell z-index tokens)
+  - `pages.go`, `frame_assets.go`, `assets/dashboard.tmpl`, `assets/dashboard-session-reset.js`, `assets/dashboard-shell-bridge.js`, `assets/dashboard-frames.js`, `assets/dashboard-conv-navigation.js`
+  - Existing Overview tests: `overview_test.go`, `overview_focus_test.go`, `overview_shortcut_test.go`, `overview_shortcut_browser_test.go`, `board_hold_header_overview_rail_browser_test.go`, `testdata/overview-preview-shape.test.cjs`, `testdata/css-layers.test.cjs`, and board scroll/snap-deck browser tests referencing Overview.
+
+## Phases
+
+### Phase 1: Translucent overview overlay with zero-touch BoardViewport and height-locked Quick Look placeholder
+
+#### Goals
+
+1. **Translucent overlay DOM & independent scroll container:**
+   - Render Overview as a dedicated fixed/positioned translucent scrim + summary-card panel overlay above `#bcol` (styled in a new dedicated `dashboard-overview.css` using canonical `dashboard-style.md` surface tokens and `--z-overview` between panels `40` and popovers `60`).
+   - Summary cards reflect the current board's topics/cards (title, state, open-ask/badge indicators, recap/latest headline, active/current highlight) in their own independent scrollable container without hiding, folding, or re-flowing `#bcol`.
+   - When live WebSocket/SSE board updates arrive while Overview is open, `#bcol` handles updates normally (no full-board `boardOverviewHeld` freeze) and the overlay refreshes its lightweight summary cards in place (preserving overlay scroll position and roving focus).
+2. **Retire `BoardViewport` Overview suspension & in-place `#bcol` folding:**
+   - Remove `suspendForOverview()` calls and `:root[data-overview]` layout/visibility overrides that switch `#bcol` out of virtualized free-canvas mode.
+   - Verify `#bcol.scrollTop`, mounted virtual window, ResizeObserver observations, and card heights remain 100% unchanged throughout open -> scroll overlay -> close (`Esc`, backdrop click, toggle button, `Ctrl+Q`, middle-click).
+3. **Single-shot target commit on selection:**
+   - Clicking a summary card or pressing `Enter` restores any Quick Look previewed live card back to its placeholder, closes the overlay, and commits one clean target jump to the chosen topic/card via `BoardViewport` / navigation commit (updating focus with `preventScroll`).
+   - URL hash navigation and session-swap reset close/clean the overlay cleanly without leaving orphaned placeholders or listeners.
+4. **4-column Quick Look with height-locked, RO-skipped placeholder:**
+   - On wide 4-column non-tab viewports, Quick Look moves the target live card into the overlay/preview pane while inserting a height-locked (`height: <measuredH>px`, `top: <posY>px`, `data-overview-placeholder`), `aria-hidden="true"` inert placeholder in `#bcol` that `BoardViewport` ResizeObserver explicitly skips (`skipsMeasure`).
+   - Off-screen virtualized/stub cards hydrate inside the preview pane (`data-overview-live`) without mutating `#bcol.scrollTop` or cached virtual heights.
+   - Preview-time height mutations stay isolated from `#bcol`'s height cache until the live card returns to `#bcol`, after which normal `BoardViewport` RO measures and compensates cleanly.
+   - Switching preview target, resizing below 4-column threshold, closing Overview, or resetting the session ALWAYS restores the live card cleanly and removes its placeholder.
+5. **Module hygiene & asset wiring:**
+   - Keep `overview.js` and any new helper JS/CSS modules strictly `< 40,960` bytes; shrink `dashboard-board.css` by removing obsolete in-place folding CSS; register any new CSS/JS asset in `pages.go`, `frame_assets.go`, and asset tests (`asset_source_test.go`, `css-layers.test.cjs`).
+   - Preserve iframe hosting (`dashboard-shell-bridge.js`, `dashboard-frames.js`), worktree-mode omission, and `ko.json` / `en.json` localization strings.
+
+#### Verification
+
+- **Unit & contract tests (`env -u CI -u WS_MCP_NAMESPACE`):**
+  - Update and pass `overview_test.go`, `overview_focus_test.go`, `overview_shortcut_test.go`, `testdata/overview-preview-shape.test.cjs`, `testdata/css-layers.test.cjs`, `TestCSSClassesDoNotCollideAcrossModules`, `asset_source_test.go`, and Node board scroll/virtual/anchor suites.
+  - Assert zero `:has(` growth, `dashboard-board.css` <= ceiling, all new/edited non-exempt files `< 40,960` B.
+- **Real Playwright Chromium verification (`WS_PLAYWRIGHT_MODULE` + `PLAYWRIGHT_BROWSERS_PATH`):**
+  - Pass updated `TestOverviewShortcutBrowser`, `TestBoardHoldHeaderOverviewRailBrowser`, and virtual-scroll / session-swap browser suites (`TestBoardScrollUpdateBoundaryBrowser`, `TestBoardViewportLiveBlank`, `TestSessionSwapBrowser`).
+  - Add explicit browser regression assertions covering:
+    1. Open Overview -> scroll overlay up/down -> dismiss (`Esc` & backdrop click): `#bcol.scrollTop` delta is **0px** and `BoardViewport` never entered `SUSPENDED`.
+    2. Open Overview -> click a far-off virtualized topic summary card: overlay closes and `#bcol` commits cleanly to that topic with zero blank gap or bounce.
+    3. 4-column Quick Look on both an on-screen mounted card and an off-screen virtualized card: placeholder preserves exact locked height (`0px` `#bcol` shift), live interaction/disclosure inside Quick Look works, and switching/closing restores the live card cleanly with zero orphaned placeholder.
+    4. Live board update arriving while Overview is open refreshes summary cards (and Quick Look topic if active) without freezing `#bcol` or shifting scroll.
+- **Build & cross-platform checks:**
+  - `cd agents-plugin-tool/frontend && node build.mjs --check && npm run verify`
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
+  - `GOOS=windows go vet ./...`
+  - `git diff --check` (LF-only, clean tree).
