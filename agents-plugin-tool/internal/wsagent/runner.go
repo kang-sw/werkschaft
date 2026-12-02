@@ -439,6 +439,7 @@ type Runner struct {
 	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
 	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
 	compactionSummary CompactionSummaryWiring
+	supervisorRunning bool // under mu; one serial supervisor batch across ticks
 	supervisor        SupervisorWiring
 	supervisorDiff    func(ctx context.Context, dir string) string
 
