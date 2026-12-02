@@ -132,6 +132,10 @@ for (const [index, view] of SCENE_VIEWS.colosseum.entries()) test(view.id + " ma
   const cabin = scene.anchor.parent!, shaft = cabin.parent!;
   near(shaft.position.x, vp.shaft.x); near(shaft.position.z, vp.shaft.z);
   near(shaft.rotation.y, -(vp.psiRef * Math.PI) / 180 - 0.58);
+  // The camera docks inside this cabin, so no lift part (shaft, cabin, cables, counterweight) is emitted into the scene graph.
+  const emitted = new Set<Object3D>(); scene.scene.traverse(o => { emitted.add(o); });
+  assert.ok(!emitted.has(shaft), "lift group is not attached to the scene");
+  shaft.traverse(o => { assert.ok(!emitted.has(o), "lift part must not be emitted"); });
   const foundation = f.boxes.find(([, w, h, d]) => w === 4.4 && h === 2.5 && d === 2.6)!;
   near(foundation[5]!, referenceGroundHeight(vp.shaft.x, vp.shaft.z) - 1);
   near(foundation[6]!, 2.25);
@@ -205,6 +209,7 @@ test("view switches replace only their child scope, apply current scroll immedia
     });
     assert.equal(scene.setView!(view.id), true);
     assert.equal(oldShaft.parent, null); assert.ok(!scene.scene.children.includes(oldShaft));
+    assert.equal(scene.anchor.parent!.parent!.parent, null, "replacement lift stays out of the scene graph");
     assert.ok(oldResources.every(r => r.disposed === 1));
     assert.notEqual(scene.anchor.parent, oldCabin); assert.notEqual(scene.sunVisibility, oldShade);
     assert.equal(scene.pose, pose); assert.equal(scene.interiorLight, light);

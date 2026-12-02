@@ -115,8 +115,10 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
     }
     const initialScope = engineApi.sceneResources(runtime);
     elevatorResources = initialScope;
+    // The lift rig is deliberately never added to the scene graph: the camera docks inside its cabin,
+    // so its shaft and cabin meshes would sit in the lens. Its transforms still drive the companion
+    // anchor, interior light, cabin roof shade and petal exclusion.
     let elevator = buildElevator(initialScope, vp, curves);
-    scene.add(elevator.group);
     function shadowCascades(): ShadowSpec[] {
       return [
         { center: new THREE.Vector3().fromArray(vp.cascade?.center ?? [0, 8, 12]), radius: vp.cascade?.radius ?? 128, range: 1200, bias: 0.12 },
@@ -210,11 +212,10 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
           nextScope.dispose();
           throw error;
         }
-        elevatorResources!.dispose(); scene.remove(elevator.group);
+        elevatorResources!.dispose();
         elevatorResources = nextScope;
         viewId = nextId; vp = nextVp; curves = nextCurves;
         elevator = nextElevator;
-        scene.add(elevator.group);
         cascades = shadowCascades(); interiorLight.parent = elevator.cabin;
         lastY = undefined; applyScroll(scroll);
         return true;
