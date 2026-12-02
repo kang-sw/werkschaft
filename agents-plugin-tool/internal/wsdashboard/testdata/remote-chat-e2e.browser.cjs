@@ -59,6 +59,7 @@ async function address(page, name) {
   const local = page.locator('.rc-ab-toggle').filter({ hasText: '이 PC' });
   if (await local.count() && await local.getAttribute('aria-expanded') === 'false') await local.click();
   await page.locator('.rc-ab-session-row').filter({ has: page.locator('.rc-ab-label', { hasText: name }) }).first().click();
+  await page.waitForFunction(name => document.querySelector('.rc-chat-title')?.textContent === name, name);
 }
 async function send(page, text) {
   await page.locator('.rc-composer-input').fill(text);
@@ -88,18 +89,18 @@ async function issue(page) {
 }
 async function pair(page, pairing, label, image = false) {
   await tab(page, 'PC 추가');
-  const dialog = page.getByRole('dialog');
+  const dialog = page.locator('.rc-modal-card');
   await dialog.getByRole('textbox', { name: '기기 이름 (선택)', exact: true }).fill(label);
   if (image) {
     await dialog.getByLabel('QR 이미지 업로드', { exact: true }).setInputFiles({ name: 'pair.png', mimeType: 'image/png', buffer: pairing.png });
     await page.waitForFunction(uri => document.querySelector('.rc-modal-card textarea')?.value === uri, pairing.uri);
   } else await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).fill(pairing.uri);
   await dialog.getByRole('button', { name: '페어링 연결', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('.rc-modal-card') || !!document.querySelector('.rc-modal-error')?.textContent);
+  await page.waitForFunction(() => !document.querySelector('.rc-modal-card') || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent);
   if (await dialog.count()) throw new Error('Pairing: ' + await dialog.locator('.rc-modal-error').innerText());
   await dialog.waitFor({ state: 'detached' });
   await tab(page, '주소록');
-  await page.locator('.rc-ab-session-row').filter({ hasText: '설계' }).waitFor();
+  await page.locator('.rc-ab-session-row').filter({ hasText: '설계' }).first().waitFor();
 }
 async function drag(page, selector, kind, target) {
   await tab(page, '주소록');
@@ -138,6 +139,16 @@ async function backup(page) {
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="백업 JSON"]')?.value.startsWith('{'));
   const raw = await page.getByRole('textbox', { name: '백업 JSON', exact: true }).inputValue();
   for (const forbidden of ['slotToken', 'slot_token', 'device_private_key', 'vapid_private_jwk', 'privateKey']) assert.ok(!raw.includes(forbidden), forbidden);
+  const secretValues = await page.evaluate(async () => {
+    const { IndexedDBStore } = await import('./app.mjs');
+    const store = new IndexedDBStore();
+    try {
+      const hosts = await store.listHosts(), vapid = await store.getVapidKey();
+      return [...hosts.flatMap(h => [h.slot_token, h.device_private_key]), vapid?.vapid_private_jwk?.d].filter(Boolean);
+    } finally { store.close(); }
+  });
+  assert.ok(secretValues.length >= 3, 'actual slot token, X25519 and VAPID secrets exist');
+  for (const secret of secretValues) assert.ok(!raw.includes(secret), 'snapshot excludes actual private material');
   await page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true }).click();
   return JSON.parse(raw);
 }
@@ -164,6 +175,18 @@ async function backup(page) {
       return { slot: getComputedStyle(slot).pointerEvents, trigger: getComputedStyle(btn).pointerEvents,
         drag: getComputedStyle(btn).webkitAppRegion, clearance: slot.getBoundingClientRect().right - btn.getBoundingClientRect().right };
     });
+    const triggerBox = await pc.locator('#rc-trigger-btn').boundingBox();
+    let handlesChecked = 0;
+    for (const frame of pc.frames().filter(f => f !== pc.mainFrame())) {
+      const handles = frame.locator('#tkhandles');
+      if (!await handles.count()) continue;
+      const box = await handles.boundingBox();
+      if (!box || !box.width || !box.height) continue;
+      handlesChecked++;
+      assert.ok(triggerBox.x + triggerBox.width <= box.x || box.x + box.width <= triggerBox.x ||
+        triggerBox.y + triggerBox.height <= box.y || box.y + box.height <= triggerBox.y, 'real tracker handles do not overlap the remote trigger');
+    }
+    assert.ok(handlesChecked > 0, 'real iframe tracker handles were checked');
     assert.equal(geometry.slot, 'none'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'no-drag'); assert.ok(geometry.clearance >= 146);
     await pc.locator('#rc-trigger-btn').click(); assert.equal(await pc.locator('#rc-drawer').isVisible(), false);
     await pc.locator('#rc-trigger-btn').click();
@@ -237,13 +260,6 @@ async function backup(page) {
 
     await tab(pc, 'Serve');
     assert.equal(await pc.locator('.rc-serve-advanced').evaluate(e => e.open), false);
-    await pc.getByRole('button', { name: 'Cloudflare로 로그인 & 자동 연결', exact: true }).click();
-    await pc.locator('.rc-serve-link').waitFor();
-    assert.match(await pc.locator('.rc-serve-link').getAttribute('href'), /^https:\/\/dash.cloudflare.com/);
-    await pc.getByRole('button', { name: '취소', exact: true }).click();
-    await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('cancelled'));
-    await pc.getByRole('button', { name: '다시 시도', exact: true }).click();
-    await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('failed'));
     await pc.locator('.rc-serve-advanced summary').click();
     await pc.getByRole('textbox', { name: 'Worker URL', exact: true }).fill(cfg.relay);
     await pc.getByRole('textbox', { name: 'HOST_TOKEN', exact: true }).fill('acceptance-host-token');
@@ -254,7 +270,7 @@ async function backup(page) {
     await until('bridge connected to real relay', async () => (await api(pc, 'GET', 'serve/status')).connection_state === 'connected');
     await pc.locator('.rc-serve-advanced summary').click();
     const firstPair = await issue(pc);
-    console.log('PASS Serve: real OAuth runner progress/cancel/error, real health 200, saved credentials, connected relay, Go SVG/URI/countdown');
+    console.log('PASS Serve: real health 200, saved credentials, connected relay, Go SVG/URI/countdown');
 
     const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', colorScheme: 'dark', permissions: ['notifications'] });
     let phone = await mobileContext.newPage(), mobileErrors = monitor(phone);
@@ -275,22 +291,35 @@ async function backup(page) {
     await phone.evaluate(() => { window.notificationMessages = []; navigator.serviceWorker.addEventListener('message', e => window.notificationMessages.push(e.data)); });
     const worker = mobileContext.serviceWorkers().find(w => w.url().endsWith('/sw.js'));
     assert.ok(worker, 'real registered worker');
+    await phone.bringToFront();
     const notice = await worker.evaluate(async () => {
-      const jobs = [];
-      const event = new PushEvent('push', { data: JSON.stringify({ text: 'secret plaintext must stay private', slot_token: 'secret-slot' }) });
-      Object.defineProperty(event, 'waitUntil', { value: job => jobs.push(job) });
-      self.dispatchEvent(event); await Promise.all(jobs);
-      const notifications = await self.registration.getNotifications();
-      const notification = notifications[0];
-      const result = { title: notification.title, body: notification.body, url: notification.data.url };
-      const click = new NotificationEvent('notificationclick', { notification });
-      Object.defineProperty(click, 'waitUntil', { value: job => jobs.push(job) });
-      self.dispatchEvent(click); await Promise.all(jobs);
-      return result;
+      const original = self.registration.showNotification;
+      const focus = WindowClient.prototype.focus;
+      let notice;
+      let focused = false;
+      // Synthetic notification events have no trusted OS activation; the page is
+      // already foregrounded. Keep the real WindowClient and its postMessage.
+      WindowClient.prototype.focus = async function () { focused = true; return this; };
+      // The OS notification API is unavailable in headless Chromium. The actual
+      // worker listener still parses the real push payload and supplies all copy.
+      self.registration.showNotification = async (title, options) => { notice = { title, ...options }; };
+      try {
+        const jobs = [];
+        const event = new PushEvent('push', { data: JSON.stringify({ text: 'secret plaintext must stay private', slot_token: 'secret-slot' }) });
+        Object.defineProperty(event, 'waitUntil', { value: job => jobs.push(job) });
+        self.dispatchEvent(event); await Promise.all(jobs);
+        const click = new Event('notificationclick');
+        Object.defineProperties(click, { notification: { value: { close() {} } }, waitUntil: { value: job => jobs.push(job) } });
+        self.dispatchEvent(click); await Promise.all(jobs);
+        if (!focused) throw new Error('notification did not focus the live PWA client');
+        return notice;
+      } finally { self.registration.showNotification = original; WindowClient.prototype.focus = focus; }
     });
     assert.equal(notice.title, 'Werkschaft Remote');
     assert.equal(notice.body, 'New remote activity. Open Werkschaft to view it.');
-    assert.equal(notice.url, './?focus=latest');
+    assert.equal(notice.data.url, './?focus=latest');
+    assert.equal(notice.tag, 'ws-remote-activity');
+    assert.ok(!JSON.stringify(notice).includes('secret'));
     await phone.waitForFunction(() => window.notificationMessages.some(m => m.type === 'remote_focus_latest'));
     // Exercise the no-client URL branch without opening an OS window from a
     // synthetic notification event (Chromium requires a trusted OS activation).
@@ -309,8 +338,12 @@ async function backup(page) {
     });
     assert.equal(fallback, cfg.mobile + '/?focus=latest');
     await pair(phone, firstPair, '휴대폰 QR', true);
+    assert.equal(await phone.locator('.rc-mid-col').isVisible(), true);
+    assert.equal(await phone.locator('.rc-chat-col').isVisible(), false);
     assert.equal(await phone.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'true');
     await address(phone, '설계');
+    assert.equal(await phone.locator('.rc-mid-col').isVisible(), false);
+    assert.equal(await phone.locator('.rc-chat-col').isVisible(), true);
     await send(phone, 'mobile encrypted hello');
     const hello = await delivery('mobile encrypted hello', 'hosted');
     assert.equal(hello.Class, 'auto-wake');
@@ -355,6 +388,16 @@ async function backup(page) {
       else assert.equal((await (await fetch(cfg.control)).json()).length, before);
       assert.deepEqual(currentErrors, []);
     }
+    // Seed a real device VAPID key without contacting an external browser push
+    // service; the export must omit it alongside the real pairing credentials.
+    await phone.evaluate(async () => {
+      const { IndexedDBStore, generateVapidKeyPair } = await import('./app.mjs');
+      const store = new IndexedDBStore();
+      try {
+        const key = await generateVapidKeyPair();
+        await store.putVapidKey({ id: 'device', vapid_public_key: key.publicKey, vapid_private_jwk: key.privateKey, created_at: new Date().toISOString() });
+      } finally { store.close(); }
+    });
     const exported = await backup(phone);
     assert.ok(exported.messages.some(m => m.text === 'manual queued hello'));
     await address(phone, '설계'); await send(phone, 'newer local message');
@@ -366,7 +409,23 @@ async function backup(page) {
     const merged = await backup(phone);
     assert.ok(merged.messages.some(m => m.text === 'newer local message'));
     assert.equal(new Set(merged.messages.map(m => m.event_id)).size, merged.messages.length);
-    console.log('PASS mobile: persisted reconnect Flush skip/forward, zero-secret export and additive import preserves newer local messages');
+    await tab(phone, '주소록');
+    await phone.bringToFront();
+    await worker.evaluate(async () => {
+      const focus = WindowClient.prototype.focus;
+      WindowClient.prototype.focus = async function () { return this; };
+      try {
+        const jobs = [];
+        const event = new Event('notificationclick');
+        Object.defineProperties(event, { notification: { value: { close() {} } }, waitUntil: { value: job => jobs.push(job) } });
+        self.dispatchEvent(event); await Promise.all(jobs);
+      } finally { WindowClient.prototype.focus = focus; }
+    });
+    // The real SW postMessage reaches the new persisted PWA window and invokes
+    // the production reconnect/focus handler, opening a chat from the list pane.
+    await phone.locator('.rc-chat-col').waitFor();
+    assert.equal(await phone.locator('.rc-mid-col').isVisible(), false);
+    console.log('PASS mobile: neutral push and notificationclick routing, persisted reconnect Flush skip/forward, zero-secret export and additive import preserves newer local messages');
 
     // Pair a second independent browser device using URI paste, then revoke it.
     const secondPair = await issue(pc);
@@ -405,14 +464,15 @@ async function backup(page) {
     await pointerRevoke.waitFor({ state: 'detached' }); await pc.mouse.up(); await pointerContext.close();
     // Compare real desktop and standalone phone in both palettes with the same data.
     await tab(pc, '채팅');
-    await pc.locator('.rc-conv-item').filter({ hasText: '새 단톡방' }).first().click();
+    await address(pc, '설계');
     await send(pc, '설계와 검토 내용을 함께 확인합니다.');
     const captureDelivery = await delivery('설계와 검토 내용을 함께 확인합니다.', 'hosted');
     await control({ EventID: captureDelivery.EventID, Action: 'reply', Text: '검토 내용을 정리했습니다. 다음 작업을 진행할 수 있습니다.' });
-    await pc.getByText('검토 내용을 정리했습니다. 다음 작업을 진행할 수 있습니다.', { exact: true }).waitFor();
+    await pc.locator('.rc-messages').getByText('검토 내용을 정리했습니다. 다음 작업을 진행할 수 있습니다.', { exact: true }).waitFor();
     await pc.setViewportSize({ width: 1440, height: 900 });
     for (const theme of ['dark', 'light']) {
       await pc.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      for (const frame of pc.frames().filter(f => f !== pc.mainFrame())) await frame.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       await healthy(pc); await shot(pc, 'real-desktop-' + theme);
       await phone.evaluate(theme => { document.documentElement.dataset.theme = theme; const root = document.querySelector('.rc-root'); delete root.dataset.theme; }, theme);
       await address(phone, '설계');
@@ -434,13 +494,20 @@ async function backup(page) {
     await mobileContext.close();
     await pc.setViewportSize({ width: 1680, height: 900 });
     await pc.bringToFront(); await tab(pc, 'Serve');
+    await pc.getByRole('button', { name: 'Cloudflare로 로그인 & 자동 연결', exact: true }).click();
+    await pc.locator('.rc-serve-link').waitFor();
+    assert.match(await pc.locator('.rc-serve-link').getAttribute('href'), /^https:\/\/dash.cloudflare.com/);
+    await pc.getByRole('button', { name: '취소', exact: true }).click();
+    await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('cancelled'));
+    await pc.getByRole('button', { name: '다시 시도', exact: true }).click();
+    await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('failed'));
     // Reduced-motion fallback uses the production accessible confirm path.
     await pc.emulateMedia({ reducedMotion: 'reduce' }); pc.once('dialog', d => d.accept());
     const phoneRevoke = pc.locator('.rc-serve-device').filter({ hasText: '휴대폰 QR' }).locator('.rc-hold-btn');
     await phoneRevoke.focus(); await pc.keyboard.press('Space');
     await phoneRevoke.waitFor({ state: 'detached' });
     await pc.emulateMedia({ reducedMotion: 'no-preference' });
-    console.log('PASS Serve: URI fallback pairing, pointer and Enter hold revocation, Space/Escape cancellation, reduced-motion confirmation');
+    console.log('PASS Serve: real OAuth runner progress/cancel/error, URI fallback pairing, pointer and Enter hold revocation, Space/Escape cancellation, reduced-motion confirmation');
 
     assert.deepEqual(allErrors, []);
 
@@ -452,10 +519,14 @@ async function backup(page) {
         await shot(mock, 'mockup-desktop-' + theme);
       }
       await mock.locator('[data-viewport="mobile"]').click();
-      await mock.setViewportSize({ width: 390, height: 1000 });
+      await mock.setViewportSize({ width: 390, height: 1100 });
+      await mock.locator('#mobile-phone-bezel').evaluate(e => { e.style.height = '844px'; e.style.maxHeight = 'none'; e.style.flexShrink = '0'; });
       for (const theme of ['dark', 'light']) {
         await mock.locator('[data-theme-val="' + theme + '"]').click();
-        await mock.locator('#mobile-phone-bezel').screenshot({ path: path.join(visual, 'mockup-mobile-' + theme + '.png') });
+        const bezel = mock.locator('#mobile-phone-bezel');
+        await bezel.scrollIntoViewIfNeeded();
+        const box = await bezel.boundingBox();
+        await mock.screenshot({ path: path.join(visual, 'mockup-mobile-' + theme + '.png'), clip: { x: Math.round(box.x), y: Math.round(box.y), width: 390, height: 844 } });
       }
       await context.close();
     }
