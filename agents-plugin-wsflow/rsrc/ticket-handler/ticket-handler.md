@@ -5,7 +5,7 @@ delegates: true
 role: worker
 tier: large
 tier-role: ticket-handler
-tier-parent: implement:*
+tier-parent: orchestrate:*
 variables:
   - SpawnIdiom
   - WorkflowLang

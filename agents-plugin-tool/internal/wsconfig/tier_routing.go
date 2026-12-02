@@ -46,10 +46,9 @@ const TierRoutingMaxHops = 8
 // TierSizes are the four canonical tier sizes, in rank order.
 var TierSizes = []string{"small", "medium", "large", "xlarge"}
 
-// TierGroups are the built-in default parent nodes a playbook role points
-// to by its primary work. Each has no pointer of its own, so it falls
-// through to the bare size on the caller's harness.
-var TierGroups = []string{"explore", "implement", "review"}
+// TierGroups are the built-in parents of playbook roles. None has a pointer,
+// so each falls through to the bare size on the caller's harness.
+var TierGroups = []string{"explore", "implement", "orchestrate", "review", "critique", "design"}
 
 // tierSelectorAll is the default-pointer selector of a node.
 const tierSelectorAll = "*"

@@ -5,7 +5,7 @@ delegates: true
 role: auditor
 tier: large
 tier-role: fresh-reader-audit
-tier-parent: review:*
+tier-parent: critique:*
 variables:
   - TargetFiles
   - AuditScope
