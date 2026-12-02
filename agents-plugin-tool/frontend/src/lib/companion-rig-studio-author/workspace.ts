@@ -344,7 +344,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         details.append(studioButton(ref.slice(ref.indexOf("/") + 1), () => { void previewStd(ref).catch(showError); }, "rsa-library-clip"));
       } library.append(details);
     }
-    simulator.pack(state.packInfo ? { id: state.packInfo.id, rev: state.rev, manifest: state.manifest, editable: editable() } : null);
+    // liveRev: clip saves and clip-v2 SSE move state.rev; "Start from built-in" must match it.
+    simulator.pack(state.packInfo ? { id: state.packInfo.id, rev: state.rev, manifest: state.manifest, editable: editable(), liveRev: () => state.rev } : null);
     if (!editable()) return;
     const id = state.packInfo!.id;
     events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));

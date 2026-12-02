@@ -424,7 +424,9 @@
   // State-machine script controls. The per-pack "Use built-in engine"
   // preference lives in localStorage and is broadcast so the live stage (this
   // tab or another) attaches or detaches the script without a reload; the
-  // stage answers with its live status, and a fallback offers Retry.
+  // stage answers with its live status, and a fallback offers Retry. The
+  // names mirror WsCompanion.stateMachine.CHANNEL / PREF (that bundle loads
+  // with the stage, not with Settings); stage-integration.test.ts pins them.
   var SM_CHANNEL = "ws-companion-state-machine";
   var SM_PREF = "ws.companion.stateMachine.builtin.";
   var smStatus = { packId: "", status: "none", reason: "" };

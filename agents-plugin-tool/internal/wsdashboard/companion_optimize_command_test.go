@@ -58,6 +58,34 @@ func TestCompanionOptimizeMessageWrite(t *testing.T) {
 	}
 }
 
+func TestCompanionOptimizeTextBound(t *testing.T) {
+	catalog := []byte(`{"clips_v2":{"wave":"wave.clip2.json"}}`)
+	if text, ok := companionOptimizeText("proc", "/pack", catalog, "goal", 1<<10); !ok || !strings.Contains(text, string(catalog)) || !strings.Contains(text, "Pack directory: /pack") {
+		t.Fatalf("small catalog not inlined: %q", text)
+	}
+	huge := []byte(`{"pad":"` + strings.Repeat("x", 4<<10) + `"}`)
+	text, ok := companionOptimizeText("proc", "/pack", huge, "goal", 1<<10)
+	if !ok || len(text) > 1<<10 || strings.Contains(text, "xxxx") || !strings.Contains(text, "omitted: pack.json is") || !strings.HasSuffix(text, "goal") {
+		t.Fatalf("huge catalog not omitted: ok=%v len=%d", ok, len(text))
+	}
+	if _, ok := companionOptimizeText("proc", "/pack", huge, strings.Repeat("g", 2<<10), 1<<10); ok {
+		t.Fatal("oversized goal accepted")
+	}
+
+	d := &Daemon{}
+	manifest := []byte(`{"clips_v2":{"wave":"wave.clip2.json"},"pad":"` + strings.Repeat("x", inboxBodyLimit) + `"}`)
+	pack := &companionPack{info: companionPackInfo{ID: "avatar", Source: "local", Schema: companionPackVRMSchema}, manifest: manifest}
+	d.companionPacks.active.Store(&companionSnapshot{byID: map[string]*companionPack{"avatar": pack}})
+	d.companionStudio.byReply = map[string]*companionStudioBinding{"studio": {session: CompanionStudioSession{PackID: "avatar", Cwd: "/pack/root"}}}
+	req := messageRequest{Command: "optimize-avatar-animation", Args: "calmer"}
+	if status, answer := d.companionOptimizeCommand("studio", &req, true); status != 0 {
+		t.Fatalf("status=%d: %v", status, answer)
+	}
+	if len(req.Text) > inboxBodyLimit || !strings.Contains(req.Text, "omitted: pack.json is") {
+		t.Fatalf("expanded text len=%d exceeds the inbox bound", len(req.Text))
+	}
+}
+
 func TestCompanionOptimizeExactToken(t *testing.T) {
 	d := &Daemon{}
 	for _, text := range []string{"/optimize-avatar-animation-extra", " /optimize-avatar-animation", "say /optimize-avatar-animation"} {

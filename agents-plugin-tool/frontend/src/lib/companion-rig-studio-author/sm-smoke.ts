@@ -175,16 +175,21 @@ export async function runSequence(host: SimEngine, steps: readonly SequenceStep[
 }
 
 export type ValidationStep = { kind: string; intent: string; durationMs: number; fallback: boolean };
+/**
+ * digest is the served script's X-Companion-Script-Digest. The daemon keys a
+ * report on it, so a clip or pack.json save that only bumps the pack-wide rev
+ * during the smoke run does not drop the report; without it the rev must match.
+ */
 export type ValidationPayload = {
-  packId: string; etag: string; ok: boolean; steps: ValidationStep[]; errors: string[]; truncated?: boolean;
+  packId: string; etag: string; digest?: string; ok: boolean; steps: ValidationStep[]; errors: string[]; truncated?: boolean;
 };
 
 const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /** The body of POST /api/companion/studio/state-machine-validation, at most VALIDATION_MAX_BYTES. */
-export function validationPayload(packId: string, etag: string, report: SequenceReport): ValidationPayload {
+export function validationPayload(packId: string, etag: string, report: SequenceReport, digest = ""): ValidationPayload {
   const payload: ValidationPayload = {
-    packId, etag, ok: report.ok,
+    packId, etag, ...(digest ? { digest } : {}), ok: report.ok,
     steps: report.rows.map(row => ({
       kind: row.kind, intent: clip(row.summary, SUMMARY_CHARS),
       durationMs: Math.round(row.durationMs * 100) / 100, fallback: row.fallback,

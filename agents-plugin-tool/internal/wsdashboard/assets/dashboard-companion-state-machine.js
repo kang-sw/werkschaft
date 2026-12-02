@@ -20,6 +20,9 @@
   // for a pack that had no script when it was attached.
 
   const C = window.WsCompanion || (window.WsCompanion = {});
+  // Settings (dashboard-settings-companion-packs.js) and Rig Studio
+  // (STATE_MACHINE_CHANNEL) load without this bundle and mirror these two;
+  // stage-integration.test.ts pins all three copies together.
   const CHANNEL = "ws-companion-state-machine";
   const PREF = "ws.companion.stateMachine.builtin.";
   const BEAT = ["pose", "expression", "gesture", "gaze", "fx", "stage", "prop", "clip"];
@@ -68,27 +71,39 @@
     engineChanged(packId, !!builtin);
   }
 
+  // eligible: the daemon serves a script whenever it holds bytes for it. A
+  // broken disk copy (sm.error with bytes) keeps the last good script served,
+  // so only a missing or never-loaded script leaves the stage classic.
   function eligible(pack) {
     const sm = pack?.stateMachine;
-    return !!(pack?.id && sm && typeof sm === "object" && !sm.missing && !sm.error);
+    return !!(pack?.id && sm && typeof sm === "object" && !sm.missing && sm.bytes > 0);
   }
 
-  // The intent catalog: clip-v2 keys, and the stage's expression / gesture
-  // vocabulary united with every name the merged scenario table uses, so the
-  // reference port can return each built-in beat unchanged.
-  function catalogOf(pack, table) {
-    const clipCatalog = C.clipV2?.catalog?.(pack?.manifest);
-    const clipKeys = new Set([...Object.keys(clipCatalog?.actions || {}), ...Object.keys(clipCatalog?.sentinels || {})]);
+  // The intent catalog through the shared builder (lib.scriptCatalog, which
+  // Rig Studio's simulator uses too): clip-v2 keys and the stage's expression
+  // / gesture vocabulary united with the merged scenario table's names.
+  function catalogOf(lib, pack, table) {
     const vocab = C.vrmVocabulary?.(pack) || {};
-    const expressions = new Set([...Object.keys(vocab.expressions || {}), ...Object.keys(pack?.expressionMap || {})]);
-    const gestures = new Set(Object.keys(vocab.gestures || {}));
-    for (const data of Object.values(table || {})) {
-      for (const beat of [data, ...(Array.isArray(data?.steps) ? data.steps : [])]) {
-        if (typeof beat?.expression === "string") expressions.add(beat.expression);
-        if (typeof beat?.gesture === "string") gestures.add(beat.gesture);
-      }
+    const catalog = lib.scriptCatalog({
+      clipCatalog: C.clipV2?.catalog?.(pack?.manifest),
+      expressions: [...Object.keys(vocab.expressions || {}), ...Object.keys(pack?.expressionMap || {})],
+      gestures: Object.keys(vocab.gestures || {})
+    }, table);
+    return { catalog, clipKeys: new Set(catalog.clips) };
+  }
+
+  // liveCounts reads the stage's authoritative counters: the messenger unread
+  // count (syncUnread) and the rail's open asks / approvals. A count the stage
+  // has not read yet is left to the translator's own tally.
+  function liveCounts(S) {
+    const out = {};
+    if (Number.isFinite(S.unreadCount)) out.unreadCount = S.unreadCount;
+    const rail = S.railEvents?.counts?.();
+    if (rail) {
+      out.openAsks = rail.openAsks;
+      out.pendingApprovals = rail.pendingApprovals;
     }
-    return { catalog: { clips: [...clipKeys], expressions: [...expressions], gestures: [...gestures] }, clipKeys };
+    return out;
   }
 
   // wrapRunner installs the script path on one runner object. It is pure over
@@ -97,7 +112,7 @@
   function wrapRunner(S, runner, opts) {
     const { lib, host: sandbox } = opts;
     const orig = { fire: runner.fire, reset: runner.reset, clear: runner.clear, endReply: runner.endReply };
-    const translator = lib.createClassicTranslator();
+    const translator = lib.createClassicTranslator(() => liveCounts(S));
     const urgent = new Set([...lib.URGENT_CLASSIC_KINDS, ...lib.urgentClassicKinds(opts.table || {})]);
     const catalog = opts.catalog || { clips: [], expressions: [], gestures: [] };
     let epoch = 0;
@@ -259,23 +274,46 @@
     return att.etag || att.pack.rev;
   }
 
+  // fetchScript reads the pack's script at rev. The rev is pack-wide, so a
+  // clip or pack.json save between the announcement and this read answers 409
+  // with the current rev; the script itself may be unchanged, so the read
+  // follows that rev a few times instead of falling back. Resolves
+  // { text, rev } with the rev actually served.
+  async function fetchScript(packId, rev, signal) {
+    let want = rev;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const url = "/api/companion/packs/" + encodeURIComponent(packId) + "/state-machine?rev=" + encodeURIComponent(want);
+      const response = await fetch(url, { credentials: "same-origin", signal });
+      const next = response.status === 409 ? response.headers?.get?.("X-Companion-Current-Rev") : "";
+      if (next && next !== want) {
+        want = next;
+        continue;
+      }
+      if (!response.ok) throw new Error("the script could not be fetched (HTTP " + response.status + ")");
+      return { text: await response.text(), rev: want };
+    }
+    throw new Error("the script could not be fetched (the pack kept changing)");
+  }
+
   async function start(att) {
     report(att.S, att.pack.id, "loading", "");
     let lib, scriptText;
-    const rev = revOf(att);
+    let rev = revOf(att);
+    const wanted = rev;
     try {
       lib = await loadLib();
-      const url = "/api/companion/packs/" + encodeURIComponent(att.pack.id) + "/state-machine?rev=" + encodeURIComponent(rev);
-      const response = await fetch(url, { credentials: "same-origin", signal: att.S.cancel?.signal });
-      if (!response.ok) throw new Error("the script could not be fetched (HTTP " + response.status + ")");
-      scriptText = await response.text();
+      const got = await fetchScript(att.pack.id, rev, att.S.cancel?.signal);
+      scriptText = got.text;
+      rev = got.rev;
     } catch (error) {
-      if (current === att) report(att.S, att.pack.id, "fallback", String(error?.message || error));
+      if (current === att && revOf(att) === wanted) report(att.S, att.pack.id, "fallback", String(error?.message || error));
       return;
     }
-    if (current !== att || att.wrap || revOf(att) !== rev || prefersBuiltin(att.pack.id)) return;
+    if (current !== att || att.wrap || revOf(att) !== wanted || prefersBuiltin(att.pack.id)) return;
+    // Diagnostics and later announcements compare against the served rev.
+    att.etag = rev;
     const table = lib.mergeScenarioTable(window.WsCompanionBuiltins?.scenarios || {}, att.pack.manifest?.scenarios);
-    const { catalog, clipKeys } = catalogOf(att.pack, table);
+    const { catalog, clipKeys } = catalogOf(lib, att.pack, table);
     if (!host) {
       host = lib.createSandboxHost();
       host.onDiagnostic(onDiagnostic);
@@ -403,7 +441,7 @@
   }
 
   C.stateMachine = {
-    attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible,
+    attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript,
     status() { return { ...last }; },
     CHANNEL, PREF
   };

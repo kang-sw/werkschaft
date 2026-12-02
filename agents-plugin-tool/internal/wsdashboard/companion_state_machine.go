@@ -26,7 +26,9 @@ var companionStateMachineName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0
 
 // companionStateMachineInfo is the pack catalog's view of the script. Missing
 // marks a referenced script absent on disk (a fork made by an older binary);
-// Error is a non-fatal diagnostic. Neither refuses the pack.
+// Error is a non-fatal diagnostic. Neither refuses the pack. Error with
+// Bytes > 0 means the last-good script is still served and the stage still
+// runs it; Error with Bytes == 0 means no script is served.
 type companionStateMachineInfo struct {
 	Path    string `json:"path"`
 	Bytes   int    `json:"bytes"`
@@ -73,6 +75,8 @@ func companionLoadedStateMachine(name string, data []byte, err error) *companion
 	return info
 }
 
+// usable reports whether a freshly read disk copy may replace the served
+// script. A load that is not usable keeps any last-good bytes served.
 func (i *companionStateMachineInfo) usable() bool {
 	return i != nil && !i.Missing && i.Error == ""
 }

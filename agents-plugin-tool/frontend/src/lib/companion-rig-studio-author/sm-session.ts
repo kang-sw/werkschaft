@@ -13,6 +13,7 @@
 
 import { buildContext, sanitizeEvent } from "../companion-state-machine/dto.ts";
 import { createBuiltinEngine, mergeScenarioTable } from "../companion-state-machine/builtin.ts";
+import { scriptCatalog } from "../companion-state-machine/catalog.ts";
 import type { SandboxDiagnostic, SandboxHost, SandboxResult, SandboxState } from "../companion-state-machine/host.ts";
 import type { BuiltinScenarioTable, CompanionIntent, StateMachineContext } from "../companion-state-machine/types.ts";
 import { mergeCtx, runSequence, SMOKE_CLOCK_MS, SMOKE_SEQUENCE, summarizeIntent, validationPayload } from "./sm-smoke.ts";
@@ -26,6 +27,8 @@ export const STATE_MACHINE_CHANNEL = "ws-companion-state-machine";
 export const REFERENCE_URL = "/api/companion/state-machine/reference.js";
 export const VALIDATION_URL = "/api/companion/studio/state-machine-validation";
 export const SIM_LOG_MAX = 200;
+/** Script reads that follow a 409 X-Companion-Current-Rev before giving up. */
+export const SCRIPT_FETCH_ATTEMPTS = 3;
 
 export type SimCatalog = StateMachineContext["catalog"];
 
@@ -41,7 +44,11 @@ export type SimDeps = {
   catalogOf(manifest: Rec, table: BuiltinScenarioTable): SimCatalog;
 };
 
-export type SimPack = { id: string; rev: string; manifest: Rec; editable: boolean };
+/**
+ * liveRev reads the workspace's current pack rev (clip saves and clip-v2 SSE
+ * advance it without telling the session); rev is the fallback.
+ */
+export type SimPack = { id: string; rev: string; manifest: Rec; editable: boolean; liveRev?: () => string };
 
 export type SimLogKind = "info" | "intent" | "warning" | "error" | "fallback";
 /** text is an i18n key with args, or literal text (args empty, literal true). */
@@ -88,23 +95,12 @@ export type SimSession = {
 };
 
 /**
- * The intent catalog, as the docked stage builds it: the pack's clip-v2 keys
- * (actions and sentinels), its expression map, and every expression and
- * gesture the merged scenario table uses, so the reference port can return
- * each built-in beat unchanged.
+ * The intent catalog through the stage's own builder (scriptCatalog): the
+ * pack's clip-v2 keys, its expression map, and the scenario table's names.
  */
 export function studioCatalog(clipCatalog: unknown, manifest: Rec, table: BuiltinScenarioTable): SimCatalog {
-  const keys = (value: unknown) => value !== null && typeof value === "object" ? Object.keys(value) : [];
-  const clips = new Set([...keys((clipCatalog as Rec | null)?.["actions"]), ...keys((clipCatalog as Rec | null)?.["sentinels"])]);
-  const expressions = new Set(keys(manifest["expressionMap"]));
-  const gestures = new Set<string>();
-  for (const data of Object.values(table)) {
-    for (const beat of [data, ...(Array.isArray(data?.steps) ? data.steps : [])]) {
-      if (typeof beat?.expression === "string") expressions.add(beat.expression);
-      if (typeof beat?.gesture === "string") gestures.add(beat.gesture);
-    }
-  }
-  return { clips: [...clips], expressions: [...expressions], gestures: [...gestures] };
+  const map = manifest["expressionMap"];
+  return scriptCatalog({ clipCatalog, expressions: map !== null && typeof map === "object" ? Object.keys(map) : [] }, table);
 }
 
 function errorText(error: unknown): string {
@@ -165,7 +161,10 @@ export function createSimSession(deps: SimDeps): SimSession {
   let table: BuiltinScenarioTable = {};
   let catalog: SimCatalog = { clips: [], expressions: [], gestures: [] };
   let hasScript: boolean | null = null;
+  /** The revision the loaded script was served at. */
   let loadedEtag = "";
+  /** The announced revision the last load settled (loadedEtag may be newer after a followed 409). */
+  let settledEtag = "";
   let wantedEtag = "";
   let generation = 0;
   let sim: Rec = freshCtx();
@@ -254,46 +253,69 @@ export function createSimSession(deps: SimDeps): SimSession {
     return "/api/companion/packs/" + encodeURIComponent(id);
   }
 
-  /** The script text of revision etag: "" when the pack has none, null when that revision is gone. */
-  async function fetchScript(id: string, etag: string): Promise<string | null> {
-    const response = await deps.fetch(packURL(id) + "/state-machine?rev=" + encodeURIComponent(etag), {
-      credentials: "same-origin", cache: "no-store",
-    });
-    if (response.status === 404) return "";
-    if (response.status === 409) return null;
-    if (!response.ok) throw new Error(await responseError(response));
-    return response.text();
+  /**
+   * The script served at revision etag, with the rev and digest actually
+   * served: text "" when the pack has none, null when the revision is gone.
+   * The rev is pack-wide, so a clip or pack.json save answers 409 with the
+   * current rev even though the script may be unchanged; the read follows it
+   * a few times instead of dropping the update.
+   */
+  async function fetchScript(id: string, etag: string): Promise<{ text: string; rev: string; digest: string } | null> {
+    let want = etag;
+    for (let attempt = 0; attempt < SCRIPT_FETCH_ATTEMPTS; attempt++) {
+      const response = await deps.fetch(packURL(id) + "/state-machine?rev=" + encodeURIComponent(want), {
+        credentials: "same-origin", cache: "no-store",
+      });
+      if (response.status === 404) return { text: "", rev: want, digest: "" };
+      if (response.status === 409) {
+        const next = response.headers.get("X-Companion-Current-Rev") ?? "";
+        if (!next || next === want) return null;
+        want = next;
+        continue;
+      }
+      if (!response.ok) throw new Error(await responseError(response));
+      return { text: await response.text(), rev: want, digest: response.headers.get("X-Companion-Script-Digest") ?? "" };
+    }
+    return null;
   }
 
-  /** declared: the manifest names a script; otherwise the pack runs the built-in engine without a fetch. */
-  async function load(gen: number, etag: string, declared = true): Promise<boolean> {
-    if (!pack) return false;
+  /**
+   * declared: the manifest names a script; otherwise the pack runs the
+   * built-in engine without a fetch. Resolves the served digest ("" for none),
+   * or null when nothing was loaded.
+   */
+  async function load(gen: number, etag: string, declared = true): Promise<string | null> {
+    if (!pack) return null;
     const id = pack.id;
-    const text = declared ? await fetchScript(id, etag) : "";
-    if (gen !== generation || !pack || pack.id !== id) return false;
-    if (text === null) {
+    const got = declared ? await fetchScript(id, etag) : { text: "", rev: etag, digest: "" };
+    if (gen !== generation || !pack || pack.id !== id) return null;
+    if (got === null) {
       // A newer revision superseded this one; its own update follows.
       note("info", "js.companion.rig_studio.author.sim.log_superseded", etag);
-      return false;
+      return null;
     }
-    hasScript = text !== "";
+    // A followed 409 serves a newer pack revision: the next PUT matches it.
+    if (got.rev !== pack.rev) pack.rev = got.rev;
+    hasScript = got.text !== "";
     if (!hasScript) {
       // No script: no sandbox at all, the built-in engine answers alone.
       dropHost();
-      builtin = builtinSimEngine(table, id, etag);
-      loadedEtag = etag;
+      builtin = builtinSimEngine(table, id, got.rev);
+      loadedEtag = got.rev;
+      settledEtag = etag;
       note("info", "js.companion.rig_studio.author.sim.log_builtin");
-      return true;
+      return "";
     }
     builtin = null;
-    const state = await ensureHost().load({ packId: id, etag, scriptText: text, builtinScenarios: table, ctx: rawCtx() });
-    if (gen !== generation) return false;
-    loadedEtag = etag;
+    const state = await ensureHost().load({ packId: id, etag: got.rev, scriptText: got.text, builtinScenarios: table, ctx: rawCtx() });
+    if (gen !== generation) return null;
+    loadedEtag = got.rev;
+    settledEtag = etag;
     if (state.status === "fallback") note("fallback", "js.companion.rig_studio.author.sim.log_fallback", state.reason);
-    return true;
+    return got.digest;
   }
 
-  async function smoke(gen: number, etag: string): Promise<void> {
+  async function smoke(gen: number, etag: string, digest: string): Promise<void> {
     const target = engine();
     if (!pack || !target) return;
     const id = pack.id;
@@ -306,7 +328,7 @@ export function createSimSession(deps: SimDeps): SimSession {
       const response = await deps.fetch(VALIDATION_URL, {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(validationPayload(id, etag, report)),
+        body: JSON.stringify(validationPayload(id, etag, report, digest)),
       });
       if (!response.ok) note("warning", "js.companion.rig_studio.author.sim.log_report_failed", await responseError(response));
     } catch (error) {
@@ -336,6 +358,7 @@ export function createSimSession(deps: SimDeps): SimSession {
       pack = info ? { ...info } : null;
       hasScript = null;
       loadedEtag = "";
+      settledEtag = "";
       wantedEtag = info?.rev ?? "";
       sim = freshCtx();
       clockOverride = null;
@@ -364,7 +387,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     scriptUpdated(etag) {
-      if (!pack || !etag || etag === wantedEtag && (loadedEtag === etag || busy > 0)) return Promise.resolve();
+      if (!pack || !etag || etag === wantedEtag && (settledEtag === etag || busy > 0)) return Promise.resolve();
       const gen = generation;
       wantedEtag = etag;
       pack.rev = etag;
@@ -372,12 +395,15 @@ export function createSimSession(deps: SimDeps): SimSession {
         if (gen !== generation || !pack || wantedEtag !== etag) return;
         note("info", "js.companion.rig_studio.author.sim.log_updated", etag);
         try {
-          if (!await load(gen, etag)) return;
-          await smoke(gen, etag);
+          const digest = await load(gen, etag);
+          if (digest === null) return;
+          // Report and announce the revision actually served (a followed 409
+          // may have moved past etag); the digest keys the report.
+          await smoke(gen, loadedEtag, digest);
         } catch (error) {
           if (gen === generation) note("error", "js.companion.rig_studio.author.sim.log_load_failed", errorText(error));
         }
-        if (gen === generation && pack) deps.broadcast({ type: "script", packId: pack.id, etag });
+        if (gen === generation && pack) deps.broadcast({ type: "script", packId: pack.id, etag: loadedEtag || etag });
       });
     },
 
@@ -400,7 +426,9 @@ export function createSimSession(deps: SimDeps): SimSession {
           const text = await reference.text();
           const response = await deps.fetch(packURL(target.id) + "/state-machine", {
             method: "PUT", credentials: "same-origin", cache: "no-store",
-            headers: { "If-Match": "\"" + target.rev + "\"", "Content-Type": "application/javascript" },
+            // Clip saves and clip-v2 SSE move the pack rev outside this
+            // session: the live rev is the one the PUT must match.
+            headers: { "If-Match": "\"" + (target.liveRev?.() || target.rev) + "\"", "Content-Type": "application/javascript" },
             body: text,
           });
           if (!response.ok) throw new Error(await responseError(response));
