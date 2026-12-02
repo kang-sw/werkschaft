@@ -587,6 +587,13 @@
   }
   var steerAllBtn = $("convo-steer-all-btn");
   var steerAllLbl = steerAllBtn && steerAllBtn.querySelector ? steerAllBtn.querySelector(".d-convo-steer-all-lbl") : null;
+  if (steerAllBtn) {
+    var steerAllKbd = steerAllBtn.querySelector(".d-convo-steer-all-kbd");
+    var steerAllShortcut = isMacPlatform ? "⌘⇧↵" : "Ctrl+Shift+↵";
+    if (steerAllKbd) steerAllKbd.textContent = steerAllShortcut;
+    steerAllBtn.title = wsT("js.steer_all.title") + " (" + steerAllShortcut + ")";
+    steerAllBtn.setAttribute("aria-keyshortcuts", isMacPlatform ? "Meta+Shift+Enter" : "Control+Shift+Enter");
+  }
   var steeringAll = false;
   function syncSteerAll() {
     if (!steerAllBtn) return;
