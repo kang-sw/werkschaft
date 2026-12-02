@@ -23,10 +23,16 @@ type auditFake struct {
 	mu        sync.Mutex
 	version   string
 	output    string
+	outputs   []string // per-call replies, consumed before output
 	runErr    error
 	notifyErr error
 	calls     int
+	prompts   []string
 	mails     []string
+	details   string
+	detailErr error
+	detailReq [][]wswhiteboard.AuditDetailRequest
+	detailTop []string
 	entered   chan struct{}
 	release   chan struct{}
 }
@@ -57,10 +63,23 @@ func (f *auditFake) Run(ctx context.Context, _ Registration, prompt, system stri
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if prompt != auditTestSnapshot || system != boardAuditSystem || !json.Valid(schema) {
+	f.prompts = append(f.prompts, prompt)
+	if !json.Valid([]byte(prompt)) || system != boardAuditSystem || !json.Valid(schema) {
 		return "", errors.New("bad audit input")
 	}
+	if len(f.outputs) > 0 {
+		out := f.outputs[0]
+		f.outputs = f.outputs[1:]
+		return out, f.runErr
+	}
 	return f.output, f.runErr
+}
+func (f *auditFake) Details(_ Registration, topic string, reqs []wswhiteboard.AuditDetailRequest) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.detailTop = append(f.detailTop, topic)
+	f.detailReq = append(f.detailReq, append([]wswhiteboard.AuditDetailRequest(nil), reqs...))
+	return []byte(f.details), f.detailErr
 }
 func (f *auditFake) Notify(_ Registration, text string) error {
 	f.mu.Lock()
@@ -238,7 +257,7 @@ func TestBoardAuditErrorsAndInputValidation(t *testing.T) {
 	}
 }
 func TestBoardAuditReplyEvidenceValidation(t *testing.T) {
-	if _, err := parseBoardAuditReply(auditTestProposals, []byte(auditTestSnapshot)); err != nil {
+	if _, err := parseBoardAuditReply(auditTestProposals, []byte(auditTestSnapshot), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{
@@ -251,7 +270,7 @@ func TestBoardAuditReplyEvidenceValidation(t *testing.T) {
 		`{"status":"proposals","summary":"ok","proposals":[]}`,
 		auditTestProposals + ` {}`,
 	} {
-		if _, err := parseBoardAuditReply(raw, []byte(auditTestSnapshot)); err == nil {
+		if _, err := parseBoardAuditReply(raw, []byte(auditTestSnapshot), nil); err == nil {
 			t.Fatal("accepted invalid result", raw)
 		}
 	}
