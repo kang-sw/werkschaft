@@ -105,7 +105,7 @@ for (const quality of ["low", "balanced", "high"] as const) test(quality + " ref
   const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), quality);
   const material = scene.children[0]!.material as ShaderMaterial;
   const camera = new T.PerspectiveCamera(); camera.position.y = 20;
-  const frame: BeforeRender = { dt: 0, time: 0, idle: false, reducedMotion: false, quality,
+  const frame: BeforeRender = { dt: 0, time: 0, idle: false, reducedMotion: false, scroll: 0, view: "", quality,
     camera, sunDir: new T.Vector3(0, 1, 0), preset: tod.DEFAULT_PRESETS.day, renderer: f.api.renderer, engineApi: f.api };
   const targetCount = () => f.allocations().filter(r => r.kind === "target").length;
   const before = f.engine.renderTargets;
@@ -162,7 +162,7 @@ test("reflection restores water, clip uniform and renderer state even if the ref
     throw new Error("draw failure");
   };
   const camera = new T.PerspectiveCamera(); camera.position.y = 20;
-  assert.throws(() => water.beforeRender({ dt: 0, time: 0, idle: false, reducedMotion: false, quality: "balanced",
+  assert.throws(() => water.beforeRender({ dt: 0, time: 0, idle: false, reducedMotion: false, scroll: 0, view: "", quality: "balanced",
     camera, sunDir: new T.Vector3(0, 1, 0), preset: tod.DEFAULT_PRESETS.day, renderer, engineApi: f.api }), /draw failure/);
   assert.equal(renderer.getRenderTarget(), previous);
   const color = new T.Color(); renderer.getClearColor(color);

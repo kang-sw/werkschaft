@@ -1,4 +1,5 @@
-import type { Three, Scene, Object3D, PerspectiveCamera, Renderer, RenderTarget, TargetOptions, Vec3Tuple, Vector3 } from "./three-types.ts";
+import type { Three, Scene, Object3D, PerspectiveCamera, Renderer, RenderTarget, TargetOptions, Vec3Tuple, Vector3, Vector4 } from "./three-types.ts";
+import type { SceneViewMeta } from "./views.ts";
 import type { SharedUniforms } from "./glsl.ts";
 import type { TodPreset, TodPresets, SceneLightingSnapshot } from "./tod.ts";
 import type { ParticleStyle } from "./particles.ts";
@@ -9,7 +10,7 @@ export type SceneId = "colosseum" | "moraine";
 export interface SceneSize { w: number; h: number; pr: number; W: number; H: number }
 export interface ShadowSpec { center: Vector3; radius: number; range: number; bias: number }
 export interface Frame {
-  dt: number; time: number; idle: boolean; reducedMotion: boolean;
+  dt: number; time: number; scroll: number; view: string; idle: boolean; reducedMotion: boolean;
   quality: Quality; camera: PerspectiveCamera; sunDir: Vector3; preset: TodPreset;
 }
 export interface BeforeRender extends Frame { renderer: Renderer; engineApi: EngineApi }
@@ -17,7 +18,12 @@ export interface InteriorLight { parent: Object3D; local: Vec3Tuple; color: Vec3
 
 // Scene factories own every scene resource, including allocations before await.
 // Abort must dispose partially built resources; a stale returned instance is also disposed.
+export interface CameraPose { yaw: number; pitch: number; fov: number }
 export interface SceneInstance {
+  views?: readonly SceneViewMeta[];
+  pose?: CameraPose;
+  setView?(id: string): boolean | void;
+  exclude?(): Vector4 | null;
   id: SceneId;
   scene: Scene;
   anchor: Object3D;
@@ -37,7 +43,7 @@ export interface SceneInstance {
   resize?(size: Readonly<SceneSize>, quality: Quality): void;
   dispose(): void;
 }
-export interface SceneContext { THREE: Three; engineApi: EngineApi; signal: AbortSignal; quality: Quality }
+export interface SceneContext { THREE: Three; engineApi: EngineApi; signal: AbortSignal; quality: Quality; view?: string }
 export interface SceneModule { createScene(ctx: SceneContext): Promise<SceneInstance> }
 export interface EngineApi {
   glsl: typeof import("./glsl.ts");
@@ -72,14 +78,14 @@ export interface Options {
   loadScene(id: SceneId): Promise<SceneModule>;
   onLighting?(snapshot: SceneLightingSnapshot | null): void;
 }
-export interface Initial { scene: SceneId; tod: Tod; quality: Quality }
+export interface Initial { scene: SceneId; tod: Tod; quality: Quality; view?: string }
 export interface DebugState {
-  scene: SceneId | null; ready: boolean; quality: Quality; tod: Tod; todBlend: number;
+  scene: SceneId | null; ready: boolean; quality: Quality; tod: Tod; todBlend: number; view: string; scroll: number;
   fps: number; frames: number; shadowRenders: number; renderTargets: number;
   geometries: number; textures: number; programs: number; drawCalls: number; contextLost: boolean;
 }
 export interface Handle {
   bind(list: HTMLElement | null): void; refresh(force?: boolean): void; wake(): void;
-  setPreset(scene: SceneId): void; setOptions(options: Partial<Pick<Initial, "tod" | "quality">>): void;
+  setPreset(scene: SceneId): void; setOptions(options: Partial<Pick<Initial, "tod" | "quality" | "view">>): void;
   dispose(): void; debugState(): DebugState;
 }

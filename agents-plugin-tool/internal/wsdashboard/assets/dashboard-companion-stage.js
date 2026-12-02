@@ -315,6 +315,7 @@
       () => { markVrmActivity(true); schedule(); }, {
         tod: () => S.currentConfig.stageSceneTod || "auto",
         quality: () => S.currentConfig.stageSceneQuality || "balanced",
+        view: () => S.currentConfig.stageSceneView || "",
         setLighting: snapshot => S.rig?.setSceneLighting?.(snapshot)
       });
     function markVrmActivity(fromWindowScroll = false) {

@@ -82,7 +82,7 @@ test("elevator travels L1/L2/L3 and back with positive active dt, pausing withou
   const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "balanced" });
   t.after(() => scene.dispose());
   const cabin = scene.anchor.parent!;
-  const frame: Frame = { dt: 0.1, time: 0, idle: false, reducedMotion: false, quality: "balanced",
+  const frame: Frame = { dt: 0.1, time: 0, idle: false, reducedMotion: false, scroll: 0, view: "", quality: "balanced",
     camera: new f.THREE.PerspectiveCamera(), sunDir: new f.THREE.Vector3(0, 1, 0), preset: scene.tod!.day };
   const step = (n: number) => { for (let i = 0; i < n; i++) scene.update!(frame); };
   for (const frozen of [{ dt: 0 }, { dt: 0.1, idle: true }, { idle: false, reducedMotion: true }]) {
