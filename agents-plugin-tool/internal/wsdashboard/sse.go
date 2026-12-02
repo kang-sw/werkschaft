@@ -763,6 +763,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if !sendEphemeral() {
 			return
 		}
+		var itemState boardItemStream
 		send := func(pr pageRender, at uint64) bool {
 			d.broker.follow(sub, pr.deps, at)
 			if pr.err != nil {
@@ -773,6 +774,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				_ = sink.flush()
 				return false
 			}
+			itemSent := false
+			if r.URL.Query().Get("itemstates") == "1" && only.has(regionBoard) && pr.view != nil {
+				if payload := itemState.delta(pr.view.BoardItemStates); payload != nil {
+					if sink.event("wb-items", payload) != nil {
+						return false
+					}
+					itemSent = true
+				}
+			}
 			regions := only.apply(pr.regions)
 			sent := false
 			sent, ok := d.sendRegions(sink, regions, held, topics, pr.board, []rowRegion{
@@ -782,6 +792,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 			if !ok {
 				return false
 			}
+			sent = sent || itemSent
 			if d.tracker != nil {
 				if rev := d.trackerRev.Load(); rev != sentRev {
 					if sink.event("tracker", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {

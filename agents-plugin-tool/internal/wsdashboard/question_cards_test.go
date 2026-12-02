@@ -64,6 +64,8 @@ function makeEl(tag, opts) {
   var attrs = Object.assign({}, opts.attrs || {});
   var classes = new Set((opts.className || "").split(/\s+/).filter(Boolean));
   var el = {
+    get isConnected() { return !!(board && board.contains(el)); },
+    contains: function (other) { for (var cur = other; cur; cur = cur.parentNode) if (cur === el) return true; return false; },
     nodeType: 1,
     tagName: tag.toUpperCase(),
     attrs: attrs,
@@ -182,7 +184,7 @@ var doc = {
 function region(name) { return name === "board" ? board : null; }
 function entriesBox() { return entries; }
 function q(sel, root) { return (root || entries).querySelectorAll(sel); }
-` + src + `
+`+src+`
 
 // 1. Memo flattening strips <mailbox> and <textref>, collapses whitespace, truncates at 60 chars.
 check("flatten strips mailbox and textref",

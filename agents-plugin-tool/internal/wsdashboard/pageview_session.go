@@ -297,6 +297,7 @@ func buildSessionView(in pageInputs) SessionView {
 		HasBoard:          in.Page.HasBoard,
 		Seq:               in.Page.Seq,
 		BoardIncarnation:  in.Page.BoardIncarnation,
+		BoardItemStates:   in.Page.BoardItemStates,
 		CountPolicy:       in.Page.Board.CountPolicy,
 		CountAcks:         in.Page.Board.CountAcks,
 		Board:             in.Page.Board.Board,

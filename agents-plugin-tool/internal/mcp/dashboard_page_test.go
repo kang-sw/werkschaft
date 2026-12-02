@@ -1168,3 +1168,18 @@ func TestDashboardReadOutsideLinksListsTheBoardsTargetsOutsideTheRoot(t *testing
 		t.Errorf("the served board does not carry the listed path as a link's data-abs:\n%.600s", board)
 	}
 }
+
+func TestDashboardReadPageCarriesItemStatesBeyondClosedCap(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	var commands strings.Builder
+	for i := 1; i <= wswhiteboard.ClosedCap+2; i++ {
+		fmt.Fprintf(&commands, `<wb:topic name="c%d"><wb:add class="technical"><wb:title>Question %d</wb:title></wb:add></wb:topic><wb:answer id="%d" value="ok">done</wb:answer><wb:topic name="c%d"><wb:close result="Finished."/></wb:topic>`, i, i, i, i)
+	}
+	f.update(t, commands.String())
+	page := readPageOK(t, src, reg)
+	if len(page.BoardItemStates) != wswhiteboard.ClosedCap+2 || page.BoardItemStates["1"].State != "settled" || page.BoardItemStates["1"].Answer != "ok · done" {
+		t.Fatalf("item map omitted capped history: %+v", page.BoardItemStates)
+	}
+}

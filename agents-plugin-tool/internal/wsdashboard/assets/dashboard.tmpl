@@ -34,6 +34,7 @@
 {{end}}<div id="bcol" class="bcol">{{region . "board"}}</div>
 </main></div></div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
+<script type="application/json" id="wb-item-states">{{.BoardItemStates}}</script>
 {{if .Frame}}<script src="/s/{{.Assets.TextFileFile}}"></script>{{else}}<script>{{.Assets.TextFileScript}}</script>{{end}}
 {{if .Frame}}<script src="/s/{{index .Assets.FrameI18nFiles lang}}"></script>
 <script src="/s/{{.Assets.FrameScriptFile}}"></script>{{if .Terminal}}
