@@ -95,9 +95,10 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 	}
 }
 
-// The tier routing page holds, in order, the expose toggle and the guidance
-// text above the graph editor, then the deprecated aliases row no panel
-// renders (its stored value surfaces only as the page's clear banner).
+// The tier routing page holds, in order, the Tier Routing graph editor
+// (agent.tier_routing) first, then the tier-routing knob rows (expose,
+// guidance, dynamic, dynamic classifier), then the deprecated aliases row no
+// panel renders (its stored value surfaces only as the page's clear banner).
 func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 	raw, err := os.ReadFile("../wsdashboard/assets/dashboard-settings-catalog.json")
 	if err != nil {

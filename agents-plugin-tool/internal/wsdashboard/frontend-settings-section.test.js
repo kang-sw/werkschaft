@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { createFakeDOM } = require("./frontend-fake-dom.testutil.js");
 
 const read = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 const origin = "http://localhost:19544";
@@ -22,6 +23,67 @@ test("the Tier Routing graph row precedes every other tier_routing row in the ca
   for (const key of ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]) {
     assert.ok(keys.indexOf(key) > 0, key);
   }
+});
+
+test("the Tier Routing page renders the sgroup tr-card graph editor first, then one knob group", async () => {
+  const { doc } = createFakeDOM();
+  const make = (tag, attr) => { const node = doc.createElement(tag); if (attr) node.setAttribute(attr, "1"); return node; };
+  const view = make("div", "data-settings-view"), sectionsNav = make("nav", "data-settings-sections"), content = make("div", "data-settings-content");
+  const target = make("span", "data-settings-target-display");
+  target.append(doc.createElement("span"), doc.createElement("code"));
+  view.append(make("input", "data-settings-search"), make("span", "data-settings-count"), target, make("div", "data-settings-precedence"), sectionsNav, make("div", "data-settings-filters"), content);
+  doc.body.appendChild(view);
+  doc.querySelector = selector => (selector === "[data-settings-view]" ? view : null);
+  view.hasAttribute = () => false;
+  const entry =(key, value, extra = {}) => Object.assign({
+    key, value, default: value, type: "string", editable: true, selectors: {},
+    layers: [{scope: "builtin", value}, {scope: "global"}]
+  }, extra);
+  const entries = [
+    entry("agent.tier_routing_expose", "off", {enum: ["on", "off"]}),
+    entry("agent.tier_routing_guidance", ""),
+    entry("agent.tier_routing_dynamic", false, {type: "boolean"}),
+    entry("agent.tier_routing_dynamic_classifier", ""),
+    entry("agent.tier_routing", {}, {type: "object"})
+  ];
+  const url = new URL(origin + "/settings?scope=global&frame=1");
+  const win = {
+    parent: {location: {hash: ""}, document: doc, postMessage() {}},
+    WsSettingsCatalog: JSON.parse(read("dashboard-settings-catalog.json")),
+    WsSettingsExtension: {},
+    wsT: key => key,
+    // Production render() returns section.sgroup.tr-card with data-tier-routing (dashboard-settings-tiers.js).
+    WsSettingsTierRouting: {render() {
+      const card = doc.createElement("section");
+      card.className = "sgroup tr-card";
+      card.dataset.tierRouting = "1";
+      return card;
+    }},
+    addEventListener() {}
+  };
+  win.window = win;
+  win.WsShell = loadShell(url, {state: null, replaceState() {}});
+  const ctx = {
+    window: win, document: doc, location: url, URL, URLSearchParams, Map, Set, Event: class {},
+    fetch: async reqUrl => {
+      if (!String(reqUrl).startsWith("/api/config/snapshot")) throw new Error("unexpected fetch " + reqUrl);
+      return {ok: true, status: 200, json: async () => ({scope: "global", target: "", context: {worktree: "", session: ""}, entries})};
+    }
+  };
+  vm.createContext(ctx);
+  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings.js"]) {
+    vm.runInContext(read(name), ctx);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  sectionsNav.querySelectorAll("[data-settings-section]").find(b => b.dataset.settingsSection === "tier_routing").click();
+
+  const klist = content.querySelector(".klist");
+  assert.equal(klist.children.length, 2, "one graph card and one knob group, with no empty group before the card");
+  const [card, knobs] = klist.children;
+  assert.ok(card.classList.contains("sgroup") && card.classList.contains("tr-card"), "the graph editor is klist's first child");
+  assert.ok(knobs.classList.contains("sgroup"), "the knob rows follow in an sgroup");
+  assert.deepEqual(knobs.querySelectorAll(".krow").map(row => row.dataset.configKey),
+    ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]);
 });
 
 test("settingsHref names the section tab only when it is not the workflow default", () => {
