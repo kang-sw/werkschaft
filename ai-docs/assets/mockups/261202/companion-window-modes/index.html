@@ -12,11 +12,11 @@
     <section class="wb-stage" aria-label="Werkschaft 좌측 사이드바 프리뷰">
       <div class="wb-stage-meta">
         <span class="wb-badge-pill">사이드바 프리뷰 · 310 × 640px</span>
-        <span class="wb-stage-readout" id="stage-readout">모드 3 · 창 320px · 고도 0.00</span>
+        <span class="wb-stage-readout" id="stage-readout">모드 2 · 창 320px · 고도 0.00</span>
       </div>
 
       <div class="shell-frame">
-        <aside class="rail" id="rail" data-mode="3" data-m2-variant="split" data-m2-shape="mullion" data-m3-edge="fade" style="--companion-slot: 320px; --m3-alpha: 0.58; --m3-blur: 4px;">
+        <aside class="rail" id="rail" data-mode="2" data-edge="fade" data-range="slot" data-idle-dim="1" style="--companion-slot: 320px; --menu-alpha: 0.22; --menu-blur: 0px; --scrim-alpha: 0;">
           <!-- Rail Header (.rhd) -->
           <header class="rhd">
             <span class="rhd-title">워크스페이스</span>
@@ -33,19 +33,17 @@
             </button>
           </header>
 
-          <!-- Session Panel: houses scenic window, #rlist, resize handle, and foreground character -->
+          <!-- Session Panel: z:0 scenic window, z:10 #rlist, z:30 foreground character -->
           <div class="rail-session-panel" id="rail-panel">
-            <!-- Fixed Scenic Window (used by Mode 2A, 2B, and Mode 3 back layer) -->
+            <!-- Back Layer (z: 0): Fixed Scenic Window for Modes 2 & 3 -->
             <div class="fixed-window-frame" id="fixed-window-frame" aria-hidden="true">
-              <div class="window-bezel-inner">
-                <canvas class="scenic-canvas" id="fixed-canvas"></canvas>
-                <div class="window-vignette"></div>
-                <svg class="window-aperture-svg" id="window-aperture-svg" preserveAspectRatio="none"></svg>
-              </div>
+              <canvas class="scenic-canvas" id="fixed-canvas"></canvas>
+              <div class="window-scrim" id="window-scrim"></div>
+              <div class="window-vignette"></div>
               <div class="window-top-lip"></div>
             </div>
 
-            <!-- Scrollable Workspace List (#rlist) -->
+            <!-- Middle Layer (z: 10): Scrollable Workspace List (#rlist) -->
             <div class="rlist" id="rlist" tabindex="0">
               <!-- Workspace 1: devenv -->
               <section class="rws" data-ws="devenv">
@@ -102,7 +100,7 @@
                               <button type="button" class="drstop d-stop-safe" data-act="세션 정지" title="안전 정지"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
                             </div>
                           </div>
-                          <a href="#s-1" class="drmsg"><span class="s2"><span class="who">호스트</span>3가지 창 모드 인터랙티브 비교 작성 중…</span></a>
+                          <a href="#s-1" class="drmsg"><span class="s2"><span class="who">호스트</span>반투명 배경 우선 vs 메뉴 우선 비교…</span></a>
                         </div>
                       </div>
 
@@ -176,7 +174,7 @@
                               <button type="button" data-act="ID 복사: cl-9921" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
                             </div>
                           </div>
-                          <a href="#s-3" class="drmsg"><span class="s2">사용자 응답 대기 중 · 단차 경계 제안</span></a>
+                          <a href="#s-3" class="drmsg"><span class="s2">사용자 응답 대기 중 · 가독성 프리셋</span></a>
                         </div>
                       </div>
                     </div>
@@ -469,30 +467,19 @@
                     </linearGradient>
                   </defs>
 
-                  <!-- Soft screen glow cast onto character & desk -->
                   <ellipse cx="110" cy="176" rx="64" ry="38" fill="url(#screenGlow)"/>
-
-                  <!-- Back hair silhouette -->
                   <path d="M70 72 C64 94, 62 124, 69 144 C78 148, 88 140, 88 122 L132 122 C132 140, 142 148, 151 144 C158 124, 156 94, 150 72 C145 40, 130 28, 110 28 C90 28, 75 40, 70 72 Z" fill="#181c2c"/>
-
-                  <!-- Torso / Cozy Dark Hoodie -->
                   <path d="M62 192 C63 148, 76 122, 92 115 L128 115 C144 122, 157 148, 158 192 L152 214 L68 214 Z" fill="url(#hoodieGrad)"/>
-                  <!-- Hoodie collar / inner shirt -->
                   <path d="M89 116 C96 126, 124 126, 131 116 C126 112, 94 112, 89 116 Z" fill="#1b2030"/>
                   <path d="M96 116 L110 132 L124 116" stroke="#7aa2ff" stroke-opacity="0.4" stroke-width="1.6" stroke-linecap="round"/>
 
-                  <!-- Neck & Chin Shadow -->
                   <rect x="102" y="99" width="16" height="19" rx="7" fill="#eab9a4"/>
                   <ellipse cx="110" cy="103" rx="10" ry="5" fill="#d8a28d" opacity="0.55"/>
 
-                  <!-- Head & Face -->
                   <path d="M81 69 C81 48, 94 37, 110 37 C126 37, 139 48, 139 69 C139 90, 126 105, 110 105 C94 105, 81 90, 81 69 Z" fill="url(#skinGrad)"/>
-
-                  <!-- Subtle blush -->
                   <ellipse cx="92" cy="83" rx="6" ry="3" fill="#f08f8d" opacity="0.32"/>
                   <ellipse cx="128" cy="83" rx="6" ry="3" fill="#f08f8d" opacity="0.32"/>
 
-                  <!-- Eyes (animated blink group) -->
                   <g class="companion-eyes">
                     <ellipse cx="97" cy="75" rx="4.2" ry="5.1" fill="#23283d"/>
                     <ellipse cx="123" cy="75" rx="4.2" ry="5.1" fill="#23283d"/>
@@ -500,41 +487,31 @@
                     <circle cx="121.7" cy="73.2" r="1.5" fill="#ffffff"/>
                     <circle cx="98.3" cy="77.2" r="0.8" fill="#8fb3ff"/>
                     <circle cx="124.3" cy="77.2" r="0.8" fill="#8fb3ff"/>
-                    <!-- Eyelashes -->
                     <path d="M91.5 72 C94 69.5, 99.5 69.5, 102 72" stroke="#1b1f30" stroke-width="1.7" stroke-linecap="round"/>
                     <path d="M118 72 C120.5 69.5, 126 69.5, 128.5 72" stroke="#1b1f30" stroke-width="1.7" stroke-linecap="round"/>
                   </g>
 
-                  <!-- Soft smile -->
                   <path d="M105.5 89.5 Q110 92.8 114.5 89.5" stroke="#a6685e" stroke-width="1.5" stroke-linecap="round"/>
 
-                  <!-- Front Bangs & Side Locks -->
                   <path d="M74 68 C74 41, 90 25, 110 25 C130 25, 146 41, 146 68 C146 77, 143 85, 140 90 C138 72, 134 57, 127 52 C123 61, 117 65, 112 66 C113 57, 110 50, 106 47 C101 57, 94 63, 86 64 C83 73, 80 82, 79 90 C76 84, 74 76, 74 68 Z" fill="url(#hairGrad)"/>
-                  <!-- Hair highlight strand -->
                   <path d="M87 43 C96 34, 117 32, 131 41" stroke="#6478b3" stroke-opacity="0.38" stroke-width="2" stroke-linecap="round"/>
 
-                  <!-- Sleek Over-ear Headphones -->
                   <path d="M73 68 C73 41, 89 24, 110 24 C131 24, 147 41, 147 68" stroke="#4f5870" stroke-width="4" stroke-linecap="round"/>
                   <rect x="68" y="61" width="9" height="22" rx="4.5" fill="#2c3344" stroke="#6c7894" stroke-width="1"/>
                   <rect x="143" y="61" width="9" height="22" rx="4.5" fill="#2c3344" stroke="#6c7894" stroke-width="1"/>
                   <circle cx="72.5" cy="72" r="2.2" fill="#7aa2ff"/>
                   <circle cx="147.5" cy="72" r="2.2" fill="#7aa2ff"/>
 
-                  <!-- Sleeves & Hands resting behind laptop -->
                   <path d="M68 142 C58 164, 59 188, 72 200 L86 196 C78 182, 78 166, 84 148 Z" fill="#323d5c"/>
                   <path d="M152 142 C162 164, 161 188, 148 200 L134 196 C142 182, 142 166, 136 148 Z" fill="#323d5c"/>
                   <circle cx="75" cy="199" r="5.5" fill="#f3c9b5"/>
                   <circle cx="145" cy="199" r="5.5" fill="#f3c9b5"/>
 
-                  <!-- Open Laptop seated flush at y=229 (footer boundary) -->
-                  <!-- Laptop Back Lid -->
                   <path d="M63 161 C63 157, 66 155, 70 155 L150 155 C154 155, 157 157, 157 161 L153 216 L67 216 Z" fill="url(#laptopShell)"/>
                   <path d="M68 156 L152 156" stroke="#7b86a3" stroke-opacity="0.4" stroke-width="1"/>
-                  <!-- Werkschaft emblem on lid -->
                   <polygon points="110,175 117,183 110,191 103,183" fill="#7aa2ff" opacity="0.88"/>
                   <circle cx="110" cy="183" r="10" stroke="#7aa2ff" stroke-opacity="0.28" stroke-width="1"/>
 
-                  <!-- Laptop Desk Base / Flush Footer Grounding -->
                   <path d="M40 218 L180 218 L186 229 L34 229 Z" fill="#1b1e26"/>
                   <rect x="34" y="227" width="152" height="3" rx="1.5" fill="#0f1116"/>
                   <rect x="65" y="216" width="90" height="4" rx="2" fill="#353c4c"/>
@@ -543,7 +520,7 @@
             </div>
 
             <!-- Top-edge drag splitter (.ws-companion-resize) -->
-            <div class="ws-companion-resize" id="resize-handle" role="separator" aria-orientation="horizontal" aria-label="컴패니언 창 높이 조절 (184~360px)" tabindex="0">
+            <div class="ws-companion-resize" id="resize-handle" role="separator" aria-orientation="horizontal" aria-label="컴패니언 창 높이 조절 (184~480px)" tabindex="0">
               <span class="resize-pill-readout" id="resize-pill">320px</span>
             </div>
           </div>
@@ -576,7 +553,7 @@
     <aside class="wb-panel" aria-label="창 모드 제어 패널">
       <div class="panel-header">
         <h1>컴패니언 창 모드 비교</h1>
-        <p class="panel-sub">사이드바 목록을 직접 스크롤하거나 창 상단 경계를 드래그해 3가지 모드의 시야·가독성·클릭감을 비교하세요.</p>
+        <p class="panel-sub">사이드바 목록 스크롤, 상단 경계 드래그, 호버/클릭을 직접 시험해 3가지 모드를 비교하세요.</p>
       </div>
 
       <!-- Mode Selector -->
@@ -589,81 +566,88 @@
           <button type="button" class="mode-btn" data-mode-pick="1" aria-checked="false">
             <span class="mode-num">1</span>
             <span class="mode-copy">
-              <strong>현행 하단 고정 (Bottom-docked)</strong>
-              <small>목록 최하단에 붙어 위로 스크롤하면 풍경 창이 아래로 사라지고 캐릭터만 떠 있음</small>
+              <strong>모드 1 · 하단 고정</strong>
+              <small>목록 최하단에 붙어 스크롤 시 화면 밖으로 밀리고 캐릭터만 목록 위에 떠 있음</small>
             </span>
           </button>
-          <button type="button" class="mode-btn" data-mode-pick="2" aria-checked="false">
+          <button type="button" class="mode-btn is-active" data-mode-pick="2" aria-checked="true">
             <span class="mode-num">2</span>
             <span class="mode-copy">
-              <strong>불투명 창 (Fixed Opaque Cutout)</strong>
-              <small>워크스페이스 UI 위에 뚫린 단차 프레임 창이 하단에 고정되어 풍경이 항상 보임</small>
+              <strong>모드 2 · 반투명 (배경 우선)</strong>
+              <small>저불투명(22%)·무블러(0px)·비호버 옅어짐으로 풍경 몰입감을 최우선으로 보존</small>
             </span>
           </button>
-          <button type="button" class="mode-btn is-active" data-mode-pick="3" aria-checked="true">
+          <button type="button" class="mode-btn" data-mode-pick="3" aria-checked="false">
             <span class="mode-num">3</span>
             <span class="mode-copy">
-              <strong>반투명 창 (3-Layer Translucent Stack)</strong>
-              <small>앞(캐릭터) · 중간(반투명 메뉴) · 뒤(고정 풍경) 3층 구조로 가독성과 몰입을 동시에 유지</small>
+              <strong>모드 3 · 반투명 (메뉴 우선)</strong>
+              <small>고불투명(76%)·블러(8px)·어둠 보정(28%)으로 워크스페이스 가독성을 최우선 확보</small>
             </span>
           </button>
         </div>
 
-        <!-- Mode 2 Sub-variant & Aperture Shape -->
-        <div class="sub-panel" id="panel-mode2" hidden>
-          <div class="slider-row">
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">모드 2 레이아웃 변형</span>
-            </div>
-            <div class="seg-group" role="group" aria-label="모드 2 레이아웃 변형">
-              <button type="button" class="seg-btn is-active" data-m2-var="split">2A. 분할 레이아웃 (Split)</button>
-              <button type="button" class="seg-btn" data-m2-var="inset">2B. 인셋 컷아웃 (Overlay)</button>
-            </div>
-            <p class="sub-hint" id="m2-hint">분할 레이아웃: 스크롤바와 목록 영역이 단차 창 위에서 깔끔하게 끝납니다.</p>
+        <!-- Mode 2 / Mode 3 Independent Tuning Panel -->
+        <div class="sub-panel" id="panel-translucent">
+          <div class="sub-panel-head">
+            <span class="sub-panel-title" id="preset-title">모드 2 · 배경 우선 세부 조정</span>
+            <button type="button" class="mini-reset" id="reset-preset-btn" title="현재 모드의 기본 프리셋으로 초기화">↺ 프리셋 초기화</button>
           </div>
 
           <div class="slider-row">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">모드 2 창틀 쉐입 (올라올 때 클리핑)</span>
-              <span class="val-pill" id="m2-morph-val">0% (Full)</span>
+              <span class="ctrl-label">메뉴 카드 불투명도</span>
+              <span class="val-pill" id="alpha-val">22%</span>
             </div>
-            <div class="seg-group seg-3" role="group" aria-label="모드 2 창틀 쉐입">
-              <button type="button" class="seg-btn is-active" data-m2-shape="mullion">수직 3단 창살</button>
-              <button type="button" class="seg-btn" data-m2-shape="arch">양쪽 아치</button>
-              <button type="button" class="seg-btn" data-m2-shape="cutout">심플 단차 창</button>
-            </div>
-            <p class="sub-hint" id="m2-shape-hint">최하단에서는 full-width 파노라마로 열리고, 위로 스크롤하면 수직 3단 창살 프레임이 닫히며 풍경을 자릅니다.</p>
-          </div>
-        </div>
-
-        <!-- Mode 3 Sliders & Edge Style -->
-        <div class="sub-panel" id="panel-mode3">
-          <div class="slider-row">
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">메뉴 불투명도 (Surface Opacity)</span>
-              <span class="val-pill" id="opacity-val">58%</span>
-            </div>
-            <input type="range" id="opacity-slider" min="35" max="85" step="1" value="58">
+            <input type="range" id="alpha-slider" min="0" max="95" step="1" value="22">
           </div>
 
           <div class="slider-row">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">배경 블러 (Backdrop Blur)</span>
+              <span class="ctrl-label">백드롭 블러 (Backdrop Blur)</span>
             </div>
-            <div class="seg-group seg-3" role="group" aria-label="배경 블러">
-              <button type="button" class="seg-btn" data-m3-blur="0">0px (선명)</button>
-              <button type="button" class="seg-btn is-active" data-m3-blur="4">4px (은은함)</button>
-              <button type="button" class="seg-btn" data-m3-blur="8">8px (유리)</button>
+            <div class="seg-group seg-4" role="group" aria-label="백드롭 블러">
+              <button type="button" class="seg-btn is-active" data-blur-pick="0">0px</button>
+              <button type="button" class="seg-btn" data-blur-pick="4">4px</button>
+              <button type="button" class="seg-btn" data-blur-pick="8">8px</button>
+              <button type="button" class="seg-btn" data-blur-pick="12">12px</button>
             </div>
           </div>
 
           <div class="slider-row">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">창 상단 경계 스타일</span>
+              <span class="ctrl-label">배경 스크림 (어둠 보정)</span>
+              <span class="val-pill" id="scrim-val">0%</span>
             </div>
-            <div class="seg-group" role="group" aria-label="창 상단 경계 스타일">
-              <button type="button" class="seg-btn is-active" data-m3-edge="fade">부드러운 페이드 (Soft fade)</button>
-              <button type="button" class="seg-btn" data-m3-edge="step">단차 프레임 (Stepped lip)</button>
+            <input type="range" id="scrim-slider" min="0" max="50" step="1" value="0">
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">상단 경계 스타일</span>
+            </div>
+            <div class="seg-group" role="group" aria-label="상단 경계 스타일">
+              <button type="button" class="seg-btn is-active" data-edge-pick="fade">부드러운 페이드</button>
+              <button type="button" class="seg-btn" data-edge-pick="step">단차 프레임</button>
+            </div>
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">배경 창 범위</span>
+            </div>
+            <div class="seg-group" role="group" aria-label="배경 창 범위">
+              <button type="button" class="seg-btn is-active" data-range-pick="slot">하단 창 영역 (--companion-slot)</button>
+              <button type="button" class="seg-btn" data-range-pick="full">레일 전체 배경</button>
+            </div>
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">비호버 시 메뉴 옅어짐</span>
+            </div>
+            <div class="seg-group" role="group" aria-label="비호버 시 메뉴 옅어짐">
+              <button type="button" class="seg-btn is-active" data-idledim-pick="1">켜기 (호버 시 선명)</button>
+              <button type="button" class="seg-btn" data-idledim-pick="0">끄기 (항상 일정)</button>
             </div>
           </div>
         </div>
@@ -679,7 +663,7 @@
               <button type="button" class="mini-reset" id="reset-height-btn" title="기본값 320px로 복원">↺ 320</button>
             </div>
           </div>
-          <input type="range" id="height-slider" min="184" max="360" step="1" value="320">
+          <input type="range" id="height-slider" min="184" max="480" step="1" value="320">
         </div>
 
         <div class="slider-row">
@@ -715,9 +699,7 @@
         <div class="ctrl-label-row">
           <span class="ctrl-label">Z-레이어 구조 &amp; 클릭 통과 테스트</span>
         </div>
-        <div class="layer-stack" id="layer-stack">
-          <!-- Populated dynamically by app.js -->
-        </div>
+        <div class="layer-stack" id="layer-stack"></div>
         <div class="click-log" id="click-log">
           <span class="click-dot"></span>
           <span id="click-log-text">캐릭터 뒤의 세션 행이나 하단 푸터 버튼을 클릭해 보세요.</span>

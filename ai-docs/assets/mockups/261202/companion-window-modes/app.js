@@ -4,27 +4,25 @@
   const rail = document.getElementById("rail");
   const railPanel = document.getElementById("rail-panel");
   const rlist = document.getElementById("rlist");
-  const fixedFrame = document.getElementById("fixed-window-frame");
-  const bezelInner = fixedFrame.querySelector(".window-bezel-inner");
-  const apertureSvg = document.getElementById("window-aperture-svg");
   const fixedCanvas = document.getElementById("fixed-canvas");
   const mode1Canvas = document.getElementById("mode1-canvas");
   const resizeHandle = document.getElementById("resize-handle");
   const resizePill = document.getElementById("resize-pill");
 
   const stageReadout = document.getElementById("stage-readout");
-  const panelMode2 = document.getElementById("panel-mode2");
-  const panelMode3 = document.getElementById("panel-mode3");
-  const m2Hint = document.getElementById("m2-hint");
-  const m2ShapeHint = document.getElementById("m2-shape-hint");
-  const m2MorphVal = document.getElementById("m2-morph-val");
-  const elevHint = document.getElementById("elev-hint");
+  const panelTranslucent = document.getElementById("panel-translucent");
+  const presetTitle = document.getElementById("preset-title");
+  const resetPresetBtn = document.getElementById("reset-preset-btn");
 
-  const opacitySlider = document.getElementById("opacity-slider");
-  const opacityVal = document.getElementById("opacity-val");
+  const alphaSlider = document.getElementById("alpha-slider");
+  const alphaVal = document.getElementById("alpha-val");
+  const scrimSlider = document.getElementById("scrim-slider");
+  const scrimVal = document.getElementById("scrim-val");
+
   const heightSlider = document.getElementById("height-slider");
   const heightVal = document.getElementById("height-val");
   const resetHeightBtn = document.getElementById("reset-height-btn");
+  const elevHint = document.getElementById("elev-hint");
   const autoSweepBtn = document.getElementById("auto-sweep-btn");
 
   const teleFill = document.getElementById("tele-fill");
@@ -34,14 +32,18 @@
   const layerStack = document.getElementById("layer-stack");
   const clickLogText = document.getElementById("click-log-text");
 
+  const DEFAULT_PRESETS = {
+    2: { alpha: 22, blur: 0, scrim: 0, edge: "fade", range: "slot", idleDim: true },
+    3: { alpha: 76, blur: 8, scrim: 28, edge: "fade", range: "slot", idleDim: false }
+  };
+
   const state = {
-    mode: 3,
-    m2Variant: "split",      // "split" | "inset"
-    m2Shape: "mullion",      // "mullion" | "arch" | "cutout"
-    m3Alpha: 58,             // 35..85
-    m3Blur: 4,               // 0 | 4 | 8
-    m3Edge: "fade",          // "fade" | "step"
-    slotHeight: 320,         // 184..360
+    mode: 2,
+    presets: {
+      2: { ...DEFAULT_PRESETS[2] },
+      3: { ...DEFAULT_PRESETS[3] }
+    },
+    slotHeight: 320,         // 184..480
     elevMap: "full",         // "full" | "aperture"
     elevation: 0,
     distance: 0,
@@ -51,7 +53,7 @@
   };
 
   // Deterministic twilight stars & firefly motes
-  const STARS = Array.from({ length: 48 }, (_, i) => {
+  const STARS = Array.from({ length: 52 }, (_, i) => {
     const s1 = Math.sin(i * 127.1 + 31.7) * 43758.5453;
     const s2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
     const s3 = Math.sin(i * 419.2 + 91.1) * 43758.5453;
@@ -90,6 +92,10 @@
     return `rgb(${r}, ${g}, ${b})`;
   }
 
+  function activePreset() {
+    return state.presets[state.mode === 3 ? 3 : 2];
+  }
+
   // ===== Scroll Physics (1:1 synchronous, zero damping) =====
   function computeScrollMetrics() {
     const maxScroll = Math.max(0, rlist.scrollHeight - rlist.clientHeight);
@@ -110,185 +116,12 @@
     teleElev.textContent = elev.toFixed(2);
     teleFill.style.width = `${(elev * 100).toFixed(1)}%`;
 
-    const modeTag = state.mode === 2
-      ? `모드 2${state.m2Variant === "split" ? "A" : "B"}`
-      : `모드 ${state.mode}`;
-    stageReadout.textContent = `${modeTag} · 창 ${state.slotHeight}px · 고도 ${elev.toFixed(2)}`;
-  }
-
-  // ===== Mode 2 Architectural Aperture Choreography =====
-  // At scroll bottom (distance=0 => t=0): full-width open panorama.
-  // Scrolling up (distance -> 120px => t -> 1): smoothly clips into chosen architectural shape.
-  function updateMode2Aperture() {
-    if (state.mode !== 2) {
-      bezelInner.style.clipPath = "";
-      fixedFrame.style.filter = "";
-      apertureSvg.innerHTML = "";
-      return;
-    }
-
-    const t = clamp(state.distance / 120, 0, 1);
-    const pct = Math.round(t * 100);
-    m2MorphVal.textContent = t <= 0.01 ? "0% (Full)" : (t >= 0.99 ? "100% (Clipped)" : `${pct}%`);
-
-    const W = fixedFrame.clientWidth || 310;
-    const H = fixedFrame.clientHeight || state.slotHeight;
-
-    // 2B Overlay Inset: pull outer frame inward from full-width (t=0) to inset cutout (t=1)
-    let rx = 0, ry = 0, rw = W, rh = H;
-    if (state.m2Variant === "inset") {
-      const padL = 7 * t;
-      const padR = 13 * t; // keep right scrollbar track unobstructed
-      const padT = 7 * t;
-      const padB = 7 * t;
-      const outerR = 10 * t;
-      bezelInner.style.clipPath = `inset(${padT.toFixed(2)}px ${padR.toFixed(2)}px ${padB.toFixed(2)}px ${padL.toFixed(2)}px round ${outerR.toFixed(2)}px)`;
-      fixedFrame.style.filter = t > 0.01
-        ? `drop-shadow(0 ${(5 * t).toFixed(1)}px ${(14 * t).toFixed(1)}px rgba(0, 0, 0, ${(0.72 * t).toFixed(2)}))`
-        : "";
-      rx = padL;
-      ry = padT;
-      rw = Math.max(40, W - padL - padR);
-      rh = Math.max(40, H - padT - padB);
-    } else {
-      bezelInner.style.clipPath = "";
-      fixedFrame.style.filter = "";
-    }
-
-    if (t <= 0.002) {
-      apertureSvg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      apertureSvg.innerHTML = "";
-      return;
-    }
-
-    apertureSvg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-
-    const holes = [];
-    const holeOutlines = [];
-
-    if (state.m2Shape === "mullion") {
-      // 1. Triple Vertical Mullions (수직 3단 창살)
-      const mx = 10 * t;
-      const mt = 12 * t;
-      const mb = 5 * t;
-      const ax = rx + mx;
-      const ay = ry + mt;
-      const aw = Math.max(30, rw - mx * 2);
-      const ah = Math.max(30, rh - mt - mb);
-      const mw = 9 * t; // mullion bar thickness grows 0 -> 9px
-      const avail = Math.max(24, aw - mw * 2);
-      const wLeft = avail * 0.25;
-      const wMid = avail * 0.50;
-      const wRight = avail * 0.25;
-
-      const bays = [
-        { x: ax, w: wLeft, arch: 14 * t },
-        { x: ax + wLeft + mw, w: wMid, arch: 20 * t },
-        { x: ax + wLeft + mw + wMid + mw, w: wRight, arch: 14 * t }
-      ];
-
-      for (const b of bays) {
-        const bx = b.x;
-        const bw = b.w;
-        const archH = Math.min(b.arch, bw * 0.45, ah * 0.35);
-        const br = 4 * t;
-        // Lancet / arched window bay path (clockwise)
-        const p = [
-          `M ${(bx).toFixed(2)} ${(ay + ah - br).toFixed(2)}`,
-          `L ${(bx).toFixed(2)} ${(ay + archH).toFixed(2)}`,
-          `Q ${(bx).toFixed(2)} ${(ay).toFixed(2)} ${(bx + bw * 0.5).toFixed(2)} ${(ay).toFixed(2)}`,
-          `Q ${(bx + bw).toFixed(2)} ${(ay).toFixed(2)} ${(bx + bw).toFixed(2)} ${(ay + archH).toFixed(2)}`,
-          `L ${(bx + bw).toFixed(2)} ${(ay + ah - br).toFixed(2)}`,
-          `Q ${(bx + bw).toFixed(2)} ${(ay + ah).toFixed(2)} ${(bx + bw - br).toFixed(2)} ${(ay + ah).toFixed(2)}`,
-          `L ${(bx + br).toFixed(2)} ${(ay + ah).toFixed(2)}`,
-          `Q ${(bx).toFixed(2)} ${(ay + ah).toFixed(2)} ${(bx).toFixed(2)} ${(ay + ah - br).toFixed(2)}`,
-          "Z"
-        ].join(" ");
-        holes.push(p);
-        holeOutlines.push(p);
-      }
-    } else if (state.m2Shape === "arch") {
-      // 2. Side Arches (양쪽 아치)
-      const mx = 8 * t;
-      const mt = 10 * t;
-      const mb = 5 * t;
-      const ax = rx + mx;
-      const ay = ry + mt;
-      const aw = Math.max(40, rw - mx * 2);
-      const ah = Math.max(40, rh - mt - mb);
-      const shoulderX = Math.min(54 * t, aw * 0.24);
-      const shoulderY = Math.min(52 * t, ah * 0.26);
-      const kneeY = ah * 0.62;
-      const br = 8 * t;
-
-      // Symmetrical inward double-arch portal framing center hero & rising vista
-      const p = [
-        `M ${(ax).toFixed(2)} ${(ay + ah - br).toFixed(2)}`,
-        `L ${(ax).toFixed(2)} ${(ay + kneeY).toFixed(2)}`,
-        `C ${(ax).toFixed(2)} ${(ay + kneeY * 0.56).toFixed(2)} ${(ax + shoulderX * 0.95).toFixed(2)} ${(ay + shoulderY * 1.15).toFixed(2)} ${(ax + shoulderX).toFixed(2)} ${(ay + shoulderY * 0.42).toFixed(2)}`,
-        `Q ${(ax + aw * 0.28).toFixed(2)} ${(ay).toFixed(2)} ${(ax + aw * 0.5).toFixed(2)} ${(ay).toFixed(2)}`,
-        `Q ${(ax + aw * 0.72).toFixed(2)} ${(ay).toFixed(2)} ${(ax + aw - shoulderX).toFixed(2)} ${(ay + shoulderY * 0.42).toFixed(2)}`,
-        `C ${(ax + aw - shoulderX * 0.95).toFixed(2)} ${(ay + shoulderY * 1.15).toFixed(2)} ${(ax + aw).toFixed(2)} ${(ay + kneeY * 0.56).toFixed(2)} ${(ax + aw).toFixed(2)} ${(ay + kneeY).toFixed(2)}`,
-        `L ${(ax + aw).toFixed(2)} ${(ay + ah - br).toFixed(2)}`,
-        `Q ${(ax + aw).toFixed(2)} ${(ay + ah).toFixed(2)} ${(ax + aw - br).toFixed(2)} ${(ay + ah).toFixed(2)}`,
-        `L ${(ax + br).toFixed(2)} ${(ay + ah).toFixed(2)}`,
-        `Q ${(ax).toFixed(2)} ${(ay + ah).toFixed(2)} ${(ax).toFixed(2)} ${(ay + ah - br).toFixed(2)}`,
-        "Z"
-      ].join(" ");
-      holes.push(p);
-      holeOutlines.push(p);
-    } else {
-      // 3. Simple Stepped Cutout (심플 단차 창)
-      const mx = 10 * t;
-      const mt = 10 * t;
-      const mb = 6 * t;
-      const ax = rx + mx;
-      const ay = ry + mt;
-      const aw = Math.max(30, rw - mx * 2);
-      const ah = Math.max(30, rh - mt - mb);
-      const r = 11 * t;
-      const p = [
-        `M ${(ax + r).toFixed(2)} ${(ay).toFixed(2)}`,
-        `L ${(ax + aw - r).toFixed(2)} ${(ay).toFixed(2)}`,
-        `Q ${(ax + aw).toFixed(2)} ${(ay).toFixed(2)} ${(ax + aw).toFixed(2)} ${(ay + r).toFixed(2)}`,
-        `L ${(ax + aw).toFixed(2)} ${(ay + ah - r).toFixed(2)}`,
-        `Q ${(ax + aw).toFixed(2)} ${(ay + ah).toFixed(2)} ${(ax + aw - r).toFixed(2)} ${(ay + ah).toFixed(2)}`,
-        `L ${(ax + r).toFixed(2)} ${(ay + ah).toFixed(2)}`,
-        `Q ${(ax).toFixed(2)} ${(ay + ah).toFixed(2)} ${(ax).toFixed(2)} ${(ay + ah - r).toFixed(2)}`,
-        `L ${(ax).toFixed(2)} ${(ay + r).toFixed(2)}`,
-        `Q ${(ax).toFixed(2)} ${(ay).toFixed(2)} ${(ax + r).toFixed(2)} ${(ay).toFixed(2)}`,
-        "Z"
-      ].join(" ");
-      holes.push(p);
-      holeOutlines.push(p);
-    }
-
-    const outerPath = `M 0 0 L ${W} 0 L ${W} ${H} L 0 ${H} Z`;
-    const matteFill = state.m2Variant === "inset" ? "#1e2024" : "#1e2024";
-    const stepStroke = (3.5 * t).toFixed(2);
-    const rimAlpha = (0.14 * t).toFixed(3);
-    const shadowAlpha = (0.68 * t).toFixed(3);
-
-    const outlinesMarkup = holeOutlines.map((d) => `
-      <path d="${d}" fill="none" stroke="#101216" stroke-width="${stepStroke}" stroke-linejoin="round" opacity="${(0.92 * t).toFixed(3)}"/>
-      <path d="${d}" fill="none" stroke="rgba(231, 231, 228, ${rimAlpha})" stroke-width="1" stroke-linejoin="round"/>
-    `).join("");
-
-    // Recessed inner frame rim for 2B outer edge
-    const outerStep = state.m2Variant === "inset"
-      ? `<rect x="${(rx + 0.5).toFixed(2)}" y="${(ry + 0.5).toFixed(2)}" width="${Math.max(1, rw - 1).toFixed(2)}" height="${Math.max(1, rh - 1).toFixed(2)}" rx="${(10 * t).toFixed(2)}" fill="none" stroke="rgba(231,231,228,${(0.11 * t).toFixed(3)})" stroke-width="1"/>`
-      : "";
-
-    apertureSvg.innerHTML = `
-      <defs>
-        <filter id="ap-shadow" x="-10%" y="-10%" width="120%" height="120%">
-          <feDropShadow dx="0" dy="${(3 * t).toFixed(1)}" stdDeviation="${(4.5 * t).toFixed(1)}" flood-color="#000000" flood-opacity="${shadowAlpha}"/>
-        </filter>
-      </defs>
-      <path d="${outerPath} ${holes.join(" ")}" fill="${matteFill}" fill-rule="evenodd" filter="url(#ap-shadow)"/>
-      ${outlinesMarkup}
-      ${outerStep}
-    `;
+    const modeNames = {
+      1: "모드 1(하단고정)",
+      2: "모드 2(배경우선)",
+      3: "모드 3(메뉴우선)"
+    };
+    stageReadout.textContent = `${modeNames[state.mode]} · 창 ${state.slotHeight}px · 고도 ${elev.toFixed(2)}`;
   }
 
   // ===== Scenic Dusk Meadow Canvas Renderer =====
@@ -311,7 +144,6 @@
     ctx.scale(dpr, dpr);
 
     // Camera horizon: low ground-level at elev=0 (62%), rises up to ~34% at elev=1
-    // revealing expansive rolling meadow & wide twilight sky
     const horizonY = lerp(ch * 0.62, ch * 0.34, elev);
 
     // 1. Twilight Dusk Sky Gradient
@@ -345,7 +177,7 @@
       ctx.fill();
     }
 
-    // 3. Crescent Moon (clean closed silhouette without destination-out)
+    // 3. Crescent Moon
     const moonX = cw * 0.78;
     const moonY = lerp(ch * 0.20, ch * 0.13, elev);
     const moonHalo = ctx.createRadialGradient(moonX, moonY, 4, moonX, moonY, 34);
@@ -406,7 +238,6 @@
       if (waveAlpha > 0) {
         ctx.save();
         ctx.clip();
-        // Animated breeze wind-wave shimmer across the grass slope
         const waveShift = (timeSec * 22) % cw;
         const wg = ctx.createLinearGradient(waveShift - 90, yBase, waveShift + 90, yBase + 45);
         wg.addColorStop(0, "rgba(176, 224, 118, 0)");
@@ -418,7 +249,6 @@
       }
     }
 
-    // Distant hazy ridge
     drawHillLayer(
       horizonY + lerp(2, 6, elev),
       lerp(8, 12, elev),
@@ -429,7 +259,6 @@
       0
     );
 
-    // Mid-far valley slope (separates sharply as camera rises)
     drawHillLayer(
       horizonY + lerp(16, 46, elev),
       lerp(11, 16, elev),
@@ -440,7 +269,6 @@
       0.07
     );
 
-    // Mid-near sunlit dusk meadow
     drawHillLayer(
       horizonY + lerp(36, 94, elev),
       lerp(13, 19, elev),
@@ -451,7 +279,6 @@
       0.13
     );
 
-    // Foreground lush grass bank
     const fgY = horizonY + lerp(68, 152, elev);
     drawHillLayer(
       fgY,
@@ -463,7 +290,7 @@
       0.16
     );
 
-    // 6. Swaying foreground grass silhouettes along bottom crest
+    // 6. Swaying foreground grass silhouettes
     ctx.strokeStyle = "#22411d";
     ctx.lineWidth = 1.4;
     ctx.lineCap = "round";
@@ -509,21 +336,15 @@
         { z: "z: 30", name: "컴패니언 캐릭터 + 노트북", note: "pointer-events: none (하단 고정)" },
         { z: "z: 10", name: "워크스페이스 목록 (#rlist)", note: "불투명 · 최하단에 풍경 창 포함 (스크롤 아웃)" }
       ];
-    } else if (state.mode === 2) {
-      const varTxt = state.m2Variant === "split"
-        ? "2A 분할 (창 위에서 스크롤 종료)"
-        : "2B 인셋 (전체 높이 스크롤바 + 단차 창)";
-      const shapeTxt = state.m2Shape === "mullion" ? "수직 3단 창살" : (state.m2Shape === "arch" ? "양쪽 아치" : "심플 단차 창");
-      rows = [
-        { z: "z: 30", name: "컴패니언 캐릭터 + 노트북", note: "pointer-events: none (푸터 안착)" },
-        { z: state.m2Variant === "split" ? "z: 10" : "z: 20", name: `고정 불투명 창 · ${shapeTxt}`, note: `${varTxt} · 최하단 full → 스크롤 시 클립` },
-        { z: "z: 5", name: "워크스페이스 목록 (#rlist)", note: "클릭/휠 활성" }
-      ];
     } else {
+      const p = activePreset();
+      const rangeTxt = p.range === "slot" ? `하단 창 (${state.slotHeight}px)` : "레일 전체 배경";
+      const edgeTxt = p.edge === "fade" ? "부드러운 페이드" : "단차 프레임";
+      const dimTxt = p.idleDim ? " · 비호버 옅어짐" : "";
       rows = [
         { z: "z: 30", name: "컴패니언 캐릭터 + 노트북", note: "pointer-events: none (메뉴 클릭 통과)" },
-        { z: "z: 10", name: "반투명 메뉴 (#rlist)", note: `불투명도 ${state.m3Alpha}% · 블러 ${state.m3Blur}px` },
-        { z: "z: 0", name: "고정 풍경 창 (Scenic Canvas)", note: state.m3Edge === "fade" ? "상단 부드러운 페이드" : "상단 단차 프레임" }
+        { z: "z: 10", name: "반투명 워크스페이스 메뉴 (#rlist)", note: `카드 ${p.alpha}% · 블러 ${p.blur}px${dimTxt}` },
+        { z: "z: 0", name: `고정 배경 풍경 (${rangeTxt})`, note: `스크림 ${p.scrim}% · ${edgeTxt}` }
       ];
     }
 
@@ -539,15 +360,42 @@
   // ===== Sync DOM attributes & Control States =====
   function syncUI() {
     rail.dataset.mode = String(state.mode);
-    rail.dataset.m2Variant = state.m2Variant;
-    rail.dataset.m2Shape = state.m2Shape;
-    rail.dataset.m3Edge = state.m3Edge;
     rail.style.setProperty("--companion-slot", `${state.slotHeight}px`);
-    rail.style.setProperty("--m3-alpha", (state.m3Alpha / 100).toFixed(2));
-    rail.style.setProperty("--m3-blur", `${state.m3Blur}px`);
 
-    panelMode2.hidden = state.mode !== 2;
-    panelMode3.hidden = state.mode !== 3;
+    const isTranslucent = state.mode === 2 || state.mode === 3;
+    panelTranslucent.hidden = !isTranslucent;
+
+    if (isTranslucent) {
+      const p = activePreset();
+      rail.dataset.edge = p.edge;
+      rail.dataset.range = p.range;
+      rail.dataset.idleDim = p.idleDim ? "1" : "0";
+      rail.style.setProperty("--menu-alpha", (p.alpha / 100).toFixed(2));
+      rail.style.setProperty("--menu-blur", `${p.blur}px`);
+      rail.style.setProperty("--scrim-alpha", (p.scrim / 100).toFixed(2));
+
+      presetTitle.textContent = state.mode === 2
+        ? "모드 2 · 배경 우선 세부 조정"
+        : "모드 3 · 메뉴 우선 세부 조정";
+
+      alphaSlider.value = String(p.alpha);
+      alphaVal.textContent = `${p.alpha}%`;
+      scrimSlider.value = String(p.scrim);
+      scrimVal.textContent = `${p.scrim}%`;
+
+      document.querySelectorAll("[data-blur-pick]").forEach((btn) => {
+        btn.classList.toggle("is-active", Number(btn.dataset.blurPick) === p.blur);
+      });
+      document.querySelectorAll("[data-edge-pick]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.edgePick === p.edge);
+      });
+      document.querySelectorAll("[data-range-pick]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.rangePick === p.range);
+      });
+      document.querySelectorAll("[data-idledim-pick]").forEach((btn) => {
+        btn.classList.toggle("is-active", (btn.dataset.idledimPick === "1") === p.idleDim);
+      });
+    }
 
     document.querySelectorAll("[data-mode-pick]").forEach((btn) => {
       const active = Number(btn.dataset.modePick) === state.mode;
@@ -555,58 +403,26 @@
       btn.setAttribute("aria-checked", active ? "true" : "false");
     });
 
-    document.querySelectorAll("[data-m2-var]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.m2Var === state.m2Variant);
-    });
-
-    document.querySelectorAll("[data-m2-shape]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.m2Shape === state.m2Shape);
-    });
-
-    document.querySelectorAll("[data-m3-blur]").forEach((btn) => {
-      btn.classList.toggle("is-active", Number(btn.dataset.m3Blur) === state.m3Blur);
-    });
-
-    document.querySelectorAll("[data-m3-edge]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.m3Edge === state.m3Edge);
-    });
-
     document.querySelectorAll("[data-elev-map]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.elevMap === state.elevMap);
     });
-
-    m2Hint.textContent = state.m2Variant === "split"
-      ? "분할 레이아웃: 스크롤바와 목록 영역이 단차 창 위에서 깔끔하게 끝납니다."
-      : "인셋 컷아웃: 우측 전체 높이 스크롤바를 유지한 채 하단 좌측에 단차 창이 얹힙니다 (목록 하단 여백 포함).";
-
-    const shapeHints = {
-      mullion: "최하단에서는 full-width 파노라마로 열리고, 위로 스크롤하면 수직 3단 창살 프레임이 닫히며 풍경을 자릅니다.",
-      arch: "최하단에서는 full-width 파노라마로 열리고, 위로 스크롤하면 양쪽 곡선 아치 창틀이 감싸듯 닫힙니다.",
-      cutout: "최하단에서는 full-width 파노라마로 열리고, 위로 스크롤하면 심플한 단차 직사각형 컷아웃으로 정돈됩니다."
-    };
-    m2ShapeHint.textContent = shapeHints[state.m2Shape];
 
     elevHint.textContent = state.elevMap === "full"
       ? "전체 스크롤 연동: 맨 아래(0)에서 맨 위(1)까지 고정 창 풍경이 끊김 없이 계속 상승합니다."
       : "1× 창 높이 포화: 창 높이만큼 올라가면 고도 1에 일찍 도달해, 이후 상단 스크롤 중에는 카메라가 멈춥니다.";
 
-    opacityVal.textContent = `${state.m3Alpha}%`;
     heightVal.textContent = `${state.slotHeight}px`;
     resizePill.textContent = `${state.slotHeight}px`;
     heightSlider.value = String(state.slotHeight);
-    opacitySlider.value = String(state.m3Alpha);
 
-    // Recompute scroll & aperture on layout change
     requestAnimationFrame(() => {
       computeScrollMetrics();
-      updateMode2Aperture();
       redrawNow(performance.now() * 0.001);
     });
     updateLayerStack();
   }
 
   function setMode(nextMode) {
-    // Keep visual bottom alignment when toggling modes from scroll bottom
     const wasAtBottom = state.distance <= 4;
     state.mode = nextMode;
     syncUI();
@@ -614,7 +430,6 @@
       requestAnimationFrame(() => {
         rlist.scrollTop = rlist.scrollHeight;
         computeScrollMetrics();
-        updateMode2Aperture();
         redrawNow(performance.now() * 0.001);
       });
     }
@@ -623,7 +438,6 @@
   // ===== Event Bindings =====
   rlist.addEventListener("scroll", () => {
     computeScrollMetrics();
-    updateMode2Aperture();
     redrawNow(performance.now() * 0.001);
   }, { passive: true });
 
@@ -631,41 +445,58 @@
     btn.addEventListener("click", () => setMode(Number(btn.dataset.modePick)));
   });
 
-  document.querySelectorAll("[data-m2-var]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.m2Variant = btn.dataset.m2Var;
-      syncUI();
-    });
-  });
-
-  document.querySelectorAll("[data-m2-shape]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.m2Shape = btn.dataset.m2Shape;
-      syncUI();
-    });
-  });
-
-  opacitySlider.addEventListener("input", () => {
-    state.m3Alpha = Number(opacitySlider.value);
+  alphaSlider.addEventListener("input", () => {
+    if (state.mode === 1) return;
+    activePreset().alpha = Number(alphaSlider.value);
     syncUI();
   });
 
-  document.querySelectorAll("[data-m3-blur]").forEach((btn) => {
+  document.querySelectorAll("[data-blur-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.m3Blur = Number(btn.dataset.m3Blur);
+      if (state.mode === 1) return;
+      activePreset().blur = Number(btn.dataset.blurPick);
       syncUI();
     });
   });
 
-  document.querySelectorAll("[data-m3-edge]").forEach((btn) => {
+  scrimSlider.addEventListener("input", () => {
+    if (state.mode === 1) return;
+    activePreset().scrim = Number(scrimSlider.value);
+    syncUI();
+  });
+
+  document.querySelectorAll("[data-edge-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.m3Edge = btn.dataset.m3Edge;
+      if (state.mode === 1) return;
+      activePreset().edge = btn.dataset.edgePick;
       syncUI();
     });
+  });
+
+  document.querySelectorAll("[data-range-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.mode === 1) return;
+      activePreset().range = btn.dataset.rangePick;
+      syncUI();
+    });
+  });
+
+  document.querySelectorAll("[data-idledim-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.mode === 1) return;
+      activePreset().idleDim = btn.dataset.idledimPick === "1";
+      syncUI();
+    });
+  });
+
+  resetPresetBtn.addEventListener("click", () => {
+    if (state.mode === 1) return;
+    state.presets[state.mode] = { ...DEFAULT_PRESETS[state.mode] };
+    syncUI();
   });
 
   heightSlider.addEventListener("input", () => {
-    state.slotHeight = clamp(Number(heightSlider.value), 184, 360);
+    state.slotHeight = clamp(Number(heightSlider.value), 184, 480);
     syncUI();
   });
 
@@ -710,11 +541,10 @@
     }
   });
 
-  // Stop auto-sweep if user touches wheel/pointer inside #rlist
   rlist.addEventListener("wheel", stopSweep, { passive: true });
   rlist.addEventListener("pointerdown", stopSweep, { passive: true });
 
-  // Top-edge Drag Resize Handle (.ws-companion-resize)
+  // Top-edge Drag Resize Handle (.ws-companion-resize, 184..480px)
   let dragStartY = 0;
   let dragStartH = 320;
 
@@ -729,14 +559,13 @@
 
   resizeHandle.addEventListener("pointermove", (e) => {
     if (rail.dataset.resizing !== "1") return;
-    const dy = dragStartY - e.clientY; // dragging up increases height
-    state.slotHeight = clamp(Math.round(dragStartH + dy), 184, 360);
+    const dy = dragStartY - e.clientY;
+    state.slotHeight = clamp(Math.round(dragStartH + dy), 184, 480);
     rail.style.setProperty("--companion-slot", `${state.slotHeight}px`);
     heightSlider.value = String(state.slotHeight);
     heightVal.textContent = `${state.slotHeight}px`;
     resizePill.textContent = `${state.slotHeight}px`;
     computeScrollMetrics();
-    updateMode2Aperture();
     redrawNow(performance.now() * 0.001);
   });
 
@@ -752,11 +581,11 @@
   resizeHandle.addEventListener("keydown", (e) => {
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      state.slotHeight = clamp(state.slotHeight + 8, 184, 360);
+      state.slotHeight = clamp(state.slotHeight + 8, 184, 480);
       syncUI();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      state.slotHeight = clamp(state.slotHeight - 8, 184, 360);
+      state.slotHeight = clamp(state.slotHeight - 8, 184, 480);
       syncUI();
     }
   });
@@ -779,10 +608,7 @@
         const togBtn = wsToggle.querySelector(".wstog");
         if (togBtn) togBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
         clickLogText.textContent = `워크스페이스 ${collapsed ? "접힘" : "펼침"}: ${wsToggle.dataset.wsToggle}`;
-        requestAnimationFrame(() => {
-          computeScrollMetrics();
-          updateMode2Aperture();
-        });
+        requestAnimationFrame(() => computeScrollMetrics());
       }
       return;
     }
@@ -792,7 +618,7 @@
       e.preventDefault();
       rail.querySelectorAll(".rs.cur").forEach((r) => r.classList.remove("cur"));
       row.classList.add("cur");
-      const viaBehind = state.mode === 3 ? " (캐릭터 뒤 메뉴 통과 클릭)" : "";
+      const viaBehind = state.mode !== 1 ? " (캐릭터 뒤 메뉴 통과 클릭)" : "";
       clickLogText.textContent = `세션 선택됨: ${row.dataset.session}${viaBehind}`;
     }
   });
@@ -805,24 +631,24 @@
     else if (e.key === "3") setMode(3);
   });
 
-  // Keep Mode 2 SVG viewBox synced if container changes
+  // ResizeObserver keeps canvas crisp on slot/range switches
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver(() => {
       computeScrollMetrics();
-      updateMode2Aperture();
       redrawNow(performance.now() * 0.001);
     });
     ro.observe(railPanel);
+    ro.observe(document.getElementById("fixed-window-frame"));
   }
 
-  // ===== Animation Loop (clouds, wind waves, twinkling stars, optional sweep) =====
+  // ===== Animation Loop =====
   let lastTs = performance.now();
   function tick(now) {
     const dt = Math.min(0.05, (now - lastTs) * 0.001);
     lastTs = now;
 
     if (state.sweepActive && state.maxScroll > 0) {
-      const speed = 155; // px/sec
+      const speed = 155;
       let next = rlist.scrollTop + state.sweepDir * speed * dt;
       if (next <= 0) {
         next = 0;
@@ -843,7 +669,6 @@
   requestAnimationFrame(() => {
     rlist.scrollTop = rlist.scrollHeight;
     computeScrollMetrics();
-    updateMode2Aperture();
     redrawNow(performance.now() * 0.001);
     requestAnimationFrame(tick);
   });

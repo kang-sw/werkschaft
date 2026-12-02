@@ -124,7 +124,7 @@ html, body {
   font-weight: 800;
   color: var(--wb-muted-fg);
   background: var(--wb-card);
-  z-index: 2;
+  z-index: 35;
 }
 
 .rail .rhd-title {
@@ -227,18 +227,15 @@ html, body {
   scroll-padding-bottom: 0;
 }
 
-/* Fixed Window Frame (Mode 2A, Mode 2B, Mode 3 Back Layer) */
+/* Fixed Back Layer Scenic Window (Mode 2 & Mode 3) */
 .fixed-window-frame {
   display: none;
-  position: relative;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
   pointer-events: none;
-  overflow: hidden;
-}
-
-.window-bezel-inner {
-  position: relative;
-  width: 100%;
-  height: 100%;
   overflow: hidden;
 }
 
@@ -251,21 +248,20 @@ html, body {
   pointer-events: none;
 }
 
+.window-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(14 16 20 / var(--scrim-alpha, 0));
+  pointer-events: none;
+  z-index: 1;
+}
+
 .window-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0;
-}
-
-.window-aperture-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  pointer-events: none;
-  z-index: 3;
+  z-index: 2;
 }
 
 .window-top-lip {
@@ -275,117 +271,106 @@ html, body {
   top: 0;
   height: 0;
   pointer-events: none;
-  z-index: 4;
+  z-index: 3;
 }
 
-/* Mode 2A: Split Pane */
-.rail[data-mode="2"][data-m2-variant="split"] .rlist {
-  order: 1;
-  flex: 1 1 0;
-  padding-bottom: 12px;
-  z-index: 5;
-}
-
-.rail[data-mode="2"][data-m2-variant="split"] .fixed-window-frame {
+/* Modes 2 & 3 Shared 3-Layer Stack */
+.rail:is([data-mode="2"], [data-mode="3"]) .fixed-window-frame {
   display: block;
-  order: 2;
-  flex: none;
-  height: var(--companion-slot, 320px);
-  z-index: 10;
-  background: var(--wb-card);
 }
 
-.rail[data-mode="2"][data-m2-variant="split"] .window-top-lip {
-  height: 1px;
-  background: color-mix(in srgb, var(--wb-fg) 9%, transparent);
-  box-shadow: 0 2px 10px rgb(0 0 0 / .55);
-}
-
-/* Mode 2B: Overlay Inset Cutout (full-height scrollbar on right) */
-.rail[data-mode="2"][data-m2-variant="inset"] .rlist {
-  flex: 1 1 0;
-  z-index: 5;
-  padding-bottom: calc(var(--companion-slot, 320px) + 14px);
-  scroll-padding-bottom: calc(var(--companion-slot, 320px) + 14px);
-}
-
-.rail[data-mode="2"][data-m2-variant="inset"] .fixed-window-frame {
-  display: block;
-  position: absolute;
-  left: 0;
-  right: 0;
+.rail:is([data-mode="2"], [data-mode="3"])[data-range="slot"] .fixed-window-frame {
+  top: auto;
   bottom: 0;
   height: var(--companion-slot, 320px);
-  z-index: 20;
-  /* clip-path and drop-shadow updated live in JS for full-width -> inset transition */
 }
 
-/* Mode 3: Fixed Translucent 3-Layer Stack (z:0 back, z:10 menu, z:30 character) */
-.rail[data-mode="3"] .fixed-window-frame {
-  display: block;
-  position: absolute;
-  left: 0;
-  right: 0;
+.rail:is([data-mode="2"], [data-mode="3"])[data-range="full"] .fixed-window-frame {
+  top: 0;
   bottom: 0;
-  height: var(--companion-slot, 320px);
-  z-index: 0;
+  height: auto;
 }
 
-.rail[data-mode="3"] .window-aperture-svg {
-  display: none;
+/* Top edge fade vs stepped lip */
+.rail:is([data-mode="2"], [data-mode="3"])[data-range="slot"][data-edge="fade"] .fixed-window-frame {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .44) 13%, #000 30%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .44) 13%, #000 30%, #000 100%);
 }
 
-.rail[data-mode="3"][data-m3-edge="fade"] .fixed-window-frame {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .42) 13%, #000 30%, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .42) 13%, #000 30%, #000 100%);
+.rail:is([data-mode="2"], [data-mode="3"])[data-range="full"][data-edge="fade"] .fixed-window-frame {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 6%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 6%, #000 100%);
 }
 
-.rail[data-mode="3"][data-m3-edge="step"] .fixed-window-frame {
+.rail:is([data-mode="2"], [data-mode="3"])[data-edge="step"] .fixed-window-frame {
   -webkit-mask-image: none;
   mask-image: none;
 }
 
-.rail[data-mode="3"][data-m3-edge="step"] .window-vignette {
+.rail:is([data-mode="2"], [data-mode="3"])[data-edge="step"] .window-vignette {
   opacity: 1;
-  box-shadow: inset 0 10px 20px rgb(0 0 0 / .58), inset 0 1px 0 color-mix(in srgb, var(--wb-fg) 10%, transparent);
+  box-shadow: inset 0 10px 20px rgb(0 0 0 / .56), inset 0 1px 0 color-mix(in srgb, var(--wb-fg) 10%, transparent);
 }
 
-.rail[data-mode="3"][data-m3-edge="step"] .window-top-lip {
+.rail:is([data-mode="2"], [data-mode="3"])[data-edge="step"] .window-top-lip {
   height: 1px;
-  background: color-mix(in srgb, var(--wb-fg) 13%, transparent);
+  background: color-mix(in srgb, var(--wb-fg) 14%, transparent);
 }
 
-.rail[data-mode="3"] .rlist {
+.rail:is([data-mode="2"], [data-mode="3"]) .rlist {
   z-index: 10;
   background: transparent;
   padding-bottom: calc(var(--companion-slot, 320px) + 14px);
   scroll-padding-bottom: calc(var(--companion-slot, 320px) + 14px);
 }
 
-/* Mode 3 semi-transparent menu surfaces + backdrop blur */
-.rail[data-mode="3"] .rws {
-  background: rgb(30 32 36 / var(--m3-alpha, 0.58));
-  -webkit-backdrop-filter: blur(var(--m3-blur, 4px));
-  backdrop-filter: blur(var(--m3-blur, 4px));
+/* Translucent workspace cards + backdrop-filter + hairline & readable text shadow */
+.rail:is([data-mode="2"], [data-mode="3"]) .rws {
+  background: rgb(26 28 33 / var(--menu-alpha, 0.22));
+  -webkit-backdrop-filter: blur(var(--menu-blur, 0px));
+  backdrop-filter: blur(var(--menu-blur, 0px));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  transition: opacity .22s ease, background .18s ease, box-shadow .18s ease;
 }
 
-.rail[data-mode="3"] .wsbar {
-  background: rgb(42 45 51 / min(0.92, calc(var(--m3-alpha, 0.58) + 0.14)));
+.rail:is([data-mode="2"], [data-mode="3"]) .wsbar {
+  background: rgb(38 41 48 / min(0.94, calc(var(--menu-alpha, 0.22) + 0.14)));
 }
 
-.rail[data-mode="3"] .rws-unreg {
-  background: rgb(30 32 36 / var(--m3-alpha, 0.58));
-  -webkit-backdrop-filter: blur(var(--m3-blur, 4px));
-  backdrop-filter: blur(var(--m3-blur, 4px));
+.rail:is([data-mode="2"], [data-mode="3"]) .rws-unreg {
+  background: rgb(26 28 33 / var(--menu-alpha, 0.22));
+  -webkit-backdrop-filter: blur(var(--menu-blur, 0px));
+  backdrop-filter: blur(var(--menu-blur, 0px));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 7%, transparent);
+  transition: opacity .22s ease, background .18s ease;
 }
 
-.rail[data-mode="3"] .rs:hover {
-  background: color-mix(in srgb, var(--wb-primary) 16%, rgb(30 32 36 / min(0.9, calc(var(--m3-alpha, 0.58) + 0.14))));
-  --rs-ground: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+.rail:is([data-mode="2"], [data-mode="3"]) :is(.nm, .br, .rid, .s2, .when, .unreg-lbl, .unreg-name) {
+  text-shadow: 0 1px 3px rgb(0 0 0 / .78);
 }
 
-.rail[data-mode="3"] .rs.cur {
-  background: color-mix(in srgb, var(--wb-primary) 22%, rgb(30 32 36 / min(0.9, calc(var(--m3-alpha, 0.58) + 0.1))));
+.rail:is([data-mode="2"], [data-mode="3"]) .rs:hover {
+  background: color-mix(in srgb, var(--wb-primary) 18%, rgb(26 28 33 / max(0.42, min(0.92, calc(var(--menu-alpha, 0.22) + 0.2)))));
+  --rs-ground: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+}
+
+.rail:is([data-mode="2"], [data-mode="3"]) .rs.cur {
+  background: color-mix(in srgb, var(--wb-primary) 24%, rgb(26 28 33 / max(0.32, min(0.92, calc(var(--menu-alpha, 0.22) + 0.14)))));
+}
+
+/* Idle-dim / hover-focus behavior (Mode 2 default ON, Mode 3 default OFF) */
+.rail:is([data-mode="2"], [data-mode="3"])[data-idle-dim="1"] :is(.rws, .rws-unreg) {
+  opacity: 0.56;
+}
+
+.rail:is([data-mode="2"], [data-mode="3"])[data-idle-dim="1"] .rail-session-panel:is(:hover, :focus-within) :is(.rws, .rws-unreg) {
+  opacity: 0.86;
+}
+
+.rail:is([data-mode="2"], [data-mode="3"])[data-idle-dim="1"] .rail-session-panel :is(.rws:hover, .rws:focus-within, .rws-unreg:hover, .rws-unreg[open]) {
+  opacity: 1;
+  background: rgb(26 28 33 / max(var(--menu-alpha, 0.22), 0.54));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 14%, transparent);
 }
 
 /* ===== Front Layer (z: 30): Companion Character Foreground ===== */
@@ -620,12 +605,12 @@ html, body {
 .rail .rsessions {
   margin: 2px 8px 0 31px;
   padding-left: 0;
-  border-left: 2px solid var(--wb-muted);
+  border-left: 2px solid color-mix(in srgb, var(--wb-fg) 12%, transparent);
 }
 
 .rail .rkids {
   margin-left: 14px;
-  border-left: 2px solid var(--wb-muted);
+  border-left: 2px solid color-mix(in srgb, var(--wb-fg) 12%, transparent);
 }
 
 .rail .rs {
@@ -1025,7 +1010,7 @@ html, body {
 
 /* ===== Right Control Panel ===== */
 .wb-panel {
-  width: min(440px, 100%);
+  width: min(445px, 100%);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1133,7 +1118,7 @@ html, body {
 .mode-copy small { font-size: 11.5px; color: var(--wb-muted-fg); line-height: 1.38; }
 
 .sub-panel {
-  padding: 10px 11px;
+  padding: 11px 12px;
   border-radius: 9px;
   background: #16181c;
   display: grid;
@@ -1141,6 +1126,21 @@ html, body {
 }
 
 .sub-panel[hidden] { display: none; }
+
+.sub-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--wb-fg) 7%, transparent);
+}
+
+.sub-panel-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
 
 .slider-row { display: grid; gap: 6px; }
 
@@ -1152,7 +1152,7 @@ html, body {
   border-radius: 8px;
   background: var(--wb-bg);
 }
-.seg-group.seg-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.seg-group.seg-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 .seg-btn {
   padding: 5px 6px;
@@ -1197,10 +1197,10 @@ html, body {
 .mini-reset {
   border: 0;
   border-radius: 999px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   background: var(--wb-wash);
   color: var(--wb-muted-fg);
-  font: 600 11px var(--wb-mono);
+  font: 600 11px var(--wb-sans);
   cursor: pointer;
 }
 .mini-reset:hover { background: var(--wb-muted); color: var(--wb-fg); }
