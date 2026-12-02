@@ -183,22 +183,32 @@ type Options struct {
 // environment and encodes as []; nil encodes as null and is rejected. Env is a
 // complete KEY=value block, never inherited from the shared holder process.
 type SpawnSpec struct {
-	ChildID   string          `json:"child_id"`
-	Kind      string          `json:"kind"`
-	Session   json.RawMessage `json:"session,omitempty"`
-	Argv      []string        `json:"argv"`
-	Cwd       string          `json:"cwd"`
-	Env       []string        `json:"env"`
-	Mode      string          `json:"mode,omitempty"`
-	Input     []byte          `json:"input,omitempty"`
-	InputEOF  bool            `json:"input_eof,omitempty"`
-	RingBytes int64           `json:"ring_bytes,omitempty"`
+	ChildID      string          `json:"child_id"`
+	Kind         string          `json:"kind"`
+	Session      json.RawMessage `json:"session,omitempty"`
+	Argv         []string        `json:"argv"`
+	Cwd          string          `json:"cwd"`
+	Env          []string        `json:"env"`
+	Mode         string          `json:"mode,omitempty"`
+	Input        []byte          `json:"input,omitempty"`
+	InputEOF     bool            `json:"input_eof,omitempty"`
+	RingBytes    int64           `json:"ring_bytes,omitempty"`
+	RingSkip     string          `json:"ring_skip,omitempty"`
+	RingPulse    string          `json:"ring_pulse,omitempty"`
+	HTTP2Capture *HTTP2Capture   `json:"http2_capture,omitempty"`
+	Coalesce     bool            `json:"coalesce,omitempty"`
+}
+
+type HTTP2Capture struct {
+	Path     string `json:"path"`
+	MaxBytes int64  `json:"max_bytes,omitempty"`
 }
 
 type ExitStatus struct {
-	Code   int    `json:"code"`
-	Signal string `json:"signal,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	StoppedAt string `json:"stopped_at,omitempty"`
+	Code      int    `json:"code"`
+	Signal    string `json:"signal,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 type Totals struct {
 	Stdout   uint64 `json:"stdout"`
@@ -206,6 +216,9 @@ type Totals struct {
 	Combined uint64 `json:"combined"`
 }
 type Status struct {
+	StartedAt       string          `json:"started_at,omitempty"`
+	Audit           int             `json:"audit,omitempty"`
+	Acked           bool            `json:"acked,omitempty"`
 	ChildID         string          `json:"child_id"`
 	Kind            string          `json:"kind"`
 	Session         json.RawMessage `json:"session,omitempty"`
@@ -225,6 +238,15 @@ type Fence struct {
 	AttachmentEpoch uint64 `json:"attachment_epoch"`
 }
 type Event struct {
+	At              int64       `json:"at,omitempty"`
+	Anchor          uint64      `json:"anchor,omitempty"`
+	Index           uint64      `json:"index,omitempty"`
+	Next            uint64      `json:"next,omitempty"`
+	Through         uint64      `json:"through,omitempty"`
+	Sent            uint64      `json:"tee_count_sent,omitempty"`
+	Dropped         uint64      `json:"dropped_count,omitempty"`
+	Final           bool        `json:"final,omitempty"`
+	LostBefore      uint64      `json:"lost_before,omitempty"`
 	Op              string      `json:"op"`
 	ChildID         string      `json:"child_id"`
 	AttachmentEpoch uint64      `json:"attachment_epoch"`

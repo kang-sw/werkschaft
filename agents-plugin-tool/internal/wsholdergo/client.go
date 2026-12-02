@@ -20,6 +20,7 @@ type ClientOptions struct {
 // its bounded 32-frame queue closes the connection and requires explicit replay
 // from the last delivered sequence. No mutation is automatically retried.
 type Client struct {
+	features   []string
 	endpoint   Endpoint
 	conn       net.Conn
 	mu         sync.Mutex
@@ -97,7 +98,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		return nil, ctx.Err()
 	}
 	conn.SetDeadline(time.Time{})
-	c := &Client{endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), done: make(chan struct{}), readerDone: make(chan struct{})}
+	c := &Client{features: h.Features, endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), done: make(chan struct{}), readerDone: make(chan struct{})}
 	ok = true
 	go c.read(r)
 	return c, nil
@@ -254,6 +255,24 @@ func (c *Client) callFailure(mutation bool, id string) error {
 	}
 	return err
 }
+func (c *Client) Supports(feature string) bool {
+	for _, f := range c.features {
+		if f == feature {
+			return true
+		}
+	}
+	return false
+}
+func (c *Client) CaptureNote(ctx context.Context, id, text string) (bool, error) {
+	if !c.Supports("capture_note") {
+		return false, refusal("unsupported_feature", "holder does not support capture_note")
+	}
+	var v struct {
+		Captured bool `json:"captured"`
+	}
+	err := c.call(ctx, request{Op: "capture_note", ChildID: id, Text: text}, &v, true)
+	return v.Captured, err
+}
 func (c *Client) Reserve(ctx context.Context) (string, error) {
 	var v struct {
 		ChildID string `json:"child_id"`
@@ -265,6 +284,11 @@ func (c *Client) Spawn(ctx context.Context, spec SpawnSpec) (Status, error) {
 	// Local validation catches omitted env even before a socket write.
 	if _, _, _, err := normalizeSpec(spec); err != nil {
 		return Status{}, err
+	}
+	for feature, used := range map[string]bool{"ring_skip": spec.RingSkip != "", "ring_pulse": spec.RingPulse != "", "http2_capture": spec.HTTP2Capture != nil, "coalesce": spec.Coalesce} {
+		if used && !c.Supports(feature) {
+			return Status{}, refusal("unsupported_feature", "holder does not support "+feature)
+		}
 	}
 	var v Status
 	err := c.call(ctx, request{Op: "spawn", ChildID: spec.ChildID, Spec: &spec}, &v, true)
@@ -296,6 +320,16 @@ func (c *Client) Signal(ctx context.Context, id string, epoch uint64, signal str
 func (c *Client) Stop(ctx context.Context, id string, epoch uint64) error {
 	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch}, nil, true)
 }
+
+// RequestStop waits for acceptance, leaving termination owned by the holder even
+// if this connection closes. Older endpoints retain their synchronous Stop.
+func (c *Client) RequestStop(ctx context.Context, id string, epoch uint64) error {
+	if !c.Supports("request_stop") {
+		return c.Stop(ctx, id, epoch)
+	}
+	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch, RequestOnly: true}, nil, true)
+}
+
 func (c *Client) Status(ctx context.Context, id string) (Status, error) {
 	var v Status
 	err := c.call(ctx, request{Op: "status", ChildID: id}, &v, false)

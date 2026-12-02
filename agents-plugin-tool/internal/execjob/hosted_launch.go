@@ -192,7 +192,11 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		}
 	}
 	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID})
-	holder, err := h.opts.Holders.LaunchWith(wsholder.LaunchSpec{Session: session, RingBytes: hostedHolderRing, RingCeilingBytes: hostedHolderRingCeiling, ExitCopy: h.exitCopyPath(id)})
+	exitCopy := h.exitCopyPath(id)
+	if retained, ok := h.opts.Holders.(interface{ RetainsExits() bool }); ok && retained.RetainsExits() {
+		exitCopy = ""
+	}
+	holder, err := h.opts.Holders.LaunchWith(wsholder.LaunchSpec{Session: session, RingBytes: hostedHolderRing, RingCeilingBytes: hostedHolderRingCeiling, ExitCopy: exitCopy})
 	if err != nil {
 		if holder != "" {
 			// The holder registered but could not be attached: it runs, and

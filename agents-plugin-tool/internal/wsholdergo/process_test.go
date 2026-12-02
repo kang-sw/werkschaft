@@ -401,6 +401,9 @@ func TestNativeExplicitEnvironmentAndChildPATH(t *testing.T) {
 }
 
 func TestNativeTargetedStopAndRootExitDescendantCleanup(t *testing.T) {
+	if runNativeStopGuardian(t) {
+		return
+	}
 	s := testService(t, Options{})
 	c := testClient(t, s)
 	log := collect(t, c)
@@ -433,6 +436,16 @@ func TestNativeTargetedStopAndRootExitDescendantCleanup(t *testing.T) {
 	if _, err = c.Spawn(ctx, nativeSpec(t, id, "exec", "descendant")); err != nil {
 		t.Fatal(err)
 	}
+	var descendant int
+	wstestutil.Wait(t, "descendant PID announced", func() (bool, string) {
+		for _, e := range log.snapshot(id) {
+			if e.Op == "output" {
+				_, _ = fmt.Sscanf(string(e.Data), "descendant:%d", &descendant)
+			}
+		}
+		return descendant > 0, fmt.Sprint(log.snapshot(id))
+	})
+	reapNativeDescendant(t, descendant)
 	events := log.waitExit(t, id)
 	var output []byte
 	for _, e := range events {

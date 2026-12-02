@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d8e63c500098a025
 sage-review-completeness-reviewed: d8e63c500098a025
+completed: 2026-12-02
 ---
 
 # Pipe consumers onto the Go Core holder (Child C)
@@ -435,6 +436,26 @@ Rejected:
   one release later): it narrows the window only to downgrades past the
   bridge and costs an extra release cycle.
 
+## Implementation addendum (2026-12-02)
+
+Decision 2 extension approved by the lead in mailbox at 03:35:05 UTC:
+Core `stop` accepts optional `request_only: true`, gated by the hello feature
+`request_stop`. The holder installs ownership of TERM/grace/KILL before its
+acceptance reply, so `HolderStopRequester` can return promptly and the daemon
+can close the connection safely. Default synchronous `Stop` is unchanged;
+endpoints without the feature fall back to synchronous Stop. This is T0.
+
+### Implementation addendum: approval-delayed reservations (2026-12-02)
+
+The lead approved a T0 clarification to Decisions 1 and 4: `LaunchWith` still
+ensures and reserves. Only a server-confirmed `result_expired` on the first
+spawn of a never-spawned reservation permits a new reservation. The Hub keeps
+the original external `gc` ID as a local alias for the replacement raw ID.
+Ambiguous transport failures never allocate another child. This adds no wire
+fields or periodic refresh I/O. Output continuation pieces are bounded to half
+the existing frame cap so base64 encoding remains deliverable; logical lines
+and absolute offsets are preserved across those partial pieces.
+
 ## Constraints
 
 - Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
@@ -525,6 +546,71 @@ Implement the Decision 1/3/4/7/8 adapter with unit and fixture coverage:
 
 Production wiring stays on the legacy manager in this phase.
 
+### Result (3310cd16) - 2026-12-02
+
+Implemented the additive Core v1 extension and `internal/holderhub.Hub`.
+The adapter implements the existing runner, Hosted exec and dashboard
+interfaces, preserving legacy id routing and terminal launches. Core kinds,
+Windows environment normalization, inherited env, empty cwd, launch caps,
+chunked initial input, signal mapping and child-PID metrics are covered by
+adapter fixtures. Production-independent Hub fixtures exercise the Phase 1
+contract; the later production wiring is recorded in Phase 2.
+
+Core now supports feature negotiation/refusal, line filtering and pulses,
+audit events/fences, bounded HTTP/2 capture and notes, timestamps and exec
+coalescing. Frozen v1 goldens and Python source remain unchanged. The filter
+comparison executes the frozen Python algorithms against scripted read
+batches. Raw continuations are capped at 512 KiB to fit the 1 MiB framed
+base64 transport; larger logical lines retain contiguous offsets and partial
+continuations. This bound replaces the unsafe 1 MiB raw-piece boundary.
+
+Durable exit handling precedes Ack; failed persistence is retried on census
+or listing. Close detaches. Reconnect resumes from the last delivered seq + 1.
+Full quit fences both sources, stops children, persists/Acks exits and checks
+all inventory pages before requesting generation shutdown.
+
+Decisions:
+- The lead-approved Decision 2 extension is T0: `request_stop` hello feature
+  and optional `request_only: true` on `stop`; holder-owned termination is
+  installed before acceptance. The existing synchronous operation and old
+  endpoint fallback remain supported.
+- The lead-approved Decision 1/4 clarification is T0: an authoritative first
+  Spawn `result_expired` permits one replacement reservation behind the same
+  external id. Ambiguous transport failures never allocate a new child. No
+  periodic reservation refresh I/O was introduced.
+- Core generations removed by successful retirement are removed from the
+  Hub after a complete discovery. Acked/rejected entries and their workers
+  are reclaimed; uncertain spawn outcomes remain available for reconciliation.
+
+Verification (all Go tooling on Linux w5090):
+- `exec_banana-identify-tackiness`: full output read, exit 0; focused
+  `go test -race -count=1 -timeout=5m ./internal/wsholdergo ./internal/holderhub`
+  passed (63.104s / 3.907s). The production matrix also passed (19.629s).
+- `exec_single-synopsis-viselike`: final Core/Hub race passed (59.874s /
+  3.849s), including large-line delivery, queue-overflow replay boundaries,
+  retired-generation cleanup, entry reclamation and delayed reservations.
+- Legacy Go race passed (23.833s); frozen Python tests passed: 73 tests,
+  2 skipped, 21.607s. No legacy implementation was changed.
+
+Independent lite review: full artifact read from
+`C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@439570fb/review-paths/e65d0bac-01-findings.md`.
+No Critical findings; all five Important findings were fixed once in
+`dec11267`, formatted in `3310cd16`, then verified. Fixes cover oversized
+frames, retired-generation ghosts, overflow cursor loss, entry/worker leaks,
+and approval-delayed reservations. Additional regressions freeze previously
+sent coalesced sequences and assert exact concurrent delivery bytes/offsets.
+No re-review was performed, as required by lite allocation.
+
+Unresolved: native Windows execution and the Job-denies-breakaway fixture
+remain unexecuted; cross-compilation vet is supporting evidence only.
+Minor review observations retained: full quit stops Core children serially;
+if a later generation shutdown fails after another succeeded, the earlier
+shutdown cannot be reversed. The all-generation preflight prevents child or
+persistence failures from initiating shutdown, but is not a transactional
+multi-process shutdown protocol.
+
+omitted: native Windows execution; a second review pass (lite policy).
+
 ### Phase 2: Production cutover of exec, lead and worker
 
 Wire the adapter in `cmd/ws-mcp/dashboard.go`, `dashboard_runner.go` and
@@ -545,6 +631,154 @@ text (Decision 9). The release note also discloses the exec
 strict-alternation tail residual of Decision 5.
 
 Measure the production before/after numbers that Child B deferred to C.
+
+### Result (3310cd16) - 2026-12-02
+
+The production dashboard constructor now installs the dual-source Hub for
+Hosted exec and the agent runner. All new pipe launches use Core; terminal
+and pi-login remain on the legacy manager. Core exec exits use the retained
+Core result rather than `exec-exits/` copies. Lead registration and exec-row
+writes complete before Ack. The merged in-memory inventory supplies the
+newer-lead guard without per-exit directory reads.
+
+Production fixtures passed through the actual constructor and built Core
+image, including authenticated token-bound MCP `exec.run` sync/async and
+`exec.write` for lead and worker bindings. Existing real runner audit and
+worker replacement fixtures passed too. The matrix covers child kinds/PIDs,
+one generation and no Python state/copies, live and disconnected exits,
+reattach/replay, two binary hashes, orphan Stop/Ack, legacy drain, HTTP child
+stop/metrics, mixed-source full quit with durable rows, and partial 409 with
+a subsequent accepting launch. Detached 4 MiB one-byte-line floods retain
+more than 1 MiB of contiguous raw tail in the 2 MiB exec ring on a single
+stream and with alternating runs of at least 1 KiB. Strict per-line stream
+alternation remains the disclosed residual bound of Decision 5.
+
+The (2009)=a owner exception in `release-compatibility.md` and CHANGELOG
+names the three pre-C downgrade effects: orphaned lead/worker with on-demand
+relaunch, running exec marked lost, and old full quit unable to stop Core.
+Re-upgrade orphan cleanup is exercised; a previously lost exec row stays lost.
+The release note also describes the strict-alternation tail residual.
+
+Final verification uses checkpoint `3310cd165055974fafbced26cb4a314d37033c46`.
+Each remote command ran via `bash D:/sys_lock.sh remote w5090 parallel-run`
+with `--sync` inside the slot and the source checkout frozen. Full output was
+read before recording results. Commands below run from `agents-plugin-tool/`
+with the configured Node/Go PATH and `WS_MCP_NAMESPACE` cleared for Go/CI.
+
+`exec_single-synopsis-viselike` built the frontend (12 bundles) and generated
+package assets, then ran:
+
+```bash
+env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout=10m ./internal/wsholdergo ./internal/holderhub ./internal/wsholder ./internal/execjob ./cmd/ws-mcp
+env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout=5m -run "Test(FullStop|OrdinaryShutdownLeavesTheHolders|HolderStop|HoldersRoute|HolderMetricsRoute|HolderListing|DaemonRestartReattachesToARunningHolder)" ./internal/wsdashboard
+env -u WS_MCP_NAMESPACE go test -tags timing -count=1 -timeout=5m -v -run TestTimingProductionHolderConsumers ./cmd/ws-mcp
+env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
+python3 -m unittest discover -s internal/wsholder/tests
+```
+
+Results: Core 59.874s, Hub 3.849s, legacy 23.833s, execjob 57.350s,
+cmd/ws-mcp 313.646s, targeted dashboard 7.871s: all race passes. Timing
+passed in 20.280s; Windows cross-vet passed; Python passed 73 tests with
+2 skipped in 21.607s. The combined job exited 126 only when invoking the
+non-executable synced smoke shell script directly. No Go/test failure
+occurred. Invoking the script through Bash resolved this host file-mode issue.
+
+`exec_garter-lego-blip` then passed (exit 0):
+
+```bash
+env -u WS_MCP_NAMESPACE bash scripts/smoke-ws-mcp.sh ..
+env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE bash scripts/ci-test-shard.sh lite all
+git diff --check
+```
+
+Smoke reported runtime `0.54.3-dev`. CI inventory verified full and lite
+partitions of 62 packages (60 default plus 2 long), zero gaps/duplicates.
+All default lite packages passed, including dashboard 54.911s, wsagent
+173.190s and MCP 148.192s. The earlier unchanged wsagent full race pass
+(362.605s) is retained. The lead approved excluding the unrelated pre-existing
+full dashboard race failures; holder/full-stop race coverage ran above.
+
+Production performance evidence (Linux w5090, final checkpoint):
+
+The opt-in timing fixture compares identical 64-child synchronous Hosted
+bursts through the legacy manager before and production Hub after, then
+measures lead/worker actions and restart separately. A stdlib Python ctypes
+helper observes Linux `IN_ALL_EVENTS` recursively in `holders/`,
+`holders-go/` and `exec-exits/`. No strace was available; no packages were
+installed. The lead approved this supporting method at 05:27:20 UTC.
+
+| 64-child burst metric | Legacy before | Production Hub after |
+|---|---:|---:|
+| Holder processes spawned | 64 | 1 Core |
+| Wall-clock total (ms) | 17563.203 | 225.594 |
+| Mean per child (ms) | 274.425 | 3.525 |
+| Per-child p95 (ms) | 311.258 | 2.928 |
+| Observed peak dirs / files | 3 / 4 | 1 / 3 |
+| Observed final dirs / files | 2 / 0 | 1 / 3 |
+| IN_CREATE | 321 | 4 |
+| IN_OPEN | 895 | 9 |
+| IN_MODIFY | 447 | 1 |
+| IN_CLOSE_WRITE | 447 | 3 |
+| IN_CLOSE_NOWRITE | 448 | 5 |
+| IN_MOVED_FROM | 191 | 1 |
+| IN_MOVED_TO | 191 | 1 |
+| IN_DELETE | 320 | 0 |
+| Total observed VFS events | 3774 | 37 |
+
+Per-action observed VFS classes (both lead and worker share each row):
+
+| Source / action | Create | Open | Modify | Close write | Close no-write | Move from | Move to | Delete | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy spawn | 3 | 5 | 3 | 3 | 2 | 1 | 1 | 0 | 20 |
+| Legacy output | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Legacy exit + ack | 1 | 8 | 3 | 3 | 5 | 1 | 1 | 4 | 32 |
+| Legacy restart | 0 | 7 | 0 | 0 | 7 | 0 | 0 | 0 | 28 |
+| Warm Core spawn / output / exit + ack | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Core restart | 0 | 3 | 0 | 0 | 3 | 0 | 0 | 0 | 11 |
+
+Total includes additional IN_ALL_EVENTS classes, including access and
+attribute events, so it need not equal the sum of the eight named columns.
+
+| Action latency (ms) | Legacy before | Production Hub after |
+|---|---:|---:|
+| Lead spawn | 64.350 | 12.766 |
+| Lead output | 10.652 | 10.411 |
+| Lead exit + ack | 204.684 | 0.915 |
+| Worker spawn | 113.655 | 14.476 |
+| Worker output | 10.529 | 10.459 |
+| Worker exit + ack | 204.632 | 0.821 |
+| Daemon restart | 20.193 | 20.810 |
+
+Cold Core launcher observation: directory restriction 1, lock/watch-ready 2,
+service start 1, canonicalize 1, mkdir 1, open-lock 2, read-dir 2 and
+read-record 2. Warm lead/worker launcher operations were an empty map;
+corresponding kernel-observed state-tree events were zero. Restart discovers
+retained state and is measured separately from warm child operations.
+
+Scope: these are observed kernel events, not syscall counts. Inotify does
+not observe stat or negative-ENOENT lookups, SQLite, executable loading or
+application files outside the scoped trees. Events can coalesce and new
+subdirectory watches have an installation race; peak/final footprint is the
+observed event model. The output timing includes the fixture's synchronization
+cost. These Linux results support the process/state-touch reduction and do
+not establish a native Windows or heavy-AV speedup.
+
+
+Unresolved: native Windows tests of touched consumers, the Job that denies
+breakaway and heavy-AV measurements require a Windows host. No Windows
+readiness or AV speedup is claimed. Minor full-quit sequencing limitations
+are recorded in Phase 1. Independent lite review and all five Important
+fixes are also recorded there; no unresolved Important/Critical review finding.
+
+Integration check: `git merge-tree --write-tree develop HEAD` against
+`develop` at `6e7110d6d` found one content conflict in
+`cmd/ws-mcp/dashboard_runner.go`; the other touched integration paths
+auto-merged. No merge was performed; integration belongs to the lead.
+
+omitted: native Windows/AV execution; unrelated full dashboard race rerun
+(lead-approved scope); review re-run (lite allocation). The temporary raw
+failure dump and formatting scratch directories were removed.
 
 ## Verification
 
@@ -586,3 +820,29 @@ daemon restart. Compare Python-per-child (before) with Core (after), and
 label each source separately. Use a Windows host with heavy AV for the
 primary claim; if that host is unavailable, record the gap and make no AV
 speedup claim.
+
+## Verification history (2026-12-02)
+
+The initial broad remote acceptance stopped at checkpoint `6b4f7de8`.
+The lead diagnosed and authorized a resumed run at 05:04:18 UTC. The
+corrections in `6c84270c` preserve final-fence parity, update the tiny-ring
+fixture for line splitting, use a real Core image in dashboard fixtures,
+bound unpublished bootstrap failure, and isolate the native descendant
+fixture from the remote supervisor's Linux subreaper. Production process-group
+cleanup semantics remain unchanged.
+
+The earlier full dashboard failures were confirmed by the lead to predate
+this change; final acceptance uses holder/full-stop dashboard tests and
+retains the prior unchanged wsagent race pass. The temporary raw failed-run
+dump was removed after diagnosis. Exact final commands and results are recorded in the phase Results above.
+Both phases completed with the explicit Windows gaps and minor limitations
+recorded there.
+
+Native Windows tests, the Job-denies-breakaway scenario, and heavy-AV
+performance measurements remain unexecuted. No Windows readiness or AV
+speedup is claimed.
+
+
+## Resolution (2026-12-02)
+
+Both phases completed and independently reviewed with lite allocation. All five Important findings fixed once and verified on w5090; final scoped race, CI lite/inventory, cross-Windows vet, Python holder tests, smoke and production performance checks passed. Native Windows/Job-denies-breakaway/heavy-AV evidence remains explicitly unexecuted, with no Windows/AV readiness claim. Retain impl/develop/utter-hasty-roman for lead integration; merge-tree reports one dashboard_runner.go conflict.

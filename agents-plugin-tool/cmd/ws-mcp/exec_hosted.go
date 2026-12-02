@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -42,7 +43,13 @@ func (l *hostedExecLink) onExit(next func(wsholder.Descriptor, wsholder.Exit) er
 	return func(desc wsholder.Descriptor, exit wsholder.Exit) error {
 		if _, ok := execjob.ExecHolderID(desc.Session); ok {
 			if h := l.hosted.Load(); h != nil {
+				if holderhub.IsCoreID(desc.ID) {
+					return h.HolderGoneDurable(desc, exit)
+				}
 				h.HolderGone(desc, exit)
+			}
+			if holderhub.IsCoreID(desc.ID) {
+				return fmt.Errorf("hosted exec store is not ready")
 			}
 			return nil
 		}
@@ -56,13 +63,17 @@ func (l *hostedExecLink) onExit(next func(wsholder.Descriptor, wsholder.Exit) er
 // runner has started. A failure is logged and leaves the daemon on the
 // legacy exec path, where the hosted exec tools refuse.
 func openHostedExec(dir string, holders *wsholder.Manager, runner *wsagent.Runner, link *hostedExecLink, logw io.Writer, onRunning func()) *execjob.Hosted {
+	return openHostedExecWithHolders(dir, execjob.HolderManager{Manager: holders}, runner, link, logw, onRunning)
+}
+
+func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner *wsagent.Runner, link *hostedExecLink, logw io.Writer, onRunning func()) *execjob.Hosted {
 	store, err := execjob.OpenHostedStore(filepath.Join(dir, hostedExecStoreName))
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
 	}
 	hosted, err := execjob.NewHosted(execjob.HostedOptions{
-		Holders:   execjob.HolderManager{Manager: holders},
+		Holders:   holders,
 		Store:     store,
 		Sessions:  execSessions{r: runner},
 		ExitDir:   filepath.Join(dir, hostedExecExitsName),

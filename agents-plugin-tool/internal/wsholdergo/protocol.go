@@ -10,13 +10,16 @@ import (
 )
 
 type hello struct {
-	Hello           string `json:"hello"`
-	ProtocolVersion int    `json:"protocol_version"`
-	Kind            string `json:"kind"`
-	ID              string `json:"id"`
-	BinaryHash      string `json:"binary_hash"`
+	Features        []string `json:"features,omitempty"`
+	Hello           string   `json:"hello"`
+	ProtocolVersion int      `json:"protocol_version"`
+	Kind            string   `json:"kind"`
+	ID              string   `json:"id"`
+	BinaryHash      string   `json:"binary_hash"`
 }
 type request struct {
+	RequestOnly     bool       `json:"request_only,omitempty"`
+	Text            string     `json:"text,omitempty"`
 	Op              string     `json:"op"`
 	RequestID       uint64     `json:"request_id"`
 	Authorization   string     `json:"authorization,omitempty"`
