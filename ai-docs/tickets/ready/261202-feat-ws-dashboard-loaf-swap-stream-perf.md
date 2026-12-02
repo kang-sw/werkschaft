@@ -414,6 +414,101 @@ Retry context:
   Node checks hung while direct `node.exe` execution worked. The lead was
   notified for disposition; no unrelated tooling fix was included.
 
+### Checkpoint (be1757c1c) - 2026-12-02
+
+The higher-tier Phase 1 retry remains incomplete. No Phase 1 Result is
+recorded. Phase 2 is still deferred by owner decision (2014)=a; this retry
+did not change `freeOnCardResize`, card resize callbacks, the browser budget,
+the trace interval, or its document filter. The remaining layouts have not
+been established as structurally unavoidable.
+
+Landed checkpoints:
+
+- `ce0d56ddc`: added `prepareSwap` to the **executable** source assembly in
+  `TestBoardHistoryHooksSurroundSSESwap`; its ordering, focus and scroll
+  assertions are unchanged. The separate static extraction already had it.
+- `be1757c1c`: initializes capsule contents before mounting/hiding their
+  backing field, skips disconnected markdown editors' scheduled work,
+  captures initial whiteboard owner scroll positions before publishing owner
+  styles, and skips unchanged numeric session scroll assignments using the
+  shared read snapshot. Added four regression tests in
+  `frontend-loaf-phase1.test.js` and `testdata/composer-md-render.test.cjs`.
+  The public layout phase/reset contract and server/payload surfaces are
+  unchanged (T0).
+
+Verification, all on w5090 with sync inside `parallel-run`:
+
+- Initial diagnostic `exec_wrench-outrage-matted`: asset generation succeeded;
+  history fixture PASS; browser FAIL, **7/7/7** against `MAX_FORCED = 5`.
+- Correction `exec_sighing-savor-equivocal`: asset generation succeeded;
+  focused Node **19 tests, 19 pass, 0 fail, 0 skipped**; history fixture PASS
+  (0.05 s); browser FAIL (8.79 s), **7/7/7** against the same limit of 5.
+  The leaf read its full 9,835-byte command output. No further correction or
+  browser retry followed the repeated budget failure.
+- Comparison: the previous checkpoint measured current 7/6/6 and base
+  JavaScript 7/8/7. This retry's immediate before/after is **7/7/7 -> 7/7/7**;
+  individual attachment/unchanged-scroll stacks disappeared, but the total
+  did not improve. The historical base numbers were not rerun here.
+- Correction command, from the worktree root:
+
+  ```bash
+  bash D:/sys_lock.sh remote w5090 parallel-run loaf-phase1-retry 15 --sync 'D:/Workspace/Repos/.ws-worktrees/devenv/atlantic-refurbish-envoy' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && python3 scripts/generate-package-assets.py && node --test internal/wsdashboard/frontend-loaf-phase1.test.js internal/wsdashboard/testdata/composer-md-render.test.cjs && WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=/home/sw.kang-libhbs/.cache/ms-playwright go test ./internal/wsdashboard -run "^(TestSwapForcedLayoutsBrowser|TestBoardHistoryHooksSurroundSSESwap)$" -count=1 -v'
+  ```
+
+Exact correction trace stacks below use `W` for
+`dashboard-9d7b9fbef28781e5f036c282.js` and `M` for
+`dashboard-e7e362427b2e525a4dd052d4.js`; line numbers are Chromium's emitted
+bundle coordinates. Each row is one counted layout, not a deduplicated cause.
+
+| ID | Exact stack (bundle aliases above) |
+|---|---|
+| A | `isEditorFocused@W:19218 < reconcile@W:19515 < (anon)@W:19549` |
+| B | `readSelectionOffsets@W:19224 < captureSnapshot@W:19272 < attach@W:19658 < attachMarkdown@W:20051` |
+| C | `(anon)@W:30018 < step@M:1165 < lpRun@M:1126 < wsLayoutFlush@M:1140` |
+| D | `post@M:53307 < phasePost@M:53333 < lpRun@M:1126 < wsLayoutFlush@M:1140` |
+| E | `hostMention@M:17035 < syncHostMention@M:17199` |
+| F | `freeOnCardResize@M:8203` |
+| G | `size@about:srcdoc:2326 < (anon)@about:srcdoc:2546 < (anon)@about:srcdoc:2733` |
+| H | `set@M:7282 < writeBatch@M:7052 < syncGeometry@M:7103 < freeOnCardResize@M:8290` |
+
+The first swap to livepeer counted **A/B/C/D/F/G/H**; the swap back to
+livesession and the next swap to livepeer each counted **B/C/D/E/F/G/H**.
+
+Source diagnosis (paths below are under `agents-plugin-tool/internal/`):
+
+- `wsdashboard/assets/md-editor.js:232,239,288,676`: disconnected guards
+  cannot eliminate the initial mounted editor's undo snapshot, which still
+  reads selection through `captureSnapshot` -> `readSelectionOffsets`.
+  `WsInput.attachMarkdown` runs after capsule mounting. The first focus
+  reconciliation remains; its connected-editor cause is not fully proven.
+- `wswhiteboard/assets/stream-view.js:79-95`: watcher exposure and initial
+  scroll reads now precede owner style publication. Its first dirty read
+  after boot remains expected; which other callbacks dirty layout before
+  shell posting is not fully attributed by these four-frame stacks.
+- `wsdashboard/assets/dashboard-shell-bridge.js:373,423,539` and
+  `dashboard-session-swap.js:132,183`: shell resync queues fresh header
+  geometry after the synchronous boot flush. This remains a separate
+  measurement pass; it was investigated but not changed in this checkpoint.
+- `wsdashboard/assets/dashboard-composer-selections.js:92,315`: selection
+  reconciliation still uses an independent frame and probes editability and
+  selection. The exact native trigger for E needs further attribution.
+- `wswhiteboard/assets/doc-frame.js:66,251,287`: child startup `size` reads
+  its body rectangle; explicit requests can mutate maximization then read.
+  The harness filters by **layout document frame ID**, so an `about:srcdoc`
+  stack can pull a counted parent layout; this is not grounds to exclude G.
+- F/H are the explicitly deferred resize/geometry path. No claim is made
+  that the Phase 1 causes B/C/D/E/G require Phase 2 changes.
+
+Stop reason: the first correction repeated this run's forced-layout budget
+failure, triggering the worker non-convergence rule (`blocked`, `next: retry`).
+The branch retains both checkpoints. There were no local Go tests/builds,
+merges, pushes, or release actions. Full Node/TypeScript suites, whiteboard
+Go, Windows vet, Jank, WarmSwitchReads, SessionSwapBrowser, new-test failures
+on base, fresh review of this retry delta, and deferred-region LOOK were not
+rerun after the stop. Earlier checkpoint evidence remains historical; it is
+not fresh integrated acceptance for the changed inputs. No approved visual
+reference is linked.
+
 ### Phase 2: topic history and resize cascades (P2 + P3)
 
 Priority 1 first:
