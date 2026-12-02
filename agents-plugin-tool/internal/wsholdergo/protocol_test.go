@@ -160,7 +160,8 @@ func TestReplayGapExitOnlyAndAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := fakeSpec(t, id)
-	spec.RingBytes = 1
+	// Preserve whole-line framing; the aggregate one-byte cap still evicts output.
+	spec.RingBytes = 64
 	if _, err = a.Spawn(ctx, spec); err != nil {
 		t.Fatal(err)
 	}

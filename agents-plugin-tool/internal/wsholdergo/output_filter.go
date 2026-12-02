@@ -97,7 +97,7 @@ func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 			appendPieces(splitter.flush())
 			if stream == "stdout" && c.skip != nil {
 				s.mu.Lock()
-				s.auditFenceLocked(c, 0, c.anchor, true)
+				s.auditFenceLocked(c, 0, 0, true)
 				s.mu.Unlock()
 			}
 			return

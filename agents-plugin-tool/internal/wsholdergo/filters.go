@@ -147,6 +147,9 @@ func (s *Service) auditLineLocked(c *child, data []byte, at int64) {
 	}
 }
 func (s *Service) auditFenceLocked(c *child, next, through uint64, final bool) {
+	if final {
+		next, through = 0, 0
+	}
 	event := Event{Op: "audit_fence", Anchor: c.anchor, Next: next, Through: through, Sent: c.sent, Dropped: c.dropped, Final: final, LostBefore: c.carry}
 	if s.queueAuditLocked(c, event) {
 		c.carry = 0
