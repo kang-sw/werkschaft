@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"sync"
@@ -20,11 +19,11 @@ import (
 )
 
 type holderVFSReport struct {
-	Label                        string
-	Events                       map[string]int
-	Initial map[string]int
- Peak map[string]int
- FinalObserved map[string]int `json:"final_observed"`
+	Label         string
+	Events        map[string]int
+	Initial       map[string]int
+	Peak          map[string]int
+	FinalObserved map[string]int `json:"final_observed"`
 }
 type holderVFSTrace struct {
 	t        *testing.T
