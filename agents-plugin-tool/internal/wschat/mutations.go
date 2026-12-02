@@ -93,7 +93,8 @@ func (s *Service) React(ctx context.Context, plugin string, p ReactParams) (Reac
 }
 
 // MarkRead advances local state even when the adapter is offline or implements
-// no remote method. Equal timestamps retain the existing cursor deterministically.
+// no remote method. Missing timestamps are resolved from committed cached messages.
+// Equal timestamps retain the existing cursor deterministically.
 func (s *Service) MarkRead(ctx context.Context, plugin string, p MarkReadParams) (MarkReadResult, error) {
 	if err := wsext.ValidatePluginID(plugin); err != nil {
 		return MarkReadResult{}, err
@@ -106,7 +107,17 @@ func (s *Service) MarkRead(ctx context.Context, plugin string, p MarkReadParams)
 	}
 	var local MarkReadResult
 	err := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO chat_conversation_host_prefs(plugin_id,workspace_ext_id,conversation_ext_id,local_last_read_ext_msg_id,local_last_read_ts_ms,updated_at_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(plugin_id,workspace_ext_id,conversation_ext_id) DO UPDATE SET local_last_read_ext_msg_id=excluded.local_last_read_ext_msg_id,local_last_read_ts_ms=excluded.local_last_read_ts_ms,updated_at_ms=excluded.updated_at_ms WHERE excluded.local_last_read_ts_ms>chat_conversation_host_prefs.local_last_read_ts_ms`, plugin, p.WorkspaceID, p.ConversationExtID, p.UpToExtMsgID, p.UpToTsMs, s.opts.Now().UnixMilli())
+		cursorTS := p.UpToTsMs
+		if cursorTS == 0 {
+			err := tx.QueryRowContext(ctx, `SELECT ts_ms FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND ext_msg_id=? AND tombstone=0 AND delivery_state='committed'`, plugin, p.WorkspaceID, p.ConversationExtID, p.UpToExtMsgID).Scan(&cursorTS)
+			if errors.Is(err, sql.ErrNoRows) {
+				return invalid("up_to_ts_ms required when the message is not cached")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO chat_conversation_host_prefs(plugin_id,workspace_ext_id,conversation_ext_id,local_last_read_ext_msg_id,local_last_read_ts_ms,updated_at_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(plugin_id,workspace_ext_id,conversation_ext_id) DO UPDATE SET local_last_read_ext_msg_id=excluded.local_last_read_ext_msg_id,local_last_read_ts_ms=excluded.local_last_read_ts_ms,updated_at_ms=excluded.updated_at_ms WHERE excluded.local_last_read_ts_ms>chat_conversation_host_prefs.local_last_read_ts_ms`, plugin, p.WorkspaceID, p.ConversationExtID, p.UpToExtMsgID, cursorTS, s.opts.Now().UnixMilli())
 		if err != nil {
 			return err
 		}

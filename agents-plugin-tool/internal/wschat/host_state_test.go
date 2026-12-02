@@ -155,3 +155,43 @@ func TestDrawersAndRemoteReadPersistence(t *testing.T) {
 		t.Fatal("unsupported drawer accepted")
 	}
 }
+
+func TestMarkReadResolvesMissingTimestampBeforeRemoteCall(t *testing.T) {
+	s, r := serviceFixture(t)
+	ctx := context.Background()
+	target := ConversationTarget{"w", "c"}
+	chatUpsert(t, s.cache, "test-chat",
+		chatRecord("chat.message", "m1", map[string]any{"ts_ms": 10}),
+		chatRecord("chat.message", "m2", map[string]any{"ts_ms": 20}))
+	wantID, wantTS := "m1", int64(10)
+	r.handle = func(method string, in, out any) error {
+		request := in.(MarkReadParams)
+		if method != MethodMsgMarkRead || request.UpToExtMsgID != wantID || request.UpToTsMs != wantTS {
+			t.Fatalf("remote cursor=%s %+v; want %s/%d", method, request, wantID, wantTS)
+		}
+		return &wsext.RPCError{Code: wsext.JSONRPCMethodNotFound, Message: "local only"}
+	}
+	for _, id := range []string{"m1", "m2", "m1"} {
+		if id == "m2" {
+			wantID, wantTS = "m2", 20
+		}
+		got, err := s.MarkRead(ctx, "test-chat", MarkReadParams{ConversationTarget: target, UpToExtMsgID: id})
+		if err != nil || got.LastReadExtMsgID != wantID || got.LastReadTsMs != wantTS {
+			t.Fatalf("resolved cursor=%+v %v; want %s/%d", got, err, wantID, wantTS)
+		}
+	}
+	before := len(r.calls)
+	if _, err := s.MarkRead(ctx, "test-chat", MarkReadParams{ConversationTarget: target, UpToExtMsgID: "uncached"}); err == nil {
+		t.Fatal("unresolvable cursor accepted")
+	}
+	if len(r.calls) != before {
+		t.Fatal("unresolvable cursor sent RPC")
+	}
+	prefs, err := s.Prefs(ctx, "test-chat", target)
+	if err != nil || prefs.LocalLastReadExtMsgID != "m2" || prefs.LocalLastReadTSMS != 20 {
+		t.Fatalf("failed resolution changed cursor: %+v %v", prefs, err)
+	}
+	if testCount(t, s.cache, "chat_conversations", "test-chat") != 0 {
+		t.Fatal("read fabricated a conversation")
+	}
+}
