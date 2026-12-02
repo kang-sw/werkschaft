@@ -207,6 +207,7 @@ function createExitController({
       else window.setTitle(text);
     } catch {}
   };
+  // getMainWindow supplies a native BrowserWindow for Electron's dialog overload.
   // A dialog needs a visible parent: the hidden main window is shown first.
   const reveal = () => {
     const window = main();

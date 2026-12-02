@@ -45,7 +45,7 @@ const css = fs.readFileSync(path.join(assets, 'dashboard-ide-shell.css'), 'utf8'
 const shellCSS = fs.readFileSync(path.join(assets, 'dashboard-shell.css'), 'utf8');
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
 function rule(selector) {
-  const found = rules.find(r => r[1].trim() === selector);
+  const found = rules.find(r => r[1].trim() === selector || r[1].trim().split(/,\s*(?=:root)/).includes(selector));
   assert.ok(found, selector);
   return found[2];
 }
@@ -66,6 +66,12 @@ test('left client island is bounded by content and accepts input without ancesto
 });
 test('empty titlebar space drags while search and iframe handles retain client hit targets', () => {
   assert.match(rule(desktop + ' .dwrap > .top'), /-webkit-app-region: drag/);
+  for (const selector of [' .dwrap > .top', ' .dwrap > .top > .top-center']) {
+    assert.match(rule(desktop + selector), /pointer-events: auto/);
+    assert.match(rule(desktop + '[data-fdim]' + selector), /pointer-events: none/);
+  }
+  const template = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
+  assert.match(template, /<button[^>]+id="tkqs"/);
   assert.match(css, /\.top :is\(button, a, input, select, textarea, \[role="button"\], \[contenteditable\]\) \{ -webkit-app-region: no-drag/);
   assert.match(rule(':root[data-shell] .dwrap > .top > .top-right'), /pointer-events: none/);
   const handles = rule(desktop + ' .top-right::after');
@@ -91,4 +97,14 @@ test('mirrored header keeps delegated copy and rename behavior after replacement
   assert.deepEqual(calls[1], ['rename', sn]);
   assert.ok(actions.includes('if (h && h.contains(e.target)) labelClick(e.target);'));
   assert.ok(source.includes('swap("head", "f" + shSeq, html);'));
+});
+
+
+test('frame popovers keep their stacking and disable native drag hit testing', () => {
+  for (const state of ['data-fpopover', 'data-fdim']) {
+    assert.ok(shellCSS.includes(':root[data-shell][' + state + '] .frames { z-index: var(--z-'));
+  }
+  const inactive = rule(`${desktop}:is([data-fpopover], [data-fdim]) .top,
+${desktop}:is([data-fpopover], [data-fdim]) .top *`);
+  assert.match(inactive, /-webkit-app-region: no-drag/);
 });
