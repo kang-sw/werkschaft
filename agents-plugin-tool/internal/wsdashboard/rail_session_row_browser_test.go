@@ -19,6 +19,13 @@ import (
 // Only the agent-host boundary is synthetic: creation registers an idle
 // session without starting a harness or provider. The browser uses the real
 // spawn popover, label/layout routes, shell, and streamed rail renders.
+type sessionRowWorktrees []RepoWorktree
+
+func (w sessionRowWorktrees) ReadWorktrees(Registration) (WorktreePool, error) { return WorktreePool{}, nil }
+func (w sessionRowWorktrees) ReadRepoWorktrees(string, []Registration) (RepoWorktrees, error) {
+	return RepoWorktrees{Worktrees: w}, nil
+}
+
 type sessionRowAgents struct {
 	mu     sync.Mutex
 	create func() (string, error)
@@ -124,7 +131,7 @@ func TestRailSessionRowBrowser(t *testing.T) {
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.Agents = agents
-		o.Worktrees = guideWorktrees{{Path: project, Branch: "develop"}}
+		o.Worktrees = sessionRowWorktrees{{Path: project, Branch: "develop"}}
 		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"harnesses":[{"harness":"pi","lead":true,"available":true,"models":[],"efforts":["off"]}]}`))

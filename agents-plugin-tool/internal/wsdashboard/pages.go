@@ -150,10 +150,10 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-onboarding-tiers.js",
 	"dashboard-onboarding-harness.js",
 	"dashboard-onboarding-vrm.js",
 	"dashboard-onboarding-tour.js",
-	"dashboard-onboarding-guide.js",
 	"dashboard-onboarding.js",
 }
 
@@ -987,7 +987,6 @@ func assetID(data pageAssetsData, source string) string {
 	raw, _ := json.Marshal(data)
 	h.Write(raw)
 	h.Write([]byte(source))
-	h.Write([]byte(guideAssets().id))
 	for _, l := range wsi18n.Languages() {
 		h.Write([]byte(wsi18n.Script(l.Code)))
 	}

@@ -72,7 +72,8 @@
     var t = ctx.t, el = ctx.el, button = ctx.button;
     var st = {
       disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null,
-      raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: ""
+      raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: "",
+      tierOpen: null, tierHarness: "", tierDrafts: {}
     };
     if (st.raw) st.data = aggregate(st.raw.choices, st.raw.status);
     var root = el("div", "wob-step wob-harness");
@@ -91,6 +92,36 @@
       ctx.state.harnessAt = Date.now();
       st.data = ctx.state.harness = aggregate(raw.choices, raw.status);
       if (typeof ctx.changed === "function") ctx.changed();
+    }
+    function initTierSelection() {
+      if (st.tierOpen !== null || !st.data) return;
+      var ready = null, hs = st.data.harnesses || [];
+      for (var i = 0; i < hs.length; i++) if (hs[i].state === "ready") { ready = hs[i]; break; }
+      st.tierHarness = (ready && ready.id) || (hs[0] && hs[0].id) || "claude";
+      st.tierOpen = !!ready;
+    }
+    function syncTierCards() {
+      if (st.disposed || !root) return;
+      var T = NS.tiers;
+      var hs = st.data ? st.data.harnesses : [];
+      hs.forEach(function (h) {
+        var c = root.querySelector(".wob-card[data-harness=\"" + h.id + "\"]");
+        if (!c) return;
+        var active = !!(st.tierOpen && st.tierHarness === h.id);
+        if (active) c.setAttribute("data-tier-open", "true");
+        else c.removeAttribute("data-tier-open");
+        var tb = c.querySelector("[data-onboarding-tier-toggle]");
+        if (tb) {
+          tb.textContent = t(active ? "js.onboarding.tiers.toggle_hide" : "js.onboarding.tiers.toggle_show");
+          tb.setAttribute("aria-expanded", active ? "true" : "false");
+        }
+        var dg = c.querySelector(".wob-card-digest");
+        if (T && dg) {
+          var sum = T.summarize(h.id, ctx.state.snapshot);
+          dg.textContent = sum.text || t("js.onboarding.tiers.all_default");
+          dg.hidden = !sum.text;
+        }
+      });
     }
     function harnessOf(id) {
       var hs = st.data ? st.data.harnesses : [];
@@ -225,9 +256,12 @@
       return box;
     }
     function card(h) {
+      var T = NS.tiers;
+      var activeTier = !!(T && st.tierOpen && st.tierHarness === h.id);
       var c = el("article", "wob-card");
       c.setAttribute("data-harness", h.id);
       c.setAttribute("data-state", h.state);
+      if (activeTier) c.setAttribute("data-tier-open", "true");
       var head = el("div", "wob-card-head");
       var g = el("span", "wob-glyph", h.glyph);
       g.setAttribute("aria-hidden", "true");
@@ -238,6 +272,12 @@
       var note = h.state === "missing" ? t("js.onboarding.harness.missing_hint")
         : h.state === "signin" ? t(h.canSignIn ? "js.onboarding.harness.signin_here" : "js.onboarding.harness.signin_hint") : "";
       if (note) c.appendChild(el("p", "wob-card-note", note));
+      if (T) {
+        var sum = T.summarize(h.id, ctx.state.snapshot);
+        var dg = el("p", "wob-card-digest", sum.text || "");
+        dg.hidden = !sum.text;
+        c.appendChild(dg);
+      }
       var msg = st.msg && st.msg.id === h.id ? st.msg : null;
       if (msg) {
         var m = el("p", "wob-feedback", msg.text);
@@ -248,7 +288,6 @@
         c.appendChild(attemptPanel(h));
         return c;
       }
-      if (h.state === "ready") return c;
       var acts = el("div", "wob-card-acts");
       if (h.state === "signin" && h.canSignIn) {
         var s = button("wob-btn wob-primary", t("js.onboarding.harness.sign_in"), function () { startSignIn(h); });
@@ -257,10 +296,22 @@
       } else if (h.state === "signin") {
         acts.appendChild(button("wob-btn wob-ghost", t("js.onboarding.harness.open_account"), function () { ctx.openSettings("/settings?section=account"); }));
       }
-      var re = button("wob-btn wob-ghost wob-recheck", t("js.onboarding.harness.recheck"), refresh);
-      re.disabled = st.busy === "recheck";
-      acts.appendChild(re);
-      c.appendChild(acts);
+      if (h.state !== "ready") {
+        var re = button("wob-btn wob-ghost wob-recheck", t("js.onboarding.harness.recheck"), refresh);
+        re.disabled = st.busy === "recheck";
+        acts.appendChild(re);
+      }
+      if (T) {
+        var tb = button("wob-btn wob-ghost wob-card-tier-btn", t(activeTier ? "js.onboarding.tiers.toggle_hide" : "js.onboarding.tiers.toggle_show"), function () {
+          if (st.tierOpen && st.tierHarness === h.id) st.tierOpen = false;
+          else { st.tierHarness = h.id; st.tierOpen = true; }
+          render();
+        });
+        tb.setAttribute("data-onboarding-tier-toggle", h.id);
+        tb.setAttribute("aria-expanded", activeTier ? "true" : "false");
+        acts.appendChild(tb);
+      }
+      if (acts.children.length) c.appendChild(acts);
       return c;
     }
     function piRow(pi) {
@@ -287,9 +338,23 @@
         return;
       }
       if (!st.data.choicesOk) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.unavailable")));
+      initTierSelection();
       var cards = el("div", "wob-cards");
       st.data.harnesses.forEach(function (h) { cards.appendChild(card(h)); });
       root.appendChild(cards);
+      if (NS.tiers && st.tierOpen) {
+        var tierSlot = el("div", "wob-tiers-slot");
+        root.appendChild(tierSlot);
+        NS.tiers.mount(ctx, tierSlot, {
+          harness: st.tierHarness,
+          harnesses: st.data.harnesses,
+          choices: st.raw && st.raw.choices,
+          drafts: st.tierDrafts,
+          onSelect: function (id) { st.tierHarness = id; syncTierCards(); },
+          onClose: function () { st.tierOpen = false; render(); },
+          onMutated: function () { syncTierCards(); }
+        });
+      }
       root.appendChild(piRow(st.data.pi));
       if (st.data.readyCount === 0) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.none_ready")));
     }
@@ -315,6 +380,14 @@
         root.remove();
       },
       refresh: refresh,
+      sync: function () {
+        if (st.disposed) return;
+        if (ctx.state.harnessRaw && ctx.state.harnessRaw !== st.raw) {
+          st.raw = ctx.state.harnessRaw;
+          st.data = aggregate(st.raw.choices, st.raw.status);
+        }
+        render();
+      },
       seen: onSeen,
       polling: function () { return !!st.poll; },
       attempt: function () { return st.attempt; }

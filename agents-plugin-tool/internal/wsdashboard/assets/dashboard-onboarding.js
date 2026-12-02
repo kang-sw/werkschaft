@@ -213,6 +213,7 @@
       self.state.harnessAt = Date.now();
       self.state.harness = H && H.aggregate ? H.aggregate(r[1].choices, r[1].status) : { readyCount: 0 };
       self.apply(r[0]);
+      if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
       var want = initialChapter(self.facts);
       if (!self.userMoved && want !== self.index) self.go(want, false);
     });
@@ -514,7 +515,6 @@
       openSettings: openSettings,
       next: function () { self.go(self.index + 1, true); },
       back: function () { self.go(self.index - 1, true); },
-      guideSource: function () { return self.landing ? self.landing.querySelector(".dguide") : null; },
       complete: function () { return self.persist(); },
       completed: function (ok) { self.completed(ok); },
       newSession: function () { self.newSession(); },
