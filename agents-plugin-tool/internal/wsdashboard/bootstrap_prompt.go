@@ -2,20 +2,23 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsbootstrap"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -54,29 +57,34 @@ const (
 	bootstrapDismissLimit = 1 << 10
 )
 
-// bootstrapMarker mirrors internal/mcp/bootstrap_alarm.go's
-// templateVersionMarker (that package cannot be imported here);
-// TestBootstrapMarkerMatchesMCP pins the two literals together.
-var bootstrapMarker = regexp.MustCompile(`<!--\s*Template Version:`)
+const (
+	bootstrapKindMissing = "missing"
+	bootstrapKindStale   = "stale"
+)
 
 // bootstrapPrompt is the daemon's prompt state; its zero value works.
 type bootstrapPrompt struct {
-	mu        sync.Mutex
-	dismissed map[string]int64          // canonical repo key, or "plain:"+project key -> dismissed at (ms)
-	checked   map[string]bootstrapCheck // gitKey(session root) -> last disk check
-	gen       map[string]uint64         // gitKey(session root) -> invalidations so far
-	// exists, readHead, and now are test seams (nil in production).
-	exists   func(path string) bool
-	readHead func(path string) ([]byte, error)
-	now      func() time.Time
+	mu             sync.Mutex
+	dismissed      map[string]int64          // canonical repo key, or "plain:"+project key -> dismissed at (ms)
+	staleDismissed map[string]map[int]int64  // repo key -> shippedVersion -> dismissed at (ms)
+	checked        map[string]bootstrapCheck // gitKey(session root) -> last disk check
+	gen            map[string]uint64         // gitKey(session root) -> invalidations so far
+	alarmOff       atomic.Bool
+	// exists, readHead, shippedVersion, and now are test seams (nil in production).
+	exists         func(path string) bool
+	readHead       func(path string) ([]byte, error)
+	shippedVersion func() (int, bool)
+	now            func() time.Time
 }
 
 // bootstrapCheck is one cached disk check.
 type bootstrapCheck struct {
-	top            string
-	unbootstrapped bool
-	at             time.Time
-	badgeAt        int64 // the git badge's At when the check ran
+	top              string
+	unbootstrapped   bool
+	installedVersion int
+	parsedVersion    bool
+	at               time.Time
+	badgeAt          int64 // the git badge's At when the check ran
 }
 
 // bootstrapAnswer is the GET route's JSON.
@@ -87,6 +95,27 @@ type bootstrapAnswer struct {
 	Mode    string `json:"mode,omitempty"`
 	Command string `json:"command,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Kind is "missing" or "stale" when Show is true (T0 optional field).
+	Kind string `json:"kind,omitempty"`
+	// InstalledVersion and ShippedVersion carry numeric template versions when
+	// Kind is "stale" (T0 optional fields).
+	InstalledVersion int `json:"installed_version,omitempty"`
+	ShippedVersion   int `json:"shipped_version,omitempty"`
+}
+
+func (b *bootstrapPrompt) setAlarmOff(off bool) {
+	b.alarmOff.Store(off)
+}
+
+func (b *bootstrapPrompt) isAlarmOff() bool {
+	return b.alarmOff.Load()
+}
+
+func (b *bootstrapPrompt) resolveShippedVersion() (int, bool) {
+	if b.shippedVersion != nil {
+		return b.shippedVersion()
+	}
+	return wsbootstrap.ShippedTemplateVersion()
 }
 
 func (b *bootstrapPrompt) clock() time.Time {
@@ -97,12 +126,21 @@ func (b *bootstrapPrompt) clock() time.Time {
 }
 
 // load replaces the dismissals with those the wsmeta snapshot holds.
-func (b *bootstrapPrompt) load(dismissals map[string]int64) {
+func (b *bootstrapPrompt) load(dismissals map[string]int64, stale map[wsmeta.BootstrapStaleDismissalKey]int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.dismissed = make(map[string]int64, len(dismissals))
 	for k, at := range dismissals {
 		b.dismissed[k] = at
+	}
+	b.staleDismissed = make(map[string]map[int]int64, len(stale))
+	for k, at := range stale {
+		byVer := b.staleDismissed[k.RepoKey]
+		if byVer == nil {
+			byVer = map[int]int64{}
+			b.staleDismissed[k.RepoKey] = byVer
+		}
+		byVer[k.ShippedVersion] = at
 	}
 }
 
@@ -136,27 +174,69 @@ func (b *bootstrapPrompt) dismissedAt(key string) (int64, bool) {
 	return at, ok
 }
 
-// detect reports whether the project folder at top is unbootstrapped, reading
-// the disk only as the file-touch budget allows: a WORKFLOW.md stat first,
-// then AGENTS.md when that is missing. An AGENTS.md that cannot be read for
-// a reason other than absence reads as bootstrapped: no prompt on doubt.
+// isStaleDismissed reports whether stale-version prompts for key at shippedVer
+// were dismissed at shippedVer or newer.
+func (b *bootstrapPrompt) isStaleDismissed(key string, shippedVer int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for ver := range b.staleDismissed[key] {
+		if ver >= shippedVer {
+			return true
+		}
+	}
+	return false
+}
+
+// staleDismissalsFor returns a copy of key's dismissed shipped versions and times.
+func (b *bootstrapPrompt) staleDismissalsFor(key string) map[int]int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	src := b.staleDismissed[key]
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[int]int64, len(src))
+	for ver, at := range src {
+		out[ver] = at
+	}
+	return out
+}
+
+// detect reports whether the project folder at top is unbootstrapped.
 func (b *bootstrapPrompt) detect(top string) bool {
-	exists := b.exists
-	if exists == nil {
-		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
-	}
-	if exists(filepath.Join(top, "ai-docs", "WORKFLOW.md")) {
-		return false
-	}
+	return b.detectState(top).unbootstrapped
+}
+
+// detectState reads AGENTS.md first (bounded) so bootstrapped repos pay only
+// one read on cache miss and stale template versions are captured together with
+// presence; missing or markerless AGENTS.md falls back to an ai-docs/WORKFLOW.md
+// stat. Unreadable non-missing AGENTS.md fails closed as bootstrapped.
+func (b *bootstrapPrompt) detectState(top string) bootstrapCheck {
 	read := b.readHead
 	if read == nil {
 		read = readBootstrapHead
 	}
 	raw, err := read(filepath.Join(top, "AGENTS.md"))
-	if err != nil {
-		return errors.Is(err, os.ErrNotExist)
+	if err == nil {
+		ver, parsed, marker := wsbootstrap.ParseInstalledVersionStateBytes(raw)
+		if marker {
+			return bootstrapCheck{
+				unbootstrapped:   false,
+				installedVersion: ver,
+				parsedVersion:    parsed,
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return bootstrapCheck{unbootstrapped: false}
 	}
-	return !bootstrapMarker.Match(raw)
+	exists := b.exists
+	if exists == nil {
+		exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
+	}
+	if exists(filepath.Join(top, "ai-docs", "WORKFLOW.md")) {
+		return bootstrapCheck{unbootstrapped: false}
+	}
+	return bootstrapCheck{unbootstrapped: true}
 }
 
 // readBootstrapHead reads at most bootstrapReadLimit bytes of path.
@@ -179,15 +259,24 @@ func readBootstrapHead(path string) ([]byte, error) {
 // A check that raced an invalidate (the generation moved while it read the
 // disk) answers but is not cached, so a pre-bootstrap result never outlives it.
 func (b *bootstrapPrompt) check(root, top string, badgeAt int64, fresh bool) bool {
+	return b.checkState(root, top, badgeAt, fresh).unbootstrapped
+}
+
+// checkState is root's cached detection for the project folder at top, reading
+// the disk only when fresh is set or no trusted entry exists.
+func (b *bootstrapPrompt) checkState(root, top string, badgeAt int64, fresh bool) bootstrapCheck {
 	key, now := gitKey(root), b.clock()
 	b.mu.Lock()
 	c, ok := b.checked[key]
 	gen := b.gen[key]
 	b.mu.Unlock()
 	if ok && !fresh && c.top == top && c.badgeAt == badgeAt && now.Sub(c.at) < bootstrapCacheTTL {
-		return c.unbootstrapped
+		return c
 	}
-	c = bootstrapCheck{top: top, unbootstrapped: b.detect(top), at: now, badgeAt: badgeAt}
+	c = b.detectState(top)
+	c.top = top
+	c.at = now
+	c.badgeAt = badgeAt
 	b.mu.Lock()
 	if b.gen[key] == gen {
 		if b.checked == nil {
@@ -196,7 +285,7 @@ func (b *bootstrapPrompt) check(root, top string, badgeAt int64, fresh bool) boo
 		b.checked[key] = c
 	}
 	b.mu.Unlock()
-	return c.unbootstrapped
+	return c
 }
 
 // canonRepoKey is the dismissal key of a repository path: cleaned,
@@ -308,6 +397,12 @@ func (d *Daemon) bootstrapTopLevel(root string) (top string, at int64, plainKey 
 	return badge.TopLevel, badge.At, ""
 }
 
+func (d *Daemon) loadBootstrapAlarm() {
+	if d.config != nil && d.config.LoadBootstrapAlarmOff != nil {
+		d.bootstrap.setAlarmOff(d.config.LoadBootstrapAlarmOff())
+	}
+}
+
 // bootstrapAnswerFor is the prompt's state for one session: whether to show
 // it and how a start is sent. local says whether the viewer may run slash
 // commands (a browser on this machine); fresh bypasses the cached check.
@@ -327,20 +422,41 @@ func (d *Daemon) bootstrapAnswerFor(replyID string, local, fresh bool) bootstrap
 	if key == "" {
 		key = bootstrapRepoKey(s.Registration, top)
 	}
-	if d.bootstrap.isDismissed(key) {
-		return bootstrapAnswer{}
-	}
-	if !d.bootstrap.check(s.Project, top, at, fresh) {
+	state := d.bootstrap.checkState(s.Project, top, at, fresh)
+	var ans bootstrapAnswer
+	switch {
+	case state.unbootstrapped:
+		if d.bootstrap.isDismissed(key) {
+			return bootstrapAnswer{}
+		}
+		ans.Kind = bootstrapKindMissing
+	case state.parsedVersion && !d.bootstrap.isAlarmOff():
+		shipped, ok := d.bootstrap.resolveShippedVersion()
+		if !ok || !(state.installedVersion < shipped) {
+			return bootstrapAnswer{}
+		}
+		if d.bootstrap.isStaleDismissed(key, shipped) {
+			return bootstrapAnswer{}
+		}
+		ans.Kind = bootstrapKindStale
+		ans.InstalledVersion = state.installedVersion
+		ans.ShippedVersion = shipped
+	default:
 		return bootstrapAnswer{}
 	}
 	snap := d.pages().readSnapshot(replyID)
 	if fresh {
 		snap = d.pages().readFreshSnapshot(replyID)
 	}
+	ans.Show = true
 	if local && snap != nil && slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == bootstrapCommand }) {
-		return bootstrapAnswer{Show: true, Mode: "command", Command: bootstrapCommand}
+		ans.Mode = "command"
+		ans.Command = bootstrapCommand
+	} else {
+		ans.Mode = "message"
+		ans.Message = bootstrapFallbackText
 	}
-	return bootstrapAnswer{Show: true, Mode: "message", Message: bootstrapFallbackText}
+	return ans
 }
 
 // handleBootstrapPrompt serves GET /s/<reply-id>/bootstrap-prompt[?fresh=1].
@@ -350,6 +466,11 @@ func (d *Daemon) handleBootstrapPrompt(w http.ResponseWriter, r *http.Request, r
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, d.bootstrapAnswerFor(replyID, localViewer(r), r.URL.Query().Get("fresh") == "1"))
+}
+
+type bootstrapDismissRequest struct {
+	Kind           string `json:"kind"`
+	ShippedVersion int    `json:"shipped_version"`
 }
 
 // handleBootstrapDismiss serves POST /s/<reply-id>/bootstrap-prompt/dismiss:
@@ -381,7 +502,22 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "only a live hosted lead session can dismiss this", http.StatusForbidden)
 		return
 	}
-	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, bootstrapDismissLimit))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, bootstrapDismissLimit+1))
+	if err != nil {
+		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+	if len(raw) > bootstrapDismissLimit {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var req bootstrapDismissRequest
+	if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &req); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+	}
 	top, _, key := d.bootstrapTopLevel(s.Project)
 	if key == "" {
 		key = bootstrapRepoKey(s.Registration, top)
@@ -391,23 +527,60 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	at := d.bootstrap.clock().UnixMilli()
-	if d.meta != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		if err := d.meta.PutBootstrapDismissal(ctx, key, at); err != nil {
-			fmt.Fprintf(d.log, "dashboard: save bootstrap dismissal: %v\n", err)
-			http.Error(w, "the choice could not be saved", http.StatusInternalServerError)
+	switch req.Kind {
+	case "", bootstrapKindMissing:
+		if d.meta != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			if err := d.meta.PutBootstrapDismissal(ctx, key, at); err != nil {
+				fmt.Fprintf(d.log, "dashboard: save bootstrap dismissal: %v\n", err)
+				http.Error(w, "the choice could not be saved", http.StatusInternalServerError)
+				return
+			}
+		}
+		d.bootstrap.mu.Lock()
+		if d.bootstrap.dismissed == nil {
+			d.bootstrap.dismissed = map[string]int64{}
+		}
+		if _, kept := d.bootstrap.dismissed[key]; !kept {
+			d.bootstrap.dismissed[key] = at
+		}
+		d.bootstrap.mu.Unlock()
+	case bootstrapKindStale:
+		sv := req.ShippedVersion
+		if sv <= 0 {
+			sv, _ = d.bootstrap.resolveShippedVersion()
+		}
+		if sv <= 0 {
+			http.Error(w, "missing shipped_version", http.StatusBadRequest)
 			return
 		}
+		if d.meta != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			if err := d.meta.PutBootstrapStaleDismissal(ctx, key, sv, at); err != nil {
+				fmt.Fprintf(d.log, "dashboard: save stale bootstrap dismissal: %v\n", err)
+				http.Error(w, "the choice could not be saved", http.StatusInternalServerError)
+				return
+			}
+		}
+		d.bootstrap.mu.Lock()
+		if d.bootstrap.staleDismissed == nil {
+			d.bootstrap.staleDismissed = map[string]map[int]int64{}
+		}
+		byVer := d.bootstrap.staleDismissed[key]
+		if byVer == nil {
+			byVer = map[int]int64{}
+			d.bootstrap.staleDismissed[key] = byVer
+		}
+		if _, kept := byVer[sv]; !kept {
+			byVer[sv] = at
+		}
+		d.bootstrap.mu.Unlock()
+	default:
+		http.Error(w, "unsupported bootstrap dismissal kind", http.StatusBadRequest)
+		return
 	}
-	d.bootstrap.mu.Lock()
-	if d.bootstrap.dismissed == nil {
-		d.bootstrap.dismissed = map[string]int64{}
-	}
-	if _, kept := d.bootstrap.dismissed[key]; !kept {
-		d.bootstrap.dismissed[key] = at
-	}
-	d.bootstrap.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, bootstrapAnswer{})
 }

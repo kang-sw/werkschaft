@@ -12,25 +12,43 @@
   // was dropped. "Later" and a sent start mute the
   // card for this tab only (sessionStorage, keyed by the session); "Don't ask
   // for this project" is the daemon's persisted dismissal.
-  function bpNewState() { return { card: null, busy: false, again: false, againFresh: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 }; }
+  function bpNewState() { return { card: null, cardSig: "", busy: false, again: false, againFresh: false, sending: false, muted: false, mutedScope: "", answer: null, timer: 0, wantFresh: false, lastFresh: 0 }; }
   var bpState = bpNewState(), bpEpoch = 0, bpObservers = [];
   function bpCurrent() {
     var originRid = rid, epoch = bpEpoch;
     return function () { return originRid === rid && epoch === bpEpoch; };
   }
   function bpStoreKey(originRid) { return "wsBootstrapPrompt:" + originRid; }
-  function bpMuted() {
-    if (bpState.muted) return true;
-    try { return window.sessionStorage.getItem(bpStoreKey(rid)) === "1"; } catch (e) { return false; }
+  function bpFormatVersion(v) {
+    if (typeof v === "number" && v > 0) {
+      var s = String(Math.floor(v));
+      while (s.length < 4) s = "0" + s;
+      return "v" + s;
+    }
+    return v ? String(v) : "";
   }
-  function bpMute(originRid) {
+  function bpScopeKey(v) {
+    return v && v.kind === "stale" ? "stale:" + (v.shipped_version || "") : "1";
+  }
+  function bpReadStoredMute(originRid) {
+    try { return window.sessionStorage.getItem(bpStoreKey(originRid)); } catch (e) { return null; }
+  }
+  function bpMuted(v) {
+    var stored = bpReadStoredMute(rid);
+    if (!v) return bpState.mutedScope === "1" || stored === "1";
+    var scope = bpScopeKey(v);
+    return bpState.mutedScope === scope || stored === scope;
+  }
+  function bpMute(originRid, scope) {
     if (originRid !== rid) return;
     bpState.muted = true;
-    try { window.sessionStorage.setItem(bpStoreKey(originRid), "1"); } catch (e) { /* in-memory mute still holds */ }
+    bpState.mutedScope = scope || "1";
+    try { window.sessionStorage.setItem(bpStoreKey(originRid), bpState.mutedScope); } catch (e) { /* in-memory mute still holds */ }
   }
   function bpRemove() {
     if (bpState.card && bpState.card.parentNode) bpState.card.remove();
     bpState.card = null;
+    bpState.cardSig = "";
   }
   function bpFetch(fresh, done) {
     var originRid = rid, current = bpCurrent();
@@ -47,7 +65,7 @@
     bpFetch(fresh, function (v) {
       bpState.busy = false;
       if (v) bpState.answer = v;
-      if (v && v.show && !bpMuted()) bpShow();
+      if (v && v.show && !bpMuted(v)) bpShow();
       else if (v) bpRemove();
       if (bpState.again) {
         var f = bpState.againFresh;
@@ -82,37 +100,51 @@
   function bpWatch() { if (bpState.card && bpState.card.parentNode) bpSchedule(true); }
   function bpButtons(card) { return card.querySelectorAll("button"); }
   function bpBusy(card, on) { bpButtons(card).forEach(function (b) { b.disabled = on; }); }
-  function bpButton(cls, key, onClick) {
+  function bpButton(cls, label, onClick) {
     var b = doc.createElement("button");
     b.type = "button";
     b.className = cls;
-    b.textContent = wsT(key);
+    b.textContent = label;
     var current = bpCurrent();
     b.addEventListener("click", function () { if (current()) onClick(); });
     return b;
   }
   function bpShow() {
-    var convo = $("convo");
-    if (!convo || (bpState.card && bpState.card.parentNode)) return;
+    var convo = $("convo"), v = bpState.answer;
+    if (!convo) return;
+    var stale = Boolean(v && v.kind === "stale");
+    var sig = bpScopeKey(v) + ":" + (v && v.installed_version ? v.installed_version : "");
+    if (bpState.card && bpState.card.parentNode) {
+      if (bpState.cardSig === sig) return;
+      bpRemove();
+    }
+    var installedTag = bpFormatVersion(v && v.installed_version);
+    var shippedTag = bpFormatVersion(v && v.shipped_version);
+    var titleText = stale ? wsT("js.bootstrap.stale.title") : wsT("js.bootstrap.title");
+    var bodyText = stale ? wsT("js.bootstrap.stale.body", installedTag, shippedTag) : wsT("js.bootstrap.body");
+    var startText = stale ? wsT("js.bootstrap.stale.start") : wsT("js.bootstrap.start");
+    var dismissText = stale ? wsT("js.bootstrap.stale.dismiss", shippedTag) : wsT("js.bootstrap.dismiss");
     var card = doc.createElement("div"), head = doc.createElement("div"), body = doc.createElement("div"), acts = doc.createElement("div");
     card.className = "bpcard";
     card.setAttribute("role", "region");
-    card.setAttribute("aria-label", wsT("js.bootstrap.title"));
+    card.setAttribute("data-kind", stale ? "stale" : "missing");
+    card.setAttribute("aria-label", titleText);
     head.className = "bph";
-    head.textContent = wsT("js.bootstrap.title");
+    head.textContent = titleText;
     body.className = "bpb";
-    body.textContent = wsT("js.bootstrap.body");
+    body.textContent = bodyText;
     acts.className = "bpa";
-    acts.appendChild(bpButton("bp-go", "js.bootstrap.start", bpStart));
-    acts.appendChild(bpButton("bp-later", "js.bootstrap.later", bpLater));
-    acts.appendChild(bpButton("bp-hide", "js.bootstrap.dismiss", bpDismiss));
+    acts.appendChild(bpButton("bp-go", startText, bpStart));
+    acts.appendChild(bpButton("bp-later", wsT("js.bootstrap.later"), bpLater));
+    acts.appendChild(bpButton("bp-hide", dismissText, bpDismiss));
     card.appendChild(head);
     card.appendChild(body);
     card.appendChild(acts);
     bpState.card = card;
+    bpState.cardSig = sig;
     convo.insertBefore(card, $("qcbox") || null);
   }
-  function bpLater() { bpMute(rid); bpRemove(); }
+  function bpLater() { bpMute(rid, bpScopeKey(bpState.answer)); bpRemove(); }
   // bpStart disables the buttons at once so a second click cannot send twice,
   // asks the daemon afresh (the repo may have been bootstrapped, or the
   // command list changed, since the card drew), and sends by the way it names.
@@ -132,23 +164,25 @@
         if (v && v.mode === "command" && v.command && window.wsComposerRunCommand) { window.wsComposerRunCommand(v.command); sent = true; }
         else if (v && v.mode !== "command" && v.message && window.wsComposerSendPlain) { window.wsComposerSendPlain(v.message); sent = true; }
       } catch (e) { sent = false; }
-      if (sent) { bpMute(originRid); bpRemove(); return; }
+      if (sent) { bpMute(originRid, bpScopeKey(v)); bpRemove(); return; }
       if (bpState.card) bpBusy(bpState.card, false);
       noteWarn(wsT("js.send.fail", wsT("js.post.unreachable")));
     });
   }
   function bpDismiss() {
     if (bpState.sending) return;
-    var card = bpState.card, originRid = rid, current = bpCurrent();
+    var card = bpState.card, originRid = rid, current = bpCurrent(), v = bpState.answer;
+    var scope = bpScopeKey(v);
+    var payload = v && v.kind === "stale" ? JSON.stringify({ kind: "stale", shipped_version: v.shipped_version || 0 }) : "{}";
     bpState.sending = true;
     if (card) bpBusy(card, true);
     fetch("/s/" + originRid + "/bootstrap-prompt/dismiss", {
       method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: { "Content-Type": "application/json" }, body: "{}"
+      headers: { "Content-Type": "application/json" }, body: payload
     }).then(function (r) {
       if (!current()) return;
       bpState.sending = false;
-      if (r.ok) { bpMute(originRid); bpRemove(); return; }
+      if (r.ok) { bpMute(originRid, scope); bpRemove(); return; }
       return r.text().then(function (s) { throw new Error(s.trim() || "HTTP " + r.status); });
     }).catch(function (e) {
       if (!current()) return;

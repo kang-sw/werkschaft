@@ -18,13 +18,20 @@ import (
 )
 
 func TestBootstrapMarkerMatchesMCP(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "mcp", "bootstrap_alarm.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "templateVersionMarker = regexp.MustCompile(`" + bootstrapMarker.String() + "`)"
-	if !strings.Contains(string(raw), want) {
-		t.Fatalf("internal/mcp/bootstrap_alarm.go no longer holds %q: keep wsdashboard's bootstrapMarker equal to it", want)
+	for _, rel := range []string{
+		filepath.Join("..", "mcp", "bootstrap_alarm.go"),
+		"bootstrap_prompt.go",
+	} {
+		raw, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"github.com/kang-sw/devenv/internal/wsbootstrap"`) {
+			t.Fatalf("%s must import shared wsbootstrap instead of duplicating version parsing", rel)
+		}
+		if strings.Contains(string(raw), "regexp.MustCompile") {
+			t.Fatalf("%s still defines its own regex instead of using wsbootstrap", rel)
+		}
 	}
 }
 
@@ -97,8 +104,8 @@ func TestBootstrapCheckTouchesTheDiskOnlyWhenItMust(t *testing.T) {
 		t.Fatalf("a cached answer must hold until invalidated (stats=%d)", stats)
 	}
 	b.invalidate("/p")
-	if b.check("/p", "/p", 0, false) || stats != 2 || reads != 1 {
-		t.Fatalf("after invalidate: stats=%d reads=%d; WORKFLOW.md present must not read AGENTS.md", stats, reads)
+	if b.check("/p", "/p", 0, false) || stats != 2 || reads != 2 {
+		t.Fatalf("after invalidate: stats=%d reads=%d; want 2 stats and 2 reads", stats, reads)
 	}
 	workflow = false
 	if !b.check("/p", "/p", 0, true) || stats != 3 {
@@ -489,7 +496,7 @@ func TestBootstrapPromptDismissalPersistsPerRepo(t *testing.T) {
 		t.Fatalf("the wsmeta store holds %v, want key %q", snap.BootstrapDismissals, key)
 	}
 	var fresh bootstrapPrompt
-	fresh.load(snap.BootstrapDismissals)
+	fresh.load(snap.BootstrapDismissals, snap.BootstrapStaleDismissals)
 	if !fresh.isDismissed(key) {
 		t.Fatal("a restarted daemon must load the dismissal")
 	}
@@ -534,7 +541,7 @@ func TestBootstrapPromptDismissalPersistsForPlainFolder(t *testing.T) {
 		t.Fatalf("the wsmeta store holds %v, want key %q", snap.BootstrapDismissals, key)
 	}
 	var fresh bootstrapPrompt
-	fresh.load(snap.BootstrapDismissals)
+	fresh.load(snap.BootstrapDismissals, snap.BootstrapStaleDismissals)
 	if !fresh.isDismissed(key) {
 		t.Fatal("a restarted daemon must load the plain dismissal")
 	}
@@ -660,5 +667,150 @@ func TestBootstrapClosedMetadataFallback(t *testing.T) {
 	host.records[open.ReplyID] = AgentRecordSnapshot{Lead: true}
 	if !bootstrapLeadSession(open, host, nil, testNow) {
 		t.Fatal("record-only fallback refused open lead")
+	}
+}
+
+func TestBootstrapStaleVersionDetectionAndZeroExtraIO(t *testing.T) {
+	b := startBootstrapFixture(t)
+	shipped := 52
+	var readCount, statCount int
+	b.d.bootstrap.mu.Lock()
+	b.d.bootstrap.shippedVersion = func() (int, bool) { return shipped, true }
+	origRead := readBootstrapHead
+	b.d.bootstrap.readHead = func(p string) ([]byte, error) {
+		readCount++
+		return origRead(p)
+	}
+	b.d.bootstrap.exists = func(p string) bool {
+		statCount++
+		_, err := os.Stat(p)
+		return err == nil
+	}
+	b.d.bootstrap.mu.Unlock()
+
+	// Unbootstrapped repo reports kind="missing" and leaves versions zero.
+	a := b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindMissing || a.InstalledVersion != 0 || a.ShippedVersion != 0 {
+		t.Fatalf("missing repo answer = %+v, want Show=true Kind=missing zero versions", a)
+	}
+
+	// Bootstrapped repo with WORKFLOW.md + AGENTS.md v0050 (< v0052): fires stale card,
+	// first in message mode (no commands) and then command mode ("lead-bootstrap"),
+	// and cached repeat requests perform 0 extra disk reads or stats.
+	bpWriteFile(t, filepath.Join(b.top, "ai-docs", "WORKFLOW.md"), "# Workflow\n")
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0050 -->\n")
+	b.d.bootstrap.invalidate(b.top)
+	readCount, statCount = 0, 0
+	a = b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 52 || a.Mode != "message" || a.Message != bootstrapFallbackText {
+		t.Fatalf("message-mode stale answer = %+v, want stale 50 -> 52 fallback message", a)
+	}
+	b.commands(t, bootstrapCommand)
+	for i := 0; i < 5; i++ {
+		a = b.answer(t, "leadsession", "")
+		if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 52 || a.Mode != "command" || a.Command != bootstrapCommand {
+			t.Fatalf("iteration %d stale answer = %+v, want stale 50 -> 52 command lead-bootstrap", i, a)
+		}
+	}
+	if readCount != 1 || statCount != 0 {
+		t.Fatalf("stale cached answers did %d reads, %d stats; want 1 read (cache fill) and 0 WORKFLOW.md stats", readCount, statCount)
+	}
+
+	// Installed == shipped does NOT trigger.
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0052 -->\n")
+	if a = b.answer(t, "leadsession", "?fresh=1"); a.Show {
+		t.Fatalf("installed == shipped must not trigger, got %+v", a)
+	}
+
+	// Installed > shipped does NOT trigger.
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0055 -->\n")
+	if a = b.answer(t, "leadsession", "?fresh=1"); a.Show {
+		t.Fatalf("installed > shipped must not trigger, got %+v", a)
+	}
+
+	// Unparsable Template Version marker does NOT trigger stale card.
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: vNEXT -->\n")
+	if a = b.answer(t, "leadsession", "?fresh=1"); a.Show {
+		t.Fatalf("unparsable marker must not trigger stale card, got %+v", a)
+	}
+}
+
+func TestBootstrapStaleAlarmOff(t *testing.T) {
+	b := startBootstrapFixture(t)
+	b.d.bootstrap.mu.Lock()
+	b.d.bootstrap.shippedVersion = func() (int, bool) { return 52, true }
+	b.d.bootstrap.mu.Unlock()
+
+	alarmOff := true
+	b.d.config = &ConfigBackend{
+		LoadBootstrapAlarmOff: func() bool { return alarmOff },
+	}
+	b.d.loadBootstrapAlarm()
+
+	// Unbootstrapped repo STILL shows when bootstrap_alarm == "off".
+	a := b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindMissing {
+		t.Fatalf("missing repo must ignore bootstrap_alarm=off, got %+v", a)
+	}
+
+	// Stale repo is suppressed when bootstrap_alarm == "off", and surfaces when flipped back "on".
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0050 -->\n")
+	b.d.bootstrap.invalidate(b.top)
+	if a = b.answer(t, "leadsession", ""); a.Show {
+		t.Fatalf("stale prompt must be suppressed when bootstrap_alarm == off, got %+v", a)
+	}
+	alarmOff = false
+	b.d.loadBootstrapAlarm()
+	a = b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 52 {
+		t.Fatalf("stale prompt after reloading bootstrap_alarm=on = %+v, want stale 50 -> 52", a)
+	}
+}
+
+func TestBootstrapStaleDismissalVersionScoped(t *testing.T) {
+	b := startBootstrapFixture(t)
+	shipped := 52
+	b.d.bootstrap.mu.Lock()
+	b.d.bootstrap.shippedVersion = func() (int, bool) { return shipped, true }
+	b.d.bootstrap.mu.Unlock()
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0050 -->\n")
+
+	a := b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindStale || a.ShippedVersion != 52 {
+		t.Fatalf("initial stale answer = %+v, want stale v0052", a)
+	}
+	dismissURL := b.base + "/s/leadsession/bootstrap-prompt/dismiss"
+	if code, _, raw := postJSON(t, dismissURL, b.base, `{"kind":"stale","shipped_version":52}`); code != http.StatusOK {
+		t.Fatalf("dismiss stale v0052 = %d: %s", code, raw)
+	}
+	if a = b.answer(t, "leadsession", ""); a.Show {
+		t.Fatalf("dismissed stale v0052 must stay hidden, got %+v", a)
+	}
+
+	// Dismissing v0052 must NOT suppress missing-bootstrap if AGENTS.md disappears later,
+	// and when shipped advances to v0053, stale modal reappears cleanly.
+	shipped = 53
+	a = b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 53 {
+		t.Fatalf("after shipped upgrade to v0053, answer = %+v, want stale 50 -> 53", a)
+	}
+
+	if b.d.meta != nil {
+		snap, err := b.d.meta.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reloaded bootstrapPrompt
+		reloaded.load(snap.BootstrapDismissals, snap.BootstrapStaleDismissals)
+		key := canonRepoKey(b.top)
+		if !reloaded.isStaleDismissed(key, 52) {
+			t.Fatal("reloaded daemon must remember v0052 stale dismissal")
+		}
+		if reloaded.isStaleDismissed(key, 53) {
+			t.Fatal("reloaded daemon must not treat v0052 dismissal as covering v0053")
+		}
+		if reloaded.isDismissed(key) {
+			t.Fatal("stale dismissal must not mark missing-bootstrap dismissed")
+		}
 	}
 }
