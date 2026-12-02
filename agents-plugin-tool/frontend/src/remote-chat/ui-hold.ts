@@ -9,7 +9,7 @@ const clock: HoldClock = {
 };
 
 export function createHoldState(onConfirm: () => void, options: {
-  clock?: HoldClock; reducedMotion?: () => boolean; confirm?: () => boolean; onHolding?: (active: boolean) => void;
+  clock?: HoldClock; onHolding?: (active: boolean) => void;
 } = {}): { begin(): void; cancel(): void; readonly holding: boolean } {
   const timer = options.clock ?? clock;
   let start: number | undefined;
@@ -28,7 +28,6 @@ export function createHoldState(onConfirm: () => void, options: {
     get holding() { return start !== undefined; }, cancel,
     begin() {
       if (start !== undefined) return;
-      if (options.reducedMotion?.()) { if (options.confirm?.()) onConfirm(); return; }
       start = timer.now(); options.onHolding?.(true); job = timer.schedule(finish, 1500);
     },
   };
@@ -36,11 +35,8 @@ export function createHoldState(onConfirm: () => void, options: {
 
 export function attachHoldConfirm(btn: HTMLButtonElement, onConfirm: () => void, options: { clock?: HoldClock } = {}): () => void {
   const doc = btn.ownerDocument;
-  const win = doc.defaultView;
   const state = createHoldState(onConfirm, {
     clock: options.clock,
-    reducedMotion: () => win?.matchMedia("(prefers-reduced-motion: reduce)").matches ?? false,
-    confirm: () => win?.confirm(btn.getAttribute("aria-label") ?? btn.textContent ?? "") ?? false,
     onHolding: (active) => btn.classList.toggle("rc-holding", active),
   });
   const controller = new AbortController();

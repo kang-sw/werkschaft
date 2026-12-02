@@ -128,11 +128,16 @@
       toast(wsT(enabled ? "js.remote.rail.enabled" : "js.remote.rail.disabled"));
     }).catch(rcReport).finally(function () { remoteBindingBusy.delete(id); });
   }
+  function rcEditableTarget(target) {
+    return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable
+      || (target.closest && target.closest('[contenteditable="true"], [contenteditable=""]')));
+  }
   if (shell && rcTrigger) {
     rcTrigger.addEventListener("click", rcToggle);
     doc.addEventListener("keydown", function (event) {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+        if (rcEditableTarget(event.target) || rcEditableTarget(doc.activeElement)) return;
         event.preventDefault(); rcToggle();
       } else if (event.key === "Escape" && !rcDrawer.hidden && rcDrawer.contains(doc.activeElement)
         && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {

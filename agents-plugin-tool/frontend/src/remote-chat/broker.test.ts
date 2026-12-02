@@ -577,3 +577,42 @@ test("bound stopped contacts open read-only archives without changing their bind
   await assert.rejects(f.broker.sendHumanMessage(archive.conv_id, "cannot wake"), /read-only/);
   await assert.rejects(f.broker.addMembersToConversation(f.room.conv_id, [member]), /unavailable/);
 });
+
+test("empty-recipient reconnect Flush clears persisted pending replies and notifies without a hop", async (t) => {
+  const f = await fixture([entry("a"), entry("b")], []);
+  t.after(() => f.broker.close());
+  await f.reply("alone", "a", "retained reply", true);
+  assert.deepEqual((await f.store.getConversation(f.room.conv_id))?.pending_flush_event_ids, ["alone"]);
+  await f.local.emit({ v: 1, type: "directory_delta", upsert: [entry("b", {
+    status: "stopped", turn_state: "stopped", delivery_mode: "stopped",
+  })], remove: [], ts: new Date(f.clock.now()).toISOString() });
+  f.changes.length = 0;
+  await f.broker.flushPendingGroupReplies(f.room.conv_id);
+  const stored = (await f.store.getConversation(f.room.conv_id))!;
+  assert.deepEqual(stored.pending_flush_event_ids, []);
+  assert.equal(stored.hop_count, 0);
+  assert.equal(f.changes.at(-1)?.type, "conversation");
+  assert.deepEqual(f.broker.getConversation(f.room.conv_id)?.pending_flush_event_ids, []);
+  assert.equal(f.clock.jobs.size, 0);
+  assert.equal(f.local.sent.length + f.remote.sent.length, 0);
+  assert.deepEqual((await f.broker.getTimeline(f.room.conv_id)).map((m) => m.event_id), ["alone"]);
+  await f.broker.flushPendingGroupReplies(f.room.conv_id);
+  assert.equal(f.local.sent.length + f.remote.sent.length, 0);
+});
+
+test("push subscription sync and unsubscribe tolerate disconnected hosts and reach connected hosts", async (t) => {
+  const f = await fixture();
+  t.after(() => f.broker.close());
+  f.remote.fail = true;
+  const connected = new MockAdapter("connected", false);
+  connected.connect();
+  await f.broker.addAdapter(connected);
+  const subscription = { endpoint: "https://push.example/sub", getKey: () => new Uint8Array(16).buffer } as unknown as PushSubscription;
+  await f.broker.syncPushSubscription(subscription);
+  assert.equal(connected.sent.at(-1)?.type, "push_subscribe");
+  assert.equal(f.remote.sent.length, 0);
+  await f.broker.unsubscribePush();
+  assert.equal(connected.sent.at(-1)?.type, "push_unsubscribe");
+  assert.equal(f.remote.sent.length, 0);
+  assert.equal(f.local.sent.length, 0);
+});

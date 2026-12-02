@@ -595,9 +595,14 @@
     if (settings) shOpenSettings(address);
   }
 
+  function shEditableTarget(target) {
+    return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable
+      || (target.closest && target.closest('[contenteditable="true"], [contenteditable=""]')));
+  }
   if (framed) doc.addEventListener("keydown", function (event) {
     if (!event.defaultPrevented && !event.isComposing && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
       && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+      if (shEditableTarget(event.target) || shEditableTarget(doc.activeElement)) return;
       event.preventDefault(); shPost("key", { key: "remote-chat" });
     }
   });

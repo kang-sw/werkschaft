@@ -545,7 +545,12 @@ export class RemoteChatBroker {
     const events = new Set(wave.eventIds);
     const replies = (await this.store.listMessages(convId)).filter((m) => events.has(m.event_id) && m.role === "agent");
     const recipients = this.activeMembers(room).filter((member) => replies.some((m) => m.host_id !== member.host_id || m.session_reply_id !== member.session_reply_id));
-    if (recipients.length === 0) { this.waves.delete(convId); return; }
+    if (recipients.length === 0) {
+      room.pending_flush_event_ids = [];
+      this.waves.delete(convId);
+      await this.saveRoom(room);
+      return;
+    }
     const ts = this.stamp();
     const message: ChatMessage = { event_id: this.newId(), conv_id: convId, role: "forward", text: "", ts, updated_at: ts,
       forwarded_event_ids: replies.map((r) => r.event_id), receipts: recipients.map((m) => ({ ...m, status: "queued", updated_at: ts })) };
@@ -669,13 +674,13 @@ export class RemoteChatBroker {
       if (!p256dh || !auth) throw new Error("Push subscription keys are missing");
       const push: PushCredentials = { endpoint: subscription.endpoint, p256dh: encodeBase64URL(new Uint8Array(p256dh)),
         auth: encodeBase64URL(new Uint8Array(auth)), vapid_public_key: vapid.vapid_public_key, vapid_private_jwk: vapid.vapid_private_jwk };
-      await Promise.all([...this.adapters.values()].filter((a) => !a.isLocal).map((a) => a.send({ v: 1, type: "push_subscribe", push, ts: this.stamp() })));
+      await Promise.allSettled([...this.adapters.values()].filter((a) => !a.isLocal).map((a) => a.send({ v: 1, type: "push_subscribe", push, ts: this.stamp() })));
     });
   }
 
   unsubscribePush(): Promise<void> {
     return this.enqueue(async () => {
-      await Promise.all([...this.adapters.values()].filter((a) => !a.isLocal).map((a) => a.send({ v: 1, type: "push_unsubscribe", ts: this.stamp() })));
+      await Promise.allSettled([...this.adapters.values()].filter((a) => !a.isLocal).map((a) => a.send({ v: 1, type: "push_unsubscribe", ts: this.stamp() })));
     });
   }
 }

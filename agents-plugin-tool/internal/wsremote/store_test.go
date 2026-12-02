@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -115,7 +116,11 @@ func status(t *testing.T, r OutboxRow) string {
 }
 
 func TestBindingsPeersOutboxReopen(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "question?#%")
+	folder := "question?#%"
+	if runtime.GOOS == "windows" {
+		folder = "question#%"
+	}
+	dir := filepath.Join(t.TempDir(), folder)
 	m := newMailbox()
 	opts := options(m)
 	s := openTest(t, dir, opts)

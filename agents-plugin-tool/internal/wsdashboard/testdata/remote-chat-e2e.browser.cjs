@@ -461,7 +461,6 @@ async function backup(page) {
     assert.equal(await revoke.evaluate(e => e.classList.contains('rc-holding')), true);
     await pc.locator('.rc-serve-device').filter({ hasText: 'URI 기기' }).waitFor({ state: 'detached' });
     await pc.keyboard.up('Enter');
-    await spareContext.close();
     const thirdPair = await issue(pc);
     const pointerContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR' });
     const pointerPhone = await pointerContext.newPage(); monitor(pointerPhone); await pointerPhone.goto(cfg.mobile + '/'); await pointerPhone.locator('.rc-root').waitFor();
@@ -472,7 +471,7 @@ async function backup(page) {
     const pointerRevoke = pc.locator('.rc-serve-device').filter({ hasText: '포인터 기기' }).locator('.rc-hold-btn');
     await pointerRevoke.scrollIntoViewIfNeeded();
     const box = await pointerRevoke.boundingBox(); await pc.mouse.move(box.x + 10, box.y + 10); await pc.mouse.down();
-    await pointerRevoke.waitFor({ state: 'detached' }); await pc.mouse.up(); await pointerContext.close();
+    await pointerRevoke.waitFor({ state: 'detached' }); await pc.mouse.up();
     // Compare real desktop and standalone phone in both palettes with the same data.
     await tab(pc, '채팅');
     await address(pc, '설계');
@@ -514,13 +513,19 @@ async function backup(page) {
     await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('cancelled'));
     await pc.getByRole('button', { name: '다시 시도', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('failed'));
-    // Reduced-motion fallback uses the production accessible confirm path.
-    await pc.emulateMedia({ reducedMotion: 'reduce' }); pc.once('dialog', d => d.accept());
+    // Reduced motion keeps the timed keyboard hold with a static translucent fill.
+    await pc.emulateMedia({ reducedMotion: 'reduce' });
+    pc.once('dialog', () => assert.fail('reduced-motion hold must not open a dialog'));
     const phoneRevoke = pc.locator('.rc-serve-device').filter({ hasText: '휴대폰 QR' }).locator('.rc-hold-btn');
     await phoneRevoke.focus(); await pc.keyboard.press('Space');
-    await phoneRevoke.waitFor({ state: 'detached' });
+    assert.equal(await phoneRevoke.evaluate(e => e.classList.contains('rc-holding')), false);
+    await pc.keyboard.down('Space');
+    const fill = await phoneRevoke.evaluate(e => { const s = getComputedStyle(e, '::before'); return { animation: s.animationName, opacity: s.opacity, transform: s.transform }; });
+    assert.equal(fill.animation, 'none'); assert.equal(fill.opacity, '0.28');
+    assert.equal(fill.transform, 'matrix(1, 0, 0, 1, 0, 0)');
+    await phoneRevoke.waitFor({ state: 'detached' }); await pc.keyboard.up('Space');
     await pc.emulateMedia({ reducedMotion: 'no-preference' });
-    console.log('PASS Serve: real OAuth runner progress/cancel/error, URI fallback pairing, pointer and Enter hold revocation, Space/Escape cancellation, reduced-motion confirmation');
+    console.log('PASS Serve: real OAuth runner progress/cancel/error, URI fallback pairing, pointer and Enter hold revocation, Space/Escape cancellation, reduced-motion timed hold');
 
     assert.deepEqual(allErrors, []);
 

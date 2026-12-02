@@ -49,7 +49,11 @@ func testPairedDevice(t *testing.T, id string) PairedDevice {
 }
 
 func TestBridgeStorePersistenceAndPermissions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "space #? folder", BridgeDBName)
+	folder := "space #? folder"
+	if runtime.GOOS == "windows" {
+		folder = "space #% folder"
+	}
+	path := filepath.Join(t.TempDir(), folder, BridgeDBName)
 	at := time.Date(2026, 12, 2, 1, 2, 3, 4, time.UTC)
 	opts := BridgeStoreOptions{DefaultHostName: "initial", Now: func() time.Time { return at }}
 	s, err := OpenBridgeStore(path, opts)
