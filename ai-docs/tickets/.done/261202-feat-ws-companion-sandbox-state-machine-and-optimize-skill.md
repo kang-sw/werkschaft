@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1d46c1dfa340ad83
 sage-review-completeness-reviewed: 1d46c1dfa340ad83
+completed: 2026-12-03
 ---
 
 # Pack-Replaceable Sandboxed JS State Machine & Hidden User-Only `/optimize-avatar-animation` Skill
@@ -296,6 +297,35 @@ Implement the Go backend support for pack-bundled `state-machine.js` and Studio 
 
 **Verification:** Go unit and HTTP integration tests (event-driven, no `time.Sleep`) covering: flat-filename/`64 KiB` validation, ZIP admit/reject (`T3`), `Kind == "local"` overwrite guard vs. upstream update admission, `"props": []` written only when absent across all three paths (`PUT`, `NotifyCompanionStudioFiles`, and `forkCompanionPack`) so `v0.54.0+` (`a1f0aab88`) `catalog.authored()` blocks overwrite while existing `"props"` arrays stay untouched, missing-script graceful fallback on older-binary forks, fork copy, revision hash changes, bridge + script CSP headers, `POST /state-machine-validation` -> `binding.validation`, explicit SSE `"state-machine-updated"` / `"state-machine-error"` events, and `GOOS=windows go vet ./...`.
 
+### Result (b29258feb) - 2026-12-02
+
+**Landed:**
+- New `companion_state_machine.go` and `companion_state_machine_routes.go`, plus tests.
+- Changes to pack vrm, schema, store, zip, clips, fork and routes. `companion_pack_install.go` changed by one line only: the `swapIn` hook, guarded to `Kind == "local"`.
+- Changes to `companion_studio_events.go` and `companion_studio_sync.go`.
+- `packInfo.stateMachine` reports `{path, bytes, missing?, error?}`.
+- `pack.json` gets `"props": []` only when absent, on all three paths: PUT, the agent file-first save, and fork.
+- The bridge CSP uses a per-request nonce. The script route keeps `default-src 'none'; sandbox`.
+- `publishCompanionStudio` now takes an explicit event name.
+
+**Verification:**
+- Go unit and HTTP tests pass, event-driven. They cover:
+  - flat filename and the 64 KiB cap
+  - ZIP admit and reject
+  - the local-only guard, while an upstream update is still admitted
+  - `props` written only when absent
+  - a missing script falling back gracefully
+  - the revision hash changing
+  - CSP headers
+  - validation landing in `binding.validation`
+  - the SSE events
+- `GOOS=windows go vet ./...` passes.
+
+**Decisions:**
+- PUT returns `428` when `If-Match` is missing and `412` when it does not match, with an `X-Companion-Current-Rev` header.
+- A validation report for a stale etag returns `204` and is not recorded.
+- A ZIP uploaded from local disk records sidecar Kind `local`, so it gets the same reinstall protection as a fork.
+
 ### Phase 2: TypeScript Opaque-Origin Worker Sandbox, Built-In Engine Extraction, Allowlisted DTO & Pack Fallback UI
 
 Build the TypeScript runtime under `agents-plugin-tool/frontend/src/lib/companion-state-machine/` (and entry under `frontend/src/companion-state-machine.ts`) and wire it into the companion stage (`1`-line delegation hook in `dashboard-companion-stage.js`) and pack UI:
@@ -307,6 +337,66 @@ Build the TypeScript runtime under `agents-plugin-tool/frontend/src/lib/companio
 - Update `dashboard-settings-companion-packs.js` (keeping `< 40,960 B`) to render the `Custom Script (Sandboxed)` badge (plus missing-script/fallback diagnostics) and 1-click `"Use built-in engine"` per-pack toggle (synced via `localStorage` + `BroadcastChannel`), updating locale tables and `generate-package-assets.py` checks if strings are added.
 
 **Verification:** `npm run build` and `npm test` (DTO redaction + per-kind payload allowlist stripping, full beat vocabulary + `clip` overlay, `priority` clamping `1..55`, urgent posture suppression guard while `S.posture.activity` is `"permission"`/`"error"` or `S.now < S.alertUntil`, arbitration/partial-beat tests, `event.source` & `generationId` drop tests, protocol-error vs unknown-asset distinction, queued-reply stall tolerance), `generate-package-assets.py --check`, plus Playwright/headless Chromium tests proving `self.origin === "null"` inside the Worker, neutered globals (`fetch`/`setTimeout`/`setInterval`/`Worker`/`SharedWorker`/`MessageChannel`/`IndexedDB`/`caches`/`localStorage`), `200ms` init / `250ms` hard stall / 3-strike `>5ms` or `50ms` miss `worker.terminate()` + automatic built-in fallback + reset on new revision, and pack badge/toggle persistence.
+
+### Result (487353821) - 2026-12-02
+
+**Commits:**
+- `3560677df` spine
+- `3984d48fc` core
+- `0c6ac6db1` sandbox
+- `59f4dd2b4` dev bundle guard
+- `cbabc8f63` stage and pack UI
+- `7f278d0ff` init clock
+- `83e1779a0` review fix
+- `487353821` test hardening
+
+**Landed:**
+- The `lib/companion-state-machine/` modules:
+  - `types` (the spine)
+  - `dto` (allowlist, redaction, relay tokens normalized to counts)
+  - `intent` (validation, priority clamped to 1..55, the 140-code-point quip rule, the posture guard)
+  - `classic-map`
+  - `builtin` (merged scenario table)
+  - `host` (watchdog)
+  - `worker-main`
+- Entries `companion-state-machine.ts` and `companion-state-machine-bridge.ts`.
+- The dogfood starter `assets/companion/state-machine/reference.js`. It ports all 14 built-in scenarios and the selection rules. It is served at `GET /api/companion/state-machine/reference.js`.
+- `dashboard-companion-state-machine.js`, which wraps `runner.fire`.
+- `runner.inject` in `dashboard-companion-scenarios.js`.
+- A one-line `C.stateMachine?.attach(S, pack)` hook in `dashboard-companion-stage.js`.
+- In pack settings: a script badge (ok / missing / error), a "Use built-in engine" toggle (`localStorage` plus `BroadcastChannel`), and a Retry pill on fallback.
+- i18n keys added in all 11 tables.
+- `dashboard-companion-vrm-colead.js` is untouched.
+
+**Verification:**
+- `npm run build` and `npm run verify` pass (371/371), including:
+  - DTO redaction and allowlist
+  - intent clamping and the protocol-error vs unknown-asset split
+  - the urgent posture guard
+  - not displacing a directed (62) beat
+  - parity between `reference.js` and the classic runner
+  - stale generation and wrong source drops
+  - queued-reply stall tolerance
+  - startup that counts only responsive time
+- `generate-package-assets.py --check` passes. `GOOS=windows go vet ./...` passes.
+- Headless Chromium `TestCompanionStateMachineSandboxBrowser` proves `self.origin === "null"` and the neutered globals. It also proves the init / hard-stall / 3-strike terminate with built-in fallback, and the reset on a new revision.
+- `TestCompanionStateMachineStageBrowser` passes 3/3 runs after `487353821`. It covers:
+  - the script beat
+  - urgent `ask.open` still playing classic `attention_point`
+  - the badge
+  - the toggle syncing across tabs and surviving reloads
+- Lite review: no Critical or Important findings. The one Minor (speech-only intents spoke over directed beats) is fixed in `83e1779a0`, with a test.
+
+**Decisions:**
+- Classic `scenarioRunner` stays the arbitration authority, and script intents are injected at 1..55.
+- Urgent classic kinds fire the built-in path at once. They are `ask.open`, `session.error`, `user.drag`, `session.celebrate`, `subagent.done` and `mail.recv`. The script still sees them, but its intent is discarded.
+- Kinds with no `StateMachineEvent` mapping pass through to the classic path.
+- `prop` is widened to `string | {id, motion?, action?, from?, to?}`, needed for parity with the built-in subagent and mail beats.
+- `CompanionIntent.id?` is added as the runner entry id.
+- The Worker is a classic `blob:` Worker that `import()`s the pack module from a blob URL, because module Workers fail in the opaque origin.
+- `tick` returns null; the stage keeps ownership of `idle.long`.
+- A `clip` plays through the gesture path when it is in the clip-v2 catalog; otherwise it is dropped with a diagnostic.
+- The 200 ms init window starts at the Worker's `booted` message. A separate 2000 ms bridge-startup deadline counts only responsive main-thread time, because the bridge shares the renderer with the VRM parse and shader compile.
 
 ### Phase 3: Hidden User-Only `/optimize-avatar-animation` Server Gate
 
@@ -320,6 +410,32 @@ Implement the server-enforced, hidden user-only `/optimize-avatar-animation` gat
 
 **Verification:** Go unit and integration tests proving: (1) `/optimize-avatar-animation` is absent from `tools/list`, default agent system prompts, and `withPlaybookCommands`; (2) `playbook.read`, `playbook.render`, `agent.spawn_playbook`, and `workflow_manual` return the exact generic unknown-playbook error for canonical and alias names; (3) non-local `messageWrite` receives `403`; (4) non-Studio / un-forked sessions receive `409`; and (5) valid local Rig Studio user submission injects the active pack catalog, contract, and file-first validation instructions without touching `hosted_prompt.go:201-202`.
 
+### Result (ccf039d3a) - 2026-12-02
+
+**Commits:**
+- `ab75a2352` the gate
+- `ccf039d3a` gofmt of the hook
+
+**Landed:**
+- `companion_optimize_command.go`:
+  - Returns `403` to non-local callers.
+  - Returns `409`, with guidance, for sessions that are not Rig Studio or are not on an authorable local fork.
+  - Otherwise rewrites the message through the ordinary `messageWrite` send path: Command is cleared, and the text carries the procedure, pack root, catalog JSON and the user's goal.
+- The private prompt is embedded from `assets/companion/state-machine/optimize-prompt.md`, outside `rsrc/` and every catalog.
+- `inbox_routes.go` gets a 3-line delegation hook, 38,745 B. It is a single statement, formatted to 3 lines by gofmt.
+
+**Verification:**
+- New tests in three packages: `wsdashboard`, `internal/mcp` and `internal/wsagent`. They cover:
+  - absence from `tools/list`, prompts and `withPlaybookCommands`
+  - generic unknown-playbook parity for canonical and alias names
+  - `403` and `409`
+  - catalog and contract injection, with no "Read the %s playbook" line
+- `go test` on the selected packages, `go test -count=1 ./internal/wstestutil/...` and `GOOS=windows go vet ./...` pass.
+
+**Decision:**
+- `workflow_manual` takes no playbook-name argument, so the test checks two things instead: the command is absent from the rendered manual, and every alias behaves byte for byte like a random unknown name of the same syntax class.
+- No special-case production code was added to MCP.
+
 ### Phase 4: Rig Studio v2 Event Simulator UI, Browser Smoke Dry-Run & Live SSE Hot-Reload
 
 Add the Event Simulator workbench, browser-Worker smoke validation loop, and live Worker hot-reload to Rig Studio v2 in fresh TypeScript modules under `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/`:
@@ -331,3 +447,29 @@ Add the Event Simulator workbench, browser-Worker smoke validation loop, and liv
   - Automated sequence dry-run runner executing multi-step timelines in the browser Worker and reporting per-step intent/timing/fallback results.
 
 **Verification:** TypeScript build + unit tests (`npm run build`, `npm test`), Playwright E2E verifying one-click injection, custom JSON dispatch, automated sequence dry-run, SSE `"state-machine-updated"` -> browser Worker smoke dry-run -> `POST /api/companion/studio/state-machine-validation` -> `binding.validation` round-trip, live Worker hot-swap across Rig Studio and the docked stage, and watchdog error display, plus side-by-side dark and light theme visual verification of the Event Simulator panel against `ai-docs/manuals/dashboard-style.md` tokens.
+
+### Result (84d6595fa) - 2026-12-02
+
+**Landed:**
+- An Event Simulator panel, opened from a topbar toggle. It has:
+  - one-click presets: lead phases, approval wait, error, scroll, the four times of day
+  - custom JSON input, with the rejection reason shown
+  - intent JSON with timing and warnings
+  - an 18-step dry-run sequence table covering all 12 event kinds
+  - a log with Retry
+- Code: `sm-session.ts`, `sm-panel.ts`, `sm-smoke.ts` and `sm-presets.ts`, all under `lib/companion-rig-studio-author/`.
+- `workspace.ts` subscribes to `state-machine-updated` and `state-machine-error`. On an update it:
+  1. loads the new revision
+  2. runs the smoke sequence
+  3. POSTs the validation (≤ 16 KiB)
+  4. broadcasts `{type:"script"}` so the docked stage hot-swaps with zero polling
+- On an error event the Studio log updates, and so does `state.rev`, so the next `If-Match` stays fresh.
+- A pack without a script offers "Start from built-in", which GETs `reference.js` and then PUTs it with `If-Match`.
+- 79 i18n keys in all 11 tables.
+- `dashboard-companion-vrm-colead.js` is untouched.
+
+**Verification:**
+- `npm run verify` passes, including the `sm-smoke`, `sm-presets`, `sm-session` and `workspace` tests.
+- Headless Chromium `TestCompanionStateMachineStudioBrowser` covers injection, custom JSON, the sequence dry-run, the SSE → smoke → validation → `binding.validation` round trip, the hot-swap to the docked stage, and the watchdog display.
+- `TestCompanionRigStudioCoauthorBrowser` passes.
+- Dark/light visual comparison: `/tmp/ws-sm-studio-shots/studio-sim-dark.png`, `studio-sim-dark-script.png` and `studio-sim-light.png` match in layout and are legible with theme tokens in both themes.
