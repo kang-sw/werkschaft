@@ -1862,6 +1862,569 @@
           "expect": {"type":"flush_complete","head_seq":1}
         }
       ]
+    },
+{
+  "name": "public HTTP CORS success, errors and preflight",
+  "steps": [
+    {
+      "op": "http",
+      "method": "OPTIONS",
+      "path": "/v1/health",
+      "status": 204,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/health",
+      "status": 200,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/health",
+      "status": 405,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "OPTIONS",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 204,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "OPTIONS",
+      "path": "/v1/hosts/hostaaaa/pair/status",
+      "status": 204,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/create",
+      "token": "host-secret",
+      "status": 201,
+      "capture": {
+        "code": "pairing_code"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 400,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${code}"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 202,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${code}",
+        "client_blob": "sealed"
+      },
+      "capture": {
+        "ticket": "redeem_ticket"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 409,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${code}",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=unknown",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 401,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 401,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "token": "wrong"
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 200,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "token": "${ticket}"
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/create",
+      "token": "host-secret",
+      "status": 201,
+      "capture": {
+        "expired": "pairing_code"
+      }
+    },
+    {
+      "op": "advance",
+      "seconds": 301
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 410,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "${expired}",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/pair/status?code=${code}",
+      "status": 410,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "token": "${ticket}"
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 404,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "POST",
+      "path": "/v1/hosts/hostaaaa/pair/redeem",
+      "status": 429,
+      "expect_headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "86400"
+      },
+      "absent_headers": [
+        "Access-Control-Allow-Credentials"
+      ],
+      "headers": {
+        "Origin": "https://device.test"
+      },
+      "body": {
+        "pairing_code": "unknown",
+        "client_blob": "sealed"
+      }
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/slots",
+      "status": 200,
+      "absent_headers": [
+        "Access-Control-Allow-Origin"
+      ],
+      "token": "host-secret"
+    },
+    {
+      "op": "http",
+      "method": "GET",
+      "path": "/v1/hosts/hostaaaa/slots",
+      "status": 401,
+      "absent_headers": [
+        "Access-Control-Allow-Origin"
+      ]
     }
+  ]
+}
   ]
 }

@@ -232,6 +232,7 @@ func dashboardCommand(args []string) {
 	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
 	remoteMail := newRemoteMailbox(logw)
+	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
 	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
@@ -365,6 +366,9 @@ func dashboardCommand(args []string) {
 			if err := remoteMail.open(dir, d, agents); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
 			}
+			if err := remoteBridge.open(dir, d, remoteMail); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote bridge unavailable: %v\n", err)
+			}
 			hiredFn := d.RecordHired
 			onHired.Store(&hiredFn)
 		},
@@ -401,12 +405,16 @@ func dashboardCommand(args []string) {
 			run(closePool)
 			run(companion.Close)
 			wg.Wait()
+			if err := remoteBridge.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote bridge close: %v\n", err)
+			}
 			if err := remoteMail.close(); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox close: %v\n", err)
 			}
 		},
 	})
 	if err != nil {
+		_ = remoteBridge.close()
 		_ = remoteMail.close()
 	}
 	if errors.Is(err, wsdashboard.ErrLocked) {
@@ -429,6 +437,9 @@ func dashboardCommand(args []string) {
 	daemon.Index().Refresh()
 	if err := remoteMail.reconcile(context.Background()); err != nil {
 		fmt.Fprintf(logw, "dashboard: remote mailbox reconcile: %v\n", err)
+	}
+	if err := remoteBridge.start(context.Background()); err != nil {
+		fmt.Fprintf(logw, "dashboard: remote bridge start: %v\n", err)
 	}
 	stopMailboxSweep := startMailboxSweep(logw)
 	// The export for a previous version runs under the dashboard lock: an

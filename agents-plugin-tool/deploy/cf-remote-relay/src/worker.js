@@ -54,8 +54,22 @@ function route(request) {
   const match = /^\/v1\/hosts\/([^/]+)\/(.+)$/.exec(url.pathname);
   return match && HOST.test(match[1]) ? { host: match[1], path: match[2], url } : null;
 }
+function corsRoute(request) {
+  const target = route(request);
+  return new URL(request.url).pathname === "/v1/health" ||
+    target && ["pair/redeem", "pair/status"].includes(target.path);
+}
+function withCORS(response) {
+  const headers = new Headers(response.headers);
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Access-Control-Max-Age", "86400");
+  return new Response(response.body, { status: response.status, headers });
+}
 function health(request) {
   if (new URL(request.url).pathname !== "/v1/health") return null;
+  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
   return request.method === "GET" ? json(200, { status: "ok", protocol: "ws-remote-relay/v1" })
     : error(405, "method_not_allowed");
 }
@@ -63,7 +77,7 @@ function health(request) {
 export default {
   async fetch(request, env) {
     const response = health(request);
-    if (response) return response;
+    if (response) return withCORS(response);
     const target = route(request);
     if (!target) return error(404, "not_found");
     return env.RELAY_DO.get(env.RELAY_DO.idFromName(target.host)).fetch(request);
@@ -95,11 +109,13 @@ export class RemoteRelayDO {
     return result;
   }
   fetch(request) {
+    const cors = corsRoute(request);
+    if (cors && request.method === "OPTIONS") return Promise.resolve(withCORS(new Response(null, { status: 204 })));
     return this.serial(async () => {
       const response = await this.http(request);
       await this.updateAlarm();
       return response;
-    }).catch(() => error(500, "store_error"));
+    }).catch(() => error(500, "store_error")).then(response => cors ? withCORS(response) : response);
   }
   emit(ws, frame) {
     if (!ws) return;
@@ -160,7 +176,7 @@ export class RemoteRelayDO {
   }
   async http(request) {
     const response = health(request);
-    if (response) return response;
+    if (response) return withCORS(response);
     const target = route(request);
     if (!target) return error(404, "not_found");
     if (!this.env.HOST_TOKEN) return error(503, "unconfigured");
