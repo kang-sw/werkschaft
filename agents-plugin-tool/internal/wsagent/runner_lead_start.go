@@ -315,7 +315,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if rec.CompanionRole == companionRoleRigStudio {
 		// Studio policy wins over explicit selections and exec-cutover preferences.
 		spec.Lead.PermissionMode = c.r.permissionPolicy(rec.Backend).RigStudioMode
-		spec.PermissionLevel = ""
+		if durable {
+			level = PermissionWorkdirWrite
+			spec.PermissionLevel = PermissionWorkdirWrite
+		} else {
+			spec.PermissionLevel = ""
+		}
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {

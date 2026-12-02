@@ -78,20 +78,37 @@ func TestCompanionStudioRuntimeLaunchReuseReattachCrash(t *testing.T) {
 
 func TestCompanionStudioRuntimeUnsupportedHarness(t *testing.T) {
 	f := newCompanionFixture(t, "rules")
-	for _, backend := range []string{wsagent.BackendPiRPC, wsagent.BackendWerk, wsagent.BackendCodex} {
+	for _, backend := range []string{wsagent.BackendPiRPC} {
 		f.rt.resolveLaunch = func(string) (companionLaunchSpec, bool) {
 			return companionLaunchSpec{Backend: backend}, true
 		}
-		if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude or agy") {
+		if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude, agy, codex, or werk") {
 			t.Fatalf("unsupported %s launch: %v", backend, err)
 		}
 	}
+	for _, backend := range []string{wsagent.BackendClaude, wsagent.BackendAgy, wsagent.BackendCodex, wsagent.BackendWerk} {
+		f.rt.resolveLaunch = func(string) (companionLaunchSpec, bool) {
+			return companionLaunchSpec{Backend: backend, Model: "synthetic-model"}, true
+		}
+		s, err := f.rt.StudioSession("pack", t.TempDir())
+		if err != nil {
+			t.Fatalf("supported %s launch failed: %v", backend, err)
+		}
+		if _, err := f.agents.CloseConversation(s.ReplyID); err != nil {
+			t.Fatalf("close %s studio session: %v", backend, err)
+		}
+	}
 	f.rt.resolveLaunch = func(string) (companionLaunchSpec, bool) { return companionLaunchSpec{}, false }
-	if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude or agy") {
+	if _, err := f.rt.StudioSession("pack", t.TempDir()); err == nil || !strings.Contains(err.Error(), "claude, agy, codex, or werk") {
 		t.Fatalf("no harness: %v", err)
 	}
 	if sessions := f.agents.CompanionSessions(mcp.CompanionRoleRigStudio); len(sessions) != 0 {
 		t.Fatalf("refused launch left sessions: %+v", sessions)
+	}
+	for _, want := range []string{"fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write"} {
+		if !strings.Contains(companionStudioPrompt, want) {
+			t.Fatalf("companionStudioPrompt missing %s", want)
+		}
 	}
 }
 

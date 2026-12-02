@@ -1,11 +1,18 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/kang-sw/devenv/internal/wslive"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
@@ -82,17 +89,26 @@ func TestRigStudioAgyApprovalModeAndRestart(t *testing.T) {
 
 }
 
-func TestRigStudioCodexLaunchRefused(t *testing.T) {
+func TestRigStudioPiRPCLaunchRefusedAndCodexAdmitted(t *testing.T) {
+	r := &Runner{opts: Options{Dir: t.TempDir(), Backends: BuiltinBackendRegistrations()}}
+	if _, err := r.RigStudioPermissionMode(BackendPiRPC); err == nil || !strings.Contains(err.Error(), "claude, agy, codex, or werk") {
+		t.Fatalf("PiRPC Studio mode was not refused: %v", err)
+	}
 	h, _ := newCodexLeadHarness(t)
-	h.startAt("http://127.0.0.1:1")
-	for _, mode := range []string{"", "read-only", "danger-full-access"} {
-		if _, err := h.runner.CreateLead(BackendCodex, h.root, LeadOptions{CompanionRole: companionRoleRigStudio, PermissionMode: mode}); err == nil || !strings.Contains(err.Error(), "claude or agy") {
-			t.Fatalf("Codex Studio mode %q was not refused: %v", mode, err)
-		}
+	h.startAt(codexSyntheticEndpoint)
+	st := h.lead(BackendCodex, LeadOptions{CompanionRole: companionRoleRigStudio, PermissionMode: "danger-full-access"})
+	if st.PermissionMode != "workspace-write" {
+		t.Fatalf("Codex Studio mode = %q, want workspace-write", st.PermissionMode)
 	}
-	if h.holders.opCount("spawn") != 0 || len(h.runner.CompanionSessions(companionRoleRigStudio)) != 0 {
-		t.Fatal("refused Codex launch left a holder or session")
+	h.send(st.ID, "ping")
+	eventually(t, "codex studio turn", func() bool {
+		return len(h.holders.acpInputs(h.holder(st.ID), "turn/start")) == 1
+	})
+	turns := h.holders.acpInputs(h.holder(st.ID), "turn/start")
+	if got := jsonAt(turns[0], "approvalPolicy"); got != "on-request" {
+		t.Fatalf("Codex Studio approvalPolicy = %v, want on-request", got)
 	}
+	h.quiesce(st.ID)
 }
 
 func TestRigStudioRejoinRejectsUnsafeMode(t *testing.T) {
@@ -100,11 +116,7 @@ func TestRigStudioRejoinRejectsUnsafeMode(t *testing.T) {
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		rec := Record{Lead: true, Backend: backend, CompanionRole: companionRoleRigStudio, PermissionMode: "unsafe"}
 		c := &conv{r: r, rec: rec}
-		want := "unsafe permission mode"
-		if backend == BackendCodex {
-			want = "unsupported; choose claude or agy"
-		}
-		if err := c.startLead(rec, Profile{}, true); err == nil || !strings.Contains(err.Error(), want) {
+		if err := c.startLead(rec, Profile{}, true); err == nil || !strings.Contains(err.Error(), "unsafe permission mode") {
 			t.Fatalf("%s rejoined: %v", backend, err)
 		}
 	}
@@ -190,5 +202,85 @@ func TestRigStudioLiveHooksHistoryAndSafeRejoin(t *testing.T) {
 	}
 	if writes.Load() != 1 {
 		t.Fatal("replayed completion triggered filesystem hook")
+	}
+}
+
+func TestWerkRigStudioLaunchSkillsWebSearchAndApproval(t *testing.T) {
+	codex, claude := t.TempDir(), t.TempDir()
+	writeWerkSkill(t, filepath.Join(codex, "skills", ".system", "bundled"), "bundled", "studio isolated bundled", "body")
+	const writeArgs = `{"path":"clips-v2/new.clip2.json","content":"{}"}`
+	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
+		func(context.Context, werk.Request) (*werk.Response, error) {
+			return &werk.Response{ID: "r1", Output: []json.RawMessage{json.RawMessage(werkCall("call_w", "fs_write", writeArgs))}}, nil
+		},
+		werkMessage("studio edit complete"),
+	}}
+	h, f, _ := werkHarness(t, model)
+	f.tools = []werk.MCPTool{{Name: "convention.read"}, {Name: "fs.read"}, {Name: "fs.grep"}, {Name: "fs.list"}}
+	var approvedCalls atomic.Int32
+	var escapeErr atomic.Value
+	f.onCall = func(hello wsdashboard.ProxyHello, name string) string {
+		if name != "fs.write" {
+			return "ok"
+		}
+		if err := hello.FileWrites.Approve(context.Background(), wsfs.FileCall{
+			ID:        "call_w",
+			Tool:      "fs.write",
+			Arguments: json.RawMessage(writeArgs),
+		}); err != nil {
+			escapeErr.Store(err.Error())
+			return "error: " + err.Error()
+		}
+		approvedCalls.Add(1)
+		return "wrote clips-v2/new.clip2.json"
+	}
+	environ = func() []string {
+		return []string{"HOME=" + codex, "USERPROFILE=" + codex, "CODEX_HOME=" + codex, "CLAUDE_CONFIG_DIR=" + claude}
+	}
+	packRoot := filepath.Join(t.TempDir(), "pack")
+	if err := os.MkdirAll(packRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeWerkSkill(t, filepath.Join(packRoot, ".agents", "skills", "local"), "local", "studio isolated local", "body")
+	st, err := h.runner.CreateLead(BackendWerk, packRoot, LeadOptions{
+		Model:         "vendor/some-model",
+		CompanionRole: companionRoleRigStudio,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.send(st.ID, "create a clip")
+	eventually(t, "werk studio turn settled", func() bool {
+		rec := werkRecord(t, h, st.ID)
+		return rec.LastTurn != nil && rec.LastTurn.Result.Message == "studio edit complete"
+	})
+	if escapeErr.Load() != nil || approvedCalls.Load() != 1 {
+		t.Fatalf("fs.write approval failed: calls=%d err=%v", approvedCalls.Load(), escapeErr.Load())
+	}
+	hello := f.nextBinding(t)
+	if hello.FileWrites.CurrentAuthority() != wsfs.AuthorityWorkdirWrite || hello.FileWrites.Root != packRoot {
+		t.Fatalf("studio binding mismatch: auth=%q root=%q wantRoot=%q", hello.FileWrites.CurrentAuthority(), hello.FileWrites.Root, packRoot)
+	}
+	model.mu.Lock()
+	reqs := append([]werk.Request(nil), model.reqs...)
+	model.mu.Unlock()
+	if len(reqs) != 2 {
+		t.Fatalf("model requests=%d", len(reqs))
+	}
+	for _, skillMarker := range []string{"studio isolated bundled", "studio isolated local"} {
+		if strings.Contains(reqs[0].Instructions, skillMarker) {
+			t.Fatalf("rig studio werk leaked skill %q", skillMarker)
+		}
+	}
+	for _, want := range []string{"fs_read", "fs_list", "fs_grep", "fs_edit", "fs_write"} {
+		if !strings.Contains(reqs[0].Instructions, want) {
+			t.Fatalf("werk instructions missing Rig Studio guidance %q", want)
+		}
+	}
+	for _, tool := range reqs[0].Tools {
+		raw, _ := json.Marshal(tool)
+		if strings.Contains(string(raw), "web_search") || strings.Contains(string(raw), "exec_") {
+			t.Fatalf("rig studio werk exposed forbidden tool %s", raw)
+		}
 	}
 }
