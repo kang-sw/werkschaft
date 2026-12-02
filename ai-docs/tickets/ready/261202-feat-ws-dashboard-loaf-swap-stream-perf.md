@@ -339,6 +339,81 @@ Verification:
   content as before; deferred regions show the spinner placeholder briefly
   and then their content, without layout shift of the visible board.
 
+### Checkpoint (7a5be1ce0) - 2026-12-02
+
+Phase 1 remains incomplete. The worker stopped under the non-convergence
+rule after the correction run still failed the forced-layout acceptance
+budget. No Phase 1 Result is recorded; Phase 2 remains unresolved and was
+not implemented, following owner decision (2014)=a.
+
+Implemented checkpoints:
+
+- `c5562529c`: canonical incoming board parsing, phased region preparation
+  and frame-coalesced DOM applies, read snapshot reuse, and session-scoped
+  after-paint overview/audit/Mermaid work for initial load and swaps.
+- `52a9c8245`: fixed both Important findings from the independent lite
+  review: invalid anchor search pivots and exception isolation between
+  batched regions. Added regression coverage for both.
+- `7a5be1ce0`: phased whiteboard pill/rail initialization and conversation
+  jump-button updates; adapted isolated Go extraction fixtures.
+
+Verification evidence:
+
+- Baseline `71d5da3ce`: frontend verification passed 256 tests; dashboard
+  Node suite had 2,129 tests (2,110 passed, one failed, 18 skipped). The
+  unchanged-turn whiteboard fold assertion in `session-reentry-burst.test.cjs`
+  was already failing. Baseline Go had ten dashboard failures, plus
+  `wsholdergo` descendant cleanup and generated-package catalog failures.
+  Running `python3 scripts/generate-package-assets.py` remotely resolved
+  the package/catalog failures without source changes. Windows vet passed.
+- Correction run `exec_evident-vastly-phony` on w5090: combined dashboard
+  and whiteboard Node suites had 2,169 tests (2,149 passed, the same one
+  failed, 19 skipped). `go test ./internal/wsdashboard ./internal/wswhiteboard`
+  passed whiteboard; dashboard retained its ten baseline failures and one
+  new fixture failure: `TestBoardHistoryHooksSurroundSSESwap` throws
+  `ReferenceError: prepareSwap is not defined`. The fixture's executable
+  source assembly still needs correction; changing only its initial static
+  extraction was insufficient. `GOOS=windows go vet ./...` passed.
+- Current browser results: `TestJankRecorderContracts` passed all 23
+  contracts; `TestWarmSwitchReadsBrowser` passed with seven region messages
+  sharing one scroll read phase; `TestSessionSwapBrowser` passed its
+  repeated swaps, shell frame identity, and late-answer checks. The earlier
+  shell identity failure did not recur on either current or base assets.
+- `TestSwapForcedLayoutsBrowser` failed twice: initially 7/7/7 forced
+  layouts, then 7/6/6 after the boot correction, against provisional
+  `MAX_FORCED = 5`. A same-snapshot comparison using base JavaScript assets
+  measured 7/8/7 against its original limit of 6. The current implementation
+  improves some swaps but does not meet Decision 7's strictly-below-6 gate.
+  The limit remains provisional; it was not raised to hide the failure.
+- Remaining current trace sites include editor focus/reconciliation,
+  board-note editor attachment/render, the shared whiteboard read step,
+  session scroll placement, shell bridge posting, iframe sizing, and the
+  explicitly deferred `freeOnCardResize` path. Do not implement Phase 2
+  resize changes as part of this retry without a new owner direction.
+- The independent lite review artifact is
+  `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/ba8885d2-01-findings.md`.
+  Both Important findings were fixed once; no re-review was run, per the
+  allocated lite policy. Minor follow-ups include conservative flushes
+  before every non-region event, no explicit paired entries/convlive test,
+  retained Mermaid placeholder height and loader retry behavior, and a
+  possible initial ResizeObserver height mismatch. None was promoted to a
+  Critical finding.
+
+Retry context:
+
+- Stop reason: second failure of the forced-layout budget after a correction,
+  and repeated missing-dependency failure in the isolated history fixture.
+  The next worker must retry at the lead-selected higher tier.
+- Reproduce remotely with
+  `bash D:/sys_lock.sh remote w5090 parallel-run loaf-retry 15 --sync 'D:\Workspace\Repos\.ws-worktrees\devenv\atlantic-refurbish-envoy' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && python3 scripts/generate-package-assets.py && WS_PLAYWRIGHT_MODULE=/tmp/shellredesign-pw/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=/home/sw.kang-libhbs/.cache/ms-playwright go test ./internal/wsdashboard -run "^(TestSwapForcedLayoutsBrowser|TestBoardHistoryHooksSurroundSSESwap)$" -count=1 -v'`.
+- No local Go tests/builds were run. Remote baseline diagnostic helpers were
+  removed from the worktree after completion. No approved visual reference
+  was linked; the full deferred-region LOOK acceptance remains unverified.
+- Dogfood surprise outside this ticket's scope: one `exec.shell` launch
+  failed to obtain its holder descriptor within 20 seconds, and Bash-based
+  Node checks hung while direct `node.exe` execution worked. The lead was
+  notified for disposition; no unrelated tooling fix was included.
+
 ### Phase 2: topic history and resize cascades (P2 + P3)
 
 Priority 1 first:
