@@ -136,6 +136,54 @@ func TestAuditSnapshotFocusedCeilingDropsOldestLogs(t *testing.T) {
 	}
 }
 
+func heavyAuditState(topic string, items, panels int) *State {
+	s := &State{Topics: []TopicDoc{{Name: topic}}}
+	for i := 1; i <= items; i++ {
+		s.Items = append(s.Items, Item{ID: i, Topic: topic, Status: StatusOpen, Title: strings.Repeat("t", 1500), Rationale: strings.Repeat("r", 1500), Recommendation: strings.Repeat("c", 1500)})
+	}
+	for i := 1; i <= panels; i++ {
+		s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: fmt.Sprintf("e%d", 100+i), Kind: EntryPanel, PanelID: fmt.Sprintf("p%d", i), PanelName: fmt.Sprintf("panel%d", i), Recap: strings.Repeat("p", 1500)})
+	}
+	return s
+}
+
+// Metadata pressure forces tier 2 but must not fragment retained logs.
+func TestAuditSnapshotFocusedTier2KeepsLogWhole(t *testing.T) {
+	s := heavyAuditState("w", 36, 0)
+	log := strings.Repeat("a", 3000)
+	s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: "e1", Kind: EntryAgent, Text: log})
+	b := &BoardDB{state: s, generation: 1}
+	data, _, err := b.AuditSnapshot("w")
+	if err != nil || len(data) > focusedAuditCeiling {
+		t.Fatalf("ceiling: %d %v", len(data), err)
+	}
+	topic := readAudit(t, b, "w").Topics[0]
+	if len(topic.Logs) != 1 || topic.Logs[0].Text != log {
+		t.Fatalf("log fragmented or dropped: %d logs", len(topic.Logs))
+	}
+}
+
+func TestAuditSnapshotCeilingsEnforcedWithHeavyMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		topic   string
+		ceiling int
+	}{{"w", focusedAuditCeiling}, {"", fullAuditBudget}} {
+		s := heavyAuditState("w", 300, 40)
+		for i := 1; i <= 30; i++ {
+			s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: fmt.Sprintf("e%d", i), Kind: EntryAgent, Text: strings.Repeat("l", 3000)})
+		}
+		b := &BoardDB{state: s, generation: 1}
+		data, _, err := b.AuditSnapshot(tc.topic)
+		if err != nil || len(data) > tc.ceiling {
+			t.Fatalf("%q: ceiling %d exceeded: %d %v", tc.topic, tc.ceiling, len(data), err)
+		}
+		doc := readAudit(t, b, tc.topic)
+		if !doc.Truncated || len(doc.Topics) != 1 {
+			t.Fatalf("%q: truncated=%v topics=%d", tc.topic, doc.Truncated, len(doc.Topics))
+		}
+	}
+}
+
 func TestAuditSnapshotTopicErrorsAndEmptyBoard(t *testing.T) {
 	b := &BoardDB{generation: 3}
 	if doc := readAudit(t, b, ""); len(doc.Topics) != 0 {

@@ -82,7 +82,7 @@ const focusedAuditCeiling = 64 << 10
 
 var focusedAuditTiers = []auditLimits{
 	{logs: 50, logText: 4096, recap: 1024, itemText: 1024, answer: 1024, structural: 1024, answered: 20, statePanel: 8192},
-	{logs: 50, logText: 2048, recap: 400, itemText: 480, answer: 480, structural: 600, answered: 10, statePanel: 4096},
+	{logs: 50, logText: 4096, recap: 400, itemText: 480, answer: 480, structural: 600, answered: 10, statePanel: 4096},
 }
 
 // Full-board audits shrink by per-topic log count first; a retained log line
@@ -189,6 +189,9 @@ func (b *BoardDB) AuditSnapshot(topic string) ([]byte, uint64, error) {
 				break
 			}
 		}
+		if err == nil && len(data) > focusedAuditCeiling {
+			data, err = enforceCeiling(&doc, focusedAuditCeiling)
+		}
 		return data, revision, err
 	}
 	for _, lim := range fullAuditTiers {
@@ -197,7 +200,129 @@ func (b *BoardDB) AuditSnapshot(topic string) ([]byte, uint64, error) {
 			break
 		}
 	}
+	if err == nil && len(data) > fullAuditBudget {
+		data, err = enforceCeiling(&doc, fullAuditBudget)
+	}
 	return data, revision, err
+}
+
+// enforceCeiling is the last-resort bounded fallback: it progressively sheds
+// content until the serialized document fits, so the ceiling is never exceeded.
+// Every shed step marks the document truncated.
+func enforceCeiling(doc *auditDocument, ceiling int) ([]byte, error) {
+	var data []byte
+	var err error
+	fits := func() bool {
+		data, err = json.Marshal(doc)
+		return err != nil || len(data) <= ceiling
+	}
+	c := &auditClipper{}
+	each := func(f func(t *auditTopic)) {
+		for i := range doc.Topics {
+			f(&doc.Topics[i])
+		}
+		doc.Truncated = true
+	}
+	// Oldest logs first, from the topic holding the most, down to none.
+	for !fits() {
+		best := -1
+		for i := range doc.Topics {
+			if len(doc.Topics[i].Logs) > 0 && (best < 0 || len(doc.Topics[i].Logs) > len(doc.Topics[best].Logs)) {
+				best = i
+			}
+		}
+		if best < 0 {
+			break
+		}
+		t := &doc.Topics[best]
+		t.Logs = t.Logs[1:]
+		t.OmittedLogs++
+		doc.Truncated = true
+	}
+	steps := []func(){
+		func() { // answered items
+			each(func(t *auditTopic) {
+				kept := t.Items[:0:0]
+				for _, it := range t.Items {
+					if it.Status == StatusOpen {
+						kept = append(kept, it)
+					} else {
+						t.OmittedAnswered++
+					}
+				}
+				t.Items = kept
+			})
+		},
+		func() {
+			each(func(t *auditTopic) {
+				if t.StatePanel != nil {
+					t.StatePanel.Text = c.clip(t.StatePanel.Text, 1024)
+				}
+			})
+		},
+		func() { each(func(t *auditTopic) { t.StatePanel = nil }) },
+		func() {
+			each(func(t *auditTopic) {
+				for i := range t.Panels {
+					t.Panels[i].Text = ""
+				}
+			})
+		},
+		func() {
+			each(func(t *auditTopic) {
+				if len(t.Panels) > 8 {
+					t.Panels = t.Panels[len(t.Panels)-8:]
+				}
+			})
+		},
+		func() {
+			each(func(t *auditTopic) {
+				for i := range t.Items {
+					it := &t.Items[i]
+					it.Rationale, it.Recommendation = c.clip(it.Rationale, 200), c.clip(it.Recommendation, 200)
+					it.Title = c.clip(it.Title, 120)
+					it.Answer, it.AnswerQuote = c.clip(it.Answer, 120), c.clip(it.AnswerQuote, 120)
+				}
+			})
+		},
+		func() {
+			each(func(t *auditTopic) {
+				for i := range t.Items {
+					it := &t.Items[i]
+					it.Rationale, it.Recommendation, it.Answer, it.AnswerQuote = "", "", "", ""
+					it.Title = c.clip(it.Title, 60)
+					it.Evidence = nil
+				}
+			})
+		},
+		func() { each(func(t *auditTopic) { t.Panels = nil }) },
+	}
+	for _, step := range steps {
+		if fits() {
+			return data, err
+		}
+		step()
+	}
+	// Drop excess open items, then whole topics, from the tail.
+	for !fits() {
+		last := -1
+		for i := range doc.Topics {
+			if len(doc.Topics[i].Items) > 0 && (last < 0 || len(doc.Topics[i].Items) >= len(doc.Topics[last].Items)) {
+				last = i
+			}
+		}
+		if last < 0 {
+			break
+		}
+		t := &doc.Topics[last]
+		t.Items = t.Items[:len(t.Items)-1]
+		doc.Truncated = true
+	}
+	for !fits() && len(doc.Topics) > 0 {
+		doc.Topics = doc.Topics[:len(doc.Topics)-1]
+		doc.Truncated = true
+	}
+	return data, err
 }
 
 // trimOldestLogs drops the focused topic's oldest logs, keeping at least one,
