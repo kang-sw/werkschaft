@@ -285,6 +285,7 @@
           if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
           if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
           mermaid([n]);
+          math([n]);
         },
         drag: function (on) {
           if (on) return;
@@ -491,6 +492,7 @@
     indexFrames(target);
     if (window.wbForm) window.wbForm();
     mermaid([target]);
+    math([target]);
     applySent(true);
     if (window.wbPill && window.wbPill.syncTopicBars) window.wbPill.syncTopicBars();
     if (window.WsOverview && window.WsOverview.syncPlaceholder) window.WsOverview.syncPlaceholder(target, true);

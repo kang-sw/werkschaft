@@ -497,6 +497,7 @@
               const bubble = doc.createElement("div");
               bubble.className = "ws-cm-bubble ws-cm-md";
               renderMarkdownInto(doc, bubble, msg.text || "");
+              hydrateMath(bubble);
               hydrateReply(bubble, msg);
               const time = doc.createElement("time");
               time.className = "ws-cm-time";
@@ -568,6 +569,52 @@
       syncInputSize();
     }
 
+    // On-demand KaTeX MathML hydration for Companion Messenger bubbles.
+    // Zero script fetch when no unrendered .ws-math placeholder is present.
+    let mathLoading = false;
+    function hasUnrenderedMath(root) {
+      if (!root) return false;
+      if (root.nodeType === 1 && typeof root.matches === "function" && root.matches(".ws-math:not([data-math-rendered])")) {
+        return true;
+      }
+      if (typeof root.querySelector === "function" && root.querySelector(".ws-math:not([data-math-rendered])")) {
+        return true;
+      }
+      if (typeof root.all === "function") {
+        return root.all().some(el => (el.className || "").split(/\s+/).includes("ws-math") && !el.hasAttribute?.("data-math-rendered"));
+      }
+      return false;
+    }
+    function hydrateMath(root) {
+      const doc = docRef();
+      if (!doc || !global.wbKatexFile || !hasUnrenderedMath(root)) return;
+      if (global.katex) {
+        if (global.WsMath && typeof global.WsMath.render === "function") {
+          global.WsMath.render(root);
+        } else if (typeof global.wbMath === "function") {
+          global.wbMath();
+        }
+        return;
+      }
+      if (mathLoading) return;
+      const head = doc.head || doc.body || doc.documentElement;
+      if (!head || typeof doc.createElement !== "function") return;
+      mathLoading = true;
+      const s = doc.createElement("script");
+      s.src = global.wbKatexFile;
+      s.onload = () => {
+        mathLoading = false;
+        if (typeof global.wbMath === "function") global.wbMath();
+        else if (global.WsMath && typeof global.WsMath.render === "function") global.WsMath.render(doc);
+      };
+      s.onerror = () => {
+        mathLoading = false;
+        if (typeof s.remove === "function") s.remove();
+        else if (s.parentNode) s.parentNode.removeChild(s);
+      };
+      head.append(s);
+    }
+
     // Server-render authored views; user messages keep the plain Markdown path.
     const replyFrames = new Set();
     let replyThemeObserver = null;
@@ -589,6 +636,7 @@
             replyFrames.add(frame);
             p.replaceWith(frame);
           });
+          hydrateMath(bubble);
         }).catch(() => {});
     }
     function replyTheme(frame) {
@@ -607,6 +655,7 @@
     }
 
     function dispose() {
+      mathLoading = false;
       global.removeEventListener?.("message", replyMessage);
       replyFrames.clear();
       replyThemeObserver?.disconnect();

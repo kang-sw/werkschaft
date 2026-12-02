@@ -462,6 +462,7 @@
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(el);
     if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
     mermaid([el]);
+    math([el]);
   });
   window.addEventListener("hashchange", function () { boardJump(location.hash.slice(1)); });
   if (location.hash) boardJump(location.hash.slice(1));

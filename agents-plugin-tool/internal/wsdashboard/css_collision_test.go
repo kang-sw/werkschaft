@@ -126,6 +126,7 @@ var allowedCSSOverlaps = map[string]string{
 	"wb-rail dashboard,whiteboard":      "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"wb-stuck dashboard,whiteboard":     "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"why dashboard,whiteboard":          "dashboard extends the whiteboard board vocabulary it is inlined after",
+	"ws-math-block dashboard,whiteboard": "dashboard compacts the shared whiteboard display-math block margin inside .wbupdate-panel-body.md",
 	"wstoast dashboard,tracker":         "pre-existing dashboard and tracker overlap (host styles the tracker mount), grandfathered",
 }
 

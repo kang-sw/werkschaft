@@ -209,6 +209,7 @@
         if (window.wbForm) window.wbForm();
         bindCapsuleNotes();
         mermaid(ins);
+        math(ins);
         syncChips();
         // The notes came back with their markers (writeAnswers); their image
         // rows go back after them, and a note the swap took drops its images.

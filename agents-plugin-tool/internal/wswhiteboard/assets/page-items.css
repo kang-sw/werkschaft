@@ -123,25 +123,38 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 /* markdown in item fields: inline code everywhere, blocks inside .md */
 :not(pre) > code { font-size: .92em; background: var(--wb-muted); border-radius: 4px; padding: 0 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .cbar code { background: rgb(255 255 255 / .18); }
-.md > :first-child { margin-top: 0; }
-.md > :last-child { margin-bottom: 0; }
-.md p, .md ul, .md ol, .md pre, .md table, .md blockquote { margin: 0 0 6px; }
+.md { line-height: 1.6; max-width: 100%; word-break: keep-all; overflow-wrap: break-word; }
+.md a, .md :not(pre) > code { overflow-wrap: anywhere; word-break: normal; }
+.md p, .md ul, .md ol, .md pre, .md table, .md blockquote, .md .ws-math-block { margin: 0 0 10px; }
 .md ul { padding-left: 18px; }
 .md ol { padding-left: 2.6em; }
-.md li { margin: 2px 0; }
-.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-size: inherit; margin: 0 0 4px; }
-.md blockquote { padding: 5px 11px; border-left: 3px solid color-mix(in srgb, var(--wb-primary) 70%, transparent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--wb-primary) 7%, transparent); color: color-mix(in srgb, var(--wb-fg) 78%, var(--wb-muted-fg)); }
+.md li { margin: 4px 0; }
+.md h1 { font-size: 1.48em; font-weight: 800; line-height: 1.3; margin: 14px 0 8px; letter-spacing: -0.02em; }
+.md h2 { font-size: 1.26em; font-weight: 750; line-height: 1.34; margin: 14px 0 6px; letter-spacing: -0.015em; }
+.md h3 { font-size: 1.12em; font-weight: 700; line-height: 1.36; margin: 12px 0 5px; }
+.md h4 { font-size: 1.04em; font-weight: 700; line-height: 1.38; margin: 10px 0 4px; }
+.md h5 { font-size: 0.96em; font-weight: 650; line-height: 1.4; margin: 8px 0 4px; }
+.md h6 { font-size: 0.9em; font-weight: 650; line-height: 1.4; margin: 8px 0 4px; color: var(--wb-muted-fg); }
+.md hr { border: 0; border-top: 1px solid var(--wb-line); margin: 12px 0; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md blockquote { padding: 7px 12px; border-left: 3px solid color-mix(in srgb, var(--wb-primary) 62%, transparent); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); color: color-mix(in srgb, var(--wb-fg) 84%, var(--wb-muted-fg)); }
 .md blockquote > :first-child { margin-top: 0; }
 .md blockquote > :last-child { margin-bottom: 0; }
 .md img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
-.md pre { background: var(--wb-muted); border-radius: 8px; padding: 6px 9px; overflow-x: auto; font-size: 12.5px; }
+.md pre { background: var(--wb-muted); border-radius: 8px; padding: 8px 11px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
 .md pre > code { background: none; padding: 0; font-size: inherit; }
+/* LaTeX MathML output (KaTeX output: "mathml") */
+.ws-math, .ws-math math { font-family: "Cambria Math", "STIX Two Math", Georgia, "Times New Roman", serif; color: var(--wb-fg); }
+.ws-math-inline { display: inline; font-size: 1.02em; }
+.ws-math-block { display: block; max-width: 100%; overflow-x: auto; padding: 9px 13px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fg) 4%, var(--wb-bg)); font-size: 1.05em; line-height: 1.5; text-align: center; }
+.ws-math-block math { display: inline-block; max-width: 100%; }
 .md code.language-diff > .wb-diff-add, .md code.language-patch > .wb-diff-add { color: var(--wb-ck-ok); background: color-mix(in srgb, var(--wb-ck-ok) 14%, transparent); }
 .md code.language-diff > .wb-diff-remove, .md code.language-patch > .wb-diff-remove { color: var(--wb-ck-no); background: color-mix(in srgb, var(--wb-ck-no) 14%, transparent); }
 .md code.language-diff > .wb-diff-hunk, .md code.language-patch > .wb-diff-hunk { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 9%, transparent); }
 .md code.language-diff > .wb-diff-file, .md code.language-patch > .wb-diff-file { color: var(--wb-muted-fg); font-weight: 700; }
 /* code blocks (code.js): the pre sits in div.cb, which carries the copy button; a block of two or more lines also has a number gutter, a flex sibling of the code that stays at the left edge while a wide block scrolls (its shadow covers the pre's left padding, where the scrolled code would show) and is never selected or copied */
-.md .cb { position: relative; margin: 0 0 6px; }
+.md .cb { position: relative; margin: 0 0 10px; }
 .md > .cb:last-child { margin-bottom: 0; }
 .cb > pre { margin: 0; }
 .cb-ln > pre { display: flex; }
@@ -163,8 +176,8 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .cb-wrap code.language-diff > .cl, .cb-wrap code.language-patch > .cl { min-height: 1lh; }
 .cb-wrap .cl::before { content: attr(data-n); position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--nd, 1) * 1ch + 8px); text-align: right; padding-right: 0; color: var(--wb-muted-fg); border-right: 1px solid var(--wb-line); user-select: none; -webkit-user-select: none; }
 /* Preserve readable minimum widths and scroll wide tables in the document body. */
-.md table { display: table; width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; border: 1px solid var(--wb-line); border-radius: 8px; overflow-wrap: normal; }
-.md th, .md td { padding: 5px 10px; vertical-align: top; max-width: 24ch; overflow-wrap: break-word; word-break: keep-all; }
+.md table { display: table; width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; background: color-mix(in srgb, var(--wb-fg) 2%, transparent); border: 1px solid color-mix(in srgb, var(--wb-line) 75%, transparent); border-radius: 8px; overflow-wrap: normal; }
+.md th, .md td { padding: 6px 10px; vertical-align: top; max-width: 24ch; overflow-wrap: break-word; word-break: keep-all; }
 .md td :not(pre) > code, .md th :not(pre) > code { overflow-wrap: break-word; word-break: normal; }
 .md th + th, .md td + td { border-left: 1px solid color-mix(in srgb, var(--wb-line) 55%, transparent); }
 .md th:not([align]) { text-align: left; }
@@ -212,6 +225,12 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .opts.stack { flex-direction: column; }
 .opts.stack .opt { flex: none; width: 100%; grid-template-columns: 18px minmax(0, 1fr); user-select: text; }
 .opts.stack .opt .md { min-width: 0; }
+.opt .md { line-height: 1.5; }
+.opt .md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: 700; line-height: inherit; letter-spacing: normal; color: inherit; margin: 0 0 4px; }
+.opt .md :is(p, ul, ol, pre, table, blockquote, .ws-math-block, .cb) { margin: 0 0 6px; }
+.opt .md li { margin: 2px 0; }
+.opt .md > :first-child { margin-top: 0; }
+.opt .md > :last-child { margin-bottom: 0; }
 .opt[role="button"]:focus-visible { outline: 2px solid var(--wb-accent-policy); outline-offset: 2px; }
 .rec-line { margin-top: 8px; font-size: 12.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .rec-line b { color: var(--wb-accent-policy); display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; }

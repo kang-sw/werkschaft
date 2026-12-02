@@ -6,6 +6,36 @@
   var mmdSeq = 0;
   var activeViews = [];
 
+  var VIEW_I18N = {
+    "js.wb.view.deep.prefix": "Details",
+    "js.wb.view.depth.badge.collapsed": "🔒 Core locked",
+    "js.wb.view.depth.badge.expanded": "🔒 Full detail",
+    "js.wb.view.depth.badge.free": "Selective",
+    "js.wb.view.depth.count": "{0}/{1} open",
+    "js.wb.view.depth.deep": "Full detail",
+    "js.wb.view.depth.intuition": "Core only",
+    "js.wb.view.depth.label": "Reading depth",
+    "js.wb.view.depth.standard": "Selective",
+    "js.wb.view.term.close": "Close",
+    "js.wb.view.term.dialog": "Term details",
+    "js.wb.view.term.hint.hover": "Click to pin · Hover card to keep open",
+    "js.wb.view.term.hint.pinned": "Click chip again or press Esc to unpin",
+    "js.wb.view.term.pinned": "Pinned"
+  };
+
+  function viewT(key) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    if (typeof global.wsT === "function") {
+      var resolved = global.wsT.apply(global, [key].concat(args));
+      if (resolved && resolved !== key) return resolved;
+    }
+    var tpl = Object.prototype.hasOwnProperty.call(VIEW_I18N, key) ? VIEW_I18N[key] : key;
+    return tpl.replace(/\{(\d+)\}/g, function (m, idx) {
+      var n = parseInt(idx, 10);
+      return n >= 0 && n < args.length ? String(args[n]) : m;
+    });
+  }
+
 
   var FALLBACK = {
     dark: {

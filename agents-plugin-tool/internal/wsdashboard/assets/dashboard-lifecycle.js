@@ -57,6 +57,7 @@
     step("bootFormat", function () {
       fmtTimes(doc);
       mermaid();
+      math();
     });
     step("bootScroll", function () {
       if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();
