@@ -58,6 +58,12 @@ export function mount(doc: Document, win: Window): () => void {
     active = null;
     pop.hidden = true;
   }
+  // Focusout, Escape and pointer exit can all arrive for one frame reference.
+  // Keep one cancellable close so an old signal cannot dismiss the next hover.
+  function scheduleClose(): void {
+    win.clearTimeout(leaving);
+    leaving = win.setTimeout(close, 120);
+  }
   async function lookup(target: string, rid: string): Promise<ReferencePreview | null> {
     const local = previewFromDOM(doc, target);
     if (local) return local;
@@ -102,7 +108,7 @@ export function mount(doc: Document, win: Window): () => void {
   const out = (ev: Event): void => {
     const next = (ev as MouseEvent).relatedTarget as Node | null;
     if (next && (pop.contains(next) || active?.contains(next))) return;
-    if (chip(ev.target)) leaving = win.setTimeout(close, 120);
+    if (chip(ev.target)) scheduleClose();
   };
   // Opaque-origin document bodies relay hover just like their navigation.
   // Admit only a live production frame with its matching document identity.
@@ -113,7 +119,10 @@ export function mount(doc: Document, win: Window): () => void {
     if (v.wbDoc !== "ref-preview" && v.wbDoc !== "ref-hide") return;
     const frame = [...doc.querySelectorAll<HTMLIFrameElement>("iframe[data-doc-key][data-doc]")].find(f => f.contentWindow === ev.source);
     if (!frame || frame.getAttribute("data-doc-key") !== v.docKey || frame.getAttribute("data-doc") !== v.docKey) return;
-    if (v.wbDoc === "ref-hide") { if (active === frame) leaving = win.setTimeout(close, 120); return; }
+    if (v.wbDoc === "ref-hide") {
+      if (active === frame && (!v.target || v.target === activeTarget)) scheduleClose();
+      return;
+    }
     const r = v.rect as Record<string, unknown> | undefined;
     if (typeof v.target !== "string" || !/^(?:item-[1-9]\d*|[pe][1-9]\d*|topic-(?:[a-f0-9]{2})+)$/.test(v.target) || !r) return;
     const coords = [r.left, r.top, r.right, r.bottom];
@@ -124,9 +133,15 @@ export function mount(doc: Document, win: Window): () => void {
     });
   };
   const keep = (): void => win.clearTimeout(leaving);
-  const leave = (): void => { leaving = win.setTimeout(close, 120); };
+  const leave = (): void => scheduleClose();
   const key = (ev: KeyboardEvent): void => { if (ev.key === "Escape") close(); };
-  const scroll = (ev: Event): void => { if (!pop.contains(ev.target as Node)) close(); };
+  const scroll = (ev: Event): void => {
+    if (pop.contains(ev.target as Node)) return;
+    // Native focus scroll is dispatched after focusin. Its pending preview
+    // measures the final bounds; cancelling it would leave keyboard users idle.
+    if (pop.hidden && active && active === doc.activeElement) return;
+    close();
+  };
   const visibility = (): void => { if (doc.hidden) close(); };
   // Stream updates invalidate endpoint previews; observing mutations needs no
   // layout, polling, or file access and ignores this popover's own writes.

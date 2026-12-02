@@ -53,12 +53,13 @@
   }
   function refHide(ev) {
     var ref = ev.target && ev.target.closest && ev.target.closest("a.wbref[data-wb-nav]");
-    if (ref && !(ev.relatedTarget && ref.contains(ev.relatedTarget))) post({ wbDoc: "ref-hide" });
+    if (ref && !(ev.relatedTarget && ref.contains(ev.relatedTarget))) post({ wbDoc: "ref-hide", target: ref.getAttribute("data-wb-nav") });
   }
   d.addEventListener("mouseover", refPreview);
   d.addEventListener("mouseout", refHide);
   d.addEventListener("focusin", refPreview);
   d.addEventListener("focusout", refHide);
+  d.addEventListener("pointerleave", function () { post({ wbDoc: "ref-hide" }); });
   d.addEventListener("keydown", function (ev) { if (ev.key === "Escape") post({ wbDoc: "ref-hide" }); });
 
   var last = -1;

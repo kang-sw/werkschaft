@@ -231,3 +231,22 @@ func TestWrefNamedPanelAndPreviews(t *testing.T) {
 		t.Fatal("unbounded preview", len([]rune(got)))
 	}
 }
+
+func TestWrefPairedLayout(t *testing.T) {
+	lookup := NewReferenceLookup(wrefState())
+	for _, target := range []string{`q="123"`, `p="3"`, `e="12"`} {
+		for _, label := range []string{"42", "Short label", "Long Korean 한글 reference label"} {
+			source := `<ws:wref ` + target + `>` + label + `</ws:wref>`
+			for _, raw := range []bool{false, true} {
+				out := string(RenderText(source, TextTargets{HTML: raw, References: lookup}))
+				inline := strings.HasPrefix(label, "Long")
+				if strings.Contains(out, "is-inline") != inline || strings.Contains(out, "⁠") != inline {
+					t.Fatalf("%s raw=%t: %s", source, raw, out)
+				}
+			}
+		}
+	}
+	if out := string(RenderText(`<ws:wref topic="plan">Short</ws:wref>`, TextTargets{References: lookup})); !strings.Contains(out, "⁠") {
+		t.Fatal("even short topic labels flow inline", out)
+	}
+}

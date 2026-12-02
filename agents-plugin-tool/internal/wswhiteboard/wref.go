@@ -564,9 +564,15 @@ func referenceHTML(ref Reference, inLink bool, trusted *[]trustedTarget, prefix 
 	if inLink || ref.literal {
 		return label
 	}
+	// Short custom labels on numeric references retain the compact pill;
+	// topics and longer prose flow with the surrounding text.
+	inline := ref.Kind == "topic" || ref.Paired && utf8.RuneCountInString(ref.Label) > 12
 	class := "wbref"
 	if ref.Paired {
 		class += " is-paired"
+	}
+	if inline && ref.Kind != "topic" {
+		class += " is-inline"
 	}
 	attrs := [][2]string{{"class", class}, {"data-kind", ref.Kind}}
 	tag := "span"
@@ -585,7 +591,7 @@ func referenceHTML(ref Reference, inLink bool, trusted *[]trustedTarget, prefix 
 		*trusted = append(*trusted, trustedTarget{attrs: attrs, reference: true})
 		b.WriteString(` ` + trustAttr + `="` + prefix + strconv.Itoa(len(*trusted)-1) + `"`)
 	}
-	if ref.Kind == "topic" || ref.Paired {
+	if inline {
 		label = "⁠" + label
 	}
 	b.WriteString(`><span class="wbref-ico" aria-hidden="true"><svg viewBox="0 0 16 16">` + referenceIcon(ref.Kind) + `</svg></span><span class="wbref-lbl">` + label + `</span></` + tag + `>`)

@@ -861,7 +861,7 @@
         }
         if (key === "class") {
           var classes = value.split(/\s+/).filter(function (c) {
-            if (/^(?:wbref(?:-ico|-lbl)?|is-paired)$/.test(c)) return !!inChip;
+            if (/^(?:wbref(?:-ico|-lbl)?|is-paired|is-inline)$/.test(c)) return !!inChip;
             return /^(?:wsv-mono|wsv-muted)$/.test(c);
           });
           if (classes.length) clone.setAttribute("class", classes.join(" "));

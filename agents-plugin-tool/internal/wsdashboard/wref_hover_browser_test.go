@@ -34,6 +34,9 @@ func TestWrefHoverBrowser(t *testing.T) {
 	st.Topics[0].Entries = []wswhiteboard.Entry{{ID: "e8", Kind: wswhiteboard.EntryAgent, Text: "Retained entry summary"}, {ID: "e9", Kind: wswhiteboard.EntryPanel, PanelID: "p2", PanelName: "state", Recap: "Panel summary", Text: "Current body"}}
 	refs := wswhiteboard.NewReferenceLookup(st)
 	source := dashboardWrefs + ` <ws:wref topic="plan" panel="state"/> <ws:wref topic="plan">긴 사용자 지정 한글 참조 레이블과 English words wrap naturally across narrow lines</ws:wref>`
+	for _, target := range []string{`q="42"`, `p="2"`, `e="8"`} {
+		source += ` <ws:wref ` + target + `>42</ws:wref> <ws:wref ` + target + `>Long paired 한글 reference label wraps naturally over lines</ws:wref>`
+	}
 	rendered := wswhiteboard.RenderText(source, wswhiteboard.TextTargets{References: refs})
 	frameScript, err := os.ReadFile("../wswhiteboard/assets/doc-frame.js")
 	if err != nil {

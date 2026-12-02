@@ -269,7 +269,7 @@ a { color: var(--wb-primary); }
 
 
 /* Option B: inline topic/custom labels clone their wash across wrapped lines. */
-.wbref[data-kind="topic"], .wbref.is-paired {
+.wbref[data-kind="topic"], .wbref.is-inline {
   display: inline;
   max-width: none;
   height: auto;
@@ -286,15 +286,15 @@ a { color: var(--wb-primary); }
   text-underline-offset: 3px;
   box-shadow: none;
 }
-.wbref[data-kind="topic"] .wbref-lbl, .wbref.is-paired .wbref-lbl {
+.wbref[data-kind="topic"] .wbref-lbl, .wbref.is-inline .wbref-lbl {
   white-space: normal;
   overflow: visible;
 }
-.wbref[data-kind="topic"] .wbref-ico, .wbref.is-paired .wbref-ico {
+.wbref[data-kind="topic"] .wbref-ico, .wbref.is-inline .wbref-ico {
   margin-right: .16em;
   vertical-align: -.06em;
 }
-.wbref[data-kind="topic"]:hover, .wbref.is-paired:hover {
+.wbref[data-kind="topic"]:hover, .wbref.is-inline:hover {
   background: color-mix(in srgb, var(--ref-c) 19%, transparent);
   text-decoration-color: var(--ref-c);
   box-shadow: none;
