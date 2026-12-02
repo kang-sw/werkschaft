@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -21,6 +22,7 @@ import (
 type Reference struct {
 	Kind, ID, Label, Anchor, Topic string
 	Canonical                      string
+	Summary, Status                string
 	Paired                         bool
 	Resolved                       bool
 	literal                        bool
@@ -31,6 +33,18 @@ type Reference struct {
 type ReferenceLookup map[string]Reference
 
 func referenceKey(kind, id string) string { return kind + ":" + id }
+
+func panelReferenceKey(topic, panel string) string {
+	return "panel:" + strconv.Quote(topic) + ":" + strconv.Quote(panel)
+}
+
+func referenceSummary(source string) string {
+	source = strings.Join(strings.Fields(PlainHTML(source)), " ")
+	if utf8.RuneCountInString(source) > 480 {
+		return string([]rune(source)[:480]) + "…"
+	}
+	return source
+}
 
 func referenceTopic(name string) string { return "topic-" + hex.EncodeToString([]byte(name)) }
 
@@ -49,10 +63,21 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 		anchor := referenceTopic(name)
 		out[referenceKey("topic", name)] = Reference{Kind: "topic", ID: name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true}
 	}
+	closed := map[string]bool{}
+	for _, name := range s.ClosedTopics {
+		closed[name] = true
+	}
 	for _, item := range s.Items {
 		addTopic(item.Topic)
 		id := strconv.Itoa(item.ID)
-		out[referenceKey("q", id)] = Reference{Kind: "q", ID: id, Label: FormatID(item.ID), Anchor: "item-" + id, Topic: referenceTopic(item.Topic), Resolved: true}
+		topicRef := out[referenceKey("topic", item.Topic)]
+		topicRef.Summary = referenceSummary(item.Title)
+		topicRef.Status = "open"
+		if closed[item.Topic] {
+			topicRef.Status = "closed"
+		}
+		out[referenceKey("topic", item.Topic)] = topicRef
+		out[referenceKey("q", id)] = Reference{Kind: "q", ID: id, Label: FormatID(item.ID), Anchor: "item-" + id, Topic: referenceTopic(item.Topic), Resolved: true, Summary: referenceSummary(item.Title + " " + item.Rationale), Status: item.Status}
 	}
 	for _, topic := range s.Topics {
 		anchor := referenceTopic(topic.Name)
@@ -60,11 +85,37 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 		if label == "" {
 			label = topic.Name
 		}
-		out[referenceKey("topic", topic.Name)] = Reference{Kind: "topic", ID: topic.Name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true}
+		summary := topic.Recap
+		if summary == "" {
+			summary = topic.Body
+		}
 		for _, e := range topic.Entries {
-			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true}
+			if e.Recap != "" {
+				summary = e.Recap
+			} else if e.Kind == EntryAgent {
+				summary = e.Text
+			}
+		}
+		status := "open"
+		if closed[topic.Name] {
+			status = "closed"
+		}
+		out[referenceKey("topic", topic.Name)] = Reference{Kind: "topic", ID: topic.Name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true, Summary: referenceSummary(summary), Status: status}
+		names := map[string]string{}
+		for _, e := range topic.Entries {
+			if e.PanelName != "" {
+				names[e.PanelID] = e.PanelName
+			}
+		}
+		for _, e := range topic.Entries {
+			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true, Summary: referenceSummary(e.Recap + " " + e.Text), Status: status}
 			if e.PanelID != "" {
-				out[referenceKey("p", e.PanelID)] = Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true}
+				out[referenceKey("p", e.PanelID)] = Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true, Summary: referenceSummary(e.Recap + " " + e.Text), Status: status}
+				if name := names[e.PanelID]; name != "" {
+					ref := out[referenceKey("p", e.PanelID)]
+					ref.Kind, ref.Label = "topic", label+" · "+name
+					out[panelReferenceKey(topic.Name, name)] = ref
+				}
 			}
 		}
 	}
@@ -75,6 +126,7 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 // still produce a token so writes and surrounding content remain usable.
 type ReferenceToken struct {
 	Kind, ID, Label string
+	Panel           string
 	Paired, Valid   bool
 }
 
@@ -100,6 +152,7 @@ func ParseReference(source string) (ReferenceToken, int) {
 	}
 	t := ReferenceToken{Valid: true}
 	targets := 0
+	panels := 0
 	for attrs != "" {
 		i := 0
 		for i < len(attrs) && !refSpace(attrs[i]) && attrs[i] != '=' {
@@ -132,6 +185,13 @@ func ParseReference(source string) (ReferenceToken, int) {
 			t.Valid = false
 		}
 		attrs = strings.TrimSpace(attrs)
+		if name == "panel" {
+			panels++
+			t.Panel = value
+			if value == "" {
+				t.Valid = false
+			}
+		}
 		if name == "q" || name == "p" || name == "topic" || name == "e" {
 			targets++
 			if targets == 1 {
@@ -149,7 +209,7 @@ func ParseReference(source string) (ReferenceToken, int) {
 		t.Label = html.UnescapeString(source[used : used+close])
 		used += close + len("</ws:wref>")
 	}
-	if targets != 1 || t.ID == "" {
+	if targets != 1 || t.ID == "" || panels > 1 || panels == 1 && t.Kind != "topic" {
 		t.Valid = false
 	}
 	if t.Kind != "topic" {
@@ -201,7 +261,11 @@ func refTagEnd(s string) int {
 func (lookup ReferenceLookup) Resolve(t ReferenceToken) Reference {
 	r := Reference{Kind: t.Kind, ID: t.ID, Label: t.ID}
 	if t.Valid {
-		if found, ok := lookup[referenceKey(t.Kind, t.ID)]; ok {
+		key := referenceKey(t.Kind, t.ID)
+		if t.Panel != "" {
+			key = panelReferenceKey(t.ID, t.Panel)
+		}
+		if found, ok := lookup[key]; ok {
 			r = found
 		}
 		if !r.Resolved && t.Kind == "q" {
@@ -520,6 +584,9 @@ func referenceHTML(ref Reference, inLink bool, trusted *[]trustedTarget, prefix 
 	if trusted != nil {
 		*trusted = append(*trusted, trustedTarget{attrs: attrs, reference: true})
 		b.WriteString(` ` + trustAttr + `="` + prefix + strconv.Itoa(len(*trusted)-1) + `"`)
+	}
+	if ref.Kind == "topic" || ref.Paired {
+		label = "⁠" + label
 	}
 	b.WriteString(`><span class="wbref-ico" aria-hidden="true"><svg viewBox="0 0 16 16">` + referenceIcon(ref.Kind) + `</svg></span><span class="wbref-lbl">` + label + `</span></` + tag + `>`)
 	return b.String()

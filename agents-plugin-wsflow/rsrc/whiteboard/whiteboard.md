@@ -199,9 +199,13 @@ it.
   `<ws:wref topic="rollout"/>` → the topic's current title, and
   `<ws:wref e="12"/>` → `e12`. `p="p3"` and `e="e12"` also work;
   `q` takes decimal digits only. Target values trim surrounding whitespace.
-  Paired references use a custom text label:
+  A topic-local named panel uses `<ws:wref topic="rollout" panel="state"/>`
+  → the topic title followed by ` · state`; it navigates to that panel.
+  Paired references use a custom text label, including topic + panel:
   `<ws:wref p="3">the rollout plan</ws:wref>`.
-- Use exactly one nonempty target attribute. Invalid attributes and unknown
+- Write references as bare markup in prose. Wrapping them in backticks
+  renders literal `<code>` text instead of a reference.
+- Use exactly one nonempty target attribute, or the `topic` + `panel` combination. Invalid attributes and unknown
   or deleted targets render muted text without navigation and do not reject
   the write: the paired label, otherwise the textual target label, or
   `reference` when no target is supplied.

@@ -212,6 +212,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "wref-hover-") {
+		if name, data := wrefHoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "ephemeral-audit-") {
 		if name, data := ephemeralAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
@@ -254,6 +260,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleClosedTopics(w, r, replyID)
 	case sub == "topic":
 		d.handleTopicHistory(w, r, replyID)
+	case sub == "board/ref":
+		d.handleBoardRef(w, r, replyID)
 	case sub == "board/topics":
 		d.handleBoardTopics(w, r, replyID)
 	case sub == "board.zip":

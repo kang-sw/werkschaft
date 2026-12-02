@@ -1,0 +1,65 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 700 } });
+    const errors = [], fetched = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('request', r => { if (r.url().includes('/board/ref?')) fetched.push(new URL(r.url()).searchParams.get('target')); });
+    await page.goto(process.argv[2]);
+    const pop = page.locator('#wbref-summary');
+    await pop.waitFor({state:'attached'});
+    async function dismiss() { await page.keyboard.press('Escape'); await pop.waitFor({state:'hidden'}); await page.mouse.move(620, 10); }
+    for (const surface of ['.chat', '#r-board']) {
+      for (const kind of ['q','p','topic','e']) {
+        const chip = page.locator(`${surface} .wbref[data-kind="${kind}"]`).first();
+        await chip.hover(); await pop.waitFor({state:'visible'});
+        assert.equal(await pop.evaluate(n => n.parentNode === document.body), true);
+        assert.match(await pop.textContent(), kind === 'q' ? /DOM-first summary/ : kind === 'e' ? /Retained entry summary/ : /Panel summary/);
+        const box = await pop.boundingBox(); assert(box.x >= 10 && box.y >= 10 && box.x+box.width <= 631 && box.y+box.height <= 691);
+        assert.match(await chip.getAttribute('aria-describedby'), /wbref-summary/);
+        await dismiss();
+      }
+      const named = page.locator(`${surface} .wbref[data-kind="topic"][data-wb-nav="p2"]`);
+      assert.match(await named.textContent(), /Current plan · state/);
+      await named.hover(); await pop.waitFor({state:'visible'}); assert.match(await pop.textContent(), /Panel summary/); await dismiss();
+    }
+    assert(!fetched.includes('item-42'), 'DOM preview performs zero requests');
+    for (const id of ['p2','e8','topic-706c616e']) assert.equal(fetched.filter(x => x === id).length, 1, `fallback ${id} cached across chat and board`);
+    // Sandboxed panel bodies use the production document relay and host tooltip.
+    await page.evaluate(() => window.postMessage({wbDoc:'ref-preview',docKey:'entry:e9',target:'e8',rect:{left:1,top:1,right:10,bottom:10}},'*'));
+    await page.waitForTimeout(160); assert.equal(await pop.isVisible(),false,'page cannot impersonate a document frame');
+    const frame = page.frameLocator('iframe');
+    for (const kind of ['q','p','topic','e']) {
+      await frame.locator(`.wbref[data-kind="${kind}"]`).first().hover();
+      await pop.waitFor({state:'visible'}); assert.match(await pop.textContent(),kind==='q'?/DOM-first summary/:kind==='e'?/Retained entry summary/:/Panel summary/);
+      await frame.locator(`.wbref[data-kind="${kind}"]`).first().focus();
+      await page.keyboard.press('Escape'); await pop.waitFor({state:'hidden'}); await page.mouse.move(620,10);
+    }
+    // The same singleton handles keyboard focus and cancels pending hover.
+    const entry = page.locator('.chat .wbref[data-kind="e"]');
+    await entry.focus(); await pop.waitFor({state:'visible'}); await dismiss();
+    await entry.dispatchEvent('mouseover'); await entry.dispatchEvent('mouseout'); await page.waitForTimeout(300); assert.equal(await pop.isVisible(),false);
+    for (const theme of ['dark','light']) {
+      await page.evaluate(t => document.documentElement.setAttribute('data-theme',t),theme);
+      const styles = await page.locator('.chat .wbref.is-paired').evaluate(n => {
+        const s=getComputedStyle(n); const range=document.createRange(); range.selectNodeContents(n.querySelector('.wbref-lbl'));
+        return {display:s.display, clone:s.boxDecorationBreak, decoration:s.textDecorationLine, offset:s.textUnderlineOffset,
+          joiner:n.querySelector('.wbref-lbl').textContent.charCodeAt(0), lines:range.getClientRects().length, overflow:n.scrollWidth>n.clientWidth};
+      });
+      assert.equal(styles.display,'inline'); assert.equal(styles.clone,'clone'); assert.equal(styles.decoration,'underline');
+      assert.equal(styles.offset,'3px'); assert.equal(styles.joiner,0x2060); assert(styles.lines>1, 'long Korean/English labels wrap');
+      assert.equal(await page.locator('.chat .wbref[data-kind="q"]').evaluate(n => getComputedStyle(n).display),'inline-flex');
+    }
+    await page.evaluate(() => document.getElementById('r-board').insertAdjacentHTML('beforeend','<article id="e8"><span class="entry-text">Fresh DOM entry</span></article>'));
+    await entry.hover(); await pop.waitFor({state:'visible'}); assert.match(await pop.textContent(),/Fresh DOM entry/); await dismiss();
+    await page.evaluate(() => document.getElementById('e8').remove());
+    await entry.hover(); await pop.waitFor({state:'visible'}); assert.equal(fetched.filter(x=>x==='e8').length,2); await dismiss();
+    await page.route('**/board/ref?*', route => route.fulfill({json:{title:'<img src=x onerror=alert(1)>',summary:'<script>bad()</script>',status:'closed'}}));
+    await page.evaluate(() => document.getElementById('r-board').setAttribute('data-th','new'));
+    await entry.hover(); await pop.waitFor({state:'visible'}); assert.equal(await pop.locator('img,script').count(),0); await dismiss();
+    assert.deepEqual(errors,[]);
+    console.log('PASS: q/p/topic/e/named-panel hover in chat+board; DOM-first zero requests; cached memory fallback; keyboard/Escape/cancellation; viewport clamp; dark/light inline wrapping+word joiner; live invalidation; escaped summary');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

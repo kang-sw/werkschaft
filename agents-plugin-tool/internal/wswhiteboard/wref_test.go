@@ -188,3 +188,46 @@ func TestWrefDependencySnapshot(t *testing.T) {
 		t.Fatal("target creation absent from key")
 	}
 }
+
+func TestWrefNamedPanelAndPreviews(t *testing.T) {
+	st := wrefState()
+	st.Topics[0].Entries[0].PanelName = "state"
+	st.Topics[0].Entries = append(st.Topics[0].Entries, Entry{ID: "e13", PanelID: "p3", Kind: EntryPanel, Recap: "Latest status", Text: "<b>Current</b> body"})
+	st.Topics = append(st.Topics, TopicDoc{Name: "other", Entries: []Entry{{ID: "e14", PanelID: "p4", PanelName: "state", Kind: EntryPanel, Text: "Other body"}}})
+	st.ClosedTopics = []string{"plan"}
+	lookup := NewReferenceLookup(st)
+	for _, source := range []string{`<ws:wref topic="plan" panel="state"/>`, `<ws:wref panel=" state " topic=" plan "/>`, `<ws:wref topic="plan" panel="state">custom &amp; label</ws:wref>`} {
+		token, n := ParseReference(source)
+		ref := lookup.Resolve(token)
+		if !token.Valid || n != len(source) || !ref.Resolved || ref.Anchor != "p3" || ref.Kind != "topic" || ref.Canonical != "Current plan · state" || ref.Summary != "Latest status Current body" || ref.Status != "closed" {
+			t.Fatalf("%s: %+v %+v", source, token, ref)
+		}
+		if token.Paired && ref.Label != "custom & label" {
+			t.Fatal(ref.Label)
+		}
+		for _, raw := range []bool{false, true} {
+			rendered := string(RenderText(source, TextTargets{HTML: raw, References: lookup}))
+			wantAll(t, rendered, `data-wb-nav="p3"`, "⁠", `data-kind="topic"`)
+		}
+	}
+	for _, source := range []string{`<ws:wref panel="state"/>`, `<ws:wref p="3" panel="state"/>`, `<ws:wref topic="plan" panel=""/>`, `<ws:wref topic="plan" panel="state" panel="state"/>`} {
+		token, _ := ParseReference(source)
+		if token.Valid || lookup.Resolve(token).Resolved {
+			t.Fatalf("accepted %s", source)
+		}
+	}
+	token, _ := ParseReference(`<ws:wref topic="other" panel="state"/>`)
+	if ref := lookup.Resolve(token); ref.Anchor != "p4" {
+		t.Fatal(ref)
+	}
+	token, _ = ParseReference(`<ws:wref topic="plan" panel="missing"/>`)
+	if lookup.Resolve(token).Resolved {
+		t.Fatal("unknown panel resolved as topic")
+	}
+	if lookup["p:p3"].Summary != "Latest status Current body" || lookup["e:e12"].Summary != "body" || lookup["topic:plan"].Summary != "Latest status" {
+		t.Fatal("preview version selection", lookup)
+	}
+	if got := referenceSummary(strings.Repeat("한", 600)); len([]rune(got)) != 481 {
+		t.Fatal("unbounded preview", len([]rune(got)))
+	}
+}
