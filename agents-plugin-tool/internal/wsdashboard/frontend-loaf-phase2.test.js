@@ -300,13 +300,17 @@ function createHarness(bundleSource) {
   const keepEvents = [];
 
   const ownedScrollers = new WeakSet();
+  let unwatchCount = 0;
   const historyKit = {
     watch(node, opt) {
       const w = { node, opt: opt || {}, unwatched: false };
       watches.push(w);
       return {
         node,
-        unwatch() { w.unwatched = true; },
+        unwatch() {
+          unwatchCount++;
+          w.unwatched = true;
+        },
       };
     },
     unwatch(handle) {
@@ -364,7 +368,7 @@ function createHarness(bundleSource) {
           const phNow = !!(node && node.querySelector && node.querySelector('[data-wb-history-placeholder]'));
           const minHNow = live && live.style ? live.style.minHeight : '';
           keepEvents.push({ type: 'apply', node, beforeH, afterH, rowsNow, phNow, minHNow });
-          if (beforeH > 0 && afterH === 0) stat.scrollJumps.push({ beforeH, afterH });
+          if (beforeH > 0 && afterH < beforeH) stat.scrollJumps.push({ beforeH, afterH });
         },
         end() {},
       };
@@ -459,6 +463,18 @@ function createHarness(bundleSource) {
     cancelledIds,
     docListeners,
     mount,
+    setDocument: mount,
+    parse: html => ctx.parse(html),
+    stepIdle: stepOneIdleSlice,
+    dispatchDoc(type, event) {
+      (docListeners[type] || []).slice().forEach(fn => fn(event || { type }));
+    },
+    get unwatchCount() { return unwatchCount; },
+    resetUnwatchCount() { unwatchCount = 0; },
+    setResizeObserver(RO) {
+      ctx.ResizeObserver = RO;
+      ctx.window.ResizeObserver = RO;
+    },
     resetCounters,
     drainMicrotasks,
     stepOneIdleSlice,
@@ -575,7 +591,7 @@ test('multi-topic reveal parses hydrateWith templates in separate slices (at mos
 
   for (const n of names) {
     assert.equal(topicOf(n).querySelector('.history-gap').getAttribute('data-loading'), '1');
-    assert.ok(topicOf(n).querySelector('.wb-history > .wb-history-placeholder > .spin'), `spinner mounted inside ${n}`);
+    assert.ok(topicOf(n).querySelector('.wb-history > .wb-history-placeholder > .wb-history-spin'), `spinner mounted inside ${n}`);
   }
 
   await h.drainMicrotasks();
@@ -809,8 +825,8 @@ test('data-board-free / BoardViewport regression (b2e233c3a guardrails): zero no
   offVirtualWatch.opt.onChange({ visible: true });
   offParkedWatch.opt.onChange({ visible: true });
   await h.drainMicrotasks();
-  assert.equal(topicOf('off-virtual').querySelectorAll('.spin, .wb-history-placeholder').length, 0, 'zero orphan spinners on virtualized offwindow card');
-  assert.equal(topicOf('off-parked').querySelectorAll('.spin, .wb-history-placeholder').length, 0, 'zero orphan spinners on parked card');
+  assert.equal(topicOf('off-virtual').querySelectorAll('.wb-history-spin, .spin, .wb-history-placeholder').length, 0, 'zero orphan spinners on virtualized offwindow card');
+  assert.equal(topicOf('off-parked').querySelectorAll('.wb-history-spin, .spin, .wb-history-placeholder').length, 0, 'zero orphan spinners on parked card');
   assert.equal(h.requests.length, 0, 'blocked offscreen cards do not trigger fetches');
 
   // 3. Topic refresh (↻ / swap): capture records live-a height (21 * 20 = 420px).
@@ -840,9 +856,9 @@ test('data-board-free / BoardViewport regression (b2e233c3a guardrails): zero no
   // - ZERO direct-child placeholders in #r-board
   const ph = freshA.querySelector('.wb-history > .wb-history-placeholder');
   assert.ok(ph, 'reserved-height placeholder mounted strictly inside section.topic > .wb-history');
-  assert.ok(ph.querySelector('.spin'), 'spinner inside placeholder');
+  assert.ok(ph.querySelector('.wb-history-spin'), 'spinner inside placeholder');
   assert.equal(ph.closest('section.topic'), freshA, 'placeholder belongs to section.topic');
-  assert.equal(freshRBoard.children.some(c => c.matches('.wb-history-placeholder, .wb-topic-placeholder, .spin')), false, 'zero placeholder direct children in #r-board');
+  assert.equal(freshRBoard.children.some(c => c.matches('.wb-history-placeholder, .wb-topic-placeholder, .wb-history-spin, .spin')), false, 'zero placeholder direct children in #r-board');
 
   const liveA = freshA.querySelector('.history-live');
   assert.equal(liveA.style.minHeight, '420px', 'reserved minHeight holds last-known 420px height across refresh');
@@ -882,18 +898,480 @@ test('data-board-free / BoardViewport regression (b2e233c3a guardrails): zero no
   assert.equal(lastApply.minHNow, '');
 });
 
-test('page-stream.css & BoardViewport Option B supersession invariants hold', () => {
+test('page-stream.css invariants hold', () => {
   const css = readAssetSource('wswhiteboard', 'page-stream.css');
   assert.match(css, /\.wb-history-placeholder\s*\{/, 'inside-topic placeholder rule defined');
-  assert.match(css, /\.wb-history-placeholder\s*>\s*\.spin\s*\{/, 'placeholder spinner rule defined');
+  assert.match(css, /\.wb-history-placeholder\s*>\s*\.wb-history-spin\s*\{/, 'placeholder spinner rule defined');
   assert.match(css, /\.topic\[data-wb-offwindow\]\s+\.wb-history-placeholder,\s*\.topic\[data-wb-virtual\]\s+\.wb-history-placeholder\s*\{\s*display:\s*none;\s*\}/, 'placeholder hidden on offwindow/virtual topics');
-  assert.match(css, /:root\[data-animation-paused\][\s\S]*?\.wb-history-placeholder\s*>\s*\.spin[\s\S]*?animation-play-state:\s*paused/, 'animation paused under :root[data-animation-paused]');
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wb-history-placeholder\s*>\s*\.spin[\s\S]*?animation:\s*none/, 'animation disabled under prefers-reduced-motion');
+  assert.match(css, /:root\[data-animation-paused\][\s\S]*?\.wb-history-placeholder\s*>\s*\.wb-history-spin[\s\S]*?animation-play-state:\s*paused/, 'animation paused under :root[data-animation-paused]');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wb-history-placeholder\s*>\s*\.wb-history-spin[\s\S]*?animation:\s*none/, 'animation disabled under prefers-reduced-motion');
   assert.equal(/\.wb-history-placeholder[^\n]*:has\(/.test(css), false, 'no :has() selectors introduced for placeholder rules');
+});
 
-  // Confirm BoardViewport Option B (582fba9e1) already enforces read-only RO
-  // adapters using borderBoxSize/contentRect (superseding legacy P3 board resize cascades).
-  const scrollSrc = readAssetSource('wsdashboard', 'dashboard-board-scroll.js');
-  assert.match(scrollSrc, /const vpBox\s*=/, 'BoardViewport Option B vpBox entry reader present');
-  assert.match(scrollSrc, /borderBoxSize/, 'BoardViewport RO reads borderBoxSize without post-write DOM reads');
+test('Important 1: ws-page-visibility resumes slices parked under data-animation-paused without visibilitychange', async () => {
+  const h = createHarness();
+  const board = h.setDocument(
+    '<div id="r-board">' +
+      topicHtml('vis-pause', { lazy: true, gapRows: '', gapCount: 10, anchor: 11, anchorH: 20 }) +
+      '<template data-history-topic="def-pause" data-lazy></template>' +
+    '</div>'
+  );
+  const sec = board.querySelector('section.topic[data-topic="vis-pause"]');
+  h.seenMap.set(sec, { visible: true });
+  h.visibleMap.set(sec, true);
+
+  // Shell hides frame via data-animation-paused while browser tab stays visible (document.hidden === false).
+  h.document.hidden = false;
+  h.document.documentElement.setAttribute('data-animation-paused', '');
+
+  const p = h.window.wbHistory.hydrateAll(board);
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 1);
+  h.requests[0].resolve([
+    { name: 'vis-pause', html: topicHtml('vis-pause', { lazy: false, gapRows: makeRowsRange(1, 10, 20), gapCount: 10, anchor: 11, anchorH: 20 }) },
+    { name: 'def-pause', html: topicHtml('def-pause', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
+  ]);
+  await h.drainMicrotasks();
+  // First topic ran in microtask; second topic's slice is parked because data-animation-paused is set.
+  assert.equal(h.idleQueue.size, 0, 'second parse slice parked instead of burning background idle callbacks');
+  assert.equal(board.querySelector('template[data-history-topic="def-pause"]').hasAttribute('data-lazy'), true, 'second topic waits while paused');
+
+  // Shell shows frame again via data-animation-paused removal + ws-page-visibility (NO visibilitychange).
+  h.document.documentElement.removeAttribute('data-animation-paused');
+  h.dispatchDoc('ws-page-visibility');
+  assert.ok(h.idleQueue.size > 0, 'ws-page-visibility reschedules parked hydration slice');
+
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  await p;
+  assert.equal(board.querySelector('template[data-history-topic="def-pause"]').hasAttribute('data-lazy'), false, 'parked hydration completes after ws-page-visibility');
+
+  // Host visibility predicate wsTopVisible overrides document.hidden when framed in native shell.
+  h.document.hidden = true;
+  h.window.wsTopVisible = () => true;
+  const board2 = h.setDocument('<div id="r-board">' + topicHtml('top-vis', { lazy: false, gapRows: makeRowsRange(1, 40, 20), gapCount: 40, anchor: 41, anchorH: 20 }) + '</div>');
+  const sec2 = board2.querySelector('section.topic');
+  h.seenMap.set(sec2, { visible: true });
+  h.visibleMap.set(sec2, true);
+  h.window.wbHistory.init(board2);
+  assert.ok(h.idleQueue.size > 0, 'wsTopVisible()===true allows slice scheduling even when document.hidden is true');
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.ok(sec2.querySelectorAll('.timeline-row').length > 33, 'sliced fill completes under wsTopVisible');
+});
+
+test('Important 2 & Minor 1: two consecutive lazy refreshes before fetch 1 resolves preserve 420px reserved height with zero collapse', async () => {
+  const h = createHarness();
+  const initialBoard = h.setDocument(
+    '<div id="r-board">' +
+      topicHtml('live-double', { lazy: false, gapRows: makeRowsRange(1, 20, 20), gapCount: 20, anchor: 21, anchorH: 20 }) +
+    '</div>'
+  );
+  const sec0 = initialBoard.querySelector('section.topic[data-topic="live-double"]');
+  h.seenMap.set(sec0, { visible: true });
+  h.visibleMap.set(sec0, true);
+  h.window.wbHistory.init(initialBoard);
+  assert.equal(sec0.querySelector('.history-live').getBoundingClientRect().height, 420, 'initial filled height is 420px');
+
+  // Refresh 1 arrives (lazy shell, live height 20px) -> capture + morph + restore.
+  const snap1 = h.window.wbHistory.capture(initialBoard);
+  const rBoard = h.setDocument(
+    '<div id="r-board">' +
+      topicHtml('live-double', { lazy: true, gapRows: '', gapCount: 20, anchor: 21, anchorH: 20 }) +
+    '</div>'
+  );
+  const sec1 = rBoard.querySelector('section.topic[data-topic="live-double"]');
+  h.seenMap.set(sec1, { visible: true });
+  h.visibleMap.set(sec1, true);
+  h.stat.scrollJumps.length = 0;
+  h.keepEvents.length = 0;
+  h.window.wbHistory.restore(rBoard, snap1);
+
+  const live1 = sec1.querySelector('.history-live');
+  assert.equal(live1.style.minHeight, '420px', 'refresh 1 reserves 420px');
+  assert.equal(live1.getAttribute('data-wb-reserved-h'), '420');
+  assert.equal(live1.getBoundingClientRect().height, 420, 'refresh 1 keeps 420px height');
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 1, 'fetch 1 in flight');
+
+  // Refresh 2 arrives BEFORE fetch 1 resolves (second lazy shell, live height 20px).
+  const snap2 = h.window.wbHistory.capture(rBoard);
+  const sec2 = h.parse(topicHtml('live-double', { lazy: true, gapRows: '', gapCount: 20, anchor: 21, anchorH: 20 })).querySelector('section.topic');
+  const boardContainer = rBoard.querySelector('[id="r-board"]');
+  sec1.remove();
+  boardContainer.appendChild(sec2);
+  h.seenMap.set(sec2, { visible: true });
+  h.visibleMap.set(sec2, true);
+  h.window.wbHistory.restore(boardContainer, snap2);
+
+  const live2 = sec2.querySelector('.history-live');
+  assert.equal(live2.style.minHeight, '420px', 'refresh 2 preserves 420px (not overwritten by refresh 1 short 20px shell)');
+  assert.equal(live2.getAttribute('data-wb-reserved-h'), '420');
+  assert.equal(live2.getBoundingClientRect().height, 420, 'refresh 2 holds 420px continuously');
+  assert.ok(sec2.querySelector('.wb-history > .wb-history-placeholder > .wb-history-spin'), 'placeholder mounted strictly inside sec2');
+  assert.equal(boardContainer.children.some(c => c.matches('.wb-history-placeholder, .wb-topic-placeholder, .wb-history-spin, .spin')), false, 'zero direct-child placeholders in #r-board');
+
+  // Resolve fetch 1 -> hydrates & restores into sec2 atomically without any height drop.
+  h.requests[0].resolve([{
+    name: 'live-double',
+    html: topicHtml('live-double', { lazy: false, gapRows: makeRowsRange(1, 20, 20), gapCount: 20, anchor: 21, anchorH: 20 }),
+  }]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+
+  assert.equal(live2.children.filter(c => c.matches('.timeline-row')).length, 21, 'all 21 rows restored into sec2');
+  assert.equal(live2.style.minHeight, '', 'minHeight cleared after real rows land');
+  assert.equal(sec2.querySelector('[data-wb-history-placeholder]'), null, 'placeholder removed after live rows land');
+  assert.equal(live2.getBoundingClientRect().height, 420, 'final height remains 420px');
+  assert.equal(h.stat.scrollJumps.length, 0, 'zero height collapses across both refreshes and every slice');
+  assert.ok(h.keepEvents.filter(e => e.type === 'apply').every(e => e.afterH >= e.beforeH), 'no kit.keep apply ever drops height');
+});
+
+test('Important 3: stale session-A resume rAF does not clear session-B pending resumes and reset cancels pending rAF', async () => {
+  const h = createHarness();
+  const roCallbacks = [];
+  class FakeRO {
+    constructor(cb) { this.cb = cb; roCallbacks.push(this); }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  }
+  h.setResizeObserver(FakeRO);
+
+  // Session A: row with unsized open doc-frame pauses fill -> RO triggers resume(A).
+  const lateTopic = name => (
+    `<section class="topic" data-topic="${name}">` +
+      `<div class="wb-history" data-history="${name}"><div class="history-live">` +
+        `<div class="history-gap" data-count="2" data-from="" data-to=""><span class="gap-label"></span><span class="gap-range"></span><span class="gap-actions"><button type="button" data-load="up">Up</button><button type="button" data-load="down" hidden>Down</button></span>` +
+          `<template data-history-gap>` +
+            `<div class="timeline-row" data-row="r1" data-h="20"><article class="wb-entry" id="e1"></article></div>` +
+            `<div class="timeline-row" data-row="r2" data-h="20"><article class="wb-entry panel" id="e2"><details class="entry-panel" open><div class="doc-frame" id="f-${name}"></div></details></article></div>` +
+          `</template>` +
+        `</div>` +
+        `<div class="timeline-row" data-row="r3" data-h="20"><article class="wb-entry" id="e3"></article></div>` +
+      `</div></div>` +
+    `</section>`
+  );
+
+  const boardA = h.setDocument('<div id="r-board">' + lateTopic('sess-a') + '</div>');
+  const secA = boardA.querySelector('section.topic');
+  h.seenMap.set(secA, { visible: true });
+  h.visibleMap.set(secA, true);
+  h.window.wbHistory.init(boardA);
+  // r2 is pending unknown frame height; clear admitted()'s wbhistoryload rAF,
+  // then trigger RO on A to schedule resume(A).
+  h.rafQueue.clear();
+  roCallbacks[0].cb();
+  assert.equal(h.rafQueue.size, 1, 'resume(A) queued 1 rAF');
+  const [[rafIdA, staleRafA]] = Array.from(h.rafQueue.entries());
+
+  // Session swap: reset() cancels A's pending rAF handle.
+  h.window.wbHistory.reset();
+  assert.ok(h.cancelledIds.has(rafIdA), 'reset() calls cancelAnimationFrame on pending resume rAF handle');
+
+  // Session B: queue resume(B) with its own pending frame.
+  const boardB = h.setDocument('<div id="r-board">' + lateTopic('sess-b') + '</div>');
+  const secB = boardB.querySelector('section.topic');
+  h.seenMap.set(secB, { visible: true });
+  h.visibleMap.set(secB, true);
+  h.window.wbHistory.init(boardB);
+  const frameB = secB.querySelector('[id="f-sess-b"]');
+  assert.ok(frameB, 'session B admitted pending row waiting on frame height');
+  frameB.style.height = '120px';
+  h.rafQueue.clear();
+  roCallbacks[1].cb();
+  assert.equal(h.rafQueue.size, 1, 'resume(B) queued 1 rAF');
+  const [[, rafB]] = Array.from(h.rafQueue.entries());
+  h.rafQueue.clear();
+
+  // Deliver A's stale rAF callback BEFORE B's rAF (simulating an uncancelled frame race).
+  staleRafA();
+  // Now deliver B's rAF: must NOT have been wiped by A's stale callback!
+  rafB();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+
+  assert.equal(secB.querySelectorAll('.timeline-row').length, 3, 'session B pending resume ran and admitted remaining row r1');
+});
+
+test('Important 4: morphBoard incremental init(node)/restore(node) on trailing button/template arms bottom-reach watch and hydrates', async () => {
+  const h = createHarness();
+  const root = h.setDocument(
+    '<div id="r-board">' +
+      topicHtml('open-1', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) +
+    '</div>'
+  );
+  const rBoard = root.querySelector('[id="r-board"]');
+  h.window.wbHistory.init(rBoard);
+
+  // Simulate morphBoard appending individual trailing nodes (button.closed-more + 2 lazy <template>s)
+  // and calling wbHistory.init(n) + wbHistory.restore(n, history) on EACH individual node.
+  const frag = h.parse(
+    '<button type="button" class="closed-more" data-closed-next="1">More</button>' +
+    '<template data-history-topic="inc-1" data-lazy></template>' +
+    '<template data-history-topic="inc-2" data-lazy></template>'
+  );
+  const inserted = frag.children.slice();
+  inserted.forEach(n => rBoard.appendChild(n));
+  inserted.forEach(n => {
+    h.window.wbHistory.init(n);
+    h.window.wbHistory.restore(n, []);
+  });
+
+  const btn = rBoard.querySelector('button.closed-more');
+  const watch = h.watches.find(w => !w.unwatched && w.node === btn && w.opt.margin === '800px');
+  assert.ok(watch, 'bottom-reach watch armed on button.closed-more after incremental init(node)/restore(node)');
+
+  // Trigger bottom-reach visibility on button.closed-more.
+  h.seenMap.set(btn, { visible: true });
+  watch.opt.onChange({ node: btn, visible: true, ratio: 1 });
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 1, 'batch fetch started for trailing templates');
+  assert.match(h.requests[0].query, /name=inc-1/);
+  assert.match(h.requests[0].query, /name=inc-2/);
+
+  h.requests[0].resolve([
+    { name: 'inc-1', html: topicHtml('inc-1', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
+    { name: 'inc-2', html: topicHtml('inc-2', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
+  ]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+
+  assert.equal(rBoard.querySelector('template[data-history-topic="inc-1"]').hasAttribute('data-lazy'), false, 'inc-1 hydrated');
+  assert.equal(rBoard.querySelector('template[data-history-topic="inc-2"]').hasAttribute('data-lazy'), false, 'inc-2 hydrated');
+  assert.ok(rBoard.querySelector('template[data-history-topic="inc-1"]').content.querySelector('section.topic'));
+  assert.ok(rBoard.querySelector('template[data-history-topic="inc-2"]').content.querySelector('section.topic'));
+
+  // Also verify root-self restore(tpl, [saved]) on a standalone lazy template node itself.
+  const tpl3 = h.parse('<template data-history-topic="inc-3" data-lazy></template>').children[0];
+  rBoard.appendChild(tpl3);
+  h.window.wbHistory.restore(tpl3, [{ key: 'inc-3', shown: true, rows: ['r1'], entries: [], loaded: [], folds: [], pending: [] }]);
+  await h.drainMicrotasks();
+  const req3 = h.requests.find(r => r.query.includes('name=inc-3'));
+  assert.ok(req3, 'restore(tplNode, saved) recognized root template itself');
+  req3.resolve([{ name: 'inc-3', html: topicHtml('inc-3', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) }]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.equal(tpl3.isConnected, false, 'root-self template rehydrate materialized & replaced template');
+  assert.ok(rBoard.querySelector('section.topic[data-topic="inc-3"]'), 'inc-3 materialized into board');
+});
+
+test('Important 5: opening closed <details> without a new IO report triggers deferred template hydration', async () => {
+  const h = createHarness();
+  const root = h.setDocument(
+    '<div id="r-board">' +
+      '<details id="closed-group"><summary>Closed topics</summary>' +
+        '<template data-history-topic="det-1" data-lazy></template>' +
+      '</details>' +
+    '</div>'
+  );
+  const details = root.querySelector('[id="closed-group"]');
+  const summary = details.querySelector('summary');
+  h.window.wbHistory.init(root);
+
+  const watch = h.watches.find(w => !w.unwatched && w.node === summary && w.opt.margin === '800px');
+  assert.ok(watch, 'closed details deferred template watches summary');
+
+  // Initial IO report arrives while <details> is closed: blocked, zero fetches.
+  h.seenMap.set(summary, { visible: true });
+  watch.opt.onChange({ node: summary, visible: true, ratio: 1 });
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 0, 'closed details does not fetch while closed');
+
+  // User opens <details> WITHOUT any new IO notification.
+  details.open = true;
+  h.dispatchDoc('toggle', { target: details });
+  await h.drainMicrotasks();
+
+  assert.equal(h.requests.length, 1, 'opening <details> triggers fetch without a new IO report');
+  assert.equal(h.requests[0].query, 'name=det-1');
+  h.requests[0].resolve([{ name: 'det-1', html: topicHtml('det-1', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) }]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+
+  const tpl = details.querySelector('template[data-history-topic="det-1"]');
+  assert.equal(tpl.hasAttribute('data-lazy'), false, 'deferred template inside opened details hydrated');
+  assert.ok(tpl.content.querySelector('section.topic[data-topic="det-1"]'));
+});
+
+test('Important 6: wbHistory.sweep prunes disconnected handles from activeWatches across repeated live replacements', () => {
+  const h = createHarness();
+  const root = h.setDocument('<div id="r-board"></div>');
+  const rBoard = root.querySelector('[id="r-board"]');
+
+  let liveSec = null;
+  for (let i = 0; i < 20; i++) {
+    if (liveSec) liveSec.remove();
+    liveSec = h.parse(topicHtml('churn-' + i, { lazy: true, gapRows: '', gapCount: 4, anchor: 5, anchorH: 20 })).querySelector('section.topic');
+    rBoard.appendChild(liveSec);
+    h.seenMap.set(liveSec, { visible: false });
+    h.visibleMap.set(liveSec, false);
+    h.window.wbHistory.sweep();
+    h.window.wbHistory.init(liveSec);
+  }
+  // Sweep once more to confirm all 19 disconnected topics were unwatched.
+  h.window.wbHistory.sweep();
+  const liveWatches = h.watches.filter(w => !w.unwatched);
+  assert.equal(liveWatches.length, 2, 'only the single live topic retains arm + fillLater watches');
+  assert.ok(liveWatches.every(w => w.node === liveSec), 'every surviving watch belongs to liveSec');
+
+  // Now reset(): proves activeWatches itself was pruned (not holding the 19 old topics).
+  h.resetUnwatchCount();
+  h.window.wbHistory.reset();
+  assert.equal(h.unwatchCount, 2, 'reset() only tears down the 2 live handles remaining in activeWatches (zero leaked handles)');
+});
+
+test('Minor 2: real BoardViewport controller integration with inside-topic placeholder growth, hydration, and reset', async () => {
+  // Load real BoardViewport Option B controller + real wbHistory in one VM.
+  const boardSources = [
+    'dashboard-board-virtual.js',
+    'dashboard-board-gesture.js',
+    'dashboard-board-free-canvas.js',
+    'dashboard-board-scroll.js',
+    'dashboard-board-anchor.js',
+  ].map(f => readAssetSource('wsdashboard', f)).join('\n');
+  const streamSource = defaultStreamBundle();
+
+  let cardROCb = null;
+  const observedCards = new Set();
+  class MockRO {
+    constructor(cb) { this.cb = cb; }
+    observe(n) {
+      if (n && n.matches && n.matches('section.topic')) {
+        cardROCb = this.cb;
+        observedCards.add(n);
+      }
+    }
+    unobserve(n) { observedCards.delete(n); }
+    disconnect() { observedCards.clear(); }
+  }
+
+  const h = createHarness(streamSource);
+  // Build a minimal real DOM + BoardViewport host sharing the exact controller scripts.
+  const boardRoot = h.setDocument(
+    '<div id="bcol"><div id="r-board" data-region="board">' +
+      topicHtml('vp-0', { lazy: true, gapRows: '', gapCount: 10, anchor: 11, anchorH: 20 }) +
+      topicHtml('vp-1', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) +
+      topicHtml('vp-2', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) +
+      topicHtml('vp-3', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) +
+      topicHtml('vp-4', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) +
+    '</div></div>'
+  );
+  const bcol = boardRoot.querySelector('[id="bcol"]');
+  const rBoard = boardRoot.querySelector('[id="r-board"]');
+  bcol.clientHeight = 200;
+  bcol.clientWidth = 800;
+  bcol.clientTop = 0;
+  bcol.scrollTop = 0;
+  bcol.scrollHeight = 1200;
+  bcol.scrollTo = ({ top }) => { bcol.scrollTop = top; };
+  const bcolProps = new Map();
+  bcol.style = Object.assign(Object.create(null), {
+    overflowAnchor: '',
+    getPropertyValue(k) { return bcolProps.get(k) || ''; },
+    setProperty(k, v) { bcolProps.set(k, String(v)); },
+    removeProperty(k) { bcolProps.delete(k); },
+  });
+  bcol.addEventListener = () => {};
+  bcol.removeEventListener = () => {};
+  const topics = Array.from(rBoard.querySelectorAll('section.topic'));
+  topics.forEach((sec, idx) => {
+    const origQsa = sec.querySelectorAll.bind(sec);
+    const origQs = sec.querySelector.bind(sec);
+    sec.querySelectorAll = s => { try { return origQsa(s); } catch { return []; } };
+    sec.querySelector = s => { try { return origQs(s); } catch { return null; } };
+    sec._baseCardH = 120;
+    Object.defineProperty(sec, 'offsetHeight', {
+      get() {
+        const live = sec.querySelector('.history-live');
+        return live ? Math.max(sec._baseCardH, live.getBoundingClientRect().height + 40) : sec._baseCardH;
+      },
+      configurable: true,
+    });
+    sec.getBoundingClientRect = () => {
+      const topPx = parseFloat(sec.style.top || '0') || idx * 140;
+      const hh = sec.offsetHeight;
+      return { top: topPx - bcol.scrollTop, bottom: topPx - bcol.scrollTop + hh, left: 0, right: 600, width: 600, height: hh };
+    };
+  });
+  bcol.getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 });
+  rBoard.getBoundingClientRect = () => ({ top: -bcol.scrollTop, bottom: 1600 - bcol.scrollTop, left: 0, right: 800, width: 800, height: 1600 });
+
+  const vpCtx = {
+    console, Map, Set, WeakMap, WeakSet, Math, Number, String, Array, Object, Date, RegExp, Promise, isFinite, isNaN, parseFloat, parseInt,
+    ResizeObserver: MockRO,
+    getComputedStyle(el) { return el === bcol ? { overflowY: 'auto', paddingTop: '0px' } : { overflowY: 'visible', paddingTop: '0px' }; },
+    setTimeout, clearTimeout,
+    doc: {
+      hidden: false,
+      activeElement: null,
+      documentElement: h.document.documentElement,
+      body: h.document.body,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {},
+      querySelector(s) { return boardRoot.querySelector(s); },
+      querySelectorAll(s) { return boardRoot.querySelectorAll(s); },
+    },
+    location: { pathname: '/s/vp-test', search: '' },
+    region(name) { return name === 'board' ? rBoard : null; },
+    $(id) { return id === 'bcol' ? bcol : null; },
+    topicKey(n) { return n && n.getAttribute ? n.getAttribute('data-topic') : null; },
+    anchorToolbarFace() { return null; },
+    boardReadingResolve() { return null; },
+    boardReadingRebase() { return null; },
+    freeFlushScrolledOutHeld() {},
+    boardPending: {},
+    WsCards: { isDocked: () => false, toolbar: () => null },
+    wbHistory: h.window.wbHistory,
+  };
+  vpCtx.window = vpCtx;
+  vpCtx.sessionStorage = { getItem: () => null, setItem() {} };
+  vm.createContext(vpCtx);
+  vm.runInContext(boardSources, vpCtx);
+
+  vpCtx.BoardViewport.bind(bcol);
+  vpCtx.BoardViewport.invalidate(vpCtx.VP_DIRTY.order | vpCtx.VP_DIRTY.viewport | vpCtx.VP_DIRTY.geometry, true);
+  assert.equal(vpCtx.BoardViewport.free(), true, 'real BoardViewport entered free-canvas mode');
+  assert.equal(bcol.hasAttribute('data-board-free'), true);
+  assert.ok(cardROCb, 'real BoardViewport registered card ResizeObserver');
+
+  // Scroll to vp-1 so vp-0 is ABOVE the reading card.
+  vpCtx.BoardViewport.select('t:vp-1', { alignTop: true });
+  const beforeSnap = vpCtx.BoardViewport.snapshot();
+  assert.equal(beforeSnap.key, 't:vp-1', 'reading card is vp-1 below vp-0');
+  const beforeTop = bcol.scrollTop;
+
+  // Trigger reveal + placeholder mount + hydration on vp-0 (strictly inside section.topic).
+  h.seenMap.set(topics[0], { visible: true });
+  h.visibleMap.set(topics[0], true);
+  h.window.wbHistory.init(rBoard);
+  const w0 = h.watches.find(w => !w.unwatched && w.node === topics[0] && w.opt.margin === '800px');
+  assert.ok(w0, 'fillLater armed on vp-0');
+  w0.opt.onChange({ node: topics[0], visible: true, ratio: 1 });
+  await h.drainMicrotasks();
+  assert.equal(rBoard.children.every(c => c.matches('section.topic[data-topic]')), true, 'ZERO non-topic direct children in #r-board under real BoardViewport');
+  assert.ok(topics[0].querySelector('.wb-history > .wb-history-placeholder > .wb-history-spin'), 'placeholder mounted strictly inside vp-0');
+
+  // Hydrate vp-0 so its height grows from 120px to 260px and report via real ResizeObserver borderBoxSize.
+  h.requests[0].resolve([{
+    name: 'vp-0',
+    html: topicHtml('vp-0', { lazy: false, gapRows: makeRowsRange(1, 10, 20), gapCount: 10, anchor: 11, anchorH: 20 }),
+  }]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.equal(topics[0].querySelector('[data-wb-history-placeholder]'), null, 'placeholder cleared once vp-0 hydrated');
+  const grownH = topics[0].offsetHeight;
+  assert.ok(grownH > 120, 'vp-0 grew after hydration');
+
+  // Feed borderBoxSize into BoardViewport's real ResizeObserver callback and flush synchronously.
+  cardROCb([{ target: topics[0], borderBoxSize: [{ blockSize: grownH }], contentRect: { height: grownH } }]);
+  vpCtx.BoardViewport.flush();
+
+  const afterSnap = vpCtx.BoardViewport.snapshot();
+  assert.equal(afterSnap.key, 't:vp-1', 'BoardViewport preserved reading card vp-1 after vp-0 grew above it');
+  assert.equal(bcol.scrollTop - beforeTop, grownH - 120, 'BoardViewport compensated scrollTop by exact borderBoxSize delta');
+
+  // Session reset tears down both BoardViewport and wbHistory cleanly.
+  vpCtx.BoardViewport.reset();
+  h.window.wbHistory.reset();
+  assert.equal(bcol.hasAttribute('data-board-free'), false, 'BoardViewport reset exited free-canvas mode');
+  assert.equal(observedCards.size, 0, 'BoardViewport disconnected card ResizeObserver on reset');
+  assert.equal(h.watches.filter(w => !w.unwatched).length, 0, 'wbHistory reset dropped all watches');
 });
