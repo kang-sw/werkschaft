@@ -526,6 +526,9 @@
     "261203-feat-rail-child-sleep-and-lead-parking-timeout-15m": {
       "registered_at": "2026-12-02T22:42:50Z"
     },
+    "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
+      "registered_at": "2026-12-02T22:52:12Z"
+    },
     "261203-fix-compaction-native-fallback-threshold-120pct": {
       "registered_at": "2026-12-02T22:44:58Z"
     },
