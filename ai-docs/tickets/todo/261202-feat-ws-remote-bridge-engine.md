@@ -1,64 +1,121 @@
 ---
-title: "데몬 원격 채팅 브리지 엔진 (X25519+AEAD E2E · 1회용 페어링 · VAPID Web Push · 로컬 드로어 API)"
+title: "데몬 원격 채팅 브리지 엔진 (RemoteTransport · X25519+AEAD E2E · Cloudflare OAuth 자동배포 · VAPID · 로컬 드로어 API)"
 parent: 261201-epic-ws-companion-remote
 blocked-by:
   - 261202-feat-ws-remote-relay-v1
   - 261202-feat-ws-mailbox-remote-peer
 ---
 
-# Daemon Remote Bridge Engine (X25519+AEAD E2E, One-Time Pairing, Direct VAPID Web Push & Local Drawer API)
+# Daemon Remote Bridge Engine (`RemoteTransport`, X25519+AEAD E2E, Cloudflare OAuth Auto-Deploy, Direct VAPID Web Push & Local Drawer API)
 
 ## Background
 
-With `261202-feat-ws-remote-relay-v1` (blind relay protocol + Go/CF runtimes) and `261202-feat-ws-mailbox-remote-peer` (`id:remote-*` mailbox virtual peer + Type 3 SQLite outbox/dedupe/receipts) landed, the PC daemon (`ws-mcp`) needs the bridging engine that connects them securely and exposes local management APIs for the desktop dashboard's `#slot-top-right` drawer and `Serve` tab.
+Both Phase 1 backend prerequisites are finalized in `.done/`:
+- `261202-feat-ws-remote-relay-v1` (`agents-plugin-tool/internal/wsremoterelay/`, `agents-plugin-tool/cmd/ws-remote-relay/`, `agents-plugin-tool/deploy/cf-remote-relay/`) ships the canonical `ws-remote-relay/v1` blind relay protocol (`wsremoterelay.Protocol = "ws-remote-relay.v1"`, embeddable `wsremoterelay.NewServer(Config)` + `NewMemoryStore()` / `OpenSQLite(path)`, and the Cloudflare Workers Free SQLite Durable Object template `RemoteRelayDO` with `wrangler.toml`).
+- `261202-feat-ws-mailbox-remote-peer` (`agents-plugin-tool/internal/wsremote/`, `agents-plugin-tool/internal/wsmailbox/`, `agents-plugin-tool/internal/mcp/`, `agents-plugin-tool/internal/wsagent/`, `agents-plugin-tool/cmd/ws-mcp/remote_mail.go`) ships the T0 `id:remote-<token>` virtual peer address grammar, isolated Type 3 SQLite sidecar (`remote-mailbox.sqlite`, `PRAGMA user_version = 1`), and bridge-facing Go interfaces (`wsremote.BindingManager`, `wsremote.RemoteIngress`, `wsremote.OutboxConsumer`, plus `(*wsremote.Store).RevokeClient` / `RevokePeer`).
+
+This ticket implements the PC daemon (`ws-mcp`) bridging engine that connects `wsremote` and `wsremoterelay` behind a transport-agnostic `RemoteTransport` boundary, adds per-device E2E crypto, one-time pairing and revocation, direct outbound VAPID Web Push, one-click Cloudflare OAuth Worker auto-deploy plus direct/custom relay configuration, explicit `dir_name` and `branch_name` session directory metadata, and the localhost-only dashboard API consumed by `261202-feat-ws-remote-chat-pwa-and-drawer`.
 
 ## Decisions
 
+- **First-class transport-agnostic `RemoteTransport` stream boundary (`(1568)=c`):**
+  - Define a `RemoteTransport` Go interface in `agents-plugin-tool/internal/wsremote/` (e.g., `transport.go`) with `Connect(ctx context.Context) error`, `Send(ctx context.Context, env TransportEnvelope) error`, `Frames() <-chan TransportEvent` (carrying opaque encrypted envelopes, `accepted`, `flush_complete`, `gap_detected`, `device_online`/`device_offline`, `pair_redeemed`, and non-fatal frame errors), `Status() TransportStatus` / `Health(ctx context.Context) (TransportHealth, error)`, and `Close() error`.
+  - Keep E2E crypto (`X25519` + `HKDF-SHA256` + `XChaCha20-Poly1305`), outbox draining, sequence/ACK advancement, pairing crypto, and `wsremote.RemoteIngress` / `OutboxConsumer` bridging strictly above `RemoteTransport` with zero coupling to HTTP or WebSocket types.
+  - **Phase 1 concrete adapters:**
+    - `RelayWSTransport`: outbound-only client for `ws-remote-relay/v1` (`/v1/hosts/{hostId}/ws/host?after_seq={N}`, `Authorization: Bearer <HOST_TOKEN>` or `Sec-WebSocket-Protocol: ws-remote-relay.v1, ws-auth.<base64url(HOST_TOKEN)>`, literal `"ping"`/`"pong"` text heartbeat every `<= 30s`, exponential backoff reconnect, cursor Flush, explicit `up_to_seq` on `ack` frames for Go/CF parity, and non-fatal handling of per-frame `error` codes `rate_limited`, `payload_too_large`, `unknown_slot`, `invalid_ciphertext`, `invalid_envelope_id`, `invalid_frame`, `store_error`). Accepts `wss://` URLs and loopback `ws://127.0.0.1` / `ws://[::1]` (supporting Cloudflare Workers DO, self-hosted Go `ws-remote-relay`, Tailscale Serve HTTPS, Cloudflare Tunnel, reverse proxy, and SSH `-L` port-forward via a single URL); refuses plaintext `ws://` to non-loopback hosts.
+    - `LocalDirectTransport`: in-process localhost adapter for the desktop `#slot-top-right` drawer bypassing the relay hop and invoking `wsremote.RemoteIngress.AdmitInbound` with reserved `ClientID: "local-drawer"` and `TrustedLocal: true` (enforcing `wsremote/ingress.go`'s localhost trust invariant so local 1:N chats work with zero relay setup).
+  - Non-HTTP stream adapters (SSH stdio, private TCP/QUIC) remain cleanly pluggable behind `RemoteTransport` in later phases without modifying E2E crypto, outbox/mailbox bridging, or UI layers.
+  - Rejected: coupling E2E crypto and outbox draining directly to WebSocket frames; allowing plaintext `ws://` to non-loopback endpoints.
+
+- **One-click Cloudflare OAuth auto-deploy Serve flow + unified direct URL config (`(1568)=c`):**
+  - Provide localhost-only daemon Serve automation routes (`POST /api/remote/serve/cf-deploy/start`, `GET /api/remote/serve/cf-deploy/status` / WS progress event stream, `POST /api/remote/serve/cf-deploy/cancel`) that orchestrate a single-flight background job:
+    1. **Preflight:** verify `node`/`npx` availability on `PATH` and stage the bundled `agents-plugin-tool/deploy/cf-remote-relay/` template (embedded via Go `//go:embed` so installed/packaged binaries never depend on a repository checkout, honoring `ai-docs/manuals/shipped-surface-boundary.md`) into a cache-scoped working directory.
+    2. **Browser OAuth (`wrangler login`):** launch `npx --yes wrangler login` in a controlled child process group (with `ctx` timeout and cancel), launching the system browser safely on macOS/Windows/Linux and also parsing/surfacing the OAuth URL in the step progress payload so the UI offers a clickable/copyable fallback if OS browser launch fails or runs headless.
+    3. **Secret generation & deploy:** generate a fresh 256-bit `HOST_TOKEN` (`crypto/rand`, unpadded `base64url`), deploy the bundled `ws-remote-relay/v1` Worker + SQLite Durable Object (`RemoteRelayDO`, `wrangler deploy`), and parse the deployed `https://<worker>.<subdomain>.workers.dev` URL deterministically.
+    4. **Secret injection:** pipe `HOST_TOKEN` via stdin into `wrangler secret put HOST_TOKEN` (never passed on CLI argv and never echoed to logs or UI progress streams).
+    5. **Persistence & verification:** persist `transport_kind`, `relay_url`, `host_id`, and `HOST_TOKEN` in the dedicated bridge store / private secret storage, verify `GET /v1/health` (`200 {"status":"ok","protocol":"ws-remote-relay/v1"}`), and connect `RelayWSTransport`.
+  - **Clean error & fallback behavior:**
+    - Missing `node`/`npx` returns a typed `missing_node_toolchain` step error with clear install guidance and directs the user to the collapsed advanced direct-URL fallback (self-hosted Go `ws-remote-relay` / Tailscale / Tunnel / SSH `-L`).
+    - OAuth timeout or explicit cancel terminates the entire child process group cleanly (Windows + POSIX) without leaving orphan Node/wrangler processes or partial saved relay config.
+    - Partial deploy retry is idempotent: re-running deploys against the deterministic worker name, refreshes/rotates `HOST_TOKEN` atomically on Cloudflare and in local storage, and verifies `/v1/health` before switching the active transport.
+  - **Unified direct/custom relay config (`PUT /api/remote/serve/config`, `POST /api/remote/serve/health`):** Direct URL configuration (self-hosted Go `ws-remote-relay`, Tailscale Serve, Cloudflare Tunnel, SSH `-L` `ws://127.0.0.1`, or future relay preset) writes the exact same config schema (`transport_kind`, `relay_url`, `host_id`, `host_token`) so switching transports is a single-field update without re-architecting the bridge.
+  - Rejected: requiring manual Cloudflare dashboard token/URL copy-paste as the primary setup path; passing `HOST_TOKEN` on command-line arguments; depending on a live git checkout path to locate `deploy/cf-remote-relay/`.
+
 - **Per-device X25519 + XChaCha20-Poly1305 AEAD E2E crypto (`(1555)=c`):**
-  - Host PC daemon generates and persists a host X25519 identity keypair in the isolated Type 3 SQLite sidecar.
-  - Each paired device generates its own X25519 keypair during pairing; pairwise symmetric keys are derived via X25519 + HKDF-SHA256 and every envelope is authenticated-encrypted with `XChaCha20-Poly1305` (random nonce + AAD binding `host_id`, `device_id`, `seq`). No master password.
-- **One-time QR + copyable text pairing & 1.5s revocation (`(1555)=c`):**
-  - Daemon mints a 5-minute single-use `ws-pair://v1?...` URI containing `relay_url`, `host_id`, `host_pubkey`, and `pairing_code` (via `POST /v1/hosts/{hostId}/pair/create`), plus a deterministic inline SVG QR payload (no external URLs, matching `#e7e7e4`/`#141518` quiet-zone styling) and copyable text string. On `pair_redeemed` (or reconnect recovery via `GET /v1/hosts/{hostId}/pair/pending`), the daemon mints a non-reserved `dev-<random>` `client_id` and `slot_token`, encrypts `slot_token` inside `host_reply_blob` to the device's X25519 public key, and calls `POST /v1/hosts/{hostId}/pair/approve` with `sha256(slot_token)`.
-  - Revoking a device deletes its key/authorization in local SQLite, revokes its `id:remote-*` virtual peer handles, and calls `DELETE /v1/hosts/{hostId}/slots/{slotId}` on the relay so active remote WebSockets disconnect (`4001`) and queued ciphertexts purge immediately.
-- **Outbound-only relay client (`(1551)=a`, absorbed `261118` invariant):**
-  - PC daemon connects outward only to `/v1/hosts/{hostId}/ws/host?after_seq={N}` on the configured `ws-remote-relay/v1` endpoint (Cloudflare Workers DO or self-hosted Go relay) with exponential backoff reconnect and cursor Flush.
-  - Drains `261202-feat-ws-mailbox-remote-peer` outbox rows, encrypts per device, sends over host WS with sender-supplied `envelope_id`, and calls `AckOutbox` only upon relay `accepted{slot_id, envelope_id, seq}` (retrying with backoff without calling `AckOutbox` on non-fatal per-frame `error` frames such as `rate_limited` or `payload_too_large`).
-  - Decrypts inbound device envelopes, verifies sender device authorization (rejecting unknown, revoked, or key-mismatched devices), and admits into `RemoteIngress.AdmitInbound`.
+  - Host PC daemon generates and persists a host X25519 identity keypair (`crypto/ecdh` `ecdh.X25519()`) in the isolated bridge store (`remote-bridge.sqlite`).
+  - Each paired device (`client_id` formatted as non-reserved `dev-<random>` matching `[A-Za-z0-9_-]{1,64}` and used as `slot_id` on `ws-remote-relay/v1`, never `"local-drawer"`) generates its own X25519 keypair during pairing; pairwise symmetric keys are derived via X25519 + HKDF-SHA256 (`golang.org/x/crypto/hkdf`) with domain separation (`ws-remote-e2e-v1`) and every envelope payload is authenticated-encrypted with `XChaCha20-Poly1305` (`golang.org/x/crypto/chacha20poly1305`, 24-byte random nonce + AAD binding `host_id`, `slot_id`, `direction`, `envelope_id`). Add `golang.org/x/crypto` (pure Go, cgo-free, Windows-portable) to `agents-plugin-tool/go.mod`. No master password.
+  - Outbox draining reads `wsremote.OutboxConsumer.ListPendingOutbox(clientID, limit)` (woken by `SubscribeOutbox()`), seals each `wsremote.OutboxRow` (`reply | receipt | turn_status | system_notice`) into an opaque `base64url` ciphertext (`<= wsremoterelay.DefaultMaxEnvelopeBytes` / `64 KiB`), sends over `RemoteTransport` with deterministic sender-supplied `envelope_id`, and calls `OutboxConsumer.AckOutbox(row.Seq)` **only** after receiving relay `accepted{slot_id, envelope_id, seq}` (retrying with backoff without calling `AckOutbox` on non-fatal frame errors such as `rate_limited` or `payload_too_large`).
+  - Inbound device envelopes are decrypted and authenticated against the paired slot's stored public key (immediately rejecting unknown, revoked, tampered, or AAD-mismatched frames), then admitted into `wsremote.RemoteIngress.AdmitInbound` with `ClientID: slotID` and `TrustedLocal: false`. Relay `ack{up_to_seq}` advances only after `AdmitInbound` succeeds (or returns a terminal non-retryable refusal surfaced back via outbox).
+
+- **One-time QR + copyable text pairing & immediate revocation (`(1555)=c`):**
+  - Daemon calls `POST /v1/hosts/{hostId}/pair/create` (sending empty JSON `{}` for CF/Go parity) to obtain a 5-minute single-use `pairing_code`, and mints `ws-pair://v1?relay=<encoded-url>&host=<hostId>&pk=<base64url-host-x25519-pub>&code=<pairing_code>&name=<host_name>` plus a deterministic inline SVG QR code (no external URLs, quiet-zone `#e7e7e4`/`#141518` styling) and copyable URI string.
+  - On `pair_redeemed` WS frame (and reconnect recovery via `GET /v1/hosts/{hostId}/pair/pending`), the daemon validates `client_blob` (containing device X25519 pubkey, device label/kind, and nonce), mints a non-reserved `dev-<random>` `slot_id` and 256-bit `slot_token`, seals `slot_token` + initial host metadata inside `host_reply_blob` encrypted to the device's X25519 public key, saves the device record in `remote-bridge.sqlite`, and calls `POST /v1/hosts/{hostId}/pair/approve` with 64-char hex `sha256(slot_token)`.
+  - Revoking a device (`DELETE /api/remote/devices/{deviceId}`, invoked after F1's 1.5s hold) atomically deletes its key/authorization from `remote-bridge.sqlite`, calls `(*wsremote.Store).RevokeClient(deviceID)` so all its `id:remote-*` handles reject immediately, and calls `DELETE /v1/hosts/{hostId}/slots/{slotId}` (always with non-empty validated `slotId`) on the relay so active device sockets close (`4001`) and queued ciphertexts purge immediately.
+
 - **Direct outbound VAPID Web Push (`(1552)=a`):**
-  - Daemon generates and stores its own VAPID P-256 keypair in the local sidecar; paired PWA devices upload their encrypted Web Push subscription (`endpoint`, `p256dh`, `auth`) over the E2E channel.
-  - Whenever an outbound reply arrives for a device currently marked offline by relay presence, the PC daemon sends a standards-based RFC 8291/8292 VAPID HTTPS POST directly to the browser push endpoint with neutral lock-screen payload only (no session labels, board titles, or message text). The relay never sees VAPID secrets or push subscriptions.
-- **Local Dashboard `#slot-top-right` Drawer & `Serve` API (`(1554)=a`, `(1563)=a`):**
-  - Expose localhost-only dashboard API routes (behind existing dashboard localhost auth — zero new listeners, zero LAN/remote privilege sharing) for:
-    - `local-daemon` (`Host #0`) direct WebSocket stream and session list/eligibility status so local 1:N communication works with zero relay setup.
-    - `Serve` tab operations: relay configuration & `/v1/health` connectivity test + Deploy-to-Cloudflare guided setup URL metadata, per-session `BindingMode` (`unbound | local_only | remote_bound`) management, one-time pairing token/QR issuance, and paired device list + revoke endpoint.
-- **T0 compatibility (`ai-docs/manuals/release-compatibility.md`):** Disabled by default until the user configures `Serve` or opens local drawer chat; all state isolated in the Type 3 SQLite sidecar.
+  - Daemon generates and stores its own VAPID P-256 keypair (`crypto/ecdsa` + `elliptic.P256()`) in `remote-bridge.sqlite`; paired PWA devices upload their encrypted Web Push subscription (`endpoint`, `p256dh`, `auth`) over the E2E channel (never sent in plaintext to the relay).
+  - Whenever an outbound `reply` or `turn_status` outbox row is sent to a device currently marked offline by `RemoteTransport` presence (`device_offline` or absent from `device_online`), the PC daemon sends a standards-compliant RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID ES256 JWT via existing `github.com/golang-jwt/jwt/v5`) HTTPS POST directly to the browser push endpoint with a neutral lock-screen payload only (`{"v":1,"kind":"remote_activity"}` — zero session labels, directory/branch names, board titles, or message text). Injectable `http.Client` and clock for deterministic tests; `404`/`410` push responses clear the stale subscription cleanly.
+
+- **Explicit `dir_name` & `branch_name` session directory metadata (`(1567)=ok`):**
+  - Project every eligible/bound local session into one shared `SessionDirectoryEntry` DTO carrying explicit structured fields:
+    `session_reply_id`, `session_label`, `dir_name` (workspace/repo folder basename), `branch_name` (short checked-out branch name, empty when detached or non-git), `harness`, `hosted` (`bool`), `binding_mode` (`unbound | local_only | remote_bound`), `session_class` / `delivery_mode` (`auto-wake | manual-poll | stopped | ineligible`), `status` (`active | stopped`), and `updated_at`.
+  - Derive `dir_name` and `branch_name` strictly from `wsdashboard`'s in-memory index and rail snapshot cache (`wsdashboard.Index().Session`, `RailWorkspace.Name`, `RailWorktree.Branch` in `agents-plugin-tool/internal/wsdashboard/index.go` & `pageview_rail.go`) — **zero** per-request `git` subprocess spawns (`ai-docs/manuals/performance.md` Rule 6).
+  - Emit `SessionDirectoryEntry` in both:
+    1. The localhost drawer directory snapshot & live delta stream (`LocalDirectTransport`, including all local active/bound-stopped sessions), and
+    2. E2E-encrypted `directory_snapshot` / `directory_delta` envelopes sent to paired remote devices (strictly filtered to `binding_mode == remote_bound` sessions, including bound `stopped` sessions for read-only history and omitting `unbound` / `local_only` sessions).
+
+- **Localhost-only dashboard `#slot-top-right` drawer & `Serve` API (`(1554)=a`, `(1563)=a`):**
+  - Mount all local drawer and `Serve` routes on the existing `wsdashboard.Daemon.Handler()` mux (`agents-plugin-tool/internal/wsdashboard/daemon_http.go`, registering `d.registerRemoteChatRoutes(mux)`) behind `accessGuard`, enforcing `localViewer(r)` + `!crossSiteFetch(r)` + same-origin checks (mirroring `wsdashboard/fs_act_route.go` & `wsdashboard/meta_routes.go`) — zero new listening ports and zero LAN/remote reuse of localhost drawer or Serve admin privileges.
+  - Endpoints cover:
+    - Local direct WS stream (`/api/remote/local/ws`) backed by `LocalDirectTransport` (session directory snapshots/deltas, inbound message submit to `wsremote.RemoteIngress`, live outbox `reply` / `receipt` / `turn_status` / `system_notice` delivery + ACK).
+    - Session binding management (`GET /api/remote/sessions`, `PUT /api/remote/sessions/{replyId}/binding` calling `wsremote.BindingManager.SetBinding`).
+    - Serve relay setup & status (`GET /api/remote/serve/status`, `POST /api/remote/serve/cf-deploy/start`, `GET /api/remote/serve/cf-deploy/status`, `POST /api/remote/serve/cf-deploy/cancel`, `PUT /api/remote/serve/config`, `POST /api/remote/serve/health`).
+    - Pairing & devices (`POST /api/remote/pair/create`, `GET /api/remote/devices`, `DELETE /api/remote/devices/{deviceId}`).
+
+- **Dedicated Type 2 bridge sidecar & T0 release compatibility (`ai-docs/manuals/release-compatibility.md`):**
+  - Persist host X25519 keypair, VAPID P-256 keypair, paired device keys & push subscriptions, relay/transport config, and relay `after_seq` watermarks in a **new isolated SQLite sidecar** `<state dir>/remote-bridge.sqlite` (`modernc.org/sqlite`, single held connection, `PRAGMA locking_mode=EXCLUSIVE`, `PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, memory-first reads, delta WAL commits, owner-only `0600` / Windows owner-only ACL permissions following `agents-plugin-tool/internal/wscred/private_file*.go`).
+  - **T0 compatibility proof:**
+    - Touches **zero** existing stores or cross-version wire surfaces: `wsmailbox` store/ring/reply-id formats (`internal/wsmailbox/store.go`, `replyid.go`), B2's `remote-mailbox.sqlite` (`internal/wsremote/store.go`, `PRAGMA user_version = 1`), session `registration.json` (`internal/wsdashboard/registry.go`), `/mcp` hello (`internal/wsdashboard/proxy.go`), MCP tool schemas (`internal/mcp/server_schemas.go`), and `agents-plugin-wsflow/*config-manifest.json` remain completely unchanged.
+    - Forward (older config/state → new daemon): bridge stays inert (`Serve` unconfigured, zero outbound connections) until the user opens the local drawer or configures `Serve`.
+    - Backward (new state → older daemon on downgrade): older daemons never open `remote-bridge.sqlite` and never register `/api/remote/*`; reopening the new daemon restores keys, paired devices, relay config, and `after_seq` watermarks intact.
+  - Rejected: bumping `remote-mailbox.sqlite` to `user_version = 2` (would trigger `unsupported sidecar schema` in B2-only builds); storing `HOST_TOKEN` or X25519/VAPID private keys in `wsconfig` JSON files.
 
 ## Constraints
 
 - Manuals to read and follow before editing:
-  - `ai-docs/manuals/shipped-surface-boundary.md`
-  - `ai-docs/manuals/ws-mcp.md`
-  - `ai-docs/manuals/release-compatibility.md`
-  - `ai-docs/manuals/performance.md` (Type 3 SQLite sidecar, zero file I/O on hot message paths)
-  - `ai-docs/manuals/testing.md`
-- Never open a new inbound HTTP/WS port on the daemon; local drawer endpoints mount on the existing `127.0.0.1` dashboard mux with the same localhost origin/token guards.
-- Never log plaintext messages, private X25519/VAPID keys, bearer tokens, or Web Push `auth` secrets.
+  - `ai-docs/manuals/shipped-surface-boundary.md` (declared for `agents-plugin-tool/`)
+  - `ai-docs/manuals/ws-mcp.md` (declared for `agents-plugin-tool/internal/mcp/`)
+  - `ai-docs/manuals/release-compatibility.md` (declared for `agents-plugin-tool/internal/`)
+  - `ai-docs/manuals/performance.md` (declared for `agents-plugin-tool/` — Type 2/3 SQLite single held connection, memory-first reads, delta WAL commits, zero file I/O on hot paths, zero per-request `git` spawns; subprocess spawn permitted only for explicit user-triggered `wrangler` OAuth/deploy where no in-process route exists)
+  - `ai-docs/manuals/testing.md` (declared for `agents-plugin-tool/` — `internal/wstestutil` event-driven waits, zero raw `time.Sleep`, passing `TestTestwaitRatchet`)
+- Never open a new inbound HTTP/WS port on the daemon; mount local drawer and `Serve` endpoints on the existing `wsdashboard.Daemon.Handler()` mux gated by `accessGuard` + `localViewer(r)` + `!crossSiteFetch(r)`.
+- Never log plaintext messages, X25519/VAPID private keys, `HOST_TOKEN`, `slot_token`, `pairing_code`, `redeem_ticket`, OAuth tokens, or Web Push `auth` secrets, and never pass `HOST_TOKEN` on CLI argv.
+- Keep all Go code under `agents-plugin-tool/` (`internal/wsremote/`, `internal/wsdashboard/`, `cmd/ws-mcp/`); do not add loose root-level Go module files (`AGENTS.md` Architecture Rule 2).
 
 ## Phases
 
-### Phase 1: E2E crypto, one-time pairing/revocation, outbound relay bridge, direct VAPID Web Push, and local dashboard drawer/`Serve` API
+### Phase 1: `RemoteTransport`, X25519+AEAD E2E crypto, one-time pairing/revocation, Cloudflare OAuth auto-deploy, direct VAPID Web Push, session directory metadata, and localhost drawer/`Serve` API
 
-1. **Crypto & Pairing (`internal/wsremote/crypto.go`, `pairing.go`):**
-   - Implement X25519 keygen, HKDF-SHA256 session key derivation, `XChaCha20-Poly1305` envelope seal/open with AAD validation, `ws-pair://v1` URI encoding/parsing, inline SVG QR generation, and 5-minute single-use pairing redemption + immediate revocation.
-2. **Outbound Relay Bridge & Direct VAPID Web Push (`internal/wsremote/bridge.go`, `webpush.go`):**
-   - Persistent outbound WS client to `ws-remote-relay/v1` with reconnect backoff, `?after_seq=` Flush, `ack`, outbox draining, inbound admission, and device presence tracking.
-   - Standards-compliant RFC 8291/8292 VAPID Web Push sender firing neutral push payloads directly from daemon when target device is offline (with injectable HTTP client for deterministic tests).
-3. **Local Dashboard Drawer & `Serve` Routes (`internal/wsdashboard/remote_chat_routes.go`):**
-   - Localhost-authenticated routes for `Host #0` (`local-daemon`) WS streaming, session eligibility/binding toggle, pairing token/QR generation, device listing & revocation, relay config save & health check, and Guided Cloudflare Setup metadata.
+1. **Transport abstraction & bridge persistence (`agents-plugin-tool/internal/wsremote/`):**
+   - Add `transport.go` defining `RemoteTransport` (`Connect`, `Send`, `Frames`, `Status`, `Health`, `Close`) and typed opaque-envelope transport events, plus concrete `RelayWSTransport` (`ws-remote-relay/v1` over `wss://` or loopback `ws://127.0.0.1`, literal `"ping"`/`"pong"` `<= 30s`, reconnect backoff, `?after_seq=` Flush, explicit `up_to_seq` `ack`, non-fatal error handling) and `LocalDirectTransport` (`ClientID: "local-drawer"`, `TrustedLocal: true`).
+   - Add `bridge_store.go` managing the dedicated Type 2 SQLite sidecar `remote-bridge.sqlite` (`modernc.org/sqlite`, single held connection, WAL, memory-first reads, delta commits, `0600` / Windows owner-only ACLs) for host X25519 identity keypair, VAPID P-256 keypair, paired devices (`slot_id`, device X25519 pubkey, label/kind, push subscription), relay/transport config (`transport_kind`, `relay_url`, `host_id`, `host_token`), and `after_seq` watermarks.
+2. **E2E crypto, one-time pairing/revocation & direct VAPID Web Push (`agents-plugin-tool/internal/wsremote/`):**
+   - Add `crypto.go` and `pairing.go`: `crypto/ecdh` X25519 + `golang.org/x/crypto/hkdf` SHA-256 + `golang.org/x/crypto/chacha20poly1305` envelope seal/open with AAD (`host_id`, `slot_id`, `direction`, `envelope_id`), `ws-pair://v1` URI encode/parse, deterministic inline SVG QR renderer, 5-minute single-use `pair/create` → `pair_redeemed`/`pair/pending` → `pair/approve` flow, and immediate revocation (`bridge_store` delete + `(*wsremote.Store).RevokeClient` + relay `DELETE /v1/hosts/{hostId}/slots/{slotId}`).
+   - Add `bridge.go` wiring `RemoteTransport` ↔ `wsremote.RemoteIngress` / `wsremote.OutboxConsumer` / `wsremote.BindingManager`, ACK-gated `AckOutbox`, explicit `dir_name` & `branch_name` `SessionDirectoryEntry` snapshot/delta publishing (filtered to `remote_bound` for remote devices), and `webpush.go` implementing RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID ES256) neutral push delivery with injectable `http.Client` and clock.
+3. **One-click Cloudflare OAuth auto-deploy & localhost dashboard routes (`agents-plugin-tool/internal/wsremote/cf_deploy.go`, `agents-plugin-tool/internal/wsdashboard/remote_chat_routes.go`, `agents-plugin-tool/cmd/ws-mcp/`):**
+   - Embed `agents-plugin-tool/deploy/cf-remote-relay/` into a packaged-binary-safe Go asset helper and implement the single-flight Cloudflare OAuth deploy runner (`preflight` → `wrangler login` browser OAuth with clickable/copyable URL fallback & process-group cancel/timeout → `HOST_TOKEN` generation → `wrangler deploy` → stdin `wrangler secret put HOST_TOKEN` → persist → `/v1/health` verification → connect `RelayWSTransport`) with injectable command runner for deterministic tests.
+   - Mount localhost-only routes on `wsdashboard.Daemon.Handler()` (`localViewer(r)` + `!crossSiteFetch(r)`): `/api/remote/local/ws` (`LocalDirectTransport`), `/api/remote/sessions` & `/api/remote/sessions/{replyId}/binding` (reading cached `dir_name`/`branch_name` from `wsdashboard.Index()` / rail cache), `/api/remote/serve/{status,config,health,cf-deploy/start,cf-deploy/status,cf-deploy/cancel}`, `/api/remote/pair/create`, and `/api/remote/devices` / `DELETE /api/remote/devices/{deviceId}`.
+   - Wire bridge lifecycle cleanly in `agents-plugin-tool/cmd/ws-mcp/remote_mail.go` & `dashboard.go` alongside `wsremote.Store`.
 4. **Verification expectations:**
-   - End-to-end Go integration test (`go test -race ./internal/wsremote/... ./internal/wsdashboard/...`) wiring the real in-process Go `ws-remote-relay/v1` server (`261202-feat-ws-remote-relay-v1`) + real `ws/mailbox` remote peer (`261202-feat-ws-mailbox-remote-peer`) + mock Web Push endpoint:
-     - New device pairing via one-time `ws-pair://v1`, bidirectional encrypted round-trip, decryption across daemon restart without re-enrollment.
-     - Tampered ciphertext, wrong device key, and revoked device rejected immediately.
-     - Offline device triggers direct VAPID Web Push (verifying neutral payload, zero plaintext leakage) and receives missed envelopes via `?after_seq=` Flush upon reconnect.
-     - Localhost drawer API rejects cross-origin/unauthenticated requests and supports local 1:N chat without any relay configured.
+   - Run `go test -race -count=1 ./internal/wsremote/... ./internal/wsdashboard/... ./cmd/ws-mcp/...` (using `internal/wstestutil` event-driven synchronization and passing `go test -short ./internal/wstestutil -run '^TestTestwaitRatchet$'`):
+     - **Real in-process E2E relay + mailbox test:** wire real `wsremoterelay.NewServer(wsremoterelay.Config{Store: wsremoterelay.NewMemoryStore(), ...})` + real `wsremote.Store` (`remote-mailbox.sqlite`) + real `Bridge` (`remote-bridge.sqlite`) + mock Web Push server:
+       - One-time `ws-pair://v1` pairing (both live `pair_redeemed` and reconnect `pair/pending` recovery), bidirectional X25519+XChaCha20-Poly1305 encrypted round-trip, and full state recovery across bridge + SQLite reopen without re-pairing.
+       - Tampered ciphertext, AAD mismatch, unknown device, non-loopback `ws://` URL rejection, and immediate post-revocation rejection (`4001` close + `RevokeClient` handle denial + queue purge).
+       - Non-fatal relay errors (`rate_limited`, `payload_too_large`) retain un-ACKed outbox rows and do not drop Host WS; `AckOutbox` fires only after `accepted`.
+       - Offline device triggers direct RFC 8291/8292 VAPID Web Push (verifying neutral payload with zero plaintext/session/dir/branch leakage) and receives missed envelopes via `?after_seq=` Flush on reconnect; `410` clears stale subscription.
+       - `SessionDirectoryEntry` emits exact `dir_name` and `branch_name` from cached index/rail metadata (with zero `git` exec calls) and filters `unbound`/`local_only` out of remote device snapshots.
+     - **Transport-agnostic boundary test:** drive the bridge over an in-memory mock `RemoteTransport` (non-HTTP/non-WS) proving E2E crypto, outbox draining, and mailbox admission operate identically without WebSocket dependencies.
+     - **Cloudflare OAuth auto-deploy state-machine tests** (with fake command runner + fake `/v1/health`): full happy path verifying `HOST_TOKEN` is piped on stdin and never appears in argv/logs, missing `node`/`npx` error + fallback guidance, OAuth cancel/timeout cleanup, and idempotent retry after partial failure.
+     - **Localhost security & zero-relay tests:** `/api/remote/*` rejects LAN viewers, cross-origin/cross-site requests, and forged `"local-drawer"` over remote transport; `LocalDirectTransport` supports local 1:N chat with no relay configured.
+     - **Performance & T0 tests:** structural counter test verifying zero SQL reads and zero file opens on cached bridge reads/heartbeats, plus rollback test proving `remote-mailbox.sqlite` remains `user_version = 1` and untouched by bridge state.
    - `GOOS=windows go vet ./...` passes cleanly.
