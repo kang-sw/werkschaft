@@ -596,6 +596,14 @@ func TestCheckpointNudgePartialCloneDoesNotLazyFetchOrWriteLedger(t *testing.T) 
 		t.Fatalf("partial clone with missing local objects = %q, want empty (fail open without lazy fetch)", got)
 	}
 
+	for _, mode := range []string{WatermarkNudge, WatermarkRequire} {
+		policy := ResolveCheckpointPolicy(cloneDir, func(string) (string, bool) { return mode, true })
+		st := CheckpointStatusWithPolicy(context.Background(), wsgit.ExecRunner{}, cloneDir, policy)
+		if st.State != CheckpointOK || st.Nudge || st.NudgeText != "" || st.Mode != mode {
+			t.Fatalf("partial-clone status (%s) = %+v, want quiet fail-open", mode, st)
+		}
+	}
+
 	missingAfter := strings.TrimSpace(string(reviewTestRunGitOutput(t, cloneDir, "rev-list", "--objects", "--missing=print", "HEAD")))
 	if missingAfter != missingBefore {
 		t.Fatalf("CheckpointNudge triggered a lazy fetch in partial clone:\nbefore:\n%s\nafter:\n%s", missingBefore, missingAfter)
@@ -640,7 +648,7 @@ func TestCheckpointNudgeSubprocessCountIsConstantAcrossManyMerges(t *testing.T) 
 	if !strings.Contains(manyNudge, "review watermark is 20 merges,") {
 		t.Fatalf("20-merge range = %q, want 20 merges advisory", manyNudge)
 	}
-	if ordinaryCalls != 3 || manyCalls != 3 {
-		t.Fatalf("Git subprocess counts: ordinary(3 merges)=%d, many(20 merges)=%d; want constant 3 (merge-base, log, diff)", ordinaryCalls, manyCalls)
+	if ordinaryCalls != 4 || manyCalls != 4 {
+		t.Fatalf("Git subprocess counts: ordinary(3 merges)=%d, many(20 merges)=%d; want constant 4 (missing-objects probe, merge-base, log, diff)", ordinaryCalls, manyCalls)
 	}
 }
