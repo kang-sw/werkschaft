@@ -131,3 +131,89 @@ test("preserveImages keeps caller-owned bitmaps open and ignores null entries", 
   assert.equal(kept.closed, 0);
   assert.equal(dropped.closed, 1);
 });
+
+test("document.createElement('canvas') fallback assigns target width and height when OffscreenCanvas is undefined", () => {
+  const draws = [];
+  const created = [];
+  const document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      // Browser default unsized canvas is 300x150.
+      const el = {
+        width: 300, height: 150,
+        getContext(k) {
+          if (k !== "2d") return null;
+          const ctx = { drawImage: (...args) => draws.push({ canvas: el, args }) };
+          return new Proxy(ctx, { set(t, p, v) { t[p] = v; return true; } });
+        }
+      };
+      created.push(el);
+      return el;
+    }
+  };
+  const T = load({ OffscreenCanvas: undefined, document });
+  const img = bitmap(2048, 1024);
+  const t = tex(img);
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(created.length, 1);
+  assert.equal(t.image, created[0]);
+  assert.equal(created[0].width, 1024);
+  assert.equal(created[0].height, 512);
+  assert.equal(draws.length, 1);
+  assert.deepEqual(draws[0].args, [img, 0, 0, 1024, 512]);
+  assert.equal(img.closed, 1);
+});
+
+test("alpha-cutout/blended textures bleed neighbor RGB into alpha-0 texels and return straight ImageData", () => {
+  const tw = 1024, th = 1024;
+  const buf = new Uint8ClampedArray(tw * th * 4);
+  // Seed a hair strand pixel at (2, 1) with warm brown RGB, while alpha-0 pixels start at (0,0,0,0).
+  const seed = (1 * tw + 2) * 4;
+  buf[seed] = 180; buf[seed + 1] = 110; buf[seed + 2] = 75; buf[seed + 3] = 255;
+  class AlphaCanvas {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext(k) {
+      if (k !== "2d") return null;
+      return {
+        drawImage() {},
+        getImageData: (x, y, w, h) => ({ width: w, height: h, data: buf })
+      };
+    }
+  }
+  const T = load({ OffscreenCanvas: AlphaCanvas });
+  const img = bitmap(2048, 2048);
+  const t = tex(img);
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(t.image.data, buf);
+  assert.equal(t.image.width, tw);
+  assert.equal(t.image.height, th);
+  // Alpha-0 neighbors receive the opaque pixel's RGB while keeping alpha = 0.
+  for (const idx of [0, (1 * tw + 1) * 4, (1 * tw + 3) * 4, (2 * tw + 2) * 4]) {
+    assert.deepEqual([buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]], [180, 110, 75, 0]);
+  }
+  // Opaque pixel stays untouched.
+  assert.deepEqual([buf[seed], buf[seed + 1], buf[seed + 2], buf[seed + 3]], [180, 110, 75, 255]);
+  assert.equal(img.closed, 1);
+});
+
+test("fully opaque textures keep canvas directly without returning ImageData", () => {
+  const tw = 1024, th = 1024;
+  const buf = new Uint8ClampedArray(tw * th * 4);
+  for (let i = 0; i < buf.length; i += 4) { buf[i] = 200; buf[i + 1] = 150; buf[i + 2] = 120; buf[i + 3] = 255; }
+  let created = null;
+  class OpaqueCanvas {
+    constructor(w, h) { this.width = w; this.height = h; created = this; }
+    getContext() {
+      return {
+        drawImage() {},
+        getImageData: (x, y, w, h) => ({ width: w, height: h, data: buf })
+      };
+    }
+  }
+  const T = load({ OffscreenCanvas: OpaqueCanvas });
+  const t = tex(bitmap(2048, 2048));
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(t.image, created);
+  assert.equal(t.image.width, tw);
+  assert.equal(t.image.height, th);
+});

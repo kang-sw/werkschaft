@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const test = require("node:test");
 
-for (const dpr of [1, 2]) test("outline normalization at DPR " + dpr, () => {
+for (const dpr of [1, 1.5, 2, 3]) test("outline normalization at DPR " + dpr, () => {
   const C = {};
   vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-vrm-studio.js", "utf8"),
     { window: { WsCompanion: C, devicePixelRatio: dpr } });
@@ -26,9 +26,11 @@ for (const dpr of [1, 2]) test("outline normalization at DPR " + dpr, () => {
   const root = { traverse(fn) { for (const m of mats) fn({ material: [m, m] }); } };
   const normalize = () => C.vrmStudio.normalizeDockedVrmMaterials({}, root, null);
   normalize();
-  const px = m => m.outlineWidthFactor * 140 * dpr;
+  const stageDpr = Math.min(1.5, dpr);
+  const px = m => m.outlineWidthFactor * 140 * stageDpr;
   assert.equal(px(mats[0]), 1.1);
   assert.equal(px(mats[1]), 1.5);
+  assert.ok(px(mats[0]) >= 1.1 && px(mats[1]) >= 1.5, "HiDPI outlines stay above the 1.0px dropout floor at capped stage DPR");
   assert.ok(Math.abs(px(mats[2]) / px(mats[1]) - .0007 / .0008) < 1e-10);
   assert.equal(px(mats[3]), 1.1);
   assert.equal(px(mats[4]), 1.5);
@@ -55,4 +57,19 @@ for (const dpr of [1, 2]) test("outline normalization at DPR " + dpr, () => {
   assert.equal(mats[5].outlineColorFactor.g, 0, "outlineWidthMode none keeps its authored color");
   assert.equal(normalize().outlinesNormalized, 0);
   for (const m of active) assert.equal(m.updates, 1);
+});
+
+test("outline normalization follows renderer.getPixelRatio() for companion stage and Rig Studio", () => {
+  for (const [windowDpr, rendererDpr] of [[3, 1.5], [2, 2]]) {
+    const C = { MAX_STAGE_DPR: 1.5 };
+    vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-vrm-studio.js", "utf8"),
+      { window: { WsCompanion: C, devicePixelRatio: windowDpr } });
+    const minMat = { isOutline: true, outlineWidthFactor: 0.00001, outlineWidthMode: "worldCoordinates", visible: true };
+    const maxMat = { isOutline: true, outlineWidthFactor: 0.08, outlineWidthMode: "worldCoordinates", visible: true };
+    const root = { traverse(fn) { fn({ material: [minMat, maxMat] }); } };
+    const renderer = { getPixelRatio: () => rendererDpr };
+    C.vrmStudio.normalizeDockedVrmMaterials({}, root, renderer);
+    assert.equal(minMat.outlineWidthFactor * 140 * rendererDpr, 1.1);
+    assert.equal(maxMat.outlineWidthFactor * 140 * rendererDpr, 1.5);
+  }
 });

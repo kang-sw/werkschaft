@@ -13,7 +13,11 @@
 
   function makeCanvas(w, h) {
     if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(w, h);
-    if (typeof document !== "undefined" && document.createElement) return document.createElement("canvas");
+    if (typeof document !== "undefined" && document.createElement) {
+      const c = document.createElement("canvas");
+      if (c) { c.width = w; c.height = h; }
+      return c;
+    }
     return null;
   }
 
@@ -51,17 +55,79 @@
     return out;
   }
 
+  // 2D canvas drawImage premultiplies RGB by alpha and zeroes RGB on alpha-0
+  // texels. When WebGL uploads with premultiplyAlpha=false and generates mipmaps
+  // or bilinear-samples across alpha-cutout/blended edges, (0,0,0,0) bleeds
+  // dark fringes. When an image has both alpha=0 and alpha>0 pixels, read the
+  // straight-alpha ImageData and bleed the nearest alpha>0 RGB into alpha=0
+  // texels (leaving alpha unchanged). Returning ImageData keeps straight RGB
+  // intact because writing back to a 2D canvas would re-zero alpha-0 texels.
+  function bleedZeroAlphaRgb(imgData, w, h) {
+    const data = imgData?.data;
+    if (!data || data.length !== w * h * 4) return false;
+    const n = w * h;
+    let hasZero = false, hasOpaque = false;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] === 0) hasZero = true;
+      else hasOpaque = true;
+    }
+    if (!hasZero || !hasOpaque) return false;
+
+    const dist = new Uint16Array(n);
+    const INF = 0xffff;
+    for (let i = 0; i < n; i++) dist[i] = data[i * 4 + 3] > 0 ? 0 : INF;
+
+    const copyRgb = (dstIdx, srcIdx) => {
+      const d = dstIdx * 4, s = srcIdx * 4;
+      data[d] = data[s];
+      data[d + 1] = data[s + 1];
+      data[d + 2] = data[s + 2];
+    };
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        if (dist[i] === 0) continue;
+        if (x > 0 && dist[i - 1] + 1 < dist[i]) { dist[i] = dist[i - 1] + 1; copyRgb(i, i - 1); }
+        if (y > 0 && dist[i - w] + 1 < dist[i]) { dist[i] = dist[i - w] + 1; copyRgb(i, i - w); }
+      }
+    }
+    for (let y = h - 1; y >= 0; y--) {
+      const row = y * w;
+      for (let x = w - 1; x >= 0; x--) {
+        const i = row + x;
+        if (dist[i] === 0) continue;
+        if (x + 1 < w && dist[i + 1] + 1 < dist[i]) { dist[i] = dist[i + 1] + 1; copyRgb(i, i + 1); }
+        if (y + 1 < h && dist[i + w] + 1 < dist[i]) { dist[i] = dist[i + w] + 1; copyRgb(i, i + w); }
+      }
+    }
+    return true;
+  }
+
   function resizeImage(src) {
     const w = src.width, h = src.height;
     const scale = MAX_TEXTURE_DIM / Math.max(w, h);
     const tw = Math.max(1, Math.round(w * scale));
     const th = Math.max(1, Math.round(h * scale));
     const canvas = makeCanvas(tw, th);
-    const ctx = canvas && typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+    const ctx = canvas && typeof canvas.getContext === "function"
+      ? canvas.getContext("2d", { willReadFrequently: true })
+      : null;
     if (!ctx) return null;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(src, 0, 0, tw, th);
+    if (typeof ctx.getImageData === "function") {
+      try {
+        const imgData = ctx.getImageData(0, 0, tw, th);
+        if (bleedZeroAlphaRgb(imgData, tw, th)) {
+          canvas.width = 0;
+          canvas.height = 0;
+          return imgData;
+        }
+      } catch (_) { /* tainted or stub canvas: fall back to canvas */ }
+    }
     return canvas;
   }
 

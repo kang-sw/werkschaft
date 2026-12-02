@@ -168,9 +168,13 @@ func (r *companionRuntime) brainMisplaced(replyID string) bool {
 
 // rootMisplaced is the one misplacement check for a Brain recorded at have.
 // Every ensure, reuse, and startup path calls it, never companionRootStale
-// directly, so none of them misses the launchRoot fallback and hands off a
-// settled state-dir Brain again.
+// directly, so the dedicated workspace applies launchRoot's state-dir fallback
+// settlement. An explicit test root (r.root != "") never falls back, so it
+// evaluates companionRootStale directly.
 func (r *companionRuntime) rootMisplaced(have string) bool {
+	if r.root != "" {
+		return companionRootStale(have, r.workspaceRoot())
+	}
 	return companionMisplaced(have, r.dir, r.workspaceRoot())
 }
 
@@ -183,8 +187,8 @@ func (r *companionRuntime) rootMisplaced(have string) bool {
 // The final stat asks whether want is an existing directory, the only target a
 // migration can land in. A missing want, or a non-directory blocking the path,
 // is exactly what launchRoot falls back to, so the state-dir Brain settles.
-// launchRoot's fallback applies only to the dedicated workspace: an explicit
-// test root never falls back, so this settlement does not cover it.
+// Only called for the dedicated workspace (rootMisplaced skips it when r.root
+// is set, because an explicit test root never falls back to r.dir).
 func companionMisplaced(have, stateDir, want string) bool {
 	if !companionRootStale(have, want) {
 		return false

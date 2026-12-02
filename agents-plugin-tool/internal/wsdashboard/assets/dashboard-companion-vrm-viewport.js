@@ -13,10 +13,15 @@
     DEFAULT_BLEED_PADDING
   } = C.vrmExprInternals;
 
+  const MAX_STAGE_DPR = 1.5;
   const SS_DPR_THRESHOLD = 1.5;
   const SS_TARGET_DPR = 2;
   const SS_MAX_SAMPLES = 4;
   const SS_MAX_DIM = 2048;
+
+  function clampDpr(raw) {
+    return Math.min(Math.max(raw || 1, 1), MAX_STAGE_DPR);
+  }
 
   const SS_BLIT_VERT =
     "varying vec2 vUv;\n" +
@@ -152,7 +157,7 @@
       S.container.dataset.overlay = overlayMode ? "1" : "0";
       const style = S.container.style;
       if (!style || typeof style.setProperty !== "function") return;
-      const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 1.5);
+      const activeDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       const slotL = snapCssToDevicePixel(anchorRect.left, activeDpr);
       const slotT = snapCssToDevicePixel(anchorRect.top, activeDpr);
       const slotW = Math.max(1 / activeDpr, snapCssToDevicePixel(anchorRect.right, activeDpr) - slotL);
@@ -279,7 +284,7 @@
     }
 
     function resolveSupersampleSpec(R) {
-      const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 1.5);
+      const activeDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       if (renderMode !== "docked" || !(activeDpr < SS_DPR_THRESHOLD)) return null;
       const renderer = S.renderer;
       const THREE = S.runtime?.THREE;
@@ -364,7 +369,7 @@
       const spec = resolveSupersampleSpec(R);
       if (!spec) {
         ssActive = false;
-        const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 1.5);
+        const activeDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
         if (ssTarget && !(activeDpr < SS_DPR_THRESHOLD)) disposeSupersampleResources();
         beginFrameScissor(R, bounds);
         S.renderer.render(S.scene, S.camera);
@@ -400,8 +405,7 @@
 
     function syncFxCanvasSize() {
       if (!S.fxCanvas) return;
-      const activeDpr = overlayMode ? viewport.dpr : dpr;
-      const clampedDpr = Math.min(Math.max(activeDpr || 1, 1), 1.5);
+      const clampedDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       const w = Math.max(64, Math.round(overlayMode ? viewport.width : width));
       const h = Math.max(64, Math.round(overlayMode ? viewport.height : height));
       const pxW = Math.round(w * clampedDpr);
@@ -417,8 +421,7 @@
       syncSlotStyleVars();
       refreshChromeBounds();
       if (!S.renderer || !S.camera) return;
-      const activeDpr = overlayMode ? viewport.dpr : dpr;
-      const clampedDpr = Math.min(Math.max(activeDpr || 1, 1), 1.5);
+      const clampedDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       const w = Math.max(64, Math.round(overlayMode ? viewport.width : width));
       const h = Math.max(64, Math.round(overlayMode ? viewport.height : height));
       S.renderer.setPixelRatio(clampedDpr);
@@ -502,7 +505,7 @@
         viewport = {
           width: Math.max(64, Math.round(mountOptions.viewport.width)),
           height: Math.max(64, Math.round(mountOptions.viewport.height)),
-          dpr: Math.min(Math.max(Number.isFinite(mountOptions.viewport.dpr) ? mountOptions.viewport.dpr : (mountOptions.dpr || 1), 1), 1.5)
+          dpr: clampDpr(Number.isFinite(mountOptions.viewport.dpr) ? mountOptions.viewport.dpr : mountOptions.dpr)
         };
         dpr = viewport.dpr;
         anchorRect = normalizeAnchorRect(mountOptions.anchorRect || { left: 0, top: 0, width: mountOptions.width, height: mountOptions.height });
@@ -513,7 +516,7 @@
         if (Number.isFinite(mountOptions.width)) width = mountOptions.width;
         if (Number.isFinite(mountOptions.height)) height = mountOptions.height;
         if (Number.isFinite(mountOptions.dpr)) dpr = mountOptions.dpr;
-        viewport = { width, height, dpr: Math.min(Math.max(dpr || 1, 1), 1.5) };
+        viewport = { width, height, dpr: clampDpr(dpr) };
         anchorRect = normalizeAnchorRect({ left: 0, top: 0, width, height });
       }
       activeScissorRect = { left: anchorRect.left, top: anchorRect.top, width: anchorRect.width, height: anchorRect.height };
@@ -542,8 +545,7 @@
       syncFxCanvasSize();
       if (S.fxCanvas.hidden) S.fxCanvas.hidden = false;
 
-      const activeDpr = overlayMode ? viewport.dpr : dpr;
-      const clampedDpr = Math.min(Math.max(activeDpr || 1, 1), 1.5);
+      const clampedDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       const R = activeScissorRect || { left: 0, top: 0, width: Math.max(64, Math.round(width)), height: Math.max(64, Math.round(height)) };
       const fullW = Math.max(64, Math.round(overlayMode ? viewport.width : width));
       const fullH = Math.max(64, Math.round(overlayMode ? viewport.height : height));
@@ -841,7 +843,7 @@
     function setViewport(vw, vh, nextDpr) {
       const nextW = Number.isFinite(vw) && vw > 0 ? Math.max(64, Math.round(vw)) : viewport.width;
       const nextH = Number.isFinite(vh) && vh > 0 ? Math.max(64, Math.round(vh)) : viewport.height;
-      const clampedDpr = Number.isFinite(nextDpr) && nextDpr > 0 ? Math.min(Math.max(nextDpr, 1), 1.5) : viewport.dpr;
+      const clampedDpr = Number.isFinite(nextDpr) && nextDpr > 0 ? clampDpr(nextDpr) : viewport.dpr;
       const changed = !overlayMode || nextW !== viewport.width || nextH !== viewport.height || clampedDpr !== viewport.dpr;
       overlayMode = true;
       viewport = { width: nextW, height: nextH, dpr: clampedDpr };
@@ -942,7 +944,7 @@
 
     function resize(w, h, nextDpr) {
       if (overlayMode) {
-        if (Number.isFinite(nextDpr) && nextDpr > 0 && Math.min(Math.max(nextDpr, 1), 1.5) !== viewport.dpr) {
+        if (Number.isFinite(nextDpr) && nextDpr > 0 && clampDpr(nextDpr) !== viewport.dpr) {
           setViewport(viewport.width, viewport.height, nextDpr);
         }
         if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
@@ -954,7 +956,7 @@
       if (Number.isFinite(w) && w > 0) width = w;
       if (Number.isFinite(h) && h > 0) height = h;
       if (Number.isFinite(nextDpr) && nextDpr > 0) dpr = nextDpr;
-      viewport = { width, height, dpr: Math.min(Math.max(dpr || 1, 1), 1.5) };
+      viewport = { width, height, dpr: clampDpr(dpr) };
       anchorRect = normalizeAnchorRect({ left: 0, top: 0, width, height });
       activeScissorRect = { left: 0, top: 0, width: anchorRect.width, height: anchorRect.height };
       applyViewportResize();
@@ -1010,5 +1012,6 @@
     };
   }
 
-  C.vrmViewport = { create, snapCssToDevicePixel, SS_DPR_THRESHOLD, SS_TARGET_DPR, SS_MAX_SAMPLES, SS_BLIT_VERT, SS_BLIT_FRAG };
+  C.MAX_STAGE_DPR = MAX_STAGE_DPR;
+  C.vrmViewport = { create, snapCssToDevicePixel, clampDpr, MAX_STAGE_DPR, SS_DPR_THRESHOLD, SS_TARGET_DPR, SS_MAX_SAMPLES, SS_BLIT_VERT, SS_BLIT_FRAG };
 })(window.WsCompanion);
