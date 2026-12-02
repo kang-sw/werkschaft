@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "Сохраняемый размер каждого ввода или вывода инструмента; у длинного содержимого остаются начало и конец.",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "Размер аудита на содержимое",
   "js.settings.key.dashboard.audit_retention_days.description": "Сколько дней хранится журнал аудита сеанса после его последней активности.",
+  "js.settings.key.dashboard.session_retention_days.label": "Хранение сеансов",
+  "js.settings.key.dashboard.session_retention_days.description": "Количество дней хранения закрытых или удалённых сеансов и истории после последней активности. Глобальное значение загружается при запуске демона и проверяется каждый час.",
   "js.settings.key.dashboard.audit_retention_days.label": "Хранение аудита",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "Место на диске для журнала аудита одного размещённого сеанса; при превышении удаляются старые записи.",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "Размер аудита на сеанс",

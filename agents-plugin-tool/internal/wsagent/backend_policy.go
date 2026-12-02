@@ -100,6 +100,9 @@ type LifecyclePolicy struct {
 	// RestoreUsage gives a reattached holder or durable loop's mapper the
 	// usage and limits the live state last observed (StartSpec.restoredUsage).
 	RestoreUsage bool
+	// AsyncResumeErrors marks a backend that may accept input before reporting
+	// a missing saved session through startup events instead of Start's error.
+	AsyncResumeErrors bool
 	// TurnActivity marks a backend whose settled hosted turn signals
 	// Options.AgyActivity (a usage refresh), outside replay and compaction.
 	TurnActivity bool

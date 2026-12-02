@@ -19,6 +19,7 @@ import (
 // holds for. The row says 0 until the process exists, so a harness that
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
+	c.sessionConfirmed, c.resumeInputs = false, nil
 	if rec.CompanionRole == companionRoleRigStudio {
 		mode, err := c.r.RigStudioPermissionMode(rec.Backend)
 		if err != nil {

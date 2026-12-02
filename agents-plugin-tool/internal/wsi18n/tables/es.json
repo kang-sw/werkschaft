@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "Tamaño guardado de cada entrada o salida de herramienta; los contenidos largos conservan el inicio y el final.",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "Tamaño de auditoría por contenido",
   "js.settings.key.dashboard.audit_retention_days.description": "Días que se conserva el registro de auditoría de una sesión tras su última actividad.",
+  "js.settings.key.dashboard.session_retention_days.label": "Retención de sesiones",
+  "js.settings.key.dashboard.session_retention_days.description": "Días que se conservan las sesiones cerradas o eliminadas y su historial desde la última actividad. El valor global se carga al iniciar el daemon y se comprueba cada hora.",
   "js.settings.key.dashboard.audit_retention_days.label": "Retención de auditoría",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "Espacio en disco que puede usar el registro de auditoría de una sesión alojada antes de borrar lo más antiguo.",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "Tamaño de auditoría por sesión",

@@ -20,6 +20,12 @@ func (c *conv) handle(ev Event) {
 			return
 		}
 	}
+	if !ev.Replay && c.handleMissingNativeSession(ev) {
+		return
+	}
+	if !ev.Replay && (ev.SessionID != "" || ev.TurnStart || (ev.Live != nil && ev.Live.Kind == wslive.KindReply)) {
+		c.confirmNativeSession()
+	}
 	quiet := ev.Replay
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
@@ -626,6 +632,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+	c.resumeFallbackRetried = false
+	c.resumeInputs = nil
 	// Observers must see the terminal diagnostic in the same emission as
 	// the settled lifecycle, including mapped Pi agent_settled failures.
 	if turnErr != "" {

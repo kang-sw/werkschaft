@@ -48,6 +48,7 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.mailbox_undelivered_minutes": "df012b3541664716",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.onboarding_completed": "3fdc5aad79e90ce2",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.port": "d2acc5be1e2d0838",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.session_retention_days": "c54ce419fd399962",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_backend": "4c97f51591ef5abe",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_backend_order": "134e71ffef319cfc",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_language": "7147d79fb041bd7e",

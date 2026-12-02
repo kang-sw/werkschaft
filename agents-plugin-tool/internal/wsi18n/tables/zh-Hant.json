@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "每個工具輸入或輸出的最大儲存大小；更長的內容只保留開頭和結尾各一半。",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "每個內容的稽核記錄大小",
   "js.settings.key.dashboard.audit_retention_days.description": "工作階段最後一次出現後保留其稽核記錄的天數。",
+  "js.settings.key.dashboard.session_retention_days.label": "工作階段保留期限",
+  "js.settings.key.dashboard.session_retention_days.description": "已關閉或已刪除的工作階段及對話記錄在最後一次活動後保留的天數。守護程式啟動時載入全域值，並每小時檢查一次。",
   "js.settings.key.dashboard.audit_retention_days.label": "稽核記錄保留期",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "一個託管工作階段的稽核記錄可用的磁碟空間，超出後先刪除最舊的記錄。",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "每個工作階段的稽核記錄大小",

@@ -140,6 +140,12 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		return nil, errors.New("pi-rpc backend: the daemon's HTTP MCP route is required; no session was started without ws tools")
 	}
 
+	// Validate only cold resumes; an existing holder already owns its session.
+	if !attach && !spec.Ephemeral && spec.SessionFile != "" {
+		if err := checkPiResumeFile(spec.SessionFile); err != nil {
+			return nil, err
+		}
+	}
 	mgr := b.runtimeManager()
 	var (
 		command string
@@ -289,6 +295,9 @@ func (p *pirpcProcess) callContext(ctx context.Context, kind string, req map[str
 
 func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
 	if _, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"}); err != nil {
+		if (spec.SessionID != "" || spec.SessionFile != "") && (missingNativeSessionMessage(err.Error()) || missingNativeSessionMessage(p.stderr.String())) {
+			err = &missingNativeSessionError{cause: fmt.Errorf("%w: %s", err, strings.TrimSpace(p.stderr.String()))}
+		}
 		return fmt.Errorf("get_state: %w", err)
 	}
 	if !spec.Ephemeral {
@@ -479,4 +488,23 @@ func (p *pirpcProcess) AvailableThinkingLevels(ctx context.Context) ([]string, e
 		return nil, err
 	}
 	return parsePiRPCThinkingLevels(raw), nil
+}
+
+func checkPiResumeFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return &missingNativeSessionError{cause: fmt.Errorf("read Pi session file: %w", err)}
+	}
+	defer f.Close()
+	// A session header proves that this is a readable persisted transcript.
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.NewDecoder(f).Decode(&header); err != nil {
+		return &missingNativeSessionError{cause: fmt.Errorf("read Pi session header: %w", err)}
+	}
+	if header.Type != "session" {
+		return &missingNativeSessionError{cause: errors.New("Pi session header missing")}
+	}
+	return nil
 }

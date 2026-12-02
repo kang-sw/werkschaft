@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "ツール入力・出力1件の最大保存サイズ。長い本文は先頭と末尾の半分ずつを残します。",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "本文ごとの監査記録サイズ",
   "js.settings.key.dashboard.audit_retention_days.description": "セッションを最後に確認してから監査記録を保持する日数。",
+  "js.settings.key.dashboard.session_retention_days.label": "セッションの保持期間",
+  "js.settings.key.dashboard.session_retention_days.description": "終了または削除されたセッションと会話履歴を、最後のアクティビティから保持する日数です。デーモン起動時にグローバル値を読み込み、毎時間確認します。",
   "js.settings.key.dashboard.audit_retention_days.label": "監査記録の保存期間",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "ホストされた1セッションの監査記録が使えるディスク容量。超えると古い記録から削除します。",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "セッションごとの監査記録サイズ",

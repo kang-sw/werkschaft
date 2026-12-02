@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -31,6 +32,8 @@ type ConfigBackend struct {
 	// LoadAuditLimits reads the audit store knobs once at daemon start,
 	// clamped to a valid set with one warning per change.
 	LoadAuditLimits func() (wsauditstore.Limits, []string, error)
+	// LoadSessionRetention is read once at daemon start, like the audit knobs.
+	LoadSessionRetention func() time.Duration
 	// TierRouting describes the agent.tier_routing graph of scope (global or
 	// project; opts is the request's resolved options) for draft (nil: the
 	// scope's stored value; JSON null: cleared) with traces for the caller

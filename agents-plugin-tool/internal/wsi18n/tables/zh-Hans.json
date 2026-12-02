@@ -2350,6 +2350,8 @@
   "js.settings.key.dashboard.audit_body_cap_kib.description": "每个工具输入或输出的最大保存大小；更长的内容只保留开头和结尾各一半。",
   "js.settings.key.dashboard.audit_body_cap_kib.label": "每个内容的审计记录大小",
   "js.settings.key.dashboard.audit_retention_days.description": "会话最后一次出现后保留其审计记录的天数。",
+  "js.settings.key.dashboard.session_retention_days.label": "会话保留期限",
+  "js.settings.key.dashboard.session_retention_days.description": "已关闭或已删除的会话及其对话记录在最后一次活动后保留的天数。守护进程启动时加载全局值，并每小时检查一次。",
   "js.settings.key.dashboard.audit_retention_days.label": "审计记录保留期",
   "js.settings.key.dashboard.audit_session_cap_mib.description": "一个托管会话的审计记录可用的磁盘空间，超出后先删除最旧的记录。",
   "js.settings.key.dashboard.audit_session_cap_mib.label": "每个会话的审计记录大小",

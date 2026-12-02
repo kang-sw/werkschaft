@@ -283,3 +283,26 @@ test('session-hover formats every <time> synchronously on mount and SSE refresh 
   assert.equal(longPast.textContent, '9600h 0m 전');
   assert.equal(longRelAgo.textContent, '1년 전');
 });
+
+test('pending deletion countdown keeps 30-day and custom retention in days', () => {
+  const now = Date.UTC(2026, 11, 2);
+  for (const [lang, table, expected] of [
+    ['en', { 'js.rel.d': '{0}d', 'js.rail.deletes': 'deletes in {0}' }, days => `deletes in ${days}d`],
+    ['ko', { 'js.rel.d': '{0}일', 'js.rail.deletes': '{0} 후 삭제' }, days => `${days}일 후 삭제`],
+  ]) {
+    const ctx = loadTimeContext(lang, table);
+    for (const days of [30, 45]) {
+      let writes = 0, text = '';
+      const el = {
+        getAttribute(key) { return { 'data-ms': String(now + days * DAY), 'data-f': 'del' }[key] ?? null; },
+        get textContent() { return text; },
+        set textContent(value) { writes++; text = value; },
+        classList: { toggle(name, on) { assert.equal(name, 'soon'); assert.equal(on, false); } },
+      };
+      ctx.fmtTime(el, now);
+      assert.equal(el.textContent, expected(days));
+      ctx.fmtTime(el, now);
+      assert.equal(writes, 1, 'unchanged countdown adds no DOM text writes');
+    }
+  }
+});

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
@@ -227,9 +228,10 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 		LoadAuditLimits: func() (wsauditstore.Limits, []string, error) {
 			return dashboardAuditLimits(opts)
 		},
-		Session:            src.settingsSession,
-		IsLead:             src.settingsLead,
-		OrchestrateWarning: orchestrateWhitelistWarning,
+		LoadSessionRetention: func() time.Duration { return dashboardSessionRetention(opts) },
+		Session:              src.settingsSession,
+		IsLead:               src.settingsLead,
+		OrchestrateWarning:   orchestrateWhitelistWarning,
 		Changed: func(key string) {
 			notifyCompactionTune(key)
 			if key == wsconfig.ItemWorkflowLang && ambient != nil {
@@ -388,4 +390,18 @@ func (src *DashboardSessionSource) settingsLead(reg wsdashboard.Registration) bo
 		}
 	}
 	return false
+}
+
+// dashboardSessionRetention reads the global value once at daemon start.
+func dashboardSessionRetention(opts wsconfig.Options) time.Duration {
+	overrides, err := wsconfig.GlobalOverrides(opts)
+	if err != nil {
+		return wsdashboard.RegistryRetention
+	}
+	days, err := strconv.ParseInt(overrides["dashboard.session_retention_days"], 10, 64)
+	// Bound multiplication so an invalid hand-edited override cannot overflow.
+	if err != nil || days < 1 || days > int64((1<<63-1)/(24*time.Hour)) {
+		return wsdashboard.RegistryRetention
+	}
+	return time.Duration(days) * 24 * time.Hour
 }

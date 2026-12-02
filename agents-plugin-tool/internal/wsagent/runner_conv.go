@@ -257,7 +257,10 @@ type conv struct {
 	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
 	// One ACP dead-session continuation per logical turn; never persisted.
-	acpRecoveryRetried bool
+	acpRecoveryRetried    bool
+	resumeFallbackRetried bool
+	sessionConfirmed      bool
+	resumeInputs          []string
 	// deferRecordPersist suppresses disk record writes under wmu while an
 	// in-place harness switch launches the target process before atomic commit.
 	deferRecordPersist bool

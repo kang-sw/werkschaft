@@ -56,6 +56,14 @@
       "description": "Most stored size, in KiB, of each tool input, tool output or raw line in the audit record, measured as written to disk. A longer body is stored as its first and last halves with a marker giving its full size; the middle is not kept and cannot be searched. Secrets are masked over the whole body before it is cut. It must stay at most 1/16 of the effective per-session cap (see dashboard.audit_session_cap_mib). Only the global value applies; read when the daemon starts."
     },
     {
+      "key": "dashboard.session_retention_days",
+      "type": "integer",
+      "minimum": 1,
+      "default": 30,
+      "default_scope": "global",
+      "description": "Days closed or deleted sessions and their conversation history are kept after their last activity. Only the global value applies; read when the daemon starts and checked hourly."
+    },
+    {
       "key": "dashboard.audit_retention_days",
       "type": "integer",
       "minimum": 1,

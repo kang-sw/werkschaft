@@ -24,6 +24,15 @@ type acpDeadSessionError struct {
 
 func (e *acpDeadSessionError) Error() string { return e.message }
 
+// A dead ACP binding is the ACP form of missing native history.
+func (e *acpDeadSessionError) As(target any) bool {
+	if p, ok := target.(**missingNativeSessionError); ok {
+		*p = &missingNativeSessionError{cause: e}
+		return true
+	}
+	return false
+}
+
 // A holder write may fail after its response invalidated the session, but
 // before the loop consumes Fatal. Read lazily so promptDropped can remove
 // input that the caller has already put back on its queue.
