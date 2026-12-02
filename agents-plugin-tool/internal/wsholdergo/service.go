@@ -44,6 +44,7 @@ func ScrubServiceEnvironment() {
 }
 
 type ServeOptions struct {
+	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
 	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
@@ -63,13 +64,23 @@ type ServeOptions struct {
 // callers additionally coordinate startup; bootstrap children rely on their
 // launcher's startup lock. Owner release follows Serve's flushed shutdown.
 func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
+	o.Kind = "core"
+	return ServeHolder(ctx, o)
+}
+
+// ServeHolder owns one independently locked kind and generation.
+func ServeHolder(ctx context.Context, o ServeOptions) error {
+	o.Kind = holderKind(o.Kind)
+	if !validKind(o.Kind) {
+		return bad("unsupported holder kind")
+	}
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return err
 	}
 	if _, err := o.Limits.normalized(); err != nil {
 		return err
 	}
-	dir, err := discoveryDir(o.CacheDir)
+	dir, err := discoveryDir(o.CacheDir, o.Kind)
 	if err != nil {
 		return err
 	}
@@ -110,7 +121,7 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 	if err != nil {
 		return err
 	}
-	gen := o.Executable.Generation()
+	gen := o.Executable.Generation(o.Kind)
 	var start *heldLock
 	replacement := o.Bootstrap != nil && o.Bootstrap.ExpectedHash != "" && o.Bootstrap.ExpectedHash != o.Executable.Hash
 	if o.Bootstrap == nil || replacement {
@@ -164,8 +175,8 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 		return err
 	}
 	restartSafe := o.RestartSafe == nil || *o.RestartSafe
-	r := Record{RestartSafe: &restartSafe, Schema: 1, ID: id, PID: os.Getpid(), Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash, StartedAt: identity.started.UTC().Format(time.RFC3339Nano), StartTicks: identity.ticks}
-	e := Endpoint{ID: id, Token: token, Kind: "core", ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash}
+	r := Record{RestartSafe: &restartSafe, Schema: 1, ID: id, PID: os.Getpid(), Token: token, Kind: o.Kind, ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash, StartedAt: identity.started.UTC().Format(time.RFC3339Nano), StartTicks: identity.ticks}
+	e := Endpoint{ID: id, Token: token, Kind: o.Kind, ProtocolVersion: ProtocolVersion, BinaryHash: o.Executable.Hash}
 	hooks := o.Hooks
 	hooks.Ready = func(_ context.Context, endpoint Endpoint) error {
 		if o.Hooks.Ready != nil {

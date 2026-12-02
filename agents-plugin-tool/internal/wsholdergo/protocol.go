@@ -18,6 +18,8 @@ type hello struct {
 	BinaryHash      string   `json:"binary_hash"`
 }
 type request struct {
+	Rows            int        `json:"rows,omitempty"`
+	Cols            int        `json:"cols,omitempty"`
 	RequestOnly     bool       `json:"request_only,omitempty"`
 	Text            string     `json:"text,omitempty"`
 	Op              string     `json:"op"`

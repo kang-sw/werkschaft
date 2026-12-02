@@ -337,6 +337,9 @@ func (s *Service) reserve() (string, error) {
 	if s.state != "accepting" {
 		return "", refusal("draining", "holder is draining")
 	}
+	if s.endpoint.Kind == "pty" && s.active+s.pending+s.unconsumed >= s.opts.Limits.TerminalEntries {
+		return "", refusal("capacity", "unacknowledged PTY result capacity reached")
+	}
 	if s.active+s.pending >= s.opts.Limits.LiveEntries {
 		return "", refusal("capacity", "live/reserved capacity reached")
 	}
@@ -443,7 +446,7 @@ func (s *Service) evictTerminalLocked() {
 	for count > s.opts.Limits.TerminalEntries {
 		var victim *child
 		for _, c := range s.children {
-			if c.state != "exited" {
+			if c.state != "exited" || s.endpoint.Kind == "pty" && !c.acked {
 				continue
 			}
 			if victim == nil || (c.acked && !victim.acked) || (c.acked == victim.acked && c.terminalAt < victim.terminalAt) {

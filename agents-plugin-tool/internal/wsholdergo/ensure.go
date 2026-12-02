@@ -16,8 +16,8 @@ type ErrBinaryReplaced struct{ ExpectedHash, ObservedHash, ExpectedGeneration, O
 func (e *ErrBinaryReplaced) Error() string {
 	return fmt.Sprintf("holder binary replaced: expected %s, observed %s", e.ExpectedGeneration, e.ObservedGeneration)
 }
-func binaryReplacementError(expected, observed string) *ErrBinaryReplaced {
-	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).Generation(), ObservedGeneration: (ExecutableIdentity{Hash: observed}).Generation()}
+func binaryReplacementError(expected, observed string, kind ...string) *ErrBinaryReplaced {
+	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).Generation(kind...), ObservedGeneration: (ExecutableIdentity{Hash: observed}).Generation(kind...)}
 }
 
 type ErrHolderDraining struct {
@@ -30,6 +30,7 @@ func (e *ErrHolderDraining) Error() string {
 }
 
 type EnsureOptions struct {
+	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
 	IdleGrace, UnconsumedGrace, StartupTimeout time.Duration
@@ -58,10 +59,20 @@ func validateStartup(idle, unconsumed, timeout time.Duration, e ExecutableIdenti
 // EnsureCoreHolder authenticates before returning. It never automatically
 // replays child operations and never kills an authenticated existing service.
 func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
+	o.Kind = "core"
+	return EnsureHolder(ctx, o)
+}
+
+// EnsureHolder authenticates and owns exactly one kind and generation.
+func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
+	o.Kind = holderKind(o.Kind)
+	if !validKind(o.Kind) {
+		return nil, bad("unsupported holder kind")
+	}
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return nil, err
 	}
-	dir, err := discoveryDir(o.CacheDir)
+	dir, err := discoveryDir(o.CacheDir, o.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +94,7 @@ func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	gen := o.Executable.Generation()
+	gen := o.Executable.Generation(o.Kind)
 	for {
 		start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
 		if err != nil {
@@ -104,8 +115,11 @@ func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	}
 }
 func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, error) {
-	gen := o.Executable.Generation()
+	gen := o.Executable.Generation(o.Kind)
 	r, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe)
+	if readErr == nil && r.Kind != holderKind(o.Kind) {
+		return nil, false, refusal("identity", "holder kind does not match namespace")
+	}
 	var attachErr error
 	if readErr == nil {
 		c, err := Attach(ctx, r)
@@ -178,6 +192,9 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 	ready, err := launchCore(ctx, dir, o)
 	if err != nil {
 		return nil, false, err
+	}
+	if ready.Kind != holderKind(o.Kind) {
+		return nil, false, refusal("identity", "bootstrap holder kind does not match request")
 	}
 	if ready.BinaryHash != o.Executable.Hash {
 		replaced := &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: ready.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: ready.Generation()}
@@ -271,6 +288,10 @@ type Manager struct {
 }
 
 func NewManager(o EnsureOptions) (*Manager, error) {
+	o.Kind = holderKind(o.Kind)
+	if !validKind(o.Kind) {
+		return nil, bad("unsupported holder kind")
+	}
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return nil, err
 	}
@@ -333,7 +354,7 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 			return nil, err
 		}
 	}
-	c, err = EnsureCoreHolder(ctx, m.opts)
+	c, err = EnsureHolder(ctx, m.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +372,7 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 	return c, nil
 }
 func (m *Manager) Discover(ctx context.Context) ([]Discovered, error) {
-	entries, err := Discover(ctx, DiscoveryOptions{CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})
+	entries, err := Discover(ctx, DiscoveryOptions{Kind: m.opts.Kind, CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})
 	if err == nil {
 		m.mu.Lock()
 		m.index = append([]Discovered(nil), entries...)
