@@ -264,7 +264,7 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 	soloWt := filepath.Join(root, "devenv-solo")
 	game := filepath.Join(root, "game")
 	initLifecycleGitRepo(t, devenv, soloWt)
-	if err := os.MkdirAll(filepath.Join(game, ".git"), 0o700); err != nil {
+	if err := os.MkdirAll(game, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	seedLifecycleDragRail(t, dir, devenv, soloWt, game)
@@ -294,6 +294,10 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 		o.noGitBadge = true
 		o.Agents = agents
 	})
+	// The secondary worktree must be admitted before its header is rendered.
+	if err := d.recordUserWorktree(devenv, soloWt, "solo"); err != nil {
+		t.Fatal(err)
+	}
 	base := endpointURL(d.Endpoint(), "")
 	if u, err := url.Parse(base); err != nil || u.Port() == "29417" {
 		t.Fatal("fixture must use an ephemeral port, never the shared daemon port")
