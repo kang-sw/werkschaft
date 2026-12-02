@@ -47,7 +47,7 @@ func TestBoardMentionFromSelection(t *testing.T) {
 	}
 	js := string(data)
 	var src strings.Builder
-	for _, name := range []string{"mentionOf", "selEl", "entryAt", "itemIdAt", "endRect", "selectionMentions", "hostMention", "frameMention", "validMentions", "addMention"} {
+	for _, name := range []string{"mentionOf", "selEl", "entryAt", "itemIdAt", "endRect", "selectionMentions", "hostMention", "frameMention", "validMentions", "saveMention", "refreshSelectionChip", "releaseSelection", "addMention"} {
 		// A one-line function first, so the multi-line pattern never runs on
 		// into the next function.
 		block := regexp.MustCompile(`\n  function ` + name + `\([^)]*\) \{[^\n]*\}\n`).FindString(js)

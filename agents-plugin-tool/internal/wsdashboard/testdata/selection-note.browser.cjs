@@ -57,15 +57,17 @@ async function select(page, start, end = start) {
       await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
       await input.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
       await attach.click();
-      assert.equal(await chips.count(), 0);
+      // The memo already tagged this selection live; composition guards
+      // keep that one bundle and the popover.
+      assert.equal(await chips.count(), 1);
       assert.equal(await pop.isVisible(), true);
       await input.dispatchEvent('compositionend', { data: '가' });
       await attach.focus();
       await attach.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
-      assert.equal(await chips.count(), 0);
+      assert.equal(await chips.count(), 1);
       await input.focus();
       await input.press('End'); await input.press('Enter');
-      assert.equal(await chips.count(), 0, 'note Enter only edits');
+      assert.equal(await chips.count(), 1, 'note Enter only edits the one bundle');
       await input.fill('first note');
       await select(page, '#quote-next');
       await fetch(updates);

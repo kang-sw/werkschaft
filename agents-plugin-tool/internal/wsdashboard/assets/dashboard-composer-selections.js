@@ -213,13 +213,15 @@
       mbtn.addEventListener("mousedown", function (e) { lockMention(); if (e.target === add) e.preventDefault(); });
       mbtn.addEventListener("focusin", lockMention);
       mbtn.addEventListener("compositionstart", function () { mcomposing = true; });
-      mbtn.addEventListener("compositionend", function () { mcomposing = false; });
+      mbtn.addEventListener("compositionend", function () { mcomposing = false; autoMention(); });
+      mnote.addEventListener("input", autoMention);
       mbtn.addEventListener("keydown", function (e) {
         if (e.defaultPrevented) return;
         if (e.isComposing || e.keyCode === 229 || mcomposing) { if (e.target === add) e.preventDefault(); e.stopPropagation(); return; }
         if (e.key === "Escape") {
           e.preventDefault(); e.stopPropagation();
-          if (mpend && mpend.edit) addMention();
+          if (mpend && mpend.auto) { dropAutoMention(); ctext.focus(); }
+          else if (mpend && mpend.edit) addMention();
           else { hideMention(); ctext.focus(); }
         }
         // Enter edits the note; attachment always uses the explicit action.
@@ -229,7 +231,9 @@
       mbtn.addEventListener("focusout", function (e) {
         // The voice lock disables mnote, which blurs it without the user leaving the note.
         if (mnote.getAttribute("data-voice-locked") === "1") return;
-        if (mpend && mpend.edit && !mbtn.contains(e.relatedTarget)) addMention(true);
+        // A live bundle is already saved, so only a move to another focusable
+        // element closes it; a blur with no target may be the editor handing focus over.
+        if (mpend && mpend.edit && !mbtn.contains(e.relatedTarget) && (!mpend.auto || e.relatedTarget)) addMention(true);
       });
       doc.body.appendChild(mbtn);
     }
@@ -247,7 +251,7 @@
     mpend = p;
     renderImgs();
     mbtn.hidden = false;
-    mbtn.querySelector("[data-wbmention]").hidden = !!p.edit;
+    mbtn.querySelector("[data-wbmention]").hidden = !!p.edit && !p.auto;
     var w = mbtn.offsetWidth, h = mbtn.offsetHeight;
     mbtn.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, x + (p.edit ? 0 : 4))) + "px";
     mbtn.style.top = Math.max(4, Math.min(window.innerHeight - h - 4, y + 6)) + "px";
@@ -259,35 +263,77 @@
     if (p) placeMention(p);
     else if (mpend && !mpend.frame) hideMention();
   }
-  function putSelectionCapsule(s, update) {
+  function putSelectionCapsule(s, update, keepFocus) {
     if (!inlineEditor() || !s.mentions.length) return;
     if (!s.key) s.key = "selection-" + Date.now() + "-" + Math.random().toString(36).slice(2);
     var first = s.mentions[0], label = (first.entry || first.id || first.topic) + " · " + first.text.replace(/\s+/g, " ").slice(0, 38);
     var payload = { label: label, anchor: "[mention:" + (first.entry || first.topic) + "]", plain: s.mentions.map(function (m) { return "[" + m.topic + "] " + m.text; }).join(" "), selectionKey: s.key, selection: { mentions: s.mentions, comment: s.comment, images: s.images } };
     if (update) inlineEditor().upsert("mention", s.key, payload);
-    else inlineEditor().insertCapsule("mention", payload, { key: s.key });
+    else inlineEditor().insertCapsule("mention", payload, { key: s.key, preserveCaret: !!keepFocus, at: ctext.value.length });
+  }
+  // saveMention writes the popover's source, memo and images as one bundle:
+  // a new one, or in place of the bundle it edits. It leaves the popover open.
+  function saveMention(p, keepFocus) {
+    var s = { mentions: validMentions(p.ms), comment: mnote.value, commentMentions: mnote.wsInput ? mnote.wsInput.getMentions() : [], images: p.images.slice() }, index = bselections.indexOf(p.edit);
+    s.key = index >= 0 ? p.edit.key : "selection-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    if (index >= 0) { s.row = p.edit.row; bselections[index] = s; }
+    else bselections.push(s);
+    putSelectionCapsule(s, index >= 0, keepFocus);
+    return { s: s, index: index };
+  }
+  // refreshSelectionChip re-reads a bundle's memo into its standing chip
+  // without replacing the chip DOM; false when it has no such chip.
+  function refreshSelectionChip(s) {
+    if (!s.row || !s.row.parentNode) return false;
+    var edit = s.row.parentNode.querySelector("[data-selection-edit]");
+    edit.title = s.mentions.map(function (m) { return m.text; }).join("\n") + (s.comment ? "\n" + s.comment : "");
+    edit.setAttribute("aria-label", wsT("js.wbmention.note") + ": " + edit.title);
+    selectionNote(s, edit.querySelector(".selection-note"));
+    return true;
+  }
+  // releaseSelection drops the page or frame selection a popover was
+  // opened over, so its end no longer reopens the popover.
+  function releaseSelection(p) {
+    if (p.frame) { if (doc.contains(p.frame)) postDoc(p.frame, { wbDoc: "unsel" }); }
+    else if (window.getSelection) window.getSelection().removeAllRanges();
   }
   function addMention(keepFocus) {
     var p = mpend;
     if (!p || p.rid !== rid || mcomposing) return;
     if (!p.ms.length) return;
-    var s = { mentions: validMentions(p.ms), comment: mnote.value, commentMentions: mnote.wsInput ? mnote.wsInput.getMentions() : [], images: p.images.slice() }, index = bselections.indexOf(p.edit);
-    s.key = index >= 0 ? p.edit.key : "selection-" + Date.now() + "-" + Math.random().toString(36).slice(2);
-    if (index >= 0) { s.row = p.edit.row; bselections[index] = s; }
-    else bselections.push(s);
-    putSelectionCapsule(s, index >= 0);
+    var saved = saveMention(p), s = saved.s, index = saved.index;
     hideMention(true, keepFocus && index >= 0);
-    if (p.frame) { if (doc.contains(p.frame)) postDoc(p.frame, { wbDoc: "unsel" }); }
-    else if (window.getSelection) window.getSelection().removeAllRanges();
-    if (keepFocus && index >= 0 && s.row && s.row.parentNode) {
-      var edit = s.row.parentNode.querySelector("[data-selection-edit]");
-      edit.title = s.mentions.map(function (m) { return m.text; }).join("\n") + (s.comment ? "\n" + s.comment : "");
-      edit.setAttribute("aria-label", wsT("js.wbmention.note") + ": " + edit.title);
-      selectionNote(s, edit.querySelector(".selection-note"));
-    } else renderChips();
+    releaseSelection(p);
+    if (!(keepFocus && index >= 0 && refreshSelectionChip(s))) renderChips();
     queueDraft();
     if (!keepFocus) ctext.focus();
   }
+  // autoMention tags a new selection as soon as its memo has text, then
+  // keeps that one bundle in step with every later edit. Merely selecting
+  // text tags nothing, so a plain copy never touches the composer. Clearing
+  // the memo (with no image) of an automatic bundle removes it again; a
+  // bundle opened for editing is saved only on leave, as before.
+  function autoMention() {
+    var p = mpend;
+    if (!p || p.rid !== rid || mcomposing || !p.ms.length || (p.edit && !p.auto)) return;
+    var empty = !mnote.value.trim() && !p.images.length;
+    if (empty) { if (p.auto) dropAutoMention(); return; }
+    if (!p.auto && !mnote.value.trim()) return;
+    var saved = saveMention(p, true);
+    p.edit = saved.s;
+    p.auto = true;
+    if (!refreshSelectionChip(saved.s)) renderChips();
+    queueDraft();
+  }
+  // dropAutoMention removes the automatic bundle and closes its popover.
+  function dropAutoMention() {
+    var p = mpend, at = bselections.indexOf(p.edit);
+    p.auto = false;
+    if (at >= 0) dropSelection(at); else hideMention();
+    releaseSelection(p);
+  }
+  // commitOpenMention saves an open popover's memo before a send reads it.
+  function commitOpenMention() { if (mpend && mnote.value.trim()) addMention(); }
   if (inlineEditor()) inlineEditor().editor.addEventListener("click", function (e) {
     var cap = e.target.closest && e.target.closest(".wsc-capsule");
     if (!cap) return;
