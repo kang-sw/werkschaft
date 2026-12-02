@@ -19,7 +19,7 @@ const currentSource = await readFile(join(siteRoot, 'release-data.js'), 'utf8');
 const sandbox = { window: {} };
 vm.runInNewContext(currentSource, sandbox);
 const current = sandbox.window.WS_RELEASE;
-const fixtureTag = 'v99.0.0';
+const fixtureTag = 'v0.55.0';
 const fixture = (await resolveRelease({ tag_name: fixtureTag, published_at: '2099-01-01T00:00:00Z',
   assets: [...Object.values(CORE_ASSETS), 'Werkschaft-SHA256SUMS'].map((name, i) => ({
     name, state: 'uploaded', size: 12345678 + i, digest: 'sha256:' + String(i + 1).repeat(64),
@@ -141,7 +141,7 @@ try {
           assert.ok(overflow.page <= overflow.viewport + 1, name + ' page overflow ' + JSON.stringify(overflow));
           assert.ok(overflow.download <= overflow.box + 1, name + ' download overflow ' + JSON.stringify(overflow));
           const text = await page.locator('#download').textContent();
-          assert.doesNotMatch(text, /dl\.(?:unavailable|unknown|win|mac|lin)|\{(?:file|ver)\}/, name + ' translated labels');
+          assert.doesNotMatch(text, /dl\.(?:unavailable|unknown|win|mac|lin|sums|not)|\{(?:file|ver)\}/, name + ' translated labels');
           assert.deepEqual(errors, [], name + ' browser errors');
           const screenshot = join(evidenceDir, name + '.png');
           // Hide the fixed navigation in component captures so it cannot be

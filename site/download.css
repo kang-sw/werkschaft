@@ -310,3 +310,33 @@
 .dl-sha-box summary { cursor:pointer; overflow-wrap:anywhere; }
 .dl-sha-box[open] > :not(summary) { margin-top:10px; }
 .dl-digest-v { white-space:normal; overflow-wrap:anywhere; }
+
+/* Secondary Windows format cards (Portable .zip / MSI) & footer hints */
+.dl-alt-list { display:flex; flex-direction:column; gap:10px; min-width:0; }
+.dl-alt-item {
+  display:flex; flex-direction:column; gap:9px; min-width:0;
+  padding:13px 15px; border-radius:8px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+}
+.dl-alt-item.is-missing .dl-alt-name { color:var(--wb-muted-fg); }
+.dl-alt-hd {
+  display:flex; align-items:baseline; justify-content:space-between;
+  gap:6px 12px; flex-wrap:wrap;
+}
+.dl-alt-title { display:inline-flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0; }
+.dl-alt-name { font-size:13px; font-weight:600; letter-spacing:-.01em; color:var(--wb-fg); }
+.dl-alt-tag {
+  font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
+  word-break:keep-all;
+}
+.dl-alt-desc {
+  font-size:12.5px; line-height:1.55; color:var(--wb-muted-fg);
+  word-break:keep-all; overflow-wrap:break-word; text-wrap:pretty;
+}
+.dl-alt-item .dl-cmd, .dl-alt-item .dl-digest-row { background:var(--wb-card); }
+.dl-alt-item .dl-copy { background:var(--wb-well); }
+.dl-foot { display:flex; flex-direction:column; gap:6px; padding-top:2px; }
+.dl-foot-note {
+  font-size:12px; line-height:1.5; color:var(--wb-muted-fg);
+  word-break:keep-all; overflow-wrap:break-word; text-wrap:pretty;
+}
