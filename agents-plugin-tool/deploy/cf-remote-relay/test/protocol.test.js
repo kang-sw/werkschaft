@@ -79,7 +79,7 @@ test("hibernated liveness uses automatic timestamps, >90s boundary and active-on
   await h.sweep();
   assert.deepEqual(host.receive(), { type: "device_offline", slot_id: "phone" });
   assert.deepEqual(device.take(), { code: 1001 });
-  assert.equal(ctx.storage.alarm, null);
+  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
   const writes = ctx.storage.alarmWrites;
   await h.hibernate();
   await host.send(JSON.stringify({ type: "ack", up_to_seq: 0 }));
@@ -105,7 +105,7 @@ test("connection fallback, replacement and delayed close/error preserve current 
   await h.sweep();
   assert.deepEqual(next.take(), { code: 1001 });
   assert.equal(host.receive().type, "device_offline");
-  assert.equal(ctx.storage.alarm, null);
+  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
 });
 
 test("partial SQL failure rolls back envelope, head and bucket without delivery or accepted", async t => {
@@ -184,7 +184,7 @@ test("durability gate serializes send, reconnect flush, ACK and revocation", asy
   assert.equal(next.receive().type, "envelope");
   assert.equal(next.receive().type, "flush_complete", "live delivery never overtakes replay");
   assert.deepEqual(next.take(), { code: 4001 });
-  assert.equal(ctx.storage.alarm, null);
+  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
   await h.hibernate();
   assert.equal((await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol")).response.status, 401);
 });
@@ -248,7 +248,7 @@ test("binary application frames close and nonfatal frame validation preserves ho
   await device.send(new ArrayBuffer(1));
   assert.deepEqual(device.take(), { code: 1003 });
   assert.equal(host.receive().type, "device_offline");
-  assert.equal(ctx.storage.alarm, null);
+  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
   await send(host, "still-alive", "phone");
   assert.equal(host.receive().type, "accepted");
 });
@@ -336,7 +336,7 @@ test("send exceptions close with 1013, disarm idle alarm and retain replay", asy
   assert.equal(host.receive().type, "accepted");
   assert.equal(host.receive().type, "device_offline");
   assert.deepEqual(device.take(), { code: 1013 });
-  assert.equal(ctx.storage.alarm, null);
+  assert.equal(ctx.storage.alarm, ctx.runtime().store.nextPairExpiry());
   await h.hibernate();
   const { socket: next } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone", "device-token", "protocol");
   assert.equal(next.receive().envelope_id, "retained");
@@ -388,4 +388,110 @@ test("unchanged ACK and revoke avoid transactions; heartbeat has zero SQL reads 
   assert.equal(ctx.storage.syncs, syncs);
   assert.equal(ctx.storage.sql.reads, reads);
   assert.equal(ctx.storage.sql.writes, writes);
+});
+
+test("ciphertext stays in SQLite across cold reload; replay is lazy and bounded by queue", async t => {
+  const { h, host, device, ctx } = await online(t);
+  await device.close();
+  host.receive();
+  const ciphertext = Buffer.alloc(65536, 97).toString("base64url");
+  const changes = [["head", "device/phone", "35"]];
+  for (let seq = 1; seq <= 35; seq++) {
+    changes.push(["envelope", "device/phone/" + String(seq).padStart(20, "0"),
+      { queue: "device/phone", slot_id: "phone", envelope_id: "large" + seq,
+        seq: String(seq), at: h.now, ciphertext }]);
+  }
+  await ctx.runtime().store.commit(changes);
+  const checkCache = () => {
+    for (const row of ctx.runtime().store.rows.values()) {
+      if (row.kind === "envelope") assert.ok(!Object.hasOwn(JSON.parse(row.value), "ciphertext"));
+    }
+  };
+  checkCache();
+  await h.hibernate();
+  checkCache();
+  const store = ctx.runtime().store;
+  const startReads = ctx.storage.sql.reads;
+  const drain = store.drain("device/phone", 16n);
+  assert.equal(ctx.storage.sql.reads, startReads, "creating iterator reads no payloads");
+  assert.equal(drain.next().value.ciphertext, ciphertext);
+  assert.equal(ctx.storage.sql.reads, startReads + 1);
+  drain.return();
+  const { socket } = await h.connect("/v1/hosts/hostaaaa/ws/device?slot=phone&after_seq=16", "device-token", "protocol");
+  for (let seq = 17; seq <= 35; seq++) {
+    assert.deepEqual(socket.receive(), { type: "envelope", seq, envelope_id: "large" + seq,
+      ciphertext, created_at: new Date(h.now).toISOString().replace(".000Z", "Z") });
+  }
+  assert.deepEqual(socket.receive(), { type: "flush_complete", head_seq: 35 });
+  const pages = ctx.storage.sql.queries.filter(q => q.sql.startsWith("SELECT id,value"));
+  assert.ok(pages.length >= 3);
+  assert.ok(pages.every(q => q.count <= 16));
+  assert.ok(pages.filter(q => q.args[2] === "device/phone0").length >= 3);
+  checkCache();
+});
+
+test("pair cleanup removes expired created, redeemed and approved rows; code lookup is indexed", async t => {
+  const h = new Harness(t);
+  const prefix = "/v1/hosts/hostaaaa";
+  await h.pair();
+  await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
+  const created = await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
+  await h.http(prefix + "/pair/redeem", { method: "POST",
+    body: { pairing_code: created.body.pairing_code, client_blob: "sealed" } });
+  const store = h.ctx().runtime().store;
+  assert.equal(store.list("pair").length, 3);
+  t.mock.method(store, "list", kind => {
+    assert.notEqual(kind, "pair", "code lookup must not scan pairs");
+    return [];
+  });
+  const pending = await h.http(prefix + "/pair/status?code=" + created.body.pairing_code);
+  assert.equal(pending.status, 401);
+  store.list.mock.restore();
+  h.now += 300001;
+  assert.equal((await h.http(prefix + "/pair/pending", { token: "host-secret" })).status, 200);
+  assert.equal(store.list("pair").length, 0);
+  await h.hibernate();
+  assert.equal(h.ctx().runtime().store.list("pair").length, 0);
+  assert.equal(h.ctx().runtime().store.list("slot").length, 1);
+});
+
+test("idle pair-only alarm survives hibernation and prunes unredeemed and unfetched pairs", async t => {
+  const h = new Harness(t);
+  const prefix = "/v1/hosts/hostaaaa";
+  await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
+  const firstExpiry = h.now + 300000;
+  h.now += 1000;
+  const created = await h.http(prefix + "/pair/create", { method: "POST", token: "host-secret" });
+  await h.http(prefix + "/pair/redeem", { method: "POST",
+    body: { pairing_code: created.body.pairing_code, client_blob: "sealed" } });
+  await h.pair();
+  const ctx = h.ctx();
+  assert.equal(ctx.storage.alarm, firstExpiry, "later pairs do not postpone first expiry");
+  assert.equal(ctx.runtime().devices.size, 0);
+  await h.hibernate();
+  h.now = firstExpiry;
+  await h.sweep();
+  assert.equal(ctx.runtime().store.list("pair").length, 2);
+  assert.equal(ctx.storage.alarm, firstExpiry + 1000);
+  h.now += 1000;
+  await h.sweep();
+  assert.equal(ctx.runtime().store.list("pair").length, 0);
+  assert.equal(ctx.runtime().store.list("slot").length, 1);
+  assert.equal(ctx.storage.alarm, null, "no idle polling after all pairs expire");
+  await h.hibernate();
+  assert.equal(ctx.runtime().store.list("pair").length, 0);
+});
+
+test("pair maintenance preserves an earlier device sweep and terminal fetch disarms pair-only alarm", async t => {
+  const { h, ctx } = await online(t);
+  const sweepAt = ctx.storage.alarm;
+  h.now += 1000;
+  await h.http("/v1/hosts/hostaaaa/pair/create", { method: "POST", token: "host-secret" });
+  assert.equal(ctx.storage.alarm, sweepAt);
+  const isolated = new Harness(t);
+  const { pairing_code, ticket } = await isolated.pair();
+  assert.equal(isolated.ctx().storage.alarm, isolated.now + 300000);
+  const status = await isolated.http("/v1/hosts/hostaaaa/pair/status?code=" + pairing_code, { token: ticket });
+  assert.equal(status.status, 200);
+  assert.equal(isolated.ctx().storage.alarm, null);
 });

@@ -40,6 +40,11 @@ export class MockSQL {
         Object.fromEntries(columns.split(",").map(column => [column, row[column]])));
       const native = this.db.prepare(sql).all().map(row => ({ ...row }));
       assert.deepEqual(result, native, "mock SELECT agrees with SQLite");
+    } else if (sql.startsWith("SELECT ")) {
+      this.reads++;
+      result = this.db.prepare(sql).all(...args).map(row => ({ ...row }));
+      this.queries ??= [];
+      this.queries.push({ sql, args, count: result.length });
     } else if (insert) {
       const [, name, columns, , keys, target, source] = insert;
       const table = this.tables.get(name);
@@ -382,7 +387,7 @@ export class VectorRunner {
           for (const ctx of this.h.contexts.values()) {
             const devices = ctx.getWebSockets().filter(ws => ws.deserializeAttachment()?.role === "device");
             active += devices.length;
-            assert.equal(ctx.storage.alarm !== null, devices.length > 0, "active-only alarm");
+            assert.equal(ctx.storage.alarm !== null, devices.length > 0 || ctx.runtime().store.nextPairExpiry() !== null, "device or pair maintenance alarm");
           }
           assert.equal(active, step.active_devices);
           break;

@@ -5,9 +5,13 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
+	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -66,14 +70,31 @@ func TestOptionsRejectInvalidInput(t *testing.T) {
 func TestServeCancellationClosesListenerAndStore(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	cancel()
+	listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatal(listenErr)
+	}
+	t.Cleanup(func() { listener.Close() })
 	databasePath := filepath.Join(t.TempDir(), "relay.sqlite")
 	done := make(chan struct{})
 	var err error
 	go func() {
 		defer close(done)
-		err = serve(ctx, options{listen: "127.0.0.1:0", token: "fixture-secret", db: databasePath, max: 65536})
+		err = serveListener(ctx, options{token: "fixture-secret", db: databasePath, max: 65536}, listener)
 	}()
+	requestCtx, requestCancel := context.WithDeadline(ctx, wstestutil.Deadline(t, 5*time.Second))
+	defer requestCancel()
+	request, _ := http.NewRequestWithContext(requestCtx, "GET", "http://"+listener.Addr().String()+"/v1/health", nil)
+	response, requestErr := http.DefaultClient.Do(request)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	body, readErr := io.ReadAll(response.Body)
+	response.Body.Close()
+	if readErr != nil || response.StatusCode != 200 || !strings.Contains(string(body), "ws-remote-relay/v1") {
+		t.Fatalf("health: %s %v", body, readErr)
+	}
+	cancel()
 	wstestutil.WaitSignal(t, "CLI cancellation joins HTTP server", done)
 	if err != nil {
 		t.Fatal(err)
