@@ -59,11 +59,11 @@ func TestCompanionStateMachineLoadDiagnostics(t *testing.T) {
 	home := t.TempDir()
 	exact := bytes.Repeat([]byte("/"), companionStateMachineCap)
 	packs := map[string][]byte{
-		"exact":   exact,
-		"big":     append(bytes.Clone(exact), '/'),
-		"nul":     []byte("export const a = 1;\x00"),
-		"badutf":  []byte("export const a = '\xff';"),
-		"missing": nil,
+		"exact":    exact,
+		"big":      append(bytes.Clone(exact), '/'),
+		"nul-byte": []byte("export const a = 1;\x00"),
+		"badutf":   []byte("export const a = '\xff';"),
+		"missing":  nil,
 	}
 	for id, script := range packs {
 		var extra map[string][]byte
@@ -87,7 +87,7 @@ func TestCompanionStateMachineLoadDiagnostics(t *testing.T) {
 	if len(snapshot.errors) != 0 {
 		t.Fatalf("a script diagnostic refused a pack: %+v", snapshot.errors)
 	}
-	wantErr := map[string]string{"big": "limit", "nul": "NUL", "badutf": "UTF-8", "link": "plain files"}
+	wantErr := map[string]string{"big": "limit", "nul-byte": "NUL", "badutf": "UTF-8", "link": "plain files"}
 	for id, want := range wantErr {
 		pack := snapshot.byID[id]
 		if id == "link" && runtime.GOOS == "windows" {
