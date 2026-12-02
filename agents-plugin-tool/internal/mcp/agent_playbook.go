@@ -90,7 +90,7 @@ func agentPlaybookToolDefinition(key, format map[string]string) map[string]any {
 				"authority":   stringProperty("read-only (default), workdir-write or full; capped at your own level."),
 				"cwd":         stringProperty("Working directory, absolute or relative to the session's root. Excludes worktree."),
 				"worktree":    stringProperty("Acquired worktree as cwd+root, absolute or relative to the session's root. Excludes cwd."),
-				"label":       stringProperty("One-line user-facing display label in the user's language (workflow.lang when set); defaults to prompt's first line."),
+				"label":       stringProperty("User-facing label; workflow.lang or prompt line."),
 				"format":      format,
 			},
 			"required": []string{"session_key", "playbook", "prompt"},
